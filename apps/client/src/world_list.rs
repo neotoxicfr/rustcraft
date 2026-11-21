@@ -1926,7 +1926,7 @@ impl SelectWorld {
         background(gui, o);
         let w = gui.width as i32;
         widgets::centered(gui, q, &self.title, w / 2, 8, 0xffff_ffff);
-        let lang = o.s("lang").to_owned();
+        let lang = o.s("lang");
         let focused = self.panel.focus.is_none();
         let selected = self.panel.list.as_ref().and_then(|l| l.selected);
         let SelectWorld { panel, worlds, shown, slots, loaded, row_texts, cache_row_texts, .. } = self;
@@ -1951,12 +1951,12 @@ impl SelectWorld {
                     gui.fill(f(left), f(top), f(left + rw), f(top + rh), c);
                     gui.fill(f(left + 1), f(top + 1), f(left + rw - 1), f(top + rh - 1), 0xff00_0000);
                 }
-                let build = |i: usize| RowText::new(gui, &gui.lang, &lang, &worlds[i]);
+                let build = |i: usize| RowText::new(gui, &gui.lang, lang, &worlds[i]);
                 let fresh;
                 let text = match row_text_at(row_texts, shown, k).filter(|_| *cache_row_texts) {
                     Some((i, kept)) => kept.get_or_insert_with(|| build(i)),
                     None => {
-                        fresh = RowText::new(gui, &gui.lang, &lang, s);
+                        fresh = RowText::new(gui, &gui.lang, lang, s);
                         &fresh
                     }
                 };
@@ -2081,19 +2081,24 @@ fn draw_row_lines(gui: &mut Gui, q: &wgpu::Queue, text: &RowText, spot: &RowSpot
 /// The world's icon, its atlas slot rewritten when the world shown in that slot changes; the
 /// "unknown" icon otherwise.
 fn draw_row_icon(gui: &mut Gui, q: &wgpu::Queue, s: &Summary, slots: &mut [Option<PathBuf>], spot: &RowSpot) {
-    let mut icon = "tex/misc/unknown_server".to_owned();
+    let mut icon = "tex/misc/unknown_server";
     if let Some(rgba) = &s.icon {
         let slot = spot.rank % slots.len().max(1);
-        let name = format!("dyn/server_icon/{slot}");
-        if slots[slot].as_deref() != Some(s.dir.as_path()) && gui.write_sprite(q, &name, (64, 64), rgba) {
+        let name = ICON_SLOT_SPRITES.get(slot).map_or("", String::as_str);
+        if slots[slot].as_deref() != Some(s.dir.as_path()) && gui.write_sprite(q, name, (64, 64), rgba) {
             slots[slot] = Some(s.dir.clone());
         }
         if slots[slot].as_deref() == Some(s.dir.as_path()) {
             icon = name;
         }
     }
-    gui.sprite(&icon, spot.x as f32, spot.y as f32, 32.0, 32.0, 0xffff_ffff);
+    gui.sprite(icon, spot.x as f32, spot.y as f32, 32.0, 32.0, 0xffff_ffff);
 }
+
+/// Atlas sprites reserved for the world icons, by slot (named once, not per row and frame).
+static ICON_SLOT_SPRITES: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+    (0..rc_assets::gui::SERVER_ICON_SLOTS).map(|slot| format!("dyn/server_icon/{slot}")).collect()
+});
 
 /// Hovered row: veil over the icon and the pictogram of what "Play" does there (highlighted under
 /// the mouse); the icon's tooltip when the mouse is on it.
