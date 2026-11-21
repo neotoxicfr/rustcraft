@@ -371,6 +371,9 @@ impl App {
             }
             Event::Died { entity, message } if entity == self.player_id => self.open_death(message.map(|m| *m)),
             Event::ActionBar(c) => self.chat.action_bar(*c),
+            // Light engine check (`tools/testmap/lighting.sh`): the server's light stays out of the
+            // grid, so `RUSTCRAFT_LIGHTDUMP` writes the light our engine computed alone.
+            Event::LightUpdate { .. } if rc_data::env_flag!("RUSTCRAFT_LIGHTLOCAL") => {}
             Event::LightUpdate { x, z, light } => {
                 // Check of the client engine: differences between our light and the server's.
                 if rc_data::env_flag!("RUSTCRAFT_LIGHTCHECK")
