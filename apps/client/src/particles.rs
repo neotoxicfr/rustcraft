@@ -3296,9 +3296,9 @@ impl Particles {
         usize::try_from(id).ok().and_then(|i| self.by_id.get(i)).copied().flatten()
     }
 
-    /// Sounds requested by the particles since the last call.
-    pub fn take_sounds(&mut self) -> Vec<PSound> {
-        std::mem::take(&mut self.sounds)
+    /// Sounds requested by the particles since the last call, in order; the buffer keeps its room.
+    pub fn take_sounds(&mut self) -> std::vec::Drain<'_, PSound> {
+        self.sounds.drain(..)
     }
 
     #[allow(dead_code)]
@@ -5364,5 +5364,19 @@ pub(crate) mod tests {
         assert_eq!(p.quads[0].start, [8.5, 1.0, 0.5], "followed once admitted");
         p.tick(&w, [0.0; 3]);
         assert!(p.quads[0].pos[0] > 0.5, "flies to the entity: {:?}", p.quads[0].pos);
+    }
+
+    /// The particles' sounds are taken in their order, and the buffer keeps its room for the next
+    /// tick (before, it was handed over and allocated again).
+    #[test]
+    fn particle_sounds_are_taken_in_order_and_the_buffer_kept() {
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        for name in ["a", "b", "c"] {
+            p.sounds.push(PSound::at(name, [0.0; 3], rc_audio::Category::Block, 1.0, 1.0));
+        }
+        let names: Vec<&str> = p.take_sounds().map(|s| s.name).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+        assert!(p.sounds.is_empty() && p.sounds.capacity() >= 3);
     }
 }
