@@ -106,20 +106,50 @@ impl Drop for PackFolder {
 }
 
 /// Copies the content of `from` into `to` (created), sub-folders included; a symbolic link is not
-/// followed (the game only follows allowed ones, none by default).
+/// followed (the game only follows allowed ones, none by default). A `to` that is `from` or lies
+/// inside it (the pack folder dropped on its own screen) is refused before anything is created:
+/// the copy would read its own output, one level deeper each time.
 pub(crate) fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    if within(to, from) {
+        return Err(into_itself());
+    }
+    copy_tree(from, to)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let kind = e.file_type()?;
         let target = to.join(e.file_name());
         if kind.is_dir() {
-            copy_folder(&e.path(), &target)?;
+            copy_tree(&e.path(), &target)?;
         } else if kind.is_file() {
             std::fs::copy(e.path(), target)?;
         }
     }
     Ok(())
+}
+
+fn into_itself() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, "the destination is the source or lies inside it")
+}
+
+/// `path` is `dir` or lies inside it, links and `..` resolved; the end of `path` that does not
+/// exist yet is taken as written.
+fn within(path: &Path, dir: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else { return false };
+    let mut base = path;
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(mut resolved) = base.canonicalize() {
+            resolved.extend(tail.iter().rev());
+            return resolved.starts_with(&dir);
+        }
+        let (Some(parent), Some(name)) = (base.parent(), base.file_name()) else { return false };
+        tail.push(name);
+        base = parent;
+    }
 }
 
 /// `file/…` ids of the packs a data pack folder holds.
@@ -1063,17 +1093,17 @@ impl CreateWorld {
     }
 
     fn sub_input(&mut self, gui: &Gui, i: &In<'_>) -> Vec<Msg> {
-        let data = self.data.clone();
-        let biomes = creation_data(&data).map(|c| c.biomes.clone()).unwrap_or_default();
-        let presets = creation_data(&data).map(|c| c.flat_presets.clone()).unwrap_or_default();
+        let creation = creation_data(&self.data);
+        let biomes = creation.as_deref().map_or(&[][..], |c| &c.biomes[..]);
+        let presets = creation.as_deref().map_or(&[][..], |c| &c.flat_presets[..]);
         let Some(top) = self.sub.last_mut() else { return Vec::new() };
         let step = match top {
             Sub::Rules(r) => r.input(gui, i),
             Sub::Experiments(e) => e.input(gui, i),
             Sub::Packs(p) => p.input(gui, i),
             Sub::Flat(f) => f.input(gui, i),
-            Sub::Presets(p) => p.input(gui, i, &biomes, &presets),
-            Sub::Buffet(b) => b.input(gui, i, &biomes),
+            Sub::Presets(p) => p.input(gui, i, biomes, presets),
+            Sub::Buffet(b) => b.input(gui, i, biomes),
             Sub::Confirm(c, _) => {
                 let (ev, escape) = feed(&mut c.panel, i);
                 if ev.contains(&Event::Press(1)) {
@@ -1143,12 +1173,12 @@ impl CreateWorld {
             Some(Sub::Packs(p)) => return p.draw(gui, q, o, mouse, time),
             Some(Sub::Flat(f)) => return f.draw(gui, q, o, mouse, time),
             Some(Sub::Presets(p)) => {
-                let presets = creation_data(&data).map(|c| c.flat_presets.clone()).unwrap_or_default();
-                return p.draw(gui, q, o, mouse, time, &presets);
+                let c = creation_data(&data);
+                return p.draw(gui, q, o, mouse, time, c.as_deref().map_or(&[][..], |c| &c.flat_presets[..]));
             }
             Some(Sub::Buffet(b)) => {
-                let biomes = creation_data(&data).map(|c| c.biomes.clone()).unwrap_or_default();
-                return b.draw(gui, q, o, mouse, time, &biomes);
+                let c = creation_data(&data);
+                return b.draw(gui, q, o, mouse, time, c.as_deref().map_or(&[][..], |c| &c.biomes[..]));
             }
             Some(Sub::Confirm(c, _)) => return c.draw(gui, q, o, mouse, time),
             Some(Sub::ExpConfirm(e)) => return e.draw(gui, q, o, mouse, time),
@@ -1627,10 +1657,14 @@ const P_HEADER: i32 = 49;
 const P_FOOTER: i32 = 33;
 const P_W: i32 = 200;
 const P_ENTRY: i32 = 36;
+/// Height of the list title row, scrolled with the entries.
+const P_TITLE: i32 = 13;
 
 struct PackSelect {
     panel: Panel,
     size: (i32, i32),
+    /// Scrolling of the available and selected lists (wheel: half an entry per notch).
+    scroll: [f32; 2],
     selected: Vec<String>,
     /// The creation's pack folder and the packs it holds, read again every second (the player may
     /// change it from the opened folder) and after a drop.
@@ -1649,6 +1683,7 @@ impl PackSelect {
         let mut s = PackSelect {
             panel: Panel::default(),
             size: (-1, -1),
+            scroll: [0.0; 2],
             selected: packs.to_vec(),
             folder,
             folder_packs: Vec::new(),
@@ -1693,10 +1728,12 @@ impl PackSelect {
         let Some(folder) = self.folder.clone() else { return };
         for f in files {
             let Some(name) = f.file_name() else { continue };
+            let target = folder.join(name);
             let copied = if f.is_dir() {
-                copy_folder(f, &folder.join(name))
+                copy_folder(f, &target)
             } else if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-                std::fs::copy(f, folder.join(name)).map(|_| ())
+                // A zip dragged out of the pack folder itself: copying it onto itself would empty it.
+                if within(&target, f) { Err(into_itself()) } else { std::fs::copy(f, &target).map(|_| ()) }
             } else {
                 continue;
             };
@@ -1711,8 +1748,39 @@ impl PackSelect {
         if right { self.size.0 / 2 + 15 } else { self.size.0 / 2 - 15 - P_W }
     }
 
-    fn entry_y(i: usize) -> i32 {
-        P_HEADER + 4 + 13 + i as i32 * P_ENTRY + 2
+    /// Top of entry `i` (its icon) on screen, the list's scrolling applied.
+    fn entry_y(&self, right: bool, i: usize) -> i32 {
+        P_HEADER + 4 + P_TITLE - self.scroll[usize::from(right)] as i32 + i as i32 * P_ENTRY + 2
+    }
+
+    /// Bottom of the lists (top of the footer).
+    fn list_bottom(&self) -> i32 {
+        self.size.1 - P_FOOTER
+    }
+
+    fn max_scroll(&self, n: usize) -> f32 {
+        (4 + P_TITLE + n as i32 * P_ENTRY + 4 - (self.list_bottom() - P_HEADER)).max(0) as f32
+    }
+
+    fn len(&self, right: bool) -> usize {
+        if right { self.selected.len() } else { self.available().len() }
+    }
+
+    /// Wheel over a list: it scrolls by half an entry per notch, within its content.
+    fn wheel(&mut self, m: (f32, f32), dy: f64) -> bool {
+        if m.1 < P_HEADER as f32 || m.1 >= self.list_bottom() as f32 {
+            return false;
+        }
+        for right in [false, true] {
+            let x = self.list_x(right) as f32;
+            if m.0 >= x && m.0 < x + P_W as f32 {
+                let k = usize::from(right);
+                let max = self.max_scroll(self.len(right));
+                self.scroll[k] = ((f64::from(self.scroll[k]) - dy * f64::from(P_ENTRY) / 2.0) as f32).clamp(0.0, max);
+                return true;
+            }
+        }
+        false
     }
 
     fn layout(&mut self, gui: &Gui) {
@@ -1732,16 +1800,18 @@ impl PackSelect {
         self.panel.keyboard = keyboard;
     }
 
-    /// Pack under the mouse: (selected?, rank).
+    /// Pack under the mouse: (selected?, rank); only within the lists' visible area.
     fn hit(&self, m: (f32, f32)) -> Option<(bool, usize)> {
+        if m.1 < P_HEADER as f32 || m.1 >= self.list_bottom() as f32 {
+            return None;
+        }
         for right in [false, true] {
             let x = self.list_x(right) as f32;
             if m.0 < x || m.0 >= x + P_W as f32 {
                 continue;
             }
-            let n = if right { self.selected.len() } else { self.available().len() };
-            for i in 0..n {
-                let y = PackSelect::entry_y(i) as f32;
+            for i in 0..self.len(right) {
+                let y = self.entry_y(right, i) as f32;
                 if m.1 >= y - 2.0 && m.1 < y + 34.0 {
                     return Some((right, i));
                 }
@@ -1762,6 +1832,11 @@ impl PackSelect {
             } else if escape || ev.contains(&Event::Press(DROP_NO)) {
                 self.drop_confirm = None;
             }
+            return SubOut::None;
+        }
+        if let In::Wheel(m, dy) = i
+            && self.wheel(*m, *dy)
+        {
             return SubOut::None;
         }
         if let In::Press(m, 0, _) = i
@@ -1810,30 +1885,35 @@ impl PackSelect {
         let f = |v: i32| v as f32;
         widgets::centered(gui, q, &chars(&t(gui, "dataPack.title")), w / 2, 4, 0xffff_ffff);
         widgets::centered(gui, q, &chars(&t(gui, "pack.dropInfo")), w / 2, 17, 0xffaa_aaaa);
-        let hover = mouse.and_then(|m| self.hit(m));
+        let bottom = self.list_bottom();
         for right in [false, true] {
             let x = self.list_x(right);
-            gui.sprite_tiled(
-                "bg/menu_list_background",
-                f(x),
-                f(P_HEADER),
-                f(x + P_W),
-                f(h - P_FOOTER),
-                32.0,
-                32.0,
-                0.0,
-                0.0,
-            );
+            let k = usize::from(right);
+            let ids = if right { self.selected.clone() } else { self.available() };
+            // The content may have shrunk (a pack moved to the other list).
+            let max = self.max_scroll(ids.len());
+            self.scroll[k] = self.scroll[k].clamp(0.0, max);
+            let hover = mouse.and_then(|m| self.hit(m));
+            // Background pattern anchored at the list's bottom right and moving with the content.
+            let (fx0, fx1) = (f(x), f(x + P_W));
+            let scrolled = f(bottom) + self.scroll[k].floor();
+            gui.sprite_tiled("bg/menu_list_background", fx0, f(P_HEADER), fx1, f(bottom), 32.0, 32.0, fx1, scrolled);
+            gui.set_clip(Some([fx0, f(P_HEADER), fx1, f(bottom)]));
             let key = if right { "pack.selected.title" } else { "pack.available.title" };
             let mut tc = chars(&t(gui, key));
             for c in &mut tc {
                 c.style.bold = true;
                 c.style.underlined = true;
             }
-            widgets::centered(gui, q, &tc, x + P_W / 2, P_HEADER + 4 + 2 + 1, 0xffff_ffff);
-            let ids = if right { self.selected.clone() } else { self.available() };
+            let ty = P_HEADER + 4 - self.scroll[k] as i32 + (P_TITLE - 9) / 2 + 1;
+            widgets::centered(gui, q, &tc, x + P_W / 2, ty, 0xffff_ffff);
+            // Text narrower by the scrollbar when there is one, like the game.
+            let text_w = if max > 0.0 { 157 - 6 } else { 157 };
             for (i, id) in ids.iter().enumerate() {
-                let (cx, cy) = (x + 2, PackSelect::entry_y(i));
+                let (cx, cy) = (x + 2, self.entry_y(right, i));
+                if cy + P_ENTRY < P_HEADER || cy - 2 > bottom {
+                    continue;
+                }
                 gui.sprite("tex/misc/unknown_pack", f(cx), f(cy), 32.0, 32.0, 0xffff_ffff);
                 let hovered = hover == Some((right, i));
                 if hovered && !(right && id == "vanilla") {
@@ -1858,14 +1938,24 @@ impl PackSelect {
                         chars(&t(gui, &format!("dataPack.{id}.description"))),
                     ),
                 };
-                let title = crate::world_list::clamp_text(gui, &name, 157);
+                let title = crate::world_list::clamp_text(gui, &name, text_w);
                 gui.text(q, &title, f(cx + 34), f(cy + 1), 0xffff_ffff, true, 0);
                 if FEATURE_PACKS.contains(&id.as_str()) {
                     desc = colored(&t(gui, &format!("dataPack.{id}.description")), 0x80_8080);
                 }
-                for (j, l) in rc_text::wrap(gui, &desc, 157.0).iter().take(2).enumerate() {
+                for (j, l) in rc_text::wrap(gui, &desc, f(text_w)).iter().take(2).enumerate() {
                     gui.text(q, l, f(cx + 34), f(cy + 12 + 9 * j as i32), 0xff80_8080, true, 0);
                 }
+            }
+            gui.set_clip(None);
+            if max > 0.0 {
+                let lh = bottom - P_HEADER;
+                let content = (lh + max as i32).max(1);
+                let bar_h = (lh * lh / content).clamp(32, (lh - 8).max(32));
+                let bx = f(x + P_W - 6);
+                gui.sprite("widget/scroller_background", bx, f(P_HEADER), 6.0, f(lh), 0xffff_ffff);
+                let by = P_HEADER + (self.scroll[k] * (lh - bar_h) as f32 / max) as i32;
+                gui.sprite("widget/scroller", bx, f(by), 6.0, f(bar_h), 0xffff_ffff);
             }
         }
         gui.sprite_tiled("bg/header_separator", 0.0, f(P_HEADER - 2), f(w), f(P_HEADER), 32.0, 2.0, 0.0, 0.0);
@@ -2494,6 +2584,51 @@ mod tests {
         // A screen closed without creating removes its folder.
         drop(PackFolder(Some(folder.clone())));
         assert!(!folder.exists());
+    }
+
+    /// The pack folder dropped on its own screen (its copy would land inside it), or a pack dragged
+    /// out of it (copied onto itself): refused before anything is written; elsewhere it copies.
+    #[test]
+    fn dropped_pack_folder_is_not_copied_into_itself() {
+        let root = rc_testdata::scratch(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-drop-itself"));
+        let folder = root.join("mcworld-test");
+        data_pack(&folder, "alpha");
+        std::fs::write(folder.join("extra.zip"), b"zip").unwrap();
+        let mut s = PackSelect::new(&["vanilla".into()], Some(folder.clone()));
+        s.copy_dropped(&[folder.clone(), folder.join("alpha"), folder.join("extra.zip")]);
+        assert!(!folder.join("mcworld-test").exists(), "no copy inside the source");
+        assert!(folder.join("alpha").join("pack.mcmeta").is_file());
+        assert_eq!(std::fs::read(folder.join("extra.zip")).unwrap(), b"zip", "not emptied");
+        assert!(copy_folder(&folder, &folder.join("inner").join("deeper")).is_err());
+        assert!(!folder.join("inner").exists());
+        copy_folder(&folder, &root.join("elsewhere")).unwrap();
+        assert!(root.join("elsewhere").join("alpha").join("pack.mcmeta").is_file());
+    }
+
+    /// Lists longer than the window scroll with the wheel (half an entry per notch, within the
+    /// content): an entry below the window comes into reach, the header and footer hit nothing.
+    #[test]
+    fn long_pack_lists_scroll() {
+        let ids: Vec<String> = (0..20).map(|i| format!("file/p{i:02}")).collect();
+        let mut s = PackSelect::new(&ids, None);
+        s.size = (854, 480);
+        let x = s.list_x(true) as f32 + 100.0;
+        let y = 400.0;
+        let first = s.hit((x, y)).expect("an entry under the mouse").1;
+        assert!(s.hit((x, 470.0)).is_none(), "footer");
+        assert!(s.hit((x, 40.0)).is_none(), "header");
+        assert!(s.wheel((x, y), -1.0));
+        assert_eq!(s.scroll[1], 18.0);
+        for _ in 0..100 {
+            s.wheel((x, y), -1.0);
+        }
+        // 20 entries: 4 + 13 + 20 × 36 + 4 = 741 of content in 398 of list.
+        assert_eq!(s.scroll[1], 343.0);
+        let last = s.hit((x, y)).expect("an entry under the mouse").1;
+        assert!(last > first && last >= 15, "{first} then {last}");
+        assert_eq!(s.hit((x, 430.0)).map(|h| h.1), Some(19), "last entry reachable");
+        assert_eq!(s.scroll[0], 0.0, "the other list did not move");
+        assert!(!s.wheel((10.0, y), -1.0), "outside the lists");
     }
 
     /// Re-creation: the original world's packs fill the screen's folder; none: no folder made.
