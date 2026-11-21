@@ -177,6 +177,21 @@ fn hoglin_walk_value_sees_the_repellent_during_its_brain_tick() {
     assert_eq!(walk_target_value(&p.s, &m, [20, -60, 20]), Some(0.0));
 }
 
+/// A hoglin fed a crimson fungus falls in love and becomes persistent, like any interaction that
+/// uses the item (before: in love, still able to despawn).
+#[test]
+fn hoglin_fed_crimson_fungus_becomes_persistent() {
+    let (mut p, _dir) = new_world("pig-feed");
+    let id = spawn(&mut p, Kind::Hoglin, [2.5, -60.0, 0.5]);
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(Stack { id: "minecraft:crimson_fungus".into(), count: 2, components: None });
+    assert!(p.s.player_interact(id, 0), "feeding refused");
+    let h = p.s.mob_ref(id).expect("hoglin");
+    assert!(h.in_love > 0, "not in love");
+    assert!(h.persistent, "fed hoglin not persistent");
+    assert_eq!(p.s.slots[slot].as_ref().map(|s| s.count), Some(1), "fungus not used");
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.

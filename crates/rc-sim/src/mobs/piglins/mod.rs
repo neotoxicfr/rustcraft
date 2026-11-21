@@ -854,11 +854,16 @@ impl Server {
                 if pacified && self.item_tag(item, "minecraft:hoglin_food") && m.age == 0 {
                     return Some(false);
                 }
-                let r = self.bz_animal_interact(m, slot, item);
-                if r == Some(true) {
+                // Then the common animal feeding (its food tag, love or growth): any interaction
+                // that uses the item makes the hoglin persistent.
+                let used = match self.bz_animal_interact(m, slot, item) {
+                    Some(r) => r,
+                    None => self.animal_food_interact(m, slot, item),
+                };
+                if used {
                     m.persistent = true;
                 }
-                r
+                Some(used)
             }
             _ => None,
         }
