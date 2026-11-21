@@ -844,8 +844,9 @@ impl Server {
         if !self.player_ready() {
             return;
         }
-        self.ensure_around(pos);
         let mut m = self.mining.unwrap_or_default();
+        // Reach first, like the game: a far position never makes the server read or generate
+        // the columns around it.
         if !self.in_reach(pos) {
             if m.active && action == 2 {
                 self.abort_destroy(&mut m, pos);
@@ -853,6 +854,7 @@ impl Server {
             }
             return;
         }
+        self.ensure_around(pos);
         if !self.in_height(pos[1]) {
             self.send_block(pos);
             return;
@@ -1047,11 +1049,12 @@ impl Server {
             return;
         }
         let face = face as usize;
-        self.ensure_around(pos);
-        // Point hit within 1.0000001 of the block's center on each axis.
+        // Point hit within 1.0000001 of the block's center on each axis. Checked before any
+        // column is loaded, like the game.
         if !self.in_reach(pos) || at.iter().any(|v| (f64::from(*v) - 0.5).abs() >= 1.000_000_1) {
             return;
         }
+        self.ensure_around(pos);
         let d = FACES[face];
         let neighbor = [pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]];
         // Aimed cell out of height: message only.
@@ -1489,9 +1492,18 @@ impl Server {
         if self.relight.is_empty() {
             return;
         }
-        let relight = std::mem::take(&mut self.relight);
-        let relight_sky = std::mem::take(&mut self.relight_sky);
+        let mut relight = std::mem::take(&mut self.relight);
+        let mut relight_sky = std::mem::take(&mut self.relight_sky);
         self.relight_flush(&relight, &relight_sky);
+        // The emptied lists are put back: their capacity serves the next changes.
+        relight.clear();
+        relight_sky.clear();
+        if self.relight.is_empty() {
+            self.relight = relight;
+        }
+        if self.relight_sky.is_empty() {
+            self.relight_sky = relight_sky;
+        }
     }
 
     /// `light_update` of a column, sent with the next broadcast of the changed blocks. A parked
@@ -1551,17 +1563,28 @@ impl Server {
         if self.changed.is_empty() {
             return;
         }
-        let changed = std::mem::take(&mut self.changed);
+        let mut changed = std::mem::take(&mut self.changed);
         let min_section = self.dim.height.min_y >> 4;
-        let mut by_section: BTreeMap<(i32, i32, i32), Vec<[i32; 3]>> = BTreeMap::new();
-        for p in changed {
-            let v = by_section.entry((p[0] >> 4, p[1] >> 4, p[2] >> 4)).or_default();
-            if !v.contains(&p) {
-                v.push(p);
+        // Grouped by section in place, sections in increasing order, each block once in the
+        // order of its first change: the stable sort keeps that order within a section, and the
+        // list keeps its capacity for the next tick.
+        let section = |p: &[i32; 3]| (p[0] >> 4, p[1] >> 4, p[2] >> 4);
+        changed.sort_by_key(section);
+        let (mut kept, mut start) = (0, 0);
+        for i in 0..changed.len() {
+            let p = changed[i];
+            if kept > start && section(&changed[start]) != section(&p) {
+                start = kept;
+            }
+            if !changed[start..kept].contains(&p) {
+                changed[kept] = p;
+                kept += 1;
             }
         }
+        changed.truncate(kept);
         let ahead_of_light = self.sections_ahead_of_light();
-        for ((sx, sy, sz), list) in by_section {
+        for list in changed.chunk_by(|a, b| section(a) == section(b)) {
+            let (sx, sy, sz) = section(&list[0]);
             if !self.sent.contains(&(sx, sz)) || sy < min_section {
                 continue;
             }
@@ -1583,7 +1606,7 @@ impl Server {
             // Every block entity kind with an update tag (the block table's `update_tag`, see
             // blocks/block_entity_updates.rs): its tag follows the block's state, like the
             // game's broadcast. A change only marks the block, so the tag goes once.
-            for &p in &list {
+            for &p in list {
                 let Some(s) = self.state_at(p) else { continue };
                 if let Some(nbt) = self.be_update_tag(p, s)
                     && let Some(kind) = self.be_type_index(p)
@@ -1591,6 +1614,10 @@ impl Server {
                     let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
                 }
             }
+        }
+        changed.clear();
+        if self.changed.is_empty() {
+            self.changed = changed;
         }
     }
 }
@@ -1648,6 +1675,89 @@ mod tests {
             }
         }
         assert_eq!(got, want);
+    }
+
+    /// A mining action or a use on a block out of reach is refused before any column is read:
+    /// a client sending far positions makes the server load or generate nothing there (it did
+    /// read the nine columns around each position first).
+    #[test]
+    fn out_of_reach_actions_load_no_column() {
+        let (mut p, _dir) = flat_probe("far-actions");
+        p.s.pos = [0.5, -60.0, 0.5];
+        p.s.loaded = true;
+        p.s.game_mode = 0;
+        let far = [100_000, -60, 100_000];
+        let column = (far[0] >> 4, far[2] >> 4);
+        for (seq, action) in (1..).zip([0, 1, 2, 3]) {
+            p.s.on_action(action, far, 1, seq);
+        }
+        p.s.on_use_item_on(0, far, 1, [0.5, 1.0, 0.5], false, 9);
+        assert!(!p.s.chunks.contains_key(&column), "far column loaded by an out-of-reach action");
+    }
+
+    /// A new flat world (seed 0, no structures) opened by a probe.
+    fn flat_probe(tag: &str) -> (crate::blocks::probe::Probe, std::path::PathBuf) {
+        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-play-{tag}-{}", std::process::id())));
+        let mut w = crate::newworld::NewWorld::new(tag);
+        w.preset = crate::newworld::Preset::Flat;
+        w.seed = 0;
+        w.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+        (crate::blocks::probe::Probe::open(&dir, data), dir)
+    }
+
+    /// The broadcast groups the changed blocks by section, sections in increasing order, each
+    /// block once in the order of its first change: one block goes alone, several together.
+    #[test]
+    fn changed_blocks_grouped_by_section_in_first_change_order() {
+        use rc_client::Event;
+        let (mut p, _dir) = flat_probe("broadcast-groups");
+        p.run("setblock 1 -60 1 minecraft:stone\nsetblock 0 -40 0 minecraft:stone\n");
+        p.s.flush_block_changes();
+        p.s.sent.insert((0, 0));
+        let _ = p.take_events();
+        let (a, b, c, d) = ([3, -60, 1], [1, -60, 2], [0, -40, 0], [2, -60, 1]);
+        p.s.changed.extend([c, a, b, a, d, b, c]);
+        p.s.broadcast_changed_blocks();
+        let local = |q: [i32; 3]| rc_world::block_index((q[0] & 15) as usize, (q[1] & 15) as usize, (q[2] & 15) as usize) as u16;
+        let got: Vec<Event> = p
+            .take_events()
+            .into_iter()
+            .filter(|e| matches!(e, Event::SectionUpdate { .. } | Event::BlockUpdate { .. }))
+            .collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+        match &got[0] {
+            Event::SectionUpdate { section, changes } => {
+                assert_eq!(*section, [0, -4, 0]);
+                assert_eq!(changes.iter().map(|c| c.0).collect::<Vec<_>>(), [local(a), local(b), local(d)]);
+            }
+            e => panic!("first: {e:?}"),
+        }
+        assert!(matches!(&got[1], Event::BlockUpdate { pos, .. } if [pos.x, pos.y, pos.z] == c), "second: {:?}", got[1]);
+    }
+
+    /// Steady state, grouping the changed blocks allocates nothing: the list sorted in place
+    /// keeps its capacity from one tick to the next (a map of lists was built every tick).
+    #[test]
+    fn broadcast_of_changed_blocks_allocates_nothing_once_grown() {
+        let (mut p, _dir) = flat_probe("broadcast-alloc");
+        p.s.flush_block_changes();
+        for round in 0..3 {
+            // Columns the client does not track: nothing is sent, only the grouping runs.
+            for i in 0..64 {
+                let q = [50_000 + (i % 4) * 16, -60 + i, 50_000];
+                p.s.changed.push(q);
+                p.s.changed.push(q);
+            }
+            let before = crate::test_alloc::allocations();
+            p.s.broadcast_changed_blocks();
+            let n = crate::test_alloc::allocations() - before;
+            assert!(p.s.changed.is_empty());
+            if round > 0 {
+                assert_eq!(n, 0, "round {round}: {n} allocations");
+            }
+        }
     }
 }
 
