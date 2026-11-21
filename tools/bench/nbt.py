@@ -26,7 +26,22 @@ class _R:
         return struct.unpack(fmt, self.take(n))[0]
 
     def string(self):
-        return self.take(self.un(">H")).decode("utf-8", "replace")
+        return _decode(self.take(self.un(">H")))
+
+
+# Strings are in Java's modified UTF-8: NUL as C0 80, a character beyond U+FFFF as its two
+# UTF-16 halves of three bytes each. Plain UTF-8 would garble such a name when read, and write
+# four-byte sequences the game refuses.
+def _decode(b):
+    s = b.replace(b"\xc0\x80", b"\0").decode("utf-8", "surrogatepass")
+    return s.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+
+
+def _encode_str(s):
+    halves = s.encode("utf-16-le", "surrogatepass")
+    units = "".join(map(chr, struct.unpack(f"<{len(halves) // 2}H", halves)))
+    b = units.encode("utf-8", "surrogatepass").replace(b"\0", b"\xc0\x80")
+    return struct.pack(">H", len(b)) + b
 
 
 def _payload(r, t):
@@ -79,8 +94,7 @@ def _put(out, t, v):
     if t in _FMT:
         out += struct.pack(_FMT[t], v[1])
     elif t == STRING:
-        b = v[1].encode("utf-8")
-        out += struct.pack(">H", len(b)) + b
+        out += _encode_str(v[1])
     elif t == BYTES:
         out += struct.pack(">i", len(v[1])) + bytes(v[1])
     elif t == INTS:
@@ -95,9 +109,7 @@ def _put(out, t, v):
     elif t == COMPOUND:
         for k, c in v.items():
             ct = _type(c)
-            out += struct.pack(">b", ct)
-            b = k.encode("utf-8")
-            out += struct.pack(">H", len(b)) + b
+            out += struct.pack(">b", ct) + _encode_str(k)
             _put(out, ct, c)
         out += b"\0"
 
