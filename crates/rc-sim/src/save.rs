@@ -75,12 +75,17 @@ impl Job {
 pub(crate) struct Writer {
     tx: Option<crossbeam_channel::Sender<Vec<Job>>>,
     thread: Option<JoinHandle<()>>,
+    /// The write thread could not be started: the batches are written here, on the sending
+    /// thread, in the same order (never dropped).
+    inline: Option<std::sync::Mutex<WriteThread>>,
 }
 
 #[cfg(test)]
 thread_local! {
     /// Tests: latency (ms) added before each batch by the writer created from this thread.
     pub(crate) static TEST_WRITER_DELAY_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tests: the writer created from this thread behaves as if its thread could not be started.
+    pub(crate) static TEST_WRITER_NO_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Latency injected before each write batch (`RUSTCRAFT_TEST_WRITER_DELAY_MS`, read once;
@@ -102,26 +107,42 @@ impl Writer {
     pub(crate) fn with_plan(plan: WriterPlan) -> Writer {
         let (tx, rx) = crossbeam_channel::unbounded::<Vec<Job>>();
         let delay = writer_delay();
-        let thread = std::thread::Builder::new()
-            .name("solo-write".into())
-            .spawn(move || {
-                let mut state = WriteThread::new(plan);
-                for jobs in rx {
-                    if !delay.is_zero() {
-                        std::thread::sleep(delay);
-                    }
-                    state.run_batch(jobs);
+        let run = move || {
+            let mut state = WriteThread::new(plan);
+            for jobs in rx {
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
                 }
-                // Closing: regions padded and forced to disk.
-                state.finish();
-            })
-            .ok();
-        Writer { tx: Some(tx), thread }
+                state.run_batch(jobs);
+            }
+            // Closing: regions padded and forced to disk.
+            state.finish();
+        };
+        let builder = std::thread::Builder::new().name("solo-write".into());
+        #[cfg(test)]
+        let spawned = if TEST_WRITER_NO_THREAD.get() {
+            drop(run);
+            Err(std::io::Error::other("test: thread refused"))
+        } else {
+            builder.spawn(run)
+        };
+        #[cfg(not(test))]
+        let spawned = builder.spawn(run);
+        match spawned {
+            Ok(thread) => Writer { tx: Some(tx), thread: Some(thread), inline: None },
+            Err(e) => {
+                // The receiver went with the closure: a send would be lost. Written here instead.
+                eprintln!("singleplayer: write thread not started ({e}), saves written on the server thread");
+                Writer { tx: None, thread: None, inline: Some(std::sync::Mutex::new(WriteThread::new(plan))) }
+            }
+        }
     }
 
     pub(crate) fn send(&self, jobs: Vec<Job>) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(jobs);
+        } else if let Some(state) = &self.inline {
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).run_batch(jobs);
         }
     }
 
@@ -143,6 +164,9 @@ impl Drop for Writer {
         self.tx = None;
         if let Some(t) = self.thread.take() {
             let _ = t.join();
+        }
+        if let Some(state) = self.inline.take() {
+            state.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).finish();
         }
     }
 }
@@ -378,18 +402,24 @@ impl Server {
         // Proto-chunks of the generator not yet written: in the queue before everything else.
         self.flush_gen(wait);
         phases.lap("generator");
+        // Snapshots taken in the same order as before; the players' files are queued first, like
+        // the game, which writes them before any world file: a stop during the save never leaves
+        // on disk items thrown to the ground (entities) still in the old inventory.
+        let mut players = Vec::new();
         let mut jobs = Vec::new();
         self.life_save_jobs(&mut jobs); // S2: furnaces, random sequences, weather
         self.commands_save_jobs(&mut jobs); // S5: rules, scores, storage, forced chunks
         jobs.extend(self.cmd.scheduled.save_job(&self.world)); // `/schedule` entries
         self.maps_save_jobs(&mut jobs); // S8: maps
-        self.progress_save_jobs(&mut jobs); // S9: advancements, statistics (including "time since rest")
-        self.lan_save_jobs(&mut jobs); // S9: LAN players
+        self.progress_save_jobs(&mut players); // S9: advancements, statistics (including "time since rest")
+        self.lan_save_jobs(&mut players); // S9: LAN players
         self.raids_save_jobs(&mut jobs); // F07: raids.dat
         self.end_save_jobs(&mut jobs); // F15: dragon fight
         phases.lap("data files");
         let player_path = self.pdata.path.clone();
-        jobs.push(Job::Dat { path: player_path, nbt: nbtio::encode_root(&self.player_nbt()), backup: true });
+        players.insert(0, Job::Dat { path: player_path, nbt: nbtio::encode_root(&self.player_nbt()), backup: true });
+        players.append(&mut jobs);
+        let mut jobs = players;
         phases.lap("player");
         let mut written = self.chunk_jobs(&mut jobs);
         phases.lap("chunks");
@@ -597,5 +627,46 @@ mod writer_tests {
         w.send(vec![Job::Ack(n.clone(), 7)]);
         drop(w);
         assert_eq!(n.load(std::sync::atomic::Ordering::Acquire), 7, "writes still in progress after the drop");
+    }
+
+    /// Write thread impossible to start: each batch is written on the sending thread, in its
+    /// order, instead of going to a channel nobody reads (every save was silently lost, its
+    /// chunks already counted as saved).
+    #[test]
+    fn writes_on_the_sending_thread_when_the_thread_cannot_start() {
+        TEST_WRITER_NO_THREAD.with(|t| t.set(true));
+        let w = Writer::new();
+        TEST_WRITER_NO_THREAD.with(|t| t.set(false));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-writer-inline-{}", std::process::id())));
+        let path = dir.join("one.dat");
+        let n = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let nbt = nbtio::encode_root(&Nbt::Compound(vec![("a".into(), Nbt::Int(1))]));
+        w.send(vec![Job::Dat { path: path.clone(), nbt, backup: false }, Job::Ack(n.clone(), 3)]);
+        assert!(path.is_file(), "file not written by the send");
+        assert_eq!(n.load(std::sync::atomic::Ordering::Acquire), 3, "acknowledgement not given");
+        assert_eq!(w.queued(), 0);
+        w.finish();
+    }
+
+    /// The players' files are queued before every world file, like the game: a ground item and
+    /// its thrower's inventory never land on disk in the wrong order (the entities went first).
+    #[test]
+    fn player_file_queued_before_the_entities() {
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-save-order-{}", std::process::id())));
+        let mut nw = crate::newworld::NewWorld::new("order");
+        nw.preset = crate::newworld::Preset::Flat;
+        nw.seed = 0;
+        nw.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &nw).expect("world creation");
+        let mut p = crate::blocks::probe::Probe::open(&dir, data);
+        p.run("summon minecraft:item 0.5 -60 0.5 {Item:{id:\"minecraft:diamond\",count:5}}\n");
+        let mut phases = SnapshotPhases::starting_at(Instant::now());
+        let (jobs, _) = p.s.save_jobs(false, true, &mut phases);
+        let player = p.s.pdata.path.clone();
+        let at = jobs.iter().position(|j| matches!(j, Job::Dat { path, .. } if *path == player));
+        let entities = jobs.iter().position(|j| matches!(j, Job::Chunk { path, .. } if path.components().any(|c| c.as_os_str() == "entities")));
+        let entities = entities.expect("no entity chunk saved");
+        assert_eq!(at, Some(0), "player file at {at:?}, entities at {entities}");
     }
 }
