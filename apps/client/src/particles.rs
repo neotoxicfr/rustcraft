@@ -3331,13 +3331,15 @@ impl Particles {
 
     /// World filter (§ 1.2) with or without "always visible".
     /// Vibration signals that follow an entity: target = feet + height; entity gone:
-    /// signal removed. Nothing to do without a signal of this kind (sweep skipped).
+    /// signal removed. Nothing to do without a signal of this kind (sweep skipped). Those still
+    /// waiting for admission count too: oriented at their creation, followed once admitted.
     pub fn track_vibrations(&mut self, pos_of: impl Fn(i32) -> Option<[f64; 3]>) {
         if !self.vib_tracking {
             return;
         }
         let mut any = false;
-        for p in self.quads.iter_mut().filter(|p| p.kind == K::Vibration && !p.removed) {
+        let signals = self.quads.iter_mut().chain(self.pending.iter_mut());
+        for p in signals.filter(|p| p.kind == K::Vibration && !p.removed) {
             let Some((id, dy)) = p.vib_target else { continue };
             any = true;
             match pos_of(id) {
@@ -5337,5 +5339,30 @@ pub(crate) mod tests {
             let at = (r[1] as usize * atlas.width as usize + r[0] as usize) * 4;
             assert_eq!(atlas.rgba[at], images[i].rgba[0], "sprite {i}");
         }
+    }
+
+    /// A vibration signal towards an entity, still waiting for admission when the packet's sweep
+    /// runs: oriented at once, then followed once admitted (before, that sweep saw no admitted
+    /// signal and stopped the following, so the signal never left its start).
+    #[test]
+    fn vibration_signal_follows_its_entity_from_the_waiting_queue() {
+        use rc_proto_v777::entity::VibDest;
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        let grid = ChunkGrid::new(2);
+        let phys = rc_physics::Tables::new(&data);
+        let w = TickWorld { grid: &grid, min_y: 0, height: 16, phys: &phys, player: None, scope: None };
+        let o = Options { vib: Some((VibDest::Entity { id: 7, y_offset: 1.0 }, 10)), ..Default::default() };
+        assert!(p.spawn(K::Vibration, &o, [0.5, 0.5, 0.5], [0.0; 3]));
+        let at = |x: f64| move |id: i32| (id == 7).then_some([x, 0.0, 0.5]);
+        p.track_vibrations(at(4.5));
+        assert_eq!(p.pending[0].start, [4.5, 1.0, 0.5], "oriented at its creation");
+        assert!((p.pending[0].roll + std::f32::consts::FRAC_PI_2).abs() < 1e-6, "heading towards the entity");
+        p.track_vibrations(at(4.5));
+        p.tick(&w, [0.0; 3]);
+        p.track_vibrations(at(8.5));
+        assert_eq!(p.quads[0].start, [8.5, 1.0, 0.5], "followed once admitted");
+        p.tick(&w, [0.0; 3]);
+        assert!(p.quads[0].pos[0] > 0.5, "flies to the entity: {:?}", p.quads[0].pos);
     }
 }
