@@ -883,7 +883,7 @@ mod tests {
         let all_but_osx = serde_json::json!([{ "action": "allow" }, { "action": "disallow", "os": { "name": "osx" } }]);
         assert!(rules_allow_on(Some(&all_but_osx), "linux") && !rules_allow_on(Some(&all_but_osx), "osx"));
         assert!(rules_allow_on(None, "linux"));
-        assert_eq!(launcher_os(), if cfg!(windows) { "windows" } else { std::env::consts::OS });
+        assert_eq!(launcher_os(), if cfg!(target_os = "macos") { "osx" } else { std::env::consts::OS });
     }
 
     #[test]
