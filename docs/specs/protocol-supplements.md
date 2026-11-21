@@ -225,7 +225,16 @@ Per-server preference (`servers.dat`: `acceptTextures` true = Enabled, false = D
 entry: "Prompt".
 
 On receiving a `push`:
-1. URL not `http`/`https` or malformed → immediate `5`, nothing else.
+1. URL not `http`/`https` or malformed → immediate `5`, nothing else. The game's parse is
+   lenient (measured on its Java runtime): blanks and control characters around the text and a
+   `url:` prefix are ignored; the scheme is the text before the first `:` met before any `/`, in
+   any case; fragment, query and path are never checked. Only the authority after `//` (not
+   `////`) can fail: a control character, `\` or DEL anywhere; with exactly one `@`, a bracket in
+   the user part; a host with a blank, control, ``"<>[\]^`{|}`` or a compatibility form of `?`,
+   `/`, `:`, `#`, `@`; a bracketed host that is not an IPv6 literal (optional non-empty `%` zone)
+   or is followed by anything but `:port`; a port that is not a signed integer ≥ -1. Two `@` or
+   more leave no host and pass. An empty host passes (`http://`, `http://?x`): the download fails
+   later instead.
 2. If preference ≠ Prompt **and** (pack not required **or** preference ≠ Disabled) → no prompt:
    - status "declined" → immediate `1`;
    - status "allowed" → pack added and immediate `3`.

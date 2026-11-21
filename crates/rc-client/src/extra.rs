@@ -134,10 +134,100 @@ pub(crate) fn common(
     }
 }
 
-/// Acceptable pack URL: http or https scheme and non-empty host.
+/// Pack URL the game accepts (`protocol-supplements.md` § 9). Its parse is lenient: blanks and
+/// control characters around the text and a `url:` prefix are ignored, the scheme (`http` or
+/// `https`, any case) is the text before the first `:` met before any `/`, and only the authority
+/// (after `//`) is checked. An empty host passes: `http://` or `http://?pack.zip` then fails at
+/// the download, not with an immediate "invalid URL".
 fn valid_url(url: &str) -> bool {
-    let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"));
-    rest.is_some_and(|r| !r.is_empty() && !r.starts_with('/') && !r.contains(char::is_whitespace))
+    let s = url.trim_matches(|c: char| c <= ' ');
+    let s = match s.get(..4) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("url:") => &s[4..],
+        _ => s,
+    };
+    if s.starts_with('#') {
+        return false;
+    }
+    let Some(colon) = s.find([':', '/']).filter(|&i| s.as_bytes()[i] == b':') else { return false };
+    let scheme = &s[..colon];
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    // Fragment, then query: never checked.
+    let rest = s[colon + 1..].split('#').next().unwrap_or_default();
+    let rest = rest.split('?').next().unwrap_or_default();
+    match rest.strip_prefix("//") {
+        // Four slashes start a path, with no authority.
+        Some(after) if !after.starts_with("//") => valid_authority(after.split('/').next().unwrap_or_default()),
+        _ => true,
+    }
+}
+
+/// Authority of a pack URL as the game checks it: no control character, backslash or DEL
+/// anywhere; two `@` or more leave no host and nothing else is checked; with one `@`, no bracket
+/// in the user part. Then the host, a bracketed IPv6 literal or a name without the refused
+/// characters, and an optional port.
+fn valid_authority(authority: &str) -> bool {
+    if authority.chars().any(|c| c < ' ' || c == '\\' || c == '\u{7f}') {
+        return false;
+    }
+    let host_port = match authority.split_once('@') {
+        None => authority,
+        Some((_, host_port)) if host_port.contains('@') => return true,
+        Some((user, _)) if user.contains(['[', ']']) => return false,
+        Some((_, host_port)) => host_port,
+    };
+    if let Some(inside) = host_port.strip_prefix('[') {
+        let Some((literal, after)) = inside.split_once(']') else { return false };
+        let port_ok = match after.strip_prefix(':') {
+            Some(port) => valid_port(port),
+            None => after.is_empty(),
+        };
+        return valid_ipv6_literal(literal) && port_ok;
+    }
+    let (host, port) = host_port.split_once(':').unwrap_or((host_port, ""));
+    !host.chars().any(refused_in_host) && valid_port(port)
+}
+
+/// Port as the game reads it: empty, or a signed decimal integer not below -1 (no upper bound).
+/// Approximation: the game also takes non-ASCII decimal digits, we do not.
+fn valid_port(port: &str) -> bool {
+    port.is_empty() || port.parse::<i32>().is_ok_and(|p| p >= -1)
+}
+
+/// IPv6 literal between brackets, with an optional non-empty zone after `%`. Approximation: the
+/// game also takes zero-padded groups of more than four digits and zero-padded IPv4 parts.
+fn valid_ipv6_literal(literal: &str) -> bool {
+    let (address, zone) = match literal.split_once('%') {
+        Some((address, zone)) => (address, Some(zone)),
+        None => (literal, None),
+    };
+    zone.is_none_or(|z| !z.is_empty() && !z.contains('[')) && address.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
+/// Characters the game refuses in a host name: blanks and controls, DEL, ``"<>[\]^`{|}``, and the
+/// compatibility forms of the delimiters `?`, `/`, `:`, `#` and `@` (measured on the game's Java).
+fn refused_in_host(c: char) -> bool {
+    c <= ' '
+        || "\u{7f}\"<>[\\]^`{|}".contains(c)
+        || matches!(
+            c,
+            '\u{2047}'..='\u{2049}'
+                | '\u{2100}'
+                | '\u{2101}'
+                | '\u{2105}'
+                | '\u{2106}'
+                | '\u{2a74}'
+                | '\u{fe55}'
+                | '\u{fe56}'
+                | '\u{fe5f}'
+                | '\u{fe6b}'
+                | '\u{ff03}'
+                | '\u{ff0f}'
+                | '\u{ff1a}'
+                | '\u{ff1f}'
+                | '\u{ff20}'
+        )
 }
 
 fn read_text(r: &mut Reader<'_>) -> rc_proto::Result<Component> {
@@ -337,12 +427,72 @@ fn explosion(r: &mut Reader<'_>, meta: &MetaCodec) -> rc_proto::Result<Event> {
 mod tests {
     use super::*;
 
+    /// Verdicts of the game's own parse (its Java runtime, measured), including the lenient ones:
+    /// an empty host, no `//`, a `url:` prefix or blanks around are accepted, the download then
+    /// failing on its own; only a bad scheme or a broken authority gives an immediate "invalid URL".
     #[test]
     fn pack_urls() {
-        assert!(valid_url("http://a.b/p.zip"));
-        assert!(valid_url("https://x"));
-        assert!(!valid_url("ftp://x"));
-        assert!(!valid_url("http://"));
-        assert!(!valid_url("whatever"));
+        let accepted = [
+            "http://a.b/p.zip",
+            "https://x",
+            "http://",
+            "https://",
+            "https:",
+            "http://?pack.zip",
+            "http:///p.zip",
+            "http:////a b",
+            " http://x ",
+            "\0http://x\0",
+            "HTTP://x",
+            "http:x",
+            "http:/x",
+            "http://#f",
+            "url:http://x",
+            "URL:http://x",
+            "http://h?a b",
+            "http://a b@h/",
+            "http://a@b@c/",
+            "http://x:99999/",
+            "http://x:+80/",
+            "http://x:/",
+            "http://[::1]:80/",
+            "http://[::1]:-1/",
+            "http://u@[::1]/",
+            "http://[fe80::1%eth0]/",
+            "http://[::ffff:1.2.3.4]/",
+            "http://a%20b/",
+            "http://\u{e9}\u{e9}/",
+        ];
+        for url in accepted {
+            assert!(valid_url(url), "{url:?} refused");
+        }
+        let refused = [
+            "ftp://x",
+            "whatever",
+            "#http://x",
+            "1http://x",
+            "ht tp://x",
+            "url:URL:http://x",
+            "http://a b/p.zip",
+            "http://x /",
+            "http://a|b/",
+            "http://a\u{ff1f}b/",
+            "http://x\0y",
+            "http://a\0@b/",
+            "http://u@a b/",
+            "http://[::1]@h/",
+            "http://x:abc/",
+            "http://x:-5/",
+            "http://x:2147483648/",
+            "http://h:80:/",
+            "http://[::1",
+            "http://[::1]x/",
+            "http://[::1%]/",
+            "http://[]/",
+            "http://[1.2.3.4]/",
+        ];
+        for url in refused {
+            assert!(!valid_url(url), "{url:?} accepted");
+        }
     }
 }
