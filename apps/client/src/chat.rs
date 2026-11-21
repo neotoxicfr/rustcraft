@@ -488,6 +488,9 @@ pub struct Chat {
     sent_history_pos: usize,
     /// Hover tooltip found at the last draw (chat open).
     pub hover: Option<Arc<HoverEvent>>,
+    /// Buffers reused by every draw: visible lines, characters of the input field.
+    visible_rows: Vec<(usize, usize, f32)>,
+    field_chars: Vec<StyledChar>,
     /// Confirmation screen (link, command) above everything (`links.rs`).
     pub confirm: Option<crate::links::Confirm>,
     /// Selection drag in progress in the field; last click (double click).
@@ -906,6 +909,8 @@ impl Chat {
         let chars: Vec<char> = t.chars().collect();
         let n = chars.len();
         i.set(chars, n);
+        // Like any change of the field's text in the game, the recalled text is no longer a draft.
+        i.is_draft = false;
         true
     }
 
@@ -1058,15 +1063,12 @@ impl Chat {
     }
 
     /// Visible lines: (index, rank from the bottom, opacity).
-    fn visible(&self, open: bool) -> Vec<(usize, usize, f32)> {
+    fn visible(&self, open: bool) -> impl Iterator<Item = (usize, usize, f32)> + '_ {
         let n = self.lines.len().saturating_sub(self.scroll).min(self.lines_per_page());
-        (0..n)
-            .rev()
-            .filter_map(|i| {
-                let a = self.alpha(open, &self.lines[i + self.scroll]);
-                (a > 1.0e-5).then_some((i + self.scroll, i, a))
-            })
-            .collect()
+        (0..n).rev().filter_map(move |i| {
+            let a = self.alpha(open, &self.lines[i + self.scroll]);
+            (a > 1.0e-5).then_some((i + self.scroll, i, a))
+        })
     }
 
     /// `chat.queue` line (queue of delayed messages), with click and tooltip.
@@ -1153,7 +1155,7 @@ impl Chat {
             }
         }
         if let Some(chars) = self.restricted_line(gui, g.max_w) {
-            let top = Self::restricted_top(&g, self.visible(true).len());
+            let top = Self::restricted_top(&g, self.visible(true).count());
             if ly >= top && ly < top + 9.0 {
                 return crate::links::style_at(gui, &chars, lx).cloned();
             }
@@ -1191,8 +1193,10 @@ impl Chat {
         let h = gui.height;
         let open = self.shown();
         let g = self.geo(h);
+        let mut vis = std::mem::take(&mut self.visible_rows);
+        vis.clear();
+        vis.extend(self.visible(open));
         let set = &self.settings;
-        let vis = self.visible(open);
         let ql = self.queue_line();
         let rl = if open { self.restricted_line(gui, g.max_w) } else { None };
         if !vis.is_empty() || ql.is_some() || rl.is_some() {
@@ -1299,6 +1303,7 @@ impl Chat {
             }
             gui.transform_since(mark, [g.s, 0.0, 0.0, g.s, 4.0 * g.s, 0.0]);
         }
+        self.visible_rows = vis;
         // Field (and IME cursor, `ime::field_cursor`) only if the input is visible.
         if self.shown() {
             self.draw_input(gui, queue);
@@ -1320,8 +1325,7 @@ impl Chat {
         } else {
             ((self.settings.background * 255.0) as u32) << 24
         };
-        let format = self.format.clone();
-        let ghost = self.ghost.clone();
+        let (format, ghost, chars) = (&self.format, &self.ghost, &mut self.field_chars);
         let Some(i) = &mut self.input else { return };
         gui.fill(2.0, h - 14.0, w - 2.0, h - 2.0, bg);
         let inner = w - 4.0;
@@ -1345,8 +1349,9 @@ impl Chat {
             }
             st
         };
-        let chars: Vec<StyledChar> =
-            (start..start + shown).map(|k| StyledChar { c: i.text[k], style: style(k) }).collect();
+        chars.clear();
+        chars.extend((start..start + shown).map(|k| StyledChar { c: i.text[k], style: style(k) }));
+        let chars = &chars[..];
         let rel = i.cursor as i64 - start as i64;
         let on_screen = rel >= 0 && rel as usize <= chars.len();
         let width = |gui: &Gui, cs: &[StyledChar]| rc_text::width(gui, cs) as f32;
@@ -1367,7 +1372,7 @@ impl Chat {
         if !chars.is_empty() && on_screen && (rel as usize) < chars.len() {
             gui.text_forward(queue, &chars[rel as usize..], draw_x, ty, color, true);
         }
-        if !insert && let Some(g) = &ghost {
+        if !insert && let Some(g) = ghost {
             gui.text_string(queue, &crate::gui::plain(g), cursor_x - 1.0, ty, 0xFF80_8080, true);
         }
         // IME: cursor of the field (composition drawn at the end of the frame, `ime.rs`).
@@ -1554,6 +1559,29 @@ mod tests {
         assert!(c.input.as_ref().unwrap().closes_on_wake(), "draft kept on wake");
         c.input = Some(Input::new("typed", false));
         assert!(!c.input.as_ref().unwrap().closes_on_wake());
+    }
+
+    /// A history recall over a resumed draft ends the draft, like any change of the field's text
+    /// in the game: Backspace erases one character and waking does not close the chat. Going back
+    /// to the kept text does not make it a draft again.
+    #[test]
+    fn history_recall_ends_the_draft() {
+        let mut c = Chat::default();
+        c.open("hello");
+        c.submit();
+        let mut draft = Input::new("draft", true);
+        draft.history_pos = c.history.len();
+        c.input = Some(draft);
+        assert!(c.history_step(-1));
+        let i = c.input.as_ref().unwrap();
+        assert_eq!(i.value(), "hello");
+        assert!(!i.is_draft && !i.closes_on_wake());
+        assert!(c.delete_text(-1, false));
+        assert_eq!(c.input.as_ref().unwrap().value(), "hell");
+        assert!(c.history_step(1));
+        let i = c.input.as_ref().unwrap();
+        assert_eq!(i.value(), "draft");
+        assert!(!i.is_draft);
     }
 
     /// The input limit counts UTF-16 units like the game's field and the server's decoder:
