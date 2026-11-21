@@ -57,19 +57,30 @@ pub struct FossilCfg {
 }
 
 impl FossilCfg {
+    /// The two template lists are paired by index: as in the game, each must be a non-empty list
+    /// of identifiers and both must have the same length.
     pub fn parse(j: &Json) -> Result<FossilCfg, Error> {
-        let list = |k: &str| -> Vec<String> {
-            j.get(k)
+        let bad = |w: &str| Error::Format(format!("fossil: {w}"));
+        let list = |k: &str| -> Result<Vec<String>, Error> {
+            let v = j
+                .get(k)
                 .and_then(Json::as_array)
-                .unwrap_or(&[])
+                .ok_or_else(|| bad(k))?
                 .iter()
-                .filter_map(Json::as_str)
-                .map(crate::data::full_id)
-                .collect()
+                .map(|e| e.as_str().map(crate::data::full_id).ok_or_else(|| bad(&format!("{k}: not an identifier"))))
+                .collect::<Result<Vec<_>, _>>()?;
+            if v.is_empty() {
+                return Err(bad(&format!("{k}: empty list")));
+            }
+            Ok(v)
         };
+        let (fossils, overlays) = (list("fossil_structures")?, list("overlay_structures")?);
+        if fossils.len() != overlays.len() {
+            return Err(bad("fossil and overlay lists of different lengths"));
+        }
         Ok(FossilCfg {
-            fossils: list("fossil_structures"),
-            overlays: list("overlay_structures"),
+            fossils,
+            overlays,
             fossil_procs: j.get("fossil_processors").cloned().unwrap_or(Json::Null),
             overlay_procs: j.get("overlay_processors").cloned().unwrap_or(Json::Null),
             max_empty: j.get("max_empty_corners_allowed").and_then(Json::as_i32).unwrap_or(0),
@@ -162,4 +173,34 @@ pub fn place_fossil(cx: &mut Ctx, c: &FossilCfg, rng: &mut DecoRng, origin: [i32
     s.procs = crate::structure_place::ProcChain::of(procs.get(&c.overlay_procs, b));
     place_template(cx.r, b, &templates.transforms, cx.d.seed, &over, target, target, &s, rng, 260);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FossilCfg;
+
+    fn parse(fossils: &str, overlays: &str) -> Result<FossilCfg, crate::Error> {
+        let text = format!(
+            r#"{{"fossil_structures": {fossils}, "overlay_structures": {overlays},
+                "fossil_processors": [], "overlay_processors": [], "max_empty_corners_allowed": 4}}"#
+        );
+        FossilCfg::parse(&crate::json::parse(&text).expect("json"))
+    }
+
+    /// The lists are paired by index: a non-identifier entry, an empty list or two lengths that
+    /// differ are refused at loading (they used to be filtered, shifting the pairs).
+    #[test]
+    fn fossil_lists_stay_paired() {
+        let c = parse(r#"["a", "b", "c"]"#, r#"["oa", "ob", "oc"]"#).expect("paired lists");
+        assert_eq!(c.fossils, ["minecraft:a", "minecraft:b", "minecraft:c"]);
+        assert_eq!(c.overlays, ["minecraft:oa", "minecraft:ob", "minecraft:oc"]);
+        for (fossils, overlays) in [
+            (r#"["a", false, "c"]"#, r#"["oa", "ob", "oc"]"#),
+            (r#"["a", "b"]"#, r#"["oa", "ob", "oc"]"#),
+            ("[]", "[]"),
+            (r#""a""#, r#"["oa"]"#),
+        ] {
+            assert!(parse(fossils, overlays).is_err(), "{fossils} / {overlays}");
+        }
+    }
 }
