@@ -995,14 +995,16 @@ impl Server {
         self.view().get(st, PropKey::Mode).and_then(|m| MODES.iter().position(|x| *x == m))
     }
 
-    /// `scan_cellwise` in new lists.
+    /// `scan_cellwise` in new lists (comparison test and bench).
+    #[cfg(test)]
     pub(crate) fn test_blocks_cellwise(&self, origin: P, rot: Rot, rel: [i32; 3]) -> [Vec<P>; 4] {
         let mut scan = Scan::default();
         self.scan_cellwise(origin, rot, rel, &mut scan);
         scan.modes
     }
 
-    /// `scan_by_section` in new lists.
+    /// `scan_by_section` in new lists (comparison test and bench).
+    #[cfg(test)]
     pub(crate) fn test_blocks_by_section(&self, origin: P, rot: Rot, rel: [i32; 3]) -> [Vec<P>; 4] {
         let mut scan = Scan::default();
         self.scan_by_section(origin, rot, rel, &mut scan);
