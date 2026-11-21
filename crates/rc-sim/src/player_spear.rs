@@ -27,6 +27,42 @@ use crate::server::Server;
 #[path = "player_spear_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+mod charge_alloc_tests {
+    use std::sync::Arc;
+
+    use crate::player::Stack;
+
+    /// Steady state, a tick of the charge with nothing in reach allocates nothing: the reach is
+    /// read on the held stack in place (the whole stack, its identifier included, was copied
+    /// every tick).
+    #[test]
+    fn charge_tick_with_nothing_in_reach_allocates_nothing() {
+        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-spear-alloc-{}", std::process::id())));
+        let mut w = crate::newworld::NewWorld::new("spear");
+        w.preset = crate::newworld::Preset::Flat;
+        w.seed = 0;
+        w.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+        let mut p = crate::blocks::probe::Probe::open(&dir, data);
+        p.s.pos = [0.5, -60.0, 0.5];
+        p.s.loaded = true;
+        p.s.game_mode = 0;
+        p.s.yaw = 0.0;
+        p.s.pitch = 0.0;
+        let spear = Stack { id: "minecraft:iron_spear".to_owned(), count: 1, components: None };
+        let kin = p.s.kinetic_weapon(&spear).expect("iron spear without kinetic weapon");
+        let slot = 36 + p.s.held as usize;
+        p.s.slots[slot] = Some(spear);
+        let left = super::KINETIC_USE_TICKS - kin.delay - 1;
+        p.s.player_kinetic_tick(0, left, &kin);
+        let before = crate::test_alloc::allocations();
+        p.s.player_kinetic_tick(0, left - 1, &kin);
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations in a charge tick");
+    }
+}
+
 /// Use duration of an item with a kinetic weapon: it lasts until released.
 pub(crate) const KINETIC_USE_TICKS: i32 = 72_000;
 
@@ -330,6 +366,12 @@ impl Server {
     /// [`Self::player_spear_targets`], the search box used or not (the bench measures both).
     pub(crate) fn player_spear_targets_with(&mut self, weapon: Option<&Stack>, use_search_area: bool) -> Vec<SpearTarget> {
         let r = self.player_weapon_reach(weapon);
+        self.spear_targets_within(r, use_search_area)
+    }
+
+    /// [`Self::player_spear_targets_with`] once the weapon's reach is known (the charge reads it
+    /// from the held stack without copying the stack).
+    fn spear_targets_within(&mut self, r: WeaponReach, use_search_area: bool) -> Vec<SpearTarget> {
         let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
         let look = view_vector(self.pitch, self.yaw);
         let Some(seg) = self.weapon_reach_segment(eye, look, r.reach, self.player_known_movement()) else {
@@ -612,12 +654,14 @@ impl Server {
         if used < 0 {
             return;
         }
-        let weapon = self.slots[self.hand_slot(hand)].clone();
+        // The reach read on the held stack in place: the charge runs every tick.
+        let reach = self.player_weapon_reach(self.slots[self.hand_slot(hand)].as_ref());
         let look = view_vector(self.pitch, self.yaw);
         let own_speed = dot(look, self.player_known_speed().map(|c| c * 20.0));
         let base = self.base_attr("minecraft:attack_damage") as f32;
         let mut affected = false;
-        for target in self.player_spear_targets(weapon.as_ref()) {
+        let use_search_area = crate::mobs::piglins::spear::use_spear_search_area();
+        for target in self.spear_targets_within(reach, use_search_area) {
             // Several parts of one dragon: the first one hits the dragon, the others find it
             // remembered.
             let target = target.charge_target();
