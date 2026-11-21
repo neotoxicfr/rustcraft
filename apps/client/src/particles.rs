@@ -443,9 +443,10 @@ pub struct ParticleAssets {
     /// Side of the block textures (pixels).
     block_size: f32,
     image: Option<Image>,
-    /// Per state: "particle" sprite copied into the particle atlas when the block's model
-    /// has no faces (barrier, light: item texture), 0 otherwise (creative markers).
-    markers: Vec<u16>,
+    /// Per state: "particle" sprite copied into the particle atlas when the block texture array
+    /// cannot draw it (no face uses it: bell, Shulker box, barrier; or a larger texture of the
+    /// second array), 0 otherwise. Markers and fragments take it before the block texture.
+    state_sprite: Vec<u16>,
 }
 
 // Resource cache (`rc_assets::cache`).
@@ -462,7 +463,7 @@ rc_assets::codec_struct!(ParticleAssets {
     cobweb,
     block_size,
     image,
-    markers
+    state_sprite
 });
 
 /// Default stack placed on the ground, without carrier: evaluation of the item models of the shards.
@@ -596,34 +597,66 @@ impl ParticleAssets {
             (item_id("minecraft:snowball"), item_id("minecraft:slime_ball"), item_id("minecraft:cobweb"));
         let tex_index: HashMap<&str, u32> =
             models.texture_names.iter().enumerate().map(|(i, n)| (n.as_str(), i as u32)).collect();
-        // Markers: blocks whose "particle" texture is not a block texture (barrier,
-        // light, structure void); variant of each state, item sprite copied.
-        let mut markers = vec![0u16; data.states.len()];
+        // Per state: its "particle" texture (merged pack definitions) as a sprite of the particle
+        // atlas when the block texture array cannot draw it, 0 otherwise. Either no face uses it
+        // (bell, bamboo fence, Shulker boxes, conduit; barrier, light and structure void, whose
+        // texture is an item's): looked up like the game, item atlas then block atlas; or it sits
+        // in the second array (larger textures), which the fragments do not read: its first frame
+        // copied. `fragments`: the sprite may make block fragments; not an item texture of a block
+        // without faces (the barrier and the structure void spawn none in the game).
+        let mut state_sprite = vec![0u16; data.states.len()];
+        let mut fragments = vec![false; data.states.len()];
+        let big = models.big_texture_size;
+        let first_frame = |i: u32| models.textures.get(i as usize).and_then(|levels| levels.first());
+        let mut copied: HashMap<u32, u16> = HashMap::new();
+        let mut looked_up: HashMap<&str, Option<(u16, bool)>> = HashMap::new();
         for b in &data.blocks {
-            // Only the blocks without faces (their "particle" texture is not on the GPU).
             let faces = models
                 .states
                 .get(b.default_state as usize)
                 .is_some_and(|s| s.parts.iter().any(|p| p.options.iter().any(|o| o.2 > 0)));
-            if faces {
-                continue;
-            }
             for s in b.first_state..b.first_state + b.state_count {
-                // "Particle" texture of the state's model (merged pack definitions).
-                let Some(tex) = models.particle(s) else { continue };
-                if let Some(&i) = sprite_of.get(tex) {
-                    markers[s as usize] = *placed.entry(i).or_insert_with(|| {
-                        images.push(items.sprites[i].clone());
-                        (images.len() - 1) as u16
-                    });
+                let Some(name) = models.particle(s) else { continue };
+                let found = match tex_index.get(name) {
+                    Some(&i) => first_frame(i).filter(|t| big > 0 && t.width == big).map(|t| {
+                        let sprite = *copied.entry(i).or_insert_with(|| {
+                            images.push(t.clone());
+                            (images.len() - 1) as u16
+                        });
+                        (sprite, true)
+                    }),
+                    None => looked_up
+                        .entry(name)
+                        .or_insert_with(|| {
+                            let (image, block_atlas) = atlas_particle(assets, name)?;
+                            let sprite = match sprite_of.get(name) {
+                                Some(&i) => *placed.entry(i).or_insert_with(|| {
+                                    images.push(items.sprites[i].clone());
+                                    (images.len() - 1) as u16
+                                }),
+                                None => {
+                                    images.push(image);
+                                    (images.len() - 1) as u16
+                                }
+                            };
+                            Some((sprite, block_atlas))
+                        })
+                        .map(|(sprite, block_atlas)| (sprite, faces || block_atlas)),
+                };
+                if let Some((sprite, frag)) = found {
+                    state_sprite[s as usize] = sprite;
+                    fragments[s as usize] = frag;
                 }
             }
         }
+        let missing_tex = tex_index.get(rc_assets::model::MISSING_TEXTURE).copied();
         let translucent = images.iter().map(|i| i.transparency(0.0, 0.0, 1.0, 1.0).translucent).collect();
         let (image, rects) = pack(&images);
 
-        // Blocks: "particle" texture of the state's model, otherwise that of the first face (the
-        // tint and colour of the fragments are per-state data, `rc_data`).
+        // Blocks: "particle" texture of the state's model when the block array holds it; a block
+        // with faces whose texture is not there draws its own sprite (`state_sprite`), or the
+        // missing texture when the game finds it nowhere either (the tint and colour of the
+        // fragments are per-state data, `rc_data`).
         // Per block: one part per distinct "particle" texture of its states (that of the model of
         // each state, like the game; a lit furnace or a pack that covers only one state
         // differ), and the index of each state in these parts.
@@ -647,12 +680,13 @@ impl ParticleAssets {
                 let mut index = Vec::with_capacity(b.state_count as usize);
                 for s in b.first_state..b.first_state + b.state_count {
                     let particle = models.particle(s).and_then(|n| tex_index.get(n).copied());
-                    let tex = particle.or_else(|| first_quad.map(|q| q.texture));
+                    let tex = particle.or_else(|| first_quad.and(missing_tex));
+                    let none = air || (tex.is_none() && !fragments.get(s as usize).copied().unwrap_or(false));
                     let key = tex.unwrap_or(u32::MAX);
-                    let i = parts.iter().position(|p| p.tex == key).unwrap_or_else(|| {
+                    let i = parts.iter().position(|p| p.tex == key && p.none == none).unwrap_or_else(|| {
                         parts.push(BlockPart {
                             tex: key,
-                            none: air || tex.is_none(),
+                            none,
                             invisible: !air && first_quad.is_none(),
                             translucent: translucent_textures.get(key as usize).copied().unwrap_or(false),
                         });
@@ -694,12 +728,18 @@ impl ParticleAssets {
             cobweb,
             block_size: models.texture_size as f32,
             image: Some(image),
-            markers,
+            state_sprite,
         }
     }
 
     fn block(&self, state: u32) -> Option<&BlockPart> {
         self.state_block.get(state as usize).and_then(|&b| self.blocks.get(b as usize))
+    }
+
+    /// The particle-atlas sprite of the state's "particle" texture, if the block array cannot
+    /// draw it (`state_sprite`).
+    fn own_sprite(&self, state: u32) -> Option<u16> {
+        self.state_sprite.get(state as usize).copied().filter(|&m| m != 0)
     }
 
     fn set(&self, k: Kind) -> &[u16] {
@@ -728,6 +768,15 @@ fn block_textures_translucent(
         }
     }
     translucent
+}
+
+/// The game's lookup of a model texture no block face uses: the item atlas, then the block atlas
+/// (sources of `atlases/<atlas>.json`); its image (first frame) and whether the block atlas had it.
+fn atlas_particle(assets: &rc_assets::Assets, name: &str) -> Option<(Image, bool)> {
+    if let Some(image) = rc_assets::gui::atlas_sprite(assets, "minecraft:items", name) {
+        return Some((image, false));
+    }
+    rc_assets::gui::atlas_sprite(assets, "minecraft:blocks", name).map(|image| (image, true))
 }
 
 /// Packing into shelves (tallest first) in a sheet 1024 pixels wide.
@@ -2110,8 +2159,16 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             Make::tint(&mut q, m.terrain.get(o.state as usize), 0.6);
             q.size /= 2.0;
             q.chunk_uv();
-            q.block_tex = b.tex + 1;
-            q.translucent = b.translucent;
+            match a.own_sprite(o.state) {
+                Some(m) => {
+                    q.sprite = m;
+                    q.translucent = a.translucent.get(m as usize).copied().unwrap_or(false);
+                }
+                None => {
+                    q.block_tex = b.tex + 1;
+                    q.translucent = b.translucent;
+                }
+            }
             if kind == K::BlockCrumble {
                 q.vel = [0.0; 3];
                 q.life = q.rng.int(10) + 1;
@@ -2729,9 +2786,9 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             q.translucent = true;
         }
         K::BlockMarker => {
-            // "Particle" sprite of the block, whole; stationary, 80 ticks, fixed size 0.5. Blocks
-            // without faces (barrier, light): item texture copied into the particle atlas.
-            match a.markers.get(o.state as usize).copied().filter(|&m| m != 0) {
+            // "Particle" sprite of the block, whole; stationary, 80 ticks, fixed size 0.5. A texture
+            // the block array cannot draw (barrier, light: item texture): its own sprite.
+            match a.own_sprite(o.state) {
                 Some(m) => {
                     q.sprite = m;
                     q.translucent = a.translucent.get(m as usize).copied().unwrap_or(false);
@@ -2924,9 +2981,21 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
     if kind.spell() && kind != K::EntityEffect && near_scope(m.scope, pos) {
         q.rgba[3] = 0.0;
     }
+    // The block and item kinds take their sprite from the block or item, never from a sprite set.
     if kind.animated() {
         q.pick_age(a);
-    } else if !matches!(kind, K::Item | K::ItemSnowball | K::ItemSlime | K::ItemCobweb | K::SulfurCubeGoo) {
+    } else if !matches!(
+        kind,
+        K::Item
+            | K::ItemSnowball
+            | K::ItemSlime
+            | K::ItemCobweb
+            | K::SulfurCubeGoo
+            | K::Block
+            | K::BlockCrumble
+            | K::DustPillar
+            | K::BlockMarker
+    ) {
         q.pick_random(a);
     }
     q.alpha0 = q.rgba[3];
@@ -4262,7 +4331,7 @@ pub(crate) mod tests {
             cobweb: 0,
             block_size: 16.0,
             image: None,
-            markers: Vec::new(),
+            state_sprite: Vec::new(),
         }
     }
 
@@ -5139,5 +5208,68 @@ pub(crate) mod tests {
         for (x, w) in xs.iter().zip(want) {
             assert!((x - w).abs() < 1e-12, "{x} ≠ {w}");
         }
+    }
+
+    /// A state whose "particle" texture the block array cannot draw (on no face: bell, bamboo
+    /// fence; or a larger texture of the second array) makes fragments and markers of its own
+    /// sprite, like the game, and no longer of its first face; a block without faces makes them
+    /// too (Shulker box). The others keep their block texture.
+    #[test]
+    fn block_fragments_take_the_states_own_sprite() {
+        let mut a = assets();
+        a.rects = vec![[0.0, 0.0, 16.0, 16.0], [16.0, 0.0, 16.0, 16.0]];
+        a.translucent = vec![false, true];
+        a.blocks.push(BlockPart { tex: u32::MAX, none: false, invisible: true, translucent: false });
+        a.state_block = vec![0, 1, 2, 3];
+        a.state_sprite = vec![0, 1, 0, 1];
+        let m = plain(&a);
+        let mut spell = Rng(3);
+        for kind in [K::Block, K::BlockCrumble, K::DustPillar, K::BlockMarker] {
+            for state in [1, 3] {
+                let o = Options { state, ..Default::default() };
+                let q = create(kind, &o, [0.0; 3], [0.0; 3], Rng(5), &mut spell, &m).expect("fragment");
+                assert_eq!((q.sprite, q.block_tex, q.translucent), (1, 0, true), "{kind:?} of state {state}");
+            }
+            let o = Options { state: 2, ..Default::default() };
+            let q = create(kind, &o, [0.0; 3], [0.0; 3], Rng(5), &mut spell, &m).expect("block texture");
+            assert_eq!((q.sprite, q.block_tex), (0, 2), "{kind:?} of state 2");
+        }
+    }
+
+    /// A model texture no block face uses is looked up like the game: the item atlas, then the
+    /// block atlas; in neither: not found (the missing texture).
+    #[test]
+    fn particle_texture_is_looked_up_in_the_item_then_the_block_atlas() {
+        let d = rc_testdata::scratch(
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-particle-atlases")
+                .join(format!("{}", std::process::id())),
+        );
+        let atlases = d.join("assets/minecraft/atlases");
+        std::fs::create_dir_all(&atlases).expect("atlases");
+        let source = |prefix: &str| {
+            format!(r#"{{"sources":[{{"type":"minecraft:directory","prefix":"{prefix}/","source":"{prefix}"}}]}}"#)
+        };
+        std::fs::write(atlases.join("items.json"), source("item")).expect("items.json");
+        std::fs::write(atlases.join("blocks.json"), source("block")).expect("blocks.json");
+        let png = |path: &str, value: u8| {
+            let file = d.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+            let mut bytes = Vec::new();
+            let mut encoder = png::Encoder::new(&mut bytes, 16, 16);
+            encoder.set_color(png::ColorType::Rgba);
+            let mut writer = encoder.write_header().expect("png header");
+            writer.write_image_data(&[value; 16 * 16 * 4]).expect("png pixels");
+            drop(writer);
+            std::fs::write(file, bytes).expect("png");
+        };
+        png("assets/minecraft/textures/item/barrier.png", 7);
+        png("assets/minecraft/textures/block/bell_bottom.png", 9);
+        let assets = rc_assets::Assets::new(vec![rc_assets::Source::dir(&d)]);
+        let found = |n: &str| atlas_particle(&assets, n).map(|(image, block_atlas)| (image.rgba[0], block_atlas));
+        assert_eq!(found("minecraft:item/barrier"), Some((7, false)));
+        assert_eq!(found("minecraft:block/bell_bottom"), Some((9, true)));
+        assert_eq!(found("minecraft:block/absent"), None);
+        assert_eq!(found("minecraft:missingno"), None);
     }
 }
