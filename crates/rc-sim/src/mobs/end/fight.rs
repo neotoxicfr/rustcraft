@@ -210,7 +210,7 @@ impl Server {
         let path = self.dim.dir.join("data").join("minecraft").join("ender_dragon_fight.dat");
         let root = nbtio::read_dat(&path).ok();
         let mut f = Fight::read(root.as_ref());
-        // `init`: bar (UUID drawn from the world random), gateways shuffled by the seed.
+        // Setup: bar (UUID drawn from the world random), gateways shuffled by the seed.
         let r = &mut self.mobs.rng;
         let hi = (r.next_long() & -61441) | 16384;
         let lo = (r.next_long() & 4_611_686_018_427_387_903) | i64::MIN;

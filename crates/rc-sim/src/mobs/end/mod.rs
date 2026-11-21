@@ -314,7 +314,7 @@ impl Server {
         false
     }
 
-    /// End of the common tick (a shulker's tick after `super.tick`): attach, opening.
+    /// End of the common tick (a shulker's own tick once the common one ran): attach, opening.
     pub(crate) fn end_post_tick(&mut self, m: &mut Mob) {
         if m.kind == Kind::Shulker {
             self.shulker_post_tick(m);
@@ -407,7 +407,7 @@ impl Server {
         true
     }
 
-    /// Own death (`die` of the dragon); true if handled.
+    /// Own death of the dragon; true if handled.
     pub(crate) fn end_die(&mut self, m: &mut Mob, ty: &str, by: Option<super::mob::Ent>) -> bool {
         if m.kind == Kind::EnderDragon {
             self.dragon_die(m, ty, by);
