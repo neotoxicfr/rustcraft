@@ -562,7 +562,7 @@ Interpolation method depending on the class:
 |---|---|
 | living entities (mobs, players, armor stand…) | **stepped**, default duration = the type's interval (3; 2 for players) |
 | boats, minecarts (classic movement), xp orbs, fishing bobber | **linear**, 3 steps |
-| display entities (`*_display`) | linear at 0 steps = direct placement |
+| display entities (`*_display`) | **linear**, N = metadata 10 (position/rotation interpolation duration, 0..59), taken again each time that metadata changes; 0 (the default) = direct placement (`entities-objects.md` § 13.3) |
 | minecarts in experimental movement, shulker | none (direct placement; minecarts follow `move_minecart_along_track`) |
 | all the others (dropped items, arrows, projectiles, falling blocks, TNT…) | none: direct placement; these entities simulate their physics client-side with the received velocity |
 
@@ -1383,8 +1383,8 @@ Per-tick update client side (remote entities included):
        75 × (1 − f)) — the body catches up with the head in 10 ticks.
   5. The "O" (previous) values are brought to within 180° of the current value, so that the
      interpolations do not do a full turn.
-- Position: interpolation of the movement packets (no "stepped" interpolation for
-  living entities, linear for experience orbs) — out of scope for this mission (see network mission).
+- Position: interpolation of the movement packets ("stepped" for living entities, linear for
+  experience orbs) — described in the network part, § 4.4 (4.4.3 for living entities).
 
 #### 1.2 Transformation stack (exact order)
 
@@ -1422,7 +1422,8 @@ Input: body_yaw_render (degrees).
   - gliding (elytra): s = clamp(t² / 100, 0, 1) with t = flight ticks + pt; except spin attack,
     X rotation of s × (−90 − pitch); then if the horizontal velocity and the horizontal gaze
     are non-zero (square > 1e‑5): Y rotation (radians) of sign(mx·lz − mz·lx) × acos(min(1, \|m̂·l̂\|))
-    where m = smoothed movement (lerp between the movement of the previous tick and the current one), l = gaze vector,
+    (absolute value of the dot product: the game's own formula, kept as is, so a movement more than
+    90° away from the gaze turns by the supplementary angle) where m = smoothed movement (lerp between the movement of the previous tick and the current one), l = gaze vector,
     both projected horizontally and normalized;
   - otherwise if swim_amount > 0: X rotation of lerp(swim_amount, 0, target) with target = −90 − pitch if
     in water, −90 otherwise; if the pose is "visual swimming", translation (0, −1, 0.3).
