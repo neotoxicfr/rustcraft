@@ -331,8 +331,20 @@ impl GuiAtlas {
         ));
         // Subtitle of the title screen, drawn by us (not a game resource).
         items.push(("rustcraft/edition".to_owned(), edition_image(), Scaling::Stretch));
-        items.sort_by(|a, b| b.1.height.cmp(&a.1.height).then(a.0.cmp(&b.0)));
         let width = 2048u32;
+        // A sprite wider than the atlas has no place on a shelf (its rows would run over the next
+        // ones, past the end for the last): left out, like a sprite absent from the packs.
+        items.retain(|(name, img, _)| {
+            let fits = img.width <= width;
+            if !fits {
+                eprintln!(
+                    "interface: sprite {name} ({} × {}) wider than the atlas ({width}), left out",
+                    img.width, img.height
+                );
+            }
+            fits
+        });
+        items.sort_by(|a, b| b.1.height.cmp(&a.1.height).then(a.0.cmp(&b.0)));
         let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
         let mut placed = Vec::with_capacity(items.len());
         for (name, img, sc) in items {
@@ -522,5 +534,31 @@ mod tests {
         assert!(atlas_sprite(&a, "minecraft:blocks", "minecraft:entity/bell/bell_body").is_none());
         assert!(atlas_sprite(&a, "minecraft:items", "minecraft:item/diamond").is_none(), "atlas without definition");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A sprite wider than the atlas is left out instead of running over the next rows (or past
+    /// the end of the image); one as wide as the atlas keeps its place.
+    #[test]
+    fn sprites_wider_than_the_atlas_are_left_out() {
+        let d = rc_testdata::scratch(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-tmp")
+                .join(format!("gui-wide-sprites-{}", std::process::id())),
+        );
+        let sprites = d.join("assets/minecraft/textures/gui/sprites");
+        png(&sprites.join("wide.png"), 4096, 2, 9);
+        png(&sprites.join("line.png"), 16384, 1, 8);
+        png(&sprites.join("full.png"), 2048, 1, 7);
+        png(&sprites.join("small.png"), 4, 2, 5);
+        let atlas = GuiAtlas::load(&crate::Assets::new(vec![crate::source::Source::dir(&d)]));
+        assert!(!atlas.sprites.contains_key("wide") && !atlas.sprites.contains_key("line"));
+        for (name, (w, h, v)) in [("full", (2048, 1, 7)), ("small", (4, 2, 5))] {
+            let s = atlas.sprites[name];
+            assert_eq!((s.width, s.height), (w, h), "{name}");
+            for (x, y) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
+                let at = (((s.y + y) * atlas.image.width + s.x + x) * 4) as usize;
+                assert_eq!(atlas.image.rgba[at..at + 4], [v; 4], "{name} pixel {x}, {y}");
+            }
+        }
     }
 }
