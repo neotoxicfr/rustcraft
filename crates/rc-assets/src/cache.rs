@@ -488,16 +488,9 @@ pub fn identity(path: &Path, out: &mut String) {
     let _ = writeln!(out, "{}|{}|{mtime}", path.display(), meta.len());
 }
 
+/// Files of a folder, symbolic links followed without looping (`walk_files`).
 fn list_dir(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            list_dir(&p, out);
-        } else {
-            out.push(p);
-        }
-    }
+    crate::source::walk_files(dir, &mut |p| out.push(p.to_path_buf()));
 }
 
 /// Key text: version, format, then the identity of each file in the given order
