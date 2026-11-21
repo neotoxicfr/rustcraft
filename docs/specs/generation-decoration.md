@@ -138,7 +138,7 @@ Fixed order (rank = step index `s`, used in the seeds):
 
 Each biome (`worldgen/biome/<name>.json`, key `features`) gives a list of 11 lists (one
 per step; a shorter list = missing steps empty) of placed-feature identifiers.
-Appendix A summarises the content by step and by biome.
+These lists are read at run time and not reproduced here (see the appendix to check them).
 
 ### 2.2 Global index of a feature within a step (topological sort)
 
@@ -2938,193 +2938,22 @@ feature, its final positions and the number of draws consumed; structure starts
   (positions of villages / strongholds known for a seed via the official locate
   command — `locate structure` returns the placement chunk).
 
-## Appendix A. Placed features per step and per biome (26.3)
+## Appendix. Checking the per-biome and per-type lists
 
-Automatic extraction of the `features` lists of the `worldgen/biome/*.json` files (67 biomes),
-biomes grouped when their list is identical for the step. Order of the features = order of the
-file (which constrains the topological sort § 2.2). Identifiers without `minecraft:`. The game re-reads
-these files: this appendix serves as a check, not as a source.
+The ordered `features` lists of the biomes (`worldgen/biome/*.json`, one list per step) and the
+named configured features (`worldgen/feature/**.json`) are game data: they are read at run time
+from the extracted files and are not reproduced in this repository. To check a step or a biome,
+read the extracted files of the local cache; the order of a list is the order of the file (it
+constrains the topological sort § 2.2).
 
-### A.0 `raw_generation`
-
-- **small_end_islands** : end_island_decorated
-
-### A.1 `lakes`
-
-- **badlands, bamboo_jungle, beach, birch_forest, cherry_grove, cold_ocean, dappled_forest, dark_forest, deep_cold_ocean, deep_frozen_ocean, deep_lukewarm_ocean, deep_ocean, desert, dripstone_caves, eroded_badlands, flower_forest, forest, frozen_ocean, frozen_peaks, frozen_river, grove, ice_spikes, jagged_peaks, jungle, lukewarm_ocean, lush_caves, mangrove_swamp, meadow, mushroom_fields, ocean, old_growth_birch_forest, old_growth_pine_taiga, old_growth_spruce_taiga, pale_garden, plains, river, savanna, savanna_plateau, snowy_beach, snowy_plains, snowy_slopes, snowy_taiga, sparse_jungle, stony_peaks, stony_shore, sunflower_plains, swamp, taiga, warm_ocean, windswept_forest, windswept_gravelly_hills, windswept_hills, windswept_savanna, wooded_badlands** : lake_lava_underground, lake_lava_surface
-- **sulfur_caves** : lake_lava_underground, lake_lava_surface, rooted_sulfur_spring, sulfur_pool
-
-### A.2 `local_modifications`
-
-- **badlands, bamboo_jungle, beach, birch_forest, cherry_grove, cold_ocean, dappled_forest, dark_forest, deep_cold_ocean, deep_dark, deep_lukewarm_ocean, deep_ocean, desert, eroded_badlands, flower_forest, forest, frozen_peaks, frozen_river, grove, ice_spikes, jagged_peaks, jungle, lukewarm_ocean, lush_caves, mangrove_swamp, meadow, mushroom_fields, ocean, old_growth_birch_forest, pale_garden, plains, river, savanna, savanna_plateau, snowy_beach, snowy_plains, snowy_slopes, snowy_taiga, sparse_jungle, stony_peaks, stony_shore, sulfur_caves, sunflower_plains, swamp, taiga, warm_ocean, windswept_forest, windswept_gravelly_hills, windswept_hills, windswept_savanna, wooded_badlands** : amethyst_geode
-- **deep_frozen_ocean, frozen_ocean** : iceberg_packed, iceberg_blue, amethyst_geode
-- **old_growth_pine_taiga, old_growth_spruce_taiga** : amethyst_geode, forest_rock
-- **dripstone_caves** : amethyst_geode, large_dripstone
-- **soul_sand_valley** : basalt_pillar
-
-### A.3 `underground_structures`
-
-- **badlands, bamboo_jungle, beach, birch_forest, cherry_grove, cold_ocean, dappled_forest, dark_forest, deep_cold_ocean, deep_dark, deep_frozen_ocean, deep_lukewarm_ocean, deep_ocean, dripstone_caves, eroded_badlands, flower_forest, forest, frozen_ocean, frozen_peaks, frozen_river, grove, ice_spikes, jagged_peaks, jungle, lukewarm_ocean, lush_caves, meadow, mushroom_fields, ocean, old_growth_birch_forest, old_growth_pine_taiga, old_growth_spruce_taiga, pale_garden, plains, river, savanna, savanna_plateau, snowy_beach, snowy_plains, snowy_slopes, snowy_taiga, sparse_jungle, stony_peaks, stony_shore, sulfur_caves, sunflower_plains, taiga, warm_ocean, windswept_forest, windswept_gravelly_hills, windswept_hills, windswept_savanna, wooded_badlands** : monster_room, monster_room_deep
-- **desert, mangrove_swamp, swamp** : fossil_upper, fossil_lower, monster_room, monster_room_deep
-
-### A.4 `surface_structures`
-
-- **deep_frozen_ocean, frozen_ocean** : blue_ice
-- **basalt_deltas** : delta, small_basalt_columns, large_basalt_columns
-- **desert** : desert_well
-- **end_highlands** : end_gateway_return
-- **ice_spikes** : ice_spike, ice_patch
-- **the_end** : end_spike
-
-### A.5 `strongholds`
-
-### A.6 `underground_ores`
-
-- **bamboo_jungle, beach, birch_forest, cold_ocean, dappled_forest, dark_forest, deep_cold_ocean, deep_dark, deep_frozen_ocean, deep_lukewarm_ocean, deep_ocean, desert, flower_forest, forest, frozen_ocean, frozen_river, ice_spikes, jungle, lukewarm_ocean, mushroom_fields, ocean, old_growth_birch_forest, old_growth_pine_taiga, old_growth_spruce_taiga, pale_garden, plains, river, savanna, savanna_plateau, snowy_beach, snowy_plains, snowy_taiga, sparse_jungle, stony_shore, sulfur_caves, sunflower_plains, taiga, warm_ocean, windswept_savanna** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper, underwater_magma, disk_sand, disk_clay, disk_gravel
-- **cherry_grove, frozen_peaks, grove, jagged_peaks, meadow, snowy_slopes, stony_peaks, windswept_forest, windswept_gravelly_hills, windswept_hills** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper, underwater_magma, disk_sand, disk_clay, disk_gravel, ore_emerald
-- **badlands, eroded_badlands, wooded_badlands** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper, underwater_magma, ore_gold_extra, disk_sand, disk_clay, disk_gravel
-- **dripstone_caves** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper_large, underwater_magma, disk_sand, disk_clay, disk_gravel
-- **lush_caves** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper, underwater_magma, ore_clay, disk_sand, disk_clay, disk_gravel
-- **mangrove_swamp** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper, underwater_magma, disk_grass, disk_clay
-- **swamp** : ore_dirt, ore_gravel, ore_granite_upper, ore_granite_lower, ore_diorite_upper, ore_diorite_lower, ore_andesite_upper, ore_andesite_lower, ore_tuff, ore_coal_upper, ore_coal_lower, ore_iron_upper, ore_iron_middle, ore_iron_small, ore_gold, ore_gold_lower, ore_redstone, ore_redstone_lower, ore_diamond, ore_diamond_medium, ore_diamond_large, ore_diamond_buried, ore_lapis, ore_lapis_buried, ore_copper, underwater_magma, disk_clay
-
-### A.7 `underground_decoration`
-
-- **cherry_grove, frozen_peaks, grove, jagged_peaks, meadow, snowy_slopes, stony_peaks, windswept_forest, windswept_gravelly_hills, windswept_hills** : ore_infested
-- **basalt_deltas** : basalt_blobs, blackstone_blobs, spring_delta, patch_fire, patch_soul_fire, glowstone_extra, glowstone, brown_mushroom_nether, red_mushroom_nether, ore_magma, spring_closed_double, ore_gold_deltas, ore_quartz_deltas, ore_ancient_debris_large, ore_debris_small
-- **crimson_forest** : spring_open, patch_fire, glowstone_extra, glowstone, ore_magma, spring_closed, ore_gravel_nether, ore_blackstone, ore_gold_nether, ore_quartz_nether, ore_ancient_debris_large, ore_debris_small
-- **deep_dark** : sculk_vein, sculk_patch_deep_dark
-- **dripstone_caves** : dripstone_cluster, pointed_dripstone
-- **nether_wastes** : spring_open, patch_fire, patch_soul_fire, glowstone_extra, glowstone, brown_mushroom_nether, red_mushroom_nether, ore_magma, spring_closed, ore_gravel_nether, ore_blackstone, ore_gold_nether, ore_quartz_nether, ore_ancient_debris_large, ore_debris_small
-- **soul_sand_valley** : spring_open, patch_fire, patch_soul_fire, glowstone_extra, glowstone, patch_crimson_roots, ore_magma, spring_closed, ore_soul_sand, ore_gravel_nether, ore_blackstone, ore_gold_nether, ore_quartz_nether, ore_ancient_debris_large, ore_debris_small
-- **sulfur_caves** : sulfur_spike_cluster, sulfur_spike
-- **warped_forest** : spring_open, patch_fire, patch_soul_fire, glowstone_extra, glowstone, ore_magma, spring_closed, ore_gravel_nether, ore_blackstone, ore_gold_nether, ore_quartz_nether, ore_ancient_debris_large, ore_debris_small
-
-### A.8 `fluid_springs`
-
-- **badlands, bamboo_jungle, beach, birch_forest, cherry_grove, cold_ocean, dappled_forest, dark_forest, deep_cold_ocean, deep_frozen_ocean, deep_lukewarm_ocean, deep_ocean, desert, dripstone_caves, eroded_badlands, flower_forest, forest, frozen_ocean, frozen_river, ice_spikes, jungle, lukewarm_ocean, lush_caves, mangrove_swamp, meadow, mushroom_fields, ocean, old_growth_birch_forest, old_growth_pine_taiga, old_growth_spruce_taiga, pale_garden, plains, river, savanna, savanna_plateau, snowy_beach, snowy_plains, snowy_taiga, sparse_jungle, stony_peaks, stony_shore, sulfur_caves, sunflower_plains, swamp, taiga, warm_ocean, windswept_forest, windswept_gravelly_hills, windswept_hills, windswept_savanna, wooded_badlands** : spring_water, spring_lava
-- **frozen_peaks, grove, jagged_peaks, snowy_slopes** : spring_water, spring_lava, spring_lava_frozen
-
-### A.9 `vegetal_decoration`
-
-- **beach, snowy_beach, stony_shore** : glow_lichen, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **frozen_peaks, jagged_peaks, stony_peaks** : glow_lichen
-- **badlands, eroded_badlands** : glow_lichen, patch_grass_badlands, patch_dry_grass_badlands, patch_dead_bush_badlands, brown_mushroom_normal, red_mushroom_normal, patch_sugar_cane_badlands, patch_pumpkin, patch_cactus_decorated, patch_firefly_bush_near_water
-- **deep_dark, dripstone_caves** : glow_lichen, patch_tall_grass_2, trees_plains, flower_plains, patch_grass_plain, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin
-- **deep_frozen_ocean, frozen_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **ice_spikes, snowy_plains** : glow_lichen, trees_snowy, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **savanna, savanna_plateau** : glow_lichen, patch_tall_grass, trees_savanna, flower_warm, patch_grass_savanna, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **windswept_gravelly_hills, windswept_hills** : glow_lichen, trees_windswept_hills, patch_bush, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **bamboo_jungle** : glow_lichen, bamboo, bamboo_vegetation, flower_warm, patch_grass_jungle, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, vines, patch_melon
-- **birch_forest** : glow_lichen, forest_flowers, wildflowers_birch_forest, trees_birch, patch_bush, flower_default, patch_grass_forest, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **cherry_grove** : glow_lichen, patch_tall_grass_2, patch_grass_plain, flower_cherry, trees_cherry
-- **cold_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_cold, kelp_cold
-- **crimson_forest** : spring_lava, brown_mushroom_normal, red_mushroom_normal, weeping_vines, crimson_fungi, crimson_forest_vegetation
-- **dappled_forest** : glow_lichen, trees_dappled_forest, brown_mushroom_dappled_forest, patch_red_shrub, patch_grass_forest
-- **dark_forest** : glow_lichen, dark_forest_vegetation, forest_flowers, flower_default, patch_grass_forest, brown_mushroom_normal, red_mushroom_normal, patch_leaf_litter, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **deep_cold_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_deep_cold, kelp_cold
-- **deep_lukewarm_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_deep_warm, kelp_warm
-- **deep_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_deep, kelp_cold
-- **desert** : glow_lichen, flower_default, patch_grass_badlands, patch_dry_grass_desert, patch_dead_bush_2, brown_mushroom_normal, red_mushroom_normal, patch_sugar_cane_desert, patch_pumpkin, patch_cactus_desert
-- **end_highlands** : chorus_plant
-- **flower_forest** : glow_lichen, flower_forest_flowers, trees_flower_forest, flower_flower_forest, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **forest** : glow_lichen, forest_flowers, trees_birch_and_oak_leaf_litter, patch_bush, flower_default, patch_grass_forest, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **frozen_river** : glow_lichen, trees_water, patch_bush, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **grove** : glow_lichen, trees_grove, patch_pumpkin
-- **jungle** : glow_lichen, bamboo_light, trees_jungle, flower_warm, patch_grass_jungle, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, vines, patch_melon
-- **lukewarm_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_warm, kelp_warm
-- **lush_caves** : glow_lichen, patch_tall_grass_2, lush_caves_ceiling_vegetation, cave_vines, lush_caves_clay, lush_caves_vegetation, rooted_azalea_tree, spore_blossom, classic_vines_cave_feature
-- **mangrove_swamp** : glow_lichen, trees_mangrove, patch_grass_normal, patch_dead_bush, patch_waterlily, seagrass_swamp, patch_firefly_bush_near_water
-- **meadow** : glow_lichen, patch_tall_grass_2, patch_grass_meadow, flower_meadow, trees_meadow, wildflowers_meadow
-- **mushroom_fields** : glow_lichen, mushroom_island_vegetation, brown_mushroom_taiga, red_mushroom_taiga, patch_sugar_cane, patch_firefly_bush_near_water
-- **nether_wastes** : spring_lava, brown_mushroom_normal, red_mushroom_normal
-- **ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_normal, kelp_cold
-- **old_growth_birch_forest** : glow_lichen, forest_flowers, wildflowers_birch_forest, birch_tall, patch_bush, flower_default, patch_grass_forest, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **old_growth_pine_taiga** : glow_lichen, patch_large_fern, trees_old_growth_pine_taiga, flower_default, patch_grass_taiga, patch_dead_bush, brown_mushroom_old_growth, red_mushroom_old_growth, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, patch_berry_common
-- **old_growth_spruce_taiga** : glow_lichen, patch_large_fern, trees_old_growth_spruce_taiga, flower_default, patch_grass_taiga, patch_dead_bush, brown_mushroom_old_growth, red_mushroom_old_growth, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, patch_berry_common
-- **pale_garden** : glow_lichen, pale_garden_vegetation, pale_moss_patch, pale_garden_flowers, flower_pale_garden, patch_grass_forest, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **plains** : glow_lichen, patch_tall_grass_2, patch_bush, trees_plains, flower_plains, patch_grass_plain, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **river** : glow_lichen, trees_water, patch_bush, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, seagrass_river
-- **snowy_slopes** : glow_lichen, patch_pumpkin
-- **snowy_taiga** : glow_lichen, patch_large_fern, trees_taiga, flower_default, patch_grass_taiga_2, brown_mushroom_taiga, red_mushroom_taiga, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, patch_berry_rare
-- **soul_sand_valley** : spring_lava
-- **sparse_jungle** : glow_lichen, trees_sparse_jungle, flower_warm, patch_grass_jungle, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, vines, patch_melon_sparse
-- **sulfur_caves** : glow_lichen, patch_tall_grass_2
-- **sunflower_plains** : glow_lichen, patch_tall_grass_2, patch_sunflower, trees_plains, flower_plains, patch_grass_plain, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **swamp** : glow_lichen, trees_swamp, flower_swamp, patch_grass_normal, patch_dead_bush, patch_waterlily, brown_mushroom_swamp, red_mushroom_swamp, brown_mushroom_normal, red_mushroom_normal, patch_sugar_cane_swamp, patch_pumpkin, patch_firefly_bush_swamp, patch_firefly_bush_near_water_swamp, seagrass_swamp
-- **taiga** : glow_lichen, patch_large_fern, trees_taiga, flower_default, patch_grass_taiga_2, brown_mushroom_taiga, red_mushroom_taiga, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, patch_berry_common
-- **warm_ocean** : glow_lichen, trees_water, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water, warm_ocean_vegetation, seagrass_warm, sea_pickle
-- **warped_forest** : spring_lava, brown_mushroom_normal, red_mushroom_normal, warped_fungi, warped_forest_vegetation, nether_sprouts, twisting_vines
-- **windswept_forest** : glow_lichen, trees_windswept_forest, patch_bush, flower_default, patch_grass_badlands, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **windswept_savanna** : glow_lichen, trees_windswept_savanna, flower_default, patch_grass_normal, brown_mushroom_normal, red_mushroom_normal, patch_pumpkin, patch_sugar_cane, patch_firefly_bush_near_water
-- **wooded_badlands** : glow_lichen, trees_badlands, patch_grass_badlands, patch_dry_grass_badlands, patch_dead_bush_badlands, brown_mushroom_normal, red_mushroom_normal, patch_sugar_cane_badlands, patch_pumpkin, patch_cactus_decorated, patch_firefly_bush_near_water
-
-### A.10 `top_layer_modification`
-
-- **badlands, bamboo_jungle, beach, birch_forest, cherry_grove, cold_ocean, dappled_forest, dark_forest, deep_cold_ocean, deep_dark, deep_frozen_ocean, deep_lukewarm_ocean, deep_ocean, desert, dripstone_caves, eroded_badlands, flower_forest, forest, frozen_ocean, frozen_peaks, frozen_river, grove, ice_spikes, jagged_peaks, jungle, lukewarm_ocean, lush_caves, mangrove_swamp, meadow, mushroom_fields, ocean, old_growth_birch_forest, old_growth_pine_taiga, old_growth_spruce_taiga, pale_garden, plains, river, savanna, savanna_plateau, snowy_beach, snowy_plains, snowy_slopes, snowy_taiga, sparse_jungle, stony_peaks, stony_shore, sulfur_caves, sunflower_plains, swamp, taiga, warm_ocean, windswept_forest, windswept_gravelly_hills, windswept_hills, windswept_savanna, wooded_badlands** : freeze_top_layer
-- **the_end** : end_platform
-- **the_void** : void_start_platform
-
-## Appendix B. Named configured features, by type (26.3)
-
-Files `worldgen/feature/**.json` (235). Many features are in addition defined INLINE
-in others (sub-features): the types absent here (`coral_claw`, `coral_tree`,
-`no_op`, `projected_random_patchy_square`, `sculk_patch`, `single_block_pillar`,
-`speleothem`, `stepped_column_cluster`, `template`) only appear inline; `fill_layer` and
-`replace_single_block` are used by no game data (flat worlds / packs).
-
-- bamboo (2): bamboo_no_podzol, bamboo_some_podzol
-- block_blob (1): forest_rock
-- block_column (6): cactus, cave_vine, cave_vine_in_moss, kelp, sugar_cane, twisting_vines
-- block_pile (5): pile_hay, pile_ice, pile_melon, pile_pumpkin, pile_snow
-- blue_ice (1): blue_ice
-- bonus_chest (1): bonus_chest
-- chorus_plant (1): chorus_plant
-- delta_feature (1): delta
-- disk (5): disk_clay, disk_grass, disk_gravel, disk_sand, ice_patch
-- end_gateway (2): end_gateway_delayed, end_gateway_return
-- end_island (1): end_island
-- end_platform (1): end_platform
-- end_podium (2): end_podium_active, end_podium_inactive
-- end_spike (1): end_spike
-- fallen_tree (6): fallen_birch_tree, fallen_jungle_tree, fallen_oak_tree, fallen_poplar_tree, fallen_spruce_tree, fallen_super_birch_tree
-- fossil (2): fossil_coal, fossil_diamonds
-- freeze_top_layer (1): freeze_top_layer
-- geode (1): amethyst_geode
-- huge_brown_mushroom (1): huge_brown_mushroom
-- huge_fungus (4): crimson_fungus, crimson_fungus_planted, warped_fungus, warped_fungus_planted
-- huge_red_mushroom (1): huge_red_mushroom
-- iceberg (2): iceberg_blue, iceberg_packed
-- lake (1): lake_lava
-- large_dripstone (1): large_dripstone
-- monster_room (1): monster_room
-- multiface_growth (2): glow_lichen, sculk_vein
-- netherrack_replace_blobs (2): basalt_blobs, blackstone_blobs
-- ore (30): ore_andesite, ore_blackstone, ore_clay, ore_coal, ore_coal_buried, ore_copper_large, ore_copper_small, ore_diamond_buried, ore_diamond_large, ore_diamond_medium, ore_diamond_small, ore_diorite, ore_dirt, ore_emerald, ore_gold, ore_gold_buried, ore_granite, ore_gravel, ore_gravel_nether, ore_infested, ore_iron, ore_iron_small, ore_lapis, ore_lapis_buried, ore_magma, ore_nether_gold, ore_quartz, ore_redstone, ore_soul_sand, ore_tuff
-- overlay (10): basalt_pillar, coral/block_decoration, coral/brain_block, coral/bubble_block, coral/fire_block, coral/horn_block, coral/tube_block, desert_well, nylium_bonemeal, weeping_vines
-- random_boolean_selector (2): lush_caves_clay, mushroom_island_vegetation
-- random_neighbor_spread (1): glowstone_extra
-- random_selector (21): bamboo_vegetation, birch_tall, dark_forest_vegetation, mangrove_vegetation, meadow_trees, pale_garden_vegetation, trees_badlands, trees_birch, trees_birch_and_oak_leaf_litter, trees_flower_forest, trees_grove, trees_jungle, trees_old_growth_pine_taiga, trees_old_growth_spruce_taiga, trees_plains, trees_savanna, trees_snowy, trees_sparse_jungle, trees_taiga, trees_water, trees_windswept_hills
-- root_system (2): rooted_azalea_tree, rooted_sulfur_spring
-- scattered_ore (2): ore_ancient_debris_large, ore_ancient_debris_small
-- sequence (3): sculk_patch_ancient_city, sculk_patch_deep_dark, sulfur_pool
-- simple_block (37): berry_bush, brown_mushroom, bush, crimson_forest_vegetation, crimson_roots, dead_bush, dry_grass, firefly_bush, flower_cherry, flower_default, flower_flower_forest, flower_meadow, flower_pale_garden, flower_plain, flower_swamp, grass, grass_jungle, large_fern, leaf_litter, melon, moss_vegetation, nether_sprouts, pale_forest_flower, pale_moss_vegetation, patch_fire, patch_soul_fire, pumpkin, red_mushroom, red_shrub, sea_pickle, spore_blossom, sunflower, taiga_grass, tall_grass, warped_forest_vegetation, waterlily, wildflower
-- simple_random_selector (5): dripleaf, forest_flowers, pointed_dripstone, sulfur_spike, warm_ocean_vegetation
-- speleothem_cluster (2): dripstone_cluster, sulfur_spike_cluster
-- spike (1): ice_spike
-- spring_feature (6): spring_lava_frozen, spring_lava_nether, spring_lava_overworld, spring_nether_closed, spring_nether_open, spring_water
-- tree (45): acacia, azalea_tree, birch, birch_bees_0002, birch_bees_0002_leaf_litter, birch_bees_002, birch_bees_005, birch_leaf_litter, cherry, cherry_bees_005, dark_oak, dark_oak_leaf_litter, fancy_oak, fancy_oak_bees, fancy_oak_bees_0002_leaf_litter, fancy_oak_bees_002, fancy_oak_bees_005, fancy_oak_leaf_litter, jungle_bush, jungle_tree, jungle_tree_no_vine, mangrove, mega_jungle_tree, mega_pine, mega_spruce, oak, oak_bees_0002_leaf_litter, oak_bees_002, oak_bees_005, oak_leaf_litter, orange_poplar, orange_poplar_leaf_litter, pale_oak, pale_oak_bonemeal, pale_oak_creaking, pine, red_poplar, red_poplar_leaf_litter, spruce, super_birch_bees, super_birch_bees_0002, swamp_oak, tall_mangrove, yellow_poplar, yellow_poplar_leaf_litter
-- underwater_magma (1): underwater_magma
-- vegetation_patch (6): clay_with_dripleaves, moss_patch, moss_patch_bonemeal, moss_patch_ceiling, pale_moss_patch, pale_moss_patch_bonemeal
-- vines (1): vines
-- void_start_platform (1): void_start_platform
-- waterlogged_vegetation_patch (1): clay_pool_with_dripleaves
-- weighted_random_selector (8): large_basalt_columns, seagrass_mid, seagrass_short, seagrass_slightly_less_short, seagrass_tall, small_basalt_columns, sulfur_spring, trees_dappled_forest
-
-Placement modifiers used by the 273 placed features (number of occurrences): biome=211, block_predicate_filter=155, count=201, count_on_every_layer=8, environment_scan=12, fixed_placement=1, height_range=86, heightmap=111, in_square=198, noise_based_count=4, noise_threshold_count=6, offset=93, rarity_filter=55, surface_relative_threshold_filter=3, surface_water_depth_filter=26. Not used in 26.3: `random_chance` (inline only),
-`randomly_selected` and `cuboid` (inline), `fixed_placement` (1).
-
-
+Facts the implementation must not forget, whatever the data contains:
+- several feature types only occur INLINE, as sub-features of others, never as a named file
+  (`coral_claw`, `coral_tree`, `no_op`, `projected_random_patchy_square`, `sculk_patch`,
+  `single_block_pillar`, `speleothem`, `stepped_column_cluster`, `template`); `fill_layer` and
+  `replace_single_block` are used by no shipped data (flat worlds and data packs only): all of
+  them must be decoded anyway;
+- likewise the placement modifiers `random_chance`, `randomly_selected` and `cuboid` only occur
+  inline.
 
 ## Uncertain points
 
