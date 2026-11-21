@@ -477,8 +477,9 @@ pub(crate) enum Msg {
     Open(PathBuf, Stage),
     /// Title screen (singleplayer stack closed).
     Title,
-    /// Recovery: `level.dat_old` put back in place (after the copy).
-    Restore(PathBuf),
+    /// Recovery: `level.dat_old` put back in place (after the copy), under the world's lock taken
+    /// by the recovery screen.
+    Restore(PathBuf, Option<rc_sim::lock::SessionLock>),
     Out(Out),
     Job(Job),
 }
@@ -498,8 +499,8 @@ pub(crate) enum After {
     Open(PathBuf, Stage),
     /// Optimisation (clearing of the caches).
     Optimize(PathBuf, bool),
-    /// Recovery of `level.dat_old`.
-    Restore(PathBuf),
+    /// Recovery of `level.dat_old`, the world's lock held during the copy.
+    Restore(PathBuf, Option<rc_sim::lock::SessionLock>),
 }
 
 pub(crate) enum Scr {
@@ -536,7 +537,8 @@ pub(crate) enum ConfirmAction {
 }
 
 enum Running {
-    Create(JoinHandle<Result<(), String>>, PathBuf),
+    /// Creation: thread, folder, folder created by this attempt (removed after a failure).
+    Create(JoinHandle<Result<(), String>>, PathBuf, bool),
     Backup(JoinHandle<Result<(PathBuf, u64), String>>, String, Option<After>),
     Save(JoinHandle<()>),
     /// Opening: copy offered for unstable settings? (world)
@@ -650,11 +652,21 @@ impl Solo {
 
     /// "Saving world…" screen during the closing of the integrated server.
     pub fn saving(data: Arc<VersionData>, h: rc_sim::Handle) -> Solo {
-        let th = std::thread::Builder::new().name("singleplayer-closing".into()).spawn(move || h.wait()).ok();
         let mut s = Solo::empty(data);
-        s.stack.push(Scr::Message(Box::new(Message::new("menu.savingLevel", None))));
-        if let Some(th) = th {
-            s.running = Some(Running::Save(th));
+        // Handed to the waiting thread through a slot: a refused thread leaves it here.
+        let slot = Arc::new(std::sync::Mutex::new(Some(h)));
+        let waited = slot.clone();
+        match spawn("singleplayer-closing", move || wait_for_closing(&waited)) {
+            Ok(th) => {
+                s.stack.push(Scr::Message(Box::new(Message::new("menu.savingLevel", None))));
+                s.running = Some(Running::Save(th));
+            }
+            Err(e) => {
+                // No thread: the save is awaited right here, then the closing is over.
+                eprintln!("closing of the world: {e}");
+                wait_for_closing(&slot);
+                set_solo_open(false);
+            }
         }
         s
     }
@@ -802,7 +814,8 @@ impl Solo {
 
     fn apply(&mut self, lang: &rc_text::Lang, msgs: Vec<Msg>) -> Vec<Out> {
         let mut out = Vec::new();
-        for m in msgs {
+        let mut msgs = std::collections::VecDeque::from(msgs);
+        while let Some(m) = msgs.pop_front() {
             match m {
                 Msg::Pop => {
                     self.stack.pop();
@@ -833,9 +846,10 @@ impl Solo {
                 }
                 Msg::Open(dir, stage) => self.open_step(lang, dir, stage, &mut out),
                 Msg::Title => self.stack.clear(),
-                Msg::Restore(dir) => self.stack.push(restore(lang, &dir)),
+                Msg::Restore(dir, lock) => self.stack.push(restore(lang, &dir, lock)),
                 Msg::Out(o) => out.push(o),
-                Msg::Job(j) => self.start(lang, j),
+                // A job that could not start hands its continuation back at once.
+                Msg::Job(j) => msgs.extend(self.start(lang, j)),
             }
         }
         if self.stack.is_empty() && self.running.is_none() {
@@ -844,38 +858,62 @@ impl Solo {
         out
     }
 
-    fn start(&mut self, lang: &rc_text::Lang, j: Job) {
+    /// Background job started under its waiting screen. A thread the system refuses ends the job
+    /// at once (creation: alert; copy: failed copy, then its continuation, handed back) instead of
+    /// leaving a waiting screen that nothing ends.
+    fn start(&mut self, lang: &rc_text::Lang, j: Job) -> Vec<Msg> {
         match j {
             Job::Create(dir, w, packs) => {
+                // Folder reserved by this attempt: a failure removes only a folder it created,
+                // never one already there (a world may have appeared since its name was chosen).
+                let reserved = reserve_folder(&dir);
                 let data = self.data.clone();
                 let d = dir.clone();
-                let th = std::thread::Builder::new()
-                    .name("world-creation".into())
-                    .spawn(move || {
-                        let created = create_with_packs(&d, &data, &w, &packs);
-                        // The creation screen's pack folder goes away once used, whatever the outcome.
-                        if let Some(folder) = &packs.folder {
+                let pack_folder = packs.folder.clone();
+                let th = spawn("world-creation", move || {
+                    let created = create_with_packs(&d, &data, &w, &packs);
+                    // The creation screen's pack folder goes away once used, whatever the outcome.
+                    if let Some(folder) = &packs.folder {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
+                    created
+                });
+                match th {
+                    Ok(th) => {
+                        self.stack.push(Scr::Message(Box::new(Message::new("createWorld.preparing", None))));
+                        self.running = Some(Running::Create(th, dir, reserved));
+                    }
+                    Err(e) => {
+                        eprintln!("world creation: {e}");
+                        if reserved {
+                            let _ = std::fs::remove_dir_all(&dir);
+                        }
+                        if let Some(folder) = &pack_folder {
                             let _ = std::fs::remove_dir_all(folder);
                         }
-                        created
-                    })
-                    .ok();
-                self.stack.push(Scr::Message(Box::new(Message::new("createWorld.preparing", None))));
-                if let Some(th) = th {
-                    self.running = Some(Running::Create(th, dir));
+                        self.stack.push(alert(lang, "selectWorld.create", Component::text(e.to_string()), ConfirmAction::Pop));
+                    }
                 }
+                Vec::new()
             }
             Job::Backup(dir, after) => {
                 let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 let backups = crate::servers::game_dir().join("backups");
-                let th = std::thread::Builder::new()
-                    .name("world-copy".into())
-                    .spawn(move || rc_sim::storage::backup(&dir, &backups).map_err(|e| e.to_string()))
-                    .ok();
-                let msg = italic_gray(&tr(lang, "selectWorld.waitingForBackup.message", &[]));
-                self.stack.push(Scr::Message(Box::new(Message::new("selectWorld.waitingForBackup.title", Some(msg)))));
-                if let Some(th) = th {
-                    self.running = Some(Running::Backup(th, id, Some(after)));
+                match spawn("world-copy", move || rc_sim::storage::backup(&dir, &backups).map_err(|e| e.to_string())) {
+                    Ok(th) => {
+                        let msg = italic_gray(&tr(lang, "selectWorld.waitingForBackup.message", &[]));
+                        let wait = Message::new("selectWorld.waitingForBackup.title", Some(msg));
+                        self.stack.push(Scr::Message(Box::new(wait)));
+                        self.running = Some(Running::Backup(th, id, Some(after)));
+                        Vec::new()
+                    }
+                    Err(e) => vec![
+                        Msg::Out(Out::toast(
+                            Component::translate("selectWorld.edit.backupFailed", vec![]),
+                            Some(Component::text(e.to_string())),
+                        )),
+                        after_backup(after, false),
+                    ],
                 }
             }
         }
@@ -886,13 +924,13 @@ impl Solo {
         self.show_finished_reading();
         let mut msgs = Vec::new();
         if self.running.as_ref().is_some_and(|r| match r {
-            Running::Create(th, _) => th.is_finished(),
+            Running::Create(th, ..) => th.is_finished(),
             Running::Backup(th, ..) => th.is_finished(),
             Running::Save(th) => th.is_finished(),
             Running::Question(th, _) => th.is_finished(),
         }) {
             match self.running.take() {
-                Some(Running::Create(th, dir)) => {
+                Some(Running::Create(th, dir, reserved)) => {
                     self.stack.pop();
                     match th.join().unwrap_or_else(|_| Err("creation thread stopped".into())) {
                         Ok(()) => {
@@ -902,7 +940,9 @@ impl Solo {
                         }
                         Err(e) => {
                             eprintln!("world creation: {e}");
-                            let _ = std::fs::remove_dir_all(&dir);
+                            if reserved {
+                                let _ = std::fs::remove_dir_all(&dir);
+                            }
                             msgs.push(Msg::Push(alert(
                                 lang,
                                 "selectWorld.create",
@@ -1083,6 +1123,33 @@ fn create_with_packs(
     Ok(())
 }
 
+/// Named thread of a background job. Tests can have it refused, as a system out of threads does
+/// (`tests::REFUSE_THREADS`).
+fn spawn<T: Send + 'static>(name: &str, f: impl FnOnce() -> T + Send + 'static) -> std::io::Result<JoinHandle<T>> {
+    #[cfg(test)]
+    if tests::REFUSE_THREADS.get() {
+        return Err(std::io::Error::other("thread refused (test)"));
+    }
+    std::thread::Builder::new().name(name.into()).spawn(f)
+}
+
+/// End of the integrated server awaited (writing done, lock released), once.
+fn wait_for_closing(slot: &std::sync::Mutex<Option<rc_sim::Handle>>) {
+    let h = slot.lock().ok().and_then(|mut h| h.take());
+    if let Some(h) = h {
+        h.wait();
+    }
+}
+
+/// The new world's folder created by this attempt: false if it was already there (or cannot be
+/// made, the creation then reports why).
+fn reserve_folder(dir: &Path) -> bool {
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::create_dir(dir).is_ok()
+}
+
 /// Folder (`saves/Demo_World`) and displayed name of the demo world.
 const DEMO_WORLD_ID: &str = "Demo_World";
 const DEMO_WORLD_NAME: &str = "Demo World";
@@ -1117,9 +1184,12 @@ pub(crate) fn confirm(
     Scr::Ask(Box::new(col), vec![(1, yes_then), (2, no_then)])
 }
 
-/// After the copy: `level.dat_old` put back in place, then confirmation or failure.
-fn restore(lang: &rc_text::Lang, dir: &Path) -> Scr {
-    if rc_sim::storage::restore_old(dir) {
+/// After the copy: `level.dat_old` put back in place, then confirmation or failure. The files move
+/// only under the world's lock, released afterwards: "Continue" opens the world, which takes it again.
+fn restore(lang: &rc_text::Lang, dir: &Path, lock: Option<rc_sim::lock::SessionLock>) -> Scr {
+    let restored = lock.is_some() && rc_sim::storage::restore_old(dir);
+    drop(lock);
+    if restored {
         confirm(
             lang,
             Component::translate("recover_world.done.title", vec![]),
@@ -1171,7 +1241,7 @@ fn after_backup(after: After, _ok: bool) -> Msg {
         After::Optimize(dir, erase) => {
             Msg::Push(Scr::Optimize(Box::new(crate::edit_world::Optimizing::new(&dir, erase))))
         }
-        After::Restore(dir) => Msg::Restore(dir),
+        After::Restore(dir, lock) => Msg::Restore(dir, lock),
     }
 }
 
@@ -1410,10 +1480,13 @@ pub(crate) struct Recover {
     message: Vec<Vec<StyledChar>>,
     top: i32,
     can: bool,
+    /// The world's lock, taken before the screen opens (like the game's world access), handed on
+    /// to the copy and the restoration; released when the screen closes otherwise.
+    lock: Option<rc_sim::lock::SessionLock>,
 }
 
 impl Recover {
-    fn new(dir: &Path) -> Recover {
+    fn new(dir: &Path, lock: rc_sim::lock::SessionLock) -> Recover {
         let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let can = rc_sim::storage::read_level(dir, false).is_err() && rc_sim::storage::read_level(dir, true).is_ok();
         Recover {
@@ -1425,6 +1498,7 @@ impl Recover {
             message: Vec::new(),
             top: 0,
             can,
+            lock: Some(lock),
         }
     }
 
@@ -1514,7 +1588,7 @@ impl Recover {
                     let _ = gui;
                     // Replaced by the copy then the restoration: the list is not shown again here.
                     out.push(Msg::Close);
-                    out.push(Msg::Job(Job::Backup(self.dir.clone(), After::Restore(self.dir.clone()))));
+                    out.push(Msg::Job(Job::Backup(self.dir.clone(), After::Restore(self.dir.clone(), self.lock.take()))));
                 }
                 _ => {}
             }
@@ -1798,7 +1872,21 @@ impl SelectWorld {
             return vec![Msg::Push(symlink_refused(lang))];
         }
         if s.corrupted {
-            return vec![Msg::Push(Scr::Recover(Box::new(Recover::new(&s.dir))))];
+            // The game opens the world's access (its lock) before reading it: a world open
+            // elsewhere gets the access failure notice and the title screen, its files untouched.
+            return match rc_sim::lock::SessionLock::take(&s.dir) {
+                Ok(lock) => vec![Msg::Push(Scr::Recover(Box::new(Recover::new(&s.dir, lock))))],
+                Err(e) => {
+                    eprintln!("recovery of {}: {e}", s.id);
+                    vec![
+                        Msg::Out(Out::toast(
+                            Component::translate("selectWorld.access_failure", vec![]),
+                            Some(Component::text(s.id.clone())),
+                        )),
+                        Msg::Title,
+                    ]
+                }
+            };
         }
         if s.downgrade() {
             return vec![Msg::Push(Scr::Backup(Box::new(BackupConfirm::open_newer(lang, s))))];
@@ -1842,8 +1930,14 @@ impl SelectWorld {
                             let sel = self.selected().map(|w| w.dir.clone());
                             self.filter = v;
                             self.refilter();
+                            // The game keeps its search box while it filters: the field survives
+                            // the new layout (cursor, selection, scroll), the list alone changes.
+                            let field = self.panel.get_mut(SEARCH).map(|wd| std::mem::replace(&mut wd.kind, Kind::Button));
                             self.size = (-2, -2);
                             self.layout(gui);
+                            if let (Some(kind), Some(wd)) = (field, self.panel.get_mut(SEARCH)) {
+                                wd.kind = kind;
+                            }
                             if let Some(l) = &mut self.panel.list {
                                 l.selected = sel.and_then(|d| self.shown.iter().position(|&i| self.worlds[i].dir == d));
                                 l.set_scroll(l.scroll);
@@ -2149,6 +2243,11 @@ fn draw_row_hover(gui: &mut Gui, s: &Summary, spot: &RowSpot) -> Tip {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// The background jobs' threads refused on this test's thread (see [`spawn`]).
+        pub(super) static REFUSE_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
     fn lang() -> rc_text::Lang {
         rc_text::Lang::default()
     }
@@ -2160,7 +2259,7 @@ mod tests {
     /// Background work finished, then a tick.
     fn settle(s: &mut Solo) -> Vec<Out> {
         while s.running.as_ref().is_some_and(|r| match r {
-            Running::Create(th, _) => !th.is_finished(),
+            Running::Create(th, ..) => !th.is_finished(),
             Running::Backup(th, ..) => !th.is_finished(),
             Running::Save(th) => !th.is_finished(),
             Running::Question(th, _) => !th.is_finished(),
@@ -2803,5 +2902,126 @@ mod tests {
         let out = s.apply(&lang(), action_msgs(back.expect("back")));
         assert!(s.stack.is_empty() && matches!(out.as_slice(), [Out::Back]));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn is_toast(o: &Out, key: &str) -> bool {
+        matches!(o, Out::Toast(b) if matches!(&b.0.content, rc_text::Content::Translate { key: k, .. } if k == key))
+    }
+
+    /// Unreadable `level.dat`, readable `level.dat_old`.
+    fn damaged_world(name: &str) -> PathBuf {
+        let dir = tmp(name);
+        std::fs::write(dir.join("level.dat"), b"not nbt").expect("level.dat");
+        let root = Nbt::Compound(vec![("Data".into(), Nbt::Compound(vec![("LevelName".into(), Nbt::String("old".into()))]))]);
+        std::fs::write(dir.join("level.dat_old"), rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(&root)))
+            .expect("level.dat_old");
+        dir
+    }
+
+    /// A damaged world open elsewhere (its lock held): "Recover" is refused like the game's world
+    /// access, with the access failure notice and the title screen, its files untouched; the old
+    /// code opened the recovery, whose restoration then moved the files of the open world. Free,
+    /// the recovery holds the lock until the files are moved, and a restoration without it moves
+    /// nothing.
+    #[test]
+    fn recovery_needs_the_world_lock() {
+        use rc_sim::lock::SessionLock;
+        let dir = damaged_world("recover-lock");
+        let mut w = summary(&dir);
+        w.corrupted = true;
+        assert!(w.can_play());
+        let held = SessionLock::take(&dir).expect("lock");
+        let msgs = SelectWorld::join(&lang(), &w);
+        assert!(
+            matches!(msgs.as_slice(), [Msg::Out(o), Msg::Title] if is_toast(o, "selectWorld.access_failure")),
+            "world open elsewhere: refused"
+        );
+        let mut s = solo();
+        s.stack.push(list(vec![w.clone()]));
+        let out = s.apply(&lang(), msgs);
+        assert!(s.stack.is_empty() && out.iter().any(|o| matches!(o, Out::Back)), "title screen");
+        held.release();
+        let msgs = SelectWorld::join(&lang(), &w);
+        let [Msg::Push(Scr::Recover(r))] = msgs.as_slice() else { panic!("recovery expected") };
+        assert!(r.can && SessionLock::is_locked(&dir), "the recovery holds the lock");
+        drop(msgs);
+        assert!(!SessionLock::is_locked(&dir), "released when the recovery closes");
+        // Without the lock nothing moves; with it, `level.dat_old` takes the place of `level.dat`.
+        assert!(matches!(restore(&lang(), &dir, None), Scr::Alert(..)));
+        assert_eq!(std::fs::read(dir.join("level.dat")).expect("level.dat"), b"not nbt");
+        let lock = SessionLock::take(&dir).expect("lock");
+        assert!(matches!(restore(&lang(), &dir, Some(lock)), Scr::Ask(..)), "restored");
+        assert!(rc_sim::storage::read_level(&dir, false).is_ok() && !dir.join("level.dat_old").exists());
+        assert!(!SessionLock::is_locked(&dir), "released after the restoration");
+    }
+
+    /// A thread the system refuses ends the job instead of a waiting screen that nothing ends (the
+    /// old code kept "Preparing" / "Waiting for backup" with no job): the creation gives an alert
+    /// back to where it came from, its reserved folder removed; the copy fails like a failed copy
+    /// and its continuation follows.
+    #[test]
+    fn refused_threads_do_not_leave_a_waiting_screen() {
+        REFUSE_THREADS.set(true);
+        let root = tmp("refused-threads");
+        let dir = root.join("new world");
+        let mut s = solo();
+        s.stack.push(list(vec![summary(Path::new("w"))]));
+        let packs = crate::create_world::default_packs();
+        let job = Job::Create(dir.clone(), Box::new(demo_world_settings()), Box::new(packs));
+        let _ = s.apply(&lang(), vec![Msg::Job(job)]);
+        assert!(s.running.is_none(), "no creation running");
+        assert!(matches!(s.stack.last(), Some(Scr::Alert(_, ConfirmAction::Pop))), "creation: alert, back to the list");
+        assert!(!dir.exists(), "the folder reserved by the attempt is removed");
+        s.stack.pop();
+        let world = damaged_world("refused-threads-copy");
+        let lock = rc_sim::lock::SessionLock::take(&world).expect("lock");
+        let out = s.apply(&lang(), vec![Msg::Job(Job::Backup(world.clone(), After::Restore(world.clone(), Some(lock))))]);
+        assert!(s.running.is_none(), "no copy running");
+        assert!(out.iter().any(|o| is_toast(o, "selectWorld.edit.backupFailed")), "failed copy notice");
+        assert!(matches!(s.stack.last(), Some(Scr::Ask(..))), "the restoration followed");
+        assert!(rc_sim::storage::read_level(&world, false).is_ok());
+        REFUSE_THREADS.set(false);
+    }
+
+    /// A failed creation removes the folder it created, never a folder that was already there
+    /// (the old code erased it whole: a world that appeared since its name was chosen, or a demo
+    /// folder left without its `level.dat`). Here the creation fails at once: no game jar.
+    #[test]
+    fn failed_creation_keeps_a_folder_it_did_not_create() {
+        let root = tmp("creation-folder");
+        let existing = root.join("existing");
+        std::fs::create_dir_all(existing.join("region")).expect("folder");
+        std::fs::write(existing.join("region/r.0.0.mca"), b"chunks").expect("file");
+        for (dir, kept) in [(existing.clone(), true), (root.join("fresh"), false)] {
+            let mut s = solo();
+            s.stack.push(list(vec![summary(Path::new("w"))]));
+            let packs = crate::create_world::default_packs();
+            let job = Job::Create(dir.clone(), Box::new(demo_world_settings()), Box::new(packs));
+            let _ = s.apply(&lang(), vec![Msg::Job(job)]);
+            let _ = settle(&mut s);
+            assert!(matches!(s.stack.last(), Some(Scr::Alert(..))), "creation failed");
+            assert_eq!(dir.exists(), kept, "{}", dir.display());
+        }
+        assert_eq!(std::fs::read(existing.join("region/r.0.0.mca")).expect("kept"), b"chunks");
+    }
+
+    /// Typing in the middle of the search keeps the cursor where it is, like the game's box that
+    /// stays while the list is filtered: "abc", cursor after "a", then "X" and "Y" give "aXYbc" (the
+    /// field rebuilt by each filtering put the cursor at the end: "aXbcY"). Without a GPU: skipped.
+    #[test]
+    fn search_keeps_its_cursor_while_filtering() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let mut l = select_world(vec![summary(Path::new("w"))]);
+        l.layout(&gui);
+        let _ = l.input(&gui, &In::Typed("abc"));
+        let left = In::Key(KeyCode::ArrowLeft, ModifiersState::empty());
+        let _ = l.input(&gui, &left);
+        let _ = l.input(&gui, &left);
+        let _ = l.input(&gui, &In::Typed("X"));
+        let _ = l.input(&gui, &In::Typed("Y"));
+        assert_eq!(l.filter, "aXYbc");
     }
 }
