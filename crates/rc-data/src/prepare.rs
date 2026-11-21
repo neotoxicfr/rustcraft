@@ -28,9 +28,9 @@ pub fn commands_path(version: &str) -> PathBuf {
     cache_root().join(version).join("commands.bin")
 }
 
-/// Sources included in the fingerprint, in order. `ModelExtractor.java` is not among them (original
-/// oversight): adding it would change the fingerprint and force every cache to be rebuilt; to be decided separately.
-const TAGGED_SOURCES: [&str; 4] = [EXTRACTOR_SRC, CLIENT_EXTRACTOR_SRC, CREATIVE_EXTRACTOR_SRC, COMMANDS_EXTRACTOR_SRC];
+/// Sources included in the fingerprint, in order: every Java program whose output goes into `data.bin`.
+const TAGGED_SOURCES: [&str; 5] =
+    [EXTRACTOR_SRC, CLIENT_EXTRACTOR_SRC, MODEL_EXTRACTOR_SRC, CREATIVE_EXTRACTOR_SRC, COMMANDS_EXTRACTOR_SRC];
 
 /// 64-bit FNV-1a of the concatenation of the sources, evaluated at compile time.
 const fn fnv_sources(srcs: &[&str]) -> u64 {
@@ -875,9 +875,11 @@ mod tests {
 
     #[test]
     fn fingerprint_constant_matches_computation() {
+        // Every Java program whose output goes into `data.bin`: a change to any of them rebuilds the cache.
         let runtime = EXTRACTOR_SRC
             .bytes()
             .chain(CLIENT_EXTRACTOR_SRC.bytes())
+            .chain(MODEL_EXTRACTOR_SRC.bytes())
             .chain(CREATIVE_EXTRACTOR_SRC.bytes())
             .chain(COMMANDS_EXTRACTOR_SRC.bytes())
             .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
