@@ -82,7 +82,11 @@ pub struct Catalog {
 impl Catalog {
     pub fn load(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn parse(text: &str) -> Result<Self, String> {
+        let json: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let mut names = HashMap::new();
         for phase in [Phase::Handshake, Phase::Status, Phase::Login, Phase::Configuration, Phase::Play] {
             for dir in [Dir::ToClient, Dir::ToServer] {
@@ -121,5 +125,27 @@ impl Catalog {
 
     pub fn len(&self) -> usize {
         self.names.len()
+    }
+
+    /// A small catalog for the tests: the transition packets only, with made-up ids.
+    #[cfg(test)]
+    pub fn for_tests() -> Self {
+        let report = r#"{
+            "handshake": { "serverbound": { "minecraft:intention": { "protocol_id": 0 } } },
+            "login": {
+                "clientbound": { "minecraft:login_compression": { "protocol_id": 1 },
+                                 "minecraft:login_finished": { "protocol_id": 2 } },
+                "serverbound": { "minecraft:login_acknowledged": { "protocol_id": 1 } }
+            },
+            "configuration": {
+                "clientbound": { "minecraft:finish_configuration": { "protocol_id": 1 } },
+                "serverbound": { "minecraft:finish_configuration": { "protocol_id": 2 } }
+            },
+            "play": {
+                "clientbound": { "minecraft:start_configuration": { "protocol_id": 3 } },
+                "serverbound": { "minecraft:configuration_acknowledged": { "protocol_id": 4 } }
+            }
+        }"#;
+        Self::parse(report).expect("test catalog")
     }
 }

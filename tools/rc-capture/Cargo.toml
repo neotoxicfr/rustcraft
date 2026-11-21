@@ -12,5 +12,8 @@ rc-proto.workspace = true
 rc-net.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+rc-testdata.workspace = true
+
 [lints]
 workspace = true
