@@ -1022,7 +1022,10 @@ Brown: radius(dy) = dy ≤ 3 ? 0 : R. Cap: one layer at dy = H; for dx, dz ∈ [
 corners: state = cap(p) with west = (dx = −R) or (z edge and dx = 1−R); east = (dx = R) or (z edge
 and dx = R−1); north = (dz = −R) or (x edge and dz = 1−R); south = (dz = R) or (x edge and dz =
 R−1) — only if the state has these 4 properties.
-Red: radius(dy) = R if H−3 ≤ dy ≤ H, otherwise 0. Cap: dy = H−3..H; r = dy < H ? R : R−1;
+Red: radius(dy) = R if H−3 ≤ dy ≤ H, otherwise 0, but the validation passes −1 as the height
+(quirk of the game, reproduced): no dy ≥ 0 meets it, so the red check only tests the central
+column dy = 0..H, and a cap block that falls on a non-replaceable block is simply not placed.
+Cap: dy = H−3..H; r = dy < H ? R : R−1;
 c = R − 2; for dx, dz ∈ [−r, r]: if dy ≥ H or (x edge) ≠ (z edge): state = cap(p) with
 up = (dy ≥ H−1), west = dx < −c, east = dx > c, north = dz < −c, south = dz > c.
 
@@ -1424,8 +1427,9 @@ ground(s, n) : for i < n : e = ground_state.state(s) ; b = block at s ;
 **`waterlogged_vegetation_patch`** — same fields. After the ground phase: W = { s ∈ S (hash
 order) : no neighbour north, east, south, west, down "exposed" } (exposed = the face turned towards s
 is not full); water at each s of W; then the vegetation is distributed over W (not S): the
-feature is placed at s (= (s + up) − 1), and if a block was placed, the block at s + up receives
-`waterlogged=true` if it has the property and is not already so.
+feature is placed at (s − 1) + out (s itself for a floor patch), and if it succeeded, the block
+at s (the water cell itself) receives `waterlogged=true` if it has the property and is not
+already so.
 
 **`root_system`** (rooted azalea, sulfur spring) — `feature` (placed feature of the tree),
 `required_vertical_space_for_tree`, `level_test_distance`, `max_level_deviation`,
@@ -1468,7 +1472,7 @@ for round < spread + growth :
     spread_attempts times : update the cursors (§ 6.9.2)
     clear the cursors
 true
-start_possible(p) : "sculk" block (sculk behaviour) ; or (air or non-source water) with at
+start_possible(p) : "sculk" block (sculk behaviour) ; or (air or SOURCE water) with at
     least one of the 6 neighbours having a full collision shape
 ```
 
