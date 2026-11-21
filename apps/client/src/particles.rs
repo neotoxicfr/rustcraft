@@ -3204,6 +3204,10 @@ pub struct Particles {
     sounds: Vec<PSound>,
     /// Firework triggers in progress.
     starters: Vec<Starter>,
+    /// Trail sparks asked by the tick, and the sparks' velocities of an explosion: buffers kept
+    /// from one use to the next.
+    sparks: Vec<SparkSeed>,
+    spark_velocities: Vec<[f64; 3]>,
     /// Demonstration (`RUSTCRAFT_PARTICLES_DEMO`): types emitted, ticks elapsed.
     demo: Option<Vec<Kind>>,
     demo_ticks: u32,
@@ -3274,6 +3278,8 @@ impl Particles {
             limited: 0,
             sounds: Vec::new(),
             starters: Vec::new(),
+            sparks: Vec::new(),
+            spark_velocities: Vec::new(),
             report: demo.is_some() || bench > 0 || rc_data::env_flag!("RUSTCRAFT_PARTICLES_STATS"),
             demo,
             demo_ticks: 0,
@@ -3429,8 +3435,8 @@ impl Particles {
             self.sounds.push(snd);
         }
         if s.life % 2 == 0 && ((s.life / 2) as usize) < s.explosions.len() {
-            let e = s.explosions[(s.life / 2) as usize].clone();
-            let colors = if e.colors.is_empty() { vec![FIREWORK_BLACK] } else { e.colors.clone() };
+            let e = &s.explosions[(s.life / 2) as usize];
+            let colors: &[u32] = if e.colors.is_empty() { &[FIREWORK_BLACK] } else { &e.colors };
             let mut flags = 0;
             if e.trail {
                 flags |= SPARK_TRAIL;
@@ -3438,7 +3444,9 @@ impl Particles {
             if e.twinkle {
                 flags |= SPARK_TWINKLE;
             }
-            let mut out: Vec<[f64; 3]> = Vec::new();
+            // Velocities of the sparks, in a buffer kept from one explosion to the next.
+            let mut out = std::mem::take(&mut self.spark_velocities);
+            out.clear();
             match e.shape {
                 0 => ball(&mut s.rng, 0.25, 2, &mut out),
                 1 => ball(&mut s.rng, 0.5, 4, &mut out),
@@ -3454,7 +3462,11 @@ impl Particles {
                     }
                 }
             }
-            for v in out {
+            for &v in &out {
+                // Bound of the waiting queue (`PENDING_MAX`): it only grows here, so stop.
+                if self.pending.len() >= PENDING_MAX {
+                    break;
+                }
                 // The sparks go through the engine's factory (without world filter).
                 let rng = self.rng.fork();
                 let Some(mut q) =
@@ -3469,6 +3481,7 @@ impl Particles {
                 }
                 self.pending.push(q);
             }
+            self.spark_velocities = out;
             let flash = Options { argb: colors[0], ..Options::default() };
             self.spawn_direct(K::Flash, &flash, s.pos, [0.0; 3]);
         }
@@ -3488,6 +3501,29 @@ impl Particles {
             return false;
         }
         true
+    }
+
+    /// Trail sparks the tick collected (`sparks`, emptied, its room kept): added directly, at
+    /// half-life, same colour and fade, in order, within the waiting queue's bound.
+    fn add_trail_sparks(&mut self) {
+        let mut sparks = std::mem::take(&mut self.sparks);
+        for (pos, rgb, fade, twinkle) in sparks.drain(..) {
+            if self.pending.len() >= PENDING_MAX {
+                break;
+            }
+            let rng = self.rng.fork();
+            if let Some(mut q) =
+                create(K::Firework, &Options::default(), pos, [0.0; 3], rng, &mut self.spell, &make!(self))
+            {
+                q.color(rgb);
+                q.fade = fade;
+                q.param[0] = f64::from(twinkle);
+                q.age = q.life / 2;
+                q.pick_age(&self.assets);
+                self.pending.push(q);
+            }
+        }
+        self.sparks = sparks;
     }
 
     /// Direct addition to the engine, without filter (break and mining fragments).
@@ -3615,7 +3651,7 @@ impl Particles {
         children.clear();
         let sounds = &mut self.sounds;
         let limited = &mut self.limited;
-        let mut sparks: Vec<SparkSeed> = Vec::new();
+        let sparks = &mut self.sparks;
         quads.retain_mut(|p| {
             if let Some(c) = p.child.take() {
                 children.push(c);
@@ -3636,20 +3672,7 @@ impl Particles {
             self.spawn(k, &Options::default(), pos, vel);
         }
         self.children = children;
-        // Trail sparks: added directly, at half-life, same colour and fade.
-        for (pos, rgb, fade, twinkle) in sparks {
-            let rng = self.rng.fork();
-            if let Some(mut q) =
-                create(K::Firework, &Options::default(), pos, [0.0; 3], rng, &mut self.spell, &make!(self))
-            {
-                q.color(rgb);
-                q.fade = fade;
-                q.param[0] = f64::from(twinkle);
-                q.age = q.life / 2;
-                q.pick_age(&self.assets);
-                self.pending.push(q);
-            }
-        }
+        self.add_trail_sparks();
         // Firework triggers (group without rendering).
         let mut starters = std::mem::take(&mut self.starters);
         starters.retain_mut(|s| self.tick_starter(s));
@@ -4474,6 +4497,8 @@ pub(crate) mod tests {
             limited: 0,
             sounds: Vec::new(),
             starters: Vec::new(),
+            sparks: Vec::new(),
+            spark_velocities: Vec::new(),
             demo: None,
             demo_ticks: 0,
             bench: 0,
@@ -5413,6 +5438,37 @@ pub(crate) mod tests {
         p.create_fireworks([0.0; 3], [0.0; 3], vec![e], false);
         assert_eq!(p.starters.len(), CAPACITY);
         assert!(!p.spawn_direct(K::ExplosionEmitter, &Options::default(), [0.0; 3], [0.0; 3]), "emitter refused");
+    }
+
+    /// The sparks of an explosion and the trail sparks stop at the waiting queue's bound, in their
+    /// order (before, both pushed past it); the buffers of the velocities and of the trail sparks
+    /// keep their room from one use to the next.
+    #[test]
+    fn firework_sparks_respect_the_waiting_queue_bound() {
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        while p.pending.len() < PENDING_MAX - 10 {
+            p.spawn_direct(K::Heart, &Options::default(), [0.0; 3], [0.0; 3]);
+        }
+        let e = FireworkExplosion {
+            shape: 1,
+            colors: vec![0xff_0000],
+            fades: vec![0x00_ff00],
+            trail: true,
+            twinkle: false,
+        };
+        let mut s = starter(vec![e]);
+        assert!(p.tick_starter(&mut s));
+        assert_eq!(p.pending.len(), PENDING_MAX, "a large ball (386 sparks) stops at the bound");
+        assert!(p.pending[PENDING_MAX - 10..].iter().all(|q| q.kind == K::Firework));
+        assert!(p.spark_velocities.capacity() >= 386, "velocity buffer kept");
+        p.pending.truncate(PENDING_MAX - 5);
+        p.sparks.extend((0..20).map(|i| ([f64::from(i), 0.0, 0.0], [1.0, 0.0, 0.0], None, 0)));
+        p.add_trail_sparks();
+        assert_eq!(p.pending.len(), PENDING_MAX, "trail sparks stop at the bound");
+        let xs: Vec<f64> = p.pending[PENDING_MAX - 5..].iter().map(|q| q.pos[0]).collect();
+        assert_eq!(xs, [0.0, 1.0, 2.0, 3.0, 4.0], "in their order");
+        assert!(p.sparks.is_empty() && p.sparks.capacity() >= 20, "trail buffer kept");
     }
 
     /// The particles' sounds are taken in their order, and the buffer keeps its room for the next
