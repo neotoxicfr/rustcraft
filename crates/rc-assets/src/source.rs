@@ -656,8 +656,17 @@ mod tests {
     fn walk_follows_links_without_looping() {
         let root = dir("walk-links", &[("f.txt", b"f"), ("sub/g.txt", b"g")]);
         let outside = dir("walk-links-outside", &[("h.txt", b"h")]);
+        // Windows without the right to make symbolic links: a junction (a link for the walk too).
         #[cfg(windows)]
-        let link = |target: &Path, at: &Path| std::os::windows::fs::symlink_dir(target, at).is_ok();
+        let link = |target: &Path, at: &Path| {
+            std::os::windows::fs::symlink_dir(target, at).is_ok()
+                || std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(at)
+                    .arg(target)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+        };
         #[cfg(unix)]
         let link = |target: &Path, at: &Path| std::os::unix::fs::symlink(target, at).is_ok();
         let made = link(&root, &root.join("loop"))
