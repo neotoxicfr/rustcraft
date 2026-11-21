@@ -12,7 +12,7 @@ use rc_proto_v777::entity::Meta;
 use super::riding::player_pilots;
 use super::{BUBBLE_TIME, TIME_TO_EJECT};
 use crate::minecart::Cart;
-use crate::mobs::mob::{Ent, Passenger};
+use crate::mobs::mob::Passenger;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
 
@@ -168,9 +168,16 @@ impl Server {
             for _ in 0..3 {
                 c.rng.next_float();
             }
-            let by = player_pilots(c).then_some(Src::Living(Ent::Player));
+            let by = self.boat_pilot_source(c);
             self.game_event_src("minecraft:splash", c.pos, by, None);
         }
+    }
+
+    /// The source of an event the boat's pilot causes: the player piloting it (a mob never
+    /// steers). A LAN guest, whom the mob code cannot name, gives no source rather than the host.
+    fn boat_pilot_source(&self, c: &Cart) -> Option<Src> {
+        let pilot = c.passengers.first().filter(|_| player_pilots(c))?;
+        self.passenger_ent(*pilot).map(Src::Living)
     }
 
     /// The delayed effect of a bubble column under the boat: after 60 ticks over it, a column that
@@ -220,7 +227,7 @@ impl Server {
         let boards = !player_pilots(c);
         let own = Some(c.uuid);
         // Mobs touched, in list order (the boat's own passengers share its vehicle: no push).
-        let ids: Vec<i32> = self
+        let ids: smallvec::SmallVec<[i32; 8]> = self
             .mobs
             .list
             .iter()
@@ -361,5 +368,32 @@ pub(crate) fn boat_push_vehicle(c: &mut Cart, o: &mut Cart) {
         o.vel[0] += xa;
         o.vel[2] += za;
         o.needs_sync = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::boat::BoatType;
+    use crate::minecart::{CKind, Cart};
+    use crate::mobs::mob::{Ent, Passenger};
+    use crate::mobs::recent::vibration::Src;
+
+    /// The splash of a boat over a bubble column names the player piloting it: the host, nobody
+    /// for a LAN guest (the mob code cannot name one) and nobody when a mob rides first. Before:
+    /// the host for any player pilot. Fresh flat world: the 26.3 data cache and the client jar are
+    /// required.
+    #[test]
+    fn a_boat_event_names_its_own_pilot() {
+        let (p, _dir) = crate::other_dimension_send_tests::new_world("boat-pilot");
+        let s = &p.s;
+        let oak = BoatType::from_name("minecraft:oak_boat").expect("oak boat");
+        let mut c = Cart::new(CKind::Boat(oak), 1_000_000, [0.5, -60.0, 0.5]);
+        let piloted_by = |c: &mut Cart, first: Passenger| {
+            c.passengers = vec![first];
+            s.boat_pilot_source(c)
+        };
+        assert_eq!(piloted_by(&mut c, Passenger::Player(s.player_id)), Some(Src::Living(Ent::Player)), "host");
+        assert_eq!(piloted_by(&mut c, Passenger::Player(s.player_id + 1)), None, "LAN guest");
+        assert_eq!(piloted_by(&mut c, Passenger::Mob(42)), None, "a mob never pilots");
     }
 }
