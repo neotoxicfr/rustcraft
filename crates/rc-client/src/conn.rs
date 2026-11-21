@@ -342,7 +342,8 @@ impl<'a> Connection<'a> {
     /// Kinds `decode_heavy` reads.
     fn read_on_pool(&self, id: i32) -> bool {
         let (chunk, light, commands, map, recipes) = self.heavy_ids();
-        [chunk, light, commands, map, recipes].contains(&id) || matches!(self.dispatch.play.get(id), PlayPacket::Progress)
+        [chunk, light, commands, map, recipes].contains(&id)
+            || matches!(self.dispatch.play.get(id), PlayPacket::Progress)
     }
 
     /// One packet (identifier then body, decompressed), read inline.

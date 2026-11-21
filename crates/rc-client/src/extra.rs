@@ -208,26 +208,9 @@ fn valid_ipv6_literal(literal: &str) -> bool {
 /// Characters the game refuses in a host name: blanks and controls, DEL, ``"<>[\]^`{|}``, and the
 /// compatibility forms of the delimiters `?`, `/`, `:`, `#` and `@` (measured on the game's Java).
 fn refused_in_host(c: char) -> bool {
-    c <= ' '
-        || "\u{7f}\"<>[\\]^`{|}".contains(c)
-        || matches!(
-            c,
-            '\u{2047}'..='\u{2049}'
-                | '\u{2100}'
-                | '\u{2101}'
-                | '\u{2105}'
-                | '\u{2106}'
-                | '\u{2a74}'
-                | '\u{fe55}'
-                | '\u{fe56}'
-                | '\u{fe5f}'
-                | '\u{fe6b}'
-                | '\u{ff03}'
-                | '\u{ff0f}'
-                | '\u{ff1a}'
-                | '\u{ff1f}'
-                | '\u{ff20}'
-        )
+    const REFUSED: &str = "\u{7f}\"<>[\\]^`{|}\u{2047}\u{2048}\u{2049}\u{2100}\u{2101}\u{2105}\u{2106}\u{2a74}\
+                           \u{fe55}\u{fe56}\u{fe5f}\u{fe6b}\u{ff03}\u{ff0f}\u{ff1a}\u{ff1f}\u{ff20}";
+    c <= ' ' || REFUSED.contains(c)
 }
 
 fn read_text(r: &mut Reader<'_>) -> rc_proto::Result<Component> {
