@@ -2305,6 +2305,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "crossbeam-channel",
+ "flate2",
  "getrandom 0.4.3",
  "hashbrown 0.17.1",
  "ipconfig",

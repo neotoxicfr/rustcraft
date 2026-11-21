@@ -30,6 +30,12 @@ struct Out {
 
 pub struct Link {
     out: Mutex<Out>,
+    /// Second handle on the socket: closing it never waits for a send stuck in `write_all`
+    /// with the `out` lock held (a server that stopped reading).
+    closer: Option<TcpStream>,
+    /// Rank (in the received stream) of the held command tree, or the barrier set when a new play
+    /// session starts; read and written under the `chat` lock.
+    commands_rank: AtomicU64,
     pub ids: Ids,
     player_id: AtomicI32,
     /// The world is loaded on the server side (after the first accepted positioning).
@@ -101,9 +107,15 @@ impl Link {
         names: crate::protolog::Names,
         cookies: crate::Cookies,
     ) -> Self {
+        let closer = match &stream {
+            Some(Sink::Tcp(s)) => s.try_clone().ok(),
+            _ => None,
+        };
         Link {
             names,
             cookies,
+            closer,
+            commands_rank: AtomicU64::new(0),
             out: Mutex::new(Out { stream, enc: FrameEncoder::new(), packet: Vec::new(), wire: Vec::new() }),
             ids,
             player_id: AtomicI32::new(0),
@@ -131,7 +143,13 @@ impl Link {
             Sink::Tcp(stream) => {
                 wire.clear();
                 enc.encode(packet, wire).map_err(std::io::Error::other)?;
-                stream.write_all(wire)
+                let written = stream.write_all(wire);
+                if written.is_err() {
+                    // Part of the frame may be out (and the cipher has moved on): the stream can
+                    // no longer be read by the server, the connection ends instead of carrying on.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+                written
             }
             Sink::Memory(tx) => {
                 let sent = packet_for_channel(packet, rc_data::opt_switch!("RUSTCRAFT_OPT_MOVE_SENT_PACKET"));
@@ -148,6 +166,12 @@ impl Link {
     /// Cuts the connection (unreadable packet): the network thread sees the end of the stream and stops.
     /// In memory: the channel is closed, the integrated server sees the player leave.
     pub(crate) fn shutdown(&self) {
+        // Socket: through the second handle, without the `out` lock a stuck send may hold; the
+        // send then fails at once.
+        if let Some(s) = &self.closer {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+            return;
+        }
         let mut o = self.out.lock().unwrap_or_else(|p| p.into_inner());
         match &o.stream {
             Some(Sink::Tcp(s)) => {
@@ -368,10 +392,23 @@ impl Link {
         Ok(sig)
     }
 
-    /// Command tree received.
-    pub(crate) fn set_commands(&self, c: &rc_proto_v777::commands::Commands) {
+    /// Command tree received at `rank` (the packet's place in the received stream). A tree decoded
+    /// on the pool can finish after a later one read inline: the most recently received one is
+    /// kept, an older one finishing late is dropped.
+    pub(crate) fn set_commands(&self, rank: u64, c: &rc_proto_v777::commands::Commands) {
         let tree = std::sync::Arc::new(rc_commands::Tree::new(c));
-        self.chat.lock().unwrap_or_else(|p| p.into_inner()).commands = Some(tree);
+        let mut chat = self.chat.lock().unwrap_or_else(|p| p.into_inner());
+        if rank < self.commands_rank.load(Ordering::Relaxed) {
+            return;
+        }
+        self.commands_rank.store(rank, Ordering::Relaxed);
+        chat.commands = Some(tree);
+    }
+
+    /// New play session from `rank` on: a tree received before it, still decoding, is dropped.
+    pub(crate) fn drop_commands_before(&self, rank: u64) {
+        let _chat = self.chat.lock().unwrap_or_else(|p| p.into_inner());
+        self.commands_rank.fetch_max(rank, Ordering::Relaxed);
     }
 
     /// New key pair: new session (random UUID, index 0) announced to the server.
@@ -736,6 +773,98 @@ mod tests {
         want.push(1);
         second.push(2);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [want, second]);
+    }
+
+    /// Link over a loopback socket (write timeout set before the link clones the socket, as
+    /// `conn::connect` does), and the server's end of it.
+    fn tcp_link(
+        data: &rc_data::VersionData,
+        write_timeout: Option<std::time::Duration>,
+    ) -> (std::sync::Arc<Link>, TcpStream) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+        let client = TcpStream::connect(listener.local_addr().expect("address")).expect("connect");
+        client.set_write_timeout(write_timeout).expect("write timeout");
+        let (server, _) = listener.accept().expect("accept");
+        let ids = Ids::resolve(data).expect("packet identifiers");
+        let link = Link::new(Some(client), ids, crate::protolog::Names::new(data), Default::default());
+        (std::sync::Arc::new(link), server)
+    }
+
+    /// The server's end reads up to the end of the stream (or a reset); `false` if nothing ends
+    /// it within the anti-hang guard.
+    fn server_sees_the_end(mut server: TcpStream) -> bool {
+        use std::io::Read;
+        server.set_read_timeout(Some(std::time::Duration::from_secs(120))).expect("read timeout");
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match server.read(&mut buf) {
+                Ok(0) => return true,
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    return false;
+                }
+                Err(_) => return true,
+            }
+        }
+    }
+
+    /// A send stuck in `write_all` (a server that stopped reading) holds the `out` lock: the
+    /// player's disconnection must not wait for it, and the socket closes.
+    #[test]
+    fn disconnection_does_not_wait_for_a_stuck_send() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let (link, server) = tcp_link(&data, None);
+        let stuck = link.out.lock().expect("send lock");
+        let (done_tx, done) = crossbeam_channel::bounded(1);
+        let l = link.clone();
+        std::thread::spawn(move || {
+            l.disconnect();
+            let _ = done_tx.send(());
+        });
+        let returned = done.recv_timeout(std::time::Duration::from_secs(120)).is_ok();
+        drop(stuck);
+        assert!(returned, "the disconnection waited for the send lock");
+        assert!(server_sees_the_end(server), "the socket stayed open");
+    }
+
+    /// A send that fails (here its write timeout, the server never reading) may have put out half
+    /// a frame: the connection is closed rather than left open for the next packet.
+    #[test]
+    fn a_failed_send_closes_the_connection() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let (link, server) = tcp_link(&data, Some(std::time::Duration::from_millis(100)));
+        let (failed_tx, failed) = crossbeam_channel::bounded(1);
+        let l = link.clone();
+        std::thread::spawn(move || {
+            let body = vec![7u8; 64 * 1024];
+            while l.send(0, |w| w.extend_from_slice(&body)).is_ok() {}
+            let _ = failed_tx.send(());
+        });
+        assert!(failed.recv_timeout(std::time::Duration::from_secs(120)).is_ok(), "no send ever failed");
+        assert!(server_sees_the_end(server), "the connection stayed open after a failed send");
+    }
+
+    /// A command tree decoded on the pool may finish after a later one read inline: the most
+    /// recently received one stays, and a tree from before a new play session never lands in it.
+    #[test]
+    fn the_most_recently_received_command_tree_is_kept() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let ids = Ids::resolve(&data).expect("packet identifiers");
+        let link = Link::new(None, ids, crate::protolog::Names::new(&data), Default::default());
+        let tree = rc_proto_v777::commands::read_commands(&mut rc_proto::Reader::new(&[1, 0, 0, 0])).expect("tree");
+        let held = || link.chat.lock().expect("chat").commands.as_ref().map(std::sync::Arc::as_ptr);
+        link.set_commands(7, &tree);
+        let newest = held().expect("tree held");
+        link.set_commands(6, &tree);
+        assert_eq!(held(), Some(newest), "an older tree replaced a newer one");
+        link.set_commands(7, &tree);
+        assert_ne!(held(), Some(newest), "two trees of the same rank: the second one is the later");
+        link.drop_commands_before(20);
+        link.chat_reset(1, false, false);
+        link.set_commands(19, &tree);
+        assert_eq!(held(), None, "a tree of the previous session landed in the new one");
+        link.set_commands(20, &tree);
+        assert!(held().is_some(), "the new session's tree was dropped");
     }
 
     /// Micro-bench (loaded machine figures in `docs/perf.md`):
