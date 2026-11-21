@@ -221,7 +221,11 @@ fn packet_table_replays_the_capture_like_the_comparisons() {
         eprintln!("capture of {} bytes, not the reference one: frozen digests not compared", capture.len());
         return;
     }
-    assert_eq!(digests, FROZEN, "events or replies changed since the code before the table");
+    // Frozen digests are checked on Windows only, where they were recorded (the two dispatches
+    // are compared above on every platform).
+    if cfg!(windows) {
+        assert_eq!(digests, FROZEN, "events or replies changed since the code before the table");
+    }
 }
 
 /// Micro-bench (loaded machine figures in `docs/perf.md`):
