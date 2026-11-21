@@ -244,7 +244,7 @@ In order:
 
 ## 6. Placing and breaking (minimal rules)
 
-### 6.1 Breaking (`player_action` 0 start, 1 abort, 2 stop)
+### 6.1 Breaking (`player_action` 0 start, 2 abort, 3 stop; full list in `interactions.md` § 0)
 Processed only if the player is loaded; in all cases (except range), the action is acknowledged
 (§ 6.3).
 - Block out of range (eyes → block box distance ≥ interaction range + 1): nothing, except an
@@ -291,7 +291,7 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   resend only the slots that differ from what the client announced.
 - Creative (`set_creative_mode_slot`): if the player has infinite materials, slot 1–45 valid and
   quantity ≤ maximum stack ⇒ the slot takes the stack; slot < 0 ⇒ item dropped (rate-limited).
-- `set_carried_item` (0–8), offhand swap (`player_action` 6), drop (3, 4).
+- `set_carried_item` (0–8), offhand swap (`player_action` 7), drop (4 whole stack, 5 one item).
 - End of the player's tick: window differences ⇒ `container_set_slot`.
 
 ---
