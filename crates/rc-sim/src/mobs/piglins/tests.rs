@@ -251,6 +251,28 @@ fn mob_spear_reach_follows_the_attack_range_component() {
     assert!(health(&p, target) < full, "the longer spear did not reach 3 blocks");
 }
 
+/// A zombie charging with a spear deals the contact damage (before: piglins and zombified
+/// piglins only, the zombie, husk and zombie villager charged without touching).
+#[test]
+fn zombie_spear_charge_touches() {
+    let (mut p, _dir) = new_world("pig-zombie-spear");
+    assert_ne!(p.s.level.difficulty_id(), 0, "setup: monsters need a difficulty");
+    p.s.pos = [20.5, -60.0, 20.5];
+    let target = spawn(&mut p, Kind::Zombie, [0.5, -60.0, 2.0]);
+    let id = spawn(&mut p, Kind::Zombie, [0.5, -60.0, 0.5]);
+    let i = p.s.mob_index(id).expect("zombie");
+    let mut z = p.s.mobs.list.take(i).expect("zombie");
+    z.equipment[0] = spear_stack(None);
+    // Past the use delay (well within the contact windows), moving 0.1 block per tick toward the
+    // target.
+    z.use_ticks = super::spear::main_kin(&z).expect("spear").use_duration() - 200;
+    z.pig.last_known = Some([0.5, -60.0, 0.4]);
+    let full = health(&p, target);
+    p.s.tick_mob(&mut z);
+    p.s.mobs.list.put(i, z);
+    assert!(health(&p, target) < full, "the zombie's spear did not touch");
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.
