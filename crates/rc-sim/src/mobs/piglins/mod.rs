@@ -389,11 +389,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         Kind::ZombifiedPiglin => zombified::save(m, e),
         _ => {}
     }
-    // Base damage (hoglin: 0.5 baby / 6; baby zoglin: 0.5) registered with the attributes.
+    // Base damage (hoglin: 0.5 baby / 6; baby zoglin: 0.5) registered with the attributes. An
+    // entry already written by the attributes (same base, with its permanent modifiers) is kept.
     if matches!(m.kind, Kind::Hoglin | Kind::Zoglin)
         && let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes")
+        && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:attack_damage"))
     {
-        list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:attack_damage"));
         list.push(Nbt::Compound(vec![
             ("id".into(), Nbt::String("minecraft:attack_damage".into())),
             ("base".into(), Nbt::Double(m.attrs.attack.base)),

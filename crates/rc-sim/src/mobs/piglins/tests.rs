@@ -124,6 +124,27 @@ fn hoglin_throw_uses_radians() {
     assert!(c < -0.8 && s < -0.5);
 }
 
+/// A permanent modifier of the hoglin's attack damage survives the save (before: the base
+/// written for the hoglin replaced the whole entry, modifiers dropped).
+#[test]
+fn hoglin_attack_damage_modifier_survives_the_save() {
+    let mut h = Mob::new(Kind::Hoglin, 1, 1, [0.0; 3], 0.0, test_rng());
+    on_new(&mut h);
+    h.attrs.attack.set_perm_mod("minecraft:test_bonus", 2.0, 0);
+    let value = h.attrs.attack.value();
+    let e = h.save();
+    let entries = crate::nbtio::list(e.get("attributes"))
+        .iter()
+        .filter(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:attack_damage"))
+        .count();
+    assert_eq!(entries, 1, "one attack damage entry");
+    let mut n = Mob::new(Kind::Hoglin, 2, 2, [0.0; 3], 0.0, test_rng());
+    on_new(&mut n);
+    n.load(&e);
+    assert_eq!((n.attrs.attack.base, n.attrs.attack.value()), (h.attrs.attack.base, value));
+    assert!(n.attrs.attack.perm.contains(&"minecraft:test_bonus"), "modifier not read back");
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.
