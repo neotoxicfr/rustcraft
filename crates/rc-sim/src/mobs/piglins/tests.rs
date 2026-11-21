@@ -110,18 +110,11 @@ fn piglin_metadata_and_nbt_round_trip() {
     on_new(&mut n);
     n.load(&e);
     assert!(n.baby && n.pig.immune);
-    assert_eq!(n.pig.inventory.len(), 1);
+    let inv: Vec<(&str, i32)> = n.pig.inventory.iter().map(|s| (s.id.as_str(), s.count)).collect();
+    assert_eq!(inv, [("minecraft:gold_nugget", 5)]);
     let b = n.bm.brain.as_ref().expect("brain");
     assert_eq!(b.mem.pig.hunted_recently.ttl, 1234);
-    assert_eq!(b.mem.pig.angry_at.get(), Some(42));
-}
-
-#[test]
-fn hoglin_throw_uses_radians() {
-    // 10 radians, not degrees.
-    let a = 10.0f32;
-    let (c, s) = (super::super::mth::cos(a), super::super::mth::sin(a));
-    assert!(c < -0.8 && s < -0.5);
+    assert_eq!((b.mem.pig.angry_at.get(), b.mem.pig.angry_at.ttl), (Some(42), 600));
 }
 
 /// A permanent modifier of the hoglin's attack damage survives the save (before: the base
@@ -147,6 +140,7 @@ fn hoglin_attack_damage_modifier_survives_the_save() {
 
 // ---------- In a fresh flat world (26.3 data cache and client jar required) ----------
 
+use super::super::jrand::JRand;
 use crate::blocks::probe::Probe;
 use crate::other_dimension_send_tests::{new_world, run};
 
@@ -163,6 +157,26 @@ fn health(p: &Probe, id: i32) -> f32 {
 
 fn spear_stack(components: Option<Nbt>) -> Option<Stack> {
     Some(Stack { id: "minecraft:iron_spear".into(), count: 1, components })
+}
+
+/// The hoglin's throw turns the push toward the target by its drawn angle, in radians: pushed
+/// along +x, the horizontal push points at that angle.
+#[test]
+fn hoglin_throw_turns_the_push_by_radians() {
+    let (mut p, _dir) = new_world("pig-throw");
+    let hoglin = p.s.new_mob(Kind::Hoglin, [0.5, -60.0, 0.5], 0.0);
+    let target = spawn(&mut p, Kind::Zombie, [3.5, -60.0, 0.5]);
+    p.s.mobs.rng = JRand::new(5);
+    let mut draws = p.s.mobs.rng;
+    let angle = f64::from(draws.next_int_bound(21) - 10);
+    assert_ne!(angle, 0.0, "setup: the seed must draw a turn");
+    let before = p.s.mob_ref(target).expect("target").vel;
+    p.s.hoglin_throw(&hoglin, Ent::Mob(target));
+    let after = p.s.mob_ref(target).expect("target").vel;
+    let (hx, hz) = (after[0] - before[0], after[2] - before[2]);
+    assert!(hx.hypot(hz) > 0.0, "no push");
+    let off = ((-hz).atan2(hx) - angle).rem_euclid(std::f64::consts::TAU);
+    assert!(off.min(std::f64::consts::TAU - off) < 1e-3, "push turned by {} instead of {angle}", (-hz).atan2(hx));
 }
 
 /// While its brain ticks (the brain out of the mob), the hoglin's walk value still sees the
