@@ -21,7 +21,14 @@ use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, c
 /// Simultaneous query threads at most.
 const PING_THREADS: usize = 5;
 /// Time the game gives a status query.
+#[cfg_attr(test, expect(dead_code, reason = "the tests give the screen's queries their anti-hang guard"))]
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time the screen gives its status queries: the game's; in the tests, the anti-hang guard, so
+/// that a loaded machine holding up a thread cannot fail a query to a server of the machine.
+#[cfg(not(test))]
+const SCREEN_PING_TIMEOUT: Duration = PING_TIMEOUT;
+#[cfg(test)]
+const SCREEN_PING_TIMEOUT: Duration = tests::GUARD;
 const ROW_H: i32 = 36;
 const ROW_W: i32 = 305;
 const GRAY: u32 = 0xff80_8080;
@@ -109,7 +116,7 @@ fn start_status_threads(timeout: Duration) -> Sender<PingJob> {
 }
 
 /// Queue of the session's status threads, started by the first query of the session.
-static SESSION_STATUS_QUEUE: LazyLock<Sender<PingJob>> = LazyLock::new(|| start_status_threads(PING_TIMEOUT));
+static SESSION_STATUS_QUEUE: LazyLock<Sender<PingJob>> = LazyLock::new(|| start_status_threads(SCREEN_PING_TIMEOUT));
 
 /// Threads that answer the queries of a screen.
 enum StatusThreads {
@@ -131,8 +138,11 @@ struct Pinger {
 
 impl Pinger {
     fn start(session_threads: bool) -> Pinger {
-        let threads =
-            if session_threads { StatusThreads::Session } else { StatusThreads::Own(start_status_threads(PING_TIMEOUT)) };
+        let threads = if session_threads {
+            StatusThreads::Session
+        } else {
+            StatusThreads::Own(start_status_threads(SCREEN_PING_TIMEOUT))
+        };
         Pinger::on(threads)
     }
 
