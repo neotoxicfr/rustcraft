@@ -399,6 +399,11 @@ Rules and rendering: `chat.md` § 1.5 (compacted signature; removal from the def
 - "One / several" answers: a tracker counts the elements touched (and those with a non-zero value); "single" message if only one, otherwise "multiple" with the count; some commands count all elements (scores add/remove/operation), the others only the non-zero ones (side effect of the game reproduced: `tag @s list` without a tag → "multiple" message with 0).
 - Arguments: coordinates (`~` relative to the source, `^` local through the rotation and the anchor, +0.5 in X and Z for an absolute integer in `vec3`), selectors (sort: `@p` and `@n` nearest, `@r` random, `@a` `@e` in the order entities were added), messages (selectors replaced by names if level ≥ 2), components (`selector` and `score` contents resolved).
 - Numbers in translation parameters in Java format (`1.0`, `1.0E7`); teleport coordinates in `%f` (6 decimals).
+- `data modify … string <source> [start] [end]`: bounds in UTF-16 units, like the game's strings
+  (a negative bound counts from the end). Known gap: a bound inside a surrogate pair leaves a lone
+  half in the game's string; ours holds characters and writes U+FFFD in its place (same length in
+  units, and the game's text renderer draws a lone half as U+FFFD too). Only two cut halves joined
+  again (a macro line, for instance) or the saved bytes tell them apart.
 
 ### 6.2.1 Execution context, functions and returns (W11)
 - Every top-level execution (input, command block, function launched by the server: `tick`/`load` tags, `schedule`, advancement reward — one per function) opens a context: command quota = rule `max_command_sequence_length` (at least 1), source limit = `max_command_forks`. Costs: one sub-command step (except pure `execute run` redirects and aliases), one final command per source (except `function` and `return`, run directly), one function call. Quota exhausted: everything stops, log line "Command execution stopped due to limit (executed N commands)", no message. Source list ≥ limit: error `command.forkLimit` on the original source (silenced in forked mode). No depth limit in the game; ours is a safety net of 65,536 nested calls (singleplayer thread with a reserved 1 GiB stack, ≈ 6 KB per level).
