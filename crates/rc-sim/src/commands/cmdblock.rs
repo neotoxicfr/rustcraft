@@ -34,48 +34,6 @@ enum BlockEntityAt {
     Slot([i32; 3], usize),
 }
 
-/// The world of the command block whose command is running. Its source names only the block's
-/// position, and `execute in` runs the command in another world: the output still belongs to the
-/// block, like the game's, which keeps it on the block itself. The name's buffer is kept from one
-/// run to the next.
-#[derive(Debug, Default)]
-pub(crate) struct BlockWorld {
-    running: bool,
-    name: String,
-}
-
-impl BlockWorld {
-    /// Notes `world` as the running block's; what it replaces (a block run inside another one's).
-    fn enter(&mut self, world: &str) -> Option<String> {
-        let outer = self.running.then(|| self.name.clone());
-        self.running = true;
-        world.clone_into(&mut self.name);
-        outer
-    }
-
-    fn leave(&mut self, outer: Option<String>) {
-        match outer {
-            Some(name) => self.name = name,
-            None => self.running = false,
-        }
-    }
-}
-
-/// Where the output of the command block at a position goes.
-enum OutputWorld {
-    /// The world the server works in.
-    Here,
-    /// The parked world holding the running block (index in the parked worlds).
-    Parked(usize),
-    /// The block's world is not open any more: the output is lost.
-    Gone,
-}
-
-/// Is `be` the block entity at `p`?
-fn stands_at(be: &Nbt, p: [i32; 3]) -> bool {
-    (0..3).all(|k| int(be, ["x", "y", "z"][k]) == Some(i64::from(p[k])))
-}
-
 /// What a run reads from the block entity before its command runs.
 struct RunFacts {
     last_execution: i64,
@@ -293,13 +251,11 @@ impl Server {
                 crate::nbtio::remove(b, "LastOutput");
             }
             let src = self.command_block_source(p, before.custom_name);
-            let outer = self.cmd.block_world.enter(&self.dim.name);
             self.cmd.depth += 1;
             if self.cmd.depth < 64 {
                 self.perform_counted(&src, &before.command, &mut successes);
             }
             self.cmd.depth -= 1;
-            self.cmd.block_world.leave(outer);
         }
         // The command may have added or removed block entities: the one at `p` found again (the
         // results go to whatever block entity is there now).
@@ -340,9 +296,8 @@ impl Server {
         }
     }
 
-    /// Execution counting the successes (adds a callback), in an execution context of its own
-    /// like any top-level command: the block's command and the functions it calls share the
-    /// command quota (`max_command_sequence_length`) and the source limit (`max_command_forks`).
+    /// Execution counting the successes (adds a callback). Outside any execution context, like
+    /// before (no quota opened by the block itself).
     fn perform_counted(&mut self, src: &Src, cmd: &str, successes: &mut i32) {
         let text = cmd.strip_prefix('/').unwrap_or(cmd);
         match self.parse_to_run(src.level, text) {
@@ -350,7 +305,7 @@ impl Server {
             Some(Ok(parsed)) => {
                 let before = self.cmd.successes;
                 self.cmd.successes = 0;
-                self.in_context(|sv| sv.run_parsed(src, &parsed));
+                self.run_parsed(src, &parsed);
                 *successes = self.cmd.successes;
                 self.cmd.successes = before;
             }
@@ -367,67 +322,19 @@ impl Server {
     /// Output of a command block. A command block tracking its output keeps it in `LastOutput`: a failure always, a success
     /// when `send_command_feedback` allows it (`command_block_output` only governs the relay to
     /// the operators, `ok`). Without tracking, the block has no output at all.
-    /// The block's world being parked (`execute in` moved its command to another one), the
-    /// output is written there.
     pub(crate) fn command_block_output(&mut self, p: [i32; 3], msg: Component, success: bool) {
-        match self.output_world() {
-            OutputWorld::Here => {
-                let Some(at) = self.command_block_entity(p) else { return };
-                let tracks = self.entity(at).and_then(|b| int(b, "TrackOutput")).is_none_or(|v| v != 0);
-                if let Some(out) = self.kept_output(tracks, msg, success) {
-                    self.set_block_entity_field(at, "LastOutput", out);
-                }
-            }
-            OutputWorld::Parked(w) => {
-                let Some(b) = self.parked_command_block(w, p) else { return };
-                let tracks = int(b, "TrackOutput").is_none_or(|v| v != 0);
-                let Some(out) = self.kept_output(tracks, msg, success) else { return };
-                let chunk = self.dims.parked[w].chunks.get_mut(&(p[0] >> 4, p[2] >> 4)).and_then(Option::as_mut);
-                if let Some(c) = chunk
-                    && let Some(b) = c.block_entities.iter_mut().find(|b| stands_at(b, p))
-                {
-                    set(b, "LastOutput", out);
-                    c.dirty = true;
-                }
-            }
-            OutputWorld::Gone => {}
-        }
-    }
-
-    /// The `LastOutput` a block keeps of message `msg`: none without tracking, nor for a success
-    /// while `send_command_feedback` is off.
-    fn kept_output(&self, tracks: bool, msg: Component, success: bool) -> Option<Nbt> {
+        let Some(at) = self.command_block_entity(p) else { return };
+        let tracks = self.entity(at).and_then(|b| int(b, "TrackOutput")).is_none_or(|v| v != 0);
         if !tracks || (success && !self.rule("minecraft:send_command_feedback", true)) {
-            return None;
+            return;
         }
         let mut c = lit(output_stamp(self.cmd.paths.local_time_cache));
         c.extra.push(msg);
-        Some(crate::commands::text::to_nbt(&c))
+        self.set_block_entity_field(at, "LastOutput", crate::commands::text::to_nbt(&c));
     }
 
     pub(crate) fn command_block_tracks_output(&self, p: [i32; 3]) -> bool {
-        let block = match self.output_world() {
-            OutputWorld::Here => self.be_get(p),
-            OutputWorld::Parked(w) => self.parked_command_block(w, p),
-            OutputWorld::Gone => return false,
-        };
-        block.and_then(|b| int(b, "TrackOutput")).is_none_or(|v| v != 0)
-    }
-
-    /// The world a command block's output goes to: the running block's, else the one the server
-    /// works in.
-    fn output_world(&self) -> OutputWorld {
-        let bw = &self.cmd.block_world;
-        if !bw.running || bw.name == self.dim.name {
-            return OutputWorld::Here;
-        }
-        self.dims.parked.iter().position(|w| w.dim.name == bw.name).map_or(OutputWorld::Gone, OutputWorld::Parked)
-    }
-
-    /// The block entity at `p` in parked world `w`.
-    fn parked_command_block(&self, w: usize, p: [i32; 3]) -> Option<&Nbt> {
-        let c = self.dims.parked[w].chunks.get(&(p[0] >> 4, p[2] >> 4))?.as_ref()?;
-        c.block_entities.iter().find(|b| stands_at(b, p))
+        self.be_get(p).and_then(|b| int(b, "TrackOutput")).is_none_or(|v| v != 0)
     }
 
     /// Operator (level 2) in creative: placement and data of the game master blocks.

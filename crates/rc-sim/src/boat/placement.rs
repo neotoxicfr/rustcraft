@@ -58,7 +58,7 @@ impl Server {
     }
 
     /// What a stack hands to the vehicle it places: its custom name and custom data, then its
-    /// entity data read over the vehicle's own save (identifier, UUID and "first tick" flag kept).
+    /// entity data read over the vehicle's own save (identifier and "first tick" flag kept).
     pub(crate) fn apply_stack_to_vehicle(&self, c: &mut Cart, stack: &Stack) {
         if let Some(n) = crate::items::component(stack, "minecraft:custom_name").cloned() {
             crate::nbtio::set(&mut c.nbt, "CustomName", n);
@@ -73,11 +73,9 @@ impl Server {
                 crate::nbtio::set(&mut full, k, v.clone());
             }
         }
-        // The vehicle keeps its own UUID, like the game's: two vehicles placed from one stack
-        // naming a UUID do not share it.
-        let (id, uuid, first) = (c.id, c.uuid, c.first_tick);
+        let (id, first) = (c.id, c.first_tick);
         c.load(self, &full);
-        (c.id, c.uuid, c.first_tick) = (id, uuid, first);
+        (c.id, c.first_tick) = (id, first);
     }
 
     /// The player's eyes are inside an entity one can aim at (a mob, a vehicle): no boat is
