@@ -363,13 +363,17 @@ fn run_java_together(cmds: &mut [&mut Command], log: bool) -> Result<()> {
     let mut children = Vec::new();
     for c in cmds.iter_mut() {
         let what = c.get_args().last().map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
-        children.push((
-            what,
-            c.stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| Error::Java(format!("launch: {e}")))?,
-        ));
+        match c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+            Ok(child) => children.push((what, child)),
+            Err(e) => {
+                // Those already running would go on writing into the cache behind the next attempt.
+                for (_, mut child) in children {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Err(Error::Java(format!("launch: {e}")));
+            }
+        }
     }
     let outputs: Vec<_> = if log {
         std::thread::scope(|s| {
@@ -894,6 +898,26 @@ mod tests {
             .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         assert_eq!(extractor_tag(), runtime);
         assert_eq!(fnv_sources(&["ab", "c"]), fnv_sources(&["a", "bc"]));
+    }
+
+    /// A program that cannot be launched: those already started are stopped before the error
+    /// comes back (otherwise they keep writing into the cache behind the next attempt).
+    #[test]
+    fn failed_launch_stops_the_programs_already_started() {
+        use std::io::Write;
+        use std::process::Stdio;
+        // `sort` (Windows and Unix) reads its input to the end: it lives as long as the pipe is open.
+        let sort = Command::new("sort").stdin(Stdio::null()).stdout(Stdio::null()).status();
+        assert!(sort.is_ok_and(|s| s.success()), "`sort` not available");
+        let (reader, mut writer) = std::io::pipe().expect("pipe");
+        let mut first = Command::new("sort");
+        first.stdin(reader);
+        let mut missing = Command::new("rustcraft-no-such-program");
+        assert!(run_java_together(&mut [&mut first, &mut missing], false).is_err());
+        drop(first);
+        // Once the first program is gone, nobody reads the pipe any more.
+        let write = writer.write_all(b"x\n").and_then(|()| writer.flush());
+        assert!(write.is_err(), "the first program is still running");
     }
 
     /// Classpath of a game folder given as a relative path: absolute entries (the Java programs
