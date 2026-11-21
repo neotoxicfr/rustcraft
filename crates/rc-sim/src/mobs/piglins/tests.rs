@@ -192,6 +192,31 @@ fn hoglin_fed_crimson_fungus_becomes_persistent() {
     assert_eq!(p.s.slots[slot].as_ref().map(|s| s.count), Some(1), "fungus not used");
 }
 
+/// The portal's player check counts the players of its own world: a guest near the portal while
+/// the host is far, never a spectator, nobody from another world (before: the installed player
+/// only, wherever it stood).
+#[test]
+fn portal_counts_the_players_of_its_world() {
+    let (mut p, _dir) = new_world("pig-portal-players");
+    let at = [8, -60, 8];
+    p.s.pos = [208.5, -60.0, 8.5];
+    assert!(!p.s.player_close_for_spawning(at), "setup: the host is 200 blocks away");
+    let (_guest, _keep) = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [16.5, -60.0, 8.5]);
+    assert!(p.s.player_close_for_spawning(at), "the guest 8 blocks away does not count");
+    let set_guest_mode = |p: &mut Probe, mode: i32| {
+        let ctx = p.s.lan.as_mut().and_then(|l| l.guests.last_mut()?.ctx.as_mut()).expect("guest");
+        ctx.game_mode = mode;
+    };
+    set_guest_mode(&mut p, 3);
+    assert!(!p.s.player_close_for_spawning(at), "a spectator guest counts");
+    set_guest_mode(&mut p, 0);
+    p.s.pos = [8.5, -60.0, 8.5];
+    assert!(p.s.player_close_for_spawning(at));
+    let in_nether = p.s.in_world(crate::dims::NETHER, |s| s.player_close_for_spawning(at));
+    assert!(!in_nether, "overworld players counted at their coordinates in the Nether");
+    p.s.lan_close();
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.
