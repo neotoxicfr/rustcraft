@@ -119,7 +119,8 @@ impl TestError {
 pub(crate) struct Info {
     pub(crate) test: Arc<TestDef>,
     pub(crate) pos: Option<P>,
-    pub(crate) dim: String,
+    /// World the test runs in (shared: read on every tick).
+    pub(crate) dim: Arc<str>,
     retry: Retry,
     extra_rot: Rot,
     placed: bool,
@@ -141,7 +142,7 @@ pub(crate) struct Info {
 }
 
 impl Info {
-    fn new(test: Arc<TestDef>, extra_rot: Rot, dim: String, retry: Retry, report: usize) -> Info {
+    fn new(test: Arc<TestDef>, extra_rot: Rot, dim: Arc<str>, retry: Retry, report: usize) -> Info {
         Info {
             test,
             pos: None,
@@ -267,6 +268,11 @@ pub(crate) struct Runner {
     summary_dims: Vec<String>,
     /// Tests being ticked, in order of start.
     ticked: Vec<usize>,
+    /// Copy of `ticked` walked by a tick (those started during the walk wait for the next one),
+    /// kept between ticks.
+    tick_list: Vec<usize>,
+    /// Lists of the block-based tests' scans.
+    scan: Scan,
 }
 
 #[cfg(test)]
@@ -372,6 +378,15 @@ fn chunks_of((lo, hi): (P, P)) -> Vec<(i32, i32)> {
 
 /// Mode of a test block from its state.
 const MODES: [&str; 4] = ["start", "log", "fail", "accept"];
+
+/// Lists of a test block scan, kept by the runner between ticks (cleared before each scan).
+#[derive(Default)]
+pub(crate) struct Scan {
+    /// Relative positions by mode (start, log, fail, accept), in the game's order.
+    modes: [Vec<P>; 4],
+    /// Cells found section by section: (sort key, mode, relative position).
+    found: Vec<((i32, i32, i32), usize, P)>,
+}
 
 impl Server {
     // ---------- Test instance blocks ----------
@@ -666,11 +681,14 @@ impl Server {
     pub(crate) fn gametest_tick(&mut self) {
         let Some(mut rn) = self.cmd.tests.runner.take() else { return };
         self.cmd.tests.ticking = true;
-        let list = rn.ticked.clone();
-        for i in list {
-            let dim = rn.infos[i].dim.clone();
+        let mut list = std::mem::take(&mut rn.tick_list);
+        list.clear();
+        list.extend_from_slice(&rn.ticked);
+        for &i in &list {
+            let dim = Arc::clone(&rn.infos[i].dim);
             self.in_dimension(&dim, |sv| sv.info_tick(&mut rn, i));
         }
+        rn.tick_list = list;
         rn.ticked.retain(|&i| !rn.infos[i].done);
         self.cmd.tests.ticking = false;
         if std::mem::take(&mut self.cmd.tests.halting) {
@@ -702,11 +720,13 @@ impl Server {
             source,
             summary_dims: Vec::new(),
             ticked: Vec::new(),
+            tick_list: Vec::new(),
+            scan: Scan::default(),
         };
         for pl in plans {
             let r = rn.reports.len();
             rn.reports.push((0, 0));
-            let mut info = Info::new(pl.test, pl.rot, pl.dim, pl.retry, r);
+            let mut info = Info::new(pl.test, pl.rot, pl.dim.into(), pl.retry, r);
             info.pos = pl.pos;
             rn.infos.push(info);
         }
@@ -955,13 +975,16 @@ impl Server {
     /// Test blocks of the structure by mode (start, log, fail, accept), relative positions in
     /// the game's order (x, then y, then z). One pass for the four modes (nothing changes the
     /// blocks between the game's passes); `RUSTCRAFT_OPT_GT_SCAN=0`: every cell read, otherwise
-    /// the sections without a test block are skipped.
-    fn find_test_blocks(&self, rn: &Runner, i: usize) -> [Vec<P>; 4] {
-        let Some((origin, rot, rel)) = self.helper(rn, i) else { return Default::default() };
+    /// the sections without a test block are skipped. Written to `scan.modes`.
+    fn find_test_blocks(&self, rn: &Runner, i: usize, scan: &mut Scan) {
+        for v in &mut scan.modes {
+            v.clear();
+        }
+        let Some((origin, rot, rel)) = self.helper(rn, i) else { return };
         if rc_data::env_str!("RUSTCRAFT_OPT_GT_SCAN") == Some("0") {
-            self.test_blocks_cellwise(origin, rot, rel)
+            self.scan_cellwise(origin, rot, rel, scan);
         } else {
-            self.test_blocks_by_section(origin, rot, rel)
+            self.scan_by_section(origin, rot, rel, scan);
         }
     }
 
@@ -972,9 +995,23 @@ impl Server {
         self.view().get(st, PropKey::Mode).and_then(|m| MODES.iter().position(|x| *x == m))
     }
 
-    /// Every cell of the structure, in the game's order.
+    /// `scan_cellwise` in new lists.
     pub(crate) fn test_blocks_cellwise(&self, origin: P, rot: Rot, rel: [i32; 3]) -> [Vec<P>; 4] {
-        let mut out: [Vec<P>; 4] = Default::default();
+        let mut scan = Scan::default();
+        self.scan_cellwise(origin, rot, rel, &mut scan);
+        scan.modes
+    }
+
+    /// `scan_by_section` in new lists.
+    pub(crate) fn test_blocks_by_section(&self, origin: P, rot: Rot, rel: [i32; 3]) -> [Vec<P>; 4] {
+        let mut scan = Scan::default();
+        self.scan_by_section(origin, rot, rel, &mut scan);
+        scan.modes
+    }
+
+    /// Every cell of the structure, in the game's order; added to the (cleared) lists of `scan`.
+    fn scan_cellwise(&self, origin: P, rot: Rot, rel: [i32; 3], scan: &mut Scan) {
+        let out = &mut scan.modes;
         let test_block = self.table().block_id("minecraft:test_block");
         for z in 0..rel[2] {
             for y in 0..rel[1] {
@@ -986,15 +1023,15 @@ impl Server {
                 }
             }
         }
-        out
     }
 
     /// The sections of the structure that may hold a test block (palette), their cells inside
-    /// the structure only, sorted back into the game's order.
-    pub(crate) fn test_blocks_by_section(&self, origin: P, rot: Rot, rel: [i32; 3]) -> [Vec<P>; 4] {
-        let mut out: [Vec<P>; 4] = Default::default();
+    /// the structure only, sorted back into the game's order; added to the (cleared) lists of
+    /// `scan`.
+    fn scan_by_section(&self, origin: P, rot: Rot, rel: [i32; 3], scan: &mut Scan) {
+        let Scan { modes: out, found } = scan;
         if rel.iter().any(|&v| v < 1) {
-            return out;
+            return;
         }
         let test_block = self.table().block_id("minecraft:test_block");
         let far = transform([origin[0] + rel[0] - 1, origin[1] + rel[1] - 1, origin[2] + rel[2] - 1], Mirror::None, rot, origin);
@@ -1006,7 +1043,7 @@ impl Server {
         // game visits).
         let inv = Rot::from_index(-(rot as i32));
         let (min_y, sections) = (self.dim.height.min_y, self.dim.height.sections as i32);
-        let mut found: Vec<((i32, i32, i32), usize, P)> = Vec::new();
+        found.clear();
         for cx in (lo[0] >> 4)..=(hi[0] >> 4) {
             for cz in (lo[2] >> 4)..=(hi[2] >> 4) {
                 let Some(Some(c)) = self.chunks.get(&(cx, cz)) else { continue };
@@ -1033,10 +1070,9 @@ impl Server {
             }
         }
         found.sort_unstable_by_key(|f| f.0);
-        for (_, m, r) in found {
+        for &(_, m, r) in found.iter() {
             out[m].push(r);
         }
-        out
     }
 
     fn abs_pos(&self, rn: &Runner, i: usize, rel: P) -> Option<P> {
@@ -1063,14 +1099,17 @@ impl Server {
     /// Start: the single start block is triggered, then the check runs on every remaining tick.
     fn block_based_start(&mut self, rn: &mut Runner, i: usize) -> Result<(), TestError> {
         let tick = rn.infos[i].tick;
-        let blocks = self.find_test_blocks(rn, i);
-        if blocks[0].is_empty() {
+        let mut scan = std::mem::take(&mut rn.scan);
+        self.find_test_blocks(rn, i, &mut scan);
+        let (count, first) = (scan.modes[0].len(), scan.modes[0].first().copied());
+        rn.scan = scan;
+        let Some(first) = first else {
             return Err(TestError::Assert { msg: tr!("test_block.error.missing", Self::test_mode_name(0)), tick });
-        }
-        if blocks[0].len() != 1 {
+        };
+        if count != 1 {
             return Err(TestError::Assert { msg: tr!("test_block.error.too_many", Self::test_mode_name(0)), tick });
         }
-        let at = self.test_block_at(rn, i, blocks[0][0])?;
+        let at = self.test_block_at(rn, i, first)?;
         self.test_block_trigger(at);
         rn.infos[i].each_tick = Some((tick, rn.infos[i].test.max_ticks));
         Ok(())
@@ -1079,8 +1118,15 @@ impl Server {
     /// Check of a tick: an accept block triggered passes; otherwise a triggered fail block fails
     /// with its message (it stays triggered), the triggered log blocks are reset.
     fn block_based_check(&mut self, rn: &mut Runner, i: usize) -> Result<(), TestError> {
+        let mut scan = std::mem::take(&mut rn.scan);
+        self.find_test_blocks(rn, i, &mut scan);
+        let r = self.check_test_blocks(rn, i, &scan.modes);
+        rn.scan = scan;
+        r
+    }
+
+    fn check_test_blocks(&mut self, rn: &mut Runner, i: usize, blocks: &[Vec<P>; 4]) -> Result<(), TestError> {
         let tick = rn.infos[i].tick;
-        let blocks = self.find_test_blocks(rn, i);
         if blocks[3].is_empty() {
             return Err(TestError::Assert { msg: tr!("test_block.error.missing", Self::test_mode_name(3)), tick });
         }
@@ -1274,7 +1320,9 @@ impl Server {
         if !rn.summary_dims.contains(&dim) {
             rn.summary_dims.push(dim);
         }
-        if !rn.infos.iter().all(|x| x.done) {
+        // Newest first: a rerun just added is not done, so a long series of reruns stops here
+        // at once instead of walking every finished attempt.
+        if !rn.infos.iter().rev().all(|x| x.done) {
             return;
         }
         let total = rn.infos.len();
