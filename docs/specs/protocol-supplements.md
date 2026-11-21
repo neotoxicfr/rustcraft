@@ -308,8 +308,12 @@ Fields: `host: string(32767)`, `port: varint`.
 - **`server_links`** (configuration 0x11, play 0x8C): `links: list<{ known: bool, then if true
   type: varint, otherwise label: text; url: string(32767) }>`. Types: 0 `report_bug`,
   1 `community_guidelines`, 2 `support`, 3 `status`, 4 `feedback`, 5 `community`, 6 `website`,
-  7 `forums`, 8 `news`, 9 `announcements` (out of range → 0). Each URL must have an `http`
-  or `https` scheme (otherwise link ignored, warning). Replaces the list. Uses: dialog
+  7 `forums`, 8 `news`, 9 `announcements` (out of range → 0). Each URL must parse as a strict
+  generic URI (RFC 2396 with bracketed IPv6 hosts; nothing trimmed, no `url:` prefix skipped,
+  no blank, control or illegal character in any part, `%` only as a two-hex-digit escape, visible
+  non-ASCII characters admitted, `http://` alone refused but `http://?q` or `http:x` kept) with
+  an `http` or `https` scheme in any case; otherwise the link is ignored with a warning. This is
+  stricter than the pack URL check of § 9. Replaces the list. Uses: dialog
   `minecraft:server_links` (pause menu button, `option-menus.md`), bug report link on
   the disconnect screen after an error.
 - **`code_of_conduct`**: response described in `connection.md`. Full behaviour: second send
