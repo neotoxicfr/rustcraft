@@ -17295,3 +17295,13 @@ before) and the launch's copy is unchanged in kind (the sections' reuse accounts
 this run). Mean tick within the noise of a loaded machine; the point is the allocation removed
 (one per written layer and per lot, 3 to 19 per lot here), to be confirmed on the quiet bench of
 the release with the other figures.
+
+## AUDIT-015 (switch only): geode cells skipped by the noise bound (21/11)
+
+`RUSTCRAFT_OPT_GEODE_CELLSKIP` (on; `=0`: the noise is evaluated for every cell of the geode's
+cube, as the game does) puts the skip that was already there behind a switch: a cell whose
+noise-free sum stays under the outer crust even with the largest possible noise is outside the
+geode and draws nothing, so its noise is not evaluated. With the three geode switches at 0
+(`GEODE_REUSE`, `GEODE_ROWSKIP`, `GEODE_CELLSKIP`) the cube is walked as the game walks it, for
+comparison. No figure yet: to be measured on the quiet bench (`decor_ref decoration_profile`,
+geode column, against the three at 0).
