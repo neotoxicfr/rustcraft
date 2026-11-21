@@ -221,7 +221,9 @@ pub struct Npc {
     pub last_restock: i64,
     pub restocks: i32,
     pub restock_day: i64,
-    pub last_traded: bool,
+    /// Profile of the player who traded since the last tick: the one credited at that tick, even
+    /// if another player is installed by then (a guest's purchase) or the menu is closed.
+    pub last_traded: Option<u128>,
     pub brain: Option<Box<Brain>>,
     /// Occupied bed (head).
     pub sleeping: Option<[i32; 3]>,
@@ -735,8 +737,10 @@ impl Server {
         let mut pop = 3 + m.rng.next_int_bound(4);
         if m.kind == Kind::Villager {
             m.x.villager_xp += off.xp;
+            // The trading menu is the installed player's: the buyer.
+            let buyer = self.uuid;
             if let Some(n) = m.npc.as_mut() {
-                n.last_traded = true;
+                n.last_traded = Some(buyer);
             }
             let lvl = m.villager[2];
             if (1..5).contains(&lvl) && m.x.villager_xp >= XP_LEVELS[lvl as usize] {
@@ -825,8 +829,9 @@ impl Server {
         }
     }
 
-    /// `gossip`: gossip exchange (once per 1200 ticks for each), golem attempt.
-    pub(crate) fn gossip_with(&mut self, m: &mut Mob, other: i32, t: i64) {
+    /// `gossip`: gossip exchange (once per 1200 ticks for each), golem attempt. `b` is `m`'s
+    /// brain, taken out of it while the behaviours tick.
+    pub(crate) fn gossip_with(&mut self, m: &mut Mob, b: &mut Brain, other: i32, t: i64) {
         let ok = |last: i64| t < last || t >= last + 1200;
         let mine = m.npc.as_ref().map_or(0, |n| n.last_gossip);
         let theirs = self.mob_ref(other).and_then(|o| o.npc.as_ref()).map_or(0, |n| n.last_gossip);
@@ -845,13 +850,7 @@ impl Server {
                 n.last_gossip = t;
             }
         });
-        let mut b = m.npc.as_mut().and_then(|n| n.brain.take());
-        if let Some(b) = b.as_deref_mut() {
-            self.spawn_golem_if_needed(m, b, t, 5);
-        }
-        if let (Some(n), Some(b)) = (m.npc.as_mut(), b) {
-            n.brain = Some(b);
-        }
+        self.spawn_golem_if_needed(m, b, t, 5);
         if got > 0 && self.npc_trading(m) {
             self.update_special_prices(m);
         }
@@ -1429,12 +1428,11 @@ impl Server {
                 n.brain = Some(b);
             }
         }
-        if m.npc.as_ref().is_some_and(|n| n.last_traded) {
-            let uuid = self.uuid;
-            self.reputation_event(m, "trade", uuid);
+        if let Some(buyer) = m.npc.as_ref().and_then(|n| n.last_traded) {
+            self.reputation_event(m, "trade", buyer);
             self.mob_event(m, 14);
             if let Some(n) = m.npc.as_mut() {
-                n.last_traded = false;
+                n.last_traded = None;
             }
         }
         if !m.no_ai && m.rng.next_int_bound(100) == 0 {
@@ -1489,7 +1487,8 @@ impl Server {
             return;
         }
         let bb = m.bbox();
-        let ids: Vec<i32> = self
+        // On the stack: a stack lying by a villager that refuses it is looked at every tick.
+        let ids: smallvec::SmallVec<[i32; 8]> = self
             .life
             .drops
             .iter()
@@ -1506,13 +1505,16 @@ impl Server {
             .map(|d| d.id)
             .collect();
         for id in ids {
-            let Some(s) = self.life.drops.iter().find(|d| d.id == id).map(|d| d.stack.clone()) else { continue };
-            if !self.villager_wants(m, &s) {
+            // Read in place, copied only once wanted.
+            let Some(d) = self.life.drops.iter().find(|d| d.id == id) else { continue };
+            if !self.villager_wants(m, &d.stack) {
                 continue;
             }
+            let s = d.stack.clone();
             self.thrown_pickup_by_mob(id, m);
-            let rest = self.npc_add(m, s.clone());
-            let taken = s.count - rest.as_ref().map_or(0, |r| r.count);
+            let count = s.count;
+            let rest = self.npc_add(m, s);
+            let taken = count - rest.as_ref().map_or(0, |r| r.count);
             if taken > 0 {
                 self.mob_take(id, m.id, taken);
             }
