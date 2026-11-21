@@ -123,6 +123,10 @@ Parts depending on data (to be generated on the client):
 The other families (wood, copper in 4 oxidation states then waxed, lanterns, etc.) are fixed and
 come from the extraction.
 
+Known gap: the game's `enchantment` registry accepts a `max_level` of 1 to 255 only, and a value
+outside that range fails the connection. We keep the connection and ignore that value (the
+extracted maximum is used, else 1): the per-level books stay bounded whatever a server sends.
+
 ### 3.3 "Operator" tab
 
 Content only if the **permission** is true, otherwise empty list → tab hidden.
