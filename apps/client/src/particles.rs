@@ -779,27 +779,44 @@ fn atlas_particle(assets: &rc_assets::Assets, name: &str) -> Option<(Image, bool
     rc_assets::gui::atlas_sprite(assets, "minecraft:blocks", name).map(|image| (image, true))
 }
 
-/// Packing into shelves (tallest first) in a sheet 1024 pixels wide.
+/// Height bound of the particle atlas: the 2D texture size every adapter offers (wgpu's default
+/// limit). Safety bound, not the game's (its stitching fails the whole reload when the sprites do
+/// not fit): a pack's sprites past it take the missing sprite, so the GPU never refuses the atlas.
+const ATLAS_MAX_HEIGHT: u32 = 8192;
+
+/// Packing into shelves (the missing sprite, then the tallest first) in a sheet 1024 pixels wide
+/// and at most [`ATLAS_MAX_HEIGHT`] tall; a sprite that does not fit takes the missing sprite's
+/// place (index 0).
 fn pack(images: &[Image]) -> (Image, Vec<[f32; 4]>) {
     const W: u32 = 1024;
     let mut order: Vec<usize> = (0..images.len()).collect();
-    order.sort_by_key(|&i| std::cmp::Reverse(images[i].height));
+    order.sort_by_key(|&i| (i != 0, std::cmp::Reverse(images[i].height)));
     let mut rects = vec![[0f32; 4]; images.len()];
+    let mut placed = vec![false; images.len()];
     let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
     for &i in &order {
         let (w, h) = (images[i].width.min(W), images[i].height);
-        if x + w > W {
-            x = 0;
-            y += row;
-            row = 0;
+        let (mut at_x, mut at_y, mut at_row) = (x, y, row);
+        if at_x + w > W {
+            at_x = 0;
+            at_y += at_row;
+            at_row = 0;
         }
-        rects[i] = [x as f32, y as f32, w as f32, h as f32];
-        x += w;
-        row = row.max(h);
+        if at_y.saturating_add(h) > ATLAS_MAX_HEIGHT {
+            continue;
+        }
+        rects[i] = [at_x as f32, at_y as f32, w as f32, h as f32];
+        placed[i] = true;
+        (x, y, row) = (at_x + w, at_y, at_row.max(h));
+    }
+    if let Some(&missing) = rects.first() {
+        for (r, _) in rects.iter_mut().zip(&placed).filter(|(_, p)| !**p) {
+            *r = missing;
+        }
     }
     let height = (y + row).max(1).next_power_of_two();
-    let mut rgba = vec![0u8; (W * height * 4) as usize];
-    for (img, r) in images.iter().zip(&rects) {
+    let mut rgba = vec![0u8; W as usize * height as usize * 4];
+    for ((img, r), _) in images.iter().zip(&rects).zip(&placed).filter(|(_, p)| **p) {
         let (x0, y0, w) = (r[0] as usize, r[1] as usize, r[2] as usize);
         for row in 0..img.height as usize {
             let src = &img.rgba[row * img.width as usize * 4..][..w * 4];
@@ -5271,5 +5288,25 @@ pub(crate) mod tests {
         assert_eq!(found("minecraft:block/bell_bottom"), Some((9, true)));
         assert_eq!(found("minecraft:block/absent"), None);
         assert_eq!(found("minecraft:missingno"), None);
+    }
+
+    /// The particle atlas stays within the 2D texture size every adapter offers whatever a pack's
+    /// sprites: one that does not fit takes the missing sprite (placed first); the others keep
+    /// their pixels (before, tall sprites asked for a texture 16384 high, which wgpu refuses on
+    /// such adapters).
+    #[test]
+    fn particle_atlas_height_is_bounded() {
+        let image = |w: u32, h: u32, v: u8| Image { width: w, height: h, rgba: vec![v; (w * h * 4) as usize] };
+        let images =
+            vec![image(16, 16, 1), image(1024, 3000, 2), image(1024, 3000, 3), image(1024, 3000, 4), image(8, 8, 5)];
+        let (atlas, rects) = pack(&images);
+        assert!(atlas.height <= ATLAS_MAX_HEIGHT, "height {}", atlas.height);
+        assert_eq!(rects[0], [0.0, 0.0, 16.0, 16.0]);
+        assert_eq!(rects[1..4].iter().filter(|r| **r == rects[0]).count(), 1, "one tall sprite does not fit");
+        assert_ne!(rects[4], rects[0], "a small sprite still fits");
+        for (i, r) in rects.iter().enumerate().filter(|&(i, r)| i == 0 || *r != rects[0]) {
+            let at = (r[1] as usize * atlas.width as usize + r[0] as usize) * 4;
+            assert_eq!(atlas.rgba[at], images[i].rgba[0], "sprite {i}");
+        }
     }
 }
