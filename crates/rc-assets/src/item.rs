@@ -1191,6 +1191,10 @@ fn time_zone(id: Option<&str>) -> TimeZone {
         Some(b'-') => (-1, &rest[1..]),
         _ => return TimeZone::System,
     };
+    // Digits and a colon only (the forms below cut the text by bytes).
+    if !digits.bytes().all(|b| b.is_ascii_digit() || b == b':') {
+        return TimeZone::System;
+    }
     let (h, m) = match digits.split_once(':') {
         Some((h, m)) if (1..=2).contains(&h.len()) && m.len() == 2 => (h, m),
         None if (1..=2).contains(&digits.len()) => (digits, "0"),
@@ -1647,11 +1651,20 @@ impl ItemModels {
             }
             Node::Special { base, kind, local, data } => {
                 if let Some(i) = SPECIAL_KINDS.iter().position(|k| *k == kind) {
-                    let tints = if data.is_empty() { stack.special_data(kind) } else { data.clone() };
+                    // Data fixed by the definition (one chest texture): held inline, no copy in a `Vec`.
+                    let tints = match data.len() {
+                        0 => Tints::Heap(stack.special_data(kind)),
+                        n @ 1..=4 => {
+                            let mut a = [0; 4];
+                            a[..n].copy_from_slice(data);
+                            Tints::Inline(n as u8, a)
+                        }
+                        _ => Tints::Heap(data.clone()),
+                    };
                     key.push(i as u64 + 1);
                     key.push(u64::from(glint));
                     key.extend(tints.iter().map(|&t| u64::from(t)));
-                    out.push(Layer { model: *base, tints: Tints::Heap(tints), local: *local, glint, special: i as u16 + 1 });
+                    out.push(Layer { model: *base, tints, local: *local, glint, special: i as u16 + 1 });
                 }
             }
             Node::Missing { local } => {
@@ -2581,6 +2594,43 @@ mod tests_g1f11;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zone of a pack with non-ASCII text after `GMT+` takes the system's zone (it used to cut
+    /// a character in two and panic while the pack loaded).
+    #[test]
+    fn time_zone_with_non_digits_takes_the_system_zone() {
+        for id in ["GMT+€a", "GMT-é1", "GMT+1€", "GMT+€:30", "GMT++5", "GMT+-130"] {
+            assert_eq!(time_zone(Some(id)), TimeZone::System, "{id}");
+        }
+        assert_eq!(time_zone(Some("GMT+0130")), TimeZone::Fixed(5400));
+    }
+
+    /// The chest texture fixed by a definition is evaluated without a `Vec` of its own: same layer
+    /// as the old path, its data held inline.
+    #[test]
+    fn chest_texture_of_a_definition_is_held_inline() {
+        let chest = br#"{"model": {"type": "minecraft:special", "base": "minecraft:item/chest",
+            "model": {"type": "minecraft:chest", "texture": "minecraft:christmas"}}}"#;
+        let pack = crate::source::testkit::dir("item-chest-texture", &[("assets/minecraft/items/chest.json", chest)]);
+        let m = ItemModels::load(&crate::Assets::new(vec![crate::Source::dir(&pack)]), ["minecraft:chest"]);
+        struct Plain;
+        impl StackView for Plain {
+            fn has(&self, _: &str) -> bool {
+                false
+            }
+        }
+        impl EvalEnv for Plain {}
+        let eval = |fast: bool| {
+            let (mut out, mut key) = (Vec::new(), Vec::new());
+            m.layers_with(fast, "minecraft:chest", "minecraft:chest", &Plain, &Plain, 0, &mut out, &mut key);
+            (out, key)
+        };
+        let ((new, new_key), (old, old_key)) = (eval(true), eval(false));
+        assert_eq!((&new, &new_key), (&old, &old_key));
+        let christmas = CHEST_TEXTURES.iter().position(|c| *c == "christmas").expect("christmas chest") as u32;
+        assert_eq!(&*new[0].tints, &[christmas]);
+        assert!(matches!(new[0].tints, Tints::Inline(1, _)), "chest data copied into a Vec");
+    }
 
     #[test]
     fn display_of_block_item() {
