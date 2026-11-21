@@ -114,6 +114,8 @@ pub struct CommandUi {
     script: Option<(std::collections::VecDeque<String>, i32)>,
     /// Input in a screen field (command block) instead of the chat.
     pub field: Option<FieldAnchor>,
+    /// Player list state the names of `data.players` were taken from.
+    players_revision: Option<crate::players::Revision>,
 }
 
 /// Screen field that carries the input (field text = input without the leading "/"): list and
@@ -257,9 +259,15 @@ impl crate::App {
 
     /// Online players, crosshair target, settings (read on opening and on every tick).
     pub(crate) fn commands_refresh(&mut self) {
-        let mut names: Vec<String> = self.players.map.values().map(|p| p.name.clone()).collect();
-        names.sort();
-        self.cmd.data.players = names;
+        // Names taken again only when the player list changed (this runs on every tick while open).
+        let revision = Some(self.players.revision());
+        if self.cmd.players_revision != revision {
+            self.cmd.players_revision = revision;
+            let names = &mut self.cmd.data.players;
+            names.clear();
+            names.extend(self.players.map.values().map(|p| p.name.clone()));
+            names.sort();
+        }
         let (mut block, mut point, mut entity) = (None, None, None);
         match self.pick() {
             crate::pick::Hit::Block { pos, at, .. } => {
@@ -817,7 +825,8 @@ impl CommandUi {
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, chat: &mut Chat, mouse: Option<(f32, f32)>) {
         let Some(input) = &chat.input else { return };
         let h = gui.height;
-        let field = self.field.clone();
+        // Borrowed, not copied (its positions are read on every frame); not used after `select`.
+        let field = &self.field;
         let inner = field.as_ref().map_or(gui.width - 4.0, |f| f.inner);
         let fill = field.as_ref().map_or(FILL, |f| f.fill);
         let lines = self.lines();
