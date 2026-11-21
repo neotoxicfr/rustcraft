@@ -186,6 +186,8 @@ pub struct Cmds {
     pub paths: paths::CommandPaths,
     /// Parses of the texts run by command blocks, minecarts and the player (`PARSECACHE`).
     pub parse_cache: parse_cache::ParseCache,
+    /// The world of the command block whose command is running (its output goes back there).
+    pub(crate) block_world: cmdblock::BlockWorld,
     /// Execution depth (nested functions, safeguard).
     pub depth: u32,
     /// Return in progress (`return`) in a function: (success, value).
@@ -561,6 +563,7 @@ impl Cmds {
             scheduled: schedule::ScheduledFunctions::new(paths.schedule_queue),
             paths,
             parse_cache: parse_cache::ParseCache::default(),
+            block_world: cmdblock::BlockWorld::default(),
             depth: 0,
             returned: None,
             typed_by_player: None,
