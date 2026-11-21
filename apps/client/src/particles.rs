@@ -3301,6 +3301,11 @@ impl Particles {
         self.sounds.drain(..)
     }
 
+    /// Size of the game's group without rendering: emitters and firework triggers.
+    fn unrendered_count(&self) -> usize {
+        self.emitters.len() + self.starters.len()
+    }
+
     #[allow(dead_code)]
     pub fn len(&self) -> usize {
         self.quads.len()
@@ -3396,6 +3401,12 @@ impl Particles {
         if twinkle_delay {
             lifetime += 15;
         }
+        // The game's trigger joins its group without rendering, shared with the emitters (same
+        // capacity and draw), at the end of the tick; ours joins at once, so the rule is applied here.
+        let group = self.unrendered_count();
+        if !admitted(&mut self.rng, group) {
+            return;
+        }
         let rng = self.rng.fork();
         self.starters.push(Starter { pos, vel, explosions, life: 0, lifetime, twinkle_delay, sound, rng });
     }
@@ -3490,9 +3501,11 @@ impl Particles {
             self.curses_pending += 1;
             return true;
         }
-        // The game admits its emitters into their own group (same capacity and draw) at the end of
-        // the tick; ours join at once, so the rule is applied here, on the emitters alive.
-        if kind.emitter() && !admitted(&mut self.rng, self.emitters.len()) {
+        // The game admits its emitters into their own group (same capacity and draw, shared with
+        // the firework triggers) at the end of the tick; ours join at once, so the rule is applied
+        // here, on the emitters and triggers alive.
+        let group = self.unrendered_count();
+        if kind.emitter() && !admitted(&mut self.rng, group) {
             return false;
         }
         if !kind.emitter() && self.pending.len() >= PENDING_MAX {
@@ -5364,6 +5377,42 @@ pub(crate) mod tests {
         assert_eq!(p.quads[0].start, [8.5, 1.0, 0.5], "followed once admitted");
         p.tick(&w, [0.0; 3]);
         assert!(p.quads[0].pos[0] > 0.5, "flies to the entity: {:?}", p.quads[0].pos);
+    }
+
+    /// A silent firework trigger at the origin, at its first tick.
+    fn starter(explosions: Vec<FireworkExplosion>) -> Starter {
+        let rng = Rng(3);
+        Starter {
+            pos: [0.0; 3],
+            vel: [0.0; 3],
+            explosions,
+            life: 0,
+            lifetime: 1,
+            twinkle_delay: false,
+            sound: false,
+            rng,
+        }
+    }
+
+    /// Firework triggers join the game's group without rendering, shared with the emitters: the
+    /// progressive admission, and a full group refuses a trigger and an emitter (before, every
+    /// trigger was kept, without bound).
+    #[test]
+    fn firework_triggers_share_the_unrendered_group_capacity() {
+        let data = rc_data::VersionData::default();
+        let mut p = engine(&data);
+        let e =
+            FireworkExplosion { shape: 0, colors: vec![0xff_0000], fades: Vec::new(), trail: false, twinkle: false };
+        for _ in 0..CAPACITY + 500 {
+            p.create_fireworks([0.0; 3], [0.0; 3], vec![e.clone()], false);
+        }
+        assert!(p.starters.len() > CROWDED && p.starters.len() <= CAPACITY, "{}", p.starters.len());
+        while p.starters.len() < CAPACITY {
+            p.starters.push(starter(Vec::new()));
+        }
+        p.create_fireworks([0.0; 3], [0.0; 3], vec![e], false);
+        assert_eq!(p.starters.len(), CAPACITY);
+        assert!(!p.spawn_direct(K::ExplosionEmitter, &Options::default(), [0.0; 3], [0.0; 3]), "emitter refused");
     }
 
     /// The particles' sounds are taken in their order, and the buffer keeps its room for the next
