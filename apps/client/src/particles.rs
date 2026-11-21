@@ -1186,8 +1186,14 @@ impl P {
         self.old = self.pos;
         let age = self.age;
         self.age += 1;
+        // Expiry first: a duration sent negative (down to `i32::MIN`) ends here, before the
+        // subtraction could overflow.
+        if age >= self.life {
+            self.removed = true;
+            return false;
+        }
         let remaining = self.life - self.age;
-        if age >= self.life || remaining <= 0 {
+        if remaining <= 0 {
             self.removed = true;
             return false;
         }
@@ -5224,6 +5230,29 @@ pub(crate) mod tests {
         assert_eq!(xs.len(), 3, "removed at the 4th tick");
         for (x, w) in xs.iter().zip(want) {
             assert!((x - w).abs() < 1e-12, "{x} ≠ {w}");
+        }
+    }
+
+    /// A trail or vibration whose duration was sent negative, down to `i32::MIN`, is removed at
+    /// its first tick before the remaining ticks are computed (that subtraction overflowed, which
+    /// panics in a build with overflow checks; the release profile of the tests wraps instead).
+    #[test]
+    fn homing_particle_with_a_negative_duration_ends_at_its_first_tick() {
+        use rc_proto_v777::entity::VibDest;
+        let a = assets();
+        let m = plain(&a);
+        let mut spell = Rng(1);
+        for kind in [K::Trail, K::Vibration] {
+            for ticks in [i32::MIN, -1, 0] {
+                let o = Options {
+                    trail: Some(([2.5, 3.0, 0.5], ticks)),
+                    vib: Some((VibDest::Block([4, 0, 0]), ticks)),
+                    ..Default::default()
+                };
+                let mut q = create(kind, &o, [0.5; 3], [0.0; 3], Rng(2), &mut spell, &m).expect("created");
+                q.tick(&a, None);
+                assert!(q.removed, "{kind:?} lasting {ticks}");
+            }
         }
     }
 
