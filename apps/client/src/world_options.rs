@@ -1968,8 +1968,9 @@ mod tests {
     /// sorted list it replaces: same players, a renamed, missing, extra or reordered one.
     #[test]
     fn same_players_matches_the_rebuilt_list() {
-        let online: std::collections::HashMap<u128, String> = [(3, "c"), (1, "a"), (2, "b")].map(|(u, n)| (u, n.to_owned())).into();
-        let rebuilt = |m: &std::collections::HashMap<u128, String>| {
+        let online: hashbrown::HashMap<u128, String> =
+            [(3, "c"), (1, "a"), (2, "b")].into_iter().map(|(u, n)| (u, n.to_owned())).collect();
+        let rebuilt = |m: &hashbrown::HashMap<u128, String>| {
             let mut v: Vec<Player> = m.iter().map(|(u, n)| player(*u, n)).collect();
             v.sort_by_key(|p| p.uuid);
             v
@@ -1987,7 +1988,7 @@ mod tests {
             let fast = same_players(&listed, online.len(), |u| online.get(&u).map(String::as_str));
             assert_eq!(fast, listed == rebuilt(&online), "{:?}", listed.iter().map(|p| p.uuid).collect::<Vec<_>>());
         }
-        let none = std::collections::HashMap::<u128, String>::new();
+        let none = hashbrown::HashMap::<u128, String>::new();
         assert!(same_players(&[], 0, |u| none.get(&u).map(String::as_str)));
     }
 }
