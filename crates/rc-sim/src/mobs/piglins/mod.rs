@@ -205,6 +205,8 @@ pub struct Pig {
     pub last_known: Option<[f64; 3]>,
     pub known_speed: [f64; 3],
     pub stabbed: Vec<(Ent, i64)>,
+    /// Spear: entities touched by the tip this tick (buffer kept between ticks).
+    pub spear_hits: Vec<Ent>,
     /// Hoglin: the repellent its brain remembers, copied while the brain is out of the mob for
     /// its tick (the walk values its position searches read then).
     pub repellent_in_tick: Option<[i32; 3]>,

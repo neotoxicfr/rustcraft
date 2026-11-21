@@ -157,6 +157,14 @@ fn spawn(p: &mut Probe, k: Kind, pos: [f64; 3]) -> i32 {
     id
 }
 
+fn health(p: &Probe, id: i32) -> f32 {
+    p.s.mob_ref(id).expect("mob").health
+}
+
+fn spear_stack(components: Option<Nbt>) -> Option<Stack> {
+    Some(Stack { id: "minecraft:iron_spear".into(), count: 1, components })
+}
+
 /// While its brain ticks (the brain out of the mob), the hoglin's walk value still sees the
 /// repellent its sensor just found: −1 within 8 blocks of it (before: 0, the brain looked up on
 /// the mob was absent).
@@ -215,6 +223,32 @@ fn portal_counts_the_players_of_its_world() {
     let in_nether = p.s.in_world(crate::dims::NETHER, |s| s.player_close_for_spawning(at));
     assert!(!in_nether, "overworld players counted at their coordinates in the Nether");
     p.s.lan_close();
+}
+
+/// A mob's spear reaches as far as its stack's `attack_range` says, times the mob factor: 8 × 0.5
+/// reaches a zombie 3 blocks ahead, which the standard spear (1 to 2.25) misses.
+#[test]
+fn mob_spear_reach_follows_the_attack_range_component() {
+    let (mut p, _dir) = new_world("pig-spear-range");
+    p.s.pos = [20.5, -60.0, 20.5];
+    let target = spawn(&mut p, Kind::Zombie, [0.5, -60.0, 3.5]);
+    let mut m = p.s.new_mob(Kind::Piglin, [0.5, -60.0, 0.5], 0.0);
+    m.equipment[0] = spear_stack(None);
+    assert_eq!(p.s.mob_weapon_reach(m.equipment[0].as_ref()), ((1.0, 2.25), 0.125), "standard spear reach");
+    // One tick of use past the delay (well within the contact windows), moving 0.1 block per tick.
+    let charge = |p: &mut Probe, m: &mut Mob| {
+        m.use_ticks = super::spear::main_kin(m).expect("spear").use_duration() - 200;
+        m.pig.known_speed = [0.0, 0.0, 0.1];
+        p.s.spear_use_tick(m);
+    };
+    let full = health(&p, target);
+    charge(&mut p, &mut m);
+    assert_eq!(health(&p, target), full, "the standard spear reached 3 blocks");
+    let range = Nbt::Compound(vec![("max_reach".into(), Nbt::Float(8.0)), ("mob_factor".into(), Nbt::Float(0.5))]);
+    m.equipment[0] = spear_stack(Some(Nbt::Compound(vec![("minecraft:attack_range".into(), range)])));
+    assert_eq!(p.s.mob_weapon_reach(m.equipment[0].as_ref()), ((0.0, 4.0), f64::from(0.3f32)));
+    charge(&mut p, &mut m);
+    assert!(health(&p, target) < full, "the longer spear did not reach 3 blocks");
 }
 
 #[test]
