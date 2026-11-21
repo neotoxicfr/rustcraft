@@ -11,9 +11,10 @@
 mod catalog;
 mod session;
 
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -30,37 +31,41 @@ struct Args {
     verbose: bool,
 }
 
-fn re_dir() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    base.join("rustcraft-re")
+/// Folder of the out-of-repository data; none without `LOCALAPPDATA` (the paths then have to be
+/// given: a default relative to the current folder would write into the repository).
+fn re_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("rustcraft-re"))
 }
 
-fn parse_args() -> Result<Args, String> {
-    let mut a = Args {
-        listen: "127.0.0.1:25566".into(),
-        target: "127.0.0.1:25565".into(),
-        packets: re_dir().join("26.3").join("reports").join("reports").join("packets.json"),
-        out: Some(re_dir().join("captures")),
-        verbose: false,
-    };
-    let mut it = std::env::args().skip(1);
+fn parse_args(args: impl IntoIterator<Item = String>, re_dir: Option<PathBuf>) -> Result<Args, String> {
+    let mut packets = re_dir.as_ref().map(|d| d.join("26.3").join("reports").join("reports").join("packets.json"));
+    let mut out = re_dir.map(|d| d.join("captures"));
+    let mut save = true;
+    let (mut listen, mut target, mut verbose) = ("127.0.0.1:25566".to_owned(), "127.0.0.1:25565".to_owned(), false);
+    let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("missing value after {arg}"));
         match arg.as_str() {
-            "--listen" => a.listen = value()?,
-            "--target" => a.target = value()?,
-            "--packets" => a.packets = value()?.into(),
-            "--out" => a.out = Some(value()?.into()),
-            "--no-save" => a.out = None,
-            "-v" | "--verbose" => a.verbose = true,
+            "--listen" => listen = value()?,
+            "--target" => target = value()?,
+            "--packets" => packets = Some(value()?.into()),
+            "--out" => (out, save) = (Some(value()?.into()), true),
+            "--no-save" => save = false,
+            "-v" | "--verbose" => verbose = true,
             other => return Err(format!("unknown argument: {other}")),
         }
     }
-    Ok(a)
+    let packets = packets.ok_or("no default report folder (LOCALAPPDATA unset): pass --packets <packets.json>")?;
+    let out = match (save, out) {
+        (false, _) => None,
+        (true, Some(dir)) => Some(dir),
+        (true, None) => return Err("no default capture folder (LOCALAPPDATA unset): pass --out <folder> or --no-save".into()),
+    };
+    Ok(Args { listen, target, packets, out, verbose })
 }
 
 fn main() {
-    let args = match parse_args() {
+    let args = match parse_args(std::env::args().skip(1), re_dir()) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{e}");
@@ -83,12 +88,36 @@ fn main() {
     for client in listener.incoming() {
         let Ok(client) = client else { continue };
         let (catalog, args) = (catalog.clone(), args.clone());
-        thread::spawn(move || {
+        // The system may refuse a thread: only this connection is dropped, the others go on.
+        let spawned = thread::Builder::new().spawn(move || {
             if let Err(e) = handle(client, &catalog, &args) {
                 eprintln!("connection: {e}");
             }
         });
+        if let Err(e) = spawned {
+            eprintln!("connection refused: cannot start its thread ({e})");
+        }
     }
+}
+
+/// Creates a capture file of its own in `dir`: `<stamp>.rccap`, or `<stamp>-<n>.rccap` when another
+/// connection already took the name (never truncates a capture being written). Readable by its
+/// owner only on Unix: it holds the whole conversation in clear.
+fn open_capture(dir: &Path, stamp: u128) -> std::io::Result<(PathBuf, File)> {
+    std::fs::create_dir_all(dir)?;
+    for n in 0u32.. {
+        let path = dir.join(if n == 0 { format!("{stamp}.rccap") } else { format!("{stamp}-{n}.rccap") });
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!("a free capture name always exists")
 }
 
 fn handle(client: TcpStream, catalog: &Arc<Catalog>, args: &Args) -> std::io::Result<()> {
@@ -96,22 +125,26 @@ fn handle(client: TcpStream, catalog: &Arc<Catalog>, args: &Args) -> std::io::Re
     let server = TcpStream::connect(&args.target)?;
     client.set_nodelay(true)?;
     server.set_nodelay(true)?;
-    let file = match &args.out {
-        Some(dir) => {
-            std::fs::create_dir_all(dir)?;
-            let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
-            let path = dir.join(format!("{stamp}.rccap"));
-            eprintln!("{peer}: recording to {}", path.display());
-            Some(std::fs::File::create(path)?)
+    // A capture that cannot start leaves the relay as with --no-save.
+    let file = args.out.as_deref().and_then(|dir| {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        match open_capture(dir, stamp) {
+            Ok((path, file)) => {
+                eprintln!("{peer}: recording to {}", path.display());
+                Some(file)
+            }
+            Err(e) => {
+                eprintln!("{peer}: no recording ({}: {e}), relay kept", dir.display());
+                None
+            }
         }
-        None => None,
-    };
+    });
     let session = session::new_session(file);
 
     let up = {
         let (src, dst) = (client.try_clone()?, server.try_clone()?);
         let (session, catalog, verbose) = (session.clone(), catalog.clone(), args.verbose);
-        thread::spawn(move || pump(src, dst, Dir::ToServer, &session, &catalog, verbose))
+        thread::Builder::new().spawn(move || pump(src, dst, Dir::ToServer, &session, &catalog, verbose))?
     };
     pump(server, client, Dir::ToClient, &session, catalog, args.verbose);
     let _ = up.join();
@@ -130,10 +163,16 @@ fn pump(mut src: TcpStream, mut dst: TcpStream, dir: Dir, session: &Session, cat
     let mut decoding = true;
     let mut buf = vec![0u8; 64 * 1024];
     let mut packet = Vec::new();
+    let mut broken = false;
     loop {
         let n = match src.read(&mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
             Ok(n) => n,
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => {
+                broken = true;
+                break;
+            }
         };
         if decoding {
             decoder.push(&buf[..n]);
@@ -163,8 +202,123 @@ fn pump(mut src: TcpStream, mut dst: TcpStream, dir: Dir, session: &Session, cat
             }
         }
         if dst.write_all(&buf[..n]).is_err() {
+            broken = true;
             break;
         }
     }
-    let _ = dst.shutdown(Shutdown::Write);
+    if broken {
+        // Reset or dead peer: close both sockets entirely, otherwise the other relay could wait
+        // forever on a peer that keeps its side open without sending anything. Windows does not
+        // wake a receive blocked in another thread on shutdown: there the other relay still ends
+        // when its peer closes after our FIN, as the official client and server do.
+        let _ = src.shutdown(Shutdown::Both);
+        let _ = dst.shutdown(Shutdown::Both);
+    } else {
+        // Normal end: half-close only, the other side may still answer.
+        let _ = dst.shutdown(Shutdown::Write);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// Anti-hang guard only: every wait below normally ends at once.
+    const GUARD: Duration = Duration::from_secs(120);
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-capture-{name}-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn args(list: &[&str], re_dir: Option<&str>) -> Result<Args, String> {
+        parse_args(list.iter().map(|s| (*s).to_owned()), re_dir.map(PathBuf::from))
+    }
+
+    /// A proxy between a test client and a test server: (client, server side, end of `handle`).
+    fn proxy(out: Option<PathBuf>) -> (TcpStream, TcpStream, mpsc::Receiver<std::io::Result<()>>) {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let proxy_addr = listener.local_addr().unwrap();
+        let args = Args {
+            listen: String::new(),
+            target: server.local_addr().unwrap().to_string(),
+            packets: PathBuf::new(),
+            out,
+            verbose: false,
+        };
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let (client, _) = listener.accept().unwrap();
+            let _ = tx.send(handle(client, &Arc::new(Catalog::for_tests()), &args));
+        });
+        let client = TcpStream::connect(proxy_addr).unwrap();
+        let (server_side, _) = server.accept().unwrap();
+        for s in [&client, &server_side] {
+            s.set_read_timeout(Some(GUARD)).unwrap();
+        }
+        (client, server_side, rx)
+    }
+
+    #[test]
+    fn no_default_capture_folder_without_localappdata() {
+        let err = args(&[], None).err().expect("a default folder relative to the current one");
+        assert!(err.contains("--packets"), "{err}");
+        let err = args(&["--packets", "p.json"], None).err().expect("a default capture folder");
+        assert!(err.contains("--out"), "{err}");
+        assert!(args(&["--packets", "p.json", "--no-save"], None).unwrap().out.is_none());
+        let a = args(&["--packets", "p.json", "--out", "caps"], None).unwrap();
+        assert_eq!(a.out, Some(PathBuf::from("caps")));
+        let a = args(&[], Some("base")).unwrap();
+        assert_eq!(a.out, Some(Path::new("base").join("captures")));
+        assert!(args(&["--out", "caps", "--no-save"], Some("base")).unwrap().out.is_none());
+        assert_eq!(args(&["--no-save", "--out", "caps"], Some("base")).unwrap().out, Some(PathBuf::from("caps")));
+    }
+
+    #[test]
+    fn each_connection_gets_its_own_capture_file() {
+        let dir = scratch("names");
+        let (first, mut file) = open_capture(&dir, 42).unwrap();
+        file.write_all(b"first connection").unwrap();
+        let (second, _) = open_capture(&dir, 42).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"first connection");
+        #[cfg(unix)]
+        for path in [&first, &second] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn the_relay_goes_on_when_the_capture_cannot_start() {
+        let dir = scratch("blocked");
+        let blocker = dir.join("a-file");
+        std::fs::write(&blocker, b"").unwrap();
+        let (mut client, mut server, done) = proxy(Some(blocker.join("captures")));
+        client.write_all(b"ping").unwrap();
+        let mut got = [0u8; 4];
+        server.read_exact(&mut got).expect("bytes relayed to the server");
+        assert_eq!(&got, b"ping");
+        drop((client, server));
+        done.recv_timeout(GUARD).expect("handle ended").unwrap();
+    }
+
+    /// Unix only: on Windows the shutdown does not wake the relay blocked on the silent server
+    /// (seen on Windows 11, it waited until the server closed), see `pump`.
+    #[cfg(unix)]
+    #[test]
+    fn a_reset_ends_the_relay_even_when_the_other_peer_stays_silent() {
+        let (client, mut server, done) = proxy(None);
+        server.write_all(b"hello").unwrap();
+        // Once bytes reach the client, closing it without reading them sends a reset.
+        client.peek(&mut [0u8; 1]).unwrap();
+        drop(client);
+        // The server keeps its socket open and sends nothing: only the proxy can end the relay.
+        done.recv_timeout(GUARD).expect("relay still waiting on the silent server").unwrap();
+        assert_eq!(server.read(&mut [0u8; 1]).unwrap(), 0, "server side closed by the proxy");
+    }
 }
