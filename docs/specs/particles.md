@@ -532,7 +532,7 @@ Template: without velocity, F 0.91; full light; **Tr**; anim; after half the lif
 Static; life 4; grey `0.4 + 0.6r`; T `1 − p_x/2`; full light; anim `sweep_0..7`; O.
 
 #### white_smoke, dragon_breath, sculk_charge(_pop), shriek, trial detection, omens, vault, dripstone drops (noted 13/10)
-- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, passes through), then
+- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, collisions), then
   colour set to `(0.729, 0.694, 0.761)`; O; grows; anim `generic_7 → generic_0`.
 - `dragon_breath`: option = power (network float). `v = p`, then power (§ 2.2); F 0.96;
   colour `(0.718..0.875, 0, 0.824..0.976)`; T × 0.75; life `⌊20/(0.8r + 0.2)⌋`; no collision;
