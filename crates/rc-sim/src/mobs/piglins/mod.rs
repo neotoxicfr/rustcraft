@@ -205,6 +205,9 @@ pub struct Pig {
     pub last_known: Option<[f64; 3]>,
     pub known_speed: [f64; 3],
     pub stabbed: Vec<(Ent, i64)>,
+    /// Hoglin: the repellent its brain remembers, copied while the brain is out of the mob for
+    /// its tick (the walk values its position searches read then).
+    pub repellent_in_tick: Option<[i32; 3]>,
 }
 
 pub fn define_data(m: &mut Mob) {
@@ -516,7 +519,12 @@ pub fn walk_target_value(s: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> {
     if m.kind != Kind::Hoglin {
         return None;
     }
-    let near = m.bm.brain.as_ref().and_then(|b| b.mem.pig.nearest_repellent.get()).is_some_and(|r| {
+    // During the brain's tick the brain is out of the mob: its copy of the repellent is read.
+    let repellent = match m.bm.brain.as_ref() {
+        Some(b) => b.mem.pig.nearest_repellent.get(),
+        None => m.pig.repellent_in_tick,
+    };
+    let near = repellent.is_some_and(|r| {
         let d = [f64::from(r[0] - p[0]), f64::from(r[1] - p[1]), f64::from(r[2] - p[2])];
         d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 64.0
     });
@@ -646,6 +654,8 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
         }
     }
     let Some(mut b) = m.bm.brain.take() else { return };
+    // The hoglin's sensor refreshes this copy when it runs ([`walk_target_value`]).
+    m.pig.repellent_in_tick = b.mem.pig.nearest_repellent.get();
     s.bz_brain_tick(m, &mut b);
     match m.kind {
         Kind::Piglin => s.piglin_update_activity(m, &mut b),

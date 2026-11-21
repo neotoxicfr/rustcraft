@@ -257,6 +257,7 @@ impl Server {
     fn sense_hoglin(&mut self, m: &mut Mob, b: &mut Brain) {
         let rep = self.pig_repellent(m, false);
         b.mem.pig.nearest_repellent.set_opt(rep);
+        m.pig.repellent_in_tick = rep;
         let mut adult_piglin = None;
         let mut piglins = 0;
         let mut hoglins = Vec::new();

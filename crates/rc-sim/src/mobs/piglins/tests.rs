@@ -145,6 +145,38 @@ fn hoglin_attack_damage_modifier_survives_the_save() {
     assert!(n.attrs.attack.perm.contains(&"minecraft:test_bonus"), "modifier not read back");
 }
 
+// ---------- In a fresh flat world (26.3 data cache and client jar required) ----------
+
+use crate::blocks::probe::Probe;
+use crate::other_dimension_send_tests::{new_world, run};
+
+fn spawn(p: &mut Probe, k: Kind, pos: [f64; 3]) -> i32 {
+    let m = p.s.new_mob(k, pos, 0.0);
+    let id = m.id;
+    p.s.add_mob(m);
+    id
+}
+
+/// While its brain ticks (the brain out of the mob), the hoglin's walk value still sees the
+/// repellent its sensor just found: −1 within 8 blocks of it (before: 0, the brain looked up on
+/// the mob was absent).
+#[test]
+fn hoglin_walk_value_sees_the_repellent_during_its_brain_tick() {
+    let (mut p, _dir) = new_world("pig-repellent");
+    run(&mut p, "setblock 4 -60 0 minecraft:respawn_anchor");
+    let mut m = p.s.new_mob(Kind::Hoglin, [0.5, -60.0, 0.5], 0.0);
+    let mut b = m.bm.brain.take().expect("brain");
+    // Every sensor runs within its first 20 ticks.
+    for _ in 0..21 {
+        p.s.bz_brain_tick(&mut m, &mut b);
+    }
+    assert_eq!(b.mem.pig.nearest_repellent.get(), Some([4, -60, 0]), "setup: anchor not sensed");
+    assert_eq!(walk_target_value(&p.s, &m, [4, -60, 3]), Some(-1.0), "repellent ignored during the tick");
+    m.bm.brain = Some(b);
+    assert_eq!(walk_target_value(&p.s, &m, [4, -60, 3]), Some(-1.0));
+    assert_eq!(walk_target_value(&p.s, &m, [20, -60, 20]), Some(0.0));
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.
