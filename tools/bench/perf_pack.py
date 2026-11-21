@@ -292,7 +292,9 @@ def redstone_dense_function(x, y, z):
     """Wire-heavy circuit: 15 rows of 43 dust over lamps, a repeater every 15, a comparator and
     a lamp at the end, each row driven by an observer clock placed last. The stone runs under the
     input dust (x - 22) and the comparator (x + 22) too: without a block below, both break at
-    their first neighbour update and the row never powers."""
+    their first neighbour update and the row never powers. The second repeater waits 2 redstone
+    ticks: the clock's pulses last 2 game ticks, and a comparator lets none of that length
+    through (the repeater feeding it turns off before its own update), so the last lamp never lit."""
     out = []
     for r in range(15):
         bz = z - 21 + r * 3
@@ -300,7 +302,7 @@ def redstone_dense_function(x, y, z):
         out += [f"setblock {bx} {y + 1} {bz} minecraft:redstone_lamp" for bx in range(x - 21, x + 22, 2)]
         out += [f"fill {x - 21} {y + 2} {bz} {x + 21} {y + 2} {bz} minecraft:redstone_wire[east=side,west=side]",
                 f"setblock {x - 7} {y + 2} {bz} minecraft:repeater[facing=west]",
-                f"setblock {x + 8} {y + 2} {bz} minecraft:repeater[facing=west]",
+                f"setblock {x + 8} {y + 2} {bz} minecraft:repeater[facing=west,delay=2]",
                 f"setblock {x + 22} {y + 2} {bz} minecraft:comparator[facing=west]",
                 f"setblock {x + 23} {y + 2} {bz} minecraft:redstone_lamp",
                 f"setblock {x - 24} {y + 2} {bz} minecraft:observer[facing=east]",

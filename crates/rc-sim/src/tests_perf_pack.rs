@@ -73,3 +73,45 @@ fn scene_chat_commands_compile() {
     assert!(checked >= 100, "only {checked} commands in {} files of {}", files.len(), folder.display());
     assert!(refused.is_empty(), "{} commands refused:\n{}", refused.len(), refused.join("\n"));
 }
+
+/// Two server scenes do the work they are named for (both measured nothing before): the
+/// `items-merge-1` pile merges once landed (its items of a kind were all beyond the merge
+/// reach), and every row of `redstone-dense` carries the clock's pulses to its last lamp (the
+/// input dust and the comparator stood on air and broke; the comparator let no 2-tick pulse
+/// through). Flat-world pads at (64, -61, 8) (`FLAT_SITES` of `scenes.py`).
+#[test]
+#[ignore = "needs RUSTCRAFT_PERF_PACK (tools/bench/scenes.py pack-files)"]
+fn merge_pile_and_dense_circuit_work() {
+    let pack = bench_kit::perf_pack_dir();
+    let (mut p, dir) = bench_kit::flat_world_with_pack("perf-merge-pile", &pack);
+    bench_kit::cmd(&mut p, "tp @a 64.5 -52 -13.5");
+    bench_kit::function(&mut p, "perf:items_merge");
+    let live = |p: &crate::blocks::probe::Probe| p.s.life.drops.iter().filter(|d| !d.is_removed()).count();
+    assert_eq!(live(&p), 2000, "the pile was not dropped");
+    // Landed after about 20 ticks; at rest an item looks for others every 40 ticks.
+    bench_kit::run_ticks(&mut p, 45);
+    let left = live(&p);
+    crate::tests_g3f13::finish(p, dir);
+    assert!(left < 1000, "{left} of 2,000 items left after landing: the pile did not merge");
+
+    let (mut p, dir) = bench_kit::flat_world_with_pack("perf-dense-circuit", &pack);
+    bench_kit::cmd(&mut p, "tp @a 64.5 -52 -13.5");
+    bench_kit::cmd(&mut p, "scoreboard objectives add perf_lit dummy");
+    bench_kit::function(&mut p, "perf:redstone_dense");
+    for _ in 0..200 {
+        bench_kit::run_ticks(&mut p, 1);
+        for row in 0..15 {
+            // Last lamp of the row, at (x + 23, y + 2, z - 21 + 3 row); unlit ticks fail the condition.
+            let src = p.s.server_source();
+            let z = 8 - 21 + 3 * row;
+            let lit = format!(
+                "execute if block 87 -59 {z} minecraft:redstone_lamp[lit=true] run scoreboard players add #row{row} perf_lit 1"
+            );
+            let _ = p.s.perform(src, &lit);
+        }
+    }
+    let dark: Vec<i32> =
+        (0..15).filter(|row| p.s.cmd.scores.get(&format!("#row{row}"), "perf_lit").unwrap_or(0) == 0).collect();
+    crate::tests_g3f13::finish(p, dir);
+    assert!(dark.is_empty(), "rows whose last lamp never lit in 200 ticks: {dark:?}");
+}
