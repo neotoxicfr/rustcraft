@@ -660,7 +660,9 @@ mod writer_tests {
         nw.generate_structures = false;
         crate::newworld::create_world(&dir, &data, &nw).expect("world creation");
         let mut p = crate::blocks::probe::Probe::open(&dir, data);
-        p.run("summon minecraft:item 0.5 -60 0.5 {Item:{id:\"minecraft:diamond\",count:5}}\n");
+        let src = p.s.server_source();
+        let (ok, _) = p.s.perform(src, "summon minecraft:item 0.5 -60 0.5 {Item:{id:\"minecraft:diamond\",count:5}}");
+        assert!(ok, "item not summoned");
         let mut phases = SnapshotPhases::starting_at(Instant::now());
         let (jobs, _) = p.s.save_jobs(false, true, &mut phases);
         let player = p.s.pdata.path.clone();
