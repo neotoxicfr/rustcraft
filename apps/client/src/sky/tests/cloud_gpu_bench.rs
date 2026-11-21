@@ -2,7 +2,8 @@
 //! `cargo test --release -p rc-app cloud_gpu_bench -- --ignored --nocapture`.
 //! Range 128 chunks (radius 171) over the 256 × 256 patchy map of `cloud_bench`, 1600 × 900,
 //! classic pass; GPU time of the clouds pass read by timestamps. The variants alternate over
-//! several rounds (a slow drift of the GPU clock spreads over all of them); median and best.
+//! several rounds, in an order rotated on each round (a slow drift of the GPU clock and the effect
+//! of the previous variant spread over all of them); median and best.
 
 use super::*;
 use crate::render::upload::tests::gpu_with_timestamps;
@@ -121,9 +122,11 @@ fn cloud_gpu_bench() {
         [("below, toward the sky", 150.0, [0.3, 0.6, 1.0]), ("above, toward the ground", 260.0, [0.2, -0.6, 1.0])];
     for (view, y, dir) in views {
         let mut times = vec![Vec::new(); variants.len()];
-        for _ in 0..ROUNDS {
-            for (t, (_, opts)) in times.iter_mut().zip(variants) {
-                t.extend(pass_times(&device, &queue, opts, (y, dir)));
+        for round in 0..ROUNDS {
+            // Order rotated on each round: no variant always runs first or right after the same one.
+            for k in 0..variants.len() {
+                let i = (round + k) % variants.len();
+                times[i].extend(pass_times(&device, &queue, variants[i].1, (y, dir)));
             }
         }
         println!("{view} (range 128, {WIDTH} x {HEIGHT}, {} frames per variant):", FRAMES as usize * ROUNDS);
