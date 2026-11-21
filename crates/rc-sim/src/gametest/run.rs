@@ -189,8 +189,16 @@ impl Info {
         self.started_at.map_or(self.run_ms, |t| t.elapsed().as_millis())
     }
 
+    /// Start of the count, in 32-bit arithmetic that wraps like the game's: the largest setup
+    /// allowed by the decoder wraps around and still waits exactly `setup + delay + 1` ticks.
     fn start_execution(&mut self, delay: i32) {
-        self.tick = -(self.test.setup_ticks + delay + 1);
+        self.tick = self.test.setup_ticks.wrapping_add(delay).wrapping_add(1).wrapping_neg();
+    }
+
+    /// One more tick of the count (wraps, see `start_execution`).
+    fn step(&mut self) -> i32 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
     }
 }
 
@@ -876,8 +884,7 @@ impl Server {
     }
 
     fn tick_internal(&mut self, rn: &mut Runner, i: usize) {
-        rn.infos[i].tick += 1;
-        let tick = rn.infos[i].tick;
+        let tick = rn.infos[i].step();
         if tick < 0 {
             return;
         }
@@ -1618,4 +1625,36 @@ fn batches_of(rn: &Runner, list: Vec<usize>, size: usize) -> Vec<Batch> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn info_with_setup(setup: i32) -> Info {
+        let v = serde_json::json!({"type": "block_based", "environment": "minecraft:default",
+            "structure": "minecraft:empty", "max_ticks": 1, "setup_ticks": setup});
+        let test = super::super::test_def("x:y", &v).expect("decoded");
+        Info::new(Arc::new(test), Rot::None, "minecraft:overworld".into(), Retry::NONE, 0)
+    }
+
+    /// The largest setup the decoder accepts: the count wraps in 32 bits like the game's (no
+    /// overflow panic in checked builds) and the test still waits `setup + 1 + 1` ticks.
+    #[test]
+    fn largest_setup_wraps_like_the_game() {
+        let mut info = info_with_setup(i32::MAX);
+        info.start_execution(1);
+        assert_eq!(info.tick, i32::MAX, "-(MAX + 1 + 1) in 32 bits");
+        assert_eq!(info.step(), i32::MIN);
+        // From MIN, 2^31 more ticks reach 0: 1 + 2^31 = MAX + 2 = setup + delay + 1.
+        assert_eq!(1 + (0 - i64::from(info.tick)), i64::from(i32::MAX) + 2);
+        let mut info = info_with_setup(i32::MAX - 1);
+        info.start_execution(1);
+        assert_eq!(info.tick, i32::MIN, "-(MAX + 1) in 32 bits");
+        let mut info = info_with_setup(3);
+        info.start_execution(1);
+        assert_eq!(info.tick, -5);
+        let waited = (1..).find(|_| info.step() >= 0);
+        assert_eq!(waited, Some(5));
+    }
 }
