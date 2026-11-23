@@ -236,10 +236,13 @@ impl Server {
         }
         self.push_mobs(only, &mut out);
         if only.is_none_or(|t| t == "minecraft:item") {
-            out.extend(self.life.drops.iter().map(|d| Candidate { e: E::Item(d.id), record: Record::Item(d) }));
+            // Killed during the entity walk: still in its slot, no longer in the world.
+            let drops = self.life.drops.iter().filter(|d| !d.is_removed());
+            out.extend(drops.map(|d| Candidate { e: E::Item(d.id), record: Record::Item(d) }));
         }
         if only.is_none_or(|t| t == "minecraft:experience_orb") {
-            out.extend(self.life.orbs.iter().map(|o| Candidate { e: E::Orb(o.id), record: Record::Orb(o) }));
+            let orbs = self.life.orbs.iter().filter(|o| !o.is_removed());
+            out.extend(orbs.map(|o| Candidate { e: E::Orb(o.id), record: Record::Orb(o) }));
         }
         let kept_of_type = |n: &Nbt| only.is_none_or(|t| kept_type(n) == t);
         let kept = self.entities.values().flatten().chain(&self.mobs.end.snapshots);
