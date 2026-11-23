@@ -91,7 +91,8 @@ impl Server {
     fn bucket_fill_use(&mut self, slot: usize) {
         let hit = self.item_ray(Fluids::SourceOnly);
         // Adventure: no block allowed (`can_place_on` component not handled in singleplayer).
-        if hit.miss || self.game_mode == 2 {
+        // A block beyond the world border is out of reach, like for the other buckets.
+        if hit.miss || self.game_mode == 2 || !self.may_interact(hit.pos) {
             return;
         }
         let p = hit.pos;
@@ -201,7 +202,9 @@ impl Server {
         if !inside {
             return retry.is_some_and(|q| self.bucket_empty_at(q, water, None, by));
         }
-        if water && self.dim.name == "minecraft:the_nether" {
+        // Environment attribute (biome, otherwise dimension type): the Nether's in the game's data,
+        // also a data pack dimension of that type.
+        if water && crate::mobs::piglins::env_bool(self, p, "minecraft:gameplay/water_evaporates", false) {
             self.water_evaporates(p, by.is_some());
             return true;
         }
@@ -310,5 +313,50 @@ impl Server {
         let hit = self.item_ray(Fluids::SourceOnly);
         let clicked = [hit.pos[0], hit.pos[1] + 1, hit.pos[2]];
         self.place_item_from(slot, item, clicked, Dir::from_index(usize::from(hit.face.min(5))), hit.at, true);
+    }
+}
+
+/// Fresh flat world (the 26.3 data cache and the client jar are required).
+#[cfg(test)]
+mod border_and_type_tests {
+    use crate::other_dimension_send_tests::{new_world, run};
+    use crate::player::Stack;
+
+    /// An empty bucket aimed at a water source beyond the world border takes nothing, like the
+    /// other buckets; the same source inside the border is taken. Fails on the code before (the
+    /// border was not checked for an empty bucket).
+    #[test]
+    fn an_empty_bucket_takes_nothing_beyond_the_border() {
+        let (mut p, _dir) = new_world("bucket-border");
+        // Feet on the grass at x 1.5, facing east and down onto the source at (3, -61, 0).
+        (p.s.pos, p.s.yaw, p.s.pitch) = ([1.5, -60.0, 0.5], -90.0, 41.5);
+        let use_bucket = |p: &mut crate::blocks::probe::Probe| {
+            run(p, "setblock 3 -61 0 minecraft:water");
+            let slot = 36 + p.s.held as usize;
+            p.s.slots[slot] = Some(Stack { id: "minecraft:bucket".into(), count: 1, components: None });
+            p.s.ray_item_use(0);
+            p.s.slots[slot].as_ref().map(|s| s.id.clone())
+        };
+        assert_eq!(use_bucket(&mut p).as_deref(), Some("minecraft:water_bucket"), "inside the border: taken");
+        run(&mut p, "worldborder set 5");
+        assert_eq!(use_bucket(&mut p).as_deref(), Some("minecraft:bucket"), "beyond the border: nothing taken");
+        let water = p.s.default_state("minecraft:water");
+        assert_eq!(p.s.get([3, -61, 0]), water, "the source stays");
+    }
+
+    /// Water poured in a data pack dimension of the Nether's type evaporates; in the overworld it
+    /// stays. Fails on the code before (only the dimension named `minecraft:the_nether` did).
+    #[test]
+    fn water_evaporates_by_the_dimension_type() {
+        let (mut p, _dir) = new_world("water-evaporates-type");
+        let (air, at) = (p.s.default_state("minecraft:air"), [2, -60, 2]);
+        p.s.wgs.add_dimension_for_test("test:alias", crate::dims::NETHER);
+        p.s.dim.rename("test:alias");
+        let poured = p.s.bucket_empty_at(at, true, None, None);
+        let evaporated = p.s.get(at) == air;
+        p.s.dim.rename(crate::dims::OVERWORLD);
+        assert!(poured && evaporated, "Nether type: the water evaporates");
+        assert!(p.s.bucket_empty_at(at, true, None, None), "poured in the overworld");
+        assert_ne!(p.s.get(at), air, "overworld: the water stays");
     }
 }
