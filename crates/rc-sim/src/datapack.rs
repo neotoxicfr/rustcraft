@@ -160,12 +160,15 @@ impl DataPack {
         }
     }
 
-    /// Adds or replaces one file of a loaded pack (tests); parsed copies, resolved tags and the
-    /// enchantment definitions built from them are dropped.
+    /// Adds or replaces one file of a loaded pack (tests); parsed copies (JSON, NBT, spawn
+    /// lists), resolved tags and the enchantment definitions built from them are dropped.
     #[cfg(test)]
     pub fn insert_test_file(&mut self, key: &str, json: &str) {
         self.files.insert(key.to_owned(), Arc::from(json.as_bytes()));
         self.cache.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.nbt.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.biome_spawns.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+        self.structure_spawns.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.block_tables.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.tags.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.ench.take();
@@ -338,6 +341,38 @@ pub(crate) struct SpawnOverride {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file replaced in a test pack is read anew by every kept copy: NBT, biome and structure
+    /// spawn lists. Fails on the code before (those three caches kept the first reading).
+    #[test]
+    fn a_replaced_test_file_drops_every_kept_copy() {
+        let biome = |weight: i64| {
+            format!(
+                r#"{{"attributes":{{"minecraft:gameplay/natural_mob_spawns":{{"argument":{{"spawns_by_category":{{"monster":[{{"weight":{weight}}}]}}}}}}}}}}"#
+            )
+        };
+        let structure = |weight: i64| {
+            format!(
+                r#"{{"spawn_overrides":{{"monster":{{"bounding_box":"piece","spawns":[{{"weight":{weight}}}]}}}}}}"#
+            )
+        };
+        let mut pack = DataPack::from_files(&[
+            ("trial_spawner/a", r#"{"v":1}"#),
+            ("worldgen/biome/b", &biome(1)),
+            ("worldgen/structure/s", &structure(1)),
+        ]);
+        let read = |pack: &DataPack| {
+            let nbt = pack.get_nbt("trial_spawner", "a").and_then(|n| n.get("v")?.as_i64());
+            let spawns = pack.biome_spawns("b", "monster")[0]["weight"].as_i64();
+            let over = pack.structure_spawns("s", "monster").and_then(|o| o.spawns[0]["weight"].as_i64());
+            (nbt, spawns, over)
+        };
+        assert_eq!(read(&pack), (Some(1), Some(1), Some(1)));
+        pack.insert_test_file("trial_spawner/a", r#"{"v":2}"#);
+        pack.insert_test_file("worldgen/biome/b", &biome(2));
+        pack.insert_test_file("worldgen/structure/s", &structure(2));
+        assert_eq!(read(&pack), (Some(2), Some(2), Some(2)));
+    }
 
     /// L10: tags of a registry folder read like the game's tag loader: `{id, required}`
     /// members, nested tags, duplicates dropped (first kept), a missing required member

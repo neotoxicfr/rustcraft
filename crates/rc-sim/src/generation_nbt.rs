@@ -578,10 +578,12 @@ fn fill_absent_sections(dc: &mut DecoChunk, read: &[(bool, bool)], air: u32, pla
     }
 }
 
-/// Values of a disk palette container (`data` absent: single value).
+/// Values of a disk palette container (`data` absent: single value). An empty palette is
+/// unreadable (with or without `data`).
 fn unpack(data: Option<&Nbt>, pal: &[u32], bits: u8, out: &mut [u32]) -> Option<()> {
+    let first = *pal.first()?;
     if pal.len() == 1 || data.is_none() {
-        out.fill(*pal.first()?);
+        out.fill(first);
         return Some(());
     }
     let Some(Nbt::LongArray(d)) = data else { return None };
@@ -721,6 +723,19 @@ pub(crate) fn be_extra_fields(d: &BeData, f: &mut Vec<(String, Nbt)>) {
 
 #[cfg(test)]
 mod post_tests {
+    /// An empty palette with a `data` array (a damaged biome container: zero bits per value) is
+    /// unreadable, never a division by zero. Panicked on the code before.
+    #[test]
+    fn an_empty_palette_is_unreadable() {
+        use rc_proto::nbt::Nbt;
+        let mut out = [0u32; 64];
+        let data = Nbt::LongArray(Vec::new());
+        assert_eq!(super::unpack(Some(&data), &[], super::bits_for(0), &mut out), None);
+        assert_eq!(super::unpack(None, &[], super::bits_for(0), &mut out), None);
+        assert_eq!(super::unpack(None, &[7], super::bits_for(1), &mut out), Some(()), "a single value without data");
+        assert!(out.iter().all(|&v| v == 7));
+    }
+
     /// Value read in an official server world: (4, 44, 6) of chunk (1, 17), section 6
     /// of a world whose bottom is -64 → 1732.
     #[test]
