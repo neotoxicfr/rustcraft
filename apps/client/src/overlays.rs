@@ -96,6 +96,13 @@ fn norm(id: &str) -> String {
     format!("{ns}:{path}")
 }
 
+/// Layer of a "misc" texture. The keys are normalized ids, and an id already written with its
+/// namespace is its own normalized form: it is looked up as is, without building a string each
+/// frame; only an id without namespace goes through [`norm`].
+fn misc_entry<'a>(misc: &'a HashMap<String, (u32, bool)>, id: &str) -> Option<&'a (u32, bool)> {
+    misc.get(id).or_else(|| if id.contains(':') { None } else { misc.get(&norm(id)) })
+}
+
 impl Overlays {
     pub fn new(
         device: &wgpu::Device,
@@ -345,7 +352,7 @@ impl Overlays {
         for o in &f.gui {
             match *o {
                 GuiOverlay::Texture(id, alpha) => {
-                    if let Some(&(l, blur)) = self.misc.get(&norm(id)) {
+                    if let Some(&(l, blur)) = misc_entry(&self.misc, id) {
                         push_gui(&mut v, 0, [0.0, 0.0, gw, gh], [1.0, 1.0, 1.0, alpha], [u32::from(blur), l]);
                     }
                 }
@@ -418,5 +425,24 @@ impl Overlays {
             pass.set_pipeline(&self.pipelines[*p]);
             pass.draw(r.clone(), 0..1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The per-frame lookup of a fullscreen texture finds the same layer as the old normalized key,
+    /// whether the id carries its namespace (looked up as is) or not (normalized first).
+    #[test]
+    fn misc_lookup_matches_the_normalized_key() {
+        let mut misc = HashMap::new();
+        misc.insert(norm("misc/pumpkinblur"), (3, true));
+        misc.insert(norm("minecraft:misc/powder_snow_outline"), (1, false));
+        for id in ["misc/pumpkinblur", "minecraft:misc/pumpkinblur", "minecraft:misc/powder_snow_outline", "misc/x"] {
+            assert_eq!(misc_entry(&misc, id), misc.get(&norm(id)), "{id}");
+        }
+        assert_eq!(misc_entry(&misc, "misc/pumpkinblur"), Some(&(3, true)));
+        assert_eq!(misc_entry(&misc, "other:misc/pumpkinblur"), None);
     }
 }
