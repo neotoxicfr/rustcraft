@@ -121,7 +121,8 @@ pub fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
     a + wrap(b - a).clamp(-max, max)
 }
 
-/// `rotlerp` of the movement control (result wrapped into [0, 360]).
+/// `rotlerp` of the movement control: one turn added below 0 or taken off above 360, once (like
+/// the game, a yaw read back several turns away stays out of [0, 360]).
 pub fn rotlerp_360(a: f32, b: f32, max: f32) -> f32 {
     let mut r = rotlerp(a, b, max);
     if r < 0.0 {
