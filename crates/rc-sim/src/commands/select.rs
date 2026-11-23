@@ -870,7 +870,10 @@ mod tests {
     #[test]
     fn type_with_an_empty_namespace_is_a_default_one() {
         let s = parse("@e[type=:pig,type=!#:skeletons]").unwrap();
-        assert_eq!(s.types, vec![(false, "minecraft:pig".to_owned(), false), (true, "minecraft:skeletons".to_owned(), true)]);
+        assert_eq!(
+            s.types,
+            vec![(false, "minecraft:pig".to_owned(), false), (true, "minecraft:skeletons".to_owned(), true)]
+        );
     }
 
     /// Advancement progress booleans read like the validator: quoted ones keep their value
@@ -881,7 +884,10 @@ mod tests {
         let crits = serde_json::json!({"c": true, "d": false});
         assert_eq!(
             s.advancements,
-            vec![("minecraft:story/root".to_owned(), serde_json::Value::Bool(true)), ("minecraft:a/b".to_owned(), crits)]
+            vec![
+                ("minecraft:story/root".to_owned(), serde_json::Value::Bool(true)),
+                ("minecraft:a/b".to_owned(), crits)
+            ]
         );
     }
 
