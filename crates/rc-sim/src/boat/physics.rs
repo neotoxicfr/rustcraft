@@ -12,7 +12,7 @@ use rc_proto_v777::entity::Meta;
 use super::riding::player_pilots;
 use super::{BUBBLE_TIME, TIME_TO_EJECT};
 use crate::minecart::Cart;
-use crate::mobs::mob::{Ent, Passenger};
+use crate::mobs::mob::Passenger;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
 
@@ -168,9 +168,16 @@ impl Server {
             for _ in 0..3 {
                 c.rng.next_float();
             }
-            let by = player_pilots(c).then_some(Src::Living(Ent::Player));
+            let by = self.boat_pilot_source(c);
             self.game_event_src("minecraft:splash", c.pos, by, None);
         }
+    }
+
+    /// The source of an event the boat's pilot causes: the player piloting it (a mob never
+    /// steers). A LAN guest, whom the mob code cannot name, gives no source rather than the host.
+    fn boat_pilot_source(&self, c: &Cart) -> Option<Src> {
+        let pilot = c.passengers.first().filter(|_| player_pilots(c))?;
+        self.passenger_ent(*pilot).map(Src::Living)
     }
 
     /// The delayed effect of a bubble column under the boat: after 60 ticks over it, a column that
@@ -220,7 +227,7 @@ impl Server {
         let boards = !player_pilots(c);
         let own = Some(c.uuid);
         // Mobs touched, in list order (the boat's own passengers share its vehicle: no push).
-        let ids: Vec<i32> = self
+        let ids: smallvec::SmallVec<[i32; 8]> = self
             .mobs
             .list
             .iter()
@@ -361,12 +368,6 @@ pub(crate) fn boat_push_vehicle(c: &mut Cart, o: &mut Cart) {
         o.vel[0] += xa;
         o.vel[2] += za;
         o.needs_sync = true;
-    }
-}
-
-impl Server {
-    fn boat_pilot_source(&self, c: &Cart) -> Option<Src> {
-        player_pilots(c).then_some(Src::Living(Ent::Player))
     }
 }
 
