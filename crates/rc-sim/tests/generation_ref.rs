@@ -283,18 +283,23 @@ fn isolated_chunk_vs_reference() {
     let reports = rc_sim::generation::reports_dir(&data);
     let wd = rc_worldgen::chunkgen::WorldData::load(&jar, Some(&reports), &data).unwrap();
     let (spec, seed) = rc_sim::generation::read_spec(&reference, dim_name).unwrap();
-    let mut dg = rc_worldgen::chunkgen::DimGen::new(&wd, &spec, dim_name, seed).unwrap();
     // RUSTCRAFT_GEN_STRUCT: structures placed.
-    if std::env::var_os("RUSTCRAFT_GEN_STRUCT").is_some() {
-        dg.enable_structures(&wd).unwrap();
-    }
+    let with_structs = std::env::var_os("RUSTCRAFT_GEN_STRUCT").is_some();
+    let make = || {
+        let mut g = rc_worldgen::chunkgen::DimGen::new(&wd, &spec, dim_name, seed).unwrap();
+        if with_structs {
+            g.enable_structures(&wd).unwrap();
+        }
+        g
+    };
+    let dg = make();
     let mut cache = rc_worldgen::terrain::BiomeCache::default();
     // RUSTCRAFT_GEN_CTX = 1: the 8 neighbors decorated before the center.
     let ctx = std::env::var_os("RUSTCRAFT_GEN_CTX").is_some();
     let list: Vec<(i32, i32)> = (0..25).map(|i| (x + i % 5 - 2, z + i / 5 - 2)).collect();
     dg.prepare_biomes(&mut cache, &list);
     let mut all: Vec<DecoChunk> = list.iter().map(|&(a, b)| dg.terrain(a, b, &cache, None)).collect();
-    let deco = |all: &mut Vec<DecoChunk>, cx: i32, cz: i32| {
+    let deco = |g: &rc_worldgen::chunkgen::DimGen, all: &mut Vec<DecoChunk>, cx: i32, cz: i32| {
         let mut picked: Vec<DecoChunk> = Vec::new();
         for i in 0..9 {
             let p = (cx + i % 3 - 1, cz + i / 3 - 1);
@@ -303,7 +308,7 @@ fn isolated_chunk_vs_reference() {
         }
         let mut it = picked.iter_mut();
         let refs: [&mut DecoChunk; 9] = std::array::from_fn(|_| it.next().unwrap());
-        let st = dg.decorate(refs);
+        let st = g.decorate(refs);
         all.extend(picked);
         st
     };
@@ -318,6 +323,15 @@ fn isolated_chunk_vs_reference() {
         let (theirs, _, _) = conv.from_nbt(&raw).unwrap();
         let mut res = Vec::new();
         for mask in 0..256u32 {
+            // A new generator per subset with structures: the pieces' shared state (the mineshaft
+            // spider spawner placed once) must not pass from one trial to the next.
+            let fresh;
+            let g = if with_structs {
+                fresh = make();
+                &fresh
+            } else {
+                &dg
+            };
             let mut a = all.clone();
             let mut k = 0;
             for i in 0..9 {
@@ -325,11 +339,11 @@ fn isolated_chunk_vs_reference() {
                     continue;
                 }
                 if mask >> k & 1 == 1 {
-                    deco(&mut a, x + i % 3 - 1, z + i / 3 - 1);
+                    deco(g, &mut a, x + i % 3 - 1, z + i / 3 - 1);
                 }
                 k += 1;
             }
-            deco(&mut a, x, z);
+            deco(g, &mut a, x, z);
             let c = a.iter().find(|c| (c.cx, c.cz) == (x, z)).unwrap();
             let n = c.blocks.iter().zip(&theirs.blocks).filter(|(p, q)| p != q).count();
             res.push((n, mask));
@@ -342,11 +356,11 @@ fn isolated_chunk_vs_reference() {
     if ctx {
         for i in 0..9 {
             if i != 4 {
-                deco(&mut all, x + i % 3 - 1, z + i / 3 - 1);
+                deco(&dg, &mut all, x + i % 3 - 1, z + i / 3 - 1);
             }
         }
     }
-    let st = deco(&mut all, x, z);
+    let st = deco(&dg, &mut all, x, z);
     let chunks: Vec<DecoChunk> =
         (0..9).map(|i| all.iter().find(|c| (c.cx, c.cz) == (x + i % 3 - 1, z + i / 3 - 1)).unwrap().clone()).collect();
     eprintln!("decorated: {} features, missing {:?}", st.features_run, st.missing);
