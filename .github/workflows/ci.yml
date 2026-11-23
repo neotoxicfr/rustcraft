@@ -1,6 +1,6 @@
 name: CI
 
-# Each job runs only when a file it reads changed (job `changes`): a README, the docs or the
+# Each job runs only when a file it reads changed (job `changes`): a README, the specs or the
 # repository settings alone start neither the Rust checks nor the Python tool tests.
 on:
   push:
@@ -54,8 +54,10 @@ jobs:
           # Read by no build and no test: root Markdown and licences, docs, release packaging and
           # the repository and review settings other than this workflow.
           not_rust='^([^/]+\.md|LICENSE-[^/]+|\.gitignore|\.coderabbit\.yaml|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
-          # Read by the Python tool tests.
-          python_tools='^(tools/.*|packaging/.*|\.github/workflows/ci\.yml)$'
+          # Read by the Python tool tests: the tools, what they package (packaging, licences), the
+          # release recipe they check (release and reproducibility workflows, its doc, the cargo
+          # settings, Cargo.lock) and the Rust sources whose variables and menus the scenes drive.
+          python_tools='^(tools/.*|packaging/.*|LICENSE-[^/]+|Cargo\.(toml|lock)|\.cargo/config\.toml|docs/reproducible-builds\.md|(apps|crates)/.*\.rs|\.github/workflows/(ci|release|reproducibility)\.yml)$'
           rust=false
           tools=false
           # Here-strings, not pipes: with `pipefail`, `echo | grep -q` fails on a long list when
