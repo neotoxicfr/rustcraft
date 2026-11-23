@@ -64,7 +64,8 @@ fn mode_selector_refused_below_the_command_level() {
     p.s.cmd.op = 1;
     p.take_events();
     let pkt = mode_packet(&p, 3);
-    p.s.life_packet(&pkt);
+    // Handled (and refused), not left unread: the unchanged mode would read the same.
+    assert!(p.s.life_packet(&pkt), "packet not handled");
     assert_eq!(p.s.game_mode, 0, "mode changed without the level");
     assert_eq!(lines_with_key(&p.take_events(), "commands.gamemode.success.self"), 0);
 }
