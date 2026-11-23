@@ -248,3 +248,30 @@ fn a_host_arrow_kill_is_credited_once() {
     assert!(ticks_until(&mut t, 10, |t| guest(t).vit.dead), "the host's arrow did not kill the guest");
     assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "player kills of the host");
 }
+
+/// A pearl in flight of `owner` above the floor.
+fn pearl_in_flight(t: &mut T, owner: u128, x: f64) {
+    let id = t.s.proj_new_id();
+    let mut pearl = Proj::new(PKind::EnderPearl, id, [x, f64::from(FLOOR) + 4.0, 3.5], stack("minecraft:ender_pearl"));
+    pearl.owner = Some(owner);
+    t.s.proj_add(pearl);
+}
+
+/// The world saved with pearls in flight: the guest's goes into the guest's file only, like the
+/// host's into the host's, and a pearl whose owner is not in game stays in the entity chunks (the
+/// game takes its players out before saving the chunks). Fails on the code before (the guest's
+/// pearl was also written into the chunks: a second pearl on reopening).
+#[test]
+fn a_guest_pearl_is_saved_with_the_guest_only() {
+    let (mut t, _g) = host_and_guest("guest-pearl-save", feet([-5, FLOOR + 1, -5]), feet([-3, FLOOR + 1, 0]));
+    let (host, visitor) = (t.s.uuid, guest(&t).uuid);
+    pearl_in_flight(&mut t, host, 1.5);
+    pearl_in_flight(&mut t, visitor, 2.5);
+    pearl_in_flight(&mut t, 0x1234, 3.5);
+    let mut by_chunk = std::collections::BTreeMap::new();
+    t.s.projectiles_into_chunks(&mut by_chunk);
+    let owners: Vec<u128> = by_chunk.values().flatten().filter_map(|n| crate::nbtio::uuid(n.get("Owner"))).collect();
+    assert_eq!(owners, vec![0x1234], "owners of the pearls written into the chunks");
+    let in_file = t.s.as_guest(0, |sv| crate::nbtio::list(sv.player_nbt().get("ender_pearls")).len());
+    assert_eq!(in_file, 1, "the guest's pearl in its file");
+}
