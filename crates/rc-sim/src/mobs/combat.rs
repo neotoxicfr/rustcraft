@@ -485,7 +485,7 @@ impl Server {
         self.wild_before_hurt(m); // F11: foraging interrupted, panda standing
         // F07: raider of an active raid: boss bar updated (before the damage).
         if let Some(id) = m.ill.raid.filter(|&id| super::illagers::is_raider(m.kind) && self.raid_is_active(id)) {
-            self.raid_update_bossbar(id);
+            self.raid_update_bossbar_counting(id, &[&*m]);
         }
         m.no_action_time = 0;
         let mut damage = amount.max(0.0);
