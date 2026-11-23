@@ -102,7 +102,8 @@ impl Server {
     /// The game writes the pieces straight into the live world, which loads (generating it if
     /// needed) every chunk it touches: the chunks under the pieces are loaded first, and a journal
     /// that still reaches an unloaded chunk (feature of a pool element) loads it and starts the
-    /// placement over on fresh copies, with the same draws.
+    /// placement over on fresh copies, with the same draws, until it reaches none. `false`: nothing
+    /// written (no structure generator, or a chunk reached that can be neither read nor generated).
     /// `reference`: position handed to the processors (`None`: the world generation's).
     pub(crate) fn place_start_live(
         &mut self,
@@ -125,20 +126,19 @@ impl Server {
         self.load_now(&under);
         let hi = i64::from(self.bs.rng.next_int());
         let seed = (hi << 32).wrapping_add(i64::from(self.bs.rng.next_int()));
-        let mut rounds = 0;
+        // Each round that goes on loads at least one more chunk of the copied grid: the rounds end.
         let (grid, ops) = loop {
             let (grid, ops) = self.start_ops(wd, dg, &sg, &deco, st, seed, keep, reference);
             let mut reach: Vec<(i32, i32)> =
                 ops.iter().map(|op| (op.pos()[0] >> 4, op.pos()[2] >> 4)).filter(|c| !self.chunk_present(*c)).collect();
             reach.sort_unstable();
             reach.dedup();
-            rounds += 1;
-            if reach.is_empty() || rounds == 3 {
+            if reach.is_empty() {
                 break (grid, ops);
             }
             self.load_now(&reach);
             if !reach.iter().any(|c| self.chunk_present(*c)) {
-                break (grid, ops);
+                return false;
             }
         };
         self.replay_live(ops);
@@ -431,6 +431,16 @@ impl Server {
                 }
             }
         }
+        // That check reads the box as stored, like the game, which then loads the chunks its
+        // writes reach: those of the turned and mirrored box are loaded before the placement.
+        if t.size.iter().all(|&v| v >= 1) {
+            let b = t.bbox(pos, &rc_worldgen::template::Settings { mirror, rot, pivot: [0, 0, 0] });
+            let reached: Vec<(i32, i32)> = ((b.min[0] >> 4)..=(b.max[0] >> 4))
+                .flat_map(|cx| ((b.min[2] >> 4)..=(b.max[2] >> 4)).map(move |cz| (cx, cz)))
+                .filter(|c| !self.chunk_present(*c))
+                .collect();
+            self.load_now(&reached);
+        }
         // Placement of the game (palette drawn, integrity on the settings' own random, entities,
         // waterlogging, shape pass outside strict mode).
         let set = crate::tech_blocks::LivePlace {
@@ -470,7 +480,9 @@ impl Server {
         if !loaded {
             return Err(Fail(tr!("argument.pos.unloaded")));
         }
-        self.place_start_live(&wd, &dg, &st, false, None);
+        if !self.place_start_live(&wd, &dg, &st, false, None) {
+            return Err(Fail(tr!("commands.place.structure.failed")));
+        }
         self.ok(s, tr!("commands.place.structure.success", id, pos[0], pos[1], pos[2]));
         Ok(1)
     }
@@ -512,5 +524,68 @@ impl Server {
         dg.structures.as_ref()?.pools.get(pool)?;
         let Some(st) = dg.jigsaw_start(pool, target, depth, pos) else { return Some(false) };
         Some(self.place_start_live(&wd, &dg, &st, keep, Some(pos)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::blocks::probe::{Probe, state_string};
+    use crate::other_dimension_send_tests::new_world;
+
+    fn perform(p: &mut Probe, text: &str) -> bool {
+        let src = p.s.server_source();
+        p.s.perform(src, text).0
+    }
+
+    /// `place jigsaw` whose pieces reach chunks that can be neither read nor generated (generation
+    /// stopped) fails and writes nothing, where the game would have loaded them. Before: the pieces
+    /// of those chunks were dropped and the command reported success.
+    #[test]
+    fn a_jigsaw_that_cannot_load_its_chunks_places_nothing() {
+        let (mut p, _dir) = new_world("jigsaw-unloadable");
+        let (wd, _) = p.s.place_data().expect("generation data");
+        let plate = wd.templates.get("minecraft:pillager_outpost/base_plate", &wd.blocks).expect("base plate template");
+        let target = plate.jigsaws[0].first().expect("a jigsaw").name.to_string();
+        let home = (10, 10);
+        p.s.load_now(&[home]);
+        assert!(p.s.chunk_present(home), "home chunk");
+        p.s.stop_gen();
+        let cells: Vec<[i32; 3]> =
+            (160..176).flat_map(|x| (160..176).flat_map(move |z| (-64..-30).map(move |y| [x, y, z]))).collect();
+        let before: Vec<String> = cells.iter().map(|&c| state_string(&p.s, p.s.get(c))).collect();
+        let placed =
+            perform(&mut p, &format!("place jigsaw minecraft:pillager_outpost/base_plates {target} 2 168 -60 168"));
+        assert!(!placed, "pieces dropped, success reported");
+        let after: Vec<String> = cells.iter().map(|&c| state_string(&p.s, p.s.get(c))).collect();
+        assert!(before == after, "blocks written into the home chunk");
+    }
+
+    /// `place template` checks the chunks of the template's box as stored, like the game, and loads
+    /// the chunks the rotated template reaches, which the game loads as it writes into them: turned
+    /// a quarter clockwise at the west edge of a chunk, the igloo top reaches into the chunk west of
+    /// it. Before: its blocks there were dropped.
+    #[test]
+    fn a_rotated_template_loads_the_chunks_it_reaches() {
+        let (mut p, _dir) = new_world("template-rotated");
+        let t = crate::tech_blocks::template_id("minecraft:igloo/top")
+            .and_then(|i| p.s.template_get(&i))
+            .expect("igloo top")
+            .t;
+        let (x, y, z) = (48, -60, 0);
+        let checked: Vec<(i32, i32)> = ((x >> 4)..=((x + t.size[0]) >> 4))
+            .flat_map(|cx| ((z >> 4)..=((z + t.size[2]) >> 4)).map(move |cz| (cx, cz)))
+            .collect();
+        p.s.load_now(&checked);
+        assert!(checked.iter().all(|&c| p.s.chunk_present(c)), "chunks of the stored box");
+        assert!(t.size[2] >= 2 && !p.s.chunk_present((2, 0)), "setup: the turned part lands in an unloaded chunk");
+        assert!(perform(&mut p, &format!("place template minecraft:igloo/top {x} {y} {z} clockwise_90")), "placed");
+        assert!(p.s.chunk_present((2, 0)), "west chunk loaded");
+        // A quarter turn clockwise puts the template's (tx, ty, tz) at (x - tz, y + ty, z + tx).
+        let size = t.size;
+        let west = (x - (size[2] - 1)..x)
+            .flat_map(|wx| (y..y + size[1]).flat_map(move |wy| (z..z + size[0]).map(move |wz| [wx, wy, wz])))
+            .filter(|&c| state_string(&p.s, p.s.get(c)) != "minecraft:air")
+            .count();
+        assert!(west > 0, "nothing placed west of the chunk edge");
     }
 }
