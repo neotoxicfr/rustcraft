@@ -1,13 +1,14 @@
 name: Release
 
-# Pushing a tag vX.Y.Z builds Windows and Linux, and publishes the release with an empty body;
-# the hand-written notes are added afterwards (`gh release edit vX.Y.Z --notes-file …`).
+# Pushing a tag vX.Y.Z builds Windows and Linux into a draft release, and publishes it with an
+# empty body once both archives and their checksums check out; the hand-written notes are added
+# afterwards (`gh release edit vX.Y.Z --notes-file …`, which also works on the draft).
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -15,15 +16,23 @@ env:
 jobs:
   create:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Release with an empty body
+      # A draft: a failed build never leaves a public release without its archives. An existing
+      # one is kept, so "Re-run all jobs" does not add a second draft for the same tag.
+      - name: Draft release with an empty body
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Rustcraft $GITHUB_REF_NAME" --notes "" --verify-tag
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Rustcraft $GITHUB_REF_NAME" --notes "" --verify-tag --draft
 
   build:
     needs: create
     name: Build (${{ matrix.os }})
+    permissions:
+      contents: write
     strategy:
       matrix:
         # Linux on 22.04: the binary then needs glibc 2.35 or newer.
@@ -89,18 +98,23 @@ jobs:
           hash=$(sha256sum "$name" | cut -d' ' -f1)
           printf '%s  %s\n' "$hash" "$name" > "$name.sha256"
           cat "$name.sha256"
-      - name: Upload to the release
+      # `--clobber`: a re-run after a partial upload (the archive in, its checksum not) replaces
+      # both instead of refusing the name already there; the build is reproducible, so a replaced
+      # archive keeps its bytes.
+      - name: Upload to the draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" pkg/rustcraft-* --repo "$GITHUB_REPOSITORY"
+        run: gh release upload "$GITHUB_REF_NAME" pkg/rustcraft-* --repo "$GITHUB_REPOSITORY" --clobber
 
-  # Checks the published files the way a user does: download them, then `sha256sum -c`.
+  # Checks the uploaded files the way a user does (download them, then `sha256sum -c`), and only
+  # then publishes the draft.
   verify:
     needs: build
     runs-on: ubuntu-latest
+    # Write: only push access sees a draft release, and publishing it edits the release.
     permissions:
-      contents: read
+      contents: write
     timeout-minutes: 10
     steps:
       - name: Download the release and check every checksum
@@ -117,3 +131,7 @@ jobs:
           # bare "FAILED open or read". `-U` keeps the CR visible to grep under Git Bash too.
           if grep -lU $'\r' ./*.sha256; then echo "::error::checksum file with a CRLF ending"; exit 1; fi
           sha256sum --check --strict ./*.sha256
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
