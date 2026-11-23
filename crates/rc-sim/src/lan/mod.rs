@@ -566,10 +566,8 @@ impl Server {
 
     /// The kept states of the players in game other than the current player, in seat order,
     /// each with its seat in the form `as_player` expects: the installed guest's seat holds the
-    /// host's state (`None`), any other seat counts once its guest joined and until it is gone
-    /// (disconnected or kicked: out of the game's list at once, though its seat is freed only at
-    /// the departures of the poll). The one place that says which seat holds a player in game:
-    /// every walk of the other players goes through it.
+    /// host's state (`None`), any other seat counts once its guest joined. The one place that
+    /// says which seat holds a player in game: every walk of the other players goes through it.
     pub(crate) fn kept_players(&self) -> impl Iterator<Item = (Option<usize>, &ctx::PlayerCtx)> + '_ {
         let lan = self.lan.as_deref();
         let active = lan.and_then(|l| l.active);
@@ -578,7 +576,7 @@ impl Server {
             if Some(k) == active {
                 Some((None, c))
             } else {
-                (g.joined && !g.gone).then_some((Some(k), c))
+                g.joined.then_some((Some(k), c))
             }
         })
     }

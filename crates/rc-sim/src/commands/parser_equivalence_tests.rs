@@ -84,7 +84,7 @@ fn parser_without_copies_parses_like_before() {
 }
 
 /// The texts of the corpus a level-4 parse refuses; every other one must be kept.
-const REFUSED: &[&str] = &["scoreboard bogus", "foo bar"];
+const REFUSED: &[&str] = &["scoreboard bogus", "foo bar", "  say leading spaces"];
 
 /// The kept parse reads its arguments from the UTF-8 text by byte ranges: the values are those
 /// of the character ranges of the parser, accents and symbols included. Every text but the
