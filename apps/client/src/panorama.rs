@@ -27,18 +27,27 @@ pub struct PanoramaAssets {
 
 impl PanoramaAssets {
     /// Reads the images (the asset index comes before the jar, whose faces are 1 × 1);
-    /// `None` if a face is missing or if their sizes differ.
+    /// `None` if a face is missing or if the faces are unusable ([`faces_problem`]).
     pub fn load(assets: &rc_assets::Assets) -> Option<Self> {
         let read = |p: &str| assets.image(&format!("assets/minecraft/textures/gui/title/background/{p}.png"));
         let faces: Vec<Image> = (0..6).map(|i| read(&format!("panorama_{i}"))).collect::<Option<_>>()?;
-        let (w, h) = (faces[0].width, faces[0].height);
-        if faces.iter().any(|f| f.width != w || f.height != h) {
-            eprintln!("panorama: faces of different sizes");
+        if let Some(why) = faces_problem(&faces) {
+            eprintln!("panorama: {why}");
             return None;
         }
         let overlay = read("panorama_overlay");
         Some(PanoramaAssets { faces, overlay })
     }
+}
+
+/// Why six faces cannot make the cube texture: sizes that differ, or non-square faces (a cube
+/// view needs width = height; the GPU layer refuses it otherwise, which would end the program).
+fn faces_problem(faces: &[Image]) -> Option<&'static str> {
+    let (w, h) = (faces[0].width, faces[0].height);
+    if faces.iter().any(|f| f.width != w || f.height != h) {
+        return Some("faces of different sizes");
+    }
+    (w != h).then_some("faces are not square")
 }
 
 /// Cube layers: faces reordered and flipped vertically, as at the game's copy.
@@ -304,6 +313,18 @@ mod tests {
         let l = cube_layers(&faces);
         let firsts: Vec<u8> = l.chunks(8).map(|c| c[0]).collect();
         assert_eq!(firsts, [11, 13, 15, 14, 10, 12]);
+    }
+
+    /// Six 128 × 64 faces of the same size passed the old check, then the cube view made from them
+    /// failed GPU validation; they are now refused before any texture is created.
+    #[test]
+    fn non_square_faces_are_refused() {
+        let face = |w: u32, h: u32| Image { width: w, height: h, rgba: vec![0; (w * h * 4) as usize] };
+        assert_eq!(faces_problem(&vec![face(128, 64); 6]), Some("faces are not square"));
+        let mut mixed = vec![face(64, 64); 6];
+        mixed[3] = face(32, 32);
+        assert_eq!(faces_problem(&mixed), Some("faces of different sizes"));
+        assert_eq!(faces_problem(&vec![face(64, 64); 6]), None);
     }
 
     #[test]
