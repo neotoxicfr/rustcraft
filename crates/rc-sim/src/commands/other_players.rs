@@ -167,3 +167,24 @@ impl Server {
         targets.iter().filter_map(|&e| self.on_player(e, &mut f)).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A guest kicked or disconnected leaves the list at once, like the game's, though its seat
+    /// is freed only at the departures of the next poll: no command finds it in between (before:
+    /// `give @a` filled the inventory its departure then saved).
+    #[test]
+    fn a_gone_guest_is_no_command_target() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("gone-guest");
+        let (_packets, _keep) = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
+        let mut host = p.s.player_source();
+        host.level = 4;
+        assert_eq!(p.s.perform(host.clone(), "execute if entity @a"), (true, 2), "test setup: the guest in game");
+        p.s.lan.as_mut().expect("open world").guests[0].gone = true;
+        assert_eq!(p.s.perform(host.clone(), "execute if entity @a"), (true, 1), "@a found the gone guest");
+        assert!(!p.s.perform(host.clone(), "give Guest minecraft:stone").0, "the gone guest is still named");
+        let _ = p.s.perform(host, "give @a minecraft:stone");
+        let guest = p.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_deref()).expect("seat kept until the poll");
+        assert!(guest.slots.iter().flatten().all(|s| s.id != "minecraft:stone"), "the gone guest received the stone");
+    }
+}
