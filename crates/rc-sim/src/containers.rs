@@ -9,7 +9,7 @@ use rc_client::Event;
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
-use crate::items::same;
+use crate::items::{components_eq, same};
 use crate::menus::{Kind, Menu};
 use crate::nbtio::{int, list, set};
 use crate::player::Stack;
@@ -645,7 +645,7 @@ impl Server {
     }
 
     /// Open menu realigned on the source of its contents (block entity, furnace, brewing stand, Ender
-    /// chest) before each click and each send: a change coming from elsewhere (hopper,
+    /// chest, minecart or boat) before each click and each send: a change coming from elsewhere (hopper,
     /// dispenser, command) shows up on the client, and the next click starts from the real contents
     /// instead of overwriting the source with a stale copy.
     pub(crate) fn pull_menu(&mut self) {
@@ -692,6 +692,13 @@ impl Server {
             // An Ender chest equal to the menu (or of another size, never taken) is not copied.
             Kind::Container { .. } if m.ender && in_place && !slots_differ(&self.life.vit.ender, &m.own) => None,
             Kind::Container { .. } if m.ender => Some(self.life.vit.ender.clone()),
+            // Chest or hopper minecart, chest boat: the vehicle's slots are the source.
+            Kind::Container { .. } if m.cart.is_some() => m
+                .cart
+                .and_then(|id| self.cart_ref(id))
+                .map(|c| &c.items[..])
+                .filter(|live| !in_place || slots_differ(live, &m.own))
+                .map(<[Option<Stack>]>::to_vec),
             Kind::Container { .. } => match (m.block, m.block2) {
                 (Some(a), b) if in_place && self.container_source_changed(a, b, &m.own) == Some(false) => None,
                 (Some(a), Some(b)) => {
@@ -801,16 +808,23 @@ impl Server {
         let has_ing = f.items[0].is_some();
         let has_fuel = f.items[1].is_some();
         if lit || (has_fuel && has_ing) {
-            if let Some(ing) = f.items[0].clone() {
-                let recipe =
-                    self.life.recipes.cooking(&self.life.items, cook_kind(f.kind), &ing).map(|(i, c)| (i, c.clone()));
-                if let Some((ri, recipe)) = recipe {
-                    let result = recipe.result.stack();
-                    let max = self.life.items.max_stack(&result).min(99);
+            if let Some(ing) = &f.items[0] {
+                // Read by borrowing (every tick of every burning furnace): the ingredient, the
+                // recipe and its result stay where they are; the result stack is built only when
+                // an item is done.
+                let items = &self.life.items;
+                let found = self.life.recipes.cooking(items, cook_kind(f.kind), ing).map(|(ri, c)| {
+                    let r = &c.result;
+                    let max = items.max_stack_of(&r.id, r.components.as_ref()).min(99);
                     let can_burn = match &f.items[2] {
                         None => true,
-                        Some(r) => same(r, &result) && r.count + result.count <= max,
+                        Some(out) => {
+                            out.id == r.id && components_eq(&out.components, &r.components) && out.count + r.count <= max
+                        }
                     };
+                    (ri, c.time, r.count, can_burn)
+                });
+                if let Some((ri, time, result_count, can_burn)) = found {
                     if can_burn {
                         if !lit {
                             let fuel = f.items[1].clone();
@@ -820,7 +834,7 @@ impl Server {
                             f.speed = speed;
                             if f.total > 0 && f.timer < f.total {
                                 let ratio = f.timer as f32 / f.total as f32;
-                                f.total = total_time(recipe.time, f.speed);
+                                f.total = total_time(time, f.speed);
                                 f.timer = (ratio * f.total as f32).ceil() as i32;
                             }
                             if burn > 0 {
@@ -844,12 +858,12 @@ impl Server {
                             f.timer += 1;
                             if f.timer >= f.total {
                                 f.timer = 0;
-                                f.total = total_time(recipe.time, f.speed);
+                                f.total = total_time(time, f.speed);
                                 match &mut f.items[2] {
-                                    Some(r) => r.count += result.count,
-                                    slot @ None => *slot = Some(result),
+                                    Some(r) => r.count += result_count,
+                                    slot @ None => *slot = self.cooked_result(ri),
                                 }
-                                if ing.id == "minecraft:wet_sponge"
+                                if f.items[0].as_ref().is_some_and(|i| i.id == "minecraft:wet_sponge")
                                     && f.items[1].as_ref().is_some_and(|s| s.id == "minecraft:bucket")
                                 {
                                     f.items[1] =
@@ -893,6 +907,14 @@ impl Server {
         // The "to be saved" mark of the tick: neighbouring comparators.
         if changed {
             self.container_changed(p);
+        }
+    }
+
+    /// Result stack of the cooking recipe at index `ri` of the book.
+    fn cooked_result(&self, ri: usize) -> Option<Stack> {
+        match &self.life.recipes.list.get(ri)?.body {
+            crate::recipes::Body::Cook(c) => Some(c.result.stack()),
+            _ => None,
         }
     }
 
@@ -967,13 +989,29 @@ impl Server {
         }
     }
 
-    /// Modified furnaces rewritten into their block entity (before saving).
+    /// Furnaces rewritten into their block entity (before saving): the modified ones, and every
+    /// furnace of a chunk the save writes. Like the game, which writes a chunk only once something
+    /// marked it, but then stores the live state of its furnaces: the cooking timer and the fuel move
+    /// on every tick without marking anything, so that progress reaches the file with the chunk's
+    /// next save for another reason (a block changed, another furnace or a brewing stand marked), and
+    /// is not saved otherwise.
     pub(crate) fn flush_furnaces(&mut self) {
+        let column = |p: &[i32; 3]| (p[0] >> 4, p[2] >> 4);
+        // Chunks this flush and the brewing stands' one are about to mark.
+        let marked: hashbrown::HashSet<(i32, i32)> = (self.life.furnaces.iter())
+            .filter(|(_, f)| f.dirty)
+            .map(|(p, _)| column(p))
+            .chain(self.life.brewers.iter().filter(|(_, b)| b.dirty).map(|(p, _)| column(p)))
+            .collect();
+        let chunks = &self.chunks;
+        let saved = |p: &[i32; 3]| {
+            marked.contains(&column(p)) || chunks.get(&column(p)).and_then(Option::as_ref).is_some_and(|c| c.dirty)
+        };
         let dirty: Vec<([i32; 3], Furnace)> = self
             .life
             .furnaces
             .iter_mut()
-            .filter(|(_, f)| f.dirty)
+            .filter(|(p, f)| f.dirty || saved(p))
             .map(|(p, f)| {
                 f.dirty = false;
                 (*p, f.clone())
@@ -1010,6 +1048,10 @@ impl Server {
             self.unpack_loot(p, false);
         }
         if let Some(f) = self.life.furnaces.remove(&p) {
+            // The stored contents are consumed too: the second call must not throw them again.
+            if let Some(be) = self.be_get_mut(p) {
+                crate::nbtio::remove(be, "Items");
+            }
             let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
             for s in f.items.into_iter().flatten() {
                 self.drop_contents(at, s);
@@ -1375,4 +1417,134 @@ fn default_title(short: &str) -> &'static str {
 /// Total cooking time.
 pub fn total_time(cooking: i32, speed: f32) -> i32 {
     if speed > 0.0 { (cooking as f32 / speed).ceil() as i32 } else { cooking }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::bench_kit::cmd;
+    use crate::blocks::probe::Probe;
+    use crate::player::Stack;
+    use crate::tests_g3f13::open;
+
+    /// Burning furnace at `q`: 5 raw iron, 2 coal, an iron ingot already out, 200 ticks per item.
+    fn burning_furnace(p: &mut Probe, q: [i32; 3]) {
+        cmd(
+            p,
+            &format!(
+                "setblock {} {} {} minecraft:furnace{{cooking_total_time:200,Items:[\
+                 {{Slot:0b,id:\"minecraft:raw_iron\",count:5}},{{Slot:1b,id:\"minecraft:coal\",count:2}},\
+                 {{Slot:2b,id:\"minecraft:iron_ingot\",count:1}}]}}",
+                q[0], q[1], q[2]
+            ),
+        );
+    }
+
+    fn thrown(p: &Probe, id: &str) -> i32 {
+        p.s.life.drops.iter().filter(|d| d.stack.id == id).map(|d| d.stack.count).sum()
+    }
+
+    /// The player's break of a furnace and of a brewing stand throws their contents once: the
+    /// contents first, then the removal, which finds nothing left (before: the removal threw the
+    /// stored `Items` a second time).
+    #[test]
+    fn broken_furnace_and_brewing_stand_throw_their_contents_once() {
+        let (mut p, _dir) = open("contents-once");
+        cmd(&mut p, "setblock 6 -60 4 minecraft:furnace{Items:[{Slot:0b,id:\"minecraft:raw_iron\",count:5}]}");
+        cmd(&mut p, "setblock 8 -60 4 minecraft:brewing_stand{Items:[{Slot:3b,id:\"minecraft:nether_wart\",count:4}]}");
+        let air = p.s.air();
+        for at in [[6, -60, 4], [8, -60, 4]] {
+            p.s.container_broken(at);
+            p.s.set_block(at, air, crate::blocks::flag::ALL);
+        }
+        let counts = (thrown(&p, "minecraft:raw_iron"), thrown(&p, "minecraft:nether_wart"));
+        assert_eq!(counts, (5, 4), "furnace, then brewing stand contents");
+    }
+
+    /// A burning furnace's progress reaches its block entity whenever its chunk is saved: for a
+    /// block changed there, or for another furnace marked in it. Like the game, which writes a
+    /// chunk only once something marked it but then stores its furnaces' live state; a chunk that
+    /// nothing marked is not written, its furnace's progress included.
+    #[test]
+    fn furnace_progress_is_saved_with_its_chunk() {
+        let (mut p, _dir) = open("furnace-progress");
+        let (a, b) = ([6, -60, 4], [9, -60, 4]);
+        burning_furnace(&mut p, a);
+        burning_furnace(&mut p, b);
+        let ticks = |p: &mut Probe, n: usize| {
+            for _ in 0..n {
+                p.s.furnace_tick(a);
+                p.s.furnace_tick(b);
+            }
+        };
+        let stored = |p: &Probe| p.s.block_entity(a).and_then(|be| crate::nbtio::int(be, "cooking_time_spent"));
+        let chunk_dirty = |p: &Probe| p.s.chunks.values().flatten().any(|c| c.dirty);
+        let clear = |p: &mut Probe| p.s.chunks.values_mut().flatten().for_each(|c| c.dirty = false);
+        // Lit on the first tick (a change that marks), saved.
+        ticks(&mut p, 1);
+        p.s.flush_furnaces();
+        clear(&mut p);
+        assert_eq!(stored(&p), Some(1));
+        // Cooking alone marks nothing: not saved.
+        ticks(&mut p, 10);
+        p.s.flush_furnaces();
+        assert!(!chunk_dirty(&p), "a furnace's progress alone marked its chunk");
+        assert_eq!(stored(&p), Some(1));
+        // A block changed in the chunk: saved with the furnace's progress.
+        cmd(&mut p, "setblock 7 -60 4 minecraft:stone");
+        p.s.flush_furnaces();
+        assert_eq!(stored(&p), Some(11), "chunk saved with a stale furnace");
+        clear(&mut p);
+        // Another furnace of the chunk marked: same.
+        ticks(&mut p, 5);
+        if let Some(f) = p.s.life.furnaces.get_mut(&b) {
+            f.dirty = true;
+        }
+        p.s.flush_furnaces();
+        assert_eq!(stored(&p), Some(16), "chunk saved by another furnace with a stale one");
+    }
+
+    /// A burning furnace's tick allocates nothing while an item cooks (before: the ingredient,
+    /// the recipe and its result were copied on every tick).
+    #[test]
+    fn cooking_tick_does_not_allocate() {
+        let (mut p, _dir) = open("furnace-allocations");
+        let a = [6, -60, 4];
+        burning_furnace(&mut p, a);
+        // Lit, then one steady tick.
+        p.s.furnace_tick(a);
+        p.s.furnace_tick(a);
+        let before = crate::test_alloc::allocations();
+        for _ in 0..20 {
+            p.s.furnace_tick(a);
+        }
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations over 20 cooking ticks");
+        let f = &p.s.life.furnaces[&a];
+        assert_eq!((f.timer, f.items[2].as_ref().map(|s| s.count)), (22, Some(1)), "still cooking the first item");
+    }
+
+    /// The open menu of a chest minecart follows its contents changed from elsewhere (hopper,
+    /// dispenser, command): re-read before each click and send, then written back unchanged
+    /// (before: never re-read, the next click wrote the stale copy back into the minecart).
+    #[test]
+    fn minecart_menu_follows_contents_changed_elsewhere() {
+        let (mut p, _dir) = open("cart-menu");
+        cmd(&mut p, "summon minecraft:chest_minecart 3.5 -60 0.5 {NoGravity:1b,Items:[{Slot:0b,id:\"minecraft:dirt\",count:5}]}");
+        let id = p.s.carts.list.iter().flatten().find(|c| !c.removed).map(|c| c.id).expect("chest minecart");
+        assert!(p.s.cart_interact(id, 0));
+        assert_eq!(p.s.life.menu.as_ref().and_then(|m| m.cart), Some(id), "menu open");
+        let stone = Stack { id: "minecraft:stone".into(), count: 2, components: None };
+        if let Some(c) = p.s.cart_mut(id) {
+            c.items[0] = None;
+            c.items[1] = Some(stone.clone());
+        }
+        p.s.pull_menu();
+        let own = p.s.life.menu.as_ref().map(|m| m.own[..2].to_vec());
+        assert_eq!(own, Some(vec![None, Some(stone.clone())]), "menu copy re-read");
+        if let Some(m) = &mut p.s.life.menu {
+            m.own_dirty = true;
+        }
+        p.s.sync_container_back();
+        let items = p.s.cart_ref(id).map(|c| c.items[..2].to_vec());
+        assert_eq!(items, Some(vec![None, Some(stone)]), "the change from elsewhere kept");
+    }
 }
