@@ -60,8 +60,10 @@ fn the_fox_is_wolf_prey() {
     assert!(species.contains(&Kind::Fox), "fox missing from the index species {species:?}");
 }
 
-/// A goat hits a creeper: the creeper's retaliation refuses the goat and keeps the target it had;
-/// a zombie hit the same way takes the goat. Fails on the code before (any attacker was taken).
+/// A goat hits a creeper that chases the player: the creeper's retaliation refuses the goat and
+/// keeps the player as its target; a zombie hit the same way takes the goat. Fails on the code
+/// before (any attacker was taken); the target held before the hit also catches a refusal that
+/// would clear it.
 #[test]
 fn a_creeper_never_takes_a_goat_as_target() {
     let Some(mut p) = world("creeper-refuses-goat") else { return };
@@ -69,11 +71,12 @@ fn a_creeper_never_takes_a_goat_as_target() {
     for (kind, takes_goat) in [(Kind::Creeper, false), (Kind::Zombie, true)] {
         let id = spawn(&mut p, kind, [214.5, -59.0, 214.5]);
         let (i, mut m) = take(&mut p, id);
+        m.target = Some(Ent::Player);
         m.last_hurt_by_mob = Some((Ent::Mob(goat), 1));
         let mut retaliation = Goal::HurtBy { base: TBase::new(true, false), alert: false, stamp: 0 };
         p.s.goal_start(&mut retaliation, &mut m);
-        let expected = takes_goat.then_some(Ent::Mob(goat));
-        assert_eq!(m.target, expected, "{kind:?}: target after a goat's hit");
+        let expected = if takes_goat { Ent::Mob(goat) } else { Ent::Player };
+        assert_eq!(m.target, Some(expected), "{kind:?}: target after a goat's hit");
         p.s.mobs.list.put(i, m);
     }
 }
