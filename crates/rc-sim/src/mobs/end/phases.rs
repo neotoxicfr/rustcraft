@@ -73,6 +73,8 @@ pub struct States {
     pub strafe_path: Option<Path>,
     pub strafe_target: Option<[f64; 3]>,
     pub strafe_attack: Option<Ent>,
+    /// Entity id of the player strafed (`strafe_attack` naming "the player").
+    pub strafe_player: Option<i32>,
     pub strafe_cw: bool,
     pub approach_path: Option<Path>,
     pub approach_target: Option<[f64; 3]>,
@@ -106,6 +108,7 @@ impl Dragon {
                 s.strafe_target = None;
                 s.strafe_path = None;
                 s.strafe_attack = None;
+                s.strafe_player = None;
             }
             Phase::LandingApproach => {
                 s.approach_path = None;
@@ -227,16 +230,23 @@ impl Server {
         [o[0], self.hm_no_leaves(o[0], o[2]), o[2]]
     }
 
-    /// Closest player to a point according to a fight targeting rule
-    /// (the closest-player search): alive, visible, non-creative; optional range
-    /// (with invisibility) and sight; own filter.
+    /// Closest player to `from` passing a fight targeting rule (the closest-player search),
+    /// among every player of this world, the host and the guests: the one found is installed
+    /// and the dragon deals with them ([`Server::pick_nearest_player`]).
     pub(crate) fn dragon_target_player(
-        &self,
+        &mut self,
         m: &mut Mob,
+        from: [f64; 3],
         range: f64,
         sight: bool,
         filter: impl Fn(&Server) -> bool,
     ) -> bool {
+        self.pick_nearest_player(m, from, |s, m| s.dragon_may_target(m, range, sight, &filter))
+    }
+
+    /// Whether the installed player passes a fight targeting rule: alive, visible,
+    /// non-creative; optional range from the dragon (with invisibility) and sight; own filter.
+    fn dragon_may_target(&self, m: &mut Mob, range: f64, sight: bool, filter: impl Fn(&Server) -> bool) -> bool {
         if !self.ent_alive(Ent::Player) || self.game_mode == 3 || self.game_mode == 1 {
             return false;
         }
@@ -369,7 +379,7 @@ impl Server {
                 return;
             }
             let eggc = [f64::from(egg[0]) + 0.5, f64::from(egg[1]) + 0.5, f64::from(egg[2]) + 0.5];
-            let player = self.dragon_target_player(m, -1.0, false, |_| true);
+            let player = self.dragon_target_player(m, egg.map(f64::from), -1.0, false, |_| true);
             let dist = if player { d2(eggc, self.pos) / 512.0 } else { 64.0 };
             if player && (m.rng.next_int_bound((dist + 2.0) as i32) == 0 || m.rng.next_int_bound(crystals + 2) == 0) {
                 self.strafe_player(m, d, Ent::Player);
@@ -402,6 +412,12 @@ impl Server {
         d.set_phase(Phase::StrafePlayer);
         let Some(tp) = self.ent_pos(target) else { return };
         d.ph.strafe_attack = Some(target);
+        // A player strafed is the installed one, whoever picked them (a search, a crystal they
+        // broke): the dragon deals with that player on the next ticks.
+        d.ph.strafe_player = (target == Ent::Player).then_some(self.player_id);
+        if target == Ent::Player {
+            self.bind_mob_to_installed_player(m);
+        }
         let cur = self.dragon_closest_node(m, d);
         let to = self.dragon_closest_node_to(d, tp);
         let fx = tp[0].floor() as i32;
@@ -427,6 +443,14 @@ impl Server {
             d.set_phase(Phase::HoldingPattern);
             return;
         };
+        // On the local network, the player strafed no longer installed (dead, or gone from this
+        // world): the strafe ends, like for a vanished target, never going on against another
+        // player. Approximation: the game keeps aiming at that player's last body (a dead one's
+        // spot gets its fireball) or, once in another world, circles without ever firing.
+        if target == Ent::Player && self.lan.is_some() && d.ph.strafe_player.is_some_and(|id| id != self.player_id) {
+            d.set_phase(Phase::HoldingPattern);
+            return;
+        }
         let Some(tp) = self.ent_pos(target) else {
             d.set_phase(Phase::HoldingPattern);
             return;
@@ -508,7 +532,7 @@ impl Server {
         if d.ph.approach_path.as_ref().is_none_or(Path::is_done) {
             let cur = self.dragon_closest_node(m, d);
             let egg = self.egg_pos(d);
-            let player = self.dragon_target_player(m, -1.0, false, |_| true);
+            let player = self.dragon_target_player(m, egg.map(f64::from), -1.0, false, |_| true);
             let to = if player {
                 let aim = norm([self.pos[0], 0.0, self.pos[2]]);
                 self.dragon_closest_node_to(d, [-aim[0] * 40.0, 105.0, -aim[2] * 40.0])
@@ -604,8 +628,9 @@ impl Server {
 
     fn scanning_tick(&mut self, m: &mut Mob, d: &mut Dragon) {
         d.ph.scan_time += 1;
-        let my = m.pos()[1];
-        let near = self.dragon_target_player(m, 20.0, true, |s| (s.pos[1] - my).abs() <= 10.0);
+        let here = m.pos();
+        let my = here[1];
+        let near = self.dragon_target_player(m, here, 20.0, true, |s| (s.pos[1] - my).abs() <= 10.0);
         if near {
             if d.ph.scan_time > 25 {
                 d.set_phase(Phase::SittingAttacking);
@@ -636,7 +661,7 @@ impl Server {
                 }
             }
         } else if d.ph.scan_time >= 100 {
-            let charge = self.dragon_target_player(m, 150.0, true, |_| true);
+            let charge = self.dragon_target_player(m, here, 150.0, true, |_| true);
             d.set_phase(Phase::Takeoff);
             if charge {
                 d.set_phase(Phase::ChargingPlayer);
@@ -645,11 +670,12 @@ impl Server {
         }
     }
 
-    /// Crystal destroyed (of the phase): in circling flight, strafes the player.
+    /// Crystal destroyed (of the phase): in circling flight, strafes the player named (the
+    /// installed one) if the dragon may attack them.
     pub(crate) fn phase_crystal_destroyed(&mut self, m: &mut Mob, d: &mut Dragon, player: Option<Ent>) {
         if d.phase == Phase::HoldingPattern
             && let Some(p) = player
-            && self.dragon_target_player(m, -1.0, false, |_| true)
+            && self.dragon_may_target(m, -1.0, false, |_| true)
         {
             self.strafe_player(m, d, p);
         }

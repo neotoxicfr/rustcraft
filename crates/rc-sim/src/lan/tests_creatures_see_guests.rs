@@ -276,3 +276,103 @@ fn a_slime_touching_the_guest_hurts_it() {
     assert!(hurt.is_some(), "the slime never hurt the guest it touches");
     assert_eq!(t.s.life.vit.health, 20.0, "the host far away was untouched");
 }
+
+// ---------- The ender dragon ----------
+
+use crate::mobs::end::phases::Phase;
+
+/// A dragon out of the world list at `at`, in `phase`, with its own state apart.
+fn dragon_in(t: &mut T, at: [f64; 3], phase: Phase) -> (Mob, Box<crate::mobs::end::dragon::Dragon>) {
+    let mut m = t.s.new_mob(Kind::EnderDragon, at, 0.0);
+    let mut d = m.end.dragon.take().expect("dragon state");
+    d.set_phase(phase);
+    (m, d)
+}
+
+/// Phase, player strafed and player dealt with of dragon `id` in the world list.
+fn dragon_aim(t: &T, id: i32) -> (Phase, Option<i32>, Option<i32>) {
+    let m = mob(t, id);
+    let d = m.end.dragon.as_ref().expect("dragon state");
+    (d.phase, d.ph.strafe_player, m.bound_player())
+}
+
+/// A crystal of the fight just broken near the guest: its id.
+fn broken_crystal(t: &mut T) -> i32 {
+    let id = t.s.spawn_crystal(feet([3, FLOOR + 1, 3]), 0.0, false);
+    t.s.mobs.end.crystals.iter_mut().find(|c| c.id == id).expect("crystal").removed = true;
+    id
+}
+
+/// A sitting dragon scanning, the host in creative across the floor, a guest in survival in
+/// sight 8 blocks away at the dragon's height: the dragon attacks the guest. Fails on the code
+/// before (only the installed host was tried, rejected as creative: the dragon kept scanning).
+#[test]
+fn a_sitting_dragon_attacks_a_guest_in_sight() {
+    let (mut t, _g) = host_and_guest("dragon-scan", feet([-5, FLOOR + 1, -5]), feet([5, FLOOR + 1, 0]));
+    t.s.game_mode = 1;
+    let air = t.s.default_state("minecraft:air");
+    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
+        for y in FLOOR + 7..=FLOOR + 12 {
+            t.s.set_block([x, y, z], air, 2);
+        }
+    }
+    let (mut m, mut d) = dragon_in(&mut t, feet([-3, FLOOR + 1, 0]), Phase::SittingScanning);
+    d.ph.scan_time = 30;
+    t.s.phase_tick(&mut m, &mut d);
+    // The search leaves the player found installed for the rest of the dragon's tick.
+    t.s.switch_installed_player(None);
+    assert_eq!(d.phase, Phase::SittingAttacking, "the dragon did not attack the guest in sight");
+    assert_eq!(m.bound_player(), Some(guest(&t).player_id), "the dragon deals with the guest");
+}
+
+/// A fight crystal broken by nobody (a command), the host in creative, a guest in survival: the
+/// circling dragon strafes the guest, the nearest player it may attack, and deals with them; the
+/// host is installed back. Then a crystal the guest breaks itself, the dragon dealing with nobody:
+/// it strafes the guest and deals with them. Fails on the code before (the first break only tried
+/// the installed host: no strafe; the second left the dragon unbound, its next ticks aiming at the
+/// host's position).
+#[test]
+fn a_broken_crystal_sends_the_dragon_at_a_guest() {
+    let (mut t, _g) = host_and_guest("dragon-crystal", feet([-5, FLOOR + 1, -5]), feet([4, FLOOR + 1, 4]));
+    t.s.game_mode = 1;
+    let guest_id = guest(&t).player_id;
+    let mut m = t.s.new_mob(Kind::EnderDragon, feet([0, FLOOR + 40, 0]), 0.0);
+    let dragon = m.id;
+    m.end.dragon.as_mut().expect("dragon state").set_phase(Phase::HoldingPattern);
+    let mut f = crate::mobs::end::fight::Fight::with_players_in_bar();
+    f.dragon_uuid = Some(m.uuid);
+    t.s.mobs.end.fight = Some(Box::new(f));
+    t.s.add_mob(m);
+
+    let c = broken_crystal(&mut t);
+    t.s.fight_crystal_destroyed(c, None);
+    assert_eq!(dragon_aim(&t, dragon), (Phase::StrafePlayer, Some(guest_id), Some(guest_id)));
+    assert_eq!(t.s.installed_seat(), None, "the host is installed back");
+
+    let m = mob_mut(&mut t, dragon);
+    m.bound_player_id = None;
+    m.end.dragon.as_mut().expect("dragon state").set_phase(Phase::HoldingPattern);
+    t.s.game_mode = 0;
+    let c = broken_crystal(&mut t);
+    t.s.as_guest(0, |sv| sv.fight_crystal_destroyed(c, Some(Ent::Player)));
+    assert_eq!(dragon_aim(&t, dragon), (Phase::StrafePlayer, Some(guest_id), Some(guest_id)));
+}
+
+/// A dragon strafing a guest who is no longer installed for it (dead, or gone from its world):
+/// the strafe ends instead of going on against the host installed in their place.
+#[test]
+fn a_dragon_strafing_a_guest_gone_leaves_the_host_alone() {
+    let (mut t, _g) = host_and_guest("dragon-strafe-gone", feet([-5, FLOOR + 1, -5]), feet([4, FLOOR + 1, 4]));
+    let guest_id = guest(&t).player_id;
+    let (mut m, mut d) = dragon_in(&mut t, feet([0, FLOOR + 20, 0]), Phase::StrafePlayer);
+    d.ph.strafe_attack = Some(Ent::Player);
+    d.ph.strafe_player = Some(guest_id);
+    t.s.phase_tick(&mut m, &mut d);
+    assert_eq!(d.phase, Phase::HoldingPattern, "the dragon went on strafing, now against the host");
+    // The host itself, strafed, stays the target.
+    d.set_phase(Phase::StrafePlayer);
+    d.ph.strafe_attack = Some(Ent::Player);
+    d.ph.strafe_player = Some(t.s.player_id);
+    t.s.phase_tick(&mut m, &mut d);
+    assert_eq!(d.phase, Phase::StrafePlayer, "the strafe of the host ended");
+}

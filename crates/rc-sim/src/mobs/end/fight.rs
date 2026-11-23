@@ -790,16 +790,35 @@ impl Server {
         let Some(did) = self.mobs.find_uuid_where(du, |o| o.kind == Kind::EnderDragon).map(|o| o.id) else {
             return;
         };
-        let player = if by == Some(Ent::Player) {
-            Some(Ent::Player)
-        } else {
-            (self.ent_alive(Ent::Player)
-                && self.game_mode != 1
-                && self.game_mode != 3
-                && self.level.difficulty_id() != 0)
-                .then_some(Ent::Player)
+        // The player who broke it, otherwise the nearest player of this world the dragon may
+        // attack, at any distance, the host or a guest (installed for the dragon's reaction).
+        let seat =
+            if by == Some(Ent::Player) { Some(self.installed_seat()) } else { self.crystal_nearest_foe(crystal) };
+        let Some(seat) = seat else {
+            self.dragon_crystal_destroyed(did, crystal, None);
+            return;
         };
-        self.dragon_crystal_destroyed(did, crystal, player);
+        let before = self.installed_seat();
+        self.switch_installed_player(seat);
+        self.dragon_crystal_destroyed(did, crystal, Some(Ent::Player));
+        self.switch_installed_player(before);
+    }
+
+    /// Seat (`None`: the host) of the player of this world nearest to the block of crystal `id`
+    /// that the dragon may attack: living, neither creative nor spectator, outside Peaceful.
+    fn crystal_nearest_foe(&self, id: i32) -> Option<Option<usize>> {
+        if self.level.difficulty_id() == 0 {
+            return None;
+        }
+        let at = self.mobs.end.crystals.iter().find(|c| c.id == id).map(|c| super::super::mth::block_of(c.pos))?;
+        let at = at.map(f64::from);
+        let dist = |p: [f64; 3]| super::super::mth::dist2(p, at);
+        // At equal distance the first one met, the installed player first.
+        self.players_standing_here()
+            .into_iter()
+            .filter(|p| p.game_mode != 1 && p.game_mode != 3)
+            .min_by(|a, b| dist(a.pos).total_cmp(&dist(b.pos)))
+            .map(|p| p.seat)
     }
 
     fn fight_abort_respawn(&mut self) {
