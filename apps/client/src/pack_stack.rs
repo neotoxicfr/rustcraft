@@ -146,12 +146,18 @@ impl PackStack {
             selected.insert(0, VANILLA.into());
         }
         s.selected = selected;
-        let changed = s.write_options(opts);
-        let changed_incompat = opts.set("incompatibleResourcePacks", Val::L(s.incompatible_selected()));
-        if changed || changed_incompat {
+        if s.settle_options(opts) {
             let _ = opts.save(options_path);
         }
         s
+    }
+
+    /// Writes the validated choices; true if any setting changed, `incompatibleResourcePacks` included
+    /// (a pack that became compatible again leaves that list even when `resourcePacks` stays the same).
+    fn settle_options(&self, opts: &mut Options) -> bool {
+        let before = opts.revision();
+        self.write_options(opts);
+        opts.revision() != before
     }
 
     fn incompatible_selected(&self) -> Vec<String> {
@@ -268,6 +274,28 @@ mod tests {
         assert_eq!(s.server.len(), 1);
         s.drop_after_failure(true, &mut o);
         assert!(s.paths().is_empty());
+    }
+
+    /// Startup: a pack listed as incompatible became compatible again, `resourcePacks` unchanged. Its
+    /// removal from `incompatibleResourcePacks` must count as a change so the settings get saved; the
+    /// old pair of writes missed it (the first one already cleared the list, the second saw nothing).
+    #[test]
+    fn startup_saves_a_pack_leaving_the_incompatible_list() {
+        let s = PackStack {
+            known: vec![entry(VANILLA), entry("file/a")],
+            selected: vec![VANILLA.into(), "file/a".into()],
+            ..Default::default()
+        };
+        let mut o = Options::default();
+        o.set("resourcePacks", Val::L(s.selected.clone()));
+        o.set("incompatibleResourcePacks", Val::L(vec!["file/a".into()]));
+        let mut old = o.clone();
+        let old_changed = s.write_options(&mut old)
+            || old.set("incompatibleResourcePacks", Val::L(s.incompatible_selected()));
+        assert!(!old_changed, "the old check saw no change");
+        assert!(s.settle_options(&mut o));
+        assert!(o.list("incompatibleResourcePacks").is_empty());
+        assert!(!s.settle_options(&mut o), "nothing left to save");
     }
 
     /// "High Contrast" on: the built-in pack goes on top of the chosen ones (first in priority);
