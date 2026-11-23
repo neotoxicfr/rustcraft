@@ -79,6 +79,8 @@ pub(crate) struct PackScreen {
     reload_in: Option<Instant>,
     inworld: bool,
     search_text: String,
+    /// The last input was a dropped file: the files of one drop arrive one event each.
+    dropping: bool,
 }
 
 fn snapshot() -> Vec<(String, u64, Option<SystemTime>)> {
@@ -175,6 +177,7 @@ impl PackScreen {
             reload_in: None,
             inworld,
             search_text: String::new(),
+            dropping: false,
         };
         s.fill(stack, stack.selected.iter().rev().cloned().collect());
         s
@@ -670,6 +673,16 @@ impl App {
         let gui = &r.gui;
         let Some(s) = &mut self.packs.screen else { return true };
         s.layout(gui);
+        let same_drop = s.dropping;
+        if !matches!(input, In::PassOn) {
+            s.dropping = matches!(input, In::Drop(_));
+        }
+        if let In::Drop(path) = input {
+            if let Some(files) = dropped_files(&mut s.confirm, same_drop, path) {
+                s.confirm = Some(drop_confirm(gui, files));
+            }
+            return true;
+        }
         let mut ev = Vec::new();
         let mut done = false;
         // Confirmation open: the only one to receive input.
@@ -787,32 +800,7 @@ impl App {
                 }
             }
             In::Text(t) => s.panel.typed(t, &mut ev),
-            In::Drop(path) => {
-                let t = |k: &str| tr(&gui.lang, k, &[]);
-                let files = match s.confirm.take() {
-                    Some(Confirm::Drop(mut f, _)) => {
-                        f.push(path.clone());
-                        f
-                    }
-                    _ => vec![path.clone()],
-                };
-                let names = files
-                    .iter()
-                    .filter_map(|f| f.file_name())
-                    .map(|n| n.to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let mut c = Column::new(
-                    Component::translate("pack.dropConfirm", vec![]),
-                    Component::text(names),
-                    vec![(YES, t("gui.yes"), 150), (NO, t("gui.no"), 150)],
-                    20,
-                    0,
-                );
-                c.layout(gui);
-                s.confirm = Some(Confirm::Drop(files, c));
-            }
-            In::Swallow => {}
+            In::Swallow | In::Drop(_) => {}
             // Redraw, size, focus, cursor…: to the rest of the application.
             In::PassOn => return false,
         }
@@ -822,9 +810,7 @@ impl App {
                 Event::Press(OPEN_FOLDER) => {
                     let dir = pack_stack::pack_dir();
                     let _ = std::fs::create_dir_all(&dir);
-                    if let Err(e) = std::process::Command::new("explorer").arg(&dir).spawn() {
-                        eprintln!("packs folder: {e}");
-                    }
+                    crate::links::open_dir(&dir);
                 }
                 Event::Edit(SEARCH) => {
                     if let Some(Widget { kind: Kind::Field(f), .. }) = s.panel.get(SEARCH) {
@@ -873,6 +859,37 @@ pub(crate) fn draw(screen: &mut PackScreen, gui: &mut Gui, q: &wgpu::Queue, o: &
     screen.draw(gui, q, o, mouse);
 }
 
+/// Files to confirm once `path` is dropped. The window reports each dropped file on its own: while
+/// they keep coming (`same_drop`), they join the confirmation already open, since the game receives
+/// one drop as a single list; a later drop onto an open confirmation is ignored, like in the game
+/// (`None`).
+fn dropped_files(confirm: &mut Option<Confirm>, same_drop: bool, path: &std::path::Path) -> Option<Vec<PathBuf>> {
+    match confirm {
+        None => Some(vec![path.to_path_buf()]),
+        Some(Confirm::Drop(files, _)) if same_drop => {
+            let mut files = std::mem::take(files);
+            files.push(path.to_path_buf());
+            Some(files)
+        }
+        Some(_) => None,
+    }
+}
+
+/// Confirmation of the copy of dropped files, listing their names.
+fn drop_confirm(gui: &Gui, files: Vec<PathBuf>) -> Confirm {
+    let t = |k: &str| tr(&gui.lang, k, &[]);
+    let names = files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ");
+    let mut c = Column::new(
+        Component::translate("pack.dropConfirm", vec![]),
+        Component::text(names),
+        vec![(YES, t("gui.yes"), 150), (NO, t("gui.no"), 150)],
+        20,
+        0,
+    );
+    c.layout(gui);
+    Confirm::Drop(files, c)
+}
+
 /// Dropped files accepted ("Yes"): each entry examined as a pack (links checked).
 /// A refused link: warning, nothing copied. Otherwise the packs are copied into the folder (under
 /// the name of their target for an allowed link) and the other entries reported — an allowed link
@@ -900,7 +917,7 @@ fn drop_packs(gui: &Gui, files: &[PathBuf]) -> (bool, Option<Confirm>) {
     for p in &packs {
         let Some(name) = p.file_name() else { continue };
         let to = dir.join(name);
-        let r = if p.is_dir() { copy_dir(p, &to) } else { std::fs::copy(p, &to).map(|_| ()) };
+        let r = if p.is_dir() { copy_dir(p, &to) } else { copy_file(p, &to) };
         if let Err(e) = r {
             eprintln!("dropped pack {}: {e}", p.display());
         }
@@ -925,7 +942,25 @@ fn drop_packs(gui: &Gui, files: &[PathBuf]) -> (bool, Option<Confirm>) {
     (!packs.is_empty(), Some(Confirm::Notice(c)))
 }
 
+/// Source and target are the same file or folder (a pack dropped from the packs folder itself); a
+/// target that does not exist is never the same.
+fn same_place(from: &std::path::Path, to: &std::path::Path) -> bool {
+    matches!((std::fs::canonicalize(from), std::fs::canonicalize(to)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Copy of one file, nothing done when it is already the target, like the game (copying a file onto
+/// itself would empty it on some systems).
+fn copy_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if same_place(from, to) {
+        return Ok(());
+    }
+    std::fs::copy(from, to).map(|_| ())
+}
+
 fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if same_place(from, to) {
+        return Ok(());
+    }
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
@@ -933,7 +968,7 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
         if p.is_dir() {
             copy_dir(&p, &to.join(e.file_name()))?;
         } else {
-            std::fs::copy(&p, to.join(e.file_name()))?;
+            copy_file(&p, &to.join(e.file_name()))?;
         }
     }
     Ok(())
@@ -1003,5 +1038,52 @@ mod tests {
         let (n, lines) = entry_text(&Fake, &chars("abc"), &chars("aaaa bbbb"), 60.0);
         assert_eq!(plain(&n), "abc");
         assert_eq!(lines.iter().map(|l| plain(l)).collect::<Vec<_>>(), ["aaaa bbbb"]);
+    }
+
+    fn column() -> Column {
+        Column::new(Component::text(""), Component::text(""), Vec::new(), 0, 0)
+    }
+
+    /// Two packs dropped together arrive as two events: the second one used to be thrown away by the
+    /// open confirmation. It now joins it; a drop made later onto that confirmation is still ignored.
+    #[test]
+    fn files_of_one_drop_join_the_open_confirmation() {
+        let (a, b) = (PathBuf::from("a.zip"), PathBuf::from("b.zip"));
+        let mut confirm = None;
+        let first = dropped_files(&mut confirm, false, &a).expect("first file opens the confirmation");
+        assert_eq!(first, [a.clone()]);
+        confirm = Some(Confirm::Drop(first, column()));
+        let both = dropped_files(&mut confirm, true, &b).expect("same drop");
+        assert_eq!(both, [a.clone(), b.clone()]);
+        confirm = Some(Confirm::Drop(both, column()));
+        assert!(dropped_files(&mut confirm, false, &b).is_none(), "later drop ignored");
+        assert!(matches!(&confirm, Some(Confirm::Drop(f, _)) if f.len() == 2), "open list kept");
+        let mut notice = Some(Confirm::Notice(column()));
+        assert!(dropped_files(&mut notice, true, &a).is_none());
+    }
+
+    /// A pack dropped from the packs folder itself: copying it onto itself must leave it whole (it
+    /// failed on Windows and emptied the file elsewhere); a new target is still written.
+    #[test]
+    fn pack_already_in_the_folder_is_left_alone() {
+        let root = rc_testdata::scratch(
+            std::env::temp_dir().join(format!("rc-pack-screen-same-{}", std::process::id())),
+        );
+        let zip = root.join("p.zip");
+        std::fs::write(&zip, b"zip bytes").unwrap();
+        copy_file(&zip, &zip).expect("same file: nothing to do");
+        assert_eq!(std::fs::read(&zip).unwrap(), b"zip bytes");
+        let dir = root.join("folder");
+        std::fs::create_dir_all(dir.join("assets")).unwrap();
+        std::fs::write(dir.join("pack.mcmeta"), b"{}").unwrap();
+        std::fs::write(dir.join("assets").join("x.txt"), b"x").unwrap();
+        copy_dir(&dir, &dir).expect("same folder: nothing to do");
+        assert_eq!(std::fs::read(dir.join("pack.mcmeta")).unwrap(), b"{}");
+        assert_eq!(std::fs::read(dir.join("assets").join("x.txt")).unwrap(), b"x");
+        let copy = root.join("copy");
+        copy_dir(&dir, &copy).unwrap();
+        assert_eq!(std::fs::read(copy.join("assets").join("x.txt")).unwrap(), b"x");
+        copy_file(&zip, &root.join("q.zip")).unwrap();
+        assert_eq!(std::fs::read(root.join("q.zip")).unwrap(), b"zip bytes");
     }
 }
