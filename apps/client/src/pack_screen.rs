@@ -1069,6 +1069,7 @@ mod tests {
         let root = rc_testdata::scratch(
             std::env::temp_dir().join(format!("rc-pack-screen-same-{}", std::process::id())),
         );
+        std::fs::create_dir_all(&root).unwrap();
         let zip = root.join("p.zip");
         std::fs::write(&zip, b"zip bytes").unwrap();
         copy_file(&zip, &zip).expect("same file: nothing to do");
