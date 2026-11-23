@@ -20,6 +20,19 @@ type ByStruct = HashMap<String, (usize, HashMap<(String, String), usize>)>;
 /// Starts of a chunk: (structure, boxes of the pieces).
 type ChunkStarts = Vec<(String, Vec<[i32; 6]>)>;
 
+/// Chunks sorted nearest to the origin first (`RUSTCRAFT_GEN_LIMIT` keeps the first ones). Squares
+/// in 64 bits: a chunk coordinate beyond 46,340 overflows 32 bits.
+fn nearest_first(chunks: &mut [(i32, i32)]) {
+    chunks.sort_by_key(|&(x, z)| (i64::from(x).pow(2) + i64::from(z).pow(2), x, z));
+}
+
+#[test]
+fn nearest_first_survives_far_chunks() {
+    let mut v = vec![(50_000, 0), (1, 1), (0, 0), (-1_875_000, 1_875_000)];
+    nearest_first(&mut v);
+    assert_eq!(v, [(0, 0), (1, 1), (50_000, 0), (-1_875_000, 1_875_000)]);
+}
+
 #[test]
 fn generated_chunks_match_official_server() {
     let Some(reference) = std::env::var_os("RUSTCRAFT_GEN_WORLD").map(PathBuf::from) else { return };
@@ -53,7 +66,7 @@ fn generated_chunks_match_official_server() {
     }
     let mut targets: Vec<(i32, i32)> =
         status.iter().filter(|(_, s)| s.as_str() == "minecraft:full").map(|(p, _)| *p).collect();
-    targets.sort_by_key(|&(x, z)| (x * x + z * z, x, z));
+    nearest_first(&mut targets);
     if let Ok(n) = std::env::var("RUSTCRAFT_GEN_LIMIT") {
         targets.truncate(n.parse().unwrap_or(targets.len()));
     }
@@ -68,6 +81,9 @@ fn generated_chunks_match_official_server() {
     // Three decoration orders: a position where they agree is not disputed between
     // neighboring chunks; the game (unknown order, multi-threaded) must give the same block there.
     let mut runs: Vec<HashMap<(i32, i32), DecoChunk>> = Vec::new();
+    // Status rank of each chunk we produced (full, decorated or terrain proto-chunk): a chunk is
+    // only compared with a reference chunk at the same status.
+    let mut our_rank: HashMap<(i32, i32), u8> = HashMap::new();
     for order in [DecorOrder::Classes, DecorOrder::ClassesReversed, DecorOrder::Sequential] {
         let t = std::time::Instant::now();
         let (full, protos) =
@@ -82,14 +98,16 @@ fn generated_chunks_match_official_server() {
         let mut ours: HashMap<(i32, i32), DecoChunk> = HashMap::new();
         for c in &full {
             // The compound the save writes (the chunk keeps only what memory does not hold).
-            let (d, _, _) = conv.from_nbt(&c.encode(&data, &states, height, 0).expect("encoding")).expect("reread");
+            let (d, rank, _) = conv.from_nbt(&c.encode(&data, &states, height, 0).expect("encoding")).expect("reread");
             ours.insert((c.x, c.z), d);
+            our_rank.insert((c.x, c.z), rank);
         }
         for (p, n) in &protos {
             let root = rc_sim::nbtio::parse_root(n).unwrap();
             let (d, rank, _) = conv.from_nbt(&root).expect("reread proto");
             assert!(rank >= 7);
             ours.insert(*p, d);
+            our_rank.insert(*p, rank);
         }
         runs.push(ours);
     }
@@ -121,8 +139,11 @@ fn generated_chunks_match_official_server() {
     let compare: Vec<(i32, i32)> = status
         .iter()
         .filter(|(p, s)| {
-            ours.contains_key(*p)
-                && matches!(s.as_str(), "minecraft:full" | "minecraft:initialize_light" | "minecraft:terrain")
+            // Same status on both sides: with `RUSTCRAFT_GEN_LIMIT`, a full chunk of the reference
+            // can be one of our proto-chunks (neighbors of the targets), not post-processed nor
+            // written by its own neighbors.
+            matches!(s.as_str(), "minecraft:full" | "minecraft:initialize_light" | "minecraft:terrain")
+                && our_rank.get(*p).copied() == rc_sim::generation_nbt::status_rank(s)
         })
         .map(|(p, _)| *p)
         .collect();
