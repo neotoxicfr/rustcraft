@@ -297,7 +297,7 @@ mod removal_tests {
     #[test]
     fn a_shrieker_broken_while_shrieking_still_answers() {
         let (mut p, _dir) = new_world("shrieker-removed");
-        run(&mut p, "difficulty normal");
+        run(&mut p, "difficulty hard");
         let at = [0, -60, 3];
         run(&mut p, "setblock 0 -60 3 minecraft:sculk_shrieker[can_summon=true,shrieking=true]");
         let be = p.s.be_get_mut(at).expect("shrieker block entity");
