@@ -115,6 +115,31 @@ pub struct OpScreen {
     pub chat: Option<Box<crate::chat::Chat>>,
     /// Initial request (test instance) to send at the first draw.
     init_sent: bool,
+    /// Positions of the command field text for the suggestions, kept between frames.
+    anchor: AnchorCache,
+}
+
+/// Positions of the command field text, measured again only when the text, the field's abscissa or
+/// the fonts change: a 32 500-character command is not measured anew every frame.
+#[derive(Default)]
+struct AnchorCache {
+    /// (font generation, field abscissa) of the measure.
+    key: Option<(usize, i32)>,
+    text: Vec<char>,
+    xs: Vec<f32>,
+}
+
+impl AnchorCache {
+    fn xs(&mut self, m: &dyn rc_text::Metrics, fonts: usize, x: i32, text: &[char]) -> &[f32] {
+        if self.key != Some((fonts, x)) || self.text != text {
+            self.key = Some((fonts, x));
+            self.text.clear();
+            self.text.extend_from_slice(text);
+            let s: String = text.iter().collect();
+            self.xs = command_field_xs(m, x, &crate::widgets::chars(&s));
+        }
+        &self.xs
+    }
 }
 
 // Fields: 1 to 10. Buttons: 20 and up.
@@ -215,7 +240,16 @@ impl OpScreen {
             }
             c
         });
-        OpScreen { pos, ed, panel: Panel::default(), size: (0, 0), values, chat, init_sent: false }
+        OpScreen {
+            pos,
+            ed,
+            panel: Panel::default(),
+            size: (0, 0),
+            values,
+            chat,
+            init_sent: false,
+            anchor: AnchorCache::default(),
+        }
     }
 
     pub fn is_command_block(&self) -> bool {
@@ -1071,13 +1105,18 @@ impl OpScreen {
         }
     }
 
-    /// Screen abscissas of the command field positions, for the suggestion list and usage box.
-    fn command_anchor(&self, gui: &Gui) -> Option<crate::commands::FieldAnchor> {
-        let w = self.panel.get(1)?;
-        let W::Field(t) = &w.kind else { return None };
-        let xs = command_field_xs(gui, w.x, &crate::widgets::chars(&t.value()));
+    /// Screen abscissas of the command field positions, for the suggestion list and usage box,
+    /// written into `out` (its buffer reused); false if there is no command field.
+    fn command_anchor(&mut self, gui: &Gui, out: &mut Option<crate::commands::FieldAnchor>) -> bool {
+        let Some(w) = self.panel.get(1) else { return false };
+        let W::Field(t) = &w.kind else { return false };
+        let xs = self.anchor.xs(gui, gui.font_generation(), w.x, &t.text);
+        let f = out.get_or_insert_with(Default::default);
+        f.xs.clear();
+        f.xs.extend_from_slice(xs);
         // Bordered field: 4 px of padding on each side.
-        Some(crate::commands::FieldAnchor { xs, inner: (w.w - 8) as f32, top: 72.0, lines: 7, fill: 0x8000_0000 })
+        (f.inner, f.top, f.lines, f.fill) = ((w.w - 8) as f32, 72.0, 7, 0x8000_0000);
+        true
     }
 }
 
@@ -1119,24 +1158,19 @@ pub fn draw_suggestions(
     mouse: Option<(f32, f32)>,
 ) {
     let Some(crate::special::Overlay::Op(op)) = &mut special.overlay else { return };
-    let Some(anchor) = op.command_anchor(gui) else { return };
-    cmd.field = Some(anchor);
+    if !op.command_anchor(gui, &mut cmd.field) {
+        return;
+    }
     if let Some(chat) = &mut op.chat {
         cmd.draw(gui, q, chat, mouse);
     }
     op.pull_chat();
 }
 
-/// Plain text of a JSON/NBT output component (`LastOutput`).
+/// Plain text of an NBT output component (`LastOutput`). Like the game, a string tag is literal
+/// text, even one that looks like JSON: it is never parsed.
 fn plain(n: Option<&Nbt>, lang: &rc_text::Lang) -> String {
-    let Some(n) = n else { return String::new() };
-    let c = match n {
-        Nbt::String(s) if s.starts_with('{') || s.starts_with('"') => serde_json::from_str::<serde_json::Value>(s)
-            .ok()
-            .and_then(|v| v.get("text").and_then(|t| t.as_str()).map(rc_text::Component::text)),
-        other => rc_text::from_nbt(other),
-    };
-    c.map(|c| rc_text::plain_string(&c, lang)).unwrap_or_default()
+    n.and_then(rc_text::from_nbt).map(|c| rc_text::plain_string(&c, lang)).unwrap_or_default()
 }
 
 impl crate::App {
@@ -1591,6 +1625,55 @@ mod tests {
         let xs = command_field_xs(&SixWide, 100, &crate::widgets::chars("give @p"));
         assert_eq!(xs.len(), 8);
         assert_eq!((xs[0], xs[5], xs[7]), (100.0, 130.0, 142.0));
+    }
+
+    /// The command positions were measured again at every frame (32 500 characters at most); they
+    /// are now kept until the text, the field's abscissa or the fonts change, and stay equal to a
+    /// fresh measure.
+    #[test]
+    fn command_positions_are_measured_once_per_change() {
+        struct Counting(std::cell::Cell<u64>);
+        impl rc_text::Metrics for Counting {
+            fn advance(&self, _: &str, _: char) -> (f32, f32) {
+                self.0.set(self.0.get() + 1);
+                (6.0, 1.0)
+            }
+        }
+        let m = Counting(std::cell::Cell::new(0));
+        let mut cache = AnchorCache::default();
+        let text: Vec<char> = "give @p".chars().collect();
+        let fresh = |x: i32, t: &[char]| command_field_xs(&Counting(Default::default()), x, &crate::widgets::chars(&t.iter().collect::<String>()));
+        assert_eq!(cache.xs(&m, 1, 100, &text), fresh(100, &text).as_slice());
+        let measured = m.0.get();
+        assert!(measured > 0);
+        assert_eq!(cache.xs(&m, 1, 100, &text), fresh(100, &text).as_slice());
+        assert_eq!(m.0.get(), measured, "unchanged: nothing measured");
+        let longer: Vec<char> = "give @p diamond".chars().collect();
+        assert_eq!(cache.xs(&m, 1, 100, &longer), fresh(100, &longer).as_slice());
+        let after_edit = m.0.get();
+        assert!(after_edit > measured, "edited text measured again");
+        assert_eq!(cache.xs(&m, 1, 40, &longer), fresh(40, &longer).as_slice());
+        assert!(m.0.get() > after_edit, "moved field measured again");
+        let moved = m.0.get();
+        cache.xs(&m, 2, 40, &longer);
+        assert!(m.0.get() > moved, "new fonts measured again");
+    }
+
+    /// `LastOutput` string tags are literal text, as the game reads them: the old JSON branch kept
+    /// only the `text` of `{"text":"A","extra":[…]}` and emptied `"Hello"`.
+    #[test]
+    fn last_output_string_tags_are_shown_as_written() {
+        let lang = rc_text::Lang::default();
+        let s = |t: &str| plain(Some(&Nbt::String(t.into())), &lang);
+        assert_eq!(s(r#"{"text":"A","extra":[{"text":"B"}]}"#), r#"{"text":"A","extra":[{"text":"B"}]}"#);
+        assert_eq!(s(r#""Hello""#), r#""Hello""#);
+        assert_eq!(s("[12:00:00] Done"), "[12:00:00] Done");
+        let compound = Nbt::Compound(vec![
+            ("text".into(), Nbt::String("A".into())),
+            ("extra".into(), Nbt::List(vec![Nbt::String("B".into())])),
+        ]);
+        assert_eq!(plain(Some(&compound), &lang), "AB");
+        assert_eq!(plain(None, &lang), "");
     }
 
     /// A 300-character command (beyond the chat's 256) goes to the suggestion mirror and comes
