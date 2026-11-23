@@ -609,7 +609,8 @@ impl Server {
     }
 
     fn new_world(&self, name: &str) -> World {
-        let dim = Dimension::new(&self.world, name, crate::dimension_height(&self.data, name));
+        // The height is its type's: a data pack dimension may be named apart from its type.
+        let dim = Dimension::new(&self.world, name, crate::dimension_height(&self.data, self.wgs.dimension_type(name)));
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         World {
             forced,
@@ -1114,7 +1115,6 @@ impl Server {
         // A world under a portal ticket ticks in full (`worlds_simulated_away_from_host`).
         let names: Vec<(String, bool, u16)> =
             self.dims.parked.iter().map(|w| (w.dim.name.clone(), !w.proj.tickets.is_empty(), w.swept)).collect();
-        let home = self.dim.name.clone();
         for (name, pearl, swept) in names {
             if away.iter().any(|w| w.name == name) {
                 continue;
@@ -1129,7 +1129,9 @@ impl Server {
             if !has_gen && !pearl && sweep == 0 {
                 continue;
             }
-            self.dims.home = Some(home.clone());
+            // The server comes back to this world after each visit: its name is copied only for
+            // a visit (none parked: no copy at every tick).
+            self.dims.home = Some(self.dim.name.clone());
             self.dims.home_pos = self.pos;
             self.in_world(&name, |s| {
                 s.poll_gen();
@@ -1409,5 +1411,23 @@ impl Server {
         let _ = self.send(Event::GameEvent { kind: 13, param: 0.0 });
         self.send_ticking_state(); // current rate (`tick`)
         self.send_ticking_step();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A data pack dimension named apart from its type (the Nether's) takes that type's height,
+    /// sent to the client too. Fails on the code before (its name was looked up among the types:
+    /// the surface's -64 and 384 blocks). Fresh flat world: the 26.3 data cache and the client
+    /// jar are required.
+    #[test]
+    fn a_data_pack_dimension_takes_its_types_height() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("dimension-type-height");
+        p.s.wgs.add_dimension_for_test("test:alias", super::NETHER);
+        p.s.enter_world("test:alias");
+        let (height, sent) = (p.s.dim.height, p.s.current_height());
+        p.s.enter_world(super::OVERWORLD);
+        assert_eq!(height, crate::dimension_height(&p.s.data, super::NETHER), "the Nether type's height");
+        assert_eq!((sent.min_y, sent.height), (0, 256), "height sent to the client");
     }
 }

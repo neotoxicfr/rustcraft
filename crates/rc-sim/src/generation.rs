@@ -179,11 +179,29 @@ fn around_on_bitmap(list: &[(i32, i32)]) -> Option<Vec<(i32, i32)>> {
 /// Generator of a dimension as the world settings write it
 /// (`data/minecraft/world_gen_settings.dat`), and the seed.
 pub fn read_spec(world: &Path, dimension: &str) -> Option<(GenSpec, i64)> {
+    read_dimension(world, dimension).map(|(spec, seed, _)| (spec, seed))
+}
+
+/// [`read_spec`] and the height of the dimension's chunks: its declared type's (a data pack
+/// dimension may be named apart from its type), its name's when it declares none.
+fn read_spec_and_height(
+    data: &VersionData,
+    world: &Path,
+    dimension: &str,
+) -> Option<(GenSpec, i64, crate::chunk::Height)> {
+    let (spec, seed, ty) = read_dimension(world, dimension)?;
+    Some((spec, seed, crate::dimension_height(data, &ty)))
+}
+
+/// Generator settings, seed and type (the dimension's name when none is declared) of a
+/// dimension of the world's generation settings.
+fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String)> {
     let root = nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok()?;
     let data = root.get("data")?;
     let seed = data.get("seed")?.as_i64()?;
-    let g = data.get("dimensions")?.get(dimension)?.get("generator")?;
-    Some((spec_from_nbt(g)?, seed))
+    let d = data.get("dimensions")?.get(dimension)?;
+    let ty = d.get("type").and_then(Nbt::as_str).unwrap_or(dimension).to_owned();
+    Some((spec_from_nbt(d.get("generator")?)?, seed, ty))
 }
 
 /// `generate_structures` setting of the world.
@@ -1368,8 +1386,9 @@ impl Worker {
                 }
                 // Full chunk returned here then saved: always ours (relit with its neighbours).
                 let disk_full = stage == Stage::Full && !self.made.contains(p);
-                // A converted proto-chunk is written back converted (a full one is the server's).
-                let dirty = retro || converted;
+                // A converted proto-chunk is written back converted (a full one is the server's:
+                // never written from here, it stays evictable under the cap).
+                let dirty = stage != Stage::Full && (retro || converted);
                 self.map.insert(p, Slot { c: Box::new(c), stage, disk_full, dirty, bes, sent: 0, terrain_references: None });
                 self.changed_since_eviction.push(p);
                 // The disk holds the server's last save, not the changes made since.
@@ -1590,9 +1609,9 @@ pub fn generate_now(
     targets: &[(i32, i32)],
     order: DecorOrder,
 ) -> Result<(Vec<Chunk>, Vec<((i32, i32), Vec<u8>)>), String> {
-    let (spec, seed) = read_spec(world, dimension).ok_or("world_gen_settings.dat unreadable")?;
+    let (spec, seed, height) =
+        read_spec_and_height(&data, world, dimension).ok_or("world_gen_settings.dat unreadable")?;
     let (tx, rx) = crossbeam_channel::unbounded();
-    let height = crate::dimension_height(&data, dimension);
     let setup =
         Setup { data, world: world.to_owned(), dimension: dimension.to_owned(), height, biome_registry, spec, seed };
     let mut w = Worker::new(setup, tx)?;
@@ -1642,13 +1661,13 @@ pub(crate) fn start_before_registries(
     world: &Path,
     dimension: &str,
 ) -> Option<(Gen, Sender<Vec<String>>)> {
-    let (spec, seed) = read_spec(world, dimension)?;
+    let (spec, seed, height) = read_spec_and_height(data, world, dimension)?;
     let (biomes, late_biomes) = crossbeam_channel::bounded(1);
     let setup = Setup {
         data: data.clone(),
         world: world.to_owned(),
         dimension: dimension.to_owned(),
-        height: crate::dimension_height(data, dimension),
+        height,
         biome_registry: Vec::new(),
         spec,
         seed,
@@ -1663,12 +1682,12 @@ pub(crate) fn start_for(
     dimension: &str,
     regs: &crate::registries::Registries,
 ) -> Option<Gen> {
-    let (spec, seed) = read_spec(world, dimension)?;
+    let (spec, seed, height) = read_spec_and_height(data, world, dimension)?;
     Gen::start(Setup {
         data: data.clone(),
         world: world.to_owned(),
         dimension: dimension.to_owned(),
-        height: crate::dimension_height(data, dimension),
+        height,
         biome_registry: regs.entries("minecraft:worldgen/biome").to_vec(),
         spec,
         seed,
