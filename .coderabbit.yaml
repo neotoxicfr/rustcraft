@@ -4,8 +4,8 @@
 # Linux, cargo audit) and the maintainer decide. Reference: https://docs.coderabbit.ai/reference/configuration
 language: fr-FR
 tone_instructions: >-
-  Concis et factuel. Ne signale que des défauts vérifiés, avec fichier:ligne et un scénario concret.
-  Pas de compliments, pas de remarques de style que rustfmt ou clippy règlent déjà.
+  Concise and factual. Flag only verified defects, with file:line and a concrete scenario.
+  No compliments, no style remarks that rustfmt or clippy already settle.
 early_access: false
 
 reviews:
