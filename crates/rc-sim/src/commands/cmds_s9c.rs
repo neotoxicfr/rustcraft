@@ -213,12 +213,29 @@ mod tests {
         if done { value } else { 0 }
     }
 
-    /// Predicates that name each other (directly, through `inverted`, or through the condition of a
-    /// numeric provider) are refused like an unknown predicate, `if` and `unless` alike: the game
-    /// never loads a pack whose predicates call themselves. A predicate named twice without a loop
-    /// still reads. Before: the evaluation followed the loop until the stack overflowed.
+    /// `f` on a thread with the server's stack, like the server thread: a predicate read through
+    /// the loot engine across worlds goes deeper than a test thread's stack.
+    fn on_server_thread(f: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(crate::server::SOLO_STACK)
+            .spawn(f)
+            .expect("thread")
+            .join()
+            .expect("world run")
+    }
+
+    /// Predicates that name each other (directly, through `inverted`, `reference`, or the condition
+    /// of a numeric provider) are refused like an unknown predicate, `if` and `unless` alike: the
+    /// game never loads a pack whose predicates call themselves. A predicate named twice without a
+    /// loop still reads. The files are added after the world opened, so the commands name them
+    /// from inline predicates (the command reader only knows the ids listed at opening). Before:
+    /// the evaluation followed the loop until the stack overflowed.
     #[test]
     fn a_predicate_that_names_itself_is_refused() {
+        on_server_thread(predicate_loops);
+    }
+
+    fn predicate_loops() {
         let (mut p, _dir) = new_world("predicate-loop");
         let pack = &mut p.s.life.pack;
         pack.insert_test_file("test:predicate/a", r#"{"condition":"minecraft:all_of","terms":["test:b"]}"#);
@@ -239,11 +256,17 @@ mod tests {
             "test:predicate/yes",
             r#"{"condition":"minecraft:inverted","term":{"condition":"minecraft:killed_by_player"}}"#,
         );
-        for refused in ["test:a", "test:b", "test:by_value", "{condition:\"minecraft:all_of\",terms:[\"test:b\"]}"] {
+        let refused = [
+            "{condition:\"minecraft:all_of\",terms:[\"test:a\"]}",
+            "{condition:\"minecraft:inverted\",term:\"test:b\"}",
+            "{condition:\"minecraft:reference\",name:\"test:by_value\"}",
+        ];
+        for refused in refused {
             assert_eq!(count(&mut p, &format!("execute if predicate {refused}")), 0, "if {refused}");
             assert_eq!(count(&mut p, &format!("execute unless predicate {refused}")), 0, "unless {refused}");
         }
-        assert_eq!(count(&mut p, "execute if predicate test:twice"), 1, "a chain without a loop");
+        let chain = "{condition:\"minecraft:all_of\",terms:[\"test:twice\",\"test:yes\"]}";
+        assert_eq!(count(&mut p, &format!("execute if predicate {chain}")), 1, "a chain without a loop");
     }
 
     /// A location check inside a value check reads the SOURCE's world, like the game, which lends
@@ -252,6 +275,10 @@ mod tests {
     /// the pig's world, where there is no gold.
     #[test]
     fn a_location_inside_a_value_check_reads_the_source_world() {
+        on_server_thread(location_inside_a_value_check);
+    }
+
+    fn location_inside_a_value_check() {
         let (mut p, _dir) = new_world("value-check-location");
         run(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
         p.s.in_world(NETHER, |s| s.load_now(&[(0, 0)]));
