@@ -945,13 +945,19 @@ fn structure_starts_match_official_server() {
             let ours_s = dg.structures_nbt(p.0, p.1);
             let status = n.get("Status").and_then(Nbt::as_str).unwrap_or("");
             let refs_done = !matches!(status, "minecraft:empty" | "minecraft:structure_starts");
-            if let (true, Some(Nbt::Compound(tr)), Some(Nbt::Compound(or))) =
-                (refs_done, n.get("structures").and_then(|s| s.get("References")), ours_s.get("References"))
-            {
-                let mut a: Vec<(String, Nbt)> = tr.clone();
-                let mut b: Vec<(String, Nbt)> = or.clone();
-                a.sort_by(|x, y| x.0.cmp(&y.0));
-                b.sort_by(|x, y| x.0.cmp(&y.0));
+            if refs_done {
+                // Sorted by structure; `None` when a side has no references compound (the game
+                // always writes one, even empty): counted as a difference.
+                let sorted = |r: Option<&Nbt>| match r {
+                    Some(Nbt::Compound(c)) => {
+                        let mut v: Vec<(String, Nbt)> = c.clone();
+                        v.sort_by(|x, y| x.0.cmp(&y.0));
+                        Some(v)
+                    }
+                    _ => None,
+                };
+                let a = sorted(n.get("structures").and_then(|s| s.get("References")));
+                let b = sorted(ours_s.get("References"));
                 ref_checked += 1;
                 if a != b {
                     ref_bad += 1;
@@ -1005,8 +1011,6 @@ fn structure_starts_match_official_server() {
         "references: {ref_checked} chunks, {ref_bad} different; different piece types: {id_bad}; \
          pieces with other field names: {key_bad}"
     );
-    // A missing field makes the official reader drop the piece and its whole start (spec § 11.3).
-    assert_eq!(key_bad, 0, "pieces whose field names differ from the official server's (first ones above)");
     let t = std::time::Instant::now();
     let ours: Vec<Vec<(String, Vec<[i32; 6]>)>> = {
         use rayon::prelude::*;
@@ -1034,7 +1038,7 @@ fn structure_starts_match_official_server() {
             .collect()
     };
     eprintln!("{} chunks, starts computed in {:.2} s", theirs.len(), t.elapsed().as_secs_f64());
-    let (mut ok, mut bad) = (0, 0);
+    let (mut ok, mut bad, mut moved) = (0, 0, 0);
     let mut by_id: HashMap<String, (usize, usize)> = HashMap::new();
     for ((p, th), ou) in theirs.iter().zip(&ours) {
         let ids = |v: &Vec<(String, Vec<[i32; 6]>)>| v.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
@@ -1044,6 +1048,13 @@ fn structure_starts_match_official_server() {
                 Some(o) if o.1 == *kids => {
                     e.0 += 1;
                     ok += 1;
+                }
+                // Our boxes are those of the assembly; the saved ones of a piece already placed
+                // carry the height found at placement.
+                Some(o) if height_set_at_placement(id) && same_up_to_height(&o.1, kids) => {
+                    e.0 += 1;
+                    ok += 1;
+                    moved += 1;
                 }
                 Some(o) => {
                     e.1 += 1;
@@ -1073,7 +1084,44 @@ fn structure_starts_match_official_server() {
     }
     let mut v: Vec<_> = by_id.into_iter().collect();
     v.sort();
-    eprintln!("identical starts {ok}, different {bad}; per structure (identical, different): {v:?}");
+    eprintln!(
+        "identical starts {ok} (of which {moved} moved vertically by their placement), different {bad}; \
+         per structure (identical, different): {v:?}"
+    );
+    // Independent of the generation order: must be identical (spec § 11.3, first ones above); all
+    // the counts are printed before the first failure. A missing field makes the official reader
+    // drop the piece and its whole start.
+    assert_eq!(key_bad, 0, "pieces whose field names differ from the official server's");
+    assert_eq!(ref_bad, 0, "chunks whose structure references differ from the official server's");
+    assert_eq!(id_bad, 0, "chunks whose piece types differ from the official server's");
+    assert_eq!(bad, 0, "starts whose pieces are missing, extra or in other boxes than the official server's");
+}
+
+/// Structures whose pieces take their height when placed, the saved box moving with it: scattered
+/// temples and huts, igloo, ocean ruins, shipwrecks, buried treasure.
+fn height_set_at_placement(structure: &str) -> bool {
+    ["desert_pyramid", "jungle_pyramid", "swamp_hut", "igloo", "ocean_ruin", "shipwreck", "buried_treasure"]
+        .iter()
+        .any(|s| structure.contains(s))
+}
+
+/// Same pieces, each box possibly moved vertically (`[min x, min y, min z, max x, max y, max z]`).
+fn same_up_to_height(a: &[[i32; 6]], b: &[[i32; 6]]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(p, q)| {
+            (p[0], p[2], p[3], p[5]) == (q[0], q[2], q[3], q[5]) && p[4] - p[1] == q[4] - q[1]
+        })
+}
+
+#[test]
+fn placed_height_is_not_an_assembly_difference() {
+    let built = [[0, 64, 0, 20, 78, 20], [0, 90, 0, 0, 90, 0]];
+    let placed = [[0, 67, 0, 20, 81, 20], [0, 41, 0, 0, 41, 0]];
+    assert!(same_up_to_height(&built, &placed));
+    // Another size, another column or a missing piece stays a difference.
+    assert!(!same_up_to_height(&built, &[[0, 67, 0, 20, 80, 20], [0, 41, 0, 0, 41, 0]]));
+    assert!(!same_up_to_height(&built, &[[1, 67, 0, 21, 81, 20], [0, 41, 0, 0, 41, 0]]));
+    assert!(!same_up_to_height(&built, &placed[..1]));
 }
 
 /// Custom flat world (1 bedrock, 3 stone, 1 grass, like the test server): far from
