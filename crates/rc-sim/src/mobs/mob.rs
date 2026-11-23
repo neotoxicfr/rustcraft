@@ -2061,7 +2061,8 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
     for e in &a.extra {
         mix(h, e.get("base").and_then(f64_of).map_or(0, f64::to_bits));
         for md in nbtio::list(e.get("modifiers")) {
-            mix(h, md.get("amount").and_then(f64_of).map_or(0, f64::to_bits));
+            let amount = md.get("amount").and_then(f64_of).map_or(0, f64::to_bits);
+            mix(h, amount ^ op_of(md.get("operation").and_then(Nbt::as_str)) as u64);
         }
         mix(h, e.get("id").and_then(Nbt::as_str).map_or(0, |s| s.len() as u64));
     }
@@ -2099,5 +2100,66 @@ pub fn f64_of(v: &Nbt) -> Option<f64> {
         Nbt::Double(d) => Some(*d),
         Nbt::Float(f) => Some(f64::from(*f)),
         other => other.as_i64().map(|i| i as f64),
+    }
+}
+
+#[cfg(test)]
+mod attribute_save_tests {
+    use super::*;
+
+    fn jump_entry(e: &Nbt) -> Nbt {
+        let Some(Nbt::List(list)) = e.get("attributes") else { panic!("no attributes list") };
+        let mut jumps = list.iter().filter(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:jump_strength"));
+        let entry = jumps.next().expect("jump strength saved").clone();
+        assert!(jumps.next().is_none(), "jump strength saved twice");
+        entry
+    }
+
+    /// A horse's permanent jump bonus is saved with its jump strength and read back. Before: the
+    /// mount's save rewrote the entry with its base alone, the bonus was lost on reopening.
+    #[test]
+    fn a_mounts_permanent_jump_modifier_survives_the_save() {
+        let mut horse = Mob::new(Kind::Horse, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        horse.attrs.jump.base = 0.7;
+        let fresh = jump_entry(&horse.save());
+        assert_eq!(fresh.get("base").and_then(f64_of), Some(0.7), "drawn base of a fresh horse");
+        horse.attrs.jump.set_perm_mod("rustcraft:test_jump_bonus", 0.25, 0);
+        let saved = horse.save();
+        let entry = jump_entry(&saved);
+        assert_eq!(entry.get("base").and_then(f64_of), Some(0.7));
+        let mods = nbtio::list(entry.get("modifiers"));
+        assert_eq!(mods.len(), 1, "permanent modifier of the jump strength: {entry:?}");
+        assert_eq!(mods[0].get("amount").and_then(f64_of), Some(0.25));
+        let mut back = Mob::new(Kind::Horse, 2, 2, [0.0; 3], 0.0, JRand::new(2));
+        back.load(&saved);
+        assert_eq!(back.attrs.jump.base, 0.7);
+        assert_eq!(back.attrs.jump.value(), 0.95, "jump strength read back with its bonus");
+    }
+
+    /// A kept attribute (scale) whose modifier changes operation, same amount, changes the
+    /// fingerprint: the change is sent to the client. Before: only the amounts counted.
+    #[test]
+    fn a_kept_attributes_modifier_operation_changes_its_fingerprint() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        let scale = |op: &str| {
+            Nbt::Compound(vec![
+                ("id".into(), Nbt::String("minecraft:scale".into())),
+                ("base".into(), Nbt::Double(1.0)),
+                (
+                    "modifiers".into(),
+                    Nbt::List(vec![Nbt::Compound(vec![
+                        ("id".into(), Nbt::String("rustcraft:test_scale".into())),
+                        ("amount".into(), Nbt::Double(0.5)),
+                        ("operation".into(), Nbt::String(op.into())),
+                    ])]),
+                ),
+            ])
+        };
+        m.attrs.load(&[scale("add_value")]);
+        let before = syncable_fingerprint(&m.attrs);
+        m.attrs.load(&[scale("add_multiplied_total")]);
+        let after = syncable_fingerprint(&m.attrs);
+        assert_ne!(after[EXTRA_PRINT], before[EXTRA_PRINT], "operation change not tracked");
+        assert_eq!(after[..EXTRA_PRINT], before[..EXTRA_PRINT], "only the kept attributes' fingerprint moves");
     }
 }

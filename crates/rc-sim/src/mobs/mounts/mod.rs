@@ -540,10 +540,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     if m.mount.age_locked {
         set(e, "AgeLocked", Nbt::Byte(1));
     }
-    // Jump strength added to the attributes registered by the engine.
-    if let Some(Nbt::List(list)) = e.get("attributes").cloned() {
-        let mut list: Vec<Nbt> =
-            list.into_iter().filter(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:jump_strength")).collect();
+    // Jump strength (drawn at spawn) added to the attributes registered by the engine when they
+    // lack it; an entry already written keeps its permanent modifiers.
+    if let Some(Nbt::List(list)) = e.get("attributes")
+        && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:jump_strength"))
+    {
+        let mut list = list.clone();
         list.push(Nbt::Compound(vec![
             ("id".into(), Nbt::String("minecraft:jump_strength".into())),
             ("base".into(), Nbt::Double(m.attrs.jump.base)),
