@@ -1357,7 +1357,7 @@ impl Chat {
         let width = |gui: &Gui, cs: &[StyledChar]| rc_text::width(gui, cs) as f32;
         let mut draw_x = tx;
         if !chars.is_empty() {
-            let half = if on_screen { &chars[..rel as usize] } else { &chars[..] };
+            let half = if on_screen { &chars[..rel as usize] } else { chars };
             gui.text_forward(queue, half, draw_x, ty, color, true);
             draw_x += width(gui, half) + 1.0;
         }
