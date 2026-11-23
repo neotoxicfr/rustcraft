@@ -3,8 +3,8 @@
 //! "the player" (credit of its hits, the pearl's teleport, the firework's boost). The other
 //! players of the world are among its targets; a hit on one of them is resolved on that
 //! player's side as a hit on the installed player, the shooting player known there as the
-//! author of the damage, then the shooter gets what the game gives it: the hit sound of an
-//! arrow, the `player_hurt_entity` and kill credits.
+//! author of the damage (its last attacker, credited with its death), then the shooter gets
+//! what the game gives it: the hit sound of an arrow, the `player_hurt_entity` credit.
 
 use rc_physics::Aabb;
 
@@ -28,6 +28,8 @@ pub struct OtherPlayerHit {
     pub(crate) hurt: Option<(HurtParts, String)>,
     pub(crate) killed: Option<String>,
     pub(crate) landed: bool,
+    /// Entity id of the victim (the entity `player_hurt_entity` describes).
+    pub(crate) victim: i32,
 }
 
 /// Game event the shooting player's client answers with the arrow's hit sound.
@@ -146,23 +148,22 @@ impl Server {
         f: impl FnOnce(&mut Server) -> R,
     ) -> Option<(R, OtherPlayerHit)> {
         let (victim, ..) = self.lan_player(id)?;
-        let resolving = OtherPlayerHit { author, ..Default::default() };
+        let resolving = OtherPlayerHit { author, victim: id, ..Default::default() };
         Some(self.as_player(victim, |sv| {
             let outer = sv.proj.other_player_hit.replace(Box::new(resolving));
             let r = f(sv);
             let report = std::mem::replace(&mut sv.proj.other_player_hit, outer);
-            (r, report.map(|b| *b).unwrap_or_default())
+            (r, report.map_or_else(|| OtherPlayerHit { victim: id, ..Default::default() }, |b| *b))
         }))
     }
 
     /// The author's part of a hit on another player, on its own side: the `player_hurt_entity`
-    /// criterion and the kill.
+    /// criterion, the victim given to its `entity` condition. A kill is credited by the victim's
+    /// own death (it records the author as its last attacker).
     pub(crate) fn credit_author(&mut self, report: &OtherPlayerHit) {
         if let Some(((original, taken, blocked), ty)) = &report.hurt {
-            self.s9_player_hurt_living(None, ty, *original, *taken, *blocked);
-        }
-        if let (Some(victim), Some((_, ty))) = (&report.killed, &report.hurt) {
-            self.s9_player_killed_player(victim, ty);
+            let victim = Who::E(E::OtherPlayer(report.victim));
+            self.s9_player_hurt_living(Some(victim), ty, *original, *taken, *blocked);
         }
     }
 
@@ -191,7 +192,8 @@ impl Server {
 
     /// Damage of a projectile on the installed player while it is another player's victim
     /// (`proj_damage`): refused like a hit from that player (`pvp` rule, team), its author known
-    /// to the death message; what it did is noted for the shooter. `None`: no such hit is being
+    /// to the death message and recorded as the last attacker, credited with the death like the
+    /// author of a melee hit; what it did is noted for the shooter. `None`: no such hit is being
     /// resolved, or no player shot it.
     pub(crate) fn player_hurt_by_other_players_projectile(
         &mut self,
@@ -204,9 +206,15 @@ impl Server {
             return Some(false);
         }
         self.prog.attacker_player = Some((author.display.clone(), author.named_item.clone()));
-        self.prog.hurt_parts = None;
+        let author_id = author.id;
         let alive = !self.life.vit.dead;
-        let landed = self.player_hurt_kb(ty, amount, kb);
+        // The knockback of `player_hurt_kb`, the hurt itself through `hurt_by_player`.
+        let full = self.life.vit.cooldown <= 10;
+        let landed = self.hurt_by_player(ty, amount, author_id);
+        if landed && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
+            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            self.player_knockback(0.4, xd, zd);
+        }
         self.prog.attacker_player = None;
         let killed = (alive && self.life.vit.dead).then(|| self.name.clone());
         let hurt = self.prog.hurt_parts.take().map(|parts| (parts, ty.to_owned()));

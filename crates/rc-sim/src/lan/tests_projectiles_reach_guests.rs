@@ -194,3 +194,57 @@ fn splash_harming(t: &mut T, owner: u128, pos: [f64; 3]) {
     potion.vel = [0.0, -0.5, 0.0];
     t.s.proj_add(potion);
 }
+
+/// The host's arrow hurts the guest: `player_hurt_entity` describes the guest as the entity hurt
+/// (a condition on a player passes), as the game gives the victim to the criterion. Fails on the
+/// code before (no victim given: any `entity` condition failed).
+#[test]
+fn a_host_arrow_on_the_guest_names_the_guest_to_player_hurt_entity() {
+    let (mut t, _g) = host_and_guest("host-arrow-hurt-entity", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let mut raw = std::collections::BTreeMap::new();
+    raw.insert(
+        "t:hurt_player".to_owned(),
+        serde_json::json!({"criteria": {"hit": {"trigger": "minecraft:player_hurt_entity",
+            "conditions": {"entity": {"minecraft:entity_type": "minecraft:player"}}}}}),
+    );
+    t.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
+    let host = t.s.uuid;
+    arrow(&mut t, host, [-2.0, f64::from(FLOOR) + 2.0, 0.5], [2.0, 0.0, 0.0]);
+    assert!(ticks_until(&mut t, 10, |t| guest(t).vit.health < 20.0), "the host's arrow never hurt the guest");
+    let done = t.s.prog.tree.index.get("t:hurt_player").is_some_and(|&i| t.s.prog.done(i));
+    assert!(done, "player_hurt_entity did not see the guest as the entity hurt");
+}
+
+/// The host's arrow hurts the guest: the guest remembers the host as its last attacker (the game
+/// records the player behind any damage, a projectile's included), so a death by something else
+/// soon after is still the host's kill. Fails on the code before (nothing recorded: that death
+/// credited nobody, and a melee attacker of the last 100 ticks kept the credit of an arrow kill).
+#[test]
+fn a_host_arrow_makes_the_host_the_guests_last_attacker() {
+    let (mut t, _g) = host_and_guest("host-arrow-attacker", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let (host, host_id) = (t.s.uuid, t.s.player_id);
+    arrow(&mut t, host, [-2.0, f64::from(FLOOR) + 2.0, 0.5], [2.0, 0.0, 0.0]);
+    assert!(ticks_until(&mut t, 10, |t| guest(t).vit.health < 20.0), "the host's arrow never hurt the guest");
+    assert_eq!(guest(&t).player_hurt_by_player.map(|a| a.0), Some(host_id), "the guest does not remember the host");
+    t.s.as_guest(0, |sv| {
+        sv.hurt("minecraft:generic_kill", 100.0);
+    });
+    assert!(guest(&t).vit.dead, "the guest survived");
+    let by_player = t.s.as_guest(0, |sv| sv.stat_value("minecraft:killed_by", "minecraft:player"));
+    assert_eq!(by_player, 1, "the guest not counted killed by a player");
+    assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "the host not credited");
+}
+
+/// The host's arrow kills the guest: one player kill for the host (its death credits it, the
+/// arrow's report no longer does it a second time).
+#[test]
+fn a_host_arrow_kill_is_credited_once() {
+    let (mut t, _g) = host_and_guest("host-arrow-kill-once", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    if let Some(c) = t.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()) {
+        c.vit.health = 1.0;
+    }
+    let host = t.s.uuid;
+    arrow(&mut t, host, [-2.0, f64::from(FLOOR) + 2.0, 0.5], [2.0, 0.0, 0.0]);
+    assert!(ticks_until(&mut t, 10, |t| guest(t).vit.dead), "the host's arrow did not kill the guest");
+    assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "player kills of the host");
+}
