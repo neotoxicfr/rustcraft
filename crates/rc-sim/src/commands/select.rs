@@ -113,7 +113,12 @@ pub fn parse(text: &str) -> Option<Sel> {
         world_limited: false,
     };
     if chars.first() != Some(&'@') {
-        let t = text.trim_matches('"');
+        // A quoted name or UUID (either quote, with its escapes) is read like the validator does.
+        let decoded = match chars.first() {
+            Some('"' | '\'') => Some(rc_commands::reader::Reader::new(&chars, 0).read_quoted().ok()?),
+            _ => None,
+        };
+        let t = decoded.as_deref().unwrap_or(text);
         if let Some(u) = snbt::parse_uuid(t).filter(|_| t.contains('-')) {
             s.uuid = Some(u);
             s.limit = 1;
@@ -179,7 +184,12 @@ pub fn parse(text: &str) -> Option<Sel> {
         }
         let key = read_word(&mut i);
         skip_ws(&mut i);
-        i += 1; // '='
+        // A text component's selector comes here unvalidated: a malformed option is refused
+        // instead of read past the end of the text.
+        if chars.get(i) != Some(&'=') {
+            return None;
+        }
+        i += 1;
         skip_ws(&mut i);
         let neg = if chars.get(i) == Some(&'!') {
             i += 1;
@@ -195,15 +205,25 @@ pub fn parse(text: &str) -> Option<Sel> {
             }
             "scores" => {
                 skip_ws(&mut i);
-                i += 1; // '{'
+                if chars.get(i) != Some(&'{') {
+                    return None;
+                }
+                i += 1;
                 loop {
                     skip_ws(&mut i);
-                    if chars.get(i) == Some(&'}') {
-                        i += 1;
-                        break;
+                    match chars.get(i) {
+                        Some('}') => {
+                            i += 1;
+                            break;
+                        }
+                        None => return None,
+                        _ => {}
                     }
                     let obj = read_word(&mut i);
                     skip_ws(&mut i);
+                    if chars.get(i) != Some(&'=') {
+                        return None;
+                    }
                     i += 1;
                     let r = read_word(&mut i);
                     s.scores.push((obj, read_range(&r)?));
@@ -215,24 +235,9 @@ pub fn parse(text: &str) -> Option<Sel> {
             }
             "advancements" => {
                 // S9: progress read (`id=bool` or `id={criterion=bool}`).
-                let start = i;
-                let mut depth = 0;
-                while i < chars.len() {
-                    match chars[i] {
-                        '{' => depth += 1,
-                        '}' => {
-                            depth -= 1;
-                            if depth == 0 {
-                                i += 1;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    i += 1;
-                }
-                let body: String = chars[start..i].iter().collect();
-                s.advancements = parse_advancements(&body);
+                let mut r = rc_commands::reader::Reader::new(&chars, i);
+                s.advancements = read_advancements(&mut r)?;
+                i = r.cursor;
             }
             _ => {
                 let is_tag = chars.get(i) == Some(&'#');
@@ -269,7 +274,7 @@ pub fn parse(text: &str) -> Option<Sel> {
                     "tag" => s.tags.push((neg, v)),
                     "predicate" => s.predicates.push((neg, super::args::id(&v))),
                     "type" => {
-                        let id = if v.contains(':') { v } else { format!("minecraft:{v}") };
+                        let id = super::args::id(&v);
                         if !neg && !is_tag {
                             s.type_limited = true;
                             if id == "minecraft:player" {
@@ -290,51 +295,53 @@ pub fn parse(text: &str) -> Option<Sel> {
     Some(s)
 }
 
-/// `{id=true, id2={crit=false}}` → (identifier, expected in JSON).
-fn parse_advancements(body: &str) -> Vec<(String, serde_json::Value)> {
-    let inner = body.trim().trim_start_matches('{').trim_end_matches('}');
+/// `{id=true, id2={crit=false}}` → (identifier, expected in JSON), read like the validator: a
+/// boolean quoted or not, and `None` for a malformed map instead of a read past the end (a text
+/// component's selector is not validated beforehand).
+fn read_advancements(r: &mut rc_commands::reader::Reader<'_>) -> Option<Vec<(String, serde_json::Value)>> {
+    use serde_json::Value;
     let mut out = Vec::new();
-    let chars: Vec<char> = inner.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        while i < chars.len() && (chars[i].is_whitespace() || chars[i] == ',') {
-            i += 1;
-        }
-        let st = i;
-        while i < chars.len() && chars[i] != '=' {
-            i += 1;
-        }
-        let id = super::args::id(chars[st..i].iter().collect::<String>().trim());
-        i += 1;
-        while i < chars.len() && chars[i].is_whitespace() {
-            i += 1;
-        }
-        if chars.get(i) == Some(&'{') {
-            let st = i + 1;
-            while i < chars.len() && chars[i] != '}' {
-                i += 1;
-            }
-            let crits: String = chars[st..i.min(chars.len())].iter().collect();
-            i += 1;
+    r.expect('{').ok()?;
+    r.skip_whitespace();
+    while r.can_read() && r.peek() != '}' {
+        r.skip_whitespace();
+        let id = rc_commands::reader::read_id(r).ok()?;
+        r.skip_whitespace();
+        r.expect('=').ok()?;
+        r.skip_whitespace();
+        if r.can_read() && r.peek() == '{' {
+            r.skip();
+            r.skip_whitespace();
             let mut m = serde_json::Map::new();
-            for part in crits.split(',') {
-                if let Some((k, v)) = part.split_once('=') {
-                    m.insert(k.trim().to_owned(), serde_json::Value::Bool(v.trim() == "true"));
+            while r.can_read() && r.peek() != '}' {
+                r.skip_whitespace();
+                let criterion = r.read_unquoted();
+                r.skip_whitespace();
+                r.expect('=').ok()?;
+                r.skip_whitespace();
+                m.insert(criterion, Value::Bool(r.read_bool().ok()?));
+                r.skip_whitespace();
+                if r.can_read() && r.peek() == ',' {
+                    r.skip();
                 }
             }
-            out.push((id, serde_json::Value::Object(m)));
+            r.skip_whitespace();
+            r.expect('}').ok()?;
+            r.skip_whitespace();
+            out.push((id, Value::Object(m)));
         } else {
-            let st = i;
-            while i < chars.len() && chars[i] != ',' {
-                i += 1;
-            }
-            let v: String = chars[st..i].iter().collect();
-            if !id.is_empty() && id != "minecraft:" {
-                out.push((id, serde_json::Value::Bool(v.trim() == "true")));
+            let done = r.read_bool().ok()?;
+            if id != "minecraft:" {
+                out.push((id, Value::Bool(done)));
             }
         }
+        r.skip_whitespace();
+        if r.can_read() && r.peek() == ',' {
+            r.skip();
+        }
     }
-    out
+    r.expect('}').ok()?;
+    Some(out)
 }
 
 /// Partial comparison of the game (partial lists).
@@ -356,11 +363,37 @@ pub fn nbt_matches(expected: &Nbt, actual: &Nbt) -> bool {
 /// Equality of names ignoring case, character by character (upper then
 /// lower case), like the game's player lookup by name.
 pub fn java_eq_ignore_case(a: &str, b: &str) -> bool {
-    let fold = |c: char| -> char {
-        let u = c.to_uppercase().next().unwrap_or(c);
-        u.to_lowercase().next().unwrap_or(u)
-    };
+    let fold = |c: char| simple_lower(simple_upper(c));
     a.chars().count() == b.chars().count() && a.chars().zip(b.chars()).all(|(x, y)| x == y || fold(x) == fold(y))
+}
+
+/// One-to-one upper case of a code point, the mapping the game's name comparison uses: Rust's
+/// mapping is the full one, which may expand (`ß` → `SS`); where it does, the one-to-one mapping
+/// keeps the code point, except the Greek small letters with a iota subscript, which take their
+/// title case form.
+fn simple_upper(c: char) -> char {
+    let mut full = c.to_uppercase();
+    match (full.next(), full.next()) {
+        (Some(u), None) => u,
+        _ => match c {
+            '\u{1F80}'..='\u{1F87}' | '\u{1F90}'..='\u{1F97}' | '\u{1FA0}'..='\u{1FA7}' => {
+                char::from_u32(c as u32 + 8).unwrap_or(c)
+            }
+            '\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}' => char::from_u32(c as u32 + 9).unwrap_or(c),
+            _ => c,
+        },
+    }
+}
+
+/// One-to-one lower case of a code point: the only full lower case that expands is the capital
+/// I with dot above's (`i` and a combining dot), whose one-to-one mapping is `i`.
+fn simple_lower(c: char) -> char {
+    let mut full = c.to_lowercase();
+    match (full.next(), full.next()) {
+        (Some(l), None) => l,
+        _ if c == '\u{130}' => 'i',
+        _ => c,
+    }
 }
 
 fn wrap_degrees(v: f64) -> f64 {
@@ -809,7 +842,62 @@ mod tests {
     #[test]
     fn names_ignore_case() {
         assert!(java_eq_ignore_case("Steve", "sTEVE"));
+        // One-to-one case mappings (before: `ß` upper-cased to `SS`, cut to `S`, matched `S`).
+        assert!(!java_eq_ignore_case("ßteve", "Steve"));
         assert!(!java_eq_ignore_case("Steve", "Steve2"));
         assert!(java_eq_ignore_case("Élodie", "éLODIE"));
+        // The exceptions, checked against the game's runtime: iota subscript, dotted capital I.
+        assert!(java_eq_ignore_case("\u{1F80}", "\u{1F88}"));
+        assert!(java_eq_ignore_case("\u{1FB3}", "\u{1FBC}"));
+        assert!(java_eq_ignore_case("\u{130}", "i"));
+        assert!(java_eq_ignore_case("\u{130}", "I"));
+    }
+
+    /// A name or UUID in either quote is decoded like the validator reads it (before: only double
+    /// quotes were stripped, escapes kept).
+    #[test]
+    fn quoted_names_are_decoded() {
+        assert_eq!(parse("'Steve'").unwrap().name.as_deref(), Some("Steve"));
+        assert_eq!(parse("\"Steve\"").unwrap().name.as_deref(), Some("Steve"));
+        assert_eq!(parse(r#""St\"e\\ve""#).unwrap().name.as_deref(), Some(r#"St"e\ve"#));
+        let quoted = parse("'0001e240-0000-4000-8000-000000000001'").unwrap();
+        assert_eq!(quoted.uuid, Some(0x0001_e240_0000_4000_8000_0000_0000_0001));
+        assert!(parse("\"Steve").is_none(), "unterminated quote");
+    }
+
+    /// An empty namespace is the default one, for types and type tags (before: `:pig` kept as
+    /// written, matching no pig).
+    #[test]
+    fn type_with_an_empty_namespace_is_a_default_one() {
+        let s = parse("@e[type=:pig,type=!#:skeletons]").unwrap();
+        assert_eq!(s.types, vec![(false, "minecraft:pig".to_owned(), false), (true, "minecraft:skeletons".to_owned(), true)]);
+    }
+
+    /// Advancement progress booleans read like the validator: quoted ones keep their value
+    /// (before: `"true"` read as false).
+    #[test]
+    fn quoted_advancement_booleans_keep_their_value() {
+        let s = parse(r#"@a[advancements={story/root="true",a/b={c='true',d=false}}]"#).unwrap();
+        let crits = serde_json::json!({"c": true, "d": false});
+        assert_eq!(
+            s.advancements,
+            vec![("minecraft:story/root".to_owned(), serde_json::Value::Bool(true)), ("minecraft:a/b".to_owned(), crits)]
+        );
+    }
+
+    /// A text component's selector reaches the reader unvalidated: every cut of a selector using
+    /// every option is read without a panic (before: a missing `=` or value read past the end).
+    #[test]
+    fn truncated_selectors_are_refused_without_a_panic() {
+        let full = r#"@e[type=!minecraft:cow,name="A b",tag=a,distance=..5,x=1,dx=2,limit=2,sort=nearest,scores={x=1..,y=..3},advancements={story/root=true,a/b={c=false}},nbt={OnGround:1b},predicate=test:a,team=!t,gamemode=survival,level=1..,x_rotation=-10..10]"#;
+        assert!(parse(full).is_some());
+        for (cut, _) in full.char_indices() {
+            let _ = parse(&full[..cut]);
+        }
+        for text in ["@e[name", "@e[scores={o", "@e[scores={o=1", "@e[advancements", "@e[advancements={foo}]", "\"St"] {
+            let _ = parse(text);
+        }
+        assert!(parse("@e[scores={o}]").is_none());
+        assert!(parse("@e[advancements={story/root}]").is_none());
     }
 }
