@@ -109,6 +109,8 @@ pub struct EndWorld {
     /// Dragon fight (dimension with a fight: the End), read at the first tick.
     pub fight: Option<Box<fight::Fight>>,
     pub fight_checked: bool,
+    /// Ids of the respawn ritual's crystals found this tick: the list is refilled in place.
+    pub(crate) ritual_crystals: Vec<i32>,
     /// Part of the dragon hit by the current blow (default: the body).
     pub part: Option<usize>,
     /// "Real" damage in progress: the dragon's hook is skipped.

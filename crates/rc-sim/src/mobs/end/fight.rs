@@ -256,12 +256,16 @@ impl Server {
             }
         }
         if let Some(stage) = self.mobs.end.fight.as_ref().and_then(|f| f.stage) {
-            let refs = self.mobs.end.fight.as_ref().map(|f| f.respawn_crystals.clone()).unwrap_or_default();
-            let crystals: Vec<i32> = refs
-                .iter()
-                .filter_map(|u| self.mobs.end.crystals.iter().find(|c| c.uuid == *u && !c.removed).map(|c| c.id))
-                .collect();
+            // Ritual crystals still in the world (the list refilled in place every tick).
+            let mut crystals = std::mem::take(&mut self.mobs.end.ritual_crystals);
+            crystals.clear();
+            let end = &self.mobs.end;
+            if let Some(f) = end.fight.as_ref() {
+                let found = |u: &u128| end.crystals.iter().find(|c| c.uuid == *u && !c.removed).map(|c| c.id);
+                crystals.extend(f.respawn_crystals.iter().filter_map(found));
+            }
             if crystals.is_empty() {
+                self.mobs.end.ritual_crystals = crystals;
                 self.fight_abort_respawn();
                 return;
             }
@@ -273,6 +277,7 @@ impl Server {
                 t
             };
             self.respawn_stage_tick(stage, &crystals, time);
+            self.mobs.end.ritual_crystals = crystals;
         }
         let Some(f) = self.mobs.end.fight.as_ref() else { return };
         if !f.dragon_killed {
