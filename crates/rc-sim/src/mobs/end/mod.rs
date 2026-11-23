@@ -211,22 +211,16 @@ pub fn save(m: &Mob, e: &mut Nbt) {
             nbtio::set(e, "AttachFace", Nbt::Byte(m.end.attach as i8));
             nbtio::set(e, "Peek", Nbt::Byte(m.end.peek as i8));
             nbtio::set(e, "Color", Nbt::Byte(m.end.color));
-            // Armor and its "covered" modifier (recorded when it is placed).
-            if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes") {
-                list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:armor"));
-                let mut armor =
-                    vec![("id".into(), Nbt::String("minecraft:armor".into())), ("base".into(), Nbt::Double(0.0))];
-                if m.attrs.armor.mods.iter().any(|md| md.0 == "minecraft:covered") {
-                    armor.push((
-                        "modifiers".into(),
-                        Nbt::List(vec![Nbt::Compound(vec![
-                            ("id".into(), Nbt::String("minecraft:covered".into())),
-                            ("amount".into(), Nbt::Double(20.0)),
-                            ("operation".into(), Nbt::String("add_value".into())),
-                        ])]),
-                    ));
-                }
-                list.push(Nbt::Compound(armor));
+            // A shulker always records its armor (its "covered" modifier touches it). The common
+            // list already holds it with its base and permanent modifiers, "covered" included,
+            // once read back or modified; otherwise only the base is written here.
+            if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes")
+                && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:armor"))
+            {
+                list.push(Nbt::Compound(vec![
+                    ("id".into(), Nbt::String("minecraft:armor".into())),
+                    ("base".into(), Nbt::Double(m.attrs.armor.base)),
+                ]));
             }
         }
     }
@@ -582,5 +576,54 @@ impl Server {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod armor_save_tests {
+    use super::super::jrand::JRand;
+    use super::super::mob::Mob;
+    use super::Kind;
+    use super::Nbt;
+    use crate::nbtio;
+
+    fn shulker(id: i32) -> Mob {
+        Mob::new(Kind::Shulker, id, id as u128, [0.5, 64.0, 0.5], 0.0, JRand::new(1))
+    }
+
+    /// The `minecraft:armor` entries of a saved mob.
+    fn armor_entries(e: &Nbt) -> Vec<Nbt> {
+        let list = nbtio::list(e.get("attributes"));
+        list.iter().filter(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:armor")).cloned().collect()
+    }
+
+    /// A shulker's armor with its own base and a permanent modifier besides "covered" (a command,
+    /// a datapack) comes back whole from a save. Fails on the code before (the save forced the
+    /// base to 0 and kept "covered" alone).
+    #[test]
+    fn shulker_armor_base_and_modifiers_survive_a_save() {
+        let mut m = shulker(1);
+        m.attrs.armor.base = 8.0;
+        m.attrs.armor.saved = true;
+        m.attrs.armor.set_perm_mod("minecraft:plating", 2.0, 0);
+        m.attrs.armor.set_perm_mod("minecraft:covered", 20.0, 0);
+        let saved = m.save();
+        assert_eq!(armor_entries(&saved).len(), 1, "one armor entry");
+        let mut back = shulker(2);
+        back.load(&saved);
+        assert_eq!(back.attrs.armor.base, 8.0, "armor base lost");
+        assert!(back.attrs.armor.perm.contains(&"minecraft:plating"), "custom modifier lost");
+        assert!(back.attrs.armor.perm.contains(&"minecraft:covered"), "covered modifier lost");
+        assert_eq!(back.attrs.armor.value(), 30.0);
+    }
+
+    /// A shulker never read back nor modified still writes its armor, base only.
+    #[test]
+    fn fresh_shulker_writes_its_armor_base() {
+        let saved = shulker(3).save();
+        let armor = armor_entries(&saved);
+        assert_eq!(armor.len(), 1, "one armor entry");
+        assert_eq!(armor[0].get("base"), Some(&Nbt::Double(0.0)));
+        assert!(armor[0].get("modifiers").is_none(), "no modifier on a fresh shulker");
     }
 }
