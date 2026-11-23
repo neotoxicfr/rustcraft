@@ -9524,7 +9524,8 @@ fruit searched the block's name in the whole block list at every cell of its des
 - `RUSTCRAFT_OPT_PROJECTILE_TARGET_PREFILTER`: species bound (`may_touch`) before a mob's box,
   after the dragon's parts.
 - `RUSTCRAFT_OPT_PROJECTILE_TARGETS_IN_PLACE`: the nearest target picked while walking
-  (`for_each_target`, same order); the piercing search keeps its list and stable sort.
+  (`for_each_target`, same order); the piercing search walks the same way and lists only the
+  boxes its segment meets (then its stable sort), no list of every candidate per tick.
 - `RUSTCRAFT_OPT_HIT_WITHOUT_MOB_CLONE`: one copy of the mob, moved into the damage source
   (`player_hurt_by_mob_copy`); the mace smash of a mob borrows the attacker. Taking the mob out of
   its slot for the hit (as the pufferfish and `/damage` do) was refused: when the hit kills the
