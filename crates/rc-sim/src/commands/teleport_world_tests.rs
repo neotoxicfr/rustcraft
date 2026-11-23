@@ -20,7 +20,7 @@ fn tp_to_an_entity_of_another_world_takes_the_player_there() {
     p.s.in_world(NETHER, |s| s.load_now(&[(0, 0)]));
     run(&mut p, "execute in minecraft:the_nether run summon minecraft:pig 2 70 0 {NoAI:1b,NoGravity:1b,Tags:[\"nether\"]}");
     assert_ne!(p.s.dim.name, NETHER, "setup: the player in the overworld");
-    run(&mut p, "execute in minecraft:the_nether positioned 2.5 70 0.5 run tp @a @e[tag=nether,distance=..1]");
+    run(&mut p, "execute in minecraft:the_nether positioned 2.5 70 0.5 run tp @a @e[tag=nether,distance=..1,limit=1]");
     assert_eq!((p.s.dim.name.as_str(), p.s.client_world.as_str()), (NETHER, NETHER), "the player in the Nether");
     let off: f64 = (0..3).map(|k| (p.s.pos[k] - [2.5, 70.0, 0.5][k]).abs()).sum();
     assert!(off < 1e-9, "at the pig: {:?}", p.s.pos);
