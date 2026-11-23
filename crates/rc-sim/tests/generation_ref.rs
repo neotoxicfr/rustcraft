@@ -408,27 +408,32 @@ fn isolated_chunk_vs_reference() {
 /// order: cross writes between neighbors included, to the block.
 #[test]
 fn area_in_known_order_matches_probe() {
-    let Some(dir) = std::env::var_os("RUSTCRAFT_WORLDGEN_REF")
+    let dir = std::env::var_os("RUSTCRAFT_WORLDGEN_REF")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rustcraft-re/26.3/worldgen-ref")))
-        .map(|d| d.join("decor"))
-    else {
-        return;
-    };
-    let Ok(rd) = std::fs::read_dir(&dir) else { return };
-    let files: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().is_some_and(|n| {
-                let n = n.to_string_lossy();
-                n.starts_with("area_") || n.starts_with("narea_")
-            })
+        .map(|d| d.join("decor"));
+    let files: Vec<PathBuf> = dir
+        .as_deref()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name().is_some_and(|n| {
+                        let n = n.to_string_lossy();
+                        n.starts_with("area_") || n.starts_with("narea_")
+                    })
+                })
+                .collect()
         })
-        .collect();
-    if files.is_empty() {
-        return;
-    }
+        .unwrap_or_default();
+    // Skipped with a message when absent, failure under RUSTCRAFT_OPT_REQUIRE=1 (shared rule of the
+    // probe reference tests).
+    let what = format!(
+        "decoration probe captures (area_*.bin in {})",
+        dir.as_deref().map_or_else(|| "RUSTCRAFT_WORLDGEN_REF\\decor".into(), |d| d.display().to_string())
+    );
+    let Some(files) = rc_testdata::need(Some(files).filter(|f| !f.is_empty()), &what) else { return };
     let data = Arc::new(rc_testdata::version_data().unwrap());
     let jar = rc_sim::registries::client_jar(&data).unwrap();
     let reports = rc_sim::generation::reports_dir(&data);
@@ -472,10 +477,13 @@ fn area_in_known_order_matches_probe() {
         let mut off = 28;
         let mut bad = 0usize;
         let mut pairs: HashMap<(String, String), usize> = HashMap::new();
+        // Decoded states of the probe per chunk (also compared with the real server below).
+        let mut probe: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for p in &list {
             let mine = &all[p];
-            for i in 0..size {
-                let theirs = u32::from(u16::from_le_bytes([b[off + 2 * i], b[off + 2 * i + 1]]));
+            let states: Vec<u32> =
+                (0..size).map(|i| u32::from(u16::from_le_bytes([b[off + 2 * i], b[off + 2 * i + 1]]))).collect();
+            for (i, &theirs) in states.iter().enumerate() {
                 if mine.blocks[i] != theirs {
                     bad += 1;
                     let name = |s: u32| dg.blocks.block_name(dg.blocks.block(s)).to_owned();
@@ -486,6 +494,7 @@ fn area_in_known_order_matches_probe() {
                     }
                 }
             }
+            probe.insert(*p, states);
             off += size * 2;
         }
         // The real server (unknown decoration order) against the probe in row order.
@@ -505,7 +514,7 @@ fn area_in_known_order_matches_probe() {
                         continue;
                     }
                     let Some((w, _, _)) = conv.from_nbt(&raw) else { continue };
-                    for (a, b) in w.blocks.iter().zip(&all[&(x, z)].blocks) {
+                    for (a, b) in w.blocks.iter().zip(&probe[&(x, z)]) {
                         if a != b {
                             n += 1;
                             let name = |s: u32| dg.blocks.block_name(dg.blocks.block(s)).to_owned();
@@ -736,6 +745,7 @@ fn decoration_order_search() {
     // RUSTCRAFT_GEN_RANDOM=n: n random orders; blocks whose server value is not reached
     // by any order (not explainable by the order alone, up to the random draw).
     if let Some(n) = std::env::var("RUSTCRAFT_GEN_RANDOM").ok().and_then(|v| v.parse::<u64>().ok()) {
+        assert!(n > 0, "RUSTCRAFT_GEN_RANDOM=0: at least one random order is needed");
         let orders: Vec<Vec<(i32, i32)>> = (0..n)
             .map(|k| {
                 let mut o = deco_set.clone();
