@@ -197,6 +197,10 @@ pub struct Flow {
     pub no_callback: bool,
     /// Function call depth: stack safeguard only (the game has just a queue).
     pub depth: u32,
+    /// `return run` gave up the running function before its command, and that command then
+    /// stopped on an error (a tag holding no function, a failed step...): the function's
+    /// following lines never run and it returns no result at all (not a failure).
+    pub discarded: bool,
 }
 
 /// Depth of nested calls beyond which execution stops as with an exhausted quota
@@ -279,9 +283,8 @@ impl Server {
                         if self.cmd.flow.active && (next.len() + v.len()) as i64 >= self.cmd.flow.fork_limit {
                             let limit = self.cmd.flow.fork_limit;
                             self.fail_error(origin, tr!("command.forkLimit", limit), forked);
-                            if ret {
-                                self.cmd.returned = Some((false, 0));
-                            }
+                            // After `return run`: the function stops without a result.
+                            self.cmd.flow.discarded |= ret;
                             return (false, 0);
                         }
                         next.extend(v);
@@ -290,10 +293,9 @@ impl Server {
                         self.fail_error(s, f.0, forked);
                         if !forked {
                             // `return run` has already abandoned the function's frame: it
-                            // stops here, without running its following lines.
-                            if ret {
-                                self.cmd.returned = Some((false, 0));
-                            }
+                            // stops here, without running its following lines nor returning
+                            // anything.
+                            self.cmd.flow.discarded |= ret;
                             return (false, 0);
                         }
                     }
@@ -326,6 +328,10 @@ impl Server {
             self.cmd.flow.no_callback = false;
             let r = self.command(s, p, last, path);
             self.cmd.flow.ret_mode = false;
+            // `return run function` stopped on an error (a tag holding no function, its macro
+            // arguments, an instantiation): the calling function, given up before the command,
+            // runs no further line and returns no result.
+            self.cmd.flow.discarded |= ret && custom && r.is_err();
             let no_callback = std::mem::take(&mut self.cmd.flow.no_callback);
             let (ok, v) = match r {
                 Ok(v) => (true, v),
@@ -560,9 +566,16 @@ impl Server {
                 if !self.world_dimensions().contains(&d) {
                     return Err(Fail(tr!("argument.dimension.invalid", d)));
                 }
-                // Interface S6: without parked worlds, only the open dimension exists; the
-                // source changes dimension (coordinates unchanged, like the game).
+                // Interface S6: without parked worlds, only the open dimension exists. Like the
+                // game, a change of dimension scales X and Z by the ratio of the two coordinate
+                // scales (Y unchanged): from (80, 64, 80) in the Overworld, `~ ~ ~` in the Nether
+                // is (10, 64, 10).
                 let mut x = s.clone();
+                if x.dim != d {
+                    let scale = crate::portal_shape::teleport_scale(self.coordinate_scale(&x.dim), self.coordinate_scale(&d));
+                    x.pos[0] *= scale;
+                    x.pos[2] *= scale;
+                }
                 x.dim = d;
                 one(x)
             }
@@ -1091,6 +1104,7 @@ impl Server {
         fs.level = fs.level.max(2);
         fs.stores.clear();
         let saved = self.cmd.returned.take();
+        let saved_discarded = std::mem::take(&mut self.cmd.flow.discarded);
         // The lines of a function are no typed command: their messages carry no player sender.
         let typed_by_player = self.cmd.typed_by_player.take();
         for l in lines {
@@ -1102,11 +1116,12 @@ impl Server {
             if ok {
                 super::cmds_ents::trace_return(self.cmd.depth as usize, &l.text, v);
             }
-            if self.cmd.returned.is_some() {
+            if self.cmd.returned.is_some() || self.cmd.flow.discarded {
                 break;
             }
         }
         self.cmd.typed_by_player = typed_by_player;
+        self.cmd.flow.discarded = saved_discarded;
         let result = std::mem::replace(&mut self.cmd.returned, saved);
         self.cmd.depth -= 1;
         self.cmd.flow.depth -= 1;
@@ -1175,9 +1190,7 @@ impl Server {
             let lines = match self.instantiate_function(id, fargs.as_ref()) {
                 Ok(l) => l,
                 Err(f) => {
-                    if ret {
-                        self.cmd.returned = Some((false, 0));
-                    }
+                    // After `return run`: no result (`run_parsed` gives the caller up).
                     return Err(Fail(tr!("commands.function.instantiationFailure", id.clone(), f.0)));
                 }
             };
@@ -1330,8 +1343,12 @@ fn java_decimal(x: f64) -> String {
     let digits: Vec<u8> = mant.bytes().filter(u8::is_ascii_digit).map(|c| c - b'0').collect();
     // Value = 0.d1d2… × 10^(exp+1); position of the decimal point in `digits`.
     let point = exp + 1;
-    // Digits kept: up to 15 after the decimal point.
-    let keep = (point + 15).max(0) as usize;
+    // Digits kept: up to 15 after the decimal point. A first digit beyond the 16th decimal
+    // rounds to zero: the deciding (16th) decimal is a 0, not that digit.
+    if point + 15 < 0 {
+        return if neg { "-0".into() } else { "0".into() };
+    }
+    let keep = (point + 15) as usize;
     let mut kept: Vec<u8> = digits.iter().copied().take(keep).collect();
     let mut point = point;
     if digits.len() > keep {
@@ -1411,6 +1428,12 @@ mod macro_tests {
         assert_eq!(java_decimal(2f64.powi(70)), "1180591620717411300000");
         assert_eq!(java_decimal(1e-16), "0");
         assert_eq!(java_decimal(-1e-16), "-0");
+        // First digit at the 16th decimal decides; beyond it the value rounds to zero (before:
+        // 9e-17 gave "0.0000000000000001", 16 decimals).
+        assert_eq!(java_decimal(9e-16), "0.000000000000001");
+        assert_eq!(java_decimal(9e-17), "0");
+        assert_eq!(java_decimal(-9e-17), "-0");
+        assert_eq!(java_decimal(6e-300), "0");
         assert_eq!(java_decimal(0.000123), "0.000123");
         assert_eq!(java_decimal(0.9999999999999999), "1");
         assert_eq!(java_decimal(123.456), "123.456");
@@ -1439,5 +1462,78 @@ mod macro_tests {
         assert_eq!(macro_string(&Nbt::String("a b".into())), "a b");
         assert_eq!(macro_string(&Nbt::Int(12)), "12");
         assert_eq!(macro_string(&Nbt::Compound(vec![("k".into(), Nbt::Int(1))])), "{k:1}");
+    }
+}
+
+#[cfg(test)]
+mod dimension_and_return_tests {
+    use std::sync::Arc;
+
+    use crate::blocks::probe::Probe;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    fn cmd(p: &mut Probe, text: &str) {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, text).0, "command refused: {text}");
+    }
+
+    /// `execute in` the Nether from (80, 64, 80) in the Overworld: `~ ~ ~` is (10, 64, 10) there.
+    /// Before: (80, 64, 80), the coordinates left unscaled.
+    #[test]
+    fn execute_in_scales_the_source_position_to_the_new_dimension() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("in-scale");
+        cmd(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
+        let mut src = p.s.server_source();
+        src.pos = [80.0, 64.0, 80.0];
+        let summon = "execute in minecraft:the_nether run summon minecraft:marker ~ ~ ~ {Tags:[\"scaled\"]}";
+        assert!(p.s.perform(src, summon).0, "marker not summoned");
+        let src = p.s.server_source();
+        let at = "execute in minecraft:the_nether if entity @e[tag=scaled,x=10,y=64,z=10,distance=..0.01]";
+        assert_eq!(p.s.perform(src, at), (true, 1), "marker not at the scaled position");
+    }
+
+    /// Flat world with pack `rr`: two functions give their frame up with `return run`, then stop
+    /// on an error (a tag holding no function, an unknown dimension) before `return 7`.
+    fn world_with_pack(tag: &str) -> Probe {
+        let data = Arc::new(rc_testdata::version_data().expect("return run tests: 26.3 data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "return run tests: 26.3 client jar missing");
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-return-run-{tag}-{}", std::process::id())));
+        let mut w = NewWorld::new(tag);
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        w.allow_commands = true;
+        create_world(&dir, &data, &w).expect("world creation");
+        let pack = dir.join("datapacks").join("rr");
+        let write = |rel: &str, body: &str| {
+            let file = pack.join(rel);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("pack folder");
+            std::fs::write(file, body).expect("pack file");
+        };
+        write("pack.mcmeta", r#"{"pack":{"description":"rr","min_format":121,"max_format":121}}"#);
+        write("data/rr/tags/function/empty.json", r#"{"values":[]}"#);
+        write("data/rr/function/notag.mcfunction", "return run function #rr:empty\nreturn 7\n");
+        write("data/rr/function/badstep.mcfunction", "return run execute in minecraft:nope run say a\nreturn 7\n");
+        let mut p = Probe::open(&dir, data);
+        p.s.loaded = true;
+        p.s.teleport = None;
+        p
+    }
+
+    /// An error after `return run` leaves the function without any result: its next line never
+    /// runs and `execute store` stores nothing. Before: `return run function #rr:empty` let
+    /// `return 7` run (7 stored), and a failing step stored a failure (0).
+    #[test]
+    fn an_error_after_return_run_leaves_the_function_without_result() {
+        let mut p = world_with_pack("no-result");
+        for f in ["rr:notag", "rr:badstep"] {
+            assert!(p.s.cmd.functions.contains_key(f), "{f} not loaded: {:?}", p.s.cmd.functions.keys());
+        }
+        cmd(&mut p, "scoreboard objectives add rr dummy");
+        for f in ["rr:notag", "rr:badstep"] {
+            cmd(&mut p, "scoreboard players set #s rr 5");
+            let src = p.s.server_source();
+            let _ = p.s.perform(src, &format!("execute store result score #s rr run function {f}"));
+            assert_eq!(p.s.cmd.scores.get("#s", "rr"), Some(5), "{f}: a result was stored");
+        }
     }
 }
