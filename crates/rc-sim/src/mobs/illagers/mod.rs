@@ -451,8 +451,7 @@ pub fn is_ominous_banner(s: &Stack) -> bool {
 
 /// Old path: the reference banner (about 35 allocations) built again at each comparison.
 fn is_ominous_banner_building_reference(s: &Stack) -> bool {
-    let b = ominous_banner();
-    s.id == b.id && s.count == b.count && top_level_components_eq(s.components.as_ref(), b.components.as_ref())
+    crate::items::matches(Some(s), Some(&ominous_banner()))
 }
 
 /// Item and count first (no other stack goes further), then the components against a
@@ -460,20 +459,9 @@ fn is_ominous_banner_building_reference(s: &Stack) -> bool {
 fn is_ominous_banner_against_kept_reference(s: &Stack) -> bool {
     static REFERENCE: std::sync::LazyLock<Stack> = std::sync::LazyLock::new(ominous_banner);
     crate::poi::note_search_path("ominous banner kept reference");
-    s.id == REFERENCE.id
-        && s.count == REFERENCE.count
-        && top_level_components_eq(s.components.as_ref(), REFERENCE.components.as_ref())
-}
-
-/// Components equal up to the order of the top-level keys (nested values compared as they are).
-fn top_level_components_eq(a: Option<&Nbt>, b: Option<&Nbt>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(Nbt::Compound(x)), Some(Nbt::Compound(y))) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && v == v2))
-        }
-        _ => false,
-    }
+    // Components compared like the game's: compound keys in any order at every depth, list
+    // entries (the patterns) in order.
+    s.id == REFERENCE.id && s.count == REFERENCE.count && crate::items::same(s, &REFERENCE)
 }
 
 /// Ominous banner on the head and patrol leader.
