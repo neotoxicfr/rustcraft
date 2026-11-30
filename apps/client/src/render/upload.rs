@@ -379,15 +379,17 @@ impl Uploader {
         0
     }
 
-    /// Transit of its own for a write larger than a chunk, destroyed once its copy has run.
+    /// Transit of its own for a write larger than a chunk, destroyed once its copy has run. A buffer
+    /// mapped at creation is a whole number of 4-byte words: the rows of a texture with 1- or
+    /// 2-byte texels can end off a word, so the size is rounded up and only `len` bytes filled.
     fn disposable(&mut self, len: u64, fill: impl FnOnce(wgpu::WriteOnly<'_, [u8]>)) -> wgpu::Buffer {
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("transit (large upload)"),
-            size: len,
+            size: len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT),
             usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: true,
         });
-        fill(buf.slice(..).get_mapped_range_mut().expect("transit mapped at creation").slice(..));
+        fill(buf.slice(..).get_mapped_range_mut().expect("transit mapped at creation").slice(..len as usize));
         buf.unmap();
         self.stats.transits += 1;
         buf
