@@ -1022,12 +1022,21 @@ impl Server {
     /// What the ticket simulates (entities of its chunk, blocks one chunk around, 40 ticks after
     /// its last renewal) is `Projs::tickets`, read by the chunk tests.
     pub(crate) fn load_pearl_chunks(&mut self) {
+        let centre = |p: &Proj| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
+        // Every chunk of every pearl's ring (its own included) already there: nothing to load,
+        // and no list built (a pearl flies over loaded chunks most ticks).
+        let missing = |(cx, cz): (i32, i32)| {
+            (-2..=2).any(|dx| (-2..=2).any(|dz| !self.chunks.contains_key(&(cx + dx, cz + dz))))
+        };
+        if !self.proj.list.iter().any(|p| !p.removed && self.player_pearl(p) && missing(centre(p))) {
+            return;
+        }
         let centres: Vec<(i32, i32)> = self
             .proj
             .list
             .iter()
             .filter(|p| !p.removed && self.player_pearl(p))
-            .map(|p| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4))
+            .map(centre)
             .collect();
         if centres.is_empty() {
             return;
