@@ -344,21 +344,23 @@ impl Server {
         // (without physics: never for a "hurting" projectile nor another bullet),
         // deflectable projectiles. The current projectile (its pre-tick copy) is excluded. A
         // wind charge targets neither a crystal nor another wind charge.
+        let wind = p.kind.wind();
         if !items {
-            let wind = p.kind.wind();
             for c in self.mobs.end.crystals.iter().filter(|c| !c.removed && !wind) {
                 let b = c.bbox();
                 if b.intersects(area) && !p.pierced.contains(&c.id) {
                     visit(Target::Crystal(c.id), b, c.pos);
                 }
             }
-            // G5-F06: minecarts (always touchable as long as they exist).
-            for c in self.carts.list.iter().flatten().filter(|c| !c.removed) {
-                let b = c.bbox();
-                if b.intersects(area) && !p.pierced.contains(&c.id) {
-                    visit(Target::Cart(c.id), b, c.pos);
-                }
+        }
+        // G5-F06: minecarts (always touchable as long as they exist), the bobber's included.
+        for c in self.carts.list.iter().flatten().filter(|c| !c.removed) {
+            let b = c.bbox();
+            if b.intersects(area) && !p.pierced.contains(&c.id) {
+                visit(Target::Cart(c.id), b, c.pos);
             }
+        }
+        if !items {
             for q in self.proj.list.iter().filter(|q| !q.removed && q.id != p.id && !(wind && q.kind.wind())) {
                 let ok = match q.kind {
                     PKind::ShulkerBullet => !p.kind.hurting() && p.kind != PKind::ShulkerBullet,
