@@ -472,7 +472,7 @@ chance c (25 at start), then chance = clamp(c + 25, 25, 75); if `next_int(100)` 
 spawn succeeds → chance = 25. Spawn: random player (none → "succeeded");
 `next_int(10) != 0` → failure; reference point = `meeting` POI (bell) within 48 of the player, otherwise
 the player; 10 position attempts ±48 at the placement height, valid ground placement;
-2×1×2 blocks without collision; biome outside `#minecraft:without_wandering_trader_spawns`; trader
+2×3×2 blocks (2 wide, 3 high) without collision; biome outside `#minecraft:without_wandering_trader_spawns`; trader
 (reason `event`) + 2 trader llama attempts within ±4, leashed to the trader; despawn
 delay 48000; wander target and home = reference point (radius 16).
 
@@ -610,8 +610,10 @@ copper golem, creaking, nautilus, zombie nautilus. Details of each: § 4.
 
 - **Memories**: typed slots (`walk_target`, `look_target`, `attack_target`,
   `path`, `nearest_visible_player`, `hurt_by`, `angry_at`, `home`, `job_site`…) with an
-  optional value and an optional **lifetime**; at each brain tick, each lifetime drops
-  by 1 and the memory is erased at 0. A "registered" but empty memory is distinct from an
+  optional value and an optional **lifetime**; at each brain tick, a memory whose lifetime is
+  already ≤ 0 is erased, otherwise its lifetime drops by 1 (a lifetime of 1 reaches 0 at the
+  first aging and the memory is erased at the second). A "registered" but empty memory is
+  distinct from an
   unregistered memory. Persisted in NBT for those that are
   serialisable.
 - **Sensors**: each has a period (20 ticks by default) and a random initial offset
@@ -1171,7 +1173,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 
 Common horse goals: 0 float; 1 buck when an untamed one rides it (×1.2); 1 panic if not ridden by a mob (×1.2); 2 breeding ×1.0; 3 temptation ×1.25; 4 follow the parent ×1.0; 6 wander avoiding water ×0.7; 7 look at player 6; 8 look around; 9 rear up at random (if able).
 
-##### `minecraft:zombie_horse` (creature; natural spawn now)
+##### `minecraft:zombie_horse` (monster; natural spawn now)
 - Attributes: HP 25 fixed; jump 0.5 + 3×U(0;1/15); speed (9 + 3×U(0;1)) / 42.16 (≈ 0.213..0.285); rest horse base.
 - AI: 0 float; 3 temptation ×1.25 through the tag `zombie_horse_food` (red mushroom); + common goals (except those replaced).
 - Particularities: NATURAL spawn → a zombie (normal equipment, then iron spear in hand) rides it. Always despawnable (even tamed? the rule returns true, but any player interaction makes it persistent). No love/breeding (false), does not grow up. Food: red mushroom (healing/taming through the horse mechanism). Untamed + non-food item in hand → gets angry (rears). All equipment slots allowed (horse armour possible, tag `can_wear_horse_armor`). Sun protection = BODY slot (armour): burns in sunlight (tag) except with armour, which wears down. Leash possible only if tamed or not ridden by a mob. Charge (horse jump) ×1.4.
@@ -1839,9 +1841,8 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Attributes: fish base.
 - AI: base + school (max 8); a "rare" fish (see below) does not form a school (is not a candidate).
 - Variants: packed integer = pattern (low 16 bits) | base colour << 16 | pattern colour << 24. Pattern = shape (small 0 / large 1) | index << 8. Small: kob 0, sunstreak 1, snooper 2, dasher 3, brinely 4, spotty 5. Large: flopper, stripey, glitter, blockfish, betty, clayfish (index 0..5). Default: white/white kob.
-- Spawn: if the group already has a variant → the same; otherwise 90 % one of the 22 "common" variants (fixed list, shared by the group), 10 % pattern + 2 colours drawn uniformly (solitary fish, no school).
+- Spawn: if the group already has a variant → the same; otherwise 90 % one of the 22 "common" variants (fixed list in the game code, one drawn uniformly, shared by the group), 10 % pattern + 2 colours drawn uniformly (solitary fish, no school). The list itself (pattern, base colour, pattern colour of each entry) is not reproduced here (no extracted data in the repository); Rustcraft's copy: `COMMON` in `crates/rc-sim/src/mobs/sealife/fish.rs`.
 - Spawn rule: water below and above, and (biome tag `allows_tropical_fish_spawns_at_any_height` OR surface rule).
-- 22 common (pattern, base, pattern colour): stripey orange/gray; flopper gray/gray; flopper gray/blue; clayfish white/gray; sunstreak blue/gray; kob orange/white; spotty pink/light_blue; blockfish purple/yellow; clayfish white/red; spotty white/yellow; glitter white/gray; clayfish white/orange; dasher cyan/pink; brinely lime/light_blue; betty red/white; snooper gray/red; blockfish red/white; flopper white/yellow; kob red/white; sunstreak gray/white; dasher cyan/yellow; flopper yellow/yellow.
 
 ##### `minecraft:pufferfish` (water_ambient)
 - Attributes: fish base.
