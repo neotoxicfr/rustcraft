@@ -70,10 +70,21 @@ class Quantities(unittest.TestCase):
         """No grass under the clocks (it turns into dirt at a random tick and shifts a row's
         phase): each of the 16 rows' grass becomes stone before any clock is placed."""
         text = F["redstone"].splitlines()
-        floor = [line for line in text if line.endswith("minecraft:stone replace minecraft:grass_block")]
+        floor = [(i, tuple(map(int, line.split()[1:7]))) for i, line in enumerate(text)
+                 if line.endswith("minecraft:stone replace minecraft:grass_block")]
+        clocks = [(i, tuple(map(int, line.split()[1:4]))) for i, line in enumerate(text) if line.startswith("setblock")]
         self.assertEqual(len(floor), 16)
-        first_clock = next(i for i, line in enumerate(text) if line.startswith("setblock"))
-        self.assertTrue(all(text.index(line) < first_clock for line in floor))
+        self.assertTrue(all(i < clocks[0][0] for i, _ in floor))
+        rows = {}
+        for _, (x0, y0, z0, x1, y1, z1) in floor:
+            self.assertEqual((y0, z0), (y1, z1))  # one row of the floor
+            rows[z0] = (y0, x0, x1)
+        clock_rows = {z for _, (_, _, z) in clocks}
+        self.assertEqual(set(rows), clock_rows)  # each of the 16 rows its own floor, none twice
+        for _, (x, y, z) in clocks:
+            floor_y, x0, x1 = rows[z]
+            self.assertEqual(y, floor_y + 1)
+            self.assertTrue(x0 <= x <= x1, (x, z))
         self.assertEqual(count("redstone", "minecraft:observer["), 256)
 
     def test_mob_scenes(self):
