@@ -93,10 +93,17 @@ impl RealSurface {
         self.presented += 1;
     }
 
-    /// `count` frames, every one of them presented.
+    /// Frames until `count` of them are presented: a frame the surface gives no image to (a
+    /// timeout, which the driver may return at any time) is tried again, as the client's next
+    /// frame would; only a surface that presents nothing for two minutes fails.
     fn frames(&mut self, count: u32, acquire_next: bool, when: &str) {
-        let before = self.presented;
-        for _ in 0..count {
+        let (before, started) = (self.presented, std::time::Instant::now());
+        while self.presented - before < count {
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "frames presented {when}: {} of {count} in two minutes",
+                self.presented - before
+            );
             self.frame(acquire_next);
         }
         assert_eq!(self.presented - before, count, "frames presented {when}");

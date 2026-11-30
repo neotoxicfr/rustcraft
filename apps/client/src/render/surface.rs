@@ -176,8 +176,9 @@ impl PresentationSurface {
     }
 
     /// The image the frame draws into: the one acquired after the last presentation when there
-    /// is one, otherwise acquired now. A surface that had no image to give then is answered now,
-    /// like a failed acquisition here.
+    /// is one, otherwise acquired now. A surface that asked for a new configuration then is
+    /// answered now, like a failed acquisition here; one that timed out or was covered then is
+    /// asked again ([`kept_for_the_next_frame`]).
     pub(super) fn image_for_this_frame(&mut self) -> wgpu::CurrentSurfaceTexture {
         match self.acquired_ahead.take() {
             Some(acquired_ahead) => acquired_ahead,
@@ -197,7 +198,9 @@ impl PresentationSurface {
         crate::present_watch::during(Stage::Present, || queue.present(frame));
         if acquire_next {
             let next = self.acquire();
-            self.acquired_ahead.hold(next);
+            if kept_for_the_next_frame(&next) {
+                self.acquired_ahead.hold(next);
+            }
         }
     }
 
@@ -214,6 +217,13 @@ impl PresentationSurface {
         drop(acquired_ahead);
         surface
     }
+}
+
+/// An acquisition made ahead that the next frame takes as its own: not a timeout nor a covered
+/// window, which only tell how the surface was at that instant. After those the next frame
+/// acquires again, as it would without acquiring ahead, and draws if an image is free by then.
+fn kept_for_the_next_frame(acquired: &wgpu::CurrentSurfaceTexture) -> bool {
+    !matches!(acquired, wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded)
 }
 
 impl Renderer {
@@ -363,6 +373,17 @@ mod tests {
         assert_eq!((ahead.as_slice(), acquired), ([1, 2, 4, 5, 6, 8].as_slice(), 9));
         let (at_frame_start, _) = drawn_images(false, 6, &[2, 5]);
         assert_eq!(at_frame_start, [1, 2, 3, 4, 5, 6]);
+    }
+
+    /// A timeout or a covered window met when acquiring ahead is not held: the next frame acquires
+    /// again instead of giving up on a state already past (the old path held every result). What
+    /// asks for a new configuration is held, the next frame configures then as before.
+    #[test]
+    fn a_passing_failure_to_acquire_ahead_is_not_held() {
+        use wgpu::CurrentSurfaceTexture::{Lost, Occluded, Outdated, Timeout};
+        for (acquired, kept) in [(Timeout, false), (Occluded, false), (Outdated, true), (Lost, true)] {
+            assert_eq!(super::kept_for_the_next_frame(&acquired), kept, "{acquired:?}");
+        }
     }
 
     /// `discard` empties the slot: the next frame acquires.
