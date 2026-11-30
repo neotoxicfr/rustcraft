@@ -247,6 +247,8 @@ impl Generator {
         if let Some(s) = self.compiled.get(f) {
             return Ok(*s);
         }
+        // Missing functions and reference cycles are errors here, before the expansion.
+        density::check_references(f, &*self.defs)?;
         let opt = self.optimize(f);
         let s = self.compile(&opt)?;
         self.compiled.insert(f.clone(), s);

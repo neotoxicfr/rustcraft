@@ -141,6 +141,8 @@ impl DecoRng {
         r
     }
 
+    /// `seed + index + 10000·step`, the product taken in 32 bits (it wraps before widening, as
+    /// the game computes it).
     pub fn set_feature_seed(&mut self, seed: i64, index: i32, step: i32) {
         self.set_seed(seed.wrapping_add(i64::from(index)).wrapping_add(i64::from(10000i32.wrapping_mul(step))));
     }
