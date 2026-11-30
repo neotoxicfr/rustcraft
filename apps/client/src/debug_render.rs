@@ -1403,7 +1403,7 @@ fn water_levels(
     around(&mut |x, y, z| {
         if let Some((h, amount)) = water(x, y, z) {
             let p = rel.p([f64::from(x) + 0.5, f64::from(y) + h, f64::from(z) + 0.5]);
-            lines.text(gui, queue, p, &amount.to_string(), 0xFF00_0000, TEXT_SCALE);
+            lines.text(gui, queue, p, &level_text(amount), 0xFF00_0000, TEXT_SCALE);
         }
     });
 }
@@ -1481,9 +1481,8 @@ fn heightmaps(lines: &mut DebugLines, s: &Scene<'_>, rel: &Rel, cam: [i32; 3]) {
         for cz in -2..=2 {
             let (bx, bz) = (cam[0] + cx * 16, cam[2] + cz * 16);
             let Some(col) = s.grid.get(bx >> 4, bz >> 4) else { continue };
-            let mut maps: Vec<&(i32, Box<[i64]>)> = col.heightmaps.iter().filter(|m| (0..6).contains(&m.0)).collect();
-            maps.sort_by_key(|m| m.0);
-            for (kind, longs) in maps {
+            // Maps by kind 0..6, received order within a kind (a stable sort, without a list).
+            for (kind, longs) in (0..6).flat_map(|k| col.heightmaps.iter().filter(move |m| m.0 == k)) {
                 for rx in 0..16 {
                     for rz in 0..16 {
                         let (xx, zz) = (col.x * 16 + rx, col.z * 16 + rz);
@@ -1514,13 +1513,16 @@ fn light_levels(
     sky_light: bool,
 ) {
     let view = s.view();
-    let mut seen = hashbrown::HashSet::new();
+    // The 21 blocks of an axis span at most 3 sections: one flag per section of the 3³ box.
+    let low = cam.map(|v| (v - 10) >> 4);
+    let mut seen = [false; 27];
     for x in cam[0] - 10..=cam[0] + 10 {
         for y in cam[1] - 10..=cam[1] + 10 {
             for z in cam[2] - 10..=cam[2] + 10 {
                 let (block, sky) = view.light_pair(x, y, z);
                 let sec = [x >> 4, y >> 4, z >> 4];
-                if seen.insert(sec) {
+                let d = std::array::from_fn::<usize, 3, _>(|i| (sec[i] - low[i]) as usize);
+                if !std::mem::replace(&mut seen[d[0] * 9 + d[1] * 3 + d[2]], true) {
                     let c = rel.p(sec.map(|v| f64::from(v * 16 + 8)));
                     let kind = section_type(s, sec);
                     lines.text(gui, queue, c, kind, 0xFFFF_0000, 4.8);
@@ -1528,16 +1530,23 @@ fn light_levels(
                 if sky != 15 && sky_light {
                     let color = lerp_argb(f32::from(sky) / 15.0, 0xFF00_00FF, 0xFF00_FFFF);
                     let p = rel.p([f64::from(x) + 0.5, f64::from(y) + 0.25, f64::from(z) + 0.5]);
-                    lines.text(gui, queue, p, &sky.to_string(), color, TEXT_SCALE);
+                    lines.text(gui, queue, p, &level_text(sky), color, TEXT_SCALE);
                 }
                 if block_light && block != 0 {
                     let color = lerp_argb(f32::from(block) / 15.0, 0xFFAA_0000, 0xFFFF_FF00);
                     let p = rel.p([f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5]);
-                    lines.text(gui, queue, p, &block.to_string(), color, TEXT_SCALE);
+                    lines.text(gui, queue, p, &level_text(block), color, TEXT_SCALE);
                 }
             }
         }
     }
+}
+
+/// Decimal text of a light level or fluid amount, without a string per block and per frame for
+/// the values 0..=15.
+fn level_text(v: u8) -> std::borrow::Cow<'static, str> {
+    const TEXTS: [&str; 16] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"];
+    TEXTS.get(usize::from(v)).map_or_else(|| v.to_string().into(), |s| (*s).into())
 }
 
 /// Loaded section that contains blocks (the light engine holds data there).
@@ -1872,6 +1881,15 @@ pub(crate) mod tests {
         assert_eq!(lerp_argb(1.0, 0xFFAA_0000, 0xFFFF_FF00), 0xFFFF_FF00);
         // 7/15 between 0xAA and 0xFF: 170 + ⌊0.4667 × 85⌋ = 209.
         assert_eq!(lerp_argb(7.0 / 15.0, 0xFFAA_0000, 0xFFFF_FF00) >> 16 & 0xff, 209);
+    }
+
+    /// The prepared level texts are the decimal ones, for every value.
+    #[test]
+    fn level_text_is_the_decimal_text() {
+        for v in 0..=u8::MAX {
+            assert_eq!(level_text(v), v.to_string());
+        }
+        assert!(matches!(level_text(15), std::borrow::Cow::Borrowed("15")));
     }
 
     #[test]
