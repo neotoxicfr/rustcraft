@@ -270,9 +270,12 @@ impl Renderer {
                 self.apply_walk(walk);
             }
             // The fog shows farther than the walk in use looked (the camera left water, an effect
-            // ended): the sections it left out must be drawn on this very frame, so the walk is
-            // redone on the spot, without waiting for the buffers of a walk still running.
-            let widen_now = self.reached_sight_limit < sight_limit;
+            // ended), or the eye travelled farther from where that walk started than its sight
+            // limit allows for (a walk that took long, a fast flight): the sections it left out
+            // must be drawn on this very frame, so the walk is redone on the spot, without waiting
+            // for the buffers of a walk still running.
+            let widen_now = self.reached_sight_limit < sight_limit
+                || fog_cull::eye_outran_walk(self.reached_eye, eye, self.reached_sight_limit);
             let free_graph = if self.reached_key != Some(key) || widen_now {
                 self.graph.take().or_else(|| widen_now.then(Graph::default))
             } else {
@@ -849,6 +852,7 @@ impl Renderer {
         self.reached_grid = walk.grid;
         self.reached_columns = walk.columns;
         self.reached_sight_limit = walk.sight_limit;
+        self.reached_eye = walk.eye;
         self.reached_gen += 1;
         self.graph_ms = walk.ms;
         self.keep_occ_nodes();
@@ -1040,7 +1044,7 @@ fn walk_task(mut graph: Graph, connectivity: &VisSnapshot, inputs: &WalkInputs, 
     let columns = frustum::reached_column_index().then(|| frustum::ReachedColumns::new(&reached));
     crate::perf_log::graph_work(started.elapsed());
     let ms = started.elapsed().as_secs_f64() * 1e3;
-    WalkResult { graph, reached, ms, grid, columns, sight_limit, launch, sections }
+    WalkResult { graph, reached, ms, grid, columns, sight_limit, launch, sections, eye }
 }
 
 /// Draw-list work of a frame: the translucent re-sort has its own rotation and runs every frame,
