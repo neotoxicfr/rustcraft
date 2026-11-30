@@ -672,17 +672,19 @@ fn pickaxe_wear_and_drop_sent() {
 fn trace_dropped_item() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = prep(&world, "s4trace", 0, "normal", &[("iron_pickaxe", 1), ("stone", 16)]);
+    allow_commands(&dir);
     let data = std::sync::Arc::new(data);
     let (s, handle, _) = start_test(&dir, data.clone());
     s.link.send_carried_item(1).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // The slot change handled (barrier) before the throw, then 3 s of game time traced.
+    run_ticks(&s, 1, |_| {});
     s.link.send_player_action(5, [0, 0, 0], 0, 0).unwrap();
     let item = kind_id(&data, "minecraft:item");
     let mut id = None;
     let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(3) {
-        let Ok(Event::Entity(e)) = s.events.recv_timeout(Duration::from_millis(20)) else { continue };
-        let mine = match &e {
+    drain_until(&s, 3, |e| {
+        let Event::Entity(e) = e else { return false };
+        let mine = match e {
             EntityEvent::Add(a) if a.kind == item => {
                 id = Some(a.id);
                 true
@@ -696,6 +698,10 @@ fn trace_dropped_item() {
         if mine {
             eprintln!("{:.2} {e:?}", t.elapsed().as_secs_f32());
         }
+        false
+    });
+    if id.is_none() {
+        eprintln!("thrown item not announced within 3 s of game time");
     }
     s.link.disconnect();
     handle.wait();
