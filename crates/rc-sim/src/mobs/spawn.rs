@@ -628,7 +628,8 @@ impl Server {
         let entries: Vec<String> =
             rc_data::ids::with_key(&["minecraft:", reg, "_variant"], |k| self.regs.entries(k).to_vec());
         let mut unpacked: Vec<(i32, i32, bool)> = Vec::new();
-        let moon = MOON[(self.day_index() % 8) as usize];
+        // Phase of the eight-day cycle, counted from the cycle's start before day 0 as well.
+        let moon = MOON[self.day_index().rem_euclid(8) as usize];
         // Read once: every biome condition of every variant asks for the same block.
         let biome = self.biome_str(p);
         for (i, name) in entries.iter().enumerate() {

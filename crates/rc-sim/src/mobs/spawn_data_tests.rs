@@ -10,6 +10,7 @@ use super::species::Kind;
 use super::tests_spawn_paths::open;
 use crate::blocks::probe::Probe;
 use crate::player::Stack;
+use crate::server::Server;
 
 /// The middle of the platform, far from the borders of the biome set around it.
 const MIDDLE: [i32; 3] = [216, -59, 216];
@@ -88,4 +89,22 @@ fn spawn_equipment_gets_enchanted() {
     assert_eq!(enchanted, SEEDS as usize, "every sword enchanted");
     assert!(seen.contains(&"minecraft:sharpness".to_owned()), "sharpness drawn: {seen:?}");
     assert!(!seen.iter().any(|e| e == "minecraft:mending"), "a treasure enchantment drawn: {seen:?}");
+}
+
+/// The overworld clock set to `t`.
+fn set_overworld_clock(s: &mut Server, t: i64) {
+    match s.clocks.iter_mut().find(|(n, _)| n == "minecraft:overworld") {
+        Some(c) => c.1 = t,
+        None => s.clocks.push(("minecraft:overworld".into(), t)),
+    }
+}
+
+/// A clock before day 0 (a saved negative clock) still picks a phase of the eight-day cycle when
+/// an animal's variant is chosen: no out-of-range moon phase.
+#[test]
+fn variant_choice_with_a_clock_before_day_zero() {
+    let Some((mut s, _dir)) = crate::portal_tests::open_new_world("moon-before-day-zero", 1) else { return };
+    set_overworld_clock(&mut s, -24_000);
+    let p = s.pos.map(|c| c.floor() as i32);
+    assert!(s.select_variant("cow", p).is_some(), "a cow variant chosen at clock -24000");
 }
