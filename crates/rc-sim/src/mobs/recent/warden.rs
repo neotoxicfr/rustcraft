@@ -310,23 +310,23 @@ fn set_disturbance(s: &Server, m: &Mob, b: &mut Brain, p: [i32; 3]) {
 
 /// The application of darkness around the warden / the application of an effect to nearby players: darkness 13 s
 /// (without particles) to players in survival or adventure within the radius, unless they already have it
-/// for more than 10 s.
+/// for more than 10 s. Every living player of the world is looked at, LAN guests included.
 pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>, radius: f64) {
-    if !matches!(s.game_mode, 0 | 2) || !s.ent_alive(Ent::Player) {
-        return;
-    }
-    let d2 = (0..3).map(|i| (s.pos[i] - pos[i]).powi(2)).sum::<f64>();
-    if d2 >= radius * radius {
-        return;
-    }
-    let ok = match s.fx().get("minecraft:darkness") {
-        None => true,
-        Some(e) => e.amp < 0 || (e.dur != -1 && e.dur <= 199),
-    };
-    if ok {
-        let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
-        e.visible = false;
-        s.add_effect(e);
+    for p in s.players_standing_here() {
+        if !matches!(p.game_mode, 0 | 2) || crate::mobs::mth::dist2(p.pos, pos) >= radius * radius {
+            continue;
+        }
+        s.as_player(p.seat, |sv| {
+            let ok = match sv.fx().get("minecraft:darkness") {
+                None => true,
+                Some(e) => e.amp < 0 || (e.dur != -1 && e.dur <= 199),
+            };
+            if ok {
+                let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
+                e.visible = false;
+                sv.add_effect(e);
+            }
+        });
     }
 }
 
