@@ -213,17 +213,6 @@ mod tests {
         if done { value } else { 0 }
     }
 
-    /// `f` on a thread with the server's stack, like the server thread: a predicate read through
-    /// the loot engine across worlds goes deeper than a test thread's stack.
-    fn on_server_thread(f: impl FnOnce() + Send + 'static) {
-        std::thread::Builder::new()
-            .stack_size(crate::server::SOLO_STACK)
-            .spawn(f)
-            .expect("thread")
-            .join()
-            .expect("world run")
-    }
-
     /// Predicates that name each other (directly, through `inverted`, `reference`, or the condition
     /// of a numeric provider) are refused like an unknown predicate, `if` and `unless` alike: the
     /// game never loads a pack whose predicates call themselves. A predicate named twice without a
@@ -232,40 +221,36 @@ mod tests {
     /// the evaluation followed the loop until the stack overflowed.
     #[test]
     fn a_predicate_that_names_itself_is_refused() {
-        on_server_thread(predicate_loops);
-    }
-
-    fn predicate_loops() {
         let (mut p, _dir) = new_world("predicate-loop");
         let pack = &mut p.s.life.pack;
-        pack.insert_test_file("test:predicate/a", r#"{"condition":"minecraft:all_of","terms":["test:b"]}"#);
+        pack.insert_test_file("test:predicate/a", r#"{"type":"minecraft:all_of","terms":["test:b"]}"#);
         pack.insert_test_file(
             "test:predicate/b",
-            r#"{"condition":"minecraft:any_of","terms":[{"condition":"minecraft:inverted","term":"test:a"}]}"#,
+            r#"{"type":"minecraft:any_of","terms":[{"type":"minecraft:inverted","term":"test:a"}]}"#,
         );
         pack.insert_test_file(
             "test:predicate/by_value",
-            r#"{"condition":"minecraft:int_value_check","test":1,
+            r#"{"type":"minecraft:int_value_check","test":1,
                 "value":{"type":"minecraft:conditional","condition":"test:by_value","on_true":1}}"#,
         );
         pack.insert_test_file(
             "test:predicate/twice",
-            r#"{"condition":"minecraft:all_of","terms":["test:yes","test:yes"]}"#,
+            r#"{"type":"minecraft:all_of","terms":["test:yes","test:yes"]}"#,
         );
         pack.insert_test_file(
             "test:predicate/yes",
-            r#"{"condition":"minecraft:inverted","term":{"condition":"minecraft:killed_by_player"}}"#,
+            r#"{"type":"minecraft:inverted","term":{"type":"minecraft:killed_by_player"}}"#,
         );
         let refused = [
-            "{condition:\"minecraft:all_of\",terms:[\"test:a\"]}",
-            "{condition:\"minecraft:inverted\",term:\"test:b\"}",
-            "{condition:\"minecraft:reference\",name:\"test:by_value\"}",
+            "{type:\"minecraft:all_of\",terms:[\"test:a\"]}",
+            "{type:\"minecraft:inverted\",term:\"test:b\"}",
+            "{type:\"minecraft:reference\",name:\"test:by_value\"}",
         ];
         for refused in refused {
             assert_eq!(count(&mut p, &format!("execute if predicate {refused}")), 0, "if {refused}");
             assert_eq!(count(&mut p, &format!("execute unless predicate {refused}")), 0, "unless {refused}");
         }
-        let chain = "{condition:\"minecraft:all_of\",terms:[\"test:twice\",\"test:yes\"]}";
+        let chain = "{type:\"minecraft:all_of\",terms:[\"test:twice\",\"test:yes\"]}";
         assert_eq!(count(&mut p, &format!("execute if predicate {chain}")), 1, "a chain without a loop");
     }
 
@@ -275,18 +260,14 @@ mod tests {
     /// the pig's world, where there is no gold.
     #[test]
     fn a_location_inside_a_value_check_reads_the_source_world() {
-        on_server_thread(location_inside_a_value_check);
-    }
-
-    fn location_inside_a_value_check() {
         let (mut p, _dir) = new_world("value-check-location");
         run(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
         p.s.in_world(NETHER, |s| s.load_now(&[(0, 0)]));
         run(&mut p, "summon minecraft:pig 20 70 0 {NoAI:1b,NoGravity:1b,Tags:[\"overworld\"]}");
         run(&mut p, "execute in minecraft:the_nether run setblock 0 70 0 minecraft:gold_block");
-        let on_gold = "{condition:\"minecraft:location_check\",predicate:{block:{blocks:\"minecraft:gold_block\"}}}";
+        let on_gold = "{type:\"minecraft:location_check\",predicate:{block:{blocks:\"minecraft:gold_block\"}}}";
         let provider = format!("{{type:\"minecraft:conditional\",condition:{on_gold},on_true:1,on_false:0}}");
-        let value = format!("{{condition:\"minecraft:int_value_check\",test:1,value:{provider}}}");
+        let value = format!("{{type:\"minecraft:int_value_check\",test:1,value:{provider}}}");
         let pig = "execute as @e[tag=overworld]";
         let from_nether = format!("{pig} in minecraft:the_nether positioned 0 70 0 if predicate {value}");
         assert_eq!(count(&mut p, &from_nether), 1, "the Nether's gold block");
