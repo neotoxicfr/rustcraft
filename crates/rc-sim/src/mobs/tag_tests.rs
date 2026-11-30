@@ -42,11 +42,15 @@ fn entity_tags_match_jar() {
     let Some((_, tags)) = regs.tags.iter().find(|(r, _)| r == "minecraft:entity_type") else {
         panic!("entity type tags absent");
     };
+    // Every simulated species has its entity type: a renamed one would leave every check.
+    let index_of = |k: Kind| types.entries.iter().position(|n| n == k.info().name);
+    let missing: Vec<_> = Kind::ALL.iter().filter(|&&k| index_of(k).is_none()).map(|k| k.info().name).collect();
+    assert!(missing.is_empty(), "species without an entity type in the registry: {missing:?}");
     let mut wrong = Vec::new();
     for (tag, pred) in CHECKS {
         let ids = &tags.iter().find(|(n, _)| n == tag).unwrap_or_else(|| panic!("tag {tag} absent")).1;
         for k in Kind::ALL {
-            let Some(idx) = types.entries.iter().position(|n| n == k.info().name) else { continue };
+            let Some(idx) = index_of(k) else { continue };
             let want = ids.contains(&(idx as i32));
             if pred(k) != want {
                 wrong.push(format!("{tag}: {k:?} expected {want}"));
@@ -76,7 +80,8 @@ fn creeper_disc_needs_skeleton_attacker() {
         let idx = types.entries.iter().position(|n| n == name).expect("type") as i32;
         tags.iter().filter(|(_, ids)| ids.contains(&idx)).map(|(n, _)| n.clone()).collect()
     };
-    let discs = |attacker: &str| -> Vec<String> {
+    // Per death: the discs dropped (stack counts summed) and their ids.
+    let deaths = |attacker: &str| -> Vec<(i32, Vec<String>)> {
         let ctx = crate::loot::Ctx {
             damage_type: Some("minecraft:arrow".into()),
             attacker: Some((attacker.to_owned(), tags_of(attacker))),
@@ -85,20 +90,25 @@ fn creeper_disc_needs_skeleton_attacker() {
         let mut rng = crate::rng::Rng::new(42);
         let mut out = Vec::new();
         for _ in 0..20 {
-            for s in loot.drops("minecraft:entities/creeper", &ctx, &mut rng) {
-                if s.id.contains("music_disc") {
-                    out.push(s.id);
-                }
-            }
+            let discs: Vec<_> = loot
+                .drops("minecraft:entities/creeper", &ctx, &mut rng)
+                .into_iter()
+                .filter(|s| s.id.contains("music_disc"))
+                .collect();
+            out.push((discs.iter().map(|s| s.count).sum(), discs.into_iter().map(|s| s.id).collect()));
         }
         out
     };
-    let from_skeleton = discs("minecraft:skeleton");
+    let from_skeleton = deaths("minecraft:skeleton");
     eprintln!("discs (skeleton): {from_skeleton:?}");
-    assert_eq!(from_skeleton.len(), 20, "one disc per death: {from_skeleton:?}");
-    let distinct: hashbrown::HashSet<_> = from_skeleton.iter().collect();
+    for (i, (count, ids)) in from_skeleton.iter().enumerate() {
+        assert_eq!(*count, 1, "death {i}: one disc, {ids:?}");
+    }
+    let distinct: hashbrown::HashSet<_> = from_skeleton.iter().flat_map(|(_, ids)| ids).collect();
     assert!(distinct.len() > 1, "a single disc drawn from the tag, not the whole tag: {distinct:?}");
-    assert!(discs("minecraft:zombie").is_empty());
+    for (i, (count, ids)) in deaths("minecraft:zombie").iter().enumerate() {
+        assert_eq!(*count, 0, "death {i} by a zombie: no disc, {ids:?}");
+    }
 }
 
 /// Attributes: base and permanent modifiers (spawn bonus, `/attribute`) kept on
