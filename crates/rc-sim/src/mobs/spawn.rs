@@ -1608,9 +1608,9 @@ impl Server {
     }
 
     /// Players in the world (connected, not removed after their death): position and spectator
-    /// state.
-    pub(crate) fn spawn_players(&self) -> Vec<([f64; 3], bool)> {
-        let mut out = Vec::with_capacity(1);
+    /// state. Read every tick: up to four players, no allocation.
+    pub(crate) fn spawn_players(&self) -> PlayerList<([f64; 3], bool)> {
+        let mut out = PlayerList::new();
         if !self.life.vit.removed_after_death() {
             out.push((self.pos, self.game_mode == 3));
         }
@@ -1633,9 +1633,10 @@ impl Server {
     }
 
     /// Center chunks of the simulation: those of the players (host and guests) holding tickets
-    /// in the world the server works in.
-    pub(crate) fn sim_centers(&self) -> Vec<(i32, i32)> {
-        let mut out = Vec::with_capacity(1);
+    /// in the world the server works in. Read several times a tick: up to four players, no
+    /// allocation.
+    pub(crate) fn sim_centers(&self) -> PlayerList<(i32, i32)> {
+        let mut out = PlayerList::new();
         if self.current_player_holds_tickets() && self.player_stands_here() {
             out.push(self.chunk_pos());
         }
@@ -2740,6 +2741,10 @@ struct KnownCost {
     kind: Kind,
     cost: Option<(f64, f64)>,
 }
+
+/// One entry per player in the world, kept inline up to four players (the per-tick lists of
+/// players and simulation centres allocate nothing then).
+pub(crate) type PlayerList<T> = smallvec::SmallVec<[T; 4]>;
 
 /// Path search budget (nodes visited) of a navigation made for `m`: its follow range base × 16;
 /// a species that sets its own required path length (16 by default) raises it then, from the
