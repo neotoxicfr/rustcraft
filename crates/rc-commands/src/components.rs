@@ -87,8 +87,10 @@ fn number_tag_text(text: &str) -> Option<String> {
         Num::Real(f) if lower.ends_with('f') => format!("{}f", crate::javafmt::jf(f as f32)),
         Num::Real(f) => format!("{}d", crate::javafmt::jd(f)),
         Num::Int(i) => {
+            // A final `b` of a hexadecimal numeral is a digit (see `number_text`).
+            let hex = lower.trim_start_matches(['-', '+']).starts_with("0x");
             let suffix = match lower.chars().last() {
-                Some('b') => "b",
+                Some('b') if !hex || lower.ends_with("ub") || lower.ends_with("sb") => "b",
                 Some('s') => "s",
                 Some('l') => "L",
                 _ => "",
@@ -132,7 +134,9 @@ fn number_text(t: &str) -> Option<Num> {
         Some(b) => (true, b),
         None => (false, lower.strip_prefix('+').unwrap_or(&lower)),
     };
-    let int_suffix = |s: &str| -> (String, Option<char>, bool) {
+    // A hexadecimal numeral takes every hex digit first, as the game reads it: a final `b`
+    // (`0x6b`) is a digit, not the byte suffix.
+    let int_suffix = |s: &str, radix: u32| -> (String, Option<char>, bool) {
         for (suf, ty, unsigned) in
             [("ub", 'b', true), ("us", 's', true), ("ui", 'i', true), ("ul", 'l', true)]
                 .into_iter()
@@ -143,12 +147,14 @@ fn number_text(t: &str) -> Option<Num> {
             }
         }
         match s.chars().last() {
-            Some(c @ ('b' | 's' | 'i' | 'l')) => (s[..s.len() - 1].to_owned(), Some(c), false),
+            Some(c @ ('b' | 's' | 'i' | 'l')) if !(radix == 16 && c == 'b') => {
+                (s[..s.len() - 1].to_owned(), Some(c), false)
+            }
             _ => (s.to_owned(), None, false),
         }
     };
     let as_int = |digits: &str, radix: u32| -> Option<Num> {
-        let (d, ty, unsigned) = int_suffix(digits);
+        let (d, ty, unsigned) = int_suffix(digits, radix);
         let v = i128::from_str_radix(&d, radix).ok()?;
         let v = if neg { -v } else { v };
         let v = match (ty, unsigned) {
@@ -295,6 +301,12 @@ mod tests {
         assert_eq!(number_text("-1b"), Some(Num::Int(-1)));
         assert_eq!(number_text("255ub"), Some(Num::Int(-1)));
         assert_eq!(number_text("0x1F"), Some(Num::Int(31)));
+        // Hexadecimal: a final `b` is a digit; `ub`, `sb` and the other suffixes stay suffixes.
+        assert_eq!(number_text("0x6b"), Some(Num::Int(107)));
+        assert_eq!(number_text("0xffub"), Some(Num::Int(-1)));
+        assert_eq!(number_text("0x7fsb"), Some(Num::Int(127)));
+        assert_eq!(number_text("0x10s"), Some(Num::Int(16)));
+        assert_eq!(number_text("0b101b"), Some(Num::Int(5)));
         assert_eq!(number_text("1_000"), Some(Num::Int(1000)));
         assert_eq!(number_text("1.5f"), Some(Num::Real(1.5)));
         assert_eq!(number_text("2d"), Some(Num::Real(2.0)));
@@ -309,6 +321,10 @@ mod tests {
         assert_eq!(
             check("minecraft:max_stack_size", &Value::Number, "100"),
             Err("Value must be within range [1;99]: 100".into())
+        );
+        assert_eq!(
+            check("minecraft:max_stack_size", &Value::Number, "0x6b"),
+            Err("Value must be within range [1;99]: 107".into())
         );
         assert_eq!(check("minecraft:max_damage", &Value::Number, "0"), Err("Value must be positive: 0".into()));
         assert_eq!(
@@ -333,6 +349,8 @@ mod tests {
         let s = |t: &str| Value::Str(t.to_owned());
         assert_eq!(check("minecraft:enchantments", &s("x"), "\"x\""), Err("Not a map: \"x\"".into()));
         assert_eq!(check("minecraft:food", &Value::Number, "5"), Err("Not a map: 5".into()));
+        assert_eq!(check("minecraft:food", &Value::Number, "0x6b"), Err("Not a map: 107".into()));
+        assert_eq!(check("minecraft:food", &Value::Number, "0x7fsb"), Err("Not a map: 127b".into()));
         assert_eq!(check("minecraft:trim", &Value::Number, "3b"), Err("Not a map: 3b".into()));
         assert_eq!(check("minecraft:fireworks", &Value::Number, "7L"), Err("Not a map: 7L".into()));
         assert_eq!(check("minecraft:lore", &Value::Float, "1.5f"), Err("Not a list: 1.5f".into()));
