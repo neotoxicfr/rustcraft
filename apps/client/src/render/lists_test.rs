@@ -231,8 +231,11 @@ fn draw_lists_match_the_old_build_along_a_trajectory() {
     assert!(ties > 0 && merged > 0, "trajectory without ties or merges: it proves nothing");
     assert!(hits > 200 && hits < 550, "frames served by the cached order: {hits} (both paths must serve)");
     // Fingerprint of the old path on this trajectory (fixed trial seed): changes if the
-    // construction itself changes.
-    assert_eq!(digest, EXPECTED_DIGEST, "trajectory fingerprint: {digest:#018x}");
+    // construction itself changes. Frozen on Windows only: the cameras' planes go through the C
+    // library's sine and cosine, whose last bits differ from one platform to another.
+    if cfg!(windows) {
+        assert_eq!(digest, EXPECTED_DIGEST, "trajectory fingerprint: {digest:#018x}");
+    }
 }
 
 const EXPECTED_DIGEST: u64 = 0x88c4_1e8e_1e14_3620;
