@@ -440,6 +440,12 @@ fn game_master(name: &str) -> bool {
     )
 }
 
+/// Local break of block `name` refused: a "game master" block for a player without the right
+/// to use them (`may_use`); any other block is left to the other checks.
+fn game_master_refused(name: &str, may_use: bool) -> bool {
+    !may_use && game_master(name)
+}
+
 /// Hand reactions that need the right to build: in adventure mode the click passes to the item.
 fn hand_reaction_needs_build_rights(name: &str) -> bool {
     matches!(name.strip_prefix("minecraft:").unwrap_or(name), "repeater" | "comparator" | "daylight_detector")
@@ -847,6 +853,12 @@ impl crate::App {
         self.act.predicting = false;
     }
 
+    /// Right to use "game master" blocks: instant build (creative abilities) and operator level 2
+    /// or more, as the game checks it for breaking and placing them.
+    fn may_use_game_master_blocks(&self) -> bool {
+        self.instabuild() && self.debug.op_level >= 2
+    }
+
     /// Predicted local break (§ 1.4); returns true if the block was removed.
     fn local_break(&mut self, pos: [i32; 3]) -> bool {
         if self.restricted(pos) {
@@ -861,7 +873,8 @@ impl crate::App {
             return false;
         }
         let state = self.act_state(pos);
-        if self.is_air(state) || self.data.block_of(state).is_some_and(|b| game_master(&b.name)) {
+        let may_use = self.may_use_game_master_blocks();
+        if self.is_air(state) || self.data.block_of(state).is_some_and(|b| game_master_refused(&b.name, may_use)) {
             return false;
         }
         // Event 2001 played locally: "broken" sound and block pieces (nothing for fire).
@@ -1374,7 +1387,7 @@ impl crate::App {
             pitch: self.player.pitch,
             sneaking: self.sneak_key(),
             hit_inside: click.inside,
-            game_master: self.env.game_mode == 1 && self.debug.op_level >= 2,
+            game_master: self.may_use_game_master_blocks(),
         };
         let block_click = rc_sim::placement_prediction::BlockClick { item, clicked: click.pos, face: click.face, at: click.at };
         rules.predict(&self.data, &ClientWorld(self), &player, &block_click)
@@ -2638,6 +2651,16 @@ mod game_master_tests {
             assert!(game_master(&format!("minecraft:{n}")), "{n}");
         }
         assert!(!game_master("minecraft:light"));
+    }
+
+    /// An operator who builds instantly breaks a command block locally (sound, pieces, block
+    /// gone at once); without that right the break waits for the server; other blocks are not
+    /// concerned.
+    #[test]
+    fn operator_in_creative_breaks_game_master_blocks_locally() {
+        assert!(!game_master_refused("minecraft:command_block", true));
+        assert!(game_master_refused("minecraft:command_block", false));
+        assert!(!game_master_refused("minecraft:stone", false));
     }
 }
 
