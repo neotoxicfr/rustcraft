@@ -392,7 +392,51 @@ pub fn read_commands(r: &mut Reader<'_>) -> Result<Commands> {
     {
         return Err(Error::InvalidValue { what: "command node index", value: i64::from(len) });
     }
+    // Like the game, a tree that cannot be put together is refused: every node must be buildable
+    // after the target of its redirect, then resolvable after its children, so neither redirects
+    // nor children may loop back (a loop through a redirect and children, `execute run`, is
+    // allowed).
+    if !acyclic(&nodes, |n| n.redirect.as_slice()) || !acyclic(&nodes, |n| n.children.as_slice()) {
+        return Err(Error::InvalidValue { what: "command tree with a loop", value: i64::from(len) });
+    }
     Ok(Commands { nodes, root })
+}
+
+/// `true` when following `next` from any node never comes back to a node still being followed
+/// (depth first, without recursion: a hostile tree may be deep).
+fn acyclic<'a>(nodes: &'a [Node], next: impl Fn(&'a Node) -> &'a [u32]) -> bool {
+    const NEW: u8 = 0;
+    const OPEN: u8 = 1;
+    const DONE: u8 = 2;
+    let mut state = vec![NEW; nodes.len()];
+    let mut path: Vec<(usize, usize)> = Vec::new();
+    for start in 0..nodes.len() {
+        if state[start] != NEW {
+            continue;
+        }
+        state[start] = OPEN;
+        path.push((start, 0));
+        while let Some(&(node, k)) = path.last() {
+            let Some(&c) = next(&nodes[node]).get(k) else {
+                state[node] = DONE;
+                path.pop();
+                continue;
+            };
+            if let Some(top) = path.last_mut() {
+                top.1 += 1;
+            }
+            let c = c as usize;
+            match state[c] {
+                OPEN => return false,
+                NEW => {
+                    state[c] = OPEN;
+                    path.push((c, 0));
+                }
+                _ => {}
+            }
+        }
+    }
+    true
 }
 
 /// `command_suggestions` response (§ 3.2): range in the sent text, `/` included.
@@ -463,6 +507,44 @@ mod tests {
             assert_eq!(t.nodes[t.root as usize].kind, Kind::Root);
             assert!(!t.nodes[t.root as usize].children.is_empty());
         }
+    }
+
+    /// Packet of literal nodes after a root: (children, redirect) per node, the root first.
+    fn tree_bytes(nodes: &[(&[i32], Option<i32>)]) -> Vec<u8> {
+        let mut w = Vec::new();
+        rc_proto::varint::write_varint(&mut w, nodes.len() as i32);
+        for (i, (children, redirect)) in nodes.iter().enumerate() {
+            let kind = if i == 0 { 0 } else { 1 };
+            w.push(kind | if redirect.is_some() { 0x08 } else { 0 });
+            rc_proto::varint::write_varint(&mut w, children.len() as i32);
+            children.iter().for_each(|&c| rc_proto::varint::write_varint(&mut w, c));
+            redirect.iter().for_each(|&t| rc_proto::varint::write_varint(&mut w, t));
+            if i > 0 {
+                rc_proto::write_str(&mut w, &format!("n{i}"));
+            }
+        }
+        rc_proto::varint::write_varint(&mut w, 0);
+        w
+    }
+
+    /// The game refuses a tree whose children or whose redirects loop back (decoding error, so
+    /// a disconnect): a literal that is its own child used to be kept, and the usage shown at
+    /// `/` then recursed without end. A loop through a redirect and children (`execute run` back
+    /// to the root) and a node shared by two parents stay accepted.
+    #[test]
+    fn looping_trees_are_refused() {
+        let read = |nodes: &[(&[i32], Option<i32>)]| read_commands(&mut Reader::new(&tree_bytes(nodes))).is_ok();
+        // Child loops: a node its own child, two nodes each other's child, a child that is the root.
+        assert!(!read(&[(&[1], None), (&[1], None)]));
+        assert!(!read(&[(&[1], None), (&[2], None), (&[1], None)]));
+        assert!(!read(&[(&[1], None), (&[0], None)]));
+        // Redirect loops.
+        assert!(!read(&[(&[1, 2], None), (&[], Some(2)), (&[], Some(1))]));
+        assert!(!read(&[(&[1], None), (&[], Some(1))]));
+        // `execute run` back to the root, a shared child, a redirect chain.
+        assert!(read(&[(&[1], None), (&[2], None), (&[], Some(0))]));
+        assert!(read(&[(&[1, 2], None), (&[2], None), (&[], None)]));
+        assert!(read(&[(&[1, 2], None), (&[], Some(2)), (&[], Some(0))]));
     }
 
     fn child<'a>(t: &'a Commands, of: u32, name: &str) -> &'a Node {
