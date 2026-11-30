@@ -238,6 +238,15 @@ impl DecodedStarts {
 /// edited) piece is tested for every position instead, so a huge box costs no huge table.
 const MAX_PIECE_COLUMNS: i32 = 32;
 
+/// Up to this many pieces, testing every box costs less than building the column index.
+const FEW_PIECES: usize = 16;
+
+/// `RUSTCRAFT_OPT_FEW_PIECES_DIRECT` (default on): a start of at most [`FEW_PIECES`] pieces is
+/// searched box by box; `=0`: through the column index, built once per pass (the path before).
+fn few_pieces_direct() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_FEW_PIECES_DIRECT")
+}
+
 /// Boxes of a usable structure start.
 pub(crate) struct StartBoxes {
     /// Readable piece boxes, in the start's order.
@@ -272,8 +281,17 @@ impl StartBoxes {
     /// A piece contains `p` (`in_piece`): outside the enclosing box no piece can; inside, only
     /// the pieces overlapping the column of `p` are tested (5 to 20 instead of hundreds).
     fn has_piece_at(&self, p: [i32; 3]) -> bool {
+        self.has_piece_at_with(p, few_pieces_direct())
+    }
+
+    /// `has_piece_at`; `direct`: a start of a few pieces (a witch hut) tests them all, without
+    /// building the column index (a table and its lists for every pass that meets the start).
+    fn has_piece_at_with(&self, p: [i32; 3], direct: bool) -> bool {
         if !inside(&self.full, p) {
             return false;
+        }
+        if direct && self.pieces.len() <= FEW_PIECES {
+            return self.pieces.iter().any(|b| inside(b, p));
         }
         let index = self.by_column.get_or_init(|| self.group_by_column());
         let hit = |i: &u32| inside(&self.pieces[*i as usize], p);
@@ -357,5 +375,39 @@ mod tests {
         let k = (i64::from(-5i32) & 0xFFFF_FFFF) | (i64::from(7i32) << 32);
         assert_eq!(unpack_chunk(k), (-5, 7));
         assert_eq!(fortress_enemies().len(), 5);
+    }
+
+    fn start_of(pieces: Vec<Bb>) -> StartBoxes {
+        let full = full_box(&pieces, false);
+        StartBoxes { pieces, full, adapts_terrain: false, by_column: std::cell::OnceCell::new() }
+    }
+
+    /// A start of a few pieces is searched box by box, without its column index, and answers
+    /// like the index for every block around it; a larger start still builds the index.
+    #[test]
+    fn few_pieces_are_searched_without_the_column_index() {
+        // A hut-like start (3 pieces over 2 chunk columns) and a fortress-like one (40 pieces).
+        let hut = start_of(vec![[3, 62, 5, 9, 70, 11], [10, 62, 5, 20, 66, 9], [14, 60, 12, 17, 64, 30]]);
+        let mut rows = Vec::new();
+        for i in 0..40 {
+            let (x, z) = (i % 8 * 11 - 30, i / 8 * 13 - 20);
+            rows.push([x, 40 + i % 5, z, x + 6 + i % 4, 48 + i % 7, z + 3 + i % 6]);
+        }
+        let fortress = start_of(rows);
+        for start in [&hut, &fortress] {
+            let b = start.full;
+            for x in b[0] - 2..=b[3] + 2 {
+                for y in b[1] - 1..=b[4] + 1 {
+                    for z in b[2] - 2..=b[5] + 2 {
+                        let p = [x, y, z];
+                        assert_eq!(start.has_piece_at_with(p, true), start.has_piece_at_with(p, false), "{p:?}");
+                    }
+                }
+            }
+        }
+        let hut = start_of(hut.pieces.clone());
+        assert!(hut.has_piece_at_with([4, 63, 6], true), "a block of the first piece");
+        assert!(hut.by_column.get().is_none(), "index built for a start of {} pieces", hut.pieces.len());
+        assert!(fortress.by_column.get().is_some(), "a start of 40 pieces keeps its index");
     }
 }
