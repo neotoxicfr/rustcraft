@@ -551,7 +551,13 @@ impl<'a> Region<'a> {
         let b = self.b;
         let c = &mut *self.chunks[i];
         let idx = c.index(x, y, z);
+        let old = c.blocks[idx];
         c.blocks[idx] = s;
+        // A block entity goes with its block, as in the game: the data noted for it is dropped
+        // once a state without one replaces it (kept when another state with one does).
+        if b.facts(old).block_entity && !b.facts(s).block_entity {
+            c.be_data.retain(|(q, _)| *q != [x, y, z]);
+        }
         // Final maps.
         let col = ((x & 15) + 16 * (z & 15)) as usize;
         let bits = b.facts(s).hm;
@@ -902,7 +908,9 @@ pub fn post_process_full_lit(
     let marks = std::mem::take(&mut c.post_process);
     let top = c.min_y + c.height;
     let occupy = |s: State| b.block(s) == bubble || (b.water_source(s) && b.block(s) == b.k.water);
-    let mut removed = false;
+    // A change of what the final maps count (mushroom or torch turned into air): maps re-primed at
+    // the end, as the game's writes into the full chunk keep them up to date.
+    let mut maps_stale = false;
     for p in &marks {
         let (x, z) = (p[0] & 15, p[2] & 15);
         let mut y = p[1];
@@ -924,7 +932,7 @@ pub fn post_process_full_lit(
                 if !lifted && (light(*p) >= 13 || !b.solid_render(below)) {
                     let i = c.index(x, y, z);
                     c.blocks[i] = b.default_state(b.k.air);
-                    removed = true;
+                    maps_stale = true;
                 }
                 continue;
             }
@@ -932,6 +940,7 @@ pub fn post_process_full_lit(
             if ns != s {
                 let i = c.index(x, y, z);
                 c.blocks[i] = ns;
+                maps_stale |= b.facts(ns).hm != b.facts(s).hm;
             }
             continue;
         }
@@ -954,7 +963,7 @@ pub fn post_process_full_lit(
             y += 1;
         }
     }
-    if removed {
+    if maps_stale {
         c.prime_final_heightmaps(b);
     }
     c.post_process = marks;
@@ -979,7 +988,60 @@ pub fn offset(p: [i32; 3], dx: i32, dy: i32, dz: i32) -> [i32; 3] {
 
 #[cfg(test)]
 mod tests {
-    use super::{DecoChunk, Hm};
+    use super::{BeData, DecoChunk, Hm, Region, post_process_full};
+
+    /// A block entity goes with its block, as in the game: the data noted for a chest stays while
+    /// another state with a block entity replaces it (only a property changed), and is dropped
+    /// once a state without one does, so a later chest placed there without data gets none.
+    #[test]
+    fn block_entity_data_leaves_with_its_block() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let chest = |facing: &str| b.state_from_str(&format!("minecraft:chest[facing={facing}]")).expect("chest");
+        let air = b.default_state(b.k.air);
+        let mut chunks: Vec<DecoChunk> = (0..9).map(|k| DecoChunk::new(k % 3 - 1, k / 3 - 1, -64, 384)).collect();
+        let arr: [&mut DecoChunk; 9] = {
+            let mut it = chunks.iter_mut();
+            std::array::from_fn(|_| it.next().unwrap())
+        };
+        let mut r = Region::new(arr, b, 63, 1);
+        let p = [5, 70, 9];
+        let noted = |r: &Region| r.chunks[4].be_data.iter().filter(|(q, _)| *q == p).count();
+        r.set_p(p, chest("north"), 2);
+        r.note_block_entity(p, BeData::Loot { table: "minecraft:chests/simple_dungeon", seed: 7 });
+        r.set_p(p, chest("east"), 2);
+        assert_eq!(noted(&r), 1, "property change: the data stays");
+        r.set_p(p, air, 2);
+        assert_eq!(noted(&r), 0, "replaced by air: the data goes");
+        r.set_p(p, chest("north"), 2);
+        assert_eq!(noted(&r), 0, "new chest without data");
+    }
+
+    /// Post-processing that turns a torch left without support into air lowers the final maps that
+    /// counted it, like the game's write into the full chunk (the generation maps stay).
+    #[test]
+    fn post_processing_removal_lowers_the_final_maps() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let air = b.default_state(b.k.air);
+        let stone = b.state_from_str("minecraft:stone").expect("stone");
+        let torch = b.state_from_str("minecraft:torch").expect("torch");
+        let mut c = DecoChunk::new(0, 0, -64, 384);
+        c.blocks.fill(air);
+        let (i_stone, i_torch) = (c.index(5, 60, 9), c.index(5, 70, 9));
+        c.blocks[i_stone] = stone;
+        c.blocks[i_torch] = torch;
+        c.prime_final_heightmaps(b);
+        let col = 5 + 16 * 9;
+        c.heights[Hm::WorldSurfaceWg as usize][col] = 71;
+        assert_eq!(c.heights[Hm::WorldSurface as usize][col], 71, "the torch counts before");
+        c.post_process.push([5, 70, 9]);
+        post_process_full(&mut c, b, &|_| air);
+        assert_eq!(c.blocks[i_torch], air, "torch without support removed");
+        assert_eq!(c.heights[Hm::WorldSurface as usize][col], 61, "world surface back on the stone");
+        assert_eq!(c.heights[Hm::MotionBlocking as usize][col], 61, "motion blocking unchanged");
+        assert_eq!(c.heights[Hm::WorldSurfaceWg as usize][col], 71, "generation map left as is");
+    }
 
     /// The one-walk priming skips every slice above the highest one that holds anything but plain
     /// air, and walks the rest without testing for air: both are only right if no height map
