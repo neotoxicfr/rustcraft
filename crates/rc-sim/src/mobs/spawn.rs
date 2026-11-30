@@ -239,6 +239,59 @@ pub struct CustomSpawners {
     pub blocks: super::trial::SpawnerBlocks,
     /// Reason of the spawn rules being evaluated (spawners).
     pub rule_reason: Option<Reason>,
+    /// Monster darkness rule of each dimension that asked for it, by dimension name (read once
+    /// from its dimension type, which a session never changes).
+    pub(crate) monster_light: Vec<(String, MonsterLight)>,
+}
+
+/// Monster darkness rule of a dimension type: the block light above which no monster spawns
+/// (15: none) and the brightness a spawn point may reach. Surface: 0 and a draw from 0 to 7;
+/// Nether: 15 and 7, no draw; End: 0 and 15, no draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MonsterLight {
+    block_limit: i32,
+    level: LightLevel,
+}
+
+/// The brightness bound: a fixed value, or drawn between two inclusive bounds (one draw of the
+/// world's random source, equal bounds included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LightLevel {
+    Fixed(i32),
+    Uniform(i32, i32),
+}
+
+impl MonsterLight {
+    /// The surface's rule, also kept for a dimension type that cannot be read and for a level
+    /// given by another kind of integer provider (the game's dimension types use none).
+    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: LightLevel::Uniform(0, 7) };
+
+    fn of(def: Option<&serde_json::Value>) -> MonsterLight {
+        let Some(def) = def else { return Self::SURFACE };
+        let int = |v: &serde_json::Value| v.as_i64().map(|v| v as i32);
+        let level = &def["monster_spawn_light_level"];
+        let kind = level["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
+        let level = match (int(level), kind) {
+            (Some(v), _) => Some(LightLevel::Fixed(v)),
+            (None, Some("constant")) => int(&level["value"]).map(LightLevel::Fixed),
+            (None, Some("uniform")) => {
+                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| LightLevel::Uniform(a, b))
+            }
+            _ => None,
+        };
+        MonsterLight {
+            block_limit: int(&def["monster_spawn_block_light_limit"]).unwrap_or(Self::SURFACE.block_limit),
+            level: level.unwrap_or(Self::SURFACE.level),
+        }
+    }
+
+    /// The brightness bound for one spawn test.
+    fn draw_level(self, rng: &mut JRand) -> i32 {
+        match self.level {
+            LightLevel::Fixed(v) => v,
+            LightLevel::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
+        }
+    }
 }
 
 impl Server {
@@ -2458,8 +2511,9 @@ impl Server {
         }
     }
 
-    /// The spawn brightness test (pillager: block light at most 8).
-    fn monster_dark_enough(&mut self, kind: Kind, p: [i32; 3]) -> bool {
+    /// The spawn brightness test (pillager: block light at most 8), with the darkness rule of
+    /// the dimension's type.
+    pub(super) fn monster_dark_enough(&mut self, kind: Kind, p: [i32; 3]) -> bool {
         if kind == Kind::Pillager {
             return self.light(p).1 <= 8;
         }
@@ -2467,8 +2521,9 @@ impl Server {
         if i32::from(sky) > self.mobs.rng.next_int_bound(32) {
             return false;
         }
-        // Light limit block (0 at the surface), tested before the brightness draw.
-        if i32::from(block) > 0 {
+        let rule = self.monster_light();
+        // Block light limit (0 at the surface, 15: none), tested before the brightness draw.
+        if rule.block_limit < 15 && i32::from(block) > rule.block_limit {
             return false;
         }
         // Thunderstorm (effective thunderstorm above 0.9): sky light reduced by 10.
@@ -2478,8 +2533,18 @@ impl Server {
         } else {
             self.mob_brightness(p)
         };
-        let limit = self.mobs.rng.next_int_bound(8);
-        raw <= limit
+        raw <= rule.draw_level(&mut self.mobs.rng)
+    }
+
+    /// The monster darkness rule of the dimension the server works in.
+    fn monster_light(&mut self) -> MonsterLight {
+        let known = &self.mobs.spawners.monster_light;
+        if let Some((_, rule)) = known.iter().find(|(dim, _)| *dim == self.dim.name) {
+            return *rule;
+        }
+        let rule = MonsterLight::of(self.dim_type_json(&self.dim.name).as_deref());
+        self.mobs.spawners.monster_light.push((self.dim.name.clone(), rule));
+        rule
     }
 
     /// Last mob and last player who hurt the player (each forgotten after 100 ticks), player's clock.

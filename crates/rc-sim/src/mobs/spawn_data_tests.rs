@@ -148,3 +148,28 @@ fn no_despawn_from_a_player_standing_in_another_world() {
     assert_eq!(distance, None, "the player measured from the Nether");
     assert!(!despawned, "skeleton despawned with no player in its world");
 }
+
+/// The monster darkness test reads its dimension type: the surface draws the brightness bound
+/// (0 to 7) after the sky test, the Nether (bound 7) and the End (bound 15) draw nothing more.
+#[test]
+fn monster_darkness_follows_the_dimension_type() {
+    let Some((mut s, _dir)) = crate::portal_tests::open_new_world("monster-darkness-by-dimension", 1) else { return };
+    // Unloaded chunk: full sky light on the surface, none elsewhere; a seed whose first draw
+    // passes the sky test on the surface.
+    let seed = (0..).find(|&seed| JRand::new(seed).next_int_bound(32) >= 15).expect("seed");
+    let p = [100_000, 64, 100_000];
+    for (dim, draws_the_bound) in
+        [("minecraft:overworld", true), ("minecraft:the_nether", false), ("minecraft:the_end", false)]
+    {
+        s.in_world(dim, |s| {
+            s.mobs.rng = JRand::new(seed);
+            let _ = s.monster_dark_enough(Kind::Zombie, p);
+            let mut expected = JRand::new(seed);
+            expected.next_int_bound(32);
+            if draws_the_bound {
+                expected.next_int_bound(8);
+            }
+            assert_eq!(s.mobs.rng.next_long(), expected.next_long(), "{dim}: draws of the darkness test");
+        });
+    }
+}
