@@ -296,36 +296,53 @@ impl SoundTable {
         out
     }
 
-    /// Weight of a variant: its own, or the sum of the targeted event for a redirect.
-    fn weight(&self, v: &Variant, depth: u32) -> u32 {
+    /// Weight of a variant: its own, or the sum of the targeted event for a redirect. `memo`:
+    /// weights of the events already summed during this draw, by (event, depth): cycles and wide
+    /// redirects are summed once per depth instead of once per path.
+    fn weight<'a>(&'a self, v: &'a Variant, depth: u32, memo: &mut HashMap<(&'a str, u32), u32>) -> u32 {
         match &v.kind {
             VariantKind::File(_) => v.weight,
             VariantKind::Event(target) => {
                 if depth > 16 {
                     return 0;
                 }
-                self.events.get(target).map_or(0, |e| e.variants.iter().map(|w| self.weight(w, depth + 1)).sum())
+                let key = (target.as_str(), depth + 1);
+                if let Some(&w) = memo.get(&key) {
+                    return w;
+                }
+                let w = self
+                    .events
+                    .get(target)
+                    .map_or(0, |e| e.variants.iter().map(|w| self.weight(w, depth + 1, memo)).sum());
+                memo.insert(key, w);
+                w
             }
         }
     }
 
     /// Draws a variant of event `id` (full) with `rng`. `None`: nothing to play.
     pub fn pick(&self, id: &str, rng: &mut JavaRandom) -> Option<Resolved> {
-        self.pick_depth(id, rng, 0)
+        self.pick_depth(id, rng, 0, &mut HashMap::new())
     }
 
-    fn pick_depth(&self, id: &str, rng: &mut JavaRandom, depth: u32) -> Option<Resolved> {
+    fn pick_depth<'a>(
+        &'a self,
+        id: &str,
+        rng: &mut JavaRandom,
+        depth: u32,
+        memo: &mut HashMap<(&'a str, u32), u32>,
+    ) -> Option<Resolved> {
         if depth > 16 {
             return None;
         }
         let ev = self.events.get(id)?;
-        let total: u32 = ev.variants.iter().map(|v| self.weight(v, depth)).sum();
+        let total: u32 = ev.variants.iter().map(|v| self.weight(v, depth, memo)).sum();
         if total == 0 {
             return None;
         }
         let mut i = rng.next_int_bounded(total.min(i32::MAX as u32) as i32);
         for v in &ev.variants {
-            i -= self.weight(v, depth) as i32;
+            i -= self.weight(v, depth, memo) as i32;
             if i < 0 {
                 return match &v.kind {
                     VariantKind::File(path) => Some(Resolved {
@@ -337,7 +354,7 @@ impl SoundTable {
                         attenuation_distance: v.attenuation_distance,
                     }),
                     VariantKind::Event(target) => {
-                        let mut r = self.pick_depth(target, rng, depth + 1)?;
+                        let mut r = self.pick_depth(target, rng, depth + 1, memo)?;
                         r.volume *= v.volume;
                         r.pitch *= v.pitch;
                         r.stream |= v.stream;
@@ -394,60 +411,99 @@ impl SoundTable {
             }
             c.events[i].variants = variants;
         }
-        let n = c.events.len();
-        let (mut state, mut height) = (vec![0u8; n], vec![None; n]);
-        for e in 0..n {
-            Self::height(&c, e, &mut state, &mut height);
-        }
-        let mut total: Vec<Option<u32>> = vec![None; n];
+        let height = Self::heights(&c);
+        Self::totals(&mut c, &height);
         for (e, h) in height.into_iter().enumerate() {
-            if h.is_some() {
-                Self::total(&mut c, e, &mut total);
-            }
             c.events[e].height = h;
         }
         c
     }
 
-    /// Longest chain of redirects under `e`; `None` if a cycle is reachable.
-    fn height(c: &Compiled, e: usize, state: &mut [u8], out: &mut [Option<u32>]) -> Option<u32> {
-        match state[e] {
-            2 => return out[e],
-            1 => return None,
-            _ => {}
-        }
-        state[e] = 1;
-        let mut h = Some(0u32);
-        for v in &c.events[e].variants {
-            if let Target::Event(t) = v.target {
-                let ht = Self::height(c, t as usize, state, out);
-                h = h.zip(ht).map(|(a, b)| a.max(b.saturating_add(1)));
+    /// Longest chain of redirects under each event; `None` if a cycle is reachable. Depth-first
+    /// walk on an explicit stack: a pack's chain of redirects, however long, cannot exhaust the
+    /// thread's stack.
+    fn heights(c: &Compiled) -> Vec<Option<u32>> {
+        let n = c.events.len();
+        // 0: not reached, 1: on the current path, 2: done.
+        let (mut state, mut out) = (vec![0u8; n], vec![None; n]);
+        let join = |h: Option<u32>, below: Option<u32>| h.zip(below).map(|(a, b)| a.max(b.saturating_add(1)));
+        // (event, next variant to look at, height so far)
+        let mut stack: Vec<(usize, usize, Option<u32>)> = Vec::new();
+        for root in 0..n {
+            if state[root] != 0 {
+                continue;
+            }
+            state[root] = 1;
+            stack.push((root, 0, Some(0)));
+            while let Some(top) = stack.last_mut() {
+                let (e, k) = (top.0, top.1);
+                if k == c.events[e].variants.len() {
+                    let h = top.2;
+                    stack.pop();
+                    state[e] = 2;
+                    out[e] = h;
+                    if let Some(parent) = stack.last_mut() {
+                        parent.2 = join(parent.2, h);
+                    }
+                    continue;
+                }
+                top.1 += 1;
+                if let Target::Event(t) = c.events[e].variants[k].target {
+                    let t = t as usize;
+                    match state[t] {
+                        0 => {
+                            state[t] = 1;
+                            stack.push((t, 0, Some(0)));
+                        }
+                        // Back on the current path: a cycle.
+                        1 => top.2 = None,
+                        _ => top.2 = join(top.2, out[t]),
+                    }
+                }
             }
         }
-        state[e] = 2;
-        out[e] = h;
-        h
+        out
     }
 
-    /// Effective weights (without a depth bound) of an event with no reachable cycle. Sum
-    /// modulo 2³², like the original sum in the optimised version.
-    fn total(c: &mut Compiled, e: usize, memo: &mut [Option<u32>]) -> u32 {
-        if let Some(t) = memo[e] {
-            return t;
+    /// Effective weights (without a depth bound) of the events with no reachable cycle. Sum
+    /// modulo 2³², like the original sum in the optimised version. Explicit stack, like
+    /// [`heights`](Self::heights).
+    fn totals(c: &mut Compiled, height: &[Option<u32>]) {
+        let mut memo: Vec<Option<u32>> = vec![None; c.events.len()];
+        // (event, next variant to weigh)
+        let mut stack: Vec<(usize, usize)> = Vec::new();
+        for root in 0..c.events.len() {
+            if height[root].is_none() || memo[root].is_some() {
+                continue;
+            }
+            stack.push((root, 0));
+            while let Some(&(e, k)) = stack.last() {
+                if k == c.events[e].variants.len() {
+                    let sum = c.events[e].variants.iter().fold(0u32, |s, v| s.wrapping_add(v.eff));
+                    c.events[e].total = sum;
+                    memo[e] = Some(sum);
+                    stack.pop();
+                    continue;
+                }
+                let v = &c.events[e].variants[k];
+                let eff = match v.target {
+                    Target::File(_) => v.own,
+                    Target::Missing => 0,
+                    Target::Event(t) => match memo[t as usize] {
+                        Some(sum) => sum,
+                        // Summed first (no cycle under an event of known height).
+                        None => {
+                            stack.push((t as usize, 0));
+                            continue;
+                        }
+                    },
+                };
+                c.events[e].variants[k].eff = eff;
+                if let Some(top) = stack.last_mut() {
+                    top.1 += 1;
+                }
+            }
         }
-        let mut sum = 0u32;
-        for k in 0..c.events[e].variants.len() {
-            let eff = match c.events[e].variants[k].target {
-                Target::File(_) => c.events[e].variants[k].own,
-                Target::Missing => 0,
-                Target::Event(t) => Self::total(c, t as usize, memo),
-            };
-            c.events[e].variants[k].eff = eff;
-            sum = sum.wrapping_add(eff);
-        }
-        c.events[e].total = sum;
-        memo[e] = Some(sum);
-        sum
     }
 
     /// Index of event `id` (default namespace `minecraft`), without allocation.
@@ -508,7 +564,9 @@ impl SoundTable {
     /// Same draw as [`pick`](Self::pick) (same generator calls, same variant), without
     /// allocation: weights precomputed as long as the bounded depth cannot change them.
     pub fn pick_index(&self, e: u32, rng: &mut JavaRandom) -> Option<Pick> {
-        Self::cpick(self.compiled(), e, rng, 0)
+        // The memo only fills (and allocates) for an event too deep or cyclic for the precomputed
+        // weights.
+        Self::cpick(self.compiled(), e, rng, 0, &mut HashMap::new())
     }
 
     /// [`pick_index`](Self::pick_index) of event `id` (default namespace `minecraft`).
@@ -516,8 +574,9 @@ impl SoundTable {
         self.pick_index(self.event_index(id)?, rng)
     }
 
-    /// Weight of a variant at depth `depth`, computed like [`weight`](Self::weight).
-    fn cweight(c: &Compiled, v: &CVariant, depth: u32) -> u32 {
+    /// Weight of a variant at depth `depth`, computed like [`weight`](Self::weight) (same memo,
+    /// by event index).
+    fn cweight(c: &Compiled, v: &CVariant, depth: u32, memo: &mut HashMap<(u32, u32), u32>) -> u32 {
         match v.target {
             Target::File(_) => v.own,
             Target::Missing => 0,
@@ -525,12 +584,17 @@ impl SoundTable {
                 if depth > MAX_DEPTH {
                     return 0;
                 }
-                c.events[t as usize].variants.iter().map(|w| Self::cweight(c, w, depth + 1)).sum()
+                if let Some(&w) = memo.get(&(t, depth + 1)) {
+                    return w;
+                }
+                let w = c.events[t as usize].variants.iter().map(|w| Self::cweight(c, w, depth + 1, memo)).sum();
+                memo.insert((t, depth + 1), w);
+                w
             }
         }
     }
 
-    fn cpick(c: &Compiled, e: u32, rng: &mut JavaRandom, depth: u32) -> Option<Pick> {
+    fn cpick(c: &Compiled, e: u32, rng: &mut JavaRandom, depth: u32, memo: &mut HashMap<(u32, u32), u32>) -> Option<Pick> {
         if depth > MAX_DEPTH {
             return None;
         }
@@ -538,8 +602,8 @@ impl SoundTable {
         // The deepest redirect under `e` is weighed at depth `depth + h - 1`: as long as
         // it does not exceed the bound, the weights are the unbounded, precomputed ones.
         let fast = ev.height.is_some_and(|h| depth.saturating_add(h) <= MAX_DEPTH + 1);
-        let w = |v: &CVariant| if fast { v.eff } else { Self::cweight(c, v, depth) };
-        let total: u32 = if fast { ev.total } else { ev.variants.iter().map(w).sum() };
+        let mut w = |v: &CVariant| if fast { v.eff } else { Self::cweight(c, v, depth, memo) };
+        let total: u32 = if fast { ev.total } else { ev.variants.iter().map(&mut w).sum() };
         if total == 0 {
             return None;
         }
@@ -557,7 +621,7 @@ impl SoundTable {
                         attenuation_distance: v.attenuation_distance,
                     }),
                     Target::Event(t) => {
-                        let mut r = Self::cpick(c, t, rng, depth + 1)?;
+                        let mut r = Self::cpick(c, t, rng, depth + 1, memo)?;
                         r.volume *= v.volume;
                         r.pitch *= v.pitch;
                         r.stream |= v.stream;
@@ -777,6 +841,82 @@ mod tests {
 
     const SYNTH_PRINT: u64 = 0xea4c_8ae8_3293_7e74;
     const SYNTH_PICKED: usize = 265_243;
+
+    /// Table of `n` events `name0` … built from `sounds(k)`, files a to d listed.
+    fn generated(n: usize, sounds: impl Fn(usize) -> Value) -> SoundTable {
+        let mut o = serde_json::Map::new();
+        for k in 0..n {
+            o.insert(format!("e{k}"), serde_json::json!({ "sounds": sounds(k) }));
+        }
+        let oggs: HashSet<String> =
+            ["a", "b", "c", "d"].iter().map(|n| format!("assets/minecraft/sounds/{n}.ogg")).collect();
+        let mut t = SoundTable::default();
+        t.merge("minecraft", &Value::Object(o), &oggs);
+        t
+    }
+
+    /// A pack's chain of 100,000 redirects compiles on a small stack (the walk used to recurse
+    /// once per link); draws past the depth bound find nothing, those within it the file.
+    #[test]
+    fn long_redirect_chain_compiles_without_recursion() {
+        const N: usize = 100_000;
+        let worker = std::thread::Builder::new().stack_size(256 << 10).spawn(|| {
+            let t = generated(N, |k| {
+                if k + 1 < N {
+                    serde_json::json!([{ "name": format!("e{}", k + 1), "type": "event" }])
+                } else {
+                    serde_json::json!(["a"])
+                }
+            });
+            t.prepare();
+            let mut out = Vec::new();
+            for id in ["minecraft:e0", "minecraft:e99990", "minecraft:e99999"] {
+                let (mut a, mut b) = (JavaRandom::new(5), JavaRandom::new(5));
+                let old = t.pick(id, &mut a).map(|r| r.path);
+                let new = t.pick_fast(id, &mut b).map(|p| t.file_path(p.file).to_string());
+                assert_eq!(old, new, "{id}");
+                out.push(new);
+            }
+            out
+        });
+        let got = worker.expect("thread started").join().expect("compiled without overflowing the stack");
+        let a = Some("assets/minecraft/sounds/a.ogg".to_owned());
+        assert_eq!(got, [None, a.clone(), a]);
+    }
+
+    /// Events of 10 redirects each, to themselves or down a chain deeper than the bound: the
+    /// bounded weights are summed once per (event, depth), not once per path (10^17 paths),
+    /// and both draws agree (`e30`: a file beside the deep chain, drawn by the bounded weights;
+    /// `e20`: within the bound, precomputed weights).
+    #[test]
+    fn wide_redirects_draw_in_bounded_time() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let redirects = |to: String| serde_json::json!(vec![serde_json::json!({ "name": to, "type": "event" }); 10]);
+            let looped = generated(1, |_| redirects("e0".into()));
+            let deep = generated(31, |k| match k {
+                30 => serde_json::json!(["c", { "name": "e0", "type": "event" }]),
+                29 => serde_json::json!(["b"]),
+                _ => redirects(format!("e{}", k + 1)),
+            });
+            let mut seen = Vec::new();
+            for (t, id) in
+                [(&looped, "minecraft:e0"), (&deep, "minecraft:e0"), (&deep, "minecraft:e20"), (&deep, "minecraft:e30")]
+            {
+                let (mut a, mut b) = (JavaRandom::new(9), JavaRandom::new(9));
+                let old = t.pick(id, &mut a).map(|r| r.path);
+                let new = t.pick_fast(id, &mut b).map(|p| t.file_path(p.file).to_string());
+                assert_eq!(old, new, "{id}");
+                assert_eq!(a.next_int(), b.next_int(), "generator after the draw of {id}");
+                seen.push(new);
+            }
+            let _ = tx.send(seen);
+        });
+        // Anti-hang guard only: the draws take microseconds.
+        let seen = rx.recv_timeout(std::time::Duration::from_secs(120)).expect("draws still running after 120 s");
+        let file = |n: &str| Some(format!("assets/minecraft/sounds/{n}.ogg"));
+        assert_eq!(seen, [None, None, file("b"), file("c")]);
+    }
 
     /// 26.3 game resources, `None` (test skipped with a message) without an installation.
     fn vanilla_assets() -> Option<rc_assets::Assets> {
