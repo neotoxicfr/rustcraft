@@ -496,13 +496,15 @@ fn trace(p: &Proj) {
     }
 }
 
-/// Rotation interpolation of a projectile.
+/// Rotation interpolation of a projectile. The turns are taken off one at a time, as in the game
+/// (same rounding); an angle so large that a turn no longer changes it (a saved or summoned
+/// rotation of the order of 1e10) stops there, where the game's loop never ends.
 pub(crate) fn lerp_rotation(old: f32, new: f32) -> f32 {
     let mut o = old;
-    while new - o < -180.0 {
+    while new - o < -180.0 && o - 360.0 != o {
         o -= 360.0;
     }
-    while new - o >= 180.0 {
+    while new - o >= 180.0 && o + 360.0 != o {
         o += 360.0;
     }
     o + 0.2 * (new - o)
