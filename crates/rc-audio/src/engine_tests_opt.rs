@@ -256,6 +256,12 @@ fn fake(delay: u64, hold: bool, fail: bool, marker: Arc<()>) -> Opener {
             drop(marker);
             return Err(Error("simulated opening refused".into()));
         }
+        if !hold {
+            // Sabotage: the stream is released before it ever runs, so the mixer cannot render a
+            // queued sound whatever the scheduling of the threads.
+            drop((m, marker));
+            return Ok((Box::new(()), 44_100, "fake".into(), Steps::default()));
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let s = stop.clone();
         let handle = std::thread::spawn(move || {
@@ -265,13 +271,7 @@ fn fake(delay: u64, hold: bool, fail: bool, marker: Arc<()>) -> Opener {
                 std::thread::sleep(Duration::from_millis(1));
             }
         });
-        let dev = FakeDevice { stop, handle: Some(handle), _marker: marker };
-        let stream: Box<dyn std::any::Any> = if hold {
-            Box::new(dev)
-        } else {
-            drop(dev);
-            Box::new(())
-        };
+        let stream: Box<dyn std::any::Any> = Box::new(FakeDevice { stop, handle: Some(handle), _marker: marker });
         Ok((stream, 44_100, "fake".into(), Steps::default()))
     })
 }
@@ -477,6 +477,58 @@ fn reopen_without_outbox_releases_old_output_when_stop_lost() {
 fn check_counts(e: &AudioEngine) {
     let n = e.instances.values().filter(|i| i.stream).count();
     assert_eq!(e.counts, [e.instances.len() - n, n], "reserve counters");
+}
+
+/// Normal reserve full (246 loops and one repeated sound): each repeat takes the place of its
+/// own finished instance instead of being refused by it, and a new sound is still refused.
+#[test]
+fn repeat_replaces_its_finished_instance_in_a_full_reserve() {
+    for (opt, name) in [(Opt::NEW, "repeat-full-new"), (Opt { ids: false, ..Opt::NEW }, "repeat-full-old")] {
+        let (mut e, mut m) = headless(opt, name);
+        let r = e.play_request(SoundRequest::new("test.mono", Category::Neutral).seed(Some(1)).looping(1)).expect("repeated sound");
+        for i in 0..e.max_normal - 1 {
+            e.play_request(loop_at([i as f64, 64.0, 0.0], i as i64)).expect("loop");
+        }
+        assert!(e.play_request(mono_at([0.0; 3], 2)).is_none(), "{name}: reserve not full");
+        let mut out = vec![0.0f32; 2 * 480];
+        let mut repeats = 0;
+        for t in 0..19 {
+            let before = e.instances[&r.0].start_tick;
+            for _ in 0..5 {
+                m.process(&mut out);
+            }
+            e.tick();
+            check_counts(&e);
+            assert!(e.is_playing(r), "{name}: repeat lost at tick {t}");
+            repeats += usize::from(e.instances[&r.0].start_tick != before);
+        }
+        assert!(repeats >= 2, "{name}: {repeats} repeats, the sound never ended: empty proof");
+        assert!(e.play_request(mono_at([0.0; 3], 3)).is_none(), "{name}: new sound accepted by a full reserve");
+    }
+}
+
+/// Singleplayer pause: a music track that ends releases its channel at once (the music manager
+/// then sees it gone), without the counter or the deferred queue moving; other ended sounds keep
+/// theirs until the game resumes.
+#[test]
+fn paused_tick_releases_ended_music() {
+    let (mut e, mut m) = headless(Opt::NEW, "paused-music");
+    let music = e.play_request(SoundRequest::new("test.mono", Category::Music).seed(Some(1))).expect("music");
+    let click = e.play_request(SoundRequest::new("test.mono", Category::Ui).seed(Some(2))).expect("click");
+    let later = e.play_request(mono_at([0.0; 3], 3).delay(1)).expect("deferred");
+    e.pause_all_except(&[Category::Music, Category::Ui]);
+    let ticks = e.ticks;
+    let mut out = vec![0.0f32; 2 * 480];
+    for _ in 0..40 {
+        m.process(&mut out);
+        e.tick_paused();
+    }
+    assert!(!e.is_playing(music) && !e.is_playing(click), "sounds not played to the end");
+    assert!(!e.is_active(music), "ended music still holds its channel during the pause");
+    assert!(e.is_active(click), "ended interface sound released during the pause");
+    assert_eq!(e.ticks, ticks, "counter moved during the pause");
+    assert!(e.is_active(later) && !e.instances.contains_key(&later.0), "deferred sound started during the pause");
+    check_counts(&e);
 }
 
 /// Mixed scenario: direct launches and requests (loops, repeated with delay, deferred),
