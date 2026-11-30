@@ -76,7 +76,7 @@ Exact effects:
      smoothing). The local player, other players and players' mounts continue
      normally (player physics intact, they can walk, fly);
    - if the camera follows a frozen entity, its tick fraction is also 1.0;
-   - stopped: animated textures, random block effects (`animateTick`), particle engine,
+   - stopped: animated textures, random block effects, particle engine,
      block entities, world border, advance of world clocks, weather effects, clearing
      of mining cracks, boss darkening, item activation (totem), minecart rolling sound,
      compass oscillation;
