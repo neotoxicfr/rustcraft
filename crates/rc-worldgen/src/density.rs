@@ -771,7 +771,7 @@ fn each_child(f: &Df, v: &mut dyn FnMut(&DfRef) -> Result<(), Error>) -> Result<
         }
         Df::IntervalSelect { input, functions, .. } => {
             v(input)?;
-            functions.iter().try_for_each(|g| v(g))
+            functions.iter().try_for_each(&mut *v)
         }
         Df::Spline(s) => spline_each(s, v),
     }
