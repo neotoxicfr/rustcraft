@@ -796,9 +796,12 @@ impl App {
         }
     }
 
-    /// Closing without a disconnect screen (transfer, `exact.rs`).
+    /// Closing without a disconnect screen (transfer, `exact.rs`). A transfer before `Joined`
+    /// (configuration) also closes the connection screen of the closed connection, so that the
+    /// new connection opens its own over the same parent, like the game.
     pub(crate) fn disconnect_quietly(&mut self) {
         self.leave_world();
+        self.front.close_connecting();
     }
 
     /// Session closed and world reset (entities, sounds, screens): another server can
