@@ -134,7 +134,7 @@ impl KeptEntityIndex {
     /// before the first build (the build finds the slot in the lists), so nothing at all while
     /// the index is off (never built: the old path fills no table).
     pub(crate) fn placed(&self, id: i32, chunk: Chunk, k: usize) {
-        if true {
+        if self.built.get() {
             self.slots.borrow_mut().insert(id, (chunk, k as u32));
         }
     }

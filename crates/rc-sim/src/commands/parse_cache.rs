@@ -49,8 +49,8 @@ impl ParseCache {
         if self.recent_len >= GENERATION {
             // The dropped generation's tables, emptied, become the recent ones: their room is
             // kept, so texts moving up do not grow new tables at every rotation.
-            self.older = std::mem::take(&mut self.recent);
-
+            std::mem::swap(&mut self.older, &mut self.recent);
+            self.recent.iter_mut().for_each(HashMap::clear);
             self.recent_len = 0;
         }
         if self.recent[level].insert(text, parse).is_none() {

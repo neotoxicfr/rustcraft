@@ -145,7 +145,7 @@ impl Rd<'_> {
     }
 
     fn count(&mut self) -> Test {
-        Test::Count(self.value())
+        Test::Count(self.nbt().map(|n| count_bounds(&n)).unwrap_or(Value::Null))
     }
 
     fn term(&mut self) -> Term {
@@ -164,7 +164,7 @@ impl Rd<'_> {
         } else if self.eat('~') {
             if id == COUNT {
                 self.count()
-            } else if id == "old" {
+            } else if id == CUSTOM_DATA {
                 Test::Data(self.nbt().and_then(raw_compound))
             } else {
                 Test::Pred(id, self.value())
