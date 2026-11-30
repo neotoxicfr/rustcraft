@@ -18,6 +18,12 @@ pub(super) fn prep(
     items: &[(&str, i32)],
 ) -> std::path::PathBuf {
     let dir = fresh_copy(world, tag);
+    prep_in(&dir, game_type, difficulty, items);
+    dir
+}
+
+/// `prep` on the world folder `dir` itself.
+fn prep_in(dir: &std::path::Path, game_type: i32, difficulty: &str, items: &[(&str, i32)]) {
     let lp = dir.join("level.dat");
     let mut root = crate::nbtio::read_dat(&lp).unwrap();
     if let Some(d) = crate::nbtio::get_mut(&mut root, "Data") {
@@ -65,11 +71,36 @@ pub(super) fn prep(
         crate::nbtio::set(&mut pl, "abilities", ab);
         std::fs::write(&p, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).unwrap();
     }
-    dir
+}
+
+/// The folder next to `dir` whose name is `dir`'s followed by `suffix`.
+fn sibling(dir: &std::path::Path, suffix: &str) -> std::path::PathBuf {
+    let mut name = dir.file_name().expect("world folder name").to_os_string();
+    name.push(suffix);
+    dir.with_file_name(name)
+}
+
+/// Puts the world prepared in `staged` (next to `dir`, so on the same volume) in place of the
+/// world folder `dir`. The original is moved aside (`<dir>.src`) and deleted only once the new
+/// world holds its name; a failed move puts it back. A folder already at the aside name is never
+/// touched: refused.
+pub(super) fn replace_world(dir: &std::path::Path, staged: &std::path::Path) -> std::io::Result<()> {
+    let aside = sibling(dir, ".src");
+    if aside.exists() {
+        let text = format!("{} already exists: move it away first", aside.display());
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, text));
+    }
+    std::fs::rename(dir, &aside)?;
+    if let Err(e) = std::fs::rename(staged, dir) {
+        std::fs::rename(&aside, dir)?;
+        return Err(e);
+    }
+    std::fs::remove_dir_all(&aside)
 }
 
 /// Preparation of a demonstration world (`RUSTCRAFT_S4_PREP=<world folder>`,
-/// `RUSTCRAFT_S4_SCENARIO=eggs|fight`): eggs in the hotbar, mode and difficulty.
+/// `RUSTCRAFT_S4_SCENARIO=eggs|fight`): eggs in the hotbar, mode and difficulty. The world is
+/// prepared in a copy next to it (`<dir>.prep`, erased if anything fails), then takes its place.
 #[test]
 #[ignore]
 fn prep_mobs_world() {
@@ -77,9 +108,10 @@ fn prep_mobs_world() {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    let tmp = dir.with_extension("src");
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::rename(&dir, &tmp).unwrap();
+    let staged = sibling(&dir, ".prep");
+    assert!(!staged.exists(), "{} already exists: move it away first", staged.display());
+    let staged = rc_testdata::scratch(staged);
+    crate::tests::copy_dir(&dir, &staged);
     let (mode, items): (i32, Vec<(&str, i32)>) = match sc.as_str() {
         "mine" => (0, vec![("iron_pickaxe", 1), ("stone", 16)]),
         // F03: cubes placed in front of the player (screenshots).
@@ -113,13 +145,40 @@ fn prep_mobs_world() {
             ],
         ),
     };
-    let made = prep(&tmp, "s4prep", mode, "normal", &items);
+    prep_in(&staged, mode, "normal", &items);
     if sc.starts_with("cubes") {
-        cubes_scene(&made, &sc);
+        cubes_scene(&staged, &sc);
     }
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::rename(&made, &dir).unwrap();
+    replace_world(&dir, &staged).unwrap();
     eprintln!("world prepared: {}", dir.display());
+}
+
+/// The demonstration world takes the place of the original without ever losing it: a folder
+/// already at the aside name is refused and left as it was, a failed move puts the original
+/// back, a successful one leaves only the new world. Fails on the code before (the aside folder
+/// was deleted first, the original deleted before the move).
+#[test]
+fn replacing_a_world_never_loses_the_original() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-replace-world-{}", std::process::id())));
+    let write = |d: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(d).unwrap();
+        std::fs::write(d.join("level.dat"), text).unwrap();
+    };
+    let read = |d: &std::path::Path| std::fs::read_to_string(d.join("level.dat")).ok();
+    let dir = root.join("Demo");
+    let (aside, staged) = (sibling(&dir, ".src"), sibling(&dir, ".prep"));
+    write(&dir, "original");
+    write(&staged, "demo");
+    write(&aside, "another folder");
+    assert!(replace_world(&dir, &staged).is_err(), "replaced over an existing aside folder");
+    assert_eq!(read(&aside).as_deref(), Some("another folder"), "existing aside folder touched");
+    assert_eq!(read(&dir).as_deref(), Some("original"), "original lost on a refusal");
+    std::fs::remove_dir_all(&aside).unwrap();
+    assert!(replace_world(&dir, &root.join("missing")).is_err(), "nothing to move, yet replaced");
+    assert_eq!(read(&dir).as_deref(), Some("original"), "original lost on a failed move");
+    replace_world(&dir, &staged).unwrap();
+    assert_eq!(read(&dir).as_deref(), Some("demo"), "demonstration world not in place");
+    assert!(!aside.exists() && !staged.exists(), "folders left beside the world");
 }
 
 /// Player moved (files of all the players).
