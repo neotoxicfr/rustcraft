@@ -516,6 +516,12 @@ impl TranslucentSweep {
     ) -> usize {
         let n = self.translucent_columns.len();
         if camera.improved_transparency || n == 0 {
+            // Nothing is sorted under improved transparency, so the block the camera was in is
+            // forgotten: the first frame sorted again counts as a move, and the sections whose
+            // order follows the camera's block are sorted for where it is now.
+            if camera.improved_transparency {
+                self.camera_block = None;
+            }
             return 0;
         }
         let start = self.cursor % n;

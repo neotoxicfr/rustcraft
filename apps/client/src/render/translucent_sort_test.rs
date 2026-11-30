@@ -480,6 +480,48 @@ fn sweep_paths_resort_the_same_sections_frame_by_frame() {
     }
 }
 
+/// Improved transparency turned off after the camera moved by a block under it (same section), with
+/// no move since: the first frame sorted again writes what the same move writes without the option
+/// (the sections whose order follows the camera's block), with and without the skip. The old early
+/// return kept the order of the block before, and that frame wrote nothing.
+#[test]
+fn sorting_again_after_improved_transparency_counts_the_move_made_meanwhile() {
+    let mut s = 0x7a11_0e75u64;
+    let mut at = 0;
+    let specs: Vec<ColumnSpec> = (0..9)
+        .map(|i| {
+            let spec = column_spec(&mut s, (i % 3 - 1, i / 3 - 1), at);
+            at += spec.starts.last().unwrap();
+            spec
+        })
+        .collect();
+    let camera = |eye: [f64; 3], improved_transparency| SweepCamera {
+        eye,
+        min_y: -64,
+        column: (eye[0].floor() as i32 >> 4, eye[2].floor() as i32 >> 4),
+        improved_transparency,
+    };
+    let (before, after) = ([3.5f64, 70.2, -2.5], [4.5f64, 70.2, -2.5]);
+    for skip in [false, true] {
+        let settled = || {
+            let mut world = SweepWorld::new(sweep_paths(skip, true, true));
+            specs.iter().for_each(|spec| world.upload(spec));
+            for _ in 0..3 {
+                world.frame(camera(before, false));
+            }
+            world
+        };
+        let (expected, _) = settled().frame(camera(after, false));
+        assert!(!expected.is_empty(), "skip {skip}: the move re-sorts nothing, the case proves nothing");
+        let mut world = settled();
+        for _ in 0..3 {
+            world.frame(camera(after, true));
+        }
+        let (got, _) = world.frame(camera(after, false));
+        assert_eq!(got, expected, "skip {skip}: first frame sorted again after improved transparency");
+    }
+}
+
 /// Cost of the re-sort per frame for 200 and 2,000 translucent columns, camera still then walking,
 /// with 0 or 1 column uploaded per frame, by path (1 core: it runs on the main thread, a few µs):
 /// `cargo test --release -p rc-app translucent_sweep_cost -- --ignored --nocapture`.
