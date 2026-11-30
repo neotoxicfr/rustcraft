@@ -224,6 +224,8 @@ pub struct EnvState {
     flicker: rc_env::Flicker,
     /// Lightmap to recompute (once per tick, at the first frame that follows).
     lightmap_dirty: bool,
+    /// Last lightmap computed (16 × 16 RGBA8), its buffer reused.
+    lightmap_rgba: Vec<u8>,
     /// Combined flags of the boss bars (1 dark sky, 2 music, 4 fog), set at
     /// every tick before `tick`.
     pub boss_flags: u8,
@@ -485,7 +487,9 @@ impl EnvState {
             self.flash.tick(t);
         }
         let plains = self.plains;
-        let weights = rc_env::biome_weights(self.cam, |x, y, z| w.biome(x, y, z, plains));
+        // The list of the previous tick is refilled (its capacity kept, no allocation per tick).
+        let mut weights = std::mem::take(&mut self.probe.weights);
+        rc_env::biome_weights_into(self.cam, |x, y, z| w.biome(x, y, z, plains), &mut weights);
         self.probe.tick(weights);
     }
 
@@ -534,8 +538,9 @@ impl EnvState {
         self.ambient_light + (1.0 - self.ambient_light) * curved
     }
 
-    /// Lightmap to send to the GPU if a tick has passed since the last one (`lighting.md` § 4).
-    pub fn lightmap(&mut self, pt: f32) -> Option<Vec<u8>> {
+    /// Lightmap to send to the GPU if a tick has passed since the last one (`lighting.md` § 4),
+    /// written into a buffer kept from tick to tick.
+    pub fn lightmap(&mut self, pt: f32) -> Option<&[u8]> {
         if !self.lightmap_dirty {
             return None;
         }
@@ -561,7 +566,8 @@ impl EnvState {
             boss_darken: self.boss_dark.0 + pt * (self.boss_dark.1 - self.boss_dark.0),
             darkness: self.darkness.1,
         };
-        Some(rc_env::lightmap(&input))
+        rc_env::lightmap_into(&input, &mut self.lightmap_rgba);
+        Some(&self.lightmap_rgba)
     }
 
     /// Fluid or block in the camera (spec § 5.1): water at the eye, then lava or powder snow
@@ -723,3 +729,28 @@ mod end_flash_tests;
 
 #[cfg(test)]
 mod world_read_tests;
+
+#[cfg(test)]
+mod buffer_tests {
+    use super::*;
+
+    /// Biome weights and lightmap of successive ticks: written into the buffers of the previous
+    /// tick (same address: no allocation per tick), with the same values.
+    #[test]
+    fn tick_buffers_are_reused() {
+        let grid = ChunkGrid::new(16);
+        let w = WorldView { grid: &grid, min_y: -64, height: 384 };
+        let mut e = EnvState::default();
+        e.tick(&w, false);
+        let (weights, at) = (e.probe.weights.clone(), e.probe.weights.as_ptr());
+        assert!(weights.len() == 1 && weights[0].0 == 0, "absent columns: plains alone");
+        let first = e.lightmap(0.0).expect("lightmap due after a tick").to_vec();
+        let lightmap_at = e.lightmap_rgba.as_ptr();
+        assert!(e.lightmap(0.0).is_none(), "once per tick");
+        e.tick(&w, false);
+        assert_eq!((e.probe.weights.as_ptr(), &e.probe.weights), (at, &weights));
+        let second = e.lightmap(0.0).expect("lightmap due after a tick");
+        assert_eq!((second.as_ptr(), second.len()), (lightmap_at, 16 * 16 * 4));
+        assert_eq!(first.len(), 16 * 16 * 4);
+    }
+}

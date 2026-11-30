@@ -828,12 +828,19 @@ impl Env {
 /// Biome weights around a position (spec § 4.1): 6×6×6 kernel on the quarter grid,
 /// accumulated per biome in order of first appearance. `biome_at(qx, qy, qz)`: biome at the quarter.
 pub fn biome_weights(pos: [f64; 3], biome_at: impl Fn(i32, i32, i32) -> u32) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    biome_weights_into(pos, biome_at, &mut out);
+    out
+}
+
+/// [`biome_weights`] written into `out` (emptied first), whose capacity is reused from tick to tick.
+pub fn biome_weights_into(pos: [f64; 3], biome_at: impl Fn(i32, i32, i32) -> u32, out: &mut Vec<(u32, f32)>) {
     let q = pos.map(|p| p / 4.0 - 0.5);
     let i = q.map(|v| v.floor() as i32);
     let f: [f32; 3] = std::array::from_fn(|a| (q[a] - f64::from(i[a])) as f32);
     const K: [f32; 7] = [0.0, 1.0, 4.0, 6.0, 4.0, 1.0, 0.0];
     let w = |k: usize, f: f32| lerp(f, K[k + 1], K[k]);
-    let mut out: Vec<(u32, f32)> = Vec::new();
+    out.clear();
     for z in 0..6 {
         for x in 0..6 {
             for y in 0..6 {
@@ -846,7 +853,6 @@ pub fn biome_weights(pos: [f64; 3], biome_at: impl Fn(i32, i32, i32) -> u32) -> 
             }
         }
     }
-    out
 }
 
 /// Smoothing of attributes read by the camera (spec § 4.3): value of the previous tick and of this
@@ -1169,8 +1175,15 @@ pub struct LightmapInput {
 
 /// 16 × 16 RGBA8 lightmap: column = block level, row = sky level (§ 4.2).
 pub fn lightmap(i: &LightmapInput) -> Vec<u8> {
-    let curve = |l: f32| l / (4.0 - 3.0 * l);
     let mut out = Vec::with_capacity(16 * 16 * 4);
+    lightmap_into(i, &mut out);
+    out
+}
+
+/// [`lightmap`] written into `out` (emptied first), whose capacity is reused from tick to tick.
+pub fn lightmap_into(i: &LightmapInput, out: &mut Vec<u8>) {
+    let curve = |l: f32| l / (4.0 - 3.0 * l);
+    out.clear();
     for sky in 0..16 {
         for block in 0..16 {
             let (b, s) = (block as f32 / 15.0, sky as f32 / 15.0);
@@ -1196,7 +1209,6 @@ pub fn lightmap(i: &LightmapInput) -> Vec<u8> {
             out.push(255);
         }
     }
-    out
 }
 
 /// Flicker of block light (§ 4.3), advanced at each tick.
@@ -1305,6 +1317,10 @@ mod tests {
         let total: f32 = w.iter().map(|e| e.1).sum();
         assert!((total - 4096.0).abs() < 1e-2);
         assert_eq!(w.len(), 2);
+        // Into a list kept from an earlier tick: emptied first, same weights in the same order.
+        let mut kept = vec![(9, 1.0); 5];
+        biome_weights_into([10.3, 64.0, -7.9], |x, _, _| u32::from(x > 2), &mut kept);
+        assert_eq!(kept, w);
     }
 
     #[test]
@@ -1515,4 +1531,8 @@ fn lightmap_matches_spec_examples() {
     // Sky 15, block 0: white; sky 0, block 0: about 0.093.
     assert_eq!(&m[(15 * 16) * 4..(15 * 16) * 4 + 3], &[255, 255, 255]);
     assert_eq!(m[0], (0.093f32 * 255.0).round() as u8);
+    // Into a buffer kept from an earlier tick: emptied first, same bytes.
+    let mut kept = vec![7u8; 3000];
+    lightmap_into(&i, &mut kept);
+    assert_eq!(kept, m);
 }
