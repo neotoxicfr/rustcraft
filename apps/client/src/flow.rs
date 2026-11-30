@@ -425,6 +425,21 @@ pub(crate) struct Pending {
     info: rc_proto_v777::play::ClientInformation,
 }
 
+/// Channel of a connection result, without capacity: a result is handed over only to a
+/// `poll_connect` that takes it, never left in a buffer; once the receiver is dropped (attempt
+/// abandoned), the blocked send fails and gives the session back to the thread, whatever the order.
+fn result_channel<T>() -> (crossbeam_channel::Sender<T>, crossbeam_channel::Receiver<T>) {
+    crossbeam_channel::bounded(0)
+}
+
+/// Result handed to the waiting `poll_connect`; refused (attempt abandoned), an opened session
+/// is closed by `close`.
+fn hand_over<S>(tx: &crossbeam_channel::Sender<Result<S, String>>, r: Result<S, String>, close: impl FnOnce(S)) {
+    if let Err(crossbeam_channel::SendError(Ok(s))) = tx.send(r) {
+        close(s);
+    }
+}
+
 /// Entry a multiplayer quick play joins: the listed one with that exact address (visible, then
 /// hidden), otherwise a new hidden entry named `default_name` at the head of the hidden ones;
 /// true when it was added (the list must then be saved).
@@ -499,7 +514,7 @@ impl App {
             token,
         };
         let data = self.data.clone();
-        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (tx, rx) = result_channel();
         eprintln!("connecting to {} ({})", entry.name, entry.ip);
         // Server list entry: updated by `server_data` (`misc.rs`).
         self.misc.server = Some((entry.name.clone(), entry.ip.clone()));
@@ -507,9 +522,7 @@ impl App {
         let spawned = std::thread::Builder::new().name("connection".into()).spawn(move || {
             let r = rc_client::connect(cfg, data).map_err(|e| e.to_string());
             // Attempt abandoned in the meantime: the opened session is closed again.
-            if let Err(crossbeam_channel::SendError(Ok(s))) = tx.send(r) {
-                s.link.disconnect();
-            }
+            hand_over(&tx, r, |s: Session| s.link.disconnect());
         });
         self.front.open_connecting();
         match spawned {
@@ -697,7 +710,17 @@ impl App {
                     return;
                 }
                 Ok(_) => {}
-                Err(e) => eprintln!("singleplayer: symbolic links of {}: {e}", dir.display()),
+                // Check failed: nothing proves the links allowed, the world is not opened; the
+                // game's access failure (notification, title screen).
+                Err(e) => {
+                    eprintln!("singleplayer: symbolic links of {}: {e}", dir.display());
+                    let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let title = Component::translate("selectWorld.access_failure", vec![]);
+                    self.toasts.system(&r.gui, &title, Some(&Component::text(id)), 5000.0);
+                    self.front.open_title(&self.options, false);
+                    self.world_pack_pop();
+                    return;
+                }
             }
         }
         self.front.close_delay = std::time::Duration::from_millis(if new { 500 } else { 0 });
@@ -943,5 +966,44 @@ mod tests {
         assert_eq!((e.name.as_str(), e.ip.as_str(), added), ("Minecraft Server", "new.example.net:25570", true));
         assert_eq!(list.hidden[0].ip, "new.example.net:25570");
         assert_eq!(list.visible.len(), 1);
+    }
+
+    /// A connection result is never left in the channel: with no `poll_connect` waiting for it, it
+    /// cannot be put anywhere (the old one-slot channel kept it, and an attempt cancelled after the
+    /// send then dropped an opened session without closing it).
+    #[test]
+    fn connection_result_is_never_buffered() {
+        let (tx, _rx) = result_channel::<Result<u8, String>>();
+        assert!(matches!(tx.try_send(Ok(1)), Err(crossbeam_channel::TrySendError::Full(_))));
+    }
+
+    /// Attempt abandoned (receiver dropped) before the send or while the thread waits in it: the
+    /// session is closed by the thread in both orders; taken by `poll_connect`: handed over, open.
+    #[test]
+    fn abandoned_connection_closes_its_session() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let (tx, rx) = result_channel();
+        drop(rx);
+        let closed = AtomicBool::new(false);
+        hand_over(&tx, Ok(()), |()| closed.store(true, SeqCst));
+        assert!(closed.load(SeqCst), "dropped before the send");
+
+        let (tx, rx) = result_channel();
+        let closed = Arc::new(AtomicBool::new(false));
+        let c = closed.clone();
+        let t = std::thread::spawn(move || hand_over(&tx, Ok(()), |()| c.store(true, SeqCst)));
+        drop(rx);
+        t.join().expect("connection thread");
+        assert!(closed.load(SeqCst), "dropped while the thread sends");
+
+        let (tx, rx) = result_channel();
+        let closed = Arc::new(AtomicBool::new(false));
+        let c = closed.clone();
+        let t = std::thread::spawn(move || hand_over(&tx, Ok(7), |_| c.store(true, SeqCst)));
+        let got = rx.recv_timeout(std::time::Duration::from_secs(120)).expect("result handed over");
+        assert_eq!(got, Ok(7));
+        t.join().expect("connection thread");
+        assert!(!closed.load(SeqCst), "a session taken stays open");
     }
 }
