@@ -418,7 +418,9 @@ fn cow_egg_wander_and_save() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Survival: the hit cow dies (event 3) and drops its loot and experience.
+/// Survival: the hit cow dies (event 3) and drops its loot and experience. An adult cow killed by
+/// the player always drops both (1 to 3 beef, 1 to 3 experience), by two separate paths: each is
+/// required.
 #[test]
 fn player_kills_cow_loot() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
@@ -434,8 +436,11 @@ fn player_kills_cow_loot() {
     let (item, orb) = (kind_id(&data, "minecraft:item"), kind_id(&data, "minecraft:experience_orb"));
     let (mut dead, mut hurts, mut items, mut orbs) = (false, 0, 0, 0);
     for _ in 0..8 {
-        s.link.send_attack(id).unwrap();
-        s.link.send_punch().unwrap();
+        // Once it is dead, the rounds left only wait for what it drops.
+        if !dead {
+            s.link.send_attack(id).unwrap();
+            s.link.send_punch().unwrap();
+        }
         run_ticks(&s, 18, |e| match e {
             Event::Entity(EntityEvent::Hurt { id: i, .. }) if *i == id => hurts += 1,
             Event::Entity(EntityEvent::Event { id: i, event: 3 }) if *i == id => dead = true,
@@ -443,13 +448,14 @@ fn player_kills_cow_loot() {
             Event::Entity(EntityEvent::Add(a)) if a.kind == orb => orbs += 1,
             _ => {}
         });
-        if dead && items > 0 {
+        if dead && items > 0 && orbs > 0 {
             break;
         }
     }
     eprintln!("hits {hurts}, dead {dead}, items {items}, orbs {orbs}");
     assert!(dead, "cow not killed");
-    assert!(items > 0 || orbs > 0, "no loot");
+    assert!(items > 0, "no loot");
+    assert!(orbs > 0, "no experience");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
