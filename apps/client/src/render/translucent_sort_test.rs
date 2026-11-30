@@ -527,6 +527,9 @@ fn translucent_sweep_cost() {
                         column: (eye[0].floor() as i32 >> 4, eye[2].floor() as i32 >> 4),
                         improved_transparency: false,
                     };
+                    // The camera the next uploads take their view cells from, as `SweepWorld::frame`
+                    // and the renderer keep it: otherwise every path would not sort the same cells.
+                    (world.sort_eye, world.sort_min_y) = (Some(camera.eye), camera.min_y);
                     let started = std::time::Instant::now();
                     world.sweep.run(&mut world.columns, world.columns_rev, camera, |_, _, order| {
                         std::hint::black_box(order);
