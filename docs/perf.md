@@ -1941,6 +1941,14 @@ during IME input. Restricted chat prompt: a cut to the width only if it overflow
 Clickable hover: search for the style under the mouse (open chat, book, death screen) once per
 frame, already done for the tooltips. Multi-core and GPU not applicable (a few dozen glyphs).
 To re-measure on a quiet machine: menu scenes (title, world list, open chat).
+Audit follow-up (AUDIT-046, 30/11/2026): the single pass is behind
+`RUSTCRAFT_OPT_FIELD_SINGLE_PASS_WIDTHS` (`=0`: the old search, measuring again per character added,
+same end and widths, test `single_pass_visible_end_matches_the_old_search`); to be measured on the
+quiet bench. Without a switch (same result, buffers reused): a drawn field keeps its styled
+characters until its text or colours change and refills its widths buffer; a sprite button and a
+section title draw from reused buffers; the "Now Playing" notification keeps its song title and
+width until the song or the text context changes (follows `RUSTCRAFT_OPT_TRANSLATED_LABEL_MEMO`
+like the other kept translated texts).
 ### Item predicates, components and command texts (fidelity G3-F11, 24/10/2026, loaded-machine micro-bench)
 
 Command code (an isolated execution) and component writes. Item predicate: read once
