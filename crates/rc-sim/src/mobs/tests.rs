@@ -491,14 +491,16 @@ fn creeper_explodes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Survival: the skeleton placed 8 blocks away shoots arrows.
+/// Survival: the skeleton placed 5 blocks away shoots arrows. The egg's block within reach: the
+/// server refuses a block farther than the reach (4.5) plus 1 from the eyes, which a block 8 away
+/// always was.
 #[test]
 fn skeleton_shoots() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = prep(&world, "s4skel", 0, "normal", &[("skeleton_spawn_egg", 1)]);
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
-    let skel = spawn_egg(&s, &data, p.pos, 8, 0, "minecraft:skeleton", 2);
+    let skel = spawn_egg(&s, &data, p.pos, 5, 0, "minecraft:skeleton", 2);
     let arrow = kind_id(&data, "minecraft:arrow");
     let mut owner = None;
     let shot = drain_until(&s, 15, |e| match e {
