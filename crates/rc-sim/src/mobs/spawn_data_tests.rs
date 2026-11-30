@@ -108,3 +108,17 @@ fn variant_choice_with_a_clock_before_day_zero() {
     let p = s.pos.map(|c| c.floor() as i32);
     assert!(s.select_variant("cow", p).is_some(), "a cow variant chosen at clock -24000");
 }
+
+/// A data pack's chance of 1 for the animals placed with a new chunk is held below 1, like the
+/// attribute's range: the groups' loop ends.
+#[test]
+fn creature_generation_chance_stays_below_one() {
+    let Some((mut s, _dir)) = crate::portal_tests::open_new_world("creature-chance-below-one", 1) else { return };
+    let corner = [0, 64, 0];
+    let biome = s.stored_biome_str(corner).to_owned();
+    let path = biome.strip_prefix("minecraft:").unwrap_or(&biome);
+    let def = r#"{"attributes":{"minecraft:gameplay/creature_world_gen_spawn_probability":1.0}}"#;
+    s.life.pack.insert_test_file(&format!("worldgen/biome/{path}"), def);
+    let chance = s.creature_generation_spawn_probability(corner);
+    assert!((0.999_999..1.0).contains(&chance), "{biome}: chance {chance}");
+}
