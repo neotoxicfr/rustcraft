@@ -168,24 +168,25 @@ impl Server {
 
     /// The shooter's part of its arrow's hit on the other player of entity `id`: the hit sound
     /// of an arrow that hurt them (to its own client), and `killed_by_arrow`.
-    fn credit_arrow_shooter(&mut self, p: &Proj, id: i32, report: &OtherPlayerHit) {
+    fn credit_arrow_shooter(&mut self, p: &mut Proj, id: i32, report: &OtherPlayerHit) {
         let arrow = matches!(p.kind, PKind::Arrow | PKind::SpectralArrow);
         if arrow && report.landed && !p.silent {
             let _ = self.send(rc_client::Event::GameEvent { kind: ARROW_HIT_PLAYER_EVENT, param: 0.0 });
         }
-        if arrow && report.landed && (p.pierce_killed.is_some() || report.killed.is_some()) {
-            let mut victims: Vec<Who<'_>> = Vec::new();
-            for &e in p.pierce_killed.iter().flatten() {
-                if let Ent::Mob(m) = e
-                    && self.mobs.mob_ref_any(m).is_some()
-                {
-                    victims.push(Who::E(E::Mob(m)));
+        if arrow && report.landed {
+            // A piercing arrow keeps the killed guest among its victims for its next hits.
+            if let Some(k) = &mut p.pierce_killed
+                && report.killed.is_some()
+            {
+                k.push(super::Killed::Player(id));
+            }
+            match &p.pierce_killed {
+                Some(k) => self.s8_pierce_killed(k, p.weapon.as_ref()),
+                None if report.killed.is_some() => {
+                    self.trig_killed_by_arrow(&[Who::E(E::OtherPlayer(id))], p.weapon.as_ref());
                 }
+                None => {}
             }
-            if report.killed.is_some() {
-                victims.push(Who::E(E::OtherPlayer(id)));
-            }
-            self.trig_killed_by_arrow(&victims, p.weapon.as_ref());
         }
     }
 

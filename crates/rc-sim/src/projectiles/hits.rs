@@ -169,6 +169,25 @@ impl Server {
         }
     }
 
+    /// `killed_by_arrow` with the cumulative victims of a piercing arrow, in the order they died,
+    /// each seen from the installed player (a mob no longer in the world is left out).
+    pub(crate) fn s8_pierce_killed(&mut self, k: &[super::Killed], weapon: Option<&crate::player::Stack>) {
+        use crate::commands::ents::E;
+        use crate::progress::pred::Who;
+        if !self.trig_active("minecraft:killed_by_arrow") {
+            return;
+        }
+        let who: Vec<Who<'_>> = k
+            .iter()
+            .filter_map(|&v| match v {
+                super::Killed::Mob(id) => self.mobs.mob_ref_any(id).is_some().then_some(Who::E(E::Mob(id))),
+                super::Killed::Player(id) if id == self.player_id => Some(Who::E(E::Player)),
+                super::Killed::Player(id) => Some(Who::E(E::OtherPlayer(id))),
+            })
+            .collect();
+        self.trig_killed_by_arrow(&who, weapon);
+    }
+
     fn knockback_resistance(&self, t: Ent) -> f64 {
         match t {
             Ent::Player => self.player_attribute("minecraft:knockback_resistance"),
@@ -265,11 +284,14 @@ impl Server {
                     && listed_here
                     && let Some(k) = &mut p.pierce_killed
                 {
-                    k.push(t);
+                    k.push(match t {
+                        Ent::Player => super::Killed::Player(self.player_id),
+                        Ent::Mob(id) => super::Killed::Mob(id),
+                    });
                 }
                 if owner == Some(Ent::Player) {
                     match &p.pierce_killed {
-                        Some(k) => self.s8_killed_by_arrow(k, p.weapon.as_ref()),
+                        Some(k) => self.s8_pierce_killed(k, p.weapon.as_ref()),
                         None if dead => self.s8_killed_by_arrow(&[t], p.weapon.as_ref()),
                         None => {}
                     }

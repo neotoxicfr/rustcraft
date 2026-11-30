@@ -318,7 +318,7 @@ pub struct Proj {
     pub pierced: Vec<i32>,
     /// Victims killed by this piercing arrow (`killed_by_arrow`): created at the first hit
     /// dealt with a piercing level, emptied (not deleted) when the arrow sticks.
-    pub pierce_killed: Option<Vec<Ent>>,
+    pub pierce_killed: Option<Vec<Killed>>,
     pub no_physics: bool,
     pub dealt_damage: bool,
     pub loyalty: u8,
@@ -725,7 +725,15 @@ struct HeavyFields {
     meta: Vec<(u8, Meta, bool)>,
     bullet: Option<Box<crate::mobs::end::bullet::BulletState>>,
     pierced: Vec<i32>,
-    pierce_killed: Option<Vec<Ent>>,
+    pierce_killed: Option<Vec<Killed>>,
+}
+
+/// A victim of a piercing arrow kept for `killed_by_arrow`: a mob, or a player by its entity id
+/// (a guest killed on its own side included; the installed player changes while the arrow flies).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Killed {
+    Mob(i32),
+    Player(i32),
 }
 
 impl Server {
