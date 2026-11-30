@@ -15,10 +15,14 @@ struct BossBar {
     color: usize,
     style: usize,
     flags: u8,
-    /// Name as drawn (styled characters and width, `None` inside: no readable name), made
-    /// for a text context; a new name or a new bar starts without it.
-    name_text: Option<(crate::gui::TextContext, Option<(Vec<rc_text::StyledChar>, i32)>)>,
+    /// Name as drawn, kept while the text context stays; a new name or a new bar starts
+    /// without it.
+    name_text: Option<NameText>,
 }
+
+/// A boss bar's name as drawn: the text context it was made for, then its styled characters
+/// and width (`None`: no readable name).
+type NameText = (crate::gui::TextContext, Option<(Vec<rc_text::StyledChar>, i32)>);
 
 impl BossBar {
     fn progress(&self) -> f32 {
