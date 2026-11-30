@@ -110,7 +110,7 @@ mod tests {
         let mut c = ParseCache::default();
         let texts: Vec<String> = (0..=GENERATION).map(|n| format!("cmd {n}")).collect();
         let parses: Vec<CachedParse> = (0..=GENERATION).map(parse).collect();
-        let mut pass = |c: &mut ParseCache| {
+        let pass = |c: &mut ParseCache| {
             for (t, p) in texts.iter().zip(&parses) {
                 if c.get(3, t).is_none() {
                     c.insert(3, t, p.clone());
