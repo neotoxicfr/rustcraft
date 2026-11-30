@@ -1,6 +1,8 @@
 //! Data the spawning reads from the pack, on the platform of the test world
 //! (`RUSTCRAFT_SOLO_WORLD`): the frog variant chosen by the biome, the rivers' tag that rarefies
-//! the water ambient spawns, the enchantment provider of the spawn equipment.
+//! the water ambient spawns; in a new world (game data only): the enchantment provider of the
+//! spawn equipment, the navigation budget, the moon phase before day 0, the chance of animals
+//! with a new chunk, despawns in a world without its player, the dimension's darkness rule.
 
 use rc_proto::nbt::Nbt;
 
@@ -63,32 +65,49 @@ fn rivers_are_in_the_reduced_water_ambient_tag() {
 /// (the cost is 5 or more and the tag holds every non-treasure enchantment).
 const SEEDS: i64 = 64;
 
+/// Fingerprint of the 64 swords' enchantments and of the world random source after each one,
+/// frozen from the provider's draws (the cost first, then the table's draw).
+const SPAWN_ENCHANT_FINGERPRINT: u64 = 0x4de9_53f7_aa30_f713;
+
 /// The spawn equipment's enchantment provider draws among the tag `on_mob_spawn_equipment`, read
 /// from the pack: a diamond sword enchanted at the highest special multiplier always gets at
 /// least one enchantment (the tag was read empty: never), and the draws stay those of the game's
-/// provider (the cost first, then the table's draw).
+/// provider (the cost first, then the table's draw): the random source's next value after each
+/// sword enters a frozen fingerprint, so one draw more or less after the choice is seen even when
+/// the swords stay the same.
 #[test]
 fn spawn_equipment_gets_enchanted() {
-    let Some((p, _dir)) = open("spawn-equipment-enchanted") else { return };
+    let Some((s, _dir)) = crate::portal_tests::open_new_world("spawn-equipment-enchanted", 1) else { return };
     let mut enchanted = 0;
     let mut seen: Vec<String> = Vec::new();
+    let mut fingerprint: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut mix = |text: &str| {
+        for b in text.bytes() {
+            fingerprint = (fingerprint ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        }
+    };
     for seed in 0..SEEDS {
         let mut rng = JRand::new(seed);
         let sword = Stack { id: "minecraft:diamond_sword".into(), count: 1, components: None };
-        let out = mob_spawn_enchant(&p.s.life.pack, &p.s.life.items, sword, 1.0, &mut rng);
+        let out = mob_spawn_enchant(&s.life.pack, &s.life.items, sword, 1.0, &mut rng);
+        mix(&format!("{seed}:{};", rng.next_long()));
         let Some(Nbt::Compound(levels)) = crate::items::component(&out, "minecraft:enchantments") else { continue };
         enchanted += usize::from(!levels.is_empty());
-        for (id, _) in levels {
+        for (id, level) in levels {
+            mix(&format!("{id}={level:?};"));
             if !seen.contains(id) {
                 seen.push(id.clone());
             }
         }
     }
     seen.sort();
-    eprintln!("spawn equipment: {enchanted} of {SEEDS} swords enchanted, with {seen:?}");
+    eprintln!("spawn equipment: {enchanted} of {SEEDS} swords enchanted, with {seen:?}; fingerprint {fingerprint:#x}");
     assert_eq!(enchanted, SEEDS as usize, "every sword enchanted");
     assert!(seen.contains(&"minecraft:sharpness".to_owned()), "sharpness drawn: {seen:?}");
     assert!(!seen.iter().any(|e| e == "minecraft:mending"), "a treasure enchantment drawn: {seen:?}");
+    if cfg!(windows) {
+        assert_eq!(fingerprint, SPAWN_ENCHANT_FINGERPRINT, "the provider's draws changed");
+    }
 }
 
 /// The overworld clock set to `t`.
