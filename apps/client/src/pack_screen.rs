@@ -1051,7 +1051,7 @@ mod tests {
         let (a, b) = (PathBuf::from("a.zip"), PathBuf::from("b.zip"));
         let mut confirm = None;
         let first = dropped_files(&mut confirm, false, &a).expect("first file opens the confirmation");
-        assert_eq!(first, [a.clone()]);
+        assert_eq!(first, std::slice::from_ref(&a));
         confirm = Some(Confirm::Drop(first, column()));
         let both = dropped_files(&mut confirm, true, &b).expect("same drop");
         assert_eq!(both, [a.clone(), b.clone()]);
