@@ -1,6 +1,7 @@
 //! Sign text (`docs/specs/block-entities.md` § 3): lines laid out by the interface
 //! (same glyphs and styles), placed in the frame of each face. One matrix per face; the
-//! layout is kept per face as long as the sign's data does not change. Back faces are culled
+//! layout is kept per face as long as the sign's data does not change (a face with obfuscated
+//! text is laid out again on every frame, its glyphs drawn anew). Back faces are culled
 //! by the GPU, like the game's polygon-offset text pipeline.
 //!
 //! **Glyph pool** (`RUSTCRAFT_OPT_SIGN_TEXT_GLYPH_POOL`, default 1). Old path (`=0`): one
@@ -96,7 +97,10 @@ pub(crate) fn dark_color(dye: u8, glowing: bool) -> u32 {
 
 /// Kept layout of a face.
 struct FaceLayout {
-    rev: u32,
+    rev: u64,
+    /// Obfuscated text: its glyphs are drawn again at random on every frame, so the layout is
+    /// redone on every frame instead of being kept.
+    live: bool,
     /// Text, outline (8 offset copies), already placed.
     text: Vec<Glyph>,
     outline: Vec<Glyph>,
@@ -109,9 +113,9 @@ struct FaceLayout {
 }
 
 impl FaceLayout {
-    fn new(rev: u32, (text, outline): (Vec<Glyph>, Vec<Glyph>)) -> Self {
+    fn new(rev: u64, (text, outline, live): Built) -> Self {
         let radius = glyph_radius(&text).max(glyph_radius(&outline));
-        FaceLayout { rev, text, outline, radius, text_first: 0, outline_first: 0, frame: 0 }
+        FaceLayout { rev, live, text, outline, radius, text_first: 0, outline_first: 0, frame: 0 }
     }
 
     fn add_to(&mut self, pool: &mut GlyphPool) {
@@ -124,11 +128,20 @@ impl FaceLayout {
     }
 }
 
-/// A face to draw this frame: cache key (position, side), sign revision, matrix, light,
+/// Layout of a face as built: text, outline, obfuscated text present.
+type Built = (Vec<Glyph>, Vec<Glyph>, bool);
+
+/// Generation of a sign's text: its entity's ticket (never given twice, so a sign replaced at
+/// the same place, whose data revision starts again, is told apart), then that revision.
+fn generation(e: &crate::block_entities::BlockEntity) -> u64 {
+    (u64::from(e.ticket) << 32) | u64::from(e.rev)
+}
+
+/// A face to draw this frame: cache key (position, side), sign generation, matrix, light,
 /// outline drawn.
 struct FaceDraw {
     key: ([i32; 3], u8),
-    rev: u32,
+    rev: u64,
     matrix: Mat4,
     light: u32,
     outline: bool,
@@ -203,10 +216,10 @@ impl SignLists {
         }
     }
 
-    /// Layout of `face`, made by `layout` (text, outline) only if it is not kept.
-    fn kept_layout(&mut self, face: &FaceDraw, layout: impl FnOnce() -> (Vec<Glyph>, Vec<Glyph>)) -> &mut FaceLayout {
+    /// Layout of `face`, made by `layout` (text, outline, obfuscated) only if it is not kept.
+    fn kept_layout(&mut self, face: &FaceDraw, layout: impl FnOnce() -> Built) -> &mut FaceLayout {
         let entry = match self.cache.entry(face.key) {
-            Entry::Occupied(e) if e.get().rev == face.rev => return e.into_mut(),
+            Entry::Occupied(e) if e.get().rev == face.rev && !e.get().live => return e.into_mut(),
             entry => entry,
         };
         let mut fresh = FaceLayout::new(face.rev, layout());
@@ -224,7 +237,7 @@ impl SignLists {
     }
 
     /// A face of the frame; `view`: camera for the back-face test.
-    fn push(&mut self, face: &FaceDraw, view: &BackFaceTest, layout: impl FnOnce() -> (Vec<Glyph>, Vec<Glyph>)) {
+    fn push(&mut self, face: &FaceDraw, view: &BackFaceTest, layout: impl FnOnce() -> Built) {
         let frame = self.frame;
         let c = self.kept_layout(face, layout);
         c.frame = frame;
@@ -501,7 +514,7 @@ impl BlockText {
                 }
                 let draw = FaceDraw {
                     key: (d.pos, side as u8),
-                    rev: e.rev,
+                    rev: generation(e),
                     matrix: d.faces[side],
                     light: if face.glowing { FULL_BRIGHT } else { d.light },
                     // Outline: black, or camera within 16 blocks.
@@ -639,13 +652,15 @@ impl BlockText {
 }
 
 /// Layout of a face (§ 3.2): first line of the split of each message, centered,
-/// line `i` at `y = i·h − 2h`; outline = 8 unstyled copies, offset by one pixel.
-fn build(gui: &mut Gui, queue: &wgpu::Queue, face: &SignFace, hanging: bool) -> (Vec<Glyph>, Vec<Glyph>) {
+/// line `i` at `y = i·h − 2h`; outline = 8 unstyled copies, offset by one pixel. Obfuscated text
+/// (flagged in the result): its glyphs are drawn at random, each outline copy on its own like the
+/// game's, which prepares the sign text again on every frame.
+fn build(gui: &mut Gui, queue: &wgpu::Queue, face: &SignFace, hanging: bool) -> Built {
     let (max, h) = if hanging { (60.0, 9.0) } else { (90.0, 10.0) };
     let base = TEXT_COLORS[usize::from(face.color & 15)];
     let dark = dark_color(face.color, face.glowing);
     let color = 0xff00_0000 | if face.glowing { base } else { dark };
-    let (mut text, mut outline) = (Vec::new(), Vec::new());
+    let (mut text, mut outline, mut live) = (Vec::new(), Vec::new(), false);
     for (i, m) in face.messages.iter().enumerate() {
         let Some(n) = m else { continue };
         let Some(comp) = rc_text::from_nbt(n) else { continue };
@@ -654,6 +669,8 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, face: &SignFace, hanging: bool) -> 
         if line.is_empty() {
             continue;
         }
+        let obfuscated = line.iter().any(|c| c.style.obfuscated);
+        live |= obfuscated;
         let w = rc_text::width(&*gui, &line);
         // Centering with integer division (the template centers at half-pixel).
         let dx = (-(w / 2)) as f32 + w as f32 / 2.0;
@@ -679,10 +696,15 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, face: &SignFace, hanging: bool) -> 
                     c
                 })
                 .collect();
-            let quads = glyphs(&gui.text_quads(queue, &plain, 0xff00_0000 | dark, 0));
-            for (ox, oy) in
+            let mut quads = glyphs(&gui.text_quads(queue, &plain, 0xff00_0000 | dark, 0));
+            for (k, (ox, oy)) in
                 [(-1.0, -1.0), (0.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (0.0, 1.0), (1.0, 1.0)]
+                    .into_iter()
+                    .enumerate()
             {
+                if obfuscated && k > 0 {
+                    quads = glyphs(&gui.text_quads(queue, &plain, 0xff00_0000 | dark, 0));
+                }
                 for &q in &quads {
                     let mut g = q;
                     shift(&mut g, ox, oy);
@@ -691,7 +713,7 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, face: &SignFace, hanging: bool) -> 
             }
         }
     }
-    (text, outline)
+    (text, outline, live)
 }
 
 #[cfg(test)]
