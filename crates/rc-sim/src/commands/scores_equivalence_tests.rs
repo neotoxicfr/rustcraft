@@ -16,8 +16,9 @@ const OPERATIONS: usize = 10_000;
 const CHECKPOINT_EVERY: usize = 25;
 const REREAD_EVERY: usize = 1_000;
 
-/// Digest of the trace (55,292 lines), recorded on the board before the optimisation.
-const FROZEN_DIGEST: u64 = 0x0ff2_bf3d_ce5a_c03c;
+/// Digest of the trace (55,249 lines), recorded on the board before the optimisation, then again when
+/// a re-read save started keeping a member in the last team listing it.
+const FROZEN_DIGEST: u64 = 0x968f_33b2_4dce_0aeb;
 
 const OBJECTIVES: [&str; 6] = ["a", "b", "trig", "deaths", "hp", "Zoé"];
 const CRITERIA: [&str; 4] = ["dummy", "trigger", "deathCount", "health"];
