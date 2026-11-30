@@ -353,10 +353,18 @@ fn game_time_answer(e: &Event) -> Option<i64> {
 
 /// Lets the world run at least `ticks` ticks after every packet sent so far: the load-proof form
 /// of a sleep (under load, a sleep of a few hundred ms covers fewer ticks, down to none). The
-/// events received meanwhile go to `seen`. Needs commands allowed.
+/// events received meanwhile go to `seen`. Needs commands allowed. [`HANG_GUARD`] without the
+/// game time advancing (a frozen world still answers each query): panic.
 pub(super) fn run_ticks(s: &rc_client::Session, ticks: i64, mut seen: impl FnMut(&Event)) {
     let start = server_time(s, &mut seen);
-    while server_time(s, &mut seen) < start + ticks {}
+    let (mut last, mut progress) = (start, Instant::now());
+    while last < start + ticks {
+        let now = server_time(s, &mut seen);
+        if now > last {
+            (last, progress) = (now, Instant::now());
+        }
+        assert!(progress.elapsed() < HANG_GUARD, "anti-hang guard: the game time stayed at {last} for {HANG_GUARD:?}");
+    }
 }
 
 /// Chunks around the player sent, then `ticks` ticks of play: the load-proof form of the former
