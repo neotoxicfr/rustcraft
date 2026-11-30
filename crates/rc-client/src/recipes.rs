@@ -122,7 +122,9 @@ fn holder_set(r: &mut Reader<'_>) -> Result<HolderSet> {
     if n == 0 {
         return Ok(HolderSet::Tag(rc_proto::read_str(r, 32767)?.to_owned()));
     }
-    let n = usize::try_from(n - 1)
+    // Java's int arithmetic, as in the game: `i32::MIN - 1` wraps (then fails the length check)
+    // instead of overflowing.
+    let n = usize::try_from(n.wrapping_sub(1))
         .map_err(|_| rc_proto::Error::InvalidValue { what: "reference set", value: 0 })?;
     if n > r.rest().len() {
         return Err(rc_proto::Error::InvalidValue { what: "reference set", value: 0 });
@@ -210,9 +212,10 @@ fn display(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeDisplay> {
 fn entry(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeEntry> {
     let id = read_varint(r)?;
     let display = display(r, items)?;
+    // Optional int sent as value + 1: the game's `i - 1` wraps, `i32::MIN` gives `i32::MAX`.
     let group = match read_varint(r)? {
         0 => None,
-        g => Some(g - 1),
+        g => Some(g.wrapping_sub(1)),
     };
     let category = read_varint(r)?;
     let requirements = if bool::decode(r)? {
@@ -250,4 +253,36 @@ pub fn read_settings(r: &mut Reader<'_>) -> Result<RecipeEvent> {
 pub fn read_ghost(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeEvent> {
     let window = read_varint(r)?;
     Ok(RecipeEvent::Ghost { window, display: Box::new(display(r, items)?) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rc_proto::varint::write_varint;
+
+    /// Stonecutter entry (empty slots) with `group` written as sent, value + 1.
+    fn entry_bytes(group: i32) -> Vec<u8> {
+        let mut w = Vec::new();
+        [1, 3, 0, 0, 0, group, 0].into_iter().for_each(|v| write_varint(&mut w, v));
+        w.push(0);
+        w
+    }
+
+    /// Sent values are one more than the group and the set length, read with Java's int
+    /// arithmetic: `i32::MIN` wraps to `i32::MAX` like the game, where `- 1` overflowed (a panic
+    /// in builds with overflow checks).
+    #[test]
+    fn minus_one_wraps_like_the_game() {
+        let group = |sent: i32| {
+            let bytes = entry_bytes(sent);
+            let mut r = Reader::new(&bytes);
+            let e = entry(&mut r, &ItemCodec::default()).unwrap();
+            assert!(r.is_empty());
+            e.group
+        };
+        assert_eq!((group(0), group(5), group(i32::MIN)), (None, Some(4), Some(i32::MAX)));
+        let mut set = Vec::new();
+        write_varint(&mut set, i32::MIN);
+        assert!(holder_set(&mut Reader::new(&set)).is_err());
+    }
 }
