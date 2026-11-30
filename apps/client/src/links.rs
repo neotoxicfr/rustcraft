@@ -536,7 +536,7 @@ impl crate::App {
     /// placed on the field's area (pixels = units × scale).
     fn sync_ime(&mut self) {
         let Some(r) = &self.renderer else { return };
-        let (allow, area) = crate::ime::window_update();
+        let (allow, area) = crate::ime::window_update(r.gui.scale);
         if let Some(a) = allow {
             r.window.set_ime_allowed(a);
         }
