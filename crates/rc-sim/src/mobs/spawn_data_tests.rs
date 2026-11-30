@@ -99,6 +99,17 @@ fn set_overworld_clock(s: &mut Server, t: i64) {
     }
 }
 
+/// A new villager searches paths over 48 × 16 nodes (its required path length, above its follow
+/// range of 16); a zombie, which sets none, over its follow range × 16.
+#[test]
+fn navigation_budget_follows_the_required_path_length() {
+    let Some((mut s, _dir)) = crate::portal_tests::open_new_world("navigation-budget", 1) else { return };
+    let villager = s.new_mob(Kind::Villager, [0.5, 100.0, 0.5], 0.0);
+    assert_eq!(villager.nav.max_visited, 768, "villager");
+    let zombie = s.new_mob(Kind::Zombie, [0.5, 100.0, 0.5], 0.0);
+    assert_eq!(zombie.nav.max_visited, 560, "zombie");
+}
+
 /// A clock before day 0 (a saved negative clock) still picks a phase of the eight-day cycle when
 /// an animal's variant is chosen: no out-of-range moon phase.
 #[test]

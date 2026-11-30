@@ -121,6 +121,7 @@ fn ensure_setup(m: &mut Mob) {
         m.nav.can_open_doors = false;
         m.nav.can_float = true;
         m.nav.required_length = 48.0;
+        m.nav.max_visited = crate::mobs::spawn::construction_search_budget(m);
         m.rec.still_timeout = 0;
         m.rec.stays_still = false;
         m.goals = super::super::goals::Selector::default();
@@ -129,6 +130,7 @@ fn ensure_setup(m: &mut Mob) {
     } else {
         m.nav.fly = false;
         m.nav.required_length = 16.0;
+        m.nav.max_visited = crate::mobs::spawn::construction_search_budget(m);
         register_goals(m);
         // Brain stopped and memories erased.
         let mut r = JRand::from_time(i64::from(m.id));

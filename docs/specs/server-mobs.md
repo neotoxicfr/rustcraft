@@ -684,7 +684,11 @@ of ±75°; otherwise after 10 stable ticks, the body catches up with the head ov
 **Navigation** (one per mob, depending on the medium: land, climbing, flying, aquatic,
 amphibious):
 - maximum path range = max(current `follow_range`, required length (16 by default));
-  maximum number of nodes visited = floor(range × 16) × multiplier (1 by default);
+  maximum number of nodes visited = floor(range × 16) × multiplier (1 by default); the node
+  count is fixed when the navigation is made (follow range BASE × 16) and computed again from
+  the range only when the species sets its required length (villager, allay, bee, llama, fox,
+  copper golem, baby happy ghast) or when the follow range attribute changes (at the end of the
+  mob's tick);
 - **create a path** to a set of positions with a reach r: refused below the
   world, or if the navigation cannot update (land: only on the ground, in
   a liquid or as a passenger). If the current path is not finished and already targets this target, it

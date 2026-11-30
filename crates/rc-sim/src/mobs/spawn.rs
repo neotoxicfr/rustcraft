@@ -330,9 +330,7 @@ impl Server {
         }
         self.variant_init(m);
         self.npc_init(m); // F05
-        let max = (m.follow_range().max(f64::from(m.nav.required_length)) * 16.0).floor() as i32;
-        m.nav.max_visited = (m.attrs.follow.base * 16.0).floor() as i32;
-        let _ = max;
+        m.nav.max_visited = construction_search_budget(m);
     }
 
     /// Addition to the world.
@@ -2676,6 +2674,16 @@ struct KnownCost {
     biome: usize,
     kind: Kind,
     cost: Option<(f64, f64)>,
+}
+
+/// Path search budget (nodes visited) of a navigation made for `m`: its follow range base × 16;
+/// a species that sets its own required path length (16 by default) raises it then, from the
+/// larger of that length and the follow range's value, in single precision (a villager: 768).
+pub(crate) fn construction_search_budget(m: &Mob) -> i32 {
+    if m.nav.required_length == 16.0 {
+        return (m.attrs.follow.base * 16.0).floor() as i32;
+    }
+    ((m.follow_range() as f32).max(m.nav.required_length) * 16.0).floor() as i32
 }
 
 /// Chunk `c` lies in the 17 × 17 square around `center`.
