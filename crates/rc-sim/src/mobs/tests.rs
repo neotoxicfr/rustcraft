@@ -640,10 +640,14 @@ fn pickaxe_wear_and_drop_sent() {
     run_ticks(&s, 30, |_| {});
     s.link.send_player_action(3, ground, 1, 4).unwrap();
     let item = kind_id(&data, "minecraft:item");
+    let components = &data.registry("minecraft:data_component_type").unwrap().entries;
+    let damage = components.iter().position(|e| e == "minecraft:damage").unwrap() as u16;
     let (mut wear, mut item_meta, mut item_add) = (None, false, None);
     drain_until(&s, 4, |e| {
         match e {
-            Event::Inventory(Inventory::Slot { slot: 36, stack: Some(st), .. }) => wear = Some(st.added.len()),
+            Event::Inventory(Inventory::Slot { slot: 36, stack: Some(st), .. }) => {
+                wear = st.component(damage).map(<[u8]>::to_vec);
+            }
             Event::Entity(EntityEvent::Add(a)) if a.kind == item => item_add = Some(a.id),
             Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == item_add => {
                 item_meta =
@@ -653,11 +657,12 @@ fn pickaxe_wear_and_drop_sent() {
         }
         false
     });
-    eprintln!("wear: components {wear:?}, item {item_add:?} stack {item_meta}");
+    eprintln!("wear: damage {wear:?}, item {item_add:?} stack {item_meta}");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(wear.is_some_and(|n| n > 0), "wear not sent");
+    // One block broken: damage 1, a one-byte VarInt.
+    assert_eq!(wear.as_deref(), Some(&[1u8][..]), "wear not sent");
     assert!(item_meta, "stack of the item on the ground not sent");
 }
 
