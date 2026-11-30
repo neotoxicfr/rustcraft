@@ -1832,10 +1832,12 @@ impl Server {
     /// Squared distance from `at` to the nearest player who is not a spectator, dead or alive but
     /// still in the world (host and the joined guests standing in this world; a dead player
     /// leaves it 20 ticks after its death); `None` when there is none. Natural groups and
-    /// despawns measure from that player.
+    /// despawns measure from that player. The installed player counts only while it stands in
+    /// this world: in a world ticked without it (a force-loaded chunk elsewhere), it is out of
+    /// reach and nothing despawns because of it.
     pub(crate) fn nearest_player_distance_sqr(&self, at: [f64; 3]) -> Option<f64> {
         let counted = |game_mode: i32, vit: &crate::vitals::Vitals| game_mode != 3 && !vit.removed_after_death();
-        let host = counted(self.game_mode, &self.life.vit).then(|| dist2(self.pos, at));
+        let host = (counted(self.game_mode, &self.life.vit) && self.player_stands_here()).then(|| dist2(self.pos, at));
         let guests =
             self.joined_guests_here().filter(|(_, c)| counted(c.game_mode, &c.vit)).map(|(_, c)| dist2(c.pos, at));
         host.into_iter().chain(guests).reduce(f64::min)

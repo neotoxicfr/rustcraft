@@ -122,3 +122,18 @@ fn creature_generation_chance_stays_below_one() {
     let chance = s.creature_generation_spawn_probability(corner);
     assert!((0.999_999..1.0).contains(&chance), "{biome}: chance {chance}");
 }
+
+/// In a world ticked without the player (here visited by `in_world`), the player measures no
+/// distance: a skeleton 1,000 blocks away there does not despawn because of it.
+#[test]
+fn no_despawn_from_a_player_standing_in_another_world() {
+    let Some((mut s, _dir)) = crate::portal_tests::open_new_world("despawn-without-player", 1) else { return };
+    let far = [s.pos[0] + 1000.0, 64.0, s.pos[2]];
+    assert!(s.nearest_player_distance_sqr(far).is_some(), "the player in its own world");
+    let (distance, despawned) = s.in_world("minecraft:the_nether", |s| {
+        let mut skeleton = s.new_mob(Kind::Skeleton, far, 0.0);
+        (s.nearest_player_distance_sqr(far), s.check_despawn(&mut skeleton))
+    });
+    assert_eq!(distance, None, "the player measured from the Nether");
+    assert!(!despawned, "skeleton despawned with no player in its world");
+}
