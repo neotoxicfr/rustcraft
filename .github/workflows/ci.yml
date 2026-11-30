@@ -53,7 +53,7 @@ jobs:
           echo "$files"
           # Read by no build and no test: root Markdown and licences, docs, release packaging and
           # the repository and review settings other than this workflow.
-          not_rust='^([^/]+\.md|LICENSE-[^/]+|\.gitignore|\.coderabbit\.yaml|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
+          not_rust='^([^/]+\.md|LICENSE-[^/]+|\.gitignore|docs/.*|packaging/.*|\.github/(ISSUE_TEMPLATE/.*|[^/]+|workflows/(audit|release|reproducibility|automerge)\.yml))$'
           # Read by the Python tool tests.
           python_tools='^(tools/.*|packaging/.*|\.github/workflows/ci\.yml)$'
           rust=false
