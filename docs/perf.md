@@ -2080,7 +2080,10 @@ Decisions (to settle on a quiet machine on the scene bench: opening, "generator 
 - `RUSTCRAFT_OPT_JARIO=mmap` (default) / `read` / `file`: `read` and `mmap` indistinguishable within noise;
   `mmap` retained because it does not add the transient 41.5 MB of `read`. `file` ≈ 170-184 ms.
 - `RUSTCRAFT_OPT_JARFILTER=1`: sort by name before opening the entry (file: 230 → 170-184 ms;
-  memory: 66-88 → 47-55 ms).
+  memory: 66-88 → 47-55 ms). Accepted gap: an entry the index does not keep is never opened, so a
+  jar whose only damaged entries lie outside `data/` (an unreadable local header, an unknown
+  compression) is read, where the unfiltered path and `RUSTCRAFT_OPT_JARINDEX=0` refuse it. Only a
+  damaged jar shows it, and the game too reads a jar entry by entry, only those it needs.
 - `RUSTCRAFT_OPT_JARPAR=1`: slices of at least 256 entries; gain 1 → 4 threads ≈ 30%, beyond 8 threads
   slower (waking threads for ≈ 10 MB to decompress); kept on, to re-measure.
 - `RUSTCRAFT_OPT_WORLDDATA_SHARE=1`: generation data shared as long as a generator
