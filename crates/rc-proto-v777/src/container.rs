@@ -267,7 +267,12 @@ impl ComponentHasher {
             "max_stack_size" | "max_damage" | "damage" | "repair_cost" | "map_id" | "ominous_bottle_amplifier" => {
                 node::int(read_varint(&mut r).ok()?)
             }
-            "unbreakable" | "creative_slot_lock" | "glider" | "intangible_projectile" => node::map(&mut []),
+            "unbreakable" | "creative_slot_lock" | "glider" => node::map(&mut []),
+            // Sent as the NBT of its save form (an empty compound), hashed as that empty map.
+            "intangible_projectile" => match rc_proto::nbt::read(&mut r).ok()?? {
+                Nbt::Compound(_) => node::map(&mut []),
+                _ => return None,
+            },
             "enchantment_glint_override" => node::boolean(bool::decode(&mut r).ok()?),
             "rarity" => node::string(RARITIES.get(read_varint(&mut r).ok()? as usize).copied().unwrap_or("common")),
             "custom_name" | "item_name" => hash_text(&rc_proto::nbt::read(&mut r).ok()??),
