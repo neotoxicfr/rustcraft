@@ -1120,9 +1120,20 @@ impl Server {
         self.life.vit.last_death.as_ref().map(|(d, p)| (d.clone(), BlockPos { x: p[0], y: p[1], z: p[2] }))
     }
 
+    /// The spawn information's flat flag, as the game sets it: the whole save's (its overworld
+    /// generated flat), the same in every dimension, not the current dimension's generator.
+    pub(crate) fn spawn_info_flat(&self) -> bool {
+        self.wgs.is_flat(crate::dims::OVERWORLD)
+    }
+
+    /// The spawn information's sea level, as the game sets it: the current dimension's generator's
+    /// (Nether 32, End 0, flat −63, otherwise 63), not one drawn from the flat flag.
+    pub(crate) fn spawn_info_sea_level(&self) -> i32 {
+        crate::mobs::surface::sea_level(self)
+    }
+
     /// Spawn information of the current player (`respawn`).
     pub(crate) fn lan_spawn_info(&self) -> rc_proto_v777::config::SpawnInfo {
-        let flat = self.is_flat();
         let t = self.dimension_type_of(&self.dim.name);
         let dt = self.regs.entries("minecraft:dimension_type").iter().position(|n| *n == t).unwrap_or(0) as i32;
         rc_proto_v777::config::SpawnInfo {
@@ -1132,10 +1143,10 @@ impl Server {
             game_mode: self.game_mode,
             previous_game_mode: self.pdata.previous_game_mode,
             debug: false,
-            flat,
+            flat: self.spawn_info_flat(),
             last_death: self.last_death_pos(),
             portal_cooldown: self.dims.player.cooldown,
-            sea_level: if flat { -63 } else { 63 },
+            sea_level: self.spawn_info_sea_level(),
         }
     }
 }
@@ -1594,6 +1605,23 @@ fn geyser_and_vibration_options_round_trip() {
         assert_eq!(codec.particle(&mut r).expect("decoded"), p, "{opts}");
         assert!(r.is_empty(), "{opts}");
     }
+}
+
+/// The spawn information tells the save's flat flag in every dimension and the sea level of the
+/// dimension's own generator, like the game: in a flat save, the overworld says flat and −63, the
+/// Nether flat and 32, the End flat and 0. Before: the Nether and the End said not flat, sea 63.
+#[cfg(test)]
+#[test]
+fn spawn_info_flat_flag_and_sea_level_follow_the_game() {
+    use crate::dims::{END, NETHER};
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("spawn-info-sea-level");
+    let read = |s: &crate::server::Server| {
+        let info = s.lan_spawn_info();
+        (info.flat, info.sea_level)
+    };
+    assert_eq!(read(&p.s), (true, -63), "overworld");
+    assert_eq!(p.s.in_world(NETHER, |s| read(s)), (true, 32), "nether");
+    assert_eq!(p.s.in_world(END, |s| read(s)), (true, 0), "end");
 }
 
 #[cfg(test)]

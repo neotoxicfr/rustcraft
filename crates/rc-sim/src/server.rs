@@ -784,10 +784,10 @@ impl Server {
                 game_mode: self.game_mode,
                 previous_game_mode: self.pdata.previous_game_mode,
                 debug: false,
-                flat,
+                flat: self.spawn_info_flat(),
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
-                sea_level: if flat { -63 } else { 63 },
+                sea_level: self.spawn_info_sea_level(),
             },
             online_mode: false,
             enforces_secure_chat: false,
