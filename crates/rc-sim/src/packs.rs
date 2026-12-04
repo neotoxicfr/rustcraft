@@ -578,19 +578,22 @@ fn put(out: &mut BTreeMap<String, Arc<[u8]>>, key: String, bytes: Arc<[u8]>) {
     out.insert(key, merged.into());
 }
 
-/// Files of a folder pack, paths relative to its root (`/` everywhere).
+/// Files of a folder pack, paths relative to its root (`/` everywhere). Like the game's listing,
+/// links are not followed: only real folders are entered and only regular files are read.
 fn dir_files(root: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((d, rel)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
+            let Ok(kind) = e.file_type() else { continue };
             let name = e.file_name().to_string_lossy().into_owned();
             let path = e.path();
             let r = format!("{rel}{name}");
-            if path.is_dir() {
+            if kind.is_dir() {
                 stack.push((path, format!("{r}/")));
-            } else if (r.ends_with(".json") || r.ends_with(".mcfunction"))
+            } else if kind.is_file()
+                && (r.ends_with(".json") || r.ends_with(".mcfunction"))
                 && let Ok(b) = std::fs::read(&path)
             {
                 out.push((r, b.into()));
@@ -610,7 +613,9 @@ fn zip_files(path: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
         if !(name.ends_with(".json") || name.ends_with(".mcfunction")) {
             continue;
         }
-        let mut v = Vec::with_capacity(e.size() as usize);
+        // The size the archive declares is not trusted: the reservation stays small, reading
+        // grows the buffer with what really comes.
+        let mut v = Vec::with_capacity(e.size().min(1 << 20) as usize);
         if e.read_to_end(&mut v).is_ok() {
             out.push((name, v.into()));
         }
@@ -1283,5 +1288,86 @@ mod tests {
         let raw: BTreeMap<String, &[Value]> =
             [("t:s", &selfref), ("t:u", &user)].into_iter().map(|(k, v)| (k.to_owned(), v.as_slice())).collect();
         assert!(resolve_tags(&raw, &exists).is_empty());
+    }
+
+    /// A link inside a folder pack is not followed (where the system lets the test make one): a
+    /// folder outside the pack brings no file, a loop back to the pack's own folder repeats none.
+    #[test]
+    fn folder_pack_files_do_not_follow_links() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-links-{}", std::process::id())));
+        let pack = root.join("p");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(pack.join("data/x/recipe")).expect("folder");
+        std::fs::create_dir_all(&outside).expect("folder");
+        std::fs::write(pack.join("data/x/recipe/a.json"), b"{}").expect("file");
+        std::fs::write(outside.join("b.json"), b"{}").expect("file");
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_dir(&outside, pack.join("data/x/out")).is_ok()
+            && std::os::windows::fs::symlink_dir(pack.join("data"), pack.join("data/x/recipe/loop")).is_ok();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, pack.join("data/x/out")).is_ok()
+            && std::os::unix::fs::symlink(pack.join("data"), pack.join("data/x/recipe/loop")).is_ok();
+        #[cfg(not(any(windows, unix)))]
+        let made = false;
+        if !made {
+            eprintln!("symbolic links not allowed here: test skipped");
+            return;
+        }
+        let names: Vec<String> = dir_files(&pack).map(|(k, _)| k).collect();
+        assert_eq!(names, ["data/x/recipe/a.json"]);
+    }
+
+    /// An archive entry declaring a size beyond what memory can hold (zip64, 2^63 bytes) reserves
+    /// nothing of that size: reading the pack neither panics nor aborts.
+    #[test]
+    fn zip_entry_declared_size_is_not_reserved() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-zip64-{}", std::process::id())));
+        let (name, body, huge) = (b"a.json", b"{}", 1u64 << 63);
+        let mut crc = flate2::Crc::new();
+        crc.update(body);
+        let extra = |w: &mut Vec<u8>| {
+            w.extend_from_slice(&1u16.to_le_bytes());
+            w.extend_from_slice(&16u16.to_le_bytes());
+            w.extend_from_slice(&huge.to_le_bytes());
+            w.extend_from_slice(&(body.len() as u64).to_le_bytes());
+        };
+        // Version 4.5, no flag, stored, 1 January 2020, CRC, sizes in the zip64 field.
+        let common = |w: &mut Vec<u8>| {
+            for v in [45u16, 0, 0, 0, 0x5021] {
+                w.extend_from_slice(&v.to_le_bytes());
+            }
+            w.extend_from_slice(&crc.sum().to_le_bytes());
+            w.extend_from_slice(&u32::MAX.to_le_bytes());
+            w.extend_from_slice(&u32::MAX.to_le_bytes());
+            w.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            w.extend_from_slice(&20u16.to_le_bytes());
+        };
+        let mut z = Vec::new();
+        z.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        common(&mut z);
+        z.extend_from_slice(name);
+        extra(&mut z);
+        z.extend_from_slice(body);
+        let cd = z.len() as u32;
+        z.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        z.extend_from_slice(&45u16.to_le_bytes());
+        common(&mut z);
+        z.extend_from_slice(&[0; 14]); // comment length, disk, internal and external attributes, offset 0
+        z.extend_from_slice(name);
+        extra(&mut z);
+        let cd_len = z.len() as u32 - cd;
+        z.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        for v in [0u16, 0, 1, 1] {
+            z.extend_from_slice(&v.to_le_bytes());
+        }
+        z.extend_from_slice(&cd_len.to_le_bytes());
+        z.extend_from_slice(&cd.to_le_bytes());
+        z.extend_from_slice(&0u16.to_le_bytes());
+        let path = root.join("p.zip");
+        std::fs::write(&path, &z).expect("archive");
+        let a = zip::ZipArchive::new(std::fs::File::open(&path).expect("open")).expect("archive read");
+        assert_eq!(a.decompressed_size(), Some(u128::from(huge)), "the archive is read with its declared size");
+        let files: Vec<(String, Arc<[u8]>)> = zip_files(&path).collect();
+        assert!(files.iter().all(|(k, b)| k == "a.json" && &b[..] == body), "{files:?}");
     }
 }
