@@ -2079,6 +2079,10 @@ Decisions (to settle on a quiet machine on the scene bench: opening, "generator 
   a world is open).
 - `RUSTCRAFT_OPT_JARIO=mmap` (default) / `read` / `file`: `read` and `mmap` indistinguishable within noise;
   `mmap` retained because it does not add the transient 41.5 MB of `read`. `file` ≈ 170-184 ms.
+  Since 30/11 (audit A050-04) `mmap` is the default on Windows only, where the jar is opened
+  with writers kept off for the read (`read` when a writer already holds it); elsewhere nothing
+  keeps another process from truncating a mapped file (the read would fault), so `read` is the
+  default there (`mmap` stays selectable).
 - `RUSTCRAFT_OPT_JARFILTER=1`: sort by name before opening the entry (file: 230 → 170-184 ms;
   memory: 66-88 → 47-55 ms).
 - `RUSTCRAFT_OPT_JARPAR=1`: slices of at least 256 entries; gain 1 → 4 threads ≈ 30%, beyond 8 threads
