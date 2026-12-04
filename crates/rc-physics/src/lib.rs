@@ -1248,6 +1248,10 @@ pub struct Player {
     old_pos: [f64; 3],
     /// Movements of the tick: (start, end, requested movement).
     moves: Vec<([f64; 3], [f64; 3], [f64; 3])>,
+    /// Buffers kept from one tick to the next: cells already crossed by the block effects, boxes
+    /// in front for the auto-jump.
+    seen: Vec<[i32; 3]>,
+    boxes: Vec<Aabb>,
     /// Block landed on after a fall since the last tick's report ([`Signals::landed_on`]).
     landed_on: Option<([i32; 3], f64)>,
     /// Slides along a honey block's side since the last tick's report ([`Signals::honey_slides`]).
@@ -1306,6 +1310,8 @@ impl Player {
             piston_deltas: Default::default(),
             old_pos: pos,
             moves: Vec::new(),
+            seen: Vec::new(),
+            boxes: Vec::new(),
             landed_on: None,
             honey_slides: 0,
             attrs: DEFAULTS.iter().map(|&(n, v)| (n.to_owned(), Attr { base: v, modifiers: Vec::new() })).collect(),
@@ -1807,20 +1813,24 @@ impl Player {
         if ((fx * dir[0] + fz * dir[2]) as f32) < -0.15 {
             return;
         }
-        let mut cell = Vec::new();
-        let empty = |x: i32, y: i32, z: i32, out: &mut Vec<Aabb>| {
-            out.clear();
-            w.collision(x, y, z, out);
-            out.is_empty()
+        // Highest top of the boxes of a cell (`None`: no box), in the thread's cell buffer.
+        let path = collide::IsFreePath::current();
+        let top_of_cell = |x: i32, y: i32, z: i32| {
+            collide::with_cell(path, |out| {
+                out.clear();
+                w.collision(x, y, z, out);
+                (!out.is_empty()).then(|| out.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.max[1])))
+            })
         };
+        let empty = |x: i32, y: i32, z: i32| top_of_cell(x, y, z).is_none();
         let bb = self.bounding_box();
         let (cx, cz) = (self.pos[0].floor() as i32, self.pos[2].floor() as i32);
         let mut ceil_y = bb.max[1].floor() as i32;
-        if !empty(cx, ceil_y, cz, &mut cell) {
+        if !empty(cx, ceil_y, cz) {
             return;
         }
         ceil_y += 1;
-        if !empty(cx, ceil_y, cz, &mut cell) {
+        if !empty(cx, ceil_y, cz) {
             return;
         }
         // Jump boost: + 0.75 per level.
@@ -1847,37 +1857,41 @@ impl Player {
         };
         let left = seg(sub(sb, off), sub(se, off));
         let right = seg([0, 1, 2].map(|i| sb[i] + off[i]), [0, 1, 2].map(|i| se[i] + off[i]));
-        let mut boxes = Vec::new();
+        let mut boxes = std::mem::take(&mut self.boxes);
+        boxes.clear();
         collide::collect_ordered(&self.ctx(w, t), &test, &mut boxes);
-        let mut obstacle = f32::from_bits(1);
-        for b in &boxes {
-            if !b.intersects(&left) && !b.intersects(&right) {
-                continue;
-            }
-            obstacle = b.max[1] as f32;
-            let center = [0, 1, 2].map(|a| ((b.min[a] + b.max[a]) * 0.5).floor() as i32);
-            let mut steps = 1;
-            while (steps as f32) < jump_height {
-                let above = [center[0], center[1] + steps, center[2]];
-                cell.clear();
-                w.collision(above[0], above[1], above[2], &mut cell);
-                if !cell.is_empty() {
-                    let top = cell.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.max[1]));
-                    obstacle = top as f32 + above[1] as f32;
-                    if f64::from(obstacle) - self.pos[1] > f64::from(jump_height) {
-                        return;
-                    }
+        // `None`: no jump (obstacle too high or ceiling above the head).
+        let found = 'scan: {
+            let mut obstacle = f32::from_bits(1);
+            for b in &boxes {
+                if !b.intersects(&left) && !b.intersects(&right) {
+                    continue;
                 }
-                if steps > 1 {
-                    ceil_y += 1;
-                    if !empty(cx, ceil_y, cz, &mut cell) {
-                        return;
+                obstacle = b.max[1] as f32;
+                let center = [0, 1, 2].map(|a| ((b.min[a] + b.max[a]) * 0.5).floor() as i32);
+                let mut steps = 1;
+                while (steps as f32) < jump_height {
+                    let above = [center[0], center[1] + steps, center[2]];
+                    if let Some(top) = top_of_cell(above[0], above[1], above[2]) {
+                        obstacle = top as f32 + above[1] as f32;
+                        if f64::from(obstacle) - self.pos[1] > f64::from(jump_height) {
+                            break 'scan None;
+                        }
                     }
+                    if steps > 1 {
+                        ceil_y += 1;
+                        if !empty(cx, ceil_y, cz) {
+                            break 'scan None;
+                        }
+                    }
+                    steps += 1;
                 }
-                steps += 1;
+                break;
             }
-            break;
-        }
+            Some(obstacle)
+        };
+        self.boxes = boxes;
+        let Some(obstacle) = found else { return };
         if obstacle != f32::from_bits(1) {
             let dy = (f64::from(obstacle) - self.pos[1]) as f32;
             if dy > 0.5 && dy <= jump_height {
@@ -1946,24 +1960,27 @@ impl Player {
         .deflate(1.0e-7);
         let lo = test.min.map(|v| v.floor() as i32);
         let hi = test.max.map(|v| v.floor() as i32);
-        let mut cell = Vec::new();
-        for y in lo[1]..=hi[1] {
-            for cz in lo[2]..=hi[2] {
-                for cx in lo[0]..=hi[0] {
-                    let Some(s) = w.state(cx, y, cz) else { continue };
-                    if !t.suffocating(s) {
-                        continue;
-                    }
-                    cell.clear();
-                    w.collision(cx, y, cz, &mut cell);
-                    let o = [f64::from(cx), f64::from(y), f64::from(cz)];
-                    if cell.iter().any(|b| b.offset(o[0], o[1], o[2]).intersects(&test)) {
-                        return true;
+        // The thread's cell buffer: four columns at every tick, standing on a block that always
+        // suffocates (farmland, dirt path, soul sand, mud) reads one with boxes.
+        collide::with_cell(collide::IsFreePath::current(), |cell| {
+            for y in lo[1]..=hi[1] {
+                for cz in lo[2]..=hi[2] {
+                    for cx in lo[0]..=hi[0] {
+                        let Some(s) = w.state(cx, y, cz) else { continue };
+                        if !t.suffocating(s) {
+                            continue;
+                        }
+                        cell.clear();
+                        w.collision(cx, y, cz, cell);
+                        let o = [f64::from(cx), f64::from(y), f64::from(cz)];
+                        if cell.iter().any(|b| b.offset(o[0], o[1], o[2]).intersects(&test)) {
+                            return true;
+                        }
                     }
                 }
             }
-        }
-        false
+            false
+        })
     }
 
     /// Acceleration according to the yaw (§ 4.3 step 3).
@@ -2358,9 +2375,11 @@ impl Player {
             self.move_typed(d, 0.0, 0.0, input, w, t, MoveBy::Piston);
         }
         self.moves.pop();
-        let saved = std::mem::replace(&mut self.moves, vec![(from, self.pos, [0.0; 3])]);
-        self.block_effects(input, w, t);
-        self.moves = saved;
+        // Block effects of the push's segment alone; the movements of the tick stay recorded.
+        if !self.spectator {
+            self.step_effect(input, w, t);
+            self.cross_moves(&[(from, self.pos, [0.0; 3])], w, t);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2499,26 +2518,40 @@ impl Player {
             self.moves.clear();
             return None;
         }
-        let mut stepped_on = None;
-        if self.on_ground {
-            let under = self.below(t, w, 0.2);
-            let s = Self::state_at(w, under);
-            let vy = self.vel[1].abs();
-            if t.inside(s) == inside::SLIME && vy < 0.1 && !input.shift {
-                let k = 0.4 + vy * 0.2;
-                self.vel[0] *= k;
-                self.vel[2] *= k;
-            }
-            stepped_on = (!input.shift).then_some(under);
-        }
+        let stepped_on = self.step_effect(input, w, t);
         let mut moves = std::mem::take(&mut self.moves);
         match moves.last() {
             None => moves.push((self.old_pos, self.pos, [0.0; 3])),
             Some(l) if l2(sub(l.1, self.pos)) > f64::from(9.999_999_4e-11f32) => moves.push((l.1, self.pos, [0.0; 3])),
             _ => {}
         }
-        let mut seen: Vec<[i32; 3]> = Vec::new();
-        for &(from, to, d) in &moves {
+        self.cross_moves(&moves, w, t);
+        moves.clear();
+        self.moves = moves;
+        stepped_on
+    }
+
+    /// Walking on slime (slows down unless sneaking); returns the block walked on without sneaking.
+    fn step_effect(&mut self, input: Input, w: &dyn World, t: &Tables) -> Option<[i32; 3]> {
+        if !self.on_ground {
+            return None;
+        }
+        let under = self.below(t, w, 0.2);
+        let s = Self::state_at(w, under);
+        let vy = self.vel[1].abs();
+        if t.inside(s) == inside::SLIME && vy < 0.1 && !input.shift {
+            let k = 0.4 + vy * 0.2;
+            self.vel[0] *= k;
+            self.vel[2] *= k;
+        }
+        (!input.shift).then_some(under)
+    }
+
+    /// Blocks crossed by the movements `moves` (start, end, requested movement), each cell once.
+    fn cross_moves(&mut self, moves: &[([f64; 3], [f64; 3], [f64; 3])], w: &dyn World, t: &Tables) {
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.clear();
+        for &(from, to, d) in moves {
             if l2(d) > 0.0 {
                 // Axis by axis: Y, then X and Z, the smaller of the two last.
                 let order = if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] };
@@ -2536,9 +2569,7 @@ impl Player {
                 self.inside_between(from, to, &mut seen, w, t);
             }
         }
-        moves.clear();
-        self.moves = moves;
-        stepped_on
+        self.seen = seen;
     }
 
     /// Blocks swept by the box (shrunk by 1e-5) between `from` and `to`. The segments
