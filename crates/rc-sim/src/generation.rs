@@ -1944,12 +1944,20 @@ fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: O
 
 /// Structure starts recorded for a "structure_starts" proto-chunk (neither terrain nor converted
 /// old chunk): the game rereads it and continues it without recomputing them, references included.
+/// A proto saved at `structure_starts` itself has not run its reference step yet: its (empty)
+/// `References` are left out, for the generator to compute them as the game does.
 fn saved_starts_proto(root: &Nbt) -> Option<Nbt> {
     let rank = crate::generation_nbt::status_rank(root.get("Status")?.as_str()?)?;
     if !(1..RANK_TERRAIN).contains(&rank) || root.get("below_zero_retrogen").is_some() {
         return None;
     }
-    root.get("structures").filter(|s| s.get("starts").is_some()).cloned()
+    let mut s = root.get("structures").filter(|s| s.get("starts").is_some()).cloned()?;
+    if rank == 1
+        && let Nbt::Compound(fields) = &mut s
+    {
+        fields.retain(|(k, _)| k != "References");
+    }
+    Some(s)
 }
 
 #[cfg(test)]
@@ -1994,6 +2002,23 @@ mod saved_starts_tests {
         assert!(saved_starts_proto(&proto("minecraft:empty", false)).is_none());
         assert!(saved_starts_proto(&proto("minecraft:structure_starts", true)).is_none());
         assert!(saved_starts_proto(&proto("minecraft:terrain", false)).is_none());
+    }
+
+    /// A proto saved at `structure_starts` hands over its starts without its (not yet computed)
+    /// references; one saved after its reference step keeps them.
+    #[test]
+    fn references_left_out_before_their_step() {
+        let with_refs = |status: &str| {
+            let Nbt::Compound(mut f) = proto(status, false) else { unreachable!() };
+            if let Some((_, Nbt::Compound(s))) = f.iter_mut().find(|(k, _)| k == "structures") {
+                s.push(("References".into(), Nbt::Compound(Vec::new())));
+            }
+            Nbt::Compound(f)
+        };
+        let starts = saved_starts_proto(&with_refs("minecraft:structure_starts")).unwrap();
+        assert!(starts.get("References").is_none() && starts.get("starts").is_some());
+        let refs = saved_starts_proto(&with_refs("minecraft:structure_references")).unwrap();
+        assert!(refs.get("References").is_some());
     }
 }
 
