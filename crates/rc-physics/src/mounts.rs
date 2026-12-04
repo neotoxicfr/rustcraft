@@ -644,6 +644,13 @@ impl Mount {
         self.attrs.step_height.max(1.0)
     }
 
+    /// Occupied climbable block, or an open trapdoor placed on a ladder of the same orientation.
+    fn on_climbable(&self, w: &dyn World, t: &Tables) -> bool {
+        let p = self.block_pos();
+        let s = Self::state(w, p);
+        t.climbable(s) || t.trapdoor_ladder(s, Self::state(w, [p[0], p[1] - 1, p[2]]))
+    }
+
     fn travel_air(&mut self, input: [f64; 3], speed: f32, w: &dyn World, t: &Tables) {
         let fb = if self.on_ground {
             let s = Self::state(w, self.below(t, w, 0.500_001));
@@ -657,15 +664,15 @@ impl Mount {
             speed * 0.1
         };
         self.move_relative(a, input);
-        let on_climbable = t.climbable(Self::state(w, self.block_pos()));
-        if on_climbable {
+        if self.on_climbable(w, t) {
             self.fall_distance = 0.0;
             self.vel[0] = self.vel[0].clamp(-0.15, 0.15);
             self.vel[2] = self.vel[2].clamp(-0.15, 0.15);
             self.vel[1] = self.vel[1].max(-0.15);
         }
         self.do_move(self.vel, w, t, self.step());
-        if self.horizontal_collision && on_climbable {
+        // The climbable block is read again where the movement ended, like the game.
+        if self.horizontal_collision && self.on_climbable(w, t) {
             self.vel[1] = 0.2;
         }
         let fp = self.below(t, w, 0.500_001);
@@ -675,7 +682,8 @@ impl Mount {
         } else if w.state(fp[0], fp[1], fp[2]).is_some() {
             self.vel[1] -= self.effective_gravity();
         } else {
-            self.vel[1] = if self.pos[1] > -64.0 { -0.1 } else { 0.0 };
+            // Unloaded block below: slow fall down to the bottom of the dimension.
+            self.vel[1] = if self.pos[1] > f64::from(w.min_y()) { -0.1 } else { 0.0 };
         }
         let air = corrected(0.91, self.attrs.air_drag_modifier);
         let h = f64::from(fb * air);
@@ -721,7 +729,7 @@ impl Mount {
             }
             self.move_relative(a, input);
             self.do_move(self.vel, w, t, self.step());
-            if self.horizontal_collision && t.climbable(Self::state(w, self.block_pos())) {
+            if self.horizontal_collision && self.on_climbable(w, t) {
                 self.vel[1] = 0.2;
             }
             self.vel[0] *= f64::from(slow);
@@ -936,6 +944,10 @@ impl World for LavaFloor<'_> {
 
     fn moving_collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
         self.w.moving_collision(x, y, z, out)
+    }
+
+    fn min_y(&self) -> i32 {
+        self.w.min_y()
     }
 
     /// The half-slab over a lava source stays inside the cell.
