@@ -1686,12 +1686,16 @@ impl Player {
                 sx *= k;
                 fz *= k;
             }
+            // A zero length once multiplied (sneaking speed or item use speed at 0) keeps the
+            // input as it is, like the game: no division by zero.
             let l = (sx * sx + fz * fz).sqrt();
-            let (ax, az) = (sx.abs(), fz.abs());
-            let ratio = ax.min(az) / ax.max(az);
-            let nl = (l * (1.0 + ratio * ratio).sqrt()).min(1.0);
-            sx = sx / l * nl;
-            fz = fz / l * nl;
+            if l > 0.0 {
+                let (ax, az) = (sx.abs(), fz.abs());
+                let ratio = ax.min(az) / ax.max(az);
+                let nl = (l * (1.0 + ratio * ratio).sqrt()).min(1.0);
+                sx = sx / l * nl;
+                fz = fz / l * nl;
+            }
         }
         // Jump (§ 4.5).
         if input.jump && !self.flying {
@@ -2474,6 +2478,8 @@ impl Player {
                 };
             }
             let (gc, drag) = if r > 0.0 {
+                // No guard for a zero vertical speed (a push or a step-up that meets a ceiling with
+                // a bounciness above 0): the game divides the same way, quirk reproduced.
                 let p = m[1] / v[1];
                 let air = f64::from(Self::corrected(0.98, self.attr("minecraft:air_drag_modifier")));
                 (p * g, 1.0 + p * (air - 1.0))

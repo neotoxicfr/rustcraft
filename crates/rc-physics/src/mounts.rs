@@ -865,6 +865,8 @@ impl Mount {
                 };
             }
             let (gc, drag) = if r > 0.0 {
+                // No guard for a zero vertical speed (a step-up beside a wall with a bounciness
+                // above 0): the game divides the same way, quirk reproduced.
                 let p = m[1] / v[1];
                 let air = if self.is_living() { f64::from(corrected(0.98, self.attrs.air_drag_modifier)) } else { 1.0 };
                 (p * g, 1.0 + p * (air - 1.0))

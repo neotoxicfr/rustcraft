@@ -1155,3 +1155,22 @@ fn honey_slide_matches_inline_rule() {
     }
     assert!(slid > 20, "grid too poor: {slid} slides");
 }
+
+/// Sneaking speed at 0 (the attribute's range allows it): crouching with direction keys held, the
+/// input stays zero like the game and the player stays put. The square correction divided by the
+/// zero length: NaN in the velocity, then in the position.
+#[test]
+fn zero_sneaking_speed_keeps_the_player_still() {
+    let t = tables();
+    let w = Flat { t: &t, floor: STONE, extra: vec![] };
+    let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
+    settle(&mut p, &w, &t);
+    p.set_attribute("minecraft:sneaking_speed", 0.0, Vec::new());
+    let sneak = Input { forward: true, left: true, shift: true, ..Default::default() };
+    for _ in 0..5 {
+        p.tick(sneak, &w, &t);
+    }
+    assert!(p.crouching);
+    assert!(p.pos.iter().chain(&p.vel).all(|v| v.is_finite()), "pos {:?} vel {:?}", p.pos, p.vel);
+    assert_eq!([p.pos[0], p.pos[2]], [0.5, 0.5], "moved");
+}
