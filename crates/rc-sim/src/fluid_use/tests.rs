@@ -3,6 +3,7 @@
 use crate::blocks::Dir;
 use crate::blocks::probe::{Probe, state_string};
 use crate::player::Stack;
+use rc_proto::nbt::Nbt;
 
 /// Stone slab at y −60, source water basin x 110..114, z 112..116 (stone bottom).
 const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\n\
@@ -72,6 +73,9 @@ fn bottle_fills_with_water() {
     assert!(p.s.ray_item_use(0));
     let s = held(&p).expect("bottle");
     assert_eq!(s.id, "minecraft:potion");
+    // A potion without contents would pass the id check: the contents must be water.
+    let contents = crate::items::component(&s, "minecraft:potion_contents");
+    assert_eq!(contents.and_then(|c| c.get("potion")).and_then(Nbt::as_str), Some("minecraft:water"));
     assert_eq!(name_at(&p, [112, -60, 112]), "minecraft:water[level=0]");
     done(p, dir);
 }
@@ -117,28 +121,36 @@ fn spawn_egg_into_water() {
 /// basin (the reticle touches nothing) → water bucket sent back to the client, source removed.
 #[test]
 fn use_item_packet_fills_bucket() {
+    use rc_client::Event;
     use std::time::{Duration, Instant};
     let (Some(_), Some(data)) = (crate::tests::test_world(), rc_testdata::version_data()) else { return };
-    let Some(dir) = crate::tests_s8::prep_world("fluid-e2e", 0, [112.5, -59.0, 110.5], &[(0, "minecraft:bucket", 1)])
-    else {
-        return;
-    };
+    // Prerequisites checked above: a preparation that fails now is a failure, never a skip.
+    let dir = crate::tests_s8::prep_world("fluid-e2e", 0, [112.5, -59.0, 110.5], &[(0, "minecraft:bucket", 1)])
+        .expect("test world preparation");
+    let air = data.default_state_of("minecraft:air").expect("air state");
+    // The source aimed at: same pose as `bucket_takes_water_source`.
+    let target = [112, -60, 112];
+    let section = target.map(|v| v >> 4);
+    let local = (((target[1] & 15) << 8) | ((target[2] & 15) << 4) | (target[0] & 15)) as u16;
     let data = std::sync::Arc::new(data);
     let (s, handle, _p) = crate::tests::start_test(&dir, data.clone());
     let link = &s.link;
     link.send_carried_item(0).unwrap();
     let full = data.registry("minecraft:item").unwrap().entries.iter().position(|e| e == "minecraft:water_bucket");
     let t = Instant::now();
-    let mut got = false;
+    // Both results are required, in whatever order their packets arrive: the water bucket in
+    // the hotbar and the targeted source turned to air.
+    let (mut filled, mut removed) = (false, false);
     let mut seen = Vec::new();
     // Chunks slow to load when other tests are running: basin and use redone every
-    // 500 ms until the water bucket (anti-hang guard only, never the normal path).
+    // 500 ms until both results (anti-hang guard only, never the normal path). A use resent
+    // after the pick-up holds the water bucket: it can neither fill a bucket nor leave air.
     let mut next = Instant::now() + Duration::from_millis(400);
     let mut seq = 7;
-    while !got {
+    while !(filled && removed) {
         assert!(
             t.elapsed() < crate::tests::STALL_GUARD,
-            "anti-hang guard: no water bucket in {:?}: {seen:#?}",
+            "anti-hang guard: water bucket {filled}, source removed {removed} after {:?}: {seen:#?}",
             crate::tests::STALL_GUARD
         );
         if Instant::now() >= next {
@@ -148,10 +160,15 @@ fn use_item_packet_fills_bucket() {
             next += Duration::from_millis(500);
         }
         let Ok(e) = s.events.recv_timeout(Duration::from_millis(20)) else { continue };
-        got = matches!(&e, rc_client::Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 36, stack: Some(st), .. })
+        filled |= matches!(&e, Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 36, stack: Some(st), .. })
             if Some(st.item as usize) == full);
-        if !matches!(e, rc_client::Event::Chunk { .. }) {
-            let n = if matches!(e, rc_client::Event::Chat { .. }) { 1200 } else { 160 };
+        removed |= match &e {
+            Event::BlockUpdate { pos, state } => [pos.x, pos.y, pos.z] == target && *state == air,
+            Event::SectionUpdate { section: s, changes } => *s == section && changes.contains(&(local, air)),
+            _ => false,
+        };
+        if !matches!(e, Event::Chunk { .. }) {
+            let n = if matches!(e, Event::Chat { .. }) { 1200 } else { 160 };
             seen.push(format!("{e:?}").chars().take(n).collect::<String>());
         }
     }
