@@ -67,7 +67,7 @@ socket2 = "0.6.5"
 
 [dev-dependencies]
 # Validation of the improved-transparency shaders in tests (`oit.rs`), already pulled in by wgpu.
-naga = { version = "30.0.1", features = ["wgsl-in"] }
+naga = { version = "31.0.1", features = ["wgsl-in"] }
 rc-testdata.workspace = true
 
 [lints]
