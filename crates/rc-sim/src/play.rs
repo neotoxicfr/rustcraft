@@ -1492,10 +1492,14 @@ impl Server {
         if self.relight.is_empty() {
             return;
         }
-        let mut relight = std::mem::take(&mut self.relight);
-        let mut relight_sky = std::mem::take(&mut self.relight_sky);
+        let relight = std::mem::take(&mut self.relight);
+        let relight_sky = std::mem::take(&mut self.relight_sky);
         self.relight_flush(&relight, &relight_sky);
-        // The emptied lists are put back: their capacity serves the next changes.
+        self.reuse_relight_lists(relight, relight_sky);
+    }
+
+    /// The lists of a relight, read, emptied and put back: their capacity serves the next changes.
+    pub(crate) fn reuse_relight_lists(&mut self, mut relight: Vec<[i32; 3]>, mut relight_sky: Vec<[i32; 3]>) {
         relight.clear();
         relight_sky.clear();
         if self.relight.is_empty() {
