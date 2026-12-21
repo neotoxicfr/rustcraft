@@ -125,8 +125,9 @@ impl Shared {
         Ok(())
     }
 
-    pub fn flush(&mut self) {
-        if let Some(Err(e)) = self.out.as_mut().map(BufWriter::flush) {
+    /// Writes out and closes the capture file; nothing is recorded afterwards.
+    pub fn finish(&mut self) {
+        if let Some(Err(e)) = self.out.take().map(|mut w| w.flush()) {
             self.stop_recording(&e);
         }
     }
@@ -207,9 +208,9 @@ mod tests {
             let session = new_session(Some(File::open(&path).unwrap()));
             let mut s = session.lock().unwrap();
             s.phase = Phase::Play;
-            // The big packet does not fit the buffer and fails here; the small one at the flush.
+            // The big packet does not fit the buffer and fails here; the small one at the end.
             s.on_packet(&catalog, Dir::ToClient, &packet(3, body), false).unwrap();
-            s.flush();
+            s.finish();
             let report = s.report(&catalog);
             assert!(report.contains("capture INCOMPLETE"), "body {body}: {report}");
             assert!(report.starts_with("1 packets"), "the relay counts every packet: {report}");

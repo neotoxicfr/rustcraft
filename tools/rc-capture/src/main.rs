@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -59,7 +59,9 @@ fn parse_args(args: impl IntoIterator<Item = String>, re_dir: Option<PathBuf>) -
     let out = match (save, out) {
         (false, _) => None,
         (true, Some(dir)) => Some(dir),
-        (true, None) => return Err("no default capture folder (LOCALAPPDATA unset): pass --out <folder> or --no-save".into()),
+        (true, None) => {
+            return Err("no default capture folder (LOCALAPPDATA unset): pass --out <folder> or --no-save".into());
+        }
     };
     Ok(Args { listen, target, packets, out, verbose })
 }
@@ -141,38 +143,60 @@ fn handle(client: TcpStream, catalog: &Arc<Catalog>, args: &Args) -> std::io::Re
     });
     let session = session::new_session(file);
 
-    let up = {
-        let (src, dst) = (client.try_clone()?, server.try_clone()?);
-        let (session, catalog, verbose) = (session.clone(), catalog.clone(), args.verbose);
-        thread::Builder::new().spawn(move || pump(src, dst, Dir::ToServer, &session, &catalog, verbose))?
+    let (ended, ends) = mpsc::channel();
+    let relay = |src: &TcpStream, dst: &TcpStream, dir| {
+        let (src, dst) = (src.try_clone()?, dst.try_clone()?);
+        let (session, catalog, verbose, ended) = (session.clone(), catalog.clone(), args.verbose, ended.clone());
+        thread::Builder::new().spawn(move || {
+            let _ = ended.send(pump(src, dst, dir, &session, &catalog, verbose));
+        })
     };
-    pump(server, client, Dir::ToClient, &session, catalog, args.verbose);
-    let _ = up.join();
+    let started = relay(&client, &server, Dir::ToServer).and_then(|_| relay(&server, &client, Dir::ToClient));
+    drop(ended);
+    if started.is_ok() {
+        // Both directions have to end normally, or either one has to break.
+        while ends.recv() == Ok(End::Normal) {}
+    }
+    // After a reset or a dead peer, the other relay could wait forever on a peer that keeps its
+    // side open without sending anything: both sockets are closed entirely. Unix wakes the blocked
+    // receive, Windows does not, so that relay is not joined: its thread ends when its peer closes,
+    // and the recording is finished without it.
+    let _ = client.shutdown(Shutdown::Both);
+    let _ = server.shutdown(Shutdown::Both);
 
     let mut s = session.lock().unwrap_or_else(|p| p.into_inner());
-    s.flush();
+    s.finish();
     eprintln!("{peer} finished: {}", s.report(catalog));
-    Ok(())
+    started.map(drop)
+}
+
+/// How one direction of the relay ended.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    /// The source closed its side; the other direction may still answer.
+    Normal,
+    /// Read or write error: the connection is over in both directions.
+    Broken,
 }
 
 /// Relays `src` to `dst`. Each batch read is first decoded (updating the phase and the
-/// compression), then forwarded unchanged.
-fn pump(mut src: TcpStream, mut dst: TcpStream, dir: Dir, session: &Session, catalog: &Catalog, verbose: bool) {
+/// compression), then forwarded unchanged. A normal end is passed on as a half-close; after an
+/// error, closing the sockets is left to the caller.
+fn pump(mut src: TcpStream, mut dst: TcpStream, dir: Dir, session: &Session, catalog: &Catalog, verbose: bool) -> End {
     let mut decoder = FrameDecoder::new();
     let mut threshold = None;
     let mut decoding = true;
     let mut buf = vec![0u8; 64 * 1024];
     let mut packet = Vec::new();
-    let mut broken = false;
     loop {
         let n = match src.read(&mut buf) {
-            Ok(0) => break,
+            Ok(0) => {
+                let _ = dst.shutdown(Shutdown::Write);
+                return End::Normal;
+            }
             Ok(n) => n,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => {
-                broken = true;
-                break;
-            }
+            Err(_) => return End::Broken,
         };
         if decoding {
             decoder.push(&buf[..n]);
@@ -202,27 +226,14 @@ fn pump(mut src: TcpStream, mut dst: TcpStream, dir: Dir, session: &Session, cat
             }
         }
         if dst.write_all(&buf[..n]).is_err() {
-            broken = true;
-            break;
+            return End::Broken;
         }
-    }
-    if broken {
-        // Reset or dead peer: close both sockets entirely, otherwise the other relay could wait
-        // forever on a peer that keeps its side open without sending anything. Windows does not
-        // wake a receive blocked in another thread on shutdown: there the other relay still ends
-        // when its peer closes after our FIN, as the official client and server do.
-        let _ = src.shutdown(Shutdown::Both);
-        let _ = dst.shutdown(Shutdown::Both);
-    } else {
-        // Normal end: half-close only, the other side may still answer.
-        let _ = dst.shutdown(Shutdown::Write);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc;
     use std::time::Duration;
 
     /// Anti-hang guard only: every wait below normally ends at once.
@@ -307,12 +318,13 @@ mod tests {
         done.recv_timeout(GUARD).expect("handle ended").unwrap();
     }
 
-    /// Unix only: on Windows the shutdown does not wake the relay blocked on the silent server
-    /// (seen on Windows 11, it waited until the server closed), see `pump`.
-    #[cfg(unix)]
     #[test]
     fn a_reset_ends_the_relay_even_when_the_other_peer_stays_silent() {
-        let (client, mut server, done) = proxy(None);
+        let dir = scratch("reset");
+        let (mut client, mut server, done) = proxy(Some(dir.clone()));
+        // One frame (length 1, id 0), too small to leave the capture buffer before the end.
+        client.write_all(&[1, 0]).unwrap();
+        server.read_exact(&mut [0u8; 2]).unwrap();
         server.write_all(b"hello").unwrap();
         // Once bytes reach the client, closing it without reading them sends a reset.
         client.peek(&mut [0u8; 1]).unwrap();
@@ -320,5 +332,21 @@ mod tests {
         // The server keeps its socket open and sends nothing: only the proxy can end the relay.
         done.recv_timeout(GUARD).expect("relay still waiting on the silent server").unwrap();
         assert_eq!(server.read(&mut [0u8; 1]).unwrap(), 0, "server side closed by the proxy");
+        let capture = std::fs::read_dir(&dir).unwrap().next().expect("a capture file").unwrap().path();
+        // Header, then time (8), direction, phase, length and the packet itself.
+        assert_eq!(std::fs::read(capture).unwrap().len(), session::MAGIC.len() + 8 + 1 + 1 + 1 + 1);
+    }
+
+    #[test]
+    fn a_normal_end_of_one_side_lets_the_late_answer_through() {
+        let (mut client, mut server, done) = proxy(None);
+        client.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(server.read(&mut [0u8; 1]).unwrap(), 0, "half-close passed on");
+        server.write_all(b"late").unwrap();
+        drop(server);
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).unwrap();
+        assert_eq!(got, b"late");
+        done.recv_timeout(GUARD).expect("handle ended").unwrap();
     }
 }
