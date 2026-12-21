@@ -13,7 +13,9 @@ import struct
 import sys
 import tempfile
 import threading
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -190,13 +192,20 @@ class ProbeTest(unittest.TestCase):
         self.assertIsInstance(res.get('error'), TimeoutError)
 
     def test_stopped_clock_ends_the_readout_and_writes_the_files(self):
-        self.start().freeze_at = 1003
-        old = blocks_probe.STALL
-        blocks_probe.STALL = 0.5
-        try:
+        server = self.start()
+        server.freeze_at = 1003
+        # The probe's clock stands still until the server's one stops, then each reading jumps past
+        # `STALL`: a slow machine cannot trigger the watchdog earlier.
+        now = 0.0
+
+        def monotonic():
+            nonlocal now
+            if server.time == server.freeze_at:
+                now += blocks_probe.STALL + 1
+            return now
+
+        with mock.patch.object(blocks_probe, 'time', types.SimpleNamespace(monotonic=monotonic)):
             status, trace, real = self.vanilla(['setblock 0 0 0 minecraft:target', 'tick 10'])
-        finally:
-            blocks_probe.STALL = old
         self.assertEqual(status, 1)
         self.assertTrue(any(line.startswith('# readout stopped') and 'stuck' in line for line in trace), trace)
         self.assertIn('setblock 0 0 0 minecraft:target', real)
