@@ -757,6 +757,9 @@ impl Gui {
             label: Some("interface"),
             source: wgpu::ShaderSource::Wgsl(include_str!("gui.wgsl").into()),
         });
+        // Texture limit of this card: the atlas comes from the packs (or their cache) without it.
+        let limit = device.limits().max_texture_dimension_2d;
+        let assets = GuiAssets { atlas: assets.atlas.fitted(limit), ..assets };
         let img = &assets.atlas.image;
         let sprites = device.create_texture_with_data(
             queue,

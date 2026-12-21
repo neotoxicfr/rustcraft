@@ -169,7 +169,120 @@ fn scaling(meta: Option<&Value>) -> Scaling {
     }
 }
 
+/// Sprite to place: name, pixels, scaling.
+type Item = (String, Image, Scaling);
+
+/// Smallest width of the atlas; the base game's sprites stay at it.
+const MIN_WIDTH: u32 = 2048;
+/// Largest side of the atlas at load time (1 GB of pixels), the texture limit of common cards; a
+/// card with a lower one goes through [`GuiAtlas::fitted`].
+const MAX_SIDE: u32 = 16384;
+
+/// Places of the items (in order) on shelves of `width` pixels with a 1 pixel gap, and the height used.
+fn shelves(items: &[Item], width: u32) -> (Vec<(u32, u32)>, u32) {
+    let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
+    let mut places = Vec::with_capacity(items.len());
+    for (_, img, _) in items {
+        if x.saturating_add(img.width) > width {
+            x = 0;
+            y = y.saturating_add(shelf).saturating_add(1);
+            shelf = 0;
+        }
+        places.push((x, y));
+        x = x.saturating_add(img.width).saturating_add(1);
+        shelf = shelf.max(img.height);
+    }
+    (places, y.saturating_add(shelf).saturating_add(1))
+}
+
+/// Half the size on both axes, nearest neighbour.
+fn halved(img: &Image) -> Image {
+    let (width, height) = ((img.width / 2).max(1), (img.height / 2).max(1));
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let (sx, sy) = (x * img.width as usize / width as usize, y * img.height as usize / height as usize);
+            let i = (sy * img.width as usize + sx) * 4;
+            rgba.extend_from_slice(&img.rgba[i..i + 4]);
+        }
+    }
+    Image { width, height, rgba }
+}
+
+/// Packs the sprites on shelves by decreasing height, in an atlas of at most `max` pixels per side.
+/// The width grows by powers of two for a sprite wider than [`MIN_WIDTH`] or a pile higher than
+/// `max` (high-resolution packs). What does not fit even then is reduced, largest sprites first
+/// (they are drawn by fractions of their size): halved rather than missing from the screen.
+fn pack(mut items: Vec<Item>, max: u32) -> GuiAtlas {
+    let (width, places, height) = loop {
+        items.sort_by(|a, b| b.1.height.cmp(&a.1.height).then(a.0.cmp(&b.0)));
+        let widest = items.iter().map(|i| i.1.width).max().unwrap_or(0);
+        let mut width = widest.max(MIN_WIDTH).next_power_of_two().min(max);
+        let (mut places, mut height) = shelves(&items, width);
+        while height > max && width < max {
+            width = (width * 2).min(max);
+            (places, height) = shelves(&items, width);
+        }
+        if widest <= width && height <= max {
+            break (width, places, height);
+        }
+        // Slots written at run time keep their size.
+        let area = |i: &Item| if i.0.starts_with("dyn/") { 0 } else { u64::from(i.1.width) * u64::from(i.1.height) };
+        let too_long = |i: &Item| area(i) > 0 && i.1.width.max(i.1.height) > max;
+        let largest = items.iter().map(area).max().unwrap_or(0);
+        if largest <= 1 {
+            break (width, places, height);
+        }
+        let long = items.iter().any(too_long);
+        let mut n = 0;
+        for i in items.iter_mut().filter(|i| if long { too_long(i) } else { area(i) > largest / 4 }) {
+            i.1 = halved(&i.1);
+            n += 1;
+        }
+        eprintln!("interface: {n} sprites halved to fit a texture of {max} × {max}");
+    };
+    // Height to the nearest multiple of 4, not to the power of 2: VRAM only pays for what is useful
+    // (coordinates are normalised by the real size, nothing requires a power of 2).
+    let height = height.next_multiple_of(4);
+    let row = width as usize * 4;
+    let mut rgba = vec![0u8; row * height as usize];
+    let mut sprites = HashMap::new();
+    for ((name, img, scaling), (x, y)) in items.into_iter().zip(places) {
+        let line = img.width as usize * 4;
+        for (r, src) in img.rgba.chunks_exact(line).enumerate() {
+            let dst = (y as usize + r) * row + x as usize * 4;
+            rgba[dst..dst + line].copy_from_slice(src);
+        }
+        sprites.insert(name, Sprite { x, y, width: img.width, height: img.height, scaling });
+    }
+    GuiAtlas { image: Image { width, height, rgba }, sprites }
+}
+
 impl GuiAtlas {
+    /// The same atlas within the texture limit of the card, packed again only if it goes over.
+    pub fn fitted(self, max: u32) -> GuiAtlas {
+        let GuiAtlas { image, sprites } = self;
+        if image.width <= max && image.height <= max {
+            return GuiAtlas { image, sprites };
+        }
+        let row = image.width as usize * 4;
+        let items = sprites
+            .into_iter()
+            .map(|(name, s)| {
+                let line = s.width as usize * 4;
+                let rgba = (0..s.height as usize)
+                    .flat_map(|r| {
+                        let at = (s.y as usize + r) * row + s.x as usize * 4;
+                        &image.rgba[at..at + line]
+                    })
+                    .copied()
+                    .collect();
+                (name, Image { width: s.width, height: s.height, rgba }, s.scaling)
+            })
+            .collect();
+        pack(items, max)
+    }
+
     /// Loads and packs all the sprites (shelves by decreasing height, 1 pixel gap).
     pub fn load(assets: &Assets) -> GuiAtlas {
         const PREFIX: &str = "assets/minecraft/textures/gui/sprites/";
@@ -241,7 +354,7 @@ impl GuiAtlas {
             "misc/unknown_pack",
             "misc/credits_vignette",
         ];
-        let mut items: Vec<(String, Image, Scaling)> = assets
+        let mut items: Vec<Item> = assets
             .list(PREFIX, ".png")
             .into_iter()
             .chain(assets.list(EFFECTS, ".png"))
@@ -331,47 +444,7 @@ impl GuiAtlas {
         ));
         // Subtitle of the title screen, drawn by us (not a game resource).
         items.push(("rustcraft/edition".to_owned(), edition_image(), Scaling::Stretch));
-        let width = 2048u32;
-        // A sprite wider than the atlas has no place on a shelf (its rows would run over the next
-        // ones, past the end for the last): left out, like a sprite absent from the packs.
-        items.retain(|(name, img, _)| {
-            let fits = img.width <= width;
-            if !fits {
-                eprintln!(
-                    "interface: sprite {name} ({} × {}) wider than the atlas ({width}), left out",
-                    img.width, img.height
-                );
-            }
-            fits
-        });
-        items.sort_by(|a, b| b.1.height.cmp(&a.1.height).then(a.0.cmp(&b.0)));
-        let (mut x, mut y, mut shelf) = (0u32, 0u32, 0u32);
-        let mut placed = Vec::with_capacity(items.len());
-        for (name, img, sc) in items {
-            if x + img.width > width {
-                x = 0;
-                y += shelf + 1;
-                shelf = 0;
-            }
-            placed.push((name, img, sc, x, y));
-            x += placed.last().map_or(0, |p| p.1.width) + 1;
-            shelf = shelf.max(placed.last().map_or(0, |p| p.1.height));
-        }
-        // Height to the nearest multiple of 4, not to the power of 2: VRAM only pays for what is useful
-        // (coordinates are normalised by the real size, nothing requires a power of 2).
-        let height = (y + shelf + 1).next_multiple_of(4);
-        let mut rgba = vec![0u8; (width * height * 4) as usize];
-        let mut sprites = HashMap::new();
-        for (name, img, sc, px, py) in placed {
-            for row in 0..img.height {
-                let src = (row * img.width * 4) as usize;
-                let dst = (((py + row) * width + px) * 4) as usize;
-                rgba[dst..dst + (img.width * 4) as usize]
-                    .copy_from_slice(&img.rgba[src..src + (img.width * 4) as usize]);
-            }
-            sprites.insert(name, Sprite { x: px, y: py, width: img.width, height: img.height, scaling: sc });
-        }
-        GuiAtlas { image: Image { width, height, rgba }, sprites }
+        pack(items, MAX_SIDE)
     }
 }
 
@@ -536,29 +609,102 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A sprite wider than the atlas is left out instead of running over the next rows (or past
-    /// the end of the image); one as wide as the atlas keeps its place.
+    /// Sprite whose pixels all differ from one another and from those of the next `seed`s.
+    fn item(name: &str, width: u32, height: u32, seed: u32) -> Item {
+        let rgba = (0..width * height).flat_map(|i| (i + 1 + seed * 0x10_0000).to_le_bytes()).collect();
+        (name.to_owned(), Image { width, height, rgba }, Scaling::Stretch)
+    }
+
+    /// Pixels of a sprite read back from the atlas.
+    fn pixels(atlas: &GuiAtlas, name: &str) -> Image {
+        let s = atlas.sprites[name];
+        assert!(s.x + s.width <= atlas.image.width && s.y + s.height <= atlas.image.height, "{name} outside");
+        let mut rgba = Vec::new();
+        for y in s.y..s.y + s.height {
+            let at = ((y * atlas.image.width + s.x) * 4) as usize;
+            rgba.extend_from_slice(&atlas.image.rgba[at..at + s.width as usize * 4]);
+        }
+        Image { width: s.width, height: s.height, rgba }
+    }
+
+    /// Same size and pixels (without printing them on failure).
+    fn same(a: &Image, b: &Image) -> bool {
+        (a.width, a.height) == (b.width, b.height) && a.rgba == b.rgba
+    }
+
+    /// A pack with sprites wider than 2048 pixels (hotbar, buttons of a 256x pack): the atlas grows
+    /// to their width and they stay whole; without them it keeps its 2048 pixels.
     #[test]
-    fn sprites_wider_than_the_atlas_are_left_out() {
+    fn atlas_grows_to_the_widest_sprite() {
         let d = rc_testdata::scratch(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../target/test-tmp")
                 .join(format!("gui-wide-sprites-{}", std::process::id())),
         );
         let sprites = d.join("assets/minecraft/textures/gui/sprites");
-        png(&sprites.join("wide.png"), 4096, 2, 9);
-        png(&sprites.join("line.png"), 16384, 1, 8);
         png(&sprites.join("full.png"), 2048, 1, 7);
         png(&sprites.join("small.png"), 4, 2, 5);
-        let atlas = GuiAtlas::load(&crate::Assets::new(vec![crate::source::Source::dir(&d)]));
-        assert!(!atlas.sprites.contains_key("wide") && !atlas.sprites.contains_key("line"));
-        for (name, (w, h, v)) in [("full", (2048, 1, 7)), ("small", (4, 2, 5))] {
-            let s = atlas.sprites[name];
-            assert_eq!((s.width, s.height), (w, h), "{name}");
-            for (x, y) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
-                let at = (((s.y + y) * atlas.image.width + s.x + x) * 4) as usize;
-                assert_eq!(atlas.image.rgba[at..at + 4], [v; 4], "{name} pixel {x}, {y}");
-            }
+        let load = || GuiAtlas::load(&crate::Assets::new(vec![crate::source::Source::dir(&d)]));
+        assert_eq!(load().image.width, 2048);
+        png(&sprites.join("wide.png"), 4096, 2, 9);
+        png(&sprites.join("hotbar.png"), 2912, 3, 6);
+        let atlas = load();
+        assert_eq!(atlas.image.width, 4096);
+        for (name, (w, h, v)) in
+            [("wide", (4096, 2, 9)), ("hotbar", (2912, 3, 6)), ("full", (2048, 1, 7)), ("small", (4, 2, 5))]
+        {
+            let img = pixels(&atlas, name);
+            assert_eq!((img.width, img.height), (w, h), "{name}");
+            assert!(img.rgba.iter().all(|&b| b == v), "{name}");
         }
+        png(&sprites.join("line.png"), 16384, 1, 8);
+        let atlas = load();
+        assert_eq!(atlas.image.width, 16384);
+        assert!(pixels(&atlas, "line").rgba == vec![8; 16384 * 4]);
+    }
+
+    /// A pile higher than the limit widens the atlas, every sprite whole.
+    #[test]
+    fn atlas_widens_rather_than_going_over_the_height_limit() {
+        let items: Vec<Item> = (0..300).map(|i| item(&format!("s{i}"), 1024, 16, i)).collect();
+        let want = items.clone();
+        let atlas = pack(items, 4096);
+        assert_eq!(atlas.image.width, 4096);
+        assert!(atlas.image.height <= 4096);
+        for (name, img, _) in &want {
+            assert!(same(&pixels(&atlas, name), img), "{name}");
+        }
+    }
+
+    /// What exceeds the limit on both sides: the largest sprites are halved, the others and the
+    /// run-time slots stay whole; none is missing.
+    #[test]
+    fn largest_sprites_are_reduced_to_the_texture_limit() {
+        let mut items: Vec<Item> = (0..8).map(|i| item(&format!("big{i}"), 32, 32, i)).collect();
+        items.push(item("long", 256, 2, 8));
+        items.push(item("small", 5, 4, 9));
+        items.push(item("dyn/slot", 32, 8, 10));
+        let want = items.clone();
+        let check = |atlas: &GuiAtlas| {
+            assert!(atlas.image.width <= 64 && atlas.image.height <= 64);
+            assert_eq!(atlas.sprites.len(), want.len());
+            for (name, img, _) in &want {
+                let expected = match name.as_str() {
+                    "long" => halved(&halved(img)),
+                    n if n.starts_with("big") => halved(img),
+                    _ => img.clone(),
+                };
+                assert!(same(&pixels(atlas, name), &expected), "{name}");
+            }
+        };
+        check(&pack(items.clone(), 64));
+        // Packed within a wider limit, then fitted to the card's.
+        let wide = pack(items, MAX_SIDE);
+        assert_eq!(wide.image.width, MIN_WIDTH);
+        assert!(want.iter().all(|(name, img, _)| same(&pixels(&wide, name), img)));
+        let places = wide.sprites.clone();
+        let wide = wide.fitted(MIN_WIDTH);
+        assert!(wide.sprites == places, "within the limit: nothing moves");
+        check(&wide.fitted(64));
     }
 }
