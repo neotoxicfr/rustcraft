@@ -20,13 +20,20 @@ jobs:
       contents: write
     steps:
       # A draft: a failed build never leaves a public release without its archives. An existing
-      # one is kept, so "Re-run all jobs" does not add a second draft for the same tag.
+      # draft is kept, so "Re-run all jobs" does not add a second one for the same tag. A public
+      # release stops the run (late re-run, tag moved and pushed again): its files never change.
+      # `list`, not `view`: a tag without a release is an empty answer, a failed request an error.
       - name: Draft release with an empty body
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Rustcraft $GITHUB_REF_NAME" --notes "" --verify-tag --draft
+          draft=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft \
+            --jq '.[] | select(.tagName == env.GITHUB_REF_NAME) | .isDraft')
+          case "$draft" in
+            "") gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Rustcraft $GITHUB_REF_NAME" --notes "" --verify-tag --draft ;;
+            true) echo "keeping the existing draft" ;;
+            *) echo "::error::$GITHUB_REF_NAME is already published"; exit 1 ;;
+          esac
 
   build:
     needs: create
@@ -99,13 +106,17 @@ jobs:
           printf '%s  %s\n' "$hash" "$name" > "$name.sha256"
           cat "$name.sha256"
       # `--clobber`: a re-run after a partial upload (the archive in, its checksum not) replaces
-      # both instead of refusing the name already there; the build is reproducible, so a replaced
-      # archive keeps its bytes.
+      # both instead of refusing the name already there. It deletes the old file before sending the
+      # new one, so only a draft may take it: asked again here, because re-running this job alone
+      # after the publication does not go through `create`.
       - name: Upload to the draft release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" pkg/rustcraft-* --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          [ "$draft" = true ] || { echo "::error::$GITHUB_REF_NAME is already published"; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" pkg/rustcraft-* --repo "$GITHUB_REPOSITORY" --clobber
 
   # Checks the uploaded files the way a user does (download them, then `sha256sum -c`), and only
   # then publishes the draft.
