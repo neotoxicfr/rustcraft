@@ -549,6 +549,7 @@ impl ParticleAssets {
             by_name.insert(format!("minecraft:{name}"), images.len() as u16);
             images.push(img);
         }
+        let particle_sprites = images.len();
         let mut sets = vec![Vec::new(); KINDS.len()];
         for &(k, name) in KINDS {
             let Some(def) = assets
@@ -651,7 +652,7 @@ impl ParticleAssets {
         }
         let missing_tex = tex_index.get(rc_assets::model::MISSING_TEXTURE).copied();
         let translucent = images.iter().map(|i| i.transparency(0.0, 0.0, 1.0, 1.0).translucent).collect();
-        let (image, rects) = pack(&images);
+        let (image, rects) = pack(&images, particle_sprites);
 
         // Blocks: "particle" texture of the state's model when the block array holds it; a block
         // with faces whose texture is not there draws its own sprite (`state_sprite`), or the
@@ -779,52 +780,91 @@ fn atlas_particle(assets: &rc_assets::Assets, name: &str) -> Option<(Image, bool
     rc_assets::gui::atlas_sprite(assets, "minecraft:blocks", name).map(|image| (image, true))
 }
 
-/// Height bound of the particle atlas: the 2D texture size every adapter offers (wgpu's default
-/// limit). Safety bound, not the game's (its stitching fails the whole reload when the sprites do
-/// not fit): a pack's sprites past it take the missing sprite, so the GPU never refuses the atlas.
-const ATLAS_MAX_HEIGHT: u32 = 8192;
+/// Bound of both sides of the particle atlas: the 2D texture size of wgpu's default limits, so
+/// the GPU never refuses it. The game has no such shared sheet (its particle, item and block
+/// atlases are separate); [`atlas_layout`] shrinks the item and block sprites when they need more.
+const ATLAS_MAX_SIDE: u32 = 8192;
 
-/// Packing into shelves (the missing sprite, then the tallest first) in a sheet 1024 pixels wide
-/// and at most [`ATLAS_MAX_HEIGHT`] tall; a sprite that does not fit takes the missing sprite's
-/// place (index 0).
-fn pack(images: &[Image]) -> (Image, Vec<[f32; 4]>) {
-    const W: u32 = 1024;
-    let mut order: Vec<usize> = (0..images.len()).collect();
-    order.sort_by_key(|&i| (i != 0, std::cmp::Reverse(images[i].height)));
-    let mut rects = vec![[0f32; 4]; images.len()];
-    let mut placed = vec![false; images.len()];
-    let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
-    for &i in &order {
-        let (w, h) = (images[i].width.min(W), images[i].height);
-        let (mut at_x, mut at_y, mut at_row) = (x, y, row);
-        if at_x + w > W {
-            at_x = 0;
-            at_y += at_row;
-            at_row = 0;
+/// Side under which [`atlas_layout`] no longer shrinks a sprite: the game's own resolution.
+const ATLAS_MIN_SHRUNK: u32 = 16;
+
+/// Places the sprites of the particle atlas on shelves: the missing sprite (index 0), the
+/// particle sprites (up to `particles`), then the item and block sprites, the tallest first in
+/// each group: a sheet too small never costs a particle sprite its place. The sheet is 1024 wide,
+/// doubled up to [`ATLAS_MAX_SIDE`] as long as a sprite does not fit below that height; past that,
+/// the largest item and block sprites are halved (`sizes`). Returns the size of the sheet and the
+/// corner of each sprite, `None` for the ones that fit nowhere.
+fn atlas_layout(sizes: &mut [[u32; 2]], particles: usize) -> ([u32; 2], Vec<Option<[u32; 2]>>) {
+    let side = |[w, h]: [u32; 2]| w.max(h);
+    let mut width = 1024;
+    loop {
+        // A particle sprite larger than any sheet is left out: widening would not help.
+        let mut order: Vec<usize> =
+            (0..sizes.len()).filter(|&i| i >= particles || side(sizes[i]) <= ATLAS_MAX_SIDE).collect();
+        order.sort_by_key(|&i| (i != 0, i >= particles, std::cmp::Reverse(sizes[i][1])));
+        let mut corners = vec![None; sizes.len()];
+        let (mut x, mut y, mut row) = (0u32, 0u32, 0u32);
+        for &i in &order {
+            let [w, h] = sizes[i];
+            let (mut at_x, mut at_y, mut at_row) = (x, y, row);
+            if at_x.saturating_add(w) > width {
+                (at_x, at_y, at_row) = (0, at_y + at_row, 0);
+            }
+            if w > width || at_y.saturating_add(h) > ATLAS_MAX_SIDE {
+                continue;
+            }
+            corners[i] = Some([at_x, at_y]);
+            (x, y, row) = (at_x + w, at_y, at_row.max(h));
         }
-        if at_y.saturating_add(h) > ATLAS_MAX_HEIGHT {
+        let sheet = [width, (y + row).max(1)];
+        if order.iter().all(|&i| corners[i].is_some()) {
+            return (sheet, corners);
+        }
+        if width < ATLAS_MAX_SIDE {
+            width *= 2;
             continue;
         }
-        rects[i] = [at_x as f32, at_y as f32, w as f32, h as f32];
-        placed[i] = true;
-        (x, y, row) = (at_x + w, at_y, at_row.max(h));
+        let shrinkable = sizes.get_mut(particles..).unwrap_or_default();
+        let largest = shrinkable.iter().map(|&s| side(s)).max().unwrap_or(0);
+        if largest <= ATLAS_MIN_SHRUNK || corners.iter().skip(particles).all(Option::is_some) {
+            return (sheet, corners);
+        }
+        for size in shrinkable.iter_mut().filter(|size| side(**size) > largest / 2) {
+            *size = size.map(|v| (v / 2).max(1));
+        }
+        width = 1024;
     }
-    if let Some(&missing) = rects.first() {
-        for (r, _) in rects.iter_mut().zip(&placed).filter(|(_, p)| !**p) {
-            *r = missing;
+}
+
+/// The particle atlas and the rectangle of each sprite in it ([`atlas_layout`]; the first
+/// `particles` images are the missing sprite and the particle sprites). A shrunk sprite is sampled
+/// without filtering; one that fits nowhere takes the missing sprite's rectangle.
+fn pack(images: &[Image], particles: usize) -> (Image, Vec<[f32; 4]>) {
+    let mut sizes: Vec<[u32; 2]> = images.iter().map(|i| [i.width, i.height]).collect();
+    let ([width, height], corners) = atlas_layout(&mut sizes, particles);
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    let mut rects = Vec::with_capacity(images.len());
+    for ((img, &[w, h]), corner) in images.iter().zip(&sizes).zip(&corners) {
+        let Some([x0, y0]) = *corner else {
+            rects.push(rects.first().copied().unwrap_or_default());
+            continue;
+        };
+        rects.push([x0 as f32, y0 as f32, w as f32, h as f32]);
+        for y in 0..h {
+            let src = &img.rgba[(y * img.height / h * img.width) as usize * 4..][..img.width as usize * 4];
+            let at = ((y0 + y) * width + x0) as usize * 4;
+            let dst = &mut rgba[at..at + w as usize * 4];
+            if w == img.width {
+                dst.copy_from_slice(src);
+            } else {
+                for (x, texel) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let from = x * img.width as usize / w as usize * 4;
+                    texel.copy_from_slice(&src[from..from + 4]);
+                }
+            }
         }
     }
-    let height = (y + row).max(1).next_power_of_two();
-    let mut rgba = vec![0u8; W as usize * height as usize * 4];
-    for ((img, r), _) in images.iter().zip(&rects).zip(&placed).filter(|(_, p)| **p) {
-        let (x0, y0, w) = (r[0] as usize, r[1] as usize, r[2] as usize);
-        for row in 0..img.height as usize {
-            let src = &img.rgba[row * img.width as usize * 4..][..w * 4];
-            let at = ((y0 + row) * W as usize + x0) * 4;
-            rgba[at..at + w * 4].copy_from_slice(src);
-        }
-    }
-    (Image { width: W, height, rgba }, rects)
+    (Image { width, height, rgba }, rects)
 }
 
 // ---------- World ----------
@@ -5359,23 +5399,68 @@ pub(crate) mod tests {
         assert_eq!(found("minecraft:missingno"), None);
     }
 
-    /// The particle atlas stays within the 2D texture size every adapter offers whatever a pack's
-    /// sprites: one that does not fit takes the missing sprite (placed first); the others keep
-    /// their pixels (before, tall sprites asked for a texture 16384 high, which wgpu refuses on
-    /// such adapters).
+    /// The particle atlas of a pack with high-resolution items (about 1,100 item and block sprites
+    /// beside the 300 particle sprites) stays within the bound of a 2D texture, and every
+    /// sprite keeps a place of its own: at 128 pixels with its full size, above with
+    /// the item and block sprites shrunk, never the particle ones (before, the item sprites filled
+    /// a sheet 1024 wide and the flames, smoke or hearts became the missing texture).
     #[test]
-    fn particle_atlas_height_is_bounded() {
+    fn particle_atlas_of_a_high_resolution_pack_misses_no_sprite() {
+        // Item sprites' side, scale of the particle sprites, large block textures, items shrunk.
+        for (side, scale, large, shrunk) in [
+            (16, 1, 0, false),
+            (16, 1, 128, false),
+            (128, 1, 0, false),
+            (128, 8, 32, false),
+            (256, 1, 0, true),
+            (512, 8, 32, true),
+        ] {
+            let mut sizes = vec![[16, 16]];
+            sizes.extend((0..300).map(|i| [[8, 8], [16, 16], [32, 32]][i % 3].map(|v| v * scale)));
+            let particles = sizes.len();
+            sizes.extend([[side, side]; 1104]);
+            sizes.extend(vec![[512, 512]; large]);
+            let asked = sizes.clone();
+            let ([w, h], corners) = atlas_layout(&mut sizes, particles);
+            let case = format!("items {side}, particles x{scale}, {large} large: sheet {w} x {h}");
+            assert!(w <= ATLAS_MAX_SIDE && h <= ATLAS_MAX_SIDE, "{case}");
+            assert_eq!(sizes[..particles], asked[..particles], "{case}: particle sprites keep their size");
+            assert_eq!(sizes != asked, shrunk, "{case}");
+            let mut placed: Vec<[u32; 4]> = Vec::new();
+            for (i, (corner, &[sw, sh])) in corners.iter().zip(&sizes).enumerate() {
+                let [x, y] = corner.unwrap_or_else(|| panic!("{case}: sprite {i} has no place"));
+                assert!(x + sw <= w && y + sh <= h, "{case}: sprite {i} leaves the sheet");
+                let apart = |o: &[u32; 4]| x >= o[0] + o[2] || o[0] >= x + sw || y >= o[1] + o[3] || o[1] >= y + sh;
+                assert!(placed.iter().all(apart), "{case}: sprite {i} covers another one");
+                placed.push([x, y, sw, sh]);
+            }
+        }
+    }
+
+    /// Pixels of the particle atlas: each sprite's own at its rectangle, one texel out of two for a
+    /// shrunk one, the missing sprite's rectangle for a particle sprite larger than any sheet.
+    #[test]
+    fn particle_atlas_copies_shrinks_or_replaces_each_sprite() {
         let image = |w: u32, h: u32, v: u8| Image { width: w, height: h, rgba: vec![v; (w * h * 4) as usize] };
-        let images =
-            vec![image(16, 16, 1), image(1024, 3000, 2), image(1024, 3000, 3), image(1024, 3000, 4), image(8, 8, 5)];
-        let (atlas, rects) = pack(&images);
-        assert!(atlas.height <= ATLAS_MAX_HEIGHT, "height {}", atlas.height);
+        let mut tall = image(1, 2 * ATLAS_MAX_SIDE, 0);
+        for (y, texel) in tall.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            texel.fill((y % 251) as u8);
+        }
+        let images = [image(16, 16, 1), image(1, ATLAS_MAX_SIDE + 1, 2), image(8, 8, 3), image(1200, 4, 4), tall];
+        let (atlas, rects) = pack(&images, 3);
+        assert_eq!((atlas.width, atlas.height), (2048, ATLAS_MAX_SIDE));
+        let texel = |x: f32, y: f32| atlas.rgba[(y as usize * atlas.width as usize + x as usize) * 4];
         assert_eq!(rects[0], [0.0, 0.0, 16.0, 16.0]);
-        assert_eq!(rects[1..4].iter().filter(|r| **r == rects[0]).count(), 1, "one tall sprite does not fit");
-        assert_ne!(rects[4], rects[0], "a small sprite still fits");
-        for (i, r) in rects.iter().enumerate().filter(|&(i, r)| i == 0 || *r != rects[0]) {
-            let at = (r[1] as usize * atlas.width as usize + r[0] as usize) * 4;
-            assert_eq!(atlas.rgba[at], images[i].rgba[0], "sprite {i}");
+        assert_eq!(rects[1], rects[0], "larger than any sheet");
+        for i in [0, 2, 3] {
+            let [x, y, w, h] = rects[i];
+            assert_eq!([w, h], [images[i].width as f32, images[i].height as f32], "sprite {i}");
+            assert_eq!([texel(x, y), texel(x + w - 1.0, y + h - 1.0)], [images[i].rgba[0]; 2], "sprite {i}");
+        }
+        let [x, y, w, h] = rects[4];
+        assert_eq!([w, h], [1.0, ATLAS_MAX_SIDE as f32], "halved to fit");
+        for row in [0, 1, 100, ATLAS_MAX_SIDE - 1] {
+            assert_eq!(texel(x, y + row as f32), (2 * row % 251) as u8, "row {row}");
         }
     }
 

@@ -296,6 +296,10 @@ resetting the box loses this offset on the first movement (case of the flame, §
 - Block fragments: "particle" sprite of the state's model (blocks atlas). Item fragments:
   particle material of the item model in "ground" context, drawn at random from
   those of the model (items atlas; failing that the missing sprite of that atlas).
+- Rustcraft copies the item sprites, and the block sprites the block texture array cannot draw, into
+  the particle atlas (one sheet, at most 8192 × 8192). Assumed approximation: when a pack needs more (all
+  the items at 256 pixels), the largest of these copies are halved, without filtering; the particle
+  sprites come first and keep their size.
 
 ### 2.4 Quad, interpolation, colour, light
 
