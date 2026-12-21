@@ -432,7 +432,8 @@ impl Server {
             }
         }
         // That check reads the box as stored, like the game, which then loads the chunks its
-        // writes reach: those of the turned and mirrored box are loaded before the placement.
+        // writes reach: those of the turned and mirrored box are loaded before the placement. One
+        // that can be neither read nor generated: failure, nothing written.
         if t.size.iter().all(|&v| v >= 1) {
             let b = t.bbox(pos, &rc_worldgen::template::Settings { mirror, rot, pivot: [0, 0, 0] });
             let reached: Vec<(i32, i32)> = ((b.min[0] >> 4)..=(b.max[0] >> 4))
@@ -440,6 +441,9 @@ impl Server {
                 .filter(|c| !self.chunk_present(*c))
                 .collect();
             self.load_now(&reached);
+            if !reached.iter().all(|c| self.chunk_present(*c)) {
+                return Err(Fail(tr!("commands.place.template.failed")));
+            }
         }
         // Placement of the game (palette drawn, integrity on the settings' own random, entities,
         // waterlogging, shape pass outside strict mode).
@@ -587,5 +591,35 @@ mod tests {
             .filter(|&c| state_string(&p.s, p.s.get(c)) != "minecraft:air")
             .count();
         assert!(west > 0, "nothing placed west of the chunk edge");
+    }
+
+    /// The same turned template when the chunk west of it can be neither read nor generated
+    /// (generation stopped): the command fails and writes nothing. Before: the part inside the
+    /// loaded chunk was placed and the command reported success.
+    #[test]
+    fn a_rotated_template_that_cannot_load_its_chunks_places_nothing() {
+        let (mut p, _dir) = new_world("template-unloadable");
+        let size = crate::tech_blocks::template_id("minecraft:igloo/top")
+            .and_then(|i| p.s.template_get(&i))
+            .expect("igloo top")
+            .t
+            .size;
+        // Four cells inside the loaded chunk, the rest of the turned template west of it.
+        let (x, y, z) = (51, -60, 0);
+        let checked: Vec<(i32, i32)> = ((x >> 4)..=((x + size[0]) >> 4))
+            .flat_map(|cx| ((z >> 4)..=((z + size[2]) >> 4)).map(move |cz| (cx, cz)))
+            .collect();
+        p.s.load_now(&checked);
+        assert!(checked.iter().all(|&c| p.s.chunk_present(c)), "chunks of the stored box");
+        assert!(size[2] > 4 && !p.s.chunk_present((2, 0)), "setup: the turned part lands in an unloaded chunk");
+        p.s.stop_gen();
+        let cells: Vec<[i32; 3]> = (48..=x)
+            .flat_map(|cx| (y..y + size[1]).flat_map(move |cy| (z..z + size[0]).map(move |cz| [cx, cy, cz])))
+            .collect();
+        let before: Vec<String> = cells.iter().map(|&c| state_string(&p.s, p.s.get(c))).collect();
+        let placed = perform(&mut p, &format!("place template minecraft:igloo/top {x} {y} {z} clockwise_90"));
+        let after: Vec<String> = cells.iter().map(|&c| state_string(&p.s, p.s.get(c))).collect();
+        assert!(before == after, "blocks written into the loaded chunk");
+        assert!(!placed, "part of the template dropped, success reported");
     }
 }
