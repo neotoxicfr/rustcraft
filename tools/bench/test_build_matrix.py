@@ -1,8 +1,8 @@
 """Build matrix tests (`python -I tools/bench/test_build_matrix.py`): every variant builds the
 shipped profile plus its own settings only, the trial profile of the shell never reaches cargo
 (environment or config file), the named crates exist, the hot crates keep their optimisation, a
-variant for another target is never built, one matrix holds one revision, `.text` is read from
-the PE section table, memory figures are read in any locale and from the build's process tree
+variant for another target is never built, one matrix holds one revision (also when the tree
+changes during a build), `.text` is read from the PE section table, memory figures are read in any locale and from the build's process tree
 only, the build time stops with cargo, an interrupted record keeps the earlier results. Expected
 values are stored here."""
 import contextlib
@@ -206,6 +206,65 @@ class Variants(unittest.TestCase):
             args = mock.Mock(cargo=["cargo"], out=out, variant=["fat-lto"], dry_run=True)
             with isolated(), mock.patch("builtins.print"), mock.patch.object(build_matrix, "commit", return_value="aaa-dirty"):
                 build_matrix.build(args)  # a dirty tree may start a new matrix
+
+    def test_tree_changed_during_a_build_is_not_recorded(self):
+        # Ten clean builds take hours: a commit or an edit made meanwhile would be compiled by the
+        # next variants and recorded as the revision the run started on.
+        def commit_all(root, message):
+            # Plumbing only: no hook and no identity of this machine.
+            who = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
+                   for key, value in (("NAME", "bench"), ("EMAIL", "user@example.com"))}
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, env={**os.environ, **who}, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            git("add", "--all")
+            git("update-ref", "HEAD", git("commit-tree", git("write-tree"), "-m", message))
+            return git("rev-parse", "HEAD")
+
+        def edit(root):
+            write(os.path.join(root, "code.rs"), "// edited\n")
+
+        def edit_and_commit(root):
+            edit(root)
+            commit_all(root, "second")
+
+        for dirty, change in ((False, edit_and_commit), (False, edit), (True, edit), (False, None), (True, None)):
+            with self.subTest(dirty=dirty, change=change and change.__name__), scratch() as base:
+                root, out = os.path.join(base, "project"), os.path.join(base, "matrix")
+                write(os.path.join(root, "code.rs"), "// first\n")
+                subprocess.run(["git", "init", "--quiet"], cwd=root, check=True, capture_output=True)
+                revision = commit_all(root, "first")
+                if dirty:
+                    write(os.path.join(root, "code.rs"), "// dirty\n")
+                    revision += "-dirty"
+                built = []
+
+                def fake_build(command, env, root=root, change=change, built=built):
+                    dist = os.path.join(command[command.index("--target-dir") + 1], "dist")
+                    write(os.path.join(dist, build_matrix.PROGRAM + (".exe" if os.name == "nt" else "")), "exe")
+                    built.append(command)
+                    if change and len(built) == 2:
+                        change(root)
+                    return 0, 1.0, 1
+
+                args = mock.Mock(cargo=["cargo"], out=out, variant=["shipped", "fat-lto"], dry_run=False,
+                                 delete_target=False)
+                with isolated(), mock.patch("builtins.print"), mock.patch.object(build_matrix, "ROOT", root), \
+                        mock.patch.object(build_matrix, "run_measured", fake_build):
+                    if change:
+                        with self.assertRaises(SystemExit) as stopped:
+                            build_matrix.build(args)
+                        self.assertIn("tree changed during the build of fat-lto", str(stopped.exception.code))
+                    else:
+                        build_matrix.build(args)
+                self.assertEqual(len(built), 2)
+                kept = ["shipped"] if change else ["fat-lto", "shipped"]
+                with open(os.path.join(out, "matrix.json"), encoding="utf-8") as f:
+                    self.assertEqual({name: entry["commit"] for name, entry in json.load(f).items()},
+                                     dict.fromkeys(kept, revision))
+                self.assertEqual(sorted(os.path.splitext(name)[0] for name in os.listdir(os.path.join(out, "exes"))), kept)
 
 
 class Environment(unittest.TestCase):

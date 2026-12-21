@@ -25,7 +25,8 @@ and records the build time, the memory peak of cargo and of every process below 
 no sample could be taken), the size of `.text` and the sha256 in `<out>/matrix.json`. One matrix
 holds one revision: `build` refuses an output folder whose `matrix.json` records another commit,
 and adding to a matrix while the tree has uncommitted changes (two dirty trees cannot be told
-apart); variants of the same commit can be added run after run. `test` runs the whole test suite
+apart); variants of the same commit can be added run after run. It stops without recording the
+variant when the commit or a tracked file changed while it was built. `test` runs the whole test suite
 built with the same settings (equivalence: every stored fingerprint must still match); run it
 twice, the second time with
 `RUSTCRAFT_OPT_NOISE_AVX2=0`, so that both noise paths are covered. Then compare the scenes with
@@ -397,6 +398,13 @@ def commit():
     return git("rev-parse", "HEAD") + ("-dirty" if git("status", "--porcelain") else "")
 
 
+def tree_state():
+    """What a build compiles: the commit, and the uncommitted changes of the tracked files (bytes,
+    in any encoding), so that an edit of a tree already dirty is seen too."""
+    diff = subprocess.run(["git", "diff", "--binary", "HEAD"], cwd=ROOT, capture_output=True).stdout
+    return commit(), diff
+
+
 def keep_outputs(target_dir, exes_dir, variant):
     """Copies the executable, its PDB and the timing page out of the variant's target folder."""
     suffix = ".exe" if os.name == "nt" else ""
@@ -461,9 +469,11 @@ def prepare_output(out):
 
 
 def build(args):
-    revision = commit()
-    refuse_other_revision(args.out, revision)
+    # Read once the output folder exists: one that git does not ignore makes the tree dirty.
     env, hide_paths_config = prepare_output(args.out)
+    started = tree_state()
+    revision = started[0]
+    refuse_other_revision(args.out, revision)
     target_dir = target_dir_of(args.out)
     for variant in selected_variants(args.variant, host_target(env)):
         command = cargo_command(args.cargo, "build", variant, target_dir, hide_paths_config)
@@ -475,6 +485,11 @@ def build(args):
         code, seconds, peak = run_measured(command, env)
         if code != 0:
             sys.exit(f"[matrix] {variant}: cargo failed ({code})")
+        now = tree_state()
+        if now != started:
+            # Part or all of it is other code: recorded, it would pass for the first revision.
+            sys.exit(f"[matrix] tree changed during the build of {variant} (started on {revision}, now {now[0]}): "
+                     "this variant is not recorded")
         if peak is None:
             print("[matrix]", variant, ": no memory sample could be taken, memory_peak_bytes left empty", flush=True)
         exe = keep_outputs(target_dir, os.path.join(args.out, "exes"), variant)
