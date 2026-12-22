@@ -115,8 +115,15 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// both together give the value below, measured right after their merge (the same after the
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
 /// Then L18-P2-08: the player's resistance given with hidden particles also hides its icon
-/// (`show_icon` saved false, like the game); with the icon shown again it gives back 20184d30…f1e5.
-const EXPECTED_NEW: (&str, usize) = ("243859cf381bad64d15fd621f8993235cdcee4a9024246c7f24ccd6a1242a7a1", 890);
+/// (`show_icon` saved false, like the game); with the icon shown again it gives back 20184d30…f1e5:
+/// 243859cf…a7a1, 890.
+/// Then three rules of the game: a hoglin keeps minding the repellent it remembers while its brain
+/// ticks (ec44a0b9…e39a, 888 with it alone), the monster darkness rule read from the dimension's
+/// type (the Nether accepts a brightness up to 7 and any block light: with the surface's rule put
+/// back 74565695…35d2, 888), the fire spread radius measured to the block's corner from the players
+/// of its world (with the block's centre put back 365e1ee2…c325, 880). The value below has the
+/// three; the three taken out give 243859cf…a7a1, 890 back (measured).
+const EXPECTED_NEW: (&str, usize) = ("d44a5ddd0283d9007290ecadb14790eb6e1102aa569432f29b03806f55d01d28", 880);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -498,9 +505,13 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// with `anger_end_time` -1 and its target, the sit order saved apart from the pose); with those
 /// fixes sabotaged f0b21763…2fbb, 1283 comes back (checked): 27678a26…845c, 1283.
 /// Then the spawner of a spider corridor placed far from its starting chunk recorded in that
-/// proto-chunk (`record_far_corridors`): the value below, the same under the six variants, one
+/// proto-chunk (`record_far_corridors`): e2cf569e…1e9f, 1283, the same under the six variants, one
 /// chunk of the overworld changed; without that recording 27678a26…845c, 1283 comes back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("e2cf569ef92504689454da6e08df2019e5f894cf7139a52ebec8989482741e9f", 1283);
+/// Then the monster darkness rule of the dimension's type and the fire spread radius of
+/// `EXPECTED_NEW`: the value below has the three. Taken out one at a time: the corridors
+/// 6aee8153…3959, 1290; the darkness rule b0c6174a…cb44, 1283; the radius f5e3d9ef…7bc8, 1290. The
+/// three taken out give 27678a26…845c, 1283 back (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("d7f7123b013f3f78be2a58bac9d3651203888b68697230b54cb3e0883cc50792", 1290);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

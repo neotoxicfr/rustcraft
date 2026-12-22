@@ -272,10 +272,13 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Each alone gave be523cc3…7f13 330,719, bd2e86f2…c1ef 324,927, 90f0dba2…c1b1 328,831 and
 /// 7f7a0e90…9e31 325,774. Measured at the merges of integration v13: L18-P2-28 then L18-P2-08
 /// 34942e9e…0076 330,719, then L18-P2-10 5e91feb8…e80c 331,754, then L18-P2-15 (world generation
-/// only) and L18-P2-29 the value below, unchanged by the later merges of the wave (L18-P2-04,
-/// v12). Every path of this module gives it alike.
+/// only) and L18-P2-29 81a6606d…3c7a, 325,232, unchanged by the later merges of the wave
+/// (L18-P2-04, v12). Then a species with its own required path length (villager, fox, bee…) gets
+/// the search budget of the game, from that length and its follow range, no longer the common one:
+/// the value below; with the common budget put back 81a6606d…3c7a, 325,232 comes back (measured).
+/// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("81a6606daa4cdae9fa016f8674545cf7b2d2086fa3e9c238cc7222879a533c7a", 325_232);
+    ("e7dbac0b256f2c66ac5fa10d2a208cb59fbcf8812f0f6e975b225caf43908366", 326_697);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

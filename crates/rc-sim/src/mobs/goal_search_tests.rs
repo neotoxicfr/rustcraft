@@ -388,17 +388,20 @@ fn run_pen(tag: &str) -> PenRun {
 /// its sight and filter, allies spared, the wolf angered by its target, the sit order apart from
 /// the pose…); with those fixes sabotaged the former values 0xff9f_776c_d40a_63bd …
 /// 0x0978_7455_1732_b3e9 come back (checked). Then two rules more: the trader's llama leaves the
-/// zombified piglin alone, and the polar bear cubs of the pen leave its foxes alone. The old and
-/// the new search paths give the values below alike.
+/// zombified piglin alone, and the polar bear cubs of the pen leave its foxes alone. Measured
+/// together: without the llama's rule the last four are 0xa685_00b4_6287_3cdd …
+/// 0xccab_e189_166d_8240, without the cubs' the eight are 0xd004_b600_134a_23d1 …
+/// 0x14ec_48f4_3c78_4924, without both the values before come back (… 0xbad6_f2e4_5d94_8398). The
+/// old and the new search paths give the values below alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
     0x225b_68bd_6eef_88c6,
     0x090c_4df2_beda_6906,
     0xbd79_1628_f9ed_41a2,
     0x2a61_9c7f_840f_c12b,
-    0xa685_00b4_6287_3cdd,
-    0x7f32_1149_4324_14a6,
-    0x1af2_c68e_3667_9b2e,
-    0xccab_e189_166d_8240,
+    0x6ec9_b514_14e9_91e6,
+    0x3c62_a73c_0eed_d442,
+    0xe631_c87d_5775_5f0f,
+    0xd994_5a48_d96f_fbf9,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {
