@@ -13,6 +13,14 @@ use crate::creative_screen::{CreativeScreen, Hit, Release, SearchNames};
 use crate::hotbars::HotbarSources;
 use crate::screens::ScreenButton;
 
+/// Shift + click on slot `i` of the hotbar in a grid tab: the slot is cleared, by the left and right
+/// buttons only, like every click handled by the menu.
+pub(crate) fn hotbar_shift_click(menu: &mut [Option<ItemStack>], i: usize, button: u8) {
+    if button < 2 {
+        menu[i] = None;
+    }
+}
+
 impl App {
     /// Infinite materials ("instant build" ability).
     pub(crate) fn instabuild(&self) -> bool {
@@ -503,9 +511,8 @@ impl App {
             }
             Some(Hit::Menu(i)) => {
                 if mode == 4 {
-                    if self.inventory.carried.is_none()
-                        && let Some(s) = self.inventory.menu[i].clone()
-                    {
+                    // Thrown with an item held too, unlike in the container screens.
+                    if let Some(s) = self.inventory.menu[i].clone() {
                         let n = if button == 1 { if inventory_tab { self.max_stack(&s) } else { s.count } } else { 1 }
                             .min(s.count);
                         self.inventory.menu[i] = (s.count > n).then(|| Self::with_count(&s, s.count - n));
@@ -521,8 +528,7 @@ impl App {
                         *slot = st;
                     }
                 } else if mode == 1 && !inventory_tab {
-                    // Shift+click on the hotbar in a grid tab: clears the slot.
-                    self.inventory.menu[i] = None;
+                    hotbar_shift_click(&mut self.inventory.menu, i, button);
                 } else {
                     self.menu_click(i as i16, button as i8, mode);
                 }
@@ -665,18 +671,11 @@ impl App {
         if self.creative_ui.drag.is_some() {
             return;
         }
-        if self.inventory.carried.is_some() {
-            return;
-        }
-        let keys = self.screen_key_actions(k);
-        if let Some(d) = keys.digit {
-            self.creative_click(Some(hit), false, d as u8, 2);
-        } else if keys.pick {
-            if self.creative_stack(Some(hit)).is_some() {
-                self.creative_click(Some(hit), false, 0, 3);
-            }
-        } else if let Some(ctrl) = keys.drop {
-            self.creative_click(Some(hit), false, u8::from(ctrl), 4);
+        let holds = self.inventory.carried.is_some();
+        if let Some((button, mode)) = self.screen_key_actions(k).click(holds)
+            && (mode == 2 || self.creative_stack(Some(hit)).is_some())
+        {
+            self.creative_click(Some(hit), false, button as u8, mode);
         }
     }
 

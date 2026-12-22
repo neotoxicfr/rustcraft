@@ -254,6 +254,12 @@ impl ScreenButton<'_> {
     }
 }
 
+/// Click of a key over slot `s`: an empty slot is only swapped.
+pub(crate) fn key_on_slot(inv: &PlayerInventory, s: usize, keys: &crate::keys::ScreenKeys) -> Option<Click> {
+    let (button, mode) = keys.click(inv.carried.is_some())?;
+    (mode == 2 || current(inv).1.get(s)?.is_some()).then_some(Click { slot: s as i16, button, mode })
+}
+
 impl Screens {
     pub fn new(hasher: ComponentHasher) -> Screens {
         Screens { hasher, ..Default::default() }
@@ -362,7 +368,8 @@ impl Screens {
         let click = match slot {
             Some(s) if clones => Some(Click { slot: s as i16, button: number, mode: 3 }),
             Some(s) => Some(Click { slot: s as i16, button: number, mode: i32::from(shift) }),
-            None if outside && !clones => Some(Click { slot: -999, button: number, mode: 4 }),
+            // Cloning nothing changes nothing, but the click is sent all the same.
+            None if outside => Some(Click { slot: -999, button: number, mode: if clones { 3 } else { 4 } }),
             None => None,
         };
         self.skip_release = click.is_some();
@@ -496,19 +503,8 @@ impl Screens {
         mouse: (f32, f32),
         keys: &crate::keys::ScreenKeys,
     ) -> Option<Click> {
-        if self.drag.is_some() {
-            return None;
-        }
         let (Some(s), _) = self.hovered(gui, inv, mouse) else { return None };
-        if let Some(d) = keys.digit {
-            return inv.carried.is_none().then_some(Click { slot: s as i16, button: d, mode: 2 });
-        }
-        let (button, mode) = match keys.drop {
-            _ if keys.pick => (0, 3),
-            Some(all) => (i8::from(all), 4),
-            None => return None,
-        };
-        (inv.carried.is_none() && current(inv).1.get(s)?.is_some()).then_some(Click { slot: s as i16, button, mode })
+        key_on_slot(inv, s, keys)
     }
 
     /// Local prediction then sending of the click (§ 2, § 1.6). `after_prediction` runs between

@@ -112,6 +112,18 @@ pub struct ScreenKeys {
     pub close: bool,
 }
 
+impl ScreenKeys {
+    /// Button and mode of the click on the hovered slot. With an item held (`holds`) nothing is swapped,
+    /// but dropping and cloning still click.
+    pub(crate) fn click(&self, holds: bool) -> Option<(i8, i32)> {
+        match self.digit {
+            Some(to) if !holds => Some((to, 2)),
+            _ if self.pick => Some((0, 3)),
+            _ => self.drop.map(|all| (i8::from(all), 4)),
+        }
+    }
+}
+
 /// Smoothing of the cinematic camera (per axis): accumulated target, remaining to travel, inertia.
 #[derive(Debug, Default, Clone, Copy)]
 struct Smooth {
