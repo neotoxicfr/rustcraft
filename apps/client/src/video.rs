@@ -296,11 +296,11 @@ pub fn monitor_modes(window: &winit::window::Window) -> Vec<(VideoMode, winit::m
     v
 }
 
-/// Exclusive mode wanted: the one of the setting, otherwise that of the launcher (`launcher`, 8 bits
-/// per component at 60 Hz).
+/// Exclusive mode wanted at launch: the one of the setting, otherwise (none, or unreadable) that of
+/// the launcher (`launcher`, 8 bits per component at 60 Hz).
 pub(crate) fn wanted_mode(setting: &str, launcher: Option<(u32, u32)>) -> Option<VideoMode> {
     let of_launcher = |(width, height)| VideoMode { width, height, bits: [8; 3], refresh: 60.0 };
-    if setting.is_empty() { launcher.map(of_launcher) } else { VideoMode::read(setting) }
+    VideoMode::read(setting).or_else(|| launcher.map(of_launcher))
 }
 
 /// Current mode of the screen among those it offers: its size, and the refresh rate nearest to the
@@ -322,7 +322,7 @@ pub fn fullscreen_for(window: &winit::window::Window, exclusive: bool, preferred
         return Fullscreen::Borderless(None);
     }
     let modes = monitor_modes(window);
-    let wanted = wanted_mode(preferred, crate::launch::fullscreen_size());
+    let wanted = VideoMode::read(preferred);
     let pick = wanted.and_then(|w| modes.iter().find(|(m, _)| *m == w)).or_else(|| {
         // The screen keeps the mode it is in.
         let monitor = window.current_monitor()?;
@@ -358,9 +358,15 @@ pub fn mode_json(i: i32) -> String {
         .unwrap_or_default()
 }
 
-/// Arguments of `options.fullscreen.entry`: width, height, frequency, bits.
+/// Arguments of `options.fullscreen.entry` for the setting `json`: width, height, frequency, bits.
+/// `None`: current mode, also when the screen does not offer the one of the setting.
 pub fn mode_label_args(json: &str) -> Option<[String; 4]> {
-    let m = VideoMode::read(json)?;
+    MODES.read().ok().and_then(|modes| label_args(&modes, json))
+}
+
+/// [`mode_label_args`] among `modes`.
+pub(crate) fn label_args(modes: &[VideoMode], json: &str) -> Option<[String; 4]> {
+    let m = VideoMode::read(json).filter(|m| modes.contains(m))?;
     Some([m.width.to_string(), m.height.to_string(), rate_label(m.refresh), m.bits.iter().sum::<u16>().to_string()])
 }
 
@@ -846,7 +852,8 @@ mod tests {
         // A tie exactly representable in single precision (saved mode): half up, not half to even.
         assert_eq!(rate_label(59.625), "59.63");
         let saved = r#"{"width":1,"height":1,"red_bits":8,"green_bits":8,"blue_bits":8,"refresh_rate":59.625}"#;
-        assert_eq!(mode_label_args(saved).map(|a| a[2].clone()), Some("59.63".into()));
+        let offered = [VideoMode::read(saved).expect("mode")];
+        assert_eq!(label_args(&offered, saved).map(|a| a[2].clone()), Some("59.63".into()));
     }
 
     #[test]

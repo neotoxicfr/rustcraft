@@ -120,7 +120,7 @@ pub(crate) fn run() {
     // "startedCleanly" safeguard of the game: set back to true at the first frame drawn.
     opts.begin_startup(rc_data::env_flag!("RUSTCRAFT_BACKEND"));
     let _ = opts.save(&options_path);
-    launch::set_window_size(&args.launch, &opts);
+    launch::set_window_size(&args.launch, &mut opts);
     gpu_backend::set_startup_preference(opts.s("preferredGraphicsBackend"));
     // Offline username: `--username`, otherwise the last one used (option `lastUsername`).
     if let Some(u) = &args.username

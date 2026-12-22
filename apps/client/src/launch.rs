@@ -291,7 +291,6 @@ impl Launch {
 }
 
 static WINDOW: OnceLock<(u32, u32)> = OnceLock::new();
-static FULLSCREEN: OnceLock<(u32, u32)> = OnceLock::new();
 
 /// Window size: the launcher's (`--width`, `--height`), replaced by that of the options
 /// (`overrideWidth`, `overrideHeight`) when both are positive. In pixels.
@@ -302,18 +301,15 @@ pub(crate) fn launch_size(launcher: (u32, u32), options: (i32, i32)) -> (u32, u3
     }
 }
 
-/// Sizes requested by the launcher and by the options: window, then exclusive fullscreen mode.
-pub fn set_window_size(launch: &Launch, options: &crate::options::Options) {
+/// Sizes requested by the launcher and by the options: window, then exclusive fullscreen mode, which
+/// becomes that of the options as in the game (the slider shows it, "Current" replaces it for good).
+pub fn set_window_size(launch: &Launch, options: &mut crate::options::Options) {
     let launcher = (launch.width.unwrap_or(854), launch.height.unwrap_or(480));
     let _ = WINDOW.set(launch_size(launcher, (options.i("overrideWidth"), options.i("overrideHeight"))));
-    if let (Some(w), Some(h)) = (launch.fullscreen_width, launch.fullscreen_height) {
-        let _ = FULLSCREEN.set((w, h));
-    }
-}
-
-/// Size of the exclusive fullscreen mode requested by the launcher.
-pub fn fullscreen_size() -> Option<(u32, u32)> {
-    FULLSCREEN.get().copied()
+    let of_launcher = launch.fullscreen_width.zip(launch.fullscreen_height);
+    let mode = crate::video::wanted_mode(options.s("fullscreenResolution"), of_launcher);
+    let mode = mode.map(|m| m.write()).unwrap_or_default();
+    options.set("fullscreenResolution", crate::options::Val::S(mode));
 }
 
 /// Initial size of the client area in pixels: the launcher's, otherwise 854 × 480 (the game's
