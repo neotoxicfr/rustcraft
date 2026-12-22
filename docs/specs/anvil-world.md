@@ -13,9 +13,9 @@ Conventions: all on-disk integers are **big-endian**. "NBT" = the game's binary 
 ## 0. Layout of a 26.3 world
 
 The layout changed compared with old versions (no more `playerdata/`, no more
-`DIM-1`/`DIM1`, no more rules or weather in `level.dat`). The official game migrates old
-worlds on opening ("file fixers"); Rust singleplayer **only opens worlds already in
-26.3 format** (§ 9).
+`DIM-1`/`DIM1`, no more rules or weather in `level.dat`). The official game moves the
+files of old worlds on opening. Rust singleplayer moves none yet: it **only opens worlds already
+laid out this way**, and converts their data when they are older than 26.3 (§ 9).
 
 ```
 <world>/
@@ -139,7 +139,10 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
    later. Rustcraft counts the slots covering each sector and frees a sector only once no slot
    points at it (difference kept from before, `docs/quirks-to-reproduce.md`).
 4. Update location and timestamp, **rewrite the whole header**, and only then free the
-   old sectors. An abrupt stop thus leaves the old chunk intact. Rustcraft writes only the two
+   old sectors. An abrupt stop thus leaves the old chunk intact, except for an external stream
+   (step 2): stopped between the header and the rename, the header points to a stub whose `.mcc` is
+   missing (chunk unreadable) or still the previous one (old chunk). The game has the same
+   window; its order is kept. Rustcraft writes only the two
    words of the chunk (location, timestamp) when the rest of the header on disk already
    matches memory, the whole header otherwise (invalid slot cleared at opening, truncated
    header, failed write): the same bytes end up on disk.
@@ -416,11 +419,15 @@ closing: same, then closing the regions (padding, § 3.3.6), then releasing the 
 
 ## 9. Compatibility and refusals
 
-- `level.dat` `DataVersion` ≠ 5023 ⇒ refuse to open for writing and suggest going through the
-  official 26.3 game first (which migrates). Newer ⇒ refuse (a world from a future version would be
-  damaged).
-- Chunk with `DataVersion` < 5023 in a 26.3 world (never reloaded since the migration):
-  treated as not loadable (empty), never rewritten.
+- `level.dat` `DataVersion` (rules and limits in `datafix.md`; refusing everything but 5023 was the
+  rule before the conversion existed):
+  - 5023 ⇒ opened as it is;
+  - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
+  - below 4899 (files to move first, or older than the conversion covers) ⇒ refuse to open and
+    suggest going through the official 26.3 game first;
+  - newer ⇒ opened as it is, like the game, after the backup the world list offers.
+- Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
+  4899 on; an older one is treated as not loadable (empty), never rewritten.
 - World data pack other than `vanilla` that adds registries (biomes, dimensions…):
   at milestone 1, open read-only or refuse (unknown palette ids would be
   lost). Packs that only add functions (the case of the test map) have no effect.
