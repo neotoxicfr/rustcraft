@@ -288,6 +288,7 @@ impl ApplicationHandler for App {
                 present_watch::enter(present_watch::Stage::Frame);
                 self.profiler_frame_start();
                 self.frame();
+                self.apply_cursor();
                 // End of loading (equivalent of the game's end of loading): startup successful.
                 use std::sync::atomic::Ordering::Relaxed;
                 if FIRST_DRAWN.load(Relaxed) && !STARTED_CLEANLY.swap(true, Relaxed) {

@@ -785,6 +785,8 @@ impl CreativeScreen {
                 continue;
             }
             let (x, y) = tab_rect(t);
+            // Strictly inside, like the game: the outline of the tab does not count.
+            crate::widgets::button_cursor(crate::special::inside(mouse, x + 1, y + 1, 25, 31), true);
             tab_sprite(gui, t.row == 0, false, usize::from(t.column), f(x), f(y));
         }
         let made;
@@ -796,6 +798,8 @@ impl CreativeScreen {
             &made
         };
         gui.sprite_region(bg, 256.0, 256.0, 0.0, 0.0, f(gx), f(gy), f(W), f(H));
+        let over_bar = cur.scroll && crate::special::inside(mouse, gx + 175, gy + 18, 14, 112);
+        crate::widgets::bar_cursor(over_bar, self.can_scroll(data), self.bar_drag);
         // Inventory tab: local player following the mouse (size 20, offset 1/16).
         if kind == CreativeKind::Inventory
             && let Some(id) = self.player_model
@@ -808,6 +812,7 @@ impl CreativeScreen {
         if kind == CreativeKind::Search {
             let blink = (time * 1000.0) as i64 / 300 % 2 == 0;
             crate::widgets::draw_field_blink(gui, queue, &self.search, [gx + 82, gy + 6, 80, 9], true, blink);
+            crate::widgets::text_cursor(crate::special::inside(mouse, gx + 82, gy + 6, 80, 9), true);
         }
         if cur.scroll {
             let name = if self.can_scroll(data) { Pre::CREATIVE_SCROLLER } else { Pre::CREATIVE_SCROLLER_DISABLED };

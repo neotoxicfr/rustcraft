@@ -1592,7 +1592,6 @@ impl crate::App {
             self.options.set("onboardAccessibility", Val::B(false));
             self.save_options();
         }
-        self.apply_cursor();
     }
 
     /// External title of a dialog of the registry (otherwise its title).
@@ -1615,8 +1614,8 @@ impl crate::App {
         Some(rc_text::styled_chars(&rc_text::flatten(&c, lang)))
     }
 
-    /// Cursor shape requested by the interface (`allowCursorChanges`).
-    fn apply_cursor(&mut self) {
+    /// Cursor shape requested by the interface (`allowCursorChanges`), after each frame.
+    pub(crate) fn apply_cursor(&mut self) {
         use crate::widgets::Cursor;
         use winit::window::CursorIcon;
         let want = crate::widgets::take_cursor();

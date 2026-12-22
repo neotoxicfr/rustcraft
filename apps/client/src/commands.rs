@@ -919,6 +919,10 @@ impl CommandUi {
                     crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
                 }
             }
+            // The whole list, its right and lower edges included.
+            let (x, y, w, h) = l.rect;
+            let over = mouse.is_some_and(|(mx, my)| mx >= x && my >= y && mx < x + w + 1.0 && my < y + h + 1.0);
+            crate::widgets::button_cursor(over, true);
             return;
         }
         if self.usage.is_empty() {

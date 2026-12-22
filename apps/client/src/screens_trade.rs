@@ -277,6 +277,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     // Offer buttons.
     for i in 0..7.min(n) {
         let (bx, by, w, h) = offer_button(i, gx, gy);
+        crate::widgets::button_cursor(inside(cx.mouse, bx, by, w, h), true);
         let hl = offer_highlighted(t, i, gx, gy, cx.mouse);
         let s = if hl { "widget/button_highlighted" } else { "widget/button" };
         g.sprite(s, f(bx), f(by), f(w), f(h), 0xffff_ffff);
@@ -291,6 +292,8 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
             dy = 113;
         }
         g.sprite("container/villager/scroller", f(gx + 94), f(gy + 18 + dy), 6.0, 27.0, 0xffff_ffff);
+        // Only the handle, its lower edge included; nothing over a list that does not scroll.
+        crate::widgets::bar_cursor(inside(cx.mouse, gx + 94, gy + 18 + dy, 6, 28), true, t.dragging);
     } else {
         g.sprite("container/villager/scroller_disabled", f(gx + 94), f(gy + 18), 6.0, 27.0, 0xffff_ffff);
     }

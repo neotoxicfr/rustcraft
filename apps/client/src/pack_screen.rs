@@ -727,6 +727,7 @@ impl PackScreen {
                         format!("transferable_list/{base}")
                     };
                     gui.sprite(&n, cx as f32, cy as f32, 32.0, 32.0, 0xffff_ffff);
+                    widgets::button_cursor(hl, true);
                 };
                 if side == Side::Available {
                     spr(gui, "select", inside(0.0, 0.0, 32.0, 32.0));

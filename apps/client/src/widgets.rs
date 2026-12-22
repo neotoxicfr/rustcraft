@@ -1840,35 +1840,54 @@ pub fn centered(gui: &mut Gui, q: &wgpu::Queue, msg: &[StyledChar], cx: i32, y: 
 
 /// Mouse cursor shape requested by the interface during a frame (`allowCursorChanges`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[repr(u8)]
 pub enum Cursor {
     #[default]
-    Arrow = 0,
-    Hand = 1,
-    IBeam = 2,
-    NotAllowed = 3,
-    ResizeEw = 4,
-    ResizeNs = 5,
-    ResizeAll = 6,
+    Arrow,
+    Hand,
+    IBeam,
+    NotAllowed,
+    ResizeEw,
+    ResizeNs,
+    ResizeAll,
 }
 
-static CURSOR: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+thread_local! {
+    /// Shape wanted for the current frame, asked for and read on the drawing thread.
+    static CURSOR: std::cell::Cell<Cursor> = const { std::cell::Cell::new(Cursor::Arrow) };
+}
 
 /// Request of a cursor shape for the current frame (the last request wins).
 pub fn request_cursor(c: Cursor) {
-    CURSOR.store(c as u8, std::sync::atomic::Ordering::Relaxed);
+    CURSOR.set(c);
 }
 
 /// Shape requested since the last call (reset to the arrow).
 pub fn take_cursor() -> Cursor {
-    match CURSOR.swap(0, std::sync::atomic::Ordering::Relaxed) {
-        1 => Cursor::Hand,
-        2 => Cursor::IBeam,
-        3 => Cursor::NotAllowed,
-        4 => Cursor::ResizeEw,
-        5 => Cursor::ResizeNs,
-        6 => Cursor::ResizeAll,
-        _ => Cursor::Arrow,
+    CURSOR.take()
+}
+
+/// Shape over a button, or any other zone to click: nothing asked for when it is not `hovered`.
+pub fn button_cursor(hovered: bool, active: bool) {
+    if hovered {
+        request_cursor(if active { Cursor::Hand } else { Cursor::NotAllowed });
+    }
+}
+
+/// Shape over a text field.
+pub fn text_cursor(hovered: bool, editable: bool) {
+    if hovered {
+        request_cursor(if editable { Cursor::IBeam } else { Cursor::NotAllowed });
+    }
+}
+
+/// Shape over a scroll bar.
+pub fn bar_cursor(hovered: bool, can_scroll: bool, dragging: bool) {
+    if hovered {
+        request_cursor(match (can_scroll, dragging) {
+            (false, _) => Cursor::NotAllowed,
+            (true, true) => Cursor::ResizeNs,
+            (true, false) => Cursor::Hand,
+        });
     }
 }
 

@@ -317,6 +317,7 @@ impl Confirm {
             });
             let sprite = if hovered { "widget/button_highlighted" } else { "widget/button" };
             gui.sprite(sprite, *x as f32, *by as f32, *bw as f32, 20.0, 0xffff_ffff);
+            crate::widgets::button_cursor(hovered, true);
             let lw = rc_text::width(gui, label);
             gui.text(q, label, (x + bw / 2 - lw / 2) as f32, (by + 6) as f32, 0xffff_ffff, true, 0);
         }
@@ -429,6 +430,8 @@ pub fn draw_overlay(
 ) {
     let mouse = chat.test_mouse.or(mouse);
     if let Some(c) = &mut chat.confirm {
+        // The screen underneath, no longer drawn by the game, has no say in the mouse's shape.
+        crate::widgets::take_cursor();
         c.draw(gui, q, mouse, backdrop);
         return;
     }

@@ -254,8 +254,10 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
         Sp::Beacon => draw_beacon(cx, c),
         Sp::Crafter => {
             for i in 0..9 {
+                let d = crate::menu_special::slot_def(s, i, c.slots.len());
+                // Every cell, switched off or holding an item included.
+                crate::widgets::button_cursor(inside(cx.mouse, gx + d.x - 1, gy + d.y - 1, 18, 18), true);
                 if c.props[i] == 1 {
-                    let d = crate::menu_special::slot_def(s, i, c.slots.len());
                     cx.gui.sprite(
                         "container/crafter/disabled_slot",
                         f(gx + d.x - 1),
@@ -413,6 +415,7 @@ fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
     let n = w.recipes.len();
     let sprite = if n > 12 { "container/stonecutter/scroller" } else { "container/stonecutter/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 15 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
+    crate::widgets::bar_cursor(inside(cx.mouse, gx + 119, gy + 15, 12, 54), n > 12, w.dragging);
     if c.slots.first().is_none_or(Option::is_none) {
         return;
     }
@@ -431,6 +434,8 @@ fn draw_stonecutter(cx: &mut Ctx<'_, '_>, c: &Container) {
             "container/stonecutter/recipe"
         };
         cx.gui.sprite(bg, f(x), f(y - 1), 16.0, 18.0, 0xffff_ffff);
+        // Even on the recipe already chosen.
+        crate::widgets::button_cursor(inside(cx.mouse, x, y - 1, 16, 18), true);
         if let Some(st) = &w.recipes[i] {
             crate::special::item(cx.gui, cx.it, st, f(x), f(y));
         }
@@ -523,6 +528,8 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
     let n = w.patterns.len();
     let sprite = if w.show_patterns && n > 16 { "container/loom/scroller" } else { "container/loom/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 13 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
+    let over_bar = inside(cx.mouse, gx + 119, gy + 13, 12, 56);
+    crate::widgets::bar_cursor(over_bar, w.show_patterns && n > 16, w.dragging);
     let banner = c.slots.first().and_then(Option::as_ref);
     let layers = banner.map_or(0, |b| banner_layer_count(cx.it, b));
     // Preview (flattened: flag seen from the front) or error with 6 layers.
@@ -561,6 +568,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
         let bg = if i as i32 == c.props[0] {
             "container/loom/pattern_selected"
         } else if inside(cx.mouse, x, y, 14, 14) {
+            crate::widgets::button_cursor(true, true);
             "container/loom/pattern_highlighted"
         } else {
             "container/loom/pattern"
@@ -985,6 +993,7 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
         let (bg, icon, name_color, cost_color) = if !enchant_available(c, i) {
             ("container/enchanting_table/enchantment_slot_disabled", icon_disabled, 0xff34_2f25u32, 0xff40_7f10u32)
         } else if inside(cx.mouse, x, y, 108, 19) {
+            crate::widgets::button_cursor(true, true);
             ("container/enchanting_table/enchantment_slot_highlighted", icon, 0xffff_ff80, 0xff80_ff20)
         } else {
             ("container/enchanting_table/enchantment_slot", icon, 0xff68_5e4a, 0xff80_ff20)
@@ -1058,6 +1067,7 @@ fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     if let Some(t) = &w.name {
         let blink = has && (cx.it.env.tick / 6) % 2 == 0;
         crate::widgets::draw_field_blink(cx.gui, cx.queue, t, [gx + 62, gy + 24, 103, 12], has, blink);
+        crate::widgets::text_cursor(inside(cx.mouse, gx + 62, gy + 24, 103, 12), has);
     }
     // Cost.
     let cost = c.props[0];
@@ -1224,8 +1234,9 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     };
     for (i, b) in beacon_buttons(w, gx, gy).enumerate() {
         let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
-        let lit = inside(cx.mouse, b.x, b.y, 22, 22) || w.beacon_focus == Some(i);
-        frame(cx.gui, b.x, b.y, active, selected, lit);
+        let hovered = inside(cx.mouse, b.x, b.y, 22, 22);
+        frame(cx.gui, b.x, b.y, active, selected, hovered || w.beacon_focus == Some(i));
+        crate::widgets::button_cursor(hovered, active);
         let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
         cx.gui.sprite(&effect_sprite(name), f(b.x + 2), f(b.y + 2), 18.0, 18.0, 0xffff_ffff);
     }
@@ -1233,9 +1244,11 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
     let confirm = pay && w.primary.is_some();
     let (x, y) = (gx + 164, gy + 107);
     frame(cx.gui, x, y, confirm, false, inside(cx.mouse, x, y, 22, 22));
+    crate::widgets::button_cursor(inside(cx.mouse, x, y, 22, 22), confirm);
     cx.gui.sprite("container/beacon/confirm", f(x + 2), f(y + 2), 18.0, 18.0, 0xffff_ffff);
     let (x, y) = (gx + 190, gy + 107);
     frame(cx.gui, x, y, true, false, inside(cx.mouse, x, y, 22, 22));
+    crate::widgets::button_cursor(inside(cx.mouse, x, y, 22, 22), true);
     cx.gui.sprite("container/beacon/cancel", f(x + 2), f(y + 2), 18.0, 18.0, 0xffff_ffff);
 }
 

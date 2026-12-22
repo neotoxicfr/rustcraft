@@ -860,6 +860,13 @@ impl Multi {
         9 * self.area.lines.len() as i32 + 8
     }
 
+    /// Shape of the mouse over the field drawn at (`x`, `y`), and over its scroll bar.
+    fn request_cursor(&self, (x, y): (i32, i32), mouse: Option<(f32, f32)>) {
+        let over = |x: i32, w: i32| crate::special::inside(mouse, x, y, w, self.h);
+        crate::widgets::text_cursor(over(x, self.w), true);
+        crate::widgets::bar_cursor(self.content() > self.h && over(x + self.w, 6), true, self.dragging);
+    }
+
     fn set_scroll(&mut self, s: f64) {
         self.scroll = s.clamp(0.0, f64::from((self.content() - self.h).max(0)));
     }
@@ -1345,6 +1352,7 @@ impl Screen {
             }
             for (k, m) in multis.iter().enumerate() {
                 draw_multi(gui, q, m, origin + m.x, top(m.y), focus == Some(k));
+                m.request_cursor((origin + m.x, top(m.y)), mouse_in.filter(|_| inside_list(l, mouse_in)));
             }
         });
         if let (Some(k), Some(m), Some(hb)) = (hovered_item, mouse_in, items) {
@@ -1638,6 +1646,7 @@ fn draw_wait(gui: &mut Gui, q: &wgpu::Queue, wait: &Wait, mouse: Option<(f32, f3
         (true, false) => "widget/button",
     };
     gui.sprite(sprite, x as f32, y as f32, 200.0, 20.0, 0xffff_ffff);
+    crate::widgets::button_cursor(hovered, wait.active);
     let label = chars(gui, &wait.label());
     let color = if wait.active { 0xffff_ffff } else { 0xffa0_a0a0 };
     crate::widgets::scrolling_text(gui, q, &label, x + 2, y, x + 198, y + 20, color, 0.0);

@@ -1964,6 +1964,7 @@ impl PackSelect {
                         format!("transferable_list/{base}")
                     };
                     gui.sprite(&name, f(cx), f(cy), 32.0, 32.0, 0xffff_ffff);
+                    widgets::button_cursor(over, true);
                 }
                 let (name, mut desc) = match self.folder_pack(id) {
                     // A pack of the folder: its name and the description of its `pack.mcmeta`.

@@ -1307,6 +1307,8 @@ impl Chat {
         // Field (and IME cursor, `ime::field_cursor`) only if the input is visible.
         if self.shown() {
             self.draw_input(gui, queue);
+            let (w, h) = (gui.width as i32, gui.height as i32);
+            crate::widgets::text_cursor(crate::special::inside(mouse, 4, h - 12, w - 4, 12), true);
         }
     }
 
