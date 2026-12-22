@@ -208,8 +208,19 @@ class HidePaths(unittest.TestCase):
         config = tomllib.loads(hide_paths.config_text(flags))
         self.assertEqual(
             config["target"]["cfg(all())"]["rustflags"],
-            [r"--remap-path-prefix=C:\Users\someone\.cargo=/cargo", r"--remap-path-prefix=D:\a\work=/src"],
+            [r"--remap-path-prefix=D:\a\work=/src", r"--remap-path-prefix=C:\Users\someone\.cargo=/cargo"],
         )
+
+    def test_a_folder_inside_the_other_gets_the_last_rule(self):
+        # rustc, gcc and gas apply the last rule that matches.
+        for cargo_home, checkout, last in (
+            ("/work/game/cache-a", "/work/game", "=/work/game/cache-a=/cargo"),
+            ("/home/me/.cargo", "/home/me/.cargo/git/checkouts/game", "=/home/me/.cargo/git/checkouts/game=/src"),
+        ):
+            self.assertTrue(hide_paths.remap_flags(cargo_home, checkout)[-1].endswith(last), last)
+            c_flags = hide_paths.c_remap_flags(cargo_home, checkout, os_name="posix")
+            for option in ("-ffile-prefix-map=", "--debug-prefix-map="):
+                self.assertTrue([f for f in c_flags if f.startswith(option)][-1].endswith(last), last)
 
     def test_config_refuses_a_path_it_cannot_quote(self):
         with self.assertRaises(SystemExit):
@@ -221,9 +232,15 @@ class HidePaths(unittest.TestCase):
         self.assertEqual(
             config["env"]["CFLAGS"],
             "-ffile-prefix-map=/home/runner/.cargo=/cargo -ffile-prefix-map=/home/runner/work/r=/src"
-            " -Wa,--debug-prefix-map=/home/runner/.cargo=/cargo"
-            " -Wa,--debug-prefix-map=/home/runner/work/r=/src",
+            " -Xassembler --debug-prefix-map=/home/runner/.cargo=/cargo"
+            " -Xassembler --debug-prefix-map=/home/runner/work/r=/src",
         )
+
+    def test_a_comma_in_a_folder_reaches_the_assembler_whole(self):
+        # gcc cuts a `-Wa,` argument at every comma: the assembler then refuses the first half.
+        flags = hide_paths.c_remap_flags("/c", "/work/game,copy", os_name="posix")
+        self.assertEqual([f for f in flags if f.startswith("-Wa,")], [])
+        self.assertEqual(flags[flags.index("--debug-prefix-map=/work/game,copy=/src") - 1], "-Xassembler")
 
     def test_no_c_flags_on_windows(self):
         self.assertEqual(hide_paths.c_remap_flags(r"C:\Users\some one\.cargo", r"D:\a", os_name="nt"), [])
@@ -234,7 +251,21 @@ class HidePaths(unittest.TestCase):
             hide_paths.config_text([], hide_paths.c_remap_flags("/home/some one/.cargo", "/w", os_name="posix"))
 
     def test_cargo_home_follows_the_environment(self):
-        self.assertEqual(hide_paths.cargo_home({"CARGO_HOME": "/opt/cargo"}), "/opt/cargo")
+        absolute = os.path.join(HERE, "cargo")
+        self.assertEqual(hide_paths.cargo_home({"CARGO_HOME": absolute}), absolute)
+
+    def test_relative_cargo_home_starts_from_the_current_folder(self):
+        # Cargo writes the absolute path into the binary, so a relative rule would never match it.
+        beside = os.path.join(os.path.dirname(os.getcwd()), "cache")
+        self.assertEqual(hide_paths.cargo_home({"CARGO_HOME": os.path.join("..", "cache")}), beside)
+        self.assertIn(beside, hide_paths.machine_paths({"CARGO_HOME": os.path.join("..", "cache")}))
+
+    def test_config_creates_its_folder(self):
+        # The local recipe writes target/hide-paths.toml before the first build, when target/ is missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "target", "hide-paths.toml")
+            hide_paths.main(["hide_paths.py", "config", out])
+            self.assertIn("target", tomllib.loads(read_text(out)))
 
     def test_leaks_are_found_with_either_separator(self):
         data = b"xx C:\\Users\\someone\\.cargo\\registry\\src\\a.rs yy C:/Users/someone/.cargo/registry/b.rs zz"
