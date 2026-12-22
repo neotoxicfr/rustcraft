@@ -249,3 +249,35 @@ fn the_bar_shows_the_displayed_name() {
         assert!(segments.iter().any(|s| s.text == " of ashes" && s.style.color.is_some()), "style lost: {segments:?}");
     }
 }
+
+/// Wither roses where the player died: (placed at its feet, dropped).
+fn roses(p: &Probe) -> (bool, usize) {
+    let dropped = p.s.life.drops.iter().filter(|d| d.stack.id == "minecraft:wither_rose").count();
+    (name_at(p, [0, -60, 0]) == "minecraft:wither_rose", dropped)
+}
+
+/// A player killed by the first hit of a wither leaves a wither rose; one hurt by a wither then
+/// killed by a zombie, or by a wither right after another player hurt it, leaves none. Before: the
+/// killing hit's mob was not looked at, only the mob of an earlier hit, and never the players.
+#[test]
+fn the_killing_hit_decides_the_rose_of_a_player() {
+    for (tag, wounded_by_wither, wounded_by_player, killer, rose) in [
+        ("rose-one-hit", false, false, Kind::Wither, true),
+        ("rose-zombie", true, false, Kind::Zombie, false),
+        ("rose-player", false, true, Kind::Wither, false),
+    ] {
+        let (mut p, _dir) = new_world(tag);
+        let wither = p.s.new_mob(Kind::Wither, [5.5, -60.0, 5.5], 0.0);
+        p.s.add_mob(wither.clone());
+        if wounded_by_wither {
+            assert!(p.s.player_hurt_by_mob(&wither, "minecraft:wither_skull", 1.0, None), "{tag}: first hit refused");
+        }
+        if wounded_by_player {
+            p.s.mobs.player_hurt_by_player = Some((p.s.player_id + 1, p.s.mobs.player_ticks));
+        }
+        let by = p.s.new_mob(killer, [3.5, -60.0, 3.5], 0.0);
+        p.s.player_hurt_by_mob(&by, "minecraft:mob_attack", 1000.0, None);
+        assert!(p.s.life.vit.dead, "{tag}: the player survived");
+        assert_eq!(roses(&p), (rose, 0), "{tag}: rose (placed, dropped)");
+    }
+}

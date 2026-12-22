@@ -446,9 +446,15 @@ impl Server {
         }
     }
 
-    /// Same rule on the player's death.
+    /// Same rule on the player's death: the mob of the killing hit, not remembered as its last
+    /// attacker until that hit is over, before the one remembered; never when a player is credited.
     pub(crate) fn wither_rose_player(&mut self) {
-        if self.wither_credit(self.mobs.player_hurt_by, false) {
+        let by_player = self.recent_player_attacker().is_some();
+        let by_wither = match self.prog.attacker.as_deref() {
+            Some(killer) => !by_player && killer.kind == Kind::Wither,
+            None => self.wither_credit(self.mobs.player_hurt_by, by_player),
+        };
+        if by_wither {
             let p = self.pos;
             self.wither_rose_at(p);
         }
