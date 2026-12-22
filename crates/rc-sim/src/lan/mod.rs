@@ -245,6 +245,9 @@ impl Audience {
     }
 }
 
+/// Position broadcast for a player: place, yaw, pitch, on the ground.
+type Placed = ([f64; 3], f32, f32, bool);
+
 /// Open world.
 pub struct Lan {
     pub port: u16,
@@ -256,7 +259,7 @@ pub struct Lan {
     pub guest_op: u8,
     pub force_mode: Option<i32>,
     /// Last broadcast position of each player (entity id).
-    seen: HashMap<i32, ([f64; 3], f32, f32, bool)>,
+    seen: HashMap<i32, Placed>,
     /// Last broadcast equipment of each player.
     equip: HashMap<i32, Vec<Option<Stack>>>,
     /// Paired players: (observer, player shown), entity ids.
@@ -264,7 +267,7 @@ pub struct Lan {
     /// The tracking pass's working buffers, kept from one tick to the next (emptied, never
     /// dropped): the pairs it finds, the positions it broadcasts.
     pairs_next: HashSet<(i32, i32)>,
-    seen_next: Vec<(i32, ([f64; 3], f32, f32, bool))>,
+    seen_next: Vec<(i32, Placed)>,
     /// Departed guests whose files the write thread may not have written yet: their profile, and
     /// the counter it raises to 1 once it has.
     left_saves: Vec<(u128, Arc<std::sync::atomic::AtomicU64>)>,
