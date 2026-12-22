@@ -446,12 +446,10 @@ impl App {
                     return;
                 }
                 let Some(c) = self.inventory.carried.clone() else { return };
-                if inventory_tab || button == 0 {
-                    self.inventory.carried = None;
-                    self.creative_throw(c);
-                } else if button == 1 {
-                    self.carried_minus_one();
-                    self.creative_throw(Self::with_count(&c, 1));
+                let n = thrown_outside(inventory_tab, button, mode, c.count);
+                if n > 0 {
+                    self.inventory.carried = (c.count > n).then(|| Self::with_count(&c, c.count - n));
+                    self.creative_throw(Self::with_count(&c, n));
                 }
                 return;
             }
@@ -594,11 +592,7 @@ impl App {
 
     /// Stack of a slot under the mouse.
     fn creative_stack(&self, hit: Option<Hit>) -> Option<ItemStack> {
-        match hit? {
-            Hit::Grid(i) => self.creative_ui.grid_stack(i).cloned(),
-            Hit::Menu(i) => self.inventory.menu[i].clone(),
-            Hit::Trash => None,
-        }
+        self.creative_ui.stack_at(&self.inventory, hit?)
     }
 
     /// Double click ending on slot `i` of the inventory: the stack on the cursor is filled from the
@@ -625,7 +619,7 @@ impl App {
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
         let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
-        // A side button of the mouse pressed since undoes the double click.
+        // Any press since undoes the double click, even one that a tab or the scroll bar took.
         self.creative_ui.double &= self.screens.clicks.quick;
         match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
             Release::Nothing => {}
@@ -668,28 +662,25 @@ impl App {
         let Some(m) = self.gui_mouse() else { return };
         let Some(r) = &self.renderer else { return };
         let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return };
-        if self.creative_ui.drag.is_some() {
-            return;
-        }
-        let holds = self.inventory.carried.is_some();
-        if let Some((button, mode)) = self.screen_key_actions(k).click(holds)
-            && (mode == 2 || self.creative_stack(Some(hit)).is_some())
-        {
-            self.creative_click(Some(hit), false, button as u8, mode);
+        // The second step sees the slots as the first one left them.
+        for keys in self.screen_key_actions(k).steps() {
+            if let Some((button, mode)) = self.creative_ui.key_on(&self.inventory, hit, &keys) {
+                self.creative_click(Some(hit), false, button as u8, mode);
+            }
         }
     }
 
-    /// Search tab: a digit key swaps first if the hovered slot is not an
+    /// Search tab: a digit key bound to a swap does it first if the hovered slot is not an
     /// empty grid slot (§ 4.3); true if the keystroke is consumed.
     fn creative_search_key(&mut self, k: KeyCode) -> bool {
-        let Some(d) = crate::DIGITS.iter().position(|&x| x == k) else { return false };
+        let Some(to) = self.binds.search_swap(k) else { return false };
         let (Some(m), Some(r)) = (self.gui_mouse(), &self.renderer) else { return false };
         let Some(hit) = self.creative_ui.hovered(&r.gui, &self.data, m) else { return false };
         let empty_grid = matches!(hit, Hit::Grid(i) if self.creative_ui.grid_stack(i).is_none());
         if empty_grid || self.inventory.carried.is_some() {
             return false;
         }
-        self.creative_click(Some(hit), false, d as u8, 2);
+        self.creative_click(Some(hit), false, to as u8, 2);
         true
     }
 
@@ -825,6 +816,18 @@ pub(crate) fn unselect_creative(
         Hit::Trash => None,
     };
     crate::bundle::unselect_on_click(mode, ui.stack_key(h), st.is_some_and(is_bundle)).then_some(index)
+}
+
+/// How many of the `held` items a click outside the creative screen throws. The inventory tab goes by
+/// the kind of click: "Pick Block" throws nothing, any other button everything. A tab with a grid goes
+/// by the button alone, "Pick Block" or not: left everything, right one, the others nothing.
+pub(crate) fn thrown_outside(inventory_tab: bool, button: u8, mode: i32, held: i32) -> i32 {
+    match (inventory_tab, button) {
+        (true, _) if mode == 3 => 0,
+        (true, _) | (false, 0) => held,
+        (false, 1) => 1,
+        _ => 0,
+    }
 }
 
 /// Index of a slot in the creative screen's menu, as the game announces it to the server:

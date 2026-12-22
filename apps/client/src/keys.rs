@@ -100,7 +100,8 @@ pub fn mouse_index(b: MouseButton) -> Option<u8> {
     }
 }
 
-/// What a key does in a container screen, on the hovered slot for all but `close`.
+/// What a key does in a container screen, on the hovered slot for all but `close`. It may do several
+/// things at once: see `steps`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScreenKeys {
     /// Swap with this hotbar slot (40: the offhand).
@@ -113,8 +114,14 @@ pub struct ScreenKeys {
 }
 
 impl ScreenKeys {
-    /// Button and mode of the click on the hovered slot. With an item held (`holds`) nothing is swapped,
-    /// but dropping and cloning still click.
+    /// The clicks of the key, one after the other: the swap, then, on what the slot holds once swapped,
+    /// "Pick Block" or else "Drop".
+    pub(crate) fn steps(self) -> [ScreenKeys; 2] {
+        [ScreenKeys { digit: self.digit, ..Default::default() }, ScreenKeys { digit: None, ..self }]
+    }
+
+    /// Button and mode of the click of one of the `steps` on the hovered slot. With an item held (`holds`)
+    /// nothing is swapped, but dropping and cloning still click.
     pub(crate) fn click(&self, holds: bool) -> Option<(i8, i32)> {
         match self.digit {
             Some(to) if !holds => Some((to, 2)),
@@ -235,6 +242,14 @@ impl Binds {
             return vec![40];
         }
         (0..9i8).filter(|&i| self.is(HOTBAR + i as usize, inp)).collect()
+    }
+
+    /// Slot swapped by a key typed in the search field of the creative inventory: a digit, of the main
+    /// row or of the keypad, which is also bound to a hotbar slot or to the offhand.
+    pub(crate) fn search_swap(&self, k: KeyCode) -> Option<i8> {
+        let digit = (KeyCode::Digit0..=KeyCode::Digit9).contains(&k)
+            || (KeyCode::Numpad0..=KeyCode::Numpad9).contains(&k);
+        if digit { self.screen_swaps(Input::Key(k)).first().copied() } else { None }
     }
 
     /// The action is held down (or activated, in toggle mode).

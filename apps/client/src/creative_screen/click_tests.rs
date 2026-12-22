@@ -60,7 +60,7 @@ fn the_release_puts_the_item_down() {
     assert_eq!(c.press_at(LEFT, SLOT, true, false, false), None);
     assert_eq!(c.release_at(LEFT, BACKGROUND, true, false), Release::Nothing);
     assert_eq!(c.release_at(LEFT, OUTSIDE, true, true), Release::Click(0), "thrown, even with Shift");
-    assert_eq!(c.release_at(PICK, OUTSIDE, true, false), Release::Nothing, "the middle button throws nothing");
+    assert_eq!(c.release_at(PICK, BACKGROUND, true, false), Release::Nothing);
 }
 
 /// Shift held, the item comes up on the background: the stack last Shift-clicked is forgotten, a Shift +

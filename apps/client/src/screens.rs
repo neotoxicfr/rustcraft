@@ -254,7 +254,7 @@ impl ScreenButton<'_> {
     }
 }
 
-/// Click of a key over slot `s`: an empty slot is only swapped.
+/// Click of one step of a key (`ScreenKeys::steps`) over slot `s`: an empty slot is only swapped.
 pub(crate) fn key_on_slot(inv: &PlayerInventory, s: usize, keys: &crate::keys::ScreenKeys) -> Option<Click> {
     let (button, mode) = keys.click(inv.carried.is_some())?;
     (mode == 2 || current(inv).1.get(s)?.is_some()).then_some(Click { slot: s as i16, button, mode })
@@ -495,7 +495,8 @@ impl Screens {
         }
     }
 
-    /// Key on hover: 1-9 (`digit` 0..8), F (40) swap; Q (Ctrl: whole stack) drops; "Pick Block" clones.
+    /// One step of a key on hover: 1-9 (`digit` 0..8), F (40) swap; Q (Ctrl: whole stack)
+    /// drops; "Pick Block" clones.
     pub fn key(
         &self,
         gui: &Gui,

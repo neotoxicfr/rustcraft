@@ -199,12 +199,15 @@ impl ApplicationHandler for App {
                     self.close_screen();
                     return;
                 }
-                let click = match (&self.renderer, self.gui_mouse()) {
-                    (Some(r), Some(m)) => self.screens.key(&r.gui, &self.inventory, m, &keys),
-                    _ => None,
-                };
-                if let Some(c) = click {
-                    self.screen_clicks(vec![c]);
+                // The second step sees the slots as the first one left them.
+                for keys in keys.steps() {
+                    let click = match (&self.renderer, self.gui_mouse()) {
+                        (Some(r), Some(m)) => self.screens.key(&r.gui, &self.inventory, m, &keys),
+                        _ => None,
+                    };
+                    if let Some(c) = click {
+                        self.screen_clicks(vec![c]);
+                    }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.screens.open && self.death.is_none() => {

@@ -786,3 +786,113 @@ fn advancements_shape_the_mouse() {
     screen.motion(&gui, &mut adv, point(110, 60));
     assert_eq!(at!(content), Cursor::Arrow);
 }
+
+/// Creative inventory, an item held and a button of the mouse down (a drag is begun): "Drop" still
+/// throws the stack under the mouse, of the grid or of the hotbar, and the hotbar keys do nothing.
+#[test]
+fn drop_key_works_while_a_button_holds_an_item() {
+    use crate::creative_screen::{CreativeScreen, Hit};
+    use crate::keys::ScreenKeys;
+    let stack = |item| Some(ItemStack { item, count: 5, added: Vec::new(), removed: Vec::new() });
+    let mut inv = PlayerInventory { carried: stack(3), ..Default::default() };
+    inv.menu[36] = stack(1);
+    let mut screen = CreativeScreen::default();
+    screen.show_stacks(&[stack(2)]);
+    let left = ScreenButton { index: 0, picks: false, swaps: &[] };
+    assert_eq!(screen.press_at(left, (Some(Hit::Menu(36)), false), true, false, false), None);
+    assert!(screen.drag.is_some());
+    let key = |hit, keys: ScreenKeys| keys.steps().map(|step| screen.key_on(&inv, hit, &step));
+    let drop = |all| ScreenKeys { drop: Some(all), ..Default::default() };
+    for hit in [Hit::Grid(0), Hit::Menu(36)] {
+        assert_eq!(key(hit, drop(false)), [None, Some((0, 4))]);
+        assert_eq!(key(hit, drop(true)), [None, Some((1, 4))]);
+        assert_eq!(key(hit, ScreenKeys { digit: Some(3), ..Default::default() }), [None, None]);
+    }
+    for hit in [Hit::Grid(1), Hit::Menu(37), Hit::Trash] {
+        assert_eq!(key(hit, drop(false)), [None, None], "empty slot");
+    }
+}
+
+/// Creative inventory, an item held and a button coming up outside the screen. On a tab with a grid,
+/// left throws everything and right a single item, even when "Pick Block" is bound to them; on the
+/// inventory tab "Pick Block" throws nothing.
+#[test]
+fn pick_block_on_a_main_button_still_throws_outside_the_grid_tabs() {
+    use crate::creative_app::thrown_outside;
+    use crate::creative_screen::{CreativeScreen, Release};
+    let thrown = |inventory_tab: bool, index: u8, picks: bool| {
+        let mut screen = CreativeScreen::default();
+        let button = ScreenButton { index, picks, swaps: &[] };
+        assert_eq!(screen.press_at(button, (None, true), true, false, false), None);
+        match screen.release_at(button, (None, true), true, false) {
+            Release::Click(mode) => thrown_outside(inventory_tab, button.number() as u8, mode, 5),
+            Release::Nothing => 0,
+            _ => panic!("neither a drag nor a double click"),
+        }
+    };
+    for (index, grid, inventory) in [(0, 5, 5), (1, 1, 5), (2, 0, 5), (3, 0, 5)] {
+        assert_eq!(thrown(false, index, false), grid, "grid, button {index}");
+        assert_eq!(thrown(true, index, false), inventory, "inventory, button {index}");
+        assert_eq!(thrown(false, index, true), grid, "grid, \"Pick Block\" on button {index}");
+        assert_eq!(thrown(true, index, true), 0, "inventory, \"Pick Block\" on button {index}");
+    }
+}
+
+/// A key bound to a hotbar slot and to "Drop" or "Pick Block" swaps, then acts on what the slot holds
+/// once swapped, in the container screens as in the creative inventory.
+#[test]
+fn a_key_bound_twice_swaps_then_acts() {
+    use crate::creative_screen::{CreativeScreen, Hit};
+    use crate::keys::ScreenKeys;
+    use crate::screens::key_on_slot;
+    let stack = |item, count| Some(ItemStack { item, count, added: Vec::new(), removed: Vec::new() });
+    let world = TooltipWorld::new();
+    let rules = crate::screens::ItemRules {
+        infos: &world.data.items,
+        names: &world.item_names,
+        ids: &world.ids,
+        data: &world.data,
+    };
+    let both = ScreenKeys { digit: Some(0), drop: Some(false), ..Default::default() };
+    let pick = ScreenKeys { pick: true, ..both };
+    // Hovered slot and hotbar before, clicks sent, hovered slot after.
+    for (keys, hotbar, clicks, after) in [
+        (both, stack(2, 5), [Some((0, 2)), Some((0, 4))], stack(2, 4)),
+        (both, None, [Some((0, 2)), None], None),
+        (pick, stack(2, 5), [Some((0, 2)), Some((0, 3))], stack(2, 5)),
+    ] {
+        let mut inv = PlayerInventory::default();
+        (inv.menu[9], inv.menu[36]) = (stack(1, 5), hotbar);
+        let sent = keys.steps().map(|step| {
+            let click = key_on_slot(&inv, 9, &step);
+            let creative = CreativeScreen::default().key_on(&inv, Hit::Menu(9), &step);
+            assert_eq!(creative, click.map(|c| (c.button, c.mode)));
+            let c = click?;
+            let mut menu = crate::menu::Menu {
+                kind: Kind::Player,
+                slots: &mut inv.menu,
+                carried: &mut inv.carried,
+                rules: &rules,
+                creative: false,
+                trade: None,
+                disabled: 0,
+            };
+            menu.click(c.slot, c.button, c.mode, &mut |to| Some(36 + to as usize));
+            creative
+        });
+        assert_eq!(sent, clicks);
+        assert_eq!((&inv.menu[9], &inv.menu[36]), (&after, &stack(1, 5)));
+    }
+}
+
+/// Search field of the creative inventory: a digit swaps by the slot its key is bound to, whatever the
+/// digit, keypad included; a key that is no digit, or is bound to no slot, is typed.
+#[test]
+fn search_field_digits_follow_the_hotbar_keys() {
+    let options = "key_key.hotbar.1:key.keyboard.5\nkey_key.hotbar.5:key.keyboard.r\n\
+        key_key.swapOffhand:key.keyboard.0\nkey_key.hotbar.2:key.keyboard.keypad.9";
+    let mut binds = Binds::default();
+    binds.sync(&crate::options::Options::parse(options));
+    let swaps = [KeyCode::Digit5, KeyCode::KeyR, KeyCode::Digit0, KeyCode::Numpad9, KeyCode::Digit2, KeyCode::Digit3];
+    assert_eq!(swaps.map(|k| binds.search_swap(k)), [Some(0), None, Some(40), Some(1), None, Some(2)]);
+}

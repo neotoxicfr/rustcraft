@@ -572,6 +572,12 @@ impl CreativeScreen {
         self.grid_stack(i).cloned()
     }
 
+    /// Button and mode of the click of one step of a key (`ScreenKeys::steps`) over a slot: an empty
+    /// slot is only swapped. A button of the mouse held meanwhile changes nothing to it.
+    pub(crate) fn key_on(&self, inv: &PlayerInventory, hit: Hit, keys: &crate::keys::ScreenKeys) -> Option<(i8, i32)> {
+        keys.click(inv.carried.is_some()).filter(|&(_, mode)| mode == 2 || self.slot_stack(inv, hit).is_some())
+    }
+
     /// A press on the slots or around them, `quick` after another one of the same button: mode of the
     /// click it does at once. With an item held it starts a drag instead, on a slot or outside. A
     /// button that neither clicks nor clones starts nothing (its hotbar keys: `creative_press`).
@@ -635,8 +641,9 @@ impl CreativeScreen {
         }
         match hit {
             _ if !holds => Release::Nothing,
-            Some(_) if button.picks => Release::Click(3),
-            None if button.picks || !outside => Release::Nothing,
+            None if !outside => Release::Nothing,
+            // Outside too: what it throws depends on the tab (`creative_app::thrown_outside`).
+            _ if button.picks => Release::Click(3),
             _ => Release::Click(i32::from(shift && hit.is_some())),
         }
     }
