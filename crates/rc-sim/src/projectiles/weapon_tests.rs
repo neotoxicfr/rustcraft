@@ -140,4 +140,23 @@ fn a_bow_taking_the_place_of_the_item_in_use_does_not_shoot() {
 /// stands: a mob halfway through a 4-block step is hit and stops the spin. Behind a wall that
 /// Any living entity takes the hit and stops the spin: a mob that is dying (the hit then does
 /// A trident launched from the off hand wears itself with its hit, not the tool in the main hand,
+/// Elytra wear at the 20th tick of the flight and every 20 ticks, not one tick early.
+#[test]
+fn a_glider_wears_at_the_20th_tick_of_the_flight() {
+    let (mut p, _dir) = open("glider-wear");
+    p.s.slots[6] = Some(stack("minecraft:elytra", 1));
+    p.s.on_ground = false;
+    p.s.start_fall_flying();
+    assert!(p.s.proj_player.fall_flying, "flight not started");
+    let mut worn_at = Vec::new();
+    for tick in 1..=60 {
+        let before = wear(p.s.slots[6].as_ref());
+        p.s.fall_flying_tick();
+        if wear(p.s.slots[6].as_ref()) != before {
+            worn_at.push(tick);
+        }
+    }
+    assert_eq!(worn_at, [20, 40, 60]);
+}
+
 /// The glider component decides: removed from elytra by the stack's patch, no flight; put on

@@ -895,7 +895,8 @@ impl Server {
         })
     }
 
-    /// Gliding: glider wear every 20 ticks, end on the ground.
+    /// Gliding: vibration at the 10th tick of the flight and every 10 ticks, glider wear at the
+    /// 20th and every 20 ticks, end on the ground.
     pub(crate) fn fall_flying_tick(&mut self) {
         if !self.proj_player.fall_flying {
             return;
@@ -909,7 +910,7 @@ impl Server {
             return;
         }
         self.proj_player.fall_fly_ticks += 1;
-        let t = self.proj_player.fall_fly_ticks + 1;
+        let t = self.proj_player.fall_fly_ticks;
         if t % 10 == 0 {
             if (t / 10) % 2 == 0 {
                 self.hurt_item(slot, 1);
