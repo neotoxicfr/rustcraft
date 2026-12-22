@@ -24,9 +24,19 @@ pub(crate) fn heft(kind: &str) -> Heft {
     }
 }
 
+/// The push of one opening shulker during a tick.
+pub(crate) struct LidPush {
+    /// Zone its opening sweeps.
+    pub area: Aabb,
+    /// Movement of what is found there.
+    pub by: [f64; 3],
+    /// What the shulker rides, which it does not push.
+    pub vehicle: Option<i32>,
+}
+
 /// Opening of the shulkers (their collision box depends on it), and for each one that opens
 /// further this tick, the zone its opening sweeps and the movement of what is found there.
-pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<(Aabb, [f64; 3])> {
+pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<LidPush> {
     let mut out = Vec::new();
     for e in ents.map.values_mut().filter(|e| e.kind == "shulker") {
         let target = f32::from(e.meta_byte(17)) * 0.01;
@@ -41,8 +51,8 @@ pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<(Aabb, [f64; 3])> {
         let (from, to) = (crate::entities::shulker_physical(old), crate::entities::shulker_physical(e.peek));
         let push = (to - from) * e.attribute_scale();
         if push > 0.0 {
-            let d = e.shulker_step().map(|s| f64::from(s as f32 * push));
-            out.push((e.shulker_zone(from, to), d));
+            let by = e.shulker_step().map(|s| f64::from(s as f32 * push));
+            out.push(LidPush { area: e.shulker_zone(from, to), by, vehicle: e.vehicle });
         }
     }
     out
@@ -52,13 +62,13 @@ pub(crate) fn shulker_peeks(ents: &mut Entities) -> Vec<(Aabb, [f64; 3])> {
 /// player (`me`, if they can be pushed) and to the bodies simulated here, with collisions.
 pub(crate) fn shulker_push(
     ents: &mut Entities,
-    zones: &[(Aabb, [f64; 3])],
+    zones: &[LidPush],
     me: Option<(&mut rc_physics::Player, &dyn rc_physics::World)>,
     w: &dyn rc_physics::World,
     t: &rc_physics::Tables,
 ) {
     if let Some((p, pw)) = me {
-        for (area, d) in zones {
+        for LidPush { area, by: d, .. } in zones {
             if p.bounding_box().intersects(area) {
                 p.shove(*d, pw, t);
             }
@@ -68,7 +78,7 @@ pub(crate) fn shulker_push(
         let k = heft(&e.kind);
         let Some(b) = e.motion.as_deref_mut() else { continue };
         (b.pos, b.vel, b.on_ground) = (e.pos, e.velocity, e.on_ground);
-        for (area, d) in zones {
+        for LidPush { area, by: d, .. } in zones {
             if b.bounding_box().intersects(area) {
                 b.shove(*d, w, t, k);
             }
@@ -303,7 +313,7 @@ mod tests {
         let aside = rc_physics::Player::new([3.5, 66.0, 0.5], 0.0, 0.0);
         for _ in 0..25 {
             let zones = shulker_peeks(&mut ents);
-            assert!(!zones.iter().any(|(a, _)| aside.bounding_box().intersects(a)), "player beside the shulker swept");
+            assert!(!zones.iter().any(|z| aside.bounding_box().intersects(&z.area)), "player beside the shulker swept");
             shulker_push(&mut ents, &zones, Some((&mut on, &Air)), &Air, &t);
         }
         assert!((ents.map[&1].peek - 1.0).abs() < 1e-6, "shulker not open");

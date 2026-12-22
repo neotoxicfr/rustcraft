@@ -358,9 +358,9 @@ impl Riding {
         self.sim.as_ref().map(|(id, _)| *id)
     }
 
-    /// The piloted vehicle `id` was pushed by a piston: its physics keeps the speed and ground
+    /// The piloted vehicle `id` was pushed by a piston or a shulker: its physics keeps the speed and ground
     /// flag the push left (its position is read back from the entity at its next tick).
-    pub fn pushed_by_piston(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
+    pub fn pushed_here(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {
         if let Some((root, m)) = &mut self.sim
             && *root == id
         {
