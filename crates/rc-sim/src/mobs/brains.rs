@@ -679,17 +679,15 @@ impl Server {
         }
         // F04: the zombie horse shelters under its armor (= body).
         let slot = if m.kind == Kind::ZombieHorse || m.kind == Kind::ZombieNautilus { 6 } else { 5 };
-        if let Some(h) = m.equipment[slot].clone() {
-            if self.life.items.damageable(&h) {
+        if let Some(h) = m.equipment[slot].as_mut() {
+            if self.life.items.damageable(h) {
                 let n = m.rng.next_int_bound(2);
                 if n > 0 {
-                    let mut h = h;
-                    let d = self.life.items.damage(&h) + n;
-                    if d >= self.life.items.max_damage(&h) {
+                    let d = self.life.items.damage(h) + n;
+                    if d >= self.life.items.max_damage(h) {
                         m.equipment[slot] = None;
                     } else {
-                        crate::items::set_component(&mut h, "minecraft:damage", rc_proto::nbt::Nbt::Int(d));
-                        m.equipment[slot] = Some(h);
+                        crate::items::set_component(h, "minecraft:damage", rc_proto::nbt::Nbt::Int(d));
                     }
                 }
             }
