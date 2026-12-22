@@ -347,7 +347,8 @@ impl NetCodec {
 
     fn effect_details(&self, w: &mut Vec<u8>, e: &Nbt, depth: u32) -> Option<()> {
         let flag = |k: &str, d: bool| e.get(k).and_then(Nbt::as_i64).map_or(d, |v| v != 0);
-        vi(w, e.get("amplifier").and_then(nbt_i32).unwrap_or(0));
+        // Saved in one byte, read without its sign (0-255) like the game.
+        vi(w, e.get("amplifier").and_then(nbt_i32).map_or(0, |a| a & 0xFF));
         vi(w, e.get("duration").and_then(nbt_i32).unwrap_or(0));
         w.push(u8::from(flag("ambient", false)));
         let visible = flag("show_particles", true);
@@ -672,7 +673,8 @@ mod tests {
         let _ = round_trip(&codec, &items, &crossbow);
     }
 
-    /// Potion with its own effects (one hidden under another, one without a duration).
+    /// Potion with its own effects (one hidden under another, one without a duration), two of them
+    /// with an amplifier past 127, which its saved byte writes as a negative number.
     fn brew() -> Stack {
         let effects = Nbt::List(vec![
             c(vec![
@@ -683,7 +685,7 @@ mod tests {
                 (
                     "hidden_effect",
                     c(vec![
-                        ("amplifier", Nbt::Byte(2)),
+                        ("amplifier", Nbt::Byte(200u8 as i8)),
                         ("duration", Nbt::Int(50)),
                         ("ambient", Nbt::Byte(1)),
                         ("show_particles", Nbt::Byte(0)),
@@ -691,7 +693,11 @@ mod tests {
                     ]),
                 ),
             ]),
-            c(vec![("id", Nbt::String("minecraft:luck".into())), ("show_icon", Nbt::Byte(1))]),
+            c(vec![
+                ("id", Nbt::String("minecraft:luck".into())),
+                ("amplifier", Nbt::Byte(255u8 as i8)),
+                ("show_icon", Nbt::Byte(1)),
+            ]),
         ]);
         stack(
             "minecraft:potion",
