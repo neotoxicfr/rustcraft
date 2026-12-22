@@ -130,6 +130,10 @@ const EXPECTED_NEW: (&str, usize) = ("107d8a9709e4ec46ade39b1d458add735911a09663
 /// expected 50fe98df…, 724 files) was dropped: no copy of that world is left, and its expected
 /// value dates from v0.0.1 (26/10), before the behavior fixes that moved the other fingerprints
 /// since, so an old copy would have failed anyway.
+///
+/// Out of date since ECART-ZS-1 at the latest: this run opens with a view of 2 for a simulation
+/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). To be
+/// measured again where the model world exists; it was not at hand then.
 const EXPECTED_MODEL: &[(&str, &str, usize)] = &[(
     "d49ce0cb6150573c6c6be36ed4acf7b4e63e5b9b0f30a114dd24aa870148ad24",
     "2a5918d41578df373f8e5bf27070a2923c6be25ecc51ba5daa02e9f7d8bb02cb",
