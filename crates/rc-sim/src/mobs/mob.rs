@@ -1715,10 +1715,17 @@ impl Mob {
             self.vel = v;
         }
         if let Some([y, p]) = nbtio::f32s::<2>(e.get("Rotation")) {
-            self.yaw = y;
-            self.pitch = p;
-            self.head_yaw = y;
-            self.body_yaw = y;
+            // Head and body take the yaw as written, the yaw itself is then reduced to one turn;
+            // the pitch is clamped. A non-finite angle is ignored.
+            if y.is_finite() {
+                self.yaw = y;
+            }
+            self.head_yaw = self.yaw;
+            self.body_yaw = self.yaw;
+            self.yaw %= 360.0;
+            if p.is_finite() {
+                self.pitch = (p % 360.0).clamp(-90.0, 90.0);
+            }
         }
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         self.on_ground = flag("OnGround");
@@ -2100,6 +2107,40 @@ pub fn f64_of(v: &Nbt) -> Option<f64> {
         Nbt::Double(d) => Some(*d),
         Nbt::Float(f) => Some(f64::from(*f)),
         other => other.as_i64().map(|i| i as f64),
+    }
+}
+
+#[cfg(test)]
+mod rotation_load_tests {
+    use super::*;
+
+    fn load_rotation(m: &mut Mob, yaw: f32, pitch: f32) {
+        let angles = Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(pitch)]);
+        m.load(&Nbt::Compound(vec![("Rotation".into(), angles)]));
+    }
+
+    /// A `Rotation` several turns away is read back within one turn, its pitch clamped, and saved
+    /// so. Before: `/data get entity` showed 1080 and 120, and the mob looked past the vertical.
+    #[test]
+    fn a_rotation_beyond_one_turn_is_reduced_when_read() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        load_rotation(&mut m, 1080.0, 120.0);
+        assert_eq!([m.yaw, m.pitch], [0.0, 90.0]);
+        assert_eq!([m.head_yaw, m.body_yaw], [1080.0, 1080.0], "head and body keep the written yaw");
+        assert_eq!(nbtio::f32s::<2>(m.save().get("Rotation")), Some([0.0, 90.0]));
+        load_rotation(&mut m, -450.0, -100.0);
+        assert_eq!([m.yaw, m.pitch], [-90.0, -90.0], "the sign is kept");
+    }
+
+    /// A non-finite angle is ignored, the other one is still read.
+    #[test]
+    fn a_non_finite_angle_is_ignored_when_read() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        load_rotation(&mut m, 30.0, 10.0);
+        load_rotation(&mut m, f32::NAN, 20.0);
+        assert_eq!([m.yaw, m.head_yaw, m.body_yaw, m.pitch], [30.0, 30.0, 30.0, 20.0]);
+        load_rotation(&mut m, 40.0, f32::INFINITY);
+        assert_eq!([m.yaw, m.pitch], [40.0, 20.0]);
     }
 }
 
