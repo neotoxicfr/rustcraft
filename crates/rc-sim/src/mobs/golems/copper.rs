@@ -10,6 +10,7 @@ use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
 use super::super::jrand::JRand;
+use super::super::leash::is_leashed;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, dist2};
 use super::super::species::Kind;
@@ -351,7 +352,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.mob_set_item_slot(m, 0, None);
         return Some(true);
     }
-    if item == "minecraft:shears" && m.equipment[7].as_ref().is_some_and(|i| i.id == "minecraft:poppy") {
+    let shearable = |i: &Stack| s.item_tag(&i.id, "minecraft:shearable_from_copper_golem");
+    if item == "minecraft:shears" && m.equipment[7].as_ref().is_some_and(shearable) {
         s.entity_sound(m.id, "minecraft:entity.copper_golem.shear", 7, 1.0, 1.0);
         if let Some(a) = s.mob_set_item_slot(m, 7, None) {
             s.drop_at_height(m, a, 1.5);
@@ -489,6 +491,12 @@ fn duration(s: &mut Server, min: i32, max: i32) -> i64 {
     i64::from(min + s.mobs.rng.next_int_bound(max + 1 - min))
 }
 
+/// Condition of the transport, to start as well as at each of its ticks: no cooldown, no panic,
+/// no lead.
+fn can_transport(m: &Mob) -> bool {
+    m.golem.brain.transport_cd.is_none() && !m.golem.brain.panicking && !is_leashed(m)
+}
+
 fn start_behaviors(s: &mut Server, m: &mut Mob) {
     let now = s.time;
     // Priority 0: panic (core), transport (idle).
@@ -502,7 +510,7 @@ fn start_behaviors(s: &mut Server, m: &mut Mob) {
             m.nav.stop();
         }
     }
-    if !m.golem.brain.transport.run.running && m.golem.brain.transport_cd.is_none() && !m.golem.brain.panicking {
+    if !m.golem.brain.transport.run.running && can_transport(m) {
         let d = duration(s, 60, 60);
         m.golem.brain.transport.run = Run { running: true, end: now + d };
         m.nav.below_surface = true;
@@ -573,7 +581,7 @@ fn tick_behaviors(s: &mut Server, m: &mut Mob) {
     }
     // Transport (no end of duration).
     if m.golem.brain.transport.run.running {
-        if m.golem.brain.transport_cd.is_none() && !m.golem.brain.panicking {
+        if can_transport(m) {
             s.transport_tick(m);
         } else {
             s.transport_stop(m);
@@ -834,16 +842,9 @@ impl Server {
         items
     }
 
-    /// Does another golem (or the player) have this chest open?
-    fn chest_in_use(&self, m: &Mob, p: [i32; 3]) -> bool {
-        let mut set = vec![p];
-        if let Some(o) = self.chest_other(p) {
-            set.push(o);
-        }
-        let golem =
-            self.mobs.list.iter().any(|o| o.id != m.id && o.golem.opened_chest.is_some_and(|c| set.contains(&c)));
-        let player = self.life.menu.as_ref().is_some_and(|mn| mn.block.is_some_and(|b| set.contains(&b)));
-        golem || player
+    /// Does anyone (host, guest, other golem) have this chest or its linked half open?
+    fn chest_in_use(&self, p: [i32; 3]) -> bool {
+        self.container_has_users(p) || self.chest_other(p).is_some_and(|o| self.container_has_users(o))
     }
 
     /// Bounds of the target's collision shape, inflated, against the mob's box
@@ -938,13 +939,13 @@ impl Server {
         if updated {
             return;
         }
-        if m.golem.brain.transport.state == TState::Queuing && !self.chest_in_use(m, p) {
+        if m.golem.brain.transport.state == TState::Queuing && !self.chest_in_use(p) {
             m.golem.brain.transport.state = TState::Travelling;
             Self::walk_towards(m, p);
         }
         if m.golem.brain.transport.state == TState::Travelling {
             let c = Self::center_pos(m);
-            if self.within_target(m, p, 3.0, c) && self.chest_in_use(m, p) {
+            if self.within_target(m, p, 3.0, c) && self.chest_in_use(p) {
                 Self::stop_in_place(m);
                 m.golem.brain.transport.state = TState::Queuing;
             } else if self.within_target(m, p, Self::interaction_range(m), c) {

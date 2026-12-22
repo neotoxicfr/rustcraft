@@ -1,4 +1,5 @@
-//! Copper golem: its exchanges with a chest (sealed loot, double chest, comparators). The golem is driven tick by tick in front of the
+//! Copper golem: what stops its sorting (lead, chest already open), and its exchanges with a chest
+//! (sealed loot, double chest, comparators). The golem is driven tick by tick in front of the
 //! chest, without walking. Fresh flat world; the 26.3 data cache is required (the tests fail
 //! without it).
 
@@ -6,6 +7,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::blocks::probe::{Probe, state_string};
+use crate::mobs::leash::{Anchor, Holder, Leash};
 use crate::nbtio;
 
 type P = [i32; 3];
@@ -102,6 +104,80 @@ fn cobble(count: i32) -> Stack {
 
 fn held(m: &Mob) -> i32 {
     m.equipment[0].as_ref().map_or(0, |s| s.count)
+}
+
+fn target(m: &Mob) -> Option<P> {
+    m.golem.brain.transport.target.as_ref().map(|t| t.pos)
+}
+
+/// A golem on a lead does not start sorting; tied while busy with a chest, it lets go of it and
+/// the exchange does not happen.
+#[test]
+fn lead_stops_the_sorting() {
+    let mut w = world("lead");
+    w.set(LEFT, "minecraft:copper_chest[facing=north]");
+    w.put(LEFT, 0, 20);
+    let lead =
+        || Some(Box::new(Leash { holder: Some(Holder::Player), anchor: Anchor::Uuid(0), angular: 0.0, home: None }));
+    let mut m = w.golem(0);
+    m.leash = lead();
+    brain_tick(&mut w.p.s, &mut m);
+    assert!(!m.golem.brain.transport.run.running, "sorting started on a lead");
+    m.leash = None;
+    for _ in 0..30 {
+        brain_tick(&mut w.p.s, &mut m);
+    }
+    assert_eq!(m.golem.brain.transport.state, TState::Interacting);
+    assert_eq!(m.golem.opened_chest, Some(LEFT));
+    m.leash = lead();
+    brain_tick(&mut w.p.s, &mut m);
+    assert!(!m.golem.brain.transport.run.running, "sorting goes on on a lead");
+    assert_eq!(m.golem.opened_chest, None, "chest still held");
+    for _ in 0..EXCHANGE {
+        brain_tick(&mut w.p.s, &mut m);
+    }
+    assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 20), "exchange done on a lead");
+}
+
+/// The antenna's item is cut off when it is in the shears' tag, and only then.
+#[test]
+fn shears_follow_the_antenna_tag() {
+    let mut w = world("shears");
+    let dandelion = w.p.s.life.items.id("minecraft:dandelion").expect("dandelion");
+    w.p.s.life.items.tags.insert("minecraft:shearable_from_copper_golem".into(), vec![dandelion]);
+    let mut m = w.golem(0);
+    let flower = |id: &str| Some(Stack { id: id.into(), count: 1, components: None });
+    m.equipment[7] = flower("minecraft:dandelion");
+    assert_eq!(interact(&mut w.p.s, &mut m, 36, "minecraft:shears"), Some(true), "flower of the tag refused");
+    assert_eq!(m.equipment[7], None);
+    m.equipment[7] = flower("minecraft:poppy");
+    assert_eq!(interact(&mut w.p.s, &mut m, 36, "minecraft:shears"), None, "flower out of the tag cut off");
+    assert!(m.equipment[7].is_some());
+}
+
+/// A LAN guest holding the double chest open makes the golem wait; it opens it once the guest has
+/// closed it.
+#[test]
+fn golem_waits_for_a_guest() {
+    let mut w = world("guest");
+    w.double_chest("minecraft:copper_chest");
+    w.put(RIGHT, 0, 20);
+    let _input = crate::mobs::tests_spawn_paths::add_guest(&mut w.p.s, "Guest", [4.5, f64::from(Y), 2.5]);
+    let mut menu = crate::menus::Menu::container(1, 5, vec![None; 2 * HALF], false);
+    (menu.block, menu.block2) = (Some(RIGHT), Some(LEFT));
+    let guest_menu = |w: &mut World, menu| {
+        w.p.s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest state").menu = menu;
+    };
+    guest_menu(&mut w, Some(menu));
+    let mut m = w.golem(0);
+    w.transport(&mut m, 5);
+    assert_eq!(target(&m), Some(LEFT));
+    assert_eq!(m.golem.brain.transport.state, TState::Queuing, "the golem does not wait for the guest");
+    assert_eq!(m.golem.opened_chest, None);
+    guest_menu(&mut w, None);
+    w.transport(&mut m, 1);
+    assert_eq!(m.golem.brain.transport.state, TState::Interacting);
+    assert_eq!(m.golem.opened_chest, Some(LEFT));
 }
 
 /// A stack put into one half of a double chest, then picked up from it, updates the comparator
