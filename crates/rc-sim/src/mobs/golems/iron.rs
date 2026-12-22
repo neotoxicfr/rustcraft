@@ -377,23 +377,25 @@ impl Server {
         target.or_else(|| self.land_random_pos(m, 10, 7))
     }
 
+    /// Villagers touching `area` who want a golem, in the walk's order.
+    fn villagers_wanting_golem<'a>(&'a self, area: &'a rc_physics::Aabb) -> impl Iterator<Item = &'a Mob> {
+        self.mobs.of_kind(Kind::Villager).filter(move |o| o.touches(area) && self.villager_wants_golem(o))
+    }
+
     /// Toward a villager (box widened by 32) who wants a golem, drawn on the world random.
-    fn golem_towards_villager(&mut self, m: &mut Mob) -> Option<[f64; 3]> {
+    pub(super) fn golem_towards_villager(&mut self, m: &mut Mob) -> Option<[f64; 3]> {
         let b = m.bbox();
         let area = rc_physics::Aabb {
             min: [b.min[0] - 32.0, b.min[1] - 32.0, b.min[2] - 32.0],
             max: [b.max[0] + 32.0, b.max[1] + 32.0, b.max[2] + 32.0],
         };
-        let wants: Vec<[f64; 3]> = self
-            .mobs
-            .of_kind(Kind::Villager)
-            .filter(|o| o.touches(&area) && self.villager_wants_golem(o))
-            .map(|o| o.pos())
-            .collect();
-        if wants.is_empty() {
+        // Counted, then walked again up to the one drawn: no list to allocate.
+        let wanting = self.villagers_wanting_golem(&area).count();
+        if wanting == 0 {
             return None;
         }
-        let to = wants[self.mobs.rng.next_int_bound(wants.len() as i32) as usize];
+        let drawn = self.mobs.rng.next_int_bound(wanting as i32) as usize;
+        let to = self.villagers_wanting_golem(&area).nth(drawn)?.pos();
         self.rpos_land_towards(m, None, 10, 7, to)
     }
 
@@ -408,7 +410,8 @@ impl Server {
             // order, each column once), then read each section alone.
             self.poi_prepare_village_batch((-2..=2).flat_map(|z| (-2..=2).map(move |x| (c[0] + x, c[2] + z))));
         }
-        let mut secs = Vec::new();
+        // The cube's 125 sections at most: the list stays on the stack.
+        let mut secs: smallvec::SmallVec<[[i32; 3]; 128]> = smallvec::SmallVec::new();
         // Traversal order of a cube of sections: x fastest, then y, then z.
         for z in -2..=2 {
             for y in -2..=2 {

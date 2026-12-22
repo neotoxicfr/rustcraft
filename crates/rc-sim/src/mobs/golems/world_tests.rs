@@ -5,6 +5,7 @@
 
 use rc_proto::nbt::Nbt;
 
+use super::super::jrand::JRand;
 use super::super::species::Kind;
 use crate::blocks::probe::{Probe, state_string};
 
@@ -409,6 +410,43 @@ fn a_snow_golem_melts_in_a_dimension_of_the_nether_type() {
     let melts = p.s.snow_golem_melts(at);
     p.s.dim.rename("minecraft:overworld");
     assert!(melts, "Nether type: the golem melts");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// The village wander heads for the villager drawn by one draw of the world random among those
+/// who want a golem, in the list's order; nobody wanting one, nothing is drawn.
+#[test]
+fn iron_golem_wanders_toward_the_villager_drawn() {
+    let (mut p, dir) = crate::tests_g3f13::open("f06-drawn-villager");
+    let mut golem = p.s.new_mob(Kind::IronGolem, [60.5, -60.0, 8.5], 0.0);
+    golem.on_ground = true;
+    golem.rng = JRand::new(11);
+    // West, not wanting one, east: ranks 0 and 1 are the two ends.
+    let villagers = [48.5, 60.5, 72.5].map(|x| spawn(&mut p, Kind::Villager, [x, -60.0, 8.5]));
+    p.s.mobs.rng = JRand::new(7);
+    let mut before = p.s.mobs.rng;
+    assert_eq!(p.s.golem_towards_villager(&mut golem), None, "nobody slept yet");
+    assert_eq!(p.s.mobs.rng.next_long(), before.next_long(), "a draw for nobody");
+    let now = p.s.time;
+    for (id, golem_seen) in villagers.into_iter().zip([None, Some(599), None]) {
+        let i = p.s.mob_index(id).expect("villager");
+        let npc = p.s.mobs.list.get_mut(i).expect("villager").npc.as_mut().expect("villager");
+        let mem = &mut npc.brain.as_mut().expect("brain").mem;
+        (mem.last_slept, mem.golem) = (Some(now), golem_seen);
+    }
+    let mut ends = [0; 2];
+    for _ in 0..32 {
+        let mut expected = p.s.mobs.rng;
+        let drawn = expected.next_int_bound(2) as usize;
+        let to = p.s.golem_towards_villager(&mut golem);
+        assert_eq!(p.s.mobs.rng.next_long(), expected.next_long(), "one draw of the world random");
+        // Within a quarter turn of the villager, so in the golem's own column at worst; none when
+        // the golem's ten tries all miss the ground.
+        let toward = to.map_or(0.0, |to| (to[0] - golem.pos()[0]) * [-1.0, 1.0][drawn]);
+        assert!(toward >= 0.0, "villager {drawn} drawn, heading for {to:?}");
+        ends[drawn] += i32::from(toward > 0.0);
+    }
+    assert!(ends.iter().all(|n| *n > 0), "both villagers headed for: {ends:?}");
     crate::tests_g3f13::finish(p, dir);
 }
 
