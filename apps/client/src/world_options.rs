@@ -1514,6 +1514,14 @@ fn pause_dialog(tag: &[i32], dialogs: &rc_client::RegistryEntries, links: bool) 
     }
 }
 
+/// The listed players are exactly the `online` ones sorted by identifier, names included: what the
+/// list rebuilt from them would compare equal to, without building it.
+fn same_players<'a>(listed: &[Player], online: usize, name_of: impl Fn(u128) -> Option<&'a str>) -> bool {
+    listed.len() == online
+        && listed.windows(2).all(|p| p[0].uuid < p[1].uuid)
+        && listed.iter().all(|p| name_of(p.uuid) == Some(p.name.as_str()))
+}
+
 impl crate::App {
     /// Menu tick: game state for the world options, players, server button,
     /// reconfiguration, end of the welcome, cursor shape.
@@ -1533,13 +1541,14 @@ impl crate::App {
         let top = self.menus.top();
         let w = &mut self.menus.world;
         w.local = self.local_uuid;
-        if top == Some(Id::Social) || top == Some(Id::Pause) {
-            let mut players: Vec<Player> =
-                self.players.map.iter().map(|(u, p)| Player { uuid: *u, name: p.name.clone() }).collect();
+        // Compared in place first: an unchanged list is not copied again every tick.
+        let map = &self.players.map;
+        if (top == Some(Id::Social) || top == Some(Id::Pause))
+            && !same_players(&w.players, map.len(), |u| map.get(&u).map(|p| p.name.as_str()))
+        {
+            let mut players: Vec<Player> = map.iter().map(|(u, p)| Player { uuid: *u, name: p.name.clone() }).collect();
             players.sort_by_key(|p| p.uuid);
-            if players != w.players {
-                w.set_players(players);
-            }
+            w.set_players(players);
         }
         // Server button in the pause menu (pause dialog or server links).
         let id = pause_dialog(&w.pause_tag, &self.exact.dialogs, !self.exact.links.is_empty());
@@ -1953,5 +1962,33 @@ mod tests {
         assert_eq!(o.parse_port(&taken.to_string()), None);
         assert_eq!(o.port_num, taken);
         drop(l);
+    }
+
+    /// The in-place check of the players' tick answers like the comparison with the rebuilt
+    /// sorted list it replaces: same players, a renamed, missing, extra or reordered one.
+    #[test]
+    fn same_players_matches_the_rebuilt_list() {
+        let online: hashbrown::HashMap<u128, String> =
+            [(3, "c"), (1, "a"), (2, "b")].into_iter().map(|(u, n)| (u, n.to_owned())).collect();
+        let rebuilt = |m: &hashbrown::HashMap<u128, String>| {
+            let mut v: Vec<Player> = m.iter().map(|(u, n)| player(*u, n)).collect();
+            v.sort_by_key(|p| p.uuid);
+            v
+        };
+        let cases = [
+            vec![player(1, "a"), player(2, "b"), player(3, "c")],
+            vec![player(1, "a"), player(2, "B"), player(3, "c")],
+            vec![player(1, "a"), player(3, "c")],
+            vec![player(1, "a"), player(2, "b"), player(3, "c"), player(4, "d")],
+            vec![player(2, "b"), player(1, "a"), player(3, "c")],
+            vec![player(1, "a"), player(1, "a"), player(3, "c")],
+            Vec::new(),
+        ];
+        for listed in cases {
+            let fast = same_players(&listed, online.len(), |u| online.get(&u).map(String::as_str));
+            assert_eq!(fast, listed == rebuilt(&online), "{:?}", listed.iter().map(|p| p.uuid).collect::<Vec<_>>());
+        }
+        let none = hashbrown::HashMap::<u128, String>::new();
+        assert!(same_players(&[], 0, |u| none.get(&u).map(String::as_str)));
     }
 }
