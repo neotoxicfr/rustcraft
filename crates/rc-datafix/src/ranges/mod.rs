@@ -31,6 +31,8 @@
 //!   first one uncovers is then not visited by the next. Set on every rule of the group but its
 //!   first; nothing shows unless a rule uncovers values of a kind the next one changes.
 //! - A step that only adds identifiers to the map has no rule here.
+//! - A reference case that starts with `#failure` says that the game fails, not where: any
+//!   failure of ours passes. Check that the rule meant to stop it is the one that does.
 //!
 //! # What the map is when a rule runs
 //!
@@ -100,7 +102,10 @@
 //! - Numbers: the game reads any number type as any other. [`int_or`], [`long_or`]... give a field
 //!   that way; [`as_i32`]... a value. A byte or a short is the int `as i8`, `as i16`. The game
 //!   reads `-0.0` as `0.0`: add `0.0` to a decimal before writing it as a text.
-//! - A list the map lists is always `Nbt::List`, never a number array; elsewhere it can be either.
+//! - A list the map lists is always `Nbt::List`, never a number array; elsewhere it can be either,
+//!   and [`list_mut`] does not find an array. A rule of the game that goes through such a list
+//!   leaves a list, even when nothing in it changes (4888: an entity's `attributes: [I; 1, 2]`
+//!   becomes `[1, 2]`): call [`array_to_list`] on the field first.
 //! - An objective has its criterion as `CriteriaType: {type, id}` from 1451.6 on.
 //! - Words of packed bits: [`packed`]. JSON in texts: [`v1_21_2::json`]. Tables of the versions
 //!   before 1.13: [`crate::tables`].
@@ -123,7 +128,9 @@ use rc_proto::nbt::Nbt;
 
 pub(crate) use crate::chain::{Fixed, Rule, Step, fallible_rule, rule};
 pub(crate) use crate::kind::Kind;
-pub(crate) use crate::walk::{left_alone, namespaced_id, remove_unread, set_aside, sort_like_the_game, unread};
+pub(crate) use crate::walk::{
+    array_to_list, left_alone, namespaced_id, remove_unread, set_aside, sort_like_the_game, unread,
+};
 
 /// The rules of every file.
 pub(crate) const ALL: &[&[Rule]] = &[

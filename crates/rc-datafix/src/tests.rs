@@ -10,7 +10,7 @@ use crate::kind::Kind;
 use crate::map::{Layouts, Schema, can_hold};
 use crate::walk;
 use crate::{CURRENT_VERSION, Context, FileKind, Outcome, convert, data_version, data_version_or};
-use crate::{requires_file_fixing, upgrade, upgrade_to};
+use crate::{requires_file_fixing, upgrade, upgrade_from, upgrade_to};
 
 /// The game asks to move files first for any world before its last file move (4899).
 #[test]
@@ -95,9 +95,20 @@ fn conversion_stops_at_the_version_asked() {
     assert_eq!(to(2000, 4950), (Outcome::TooOld(2000), profile(2000, "minecraft:post_effect")));
 }
 
-/// Data that do not read at all are left as they are, but say the version they were brought to.
+/// Data that do not read at all are left as they are and count as converted, like in the game.
 #[test]
-fn unreadable_data_only_change_version() {
+fn unreadable_data_are_left_as_they_are() {
+    let context = Context::default();
+    let mut root = Nbt::Int(3);
+    let read = apply_with(&CHAIN, Kind::Player, &mut root.clone(), 4950, CURRENT_VERSION, &context, true);
+    assert_eq!(read, Ok(false), "a player's rules reach the file, which does not read");
+    assert_eq!(upgrade_from(FileKind::Player, &mut root, 4950, &context), Outcome::Upgraded(4950));
+    assert_eq!(root, Nbt::Int(3));
+}
+
+/// A file no rule reaches is not read: only its version changes.
+#[test]
+fn a_file_out_of_reach_only_changes_version() {
     let settings = FileKind::SavedData(crate::SavedData::WorldGenSettings);
     let mut file = nbt("{DataVersion: 4950, data: 5}");
     assert_eq!(upgrade(settings, &mut file, &Context::default()), Outcome::Upgraded(4950));

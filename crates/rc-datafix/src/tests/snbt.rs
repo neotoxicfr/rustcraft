@@ -115,6 +115,8 @@ fn word(c: &[char], at: &mut usize) -> String {
     while *at < c.len() && (c[*at].is_alphanumeric() || "_-.+/".contains(c[*at])) {
         *at += 1;
     }
+    // Without this, a list would take the same place as an empty text again and again.
+    assert!(*at > start, "unexpected character at {start}");
     c[start..*at].iter().collect()
 }
 
@@ -216,6 +218,13 @@ fn escapes_in_quoted_texts() {
     let read = nbt(r#"["a\nb\r\t", '\'"\"\\', "\u00a7\ud83d\ude00", "u"]"#);
     let expected = ["a\nb\r\t", "'\"\"\\", "\u{a7}\u{1f600}", "u"];
     assert_eq!(read, Nbt::List(expected.map(|text| Nbt::String(text.to_owned())).into()));
+}
+
+/// A character that starts nothing stops the reading.
+#[test]
+#[should_panic(expected = "unexpected character at 3")]
+fn stray_characters_are_refused() {
+    nbt("[1 # 2]");
 }
 
 /// Two values that differ are told apart where they do.

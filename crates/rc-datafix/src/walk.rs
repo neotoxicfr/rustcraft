@@ -486,6 +486,7 @@ pub(crate) fn remove_unread(value: &mut Nbt, name: &str) -> Option<Nbt> {
 
 /// Puts the field `name` of `value` aside: for a field the map lists from this step on, which old
 /// data may already hold, when the rule neither writes it nor has its holder read again.
+#[allow(dead_code, reason = "for the rules of older versions, still being written")]
 pub(crate) fn set_aside(value: &mut Nbt, name: &str) {
     if let Some(field) = remove(value, name) {
         set(value, &hidden(name), field);
@@ -585,8 +586,8 @@ fn pack_with_dot(identifier: &str) -> Cow<'_, str> {
     }
 }
 
-/// A number array as the list the game reads it as, and writes back.
-fn array_to_list(value: &mut Nbt) {
+/// A number array as the list the game reads it as, and writes back; any other value stays.
+pub(crate) fn array_to_list(value: &mut Nbt) {
     let items = match value {
         Nbt::ByteArray(a) => a.iter().map(|&b| Nbt::Byte(b as i8)).collect(),
         Nbt::IntArray(a) => a.iter().map(|&i| Nbt::Int(i)).collect(),

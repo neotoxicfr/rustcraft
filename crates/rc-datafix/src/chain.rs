@@ -88,6 +88,7 @@ impl Rule {
 
     /// The game applies this rule in one pass with the one before it in the chain: both to a value,
     /// then both to its holder. What the first one uncovers, the second one does not visit.
+    #[allow(dead_code, reason = "for 4291 and 4292, still being written")]
     pub(crate) const fn same_pass(mut self) -> Rule {
         self.same_pass = true;
         self
@@ -326,7 +327,7 @@ mod tests {
             }
         };
         let sides: fn(&mut Nbt, &Step<'_>) = |pot, _| {
-            let id = list_mut(pot, "sherds").and_then(Vec::pop).unwrap_or(text(""));
+            let id = list_mut(pot, "sherds").and_then(Vec::pop).unwrap_or_else(|| text(""));
             set(pot, "sherds", compound([("back", compound([("id", id)]))]));
         };
         let converted = |rules: &[Rule]| {
@@ -404,10 +405,12 @@ mod tests {
             let mut player = nbt(r#"{Inventory: [{id: "minecraft:x", components: 5}]}"#);
             let done = apply_with(&[rule], Kind::Player, &mut player, 5000, 5001, &Context::default(), true);
             assert_eq!(done, Ok(true));
-            player
+            // What is written out comes first: the order of the fields changes, not what they say.
+            sorted(&player)
         };
-        let expected =
-            |read: i32| nbt(&format!(r#"{{Inventory: [{{id: "minecraft:x", components: {{read: {read}b}}}}]}}"#));
+        let expected = |read: i32| {
+            sorted(&nbt(&format!(r#"{{Inventory: [{{id: "minecraft:x", components: {{read: {read}b}}}}]}}"#)))
+        };
         assert_eq!(run(rule(5001, 0, Kind::ItemStack, fix)), expected(0));
         assert_eq!(run(rule(5001, 0, Kind::ItemStack, fix).whole()), expected(1));
     }
