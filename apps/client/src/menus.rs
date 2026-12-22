@@ -1094,7 +1094,7 @@ impl Menus {
                             next = Some(Next::Open(Id::Confirm(Confirm::Link), top.panel.keyboard));
                         }
                         (_, Event::Cycle(_, dir)) => {
-                            cycle_screen(&mut top.pending, o, &opt, dir, top.max_scale);
+                            cycle(o, &opt, dir, top.max_scale);
                             if opt == Opt::Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL) {
                                 out.push(Action::HighContrast(o.b(HIGH_CONTRAST)));
                             }
@@ -1443,16 +1443,6 @@ fn language_code(shown: &[usize], langs: &[Language], row: Option<usize>) -> Opt
     row.and_then(|r| shown.get(r)).and_then(|&k| langs.get(k)).map(|l| l.code.clone())
 }
 
-/// [`cycle`] on a screen with deferred sliders: like the game's preset, which resets the slider of
-/// each option it moves, a deferred value whose option changed is dropped (it would otherwise
-/// come back after 600 ms and turn the preset into Custom). Options left as they were keep it.
-fn cycle_screen(pending: &mut Vec<(&'static str, Val, Instant)>, o: &mut Options, opt: &Opt, dir: i32, max_scale: u32) {
-    let before: Vec<i32> = pending.iter().map(|p| o.i(p.0)).collect();
-    cycle(o, opt, dir, max_scale);
-    let mut before = before.into_iter();
-    pending.retain(|p| before.next().is_some_and(|b| b == o.i(p.0)));
-}
-
 /// Assignment; a "quality" setting switches the preset to Custom, the
 /// preset itself applies (§ 3.1, 3.5).
 fn set_quality(o: &mut Options, key: &str, v: Val) {
@@ -1471,7 +1461,13 @@ fn set_slider(s: &mut Screen, o: &mut Options, key: &'static str, v: Val, out: &
         s.pending.push((key, v, Instant::now()));
     } else {
         let before = o.f(key);
+        let deferred_before: Vec<i32> = s.pending.iter().map(|p| o.i(p.0)).collect();
         set_quality(o, key, v);
+        // Like the game's preset, which resets the slider of each option it moves: a deferred value
+        // whose option changed is dropped (it would come back after 600 ms and turn the preset into
+        // Custom). Options left as they were keep theirs.
+        let mut old = deferred_before.into_iter();
+        s.pending.retain(|p| old.next() == Some(o.i(p.0)));
         out.push(Action::Changed);
         // Volume of a category changed: sound preview (played only outside the world).
         if let Some(c) = key.strip_prefix("soundCategory_").and_then(rc_audio::Category::from_name)
@@ -2087,30 +2083,53 @@ mod tests {
         assert_eq!(language_row(&shown, &langs, cleared.as_ref(), "en_us"), None);
     }
 
-    /// A render distance chosen on the slider and not yet applied, then a preset: the preset's
-    /// distance wins and the old deferred value is dropped (it used to come back 600 ms later and
-    /// turn the preset into Custom). A deferred value for an option the preset does not move stays.
+    /// A render distance chosen on the slider and not yet applied, then the preset slider: the
+    /// preset's distance wins and the old deferred value is dropped (it used to come back 600 ms
+    /// later and turn the preset into Custom). A deferred value for an option the preset does not
+    /// move stays.
     #[test]
     fn preset_cancels_deferred_values_it_replaces() {
         let mut o = Options::default();
         o.set("graphicsPreset", Val::S("fancy".into()));
         o.apply_preset();
         assert_eq!(o.i("renderDistance"), 16);
-        let mut pending = vec![
-            ("renderDistance", Val::I(24), Instant::now()),
-            ("simulationDistance", Val::I(12), Instant::now()),
-        ];
-        let choice = Opt::Choice("graphicsPreset", "", &[("fast", ""), ("fancy", ""), ("fabulous", "")]);
-        cycle_screen(&mut pending, &mut o, &choice, -1, 3);
-        assert_eq!((o.s("graphicsPreset"), o.i("renderDistance")), ("fast", 8));
-        assert!(pending.is_empty(), "both distances move with the preset: {pending:?}");
-        // Fancy -> fabulous keeps the simulation distance at 12: its deferred value stays.
-        let mut pending = vec![("simulationDistance", Val::I(10), Instant::now())];
-        o.set("graphicsPreset", Val::S("fancy".into()));
-        o.apply_preset();
-        cycle_screen(&mut pending, &mut o, &choice, 1, 3);
-        assert_eq!(o.s("graphicsPreset"), "fabulous");
-        assert_eq!(pending.len(), 1, "unchanged option keeps its deferred value");
+        // The keys as the video screen shows them: all sliders.
+        let sliders: Vec<&'static str> = rows(Id::Video, &o)
+            .into_iter()
+            .flat_map(|r| match r {
+                Row::Big(a) => [Some(a), None],
+                Row::Pair(a, b) => [Some(a), b],
+                _ => [None, None],
+            })
+            .filter_map(|o| match o {
+                Some(Opt::Slider(key, _)) => Some(key),
+                _ => None,
+            })
+            .collect();
+        let key = |k: &str| *sliders.iter().find(|s| **s == k).expect("slider of the video screen");
+        let (preset, render, simulation) = (key("graphicsPreset"), key("renderDistance"), key("simulationDistance"));
+        let mut menus = Menus::default();
+        menus.open(Id::Video, false);
+        let s = menus.stack.last_mut().expect("video screen");
+        let mut out = Vec::new();
+
+        set_slider(s, &mut o, render, Val::I(24), &mut out);
+        set_slider(s, &mut o, simulation, Val::I(20), &mut out);
+        assert_eq!((s.pending.len(), o.i("renderDistance")), (2, 16), "both deferred");
+        // Handle dragged to the left end: fast.
+        set_slider(s, &mut o, preset, pos_value(preset, 0.0), &mut out);
+        apply_pending(s, &mut o, true);
+        assert_eq!((o.s("graphicsPreset"), o.i("renderDistance"), o.i("simulationDistance")), ("fast", 8, 6));
+
+        // Fancy -> fabulous keeps the simulation distance at 12: its deferred value stays, and
+        // applies on time; the render distance (16 -> 32) loses its own.
+        set_slider(s, &mut o, preset, Val::S("fancy".into()), &mut out);
+        set_slider(s, &mut o, simulation, Val::I(20), &mut out);
+        set_slider(s, &mut o, render, Val::I(24), &mut out);
+        set_slider(s, &mut o, preset, Val::S("fabulous".into()), &mut out);
+        assert_eq!(s.pending.iter().map(|p| p.0).collect::<Vec<_>>(), ["simulationDistance"]);
+        apply_pending(s, &mut o, true);
+        assert_eq!((o.s("graphicsPreset"), o.i("renderDistance"), o.i("simulationDistance")), ("custom", 32, 20));
     }
 
     #[test]
