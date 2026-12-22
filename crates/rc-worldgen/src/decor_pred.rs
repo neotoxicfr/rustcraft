@@ -521,6 +521,8 @@ pub struct ParseCtx<'a> {
     pub data: &'a DecorData,
     pub biome_index: &'a HashMap<String, u16>,
     pub providers: HashMap<String, Provider>,
+    /// Named providers being read, outermost first: one that refers back to itself is a cycle.
+    pub resolving: Vec<String>,
 }
 
 impl Pred {
@@ -736,7 +738,14 @@ fn states_list(j: &Json, b: &Blocks) -> Result<Vec<State>, Error> {
     j.as_array().ok_or_else(|| bad("state list"))?.iter().map(|s| b.parse_state(s)).collect()
 }
 
-fn noise_p(j: &Json, b: &Blocks) -> Result<NoiseP, Error> {
+/// A list the provider indexes at random: the game's codec refuses it empty.
+fn non_empty(v: Vec<State>, what: &str) -> Result<Vec<State>, Error> {
+    if v.is_empty() { Err(bad(format!("empty {what}"))) } else { Ok(v) }
+}
+
+/// Noise settings; `states` is the list the noise picks from (required by `noise` and
+/// `dual_noise`, absent from `noise_threshold`).
+fn noise_p(j: &Json, b: &Blocks, picks_states: bool) -> Result<NoiseP, Error> {
     let seed = j.get("seed").and_then(|v| match v {
         Json::Num(n) => n.parse::<i64>().ok(),
         _ => None,
@@ -747,7 +756,11 @@ fn noise_p(j: &Json, b: &Blocks) -> Result<NoiseP, Error> {
     Ok(NoiseP {
         noise,
         scale: get_f32(j, "scale")?,
-        states: j.get("states").map(|s| states_list(s, b)).transpose()?.unwrap_or_default(),
+        states: if picks_states {
+            non_empty(states_list(j.get("states").ok_or_else(|| bad("states"))?, b)?, "states")?
+        } else {
+            j.get("states").map(|s| states_list(s, b)).transpose()?.unwrap_or_default()
+        },
     })
 }
 
@@ -760,8 +773,14 @@ impl Provider {
                 return Ok(p.clone());
             }
             if c.data.raw("block_state_provider", &full).is_some() {
+                if c.resolving.contains(&full) {
+                    return Err(bad(format!("circular state provider {full}")));
+                }
                 let pj = c.data.json("block_state_provider", &full)?;
-                let p = Provider::parse(&pj, c)?;
+                c.resolving.push(full.clone());
+                let p = Provider::parse(&pj, c);
+                c.resolving.pop();
+                let p = p?;
                 c.providers.insert(full, p.clone());
                 return Ok(p);
             }
@@ -809,17 +828,17 @@ impl Provider {
                 };
                 Provider::RuleBased { rules, fallback }
             }
-            "noise" | "noise_provider" => Provider::Noise(noise_p(j, b)?),
+            "noise" | "noise_provider" => Provider::Noise(noise_p(j, b, true)?),
             "noise_threshold" | "noise_threshold_provider" => Provider::NoiseThreshold {
-                n: noise_p(j, b)?,
+                n: noise_p(j, b, false)?,
                 threshold: get_f32(j, "threshold")?,
                 high_chance: get_f32(j, "high_chance")?,
                 default: b.parse_state(j.get("default_state").ok_or_else(|| bad("default_state"))?)?,
-                low: states_list(j.get("low_states").ok_or_else(|| bad("low_states"))?, b)?,
-                high: states_list(j.get("high_states").ok_or_else(|| bad("high_states"))?, b)?,
+                low: non_empty(states_list(j.get("low_states").ok_or_else(|| bad("low_states"))?, b)?, "low_states")?,
+                high: non_empty(states_list(j.get("high_states").ok_or_else(|| bad("high_states"))?, b)?, "high_states")?,
             },
             "dual_noise" | "dual_noise_provider" => {
-                let n = noise_p(j, b)?;
+                let n = noise_p(j, b, true)?;
                 let seed = n_seed(j)?;
                 let slow = NormalNoise::from_json(j.get("slow_noise").ok_or_else(|| bad("slow_noise"))?)?
                     .create(&mut Rng::legacy(seed));
@@ -834,6 +853,10 @@ impl Provider {
                     }
                     _ => (get_i32(v, "min_inclusive")?, get_i32(v, "max_inclusive")?),
                 };
+                // The game's range codec: 1 to 64, ordered.
+                if variety.0 < 1 || variety.1 > MAX_VARIETY || variety.0 > variety.1 {
+                    return Err(bad(format!("variety [{}, {}]", variety.0, variety.1)));
+                }
                 Provider::DualNoise { n, variety, slow, slow_scale: get_f32(j, "slow_scale")? }
             }
             t => return Err(bad(format!("state provider {t}"))),
@@ -910,15 +933,7 @@ impl Provider {
             Provider::DualNoise { n, variety, slow, slow_scale } => {
                 let ss = f64::from(*slow_scale);
                 let sv = |q: [i32; 3]| slow.get(f64::from(q[0]) * ss, f64::from(q[1]) * ss, f64::from(q[2]) * ss);
-                let v = f64::from(sv(p));
-                let local = clamped_map_d(v, -1.0, 1.0, f64::from(variety.0), f64::from(variety.1 + 1)) as i32;
-                let mut cand: [State; 16] = [0; 16];
-                let k = local.clamp(0, 16) as usize;
-                for (i, c) in cand.iter_mut().enumerate().take(k) {
-                    let ii = i as i32;
-                    *c = NoiseP::pick(&n.states, sv([p[0] + ii * 54545, p[1], p[2] + ii * 34234]));
-                }
-                NoiseP::pick(&cand[..k], n.value(p, f64::from(n.scale)))
+                dual_pick(&n.states, *variety, p, sv, n.value(p, f64::from(n.scale)))
             }
         })
     }
@@ -931,6 +946,23 @@ impl Provider {
             _ => None,
         }
     }
+}
+
+/// Longest `variety` the game's codec accepts.
+const MAX_VARIETY: i32 = 64;
+
+/// `dual_noise`: the slow noise sets how many candidates (`variety`) are drawn, each from the slow
+/// noise at a shifted position; the fast noise value then picks among them.
+fn dual_pick(states: &[State], variety: (i32, i32), p: [i32; 3], slow: impl Fn([i32; 3]) -> f32, fast: f32) -> State {
+    let local = clamped_map_d(f64::from(slow(p)), -1.0, 1.0, f64::from(variety.0), f64::from(variety.1 + 1)) as i32;
+    // One more than the longest range: the map reaches its upper end when the noise passes 1.
+    let mut cand: [State; MAX_VARIETY as usize + 1] = [0; MAX_VARIETY as usize + 1];
+    let k = local.clamp(1, MAX_VARIETY + 1) as usize;
+    for (i, c) in cand.iter_mut().enumerate().take(k) {
+        let ii = i as i32;
+        *c = NoiseP::pick(states, slow([p[0] + ii * 54545, p[1], p[2] + ii * 34234]));
+    }
+    NoiseP::pick(&cand[..k], fast)
 }
 
 fn n_seed(j: &Json) -> Result<i64, Error> {
@@ -967,4 +999,97 @@ pub fn clamped_map_f(v: f32, a: f32, b: f32, c: f32, d: f32) -> f32 {
 /// Property of dynamic name (read).
 pub fn prop_of(b: &Blocks, name: &str) -> Option<Prop> {
     b.prop(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocks() -> Option<Blocks> {
+        let jar = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        )?;
+        let v = rc_testdata::version_data()?;
+        Blocks::new(&v, &DecorData::from_jar(&jar).expect("decoration data")).ok()
+    }
+
+    const NOISE: &str = r#""noise":{"base_octave":0,"base_amplitude":1.0},"scale":0.05,"seed":7"#;
+
+    fn parse(b: &Blocks, data: &DecorData, text: &str) -> Result<Provider, Error> {
+        let biomes = HashMap::new();
+        let mut c = ParseCtx { b, data, biome_index: &biomes, providers: HashMap::new(), resolving: Vec::new() };
+        Provider::parse(&crate::json::parse(text).expect("json"), &mut c)
+    }
+
+    /// Candidates beyond sixteen are drawn: with a fast noise at the top of its range the last
+    /// candidate answers, so a list cut at sixteen would give another state.
+    #[test]
+    fn dual_noise_draws_every_candidate() {
+        let states: Vec<State> = (1..=64).collect();
+        // At the origin the slow noise is 1.0 (every candidate wanted); candidate `i` is read at
+        // an offset of `i * 54545` and sits in the middle of the state of index `i`.
+        let slow = |q: [i32; 3]| {
+            if q == [0, 0, 0] { 1.0 } else { -1.0 + (2.0 * (q[0] / 54545) as f32 + 1.0) / 64.0 }
+        };
+        // `variety.1 + 1` candidates when the slow noise tops out; the last one is state `k`.
+        for variety in [(16, 16), (17, 17), (40, 40), (1, 1)] {
+            let k = variety.1 as State + 1;
+            assert_eq!(dual_pick(&states, variety, [0, 0, 0], slow, 0.9999), k, "{variety:?}");
+        }
+    }
+
+    #[test]
+    fn dual_noise_variety_is_checked_when_read() {
+        let Some(b) = blocks() else { return };
+        let d = DecorData::default();
+        let make = |variety: &str, states: &str| {
+            format!(
+                r#"{{"type":"dual_noise","variety":{variety},"slow_noise":{{"base_octave":0,"base_amplitude":1.0}},"slow_scale":1.0,{NOISE},"states":{states}}}"#
+            )
+        };
+        let one = r#"["minecraft:stone"]"#;
+        assert!(parse(&b, &d, &make("[1,64]", one)).is_ok());
+        assert!(parse(&b, &d, &make("[17,17]", one)).is_ok());
+        for bad_range in ["[0,3]", "[1,65]", "[5,4]", "[-2,2]"] {
+            assert!(matches!(parse(&b, &d, &make(bad_range, one)), Err(Error::Format(_))), "{bad_range}");
+        }
+        assert!(matches!(parse(&b, &d, &make("[1,3]", "[]")), Err(Error::Format(_))));
+    }
+
+    #[test]
+    fn providers_that_index_a_list_refuse_it_empty() {
+        let Some(b) = blocks() else { return };
+        let d = DecorData::default();
+        let noise = format!(r#"{{"type":"noise_provider",{NOISE},"states":[]}}"#);
+        assert!(matches!(parse(&b, &d, &noise), Err(Error::Format(_))));
+        let threshold = |low: &str, high: &str| {
+            format!(
+                r#"{{"type":"noise_threshold_provider",{NOISE},"threshold":0.0,"high_chance":0.5,"default_state":"minecraft:stone","low_states":{low},"high_states":{high}}}"#
+            )
+        };
+        let one = r#"["minecraft:dirt"]"#;
+        assert!(parse(&b, &d, &threshold(one, one)).is_ok());
+        assert!(matches!(parse(&b, &d, &threshold("[]", one)), Err(Error::Format(_))));
+        assert!(matches!(parse(&b, &d, &threshold(one, "[]")), Err(Error::Format(_))));
+    }
+
+    #[test]
+    fn named_providers_that_refer_to_each_other_are_refused() {
+        let Some(b) = blocks() else { return };
+        let mut d = DecorData::default();
+        d.insert("block_state_provider/minecraft:a", r#""minecraft:b""#.to_owned());
+        d.insert("block_state_provider/minecraft:b", r#""minecraft:a""#.to_owned());
+        d.insert("block_state_provider/minecraft:me", r#""minecraft:me""#.to_owned());
+        d.insert("block_state_provider/minecraft:ok", r#"{"type":"simple_state_provider","state":"minecraft:stone"}"#.to_owned());
+        d.insert("block_state_provider/minecraft:via", r#""minecraft:ok""#.to_owned());
+        for name in ["minecraft:a", "minecraft:b", "minecraft:me"] {
+            let e = parse(&b, &d, &format!("\"{name}\"")).unwrap_err();
+            assert!(e.to_string().contains("circular"), "{name}: {e}");
+        }
+        // A chain that ends is not a cycle, and the same name twice in one provider is not either.
+        assert!(matches!(parse(&b, &d, r#""minecraft:via""#), Ok(Provider::Simple(_))));
+        let twice = r#"{"type":"rule_based_state_provider","fallback":"minecraft:ok","rules":[{"if_true":{"type":"true"},"then":"minecraft:ok"}]}"#;
+        assert!(parse(&b, &d, twice).is_ok());
+    }
 }
