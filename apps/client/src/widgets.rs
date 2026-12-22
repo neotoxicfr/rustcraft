@@ -818,6 +818,11 @@ impl Panel {
         self.widgets.iter_mut().find(|w| w.id == id)
     }
 
+    /// A text field has the focus and takes what is typed.
+    pub(crate) fn typing(&self) -> bool {
+        self.focus.and_then(|i| self.widgets.get(i)).is_some_and(|w| w.usable() && matches!(w.kind, Kind::Field(_)))
+    }
+
     /// Focus imposed by the screen (input field on opening).
     pub fn focus_widget(&mut self, id: u32) {
         let i = self.widgets.iter().position(|w| w.id == id);

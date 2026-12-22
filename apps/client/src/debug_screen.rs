@@ -374,6 +374,12 @@ pub struct SlowStats {
 const MIB: u64 = 1024 * 1024;
 
 impl DebugScreen {
+    /// Escape pressed in the game: with the modifier held it is one of its combinations, so letting
+    /// go of a key that is also the overlay's does not toggle the overlay.
+    pub(crate) fn escape_in_game(&mut self, overlay_is_modifier: bool) {
+        self.modifier_used |= self.modifier_down && overlay_is_modifier;
+    }
+
     /// Startup state: `debug-profile.json` of the game folder (missing: default profile;
     /// unreadable: default profile and file rewritten).
     pub fn new(dir: Option<PathBuf>) -> DebugScreen {

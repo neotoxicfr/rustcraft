@@ -109,8 +109,8 @@ impl ApplicationHandler for App {
                     && self.death.is_none()
                     && self.chat.input.is_none()
                     && self.creative_event(e) => {}
-            // End screen, chat in bed, spectator menu (`win_screen.rs`, `bed.rs`, `spectator.rs`).
-            ref e if self.win_key(e) || self.bed_key(e) || self.bed_mouse(e) || self.spectator_event(e) => {}
+            // End screen, chat in bed (`win_screen.rs`, `bed.rs`).
+            ref e if self.win_key(e) || self.bed_key(e) || self.bed_mouse(e) => {}
             // Death screen: neither game keyboard nor Esc.
             WindowEvent::KeyboardInput { event, .. } if self.death.is_some() => self.death_key(&event),
             // Menus (pause, options): all the input goes to them.

@@ -214,12 +214,40 @@ impl App {
 
     /// Pause menu (`option-menus.md` § 2.1): mouse released, game keys released.
     pub(crate) fn open_pause(&mut self, keyboard: bool) {
+        self.open_pause_screen(keyboard, menus::Id::Pause);
+    }
+
+    /// Escape in the game: pause menu, or the bare pause when the debug modifier is held.
+    pub(crate) fn escape_to_pause(&mut self) {
+        let (solo, published) = (self.solo.is_some(), self.menus.world.published.is_some());
+        self.open_pause_screen(true, menus::pause_screen(self.debug.modifier_down, solo, published));
+    }
+
+    fn open_pause_screen(&mut self, keyboard: bool, screen: menus::Id) {
         if self.menus.is_open() {
             return;
         }
-        self.menus.open(menus::Id::Pause, keyboard);
+        self.menus.open(screen, keyboard);
         self.keys.clear();
         self.grab(false);
+        // Opening a screen releases every key, the debug modifier included.
+        self.debug.modifier_down = false;
+    }
+
+    /// Key of the social interactions in the game: the screen on a server or in a world open to the
+    /// LAN, otherwise the message that says it is for multiplayer.
+    pub(crate) fn social_key(&mut self) {
+        if self.solo.is_some() && self.menus.world.published.is_none() {
+            let text = "multiplayer.socialInteractions.not_available";
+            self.chat.action_bar(rc_text::Component::translate(text, Vec::new()));
+            return;
+        }
+        self.refresh_social_players();
+        self.menus.world.local = self.local_uuid;
+        self.menus.open(menus::Id::Social, false);
+        self.keys.clear();
+        self.grab(false);
+        self.debug.modifier_down = false;
     }
 
     /// Writing of `options.txt`, then `client_information` if the information changed

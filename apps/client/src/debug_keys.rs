@@ -155,6 +155,11 @@ impl crate::App {
             self.grab(true);
             return true;
         }
+        // Escape in the game comes before the debug keys: with F3 held, the pause without its menu.
+        if pressed && code == KeyCode::Escape && self.pause_top() == crate::pause::Top::None {
+            self.debug.escape_in_game(overlay == modifier);
+            return false;
+        }
         if pressed {
             if name == modifier {
                 if !repeat {

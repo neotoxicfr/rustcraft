@@ -57,6 +57,8 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Id {
     Pause,
+    /// Game paused without its menu (F3 held with Escape): the title alone over the game.
+    Paused,
     Options,
     Video,
     Sounds,
@@ -119,6 +121,7 @@ impl Id {
     fn title(self) -> &'static str {
         match self {
             Id::Pause => "menu.game",
+            Id::Paused => "menu.paused",
             Id::Options => "options.title",
             Id::Video => "options.videoTitle",
             Id::Sounds => "options.sounds.title",
@@ -134,6 +137,12 @@ impl Id {
             id => crate::world_options::title(id).unwrap_or(""),
         }
     }
+}
+
+/// Pause screen opened by Escape: without its menu when the debug modifier is held and the game
+/// really stops (singleplayer closed to the LAN), the full menu in every other case.
+pub(crate) fn pause_screen(debug_modifier: bool, solo: bool, published: bool) -> Id {
+    if debug_modifier && solo && !published { Id::Paused } else { Id::Pause }
 }
 
 /// Setting displayed by a component.
@@ -1013,7 +1022,7 @@ impl Menus {
             out.push(Action::Changed);
         }
         match s.id {
-            Id::Pause => out.push(Action::Resume),
+            Id::Pause | Id::Paused => {}
             Id::Language => {
                 if let Some(code) = s.chosen_language()
                     && code != o.s("lang")
@@ -1025,9 +1034,12 @@ impl Menus {
             }
             _ => out.push(Action::Save),
         }
-        // The screen below rebuilds its labels (values changed in the sub-screen).
+        // The screen below rebuilds its labels (values changed in the sub-screen); the last screen
+        // over the world gives it back.
         if let Some(top) = self.stack.last_mut() {
             top.size = (-2, -2);
+        } else if !self.outside {
+            out.push(Action::Resume);
         }
     }
 
@@ -1291,6 +1303,14 @@ impl Menus {
             s.size = (-2, -2);
             return vec![Action::Save];
         }
+        // Social interactions: their own key closes them, unless it goes to the search field.
+        if self.stack.last().is_some_and(|s| s.id == Id::Social && !s.panel.typing())
+            && options::key_name(k) == o.s("key_key.socialInteractions")
+        {
+            let mut out = Vec::new();
+            self.pop(o, &mut out);
+            return out;
+        }
         let mut ev = Vec::new();
         let used = match self.stack.last_mut() {
             Some(s) => s.panel.key(k, mods, &mut ev),
@@ -1341,6 +1361,12 @@ impl Menus {
             return;
         }
         self.layout(gui, o);
+        if let Some(s) = self.stack.last().filter(|s| s.id == Id::Paused) {
+            // Neither blur nor veil nor button: the game stays visible under the title.
+            gui.next_layer();
+            widgets::centered(gui, q, &s.title, gui.width as i32 / 2, 10, 0xffff_ffff);
+            return;
+        }
         let n = self.stack.len();
         let popup = n >= 2 && self.stack.last().is_some_and(|s| crate::world_options::is_popup(s.id));
         gui.next_layer();
@@ -1753,6 +1779,7 @@ fn build(
                 if crate::world_list::solo_open() { "menu.returnToMenu" } else { "menu.disconnect" },
             ));
         }
+        Id::Paused => {}
         id if crate::world_options::owns(id) => {
             (widgets, list) = crate::world_options::build(id, gui, o, world, search);
         }

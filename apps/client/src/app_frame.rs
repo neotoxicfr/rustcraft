@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, name_tags, refresh_player_sets};
+use crate::app_entity_sets::{add_player_outlines, fill_ghost_set, fill_glow_colors, name_tags, refresh_player_sets};
 use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
@@ -762,6 +762,9 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
+            if local_spectator && self.binds.down(keys::SPECTATOR_OUTLINES) {
+                add_player_outlines(&mut er.glow, &self.entities, &self.players, &self.scores);
+            }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
             er.camera = self.exact.camera;

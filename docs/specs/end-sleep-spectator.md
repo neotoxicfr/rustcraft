@@ -83,8 +83,12 @@ seen" flag of the player); afterwards it brings the player straight back, and th
   inactive), 12 × 12 faces at (2, 2), key number on the right; action text at `H − 35`
   (slot name, otherwise the category prompt), background if "text background everywhere".
   α = `clamp((5000 − ms since the last choice) / 2000, 0, 1)`; at 0 the menu closes.
-- Player outlines (key "highlight players", no default key):
-  not done (no glowing outline pass in the engine).
+- Player outlines (key "highlight players", no default key): held, every player in sight is
+  outlined, in the colour of its team or in white; players only (no mannequin).
+- Teams of the menu: order of the game's table of teams (hash of the name). A team opened leaves out
+  the members who became spectators since the menu was opened.
+- The menu key (middle button) is a game key: its presses are used at the tick, those made in
+  another mode wait for the spectator mode, and a screen drops them.
 
 ## 4. Spyglass and bow
 

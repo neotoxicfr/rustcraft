@@ -254,7 +254,11 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - Esc with no screen open (and no input in progress) opens the pause menu. Also: window that
   lost focus for more than 500 ms if `pauseOnLostFocus` (true by default; F3+P toggles it).
 - In multiplayer (our case), the full menu is **always** shown; F3+Esc (pause without a
-  menu, title `menu.paused`) exists only in singleplayer not opened to LAN.
+  menu, title `menu.paused` alone at y = 10, neither blur nor veil) exists only in singleplayer not
+  opened to LAN.
+- Key "social interactions" (P): opens the screen (§ 3.15) on a server or in a world open to the LAN,
+  otherwise the action bar says `multiplayer.socialInteractions.not_available`; the same key closes
+  it, unless the search field has the focus.
 - The mouse is released as long as a screen is open. **No packet** is sent on
   opening or closing; the world keeps running (no pause in multiplayer).
 

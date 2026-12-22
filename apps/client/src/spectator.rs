@@ -8,7 +8,6 @@ use hashbrown::HashMap;
 use std::time::Instant;
 
 use rc_text::{Component, StyledChar};
-use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::gui::Gui;
 use crate::kept_text::Kept;
@@ -404,7 +403,7 @@ impl SpectatorUi {
         }
     }
 
-    /// Middle button: uses the selected slot, or opens the menu.
+    /// Key of the menu (middle button by default): uses the selected slot, or opens the menu.
     pub fn action_key(&mut self, players: &PlayerList, scores: &Scoreboard) -> Action {
         self.last_selection = Some(Instant::now());
         self.game_modes(players);
@@ -617,21 +616,10 @@ impl crate::App {
         self.spectator_act(a);
     }
 
-    /// Spectator in-game input: middle button (selected slot).
-    pub(crate) fn spectator_event(&mut self, e: &WindowEvent) -> bool {
-        if self.env.game_mode != 3 || !self.grabbed || self.chat.input.is_some() {
-            return false;
-        }
-        match e {
-            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Middle, .. } => {
-                let a = self.spectator.action_key(&self.players, &self.scores);
-                self.spectator_act(a);
-                true
-            }
-            // The wheel goes through the common wheel (`game_scroll`): sensitivity, discrete mode
-            // and accumulation, then menu or flight speed.
-            _ => false,
-        }
+    /// Key of the spectator menu, at the tick (`act_tick`): selected slot, or menu opened.
+    pub(crate) fn spectator_menu_key(&mut self) {
+        let a = self.spectator.action_key(&self.players, &self.scores);
+        self.spectator_act(a);
     }
 }
 
