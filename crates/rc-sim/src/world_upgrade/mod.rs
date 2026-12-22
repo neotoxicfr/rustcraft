@@ -39,12 +39,12 @@
 //! - `convert`: a compound taken out of `level.dat` (the player, the generation settings).
 //! - `upgrade.progress`: `set_work`, `add_total`, `finish` and `check_canceled`, for a rule that
 //!   counts chunks. `converted` turns the outcome of a chunk's conversion into an error.
-//!
-//! A rule that is not written yet has no operations, and a world that needs it is refused.
 
-#![allow(dead_code, reason = "used by the file rules, still being written")]
-
+mod hardcore;
+mod level_split;
+mod moves;
 mod resume;
+mod structures;
 mod swap;
 mod tree;
 
@@ -75,25 +75,15 @@ const MAX_LEVEL_SIZE: usize = 2_097_152;
 
 /// The game's file rules, in the order they run.
 const RULES: &[FileRule] = &[
-    // The old structure index into the chunks.
-    FileRule { version: 1493, operations: &[Operation::Run(refuse_structure_index)] },
-    // The world's resource pack (1 operation).
-    FileRule { version: 4772, operations: NOT_WRITTEN },
-    // Dimension folders and saved data (8).
-    FileRule { version: 4772, operations: NOT_WRITTEN },
-    // Player folders (3).
-    FileRule { version: 4772, operations: NOT_WRITTEN },
-    // Settings taken out of `level.dat` (1).
-    FileRule { version: 4772, operations: NOT_WRITTEN },
-    // Obsolete files (21).
-    FileRule { version: 4772, operations: NOT_WRITTEN },
-    // Folders of saved structures (1).
-    FileRule { version: 4773, operations: NOT_WRITTEN },
-    // The spectators' game rule of hardcore worlds (1).
-    FileRule { version: 4899, operations: NOT_WRITTEN },
+    FileRule { version: 1493, operations: structures::STRUCTURE_INDEX },
+    FileRule { version: 4772, operations: moves::RESOURCE_PACK },
+    FileRule { version: 4772, operations: moves::DIMENSIONS },
+    FileRule { version: 4772, operations: moves::PLAYERS },
+    FileRule { version: 4772, operations: level_split::LEVEL_SETTINGS },
+    FileRule { version: 4772, operations: moves::OBSOLETE_FILES },
+    FileRule { version: 4773, operations: moves::SAVED_STRUCTURES },
+    FileRule { version: 4899, operations: hardcore::SPECTATORS },
 ];
-
-const NOT_WRITTEN: &[Operation] = &[];
 
 /// A change of the world's files made by one version of the game.
 struct FileRule {
@@ -247,7 +237,7 @@ fn upgrade_with(
     // The game counts every version before its first moves of folders as 0.
     let from = if version < 4772 { 0 } else { version };
     let rules: Vec<&FileRule> = rules.iter().filter(|r| r.version > from && r.version <= CURRENT_VERSION).collect();
-    if version < rc_datafix::OLDEST_CONVERTIBLE || rules.iter().any(|r| r.operations.is_empty()) {
+    if version < rc_datafix::OLDEST_CONVERTIBLE {
         return Err(too_old(version));
     }
     if work.exists() {
@@ -460,17 +450,6 @@ fn converted(outcome: Outcome) -> Result<(), UpgradeError> {
 
 fn too_old(version: i32) -> UpgradeError {
     UpgradeError::Unsupported(format!("data version {version} is not converted yet"))
-}
-
-/// Stands for the rule of 1493 until it is written: the later rules would delete these files, and
-/// with them structures that some chunks do not know yet.
-fn refuse_structure_index(upgrade: &mut Upgrade<'_>) -> Result<(), UpgradeError> {
-    for name in ["Monument", "Stronghold", "Mineshaft", "Temple", "Mansion", "Fortress", "EndCity"] {
-        if upgrade.tree.exists(&format!("data/{name}.dat")) {
-            return Err(UpgradeError::Unsupported(format!("data/{name}.dat is not converted yet")));
-        }
-    }
-    Ok(())
 }
 
 /// Size of a tag as the game counts it when it reads one with a limit.
@@ -849,22 +828,11 @@ mod tests {
         assert!(work.join(NEW_WORLD).join("r.0.0.mca").exists() && work.join(MOVE_LIST).exists());
     }
 
-    /// A rule nobody has written, or a file nobody converts yet, stops before anything is touched.
+    /// The bar of the progress screen counts these.
     #[test]
-    fn worlds_not_converted_yet_are_refused() {
-        const STRUCTURES: &[Operation] = &[Operation::Run(refuse_structure_index)];
-        let world = world("unwritten");
-        let refused = |rules: &[FileRule]| {
-            let lock = SessionLock::take(&world).unwrap();
-            let progress = Progress::default();
-            let result = upgrade_with(&world, lock, &progress, rules, 4903, has_hard_links);
-            assert!(matches!(result.map(SessionLock::release), Err(UpgradeError::Unsupported(_))));
-            assert_untouched(&world);
-        };
-        refused(&[FileRule { version: 5000, operations: NOT_WRITTEN }]);
-        std::fs::create_dir(world.join("data")).unwrap();
-        std::fs::write(world.join("data/Temple.dat"), "").unwrap();
-        refused(&[FileRule { version: 5000, operations: STRUCTURES }]);
+    fn rules_and_operations_of_the_game() {
+        let rules: Vec<(i32, usize)> = RULES.iter().map(|r| (r.version, r.operations.len())).collect();
+        assert_eq!(rules, [(1493, 1), (4772, 1), (4772, 8), (4772, 3), (4772, 1), (4772, 21), (4773, 1), (4899, 1)]);
     }
 
     #[test]

@@ -316,10 +316,4 @@ mod tests {
             assert!(matches!(&error, UpgradeError::TargetExists(path) if path == taken), "{error}");
         }
     }
-
-    /// The progress screen counts them.
-    #[test]
-    fn as_many_operations_as_in_the_game() {
-        assert_eq!(RULES.map(<[Operation]>::len), [1, 8, 3, 21, 1]);
-    }
 }
