@@ -5,7 +5,7 @@
 //! - `skin`: 32-bit resolution key drawn from the metadata (variant, colours, saddle…);
 //!   the layers are resolved once per (kind, baby, key);
 //! - `animate`: animation of the parts (true = kind handled here);
-//! - `rotations`: render rotations in place of "Y(180 − body)" (true = replaced);
+//! - `extra_rotations`: render rotations added after the body yaw and the death tilt;
 //! - `scale`: kind-specific scale (after the flip);
 //! - `shadow`: shadow radius and intensity;
 //! - `tick`: client state per tick (`Entity::extra`, `Entity::history`).
@@ -1414,9 +1414,22 @@ fn frog(p: &mut Pose<'_>, e: &Entity, s: &AnimState) {
     }
 }
 
-/// Kinds whose pose depends on contact with water (`water_track`): frog, turtle, equines.
+/// Kinds whose pose depends on contact with water (`water_track`).
 pub(super) fn water_posed(k: &str) -> bool {
-    k == "frog" || k == "turtle" || equine(k)
+    matches!(
+        k,
+        "frog"
+            | "turtle"
+            | "panda"
+            | "axolotl"
+            | "tadpole"
+            | "cod"
+            | "salmon"
+            | "tropical_fish"
+            | "pufferfish"
+            | "squid"
+            | "glow_squid"
+    ) || equine(k)
 }
 
 /// Bee: extra 0-1 roll (ramp). Flags in 18 (2 rolls, 4 has stung), anger in 19.
@@ -1584,22 +1597,12 @@ fn parrot(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) {
     p.set("right_wing", |w| w[5] = 0.0873 + f);
 }
 
-/// Own render rotations, after "Y(180 − body)" (the death tilt, placed afterwards by the
-/// engine, precedes these additions in the game: difference limited to dying mobs in these poses).
-/// Body rotations of the felines and the panda; `body`: interpolated body yaw (degrees).
-/// `lazy_base`: the base rotation is built only for these three kinds (it cost a sine and a
-/// cosine for every living entity); otherwise built first, the old path.
-pub(super) fn rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, lazy_base: bool) -> bool {
-    let has_family_rotation = matches!(e.kind.as_str(), "cat" | "fox" | "panda");
-    if lazy_base && !has_family_rotation {
-        return false;
-    }
-    let x_rot = e.pitch_o + pt * (e.pitch - e.pitch_o);
-    let base = rotation_y_degrees(180.0 - body);
+/// Rotations of the lying cat, the pouncing fox and the panda, after the body yaw and the death
+/// tilt (or the bed, the upside-down turn…). `x_rot`: pitch drawn (degrees, inverted upside down).
+pub(super) fn extra_rotations(e: &Entity, pt: f32, x_rot: f32, m: &mut Mat4) {
     match e.kind.as_str() {
         "cat" => {
             let lie = lerp(pt, e.extra[1], e.extra[0]);
-            *m *= base;
             if lie > 0.0 {
                 *m *= Mat4::from_translation(Vec3::new(0.4 * lie, 0.15 * lie, 0.1 * lie))
                     * rotation_z_degrees(rot_lerp_deg(lie, 0.0, 90.0));
@@ -1608,21 +1611,14 @@ pub(super) fn rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, lazy_base:
                     *m *= Mat4::from_translation(Vec3::new(0.15 * lie, 0.0, 0.0));
                 }
             }
-            true
         }
         "fox" => {
-            *m *= base;
             if e.meta_byte(19) & (16 | 64) != 0 {
                 *m *= rotation_x_degrees(-x_rot);
             }
-            true
         }
-        "panda" => {
-            *m *= base;
-            panda_rotations(e, pt, x_rot, m);
-            true
-        }
-        _ => false,
+        "panda" => panda_rotations(e, pt, x_rot, m),
+        _ => {}
     }
 }
 
@@ -1994,11 +1990,21 @@ pub(super) fn tick(e: &mut Entity) {
 fn tick_panda(e: &mut Entity) {
     e.extra[7] = 0.0;
     e.extra[8] = 0.0;
-    let flags = e.meta_byte(23);
     let set_flag = |e: &mut Entity, bit: i8, on: bool| {
         let f = e.meta_byte(23);
         e.meta.insert(23, Meta::Byte(if on { f | bit } else { f & !bit }));
     };
+    // A worried panda sits down by itself as soon as it thunders (unless in water), dropping its
+    // meal, and stands up after the storm.
+    if e.meta_byte(21) == 2 {
+        if panda_scared(e) && !e.in_water {
+            set_flag(e, 8, true);
+            e.meta.insert(20, Meta::Int(0));
+        } else if e.meta_int(20).unwrap_or(0) == 0 {
+            set_flag(e, 8, false);
+        }
+    }
+    let flags = e.meta_byte(23);
     let unhappy = e.meta_int(18).unwrap_or(0);
     if unhappy > 0 {
         e.meta.insert(18, Meta::Int(unhappy - 1));
@@ -2026,7 +2032,7 @@ fn tick_panda(e: &mut Entity) {
     // Meal: starts 1 time in 80 when sitting with an item, stops without an item or standing.
     let eating = e.meta_int(20).unwrap_or(0) > 0;
     let held = e.equipment[0].is_some();
-    if !eating && sitting && held && one_in(e, 23, 80) {
+    if !eating && sitting && !panda_scared(e) && held && one_in(e, 23, 80) {
         e.meta.insert(20, Meta::Int(1));
     } else if !held || !sitting {
         e.meta.insert(20, Meta::Int(0));
@@ -2424,7 +2430,7 @@ mod tests {
         e.age = 10;
         let calm = part(&posed(&l, e, 0.0), "head")[3];
         let mut calm_m = Mat4::IDENTITY;
-        rotations(e, 0.0, rot_lerp(0.0, e.body_o, e.body), &mut calm_m, true);
+        extra_rotations(e, 0.0, 0.0, &mut calm_m);
         e.meta.insert(21, Meta::Byte(2));
         assert!(panda_scared(e));
         let p = posed(&l, e, 0.0);
@@ -2433,10 +2439,43 @@ mod tests {
         assert_eq!(part(&p, "right_front_leg")[3], -0.9);
         assert_eq!(part(&p, "left_front_leg")[3], -0.9);
         let mut m = Mat4::IDENTITY;
-        rotations(e, 0.0, rot_lerp(0.0, e.body_o, e.body), &mut m, true);
+        extra_rotations(e, 0.0, 0.0, &mut m);
         let shake = (f64::from(10.0f32 * 1.25).cos() * std::f64::consts::PI * 0.05) as f32;
         let want = calm_m * Mat4::from_rotation_y(deg(shake));
         assert!(m.abs_diff_eq(want, 1e-6), "{m:?}");
+
+        // On the tick: it sits down by itself and never starts a meal; in water it does not mind;
+        // after the storm it stands up. A calm panda left sitting with its bamboo does eat.
+        let sits = |all: &crate::entities::Entities| all.map[&7].meta_byte(23) & 8 != 0;
+        let eats = |all: &crate::entities::Entities| all.map[&7].meta_int(20).unwrap_or(0) > 0;
+        let meals = |gene: i8| {
+            let mut all = spawn("panda");
+            let e = all.map.get_mut(&7).unwrap();
+            e.equipment[0] = Some(rc_proto_v777::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] });
+            e.meta.insert(21, Meta::Byte(gene));
+            e.meta.insert(23, Meta::Byte(8));
+            (0..2_000)
+                .filter(|_| {
+                    all.tick();
+                    eats(&all)
+                })
+                .count()
+        };
+        assert_eq!(meals(2), 0);
+        assert!(meals(0) > 0);
+        let mut all = spawn("panda");
+        let e = all.map.get_mut(&7).unwrap();
+        e.meta.insert(21, Meta::Byte(2));
+        e.meta.insert(20, Meta::Int(3));
+        e.in_water = true;
+        all.tick();
+        assert!(!sits(&all));
+        all.map.get_mut(&7).unwrap().in_water = false;
+        all.tick();
+        assert!(sits(&all) && !eats(&all));
+        set_thundering(false);
+        all.tick();
+        assert!(!sits(&all));
     }
 
     /// Cat lying (21) near a sleeping player (bed position, 14): offset by 0.15 × lying
@@ -2456,12 +2495,12 @@ mod tests {
         all.map.insert(8, player);
         let mut alone = Mat4::IDENTITY;
         let cat = &all.map[&7];
-        rotations(cat, 0.0, rot_lerp(0.0, cat.body_o, cat.body), &mut alone, true);
+        extra_rotations(cat, 0.0, 0.0, &mut alone);
         cat_track(&mut all);
         assert_eq!(all.map[&7].extra[6], 1.0);
         let mut m = Mat4::IDENTITY;
         let cat = &all.map[&7];
-        rotations(cat, 0.0, rot_lerp(0.0, cat.body_o, cat.body), &mut m, true);
+        extra_rotations(cat, 0.0, 0.0, &mut m);
         assert!(m.abs_diff_eq(alone * Mat4::from_translation(Vec3::new(0.15, 0.0, 0.0)), 1e-6));
         // Outside the block widened by 2 (x ≥ 3 + 0.1): nothing.
         all.map.get_mut(&8).unwrap().pos[0] = 3.11;

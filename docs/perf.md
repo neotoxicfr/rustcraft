@@ -8180,9 +8180,10 @@ creation, copied per frame into the animation paths of the thread; the two globa
   the only range animations hand over); one function kept, the game's. Riptide boxes: the game's
   fold (the old shift by 180 around a Euclidean remainder could round differently); armor stand
   poses: the game's truncated remainder (negative angles were turned positive).
-- `RUSTCRAFT_OPT_SHARED_BODY_ANGLE`: body yaw handed to the family rotations (they redid it)
-  and the cat/fox/panda base rotation built only for them (it cost a sine and a cosine per living
-  entity). `RUSTCRAFT_OPT_SKIP_IDENTITY_ROOT_FACTORS`: Ry(−0) and scales of 1 not multiplied
+- `RUSTCRAFT_OPT_SHARED_BODY_ANGLE` (switch since removed, its old path with it): body yaw handed
+  to the family rotations (they redid it) and the cat/fox/panda base rotation built only for them
+  (it cost a sine and a cosine per living entity); the body yaw is now applied once, in one place,
+  for every kind. `RUSTCRAFT_OPT_SKIP_IDENTITY_ROOT_FACTORS`: Ry(−0) and scales of 1 not multiplied
   (exact up to the sign of zeros). `RUSTCRAFT_OPT_DRAGON_EFFECTS_GATE`: dragon effects called
   for the dragon only. All three bit-identical (golden snapshot under each alone and off).
 - `RUSTCRAFT_OPT_ANIMATION_SINE_TABLE` (fidelity, A3): about 250 sites of the model animations

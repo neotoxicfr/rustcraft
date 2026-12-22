@@ -126,9 +126,9 @@ pub fn party_track(ents: &mut crate::entities::Entities, is_jukebox: &dyn Fn([i3
     animals::party_track(ents, is_jukebox);
 }
 
-/// Water contact of the kinds whose pose depends on it (frog, turtle, equines, guardians) or
-/// whose client particles do (dolphin wake, nautilus bubbles), noted before their tick like the
-/// game; nothing is computed for the others. Guardians: also whether the block under them is
+/// Water contact of the kinds whose pose depends on it (fish, squids, axolotl, frog, turtle,
+/// equines, guardians, panda) or whose client particles do (dolphin wake, nautilus bubbles), noted
+/// before their tick like the game; nothing is computed for the others. Guardians: also whether the block under them is
 /// solid (full top face), extra 9, for their flop out of the water.
 pub fn water_track(
     ents: &mut crate::entities::Entities,
@@ -137,11 +137,13 @@ pub fn water_track(
     state: &dyn Fn(i32, i32, i32) -> u32,
 ) {
     let mask = water_fluids(data);
+    let boats = floating_boats(ents, data, dims, state, mask);
     for e in ents.map.values_mut() {
         let guardian = matches!(e.kind.as_str(), "guardian" | "elder_guardian");
         let swimmer_particles = matches!(e.kind.as_str(), "dolphin" | "nautilus" | "zombie_nautilus");
         if guardian || swimmer_particles || animals::water_posed(&e.kind) {
-            e.in_water = touches_water(data, dims, e, state, mask);
+            let boat = e.vehicle.and_then(|v| boats.iter().find(|b| b.0 == v)).map(|b| b.1);
+            e.in_water = touches_water(data, dims, e, boat, state, mask);
         }
         if guardian {
             let below = [e.pos[0].floor() as i32, e.pos[1].floor() as i32 - 1, e.pos[2].floor() as i32];
@@ -198,24 +200,66 @@ fn water_fluids(data: &rc_data::VersionData) -> u64 {
     data.fluids.iter().enumerate().filter(|(_, n)| n.contains("water")).fold(0, |m, (i, _)| m | 1 << (i & 63))
 }
 
+/// Amount of water of a block state, `None` without water. `mask`: `water_fluids`.
+fn water_amount(data: &rc_data::VersionData, state: u32, mask: u64) -> Option<u8> {
+    let info = data.state(state)?;
+    (mask >> (info.fluid & 63) & 1 != 0).then_some(info.fluid_amount)
+}
+
+/// Boats and rafts carrying somebody whose top is out of the water, with the height of that top:
+/// they keep what sits in them dry up to there.
+fn floating_boats(
+    ents: &crate::entities::Entities,
+    data: &rc_data::VersionData,
+    dims: &[[f32; 4]],
+    state: &dyn Fn(i32, i32, i32) -> u32,
+    mask: u64,
+) -> Vec<(i32, f64)> {
+    let water = |x: i32, y: i32, z: i32| water_amount(data, state(x, y, z), mask);
+    let mut dry = Vec::new();
+    for id in &ents.riders {
+        let Some(b) = ents.map.get(id).filter(|b| b.facts.boat_or_raft && !b.passengers.is_empty()) else { continue };
+        let s = b.size(dims);
+        let (half, top) = (f64::from(s.w) / 2.0, b.pos[1] + f64::from(s.h));
+        let y = top.floor() as i32;
+        let columns = |c: f64| (c - half).floor() as i32..(c + half).ceil() as i32;
+        let submerged = columns(b.pos[0]).any(|x| {
+            columns(b.pos[2]).any(|z| {
+                water(x, y, z).is_some_and(|amount| {
+                    let depth = if water(x, y + 1, z).is_some() { 1.0 } else { f64::from(amount) / 9.0 };
+                    top + 0.001 < f64::from(y) + depth
+                })
+            })
+        });
+        if !submerged {
+            dry.push((*id, top));
+        }
+    }
+    dry
+}
+
 /// Entity box (shrunk by 0.001) in contact with water: water block whose
-/// surface (full under water, otherwise level / 9) reaches the bottom of the box. `mask`:
-/// `water_fluids`.
+/// surface (full under water, otherwise level / 9) reaches the bottom of the box. `boat`: top of
+/// the floating boat it sits in, below which nothing wets it. `mask`: `water_fluids`.
 fn touches_water(
     data: &rc_data::VersionData,
     dims: &[[f32; 4]],
     e: &Entity,
+    boat: Option<f64>,
     state: &dyn Fn(i32, i32, i32) -> u32,
     mask: u64,
 ) -> bool {
     let s = e.size(dims);
     let half = f64::from(s.w) / 2.0 - 0.001;
-    let lo = [e.pos[0] - half, e.pos[1] + 0.001, e.pos[2] - half];
+    let mut lo = [e.pos[0] - half, e.pos[1] + 0.001, e.pos[2] - half];
     let hi = [e.pos[0] + half, e.pos[1] + f64::from(s.h) - 0.001, e.pos[2] + half];
-    let water = |st: u32| -> Option<u8> {
-        let info = data.state(st)?;
-        (mask >> (info.fluid & 63) & 1 != 0).then_some(info.fluid_amount)
-    };
+    if let Some(top) = boat {
+        if top >= hi[1] {
+            return false;
+        }
+        lo[1] = lo[1].max(top);
+    }
+    let water = |st: u32| water_amount(data, st, mask);
     for x in lo[0].floor() as i32..=hi[0].floor() as i32 {
         for z in lo[2].floor() as i32..=hi[2].floor() as i32 {
             for y in lo[1].floor() as i32..=hi[1].floor() as i32 {
@@ -2438,9 +2482,6 @@ pub(crate) struct EntOpt {
     /// `DRAGON_EFFECTS_GATE`: the dragon's rays and crystal beam looked for only when the kind
     /// table says the entity is the dragon (needs `KINDINFO`).
     pub dragon_effects_gate: bool,
-    /// `SHARED_BODY_ANGLE`: the interpolated body yaw computed once per entity and handed to
-    /// the family rotations, which recomputed it.
-    pub shared_body_angle: bool,
     /// `SKIP_IDENTITY_ROOT_FACTORS`: root factors that are the identity (no shaking, scales of
     /// 1) not multiplied in.
     pub skip_identity_root_factors: bool,
@@ -2526,7 +2567,6 @@ impl EntOpt {
         item_flags: false,
         block_tint_lazy: false,
         dragon_effects_gate: false,
-        shared_body_angle: false,
         skip_identity_root_factors: false,
         animation_sine_table: false,
         known_part_names: false,
@@ -2562,7 +2602,6 @@ impl EntOpt {
         item_flags: true,
         block_tint_lazy: true,
         dragon_effects_gate: true,
-        shared_body_angle: true,
         skip_identity_root_factors: true,
         animation_sine_table: true,
         known_part_names: true,
@@ -2597,7 +2636,6 @@ impl EntOpt {
             item_flags: rc_data::opt_switch!("RUSTCRAFT_OPT_ITEMFLAGS"),
             block_tint_lazy: rc_data::opt_switch!("RUSTCRAFT_OPT_BLOCKTINTLAZY"),
             dragon_effects_gate: rc_data::opt_switch!("RUSTCRAFT_OPT_DRAGON_EFFECTS_GATE"),
-            shared_body_angle: rc_data::opt_switch!("RUSTCRAFT_OPT_SHARED_BODY_ANGLE"),
             skip_identity_root_factors: rc_data::opt_switch!("RUSTCRAFT_OPT_SKIP_IDENTITY_ROOT_FACTORS"),
             animation_sine_table: rc_data::opt_switch!("RUSTCRAFT_OPT_ANIMATION_SINE_TABLE"),
             known_part_names: rc_data::opt_switch!("RUSTCRAFT_OPT_KNOWN_PART_NAMES"),
@@ -4745,7 +4783,7 @@ impl EntityRenderer {
     /// surface (full under water, otherwise level / 9) reaches the bottom of the box.
     fn touches_water(&self, e: &Entity, w: &ShadowWorld<'_>) -> bool {
         let mask = if self.opt.equip_flag { self.water_bits } else { water_fluids(&self.source) };
-        touches_water(&self.source, &self.dims, e, w.state, mask)
+        touches_water(&self.source, &self.dims, e, None, w.state, mask)
     }
 
     /// Shaking: full freeze (value 7 ≥ 140); conversions (zombie and drowned 18, zombie
@@ -5048,8 +5086,8 @@ impl EntityRenderer {
                 swim: state.swim,
                 env,
                 height: self.size_of(e).h,
-                shared_body_angle: self.opt.shared_body_angle,
                 skip_identity_factors: skip_identity,
+                walk: (walk_pos, walk_speed),
             };
             pose_rotations(e, pt, body, &mut m, &ctx);
             shulker::attach(e, &mut m);
@@ -5121,12 +5159,13 @@ impl EntityRenderer {
         let spectator_avatar = e.kind == "player" && self.spectators.contains(&e.uuid);
         let flag = self.opt.equip_flag;
         let equipment = |gl: &GpuLayer| if flag { gl.equipment } else { equipment_layer(&gl.name) };
+        let body_layer = body_layer(&e.kind, self.arena[layers].len());
         for li in 0..self.arena[layers].len() {
             let r = self.arena[layers][li];
             // Breeze: wind and eyes always drawn; copper golem eyes hidden. Wool of the
             // sheep and shell of the slime of an invisible but glowing entity: outline only.
             let hidden = invisible
-                && li > 0
+                && li != body_layer
                 && (!matches!(r.pass, Pass::Eyes | Pass::Swirl | Pass::Wind) || e.kind == "copper_golem")
                 && !(r.pass == Pass::Emissive && e.kind == "breeze")
                 && !equipment(&self.layers[r.layer]);
@@ -5175,7 +5214,7 @@ impl EntityRenderer {
                     placed_models[placed_count] = (r.layer, base);
                     placed_count += 1;
                 }
-                if li == 0 {
+                if li == 0 || (li == body_layer && base_model.is_none()) {
                     base_model = Some(r.layer);
                     (arms, head_m) = main_layer_hands(&pose, &scratch.frames, m);
                     // Body pose and part frames, read after the layers by the armor, cape, ears
@@ -5247,7 +5286,7 @@ impl EntityRenderer {
             let inst = Instance { base, rect: r.rect, color, light: light_word, overlay: ov };
             if outline_only {
                 self.glow_only.push((0, gl.first, gl.count, inst));
-            } else if !(invisible && li == 0) {
+            } else if !(invisible && li == body_layer) {
                 // Rank of the layer in the entity (high 4 bits of the source): coplanar layers
                 // (villager type, profession, level…) are drawn in the game's order, the last on
                 // top, even after the cutouts are regrouped.
@@ -7140,20 +7179,21 @@ struct RotCtx {
     env: PoseEnv,
     /// Current height of the box (scale attribute included).
     height: f32,
-    /// Switches `SHARED_BODY_ANGLE` and `SKIP_IDENTITY_ROOT_FACTORS` of the frame.
-    shared_body_angle: bool,
+    /// Switch `SKIP_IDENTITY_ROOT_FACTORS` of the frame.
     skip_identity_factors: bool,
+    /// Walk drawn (position, speed).
+    walk: (f32, f32),
 }
 
-/// Rotations of a living entity after its scaling: shaking, body yaw (or those
-/// of its family), death tilt, spin attack, bed, upside down, then glide and
-/// swim of the avatars, drowned swim. `body`: interpolated body yaw (degrees).
+/// Rotations of a living entity after its scaling: shaking, body yaw, death tilt, spin attack, bed,
+/// upside down, then what its family adds (lying cat, rolling panda, fish out of the water…), glide
+/// and swim of the avatars, drowned swim. `body`: body yaw drawn (degrees).
 fn pose_rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, c: &RotCtx) {
     // Renders that replace the base rotations (squids, armor stand, dragon):
     // no shaking, no death tilt, no poses (bed, Riptide, upside down).
     let base_rot = !matches!(e.kind.as_str(), "squid" | "glow_squid" | "ender_dragon" | "armor_stand");
-    // Shaking: body yaw offset; Y rotation applied before that of the body
-    // (coincident axes, the families' translations are vertical).
+    creatures::lift(e, pt, m);
+    // Shaking: body yaw offset; Y rotation applied before that of the body (coincident axes).
     let shake = if base_rot && c.shaking { shaking_yaw_offset(e.age as f32 + pt) } else { 0.0 };
     let sleeping = base_rot && e.pose() == 2;
     // A zero shake is the identity rotation (sine +0, cosine 1): the product would return the
@@ -7161,14 +7201,9 @@ fn pose_rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, c: &RotCtx) {
     if !sleeping && !(c.skip_identity_factors && shake == 0.0) {
         *m *= rotation_y_degrees(-shake);
     }
-    // `body` is the same interpolation the families used to redo, bit for bit.
-    let family_body = if c.shared_body_angle { body } else { rot_lerp(pt, e.body_o, e.body) };
-    let family = !sleeping
-        && (animals::rotations(e, pt, family_body, m, c.shared_body_angle)
-            || creatures::rotations(e, pt, family_body, m)
-            || dragon::rotations(e, pt, m)
-            || shulker::rotations(e, family_body, m));
-    if !family && !sleeping {
+    let own_base = !sleeping
+        && (creatures::base_rotations(e, pt, m) || dragon::rotations(e, pt, m) || shulker::rotations(e, body, m));
+    if !own_base && !sleeping {
         *m *= rotation_y_degrees(180.0 - body);
     }
     // Armor stand hit (event 32): 5-tick oscillation around Y.
@@ -7200,6 +7235,8 @@ fn pose_rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, c: &RotCtx) {
         let s = living_scale(e);
         *m *= Mat4::from_translation(Vec3::new(0.0, (h + 0.1) / s, 0.0)) * Mat4::from_rotation_z(PI);
     }
+    animals::extra_rotations(e, pt, x_rot, m);
+    creatures::extra_rotations(e, pt, x_rot, c.walk, m);
     if matches!(e.kind.as_str(), "player" | "mannequin") {
         let pa = &e.pose_anim;
         if c.fall_flying {
@@ -7703,6 +7740,12 @@ fn spectator_head_only(p: &mut Pose<'_>) {
 /// sheep wool (not the undercoat) and slime shell.
 fn outlined_when_invisible(layer: &str) -> bool {
     matches!(layer, "minecraft:sheep#wool" | "minecraft:sheep_baby#wool" | "minecraft:slime#outer")
+}
+
+/// Rank, among the `count` layers of a kind, of its body: the one an invisible entity shows as a
+/// ghost to its team. The sulfur cube draws its interior first: its body is the shell.
+fn body_layer(kind: &str, count: usize) -> usize {
+    if kind == "sulfur_cube" { count.saturating_sub(1) } else { 0 }
 }
 
 /// Layer drawn without damage overlay or white: animal equipment and wolf collar (the only
@@ -8453,8 +8496,8 @@ mod tests {
             swim: 0.0,
             env: PoseEnv::default(),
             height: 1.8,
-            shared_body_angle: true,
             skip_identity_factors: true,
+            walk: (0.0, 0.0),
         }
     }
 
