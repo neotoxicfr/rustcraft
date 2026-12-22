@@ -226,8 +226,9 @@ Always interpreted at render time and in width computations, inside **each segme
 
 These three fields are inherited like the others and survive § codes (colour, `r`).
 
-- `click_event` = `{action, …}`. Actions accepted from a server: `open_url` (`url`, scheme
-  `http`/`https` required), `run_command` and `suggest_command` (`command`, characters allowed in
+- `click_event` = `{action, …}`. Actions accepted from a server: `open_url` (`url`: strict generic
+  URI, RFC 2396 with bracketed IPv6 hosts, scheme `http`/`https`; spaces, `|`, a lone `%`… are
+  refused, a missing host is not: `https:///a` and `http:a` pass, `https://` does not), `run_command` and `suggest_command` (`command`, characters allowed in
   chat), `change_page` (`page` > 0), `copy_to_clipboard` (`value`), `show_dialog` (`dialog`:
   identifier or content), `custom` (`id`, optional NBT `payload`). `open_file` is refused.
 - `hover_event` = `{action, …}`: `show_text` (`value`: component), `show_item` (`id`, `count`,

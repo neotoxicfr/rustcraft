@@ -552,12 +552,81 @@ pub fn allowed_chat_char(c: char) -> bool {
     c != '§' && c >= ' ' && c != '\u{7f}'
 }
 
-/// Accepted address of a server: scheme `http` or `https`, no whitespace (§ 3.6).
+/// Accepted address of a server (§ 3.6): a strict generic URI (RFC 2396, bracketed IPv6 hosts), as
+/// the game reads it, whose scheme is `http` or `https`. `https://` alone is refused (an authority is
+/// due after `//`), but a host is not required: `https:///a` or `http:a` pass, like in the game.
 pub fn valid_url(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else { return false };
-    matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
-        && !rest.is_empty()
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let (body, fragment) = split_before(rest, '#');
+    if !uri_chars(fragment.strip_prefix('#').unwrap_or_default(), URI_ANY) {
+        return false;
+    }
+    if !body.starts_with('/') {
+        return !body.is_empty() && uri_chars(body, URI_ANY);
+    }
+    let (hierarchy, query) = split_before(body, '?');
+    let path = match hierarchy.strip_prefix("//") {
+        Some(after) => {
+            let (authority, path) = split_before(after, '/');
+            // Without an authority, something must follow: a path, a query or a fragment.
+            let named = if authority.is_empty() { rest != "//" } else { valid_authority(authority) };
+            if !named {
+                return false;
+            }
+            path
+        }
+        None => hierarchy,
+    };
+    uri_chars(path, URI_PATH) && uri_chars(query.strip_prefix('?').unwrap_or_default(), URI_ANY)
+}
+
+/// ASCII punctuation allowed, beside letters and digits, in the parts of an address.
+const URI_ANY: &str = "-_.!~*'();/?:@&=+$,[]";
+const URI_PATH: &str = "-_.!~*'():@&=+$,;/";
+const URI_USER: &str = "-_.!~*'();:&=+$,";
+const URI_NAME: &str = "-_.!~*'()$,;:@&=+";
+
+/// `s` cut before the first `at` (the second half keeps it; empty without one).
+fn split_before(s: &str, at: char) -> (&str, &str) {
+    s.split_at(s.find(at).unwrap_or(s.len()))
+}
+
+/// Every character is a letter, a digit, one of `punctuation`, a `%` followed by two hexadecimal
+/// digits, or a visible character beyond ASCII (neither a control nor a space).
+fn uri_chars(s: &str, punctuation: &str) -> bool {
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        let ok = match c {
+            '%' => (0..2).all(|_| it.next().is_some_and(|h| h.is_ascii_hexdigit())),
+            c if c.is_ascii() => c.is_ascii_alphanumeric() || punctuation.contains(c),
+            c => !c.is_control() && !c.is_whitespace(),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// Authority of an address: any name, otherwise `user@[IPv6%zone]:port` (brackets are the only
+/// thing a name cannot hold).
+fn valid_authority(authority: &str) -> bool {
+    if uri_chars(authority, URI_NAME) {
+        return true;
+    }
+    let (user, host) = authority.split_once('@').unwrap_or(("", authority));
+    let Some((literal, port)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) else { return false };
+    let (address, zone) = split_before(literal, '%');
+    let zone_ok = zone.is_empty()
+        || zone.len() > 1 && zone[1..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'));
+    let port_ok = port.is_empty()
+        || port.strip_prefix(':').is_some_and(|p| {
+            p.is_empty() || p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<i32>().is_ok()
+        });
+    uri_chars(user, URI_USER) && zone_ok && port_ok && address.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
 /// `click_event` (§ 3.6): actions allowed coming from a server, fields validated; otherwise `None`
@@ -1912,6 +1981,42 @@ mod tests {
             (Nbt::Float(f32::NEG_INFINITY), "-Infinity"),
         ] {
             assert_eq!(nbt_text(&v).as_deref(), Some(want));
+        }
+    }
+
+    /// Addresses a click may open: a strict syntax, but no host asked for, like the game's reader.
+    #[test]
+    fn click_addresses_follow_the_strict_syntax() {
+        for url in [
+            "https://example.org/a?b=c#d",
+            "HTTP://user@example.org:80/%20",
+            "http://[::1]:25565/",
+            "https://é.example.org/",
+            "https:///",
+            "https://?q",
+            "http:a",
+            "http:/a",
+            "https://:80",
+        ] {
+            assert!(valid_url(url), "{url} is accepted");
+        }
+        for url in [
+            "",
+            "https",
+            "https:",
+            "https://",
+            "https:#a",
+            "ftp://example.org/",
+            "https://example.org/a b",
+            "https://example.org/a|b",
+            "https://example.org/[a]",
+            "https://example.org/%2",
+            "https://example.org/%zz",
+            "https://example.org/#a#b",
+            "http://[::1",
+            "http://[example]/",
+        ] {
+            assert!(!valid_url(url), "{url} is refused");
         }
     }
 
