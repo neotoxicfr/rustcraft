@@ -261,7 +261,7 @@ impl Server {
         if c == m.wool & 15 {
             return false;
         }
-        self.entity_sound(m.id, "minecraft:item.dye.use", 7, 1.0, 1.0);
+        self.entity_sound_for_others(m.id, "minecraft:item.dye.use", 7, m.pos(), 1.0, 1.0);
         m.wool = c;
         self.consume_held(slot);
         true

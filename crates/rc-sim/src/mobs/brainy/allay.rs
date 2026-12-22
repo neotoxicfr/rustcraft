@@ -499,7 +499,8 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
 
 // ---------- Interactions ----------
 
-/// Amethyst while dancing (duplication), item given, item taken back (inventory thrown).
+/// Amethyst while dancing (duplication), item given, item taken back (inventory thrown). The
+/// player's own client plays the sound of each: it goes to the others.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     let held = s.slots[slot].clone();
     if m.bm.dancing && s.item_tag(item, "minecraft:duplicates_allays") && m.bm.dup_cooldown == 0 {
@@ -509,7 +510,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         m.bm.dup_cooldown = 6000;
         s.add_mob(a);
         s.mob_event(m, 18);
-        s.bz_mob_sound_src(m, "minecraft:block.amethyst_block.chime", 6, 2.0, 1.0);
+        s.entity_sound_for_others(m.id, "minecraft:block.amethyst_block.chime", 6, m.pos(), 2.0, 1.0);
         s.consume_held(slot);
         return Some(true);
     }
@@ -519,7 +520,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.mob_set_item_slot(m, 0, Some(Stack { id: h.id.clone(), count: 1, components: h.components.clone() }));
         s.send_mob_equipment(m, &[0]);
         s.consume_held(slot);
-        s.bz_mob_sound_src(m, "minecraft:entity.allay.item_given", 6, 2.0, 1.0);
+        s.entity_sound_for_others(m.id, "minecraft:entity.allay.item_given", 6, m.pos(), 2.0, 1.0);
         if let Some(b) = m.bm.brain.as_mut() {
             b.mem.liked_player.set(s.uuid);
         }
@@ -528,7 +529,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     if m.equipment[0].is_some() && s.slots[slot].is_none() {
         let hand = s.mob_set_item_slot(m, 0, None);
         s.send_mob_equipment(m, &[0]);
-        s.bz_mob_sound_src(m, "minecraft:entity.allay.item_taken", 6, 2.0, 1.0);
+        s.entity_sound_for_others(m.id, "minecraft:entity.allay.item_taken", 6, m.pos(), 2.0, 1.0);
         s.mob_swing(m);
         if let Some(inv) = m.bm.inventory.take() {
             let pos = m.pos();

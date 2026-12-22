@@ -630,7 +630,7 @@ pub fn horn_pick(uuid: u128, n: usize) -> usize {
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     if item == "minecraft:bucket" && !m.is_baby() {
         let snd = if m.bm.screaming { "minecraft:entity.goat.screaming.milk" } else { "minecraft:entity.goat.milk" };
-        s.world_sound(snd, 7, s.pos, 1.0, 1.0);
+        s.play_sound_for_others(snd, 7, s.pos, 1.0, 1.0);
         s.bz_fill_bucket(slot, "minecraft:milk_bucket");
         return Some(true);
     }

@@ -132,7 +132,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
 /// Bucket → milk (otherwise animal food).
 fn bucket(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     if item == "minecraft:bucket" && !m.is_baby() {
-        s.world_sound("minecraft:entity.cow.milk", 7, s.pos, 1.0, 1.0);
+        s.play_sound_for_others("minecraft:entity.cow.milk", 7, s.pos, 1.0, 1.0);
         let milk = Stack { id: "minecraft:milk_bucket".into(), count: 1, components: None };
         fill_held(s, slot, milk, true);
         return Some(true);
