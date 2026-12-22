@@ -155,6 +155,8 @@ value).
 
 - **E**: integer with thousands separator "," (`1,234,567`).
 - **X**: `v × 0.1` in the 2-decimals template (`125` → `12.50`).
+The divisions of D and T are on doubles, not integer ones (51 cm → `0.51 m`, 1 tick → `0.05 s`).
+
 - **D** (v in cm): `m = v/100`, `km = m/1000`; if `km > 0.5` → `km` in the template + `" km"`;
   otherwise if `m > 0.5` → `m` in the template + `" m"`; otherwise `v + " cm"` (raw integer).
 - **T** (v in ticks): `s = v/20`, `min = s/60`, `h = min/60`, `d = h/24`, `y = d/365`; first
