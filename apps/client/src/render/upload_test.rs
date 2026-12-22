@@ -783,6 +783,40 @@ fn ring_texture_writes_match_queue_texture_writes() {
     assert!(bad != expected, "missing row padding not detected");
 }
 
+/// A texture write larger than the largest chunk whose staged rows end off a 4-byte word (1-byte
+/// texels, 4,097 per row) gets a transit of its own: the buffer mapped at creation is rounded up to a
+/// whole word (the driver refuses it otherwise: the old size failed right here) and the texels
+/// arrive whole.
+#[test]
+fn a_large_texture_write_ending_off_a_word_arrives_whole() {
+    let Some((device, queue)) = gpu() else { return };
+    let size = wgpu::Extent3d { width: 4097, height: 2049, depth_or_array_layers: 1 };
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let (row, rows) = (u64::from(size.width), u64::from(size.height));
+    let padded = row.next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+    assert!((rows - 1) * padded + row > super::MAX_CHUNK, "the write must not fit a chunk");
+    let data = Rng(11).bytes(row * rows);
+    let mut up = Paths::ALL_ON.uploader(&device);
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width), rows_per_image: None };
+    up.write_texture(&queue, tex.as_image_copy(), &data, layout, size);
+    let mut enc = up.frame_encoder();
+    let back = buffer(&device, padded * rows);
+    let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded as u32), rows_per_image: None };
+    enc.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &back, layout }, size);
+    up.submit(&queue, enc.finish());
+    let got: Vec<u8> = read(&device, &queue, &back).chunks(padded as usize).flat_map(|r| &r[..row as usize]).copied().collect();
+    assert!(got == data, "texels differ after a large write ending off a word");
+}
+
 /// The rules of use are enforced (debug builds and tests): a late write to a buffer already written
 /// at the head of the frame encoder or copied from there, and a queue write after a ring write of
 /// the same buffer, are refused; the same late write is fine when the frame encoder holds no writes.

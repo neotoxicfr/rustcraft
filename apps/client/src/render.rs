@@ -112,6 +112,8 @@ struct WalkResult {
     launch: u64,
     /// Sections per column of the walked world.
     sections: i32,
+    /// Eye the walk started from.
+    eye: [f64; 3],
 }
 
 /// What a walk is redone for: camera cell of 8 blocks, connectivity version, occlusion rules,
@@ -551,8 +553,10 @@ pub struct Renderer {
     /// Bumped each time a frame's meshing view differs from the previous one.
     meshing_view_rev: u64,
     reached_key: Option<WalkKey>,
-    /// Sight limit of the walk in use: a frame whose fog shows farther redoes the walk on the spot.
+    /// Sight limit of the walk in use: a frame whose fog shows farther redoes the walk on the spot,
+    /// and so does one whose eye got too far from `reached_eye`, where that walk started.
     reached_sight_limit: f64,
+    reached_eye: [f64; 3],
     /// Walks launched so far, and the rank of the one in use.
     walk_launches: u64,
     applied_walk_launch: u64,
@@ -875,6 +879,7 @@ impl Renderer {
             meshing_view_rev: 0,
             reached_key: None,
             reached_sight_limit: f64::INFINITY,
+            reached_eye: [0.0; 3],
             walk_launches: 0,
             applied_walk_launch: 0,
             drawn_sections: Default::default(),

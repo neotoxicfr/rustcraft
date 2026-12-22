@@ -243,6 +243,10 @@ struct ListScratch {
     /// Cache slot of each visible column, and the visible columns whose commands are rebuilt.
     slots: Vec<u32>,
     missed: Vec<usize>,
+    /// Visible columns of the frame and candidates of the uncached order, kept empty between
+    /// builds: their elements borrow one frame's columns, only their room is kept ([`emptied`]).
+    visible: Vec<VisibleColumn<'static>>,
+    candidates: Vec<Candidate<'static>>,
 }
 
 /// Sections of a column in draw order, and the sections of its runs one by one.
@@ -256,9 +260,11 @@ struct PieceScratch {
 /// called once the column order is fixed (end of the "visibility" measurement).
 pub(super) fn build(input: &ListIn<'_>, out: &mut Lists, paths: ListPaths, ordered: impl FnOnce()) -> (usize, u64) {
     let mut scratch = if paths.reuse_buffers { std::mem::take(&mut out.scratch) } else { ListScratch::default() };
-    let visible = select_visible(input, out, paths);
+    let mut visible = emptied(std::mem::take(&mut scratch.visible));
+    let mut candidates = emptied(std::mem::take(&mut scratch.candidates));
+    select_visible(input, out, paths, &mut candidates, &mut visible);
     ordered();
-    let ListScratch { ranks, rank_starts, near, far, facings, pieces, slots, missed } = &mut scratch;
+    let ListScratch { ranks, rank_starts, near, far, facings, pieces, slots, missed, .. } = &mut scratch;
     if paths.cached_order {
         group_by_region(&visible, &mut out.rank, ranks, rank_starts, near);
     } else {
@@ -291,37 +297,56 @@ pub(super) fn build(input: &ListIn<'_>, out: &mut Lists, paths: ListPaths, order
         }
         faces
     };
+    let drawn = visible.len();
     if paths.reuse_buffers {
+        (scratch.visible, scratch.candidates) = (emptied(visible), emptied(candidates));
         out.scratch = scratch;
     }
-    (visible.len(), faces)
+    (drawn, faces)
 }
 
-/// Visible columns from farthest to nearest, their runs written into `out.runs`.
-fn select_visible<'a>(input: &ListIn<'a>, out: &mut Lists, paths: ListPaths) -> Vec<VisibleColumn<'a>> {
+/// `v` emptied, its allocation kept for elements of the same layout: the selection buffers hold
+/// borrows of one frame's columns, so only their room is carried to the next build. Collecting
+/// an emptied vector into one of the same layout reuses its buffer.
+fn emptied<T, U>(mut v: Vec<T>) -> Vec<U> {
+    v.clear();
+    v.into_iter().map(|_| unreachable!("the vector was emptied")).collect()
+}
+
+/// Visible columns from farthest to nearest into `visible` (emptied first), their runs written
+/// into `out.runs`; `candidates`: working buffer of the uncached order.
+fn select_visible<'a>(
+    input: &ListIn<'a>,
+    out: &mut Lists,
+    paths: ListPaths,
+    candidates: &mut Vec<Candidate<'a>>,
+    visible: &mut Vec<VisibleColumn<'a>>,
+) {
     out.runs.clear();
+    visible.clear();
     let culling = ColumnCulling::new(input, paths);
     let key = (input.sections_generation, input.origin, input.columns_rev);
     // Order of all the candidates kept only when the key repeats (rotation in place,
     // slow walk): an origin that changes every frame (fast flight) would redo it for nothing.
     let cached = paths.cached_order && (out.order_key == Some(key) || out.seen_key.replace(key) == Some(key));
     if !cached {
-        return sorted_visible(input, &culling, &mut out.runs);
+        sorted_visible(input, &culling, &mut out.runs, candidates, visible);
+        return;
     }
     refresh_order(input, out, key);
-    select_in_order(input, &culling, &out.order, &mut out.plane_hints, &mut out.runs)
+    select_in_order(input, &culling, &out.order, &mut out.plane_hints, &mut out.runs, visible);
 }
 
-/// Candidates of `order` whose runs are not empty, in that order.
+/// Candidates of `order` whose runs are not empty, in that order, added to `visible`.
 fn select_in_order<'a>(
     input: &ListIn<'a>,
     culling: &ColumnCulling<'_>,
     order: &[OrderedColumn],
     hints: &mut [u8],
     runs: &mut Vec<Range<usize>>,
-) -> Vec<VisibleColumn<'a>> {
+    visible: &mut Vec<VisibleColumn<'a>>,
+) {
     let mut regions = RegionVerdicts::new(input.origin);
-    let mut visible = Vec::new();
     for (c, hint) in order.iter().zip(hints) {
         let first = runs.len();
         culling.column_runs(&mut regions, c.key, &input.reached[c.first as usize..c.end as usize], hint, runs);
@@ -330,7 +355,6 @@ fn select_in_order<'a>(
             visible.push(VisibleColumn { column: &input.columns[&c.key], key: c.key, runs: first..runs.len() });
         }
     }
-    visible
 }
 
 /// Horizontal distance² from the centre of column `k` to the frame origin.
@@ -344,15 +368,18 @@ fn section_dist(sy: usize, ey: f64) -> f64 {
     (sy as f64 * 16.0 + 8.0 - ey).abs()
 }
 
-/// Visible columns (runs added to `runs`) from farthest to nearest; at equal distance,
-/// fixed order of the coordinates (stable image from one run to the next).
+/// Visible columns (runs added to `runs`) from farthest to nearest, added to `visible`; at equal
+/// distance, fixed order of the coordinates (stable image from one run to the next). `cand`:
+/// working buffer, left empty.
 fn sorted_visible<'a>(
     input: &ListIn<'a>,
     culling: &ColumnCulling<'_>,
     runs: &mut Vec<Range<usize>>,
-) -> Vec<VisibleColumn<'a>> {
+    cand: &mut Vec<Candidate<'a>>,
+    visible: &mut Vec<VisibleColumn<'a>>,
+) {
     let mut regions = RegionVerdicts::new(input.origin);
-    let mut cand: Vec<Candidate<'_>> = Vec::new();
+    cand.clear();
     for secs in input.reached.chunk_by(|a, b| (a.0, a.2) == (b.0, b.2)) {
         let key = (secs[0].0, secs[0].2);
         let first = runs.len();
@@ -367,7 +394,7 @@ fn sorted_visible<'a>(
         }
     }
     cand.sort_unstable_by_key(|c| (std::cmp::Reverse(c.dist2), c.visible.key));
-    cand.into_iter().map(|c| c.visible).collect()
+    visible.extend(cand.drain(..).map(|c| c.visible));
 }
 
 /// Order of the candidate columns redone if the walk, the origin or the columns changed.
