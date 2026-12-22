@@ -486,7 +486,7 @@ mod tests {
     #[test]
     fn a_frog_always_carries_the_name_of_its_variant() {
         let (mut p, _dir) = flat_world("frog-variant-name");
-        let reg: Vec<String> = p.s.regs.entries("minecraft:frog_variant").iter().cloned().collect();
+        let reg: Vec<String> = p.s.regs.entries("minecraft:frog_variant").to_vec();
         let index = |name: &str| reg.iter().position(|v| v == name).expect("variant in the registry") as i32;
         let mut m = p.s.new_mob(Kind::Frog, [0.5, f64::from(Y), 0.5], 0.0);
         for (saved, name) in [

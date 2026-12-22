@@ -2309,16 +2309,19 @@ pub(super) mod tests {
         let me = spawn(&mut p, Kind::Goat, [0.5, f64::from(Y), 0.5]);
         // Children told apart by their duration bound `lo` (their weight is `weight_of`).
         let weight_of = |lo: i32| [1, 3, 2, 5, 1][(lo / 10 - 1) as usize];
-        let kids: Vec<(Bk, i32)> = (1..=5).map(|i| (Bk::DoNothing { lo: i * 10, hi: i * 10 }, weight_of(i * 10))).collect();
+        let kids: Vec<(Bk, i32)> =
+            (1..=5).map(|i| (Bk::DoNothing { lo: i * 10, hi: i * 10 }, weight_of(i * 10))).collect();
         let mut node = Node::new(0, Act::Core, gate(&[], true, false, 7, kids));
         let Bk::Gate(g) = &node.k else { panic!("gate") };
-        let mut rng = g.rng.clone();
+        let mut rng = g.rng;
         let mut expected: Vec<i32> = vec![10, 20, 30, 40, 50];
         let mut first_buffer = 0;
         for restart in 0..4 {
             // The reference: a key per child, in the order they stand in, then a stable sort.
-            let mut keyed: Vec<(f64, i32)> =
-                expected.iter().map(|&lo| (-(f64::from(rng.next_float()).powf(1.0 / f64::from(weight_of(lo)))), lo)).collect();
+            let mut keyed: Vec<(f64, i32)> = expected
+                .iter()
+                .map(|&lo| (-(f64::from(rng.next_float()).powf(1.0 / f64::from(weight_of(lo)))), lo))
+                .collect();
             keyed.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
             expected = keyed.into_iter().map(|k| k.1).collect();
             with_brain_of(&mut p, me, |s, m, b| {

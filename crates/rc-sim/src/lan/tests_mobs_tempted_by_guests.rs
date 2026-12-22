@@ -8,8 +8,7 @@ use crate::player::Stack;
 
 /// A goat between the host (empty hands, the nearer of the two) and a guest holding wheat: the
 /// goat is drawn to the guest and deals with them. Fails on the code before (the sensor only read
-/// the host's hands: nothing tempted the goat, which wandered off on its own); sabotage verified
-/// (failure): the search left on the installed player alone.
+/// the host's hands: nothing tempted the goat, which wandered off on its own).
 #[test]
 fn a_goat_follows_the_guest_holding_wheat_not_the_empty_handed_host() {
     let mut t = open("tempt-guest");
