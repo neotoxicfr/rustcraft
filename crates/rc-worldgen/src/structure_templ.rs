@@ -726,13 +726,11 @@ fn data_marker(r: &mut Region, tp: &TemplPiece, m: &str, w: [i32; 3], rng: &mut 
                 let seed = rng.next_long();
                 r.note_block_entity(w, BeData::Loot { table, seed });
             } else if m == "drowned" {
-                // Persistent drowned at the bottom centre of the cell, which becomes air or water; the game
-                // finalises it (equipment, baby, bonus): done by the server at first load.
+                // Persistent drowned at the bottom centre of the cell, which becomes air or water.
+                // The draws of its equipment and age, which follow in the game, are not taken from
+                // the region: a second drowned of the chunk has its own bonus and hand.
                 let at = [f64::from(w[0]) + 0.5, f64::from(w[1]), f64::from(w[2]) + 0.5];
-                let e = crate::structure_entities::with(
-                    crate::structure_entities::mob("minecraft:drowned", at, 0.0, true),
-                    vec![("rc_finalize_structure".into(), rc_proto::nbt::Nbt::Byte(1))],
-                );
+                let e = crate::structure_entities::finalized(r, "minecraft:drowned", at);
                 r.add_entity(w[0], w[2], e);
                 let s = if w[1] > r.sea_level { b.default_state(b.k.air) } else { b.default_state(b.k.water) };
                 r.set_p(w, s, 2);
@@ -777,12 +775,13 @@ fn data_marker(r: &mut Region, tp: &TemplPiece, m: &str, w: [i32; 3], rng: &mut 
                     _ => return,
                 };
                 for _ in 0..n {
-                    // Every mob of the mansion is finalised by the game (equipment, hand, bonus):
-                    // done by the server at its first load.
-                    let e = crate::structure_entities::with(
-                        crate::structure_entities::mob(id, at, 0.0, true),
-                        vec![("rc_finalize_structure".into(), rc_proto::nbt::Nbt::Byte(1))],
-                    );
+                    let e = crate::structure_entities::finalized(r, id, at);
+                    if id == "minecraft:vindicator" {
+                        // Whether its axe is enchanted. Winning that draw takes more of them (cost,
+                        // choice) at a difficulty the generation does not know: only then, on Hard
+                        // or in a very old world, does what follows differ from the game.
+                        let _ = r.region_rng.next_float();
+                    }
                     r.add_entity(w[0], w[2], e);
                 }
                 r.set_p(w, b.default_state(b.k.air), 2);
@@ -985,3 +984,7 @@ fn ruin_height(r: &Region, pos: [i32; 3], corner: [i32; 3]) -> i32 {
     }
     new_y
 }
+
+#[cfg(test)]
+#[path = "mansion_marker_tests.rs"]
+mod mansion_marker_tests;

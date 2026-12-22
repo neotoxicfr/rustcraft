@@ -104,6 +104,8 @@ pub struct Group {
     pub tropical_variant: Option<i32>,
     /// F10: two axolotl variants drawn for the group.
     pub axolotl: Option<[i32; 2]>,
+    /// Mob placed with a structure: its follow bonus and left hand, already drawn by the generation.
+    pub structure_draws: Option<(f64, bool)>,
 }
 
 const MOON: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
@@ -499,9 +501,14 @@ impl Server {
             group.size += 1;
         }
         // Tracking bonus, left-handed.
-        let bonus = self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01);
+        let (bonus, left_handed) = match group.structure_draws.take() {
+            Some(drawn) => drawn,
+            None => {
+                (self.mobs.rng.triangle(0.0, 0.114_850_000_000_000_01), self.mobs.rng.next_float() < 0.05)
+            }
+        };
         m.attrs.follow.set_perm_mod("minecraft:random_spawn_bonus", bonus, 1);
-        m.left_handed = self.mobs.rng.next_float() < 0.05;
+        m.left_handed = left_handed;
         let conversion = reason == Reason::Conversion;
         if conversion {
             // Group imposed by the conversion: never a baby, mount possible.
