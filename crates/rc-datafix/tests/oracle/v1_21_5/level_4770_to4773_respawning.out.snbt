@@ -1,0 +1,8 @@
+{
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 1b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    DataVersion: 4770,
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: []},
+    dragon_fight: {dragon_uuid: [I; 1, 2, 3, 4], respawn_stage: "start", respawn_time: 0}
+}

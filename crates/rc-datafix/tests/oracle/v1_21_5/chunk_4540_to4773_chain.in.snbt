@@ -1,0 +1,14 @@
+{
+  DataVersion: 4540, block_ticks: [{i: "minecraft:chain", p: 0, t: 1, x: 1, y: 2, z: 3}, {i: "stone"}, {i: "#minecraft:chain"}], fluid_ticks: [{i: "minecraft:chain"}],
+  sections: [{Y: 0b, block_states: {palette: [
+    {Name: "minecraft:chain", Properties: {axis: "x", waterlogged: "true"}}, {Name: "chain"}, {Name: ":chain"}, {Name: "stone"},
+    {Name: 5}, {Properties: {axis: "x"}}, {Name: "minecraft:chain_command_block"}, {Name: "Chain"}
+  ], data: [L; 1L]}, biomes: {palette: ["plains", "minecraft:chain"]}}],
+  block_entities: [
+    {id: "minecraft:chest", x: 0, y: 0, z: 0, Items: [{Slot: 0b, id: "minecraft:chain", count: 64}, {Slot: 1b, id: ":chain", count: 1}]},
+    {id: "minecraft:jigsaw", final_state: "minecraft:chain[axis=x]{a:1}"}, {id: "minecraft:jigsaw", final_state: "chain{a:1}"},
+    {id: "minecraft:jigsaw", final_state: "chain"}, {id: "minecraft:jigsaw", final_state: ":chain"}, {id: "minecraft:jigsaw", final_state: "stone[a=b]"},
+    {id: "minecraft:jigsaw", final_state: "minecraft:chain_command_block[facing=up]"}, {id: "minecraft:jigsaw", final_state: "[chain"},
+    {id: "minecraft:jigsaw", final_state: "minecraft:chain "}, {id: "minecraft:jigsaw", final_state: 5}
+  ]
+}

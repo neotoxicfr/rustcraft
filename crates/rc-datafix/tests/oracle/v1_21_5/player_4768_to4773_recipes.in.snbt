@@ -1,0 +1,13 @@
+{
+  DataVersion: 4768, recipeBook: {
+    recipes: [
+      "minecraft:chiseled_stone_bricks_stone_from_stonecutting", "minecraft:end_stone_brick_slab_from_end_stone_brick_stonecutting",
+      "minecraft:end_stone_brick_stairs_from_end_stone_brick_stonecutting", "minecraft:end_stone_brick_wall_from_end_stone_brick_stonecutting",
+      "minecraft:mossy_stone_brick_slab_from_mossy_stone_brick_stonecutting", "minecraft:mossy_stone_brick_stairs_from_mossy_stone_brick_stonecutting",
+      "minecraft:mossy_stone_brick_wall_from_mossy_stone_brick_stonecutting", "minecraft:prismarine_brick_slab_from_prismarine_stonecutting",
+      "minecraft:prismarine_brick_stairs_from_prismarine_stonecutting", "quartz_slab_from_stonecutting",
+      "minecraft:stone_brick_walls_from_stone_stonecutting", "minecraft:stick", "stick", "minecraft:chain"
+    ],
+    toBeDisplayed: ["minecraft:quartz_slab_from_stonecutting", "minecraft:quartz_slab_from_quartz_block_stonecutting", "minecraft:stick"]
+  }
+}
