@@ -178,7 +178,7 @@ fn view_at(s: &Server, r: &mut JRand, p: &Profile, block: [i32; 3]) -> MobView {
         swim: p.swim,
         breach: p.swim,
         home,
-        malus_override,
+        malus_override: malus_override.into(),
     }
 }
 

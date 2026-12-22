@@ -238,6 +238,10 @@ impl Path {
     }
 }
 
+/// Penalties a mob sets along the way (water, for a pet following its owner): kept in place, the
+/// view of every search copies them.
+pub type MalusOverrides = smallvec::SmallVec<[(PathType, f32); 2]>;
+
 /// Navigation state of a mob (ground or climbing).
 #[derive(Debug, Clone)]
 pub struct Nav {
@@ -260,7 +264,7 @@ pub struct Nav {
     pub can_float: bool,
     pub can_open_doors: bool,
     /// Penalties set along the way, taking priority over those of the species.
-    pub malus_override: Vec<(PathType, f32)>,
+    pub malus_override: MalusOverrides,
     pub avoid_sun: bool,
     /// Climber (spider): target position off the path.
     pub climber: bool,
@@ -296,7 +300,7 @@ impl Nav {
             max_visited: (follow_base * 16.0).floor() as i32,
             can_float: false,
             can_open_doors: false,
-            malus_override: Vec::new(),
+            malus_override: MalusOverrides::new(),
             avoid_sun: false,
             climber: false,
             path_to: None,
@@ -356,7 +360,7 @@ pub struct MobView {
     /// F14: linked creaking heart (cells blocked beyond 32 blocks, own penalties).
     pub home: Option<[i32; 3]>,
     /// Penalties set along the way (owner following: water costs nothing any more).
-    pub malus_override: Vec<(PathType, f32)>,
+    pub malus_override: MalusOverrides,
 }
 
 /// Optimisation switches of the path search, read once from `RUSTCRAFT_OPT_PATH_*` (default:
@@ -1712,6 +1716,8 @@ impl Server {
         let Some(path) = find_path(self, &view, target, max_len, reach, m.nav.max_visited) else {
             return PathPlan::New(None);
         };
+        // Recorded with the search, as in the game: also when the caller drops the path found, the mob
+        // then going on along the older one.
         m.nav.target_pos = Some(path.target);
         m.nav.reach = reach;
         m.nav.reset_stuck_timeout();
@@ -1977,6 +1983,8 @@ impl Server {
             && !p.is_done()
         {
             let pos = p.nodes[p.next].0;
+            // The timer runs on from one node to the next, as in the game: only a new path or giving up
+            // clears it.
             if pos == m.nav.timeout_node {
                 m.nav.timeout_timer += now - m.nav.last_timeout_check;
             } else {
@@ -2029,6 +2037,29 @@ pub(crate) mod search_tests;
 // Walk rules on hand-built scenes: fences crossed by camels, start cell of a strider in lava.
 #[cfg(test)]
 mod walk_rules_tests;
+
+#[cfg(test)]
+mod view_tests {
+    use super::{PathType, set_malus};
+    use crate::mobs::species::Kind;
+    use crate::test_alloc::allocations;
+
+    /// A pet that followed its owner keeps a penalty of its own for water: the view of each of its
+    /// next searches holds it without an allocation. Fails on the code before (the list copied on
+    /// the heap for every search).
+    #[test]
+    fn the_view_of_a_mob_with_its_own_penalties_does_not_allocate() {
+        let (mut p, _dir) = crate::tests_g3f13::open("view-penalties");
+        let mut wolf = p.s.new_mob(Kind::Wolf, [0.5, -60.0, 0.5], 0.0);
+        set_malus(&mut wolf, PathType::Water, 0.0);
+        let _ = p.s.mob_view(&wolf); // switches read once
+        let before = allocations();
+        let view = p.s.mob_view(&wolf);
+        let allocated = allocations() - before;
+        assert_eq!(view.malus_override.first(), Some(&(PathType::Water, 0.0)));
+        assert_eq!(allocated, 0, "allocations of one view");
+    }
+}
 
 impl Server {
     /// Without surface search; current path kept
