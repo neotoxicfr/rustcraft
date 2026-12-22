@@ -3,8 +3,7 @@
 //! piglin goal. Spec: `server-mobs.md` § 4.F13.
 //!
 //! Known differences: no dismounting of the target, no after-hit effects of enchantments
-//! other than sharpness, smite and bane of arthropods, passengers of the same
-//! vehicle not excluded.
+//! other than sharpness, smite and bane of arthropods.
 
 use super::super::brainy::brain::{Brain, Track};
 use super::super::cubes::view_vector;
@@ -250,7 +249,7 @@ impl Server {
     }
 
     /// Entities hit by the tip (block: collision), into `out` (emptied first): mobs, then the
-    /// player.
+    /// player. Never those that share the carrier's root vehicle: its mount, the other riders.
     fn spear_hits(&self, m: &Mob, out: &mut Vec<Ent>) {
         out.clear();
         let look = view_vector(m.pitch, m.head_yaw);
@@ -264,12 +263,19 @@ impl Server {
             self.mobs
                 .list
                 .iter()
-                .filter(|o| o.id != m.id && o.alive() && area.is_none_or(|a| o.touches(&a)) && hits(&o.bbox()))
+                .filter(|o| {
+                    o.id != m.id
+                        && o.alive()
+                        && area.is_none_or(|a| o.touches(&a))
+                        && hits(&o.bbox())
+                        && !self.same_root(m, o)
+                })
                 .map(|o| Ent::Mob(o.id)),
         );
         let player_hit = self.ent_alive(Ent::Player)
             && self.game_mode != 3
-            && self.ent_bbox(Ent::Player).is_some_and(|bb| area.is_none_or(|a| a.intersects(&bb)) && hits(&bb));
+            && self.ent_bbox(Ent::Player).is_some_and(|bb| area.is_none_or(|a| a.intersects(&bb)) && hits(&bb))
+            && !self.player_same_root(m);
         if player_hit {
             out.push(Ent::Player);
         }

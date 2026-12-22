@@ -287,6 +287,57 @@ fn zombie_spear_charge_touches() {
     assert!(health(&p, target) < full, "the zombie's spear did not touch");
 }
 
+/// A rider's spear passes through its own mount and the player riding with it, and still hits the
+/// target behind (before: the husk pushed its camel husk back at each charge taken at an angle).
+#[test]
+fn spear_charge_spares_the_riders_own_mount() {
+    let (mut p, _dir) = new_world("pig-spear-mount");
+    assert_ne!(p.s.level.difficulty_id(), 0, "setup: monsters need a difficulty");
+    p.s.pos = [20.5, -60.0, 20.5];
+    p.s.game_mode = 0;
+    let camel = spawn(&mut p, Kind::CamelHusk, [0.5, -60.0, 0.5]);
+    let mut husk = p.s.new_mob(Kind::Husk, [0.5, -60.0, 0.5], 0.0);
+    husk.equipment[0] = spear_stack(None);
+    let i = p.s.mob_index(camel).expect("camel");
+    let mut c = p.s.mobs.list.take(i).expect("camel");
+    c.yaw = 45.0;
+    assert!(p.s.mob_start_riding(&mut husk, &mut c, true), "setup: not mounted");
+    p.s.mobs.list.put(i, c);
+    // Heading diagonally, looking down at a target on the ground 1.6 blocks away.
+    let at = 1.6 * std::f64::consts::FRAC_1_SQRT_2;
+    let feet = husk.pos();
+    let target = spawn(&mut p, Kind::Husk, [feet[0] - at, -60.0, feet[2] + at]);
+    husk.yaw = 45.0;
+    husk.head_yaw = 45.0;
+    husk.pitch = 48.0;
+    husk.pig.known_speed = [-0.3, 0.0, 0.3];
+    // One tick of use past the delay, well within the contact windows.
+    let charge = |p: &mut Probe, husk: &mut Mob| {
+        husk.use_ticks = super::spear::main_kin(husk).expect("spear").use_duration() - 200;
+        p.s.spear_use_tick(husk);
+        husk.pig.stabbed.iter().map(|&(e, _)| e).collect::<Vec<_>>()
+    };
+    let (camel_health, target_health) = (health(&p, camel), health(&p, target));
+    assert_eq!(charge(&mut p, &mut husk), [Ent::Mob(target)], "the target alone is touched");
+    assert!(health(&p, target) < target_health, "the target took no damage");
+    assert_eq!(health(&p, camel), camel_health, "the mount was hurt");
+    assert_eq!(p.s.mob_ref(camel).expect("camel").vel, [0.0; 3], "the mount was pushed back");
+    assert_eq!(husk.last_hurt_mob, Some(Ent::Mob(target)));
+
+    // The player standing where the tip passes: touched on foot, spared once it rides along.
+    husk.pig.stabbed.clear();
+    p.s.pos = [feet[0] - at, -60.0, feet[2] + at];
+    assert!(charge(&mut p, &mut husk).contains(&Ent::Player), "setup: the player is out of reach");
+    husk.pig.stabbed.clear();
+    p.s.mobs.mounts.riding.vehicle = Some(camel);
+    assert!(!charge(&mut p, &mut husk).contains(&Ent::Player), "a fellow rider was touched");
+
+    // Control: from the same place without riding it, the tip does cross the camel husk.
+    husk.pig.stabbed.clear();
+    husk.mount.vehicle = None;
+    assert!(charge(&mut p, &mut husk).contains(&Ent::Mob(camel)), "setup: the tip misses the mount");
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.
