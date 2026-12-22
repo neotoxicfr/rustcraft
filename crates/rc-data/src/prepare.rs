@@ -621,6 +621,61 @@ fn env_attr(key: &str) -> Option<&str> {
         .then_some(k)
 }
 
+/// Modifiers a track of attribute `key` may name besides `override`; `None`: no such attribute.
+fn track_modifiers(key: &str) -> Option<&'static [&'static str]> {
+    const FLOAT: &[&str] = &["alpha_blend", "add", "subtract", "multiply", "minimum", "maximum"];
+    const COLOR: &[&str] = &["alpha_blend", "add", "subtract", "multiply", "blend_to_gray"];
+    const BOOLEAN: &[&str] = &["and", "nand", "or", "nor", "xor", "xnor"];
+    let full = full_id(key);
+    let attr = full.strip_prefix("minecraft:")?;
+    Some(match attr {
+        _ if crate::env_is_color(attr) => COLOR,
+        "visual/fog_start_distance"
+        | "visual/fog_end_distance"
+        | "visual/sky_fog_end_distance"
+        | "visual/cloud_fog_end_distance"
+        | "visual/water_fog_start_distance"
+        | "visual/water_fog_end_distance"
+        | "visual/cloud_height"
+        | "visual/sun_angle"
+        | "visual/moon_angle"
+        | "visual/star_angle"
+        | "visual/star_brightness"
+        | "visual/sky_light_factor"
+        | "audio/music_volume"
+        | "gameplay/sky_light_level"
+        | "gameplay/turtle_egg_hatch_chance"
+        | "gameplay/surface_slime_spawn_chance"
+        | "gameplay/cat_waking_up_gift_chance"
+        | "gameplay/creature_world_gen_spawn_probability" => FLOAT,
+        "audio/firefly_bush_sounds"
+        | "gameplay/can_start_raid"
+        | "gameplay/water_evaporates"
+        | "gameplay/respawn_anchor_works"
+        | "gameplay/nether_portal_spawns_piglin"
+        | "gameplay/fast_lava"
+        | "gameplay/increased_fire_burnout"
+        | "gameplay/piglins_zombify"
+        | "gameplay/snow_golem_melts"
+        | "gameplay/creaking_active"
+        | "gameplay/bees_stay_in_hive"
+        | "gameplay/monsters_burn"
+        | "gameplay/can_pillager_patrol_spawn" => BOOLEAN,
+        "visual/ambient_particles" => &["append"],
+        "gameplay/natural_mob_spawns" => &["overlay"],
+        "visual/moon_phase"
+        | "visual/default_dripstone_particle"
+        | "audio/background_music"
+        | "audio/ambient_sounds"
+        | "gameplay/bed_rule"
+        | "gameplay/straw_bed_rule"
+        | "gameplay/eyeblossom_open"
+        | "gameplay/villager_activity"
+        | "gameplay/baby_villager_activity" => &[],
+        _ => return None,
+    })
+}
+
 /// Sound event identifier: string, or object `{ "sound_id": …, "range": … }`.
 fn sound_id(v: &Value) -> Option<String> {
     v.as_str().or_else(|| v["sound_id"].as_str()).map(str::to_owned)
@@ -799,10 +854,14 @@ pub fn timeline_from_json(name: &str, v: &Value) -> Result<crate::Timeline> {
     };
     let mut tracks = Vec::new();
     for (key, t) in v["tracks"].as_object().into_iter().flatten() {
+        let allowed = track_modifiers(key).ok_or_else(|| bad(&format!("unknown attribute {key}")))?;
         let op = match &t["modifier"] {
-            Value::Null => Some(crate::EnvOp::Override),
-            m => m.as_str().and_then(crate::EnvOp::parse),
+            Value::Null => "override",
+            m => m.as_str().unwrap_or_default(),
         };
+        if op != "override" && !allowed.contains(&op) {
+            return Err(bad(&format!("modifier {op} not valid for {key}")));
+        }
         let ease = read_ease(&t["ease"]).ok_or_else(|| bad(&format!("unknown curve of {key}")))?;
         let keys = t["keyframes"].as_array().ok_or_else(|| bad(&format!("no keyframes for {key}")))?;
         let ticks: Vec<u32> = keys
@@ -811,13 +870,19 @@ pub fn timeline_from_json(name: &str, v: &Value) -> Result<crate::Timeline> {
             .collect::<Option<_>>()
             .ok_or_else(|| bad(&format!("unreadable keyframe tick of {key}")))?;
         check_keyframe_ticks(&ticks, period).map_err(|what| bad(&format!("{key}: {what}")))?;
-        let Some(attr) = env_attr(key) else { continue };
-        let op = op.ok_or_else(|| bad(&format!("unknown modifier of {key}")))?;
+        // Numbers and booleans are read whether the attribute is kept or not; the values of the
+        // other attributes left out (rules, sounds, particles, activities) are not.
+        let kept = env_attr(key);
+        let attr = kept.unwrap_or(key);
+        let Some(op) = crate::EnvOp::parse(op).filter(|_| kept.is_some() || allowed.len() > 1) else { continue };
         let values: Vec<[f32; 4]> = keys
             .iter()
             .map(|k| env_arg(attr, op, &k["value"]))
             .collect::<Option<_>>()
             .ok_or_else(|| bad(&format!("unreadable keyframe value of {key}")))?;
+        if kept.is_none() {
+            continue;
+        }
         let keys = ticks.into_iter().zip(values).collect();
         tracks.push(crate::Track { attr: attr.to_owned(), op, ease, keys });
     }

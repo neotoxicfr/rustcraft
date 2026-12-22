@@ -61,6 +61,31 @@ fn curves_period_and_markers_are_checked() {
     assert!(timeline_from_json("t:x", &json!({ "period_ticks": 10 })).is_err(), "no clock");
 }
 
+/// The attribute of a track exists, its modifier belongs to the attribute's type and its values
+/// are readable, for the attributes nothing here uses too.
+#[test]
+fn the_attribute_of_a_track_and_its_modifier_are_checked() {
+    let track = |attr: &str, modifier: &str, value: Value| {
+        let track = json!({ "modifier": modifier, "keyframes": [{ "ticks": 0, "value": value }] });
+        timeline_from_json("t:x", &json!({ "clock": CLOCK, "tracks": { attr: track } })).map(|t| t.tracks.len())
+    };
+    assert_eq!(track("minecraft:visual/star_brightness", "maximum", json!(0.5)).unwrap(), 1);
+    assert_eq!(track("gameplay/creaking_active", "or", json!(true)).unwrap(), 0, "known, not kept");
+    assert_eq!(track("gameplay/villager_activity", "override", json!("minecraft:work")).unwrap(), 0);
+    assert_eq!(track("visual/ambient_particles", "append", json!([])).unwrap(), 0);
+    for (attr, modifier, value, why) in [
+        ("visual/star_brightnes", "override", json!(0.5), "unknown attribute"),
+        ("t:visual/star_brightness", "override", json!(0.5), "another namespace"),
+        ("visual/star_brightness", "or", json!(0.5), "modifier of the booleans"),
+        ("visual/sky_color", "maximum", json!("#ffffff"), "modifier of the numbers"),
+        ("gameplay/villager_activity", "add", json!("minecraft:work"), "no modifier but override"),
+        ("gameplay/creaking_active", "ore", json!(true), "unknown modifier"),
+        ("gameplay/creaking_active", "or", json!("yes"), "unreadable value"),
+    ] {
+        assert!(track(attr, modifier, value).is_err(), "{attr} {modifier}: {why}");
+    }
+}
+
 /// One marker given two times of the same clock refuses a world, not the registry of a server; on
 /// two clocks it refuses nothing.
 #[test]
