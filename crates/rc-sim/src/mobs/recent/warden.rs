@@ -125,13 +125,13 @@ pub fn brain(rng: &mut JRand) -> Brain {
         vec![Bk::Swim { chance: 0.8 }, Bk::X(XBk::WardenLook), Bk::LookSink { lo: 45, hi: 90 }, move_sink()],
     );
     let emerge = seq(5, Act::Emerge, vec![Bk::X(XBk::Emerging)]);
-    let dig = vec![at(0, Act::Dig, Bk::X(XBk::ForceUnmount)), at(1, Act::Dig, Bk::X(XBk::Digging))];
+    let dig = vec![at(0, Act::Dig, Bk::X(XBk::LeaveVehicle)), at(1, Act::Dig, Bk::X(XBk::Digging))];
     let idle = seq(
         10,
         Act::Idle,
         vec![
-            Bk::X(XBk::SetRoarTarget),
-            Bk::X(XBk::TryToSniff),
+            Bk::X(XBk::PickRoarTarget),
+            Bk::X(XBk::StartSniff),
             run_one(
                 &[(kx(IsSniffing), Absent)],
                 0x5741_5244,
@@ -148,12 +148,12 @@ pub fn brain(rng: &mut JRand) -> Brain {
             Bk::X(XBk::StopAttack { why: Stop::Warden, positives: 0 }),
             Bk::X(XBk::LookAtTarget),
             Bk::WalkToAttack(Spd::Fixed(1.2)),
-            Bk::X(XBk::SonicBoom),
+            Bk::X(XBk::SonicBlast),
             Bk::Melee { cd: 18 },
         ],
     );
-    let investigate = seq(5, Act::Investigate, vec![Bk::X(XBk::SetRoarTarget), Bk::X(XBk::GoToDisturbance)]);
-    let sniff = seq(5, Act::Sniff, vec![Bk::X(XBk::SetRoarTarget), Bk::X(XBk::Sniffing)]);
+    let investigate = seq(5, Act::Investigate, vec![Bk::X(XBk::PickRoarTarget), Bk::X(XBk::GoToDisturbance)]);
+    let sniff = seq(5, Act::Sniff, vec![Bk::X(XBk::PickRoarTarget), Bk::X(XBk::Sniffing)]);
     Brain::new(
         rng,
         &[Sn::Players, Sn::X(XSn::WardenEntity)],
