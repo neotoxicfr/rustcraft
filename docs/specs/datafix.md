@@ -147,6 +147,10 @@ Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules a
   read: the one that comes after it is lost, or not. Here the order is always the same.
 - A text nested in itself some 250 times (a sign of before 1.9) overflows the game's stack, and the
   chunk is lost; here it is converted.
+- A chunk whose conversion fails is left out and kept untouched on the disk; the game makes a new one
+  in its place. No rule above 4899 is known to fail.
+- "Optimize world" stops at the region where a conversion fails and goes on with the others; the game
+  stops there.
 - A converted chunk is written back at the next save even when nothing else changes in it (the
   game keeps the old version on the disk until something does); the data read are the same.
 

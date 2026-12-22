@@ -18,7 +18,7 @@ type Steps = &'static [(i32, i32, &'static str)];
 /// Taken from the official converter, not from our map: `oracle.py dump <version>[.<step>]` prints
 /// the layouts in force at a step. Where the test fails, compare that with the layout it prints.
 /// The converter's print does not say which identifiers are completed with their namespace (`~`):
-/// that comes from reading the game, like in the sheets.
+/// that comes from reading the game.
 #[rustfmt::skip]
 const LAYOUTS: &[(Kind, Steps)] = &[
     (Kind::Level, &[

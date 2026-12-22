@@ -327,8 +327,9 @@ fn check_folder_writable(folder: &Path) -> Result<(), Error> {
     std::fs::remove_file(&test).map_err(|e| Error::io(&test, e))
 }
 
-/// Two names that differ only by their case are the same place on some file systems: the second
-/// stops the upgrade.
+/// Two names that differ only by their case are the same place on some file systems: a second file
+/// written anew stops the upgrade. Files left as they are ([`Node::Old`]) are only listed here, not
+/// compared.
 fn lay_out(folder: Folder, at: &Path, new_world: &Path, moves: &mut Vec<Move>) -> Result<(), UpgradeError> {
     for (name, node) in folder {
         let to = at.join(name);

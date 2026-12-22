@@ -1085,7 +1085,7 @@ impl Server {
             g.want(generate);
         }
         for &p in &read.too_old_entities {
-            eprintln!("singleplayer: entities of chunk {p:?} ignored: data version older than the conversion covers");
+            eprintln!("singleplayer: entities of chunk {p:?} ignored: not converted (version too old, or damaged data)");
             self.too_old_entity_chunks.insert(p);
         }
         self.poi_loaded(read.poi); // F05: points of interest
