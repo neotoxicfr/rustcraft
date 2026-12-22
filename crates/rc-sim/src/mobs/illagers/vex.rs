@@ -15,17 +15,17 @@ pub fn set_wanted(m: &mut Mob, p: [f64; 3], speed: f64) {
 }
 
 impl Server {
-    /// Summoner resolved (id from the recorded UUID).
+    /// Summoner resolved (id from the recorded UUID). The id kept from the last call only saves the
+    /// lookup: `/data` may have named another summoner, or none, since.
     pub(crate) fn vex_owner(&self, m: &mut Mob) -> Option<i32> {
+        let owner = m.ill.owner;
         if let Some(id) = m.ill.owner_id
-            && self.mob_ref(id).is_some()
+            && self.mob_ref(id).is_some_and(|o| Some(o.uuid) == owner)
         {
             return Some(id);
         }
-        let u = m.ill.owner?;
-        let id = self.mobs.get_uuid(u).map(|o| o.id);
-        m.ill.owner_id = id;
-        id
+        m.ill.owner_id = owner.and_then(|u| self.mobs.get_uuid(u)).map(|o| o.id);
+        m.ill.owner_id
     }
 
     /// Tick of the vex's movement control.
@@ -113,7 +113,8 @@ impl Server {
         // Like the game, gravity is turned off after every tick (synced, then saved).
         m.surf.no_gravity = true;
         if let Some(l) = m.ill.life.as_mut() {
-            *l -= 1;
+            // Wraps around like the game's (a save may hold the lowest value).
+            *l = l.wrapping_sub(1);
             if *l <= 0 {
                 *l = 20;
                 self.mob_hurt(m, "minecraft:starve", 1.0, None, None);
