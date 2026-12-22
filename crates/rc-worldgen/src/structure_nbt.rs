@@ -454,14 +454,32 @@ fn each_piece_with_placement_state(
     t: &TerrainGenerator,
     b: &Blocks,
     structures: &Nbt,
-    mut f: impl FnMut(&str, usize, &Piece, &Nbt),
+    f: impl FnMut(&str, usize, &Piece, &Nbt),
 ) {
-    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return };
-    let has = |s: &Nbt| matches!(s.get("Children"), Some(Nbt::List(ch)) if ch.iter().any(has_placement_state));
-    if !starts.iter().any(|(_, s)| has(s)) {
-        return;
+    if let Some(live) = placement_state_starts(sg, cx, cz, t, b, structures) {
+        each_piece_in(sg, &live, structures, f);
     }
-    let live = sg.starts(cx, cz, t, b);
+}
+
+/// The start list of chunk (cx, cz) when its `structures` compound records pieces with a
+/// placement state, `None` otherwise (nothing read from the generator then): the list a caller
+/// holds to restore, place and rewrite on the same pieces.
+pub fn placement_state_starts(
+    sg: &StructureGen,
+    cx: i32,
+    cz: i32,
+    t: &TerrainGenerator,
+    b: &Blocks,
+    structures: &Nbt,
+) -> Option<std::sync::Arc<Vec<Start>>> {
+    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return None };
+    let has = |s: &Nbt| matches!(s.get("Children"), Some(Nbt::List(ch)) if ch.iter().any(has_placement_state));
+    starts.iter().any(|(_, s)| has(s)).then(|| sg.starts(cx, cz, t, b))
+}
+
+/// [`each_piece_with_placement_state`] on the given start list of the chunk.
+fn each_piece_in(sg: &StructureGen, live: &[Start], structures: &Nbt, mut f: impl FnMut(&str, usize, &Piece, &Nbt)) {
+    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return };
     for (name, saved) in starts {
         let Some(Nbt::List(children)) = saved.get("Children") else { continue };
         let Some(st) = live.iter().find(|s| sg.defs[s.structure].id == *name) else { continue };
@@ -502,14 +520,22 @@ fn placement_changed(p: &Piece) -> bool {
 /// measured again (the game reads the same fields back). Chest and spawner flags are not read
 /// back: each sits in one chunk, decorated once.
 pub fn restore_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &Nbt) {
-    each_piece_with_placement_state(sg, cx, cz, t, b, structures, |_, _, p, child| {
-        let Piece::Coded { data, .. } = p else { return };
-        match &**data {
-            CodedPiece::Scattered(sp) => restore_scattered(sp, child),
-            CodedPiece::Template(tp) => restore_shipwreck_height(tp, child),
-            _ => {}
-        }
-    });
+    each_piece_with_placement_state(sg, cx, cz, t, b, structures, restore_piece);
+}
+
+/// [`restore_placement_state`] into the given start list of the chunk
+/// ([`placement_state_starts`]).
+pub fn restore_placement_state_in(sg: &StructureGen, live: &[Start], structures: &Nbt) {
+    each_piece_in(sg, live, structures, restore_piece);
+}
+
+fn restore_piece(_: &str, _: usize, p: &Piece, child: &Nbt) {
+    let Piece::Coded { data, .. } = p else { return };
+    match &**data {
+        CodedPiece::Scattered(sp) => restore_scattered(sp, child),
+        CodedPiece::Template(tp) => restore_shipwreck_height(tp, child),
+        _ => {}
+    }
 }
 
 /// Shipwreck whose recorded height was adjusted: position and flag taken back (the box follows
@@ -566,8 +592,16 @@ fn restore_scattered(sp: &crate::structure_scattered::ScatPiece, child: &Nbt) {
 /// pieces: the spawns of the hut (witch, black cat) read this box, and the official reader takes
 /// back a shipwreck's adjusted height instead of measuring it again.
 pub fn refresh_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &mut Nbt) {
+    if let Some(live) = placement_state_starts(sg, cx, cz, t, b, structures) {
+        refresh_placement_state_in(sg, &live, structures);
+    }
+}
+
+/// [`refresh_placement_state`] from the given start list of the chunk (the one the placement
+/// used).
+pub fn refresh_placement_state_in(sg: &StructureGen, live: &[Start], structures: &mut Nbt) {
     let mut fresh: Vec<PlacedPiece> = Vec::new();
-    each_piece_with_placement_state(sg, cx, cz, t, b, structures, |name, i, p, _| {
+    each_piece_in(sg, live, structures, |name, i, p, _| {
         if placement_changed(p) {
             fresh.push((name.to_owned(), i, piece_nbt(p)));
         }

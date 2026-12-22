@@ -829,6 +829,12 @@ impl StructureGen {
         self.starts_clears.load(Ordering::Relaxed)
     }
 
+    /// Lowers the capacity of each start cache table (tests: 0 empties a table at each insertion).
+    #[cfg(test)]
+    pub(crate) fn set_start_table_capacity(&mut self, n: usize) {
+        self.starts.table_capacity = n;
+    }
+
     /// Positions of the concentric rings (§ 7.2), computed once (all the strongholds: /locate,
     /// eye of Ender).
     pub fn ring_positions(&self, set: usize, t: &TerrainGenerator) -> Arc<Vec<(i32, i32)>> {
