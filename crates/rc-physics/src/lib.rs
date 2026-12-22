@@ -403,6 +403,44 @@ pub struct Special {
     kind: Vec<u8>,
     /// Per block: tag `minecraft:can_glide_through`.
     glide_through: Vec<bool>,
+    /// Per state: what it does to a fall onto it (`FALL_*`).
+    fall: Vec<u8>,
+}
+
+/// What landing on a block does to the fall ([`Tables::fall_rule`]), before anything of the
+/// entity that falls (safe distance, multiplier, immunity).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FallRule {
+    /// Fall damage from this distance, with this factor and this damage type.
+    Damage(f64, f64, &'static str),
+    /// Powder snow: no damage; from 4 blocks the living play their small fall sound, the big one
+    /// from 7.
+    Snow,
+    /// Nothing at all (slime under an entity that cancels the bounce).
+    Nothing,
+}
+
+const FALL_ORDINARY: u8 = 0;
+/// Hay and honey: a fifth of the damage.
+const FALL_FIFTH: u8 = 1;
+/// Beds and shelf fungus: half the distance.
+const FALL_HALF: u8 = 2;
+/// Tip of an upward pointed dripstone.
+const FALL_TIP: u8 = 3;
+const FALL_SLIME: u8 = 4;
+const FALL_SNOW: u8 = 5;
+
+/// Fall kind (`FALL_*`) of a block state: name without its namespace, properties.
+fn fall_kind<'a>(name: &str, prop: impl Fn(&str) -> Option<&'a str>) -> u8 {
+    match name {
+        "powder_snow" => FALL_SNOW,
+        "slime_block" => FALL_SLIME,
+        "hay_block" | "honey_block" => FALL_FIFTH,
+        "pointed_dripstone" if prop("vertical_direction") == Some("up") && prop("thickness") == Some("tip") => FALL_TIP,
+        "shelf_mushroom" => FALL_HALF,
+        _ if name.ends_with("_bed") => FALL_HALF,
+        _ => FALL_ORDINARY,
+    }
 }
 
 const SP_WATER: u8 = 1;
@@ -444,7 +482,13 @@ impl Special {
                 }
             })
             .collect();
-        Special { kind, glide_through: vec![false; d.blocks.len()] }
+        let fall = (0..d.states.len() as u32)
+            .map(|id| {
+                let prop = |k: &str| d.state_properties(id).find(|p| p.0 == k).map(|p| p.1);
+                d.block_of(id).map_or(FALL_ORDINARY, |b| fall_kind(b.name.trim_start_matches("minecraft:"), prop))
+            })
+            .collect();
+        Special { kind, glide_through: vec![false; d.blocks.len()], fall }
     }
 
     fn of(&self, s: u32) -> u8 {
@@ -731,7 +775,30 @@ impl Tables {
         k & 0x0F == SP_TRAPDOOR && k & SP_FLAG != 0 && b & 0x0F == SP_LADDER && k >> 6 == b >> 6
     }
 
-    fn glide_through(&self, s: u32) -> bool {
+    /// An entity whose feet are in the state `s` climbs: a block of the `climbable` tag, or an open
+    /// trapdoor on a ladder of the same orientation (`below`: the state under it, read only then).
+    pub fn climbed(&self, s: u32, below: impl FnOnce() -> u32) -> bool {
+        self.climbable(s) || (self.special.of(s) & 0x0F == SP_TRAPDOOR && self.trapdoor_ladder(s, below()))
+    }
+
+    /// The state's reaction to a fall of `dist` blocks onto it. `no_bounce`: the entity cancels
+    /// the bounce (sneaking player). The factor is a 32-bit float, like the game's.
+    pub fn fall_rule(&self, s: u32, dist: f64, no_bounce: bool) -> FallRule {
+        const FALL: &str = "minecraft:fall";
+        match self.special.fall.get(s as usize).copied().unwrap_or(FALL_ORDINARY) {
+            FALL_SNOW => FallRule::Snow,
+            FALL_SLIME if no_bounce => FallRule::Nothing,
+            FALL_SLIME => FallRule::Damage(dist, 0.0, FALL),
+            FALL_FIFTH => FallRule::Damage(dist, f64::from(0.2f32), FALL),
+            FALL_HALF => FallRule::Damage(dist * 0.5, 1.0, FALL),
+            FALL_TIP => FallRule::Damage(dist + 2.5, 2.0, "minecraft:stalagmite"),
+            _ => FallRule::Damage(dist, 1.0, FALL),
+        }
+    }
+
+    /// The state can be glided through (tag `can_glide_through`): climbable, but a gliding entity
+    /// does not climb it.
+    pub fn glide_through(&self, s: u32) -> bool {
         self.block
             .get(s as usize)
             .is_some_and(|&b| self.special.glide_through.get(b as usize).copied().unwrap_or(false))
@@ -804,6 +871,7 @@ fn attribute_range(name: &str) -> Option<(f64, f64)> {
         "minecraft:friction_modifier" | "minecraft:air_drag_modifier" => (0.0, 2048.0),
         "minecraft:scale" => (0.0625, 16.0),
         "minecraft:safe_fall_distance" | "minecraft:luck" => (-1024.0, 1024.0),
+        "minecraft:fall_damage_multiplier" => (0.0, 100.0),
         "minecraft:max_health" => (1.0, 1024.0),
         "minecraft:max_absorption" => (0.0, 2048.0),
         "minecraft:name_tag_distance" | "minecraft:below_name_distance" => (0.0, 512.0),
@@ -825,7 +893,7 @@ pub fn sanitize_attribute(name: &str, v: f64) -> f64 {
     }
 }
 
-const DEFAULTS: [(&str, f64); 12] = [
+const DEFAULTS: [(&str, f64); 13] = [
     ("minecraft:movement_speed", 0.1),
     ("minecraft:jump_strength", 0.42),
     ("minecraft:step_height", 0.6),
@@ -838,7 +906,14 @@ const DEFAULTS: [(&str, f64); 12] = [
     ("minecraft:bounciness", 0.0),
     ("minecraft:scale", 1.0),
     ("minecraft:safe_fall_distance", 3.0),
+    ("minecraft:fall_damage_multiplier", 1.0),
 ];
+
+/// Whole damage of a fall of `dist` blocks (after the block's rule) with the factor `mult`, for an
+/// entity's safe distance and damage multiplier; 0 or less: unharmed.
+fn fall_damage(dist: f64, mult: f64, safe: f64, multiplier: f64) -> f64 {
+    ((dist + 1.0e-6 - safe) * mult * multiplier).floor()
+}
 
 // ---------- Tools common to entities ----------
 
@@ -968,6 +1043,34 @@ fn scan_fluids_rule(
         }
     }
     (water, lava, eyes)
+}
+
+/// Velocity of a gliding tick from `v` for a look (`yaw`, `pitch`, degrees) and an effective
+/// gravity: lift according to the pitch, fall turned into speed, drag 0.99/0.98/0.99.
+pub fn glide_velocity(mut v: [f64; 3], yaw: f32, pitch: f32, gravity: f64) -> [f64; 3] {
+    let look = view_vector(pitch, yaw);
+    let lean = pitch * DEG;
+    let look_hor = (look[0] * look[0] + look[2] * look[2]).sqrt();
+    let move_hor = (v[0] * v[0] + v[2] * v[2]).sqrt();
+    let lift = f64::from(lean).cos().powi(2);
+    v[1] += gravity * (-1.0 + lift * 0.75);
+    if v[1] < 0.0 && look_hor > 0.0 {
+        let c = v[1] * -0.1 * lift;
+        v[0] += look[0] * c / look_hor;
+        v[1] += c;
+        v[2] += look[2] * c / look_hor;
+    }
+    if lean < 0.0 && look_hor > 0.0 {
+        let c = move_hor * f64::from(-sin_t(lean)) * 0.04;
+        v[0] += -look[0] * c / look_hor;
+        v[1] += c * 3.2;
+        v[2] += -look[2] * c / look_hor;
+    }
+    if look_hor > 0.0 {
+        v[0] += (look[0] / look_hor * move_hor - v[0]) * 0.1;
+        v[2] += (look[2] / look_hor * move_hor - v[2]) * 0.1;
+    }
+    [v[0] * f64::from(0.99f32), v[1] * f64::from(0.98f32), v[2] * f64::from(0.99f32)]
 }
 
 /// Main supporting block of an entity on the ground with box `b` and feet `pos` (§ 6.5, without the
@@ -1358,6 +1461,16 @@ impl Player {
         self.attrs.get(name).map_or(0.0, |a| sanitize_attribute(name, a.value()))
     }
 
+    /// Damage the player expects from a fall of `dist` blocks (factor `mult`), which its fall
+    /// sounds follow; none for one who may fly.
+    pub fn fall_damage(&self, dist: f64, mult: f64) -> f64 {
+        if self.may_fly {
+            return 0.0;
+        }
+        let safe = self.attr("minecraft:safe_fall_distance");
+        fall_damage(dist, mult, safe, self.attr("minecraft:fall_damage_multiplier")).max(0.0)
+    }
+
     fn set_sprinting(&mut self, on: bool, sig: &mut Signals) {
         if self.sprinting == on {
             return;
@@ -1446,7 +1559,7 @@ impl Player {
         if self.fall_flying && t.glide_through(s) {
             return false;
         }
-        t.climbable(s) || t.trapdoor_ladder(s, Self::state_at(w, [p[0], p[1] - 1, p[2]]))
+        t.climbed(s, || Self::state_at(w, [p[0], p[1] - 1, p[2]]))
     }
 
     /// End-of-tick posture: the targeted one (swimming, otherwise sneaking if Shift outside flight, otherwise standing)
@@ -2036,36 +2149,8 @@ impl Player {
             self.fall_flying = false;
             return;
         }
-        self.vel = self.fall_flying_movement(self.vel);
+        self.vel = glide_velocity(self.vel, self.yaw, self.pitch, self.effective_gravity());
         self.move_with_collisions(sx, fz, input, w, t);
-    }
-
-    /// Speed of the gliding tick from `v`.
-    fn fall_flying_movement(&self, mut v: [f64; 3]) -> [f64; 3] {
-        let look = view_vector(self.pitch, self.yaw);
-        let lean = self.pitch * DEG;
-        let look_hor = (look[0] * look[0] + look[2] * look[2]).sqrt();
-        let move_hor = (v[0] * v[0] + v[2] * v[2]).sqrt();
-        let g = self.effective_gravity();
-        let lift = f64::from(lean).cos().powi(2);
-        v[1] += g * (-1.0 + lift * 0.75);
-        if v[1] < 0.0 && look_hor > 0.0 {
-            let c = v[1] * -0.1 * lift;
-            v[0] += look[0] * c / look_hor;
-            v[1] += c;
-            v[2] += look[2] * c / look_hor;
-        }
-        if lean < 0.0 && look_hor > 0.0 {
-            let c = move_hor * f64::from(-sin_t(lean)) * 0.04;
-            v[0] += -look[0] * c / look_hor;
-            v[1] += c * 3.2;
-            v[2] += -look[2] * c / look_hor;
-        }
-        if look_hor > 0.0 {
-            v[0] += (look[0] / look_hor * move_hor - v[0]) * 0.1;
-            v[2] += (look[2] / look_hor * move_hor - v[2]) * 0.1;
-        }
-        [v[0] * f64::from(0.99f32), v[1] * f64::from(0.98f32), v[2] * f64::from(0.99f32)]
     }
 
     /// Movement in open air or on the ground (§ 4.3), ladders included (§ 7.1).

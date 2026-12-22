@@ -104,6 +104,8 @@ pub struct Attrs {
     pub movement_efficiency: f64,
     pub water_movement_efficiency: f64,
     pub bounciness: f64,
+    pub safe_fall_distance: f64,
+    pub fall_damage_multiplier: f64,
 }
 
 impl Default for Attrs {
@@ -119,6 +121,8 @@ impl Default for Attrs {
             movement_efficiency: 0.0,
             water_movement_efficiency: 0.0,
             bounciness: 0.0,
+            safe_fall_distance: 3.0,
+            fall_damage_multiplier: 1.0,
         }
     }
 }
@@ -137,6 +141,8 @@ impl Attrs {
             "movement_efficiency" => &mut self.movement_efficiency,
             "water_movement_efficiency" => &mut self.water_movement_efficiency,
             "bounciness" => &mut self.bounciness,
+            "safe_fall_distance" => &mut self.safe_fall_distance,
+            "fall_damage_multiplier" => &mut self.fall_damage_multiplier,
             _ => return,
         };
         *slot = v;
@@ -169,6 +175,9 @@ pub struct Mount {
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub fall_distance: f64,
+    /// Landed after a fall: the block 0.2 under it and the distance, until the application takes
+    /// it (never a boat, nor a happy ghast, which does not fall).
+    pub landed_on: Option<([i32; 3], f64)>,
     pub attrs: Attrs,
     pub water_height: f64,
     pub lava_height: f64,
@@ -238,6 +247,7 @@ impl Mount {
             horizontal_collision: false,
             vertical_collision: false,
             fall_distance: 0.0,
+            landed_on: None,
             attrs: Attrs::default(),
             water_height: 0.0,
             lava_height: 0.0,
@@ -256,6 +266,14 @@ impl Mount {
             suffocating: false,
             effects: crate::MoveEffects::default(),
         }
+    }
+
+    /// A fall of `dist` blocks (factor `mult`) reaches its rider: an equine passes it on only when
+    /// it is hurt itself, any other mount always.
+    pub fn passes_fall(&self, dist: f64, mult: f64) -> bool {
+        let equine = matches!(self.kind, Kind::Equine { .. } | Kind::Camel);
+        let (safe, multiplier) = (self.attrs.safe_fall_distance, self.attrs.fall_damage_multiplier);
+        !equine || crate::fall_damage(dist, mult, safe, multiplier) > 0.0
     }
 
     pub fn bounding_box(&self) -> Aabb {
@@ -835,10 +853,20 @@ impl Mount {
             } else if t.fluids.fluid(below) != Fluid::Water && m[1] < 0.0 {
                 self.fall_distance -= m[1];
             }
-        } else if self.on_ground {
-            self.fall_distance = 0.0;
-        } else if m[1] < 0.0 {
-            self.fall_distance -= m[1];
+        } else {
+            // The descent of this movement counts before the landing (out of water; a strider in
+            // lava never falls).
+            if self.kind == Kind::Strider && self.lava_height > 0.0 {
+                self.fall_distance = 0.0;
+            } else if m[1] < 0.0 && (!self.on_ground || self.water_height <= 0.0) {
+                self.fall_distance -= m[1];
+            }
+            if self.on_ground {
+                if self.fall_distance > 0.0 && self.kind != Kind::HappyGhast {
+                    self.landed_on = Some((self.below(t, w, 0.2), self.fall_distance));
+                }
+                self.fall_distance = 0.0;
+            }
         }
         if (d[1].abs() > 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, w, t);
