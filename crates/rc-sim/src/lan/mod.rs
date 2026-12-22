@@ -37,7 +37,7 @@ mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
 mod tests_creatures_see_guests; // mobs that target, sense and hurt the guests
 #[cfg(test)]
-mod tests_aquatic_mobs; // drowned and guardians: whom they aim at
+mod tests_aquatic_mobs; // drowned and guardians: whom they aim at, whom the elder guardian curses
 #[cfg(test)]
 mod tests_projectiles_reach_guests; // a guest's projectiles are its own; projectiles hit guests
 #[cfg(test)]

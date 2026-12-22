@@ -2389,7 +2389,8 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   head pitch 180. Target: nearest player, squid (glow squid included) or axolotl beyond 3 blocks
   (each candidate filtered before the choice; sight, interval 10). Beam: −10 at
   start (navigation stopped, look 90/90), target lost when out of sight, lock at 0 (index 17 =
-  network id of the target, event 21), at 80 (elder 60): indirect magic 1 (+2 hard,
+  network id of the target, event 21 unless silent; a target changed during the charge keeps the
+  count and that id), at 80 (elder 60): indirect magic 1 (+2 hard,
   +2 elder) then melee hit, target forgotten; stops if the target comes within ≤ 3 blocks (except elder).
   Control: "go to" operation never put back on wait, yaw smoothed 90, speed smoothed 0.125,
   undulation `sin((age+id)×0.5)×0.05` and `sin((age+id)×0.75)×0.05×(sin+cos)×0.25`, look smoothed
@@ -2397,9 +2398,9 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   if it is immobile and without a target. Out of water on the ground: jump (±0.4, +0.5, random yaw).
   Thorns: 2 damage to the living direct attacker if the guardian is immobile (except thorns and tag
   `avoids_guardian_thorns`), before any damage check.
-- **Elder guardian**: every 1,200 ticks (age + id), mining fatigue III 6,000 ticks to the
-  survival or adventure player within 50 blocks who lacks it, has a weaker one or whose ends
-  in ≤ 1,199 ticks, and game event 10 (value 1); residence set at its position (radius 16,
+- **Elder guardian**: every 1,200 ticks (age + id), mining fatigue III 6,000 ticks to each
+  survival or adventure player of its world within 50 blocks, its allies aside, who lacks it, has a
+  weaker one or whose ends in ≤ 1,199 ticks, and game event 10 to them (value 1, 0 if silent); residence set at its position (radius 16,
   NBT `home_pos` / `home_radius`).
 - **Spawn**: "in water" placement (water at the position, non-conductor block above), without
   rejecting the liquid at the obstruction check; drowned: water below, dark (brightness draw) and water at the

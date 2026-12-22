@@ -2,6 +2,7 @@
 //! out of the water, beam (lock, magic damage then hit), thorns, restarted wandering, residence
 //! zone and mining fatigue of the elder guardian.
 
+use super::super::allies::Party;
 use super::super::mob::{Ent, Mob, MoveOp};
 use super::super::mth::{dist2, rotlerp_360, yaw_to};
 use super::super::nav::DrawView;
@@ -331,7 +332,10 @@ impl Server {
                         Ent::Player => self.player_id,
                         Ent::Mob(id) => id,
                     };
-                    self.mob_event(m, 21);
+                    // The beam's sound, on the client.
+                    if !m.x.silent {
+                        self.mob_event(m, 21);
+                    }
                 } else if *attack_time >= attack_duration(m.kind) {
                     let mut dmg = 1.0;
                     if self.level.difficulty_id() == 3 {
@@ -407,24 +411,35 @@ pub fn before_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
     m.aqua.stroll_trigger = true;
 }
 
-/// Mining fatigue III (6000 ticks) to players in
-/// survival within 50 blocks, every 1200 ticks; residence zone set when needed.
-pub fn elder_custom_ai(s: &mut Server, m: &mut Mob) {
-    if (m.tick_count + m.id) % 1200 == 0 {
-        let survival = s.game_mode == 0 || s.game_mode == 2;
-        let close = dist2(m.pos(), s.pos) < 50.0 * 50.0;
-        let fx = s.fx().get("minecraft:mining_fatigue").cloned();
-        let needs = match &fx {
+/// Mining fatigue III (6000 ticks) to every survival or adventure player of the elder guardian's
+/// world less than 50 blocks away, its allies aside, who lacks it, has a weaker one or one about
+/// to end; each of them then sees the elder guardian appear, without a sound if it is silent.
+fn curse_players(s: &mut Server, m: &Mob) {
+    let installed = s.installed_seat();
+    for p in s.players_standing_here() {
+        if !matches!(p.game_mode, 0 | 2) || dist2(m.pos(), p.pos) >= 50.0 * 50.0 {
+            continue;
+        }
+        s.switch_installed_player(p.seat);
+        let needs = match s.fx().get("minecraft:mining_fatigue") {
             None => true,
             Some(e) => e.amp < 2 || (!e.infinite() && e.dur <= 1199),
         };
-        if survival && close && needs {
+        if needs && !s.allied(Party::Mob(m), Party::Player) {
             s.add_effect_from(
                 crate::effects::Inst::new("minecraft:mining_fatigue", 6000, 2),
                 Some(crate::progress::pred::Who::Mob(m)),
             );
-            let _ = s.send(rc_client::Event::GameEvent { kind: 10, param: 1.0 });
+            let _ = s.send(rc_client::Event::GameEvent { kind: 10, param: if m.x.silent { 0.0 } else { 1.0 } });
         }
+    }
+    s.switch_installed_player(installed);
+}
+
+/// The players cursed every 1200 ticks; residence zone set when needed.
+pub fn elder_custom_ai(s: &mut Server, m: &mut Mob) {
+    if (m.tick_count + m.id) % 1200 == 0 {
+        curse_players(s, m);
     }
     if m.aqua.home.is_none() {
         m.aqua.home = Some((m.block_pos(), 16));
