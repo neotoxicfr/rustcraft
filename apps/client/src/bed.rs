@@ -114,6 +114,59 @@ impl Bed {
     }
 }
 
+/// Height of what a player lies on in the bed whose head is at `head`: the top of that block, but
+/// of the foot for the straw bed, whose head carries a higher pillow. None without a bed there, or
+/// without the foot of a straw one.
+fn lying_height(data: &rc_data::VersionData, head: [i32; 3], state_at: impl Fn([i32; 3]) -> u32) -> Option<f64> {
+    let mut on = state_at(head);
+    let block = data.block_of(on)?;
+    if block.name == "minecraft:straw_bed" {
+        let prop = |state: u32, name: &str| data.state_properties(state).find(|(n, _)| *n == name).map(|(_, v)| v);
+        if prop(on, "part") == Some("head") {
+            let [x, y, z] = head;
+            let foot = state_at(match prop(on, "facing")? {
+                "north" => [x, y, z + 1],
+                "south" => [x, y, z - 1],
+                "west" => [x + 1, y, z],
+                _ => [x - 1, y, z],
+            });
+            if data.block_of(foot).is_none_or(|b| b.name != block.name) || prop(foot, "part") != Some("foot") {
+                return None;
+            }
+            on = foot;
+        }
+    }
+    data.shape(data.state(on)?.outline).iter().map(|b| b.max[1]).reduce(f64::max)
+}
+
+/// The camera height over a straw bed is that of its foot (4/16), not of its pillow (5/16); an
+/// ordinary bed is as high at both ends.
+#[test]
+fn a_sleeper_lies_on_the_foot_of_a_straw_bed() {
+    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let state = |name: &str, part: &str, facing: &str| {
+        (0..data.states.len() as u32)
+            .find(|&s| {
+                let has = |n: &str, v: &str| data.state_properties(s).any(|p| p == (n, v));
+                data.block_of(s).is_some_and(|b| b.name == name) && has("part", part) && has("facing", facing)
+            })
+            .expect("bed state")
+    };
+    let head = [4, 64, -3];
+    for (facing, foot) in [("north", [4, 64, -2]), ("south", [4, 64, -4]), ("west", [5, 64, -3]), ("east", [3, 64, -3])] {
+        let lying = |name: &str, with_foot: bool| {
+            lying_height(&data, head, |at| match at {
+                at if at == head => state(name, "head", facing),
+                at if at == foot && with_foot => state(name, "foot", facing),
+                _ => 0,
+            })
+        };
+        assert_eq!(lying("minecraft:straw_bed", true), Some(0.25), "straw bed facing {facing}");
+        assert_eq!(lying("minecraft:straw_bed", false), None, "half a straw bed holds nobody");
+        assert_eq!(lying("minecraft:red_bed", true), Some(0.5625), "bed facing {facing}");
+    }
+}
+
 /// First-person camera of a sleeper: above their eyes by this much.
 pub(crate) const BED_VIEW_RAISE: f64 = 0.15;
 
@@ -155,6 +208,11 @@ impl crate::App {
             self.spectator.close();
         }
         self.spectator.game_modes(&self.players);
+        if pos.is_some() {
+            // The head lies straight in the bed, wherever the player looked when lying down.
+            self.pitch = 0.0;
+            self.player.pitch = 0.0;
+        }
         match pos {
             Some(p) if self.bed.placed != Some(p) => {
                 // Feet at the center of the bed, at its height + 0.125.
@@ -163,13 +221,7 @@ impl crate::App {
                     min_y: self.world.min_y,
                     height: self.world.height,
                 };
-                let state = view.state(p[0], p[1], p[2]);
-                let top = self
-                    .data
-                    .state(state)
-                    .map(|s| self.data.shape(s.outline).iter().map(|b| b.max[1]).fold(f64::NAN, f64::max))
-                    .filter(|h| h.is_finite());
-                if let Some(h) = top {
+                if let Some(h) = lying_height(&self.data, p, |c| view.state(c[0], c[1], c[2])) {
                     let feet = [f64::from(p[0]) + 0.5, f64::from(p[1]) + h + 0.125, f64::from(p[2]) + 0.5];
                     self.player.pos = feet;
                     self.player.vel = [0.0; 3];
