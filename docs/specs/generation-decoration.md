@@ -113,7 +113,8 @@ biomes of the band = the noise's cave biome (lush caves, dripstone caves, deep d
 the column's old biome at y = 0; noise, surface, aquifers and carving on a generator bounded
 to the band (no protection at the top for caves); then the old bedrock (y 0 to 4) becomes
 deepslate and the columns with no bedrock are emptied over the band. While it is at the centre of
-its decoration, any placement outside the band is refused (in the whole region). Missing
+its decoration, any placement outside the band is refused (in the whole region), and the clipping
+box of its structure pieces (§ 9.2) stops at the band too: y −63 to −1. Missing
 sections are plains. The blend with the old terrain (`blending_data`) is not done yet.
 
 ## 2. Order of a chunk's decoration

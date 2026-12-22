@@ -917,7 +917,9 @@ impl Worker {
         let todo: Vec<(i32, i32)> =
             decorate.iter().copied().filter(|&p| self.stage(p) == Some(Stage::Terrain)).collect();
         clock.lap(Phase::Bookkeeping);
+        self.read_back_far_corridors(&todo);
         self.decorate(&todo, &mut clock);
+        self.record_far_corridors(&todo);
         // Before any full chunk of the batch: whoever receives a full chunk has received what the
         // batch placed for the starts of the chunks returned before it.
         self.send_pieces_placed_far_from_their_start(&todo);
@@ -1122,7 +1124,8 @@ impl Worker {
     /// chunks' regions, sent for each starting chunk that is no proto-chunk of this thread any more
     /// (returned full, or full on disk): the server writes them into the chunk it holds, as the
     /// game's starting chunk holds the live start. A proto-chunk here takes them when it becomes
-    /// full; a starting chunk inside a decorated region is rewritten by the decoration itself.
+    /// full (the flag of a spider corridor at once, `record_far_corridors`); a starting chunk
+    /// inside a decorated region is rewritten by the decoration itself.
     fn send_pieces_placed_far_from_their_start(&self, decorated: &[(i32, i32)]) {
         let mut starts: Vec<(i32, i32)> = Vec::new();
         for &p in decorated {
@@ -1139,6 +1142,90 @@ impl Worker {
             if !pieces.is_empty() {
                 let _ = self.out.send(Out::PlacedPieces(q, pieces));
             }
+        }
+    }
+
+    /// Starting chunks, outside the decoration region of a chunk of `list`, of a spider corridor
+    /// that crosses that chunk and whose spawner is placed, or not yet (`placed`).
+    fn far_corridor_starts(&self, list: &[(i32, i32)], placed: bool) -> Vec<(i32, i32)> {
+        let mut out: Vec<(i32, i32)> = Vec::new();
+        for &p in list {
+            let Some(structures) = self.map.get(&p).and_then(|s| s.c.structures.as_ref()) else { continue };
+            for q in rc_worldgen::structure_nbt::referenced_start_chunks(structures) {
+                let in_region = (q.0 - p.0).abs() <= 1 && (q.1 - p.1).abs() <= 1;
+                if !in_region && !out.contains(&q) && self.dg.spider_corridor_over(q, p, placed) {
+                    out.push(q);
+                }
+            }
+        }
+        out
+    }
+
+    /// Before the decoration of `todo`: the spider corridors that cross these chunks and whose
+    /// starting chunk lies outside their region take back the spawner recorded there (proto-chunk
+    /// held here or set aside, starts read from disk, otherwise the disk), as the game's corridor
+    /// carries the flag of its starting chunk however far it is. Without it, a corridor half
+    /// decorated before the world was closed would receive a second spawner. The region's own
+    /// chunks are read back by the decoration.
+    fn read_back_far_corridors(&self, todo: &[(i32, i32)]) {
+        let mut on_disk = Vec::new();
+        for q in self.far_corridor_starts(todo, false) {
+            let slot = self.map.get(&q).or_else(|| match self.parked.get(&q) {
+                Some(Parked::Proto(s)) => Some(s),
+                _ => None,
+            });
+            match slot.and_then(|s| s.c.structures.as_ref()).or_else(|| self.saved_structures.get(&q)) {
+                Some(s) => self.dg.restore_structures(q.0, q.1, s),
+                None => on_disk.push(q),
+            }
+        }
+        if on_disk.is_empty() {
+            return;
+        }
+        for (q, root) in self.dim.load_raw("region", &on_disk) {
+            let Some(mut root) = root else { continue };
+            if crate::chunk::upgrade(&mut root, &self.dim.name).is_ok()
+                && let Some(s) = root.get("structures")
+            {
+                self.dg.restore_structures(q.0, q.1, s);
+            }
+        }
+    }
+
+    /// After the decoration of `decorated`: the spawner placed in a spider corridor is recorded in
+    /// its starting chunk when that one lies outside the region and is not full yet, for the
+    /// corridor's next chunks to find it once the world is opened again. The proto-chunk takes it
+    /// (read back from disk if it was evicted: the file then never depends on the evictions); a
+    /// chunk nothing was generated in yet is written with its structure starts alone, as the game
+    /// saves the chunks it only brought to that status.
+    fn record_far_corridors(&mut self, decorated: &[(i32, i32)]) {
+        for q in self.far_corridor_starts(decorated, true) {
+            // Full: `send_pieces_placed_far_from_their_start`.
+            if self.is_full(q) {
+                continue;
+            }
+            self.load(&[q]);
+            if let Some(s) = self.map.get_mut(&q) {
+                s.dirty |= s.stage < Stage::Full && self.dg.refresh_placement_state(&mut s.c);
+                continue;
+            }
+            if self.too_old.contains(&q) {
+                continue;
+            }
+            if let Some(s) = self.saved_structures.get_mut(&q) {
+                if !self.dg.refresh_structures(q.0, q.1, s) {
+                    continue;
+                }
+            } else {
+                // Something is on disk that is not ours to write over (empty status, unreadable).
+                if self.dim.load_raw("region", &[q]).iter().any(|(_, root)| root.is_some()) {
+                    continue;
+                }
+                self.saved_structures.insert(q, self.dg.structures_nbt(q.0, q.1));
+            }
+            let structures = self.saved_structures[&q].clone();
+            let root = crate::generation_nbt::structure_starts_proto(q, self.height.min_section(), 0, structures);
+            let _ = self.out.send(Out::Proto(q, nbtio::encode_root(&root)));
         }
     }
 
@@ -1992,6 +2079,10 @@ mod server_changes_tests;
 #[cfg(test)]
 #[path = "generation_far_pieces_tests.rs"]
 mod far_pieces_tests; // a stronghold corridor placed after its starting chunk left as a full chunk
+
+#[cfg(test)]
+#[path = "generation_far_corridors_tests.rs"]
+mod far_corridors_tests; // a spider corridor crossed by a restart, far from its starting chunk
 
 #[cfg(test)]
 mod saved_starts_tests {

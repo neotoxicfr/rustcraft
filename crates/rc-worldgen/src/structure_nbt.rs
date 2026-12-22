@@ -272,7 +272,13 @@ pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
             ("jigsaw".into(), -1, 0)
         }
         Piece::Coded { data, .. } => match &**data {
-            CodedPiece::BuriedTreasure => ("btp".into(), -1, 0),
+            CodedPiece::BuriedTreasure { chest } => {
+                // Once the chest is placed, the piece is its block.
+                if let Some(&p) = chest.get() {
+                    bb = crate::template::BBox::new(p, p);
+                }
+                ("btp".into(), -1, 0)
+            }
             // Mineshaft: type (0 normal, 1 badlands) and own fields, read back by the game
             // when it generates the continuation of a singleplayer world.
             CodedPiece::MsRoom { mesa, entrances } => {
@@ -425,7 +431,8 @@ pub fn chunk_structures_from(
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,
-/// temple, hut, shipwreck), chest or spawner placed (stronghold, Nether fortress, mineshaft).
+/// temple, hut, shipwreck, buried treasure), chest or spawner placed (stronghold, Nether
+/// fortress, mineshaft).
 fn has_placement_state(piece: &Nbt) -> bool {
     matches!(
         piece.get("id").and_then(Nbt::as_str),
@@ -440,6 +447,7 @@ fn has_placement_state(piece: &Nbt) -> bool {
                 | "minecraft:nesclt"
                 | "minecraft:nemt"
                 | "minecraft:mscorridor"
+                | "minecraft:btp"
         )
     )
 }
@@ -510,6 +518,7 @@ fn placement_changed(p: &Piece) -> bool {
             _ => false,
         },
         CodedPiece::MsCorridor { spider_placed, .. } => spider_placed.load(std::sync::atomic::Ordering::Relaxed),
+        CodedPiece::BuriedTreasure { chest } => chest.get().is_some(),
         _ => false,
     }
 }
@@ -517,8 +526,13 @@ fn placement_changed(p: &Piece) -> bool {
 /// Reads back the placement state recorded in the `structures` compound of the chunk into the
 /// generator's pieces never yet placed: after a restart or a clear of the start cache, the rest
 /// of a pyramid or a shipwreck is placed at the height of its first part instead of being
-/// measured again (the game reads the same fields back). Chest and spawner flags are not read
-/// back: each sits in one chunk, decorated once.
+/// measured again, and a spider corridor whose spawner is placed gets no second one in the next
+/// chunk it crosses (the game reads the same fields back). The other chest and spawner flags are
+/// not read back: each sits in one chunk, decorated once.
+///
+/// It only reads the compound it is given. A decoration gives those of its 3 × 3 chunks; the
+/// starting chunk of a corridor that comes from farther is up to whoever holds the chunks, before
+/// the decoration ([`spider_corridor_over`]).
 pub fn restore_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &Nbt) {
     each_piece_with_placement_state(sg, cx, cz, t, b, structures, restore_piece);
 }
@@ -534,6 +548,11 @@ fn restore_piece(_: &str, _: usize, p: &Piece, child: &Nbt) {
     match &**data {
         CodedPiece::Scattered(sp) => restore_scattered(sp, child),
         CodedPiece::Template(tp) => restore_shipwreck_height(tp, child),
+        CodedPiece::MsCorridor { spider_placed, .. }
+            if child.get("hps").and_then(Nbt::as_i64).is_some_and(|v| v != 0) =>
+        {
+            spider_placed.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         _ => {}
     }
 }
@@ -590,23 +609,53 @@ fn restore_scattered(sp: &crate::structure_scattered::ScatPiece, child: &Nbt) {
 /// Rewrites into the `structures` compound of the chunk the pieces whose placement changed them
 /// (height, moved box, chest or spawner placed), as the game writes the current state of its
 /// pieces: the spawns of the hut (witch, black cat) read this box, and the official reader takes
-/// back a shipwreck's adjusted height instead of measuring it again.
-pub fn refresh_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &mut Nbt) {
-    if let Some(live) = placement_state_starts(sg, cx, cz, t, b, structures) {
-        refresh_placement_state_in(sg, &live, structures);
-    }
+/// back a shipwreck's adjusted height instead of measuring it again. Returns whether anything changed.
+pub fn refresh_placement_state(
+    sg: &StructureGen,
+    cx: i32,
+    cz: i32,
+    t: &TerrainGenerator,
+    b: &Blocks,
+    structures: &mut Nbt,
+) -> bool {
+    placement_state_starts(sg, cx, cz, t, b, structures)
+        .is_some_and(|live| refresh_placement_state_in(sg, &live, structures))
 }
 
 /// [`refresh_placement_state`] from the given start list of the chunk (the one the placement
 /// used).
-pub fn refresh_placement_state_in(sg: &StructureGen, live: &[Start], structures: &mut Nbt) {
+pub fn refresh_placement_state_in(sg: &StructureGen, live: &[Start], structures: &mut Nbt) -> bool {
     let mut fresh: Vec<PlacedPiece> = Vec::new();
     each_piece_in(sg, live, structures, |name, i, p, _| {
         if placement_changed(p) {
             fresh.push((name.to_owned(), i, piece_nbt(p)));
         }
     });
-    write_placed_pieces(structures, &fresh);
+    write_placed_pieces(structures, &fresh)
+}
+
+/// A start born in chunk `start` has a spider corridor that crosses chunk `over` and whose spawner
+/// is placed, or not yet (`placed`). The only piece placed over several chunks whose flag counts in
+/// the next one, and a mineshaft reaches about 6 chunks from its starting chunk: well outside the
+/// 3 × 3 chunks of a decoration.
+pub fn spider_corridor_over(
+    sg: &StructureGen,
+    start: (i32, i32),
+    over: (i32, i32),
+    placed: bool,
+    t: &TerrainGenerator,
+    b: &Blocks,
+) -> bool {
+    let crosses = |p: &Piece| {
+        let (bb, (x, z)) = (p.bbox(), (over.0 * 16, over.1 * 16));
+        bb.min[0] <= x + 15 && bb.max[0] >= x && bb.min[2] <= z + 15 && bb.max[2] >= z
+    };
+    sg.starts(start.0, start.1, t, b).iter().flat_map(|s| &s.pieces).any(|p| {
+        let Piece::Coded { data, .. } = p else { return false };
+        matches!(&**data, CodedPiece::MsCorridor { spider: true, spider_placed, .. }
+            if spider_placed.load(std::sync::atomic::Ordering::Relaxed) == placed)
+            && crosses(p)
+    })
 }
 
 /// A piece whose placement changed it: (start name, index among the start's pieces, compound).
@@ -681,3 +730,7 @@ pub fn saved_starts(structures: &Nbt) -> Option<Vec<String>> {
 #[cfg(test)]
 #[path = "structure_save_tests.rs"]
 mod save_tests;
+
+#[cfg(test)]
+#[path = "structure_placement_tests.rs"]
+mod placement_tests;

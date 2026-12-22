@@ -10,7 +10,7 @@ use crate::Error;
 use crate::json::{self, Json};
 
 /// Folders kept under `data/<ns>/`.
-const KINDS: [&str; 12] = [
+const KINDS: [&str; 13] = [
     "worldgen/feature/",
     "worldgen/placed_feature/",
     "worldgen/biome/",
@@ -22,13 +22,14 @@ const KINDS: [&str; 12] = [
     "tags/block/",
     "tags/fluid/",
     "tags/worldgen/biome/",
+    "tags/worldgen/structure_set/",
     "structure/",
 ];
 
 /// Raw files indexed by `<type>/<ns>:<path without extension>` (type = `feature`,
 /// `placed_feature`, `biome`, `block_state_provider`, `structure`, `structure_set`,
-/// `template_pool`, `processor_list`, `tags_block`, `tags_fluid`, `tags_worldgen_biome`, and
-/// `template` for the `structure/*.nbt` templates).
+/// `template_pool`, `processor_list`, `tags_block`, `tags_fluid`, `tags_worldgen_biome`,
+/// `tags_worldgen_structure_set`, and `template` for the `structure/*.nbt` templates).
 #[derive(Debug, Default, Clone)]
 pub struct DecorData {
     /// Bytes borrowed from the process's jar index (`rc_data::jar`), without copy.

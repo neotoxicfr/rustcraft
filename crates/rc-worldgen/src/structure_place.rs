@@ -483,6 +483,7 @@ fn process(
     pt: Option<&ProcTables>,
 ) -> Vec<BInfo> {
     let whole = s.procs.iter().any(|p| matches!(p, Proc::Capped { .. }));
+    // Template position of each block of `out`: read by `Capped` only.
     let mut originals: Vec<[i32; 3]> = Vec::new();
     let mut out: Vec<BInfo> = Vec::new();
     let mut visit = |tb: &crate::template::TBlock| {
@@ -501,7 +502,9 @@ fn process(
         }
         if let Some(c) = cur {
             out.push(c);
-            originals.push(tb.pos);
+            if whole {
+                originals.push(tb.pos);
+            }
         }
     };
     match &s.bbox {
@@ -597,7 +600,8 @@ pub fn place_template(
     let n = t.palettes.len() as i32;
     let pi = if s.shared { rng.next_int_bounded(n) } else { s.random(pos).next_int_bounded(n) } as usize;
     let blocks = &t.palettes[pi];
-    if (blocks.is_empty() && t.entities.is_empty()) || t.size.iter().any(|&v| v < 1) {
+    let no_entity = s.entities.is_none() || t.entities.is_empty();
+    if (blocks.is_empty() && no_entity) || t.size.iter().any(|&v| v < 1) {
         return false;
     }
     let pt = crate::opt::procs_tables().then_some(&tr.procs);
@@ -778,7 +782,13 @@ pub fn place_step<S: std::borrow::Borrow<Start>>(
     deco_seed: i64,
 ) {
     let (x0, z0) = (cx.r.cx * 16, cx.r.cz * 16);
-    let zone = BBox::new([x0, cx.r.min_y + 1, z0], [x0 + 15, cx.r.max_y(), z0 + 15]);
+    // A converted chunk only offers its regenerated band, like in the game: a piece of a normal
+    // neighbour neither writes, draws nor marks anything as placed above it.
+    let (bottom, top) = match cx.r.write_band {
+        Some((lo, hi)) => (lo, hi - 1),
+        None => (cx.r.min_y, cx.r.max_y()),
+    };
+    let zone = BBox::new([x0, bottom + 1, z0], [x0 + 15, top, z0 + 15]);
     for (k, &s) in sg.by_step[step].iter().enumerate() {
         rng.set_feature_seed(deco_seed, k as i32, step as i32);
         let Some((_, starts)) = refs.iter().find(|(id, _)| *id == s) else { continue };
@@ -835,7 +845,7 @@ fn place_piece(
             place_element(cx, sg, &jp.element, jp, jp.pos, rng, zone, reference, keep);
         }
         Piece::Coded { data, bbox, .. } => match &**data {
-            CodedPiece::BuriedTreasure => buried_treasure(cx, *bbox, rng, zone),
+            CodedPiece::BuriedTreasure { chest } => buried_treasure(cx, *bbox, chest, rng, zone),
             CodedPiece::Template(tp) => crate::structure_templ::place(cx, sg, tp, rng, zone, reference),
             CodedPiece::Scattered(sp) => crate::structure_scattered::place(cx, sg, sp, rng, zone),
             CodedPiece::Stronghold(sp) => crate::structure_stronghold::place(cx, sg, sp, *bbox, rng, zone),
@@ -919,7 +929,7 @@ fn place_element(
 
 // ---------------------------------------------------------------- Buried treasure (§ 8.14)
 
-fn buried_treasure(cx: &mut Ctx, bbox: BBox, rng: &mut DecoRng, zone: BBox) {
+fn buried_treasure(cx: &mut Ctx, bbox: BBox, placed_at: &OnceLock<[i32; 3]>, rng: &mut DecoRng, zone: BBox) {
     let r = &mut *cx.r;
     let b = r.b;
     let (x, z) = (bbox.min[0], bbox.min[2]);
@@ -945,6 +955,8 @@ fn buried_treasure(cx: &mut Ctx, bbox: BBox, rng: &mut DecoRng, zone: BBox) {
                     r.set_p(q, st, 3);
                 }
             }
+            // A chunk is decorated once: the first position stays.
+            let _ = placed_at.set([x, y, z]);
             if zone.contains([x, y, z]) && !b.is(r.get(x, y, z), b.k.chest) {
                 let chest = crate::feature_basic::reorient_chest(r, [x, y, z], b.default_state(b.k.chest));
                 r.set(x, y, z, chest, 2);

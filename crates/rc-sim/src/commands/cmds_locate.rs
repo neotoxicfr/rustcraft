@@ -563,18 +563,8 @@ impl Server {
 
     /// Proto-chunk at the "structure starts" status (nothing else generated).
     fn structure_starts_proto(&self, g: &DimGen, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
-        use rc_proto::nbt::Nbt;
-        Nbt::Compound(vec![
-            ("DataVersion".into(), Nbt::Int(crate::chunk::DATA_VERSION)),
-            ("xPos".into(), Nbt::Int(cx)),
-            ("yPos".into(), Nbt::Int(self.dim.height.min_section())),
-            ("zPos".into(), Nbt::Int(cz)),
-            ("LastUpdate".into(), Nbt::Long(self.time)),
-            ("InhabitedTime".into(), Nbt::Long(0)),
-            ("Status".into(), Nbt::String("minecraft:structure_starts".into())),
-            ("structures".into(), g.structures_nbt(cx, cz)),
-            ("sections".into(), Nbt::List(Vec::new())),
-        ])
+        let min_section = self.dim.height.min_section();
+        crate::generation_nbt::structure_starts_proto((cx, cz), min_section, self.time, g.structures_nbt(cx, cz))
     }
 
     /// Session references rewritten into a full chunk arrived from the generator.
