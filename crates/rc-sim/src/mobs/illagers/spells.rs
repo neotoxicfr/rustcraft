@@ -305,7 +305,17 @@ impl Server {
     pub(crate) fn fang_visit(&mut self, i: usize) {
         let mut list = std::mem::take(&mut self.mobs.ill.fangs);
         if let Some(f) = list.get_mut(i).filter(|f| !f.removed) {
-            self.fang_tick(f);
+            // Local network: the fangs of another player of this world tick with them installed,
+            // their owner being "the player" (like a cloud's).
+            match self.other_owner_seat_here(f.owner) {
+                Some(seat) => {
+                    let walk_player = self.installed_seat();
+                    self.switch_installed_player(seat);
+                    self.fang_tick(f);
+                    self.switch_installed_player(walk_player);
+                }
+                None => self.fang_tick(f),
+            }
         }
         list.append(&mut self.mobs.ill.fangs);
         self.mobs.ill.fangs = list;
@@ -353,7 +363,7 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|f| f.id).collect())));
     }
 
-    /// 6 magic (indirect if the caster lives), the caster's allies and invulnerable mobs spared;
+    /// 6 magic (indirect as long as the caster is in the world, its death animation included), the caster's allies and invulnerable mobs spared;
     /// every player of the world standing in the box is hurt on its own side.
     fn fangs_damage(&mut self, f: &Fangs, bb: &rc_physics::Aabb) {
         let ids: Vec<i32> = self
@@ -372,7 +382,7 @@ impl Server {
             crate::poi::note_search_path("fangs without caster copy");
             return;
         }
-        let owner = f.owner.and_then(|u| self.mobs.get_uuid(u)).filter(|o| o.alive()).cloned();
+        let owner = f.owner.and_then(|u| self.mobs.get_uuid(u)).filter(|o| !o.removed).cloned();
         for id in ids {
             let Some(i) = self.mob_index(id) else { continue };
             let mut o = self.mobs.list.take(i).expect("mob");
@@ -398,14 +408,38 @@ impl Server {
             }
             self.mobs.list.put(i, o);
         }
+        if f.owner == Some(self.uuid) {
+            self.fangs_hurt_other_players(f, bb);
+            return;
+        }
         for seat in seats {
             self.as_player(seat, |sv| sv.fangs_hurt_installed_player(f, owner.as_ref()));
         }
     }
 
-    /// The bite on the installed player, unless it is an ally of the living caster `owner`.
+    /// The bite of the installed player's fangs on the other players of the world, its teammates
+    /// spared (friendly fire or not); on the victim's side, the installed player is the author.
+    fn fangs_hurt_other_players(&mut self, f: &Fangs, bb: &rc_physics::Aabb) {
+        for (id, pos, _) in self.other_players_in(bb) {
+            let team = |name: &str| self.cmd.scores.team_of(name).map(|t| t.name.as_str());
+            let mine = team(&self.name);
+            if mine.is_some() && self.other_player(id).is_some_and(|c| team(&c.name) == mine) {
+                continue;
+            }
+            let author = self.author_of(f.owner);
+            let kb = Some((f.pos[0] - pos[0], f.pos[2] - pos[2]));
+            let hit = self.on_other_player(id, author, |sv| {
+                sv.player_hurt_by_other_players_projectile("minecraft:indirect_magic", 6.0, kb);
+            });
+            if let Some((_, report)) = hit {
+                self.credit_author(&report);
+            }
+        }
+    }
+
+    /// The bite on the installed player, unless it is an ally of the caster `owner` still in the world.
     fn fangs_hurt_installed_player(&mut self, f: &Fangs, owner: Option<&Mob>) {
-        if !self.ent_alive(Ent::Player) || f.owner == Some(self.uuid) {
+        if !self.ent_alive(Ent::Player) {
             return;
         }
         let Some(ow) = owner else {

@@ -529,3 +529,26 @@ fn commands_reach_summoned_fangs() {
     assert!(p.s.mobs.ill.fangs.is_empty(), "fangs not killed");
     finish(p, dir);
 }
+
+/// An evoker killed right after its spell is still the caster while it falls: its allies are
+/// spared, the others hurt. Before: its fangs hurt the vindicator beside it.
+#[test]
+fn fangs_of_a_dying_evoker_spare_its_allies() {
+    let (mut p, dir) = open("m15-dying-caster");
+    cmd(&mut p, "summon minecraft:evoker 12.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    cmd(&mut p, "summon minecraft:vindicator 4.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    cmd(&mut p, "summon minecraft:cow 4.5 -60 0.6 {NoAI:1b,PersistenceRequired:1b}");
+    let evoker = the(&p, Kind::Evoker).clone();
+    p.s.create_fangs(&evoker, 4.5, 0.5, -60.0, -58.0, 0.0, 0);
+    let healths = |p: &Probe| (the(p, Kind::Vindicator).health, the(p, Kind::Cow).health);
+    let before = healths(&p);
+    game_ticks(&mut p, 7);
+    assert_eq!(healths(&p), before, "bitten too early");
+    cmd(&mut p, "kill @e[type=minecraft:evoker]");
+    game_ticks(&mut p, 1);
+    assert!(!the(&p, Kind::Evoker).alive(), "the evoker lives");
+    let after = healths(&p);
+    assert!(after.1 < before.1, "the fangs did not bite");
+    assert_eq!(after.0, before.0, "the ally is hurt");
+    finish(p, dir);
+}
