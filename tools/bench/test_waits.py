@@ -341,6 +341,9 @@ class HostedWorld(unittest.TestCase):
     SCENE = {"at": "plains", "rd": 32, "secs": 60, "from": 30, "title": True, "host": 60}
     INFO = {"scenes": {"plains": {"dim": "minecraft:overworld", "pos": [0.5, 70.0, 0.5], "rot": [0.0, 15.0]}}, "sites": {}}
 
+    def setUp(self):
+        self.measured = {"cpu_ms": 1.0, "in_game_ms": 2800.0}
+
     def launch(self, t, published, on_client=lambda: None):
         """(result, launches) of the scene in the bench folder `t`: each launch is its command, the
         variables given to it and the process."""
@@ -358,7 +361,7 @@ class HostedWorld(unittest.TestCase):
             return launches[-1][2]
 
         with mock.patch.multiple(scenes, PERF=t, seed_cache=mock.DEFAULT, exe_cache_dir=mock.DEFAULT, cache_source=mock.DEFAULT,
-                                 analyse=lambda *_: {"cpu_ms": 1.0}, wait_published=lambda *_: published), \
+                                 analyse=lambda *_: dict(self.measured), wait_published=lambda *_: published), \
                 mock.patch.object(scenes.subprocess, "Popen", popen), mock.patch.object(scenes.time, "sleep"):
             scenes.seed_cache.return_value = "cache"
             try:
@@ -374,7 +377,7 @@ class HostedWorld(unittest.TestCase):
                 self.assertIn(scenes.offline_uuid(scenes.NAME) + ".dat", players, game)
             # Both stand at the view: the joining player's file is read from the host's world.
             self.assertEqual(len(players), 2)
-        self.assertEqual(m, {"cpu_ms": 1.0})
+        self.assertEqual(m, self.measured)
         self.assertIn(f"tpublish false {scenes.LAN_PORT}", host_env["RUSTCRAFT_CMDTEST"])
         self.assertEqual((host_env["RUSTCRAFT_SOLO"], host_env["RUSTCRAFT_LAN_AUTH"]), ("perf", "0"))
         self.assertNotIn("RUSTCRAFT_SOLO", env)
@@ -382,6 +385,14 @@ class HostedWorld(unittest.TestCase):
         self.assertNotEqual(host[2], client[2])  # two player names
         self.assertNotEqual(host_env["RUSTCRAFT_GAME_DIR"], env["RUSTCRAFT_GAME_DIR"])
         self.assertTrue(host_process.killed)
+
+    def test_a_pass_whose_client_was_refused_is_left_out(self):
+        self.measured = {"cpu_ms": 1.0, "in_game_ms": float("nan")}
+        with bench_dir() as t:
+            m, launches = self.launch(t, True)
+        self.assertEqual((m, len(launches)), ({}, 2))
+        # Scenes without a host keep their pass: some never enter a world.
+        self.assertFalse(scenes.host_refused({}, self.measured))
 
     def test_nothing_is_measured_without_the_host(self):
         with bench_dir() as t:

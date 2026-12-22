@@ -58,6 +58,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -854,8 +855,9 @@ SCENES.update({
     **{f"create-world-packs-{n}": {**OFF_WORLD, "secs": 42, "from": 24, "data_packs": n, "env": {"RUSTCRAFT_MENUCLICKS": ",".join([
         "~200:m:0:0", f"~40:{TITLE_SINGLEPLAYER}", f"~40:{WORLD_LIST_FIRST}", f"~80:{WORLD_LIST_RECREATE}",
         f"~20:{CREATE_MORE_TAB}", f"~420:{CREATE_DATA_PACKS}", "quit"])}} for n in (0, 30)},
-    # "Optimize World" with the cached data erased, cancelled a second after it starts.
-    "world-optimize-cancel": {**OFF_WORLD, "secs": 45, "from": 20, "env": {"RUSTCRAFT_MENUCLICKS": ",".join([
+    # "Optimize World" with the cached data erased, cancelled a second after it starts. One thread: on
+    # all of them the model's chunks would be done before the click.
+    "world-optimize-cancel": {**OFF_WORLD, "secs": 45, "from": 20, "env": {"RUSTCRAFT_THREADS": "1", "RUSTCRAFT_MENUCLICKS": ",".join([
         "~200:m:0:0", f"~40:{TITLE_SINGLEPLAYER}", f"~40:{WORLD_LIST_FIRST}", f"~40:{WORLD_LIST_EDIT}",
         f"~20:{EDIT_OPTIMIZE}", f"~10:{OPTIMIZE_ERASE}", f"~20:{OPTIMIZE_NO_BACKUP}", f"~400:{OPTIMIZE_CANCEL}", "quit"])}},
     # Title screen with an account whose services stay silent (window from the first frames).
@@ -1538,6 +1540,12 @@ def guests_missing(sc, m):
     return max(0, min(sc["guests"], LAN_GUEST_SEATS) - m.get("guests_joined", 0))
 
 
+def host_refused(sc, m):
+    """Client of a scene with a host that never got into its world (name already held by the world's
+    owner, port taken): nothing was measured, the pass is left out."""
+    return bool(sc.get("host")) and math.isnan(m.get("in_game_ms", math.nan))
+
+
 def guest_stats(out, n):
     joined = []
     for k in range(n):
@@ -1700,6 +1708,9 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
             except OSError:
                 pass
     m = analyse(log, os.path.join(out, "images.txt"), sc["from"], sc["secs"])
+    if host_refused(sc, m):
+        print(f"  {name}: the client never got into the hosted world, pass left out")
+        return {}
     if sc.get("guests"):
         m.update(guest_stats(out, sc["guests"]))
         if missing := guests_missing(sc, m):
@@ -1989,6 +2000,8 @@ def reanalyse(label):
     for n, _, e, d in sorted(runs, key=lambda t: (t[0], t[2] or 0, t[1])):
         sc = SCENES[n]
         m = analyse(os.path.join(base, d, "client.log"), os.path.join(base, d, "images.txt"), sc["from"], sc["secs"])
+        if host_refused(sc, m):
+            continue  # left out, as by `run`
         if sc.get("guests"):
             m.update(guest_stats(os.path.join(base, d), sc["guests"]))
             if guests_missing(sc, m):
