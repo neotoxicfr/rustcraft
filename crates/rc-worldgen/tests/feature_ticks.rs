@@ -121,6 +121,17 @@ fn lake_air_ticks_and_marks_above() {
         let e = top.entry((p[0], p[2])).or_insert(p[1]);
         *e = (*e).max(p[1]);
     }
+    // The ground held no cave air: every one of them was emptied by the lake.
+    let emptied: BTreeSet<[i32; 3]> = cs
+        .iter()
+        .flat_map(|c| {
+            let cells = c.blocks.iter().enumerate().filter(|&(_, &s)| dg.blocks.is(s, cave_air));
+            cells.map(move |(i, _)| {
+                [c.cx * 16 + (i & 15) as i32, c.min_y + (i >> 8) as i32, c.cz * 16 + (i >> 4 & 15) as i32]
+            })
+        })
+        .collect();
+    assert_eq!(seen, emptied, "one tick per emptied cell");
     let marks: BTreeSet<[i32; 3]> = c.post_process.iter().copied().collect();
     for (&(x, z), &y) in &top {
         for dy in 1..=2 {
