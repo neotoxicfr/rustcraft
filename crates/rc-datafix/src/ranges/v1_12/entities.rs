@@ -2,7 +2,7 @@
 //! 1460, 1488.
 
 use crate::map::{Layouts, Schema};
-use crate::ranges::v1_21_2::json::Json;
+use crate::ranges::v1_13::rest::plain_text_to_component;
 use crate::ranges::*;
 use crate::tables::{Tables, tables};
 use crate::walk::visit;
@@ -166,32 +166,20 @@ fn complete_painting_name(entity: &mut Nbt, _: &Step<'_>) {
 
 // ---- Names ----
 
-/// A plain text as the text component it becomes, which is JSON in a text: `{"text":"..."}`.
-pub(crate) fn text_component(plain: &str) -> Nbt {
-    text(Json::Object(vec![("text".to_owned(), Json::Text(plain.to_owned()))]).write(true))
-}
-
-/// [`text_component`] of a value that is a text, in place.
-fn wrap(value: &mut Nbt) {
-    if let Nbt::String(plain) = value {
-        *value = text_component(plain);
-    }
-}
-
 /// 1458: the name of an entity becomes a text component, but for a command block minecart, whose
 /// turn comes at 1488. An empty name goes, and the entity is read again.
 fn wrap_entity_name(entity: &mut Nbt, step: &Step<'_>) -> Fixed {
-    let Some(name) = entity.get("CustomName").and_then(Nbt::as_str) else { return Ok(()) };
-    if name.is_empty() {
+    if entity.get("CustomName").and_then(Nbt::as_str) == Some("") {
         refuse_converted(Kind::Entity, entity, is_named_entity)?;
         step.write_out(Kind::Entity, entity, &[])?;
         remove(entity, "CustomName");
         step.read_again(Kind::Entity, entity, &[])?;
         return refuse_converted(Kind::Entity, entity, is_new_container);
     }
-    if text_or(entity, "id", "") != "minecraft:commandblock_minecart" {
-        let name = text_component(name);
-        set(entity, "CustomName", name);
+    if text_or(entity, "id", "") != "minecraft:commandblock_minecart"
+        && let Some(name) = field_mut(entity, "CustomName")
+    {
+        plain_text_to_component(name);
     }
     Ok(())
 }
@@ -200,7 +188,7 @@ fn wrap_entity_name(entity: &mut Nbt, step: &Step<'_>) -> Fixed {
 fn wrap_item_name(stack: &mut Nbt, _: &Step<'_>) {
     let display = field_mut(stack, "tag").and_then(|tag| field_mut(tag, "display"));
     if let Some(name) = display.and_then(|display| field_mut(display, "Name")) {
-        wrap(name);
+        plain_text_to_component(name);
     }
 }
 
@@ -240,14 +228,10 @@ fn wrap_command_block_name(block_entity: &mut Nbt, step: &Step<'_>) -> Fixed {
 /// Named or not, the block entity is read again.
 fn wrap_block_entity_name(block_entity: &mut Nbt, step: &Step<'_>) -> Fixed {
     step.write_out(Kind::BlockEntity, block_entity, &[])?;
-    match text_or(block_entity, "CustomName", "") {
-        "" => {
-            remove(block_entity, "CustomName");
-        }
-        name => {
-            let name = text_component(name);
-            set(block_entity, "CustomName", name);
-        }
+    if text_or(block_entity, "CustomName", "").is_empty() {
+        remove(block_entity, "CustomName");
+    } else if let Some(name) = field_mut(block_entity, "CustomName") {
+        plain_text_to_component(name);
     }
     step.read_again(Kind::BlockEntity, block_entity, &[])
 }
@@ -257,7 +241,7 @@ fn wrap_command_minecart_name(entity: &mut Nbt, _: &Step<'_>) {
     if text_or(entity, "id", "") == "minecraft:commandblock_minecart"
         && let Some(name) = field_mut(entity, "CustomName")
     {
-        wrap(name);
+        plain_text_to_component(name);
     }
 }
 
