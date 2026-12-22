@@ -1448,8 +1448,8 @@ impl Server {
         self.entities_in(b, living, None, true)
     }
 
-    /// Non-spectator entities whose box touches `b`: player, mobs, armor stands and mannequins,
-    /// and, unless `living`, falling blocks, TNT, items on the ground, orbs, projectiles, effect
+    /// Non-spectator entities whose box touches `b`: the players of this world, mobs, armor stands
+    /// and mannequins, and, unless `living`, falling blocks, TNT, items on the ground, orbs, projectiles, effect
     /// clouds, llama spit, minecarts and boats. `except`: mob left out; `triggers`: without those
     /// that ignore trigger blocks (bats, marker armor stands); the decorations a trigger block
     /// feels (armor stands, mannequins, and unless `living` the hung or laid ones) count then.
@@ -1460,9 +1460,13 @@ impl Server {
             max: [pos[0] + w / 2.0, pos[1] + h, pos[2] + w / 2.0],
         };
         let mut n = 0;
-        if self.game_mode != 3 && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| hit(&pb)) {
+        if self.game_mode != 3
+            && self.player_stands_here()
+            && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| hit(&pb))
+        {
             n += 1;
         }
+        n += self.other_players_in(b).len();
         n += self
             .mobs
             .list
@@ -1521,24 +1525,6 @@ impl Server {
             n += usize::from(self.carts.ticking.is_some_and(|(p, kind)| hit(&crate::minecart::bbox_of(kind, p))));
         }
         n
-    }
-
-    /// Plates under the player after an accepted movement (feet from `from` to the position).
-    pub(crate) fn player_touch_blocks(&mut self, from: [f64; 3]) {
-        let p = [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32];
-        for q in [p, below(p)] {
-            if matches!(self.view().kind(self.get(q)), Kind::Plate { .. } | Kind::WeightedPlate { .. }) {
-                self.plate_entity_inside(q, Src::Living(crate::mobs::mob::Ent::Player));
-            }
-        }
-        let (w, h, _) = self.player_dims();
-        self.tripwire_entity_inside(p, self.game_mode == 3, from, self.pos, w / 2.0, h, false);
-        // G5-F09: big dripleaf under the feet (the full pass over crossed blocks, G5-F02,
-        // calls it for all entities; a second call has no effect).
-        if self.game_mode != 3 && self.view().kind(self.get(p)) == Kind::BigDripleaf {
-            let (g, y) = (self.on_ground, self.pos[1]);
-            self.dripleaf_entity_inside(p, g, y);
-        }
     }
 
     // --- Container inventories. ---

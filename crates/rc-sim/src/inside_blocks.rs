@@ -294,8 +294,8 @@ pub(crate) fn each_cell_between(
 /// Recorded movement: start, arrival, wanted movement (axis order of the traversal).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Move {
-    from: [f64; 3],
-    to: [f64; 3],
+    pub(crate) from: [f64; 3],
+    pub(crate) to: [f64; 3],
     wanted: Option<[f64; 3]>,
 }
 
@@ -630,7 +630,7 @@ impl Server {
                     sc.step.in_fire.push(d);
                 }
                 Some(Blk::PowderSnow) => {
-                    self.powder_snow_flake(who, h.p);
+                    self.powder_snow_sticks(who, h.p);
                     sc.step.before_extinguish.push(Late::SnowMelt(h.p));
                     sc.step.freeze = true;
                     sc.step.extinguish = true;
@@ -669,7 +669,7 @@ impl Server {
         // `contact`): their effects are direct in the game, played while it walks the cells, so
         // before the deferred ones (L9-TICK; before, after them).
         match who {
-            Who::Player => self.player_contacts(),
+            Who::Player => self.player_contacts(&sc.moves),
             Who::Mob(m) => self.mob_contacts(m),
             Who::Deco(d) => self.deco_contacts(d),
             // Plates and tripwire: right after, by the item and orb ticks.
@@ -1139,10 +1139,11 @@ impl Server {
         }
     }
 
-    /// A snowflake over the powder snow at `p` crossed by a moving entity, one time in two
-    /// (world random): any entity that is not living, a living one only with its feet in powder
-    /// snow. Sent above the block, at the entity's x and z, with a small random sideways speed.
-    fn powder_snow_flake(&mut self, who: &Who, p: [i32; 3]) {
+    /// An entity in the powder snow at `p`, a living one only with its feet in powder snow: stuck
+    /// in it (its fall forgotten, its next movement slowed; items and orbs slow down in their own
+    /// physics), and a snowflake one time in two (world random) if it moves, sent above the block,
+    /// at the entity's x and z, with a small random sideways speed.
+    fn powder_snow_sticks(&mut self, who: &mut Who, p: [i32; 3]) {
         let (pos, movement, living) = match who {
             Who::Player => (self.pos, self.player_known_movement(), true),
             Who::Mob(m) => (m.pos(), self.known_movement_of(m), true),
@@ -1153,6 +1154,16 @@ impl Server {
         };
         if living && self.view().block(self.st(crate::mobs::mth::block_of(pos))) != self.bs.t.id.powder_snow {
             return;
+        }
+        let slowed = [f64::from(0.9f32), 1.5, f64::from(0.9f32)];
+        match who {
+            Who::Player => self.player_sticks(),
+            Who::Mob(m) => {
+                m.fall_distance = 0.0;
+                m.stuck = slowed;
+            }
+            Who::Deco(d) => self.deco_stick(d.index, slowed),
+            Who::Item(_) | Who::Orb(_) => {}
         }
         let moving = movement[0] != 0.0 || movement[2] != 0.0;
         if !moving || self.bs.rng.next_int_bound(2) == 0 {

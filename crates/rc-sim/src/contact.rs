@@ -455,7 +455,15 @@ impl Server {
             return;
         }
         let (half, h) = (f64::from(m.width()) / 2.0, f64::from(m.height()));
-        let (from, to) = (m.old, m.pos());
+        let to = m.pos();
+        // Steered by a player: what that player's client told (its mount is already where it put
+        // it, nothing moves during its own tick).
+        let from = if Self::player_controls(m) {
+            let k = self.known_movement_of(m);
+            [to[0] - k[0], to[1] - k[1], to[2] - k[2]]
+        } else {
+            m.old
+        };
         if contact_pal_mobs() {
             let (lo, hi) = envelope(from, to, half, h);
             if !self.contact_maybe(lo, hi, MOB_KINDS) {
@@ -465,6 +473,7 @@ impl Server {
         let cells = self.contact_cells(from, to, half, h, false);
         let mut entered = std::mem::take(&mut self.contact.entered);
         entered.clear();
+
         let ignores = m.kind == Kind::Bat;
         self.contact.ticking = Some((m.id, m.bbox(), ignores));
         for &(p, a, b) in &cells {
@@ -552,47 +561,61 @@ impl Server {
         self.contact.entered = entered;
     }
 
-    /// Blocks crossed by the player during the tick (its known movement; plates and tripwire
-    /// stay with the received movement, `player_touch_blocks`).
-    pub(crate) fn player_contacts(&mut self) {
+    /// Blocks its box crossed along the player's movements of the tick (`moves`): plates, tripwire,
+    /// big dripleaf, berry bushes, cobwebs, wither roses, each acting once per cell.
+    pub(crate) fn player_contacts(&mut self, moves: &[crate::inside_blocks::Move]) {
         if self.game_mode == 3 || self.life.vit.dead {
             return;
         }
         let (w, h, _) = self.player_dims();
-        let k = self.proj_player.known_move;
-        let to = self.pos;
-        let from = [to[0] - k[0], to[1] - k[1], to[2] - k[2]];
         let half = w / 2.0;
-        let cells = self.contact_cells(from, to, half, h, false);
         let mut entered = std::mem::take(&mut self.contact.entered);
         entered.clear();
-        for &(p, _, _) in &cells {
-            if self.life.vit.dead {
-                break;
-            }
-            let s = self.get(p);
-            let kind = self.contact_kind(s);
-            if kind == NONE || entered.contains(&p) {
-                continue;
-            }
-            match kind {
-                BERRY => {
-                    entered.push(p);
-                    self.life.vit.fall = 0.0;
-                    if self.view().get_int(s, PropKey::Age) != 0 && berry_moved([k[0], k[2]]) {
-                        self.hurt("minecraft:sweet_berry_bush", 1.0);
+        for mv in moves {
+            let cells = self.contact_cells(mv.from, mv.to, half, h, false);
+            for &(p, a, b) in &cells {
+                if self.life.vit.dead {
+                    break;
+                }
+                let s = self.get(p);
+                let kind = self.contact_kind(s);
+                if kind == NONE || entered.contains(&p) {
+                    continue;
+                }
+                match kind {
+                    PLATE => self.plate_entity_inside(p, Src::Living(Ent::Player)),
+                    TRIPWIRE => self.tripwire_entity_inside(p, false, a, b, half, h, false),
+                    DRIPLEAF => self.dripleaf_entity_inside(p, self.on_ground, self.pos[1]),
+                    BERRY => {
+                        entered.push(p);
+                        self.player_sticks();
+                        let k = self.player_known_movement();
+                        if self.view().get_int(s, PropKey::Age) != 0 && berry_moved([k[0], k[2]]) {
+                            self.hurt("minecraft:sweet_berry_bush", 1.0);
+                        }
                     }
+                    WEB => self.player_sticks(),
+                    // Even in creative.
+                    WITHER_ROSE if self.level.difficulty_id() != 0 => {
+                        entered.push(p);
+                        self.add_effect(crate::effects::Inst::new("minecraft:wither", 40, 0));
+                    }
+                    _ => {}
                 }
-                WEB => self.life.vit.fall = 0.0,
-                WITHER_ROSE if self.level.difficulty_id() != 0 && !self.abilities().invulnerable => {
-                    entered.push(p);
-                    self.give_player_effect("minecraft:wither", 40, 0);
-                }
-                _ => {}
             }
+            self.contact.cells = cells;
         }
-        self.contact.cells = cells;
         self.contact.entered = entered;
+    }
+
+    /// The player is stuck in a block (cobweb, berry bush, powder snow): its fall is forgotten,
+    /// except in creative flight, and so is the wind charge jump once its grace has elapsed. Its
+    /// client slows it down by itself.
+    pub(crate) fn player_sticks(&mut self) {
+        if !self.flying {
+            self.life.vit.fall = 0.0;
+        }
+        self.life.vit.impulse_try_reset();
     }
 
     /// Burning entity in a water or powder snow cauldron: one level less (the snow becomes
@@ -690,7 +713,7 @@ impl Server {
         let ground = self.on_ground;
         // Tick effects (periodic, every 5 ticks).
         if soul > 0 && !spectator && !self.life.vit.dead {
-            let k = self.proj_player.known_move;
+            let k = self.player_known_movement();
             let moving = (k[0] * 20.0).powi(2) + (k[2] * 20.0).powi(2) >= MIN_SPEED * MIN_SPEED;
             let due = !flying && ground && moving && on_soul && self.life.vit.age.is_multiple_of(5);
             if due {
