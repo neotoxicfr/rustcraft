@@ -11,14 +11,14 @@ use crate::screens::Screens;
 use crate::tooltips::test_fixture::{TooltipWorld, world_inputs_lock};
 
 /// Puts a menu in one of its states, whatever its state before.
-type Step = Box<dyn Fn(&TooltipWorld, &mut Container)>;
+pub(crate) type Step = Box<dyn Fn(&TooltipWorld, &mut Container)>;
 
-fn stack(world: &TooltipWorld, item: &str, count: i32) -> Option<ItemStack> {
+pub(crate) fn stack(world: &TooltipWorld, item: &str, count: i32) -> Option<ItemStack> {
     Some(ItemStack { count, ..world.stack(&format!("minecraft:{item}"), Vec::new()) })
 }
 
 /// Offers of a merchant of `level`; the second one asks for two stacks and is discounted.
-fn merchant(level: i32, show_progress: bool) -> Step {
+pub(crate) fn merchant(level: i32, show_progress: bool) -> Step {
     use rc_proto_v777::special::{MerchantOffers, Offer};
     Box::new(move |world, c| {
         let offer = |cost_a: Option<ItemStack>, cost_b, uses, special_diff| Offer {
@@ -43,7 +43,7 @@ fn merchant(level: i32, show_progress: bool) -> Step {
 }
 
 /// Costs and seed of an enchanting table; the player has `level` levels and 2 lapis lazuli.
-fn enchanting(costs: [i32; 3], seed: i32, level: i32) -> Step {
+pub(crate) fn enchanting(costs: [i32; 3], seed: i32, level: i32) -> Step {
     Box::new(move |world, c| {
         c.props[..3].copy_from_slice(&costs);
         c.props[3] = seed;
@@ -62,7 +62,7 @@ fn anvil(cost: i32, creative: bool) -> Step {
     })
 }
 
-fn beacon(levels: i32, primary: Option<&'static str>) -> Step {
+pub(crate) fn beacon(levels: i32, primary: Option<&'static str>) -> Step {
     Box::new(move |world, c| {
         let w = &mut c.extra.work;
         w.effects = world.data.registry("minecraft:mob_effect").expect("effects").entries.clone();
@@ -75,7 +75,7 @@ fn beacon(levels: i32, primary: Option<&'static str>) -> Step {
 
 /// A loom whose result carries `layers` (network bytes of `banner_patterns`), as does its banner
 /// when `full`; the first patterns are offered.
-fn loom(layers: &'static [u8], full: bool) -> Step {
+pub(crate) fn loom(layers: &'static [u8], full: bool) -> Step {
     Box::new(move |world, c| {
         let banner = |item: &str| Some(world.stack(item, vec![("minecraft:banner_patterns", layers.to_vec())]));
         c.slots[0] = if full { banner("minecraft:red_banner") } else { stack(world, "white_banner", 1) };
@@ -85,6 +85,35 @@ fn loom(layers: &'static [u8], full: bool) -> Step {
         w.patterns = vec![0, 2, 1];
         w.show_patterns = !full;
         c.props[0] = 1;
+    })
+}
+
+/// A stonecutter with `recipes` recipes for its input, the first one chosen; its bar held or not.
+pub(crate) fn stonecutter(recipes: usize, dragging: bool) -> Step {
+    Box::new(move |world, c| {
+        c.slots[0] = stack(world, "stone", 1);
+        c.props[0] = 0;
+        c.extra.work.recipes = vec![stack(world, "stone_bricks", 1); recipes];
+        c.extra.work.dragging = dragging;
+    })
+}
+
+/// The loom of [`loom`] offering `patterns` patterns; its bar held or not.
+pub(crate) fn full_loom(patterns: usize, dragging: bool) -> Step {
+    Box::new(move |world, c| {
+        loom(&[0], false)(world, c);
+        c.extra.work.patterns = vec![0; patterns];
+        c.extra.work.dragging = dragging;
+    })
+}
+
+/// An anvil holding an item or not, its name in the field.
+pub(crate) fn naming(filled: bool) -> Step {
+    Box::new(move |world, c| {
+        c.slots[0] = if filled { stack(world, "diamond_sword", 1) } else { None };
+        let mut name = crate::widgets::TextField::new(Vec::new());
+        name.set_value("Sting");
+        c.extra.work.name = Some(name);
     })
 }
 

@@ -13,7 +13,7 @@ use crate::screens::{Cached, refresh};
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
 #[cfg(test)]
-mod equivalence_tests;
+pub(crate) mod equivalence_tests;
 
 const DONE: u32 = 1;
 /// Inside of the window.

@@ -775,6 +775,11 @@ pub(crate) mod tests {
         OPENED.take()
     }
 
+    /// The confirmation of a link to `url` clicked in the chat.
+    pub(crate) fn link_confirmation(url: &str) -> Confirm {
+        Confirm::new(Kind::Link(url.to_owned()), Origin::Chat)
+    }
+
     /// A local file link opens a file (screenshot) as well as a folder (the performance profile
     /// link points to the folder of the archive), and nothing once its target is gone.
     #[test]

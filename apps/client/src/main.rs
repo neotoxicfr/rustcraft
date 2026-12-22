@@ -548,6 +548,9 @@ fn main() {
 }
 
 #[cfg(test)]
+mod tests_ecarts_m42;
+
+#[cfg(test)]
 mod tests {
     use super::{player_position_values, resolve_teleport};
     use rc_proto_v777::play::{PlayerPosition, relative};

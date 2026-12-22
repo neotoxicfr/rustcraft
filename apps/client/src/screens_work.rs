@@ -1742,7 +1742,7 @@ fn crafter_click_switches(mode: i32, occupied: bool, disabled: bool, carried: bo
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
-mod drawing_tests;
+pub(crate) mod drawing_tests;
 
 #[cfg(test)]
 mod tests {
