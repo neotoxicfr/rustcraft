@@ -9,10 +9,13 @@
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use super::super::brainy::nbt::{gpos, read_gpos};
 use super::super::jrand::JRand;
+use super::super::leash::is_leashed;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, dist2};
 use super::super::species::Kind;
+use super::super::villager::brain::GPos;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -40,7 +43,7 @@ pub fn sounds(weather: i32) -> [&'static str; 4] {
     }
 }
 
-/// Walk target (`WalkTarget`): cell, speed, sufficient Manhattan distance.
+/// Where the golem is walking: cell, speed, Manhattan distance at which it has arrived.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Walk {
     pub pos: [i32; 3],
@@ -71,11 +74,23 @@ pub enum TState {
     Interacting,
 }
 
+/// Chest the golem goes to, as it stood when chosen.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub pos: [i32; 3],
+    /// Block state when chosen.
+    pub block: u32,
+    /// Its container, right half first. Like the game, the exchange goes on with these halves
+    /// even if the other one is obstructed or broken in the meantime. `None`: broken since, it
+    /// reads empty and what goes into it is lost, whatever stands there now
+    /// (`Server::golem_chest_removed`).
+    pub halves: Vec<Option<[i32; 3]>>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Transport {
     pub run: Run,
-    /// Target: position, block name as chosen (block entity unchanged).
-    pub target: Option<([i32; 3], String)>,
+    pub target: Option<Target>,
     pub state: TState,
     /// Interaction: 0 pickup, 1 failed pickup, 2 drop-off, 3 failed drop-off.
     pub interaction: Option<u8>,
@@ -99,9 +114,11 @@ pub struct Brain {
     pub cant_reach_since: Option<i64>,
     pub panicking: bool,
     pub transport_cd: Option<i32>,
-    pub visited: Vec<[i32; 3]>,
+    /// Chests already seen and chests out of reach, each with its dimension (a golem taken
+    /// through a portal keeps them).
+    pub visited: Vec<GPos>,
     pub visited_ttl: i64,
-    pub unreachable: Vec<[i32; 3]>,
+    pub unreachable: Vec<GPos>,
     pub unreachable_ttl: i64,
     // Behaviors.
     pub panic: Run,
@@ -120,7 +137,8 @@ pub struct Brain {
     pub do_nothing: Run,
     /// Own random of the shuffled list (clock seed).
     pub shuffle: JRand,
-    /// Path kept by the walk toward the target.
+    /// Path just computed toward the target, handed over to the navigation by the start of the
+    /// walk (the path being followed is the navigation's).
     pub pending: Option<super::super::nav::Path>,
     /// Open doors to close again, last node seen and delay of the door behaviour.
     pub doors: Option<Vec<[i32; 3]>>,
@@ -194,17 +212,11 @@ pub fn load_brain(m: &mut Mob, e: &Nbt) {
     if let Some(v) = mem.get("minecraft:is_panicking").and_then(|v| v.get("value")) {
         m.golem.brain.panicking = v.as_i64().is_some_and(|b| b != 0);
     }
-    let read = |k: &str| -> (Vec<[i32; 3]>, i64) {
+    let read = |k: &str| -> (Vec<GPos>, i64) {
         let Some(slot) = mem.get(k) else { return (Vec::new(), 0) };
         let ttl = slot.get("ttl").and_then(Nbt::as_i64).unwrap_or(i64::MAX);
         let list = match slot.get("value") {
-            Some(Nbt::List(l)) => l
-                .iter()
-                .filter_map(|g| match g.get("pos") {
-                    Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-                    _ => None,
-                })
-                .collect(),
+            Some(Nbt::List(l)) => l.iter().filter_map(read_gpos).collect(),
             _ => Vec::new(),
         };
         (list, ttl)
@@ -228,16 +240,8 @@ pub fn save_brain(m: &Mob, e: &mut Nbt) {
     if b.panicking {
         mems.push(("minecraft:is_panicking".into(), Nbt::Compound(vec![("value".into(), Nbt::Byte(1))])));
     }
-    let list = |v: &[[i32; 3]], ttl: i64| {
-        let l: Vec<Nbt> = v
-            .iter()
-            .map(|p| {
-                Nbt::Compound(vec![
-                    ("dimension".into(), Nbt::String("minecraft:overworld".into())),
-                    ("pos".into(), Nbt::IntArray(p.to_vec())),
-                ])
-            })
-            .collect();
+    let list = |v: &[GPos], ttl: i64| {
+        let l: Vec<Nbt> = v.iter().map(|g| gpos(*g)).collect();
         Nbt::Compound(vec![("value".into(), Nbt::List(l)), ("ttl".into(), Nbt::Long(ttl))])
     };
     if !b.visited.is_empty() {
@@ -341,7 +345,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.mob_set_item_slot(m, 0, None);
         return Some(true);
     }
-    if item == "minecraft:shears" && m.equipment[7].as_ref().is_some_and(|i| i.id == "minecraft:poppy") {
+    let shearable = |i: &Stack| s.item_tag(&i.id, "minecraft:shearable_from_copper_golem");
+    if item == "minecraft:shears" && m.equipment[7].as_ref().is_some_and(shearable) {
         s.entity_sound(m.id, "minecraft:entity.copper_golem.shear", 7, 1.0, 1.0);
         if let Some(a) = s.mob_set_item_slot(m, 7, None) {
             s.drop_at_height(m, a, 1.5);
@@ -416,6 +421,12 @@ fn forget_memories(m: &mut Mob) {
     }
 }
 
+thread_local! {
+    /// Living entities being sorted by the sensor: one buffer for all the golems of the server's
+    /// thread, its capacity kept between sweeps; empty outside the sensor.
+    static SENSING: std::cell::RefCell<Vec<(f64, Ent)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn sensors(s: &mut Server, m: &mut Mob) {
     // Shared range of the targeting conditions, rewritten by each sensor that ticks.
     if m.golem.brain.sense_living <= 1 || m.golem.brain.sense_hurt <= 1 {
@@ -428,13 +439,14 @@ fn sensors(s: &mut Server, m: &mut Mob) {
         let f = m.follow_range();
         let bb = m.bbox();
         let area = rc_physics::Aabb { min: bb.min.map(|v| v - f), max: bb.max.map(|v| v + f) };
-        let mut list: Vec<(f64, Ent)> = s
-            .mobs
-            .list
-            .iter()
-            .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
-            .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id)))
-            .collect();
+        let mut list = SENSING.take();
+        list.extend(
+            s.mobs
+                .list
+                .iter()
+                .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
+                .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id))),
+        );
         if s.ent_alive(Ent::Player) && s.player_aabb().intersects(&area) {
             list.push((dist2(m.pos(), s.pos), Ent::Player));
         }
@@ -443,12 +455,13 @@ fn sensors(s: &mut Server, m: &mut Mob) {
         let mut nearest = std::mem::take(&mut m.golem.brain.nearest);
         visible.clear();
         nearest.clear();
-        for (_, e) in list {
+        for (_, e) in list.drain(..) {
             nearest.push(e);
             if s.targeting_ok(m, e, false, f, true, true) {
                 visible.push(e);
             }
         }
+        SENSING.set(list);
         m.golem.brain.visible = visible;
         m.golem.brain.nearest = nearest;
     }
@@ -479,6 +492,12 @@ fn duration(s: &mut Server, min: i32, max: i32) -> i64 {
     i64::from(min + s.mobs.rng.next_int_bound(max + 1 - min))
 }
 
+/// Condition of the transport, to start as well as at each of its ticks: no cooldown, no panic,
+/// no lead.
+fn can_transport(m: &Mob) -> bool {
+    m.golem.brain.transport_cd.is_none() && !m.golem.brain.panicking && !is_leashed(m)
+}
+
 fn start_behaviors(s: &mut Server, m: &mut Mob) {
     let now = s.time;
     // Priority 0: panic (core), transport (idle).
@@ -492,7 +511,7 @@ fn start_behaviors(s: &mut Server, m: &mut Mob) {
             m.nav.stop();
         }
     }
-    if !m.golem.brain.transport.run.running && m.golem.brain.transport_cd.is_none() && !m.golem.brain.panicking {
+    if !m.golem.brain.transport.run.running && can_transport(m) {
         let d = duration(s, 60, 60);
         m.golem.brain.transport.run = Run { running: true, end: now + d };
         m.nav.below_surface = true;
@@ -563,7 +582,7 @@ fn tick_behaviors(s: &mut Server, m: &mut Mob) {
     }
     // Transport (no end of duration).
     if m.golem.brain.transport.run.running {
-        if m.golem.brain.transport_cd.is_none() && !m.golem.brain.panicking {
+        if can_transport(m) {
             s.transport_tick(m);
         } else {
             s.transport_stop(m);
@@ -671,18 +690,19 @@ fn move_can_start(s: &mut Server, m: &mut Mob) -> bool {
 fn try_compute_path(s: &mut Server, m: &mut Mob, w: Walk) -> bool {
     let path = s.create_path(m, w.pos, 0);
     m.golem.brain.move_speed = w.speed;
-    m.golem.brain.move_path = path.is_some();
-    m.golem.brain.pending = path.clone();
+    let found = path.is_some();
+    let can = path.as_ref().is_some_and(|p| p.reached);
+    m.golem.brain.move_path = found;
+    m.golem.brain.pending = path;
     if reached(m, w) {
         m.golem.brain.cant_reach_since = None;
     } else {
-        let can = path.as_ref().is_some_and(|p| p.reached);
         if can {
             m.golem.brain.cant_reach_since = None;
         } else if m.golem.brain.cant_reach_since.is_none() {
             m.golem.brain.cant_reach_since = Some(s.time);
         }
-        if path.is_some() {
+        if found {
             return true;
         }
         let to = [f64::from(w.pos[0]) + 0.5, f64::from(w.pos[1]), f64::from(w.pos[2]) + 0.5];
@@ -698,7 +718,7 @@ fn try_compute_path(s: &mut Server, m: &mut Mob, w: Walk) -> bool {
 
 fn move_start(s: &mut Server, m: &mut Mob) {
     m.golem.brain.path = true;
-    let path = m.golem.brain.pending.clone();
+    let path = m.golem.brain.pending.take();
     let speed = f64::from(m.golem.brain.move_speed);
     s.move_to_path(m, path, speed);
 }
@@ -706,7 +726,6 @@ fn move_start(s: &mut Server, m: &mut Mob) {
 fn move_tick(s: &mut Server, m: &mut Mob) {
     // The behavior's path follows the navigation's.
     m.golem.brain.move_path = m.nav.path.is_some();
-    m.golem.brain.pending = m.nav.path.clone();
     let Some(w) = m.golem.brain.walk else { return };
     let Some(last) = m.golem.brain.move_last else { return };
     let d = [w.pos[0] - last[0], w.pos[1] - last[1], w.pos[2] - last[2]];
@@ -740,6 +759,9 @@ const SOUNDS_REACHED: [Option<&str>; 4] = [
     Some("minecraft:entity.copper_golem.item_drop"),
     Some("minecraft:entity.copper_golem.item_no_drop"),
 ];
+
+/// Slots of one half of a chest.
+const HALF: usize = 27;
 
 fn is_source(name: &str) -> bool {
     super::build::is_copper_chest(name)
@@ -792,41 +814,55 @@ impl Server {
         Some(if right_first { vec![p, o] } else { vec![o, p] })
     }
 
-    fn halves_items(&self, halves: &[[i32; 3]]) -> Vec<Option<Stack>> {
-        let mut out = Vec::new();
-        for h in halves {
-            out.extend(self.block_entity(*h).map_or_else(|| vec![None; 27], |b| crate::containers::read_items(b, 27)));
-        }
-        out
-    }
-
-    fn write_halves(&mut self, halves: &[[i32; 3]], items: &[Option<Stack>]) {
-        for (i, h) in halves.iter().enumerate() {
-            // Copper chests and chests: "chest" block entity (trapped: its own).
-            let be_id = if self.state_name(self.st(*h)) == "minecraft:trapped_chest" {
-                "minecraft:trapped_chest"
-            } else {
-                "minecraft:chest"
-            };
-            if let Some(be) = self.block_entity_mut(*h, be_id) {
-                crate::containers::write_items(be, &items[i * 27..(i + 1) * 27]);
+    /// The chest at `p` is gone, broken or replaced: the golems that chose it look for another
+    /// one, even if a chest stands there again; those that chose its linked half lose this one.
+    pub(crate) fn golem_chest_removed(&mut self, p: [i32; 3]) {
+        for m in self.mobs.of_kind_mut(Kind::CopperGolem) {
+            let target = &mut m.golem.brain.transport.target;
+            if target.as_ref().is_some_and(|t| t.pos == p) {
+                *target = None;
+            } else if let Some(h) = target.iter_mut().flat_map(|t| &mut t.halves).find(|h| **h == Some(p)) {
+                *h = None;
             }
         }
     }
 
-    /// Does another golem (or the player) have this chest open?
-    fn chest_in_use(&self, m: &Mob, p: [i32; 3]) -> bool {
-        let mut set = vec![p];
-        if let Some(o) = self.chest_other(p) {
-            set.push(o);
+    /// Slots of one half; empty without a block entity.
+    fn half_items(&self, h: [i32; 3]) -> Vec<Option<Stack>> {
+        self.block_entity(h).map_or_else(|| vec![None; HALF], |b| crate::containers::read_items(b, HALF))
+    }
+
+    /// Writes one half.
+    fn write_half(&mut self, h: [i32; 3], items: &[Option<Stack>]) {
+        if let Some(be) = self.be_get_mut(h) {
+            crate::containers::write_items(be, items);
         }
-        let golem = self
-            .mobs
-            .list
-            .iter()
-            .any(|o| o.id != m.id && o.golem.opened_chest.is_some_and(|c| set.contains(&c)));
-        let player = self.life.menu.as_ref().is_some_and(|mn| mn.block.is_some_and(|b| set.contains(&b)));
-        golem || player
+    }
+
+    /// Slots of the chosen chest, searched in the game's order for what the golem wants (any stack
+    /// to pick up, the item it holds to put down). Sealed loot is drawn half by half: the second
+    /// half stays sealed when the first one is enough.
+    fn search_chest(&mut self, m: &Mob, halves: &[Option<[i32; 3]>]) -> Vec<Option<Stack>> {
+        let mut items = Vec::with_capacity(halves.len() * HALF);
+        let mut found = false;
+        for h in halves {
+            let Some(h) = *h else {
+                items.resize(items.len() + HALF, None);
+                continue;
+            };
+            if !found {
+                self.unseal_for_access(h);
+            }
+            let half = self.half_items(h);
+            found |= if Self::picking(m) { half.iter().any(Option::is_some) } else { Self::has_matching(m, &half) };
+            items.extend(half);
+        }
+        items
+    }
+
+    /// Does anyone (host, guest, other golem) have this chest or its linked half open?
+    fn chest_in_use(&self, p: [i32; 3]) -> bool {
+        self.container_has_users(p) || self.chest_other(p).is_some_and(|o| self.container_has_users(o))
     }
 
     /// Bounds of the target's collision shape, inflated, against the mob's box
@@ -914,24 +950,24 @@ impl Server {
 
     pub(crate) fn transport_tick(&mut self, m: &mut Mob) {
         let updated = self.transport_update_invalid(m);
-        let Some((p, _)) = m.golem.brain.transport.target.clone() else {
+        let Some(p) = m.golem.brain.transport.target.as_ref().map(|t| t.pos) else {
             self.transport_stop(m);
             return;
         };
         if updated {
             return;
         }
-        if m.golem.brain.transport.state == TState::Queuing && !self.chest_in_use(m, p) {
+        if m.golem.brain.transport.state == TState::Queuing && !self.chest_in_use(p) {
             m.golem.brain.transport.state = TState::Travelling;
             Self::walk_towards(m, p);
         }
         if m.golem.brain.transport.state == TState::Travelling {
             let c = Self::center_pos(m);
-            if self.within_target(m, p, 3.0, c) && self.chest_in_use(m, p) {
+            if self.within_target(m, p, 3.0, c) && self.chest_in_use(p) {
                 Self::stop_in_place(m);
                 m.golem.brain.transport.state = TState::Queuing;
             } else if self.within_target(m, p, Self::interaction_range(m), c) {
-                self.start_reached(m, p);
+                self.start_reached(m);
             } else {
                 Self::walk_towards(m, p);
             }
@@ -946,9 +982,8 @@ impl Server {
         m.golem.brain.walk = Some(Walk { pos: p, speed: 1.0, close: 0 });
     }
 
-    fn start_reached(&mut self, m: &mut Mob, p: [i32; 3]) {
-        let halves = self.chest_halves(p).unwrap_or_else(|| vec![p]);
-        let items = self.halves_items(&halves);
+    fn start_reached(&mut self, m: &mut Mob) {
+        let items = self.search_chest(m, &Self::target_halves(m));
         let empty = items.iter().all(Option::is_none);
         let i = if Self::picking(m) {
             if !empty { 0 } else { 1 }
@@ -959,6 +994,11 @@ impl Server {
         };
         m.golem.brain.transport.interaction = Some(i);
         m.golem.brain.transport.state = TState::Interacting;
+    }
+
+    /// Halves of the chosen chest.
+    fn target_halves(m: &Mob) -> Vec<Option<[i32; 3]>> {
+        m.golem.brain.transport.target.as_ref().map_or_else(Vec::new, |t| t.halves.clone())
     }
 
     fn has_matching(m: &Mob, items: &[Option<Stack>]) -> bool {
@@ -996,34 +1036,34 @@ impl Server {
             }
         }
         if ticks >= 60 {
-            let halves = self.chest_halves(p).unwrap_or_else(|| vec![p]);
-            let mut items = self.halves_items(&halves);
+            let halves = Self::target_halves(m);
+            let mut items = self.search_chest(m, &halves);
             if Self::picking(m) {
-                if items.iter().any(Option::is_some) {
-                    // First non-empty stack: 16 at most.
-                    if let Some(slot) = items.iter().position(Option::is_some)
-                        && let Some(st) = &mut items[slot]
-                    {
-                        let n = st.count.min(16);
-                        let mut taken = st.clone();
-                        taken.count = n;
-                        st.count -= n;
-                        if st.count <= 0 {
-                            items[slot] = None;
-                        }
-                        // Through the equipment reaction, like the game (`unequip`, or `equip` for
-                        // a wearable stack taken).
-                        self.mob_set_item_slot(m, 0, Some(taken));
-                        m.drop_chance[0] = 2.0;
+                // First non-empty stack: 16 at most.
+                if let Some(slot) = items.iter().position(Option::is_some)
+                    && let Some(h) = halves[slot / HALF]
+                    && let Some(st) = &mut items[slot]
+                {
+                    let n = st.count.min(16);
+                    let mut taken = st.clone();
+                    taken.count = n;
+                    st.count -= n;
+                    if st.count <= 0 {
+                        items[slot] = None;
                     }
-                    self.write_halves(&halves, &items);
+                    let k = slot / HALF;
+                    self.write_half(h, &items[k * HALF..(k + 1) * HALF]);
+                    self.halves_changed(&halves);
+                    // Through the equipment reaction, like the game (`unequip`, or `equip` for
+                    // a wearable stack taken).
+                    self.mob_set_item_slot(m, 0, Some(taken));
+                    m.drop_chance[0] = 2.0;
                     Self::clear_after_found(m);
                 } else {
                     Self::stop_targeting(m);
                 }
             } else if items.iter().all(Option::is_none) || Self::has_matching(m, &items) {
-                let left = self.add_to_container(m, &mut items);
-                self.write_halves(&halves, &items);
+                let left = self.put_down(m, &halves);
                 // Through the equipment reaction, like the game: `unequip` for a stack moved whole.
                 self.mob_set_item_slot(m, 0, left);
                 if m.equipment[0].is_none() {
@@ -1036,6 +1076,34 @@ impl Server {
             }
             self.transport_on_travel(m);
         }
+    }
+
+    /// Marks the halves changed, like the game after an exchange: their comparators read again.
+    fn halves_changed(&mut self, halves: &[Option<[i32; 3]>]) {
+        for h in halves.iter().flatten() {
+            self.container_changed(*h);
+        }
+    }
+
+    /// Held stack put into the halves in order, loot still sealed in a half drawn when its slots
+    /// are reached. A half broken since takes the whole stack, lost. Returns what is left in hand.
+    fn put_down(&mut self, m: &mut Mob, halves: &[Option<[i32; 3]>]) -> Option<Stack> {
+        let mut left = m.equipment[0].clone();
+        for h in halves {
+            let Some(h) = *h else {
+                left = None;
+                break;
+            };
+            self.unseal_for_access(h);
+            let mut items = self.half_items(h);
+            left = self.add_to_container(m, &mut items);
+            self.write_half(h, &items);
+            if left.is_none() {
+                break;
+            }
+        }
+        self.halves_changed(halves);
+        left
     }
 
     /// First empty slot, or merge (the removal subtracts the available room,
@@ -1070,12 +1138,13 @@ impl Server {
         }
         Self::stop_targeting(m);
         match self.find_transport_target(m) {
-            Some((p, name)) => {
-                m.golem.brain.transport.target = Some((p, name));
+            Some(target) => {
+                let here = self.gpos_here(target.pos);
+                m.golem.brain.transport.target = Some(target);
                 self.transport_on_travel(m);
                 let b = &mut m.golem.brain;
-                if !b.visited.contains(&p) {
-                    b.visited.push(p);
+                if !b.visited.contains(&here) {
+                    b.visited.push(here);
                 }
                 if b.visited.len() > 10 {
                     Self::cooldown_no_target(m);
@@ -1089,9 +1158,11 @@ impl Server {
     }
 
     fn transport_target_valid(&mut self, m: &mut Mob) -> bool {
-        let Some((p, name)) = m.golem.brain.transport.target.clone() else { return false };
-        let now = self.state_name(self.st(p)).to_owned();
-        let ok = Self::wanted_block(m, &name) && now == name && self.block_entity(p).is_some();
+        let Some(target) = &m.golem.brain.transport.target else { return false };
+        let p = target.pos;
+        // The chest is still the chosen one: `golem_chest_removed` drops a target broken or
+        // replaced, while a copper chest that oxidises, is waxed or scraped stays the same chest.
+        let ok = Self::wanted_block(m, self.state_name(target.block)) && self.block_entity(p).is_some();
         if !ok || self.chest_blocked_at(p) {
             return false;
         }
@@ -1102,10 +1173,11 @@ impl Server {
             return true;
         }
         // Unreachable: removed from the visited, added to the unreachable.
+        let here = self.gpos_here(p);
         let b = &mut m.golem.brain;
-        b.visited.retain(|q| *q != p);
-        if !b.unreachable.contains(&p) {
-            b.unreachable.push(p);
+        b.visited.retain(|q| *q != here);
+        if !b.unreachable.contains(&here) {
+            b.unreachable.push(here);
         }
         if b.unreachable.len() > 50 {
             Self::cooldown_no_target(m);
@@ -1117,18 +1189,18 @@ impl Server {
     }
 
     fn travel_path_valid(&mut self, m: &mut Mob, p: [i32; 3]) -> bool {
-        let path = match &m.nav.path {
-            Some(path) => Some(path.clone()),
-            None => self.create_path(m, p, 0),
+        // The path being followed is read in place, whatever it leads to (like the game).
+        let (no_path, end) = match &m.nav.path {
+            Some(path) => (false, path.end()),
+            None => self.create_path(m, p, 0).map_or((true, None), |path| (false, path.end())),
         };
-        let end = path.as_ref().and_then(|pt| pt.end());
         let from = match end {
             Some(e) => [f64::from(e[0]) + 0.5, f64::from(e[1]), f64::from(e[2]) + 0.5],
             None => m.pos(),
         };
         let from = [from[0], from[1] + f64::from(m.height()) / 2.0, from[2]];
         let can = self.within_target(m, p, Self::interaction_range(m), from);
-        if path.is_none() && !can {
+        if no_path && !can {
             return true;
         }
         can && self.sees_target_side(p, from)
@@ -1149,14 +1221,14 @@ impl Server {
     }
 
     /// Closest wanted chest within ±32 / ±8, chunks within ±3.
-    fn find_transport_target(&mut self, m: &mut Mob) -> Option<([i32; 3], String)> {
+    fn find_transport_target(&mut self, m: &mut Mob) -> Option<Target> {
         let b = m.block_pos();
         let area = rc_physics::Aabb {
             min: [f64::from(b[0] - 32), f64::from(b[1] - 8), f64::from(b[2] - 32)],
             max: [f64::from(b[0] + 33), f64::from(b[1] + 9), f64::from(b[2] + 33)],
         };
         let (cx, cz) = (b[0] >> 4, b[2] >> 4);
-        let mut best: Option<([i32; 3], String)> = None;
+        let mut best: Option<Target> = None;
         let mut closest = f64::from(f32::MAX);
         for z in cz - 3..=cz + 3 {
             for x in cx - 3..=cx + 3 {
@@ -1186,11 +1258,12 @@ impl Server {
                         continue;
                     }
                     let inside = (0..3).all(|k| f64::from(p[k]) >= area.min[k] && f64::from(p[k]) < area.max[k]);
-                    if !inside || self.chest_halves(p).is_none() {
+                    if !inside {
                         continue;
                     }
-                    let name = self.state_name(self.st(p)).to_owned();
-                    if !Self::wanted_block(m, &name) {
+                    let Some(halves) = self.chest_halves(p) else { continue };
+                    let block = self.st(p);
+                    if !Self::wanted_block(m, self.state_name(block)) {
                         continue;
                     }
                     let mut connected = vec![p];
@@ -1200,13 +1273,18 @@ impl Server {
                         connected.push(o);
                     }
                     let br = &m.golem.brain;
-                    if connected.iter().any(|q| br.visited.contains(q) || br.unreachable.contains(q)) {
+                    let seen = |q: &[i32; 3]| {
+                        let q = self.gpos_here(*q);
+                        br.visited.contains(&q) || br.unreachable.contains(&q)
+                    };
+                    if connected.iter().any(seen) {
                         continue;
                     }
+                    // Like the game, only the lock of this half counts, not the other half's.
                     if self.block_entity(p).is_some_and(|be| be.get("lock").is_some()) {
                         continue;
                     }
-                    best = Some((p, name));
+                    best = Some(Target { pos: p, block, halves: halves.into_iter().map(Some).collect() });
                     closest = d;
                 }
             }
@@ -1219,7 +1297,12 @@ impl Server {
         let pos = [m.pos()[0], m.eye_y() - f64::from(0.3f32), m.pos()[2]];
         let r = &mut self.mobs.rng;
         let _ = (r.next_double(), r.next_double());
-        let v = crate::mobs::mth::normalize([to[0] - m.pos()[0], to[1] - m.pos()[1], to[2] - m.pos()[2]]).map(|c| c * f64::from(0.3f32));
+        let v = crate::mobs::mth::normalize([to[0] - m.pos()[0], to[1] - m.pos()[1], to[2] - m.pos()[2]])
+            .map(|c| c * f64::from(0.3f32));
         self.spawn_item(pos, v, item, 10);
     }
 }
+
+#[cfg(test)]
+#[path = "copper_tests.rs"]
+mod copper_tests;

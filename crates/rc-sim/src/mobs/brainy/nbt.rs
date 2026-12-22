@@ -20,11 +20,11 @@ fn unit() -> Nbt {
     Nbt::Compound(Vec::new())
 }
 
-fn gpos(g: GPos) -> Nbt {
+pub(crate) fn gpos(g: GPos) -> Nbt {
     Nbt::Compound(vec![("pos".into(), Nbt::IntArray(g.pos.to_vec())), ("dimension".into(), Nbt::String(g.dim.name()))])
 }
 
-fn read_gpos(v: &Nbt) -> Option<GPos> {
+pub(crate) fn read_gpos(v: &Nbt) -> Option<GPos> {
     let pos = match v.get("pos")? {
         Nbt::IntArray(a) if a.len() == 3 => [a[0], a[1], a[2]],
         _ => return None,
