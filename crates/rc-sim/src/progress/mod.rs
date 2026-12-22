@@ -833,16 +833,22 @@ impl Server {
         let (changed, completed) = self.prog.grant(a, c);
         if completed {
             let tree = self.prog.tree.clone();
-            self.adv_rewards(&tree.list[a].rewards);
-            if let Some(d) = &tree.list[a].display
-                && d.announce
-                && self.rule("minecraft:show_advancement_messages", true)
-            {
-                let msg = self.adv_announcement(a);
-                self.adv_broadcast(msg);
-            }
+            self.adv_completed(&tree.list[a]);
         }
         changed
+    }
+
+    /// Rewards then announcement of `adv`, just done. The advancement is lent by the caller, not
+    /// read in the player's tree: its reward function may replace that tree (`/reload`).
+    pub(crate) fn adv_completed(&mut self, adv: &Adv) {
+        self.adv_rewards(&adv.rewards);
+        if let Some(d) = &adv.display
+            && d.announce
+            && self.rule("minecraft:show_advancement_messages", true)
+        {
+            let msg = self.adv_announcement(adv, d);
+            self.adv_broadcast(msg);
+        }
     }
 
     pub(crate) fn adv_revoke(&mut self, a: usize, c: usize) -> bool {
@@ -850,35 +856,21 @@ impl Server {
     }
 
     /// Message `chat.type.advancement.<type>` (player name, decorated name of the advancement).
-    fn adv_announcement(&self, a: usize) -> rc_text::Component {
-        let kind = match self.prog.tree.list[a].display.as_ref().map_or(0, |d| d.frame) {
+    fn adv_announcement(&self, adv: &Adv, display: &Display) -> rc_text::Component {
+        let kind = match display.frame {
             1 => "challenge",
             2 => "goal",
             _ => "task",
         };
-        let name = self.adv_name(a);
         crate::commands::text::tr(
             &format!("chat.type.advancement.{kind}"),
-            vec![self.player_display_name().into(), name.into()],
+            vec![self.player_display_name().into(), decorated_name(adv).into()],
         )
     }
 
-    /// Decorated name: colored title in brackets, hover title + description.
+    /// Decorated name of advancement `a` of the player's tree.
     pub(crate) fn adv_name(&self, a: usize) -> rc_text::Component {
-        let adv = &self.prog.tree.list[a];
-        let Some(d) = &adv.display else { return crate::commands::text::lit(adv.id.clone()) };
-        let color = if d.frame == 1 { 0xAA00AA } else { 0x55FF55 };
-        let title = rc_text::from_nbt(&text_nbt(&d.title)).unwrap_or_else(|| crate::commands::text::lit(""));
-        let desc = rc_text::from_nbt(&text_nbt(&d.description)).unwrap_or_else(|| crate::commands::text::lit(""));
-        let mut tip = title.clone();
-        tip.style.color = Some(color);
-        tip.extra.push(crate::commands::text::lit("\n"));
-        tip.extra.push(desc);
-        let mut t = title;
-        crate::commands::text::hover_text(&mut t, tip);
-        let mut out = crate::commands::text::brackets(t);
-        out.style.color = Some(color);
-        out
+        decorated_name(&self.prog.tree.list[a])
     }
 
     /// Broadcast of a system message (all players).
@@ -1032,6 +1024,23 @@ impl Server {
         self.stats_tick();
         self.trig_tick();
     }
+}
+
+/// Decorated name: colored title in brackets, hover title + description.
+fn decorated_name(adv: &Adv) -> rc_text::Component {
+    let Some(d) = &adv.display else { return crate::commands::text::lit(adv.id.clone()) };
+    let color = if d.frame == 1 { 0xAA00AA } else { 0x55FF55 };
+    let title = rc_text::from_nbt(&text_nbt(&d.title)).unwrap_or_else(|| crate::commands::text::lit(""));
+    let desc = rc_text::from_nbt(&text_nbt(&d.description)).unwrap_or_else(|| crate::commands::text::lit(""));
+    let mut tip = title.clone();
+    tip.style.color = Some(color);
+    tip.extra.push(crate::commands::text::lit("\n"));
+    tip.extra.push(desc);
+    let mut t = title;
+    crate::commands::text::hover_text(&mut t, tip);
+    let mut out = crate::commands::text::brackets(t);
+    out.style.color = Some(color);
+    out
 }
 
 /// Data pack format of 26.3 (`pack.mcmeta` of `datapack create`).

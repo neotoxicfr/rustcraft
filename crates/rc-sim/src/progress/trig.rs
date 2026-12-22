@@ -2,8 +2,11 @@
 //! game event; each active criterion (advancement not done, criterion not obtained) of the type is
 //! tested ("player" condition then own conditions), the successful ones are then obtained.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
+use super::Tree;
 use super::criteria_index::INVENTORY_CHANGED;
 use super::pred::{Ctx, Dmg, Who, doubles, ints, p_distance};
 use crate::commands::ents::E;
@@ -15,6 +18,9 @@ use crate::server::Server;
 #[cfg(test)]
 #[path = "tests_trig.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_trig_packs.rs"]
+mod tests_packs;
 
 impl Server {
     /// At least one active criterion for this trigger.
@@ -31,7 +37,7 @@ impl Server {
         let tree = self.prog.tree.clone();
         let Some(list) = tree.by_trigger.get(name) else { return };
         let hits = self.passing_criteria(&tree, list.iter().copied(), test);
-        self.award_all(hits);
+        self.award_all(&tree, hits);
     }
 
     /// [`Self::trigger`] on the criteria the trigger's index keeps for an event about `id`
@@ -50,13 +56,13 @@ impl Server {
             assert_eq!(hits, full, "index of {name} for {id:?}: hits differ from the full scan");
         }
         self.prog.candidates = positions;
-        self.award_all(hits);
+        self.award_all(&tree, hits);
     }
 
     /// Active criteria among `criteria` that pass their `player` condition then `test`, in order.
     fn passing_criteria(
         &self,
-        tree: &super::Tree,
+        tree: &Tree,
         criteria: impl Iterator<Item = (usize, usize)>,
         test: &dyn Fn(&Server, &Value) -> bool,
     ) -> Vec<(usize, usize)> {
@@ -79,9 +85,33 @@ impl Server {
         hits
     }
 
-    fn award_all(&mut self, hits: Vec<(usize, usize)>) {
+    /// Obtains the criteria `hits` of `tree`. The reward function of one may replace the player's
+    /// tree (`/reload`, `/datapack disable`): the game awards the rest by the advancement's
+    /// identifier and the criterion's name, with the rewards of the advancement that was hit. One
+    /// that is gone starts a new progress, and still rewards the player when `hits` complete it.
+    fn award_all(&mut self, tree: &Arc<Tree>, hits: Vec<(usize, usize)>) {
+        let mut gone: Vec<(usize, usize)> = Vec::new();
         for (a, c) in hits {
-            self.adv_award(a, c);
+            if Arc::ptr_eq(tree, &self.prog.tree) {
+                self.adv_award(a, c);
+                continue;
+            }
+            let adv = &tree.list[a];
+            let completed = if let Some(now) = self.prog.tree.get(&adv.id) {
+                let name = &adv.criteria[c].name;
+                let same = self.prog.tree.list[now].criteria.iter().position(|x| x.name == *name);
+                same.is_some_and(|c| self.prog.grant(now, c).1)
+            } else {
+                let done = |got: &[(usize, usize)]| {
+                    !adv.req.is_empty() && adv.req.iter().all(|group| group.iter().any(|&c| got.contains(&(a, c))))
+                };
+                let was = done(&gone);
+                gone.push((a, c));
+                !was && done(&gone)
+            };
+            if completed {
+                self.adv_completed(adv);
+            }
         }
     }
 
