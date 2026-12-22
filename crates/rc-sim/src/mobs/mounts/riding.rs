@@ -148,6 +148,16 @@ pub fn camel_anchor(v: &Mob, front: bool, game_time: i64, height: f32, scale: f3
     base
 }
 
+/// Room for one more passenger on mob `v`: three on a camel, four on a happy ghast, one elsewhere.
+pub(crate) fn mount_has_room(v: &Mob) -> bool {
+    let riders = v.mount.passengers.len();
+    if is_camel(v.kind) {
+        riders <= 2
+    } else {
+        riders < super::super::recent::happy_ghast::max_passengers(v).unwrap_or(1)
+    }
+}
+
 impl Server {
     /// Attachment point of the passenger of rank `rank`, rotated.
     pub(crate) fn passenger_point(&self, v: &Mob, rank: usize, rider_animal: bool) -> [f64; 3] {
@@ -250,14 +260,7 @@ impl Server {
         {
             return false;
         }
-        let room = if is_camel(m.kind) {
-            m.mount.passengers.len() <= 2
-        } else if let Some(n) = super::super::recent::happy_ghast::max_passengers(m) {
-            m.mount.passengers.len() < n
-        } else {
-            m.mount.passengers.is_empty()
-        };
-        if !room {
+        if !mount_has_room(m) {
             return false;
         }
         if self.mobs.mounts.riding.vehicle.is_some() {
@@ -290,17 +293,8 @@ impl Server {
         if rider.mount.vehicle == Some(v.id) {
             return false;
         }
-        if !force {
-            let room = if is_camel(v.kind) {
-                v.mount.passengers.len() <= 2
-            } else if let Some(n) = super::super::recent::happy_ghast::max_passengers(v) {
-                v.mount.passengers.len() < n
-            } else {
-                v.mount.passengers.is_empty()
-            };
-            if rider.mount.boarding_cooldown > 0 || !room {
-                return false;
-            }
+        if !force && (rider.mount.boarding_cooldown > 0 || !mount_has_room(v)) {
+            return false;
         }
         rider.mount.vehicle = Some(v.id);
         v.mount.passengers.push(Passenger::Mob(rider.id));
@@ -435,7 +429,21 @@ impl Server {
     /// The player dismounts: teleported to the dismount location.
     pub(crate) fn player_stop_riding(&mut self) {
         let Some(target) = self.player_unmount() else { return };
-        self.teleport_to(target);
+        self.set_down_from_vehicle(target);
+    }
+
+    /// The installed player's own client told at once who is left on `vehicle`, which the player has
+    /// just left: a client that still believes itself seated ignores the position of the teleport
+    /// that follows. The other players learn it at the tracking pass.
+    pub(crate) fn tell_left_vehicle(&self, vehicle: i32, passengers: Vec<i32>) {
+        let _ = self.send_to_current(Event::Entity(EntityEvent::Passengers { vehicle, passengers }));
+    }
+
+    /// The installed player put at `target`, where it gets off: its client keeps its velocity (the
+    /// knockback of the hit that unseated it) and its view.
+    pub(crate) fn set_down_from_vehicle(&mut self, target: [f64; 3]) {
+        use crate::dims::rel;
+        self.send_relative_teleport(target, 0.0, 0.0, rel::DELTA | rel::ROTATION);
         self.last_good = target;
     }
 
@@ -459,6 +467,7 @@ impl Server {
                 let me = self.player_passenger();
                 v.mount.passengers.retain(|p| *p != me);
                 self.remove_mount_effects_from_old_rider(&v);
+                self.tell_left_vehicle(v.id, self.passenger_ids(&v));
                 super::super::recent::happy_ghast::on_passenger_removed(self, &mut v);
                 let t = if v.removed { self.pos } else { self.dismount_location(&v, 0.6, &poses) };
                 // `entity_dismount` event to the former mount, emitted by the player.
@@ -481,12 +490,50 @@ impl Server {
         let me = self.player_passenger();
         v.mount.passengers.retain(|p| *p != me);
         self.remove_mount_effects_from_old_rider(v);
+        self.tell_left_vehicle(v.id, self.passenger_ids(v));
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
         let poses = [(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)];
         let target = if v.removed { self.pos } else { self.dismount_location(v, 0.6, &poses) };
         self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Player));
-        self.teleport_to(target);
-        self.last_good = target;
+        self.set_down_from_vehicle(target);
+    }
+
+    /// The installed player gets off whatever carries it: a mount, a minecart or boat, a cushion;
+    /// false on foot.
+    pub(crate) fn player_leave_any_vehicle(&mut self) -> bool {
+        if self.mobs.mounts.riding.vehicle.is_some() {
+            self.player_stop_riding();
+        } else if self.pcart.vehicle.is_some() {
+            self.player_stop_riding_cart();
+        } else if self.deco.seat.is_some() {
+            self.cushion_stand_up();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Mob `m` (out of the list) gets off whatever carries it: a mob, a minecart or a boat; false
+    /// if it rides nothing.
+    pub(crate) fn mob_leave_vehicle(&mut self, m: &mut Mob) -> bool {
+        let Some(vid) = m.mount.vehicle else { return false };
+        if let Some(i) = self.mob_index(vid)
+            && let Some(mut v) = self.mobs.list.take(i)
+        {
+            self.mob_dismount_from(m, &mut v);
+            self.mobs.list.put(i, v);
+            return true;
+        }
+        let Some((i, mut c)) = self.cart_take(vid) else { return false };
+        self.cart_mob_dismount(&mut c, m);
+        self.cart_put(i, c);
+        true
+    }
+
+    /// Game event of mob `rider`, which has just boarded `v`. The riders a spawn sets on their
+    /// mount board without it, except those of the skeleton trap and of the camel husk.
+    pub(crate) fn mob_mount_event(&mut self, rider: i32, v: &Mob) {
+        self.game_event_at("minecraft:entity_mount", v.pos(), Some(Ent::Mob(rider)));
     }
 
     /// A mob dismounts from its vehicle (out of the list).
@@ -496,6 +543,8 @@ impl Server {
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
         rider.mount.vehicle = None;
         rider.mount.boarding_cooldown = 60;
+        // At the vehicle, before the rider is set down (dead or alive, as in the game).
+        self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Mob(rider.id)));
         let poses = [(rider.width(), rider.height())];
         let t = if v.removed || rider.removed { rider.pos() } else { self.dismount_location(v, rider.width(), &poses) };
         rider.set_pos(t);
@@ -503,9 +552,17 @@ impl Server {
         rider.needs_sync = true;
     }
 
-    /// All dismount.
+    /// All dismount, the last passenger first (the game's order: it shows in the order of the
+    /// dismount game events).
     pub(crate) fn eject_passengers(&mut self, v: &mut Mob) {
-        for p in v.mount.passengers.clone() {
+        let list = v.mount.passengers.iter().rev().copied().collect();
+        self.passengers_get_off(v, list);
+    }
+
+    /// The passengers `list` of `v` dismount in that order. Those of a vehicle that goes away do it
+    /// from the first to the last.
+    pub(crate) fn passengers_get_off(&mut self, v: &mut Mob, list: Vec<Passenger>) {
+        for p in list {
             match p {
                 // Each player gets off in its own state; its entry goes even when no player holds
                 // it any more.
@@ -725,7 +782,7 @@ impl Server {
     }
 
     /// Place in the mob list of the mount `rider` steers.
-    fn steered_mount_index(&self, rider: &Mob) -> Option<usize> {
+    pub(crate) fn steered_mount_index(&self, rider: &Mob) -> Option<usize> {
         let i = self.mob_index(rider.mount.vehicle?)?;
         let steered = Self::mob_controller(self.mobs.list.get(i)?) == Some(rider.id);
         steered.then_some(i)
@@ -1033,6 +1090,25 @@ impl Server {
     pub(crate) fn player_same_root(&self, m: &Mob) -> bool {
         let Some(pv) = self.player_vehicle_id() else { return false };
         self.root_of(-1, Some(pv)) == self.root_of(m.id, m.mount.vehicle)
+    }
+
+    /// Speed of mob `m` known to the server, per tick, as a spear reads it: a passenger moves at
+    /// the speed of its root vehicle, and what a player steers at the speed its client sent.
+    pub(crate) fn mob_known_speed(&self, m: &Mob) -> [f64; 3] {
+        let (mut root, mut vehicle) = (m, m.mount.vehicle);
+        for _ in 0..16 {
+            let Some(id) = vehicle else { break };
+            let Some(v) = self.mob_ref(id) else {
+                let Some(c) = self.cart_ref(id) else { break };
+                return self.pilot_of_cart(c).unwrap_or(c.known_speed);
+            };
+            (root, vehicle) = (v, v.mount.vehicle);
+        }
+        let pilot = match root.mount.passengers.first() {
+            Some(&Passenger::Player(id)) if root.alive() && Self::player_controls(root) => self.received_movement(id),
+            _ => None,
+        };
+        pilot.unwrap_or(root.pig.known_speed)
     }
 
     /// Root vehicle of the entity `id` riding `vehicle` (itself if it rides nothing).

@@ -361,9 +361,7 @@ impl Server {
     pub(crate) fn cushion_stand_up(&mut self) {
         let Some(p) = self.cushion_unseat() else { return };
         // On top of the cushion's box.
-        let target = [p[0], p[1] + 0.25, p[2]];
-        self.teleport_to(target);
-        self.last_good = target;
+        self.set_down_from_vehicle([p[0], p[1] + 0.25, p[2]]);
     }
 
     /// The player leaves their cushion without being put back: passengers emptied, standing-up
@@ -391,9 +389,15 @@ impl Server {
         self.deco.seat = None;
         self.mobs.mounts.riding.boarding_cooldown = 0; // The player's forced dismount from their vehicle resets the delay to 0
         let y = at.map_or(self.pos[1], |p| self.pos[1].max(p[1]));
-        let target = [self.pos[0], y, self.pos[2]];
-        self.teleport_to(target);
-        self.last_good = target;
+        if let Some(p) = at {
+            // Still known to the clients: told gone right after.
+            let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Passengers {
+                vehicle: id,
+                passengers: Vec::new(),
+            }));
+            self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
+        }
+        self.set_down_from_vehicle([self.pos[0], y, self.pos[2]]);
     }
 }
 

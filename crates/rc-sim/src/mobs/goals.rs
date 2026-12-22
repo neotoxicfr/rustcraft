@@ -1798,7 +1798,7 @@ impl Server {
                 m.aggressive = false;
                 *see = 0;
                 *attack_time = -1;
-                m.use_ticks = -1;
+                self.mob_stop_using(m);
             }
             Goal::Swell { target } => *target = None,
             Goal::Avoid { from, .. } => *from = None,
@@ -2128,17 +2128,21 @@ impl Server {
             m.move_ctl.strafe_fwd = if *back { -0.5 } else { 0.5 };
             m.move_ctl.strafe_right = if *cw { 0.5 } else { -0.5 };
             m.move_ctl.speed_mod = 0.25;
+            // The mount it steers turns toward the target too.
+            if let Some(v) = self.steered_mount_index(m).and_then(|i| self.mobs.list.get_mut(i)) {
+                mob_look_at_direct(v, tp, eye, 30.0, 30.0);
+            }
             mob_look_at_direct(m, tp, eye, 30.0, 30.0);
         } else {
             self.look_at(m, [tp[0], eye, tp[2]], 30.0, 30.0);
         }
         if m.use_ticks >= 0 {
             if !has && *see < -60 {
-                m.use_ticks = -1;
+                self.mob_stop_using(m);
             } else if has {
                 let pull = m.use_ticks;
                 if pull >= 20 {
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     self.shoot_arrow(m, t, bow_power(pull));
                     *attack_time = *min_interval;
                 }
@@ -2146,7 +2150,8 @@ impl Server {
         } else {
             *attack_time -= 1;
             if *attack_time <= 0 && *see >= -60 {
-                m.use_ticks = 0;
+                let bow_in_main = m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:bow");
+                self.mob_start_using(m, usize::from(!bow_in_main));
             }
         }
     }

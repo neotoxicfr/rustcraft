@@ -762,8 +762,8 @@ impl Server {
         // Like the game, a sleeper is woken before the rest of the death, conversion by a zombie
         // included: bed freed, stood up beside it.
         self.npc_wake(m);
+        self.mob_stop_using(m);
         m.dead = true;
-        m.use_ticks = -1;
         // Wolf: no longer wet or shaking off.
         (m.x.wet, m.x.shaking, m.x.shake) = (false, false, [0.0; 2]);
         self.s9_mob_died(m, ty, by); // S9: player credit
@@ -1858,10 +1858,7 @@ impl Server {
         if velocity_to_send && default_knockback {
             self.send_player_velocity();
         }
-        let dismounted = fx.dismounts && self.mobs.mounts.riding.vehicle.is_some();
-        if dismounted {
-            self.player_stop_riding();
-        }
+        let dismounted = fx.dismounts && self.player_dismount_by_item();
         if hurt && hit.fire > 0 && self.life.vit.fire < hit.fire {
             self.life.vit.fire = hit.fire;
         }

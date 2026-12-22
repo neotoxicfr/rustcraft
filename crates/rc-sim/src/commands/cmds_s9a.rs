@@ -609,8 +609,8 @@ impl Server {
             // G5-F06: minecart, forced mount.
             (_, E::Other(cid)) if self.cart_ref(cid).is_some() => match target {
                 // Another player mounts with it installed, as when it mounts in play.
-                E::OtherPlayer(_) => self.on_player(target, |sv| sv.cart_ride_forced(cid, E::Player)) == Some(true),
-                _ => self.cart_ride_forced(cid, target),
+                E::OtherPlayer(_) => self.on_player(target, |sv| sv.rides_cart(cid, E::Player)) == Some(true),
+                _ => self.rides_cart(cid, target),
             },
             // Forced mount: mobs and minecarts serve as vehicles here.
             (E::Player | E::OtherPlayer(_), E::Mob(vid)) => self.on_player(target, |sv| sv.player_rides_mob(vid)) == Some(true),
@@ -622,6 +622,18 @@ impl Server {
         }
         self.ok_with(s, |sv| tr!("commands.ride.mount.success", sv.ent_display(target), sv.ent_display(vehicle)));
         Ok(1)
+    }
+
+    /// Forced mount of the installed player or a mob on minecart or boat `cid`, with its game event:
+    /// a player put back on its saved vehicle takes the same seat without one.
+    fn rides_cart(&mut self, cid: i32, target: E) -> bool {
+        use crate::mobs::mob::Ent;
+        let mounted = self.cart_ride_forced(cid, target);
+        if mounted && let Some(at) = self.cart_ref(cid).map(|c| c.pos) {
+            let rider = if let E::Mob(id) = target { Ent::Mob(id) } else { Ent::Player };
+            self.game_event_at("minecraft:entity_mount", at, Some(rider));
+        }
+        mounted
     }
 
     /// Forced mount of the installed player on mob `vid`: false when that mob is not here. Like
@@ -639,6 +651,7 @@ impl Server {
         self.mobs.mounts.riding.last_good = veh.pos();
         self.teleport_to(seat);
         self.last_good = seat;
+        self.game_event_at("minecraft:entity_mount", veh.pos(), Some(crate::mobs::mob::Ent::Player));
         self.send_passengers(&mut veh);
         self.mobs.list.put(vi, veh);
         true
@@ -658,6 +671,7 @@ impl Server {
             None => false,
         };
         if ok {
+            self.mob_mount_event(r, &veh);
             self.send_passengers(&mut veh);
         }
         self.mobs.list.put(vi, veh);

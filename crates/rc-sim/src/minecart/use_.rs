@@ -434,6 +434,7 @@ impl Server {
         if let Some((i, mut c)) = self.cart_take(id) {
             let me = self.player_passenger();
             c.passengers.retain(|p| *p != me);
+            self.tell_left_vehicle(c.id, self.cart_passenger_ids(&c));
             self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
             self.cart_put(i, c);
         }
@@ -447,6 +448,7 @@ impl Server {
             Some((i, mut c)) => {
                 let me = self.player_passenger();
                 c.passengers.retain(|p| *p != me);
+                self.tell_left_vehicle(c.id, self.cart_passenger_ids(&c));
                 let t = self.player_dismount_point(&c);
                 self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
                 self.cart_put(i, c);
@@ -454,8 +456,7 @@ impl Server {
             }
             None => self.pos,
         };
-        self.teleport_to(target);
-        self.last_good = target;
+        self.set_down_from_vehicle(target);
     }
 
     /// Where the player gets off vehicle `c`: freed around themself when the vehicle is gone or in
@@ -536,7 +537,7 @@ impl Server {
     }
 
     /// A mob gets off the minecart.
-    fn cart_mob_dismount(&mut self, c: &mut Cart, m: &mut Mob) {
+    pub(crate) fn cart_mob_dismount(&mut self, c: &mut Cart, m: &mut Mob) {
         c.passengers.retain(|p| *p != Passenger::Mob(m.id));
         m.mount.vehicle = None;
         m.mount.boarding_cooldown = 60;
@@ -561,7 +562,13 @@ impl Server {
     /// Everyone gets off, the last passenger first (the game's order: it shows in the order of the
     /// dismount game events and of the seats freed on a two-seat boat).
     pub(crate) fn cart_eject(&mut self, c: &mut Cart) {
-        for p in c.passengers.clone().into_iter().rev() {
+        let list = c.passengers.iter().rev().copied().collect();
+        self.cart_passengers_get_off(c, list);
+    }
+
+    /// The passengers `list` of `c` get off in that order.
+    fn cart_passengers_get_off(&mut self, c: &mut Cart, list: Vec<Passenger>) {
+        for p in list {
             match p {
                 // Each player gets off in its own state; its entry goes even when no player holds
                 // it any more.
@@ -592,16 +599,17 @@ impl Server {
         }
         self.pcart.vehicle = None;
         self.mobs.mounts.riding.boarding_cooldown = 60;
+        self.tell_left_vehicle(c.id, self.cart_passenger_ids(c));
         let t = self.player_dismount_point(c);
         self.game_event_at("minecraft:entity_dismount", c.pos, Some(Ent::Player));
-        self.teleport_to(t);
-        self.last_good = t;
+        self.set_down_from_vehicle(t);
     }
 
-    /// Minecart removed: its passengers get off.
+    /// Minecart or boat removed: its passengers get off, the first one first.
     pub(crate) fn cart_release_passengers(&mut self, c: &Cart) {
         let mut c = c.clone();
-        self.cart_eject(&mut c);
+        let list = c.passengers.clone();
+        self.cart_passengers_get_off(&mut c, list);
     }
 
     /// Passengers of the minecart ticked after it, then seated.

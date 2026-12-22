@@ -239,7 +239,7 @@ pub fn pre_ai_step(s: &mut Server, m: &mut Mob) {
         m.wild.since_eaten += 1;
         if can_eat(s, m) {
             if m.wild.since_eaten > 600 {
-                eat_mouth_item(s, m);
+                s.mob_consume(m, 0);
                 m.wild.since_eaten = 0;
             } else if m.wild.since_eaten > 560 && m.rng.next_float() < 0.1 {
                 s.mob_sound(m, "minecraft:entity.fox.eat", 1.0, 1.0);
@@ -255,53 +255,6 @@ pub fn pre_ai_step(s: &mut Server, m: &mut Mob) {
         m.jumping = false;
         m.xxa = 0.0;
         m.zza = 0.0;
-    }
-}
-
-/// The end of use of a food item by the fox: sound and particles (draws from
-/// the entity random), one piece consumed, possible use remainder (bowl).
-pub(crate) fn eat_mouth_item(s: &mut Server, m: &mut Mob) {
-    let Some(st) = m.equipment[0].clone() else { return };
-    let cons = s.comp_json(&st, "minecraft:consumable");
-    // Sound (an identifier or `{sound_id}`), animation and particles read by the shared rule.
-    let rules = rc_data::Consumable::from_component(cons.as_ref().unwrap_or(&serde_json::Value::Null));
-    let (drink, particles, sound) = (rules.is_drink(), rules.particles, rules.sound);
-    let eat_volume = if m.rng.next_bool() { 0.5 } else { 1.0 };
-    let eat_pitch = 1.0 + 0.2 * (m.rng.next_float() - m.rng.next_float());
-    let drink_pitch = m.rng.next_float() * 0.1 + 0.9;
-    if particles {
-        for _ in 0..16 {
-            for _ in 0..4 {
-                let _ = m.rng.next_float();
-            }
-        }
-    }
-    let (v, p) = if drink { (0.5, drink_pitch) } else { (eat_volume, eat_pitch) };
-    s.mob_sound(m, &sound, v, p);
-    // G5-F10: consumption effects of the item (chorus fruit: teleportation with the fox's sound;
-    // potion effects…), then the `eat` or `drink` event.
-    if let Some(list) = cons.as_ref().and_then(|c| c["on_consume_effects"].as_array()) {
-        s.run_mob_consume_effects(m, list);
-    }
-    let ev = if drink { "minecraft:drink" } else { "minecraft:eat" };
-    s.game_event_at(ev, m.pos(), Some(crate::mobs::mob::Ent::Mob(m.id)));
-    let remainder = s.comp_json(&st, "minecraft:use_remainder");
-    let mut left = st;
-    left.count -= 1;
-    if left.count > 0 {
-        // The game shrinks the stack in place and writes the same stack back: no reaction.
-        m.equipment[0] = Some(left);
-        return;
-    }
-    m.equipment[0] = None;
-    let remainder = remainder.and_then(|r| {
-        let id = r["id"].as_str()?.to_owned();
-        Some(Stack { id, count: r["count"].as_i64().unwrap_or(1) as i32, components: None })
-    });
-    // The remainder (a bowl) replaces the eaten-up stack through the equipment reaction, like
-    // the game: an `unequip` vibration.
-    if remainder.is_some() {
-        s.mob_set_item_slot(m, 0, remainder);
     }
 }
 

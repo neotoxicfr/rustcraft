@@ -320,7 +320,7 @@ impl Server {
     }
 
     /// Movement received from the player piloting the boat `c` (`None`: nobody does).
-    fn pilot_of_cart(&self, c: &crate::minecart::Cart) -> Option<[f64; 3]> {
+    pub(crate) fn pilot_of_cart(&self, c: &crate::minecart::Cart) -> Option<[f64; 3]> {
         if !crate::boat::riding::player_pilots(c) {
             return None;
         }
@@ -331,7 +331,7 @@ impl Server {
     }
 
     /// Movement last received from the client of the player `id`, installed or not.
-    fn received_movement(&self, id: i32) -> Option<[f64; 3]> {
+    pub(crate) fn received_movement(&self, id: i32) -> Option<[f64; 3]> {
         if id == self.player_id {
             return Some(self.proj_player.known_move);
         }
@@ -377,15 +377,17 @@ impl Server {
     /// same), not riding with the player. Never the Ender dragon itself, whose parts are hit
     /// instead.
     pub(crate) fn spear_can_hit_mob(&self, o: &Mob) -> bool {
-        o.kind != Kind::EnderDragon
-            && o.alive()
-            && (!o.is_invulnerable() || o.is_primed())
-            && !self.player_same_root(o)
+        Self::spear_touches_mob(o) && !self.player_same_root(o)
+    }
+
+    /// The same whoever holds the spear, the vehicles left aside.
+    pub(crate) fn spear_touches_mob(o: &Mob) -> bool {
+        o.kind != Kind::EnderDragon && o.alive() && (!o.is_invulnerable() || o.is_primed())
     }
 
     /// The parts of the Ender dragon `o` along the reach (`hits`), the head first. A part is not
     /// invulnerable by itself and rides nothing: the dragon's own flags do not matter.
-    fn dragon_parts_hit(&self, o: &Mob, hits: impl Fn(&rc_physics::Aabb) -> bool) -> Vec<SpearTarget> {
+    pub(crate) fn dragon_parts_hit(&self, o: &Mob, hits: impl Fn(&rc_physics::Aabb) -> bool) -> Vec<SpearTarget> {
         let Some(d) = o.end.dragon.as_ref().filter(|_| o.kind == Kind::EnderDragon && o.alive()) else {
             return Vec::new();
         };
@@ -462,7 +464,7 @@ impl Server {
     fn spear_target_motion(&mut self, t: SpearTarget) -> [f64; 3] {
         let per_tick = match t {
             SpearTarget::Mob(id) | SpearTarget::DragonPart { dragon: id, .. } => {
-                self.mob_ref(id).map_or([0.0; 3], |o| o.pig.known_speed)
+                self.mob_ref(id).map_or([0.0; 3], |o| self.mob_known_speed(o))
             }
             // Another player in a vehicle it does not steer moves at the vehicle's speed.
             SpearTarget::OtherPlayer(id) => match self.lan_player(id) {
@@ -655,17 +657,18 @@ impl Server {
         }
     }
 
-    /// A stab takes mob `m` off its mob vehicle unless its kind resists it; true if it did.
-    fn dismount_by_item(&mut self, m: &mut Mob) -> bool {
-        let Some(vid) = m.mount.vehicle else { return false };
-        if self.entity_in(m.kind, &[CANNOT_BE_DISMOUNTED.to_owned()]) {
-            return false;
-        }
-        let Some(i) = self.mob_index(vid) else { return false };
-        let Some(mut v) = self.mobs.list.take(i) else { return false };
-        self.mob_dismount_from(m, &mut v);
-        self.mobs.list.put(i, v);
-        true
+    /// A stab takes mob `m` off its vehicle (a mob, a minecart, a boat) unless its kind resists it;
+    /// true if it did.
+    pub(crate) fn dismount_by_item(&mut self, m: &mut Mob) -> bool {
+        m.mount.vehicle.is_some()
+            && !self.entity_in(m.kind, &[CANNOT_BE_DISMOUNTED.to_owned()])
+            && self.mob_leave_vehicle(m)
+    }
+
+    /// The same for the installed player.
+    pub(crate) fn player_dismount_by_item(&mut self) -> bool {
+        !self.entity_type_in("minecraft:player", CANNOT_BE_DISMOUNTED.trim_start_matches('#'))
+            && self.player_leave_any_vehicle()
     }
 
     /// The main-hand swing of a stab, shown to the players who see the current player (its own

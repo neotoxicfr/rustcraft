@@ -106,7 +106,7 @@ pub struct Vitals {
 
 /// A consumption of `seconds` with `left` ticks left makes its sound this tick: every 4 ticks,
 /// once more than 21.875 % of its duration has passed.
-fn consume_sound_due(seconds: f32, left: i32) -> bool {
+pub(crate) fn consume_sound_due(seconds: f32, left: i32) -> bool {
     let total = (seconds * 20.0) as i32;
     let wait = (total as f32 * 0.218_75) as i32;
     total - left > wait && left % 4 == 0
@@ -1286,6 +1286,7 @@ impl Server {
             if self.life.vit.death_time == REMOVED_AFTER_DEATH_TICKS {
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 60 }));
                 self.player_removed_effects();
+                self.player_remove_vehicle(); // while its client still knows the vehicle
                 self.player_leaves_the_world();
                 self.update_sleeping_list(); // no longer one of the world's players
             }
@@ -1727,6 +1728,7 @@ impl Server {
         // ticks); done already if it was at 20 ticks.
         if !self.life.vit.removed_after_death() {
             self.player_removed_effects();
+            self.player_remove_vehicle(); // while its client still knows the vehicle
             self.player_leaves_the_world();
         }
         // The respawned player is new: it no longer rides anything.

@@ -232,8 +232,6 @@ pub struct Npc {
     pub despawn_delay: i32,
     pub wander: Option<[i32; 3]>,
     pub home: Option<([i32; 3], i32)>,
-    /// "Drink" goal in progress (item in hand, ticks left).
-    pub drinking: i32,
 }
 
 /// World state: wandering trader spawner.
@@ -1637,16 +1635,12 @@ pub fn copy_trade(from: &Mob, to: &mut Mob) {
     }
 }
 
-/// Trader metadata: unhappiness (18), drinking (8), bed (14); the villager data (19, 20) and
+/// Trader metadata: unhappiness (18), bed (14); the villager data (19, 20) and
 /// the sleeping pose are common values.
 pub fn sync_data(m: &mut Mob) {
     let Some(n) = &m.npc else { return };
     let (unhappy, sleeping) = (n.unhappy, n.sleeping);
     m.set(18, Meta::Int(unhappy));
-    if m.kind == Kind::WanderingTrader {
-        let drinking = m.npc.as_ref().is_some_and(|n| n.drinking > 0);
-        m.set(8, Meta::Byte(i8::from(drinking)));
-    }
     m.set(14, Meta::BlockPos(sleeping));
 }
 
