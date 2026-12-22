@@ -1074,6 +1074,10 @@ fn unsecure_due(seen: &mut bool, enforces_secure_chat: bool, solo: bool) -> bool
 mod jukebox_respawn_tests;
 
 #[cfg(test)]
+#[path = "world_fx/music_follow_tests.rs"]
+mod music_follow_tests;
+
+#[cfg(test)]
 mod tests {
     use super::{MusicToast, SERVER_COUNT_MAX, asks_below, charge_volume, charges_on_face, unsecure_due};
 

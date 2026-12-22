@@ -12,9 +12,9 @@ use crate::world_sounds::WorldSounds;
 
 const JUKEBOX: [i32; 3] = [3, 64, -5];
 
-/// Engine with no output, on one synthetic sound in `target/test-audio-client/<name>`, where the
-/// song of a jukebox at [`JUKEBOX`] plays.
-fn playing(name: &str) -> (Audio, WorldFx, SoundHandle) {
+/// Engine with no output, on one synthetic sound (`minecraft:song`) in
+/// `target/test-audio-client/<name>`.
+pub(super) fn engine(name: &str) -> AudioEngine {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-audio-client").join(name);
     let sounds = dir.join("assets/minecraft/sounds/test");
     std::fs::create_dir_all(&sounds).unwrap();
@@ -22,7 +22,12 @@ fn playing(name: &str) -> (Audio, WorldFx, SoundHandle) {
     std::fs::write(dir.join("assets/minecraft/sounds.json"), r#"{"song": {"sounds": ["test/song"]}}"#).unwrap();
     let assets = Arc::new(Assets::new(vec![rc_assets::Source::dir(&dir)]));
     let table = SoundTable::load(&[&*assets]);
-    let mut engine = AudioEngine::headless(assets, table, 48_000).0;
+    AudioEngine::headless(assets, table, 48_000).0
+}
+
+/// Engine where the song of a jukebox at [`JUKEBOX`] plays.
+fn playing(name: &str) -> (Audio, WorldFx, SoundHandle) {
+    let mut engine = engine(name);
     let at = JUKEBOX.map(|v| f64::from(v) + 0.5);
     let song = engine.play_request(SoundRequest::new("minecraft:song", Category::Record).at(at).volume(4.0)).unwrap();
     let mut fx = WorldFx::default();
