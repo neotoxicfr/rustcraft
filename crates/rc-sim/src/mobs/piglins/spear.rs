@@ -287,7 +287,7 @@ impl Server {
         let factor = f64::from(0.2f32);
         let base = m.attrs.attack.base;
         let mut affected = false;
-        let mut hits = std::mem::take(&mut m.pig.spear_hits);
+        let mut hits = std::mem::take(&mut self.mobs.pig.spear_hits);
         self.spear_hits(m, &mut hits);
         for &e in &hits {
             let recent = m.pig.stabbed.iter().any(|&(o, t)| o == e && self.time - t < 10);
@@ -306,7 +306,7 @@ impl Server {
             }
         }
         hits.clear();
-        m.pig.spear_hits = hits;
+        self.mobs.pig.spear_hits = hits;
         if affected {
             self.mob_event(m, 2);
         }

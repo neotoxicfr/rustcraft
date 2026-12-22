@@ -205,11 +205,6 @@ pub struct Pig {
     pub last_known: Option<[f64; 3]>,
     pub known_speed: [f64; 3],
     pub stabbed: Vec<(Ent, i64)>,
-    /// Spear: entities touched by the tip this tick (buffer kept between ticks).
-    pub spear_hits: Vec<Ent>,
-    /// Hoglin: the repellent its brain remembers, copied while the brain is out of the mob for
-    /// its tick (the walk values its position searches read then).
-    pub repellent_in_tick: Option<[i32; 3]>,
 }
 
 pub fn define_data(m: &mut Mob) {
@@ -521,10 +516,10 @@ pub fn walk_target_value(s: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> {
     if m.kind != Kind::Hoglin {
         return None;
     }
-    // During the brain's tick the brain is out of the mob: its copy of the repellent is read.
+    // During the brain's tick the brain is out of the mob: the world's copy of the repellent is read.
     let repellent = match m.bm.brain.as_ref() {
         Some(b) => b.mem.pig.nearest_repellent.get(),
-        None => m.pig.repellent_in_tick,
+        None => s.mobs.pig.ticking_repellent.and_then(|(id, r)| (id == m.id).then_some(r)),
     };
     let near = repellent.is_some_and(|r| {
         let d = [f64::from(r[0] - p[0]), f64::from(r[1] - p[1]), f64::from(r[2] - p[2])];
@@ -657,7 +652,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
     }
     let Some(mut b) = m.bm.brain.take() else { return };
     // The hoglin's sensor refreshes this copy when it runs ([`walk_target_value`]).
-    m.pig.repellent_in_tick = b.mem.pig.nearest_repellent.get();
+    s.mobs.pig.ticking_repellent = b.mem.pig.nearest_repellent.get().map(|r| (m.id, r));
     s.bz_brain_tick(m, &mut b);
     match m.kind {
         Kind::Piglin => s.piglin_update_activity(m, &mut b),
@@ -689,16 +684,23 @@ pub fn post_tick(_s: &mut Server, m: &mut Mob) {
     }
 }
 
-/// World state of the family: range of the targeting conditions shared by all the
-/// game's sensors (static: the last mob whose sensor ticked sets it).
+/// World state of the family.
 #[derive(Debug, Clone)]
 pub struct PigWorld {
+    /// Range of the targeting conditions shared by all the game's sensors (static: the last mob
+    /// whose sensor ticked sets it).
     pub sensor_range: f64,
+    /// The mob whose brain is ticking and the repellent that brain remembers: the brain is out
+    /// of the mob then, and the walk values of its position searches still need it. One for the
+    /// world, so that the other mobs do not carry it.
+    pub ticking_repellent: Option<(i32, [i32; 3])>,
+    /// Entities touched by the tip of the spear being used (buffer kept between uses).
+    pub spear_hits: Vec<Ent>,
 }
 
 impl Default for PigWorld {
     fn default() -> PigWorld {
-        PigWorld { sensor_range: 16.0 }
+        PigWorld { sensor_range: 16.0, ticking_repellent: None, spear_hits: Vec::new() }
     }
 }
 
