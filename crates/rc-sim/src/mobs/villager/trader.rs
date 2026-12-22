@@ -176,29 +176,24 @@ impl Server {
                 } else {
                     let bb = m.bbox();
                     let mut best: Option<(f64, Ent)> = None;
-                    let ids: Vec<(i32, [f64; 3])> = self
-                        .mobs
-                        .list
-                        .iter()
-                        .filter(|o| {
-                            o.id != m.id
-                                && o.alive()
-                                && o.pos()[0] > bb.min[0] - d - 0.5
-                                && o.pos()[0] < bb.max[0] + d + 0.5
-                                && o.pos()[1] + f64::from(o.height()) > bb.min[1] - 3.0
-                                && o.pos()[1] < bb.max[1] + 3.0
-                                && o.pos()[2] > bb.min[2] - d - 0.5
-                                && o.pos()[2] < bb.max[2] + d + 0.5
-                        })
-                        .map(|o| (o.id, o.pos()))
-                        .collect();
+                    let id = m.id;
+                    let near = self.mobs.list.iter().filter(|o| {
+                        o.id != id
+                            && o.alive()
+                            && o.pos()[0] > bb.min[0] - d - 0.5
+                            && o.pos()[0] < bb.max[0] + d + 0.5
+                            && o.pos()[1] + f64::from(o.height()) > bb.min[1] - 3.0
+                            && o.pos()[1] < bb.max[1] + 3.0
+                            && o.pos()[2] > bb.min[2] - d - 0.5
+                            && o.pos()[2] < bb.max[2] + d + 0.5
+                    });
                     let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-                    for (id, p) in ids {
-                        let e = Ent::Mob(id);
+                    for o in near {
+                        let e = Ent::Mob(o.id);
                         if !self.targeting_ok(m, e, false, d, true, true) {
                             continue;
                         }
-                        let dd = super::brain::dist2(eye, p);
+                        let dd = super::brain::dist2(eye, o.pos());
                         if best.is_none_or(|b| dd < b.0) {
                             best = Some((dd, e));
                         }
