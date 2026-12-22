@@ -350,6 +350,14 @@ impl Server {
         src: Option<[f64; 3]>,
         dir: Option<(f64, f64)>,
     ) -> bool {
+        // F03: a sulfur cube carrying a block answers before any immunity (primed or not, a hit
+        // throws it).
+        if m.kind == Kind::SulfurCube
+            && !m.removed
+            && let Some(r) = self.sulfur_hurt(m, ty, amount, by, src)
+        {
+            return r;
+        }
         // `Invulnerable` flag or temporary invulnerability: only `bypasses_invulnerability` and a
         // creative player get through (not through a ghast's: the game's ghast has its own rule).
         if m.is_invulnerable()
@@ -412,7 +420,7 @@ impl Server {
         if m.kind == Kind::Silverfish && (by.is_some() || self.dmg_tag(ty, "minecraft:always_triggers_silverfish")) {
             super::pests::notify_hurt(m);
         }
-        // F03: magma insensitive to fire; full sulfur cube (immunities, priming).
+        // F03: magma insensitive to fire.
         // F07: fire resistance effect (witch's potion).
         // F12: the big ball returned by the player overrides the ghast's insensitivity.
         if (m.kind.info().fire_immune || m.x.effects.iter().any(|e| e.id == "minecraft:fire_resistance"))
@@ -424,11 +432,6 @@ impl Server {
         // S7: fire resistance.
         if self.dmg_tag(ty, "minecraft:is_fire") && m.x.effects.iter().any(|e| e.id == "minecraft:fire_resistance") {
             return false;
-        }
-        if m.kind == Kind::SulfurCube
-            && let Some(r) = self.sulfur_hurt(m, ty, amount, by, src)
-        {
-            return r;
         }
         if (ty == "minecraft:in_wall" || ty == "minecraft:cramming") && m.no_ai {
             // Mobs without AI stay sensitive like the others.

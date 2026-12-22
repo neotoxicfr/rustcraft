@@ -290,10 +290,14 @@ impl Server {
         self.unsteered_vehicle().map_or(self.proj_player.known_move, |v| v.pig.known_speed)
     }
 
-    /// A mob the spear can hit: alive, not invulnerable, not riding with the player. Never the
-    /// Ender dragon itself, whose parts are hit instead.
-    fn spear_can_hit_mob(&self, o: &Mob) -> bool {
-        o.kind != Kind::EnderDragon && o.alive() && !o.is_invulnerable() && !self.player_same_root(o)
+    /// A mob the spear can hit: alive, not invulnerable (a primed sulfur cube is hit all the
+    /// same), not riding with the player. Never the Ender dragon itself, whose parts are hit
+    /// instead.
+    pub(crate) fn spear_can_hit_mob(&self, o: &Mob) -> bool {
+        o.kind != Kind::EnderDragon
+            && o.alive()
+            && (!o.is_invulnerable() || o.is_primed())
+            && !self.player_same_root(o)
     }
 
     /// The parts of the Ender dragon `o` along the reach (`hits`), the head first. A part is not
