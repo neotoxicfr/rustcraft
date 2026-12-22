@@ -89,6 +89,7 @@ mod tests {
             surface: &|_, _| 0,
             players: &[],
             named: &[],
+            living: &|_| None,
             game_time: 0,
             min_y: -64,
         };
