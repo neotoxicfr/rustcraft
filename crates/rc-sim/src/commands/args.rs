@@ -216,13 +216,31 @@ fn split_block(text: &str) -> (String, Vec<(String, String)>, Option<Nbt>, bool)
     let name = id(&chars[st..i].iter().collect::<String>());
     let mut props = Vec::new();
     if chars.get(i) == Some(&'[') {
-        let end = chars[i..].iter().position(|&c| c == ']').map_or(chars.len(), |p| i + p);
-        let inner: String = chars[i + 1..end].iter().collect();
-        for kv in inner.split(',') {
-            if let Some((k, v)) = kv.split_once('=') {
-                props.push((k.trim().to_owned(), v.trim().to_owned()));
+        // Names and values read as the command reader reads them: quoted (`"axis"="x"`, escapes
+        // included) or not, the quotes never part of them.
+        let mut r = rc_commands::reader::Reader::new(&chars, i + 1);
+        loop {
+            r.skip_whitespace();
+            if !r.can_read() || r.peek() == ']' {
+                break;
             }
+            let Ok(k) = r.read_string() else { break };
+            r.skip_whitespace();
+            if !r.next_is('=') {
+                break;
+            }
+            r.skip();
+            r.skip_whitespace();
+            let Ok(v) = r.read_string() else { break };
+            props.push((k, v));
+            r.skip_whitespace();
+            if !r.next_is(',') {
+                break;
+            }
+            r.skip();
         }
+        // Past the closing bracket (a text the reader refused: past the next one).
+        let end = chars[r.cursor..].iter().position(|&c| c == ']').map_or(chars.len(), |p| r.cursor + p);
         i = (end + 1).min(chars.len());
     }
     let nbt = if chars.get(i) == Some(&'{') { snbt::parse_at(&chars, &mut i).ok() } else { None };
@@ -424,10 +442,15 @@ impl Server {
         self.item_pred_test(&super::itempred::ItemPred::parse(text), s)
     }
 
-    /// Entities of an `entity` argument; error "no entity found".
+    /// Entities of an `entity` argument; error "no entity found". `players`: an argument that
+    /// takes players only keeps the players found (`@s` naming a mob, a mob's UUID: none), and
+    /// fails when none is left, like the game's.
     pub fn arg_entities(&mut self, src: &Src, text: &str, players: bool) -> Result<Vec<E>, Fail> {
         let Some(sel) = super::select::parse(text) else { return Err(Fail(tr!("argument.entity.invalid"))) };
-        let found = self.select(&sel, src);
+        let mut found = self.select(&sel, src);
+        if players {
+            found.retain(|e| e.is_player());
+        }
         if found.is_empty() {
             return Err(Fail(if players {
                 tr!("argument.entity.notfound.player")
@@ -512,25 +535,14 @@ impl Server {
         let mut i = 0;
         while i < chars.len() {
             if chars[i] == '@' && matches!(chars.get(i + 1), Some('p' | 'a' | 'r' | 's' | 'e' | 'n')) {
-                // End of the selector: optional options in brackets.
-                let mut j = i + 2;
-                if chars.get(j) == Some(&'[') {
-                    let mut depth = 0;
-                    while j < chars.len() {
-                        match chars[j] {
-                            '[' | '{' => depth += 1,
-                            ']' | '}' => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    j += 1;
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
-                        j += 1;
-                    }
+                // End of the selector where the selector reader stops, as the game's message
+                // reads it: a bracket inside a quoted option value (`name="A[B"`) is text.
+                let mut r = rc_commands::reader::Reader::new(&chars, i);
+                if rc_commands::selector::SelParser::new(&mut r, true, &self.cmd.data).parse().is_err() {
+                    i += 1;
+                    continue;
                 }
+                let j = r.cursor;
                 if i > lit_start {
                     out.push(Component::text(chars[lit_start..i].iter().collect::<String>()));
                 }
@@ -848,4 +860,25 @@ mod tests {
         assert!(!tag);
         assert!((msin(std::f64::consts::FRAC_PI_2) - 1.0).abs() < 1e-6);
     }
+
+    /// Property names and values read as the command reader reads them: quoted or not, escapes
+    /// included, the quotes never part of them, a quoted bracket no end of the list. Before: the
+    /// quotes were kept (`"axis"`), which named no property.
+    #[test]
+    fn block_properties_are_read_quoted_or_not() {
+        let props = |text: &str| split_block(text).1;
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        assert_eq!(props("oak_log[\"axis\"=x]"), vec![pair("axis", "x")]);
+        assert_eq!(props("oak_log['axis'='x']"), vec![pair("axis", "x")]);
+        assert_eq!(props("oak_stairs[ facing = east , \"half\"=top ]"), vec![pair("facing", "east"), pair("half", "top")]);
+        let (name, p, nbt, tag) = split_block("#minecraft:logs[\"a]b\"=\"c\\\"d\"]{x:1}");
+        assert_eq!((name.as_str(), tag), ("minecraft:logs", true));
+        assert_eq!(p, vec![pair("a]b", "c\"d")]);
+        assert!(nbt.is_some(), "the data after the list");
+        assert!(props("stone[]").is_empty());
+    }
 }
+
+#[cfg(test)]
+#[path = "player_argument_tests.rs"]
+mod player_argument_tests;
