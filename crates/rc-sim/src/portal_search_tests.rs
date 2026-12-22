@@ -1,16 +1,23 @@
 //! Where a portal leads: the chunks a Nether portal search read from disk are not read again, the
-//! portal chosen is the one the whole read chose, ties go to the game's first.
+//! portal chosen is the one the whole read chose, ties go to the game's first; an End gateway's exit
+//! is looked for several chunks at a time, on whole chunks, and a known exit is loaded before the
+//! arrival is worked out.
 
 use std::path::{Path, PathBuf};
 
 use crate::blocks::{P, flag};
-use crate::dims::{NETHER, OVERWORLD};
+use crate::dims::{END, NETHER, OVERWORLD, TicketSpot, Transition};
 use crate::newworld::{NewWorld, Preset};
 use crate::portal_tests::open_world;
 use crate::server::Server;
 
 /// A new world in a folder of its own, flat for the searches (nothing to generate but layers).
 fn new_world(tag: &str, seed: i64, preset: Preset) -> Option<(Server, PathBuf)> {
+    new_world_with(tag, seed, preset, |_| ())
+}
+
+/// `new_world`, its settings changed by `settings` before it opens.
+fn new_world_with(tag: &str, seed: i64, preset: Preset, settings: impl FnOnce(&Path)) -> Option<(Server, PathBuf)> {
     let data = std::sync::Arc::new(rc_testdata::version_data()?);
     crate::registries::client_jar(&data)?;
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-portals-{tag}-{}", std::process::id())));
@@ -18,6 +25,7 @@ fn new_world(tag: &str, seed: i64, preset: Preset) -> Option<(Server, PathBuf)> 
     w.seed = seed;
     w.preset = preset;
     crate::newworld::create_world(&dir, &data, &w).expect("creation");
+    settings(&dir);
     Some((open_world(&dir, data), dir))
 }
 
@@ -126,4 +134,122 @@ fn portals_at_the_same_distance_go_to_the_first_row_of_chunks() {
     assert_eq!(s.find_closest_portal(EXIT, false), Some([1000, 70, 980]), "in memory");
     let mut s = reopen(s, &dir);
     assert_eq!(s.find_closest_portal(EXIT, false), Some([1000, 70, 980]), "from disk");
+}
+
+/// A world whose End is made of flat `layers` alone.
+fn flat_end(tag: &str, seed: i64, layers: &str) -> Option<(Server, PathBuf)> {
+    let generator = format!(
+        r#"{{"type":"minecraft:flat","settings":{{"biome":"minecraft:the_end","layers":[{layers}],"structure_overrides":[]}}}}"#
+    );
+    let generator = crate::recipes::json_to_nbt(&serde_json::from_str(&generator).expect("generator"));
+    new_world_with(tag, seed, Preset::Flat, |dir| {
+        let settings = dir.join("data").join("minecraft").join("world_gen_settings.dat");
+        crate::dimension_height_tests::edit_dat(&settings, |root| {
+            let end = ["data", "dimensions", END]
+                .iter()
+                .try_fold(root, |at, key| crate::nbtio::get_mut(at, key))
+                .expect("End of the settings");
+            crate::nbtio::set(end, "generator", generator);
+        });
+    })
+}
+
+/// A gateway at `at` without a known exit, or towards `exit`.
+fn write_gateway(s: &mut Server, at: P, exit: Option<P>) {
+    s.load_now(&[(at[0] >> 4, at[2] >> 4)]);
+    let gateway = s.default_state("minecraft:end_gateway");
+    s.set_block(at, gateway, flag::ALL);
+    if let Some(e) = exit {
+        let be = s.be_get_mut(at).expect("gateway block entity");
+        crate::nbtio::set(be, "exit_portal", rc_proto::nbt::Nbt::IntArray(e.to_vec()));
+    }
+}
+
+fn exit_of(s: &Server, at: P) -> P {
+    match s.be_get(at).and_then(|be| be.get("exit_portal")) {
+        Some(rc_proto::nbt::Nbt::IntArray(e)) => [e[0], e[1], e[2]],
+        other => panic!("exit of the gateway at {at:?}: {other:?}"),
+    }
+}
+
+fn batches(s: &mut Server) -> u64 {
+    s.poll_gen();
+    s.generator.as_ref().expect("generator").seen
+}
+
+const GATEWAY: P = [96, 75, 0];
+
+/// Without any island on its line, a gateway makes its own: whole, over the four chunks that meet
+/// at its centre, two of which the search never visited. The exit is the first of its highest
+/// blocks, found in all of them, ten blocks up. The seventeen chunks of the line come in a few
+/// batches instead of one each.
+#[test]
+fn a_gateway_over_the_void_makes_a_whole_island_in_a_few_batches() {
+    let Some((mut s, _dir)) = flat_end("island", 8, "") else { return };
+    s.in_world(END, |s| {
+        write_gateway(s, GATEWAY, None);
+        let before = batches(s);
+        let t = s.gateway_destination(GATEWAY, false).expect("destination");
+        let made = batches(s) - before;
+        // Five for the line (seventeen one by one), then one around the island.
+        assert!(made <= 6, "{made} batches");
+        let centre = [1280, 75, 0];
+        let stone = s.default_state("minecraft:end_stone");
+        for x in -4i32..=4 {
+            for z in -4i32..=4 {
+                if x * x + z * z <= 25 {
+                    let p = [centre[0] + x, 75, centre[2] + z];
+                    assert_eq!(s.get(p), stone, "island cut at {p:?}");
+                }
+            }
+        }
+        let exit = exit_of(s, GATEWAY);
+        assert_eq!((exit[1], exit[2]), (85, -3), "first of the highest blocks: {exit:?}");
+        assert!((1274..=1276).contains(&exit[0]), "{exit:?}");
+        assert_eq!(exit_of(s, exit), GATEWAY, "way back");
+        assert_eq!(t.pos[1], 76.0, "on the island: {:?}", t.pos);
+    });
+}
+
+/// World reopened: the exit a gateway already knows is not in memory. The traveller lands on the
+/// highest block around it, not on the roof of the gateway there.
+#[test]
+fn a_known_exit_out_of_memory_leads_to_the_ground() {
+    let layers = r#"{"block":"minecraft:end_stone","height":60}"#;
+    let Some((mut s, _dir)) = flat_end("known", 9, layers) else { return };
+    let exit = [-400, 75, 300];
+    s.in_world(END, |s| {
+        write_gateway(s, GATEWAY, Some(exit));
+        assert!(!s.chunks.contains_key(&(exit[0] >> 4, exit[2] >> 4)));
+        let first = s.gateway_destination(GATEWAY, false).expect("destination");
+        assert_eq!(first.pos, [-404.5, 60.0, 295.5]);
+        assert_eq!(first.ticket, Some(TicketSpot::AtArrival));
+        let again = s.gateway_destination(GATEWAY, false).expect("destination");
+        assert_eq!(again.pos, first.pos);
+    });
+}
+
+/// On the End's own terrain, in several directions: the exit and the arrival are the same whether
+/// the chunks of the line come four by four or one by one.
+#[test]
+fn chunks_loaded_together_lead_to_the_same_exit() {
+    // Three of the twenty places of the ring of gateways.
+    let gateways: [P; 3] = [[96, 75, 0], [-78, 75, 56], [29, 75, -92]];
+    let exits = |together: Option<usize>| -> Option<Vec<(P, [f64; 3])>> {
+        let (mut s, _dir) = new_world(&format!("line-{}", together.is_some()), 10, Preset::Normal)?;
+        Some(s.in_world(END, |s| {
+            gateways
+                .map(|at| {
+                    write_gateway(s, at, None);
+                    let t: Option<Transition> = match together {
+                        Some(n) => s.gateway_destination_with(at, false, n),
+                        None => s.gateway_destination(at, false),
+                    };
+                    (exit_of(s, at), t.expect("destination").pos)
+                })
+                .to_vec()
+        }))
+    };
+    let (Some(one_by_one), Some(by_default)) = (exits(Some(1)), exits(None)) else { return };
+    assert_eq!(by_default, one_by_one);
 }

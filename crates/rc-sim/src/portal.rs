@@ -116,6 +116,16 @@ fn portal_search_memory_enabled() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY")
 }
 
+/// Chunks asked for together along the line of a gateway's exit search: made at once by the
+/// generation's threads, where one by one each chunk waited for the previous one. Up to three of
+/// them (per direction) lie past the one the search stops at.
+const GATEWAY_CHUNKS_TOGETHER: usize = 4;
+
+/// `RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER=0`: that line one chunk at a time.
+fn gateway_chunks_together() -> usize {
+    if rc_data::opt_switch!("RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER") { GATEWAY_CHUNKS_TOGETHER } else { 1 }
+}
+
 /// Borrowed form of a gateway cooldown key (dimension, position): hashes and compares like the
 /// owned `(String, P)`, so a lookup needs no copy of the name.
 #[derive(Hash)]
@@ -1171,46 +1181,58 @@ impl Server {
         tallest.unwrap_or(around)
     }
 
-    fn chunk_empty(&mut self, x: f64, z: f64) -> bool {
-        let c = ((x / 16.0).floor() as i32, (z / 16.0).floor() as i32);
-        self.load_now(&[c]);
+    /// The chunk at the point (x, z) `at` of a gateway's exit search holds only air. When it is still
+    /// to load, the next ones of the walk by `step` come along, `together` chunks in all.
+    fn chunk_empty(&mut self, at: [f64; 2], step: [f64; 2], together: usize) -> bool {
+        let chunk_at = |t: [f64; 2]| ((t[0] / 16.0).floor() as i32, (t[1] / 16.0).floor() as i32);
+        let c = chunk_at(at);
+        let mut list = vec![c];
+        if !self.chunks.contains_key(&c) {
+            let mut t = at;
+            for _ in 1..together {
+                t = [t[0] + step[0], t[1] + step[1]];
+                // Two steps can fall in the same chunk.
+                if !list.contains(&chunk_at(t)) {
+                    list.push(chunk_at(t));
+                }
+            }
+        }
+        self.load_now(&list);
         match self.chunks.get(&c) {
             Some(Some(ch)) => ch.sections.iter().all(|s| s.is_empty()),
             _ => true,
         }
     }
 
-    /// The search or creation of a valid teleport position (gateway without known exit).
-    fn gateway_find_or_create(&mut self, entry: P) -> P {
+    /// Walk from `t` by `step`, sixteen steps at most, to the first chunk that is empty
+    /// (`until_empty`) or that is not.
+    fn gateway_walk(&mut self, mut t: [f64; 2], step: [f64; 2], until_empty: bool, together: usize) -> [f64; 2] {
+        for steps_left in (0..=16).rev() {
+            if self.chunk_empty(t, step, together.min(steps_left + 1)) == until_empty || steps_left == 0 {
+                break;
+            }
+            t = [t[0] + step[0], t[1] + step[1]];
+        }
+        t
+    }
+
+    /// The search or creation of a valid teleport position (gateway without known exit), the chunks
+    /// of its line loaded `together` at a time.
+    fn gateway_find_or_create(&mut self, entry: P, together: usize) -> P {
         let n = crate::mobs::mth::normalize([f64::from(entry[0]), 0.0, f64::from(entry[2])]);
         let dir = [n[0], n[2]];
-        let mut t = [dir[0] * 1024.0, dir[1] * 1024.0];
-        let mut limit = 16;
-        while !self.chunk_empty(t[0], t[1]) && {
-            let go = limit > 0;
-            limit -= 1;
-            go
-        } {
-            t = [t[0] - dir[0] * 16.0, t[1] - dir[1] * 16.0];
-        }
-        let mut limit = 16;
-        while self.chunk_empty(t[0], t[1]) && {
-            let go = limit > 0;
-            limit -= 1;
-            go
-        } {
-            t = [t[0] + dir[0] * 16.0, t[1] + dir[1] * 16.0];
-        }
+        let t = [dir[0] * 1024.0, dir[1] * 1024.0];
+        let t = self.gateway_walk(t, [dir[0] * -16.0, dir[1] * -16.0], true, together);
+        let t = self.gateway_walk(t, [dir[0] * 16.0, dir[1] * 16.0], false, together);
         let c = ((t[0] / 16.0).floor() as i32, (t[1] / 16.0).floor() as i32);
         let spot = self.valid_spawn_in_chunk(c);
-        let p = match spot {
-            Some(p) => p,
-            None => {
-                let p = [(t[0] + 0.5).floor() as i32, 75, (t[1] + 0.5).floor() as i32];
-                self.place_end_island(p);
-                p
-            }
-        };
+        let p = spot.unwrap_or_else(|| [(t[0] + 0.5).floor() as i32, 75, (t[1] + 0.5).floor() as i32]);
+        // The game loads the chunk of every block it reads or places: the island and the search of
+        // the highest block reach the neighbours of `c`.
+        self.load_now(&Self::chunks_around(p, 16));
+        if spot.is_none() {
+            self.place_end_island(p);
+        }
         self.tallest_block(p, 16, true)
     }
 
@@ -1284,9 +1306,14 @@ impl Server {
 
     /// Destination through a gateway.
     pub(crate) fn gateway_destination(&mut self, entry: P, pearl: bool) -> Option<Transition> {
+        self.gateway_destination_with(entry, pearl, gateway_chunks_together())
+    }
+
+    /// `gateway_destination`, the chunks of an exit search loaded `together` at a time.
+    pub(crate) fn gateway_destination_with(&mut self, entry: P, pearl: bool, together: usize) -> Option<Transition> {
         let (mut exit, exact) = self.be_exit(entry);
         if exit.is_none() && self.dim.name == END {
-            let mut p = self.gateway_find_or_create(entry);
+            let mut p = self.gateway_find_or_create(entry, together);
             p[1] += 10;
             self.load_now(&Self::chunks_around(p, 2));
             self.place_gateway(p, entry);
@@ -1297,6 +1324,9 @@ impl Server {
         let p = if exact {
             exit
         } else {
+            // An exit known from another session is not in memory: read as air, it would leave the
+            // traveller on the roof of its gateway instead of the ground around.
+            self.load_now(&Self::chunks_around(exit, 5));
             let t = self.tallest_block([exit[0], exit[1] + 2, exit[2]], 5, false);
             [t[0], t[1] + 1, t[2]]
         };

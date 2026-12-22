@@ -422,7 +422,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   (global event 1038). Arrival at (100.5; 49; 0.5), yaw 90, 5×5 obsidian platform
   dug out (blocks broken). Portal in the End: credits the first time (event 4), then respawn
   point; items: world point. Gateways: 40-tick delay, exit created at ~1024 blocks
-  (islet if the chunk is empty), return gateway placed 10 blocks above.
+  (islet if the chunk is empty), return gateway placed 10 blocks above. The chunks around an exit
+  are loaded before its highest block is looked for, a known exit's included.
 - Respawn: remembered point looked up in ITS dimension (anchor charged where it works, bed
   where the bed rule allows it, forced point), otherwise the world point of the spawn dimension;
   anchor: glowstone charge, one charge consumed per respawn. Bed outside the overworld and

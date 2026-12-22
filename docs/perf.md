@@ -17538,6 +17538,15 @@ To be measured on the quiet bench; the only times below come from a test on the 
   measure: scene `portal-items`, `tick_max_ms` over the window of the twelve items. The first
   crossing still decodes the whole chunks; reading their palettes only is worth writing if the tick of
   the first item stands out.
+- `RUSTCRAFT_OPT_GATEWAY_CHUNKS_TOGETHER` (`=0` restores the old path): the first entry in an End gateway
+  looks for an island chunk by chunk, each waiting for its own generation batch; they now come four
+  at a time. Over the twenty gateways of six seeds: 4.0 batches on average instead of 6.3 (7 at most
+  instead of 15), 14 chunks made instead of 12, 26 ms instead of 34 (51 at most instead of 75), the
+  same exit for all 120 (`chunks_loaded_together_lead_to_the_same_exit` keeps three). Over the void:
+  6 batches instead of 18. Far from the second supposed at first: the walk is short on real terrain.
+  To measure: scene `end-gateway`, `tick_max_ms`.
+- No switch (fidelity): a gateway's exit loads the chunks around it before the arrival is worked out,
+  at most nine of them, already loaded on an ordinary crossing.
 
 ## FL-M5: what the screens outside a world no longer wait for
 
