@@ -521,19 +521,18 @@ impl World for LadderByWall {
 
 /// A mount that reaches a climbable block in the same movement that stops it against a wall
 /// climbs (vertical speed 0.2 before gravity and drag): the game reads the climbable block where
-/// the movement ended, not where it started.
+/// the movement ended, not where it started. A pig: horses never climb.
 #[test]
 fn mount_climbs_a_ladder_it_reaches_against_a_wall() {
     let t = tables_with_ladder();
     let w = LadderByWall;
-    let mut m = horse();
-    m.pos[2] = 1.9;
+    let mut m = Mount::new(Kind::Pig, [0.5, 0.0, 1.5], 0.0, 0.0, 0.9, 0.9);
     for _ in 0..2 {
         m.tick(&pilot(Controls::default()), &w, &t);
     }
     assert!(m.on_ground);
     assert_eq!(m.block_pos(), [0, 0, 1], "starts out of the ladder cell");
-    m.vel[2] = 0.5;
+    m.vel[2] = 1.2;
     m.tick(&pilot(Controls::default()), &w, &t);
     assert!(m.horizontal_collision);
     assert_eq!(m.block_pos(), [0, 0, 2], "ends in the ladder cell");
