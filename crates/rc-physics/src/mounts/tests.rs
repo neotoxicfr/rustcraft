@@ -571,3 +571,39 @@ fn mount_over_unloaded_blocks_stops_at_the_dimension_bottom() {
         assert_eq!((m.pos[1], m.vel[1]), (-10.0, 0.0), "{:?}", m.kind);
     }
 }
+
+/// Stone ground under y = 0, half blocks from x = 2 on, a stone wall from z = 2 on.
+struct StepByWall;
+
+impl World for StepByWall {
+    fn state(&self, _x: i32, y: i32, z: i32) -> Option<u32> {
+        Some(if y < 0 || (z >= 2 && y < 4) { STONE } else { AIR })
+    }
+
+    fn collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
+        if self.state(x, y, z) == Some(STONE) {
+            out.push(Aabb::UNIT);
+        } else if x >= 2 && y == 0 {
+            out.push(Aabb { min: [0.0; 3], max: [1.0, 0.5, 1.0] });
+        }
+        false
+    }
+}
+
+/// Bounciness 1 and no vertical speed: a mount that climbs a step while a wall stops it on the
+/// other axis has a "vertical impact" of 0.5 for a zero speed. The game refuses the non-finite
+/// velocity of that bounce as a whole: the mount keeps the one it had, wall axis included.
+#[test]
+fn step_up_beside_a_wall_with_bounciness_keeps_the_velocity() {
+    let t = tables();
+    let mut m = horse();
+    m.attrs.bounciness = 1.0;
+    m.pos = [1.0, 0.0, 1.0];
+    m.on_ground = true;
+    m.vel = [0.4, 0.0, 0.4];
+    m.do_move(m.vel, &StepByWall, &t, m.step());
+    assert!(m.horizontal_collision && m.vertical_collision && !m.on_ground);
+    assert!((m.pos[0] - 1.4).abs() < 1.0e-9 && (m.pos[1] - 0.5).abs() < 1.0e-9, "on the step: {:?}", m.pos);
+    assert!(m.pos[2] < 1.31, "stopped by the wall: {:?}", m.pos);
+    assert_eq!(m.vel, [0.4, 0.0, 0.4]);
+}

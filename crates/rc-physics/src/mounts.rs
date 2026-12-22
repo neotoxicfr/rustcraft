@@ -848,14 +848,18 @@ impl Mount {
         self.vel[2] *= f;
     }
 
+    /// Stop on the blocked axes, or bounce. A step-up beside a wall counts as a vertical impact with
+    /// a zero vertical speed: with a bounciness above 0 the result is not finite, and the game
+    /// refuses such a velocity as a whole (the current one stays, horizontal axes included).
     fn restitute(&mut self, cx: bool, cz: bool, m: [f64; 3], w: &dyn World, t: &Tables) {
         let v = self.vel;
+        let mut out = v;
         let mut r = if self.is_living() { self.attrs.bounciness } else { 0.0 };
         if cx {
-            self.vel[0] = -v[0] * r;
+            out[0] = -v[0] * r;
         }
         if cz {
-            self.vel[2] = -v[2] * r;
+            out[2] = -v[2] * r;
         }
         if self.vertical_collision {
             let g = if self.is_living() { self.attrs.gravity } else { 0.04 };
@@ -873,15 +877,16 @@ impl Mount {
                 };
             }
             let (gc, drag) = if r > 0.0 {
-                // No guard for a zero vertical speed (a step-up beside a wall with a bounciness
-                // above 0): the game divides the same way, quirk reproduced.
                 let p = m[1] / v[1];
                 let air = if self.is_living() { f64::from(corrected(0.98, self.attrs.air_drag_modifier)) } else { 1.0 };
                 (p * g, 1.0 + p * (air - 1.0))
             } else {
                 (0.0, 1.0)
             };
-            self.vel[1] = (gc - v[1]) * drag * r;
+            out[1] = (gc - v[1]) * drag * r;
+        }
+        if out.iter().all(|c| c.is_finite()) {
+            self.vel = out;
         }
     }
 }

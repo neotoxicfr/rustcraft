@@ -1174,3 +1174,22 @@ fn zero_sneaking_speed_keeps_the_player_still() {
     assert!(p.pos.iter().chain(&p.vel).all(|v| v.is_finite()), "pos {:?} vel {:?}", p.pos, p.vel);
     assert_eq!([p.pos[0], p.pos[2]], [0.5, 0.5], "moved");
 }
+
+/// Bounciness 1, zero vertical speed, pushed up by a shulker into a ceiling 0.2 above the head: the
+/// bounce divides by the vertical speed, and the game refuses the non-finite velocity as a whole.
+/// The player keeps the speed it had, instead of NaN spreading to its position.
+#[test]
+fn push_into_a_ceiling_without_vertical_speed_keeps_the_velocity() {
+    let t = tables();
+    let w = Flat { t: &t, floor: STONE, extra: vec![([0, 2, 0], STONE)] };
+    let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
+    settle(&mut p, &w, &t);
+    p.set_attribute("minecraft:bounciness", 1.0, Vec::new());
+    p.vel = [0.1, 0.0, 0.05];
+    p.shove([0.0, 0.5, 0.0], &w, &t);
+    assert!(p.vertical_collision && !p.on_ground);
+    assert!((p.pos[1] - 0.2).abs() < 1.0e-6, "stopped by the ceiling: {:?}", p.pos);
+    assert_eq!(p.vel, [0.1, 0.0, 0.05]);
+    p.tick(Input::default(), &w, &t);
+    assert!(p.pos.iter().chain(&p.vel).all(|v| v.is_finite()), "pos {:?} vel {:?}", p.pos, p.vel);
+}

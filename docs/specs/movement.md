@@ -573,6 +573,8 @@ collision):
   - if r > 0: p = M.y / vy, vy = (p·g − vy)·lerp(p, 1, vertical air friction)·r,
     with g the effective gravity and a vertical friction of corrected(0.98F, air_drag);
   - otherwise vy = 0 (for example: ground or ceiling touched).
+- A result that is not finite (r > 0 and vy = 0: a push into a ceiling, a step climbed beside a
+  wall) is refused as a whole: vx, vy and vz keep their values from before the bounce.
 - The slime block **walked on** ("walk on" step, §7) also multiplies vx, vz
   by (0.4 + |vy|·0.2) when |vy| < 0.1 and shift is not held.
 
