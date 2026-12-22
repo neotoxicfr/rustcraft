@@ -25,14 +25,14 @@ pub fn write_container_close(w: &mut Vec<u8>, window: i32) {
 
 /// Hashed stack: item, quantity, added components (type, fingerprint) and removed ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HashedStack {
+pub struct FingerprintedStack {
     pub item: i32,
     pub count: i32,
     pub added: Vec<(u16, i32)>,
     pub removed: Vec<u16>,
 }
 
-fn write_hashed(w: &mut Vec<u8>, s: Option<&HashedStack>) {
+fn write_hashed(w: &mut Vec<u8>, s: Option<&FingerprintedStack>) {
     let Some(s) = s else {
         w.push(0);
         return;
@@ -60,8 +60,8 @@ pub fn write_container_click(
     slot: i16,
     button: i8,
     mode: i32,
-    changed: &[(i16, Option<HashedStack>)],
-    carried: Option<&HashedStack>,
+    changed: &[(i16, Option<FingerprintedStack>)],
+    carried: Option<&FingerprintedStack>,
 ) {
     write_varint(w, window);
     write_varint(w, state);
@@ -321,8 +321,8 @@ impl ComponentHasher {
     }
 
     /// Hashed stack; component of unknown form: fingerprint 0 (the server will correct it).
-    pub fn stack(&self, s: &ItemStack) -> HashedStack {
-        HashedStack {
+    pub fn stack(&self, s: &ItemStack) -> FingerprintedStack {
+        FingerprintedStack {
             item: s.item,
             count: s.count,
             added: s.added.iter().map(|(ty, b)| (*ty, self.hash(*ty, b).unwrap_or(0))).collect(),
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn click_packet_layout() {
-        let s = HashedStack { item: 7, count: 2, added: vec![(3, 0x0102_0304)], removed: vec![4] };
+        let s = FingerprintedStack { item: 7, count: 2, added: vec![(3, 0x0102_0304)], removed: vec![4] };
         let mut w = Vec::new();
         write_container_click(&mut w, 1, 5, 12, 0, 0, &[(12, None)], Some(&s));
         assert_eq!(w, [1, 5, 0, 12, 0, 0, 1, 0, 12, 0, 1, 7, 2, 1, 3, 1, 2, 3, 4, 1, 4]);

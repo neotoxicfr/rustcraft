@@ -10,7 +10,7 @@ use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::read_varint;
 use rc_proto::{Decode, Reader};
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::items::Items;
@@ -257,13 +257,13 @@ impl Env for MenuEnv<'_> {
         };
         self.recipes.cooking(self.items, k, s).is_some()
     }
-    fn hashed(&self, s: Option<&Stack>) -> Option<HashedStack> {
+    fn hashed(&self, s: Option<&Stack>) -> Option<FingerprintedStack> {
         normalize(self.codec.hashed(self.items, s))
     }
 }
 
 /// Hashed stack read in `container_click`.
-fn read_hashed(r: &mut Reader<'_>) -> rc_proto::Result<Option<HashedStack>> {
+fn read_hashed(r: &mut Reader<'_>) -> rc_proto::Result<Option<FingerprintedStack>> {
     if !bool::decode(r)? {
         return Ok(None);
     }
@@ -280,11 +280,11 @@ fn read_hashed(r: &mut Reader<'_>) -> rc_proto::Result<Option<HashedStack>> {
     for _ in 0..n {
         removed.push(read_varint(r)? as u16);
     }
-    Ok(Some(HashedStack { item, count, added, removed }))
+    Ok(Some(FingerprintedStack { item, count, added, removed }))
 }
 
 /// Normalised copy (sorted components) to compare with a received fingerprint.
-pub fn normalize(h: Option<HashedStack>) -> Option<HashedStack> {
+pub fn normalize(h: Option<FingerprintedStack>) -> Option<FingerprintedStack> {
     h.map(|mut h| {
         h.added.sort_unstable();
         h.removed.sort_unstable();
@@ -514,8 +514,8 @@ impl Server {
         slot: i16,
         button: i8,
         mode: i32,
-        changed: Vec<(i16, Option<HashedStack>)>,
-        carried: Option<HashedStack>,
+        changed: Vec<(i16, Option<FingerprintedStack>)>,
+        carried: Option<FingerprintedStack>,
     ) {
         if window != self.current_window() {
             return;

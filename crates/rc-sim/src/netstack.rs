@@ -9,7 +9,7 @@ use hashbrown::HashMap;
 use rc_proto::nbt::Nbt;
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Reader};
-use rc_proto_v777::container::{ComponentHasher, HashedStack};
+use rc_proto_v777::container::{ComponentHasher, FingerprintedStack};
 use rc_proto_v777::item::{ItemCodec, ItemStack};
 
 use crate::items::Items;
@@ -410,7 +410,7 @@ impl NetCodec {
         Some(ItemStack { item, count: s.count, added, removed })
     }
 
-    pub fn hashed(&self, items: &Items, s: Option<&Stack>) -> Option<HashedStack> {
+    pub fn hashed(&self, items: &Items, s: Option<&Stack>) -> Option<FingerprintedStack> {
         s.and_then(|s| self.to_net(items, s)).map(|n| self.hasher.stack(&n))
     }
 

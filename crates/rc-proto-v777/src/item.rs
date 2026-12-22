@@ -45,7 +45,7 @@ enum Kind {
     Consumable,
     Template,
     UseCooldown,
-    HolderSet,
+    RefSet,
     Tool,
     Weapon,
     AttackRange,
@@ -128,7 +128,7 @@ fn kind_of(name: &str) -> Option<Kind> {
         "consumable" => Consumable,
         "use_remainder" | "sulfur_cube_content" => Template,
         "use_cooldown" => UseCooldown,
-        "damage_resistant" | "repairable" | "provides_banner_patterns" => HolderSet,
+        "damage_resistant" | "repairable" | "provides_banner_patterns" => RefSet,
         "tool" => Tool,
         "weapon" => Weapon,
         "attack_range" => AttackRange,
@@ -179,7 +179,7 @@ enum ConsumeEffect {
     PlaySound,
 }
 
-/// Maximum nesting (stacks in containers, hidden effects…).
+/// Maximum nesting (stacks in containers, block predicates, hidden effects…).
 const MAX_DEPTH: u32 = 16;
 
 /// Stack decoder, built from the version's registries.
@@ -239,7 +239,7 @@ fn list(r: &mut Reader<'_>, min: usize, mut f: impl FnMut(&mut Reader<'_>) -> Re
     Ok(())
 }
 
-fn holder_set(r: &mut Reader<'_>) -> Result<()> {
+fn ref_set(r: &mut Reader<'_>) -> Result<()> {
     match vi(r)? {
         0 => ident(r),
         n if n > 0 => {
@@ -389,9 +389,6 @@ impl ItemCodec {
     /// Patch: added (type + value) then removed (type only).
     #[allow(clippy::type_complexity)]
     fn patch(&self, r: &mut Reader<'_>, depth: u32) -> Result<(Vec<(u16, Box<[u8]>)>, Vec<u16>)> {
-        if depth > MAX_DEPTH {
-            return Err(bad("stacks nested too deeply", i64::from(depth)));
-        }
         let n_add = rc_proto::read_count(r, 1)?;
         let n_rem = rc_proto::read_count(r, 1)?;
         let mut added = Vec::with_capacity(n_add);
@@ -420,9 +417,6 @@ impl ItemCodec {
 
     /// Patch without keeping the bytes (nested stacks).
     fn skip_patch(&self, r: &mut Reader<'_>, depth: u32) -> Result<()> {
-        if depth > MAX_DEPTH {
-            return Err(bad("stacks nested too deeply", i64::from(depth)));
-        }
         let n_add = rc_proto::read_count(r, 1)?;
         let n_rem = rc_proto::read_count(r, 1)?;
         for _ in 0..n_add {
@@ -449,7 +443,7 @@ impl ItemCodec {
                 list(r, 7, effect_instance)?;
                 skip_n(r, 4)
             }
-            Some(ConsumeEffect::RemoveEffects) => holder_set(r),
+            Some(ConsumeEffect::RemoveEffects) => ref_set(r),
             Some(ConsumeEffect::ClearAllEffects) => Ok(()),
             Some(ConsumeEffect::TeleportRandomly) => skip_n(r, 5),
             Some(ConsumeEffect::PlaySound) => sound(r),
@@ -458,7 +452,7 @@ impl ItemCodec {
     }
 
     fn block_predicate(&self, r: &mut Reader<'_>, depth: u32) -> Result<()> {
-        option(r, holder_set)?;
+        option(r, ref_set)?;
         option(r, |r| {
             list(r, 2, |r| {
                 string(r, 32767)?;
@@ -485,8 +479,13 @@ impl ItemCodec {
         Ok(())
     }
 
+    /// Value of a component. Every nesting (stacks, block predicates) comes back here: the depth is
+    /// checked once for all of them.
     fn value(&self, r: &mut Reader<'_>, ty: u16, depth: u32) -> Result<()> {
         use Kind::*;
+        if depth > MAX_DEPTH {
+            return Err(bad("item components nested too deeply", i64::from(depth)));
+        }
         let kind = self.kinds[ty as usize].expect("type checked");
         match kind {
             Unit => Ok(()),
@@ -537,10 +536,10 @@ impl ItemCodec {
                 skip_n(r, 4)?;
                 option(r, ident)
             }
-            HolderSet => holder_set(r),
+            RefSet => ref_set(r),
             Tool => {
                 list(r, 3, |r| {
-                    holder_set(r)?;
+                    ref_set(r)?;
                     option(r, |r| skip_n(r, 4))?;
                     option(r, |r| boolean(r).map(|_| ()))
                 })?;
@@ -558,7 +557,7 @@ impl ItemCodec {
                 sound(r)?;
                 option(r, ident)?;
                 option(r, ident)?;
-                option(r, holder_set)?;
+                option(r, ref_set)?;
                 skip_n(r, 5)?;
                 sound(r)
             }
@@ -567,11 +566,11 @@ impl ItemCodec {
                 skip_n(r, 8)?;
                 list(r, 10, |r| {
                     skip_n(r, 4)?;
-                    option(r, holder_set)?;
+                    option(r, ref_set)?;
                     skip_n(r, 8)
                 })?;
                 skip_n(r, 12)?;
-                option(r, holder_set)?;
+                option(r, ref_set)?;
                 option(r, sound)?;
                 option(r, sound)
             }
@@ -700,7 +699,7 @@ impl ItemCodec {
             ResolvableInt => resolvable(r),
             Fuel => resolvable(r).and_then(|_| resolvable(r)),
             MobVisibility => {
-                holder_set(r)?;
+                ref_set(r)?;
                 skip_n(r, 4)
             }
             Painting => reference(r, |r| {
@@ -815,5 +814,36 @@ mod tests {
     #[test]
     fn unknown_component_type_is_an_error() {
         assert!(codec().read_stack(&mut Reader::new(&[1, 7, 1, 0, 99])).is_err());
+    }
+
+    /// A stack whose placement predicate requires a component that is itself a placement
+    /// predicate, `levels` times, the innermost list being empty.
+    fn nested_predicates(levels: usize) -> Vec<u8> {
+        // 1 x item 7, one component added, none removed, of type 0.
+        let mut b = vec![1, 7, 1, 0, 0];
+        for _ in 0..levels {
+            // One predicate: no block, no property, no NBT, one exact component of type 0.
+            b.extend_from_slice(&[1, 0, 0, 0, 1, 0]);
+        }
+        // Innermost: no predicate; then no partial predicate at each level.
+        b.push(0);
+        b.resize(b.len() + levels, 0);
+        b
+    }
+
+    #[test]
+    fn nested_predicates_are_bounded() {
+        let c = ItemCodec::new(&["minecraft:can_place_on".to_owned()], &[]);
+        for levels in [0, 1, 4, MAX_DEPTH as usize] {
+            let bytes = nested_predicates(levels);
+            let mut r = Reader::new(&bytes);
+            let s = c.read_stack(&mut r).unwrap().unwrap();
+            assert!(r.is_empty());
+            assert_eq!(s.component(0), Some(&bytes[5..]), "{levels} levels");
+        }
+        // Refused one level further, and in a packet that would otherwise exhaust the stack.
+        for levels in [MAX_DEPTH as usize + 1, 100_000] {
+            assert!(c.read_stack(&mut Reader::new(&nested_predicates(levels))).is_err(), "{levels} levels");
+        }
     }
 }

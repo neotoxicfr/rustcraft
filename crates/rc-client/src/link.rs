@@ -539,8 +539,8 @@ impl Link {
         slot: i16,
         button: i8,
         mode: i32,
-        changed: &[(i16, Option<rc_proto_v777::container::HashedStack>)],
-        carried: Option<&rc_proto_v777::container::HashedStack>,
+        changed: &[(i16, Option<rc_proto_v777::container::FingerprintedStack>)],
+        carried: Option<&rc_proto_v777::container::FingerprintedStack>,
     ) -> std::io::Result<()> {
         self.send(self.ids.container_click_out, |w| {
             rc_proto_v777::container::write_container_click(w, window, state, slot, button, mode, changed, carried)

@@ -122,6 +122,8 @@ impl Body {
             }
         }
         let g = self.gravity(f(G));
+        // The game applies the bobber's default gravity here, even to one without gravity (defect
+        // reproduced): `g` only serves the bounce of the move.
         if !water_here && !self.on_ground && inp.hooked.is_none() {
             self.vel[1] -= f(G);
         }
