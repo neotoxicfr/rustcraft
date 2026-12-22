@@ -9,6 +9,7 @@ use rc_data::PropKey;
 use rc_client::Event;
 use rc_physics::Aabb;
 use rc_physics::collide;
+use rc_physics::lid::{self, Lid};
 use rc_proto::BlockPos;
 use rc_world::{LightLayer, Section, block_index};
 
@@ -56,6 +57,8 @@ pub(crate) struct SimWorld<'a> {
     /// Moving piston blocks and direction of the push in progress (ignored by them).
     pub movers: &'a HashMap<[i32; 3], crate::blocks::level::Mover>,
     pub noclip: Option<u8>,
+    /// Shulker boxes whose lid is raised.
+    pub lids: &'a [Lid],
     /// Border of the dimension (collision of the server's entities), built at first need.
     pub border_src: &'a crate::commands::Border,
     pub border: std::cell::OnceCell<rc_physics::WorldBorder>,
@@ -94,7 +97,14 @@ impl<'a> SimWorld<'a> {
     /// `collision` of the cell `p` whose state (`state(p)`) the caller already read.
     pub(crate) fn collision_of(&self, state: Option<u32>, p: [i32; 3], out: &mut Vec<Aabb>) -> bool {
         match state {
-            Some(s) => (!self.movers.is_empty() && self.piston_shape(s, p, out)) || self.tables.collision(s, out),
+            Some(s) => {
+                // A raised lid sticks out of its cell, like a fence.
+                if let Some(l) = lid::raised_at(self.lids, s, p) {
+                    out.push(l.collision());
+                    return true;
+                }
+                (!self.movers.is_empty() && self.piston_shape(s, p, out)) || self.tables.collision(s, out)
+            }
             None => false,
         }
     }
@@ -223,8 +233,8 @@ impl rc_physics::World for SimWorld<'_> {
     }
 
     fn shape_reach(&self, lo: [i32; 3], hi: [i32; 3]) -> Aabb {
-        // A moving block's shape follows its progress out of its cell.
-        if self.mover_between(lo, hi) {
+        // The shape of a moving block or of a raised lid follows its progress out of its cell.
+        if self.mover_between(lo, hi) || lid::raised_between(self.lids, lo, hi) {
             return Aabb::EVERYWHERE;
         }
         if self.palette_prefilter {
@@ -609,6 +619,7 @@ impl Server {
             palette_prefilter: palette_prefilter(),
             movers: &self.bs.movers,
             noclip: self.bs.noclip,
+            lids: &self.bs.lids,
             border_src: &self.cmd.border,
             border: std::cell::OnceCell::new(),
             column_cursor_on: column_cursor(),

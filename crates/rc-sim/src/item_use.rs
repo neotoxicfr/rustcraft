@@ -955,11 +955,14 @@ impl Server {
         None
     }
 
-    /// A cell of the aim: block outline and shape of the source fluid, the closest wins
+    /// A cell of the aim: block outline (the raised lid of a shulker box included) and shape of the source fluid, the closest wins
     /// (the block on a tie).
     fn pov_cell(&self, cell: [i32; 3], from: [f64; 3], to: [f64; 3], sources: bool) -> Option<[i32; 3]> {
         let s = self.get(cell);
-        let outline = self.data.state(s).map_or(&[][..], |i| self.data.shape(i.outline));
+        let outline = match rc_physics::lid::raised_at(&self.bs.lids, s, cell) {
+            Some(lid) => std::slice::from_ref(&lid.shape),
+            None => self.data.state(s).map_or(&[][..], |i| self.data.shape(i.outline)),
+        };
         let block = clip_boxes(outline, cell, from, to);
         let fluid = if sources {
             let f = self.fluid_of(s);

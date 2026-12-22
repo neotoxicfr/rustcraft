@@ -268,7 +268,16 @@ impl Server {
 
     /// The intersection of a ray with a one-cell shape on the original segment.
     fn clip_cell_hit(&self, cell: [i32; 3], from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
-        self.with_collision_shape(self.st(cell), |boxes| clip_cell_boxes(boxes, cell, from, to))
+        self.with_shape_at(self.st(cell), cell, |boxes| clip_cell_boxes(boxes, cell, from, to))
+    }
+
+    /// `with_collision_shape` of the block of state `state` at `cell`, the raised lid of a shulker
+    /// box included.
+    fn with_shape_at<R>(&self, state: u32, cell: [i32; 3], f: impl FnOnce(&[Aabb]) -> R) -> R {
+        match rc_physics::lid::raised_at(&self.bs.lids, state, cell) {
+            Some(l) => f(&[l.collision()]),
+            None => self.with_collision_shape(state, f),
+        }
     }
 
     /// Local collision boxes of `state` given to `f`: borrowed from the shape table, or (old path)
@@ -698,7 +707,7 @@ impl Server {
         let state = self.st(bp);
         if physics {
             let c = bp.map(f64::from);
-            let tip_inside = self.with_collision_shape(state, |boxes| {
+            let tip_inside = self.with_shape_at(state, bp, |boxes| {
                 boxes.iter().any(|b| contains(&b.offset(c[0], c[1], c[2]), p.pos))
             });
             if tip_inside {
@@ -991,6 +1000,22 @@ impl Server {
             arrow_start_falling(p);
         }
         self.proj_blocks_effects_from(p, from);
+    }
+
+    /// Push by an opening lid (an ordinary movement: no cap, the blocks crossed left to its own
+    /// tick). Without physics, a shulker box (`boxed`) places it as is and a shulker leaves it.
+    pub(crate) fn proj_shove(&mut self, p: &mut Proj, d: [f64; 3], boxed: bool) {
+        if p.no_physics && !boxed {
+            return;
+        }
+        if p.no_physics {
+            p.pos = std::array::from_fn(|i| p.pos[i] + d[i]);
+        } else {
+            self.proj_move_collide(p, d);
+        }
+        if p.kind.arrow_like() && p.in_ground && self.arrow_should_fall(p) {
+            arrow_start_falling(p);
+        }
     }
 
     // ---------- Fireball ----------

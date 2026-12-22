@@ -15,7 +15,7 @@ impl Server {
         match kind {
             Kind::Wire => self.wire_update_shape(s, p, dir, ns),
             Kind::Repeater => {
-                if dir == Dir::Down && !v.rigid_up(ns) {
+                if dir == Dir::Down && !(v.rigid_up(ns) && self.lid_bears(np, Dir::Up)) {
                     self.air()
                 } else if dir.axis() != v.facing(s).axis() {
                     let locked = self.repeater_locked(p, s);
@@ -25,7 +25,7 @@ impl Server {
                 }
             }
             Kind::Comparator => {
-                if dir == Dir::Down && !v.rigid_up(ns) {
+                if dir == Dir::Down && !(v.rigid_up(ns) && self.lid_bears(np, Dir::Up)) {
                     self.air()
                 } else {
                     s
@@ -33,7 +33,9 @@ impl Server {
             }
             Kind::Observer => self.observer_update_shape(s, p, dir),
             Kind::RedstoneTorch | Kind::Torch => {
-                if dir == Dir::Down && !v.center_up(self.support_state(below(p))) {
+                if dir == Dir::Down
+                    && !(v.center_up(self.support_state(below(p))) && self.lid_bears(below(p), Dir::Up))
+                {
                     self.air()
                 } else {
                     s
@@ -50,7 +52,8 @@ impl Server {
             }
             Kind::Plate { .. } | Kind::WeightedPlate { .. } => {
                 let b = self.support_state(below(p));
-                if dir == Dir::Down && !(v.rigid_up(b) || v.center_up(b)) { self.air() } else { s }
+                let holds = (v.rigid_up(b) || v.center_up(b)) && self.lid_bears(below(p), Dir::Up);
+                if dir == Dir::Down && !holds { self.air() } else { s }
             }
             Kind::PistonHead => {
                 if dir.opposite() == v.facing(s) && !self.piston_head_survives(s, p) {
@@ -142,7 +145,10 @@ impl Server {
                 let half = v.get(s, PropKey::Half).unwrap_or("lower");
                 let lower = half == "lower";
                 if dir.axis() != 1 || lower != (dir == Dir::Up) {
-                    if lower && dir == Dir::Down && !v.sturdy(self.support_state(below(p)), Dir::Up) {
+                    if lower
+                        && dir == Dir::Down
+                        && !(v.sturdy(self.support_state(below(p)), Dir::Up) && self.lid_bears(below(p), Dir::Up))
+                    {
                         self.air()
                     } else {
                         s
@@ -229,7 +235,7 @@ impl Server {
                 if c.opposite() == dir {
                     let support = self.get(rel(p, dir));
                     let ok = if hanging { v.center_down(support) } else { v.center_up(support) };
-                    if !ok {
+                    if !(ok && self.lid_bears(rel(p, dir), c)) {
                         return self.air();
                     }
                 }
@@ -472,7 +478,11 @@ pub(crate) trait ShapeRules: BlockReader {
                     bb == v.block(s) && v.get(b, PropKey::Half) == Some("lower")
                 } else if v.block(s) == self.table().id.tall_seagrass {
                     let f = self.fluid_at(p);
-                    v.sturdy(b, Dir::Up) && !veg("minecraft:cannot_support_seagrass") && f.kind == 1 && f.source
+                    v.sturdy(b, Dir::Up)
+                        && self.lid_bears(bp, Dir::Up)
+                        && !veg("minecraft:cannot_support_seagrass")
+                        && f.kind == 1
+                        && f.source
                 } else if v.has(s, PropKey::Facing) {
                     // Small dripleaf: block of its tag, or vegetation ground under a
                     // source water.
@@ -498,7 +508,7 @@ pub(crate) trait ShapeRules: BlockReader {
                 } else if veg("minecraft:support_override_snow_layer") {
                     true
                 } else {
-                    let full_top = self.face_full_up(b);
+                    let full_top = self.face_full_up(b) && self.lid_keeps_face(bp, Dir::Up);
                     full_top || (bb == self.table().id.snow && v.get_int(b, PropKey::Layers) == 8)
                 }
             }
@@ -530,7 +540,7 @@ pub(crate) trait ShapeRules: BlockReader {
                     && !v.info(self.get(above(p))).has(rc_data::flags::LIQUID)
             }
             Kind::Farmland => !v.legacy_solid(self.get(above(p))) || self.maintains_farmland(p),
-            Kind::Fire => v.sturdy(b, Dir::Up) || self.fire_valid_location(p),
+            Kind::Fire => v.sturdy(b, Dir::Up) && self.lid_bears(bp, Dir::Up) || self.fire_valid_location(p),
             Kind::TripwireHook => self.hook_survives(s, p),
             Kind::Vine => self.vine_survives(s, p),
             Kind::Multiface => self.multiface_survives(s, p),
@@ -562,12 +572,12 @@ pub(crate) trait ShapeRules: BlockReader {
 
     fn wall_attach(&self, p: P, facing: Dir) -> bool {
         let q = rel(p, facing.opposite());
-        self.view().sturdy(self.support_state(q), facing)
+        self.view().sturdy(self.support_state(q), facing) && self.lid_bears(q, facing)
     }
 
     fn face_attach(&self, p: P, toward: Dir) -> bool {
         let q = rel(p, toward);
-        self.view().sturdy(self.support_state(q), toward.opposite())
+        self.view().sturdy(self.support_state(q), toward.opposite()) && self.lid_bears(q, toward.opposite())
     }
 
     fn connection_exception(&self, s: u32) -> bool {

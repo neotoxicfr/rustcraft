@@ -2,13 +2,15 @@
 //! slightest hit (except from the dragon, or invulnerable ones outside a creative player) with a
 //! power-6 explosion (unless destroyed by an explosion), fight notified; synchronized beam and
 //! base; placing by the item (obsidian or bedrock, free space) which attempts the dragon
-//! respawn.
+//! respawn. Nothing moves it but what pushes it (piston, opening shulker or shulker box): it stays
+//! where it was put, and the push itself sends nothing (the client replays it).
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta};
 
 use super::super::mob::Ent;
+use rc_physics::Aabb;
 use crate::nbtio::{self, int};
 use crate::server::Server;
 
@@ -17,10 +19,18 @@ pub struct Crystal {
     pub id: i32,
     pub uuid: u128,
     pub pos: [f64; 3],
-    /// Velocity (`Motion`): a crystal never moves, but a push (wind burst) is kept and saved.
+    /// Velocity (`Motion`): given by a wind burst or a slime block, kept and saved, never applied
+    /// by its own tick.
     pub vel: [f64; 3],
-    /// Velocity changed by a push: sent with the next tracking.
-    vel_dirty: bool,
+    /// Resting on something: only a push downward puts it there.
+    pub on_ground: bool,
+    /// Piston pushes of the tick (their cap).
+    pub piston: rc_physics::piston::PistonDeltas,
+    /// Slowdown of the cobweb or powder snow it stands in, for the next push.
+    stuck: [f64; 3],
+    /// Network tracking: position and velocity last sent, which are also those a new observer is
+    /// given.
+    pub(crate) track: super::super::track::Tracker,
     pub yaw: f32,
     /// Beam target (`beam_target`).
     pub beam: Option<[i32; 3]>,
@@ -43,7 +53,10 @@ impl Crystal {
             uuid,
             pos,
             vel: [0.0; 3],
-            vel_dirty: false,
+            on_ground: false,
+            piston: rc_physics::piston::PistonDeltas::default(),
+            stuck: [0.0; 3],
+            track: super::super::track::Tracker::default(),
             yaw,
             beam: None,
             show_bottom: true,
@@ -69,6 +82,7 @@ impl Crystal {
         };
         c.show_bottom = int(e, "ShowBottom").is_none_or(|v| v != 0);
         c.invulnerable = int(e, "Invulnerable").is_some_and(|v| v != 0);
+        c.on_ground = int(e, "OnGround").is_some_and(|v| v != 0);
         c.nbt = e.clone();
         c
     }
@@ -82,6 +96,10 @@ impl Crystal {
         nbtio::set(&mut e, "Rotation", Nbt::List(vec![Nbt::Float(self.yaw), Nbt::Float(0.0)]));
         nbtio::set(&mut e, "UUID", nbtio::uuid_nbt(self.uuid));
         nbtio::set(&mut e, "Invulnerable", Nbt::Byte(i8::from(self.invulnerable)));
+        // As loaded until a push changes it: the compound read keeps its own field.
+        if self.on_ground != int(&e, "OnGround").is_some_and(|v| v != 0) {
+            nbtio::set(&mut e, "OnGround", Nbt::Byte(i8::from(self.on_ground)));
+        }
         match self.beam {
             Some(b) => nbtio::set(&mut e, "beam_target", Nbt::IntArray(b.to_vec())),
             None => nbtio::remove(&mut e, "beam_target"),
@@ -101,6 +119,7 @@ impl Crystal {
             vel: self.vel.map(f64::to_bits),
             yaw: self.yaw.to_bits(),
             invulnerable: self.invulnerable,
+            on_ground: self.on_ground,
             beam: self.beam,
             show_bottom: self.show_bottom,
         }
@@ -133,6 +152,7 @@ pub(crate) struct SavedFields {
     vel: [u64; 3],
     yaw: u32,
     invulnerable: bool,
+    on_ground: bool,
     beam: Option<[i32; 3]>,
     show_bottom: bool,
 }
@@ -184,8 +204,8 @@ fn tracking_skip_empty_enabled() -> bool {
 }
 
 impl Server {
-    /// Crystal of slot `i`, at its rank in the entity walk: fire under the crystal during a
-    /// fight (air cell).
+    /// Crystal of slot `i`, at its rank in the entity walk: the blocks it stands in, then fire
+    /// under the crystal during a fight (air cell).
     pub(crate) fn crystal_visit(&mut self, i: usize) {
         let Some(c) = self.mobs.end.crystals.get(i).filter(|c| !c.removed) else { return };
         // A crystal outside a "ticking entities" chunk waits (age included).
@@ -197,19 +217,119 @@ impl Server {
             return;
         }
         c.time += 1;
-        if self.mobs.end.fight.is_none() {
+        let (id, pos) = (c.id, c.pos);
+        self.crystal_block_effects(id, pos);
+        if self.mobs.end.fight.is_none() || self.mobs.end.crystals.get(i).is_none_or(|c| c.removed) {
             return;
         }
         // Its chunk is loaded (ticking test above).
-        let p = c.block_pos();
+        let p = super::super::mth::block_of(pos);
         if self.is_air(p) {
             let f = self.fire_state_for(p);
             self.set_block(p, f, crate::blocks::flag::ALL);
         }
     }
 
+    /// The living crystals touching `area`, by identifier.
+    pub(crate) fn crystals_touching(&self, area: &Aabb) -> Vec<i32> {
+        self.mobs.end.crystals.iter().filter(|c| !c.removed && c.bbox().intersects(area)).map(|c| c.id).collect()
+    }
+
+    /// Living crystal `id`.
+    pub(crate) fn crystal(&self, id: i32) -> Option<&Crystal> {
+        self.mobs.end.crystals.iter().find(|c| c.id == id && !c.removed)
+    }
+
+    fn crystal_mut(&mut self, id: i32) -> Option<&mut Crystal> {
+        self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed)
+    }
+
+    /// Slime block in motion: the velocity is kept, nothing ever applies it nor sends it.
+    pub(crate) fn crystal_launch(&mut self, id: i32, axis: usize, v: f64) {
+        if let Some(c) = self.crystal_mut(id) {
+            c.vel[axis] = v;
+        }
+    }
+
+    /// Piston push of crystal `id`: its own cap of the tick, its collisions, then the blocks the
+    /// push crossed, even when the cap brings it to zero.
+    pub(crate) fn crystal_piston_move(&mut self, id: i32, d: [f64; 3]) {
+        let time = self.time;
+        let Some(c) = self.crystal_mut(id) else { return };
+        let (from, d) = (c.pos, c.piston.limit(time, d));
+        if d != [0.0; 3] {
+            self.crystal_move(id, d, true);
+        }
+        self.crystal_block_effects(id, from);
+    }
+
+    /// A movement of crystal `id` by `d` with its collisions, no step up. A slowdown (cobweb,
+    /// powder snow) is used up: it does not reduce a piston's push, and clears the velocity.
+    pub(crate) fn crystal_move(&mut self, id: i32, d: [f64; 3], piston: bool) {
+        let Some(c) = self.crystal(id) else { return };
+        let (pos, bbox, on_ground, stuck) = (c.pos, c.bbox(), c.on_ground, c.stuck);
+        let length = |v: [f64; 3]| v.iter().map(|x| x * x).sum::<f64>();
+        let caught = length(stuck) > 1.0e-7;
+        let d = if caught && !piston { std::array::from_fn(|i| d[i] * stuck[i]) } else { d };
+        let world = self.world_for_room(Self::room_for_object(id, pos));
+        let moved = rc_physics::collide::resolve(&world, &bbox, d, on_ground, 0.0);
+        let Some(c) = self.crystal_mut(id) else { return };
+        if caught {
+            (c.stuck, c.vel) = ([0.0; 3], [0.0; 3]);
+        }
+        if length(moved) > 1.0e-7 || length(d) - length(moved) < 1.0e-7 {
+            c.pos = std::array::from_fn(|i| pos[i] + moved[i]);
+        }
+        c.on_ground = d[1] < 0.0 && moved[1] != d[1];
+        for i in 0..3 {
+            if (moved[i] - d[i]).abs() >= f64::from(1.0e-5f32) {
+                c.vel[i] = 0.0;
+            }
+        }
+    }
+
+    /// The blocks crystal `id` rests on and those between `from` and where it is: redstone ore and
+    /// sculk sensors under it, plates, tripwires, cobwebs and powder snow, a cactus (which hurts
+    /// it, so it explodes). Fire and lava do nothing to it. Not reproduced: what only changes the
+    /// velocity it never uses (honey, bubble columns).
+    fn crystal_block_effects(&mut self, id: i32, from: [f64; 3]) {
+        use crate::mobs::recent::vibration::Src;
+        let Some(c) = self.crystal(id) else { return };
+        let (pos, on_ground, bbox) = (c.pos, c.on_ground, c.bbox());
+        if on_ground {
+            let support = rc_physics::support_of(&self.world(), &bbox, pos).unwrap_or_else(|| super::super::mth::block_of(pos));
+            let under = [support[0], (pos[1] - f64::from(0.2f32)).floor() as i32, support[2]];
+            self.object_step_on((under, self.st(under)), pos, || Src::Other);
+        }
+        let (half, height) = (1.0, 2.0);
+        self.contact_triggers(from, pos, half, height, on_ground, Src::Other);
+        let cells = self.contact_cells(from, pos, half, height, false);
+        let (cactus, powder_snow) = (self.bs.t.id.cactus, self.bs.t.id.powder_snow);
+        let (mut hurt, mut stuck) = (false, None);
+        for &(p, ..) in &cells {
+            let state = self.get(p);
+            let block = self.view().block(state);
+            if block == cactus {
+                hurt = true;
+            } else if self.contact_kind(state) == crate::contact::WEB {
+                stuck = Some([0.25, f64::from(0.05f32), 0.25]);
+            } else if block == powder_snow {
+                stuck = Some([f64::from(0.9f32), 1.5, f64::from(0.9f32)]);
+            }
+        }
+        self.contact.cells = cells;
+        if let Some(k) = stuck
+            && let Some(c) = self.crystal_mut(id)
+        {
+            c.stuck = k;
+        }
+        if hurt {
+            self.crystal_hurt(id, "minecraft:cactus", None, false);
+        }
+    }
+
     /// Knockback alone of a burst (wind) on the crystals, × `mult`: kept in their velocity (a
-    /// crystal never moves, but saves and sends it).
+    /// burst never moves a crystal, but it saves and sends it).
     pub(crate) fn crystals_blast_push(&mut self, center: [f64; 3], radius: f32, mult: f64) {
         let double = f64::from(radius * 2.0);
         for i in 0..self.mobs.end.crystals.len() {
@@ -226,7 +346,7 @@ impl Server {
             let kp = (1.0 - dist) * f64::from(self.seen_percent(center, &c.bbox())) * mult;
             let c = &mut self.mobs.end.crystals[i];
             c.vel = [c.vel[0] + dir[0] * kp, c.vel[1] + dir[1] * kp, c.vel[2] + dir[2] * kp];
-            c.vel_dirty = true;
+            c.track.needs_sync = true;
         }
     }
 
@@ -340,12 +460,15 @@ impl Server {
     fn crystal_pair(&self, c: &mut Crystal) {
         c.seen = true;
         c.meta_dirty = false;
+        // Where and how fast it was when last sent: pushed since without a word, a newcomer is
+        // shown its old place, as in the game.
+        let (pos, velocity) = c.track.announce_state(c.pos, c.vel);
         let add = AddEntity {
             id: c.id,
             uuid: c.uuid,
             kind: self.entity_kind_id("minecraft:end_crystal"),
-            pos: c.pos,
-            velocity: c.vel,
+            pos,
+            velocity,
             pitch: 0.0,
             yaw: c.yaw,
             head_yaw: 0.0,
@@ -376,7 +499,32 @@ impl Server {
         self.mobs.end.crystals = list;
     }
 
-    /// Network tracking of a crystal (range 16 chunks, never a position update).
+    /// What changed on a crystal, sent to those who hold it: a velocity it was given, or its beam
+    /// or base, either one with its position if a push moved it since the last send. Held by nobody,
+    /// it is noted as sent all the same: that is what a newcomer is shown.
+    fn crystal_send_changes(&self, c: &mut Crystal) {
+        let (pushed, meta) = (c.track.needs_sync, std::mem::take(&mut c.meta_dirty));
+        if c.removed || !(pushed || meta) {
+            c.track.needs_sync = false;
+            c.track.skip_tick();
+            return;
+        }
+        // A slime block's launch is no send of its own: the velocity known to the clients stays.
+        let vel = if pushed { c.vel } else { c.track.announce_state(c.pos, c.vel).1 };
+        if !c.seen {
+            c.track.sent_to_nobody(c.pos, vel);
+            return;
+        }
+        c.track.needs_sync = true;
+        self.track_object(&mut c.track, c.id, c.pos, vel, c.on_ground, i32::MAX);
+        if meta {
+            let values = vec![(8, Meta::BlockPos(c.beam)), (9, Meta::Bool(c.show_bottom))];
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+        }
+    }
+
+    /// Network tracking of a crystal (range 16 chunks): nothing at fixed intervals; its position
+    /// leaves only with a velocity to send (burst) or a changed beam or base.
     pub(crate) fn track_crystals(&mut self) {
         // Most worlds have no crystal: skip the list shuffling.
         if self.mobs.end.crystals.is_empty() && tracking_skip_empty_enabled() {
@@ -384,24 +532,15 @@ impl Server {
         }
         let mut list = std::mem::take(&mut self.mobs.end.crystals);
         for c in &mut list {
+            c.track.begin(c.pos, c.vel, c.on_ground);
             let visible = self.crystal_visible(c);
             if visible && !c.seen {
                 self.crystal_pair(c);
             } else if !visible && c.seen {
                 c.seen = false;
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
-            } else if c.seen && c.meta_dirty {
-                c.meta_dirty = false;
-                let values = vec![(8, Meta::BlockPos(c.beam)), (9, Meta::Bool(c.show_bottom))];
-                let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
             }
-            // A push: its velocity goes to the client (the spawn carries it otherwise).
-            if std::mem::take(&mut c.vel_dirty) && c.seen && !c.removed {
-                let _ = self.send(Event::Entity(EntityEvent::Motion {
-                    id: c.id,
-                    velocity: crate::mobs::track::lp_quantize(c.vel),
-                }));
-            }
+            self.crystal_send_changes(c);
         }
         list.retain(|c| !c.removed || c.seen);
         // Removed ones still seen leave on the next pass (already marked invisible).

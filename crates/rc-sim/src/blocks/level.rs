@@ -117,6 +117,8 @@ pub(crate) struct Sim {
     /// Animated Shulker boxes: ticker identifier, state (0 closed, 1 opening,
     /// 2 open, 3 closing), lid progress.
     pub shulkers: HashMap<P, (u64, u8, f32)>,
+    /// Those whose lid is raised (progress above 0), with the shape it gives them.
+    pub lids: Vec<rc_physics::lid::Lid>,
     /// G6-F01: jukeboxes and campfires that tick: ticker identifier and kept state.
     pub be_ticks: HashMap<P, (u64, BeTick)>,
     /// G5-F10: brushings in progress of suspicious blocks (not saved, as in the game).
@@ -199,6 +201,7 @@ impl Sim {
             hoppers: HashMap::new(),
             noclip: None,
             shulkers: HashMap::new(),
+            lids: Vec::new(),
             be_ticks: HashMap::new(),
             brushing: HashMap::new(),
             packed: HashMap::new(),
@@ -955,7 +958,7 @@ impl Server {
             let s = self.get(q);
             if self.view().kind(s) == Kind::Comparator {
                 self.neighbor_changed_full(s, q, block, false);
-            } else if self.view().conductor(s) {
+            } else if self.conducts(q) {
                 q = rel(q, d);
                 let s = self.get(q);
                 if self.view().kind(s) == Kind::Comparator {
@@ -990,6 +993,7 @@ impl Server {
 
     pub(crate) fn remove_block_entity(&mut self, p: P) {
         self.bs.movers.remove(&p);
+        self.forget_shulker_lid(p);
         // G3-F13: its ticker dies with it (dropped on the next walk); a block entity placed back
         // at the same position gets a new ticker at the end of the list, like the game. The state
         // kept outside the block entity goes too (thrown first by `container_broken` when the

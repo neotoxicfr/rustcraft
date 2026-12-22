@@ -201,7 +201,10 @@ impl Server {
         let p = if self.grow_with_bone_meal(p) {
             self.mobs.interaction_swing = InteractSwing::ServerOnly;
             p
-        } else if self.view().sturdy(self.get(p), face) && self.grow_water_plant(rel(p, face), Some(face)) {
+        } else if self.view().sturdy(self.get(p), face)
+            && self.lid_bears(p, face)
+            && self.grow_water_plant(rel(p, face), Some(face))
+        {
             rel(p, face)
         } else {
             return false;

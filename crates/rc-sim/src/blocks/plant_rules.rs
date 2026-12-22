@@ -334,7 +334,7 @@ impl Server {
 
     // --- Bell. ---
 
-    pub(crate) fn bell_update_shape(&mut self, s: u32, p: P, dir: Dir, _np: P, ns: u32) -> u32 {
+    pub(crate) fn bell_update_shape(&mut self, s: u32, p: P, dir: Dir, np: P, ns: u32) -> u32 {
         let v = self.view();
         let att = v.get(s, PropKey::Attachment).unwrap_or("floor");
         let support = self.bell_support_dir(s);
@@ -345,10 +345,14 @@ impl Server {
         if dir.axis() == facing.axis() {
             // The game tests the neighbour's face turned the same way as the direction (not the one that
             // faces the bell): reproduced as is.
-            if att == "double_wall" && !v.sturdy(ns, dir) {
+            if att == "double_wall" && !(v.sturdy(ns, dir) && self.lid_bears(np, dir)) {
                 return v.set_dir(v.set(s, PropKey::Attachment, "single_wall"), PropKey::Facing, dir.opposite());
             }
-            if att == "single_wall" && support.opposite() == dir && v.sturdy(ns, facing) {
+            if att == "single_wall"
+                && support.opposite() == dir
+                && v.sturdy(ns, facing)
+                && self.lid_bears(np, facing)
+            {
                 return v.set(s, PropKey::Attachment, "double_wall");
             }
         }
@@ -447,7 +451,7 @@ pub(crate) trait PlantRules: BlockReader {
 
     fn bell_survives(&self, s: u32, p: P) -> bool {
         match self.bell_support_dir(s) {
-            Dir::Up => self.view().center_down(self.get(above(p))),
+            Dir::Up => self.view().center_down(self.get(above(p))) && self.lid_bears(above(p), Dir::Down),
             d => self.face_attach(p, d),
         }
     }

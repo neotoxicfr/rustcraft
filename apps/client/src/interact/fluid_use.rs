@@ -97,8 +97,11 @@ struct ClientRay<'a> {
 
 impl RayWorld for ClientRay<'_> {
     fn outline(&self, p: [i32; 3]) -> &[rc_data::Aabb] {
-        let d = &self.app.data;
-        d.state(self.app.act_state(p)).map_or(&[], |i| d.shape(i.outline))
+        let (d, s) = (&self.app.data, self.app.act_state(p));
+        if let Some(lid) = rc_physics::lid::raised_at(self.app.block_entities.raised_lids(), s, p) {
+            return std::slice::from_ref(&lid.shape);
+        }
+        d.state(s).map_or(&[], |i| d.shape(i.outline))
     }
 
     fn interaction(&self, p: [i32; 3]) -> &[rc_data::Aabb] {

@@ -9,6 +9,7 @@ use rc_client::Event;
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use crate::blocks::rules::BlockReader;
 use crate::items::{components_eq, same};
 use crate::menus::{Kind, Menu};
 use crate::nbtio::{int, list, set};
@@ -247,7 +248,7 @@ impl Server {
         let blocked = if chest {
             self.chest_blocked(pos)
         } else if short == "ender_chest" {
-            self.view().conductor(self.get([pos[0], pos[1] + 1, pos[2]]))
+            self.conducts([pos[0], pos[1] + 1, pos[2]])
         } else {
             // The spectator opens the box through its block entity, without a lid test.
             short.ends_with("shulker_box") && self.game_mode != 3 && !self.shulker_can_open(pos)
@@ -436,7 +437,7 @@ impl Server {
     /// sit or sitting on the chest) whose box intersects the cube above.
     pub(crate) fn chest_blocked_at(&self, q: [i32; 3]) -> bool {
         let up = [q[0], q[1] + 1, q[2]];
-        if self.view().conductor(self.get(up)) {
+        if self.conducts(up) {
             return true;
         }
         let area = rc_physics::Aabb {

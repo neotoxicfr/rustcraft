@@ -1325,15 +1325,16 @@ impl Server {
         }
     }
 
-    /// An opening shulker's push on the decorations touching `area`: what hangs on a block
-    /// falls with its item, an armor stand or a mannequin is moved with its collisions (a
-    /// marker or weightless stand has no physics and stays).
-    pub(crate) fn deco_shove(&mut self, area: &Aabb, d: [f64; 3]) {
+    /// An opening lid's push on the decorations touching `area`: what hangs on a block falls with
+    /// its item, an armor stand or a mannequin is moved with its collisions. A marker stand never
+    /// moves; a weightless one, without physics, is left by a shulker and placed as is by a
+    /// shulker box (`boxed`).
+    pub(crate) fn deco_shove(&mut self, area: &Aabb, d: [f64; 3], boxed: bool) {
         for (id, k) in self.deco_touching(area, false) {
             if k.attached() {
                 self.deco_attached_moved(id, d);
-            } else {
-                self.living_shove(id, d);
+            } else if !(boxed && self.deco_place_weightless(id, d)) {
+                self.living_shove(id, d, false);
             }
         }
     }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::blocks::Dir;
 use crate::blocks::probe::{Probe, state_string};
-use crate::blocks::rules::ShapeRules;
+use crate::blocks::rules::{BlockReader, ShapeRules};
 use crate::placement_prediction::{BlockClick, ClientWorld, PlacementPredictor, PlacingPlayer};
 use crate::player::Stack;
 use crate::server::Server;
@@ -37,6 +37,9 @@ impl ClientWorld for ServerWorldSeenByClient<'_> {
     }
     fn obstructed(&self, state: u32, p: [i32; 3]) -> bool {
         self.0.placement_obstructed(state, p)
+    }
+    fn lid_progress(&self, p: [i32; 3]) -> Option<f32> {
+        BlockReader::lid_progress(self.0, p)
     }
     fn creaking_active(&self) -> bool {
         crate::mobs::recent::creaking_active(self.0)

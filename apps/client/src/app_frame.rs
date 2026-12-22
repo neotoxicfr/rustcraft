@@ -653,7 +653,7 @@ impl App {
             r.view = view;
             // Screen effects, camera overlays, portal and nausea distortion.
             let wv = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
-            let state_at = |x, y, z| wv.state(x, y, z);
+            let state_at = |x, y, z| self.block_entities.sight_state([x, y, z], wv.state(x, y, z));
             let mut eye = self.player.pos;
             eye[1] += self.player.eye_height();
             let (fx, distort) = self.hud.more.scene(&hud_more::SceneIn {
@@ -925,7 +925,10 @@ impl App {
             let chunks = if self.env.server_view > 0 { opt.min(self.env.server_view) } else { opt };
             self.weather.prepare_wall(&mut r.weather.wall, shot.pos, pt, f64::from(chunks * 16), frame_env.far);
         }
-        r.outline.set(outline.map(|(shape, corner, translucent)| (shape, self.data.shape(shape), corner, translucent)));
+        r.outline.set(outline.as_ref().map(|(shape, lid, corner, translucent)| match lid {
+            Some(lid) => (crate::outline::MOVING_SHAPE, std::slice::from_ref(lid), *corner, *translucent),
+            None => (*shape, self.data.shape(*shape), *corner, *translucent),
+        }));
         if !r.cracks.loaded() {
             let images: Vec<_> = (0..20)
                 .map(|i| {

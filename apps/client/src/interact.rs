@@ -1710,7 +1710,7 @@ impl crate::App {
         UseRes::Success { swing: false }
     }
 
-    /// Brush aim: blocks by their collision shape (border included) along the
+    /// Brush aim: blocks by their collision shape (raised lids and border included) along the
     /// gaze over the block reach, then the targetable entities cut off before the block.
     fn brush_hit(&self) -> Hit {
         let view =
@@ -1720,8 +1720,13 @@ impl crate::App {
         let v = rc_physics::ray::view_vector(self.pitch, self.yaw);
         let eye = self.player_eyes();
         let to = [0, 1, 2].map(|a| eye[a] + v[a] * range);
+        let lids = self.block_entities.raised_lids();
         let shape = |x: i32, y: i32, z: i32| {
-            crate::pick::plain(data.state(view.state(x, y, z)).map_or(&[][..], |i| data.shape(i.collision)))
+            let state = view.state(x, y, z);
+            crate::pick::plain(match rc_physics::lid::raised_at(lids, state, [x, y, z]) {
+                Some(lid) => std::slice::from_ref(&lid.shape),
+                None => data.state(state).map_or(&[][..], |i| data.shape(i.collision)),
+            })
         };
         let interaction = |x: i32, y: i32, z: i32| rc_physics::ray::interaction_shape(data, view.state(x, y, z));
         let local = self.entities.local;
@@ -2414,6 +2419,9 @@ impl rc_sim::placement_prediction::ClientWorld for ClientWorld<'_> {
     }
     fn obstructed(&self, state: u32, p: [i32; 3]) -> bool {
         self.0.collides_with(p, state) || self.0.entity_blocks(p, state)
+    }
+    fn lid_progress(&self, p: [i32; 3]) -> Option<f32> {
+        self.0.block_entities.lid_progress(p)
     }
     fn creaking_active(&self) -> bool {
         let day_time = self.0.env.env.clocks.total_of("minecraft:overworld");

@@ -1039,7 +1039,7 @@ impl Server {
             TickerFamily::ShulkerLid => match self.shulker_ticker(id, p) {
                 Some(alive) => {
                     if !alive {
-                        self.bs.shulkers.remove(&p);
+                        self.forget_shulker_lid(p);
                     }
                     alive
                 }
@@ -1084,7 +1084,7 @@ impl Server {
         // Shulker box lid; box removed: state forgotten.
         if let Some(alive) = self.shulker_ticker(id, p) {
             if !alive {
-                self.bs.shulkers.remove(&p);
+                self.forget_shulker_lid(p);
             }
             return alive;
         }

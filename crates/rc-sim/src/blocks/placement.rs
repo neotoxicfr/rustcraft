@@ -767,30 +767,32 @@ pub(crate) trait PlacementRules: BlockReader {
     fn can_place_at(&self, s: u32, p: P) -> bool {
         let v = self.view();
         let b = self.get(below(p));
+        // The block below holds, an open lid apart.
+        let floor = |holds: bool| holds && self.lid_bears(below(p), Dir::Up);
         match v.kind(s) {
-            Kind::Torch | Kind::RedstoneTorch => v.center_up(b),
+            Kind::Torch | Kind::RedstoneTorch => floor(v.center_up(b)),
             Kind::WallTorch | Kind::RedstoneWallTorch | Kind::Ladder => self.wall_attach(p, v.facing(s)),
             Kind::Lever | Kind::Button { .. } => {
                 let c = super::redstone::connected_dir(&v, s);
                 self.face_attach(p, c.opposite())
             }
             Kind::Grindstone => true,
-            Kind::Repeater | Kind::Comparator => v.rigid_up(b),
-            Kind::Wire => v.sturdy(b, Dir::Up) || v.block(b) == self.table().id.hopper,
-            Kind::Plate { .. } | Kind::WeightedPlate { .. } => v.rigid_up(b) || v.center_up(b),
+            Kind::Repeater | Kind::Comparator => floor(v.rigid_up(b)),
+            Kind::Wire => floor(v.sturdy(b, Dir::Up)) || v.block(b) == self.table().id.hopper,
+            Kind::Plate { .. } | Kind::WeightedPlate { .. } => floor(v.rigid_up(b) || v.center_up(b)),
             Kind::Door { .. } => {
                 if v.get(s, PropKey::Half) == Some("upper") {
                     v.block(b) == v.block(s)
                 } else {
-                    v.sturdy(b, Dir::Up)
+                    floor(v.sturdy(b, Dir::Up))
                 }
             }
-            Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => v.rigid_up(b),
+            Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => floor(v.rigid_up(b)),
             Kind::Lantern => {
                 if v.get_bool(s, PropKey::Hanging) {
-                    v.center_down(self.get(above(p)))
+                    v.center_down(self.get(above(p))) && self.lid_bears(above(p), Dir::Down)
                 } else {
-                    v.center_up(b)
+                    floor(v.center_up(b))
                 }
             }
             Kind::StandingSign => v.legacy_solid(b),
@@ -798,7 +800,7 @@ pub(crate) trait PlacementRules: BlockReader {
             Kind::Cocoa => self.tag_id(crate::tag_bits::TagId::SupportsCocoa, v.block(self.get(rel(p, v.facing(s))))),
             // Candles want the centre of the top face below, at placement only: one whose support
             // goes away stays where it is (quirk of the game kept).
-            _ if v.has(s, PropKey::Candles) => v.center_up(b),
+            _ if v.has(s, PropKey::Candles) => floor(v.center_up(b)),
             _ => self.can_survive(s, p),
         }
     }
@@ -1178,13 +1180,14 @@ pub(crate) trait PlacementRules: BlockReader {
                     return self.bell_survives(s, p).then_some(s);
                 }
                 let (a, b) = if f.axis() == 0 { (Dir::West, Dir::East) } else { (Dir::North, Dir::South) };
-                let double = v.sturdy(self.get(rel(p, a)), b) && v.sturdy(self.get(rel(p, b)), a);
+                let holds = |q: P, d: Dir| v.sturdy(self.get(q), d) && self.lid_bears(q, d);
+                let double = holds(rel(p, a), b) && holds(rel(p, b), a);
                 let s = v.set_dir(def, PropKey::Facing, f.opposite());
                 let s = v.set(s, PropKey::Attachment, if double { "double_wall" } else { "single_wall" });
                 if self.bell_survives(s, p) {
                     return Some(s);
                 }
-                let floor = v.sturdy(self.get(below(p)), Dir::Up);
+                let floor = holds(below(p), Dir::Up);
                 let s = v.set(s, PropKey::Attachment, if floor { "floor" } else { "ceiling" });
                 return self.bell_survives(s, p).then_some(s);
             }
@@ -1444,7 +1447,8 @@ pub(crate) trait PlacementRules: BlockReader {
         let up = above(p);
         let up_s = self.get(up);
         let dir = ctx.horizontal;
-        let mut middle = !self.collision_face_full(up_s, Dir::Down) || ctx.placer.sneaking;
+        let mut middle =
+            !(self.collision_face_full(up_s, Dir::Down) && self.lid_keeps_face(up, Dir::Down)) || ctx.placer.sneaking;
         if !ctx.placer.sneaking && self.tag("minecraft:all_hanging_signs", v.block(up_s)) {
             let up_dir = if v.has(up_s, PropKey::Facing) {
                 Some(v.facing(up_s))
@@ -1501,7 +1505,7 @@ pub(crate) trait PlacementRules: BlockReader {
             if self.tag("minecraft:wall_hanging_signs", v.block(q)) {
                 v.facing(q).axis() == f.axis()
             } else {
-                v.sturdy(q, side.opposite())
+                v.sturdy(q, side.opposite()) && self.lid_bears(rel(p, side), side.opposite())
             }
         };
         attach(f.clockwise()) || attach(f.counter_clockwise())
@@ -1513,7 +1517,8 @@ pub(crate) trait PlacementRules: BlockReader {
         let d = ctx.horizontal;
         let ap = above(p);
         let (l, r) = (d.counter_clockwise(), d.clockwise());
-        let full = |q: P| v.full_collision(self.get(q));
+        // A shulker box whose lid is raised is no full block.
+        let full = |q: P| v.full_collision(self.get(q)) && self.lid_progress(q).is_none_or(|o| o == 0.0);
         let bal = -(i32::from(full(rel(p, l))) + i32::from(full(rel(ap, l))))
             + i32::from(full(rel(p, r)))
             + i32::from(full(rel(ap, r)));

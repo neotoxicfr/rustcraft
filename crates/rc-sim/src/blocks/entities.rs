@@ -1432,6 +1432,7 @@ impl Server {
                 .count();
             n += usize::from(tp.is_some_and(|t| hit(&t.1)));
             n += self.proj.clouds.iter().filter(|c| hit(&c.bbox())).count();
+            n += self.mobs.end.crystals.iter().filter(|c| !c.removed && hit(&c.bbox())).count();
             n += self.mobs.mounts.spits.iter().filter(|s| hit(&around(s.pos, 0.25, 0.25))).count();
             // G5-F06: minecarts and boats, the one being ticked included.
             n += self.carts.list.iter().flatten().filter(|c| !c.removed && hit(&c.bbox())).count();
@@ -2144,7 +2145,7 @@ impl Server {
             Some(e) => e.1 = status,
             None => {
                 let id = self.add_ticker(p, super::ticks::TickerFamily::ShulkerLid);
-                self.bs.shulkers.insert(p, (id, status, if status == 3 { 1.0 } else { 0.0 }));
+                self.bs.shulkers.insert(p, (id, status, 0.0));
             }
         }
     }
@@ -2156,12 +2157,21 @@ impl Server {
         (own == id).then(|| self.state_name(self.get(p)).ends_with("shulker_box"))
     }
 
+    /// The box at `p` is gone: its lid with it (one put back there starts closed).
+    pub(crate) fn forget_shulker_lid(&mut self, p: P) {
+        if self.bs.shulkers.remove(&p).is_some() {
+            self.bs.lids.retain(|l| l.pos != p);
+        }
+    }
+
     /// Lid tick (step of 0.1 in 32-bit float): at the start and at
-    /// the end of an opening or a closing, neighbouring shapes then neighbours notified.
+    /// the end of an opening or a closing, neighbouring shapes then neighbours notified; an
+    /// opening lid then moves the entities it sweeps.
     pub(crate) fn shulker_tick(&mut self, p: P) {
         let Some(&(id, status, progress)) = self.bs.shulkers.get(&p) else { return };
         let old = progress;
         let (mut status, mut progress) = (status, progress);
+        let opening = status == 1;
         let mut updates = 0;
         match status {
             1 => {
@@ -2186,9 +2196,20 @@ impl Server {
         self.bs.shulkers.insert(p, (id, status, progress));
         let s = self.get(p);
         let b = self.view().block(s);
+        let facing = self.view().facing(s) as u8;
+        if progress != old {
+            self.bs.lids.retain(|l| l.pos != p);
+            if progress > 0.0 {
+                self.bs.lids.push(rc_physics::lid::Lid::new(p, s, facing, progress));
+            }
+        }
         for _ in 0..updates {
             self.update_neighbour_shapes(s, p, flag::ALL, 512);
             self.update_neighbors_at(p, b);
+        }
+        if opening {
+            let (area, d) = rc_physics::lid::opening(p, facing, old, progress);
+            self.shulker_shove(None, &area, d);
         }
     }
 
@@ -2639,7 +2660,8 @@ impl Server {
 
     fn rail_survives(&self, s: u32, p: P) -> bool {
         let v = self.view();
-        if !v.rigid_up(self.support_state(below(p))) {
+        let holds = |q: P| v.rigid_up(self.support_state(q)) && self.lid_bears(q, Dir::Up);
+        if !holds(below(p)) {
             return false;
         }
         let shape = v.get(s, PropKey::Shape).unwrap_or("");
@@ -2650,7 +2672,7 @@ impl Server {
             "ascending_south" => Some(Dir::South),
             _ => None,
         };
-        up.is_none_or(|d| v.rigid_up(self.support_state(rel(p, d))))
+        up.is_none_or(|d| holds(rel(p, d)))
     }
 
     pub(crate) fn rail_on_place(&mut self, p: P, s: u32, moved: bool) {

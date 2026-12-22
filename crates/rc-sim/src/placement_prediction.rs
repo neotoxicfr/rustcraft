@@ -31,6 +31,9 @@ pub trait ClientWorld {
     fn border_bounds(&self) -> [f64; 4];
     /// An entity (the player included) stands in the collision shape of `state` placed at `p`.
     fn obstructed(&self, state: u32, p: [i32; 3]) -> bool;
+    /// Opening of the shulker box at `p` when it is not closed (0 before its first step, 1 open),
+    /// `None` closed or without one.
+    fn lid_progress(&self, p: [i32; 3]) -> Option<f32>;
     /// Creakings are active (night range of the day timeline, overworld only): a creaking heart
     /// placed between its logs wakes up instead of going dormant.
     fn creaking_active(&self) -> bool;
@@ -198,6 +201,10 @@ impl<W: ClientWorld + ?Sized> BlockReader for ClientReader<'_, W> {
 
     fn wire_signal(&self) -> bool {
         true
+    }
+
+    fn lid_progress(&self, p: P) -> Option<f32> {
+        self.world.lid_progress(p)
     }
 
     fn creaking_active(&self) -> bool {

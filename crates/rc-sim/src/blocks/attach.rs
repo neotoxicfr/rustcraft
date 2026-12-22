@@ -766,24 +766,30 @@ pub(crate) trait AttachRules: BlockReader {
     /// go together (game quirk reproduced): the given cell is then tested exactly.
     fn neighbour_accepts(&self, q: P, d: Dir) -> bool {
         let ns = self.support_state(q);
-        self.view().sturdy(ns, d.opposite()) || self.collision_face_full(ns, d.opposite())
+        let face = d.opposite();
+        self.view().sturdy(ns, face) && self.lid_bears(q, face)
+            || self.collision_face_full(ns, face) && self.lid_keeps_face(q, face)
     }
 
     fn support_survives(&self, sup: Sup, s: u32, p: P) -> bool {
         let v = self.view();
         let b = self.support_state(below(p));
+        // Blocks below and above holding the plant on their near face, an open lid apart.
+        let floor = || self.lid_bears(below(p), Dir::Up);
+        let ceiling = || self.lid_bears(above(p), Dir::Down);
         match sup {
             Sup::BelowSolid => v.legacy_solid(b),
             Sup::WallSolid => v.legacy_solid(self.support_state(rel(p, v.facing(s).opposite()))),
-            Sup::CeilingCenter => v.center_down(self.get(above(p))),
+            Sup::CeilingCenter => v.center_down(self.get(above(p))) && ceiling(),
             Sup::FacingSturdy | Sup::CoralWall { .. } => {
                 let f = v.facing(s);
-                v.sturdy(self.support_state(rel(p, f.opposite())), f)
+                let q = rel(p, f.opposite());
+                v.sturdy(self.support_state(q), f) && self.lid_bears(q, f)
             }
-            Sup::HangingRoots => v.sturdy(self.get(above(p)), Dir::Down),
-            Sup::SporeBlossom => v.center_down(self.get(above(p))) && self.fluid_at(p).kind != 1,
+            Sup::HangingRoots => v.sturdy(self.get(above(p)), Dir::Down) && ceiling(),
+            Sup::SporeBlossom => v.center_down(self.get(above(p))) && ceiling() && self.fluid_at(p).kind != 1,
             Sup::Veg(i) => self.tag(VEG_TAGS[i as usize], v.block(b)),
-            Sup::LeafLitter | Sup::CoralBelow { .. } => v.sturdy(b, Dir::Up),
+            Sup::LeafLitter | Sup::CoralBelow { .. } => v.sturdy(b, Dir::Up) && floor(),
             Sup::LilyPad | Sup::Frogspawn => {
                 let bp = below(p);
                 let tag =
@@ -792,7 +798,11 @@ pub(crate) trait AttachRules: BlockReader {
                 (self.fluid_at(bp).type_id() == 1 || self.tag(tag, v.block(b))) && self.fluid_at(p).is_empty()
             }
             Sup::SeaPickle => !self.collision_face_empty(b, Dir::Up) || v.sturdy(b, Dir::Up),
-            Sup::Seagrass => v.sturdy(b, Dir::Up) && !self.tag_id(crate::tag_bits::TagId::CannotSupportSeagrass, v.block(b)),
+            Sup::Seagrass => {
+                v.sturdy(b, Dir::Up)
+                    && floor()
+                    && !self.tag_id(crate::tag_bits::TagId::CannotSupportSeagrass, v.block(b))
+            }
             Sup::CoralBlock => true,
         }
     }
@@ -827,7 +837,8 @@ pub(crate) trait AttachRules: BlockReader {
 
     fn hook_survives(&self, s: u32, p: P) -> bool {
         let f = self.view().facing(s);
-        f.horizontal() && self.view().sturdy(self.support_state(rel(p, f.opposite())), f)
+        let q = rel(p, f.opposite());
+        f.horizontal() && self.view().sturdy(self.support_state(q), f) && self.lid_bears(q, f)
     }
 
     fn tripwire_connects(&self, ns: u32, d: Dir) -> bool {
@@ -952,7 +963,7 @@ pub(crate) trait AttachRules: BlockReader {
         if self.is_kelp(s) && self.tag_id(crate::tag_bits::TagId::CannotSupportKelp, ab) {
             return false;
         }
-        ab == head || ab == body || self.view().sturdy(a, g)
+        ab == head || ab == body || self.view().sturdy(a, g) && self.lid_bears(ap, g)
     }
 
     fn is_kelp(&self, s: u32) -> bool {
@@ -1001,7 +1012,7 @@ pub(crate) trait AttachRules: BlockReader {
         let mut d = 7;
         if v.block(b) == me {
             d = v.get_int(b, PropKey::Distance);
-        } else if v.sturdy(self.support_state(bp), Dir::Up) {
+        } else if v.sturdy(self.support_state(bp), Dir::Up) && self.lid_bears(bp, Dir::Up) {
             return 0;
         }
         for h in Dir::HORIZONTAL {
