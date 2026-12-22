@@ -49,6 +49,7 @@ def load_map(path):
     """Function names and addresses of a linker map (`-C link-arg=/MAP:<file>`), shared with
     `cpu_profile.py`: the "Rva+Base" column minus the image base stated at the top of the file."""
     base = 0x140000000  # the linker's default for a 64-bit exe (map cut down to its symbol lines)
+    reach = 0x100000  # a map gives no size: a name holds up to the next one, 1 MiB at most
     rows = []
     with open(path, encoding='utf-8', errors='replace') as lines:
         for line in lines:
@@ -59,7 +60,7 @@ def load_map(path):
             f = line.split()
             if len(f) >= 4 and ':' in f[0] and len(f[2]) == 16:
                 try:
-                    rows.append((int(f[2], 16) - base, f[1]))
+                    rows.append((int(f[2], 16) - base, f[1], reach))
                 except ValueError:
                     pass
     rows.sort()
@@ -70,8 +71,9 @@ PROC_RECORDS = {0x110F, 0x1110, 0x1146, 0x1147}  # local/global procedure symbol
 
 
 def load_pdb(path):
-    """Function names and addresses read from the procedure symbols of every module of a .pdb
-    (MSF container: superblock, stream directory, DBI stream 3, section headers stream)."""
+    """Function names, addresses and code sizes read from the procedure symbols of every module of
+    a .pdb (MSF container: superblock, stream directory, DBI stream 3, section headers stream).
+    Import thunks (`memcpy`…) and assembly have no procedure: they lie outside every range."""
     f = open(path, 'rb')
     block_size, _, _, dir_bytes, _, dir_map = struct.unpack_from('<IIIIII', f.read(56), 32)
 
@@ -110,11 +112,13 @@ def load_pdb(path):
         while q + 4 <= len(syms):
             length, kind = struct.unpack_from('<HH', syms, q)
             if kind in PROC_RECORDS:
+                size = struct.unpack_from('<I', syms, q + 16)[0]
                 offset, segment = struct.unpack_from('<IH', syms, q + 32)
                 name = syms[q + 39:syms.index(b'\0', q + 39)].decode('utf-8', 'replace')
                 if 1 <= segment <= len(segment_rva):
-                    rows.append((segment_rva[segment - 1] + offset, name))
+                    rows.append((segment_rva[segment - 1] + offset, name, size))
             q += 2 + length
+    f.close()
     rows.sort()
     return [r[0] for r in rows], rows
 
@@ -212,7 +216,7 @@ def load(path, mapped):
     def symbol(lib, addr):
         if mapped and lib.lower().startswith('rustcraft'):
             i = bisect.bisect_right(mapped[0], addr) - 1
-            if i >= 0 and addr - mapped[0][i] < 0x100000:
+            if i >= 0 and addr - mapped[0][i] < mapped[1][i][2]:
                 return mapped[1][i][1]
         t = tables.get(lib)
         if t:
