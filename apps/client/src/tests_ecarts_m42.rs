@@ -294,6 +294,146 @@ fn side_buttons_do_what_their_screen_keys_do() {
     assert_eq!((&slots[9], &carried), (&inv.menu[9], &inv.carried));
 }
 
+/// Creative inventory, a tab with a grid, an item held and Shift: the left and right buttons coming up
+/// over a stack of the hotbar clear its slot. A side button, or the middle one when "Pick Block" is
+/// bound elsewhere, leaves it alone: nothing changed, so nothing is sent.
+#[test]
+fn side_buttons_do_not_clear_the_creative_hotbar() {
+    use crate::creative_screen::{CreativeScreen, Hit, Release};
+    let stack = |item| Some(ItemStack { item, count: 5, added: Vec::new(), removed: Vec::new() });
+    for (index, clears) in [(0, true), (1, true), (2, false), (3, false), (4, false)] {
+        let mut menu = vec![None; 46];
+        menu[36] = stack(1);
+        let before = menu.clone();
+        let mut screen = CreativeScreen::default();
+        let button = ScreenButton { index, picks: false, swaps: &[] };
+        let at = (Some(Hit::Menu(36)), false);
+        assert_eq!(screen.press_at(button, at, true, true, false), None);
+        assert_eq!(screen.release_at(button, at, true, true), Release::Click(1));
+        crate::creative_app::hotbar_shift_click(&mut menu, 36, button.number() as u8);
+        assert_eq!(!crate::menu::changed(&before, &menu).is_empty(), clears, "button {index}");
+    }
+}
+
+/// With an item held, "Drop" and "Pick Block" over a stack still click (the creative inventory throws
+/// that stack), while the hotbar keys do nothing. In creative mode, "Pick Block" pressed outside a
+/// container clicks on no slot.
+#[test]
+fn keys_still_click_with_an_item_held() {
+    use crate::keys::ScreenKeys;
+    use crate::screens::key_on_slot;
+    let stack = |item| Some(ItemStack { item, count: 5, added: Vec::new(), removed: Vec::new() });
+    let mut inv = PlayerInventory::default();
+    inv.menu[9] = stack(1);
+    let drop = |all| ScreenKeys { drop: Some(all), ..Default::default() };
+    let pick = ScreenKeys { pick: true, ..Default::default() };
+    let swap = ScreenKeys { digit: Some(40), ..Default::default() };
+    let click = |button, mode| Some(Click { slot: 9, button, mode });
+    assert_eq!(key_on_slot(&inv, 9, &swap), click(40, 2));
+    for carried in [None, stack(2)] {
+        inv.carried = carried;
+        assert_eq!(key_on_slot(&inv, 9, &drop(false)), click(0, 4));
+        assert_eq!(key_on_slot(&inv, 9, &drop(true)), click(1, 4));
+        assert_eq!(key_on_slot(&inv, 9, &pick), click(0, 3));
+        assert_eq!(key_on_slot(&inv, 10, &pick), None, "empty slot");
+    }
+    assert_eq!(key_on_slot(&inv, 9, &swap), None);
+
+    inv.carried = None;
+    let middle = ScreenButton { index: 2, picks: true, swaps: &[] };
+    let outside = Screens::default().press_at(&inv, middle, None, true, false, true);
+    assert_eq!(outside, [Click { slot: -999, button: 2, mode: 3 }]);
+}
+
+/// A window resized makes the sign editor anew: "Done" has the focus if the last input was Tab or an
+/// arrow, whatever was typed since, and loses it if it was the mouse.
+#[test]
+fn resized_sign_editor_gives_the_focus_by_the_last_input() {
+    use crate::sign_edit::tests::sign_of;
+    let mut sign = sign_of("ab", false);
+    sign.key(None, KeyCode::KeyC, NONE, Some("c"));
+    sign.resized();
+    assert!(!sign.key_presses_done(KeyCode::Space), "typed only");
+    sign.key(None, KeyCode::ArrowDown, NONE, None);
+    sign.key(None, KeyCode::KeyC, NONE, Some("c"));
+    assert!(!sign.key_presses_done(KeyCode::Space), "not before the resize");
+    sign.resized();
+    assert!(sign.key_presses_done(KeyCode::Space));
+    let Some(e) = tests_opt::env() else { return };
+    let gui = small_gui(&e);
+    assert!(!sign.press(&gui, (1.0, 1.0), 1));
+    assert!(sign.key_presses_done(KeyCode::Space), "a click elsewhere changes nothing yet");
+    sign.resized();
+    assert!(!sign.key_presses_done(KeyCode::Space));
+}
+
+/// A confirmation opened from the in-bed chat comes back to a chat laid out again: its field has the
+/// focus, no longer "Leave Bed".
+#[test]
+fn confirmation_gives_the_focus_back_to_the_field() {
+    let (_, mut chat, mut bed) = bed_chat();
+    bed.key(false, false, &Key::Up);
+    assert!(bed.typing_blocked());
+    crate::links::ask(&mut chat, &mut bed, crate::links::tests::link_confirmation("https://example.com"));
+    assert!(chat.confirm.is_some() && !bed.typing_blocked());
+}
+
+/// The right and lower edges of the suggestion list belong to it, for the mouse shape, the clicks and
+/// the wheel; one pixel further, everything goes to the chat.
+#[test]
+fn suggestion_list_owns_its_edges() {
+    let Some(e) = tests_opt::env() else { return };
+    let mut gui = small_gui(&e);
+    let (mut cmd, mut chat, _) = bed_chat();
+    cmd.data.players = vec!["Alex".to_owned(), "Alexandra".to_owned()];
+    chat.close_with(crate::chat::Exit::Intentional);
+    chat.open("Al");
+    cmd.text_changed(&mut chat);
+    cmd.key(&mut chat, Key::Tab { shift: false });
+    cmd.draw(&mut gui, &e.queue, &mut chat, None);
+    let mut right = 0;
+    for x in 0..320 {
+        right = if shape_at((x as f32, 210.0), |m| cmd.draw(&mut gui, &e.queue, &mut chat, m)) == Cursor::Hand {
+            x
+        } else {
+            right
+        };
+    }
+    for (point, inside) in [
+        ((right as f32 + 0.5, 210.0), true),
+        ((right as f32 + 1.0, 210.0), false),
+        ((10.0, 225.5), true),
+        ((10.0, 226.0), false),
+    ] {
+        assert_eq!(cmd.wheel(point, 0.0), inside, "wheel at {point:?}");
+        assert_eq!(cmd.click(&mut chat, point), inside, "click at {point:?}");
+    }
+}
+
+/// A scroll bar held by the mouse: both its vertical edges take it, the scroll follows the motion by
+/// the ratio of the content to the free height, and the ends are reached outside the area. Nothing
+/// to scroll: nothing to hold.
+#[test]
+fn held_scroll_bar_follows_the_mouse() {
+    use crate::widgets::Bar;
+    // 400 of content in 100: a handle of 32, 300 of scroll for 68 of free height.
+    let bar = Bar { x: 50, y: 20, h: 100, content: 400 };
+    for (m, over) in
+        [((50.0, 20.0), true), ((56.0, 119.0), true), ((49.5, 50.0), false), ((56.5, 50.0), false), ((52.0, 120.0), false)]
+    {
+        assert_eq!(bar.over(m), over, "{m:?}");
+    }
+    assert!((bar.dragged(0.0, 30.0, 64.0) - 150.0).abs() < 1e-9);
+    assert_eq!(bar.dragged(10.0, 60.0, 30.0), 0.0);
+    assert_eq!(bar.dragged(200.0, 60.0, 19.0), 0.0);
+    assert_eq!(bar.dragged(0.0, 60.0, 121.0), 300.0);
+    assert!(!Bar { content: 100, ..bar }.over((52.0, 50.0)));
+    for (held, shape) in [(false, Cursor::Hand), (true, Cursor::ResizeNs)] {
+        assert_eq!(shape_at((56.9, 50.0), |m| bar.cursor(m, held)), shape);
+        assert_eq!(shape_at((57.0, 50.0), |m| bar.cursor(m, held)), Cursor::Arrow);
+    }
+}
+
 /// Text committed at once by an input method is taken character by character: what fits of it is kept
 /// on a full page, and each character renames the item of the anvil.
 #[test]
