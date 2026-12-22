@@ -158,6 +158,10 @@ fn armor_stand_cracks_turtle_eggs() {
     player_aside(&mut p);
     cmd(&mut p, "setblock 104 -59 104 minecraft:turtle_egg[eggs=4]");
     cmd(&mut p, "setblock 108 -59 104 minecraft:turtle_egg[eggs=4]");
+    // A refused `setblock` is not caught by `cmd`: an empty cell would pass the checks below.
+    for x in [104, 108] {
+        assert_eq!(prop(&p, [x, -59, 104], PropKey::Eggs).as_deref(), Some("4"), "four eggs at x={x} to start");
+    }
     cmd(&mut p, "summon minecraft:armor_stand 104.5 -58 104.5");
     ticks(&mut p, 3000);
     assert_ne!(prop(&p, [104, -59, 104], PropKey::Eggs).as_deref(), Some("4"), "eggs cracked under the stand");
@@ -199,7 +203,8 @@ fn mannequin_takes_fall_damage() {
 }
 
 /// Bench (`--ignored bench_resting_living_decorations --nocapture`, release build): microseconds
-/// per decoration tick for 200 armor stands and 100 mannequins resting on stone (the usual case:
+/// per tick of all the decorations (also told per decoration) for 200 armor stands and 100
+/// mannequins resting on stone (the usual case:
 /// fluids, fire, movement, block pass, tracking each tick), and the same over a stone pressure
 /// plate field (the plates count them).
 #[test]
@@ -223,7 +228,10 @@ fn bench_resting_living_decorations() {
             let t = std::time::Instant::now();
             ticks(&mut p, n);
             let per = t.elapsed().as_secs_f64() * 1e6 / f64::from(n);
-            eprintln!("pass {pass}, {label}: {per:.1} us per decoration tick (300 living decorations)");
+            eprintln!(
+                "pass {pass}, {label}: {per:.1} us per tick for 300 living decorations ({:.3} us each)",
+                per / 300.0
+            );
             let _ = p.take_events();
         }
     }
@@ -451,4 +459,35 @@ fn mannequin_runs_out_of_air() {
     assert_eq!(air(&at_x(&p, DKind::Mannequin, 104.5).expect("mannequin").1), Some(250), "50 ticks of air used");
     assert_eq!(air(&at_x(&p, DKind::Stand, 105.5).expect("stand").1), Some(300), "the armor stand breathes");
     done(p, dir);
+}
+
+/// `Motion` written into the list a decoration already has: same compound as rebuilding it, the
+/// list's own storage kept; a list absent or of another length is replaced.
+#[test]
+fn set_motion_reuses_a_list_of_three() {
+    use super::living_blocks::set_motion;
+    let v = [0.25, -0.5, 8.0];
+    let compound = |motion: Option<Nbt>| {
+        let mut f = vec![("id".to_owned(), Nbt::String("minecraft:mannequin".to_owned()))];
+        f.extend(motion.map(|m| ("Motion".to_owned(), m)));
+        f.push(("Air".to_owned(), Nbt::Short(300)));
+        Nbt::Compound(f)
+    };
+    let mut n = compound(Some(Nbt::List(vec![Nbt::Double(1.0), Nbt::Double(2.0), Nbt::Double(3.0)])));
+    let before = match nbtio::get_mut(&mut n, "Motion") {
+        Some(Nbt::List(l)) => l.as_ptr(),
+        _ => unreachable!(),
+    };
+    set_motion(&mut n, v);
+    assert_eq!(n, compound(Some(super::dbl(v))), "same compound as a rebuilt list, field order kept");
+    let after = match nbtio::get_mut(&mut n, "Motion") {
+        Some(Nbt::List(l)) => l.as_ptr(),
+        _ => unreachable!(),
+    };
+    assert_eq!(before, after, "the list was rebuilt");
+    for odd in [None, Some(Nbt::List(vec![Nbt::Double(1.0)])), Some(Nbt::Int(7))] {
+        let mut n = compound(odd);
+        set_motion(&mut n, v);
+        assert_eq!(nbtio::motion(n.get("Motion")), Some(v), "malformed or absent Motion replaced");
+    }
 }

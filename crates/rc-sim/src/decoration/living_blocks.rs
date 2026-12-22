@@ -22,6 +22,20 @@ fn has_effect(e: &Nbt, id: &str) -> bool {
     nbtio::list(e.get("active_effects")).iter().any(|x| x.get("id").and_then(Nbt::as_str) == Some(id))
 }
 
+/// Writes `Motion` as `nbtio::set(n, "Motion", dbl(v))` would, but into the list already there when it
+/// holds three entries: a mannequin pushed every tick (bubble column) allocates nothing.
+pub(super) fn set_motion(n: &mut Nbt, v: [f64; 3]) {
+    if let Some(Nbt::List(list)) = nbtio::get_mut(n, "Motion")
+        && list.len() == 3
+    {
+        for (slot, x) in list.iter_mut().zip(v) {
+            *slot = Nbt::Double(x);
+        }
+        return;
+    }
+    nbtio::set(n, "Motion", super::dbl(v));
+}
+
 impl Server {
     pub(crate) fn deco_id_at(&self, i: usize) -> i32 {
         self.deco.live[i].id
@@ -126,7 +140,7 @@ impl Server {
         let width = (self.deco_half_width_and_height_at(i).0 * 2.0) as f32;
         let Some(v) = rc_physics::honey_slide(pos, vel, flag(e, "OnGround"), width, p) else { return false };
         self.deco_edit_at(i, |n| {
-            nbtio::set(n, "Motion", super::dbl(v));
+            set_motion(n, v);
             nbtio::set(n, "fall_distance", Nbt::Double(0.0));
         });
         true
@@ -139,7 +153,7 @@ impl Server {
         let mut v = nbtio::motion(e.get("Motion")).unwrap_or_default();
         v[1] = push(v[1]);
         self.deco_edit_at(i, |n| {
-            nbtio::set(n, "Motion", super::dbl(v));
+            set_motion(n, v);
             if forget_fall {
                 nbtio::set(n, "fall_distance", Nbt::Double(0.0));
             }
@@ -206,7 +220,7 @@ impl Server {
         }
         let k = 0.4 + vy * 0.2;
         (v[0], v[2]) = (v[0] * k, v[2] * k);
-        self.deco_edit_at(i, |n| nbtio::set(n, "Motion", super::dbl(v)));
+        self.deco_edit_at(i, |n| set_motion(n, v));
     }
 
     /// Armor stands and mannequins whose box `hit` accepts, as the plates and tripwire count
