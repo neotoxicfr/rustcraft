@@ -68,6 +68,21 @@ struct Body {
     category: Category,
 }
 
+/// Push of a ravager's roar on a living being, both given by their position and their size (width,
+/// height): 4 divided by the horizontal distance away from the ravager and 0.2 upwards, when the
+/// being touches the ravager's box widened by 4.
+pub(crate) fn roar_push(
+    (from, (rw, rh)): ([f64; 3], (f64, f64)),
+    at: [f64; 3],
+    (w, h): (f64, f64),
+) -> Option<[f64; 3]> {
+    let reach = (rw + w) / 2.0 + 4.0;
+    let [dx, dy, dz]: [f64; 3] = std::array::from_fn(|i| at[i] - from[i]);
+    let touched = dx.abs() < reach && dz.abs() < reach && dy < rh + 4.0 && dy + h > -4.0;
+    let dd = (dx * dx + dz * dz).max(0.001);
+    touched.then(|| [dx / dd * 4.0, 0.2, dz / dd * 4.0])
+}
+
 // Player injury sound according to the damage type's effect (table shared with the integrated server).
 use rc_client::player_hurt_sound as hurt_sound;
 
@@ -674,8 +689,8 @@ impl crate::App {
         self.ev_sound(name, b.category, b.pos, 1.0, 1.0);
     }
 
-    /// Roar: 40 puffs at the centre of the box; the living local player inside the box
-    /// widened by 4 is pushed back by 4/d² horizontally and 0.2 upwards.
+    /// Roar: 40 puffs at the centre of the box, then a push for the living beings this client moves:
+    /// the local player and the living mount they steer (`roar_push`).
     fn ev_roar(&mut self, b: &Body) {
         let c = [b.pos[0], b.pos[1] + b.height / 2.0, b.pos[2]];
         for _ in 0..40 {
@@ -685,19 +700,19 @@ impl crate::App {
         if self.hud.dead() {
             return;
         }
-        let (w, h) = self.player.dimensions();
-        let p = self.player.pos;
-        let hw = b.width / 2.0 + 4.0;
-        let hit = p[0] - w / 2.0 < b.pos[0] + hw
-            && p[0] + w / 2.0 > b.pos[0] - hw
-            && p[1] < b.pos[1] + b.height + 4.0
-            && p[1] + h > b.pos[1] - 4.0
-            && p[2] - w / 2.0 < b.pos[2] + hw
-            && p[2] + w / 2.0 > b.pos[2] - hw;
-        if hit {
-            let (dx, dz) = (p[0] - b.pos[0], p[2] - b.pos[2]);
-            let dd = (dx * dx + dz * dz).max(0.001);
-            self.player.push([dx / dd * 4.0, 0.2, dz / dd * 4.0]);
+        let ravager = (b.pos, (b.width, b.height));
+        if let Some(v) = roar_push(ravager, self.player.pos, self.player.dimensions()) {
+            self.player.push(v);
+        }
+        // The server cannot push a mount the client steers. Not another ravager.
+        let Some(mount) = self.player_vehicle().map(|v| self.root_vehicle(v)) else { return };
+        let Some(e) = self.entities.map.get(&mount) else { return };
+        if e.class == crate::entities::Kind::Other || e.kind == "ravager" || !e.alive() {
+            return;
+        }
+        let s = e.size(&self.entities.dims);
+        if let Some(push) = roar_push(ravager, e.pos, (f64::from(s.w), f64::from(s.h))) {
+            self.piloted_velocity(mount, |v| (0..3).for_each(|i| v[i] += push[i]));
         }
     }
 

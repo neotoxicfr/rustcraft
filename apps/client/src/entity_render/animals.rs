@@ -272,38 +272,25 @@ pub(super) fn animate(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) -> b
             });
             // Walk, sit, stand up, rest, dash through keyframes, in the model's order.
             let anim = |names| camel_animation(s.baby, names);
-            let sitting = matches!(e.meta.get(&20), Some(rc_proto_v777::entity::Meta::Long(t)) if *t < 0);
-            let since = s.age - e.extra[7];
             // Walk always applied, including sitting or dashing (its speed drops by itself).
             if let Some(a) = anim(CAMEL_WALK) {
                 keyframes::apply_walk(p, a, s, 2.0, 2.5);
             }
-            if e.extra[5] != 0.0 {
-                if sitting && since < 40.0 {
-                    if let Some(a) = anim(CAMEL_SIT) {
-                        keyframes::apply_since(p, a, e.extra[7], s.age, 1.0);
-                    }
-                } else if sitting {
-                    if let Some(a) = anim(CAMEL_SIT_POSE) {
-                        keyframes::apply_since(p, a, e.extra[7] + 40.0, s.age, 1.0);
-                    }
-                } else if since < 52.0
-                    && let Some(a) = anim(CAMEL_STANDUP)
+            let started = |slot: usize| State::start_of(e.extra[slot]);
+            let idle = (e.extra[2] != 0.0).then_some(e.extra[4]);
+            for (start, names) in [
+                (started(5), CAMEL_SIT),
+                (started(6), CAMEL_SIT_POSE),
+                (started(7), CAMEL_STANDUP),
+                (idle, CAMEL_IDLE),
+                (started(8), CAMEL_DASH),
+            ] {
+                // The state tested before the lookup: no search for a stopped one.
+                if let Some(start) = start
+                    && let Some(a) = anim(names)
                 {
-                    keyframes::apply_since(p, a, e.extra[7], s.age, 1.0);
+                    keyframes::apply_since(p, a, start, s.age, 1.0);
                 }
-            }
-            // The idle state tested before the lookup (same result, no search when idle is off).
-            if e.extra[2] != 0.0
-                && let Some(a) = anim(CAMEL_IDLE)
-            {
-                keyframes::apply_since(p, a, e.extra[4], s.age, 1.0);
-            }
-            if !sitting
-                && e.extra[8] >= 0.0
-                && let Some(a) = anim(CAMEL_DASH)
-            {
-                keyframes::apply_since(p, a, e.extra[8], s.age, 1.0);
             }
             // Reins: only when mounted (at least one passenger).
             if e.passengers.is_empty() {
@@ -714,7 +701,7 @@ fn camel_animation(
 pub(super) fn walk_target(e: &Entity, d: f32) -> (f32, f32) {
     match e.kind.as_str() {
         "camel" | "camel_husk" => {
-            let walking = e.pose() == 0 && e.extra[8] < 0.0;
+            let walking = e.pose() == 0 && !State::started(e.extra[8]);
             (if walking { (d * 6.0).min(1.0) } else { 0.0 }, 0.2)
         }
         "frog" => (if State::started(e.extra[1]) { 0.0 } else { (d * 25.0).min(1.0) }, 0.4),
@@ -723,11 +710,85 @@ pub(super) fn walk_target(e: &Entity, d: f32) -> (f32, f32) {
     }
 }
 
-/// World time (ticks) received from the server, for anger with a deadline (wolf, bee).
+/// World time (ticks) received from the server, for anger with a deadline (wolf, bee) and the
+/// posture of the camels.
 static GAME_TIME: AtomicI64 = AtomicI64::new(0);
 
 pub(super) fn set_game_time(t: i64) {
     GAME_TIME.store(t, Ordering::Relaxed);
+}
+
+/// Camel posture from the date of its last change (data 20) at world time `now`: (sitting, in
+/// transition, posture time).
+pub(crate) fn camel_pose(e: &Entity, now: i64) -> (bool, bool, i64) {
+    let t = match e.meta.get(&20) {
+        Some(Meta::Long(t)) => *t,
+        _ => 0,
+    };
+    let sitting = t < 0;
+    let time = now - t.abs();
+    (sitting, time < if sitting { 40 } else { 52 }, time)
+}
+
+/// Posture and dash animations of a camel at world time `now` (extra 5 sitting down, 6 sitting,
+/// 7 standing up, 8 dash): the date of the last change says how far the change is, so a camel met
+/// sitting, or that water stood up at once, plays no transition. A date still ahead of the clock
+/// shows the posture before the change.
+pub(super) fn camel_postures(e: &mut Entity, now: i64) {
+    let (sitting, transition, time) = camel_pose(e, now);
+    let (dash, age) = (e.meta_bool(19), e.age as f32);
+    let x = &mut e.extra;
+    if (time < 0) != sitting {
+        State::stop(&mut x[7]);
+        State::stop(&mut x[8]);
+        let going_down = sitting && transition;
+        State::animate_when(&mut x[5], going_down, age);
+        State::animate_when(&mut x[6], !going_down, age);
+    } else {
+        State::stop(&mut x[5]);
+        State::stop(&mut x[6]);
+        State::animate_when(&mut x[8], dash, age);
+        State::animate_when(&mut x[7], transition && time >= 0, age);
+    }
+}
+
+/// What turns the body of a mob on a tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum BodyTurn {
+    /// The common rule: movement, otherwise the head.
+    Common,
+    /// Nothing.
+    Frozen,
+    /// Nothing, and at the end of the tick the head comes back within this many degrees of the
+    /// body.
+    FrozenWithHead(f32),
+    /// The head takes the yaw the body leaves, the body the entity's.
+    LaggingHead,
+    /// Body and head on the entity's yaw, then the common rule.
+    FaceYaw,
+}
+
+/// What turns the body of `e` this tick, from its kind and its state.
+pub(crate) fn body_turn(e: &Entity) -> BodyTurn {
+    body_turn_at(e, GAME_TIME.load(Ordering::Relaxed))
+}
+
+/// [`body_turn`] at world time `now`.
+pub(super) fn body_turn_at(e: &Entity, now: i64) -> BodyTurn {
+    use crate::entities::BodyRule;
+    match e.facts.body_rule {
+        BodyRule::Still => BodyTurn::Frozen,
+        // Watched: it may not move (data 16, true by default).
+        BodyRule::Creaking if matches!(e.meta.get(&16), Some(Meta::Bool(false))) => BodyTurn::Frozen,
+        BodyRule::Armadillo if e.meta_int(18).unwrap_or(0) != 0 => BodyTurn::FrozenWithHead(0.0),
+        BodyRule::Camel => match camel_pose(e, now) {
+            (false, false, _) => BodyTurn::Common,
+            _ => BodyTurn::FrozenWithHead(f32::from(e.facts.head_limit)),
+        },
+        BodyRule::HappyGhast if !e.passengers.is_empty() => BodyTurn::FaceYaw,
+        BodyRule::Phantom => BodyTurn::LaggingHead,
+        _ => BodyTurn::Common,
+    }
 }
 
 /// Lying cats (value 21): a sleeping player (bed position, value 14) whose box
@@ -1723,29 +1784,7 @@ pub(super) fn tick(e: &mut Entity) {
             }
             x[1] = dash;
             x[2] = 1.0;
-            // F04: posture (index 20, tick of the last change, negative = sitting): age of the
-            // change seen (5 initialised, 6 key of the value, 7 age of the change); dash (8).
-            let t = match e.meta.get(&20) {
-                Some(rc_proto_v777::entity::Meta::Long(t)) => *t,
-                _ => 0,
-            };
-            let key = (t.rem_euclid(1 << 22) as f32 + 1.0) * if t < 0 { -1.0 } else { 1.0 };
-            if x[5] == 0.0 {
-                x[5] = 1.0;
-                x[6] = key;
-                x[7] = age as f32 - 1000.0;
-                x[8] = -1.0;
-            } else if x[6] != key {
-                x[6] = key;
-                x[7] = age as f32;
-            }
-            if dash > 0.0 {
-                if x[8] < 0.0 {
-                    x[8] = age as f32;
-                }
-            } else {
-                x[8] = -1.0;
-            }
+            camel_postures(e, GAME_TIME.load(Ordering::Relaxed));
         }
         "rabbit" => {
             // extra: jump ticks (0), jump duration (1, set by event 1), wait before
@@ -2228,7 +2267,6 @@ mod tests {
     fn redo_walk_uses_kind_target() {
         let mut all = spawn("camel");
         let e = all.map.get_mut(&7).unwrap();
-        e.extra[8] = -1.0;
         e.pos_o = e.pos;
         e.pos[0] += 0.1;
         e.walk_speed_o = 0.0;

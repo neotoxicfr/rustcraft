@@ -8,12 +8,14 @@ use rc_data::java_math::wrap_degrees;
 use rc_proto_v777::entity::{Meta, PositionPath};
 use rc_proto_v777::item::ItemStack;
 
+use crate::entity_render::BodyTurn;
+
 pub(crate) mod dragon_parts;
 mod kind_facts;
 mod size_rules;
 pub(crate) mod sizes_by_name;
 mod subsets;
-pub(crate) use kind_facts::{KindFacts, MotionFamily, PickRule, kind_flags_on, kind_id_filters_on};
+pub(crate) use kind_facts::{BodyRule, KindFacts, MotionFamily, PickRule, kind_flags_on, kind_id_filters_on};
 pub(crate) use size_rules::{DistanceRule, ScaleBound, SizeClass, SizeRules, kind_size_rules_on};
 pub use subsets::EntitySubsets;
 pub(crate) use subsets::{entity_subsets_on, rare_kind_lists_on};
@@ -309,6 +311,48 @@ fn box_key_scale(scale: f32) -> u32 {
     scale.to_bits()
 }
 
+/// What the pose of a rider reads from the living entity carrying it: its body yaw (previous,
+/// current) and its walk. Copied every time the rider is put on its seat.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct MountView {
+    pub body_o: f32,
+    pub body: f32,
+    pub walk_pos: f32,
+    pub walk_speed: f32,
+    pub baby: bool,
+}
+
+impl MountView {
+    /// `None` for a boat or a minecart: its rider keeps the body it has.
+    pub fn of(vehicle: &Entity) -> Option<MountView> {
+        (vehicle.class != Kind::Other).then(|| MountView {
+            body_o: vehicle.body_o,
+            body: vehicle.body,
+            walk_pos: vehicle.walk_pos,
+            walk_speed: vehicle.walk_speed,
+            baby: vehicle.baby(),
+        })
+    }
+
+    /// Walk position of the mount at render time.
+    pub fn walk_pos_at(&self, pt: f32) -> f32 {
+        walk_position(self.walk_pos, self.walk_speed, self.baby, pt)
+    }
+}
+
+/// Body yaw drawn for the rider of a living entity (degrees): its mount's, dragged along once the
+/// head is more than 50° away (a fifth of the difference), and never more than 85° behind it.
+pub fn passenger_body(head: f32, mount_body: f32) -> f32 {
+    let diff = wrap_degrees(head - mount_body).clamp(-85.0, 85.0);
+    let body = head - diff;
+    if diff.abs() > 50.0 { body + diff * 0.2 } else { body }
+}
+
+/// Position in the walk cycle at render time; a baby's legs run three times faster.
+fn walk_position(pos: f32, speed: f32, baby: bool, pt: f32) -> f32 {
+    (pos - speed * (1.0 - pt)) * if baby { 3.0 } else { 1.0 }
+}
+
 /// Cloneable: frozen copy of the appearance (item picked up in flight, `misc.rs`).
 #[derive(Clone)]
 pub struct Entity {
@@ -364,6 +408,9 @@ pub struct Entity {
     pub cape_o: [f64; 3],
     pub bob: f32,
     pub bob_o: f32,
+    /// Distance walked (blocks × 0.6; previous, current): the cape sways with it. The game only
+    /// makes the local player's grow.
+    pub walked: (f32, f32),
     /// Shaking of a stuck arrow (remaining ticks).
     pub shake: i32,
     /// Event timers (remaining ticks): attack (event 4), stun
@@ -384,10 +431,16 @@ pub struct Entity {
     /// Passengers (ids, server order) and mount.
     pub passengers: Vec<i32>,
     pub vehicle: Option<i32>,
+    /// Living entity ridden, as the pose reads it (`mount_view`).
+    pub mount: Option<MountView>,
     pub hurt_time: i32,
     /// Direction of the last injury (yaw received, camera shake).
     pub hurt_dir: f32,
+    /// Ticks since the death plus one (1 from the news of it to the next tick), 0 if it never
+    /// died. A player brought back to life keeps its count, like the game's client.
     pub death_time: i32,
+    /// Declared dead by the death event (never a player): health sent later does not stop its death.
+    pub dead: bool,
     /// Swing: (hand, kind, duration, ticks) and animation (old, current).
     pub swing: Option<(i32, i32, i32, i32)>,
     pub swing_anim: (f32, f32),
@@ -836,19 +889,51 @@ impl Entity {
         }
     }
 
-    /// Cape angles (degrees): flap, forward tilt, sideways tilt. The
-    /// distance walked is accumulated only for the local player: zero term here.
+    /// Cape angles (degrees): flap, forward tilt, sideways tilt. The flap sways with the distance
+    /// walked, which grows only for the local player.
     /// `fly`: gliding opening (0..1), which clears the forward tilt.
     pub fn cape_angles(&self, pt: f32, fly: f32) -> (f32, f32, f32) {
         let pt64 = f64::from(pt);
         let lerp = |a: [f64; 3], b: [f64; 3], i: usize| a[i] + (b[i] - a[i]) * pt64;
         let d: [f64; 3] = std::array::from_fn(|i| lerp(self.cape_o, self.cape, i) - lerp(self.pos_o, self.pos, i));
-        let b = f64::from(self.body_o + (self.body - self.body_o) * pt).to_radians();
+        let b = f64::from(rot_lerp(pt, self.body_o, self.body)).to_radians();
         let (fx, fz) = (b.sin(), -b.cos());
-        let flap = (d[1] * 10.0).clamp(-6.0, 32.0) as f32;
+        let walked = self.walked.0 + pt * (self.walked.1 - self.walked.0);
+        let bob = self.bob_o + pt * (self.bob - self.bob_o);
+        let flap = (d[1] * 10.0).clamp(-6.0, 32.0) as f32 + rc_physics::sin_t(walked * 6.0) * 32.0 * bob;
         let lean = ((((d[0] * fx + d[2] * fz) * 100.0) as f32) * (1.0 - fly)).clamp(0.0, 150.0);
         let lean2 = ((d[0] * fz - d[2] * fx) * 100.0).clamp(-20.0, 20.0) as f32;
         (flap, lean, lean2)
+    }
+
+    /// A living entity with health left (data 9), or anything that has none.
+    pub fn alive(&self) -> bool {
+        self.class == Kind::Other || !matches!(self.meta.get(&9), Some(Meta::Float(h)) if *h <= 0.0)
+    }
+
+    /// The game's client counts the ticks of its death: no health left, or declared dead.
+    pub fn dying(&self) -> bool {
+        self.dead || !self.alive()
+    }
+
+    /// The living entity it rides, as its pose reads it; `None` on foot, in a boat or a minecart.
+    pub fn mount_view(&self) -> Option<&MountView> {
+        self.mount.as_ref().filter(|_| self.vehicle.is_some())
+    }
+
+    /// Body yaw drawn (degrees) under a head drawn at `head`: its own, or the one its living mount
+    /// leaves it.
+    pub fn drawn_body(&self, pt: f32, head: f32) -> f32 {
+        match self.mount_view() {
+            Some(m) => passenger_body(head, rot_lerp(pt, m.body_o, m.body)),
+            None => rot_lerp(pt, self.body_o, self.body),
+        }
+    }
+
+    /// Turns the head back until it is at most `limit` degrees away from the body.
+    pub fn clamp_head_to_body(&mut self, limit: f32) {
+        let delta = wrap_degrees(self.body - self.head);
+        self.head += delta - delta.clamp(-limit, limit);
     }
 
     pub fn pose(&self) -> i32 {
@@ -1075,6 +1160,9 @@ impl Entity {
     /// One client tick (§ 1.1 of part 3).
     fn tick(&mut self) {
         self.age += 1;
+        if self.facts.body_rule == BodyRule::FollowsYaw {
+            self.body = self.yaw;
+        }
         self.pos_o = self.pos;
         self.yaw_o = self.yaw;
         self.pitch_o = self.pitch;
@@ -1088,10 +1176,11 @@ impl Entity {
         }
         self.step_velocity();
         let (dx, dz) = (self.pos[0] - self.pos_o[0], self.pos[2] - self.pos_o[2]);
-        let d2 = dx * dx + dz * dz;
+        // A rider does not move by itself: its vehicle carries it after its tick.
+        let d2 = if self.vehicle.is_some() { 0.0 } else { dx * dx + dz * dz };
+        // The head of a rolled armadillo or of a sitting camel is held by the body (end of the tick).
+        let mut held_head = None;
         match self.class {
-            // Shulker: empty rotation control on the client side, body and head intact.
-            Kind::Mob if self.kind == "shulker" => {}
             Kind::Other => {
                 self.body = self.yaw;
                 self.head = self.yaw;
@@ -1113,24 +1202,20 @@ impl Entity {
                 }
             }
             Kind::Mob => {
-                let clamp_to = |base: f32, target: f32, m: f32| target - wrap_degrees(target - base).clamp(-m, m);
-                if d2 > 2.5e-7 {
-                    self.body = self.yaw;
-                    self.head = clamp_to(self.head, self.body, 75.0);
-                    self.stable_head = self.head;
-                    self.head_still = 0;
-                } else if self.carries_mob {
-                    // Standing still with a mob as first passenger: the body keeps its rotation.
-                } else if (self.head - self.stable_head).abs() > 15.0 {
-                    self.head_still = 0;
-                    self.stable_head = self.head;
-                    self.body = clamp_to(self.body, self.head, 75.0);
-                } else {
-                    self.head_still += 1;
-                    if self.head_still > 10 {
-                        let f = ((self.head_still - 10) as f32 / 10.0).clamp(0.0, 1.0);
-                        self.body = clamp_to(self.body, self.head, 75.0 * (1.0 - f));
+                let limit = f32::from(self.facts.head_limit);
+                match crate::entity_render::body_turn(self) {
+                    BodyTurn::Frozen => {}
+                    BodyTurn::FrozenWithHead(limit) => held_head = Some(limit),
+                    BodyTurn::LaggingHead => {
+                        self.head = self.body;
+                        self.body = self.yaw;
                     }
+                    BodyTurn::FaceYaw => {
+                        self.head = self.yaw;
+                        self.body = self.yaw;
+                        self.turn_body(d2 > 2.5e-7, limit);
+                    }
+                    BodyTurn::Common => self.turn_body(d2 > 2.5e-7, limit),
                 }
             }
         }
@@ -1138,12 +1223,14 @@ impl Entity {
         self.body_o = self.body - wrap_degrees(self.body - self.body_o);
         self.head_o = self.head - wrap_degrees(self.head - self.head_o);
         self.yaw_o = self.yaw - wrap_degrees(self.yaw - self.yaw_o);
+        if let Some(limit) = held_head {
+            self.clamp_head_to_body(limit);
+        }
         // Limb swing.
         if self.class != Kind::Other {
             self.walk_speed_o = self.walk_speed;
-            if self.death_time > 0 {
-                self.walk_speed = 0.0;
-                self.walk_pos = 0.0;
+            if self.vehicle.is_some() || !self.alive() {
+                (self.walk_speed_o, self.walk_speed, self.walk_pos) = (0.0, 0.0, 0.0);
             } else {
                 let (dist, factor) = crate::entity_render::walk_target(self, d2.sqrt() as f32);
                 self.walk_speed += (dist - self.walk_speed) * factor;
@@ -1168,7 +1255,7 @@ impl Entity {
             self.bob_o = self.bob;
             // From the velocity known, not the movement: someone else's walk does not swing.
             let swimming = self.flags() & 0x10 != 0;
-            let target = if self.on_ground && self.death_time == 0 && !swimming {
+            let target = if self.on_ground && self.alive() && !swimming {
                 (self.velocity[0].hypot(self.velocity[2]) as f32).min(0.1)
             } else {
                 0.0
@@ -1205,7 +1292,7 @@ impl Entity {
         if self.hurt_time > 0 {
             self.hurt_time -= 1;
         }
-        if self.death_time > 0 {
+        if self.death_time > 0 && self.dying() {
             self.death_time += 1;
         }
         // Arm swing.
@@ -1241,10 +1328,35 @@ impl Entity {
         }
     }
 
+    /// Common rule of the mobs' body: turned to the movement of the tick (`moved`), otherwise it
+    /// follows the head, which stays within `limit` degrees of it, then lines up with it once the
+    /// head has been still for 10 ticks.
+    fn turn_body(&mut self, moved: bool, limit: f32) {
+        let clamp_to = |base: f32, target: f32, m: f32| target - wrap_degrees(target - base).clamp(-m, m);
+        if moved {
+            self.body = self.yaw;
+            self.head = clamp_to(self.head, self.body, limit);
+            self.stable_head = self.head;
+            self.head_still = 0;
+        } else if self.carries_mob {
+            // Standing still with a mob as first passenger: the body keeps its rotation.
+        } else if (self.head - self.stable_head).abs() > 15.0 {
+            self.head_still = 0;
+            self.stable_head = self.head;
+            self.body = clamp_to(self.body, self.head, limit);
+        } else {
+            self.head_still += 1;
+            if self.head_still > 10 {
+                let f = ((self.head_still - 10) as f32 / 10.0).clamp(0.0, 1.0);
+                self.body = clamp_to(self.body, self.head, limit * (1.0 - f));
+            }
+        }
+    }
+
     /// Walk animation recomputed after a movement made outside the common tick (locally
     /// piloted mount: the common tick saw it motionless).
     pub fn redo_walk(&mut self) {
-        if self.class == Kind::Other || self.death_time > 0 {
+        if self.class == Kind::Other || !self.alive() {
             return;
         }
         self.walk_pos -= self.walk_speed;
@@ -1262,8 +1374,7 @@ impl Entity {
 
     pub fn walk_at(&self, pt: f32) -> (f32, f32) {
         let speed = (self.walk_speed_o + pt * (self.walk_speed - self.walk_speed_o)).min(1.0);
-        let scale = if self.baby() { 3.0 } else { 1.0 };
-        ((self.walk_pos - self.walk_speed * (1.0 - pt)) * scale, speed)
+        (walk_position(self.walk_pos, self.walk_speed, self.baby(), pt), speed)
     }
 }
 
@@ -1294,6 +1405,9 @@ pub struct Entities {
     pub subsets: EntitySubsets,
     /// The local player touched the water at the previous splash check (`Entity::was_wet`).
     pub local_was_wet: Option<bool>,
+    /// Body yaw the local player's seat gives them at the end of their tick (horses, chicken,
+    /// boats: `riding.rs`), `None` when it leaves the body alone.
+    pub my_seat_body: Option<f32>,
 }
 
 /// `RUSTCRAFT_OPT_RIDERLIST=0`: the mob-rider pass walks every entity instead of the vehicles.
@@ -1363,9 +1477,20 @@ impl Entities {
         let head_before = e.head;
         e.head = yaw;
         e.on_ground = on_ground;
+        // The screen of death speaks for the health data, which may be late or never sent.
+        if dead == e.alive() {
+            e.meta.insert(9, Meta::Float(if dead { 0.0 } else { 1.0 }));
+        }
         e.death_time = if !dead { 0 } else { e.death_time.max(1) };
+        e.walked.0 = e.walked.1;
+        if e.vehicle.is_none() {
+            e.walked.1 += 0.6 * e.velocity[0].hypot(e.velocity[2]) as f32;
+        }
         e.tick();
         e.head_o = e.head - wrap_degrees(e.head - head_before);
+        if let Some(body) = self.my_seat_body {
+            e.body = body;
+        }
     }
 
     /// Entity by id, local player included.
@@ -1609,6 +1734,7 @@ impl Entities {
                         cape_o: [0.0; 3],
                         bob: 0.0,
                         bob_o: 0.0,
+                        walked: (0.0, 0.0),
                         shake: 0,
                         timers: [0; 3],
                         started: false,
@@ -1619,9 +1745,11 @@ impl Entities {
                         below_dist: 10.0,
                         passengers: Vec::new(),
                         vehicle: None,
+                        mount: None,
                         hurt_time: 0,
                         hurt_dir: 0.0,
                         death_time: 0,
+                        dead: false,
                         swing: None,
                         swing_anim: (0.0, 0.0),
                         stable_head: a.head_yaw,
@@ -1776,6 +1904,9 @@ impl Entities {
                         }
                         e.meta.insert(i, v);
                         crate::entity_render::display_data(e, i);
+                        if i == 9 && e.dying() {
+                            e.death_time = e.death_time.max(1);
+                        }
                     }
                 }
                 // The local player is read directly by the frame: only table entities are noted.
@@ -1808,7 +1939,10 @@ impl Entities {
                     return;
                 }
                 match event {
+                    // Death (a player's comes with its health): no health left, like the game.
                     3 if e.class != Kind::Other && e.kind != "player" => {
+                        e.meta.insert(9, Meta::Float(0.0));
+                        e.dead = true;
                         e.death_time = e.death_time.max(1);
                     }
                     10 => e.graze = 40,
@@ -1876,10 +2010,10 @@ impl Entities {
                         crate::entity_render::shulker_riding(p, false);
                     }
                 }
-                if self.map.contains_key(&vehicle) {
+                if let Some(view) = self.map.get(&vehicle).map(MountView::of) {
                     for id in passengers {
                         if let Some(p) = self.map.get_mut(&id) {
-                            p.vehicle = Some(vehicle);
+                            (p.vehicle, p.mount) = (Some(vehicle), view);
                             crate::entity_render::shulker_riding(p, true);
                         }
                     }

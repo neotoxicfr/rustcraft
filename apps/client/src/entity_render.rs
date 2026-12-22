@@ -241,10 +241,12 @@ pub fn walk_target(e: &Entity, dist: f32) -> (f32, f32) {
     animals::walk_target(e, dist)
 }
 
-/// World time, for anger with a deadline (wolf, bee).
+/// World time, for anger with a deadline (wolf, bee) and the posture of the camels.
 pub fn set_game_time(t: i64) {
     animals::set_game_time(t);
 }
+
+pub(crate) use animals::{BodyTurn, body_turn, camel_pose};
 
 /// Entity event specific to the families (rabbit jump, squid tentacles); true if
 /// handled.
@@ -4908,8 +4910,8 @@ impl EntityRenderer {
         let ki = if new { self.kind_of(e) } else { KindInfo::default() };
         let kind = |f: u32, old: &dyn Fn() -> bool| if new { ki.has(f) } else { old() };
         let avatar = kind(K_AVATAR, &|| matches!(e.kind.as_str(), "player" | "mannequin"));
-        let body = rot_lerp(pt, e.body_o, e.body);
         let head = rot_lerp(pt, e.head_o, e.head);
+        let body = e.drawn_body(pt, head);
         let mut yaw = deg(rot_lerp(1.0, 0.0, head - body));
         let mut pitch = deg(e.pitch_o + pt * (e.pitch - e.pitch_o));
         // Upside down: pitch and relative head inverted.
@@ -4918,7 +4920,8 @@ impl EntityRenderer {
             (yaw, pitch) = (-yaw, -pitch);
         }
         let riding = e.vehicle.is_some();
-        let (walk_pos, walk_speed) = if riding { (0.0, 0.0) } else { e.walk_at(pt) };
+        // No step for a rider, nor for the dead (what the last blow threw included).
+        let (walk_pos, walk_speed) = if riding || !e.alive() { (0.0, 0.0) } else { e.walk_at(pt) };
         let fall_flying = living && e.flags() & (0x80u8 as i8) != 0;
         let speed = if fall_flying {
             let v = e.velocity;
@@ -5298,7 +5301,9 @@ impl EntityRenderer {
             if !spectator {
                 self.push_armor(e, base, m, state.baby, packed);
                 if let Some(h) = head_m {
-                    self.push_head(e, m, h, items, packed, walk_pos);
+                    // The jaw or the ears of a head worn by a rider follow the steps of its mount.
+                    let steps = e.mount_view().map_or(walk_pos, |v| v.walk_pos_at(pt));
+                    self.push_head(e, m, h, items, packed, steps);
                 }
                 if e.kind == "player" {
                     self.push_shoulder_parrots(e, m, &state, packed);
@@ -7123,7 +7128,7 @@ fn glow_squid_light(e: &Entity, world: u8) -> u8 {
 /// Red overlay on injury or death. The dragon is not a living-entity render: damage only;
 /// a creaking tearing itself down never has one.
 fn red_overlay(e: &Entity) -> bool {
-    (e.hurt_time > 0 || (e.death_time > 0 && e.kind != "ender_dragon")) && !creatures::creaking_tearing(e)
+    (e.hurt_time > 0 || (e.death_time > 1 && e.kind != "ender_dragon")) && !creatures::creaking_tearing(e)
 }
 
 /// Inputs of a living entity's pose rotations.
@@ -7177,9 +7182,10 @@ fn pose_rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4, c: &RotCtx) {
         if matches!(e.kind.as_str(), "spider" | "cave_spider" | "endermite" | "silverfish") { 180.0 } else { 90.0 };
     let spin = e.meta_byte(8) & 4 != 0;
     if !base_rot {
-    } else if e.death_time > 0 && !creatures::creaking_tearing(e) {
-        // Death tilt (not for a creaking tearing itself down: counter rendered as zero).
-        let t = e.death_time as f32 - 1.0 + pt;
+    } else if e.death_time > 1 && !creatures::creaking_tearing(e) {
+        // Death tilt (not for a creaking tearing itself down: counter rendered as zero), from the
+        // first tick spent dying: the counter holds one more than the ticks elapsed.
+        let t = e.death_time as f32 - 2.0 + pt;
         let f = (t / 20.0 * 1.6).sqrt().min(1.0);
         *m *= rotation_z_degrees(f * flip);
     } else if spin {
