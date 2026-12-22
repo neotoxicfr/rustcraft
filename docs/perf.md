@@ -10077,6 +10077,25 @@ before). Micro-benches: `cargo test --release -p rc-app <name> -- --ignored --no
   particles' `RUSTCRAFT_PARTICLES_STATS` (prepare ms per frame) and frame p99; each switch at 0 alone,
   then all; 1600×900 captures in one launch with particles at the screen edge near the camera
   (intended difference) and behind terrain (the depth must hide them).
+## Particle tick on the frame thread alone (22/12, to be measured on the quiet bench)
+
+`RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD` (on; `=0`: the former path, shared pool from 2,048
+particles; `RUSTCRAFT_PARTICLES_PAR=0/1` still forces one way). The frame thread is not one of the
+pool's: it took no part in the particles it handed over and slept until the workers, below normal
+priority, were through with the meshing and the generation queued before, at every tick with 2,048
+particles or more (explosions, fireworks, probably the basalt deltas all the time) and up to ten
+times in a row in a frame that catches up. The same wait elsewhere: recipe book index 22 ms median
+and 47 ms p99 with a busy pool. Same particles to the bit either way
+(`both_ways_of_ticking_give_the_same_particles`).
+
+The price, from the older bench with an idle pool: 10,000 particles 1.6 ms alone against 0.78 ms,
+so about 0.65 ms at 4,000 and 2.6 ms at the cap of 16,384 (extrapolated). No figure yet for a busy
+pool: to be measured on the quiet bench, `=0` against the default, `frame_p999_ms`, `frame_max_ms`,
+`slow_frame_us_tick` and `RUSTCRAFT_PARTICLES_STATS=1`, scenes particles-1000/4000/16000, tnt,
+tnt-heap, fireworks, tnt-during-generation, plus two scenes to write: a particle load during a
+flight that generates, and a view of the basalt deltas; and the micro-bench
+`bench_tick_with_busy_pool` (idle then busy pool). If the cap alone then costs too much, the next
+step is helper threads of the particles' own, the frame thread taking its share, never the pool.
 ## C2-M13: each face copied once at the end of the meshing, in-place writes restricted to the remeshed sections (07/11, loaded machine)
 
 Before: the faces of a live mesh were copied four times on the pool (pushed into one list per

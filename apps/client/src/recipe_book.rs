@@ -2012,7 +2012,7 @@ impl RecipeBook {
 }
 
 #[cfg(test)]
-mod equivalence_tests;
+pub(crate) mod equivalence_tests;
 
 #[cfg(test)]
 mod tests {
