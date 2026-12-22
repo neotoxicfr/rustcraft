@@ -3348,6 +3348,8 @@ server and an instrumented reference model.
 - The game unloads what no loading ticket holds. Nothing is unloaded here: a chunk already
   visited stays in memory, and it is the rules above that keep it still, its mobs neither
   ticking, nor despawning, nor counted.
+- Every chunk of these squares is loaded without waiting for the player to come near, sent to it or
+  not (`integrated-server.md`, § 3.4).
 - With V = S = 12: 625 chunks for the entities, 729 for the blocks, 625 for the random ticks; with
   V = 8 and S = 12: 289, 361 and 361.
 - Number of chunks for the cap: those within 8 at most of a player, loaded or not (289 only).
