@@ -1,0 +1,30 @@
+{
+    DataVersion: 2852,
+    Inventory: [{id: "minecraft:pottery_shard_archer", Count: 1b}, 5],
+    EnderItems: [
+        {id: 5, Count: 1b, tag: {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}},
+        {id: "minecraft:stone", tag: "x"},
+        {
+            id: "minecraft:chest",
+            tag: {BlockEntityTag: 5, Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}
+        },
+        {
+            id: "minecraft:pottery_shard_archer",
+            tag: {
+                EntityTag: {id: "mymod:x", HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+                display: 5,
+                CanDestroy: "grass"
+            }
+        }
+    ],
+    RootVehicle: {Entity: {HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]}},
+    ShoulderEntityLeft: "x",
+    ShoulderEntityRight: {
+        id: "minecraft:goat",
+        HandItems: 5,
+        ArmorItems: [I;],
+        Passengers: [{id: "minecraft:goat"}, {id: "mymod:x"}]
+    },
+    recipeBook: {recipes: ["stick", 5], toBeDisplayed: ["stick"]},
+    ender_pearls: 5
+}

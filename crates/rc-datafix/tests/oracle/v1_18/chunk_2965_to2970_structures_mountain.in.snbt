@@ -1,0 +1,62 @@
+{
+    DataVersion: 2965,
+    sections: [
+        {
+            Y: 0b,
+            biomes: {
+                palette: [
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert",
+                    "minecraft:desert"
+                ]
+            }
+        },
+        {
+            Y: 1b,
+            biomes: {
+                palette: [
+                    "minecraft:badlands",
+                    "minecraft:eroded_badlands",
+                    "minecraft:wooded_badlands",
+                    "minecraft:windswept_hills",
+                    "minecraft:windswept_forest",
+                    "minecraft:windswept_gravelly_hills",
+                    "minecraft:savanna_plateau",
+                    "minecraft:windswept_savanna",
+                    "minecraft:stony_shore",
+                    "minecraft:meadow",
+                    "minecraft:frozen_peaks",
+                    "minecraft:jagged_peaks",
+                    "minecraft:stony_peaks",
+                    "minecraft:snowy_slopes"
+                ]
+            }
+        }
+    ],
+    structures: {
+        starts: {
+            mineshaft: {id: "mineshaft"},
+            shipwreck: {id: "shipwreck"},
+            ocean_ruin: {id: "ocean_ruin"},
+            village: {id: "village"},
+            ruined_portal: {id: "ruined_portal"}
+        },
+        References: {
+            mineshaft: [L; 1],
+            shipwreck: [L; 1],
+            ocean_ruin: [L; 1],
+            village: [L; 1],
+            ruined_portal: [L; 1]
+        }
+    }
+}

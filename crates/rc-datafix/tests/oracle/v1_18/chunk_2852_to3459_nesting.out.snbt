@@ -1,0 +1,129 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {CustomName: "{\"text\":\"x\"}", id: "minecraft:banner"},
+        {CustomName: "{\"text\":\"x\"}", id: "minecraft:beacon"},
+        {CustomName: "{\"text\":\"x\"}", id: "minecraft:enchanting_table"},
+        {
+            CustomName: "{\"text\":\"x\"}",
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:brewing_stand"
+        },
+        {
+            CustomName: "{\"text\":\"x\"}",
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:chest"
+        },
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:trapped_chest"},
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:dispenser"},
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:dropper"},
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:hopper"},
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:shulker_box"},
+        {
+            CustomName: "{\"text\":\"x\"}",
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:barrel"
+        },
+        {
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:furnace",
+            RecipesUsed: {"minecraft:iron_ingot": 1, "minecraft:stick": 2}
+        },
+        {
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:smoker",
+            RecipesUsed: {"minecraft:stick": 2}
+        },
+        {
+            Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+            id: "minecraft:blast_furnace",
+            RecipesUsed: {"minecraft:stick": 2}
+        },
+        {Book: {id: "minecraft:archer_pottery_sherd", Count: 1b}, Page: 0, id: "minecraft:lectern"},
+        {Items: [{id: "minecraft:archer_pottery_sherd", Count: 1b}], id: "minecraft:campfire"},
+        {id: "minecraft:jukebox", RecordItem: {id: "minecraft:archer_pottery_sherd", Count: 1b}},
+        {
+            CustomName: "{\"text\":\"x\"}",
+            Command: "x",
+            id: "minecraft:command_block",
+            LastOutput: "{\"text\":\"x\"}"
+        },
+        {
+            id: "minecraft:beehive",
+            Bees: [
+                {
+                    EntityData: {
+                        Passengers: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+                        id: "minecraft:bee"
+                    },
+                    TicksInHive: 1,
+                    MinOccupationTicks: 2
+                }
+            ]
+        },
+        {
+            SpawnData: {entity: {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}},
+            id: "minecraft:mob_spawner",
+            SpawnPotentials: [
+                {
+                    data: {
+                        entity: {
+                            id: "minecraft:zombie",
+                            HandItems: [{id: "minecraft:archer_pottery_sherd", Count: 1b}]
+                        }
+                    },
+                    weight: 1
+                }
+            ]
+        },
+        {blockState: {Name: "minecraft:grass"}, facing: 1, id: "minecraft:piston"},
+        {
+            back_text: {
+                color: "black",
+                messages: ["{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            },
+            _filtered_correct: 1b,
+            is_waxed: 0b,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"x\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {custom_name: "{\"text\":\"x\"}", id: "minecraft:skull"},
+        {final_state: "minecraft:grass", id: "minecraft:jigsaw"},
+        {listener: {event: {game_event: "minecraft:block_change"}}, id: "minecraft:sculk_sensor"},
+        {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}], id: "mymod:box"},
+        {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}]},
+        {shards: ["minecraft:pottery_shard_archer"], id: "minecraft:decorated_pot"},
+        {Items: [{id: "minecraft:pottery_shard_archer", Count: 1b}, 5], id: "minecraft:chest"}
+    ],
+    entities: [
+        {
+            Passengers: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+            Item: {id: "minecraft:archer_pottery_sherd", Count: 1b},
+            id: "minecraft:item"
+        }
+    ],
+    block_ticks: [
+        {p: 0, x: 0, i: "minecraft:grass", y: 1, z: 2, t: 3},
+        {p: 0, x: 1, i: "minecraft:grass", y: 1, z: 2, t: 3}
+    ],
+    structures: {
+        starts: {"minecraft:village_desert": {id: "minecraft:village_desert", Children: []}},
+        References: {"minecraft:village_desert": [L; 1]}
+    },
+    DataVersion: 2852,
+    xPos: 0,
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:plains", "minecraft:desert"]},
+            block_states: {palette: [{Name: "minecraft:grass"}, {Name: "minecraft:stone"}]}
+        },
+        {biomes: {palette: [5]}, Y: 1b, block_states: {palette: [{Name: "minecraft:grass"}]}}
+    ]
+}

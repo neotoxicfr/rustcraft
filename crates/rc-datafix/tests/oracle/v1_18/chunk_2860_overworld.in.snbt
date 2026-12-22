@@ -1,0 +1,47 @@
+{
+    DataVersion: 2860,
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    xPos: 3,
+    zPos: -2,
+    yPos: -4,
+    Status: "full",
+    LastUpdate: 100L,
+    InhabitedTime: 5L,
+    isLightOn: 1b,
+    blending_data: {old_noise: 1b},
+    Heightmaps: {WORLD_SURFACE: [L; 1, 2]},
+    PostProcessing: [[], [5s]],
+    fluid_ticks: [{i: "minecraft:water", x: 48, y: 5, z: -32, t: 1, p: 0}],
+    block_ticks: [{i: "minecraft:grass", x: 48, y: 5, z: -31, t: 1, p: 0}],
+    structures: {starts: {}, References: {mineshaft: [L; 5], village: [L; 6]}},
+    block_entities: [
+        {
+            id: "minecraft:sign",
+            x: 48,
+            y: 5,
+            z: -30,
+            keepPacked: 0b,
+            Text1: "{\"text\":\"a\"}",
+            Text2: "{\"text\":\"b\"}",
+            Text3: "{\"text\":\"c\"}",
+            Text4: "{\"text\":\"d\"}",
+            Color: "black",
+            GlowingText: 0b
+        }
+    ],
+    sections: [
+        {
+            Y: -4b,
+            biomes: {palette: ["minecraft:taiga"]},
+            block_states: {
+                palette: [
+                    {Name: "minecraft:bedrock"},
+                    {Name: "minecraft:deepslate", Properties: {axis: "y"}}
+                ],
+                data: [L; 1, 2]
+            },
+            BlockLight: [B; 1]
+        },
+        {Y: 20b, SkyLight: [B; 15]}
+    ]
+}
