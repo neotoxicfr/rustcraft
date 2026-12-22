@@ -34,6 +34,8 @@ thread_local! {
     /// Entities that touched the water at the previous tick (id; `LOCAL` for the player): old path
     /// of the splash check (`RUSTCRAFT_OPT_WET_FLAG_IN_ENTITY=0`).
     static WET: std::cell::RefCell<hashbrown::HashMap<i32, bool>> = std::cell::RefCell::new(Default::default());
+    /// Work list of the sprint particles of a tick (taken out and put back, capacity kept).
+    static SPRINT_BODIES: std::cell::Cell<Vec<SprintBody>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 /// Key of the local player in `WET`.
@@ -784,7 +786,7 @@ fn iron_golem_throws_dust(velocity: [f64; 3], one_in_five: impl FnOnce() -> bool
 /// The remote entities that throw a sprint particle this tick (`runs`: the world is not frozen;
 /// a frozen world still ticks the players and what carries one, like the game's entity tick).
 /// `is_spectator` and `fluids` (water, lava contact of a box of the given width and height) are
-/// asked only of the entities that need them.
+/// asked only of the entities that need them. They replace the contents of `bodies`.
 fn remote_sprint_bodies(
     ents: &Entities,
     local_id: i32,
@@ -792,12 +794,13 @@ fn remote_sprint_bodies(
     is_spectator: impl Fn(&Entity) -> bool,
     fluids: impl Fn(&Entity, f64, f64) -> (bool, bool),
     r: &mut WorldRandom,
-) -> Vec<SprintBody> {
+    bodies: &mut Vec<SprintBody>,
+) {
     let size_of = |e: &Entity| {
         let size = e.size(&ents.dims);
         (f64::from(size.w), f64::from(size.h))
     };
-    let mut bodies = Vec::new();
+    bodies.clear();
     for e in ents.map.values() {
         if e.id == local_id || !(runs || crate::ticking::carries_player(ents, e, 0)) {
             continue;
@@ -817,7 +820,6 @@ fn remote_sprint_bodies(
             bodies.push(SprintBody { pos: e.pos, vel: e.velocity, width, height, support });
         }
     }
-    bodies
 }
 
 impl crate::App {
@@ -841,13 +843,15 @@ impl crate::App {
             (water, !water && touches_fluid(&w, e.pos, width, height, rc_physics::Fluid::Lava))
         };
         let r = &mut self.world_random;
-        let mut bodies = remote_sprint_bodies(&self.entities, self.player_id, runs, is_spectator, fluids, r);
+        let mut bodies = SPRINT_BODIES.take();
+        remote_sprint_bodies(&self.entities, self.player_id, runs, is_spectator, fluids, r, &mut bodies);
         if let Some(me) = self.local_sprint_body() {
             bodies.push(me);
         }
         for body in &bodies {
             self.spawn_sprint_particle(body);
         }
+        SPRINT_BODIES.set(bodies);
     }
 
     /// The local player's sprint particle body, if it throws one this tick.
@@ -1377,8 +1381,11 @@ mod creature_tests {
         let mut r = WorldRandom::default();
         let mut dusty = |runs: bool| {
             let (mut from, mut golem_ticks) = (std::collections::BTreeSet::new(), 0);
+            let mut bodies = Vec::new();
             for _ in 0..200 {
-                let bodies = remote_sprint_bodies(&ents, LOCAL, runs, |_| false, |_, _, _| (false, false), &mut r);
+                // The same list every tick: each call replaces its contents.
+                remote_sprint_bodies(&ents, LOCAL, runs, |_| false, |_, _, _| (false, false), &mut r, &mut bodies);
+                assert!(bodies.len() <= 6, "the list of the previous tick was kept: {}", bodies.len());
                 golem_ticks += bodies.iter().filter(|b| b.pos[0] == 1.0).count();
                 from.extend(bodies.iter().map(|b| b.pos[0] as i32));
             }
