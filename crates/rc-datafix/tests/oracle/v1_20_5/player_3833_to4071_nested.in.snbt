@@ -1,0 +1,28 @@
+{
+DataVersion: 3833,
+Attributes: [{Name: "generic.luck"}],
+RootVehicle: {Entity: {id: "boat", Type: "birch", n: 1, Attributes: [{Name: "generic.luck"}]}},
+ender_pearls: [{id: "boat", Type: "birch", n: 2, Attributes: [{Name: "generic.luck"}]}],
+Inventory: [
+  {Slot: 0b, id: "chain", count: 3, components: {"minecraft:lock": "3"}},
+  {Slot: 1b, id: "stick", count: 1, components: {
+    "minecraft:bees": [{entity_data: {id: "boat", Type: "birch", n: 4, Attributes: [{Name: "generic.luck"}]}, min_ticks_in_hive: 1}],
+    "minecraft:block_entity_data": {id: "chest", Lock: "5", Items: [{Slot: 0b, id: "chain", count: 6, components: {"minecraft:lock": "6"}}]},
+    "minecraft:bundle_contents": [{id: "chain", count: 7, components: {"minecraft:lock": "7"}}],
+    "minecraft:charged_projectiles": [{id: "chain", count: 8, components: {"minecraft:lock": "8"}}],
+    "minecraft:can_break": {predicates: [{blocks: "chain"}, {blocks: ["chain", "#minecraft:logs"]}]},
+    "minecraft:can_place_on": {predicates: [{blocks: "chain"}, {blocks: 5}]},
+    "minecraft:container": [{slot: 0, item: {id: "chain", count: 9, components: {"minecraft:lock": "9"}}}],
+    "minecraft:entity_data": {id: "boat", Type: "birch", n: 10, Attributes: [{Name: "generic.luck"}]},
+    "minecraft:pot_decorations": ["brick", "chain"],
+    "minecraft:food": {using_converts_to: {id: "chain", count: 11, components: {"minecraft:lock": "11"}}},
+    "minecraft:custom_name": "{\"text\":\"t12\"}", "minecraft:item_name": "{\"text\":\"t13\"}", "minecraft:lore": ["{\"text\":\"t14\"}"],
+    "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: [{raw: "{\"text\":\"t15\"}", filtered: "{\"text\":\"t16\"}"}, "{\"text\":\"t17\"}"]}}},
+  {Slot: 2b, id: "stick", count: 1, components: {"minecraft:use_remainder": {id: "chain", count: 18, components: {"minecraft:lock": "18"}}, "minecraft:sulfur_cube_content": {id: "chain", count: 19, components: {"minecraft:lock": "19"}}, "minecraft:equippable": {allowed_entities: "boat"}}}
+],
+EnderItems: [{Slot: 0b, id: "chain", count: 20, components: {"minecraft:lock": "20"}}],
+ShoulderEntityLeft: {id: "boat", Type: "birch", n: 21, Attributes: [{Name: "generic.luck"}]},
+ShoulderEntityRight: {id: "boat", Type: "birch", n: 22, Attributes: [{Name: "generic.luck"}]},
+SelectedItem: {id: "chain", count: 23, components: {"minecraft:lock": "23"}},
+recipeBook: {recipes: ["stick"], toBeDisplayed: ["chain"]}
+}

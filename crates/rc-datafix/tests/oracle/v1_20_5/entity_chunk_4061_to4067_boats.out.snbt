@@ -1,0 +1,55 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 4061,
+    Entities: [
+        {Type: "oak", id: "minecraft:oak_boat"},
+        {Type: "spruce", id: "minecraft:spruce_boat"},
+        {Type: "birch", id: "minecraft:birch_boat"},
+        {Type: "jungle", id: "minecraft:jungle_boat"},
+        {Type: "acacia", id: "minecraft:acacia_boat"},
+        {Type: "cherry", id: "minecraft:cherry_boat"},
+        {Type: "dark_oak", id: "minecraft:dark_oak_boat"},
+        {Type: "mangrove", id: "minecraft:mangrove_boat"},
+        {Type: "bamboo", id: "minecraft:bamboo_raft"},
+        {Type: "oak", Items: [], id: "minecraft:oak_chest_boat"},
+        {Type: "spruce", Items: [], id: "minecraft:spruce_chest_boat"},
+        {Type: "birch", Items: [], id: "minecraft:birch_chest_boat"},
+        {Type: "jungle", Items: [], id: "minecraft:jungle_chest_boat"},
+        {Type: "acacia", Items: [], id: "minecraft:acacia_chest_boat"},
+        {Type: "cherry", Items: [], id: "minecraft:cherry_chest_boat"},
+        {Type: "dark_oak", Items: [], id: "minecraft:dark_oak_chest_boat"},
+        {Type: "mangrove", Items: [], id: "minecraft:mangrove_chest_boat"},
+        {Type: "bamboo", Items: [], id: "minecraft:bamboo_chest_raft"},
+        {id: "minecraft:oak_boat"},
+        {id: "minecraft:oak_chest_boat"},
+        {Type: 5, id: "minecraft:oak_boat"},
+        {Type: "minecraft:birch", id: "minecraft:oak_boat"},
+        {Type: "pale_oak", id: "minecraft:oak_chest_boat"},
+        {Type: "", id: "minecraft:oak_boat"},
+        {
+            Type: "bamboo",
+            Items: [{count: 1, Slot: 0b, id: "minecraft:stone"}],
+            id: "minecraft:bamboo_chest_raft",
+            CustomName: "{\"text\":\"b\"}",
+            Passengers: [
+                {Type: "minecraft:birch", id: "minecraft:oak_boat"},
+                {
+                    Passengers: [{Type: "birch", id: "minecraft:birch_boat"}],
+                    Type: "birch",
+                    id: "minecraft:pig"
+                }
+            ]
+        },
+        {
+            Item: {
+                count: 1,
+                components: {
+                    "minecraft:entity_data": {Type: "birch", id: "minecraft:birch_boat"},
+                    "minecraft:equippable": {allowed_entities: ["minecraft:boat", "minecraft:chest_boat"]}
+                },
+                id: "minecraft:birch_boat"
+            },
+            id: "minecraft:item"
+        }
+    ]
+}
