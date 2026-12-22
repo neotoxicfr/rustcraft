@@ -4,8 +4,8 @@
 //! definitions packed in an atlas, block fragments (block texture array) and
 //! item fragments (item sprites copied into the atlas).
 //!
-//! Instanced rendering: one instance per particle, camera-facing corners computed in the shader. Each
-//! particle has its own generator: the tick is spread over the pool above a threshold.
+//! Instanced rendering: one instance per particle, camera-facing corners computed in the shader. The
+//! tick runs on the frame thread alone ([`tick_on_pool`]).
 
 use hashbrown::HashMap;
 use std::cell::RefCell;
@@ -32,9 +32,22 @@ const PENDING_MAX: usize = 4 * CAPACITY;
 const MAX_DIST2: f64 = 1024.0;
 /// Life of an elder guardian curse (ticks).
 const CURSE_TICKS: i32 = 30;
-/// Particles from which the tick moves to the pool (bench: 1000 → 0.12 ms sequential
-/// against 0.17 ms on the pool; 10000 → 1.6 ms against 0.78 ms).
+/// Particles from which the tick moves to the pool when `RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD`
+/// is 0 (bench, idle pool: 1000 → 0.12 ms sequential against 0.17 ms on the pool; 10000 → 1.6 ms
+/// against 0.78 ms).
 const PARALLEL_MIN: usize = 2048;
+
+/// Whether the tick of `n` particles goes to rayon's global pool, given
+/// `RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD` and the choice forced by `RUSTCRAFT_PARTICLES_PAR`.
+///
+/// By default never: the frame thread is not one of the pool's, so it takes no part in what it
+/// hands over and sleeps until the workers, which run below normal priority, are through with the
+/// meshing and the chunk generation queued before. That wait came back at every tick, up to ten
+/// times in a row in a frame that catches up. Each particle has its own generator and is written
+/// in place, so both ways give the same particles.
+fn tick_on_pool(forced: Option<bool>, on_frame_thread: bool, n: usize) -> bool {
+    forced.unwrap_or(!on_frame_thread && n >= PARALLEL_MIN)
+}
 
 // ---------- Generator ----------
 
@@ -3253,7 +3266,7 @@ pub struct Particles {
     demo_ticks: u32,
     /// Measurement load (`RUSTCRAFT_PARTICLES_BENCH=n`).
     bench: usize,
-    /// `RUSTCRAFT_PARTICLES_PAR`: 0 sequential, 1 pool, absent: depending on the threshold.
+    /// `RUSTCRAFT_PARTICLES_PAR`: 0 sequential, 1 pool, absent: see [`tick_on_pool`].
     parallel: Option<bool>,
     stats: Stats,
     report: bool,
@@ -3679,13 +3692,17 @@ impl Particles {
         self.scope = w.scope;
         self.anim_clock = self.anim_clock.wrapping_add(1);
         let (quads, assets) = (&mut self.quads, &self.assets);
-        let par = self.parallel.unwrap_or(quads.len() >= PARALLEL_MIN);
+        let on_frame_thread = rc_data::opt_switch!("RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD");
+        let par = tick_on_pool(self.parallel, on_frame_thread, quads.len());
+        let tick = |p: &mut P| {
+            #[cfg(test)]
+            tick_thread_tests::count_tick();
+            p.tick(assets, Some(w));
+        };
         if par {
-            quads.par_iter_mut().with_min_len(256).for_each(|p| p.tick(assets, Some(w)));
+            quads.par_iter_mut().with_min_len(256).for_each(tick);
         } else {
-            for p in quads.iter_mut() {
-                p.tick(assets, Some(w));
-            }
+            quads.iter_mut().for_each(tick);
         }
         let children = &mut self.children;
         children.clear();
@@ -4411,6 +4428,9 @@ impl ParticleRenderer {
 }
 
 #[cfg(test)]
+mod tick_thread_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
 
@@ -4569,7 +4589,7 @@ pub(crate) mod tests {
     }
 
     /// A column (0, 0) of a section (y 0 to 15), single biome, blocks placed.
-    fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
+    pub(super) fn column(biome: u32, blocks: &[([usize; 3], u32)], bits: u8) -> rc_world::Column {
         let mut s = rc_world::Section::empty(0, biome);
         let changes: Vec<(u16, u32)> =
             blocks.iter().map(|&(p, st)| (rc_world::block_index(p[0], p[1], p[2]) as u16, st)).collect();
@@ -4584,7 +4604,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn engine(data: &rc_data::VersionData) -> Particles {
+    pub(super) fn engine(data: &rc_data::VersionData) -> Particles {
         let mut p = Particles::new(assets(), data);
         p.parallel = Some(false);
         p.rng = Rng(0x5eed_1234);

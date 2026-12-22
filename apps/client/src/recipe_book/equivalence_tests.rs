@@ -793,14 +793,14 @@ fn bench_recipe_book_rebuilds() {
 
 /// Keeps rayon's global pool busy the way chunk generation and meshing do in the game: tasks of
 /// 2 ms below normal priority, four times as many queued as the pool has workers.
-struct BusyPool {
+pub(crate) struct BusyPool {
     stop: Arc<std::sync::atomic::AtomicBool>,
     queued: Arc<std::sync::atomic::AtomicUsize>,
     feeder: Option<std::thread::JoinHandle<()>>,
 }
 
 impl BusyPool {
-    fn start() -> BusyPool {
+    pub(crate) fn start() -> BusyPool {
         use std::sync::atomic::Ordering::Relaxed;
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let queued = Arc::new(std::sync::atomic::AtomicUsize::new(0));
