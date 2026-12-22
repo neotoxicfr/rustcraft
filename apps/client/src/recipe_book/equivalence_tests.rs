@@ -274,18 +274,18 @@ impl BookUnderTest {
 
     fn click(&mut self, scene: &Scene, gui: &Gui, at: (f32, f32), button: u8) {
         let (it, ctx) = (scene.items(), scene.ctx());
-        self.book.press(gui, &scene.inventory, &it, &[], &ctx, at, button, false, &self.session.link);
+        self.book.press(gui, &scene.inventory, &it, &[], &ctx, at, button, false, false, &self.session.link);
     }
 
     fn type_text(&mut self, window: i32, text: &str) {
         let none = ModifiersState::empty();
-        self.book.key(KeyCode::KeyA, none, Some(text), false, false, window, &self.session.link);
+        self.book.key(KeyCode::KeyA, none, Some(text), false, false, window, false, &self.session.link);
     }
 
     fn erase(&mut self, window: i32, n: usize) {
         let none = ModifiersState::empty();
         for _ in 0..n {
-            self.book.key(KeyCode::Backspace, none, None, false, false, window, &self.session.link);
+            self.book.key(KeyCode::Backspace, none, None, false, false, window, false, &self.session.link);
         }
     }
 
@@ -906,9 +906,12 @@ fn bench_search_index_with_busy_pool() {
 /// [`frame_digest`], and the stacks drawn) and the packets it sends, frozen on the code before
 /// the optimisations: the digests of all the frames and of the packets equal theirs. After an
 /// intended change of the drawing, the printed values renew the frozen ones.
+/// Last renewal: the search hint became grey, italic and shadowed, and a click on a page arrow or a
+/// recipe no longer takes the focus of the search (its cursor keeps blinking). With these two put
+/// back as before, the scenario gives the former digest, 0x2e27_397e_3ed2_47ba.
 #[test]
 fn book_draws_its_frozen_frames() {
-    const FRAMES: u64 = 0x2e27_397e_3ed2_47ba;
+    const FRAMES: u64 = 0xe65f_d838_5469_cd2b;
     const PACKETS: u64 = 0x66c0_d6f0_dc58_15c2;
     let Some(server) = rc_testdata::need(server_book(), "whole recipe book from the integrated server") else { return };
     let Some(e) = tests_opt::env() else { return };
