@@ -16,8 +16,11 @@ use rc_proto::nbt::Nbt;
 use crate::kind::Kind;
 use crate::map::{Node, Schema, shape};
 
-/// Prefix of a field hidden from the rules: no saved data starts a key with this control char.
+/// Prefix of a field hidden from the rules.
 const HIDDEN: &str = "\u{1}unread:";
+/// First char of [`HIDDEN`]. A saved key that already starts with it gets one more for the time
+/// of the conversion, so that it never passes for a hidden field (two marks, never `HIDDEN`).
+const MARK: char = '\u{1}';
 
 /// Calls `on` with every piece of data of `value` (of `kind`) and their kinds, outermost first.
 pub(crate) fn visit(kind: Kind, value: &mut Nbt, schema: Schema, on: &mut dyn FnMut(Kind, &mut Nbt)) {
@@ -27,8 +30,10 @@ pub(crate) fn visit(kind: Kind, value: &mut Nbt, schema: Schema, on: &mut dyn Fn
 /// Reads `value` (of `kind`) as the game's conversion does with `schema`, before any rule:
 /// typed identifiers and choice keys get their namespace, an item stack written as a bare
 /// identifier becomes one item, and optional fields that do not read are hidden from the rules.
-/// Returns how many fields were hidden.
+/// Returns how many keys were marked (fields hidden, saved keys starting with [`MARK`]), which
+/// [`restore_hidden`] gives back.
 pub(crate) fn read_as_schema(kind: Kind, value: &mut Nbt, schema: Schema) -> usize {
+    let escaped = escape_marked_keys(value);
     let mut on = |kind: Kind, node: &mut Nbt| match kind {
         k if k.is_name() => namespace_in_place(node),
         Kind::ItemStack => expand_bare_stack(node),
@@ -37,11 +42,30 @@ pub(crate) fn read_as_schema(kind: Kind, value: &mut Nbt, schema: Schema) -> usi
     };
     let mut walk = Walk { schema, on: &mut on, hide_unread: true, hidden: 0 };
     walk.kind(kind, value);
-    walk.hidden
+    walk.hidden + escaped
 }
 
-/// Gives back their keys to the fields [`read_as_schema`] hid. A rule that set a field of the
-/// same name since wins, the way the game's rules overwrite the unread remainder.
+/// Gives one more [`MARK`] to every key of `value` that starts with it; returns how many.
+fn escape_marked_keys(value: &mut Nbt) -> usize {
+    match value {
+        Nbt::Compound(entries) => entries
+            .iter_mut()
+            .map(|(k, v)| {
+                let escaped = k.starts_with(MARK);
+                if escaped {
+                    k.insert(0, MARK);
+                }
+                usize::from(escaped) + escape_marked_keys(v)
+            })
+            .sum(),
+        Nbt::List(items) => items.iter_mut().map(escape_marked_keys).sum(),
+        _ => 0,
+    }
+}
+
+/// Gives back their keys to the fields [`read_as_schema`] hid, and to the saved keys it marked.
+/// A rule that set a field of the same name since wins, the way the game's rules overwrite the
+/// unread remainder.
 pub(crate) fn restore_hidden(value: &mut Nbt) {
     match value {
         Nbt::Compound(entries) => {
@@ -54,11 +78,21 @@ pub(crate) fn restore_hidden(value: &mut Nbt) {
                 if let Some(name) = k.strip_prefix(HIDDEN) {
                     *k = name.to_owned();
                 }
+                // Left now: saved keys given one more mark (no rule writes such a key).
+                if k.starts_with(MARK) {
+                    k.remove(0);
+                }
             }
         }
         Nbt::List(items) => items.iter_mut().for_each(restore_hidden),
         _ => {}
     }
+}
+
+/// Removes field `name` of a compound where [`read_as_schema`] hid it: some of the game's rules
+/// clear the unread remainder along with the field.
+pub(crate) fn remove_unread(value: &mut Nbt, name: &str) {
+    crate::fixes::remove(value, &format!("{HIDDEN}{name}"));
 }
 
 struct Walk<'a> {
@@ -204,20 +238,23 @@ fn fits_form(node: Node, value: &Nbt, schema: Schema) -> bool {
         Node::Of(Kind::ItemStack) => true,
         Node::Of(kind) => fits_form(shape(kind, schema), value, schema),
         Node::List(_) => is_list(value),
-        Node::Values(_) | Node::KeysOf(_) | Node::NamespacedKeys(_) | Node::Required(_) => matches!(value, Nbt::Compound(_)),
+        Node::Fields(_) | Node::Values(_) | Node::KeysOf(_) | Node::NamespacedKeys(_) | Node::Required(_) => {
+            matches!(value, Nbt::Compound(_))
+        }
         Node::Namespaced | Node::Text => matches!(value, Nbt::String(_)),
         Node::Either(options) => options.iter().any(|o| fits_form(*o, value, schema)),
         Node::All(parts) => parts.iter().all(|p| fits_form(*p, value, schema)),
         Node::Choice { key, namespaced, cases, plain } => {
             value.get(key).and_then(Nbt::as_str).is_some_and(|id| choice_knows(id, namespaced, cases, plain))
         }
-        Node::Fields(_) | Node::PackedCriterion | Node::Plain => true,
+        Node::PackedCriterion | Node::Plain => true,
     }
 }
 
 /// The whole of `value` reads as `node`, as the game reads it before converting: lists need
-/// every element to read, required fields to be there, choices a known key. Optional fields
-/// never fail: one that does not read is just left out.
+/// every element to read, required fields to be there, choices a known key, fields a compound
+/// (a list or a text is not one: an alternative after them gets it). Optional fields inside a
+/// compound never fail: one that does not read is just left out.
 fn reads(node: Node, value: &Nbt, schema: Schema) -> bool {
     match node {
         // A stack is read from anything: a bare identifier becomes one item, any other value
@@ -237,7 +274,7 @@ fn reads(node: Node, value: &Nbt, schema: Schema) -> bool {
             Nbt::Compound(entries) => entries.iter().all(|(_, v)| reads(*inner, v, schema)),
             _ => false,
         },
-        Node::KeysOf(_) => matches!(value, Nbt::Compound(_)),
+        Node::Fields(_) | Node::KeysOf(_) => matches!(value, Nbt::Compound(_)),
         Node::Namespaced | Node::Text => matches!(value, Nbt::String(_)),
         Node::Either(options) => options.iter().any(|o| reads(*o, value, schema)),
         Node::All(parts) => parts.iter().all(|p| reads(*p, value, schema)),
@@ -246,7 +283,7 @@ fn reads(node: Node, value: &Nbt, schema: Schema) -> bool {
             choice_knows(id, namespaced, cases, plain)
                 && choice_case(id, namespaced, cases).is_none_or(|case| reads(case, value, schema))
         }
-        Node::Fields(_) | Node::PackedCriterion | Node::Plain => true,
+        Node::PackedCriterion | Node::Plain => true,
     }
 }
 
@@ -351,5 +388,26 @@ fn namespace_field(value: &mut Nbt, field: &str) {
         && let Some((_, v)) = entries.iter_mut().find(|(k, _)| k == field)
     {
         namespace_in_place(v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saved keys that already start like a hidden field come back as they were, next to a
+    /// field hidden in the same conversion (`entities` holding no list).
+    #[test]
+    fn saved_keys_starting_with_the_mark_are_kept() {
+        let mut chunk = Nbt::Compound(vec![
+            ("entities".to_owned(), Nbt::Int(1)),
+            (format!("{HIDDEN}keep"), Nbt::Int(2)),
+            (format!("{HIDDEN}entities"), Nbt::Int(3)),
+            ("\u{1}x".to_owned(), Nbt::Compound(vec![("\u{1}\u{1}y".to_owned(), Nbt::Byte(1))])),
+        ]);
+        let before = chunk.clone();
+        assert_eq!(read_as_schema(Kind::Chunk, &mut chunk, Schema::of_version(4899)), 5);
+        restore_hidden(&mut chunk);
+        assert_eq!(chunk, before);
     }
 }

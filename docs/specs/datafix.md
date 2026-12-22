@@ -73,7 +73,10 @@ Before any rule, the data is read with the map of its own version, as the game's
   kept as it is. For example, one entity of unknown identifier in a chunk's `entities` list leaves
   that entire list unconverted (the other entities included), the rest of the chunk converting; a
   block entity of unknown identifier is kept as it is, the others converted. Lists need every
-  element to read, required fields must be present, choices need a known key.
+  element to read, required fields must be present, choices need a known key, and named fields need
+  a compound, even when every one of them is optional;
+- a value with several forms (one block predicate or a list of them, a book page as a compound or
+  as a text) takes the first form it reads as: a list never passes for a compound without fields.
 
 ## Where it is applied
 
