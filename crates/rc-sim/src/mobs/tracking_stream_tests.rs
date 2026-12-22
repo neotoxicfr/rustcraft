@@ -275,10 +275,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// only) and L18-P2-29 81a6606d…3c7a, 325,232, unchanged by the later merges of the wave
 /// (L18-P2-04, v12). Then a species with its own required path length (villager, fox, bee…) gets
 /// the search budget of the game, from that length and its follow range, no longer the common one:
-/// the value below; with the common budget put back 81a6606d…3c7a, 325,232 comes back (measured).
-/// Every path of this module gives it alike.
+/// e7dbac0b…8366, 326,697; with the common budget put back 81a6606d…3c7a, 325,232 comes back
+/// (measured). Then ECART-M01: a mob with its feet in the course's powder snow is slowed and
+/// forgets its fall, like the game's: the value below; with that slowing alone taken out
+/// e7dbac0b…8366, 326,697 comes back (measured). Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("e7dbac0b256f2c66ac5fa10d2a208cb59fbcf8812f0f6e975b225caf43908366", 326_697);
+    ("7824fe4a1d7a10dc8f2360c54fbd7393c8fa7a8336f0039042a54a709e99df68", 340_397);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

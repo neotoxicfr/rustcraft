@@ -104,6 +104,8 @@ pub struct Attrs {
     pub movement_efficiency: f64,
     pub water_movement_efficiency: f64,
     pub bounciness: f64,
+    pub safe_fall_distance: f64,
+    pub fall_damage_multiplier: f64,
 }
 
 impl Default for Attrs {
@@ -119,6 +121,8 @@ impl Default for Attrs {
             movement_efficiency: 0.0,
             water_movement_efficiency: 0.0,
             bounciness: 0.0,
+            safe_fall_distance: 3.0,
+            fall_damage_multiplier: 1.0,
         }
     }
 }
@@ -137,6 +141,8 @@ impl Attrs {
             "movement_efficiency" => &mut self.movement_efficiency,
             "water_movement_efficiency" => &mut self.water_movement_efficiency,
             "bounciness" => &mut self.bounciness,
+            "safe_fall_distance" => &mut self.safe_fall_distance,
+            "fall_damage_multiplier" => &mut self.fall_damage_multiplier,
             _ => return,
         };
         *slot = v;
@@ -169,6 +175,9 @@ pub struct Mount {
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub fall_distance: f64,
+    /// Landed after a fall: the block 0.2 under it and the distance, until the application takes
+    /// it (never a boat, nor a happy ghast, which does not fall).
+    pub landed_on: Option<([i32; 3], f64)>,
     pub attrs: Attrs,
     pub water_height: f64,
     pub lava_height: f64,
@@ -238,6 +247,7 @@ impl Mount {
             horizontal_collision: false,
             vertical_collision: false,
             fall_distance: 0.0,
+            landed_on: None,
             attrs: Attrs::default(),
             water_height: 0.0,
             lava_height: 0.0,
@@ -256,6 +266,14 @@ impl Mount {
             suffocating: false,
             effects: crate::MoveEffects::default(),
         }
+    }
+
+    /// A fall of `dist` blocks (factor `mult`) reaches its rider: an equine passes it on only when
+    /// it is hurt itself, any other mount always.
+    pub fn passes_fall(&self, dist: f64, mult: f64) -> bool {
+        let equine = matches!(self.kind, Kind::Equine { .. } | Kind::Camel);
+        let (safe, multiplier) = (self.attrs.safe_fall_distance, self.attrs.fall_damage_multiplier);
+        !equine || crate::fall_damage(dist, mult, safe, multiplier) > 0.0
     }
 
     pub fn bounding_box(&self) -> Aabb {
@@ -344,7 +362,7 @@ impl Mount {
     fn tick_boat(&mut self, p: &Pilot, w: &dyn World, t: &Tables) -> Out {
         self.boat.update_status(&self.bounding_box(), w, t);
         // Base tick: fluids and currents.
-        self.update_fluids(w, t, true);
+        self.update_fluids(w, t);
         let mut body = BoatBody { pos: self.pos, vel: self.vel, width: self.width, height: self.height };
         self.boat.float(&mut body, 0.04, true, w, t);
         (self.pos, self.vel) = (body.pos, body.vel);
@@ -380,8 +398,11 @@ impl Mount {
 
     fn tick_living(&mut self, p: &Pilot, w: &dyn World, t: &Tables) -> Out {
         let mut out = Out::default();
-        // Base tick: fluids and currents (the nautilus is not pushed).
-        self.update_fluids(w, t, self.kind != Kind::Nautilus);
+        // Base tick: fluids and currents; lava cushions the fall.
+        self.update_fluids(w, t);
+        if self.lava_height > 0.0 {
+            self.fall_distance *= 0.5;
+        }
         // Stop thresholds of the mobs.
         for a in [0, 2] {
             if self.vel[a].abs() < 0.003 {
@@ -606,6 +627,10 @@ impl Mount {
     }
 
     fn travel(&mut self, mut input: [f64; 3], speed: f32, w: &dyn World, t: &Tables) {
+        // Slow falling or levitation: the fall distance restarts from zero.
+        if self.effects.slow_falling || self.effects.levitation.is_some() {
+            self.fall_distance = 0.0;
+        }
         let in_water = self.water_height > 0.0;
         let in_lava = self.lava_height > 0.0;
         match self.kind {
@@ -645,9 +670,9 @@ impl Mount {
     }
 
     /// Occupied climbable block, or an open trapdoor placed on a ladder of the same orientation;
-    /// horses and camels never climb.
+    /// an equine and a happy ghast never climb.
     fn on_climbable(&self, w: &dyn World, t: &Tables) -> bool {
-        if matches!(self.kind, Kind::Equine { .. } | Kind::Camel) {
+        if matches!(self.kind, Kind::Equine { .. } | Kind::Camel | Kind::HappyGhast) {
             return false;
         }
         let p = self.block_pos();
@@ -789,8 +814,9 @@ impl Mount {
 
     // ---------- Common ----------
 
-    fn update_fluids(&mut self, w: &dyn World, t: &Tables, pushed: bool) {
-        let b = self.bounding_box();
+    /// Fluids touched, and their current (the nautilus is not pushed).
+    fn update_fluids(&mut self, w: &dyn World, t: &Tables) {
+        let (b, pushed) = (self.bounding_box(), self.kind != Kind::Nautilus);
         let (water, lava, _) =
             crate::scan_fluids_entity(w, t, &b, self.pos, self.pos[1], pushed, self.fast_lava, &mut self.vel);
         self.water_height = water;
@@ -820,6 +846,11 @@ impl Mount {
         let start = self.bounding_box();
         let m = collide::resolve(w, &start, d, self.on_ground, step);
         if l2(m) > 1.0e-7 || l2(d) - l2(m) < 1.0e-7 {
+            // A fast fall through water or a fall-cancelling block within this move restarts the
+            // fall from zero, before the landing.
+            if self.fall_distance != 0.0 && crate::move_resets_fall(w, t, self.pos, m, |_| false) {
+                self.fall_distance = 0.0;
+            }
             for (p, v) in self.pos.iter_mut().zip(m) {
                 *p += v;
             }
@@ -839,10 +870,23 @@ impl Mount {
             } else if t.fluids.fluid(below) != Fluid::Water && m[1] < 0.0 {
                 self.fall_distance -= m[1];
             }
-        } else if self.on_ground {
-            self.fall_distance = 0.0;
-        } else if m[1] < 0.0 {
-            self.fall_distance -= m[1];
+        } else if self.kind == Kind::Strider && self.lava_height > 0.0 {
+            self.fall_distance = 0.0; // a strider in lava never falls
+        } else if self.kind != Kind::HappyGhast {
+            // Out of water until then, the fluids are read again where the movement ended; the
+            // descent of this movement counts out of water, before the landing.
+            if self.water_height <= 0.0 {
+                self.update_fluids(w, t);
+                if m[1] < 0.0 && self.water_height <= 0.0 {
+                    self.fall_distance -= m[1];
+                }
+            }
+            if self.on_ground {
+                if self.fall_distance > 0.0 {
+                    self.landed_on = Some((self.below(t, w, 0.2), self.fall_distance));
+                }
+                self.fall_distance = 0.0;
+            }
         }
         if (d[1].abs() > 0.0 && self.vertical_collision) || self.horizontal_collision {
             self.restitute(cx, cz, m, w, t);
@@ -866,7 +910,7 @@ impl Mount {
             out[2] = -v[2] * r;
         }
         if self.vertical_collision {
-            let g = if self.is_living() { self.attrs.gravity } else { 0.04 };
+            let g = if self.is_living() { self.effective_gravity() } else { 0.04 };
             if self.on_ground {
                 let s = Self::state(w, self.below(t, w, 0.2));
                 r = if -v[1] > g && !t.suppresses_bounce(s) {

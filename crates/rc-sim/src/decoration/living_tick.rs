@@ -598,7 +598,7 @@ impl Server {
         }
         // Turtle eggs crack before the damage (a living entity that is no player: the rule).
         self.turtle_egg_crush_by_living(on, 3);
-        if let Some((dist, mult, dmg_ty)) = self.fall_rule(on_state, landing.fall, false) {
+        if let rc_physics::FallRule::Damage(dist, mult, dmg_ty) = self.phys.fall_rule(on_state, landing.fall, false) {
             let factor = self.living_attribute(&e, ty, "minecraft:fall_damage_multiplier", 1.0);
             let dmg = ((dist + 1.0e-6 - safe) * mult * factor).floor() as i32;
             if dmg > 0 {

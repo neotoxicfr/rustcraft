@@ -474,6 +474,9 @@ pub struct PlayerProj {
     /// Gliding (elytra) and flight ticks.
     pub fall_flying: bool,
     pub fall_fly_ticks: i32,
+    /// Horizontal axes (x, z) a wall already stopped at the last gliding tick: the client only
+    /// tells the loss of speed later, and the same wall does not hurt twice.
+    pub glide_blocked: [bool; 2],
     /// Arrows stuck in the player (data 12) and delay before losing one.
     pub arrow_count: i32,
     pub arrow_remove: i32,
@@ -1248,10 +1251,20 @@ impl Server {
         self.proj_use_tick();
     }
 
-    /// Movement received from the client.
-    pub(crate) fn proj_known_move(&mut self, before: [f64; 3]) {
-        self.proj_player.known_move = [self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]];
+    /// Movement the server knows of the player until its client's next tick without one: its own,
+    /// or that of the vehicle it steers.
+    pub(crate) fn note_known_movement(&mut self, delta: [f64; 3]) {
+        self.proj_player.known_move = delta;
         self.proj_player.moved_this_tick = true;
+    }
+
+    /// Movement received from the client on foot. Riding, the packet only turns the player: what
+    /// its vehicle's packet told stays known.
+    pub(crate) fn proj_known_move(&mut self, before: [f64; 3]) {
+        if self.player_riding_any() {
+            return;
+        }
+        self.note_known_movement([self.pos[0] - before[0], self.pos[1] - before[1], self.pos[2] - before[2]]);
         if self.on_ground {
             self.proj_player.fall_flying = false;
         }

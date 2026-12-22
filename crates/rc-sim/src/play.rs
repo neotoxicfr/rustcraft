@@ -736,6 +736,15 @@ impl Server {
                 start[0], start[1], start[2], target[0], target[1], target[2]
             );
             self.teleport_to(start);
+            // Sent back, the player still lands if it said it was on the ground.
+            if on_ground {
+                if self.life.vit.fall != 0.0 && self.player_move_resets_fall(start, m) {
+                    self.life.vit.fall = 0.0;
+                }
+                let was = std::mem::replace(&mut self.on_ground, true);
+                self.fall_after_move(0.0);
+                self.on_ground = was;
+            }
         }
     }
 
@@ -756,12 +765,10 @@ impl Server {
     }
 
     fn accept_move(&mut self, target: [f64; 3], on_ground: bool, horizontal_collision: bool) {
-        let from = self.pos;
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
         self.proj_player.horizontal_collision = horizontal_collision;
-        self.player_touch_blocks(from);
     }
 
     /// Interaction reach: distance from the eyes to the block's box < reach + 1.

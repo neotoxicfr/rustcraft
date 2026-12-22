@@ -253,6 +253,35 @@ fn piloted_mount_reports_the_block_stepped_on() {
     assert_eq!(m.tick(&pilot(forward()), &w, &t).stepped_on, Some([0, -1, 0]));
 }
 
+/// A piloted mount reports what it landed on and the whole height of its fall, for the sounds of
+/// its rider; a boat never does. An equine passes the fall on only when it hurts it (beyond 6
+/// blocks, by halves), any other mount always.
+#[test]
+fn piloted_mount_reports_its_landing() {
+    let t = tables();
+    let w = Flat { floor: STONE, water: false };
+    let mut boat = Mount::new(Kind::Boat, [0.5, 0.0, 0.5], 0.0, 0.0, 1.375, 0.5625);
+    let mut pig = Mount::new(Kind::Pig, [0.5, 0.0, 0.5], 0.0, 0.0, f(0.9), f(0.9));
+    let mut horse = horse();
+    (horse.attrs.safe_fall_distance, horse.attrs.fall_damage_multiplier) = (6.0, 0.5);
+    for (m, lands) in [(&mut boat, false), (&mut pig, true), (&mut horse, true)] {
+        m.pos[1] = 9.0;
+        for _ in 0..80 {
+            m.tick(&pilot(Controls::default()), &w, &t);
+        }
+        assert!(m.on_ground, "{:?}", m.kind);
+        let landed = m.landed_on.take();
+        // Its height only: a pig walks by itself.
+        assert_eq!(landed.map(|l| l.0[1]), lands.then_some(-1), "{:?}", m.kind);
+        assert!(landed.is_none_or(|l| (l.1 - 9.0).abs() < 1.0e-9), "{:?}: {landed:?}", m.kind);
+        m.tick(&pilot(Controls::default()), &w, &t);
+        assert_eq!(m.landed_on, None, "{:?}: at rest", m.kind);
+    }
+    assert!(pig.passes_fall(2.0, 1.0));
+    assert!(!horse.passes_fall(7.9, 1.0), "less than one of damage");
+    assert!(horse.passes_fall(8.0, 1.0));
+}
+
 #[test]
 fn horse_walks_at_reference_speed() {
     let t = tables();

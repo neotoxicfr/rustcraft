@@ -162,5 +162,6 @@ impl Server {
         c.pos = to;
         c.on_ground = on_ground;
         self.mobs.mounts.riding.last_good = c.pos;
+        self.note_known_movement([to[0] - old[0], to[1] - old[1], to[2] - old[2]]);
     }
 }

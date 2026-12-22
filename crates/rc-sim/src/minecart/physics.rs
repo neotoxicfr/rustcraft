@@ -619,34 +619,20 @@ impl Server {
     /// honey plays its slide), then the TNT minecart explodes from 3 blocks and the
     /// passengers take the fall.
     fn cart_fall_on(&mut self, c: &mut Cart, p: [i32; 3]) {
-        let st = self.st(p);
-        let mut dist = c.fall_distance;
-        let mut mult = 1.0;
-        let mut ty = "minecraft:fall";
+        let rc_physics::FallRule::Damage(dist, mult, ty) = self.phys.fall_rule(self.st(p), c.fall_distance, false)
+        else {
+            return;
+        };
         match self.bname(p) {
-            "minecraft:powder_snow" => return,
-            "minecraft:pointed_dripstone"
-                if self.view().get(st, PropKey::VerticalDirection) == Some("up")
-                    && self.view().get(st, PropKey::Thickness) == Some("tip") =>
-            {
-                dist += 2.5;
-                mult = 2.0;
-                ty = "minecraft:stalagmite";
-            }
             "minecraft:farmland" => {
                 let _ = self.bs.rng.next_float();
             }
-            "minecraft:hay_block" => mult = 0.2,
             "minecraft:honey_block" => {
                 if !c.silent {
                     self.world_sound("minecraft:block.honey_block.slide", 6, c.pos, 1.0, 1.0);
                 }
                 self.cart_event(c, 54);
-                mult = 0.2;
             }
-            "minecraft:slime_block" => mult = 0.0,
-            "minecraft:shelf_mushroom" => dist *= 0.5,
-            _ if self.btag_id(p, crate::tag_bits::TagId::Beds) => dist *= 0.5,
             _ => {}
         }
         if c.kind == CKind::Tnt && dist >= 3.0 {

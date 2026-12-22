@@ -1,7 +1,7 @@
 //! Mob physics (`server-mobs.md` § 1): fluids, movement (`travel`) in
 //! air, water and lava, collisions and step-up, jump, fall, mutual push.
 
-use rc_physics::collide;
+use rc_physics::{FallRule, collide};
 
 use super::env::Fluid;
 use super::mob::{Ent, Mob};
@@ -472,6 +472,12 @@ impl Server {
         }
     }
 
+    /// The mob touches water where it is now (nothing recorded, no current).
+    fn touches_water(&self, m: &Mob) -> bool {
+        let (w, b, pos) = (self.world(), m.bbox(), m.pos());
+        rc_physics::scan_fluids_entity(&w, &self.phys, &b, pos, pos[1], false, false, &mut [0.0; 3]).0 > 0.0
+    }
+
     /// Block under the feet that acts on movement.
     pub(crate) fn mob_below(&self, m: &Mob, off: f32) -> [i32; 3] {
         self.on_pos(m.pos(), m.support, off)
@@ -545,15 +551,32 @@ impl Server {
         if here == 1.0 { below } else { here }
     }
 
+    /// The mob climbs where it is: a spider wherever it climbs a wall; the equines, both ghasts and
+    /// the phantom never.
     pub(crate) fn on_climbable(&self, m: &Mob) -> bool {
-        // Horses, llamas, camels and these flyers never climb.
-        if super::mounts::handles(m.kind) || matches!(m.kind, Kind::Ghast | Kind::HappyGhast | Kind::Phantom) {
-            return false;
-        }
         if m.kind.base() == Kind::Spider {
             return m.climbing;
         }
-        self.phys.climbable(self.st(m.block_pos()))
+        if super::mounts::handles(m.kind) || matches!(m.kind, Kind::Ghast | Kind::HappyGhast | Kind::Phantom) {
+            return false;
+        }
+        self.climbs_at(m.block_pos())
+    }
+
+    /// Feet in the block `p` climb: tag `climbable`, or an open trapdoor over a ladder of the same
+    /// orientation.
+    fn climbs_at(&self, p: [i32; 3]) -> bool {
+        self.phys.climbed(self.st(p), || self.st([p[0], p[1] - 1, p[2]]))
+    }
+
+    /// The installed player's feet are in something it climbs: never as a spectator nor in
+    /// creative flight; gliding, not in a block one glides through.
+    pub(crate) fn player_on_climbable(&self) -> bool {
+        let feet = super::mth::block_of(self.pos);
+        !self.flying
+            && self.game_mode != 3
+            && !(self.proj_player.fall_flying && self.phys.glide_through(self.st(feet)))
+            && self.climbs_at(feet)
     }
 
     pub(crate) fn jump_from_ground(&mut self, m: &mut Mob) {
@@ -598,7 +621,10 @@ impl Server {
         let moved = self.move_and_collide(m, delta);
         let effect_pos = self.mob_below(m, 0.2);
         m.body_fx.effect = Some((m.tick_count, m.pos(), m.support, effect_pos));
-        self.land_and_fall(m, moved.allowed, effect_pos);
+        // The server works out no landing of a mount a player pilots by itself: its client tells.
+        if !Self::player_controls(m) {
+            self.land_and_fall(m, moved.allowed, effect_pos);
+        }
         self.bounce(m, delta, &moved, effect_pos);
         self.accumulate_steps(m, moved.allowed, effect_pos);
         let f = self.speed_factor(m);
@@ -629,7 +655,7 @@ impl Server {
                 let from = m.pos();
                 // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…)
                 // within this move restarts the fall from zero, before the landing.
-                if m.fall_distance != 0.0 && self.move_resets_fall(from, allowed) {
+                if m.fall_distance != 0.0 && self.move_resets_fall(from, allowed, |_| false) {
                     m.fall_distance = 0.0;
                 }
                 m.add_pos(allowed);
@@ -712,14 +738,22 @@ impl Server {
     }
 
     /// Fall distance and landing: the strider in lava resets it, the flyers skip it all.
-    fn land_and_fall(&mut self, m: &mut Mob, allowed: [f64; 3], effect_pos: [i32; 3]) {
+    pub(crate) fn land_and_fall(&mut self, m: &mut Mob, allowed: [f64; 3], effect_pos: [i32; 3]) {
         let lava_reset = super::nether::strider::fall_reset(m);
         if lava_reset {
             m.fall_distance = 0.0;
         }
         let falls = !ignores_falls(m.kind);
+        // Out of water until then, a mob that lands reads the water again where it is.
+        let mut in_water = m.in_water;
+        if falls && !in_water && m.on_ground && (m.fall_distance > 0.0 || allowed[1] < 0.0) {
+            in_water = self.touches_water(m);
+            if in_water {
+                m.fall_distance = 0.0;
+            }
+        }
         let before = m.fall_distance;
-        if falls && !m.in_water && allowed[1] < 0.0 && !lava_reset {
+        if falls && !in_water && allowed[1] < 0.0 && !lava_reset {
             m.fall_distance -= f64::from(allowed[1] as f32);
         }
         // Landing dust: before the block's rule, on the fall from before this movement (none for
@@ -778,7 +812,7 @@ impl Server {
                         self.btag_id(effect_pos, crate::tag_bits::TagId::SuppressesBounce)
                     }
                 };
-                r = if -cur[1] > m.gravity() && !suppressed() {
+                r = if -cur[1] > m.effective_gravity() && !suppressed() {
                     r.max(block_bounce)
                 } else {
                     0.0
@@ -787,7 +821,7 @@ impl Server {
             v[1] = if r > 0.0 {
                 bounced = true;
                 let portion = moved.allowed[1] / cur[1];
-                let comp = portion * m.gravity();
+                let comp = portion * m.effective_gravity();
                 let air = if m.omnidirectional_air() { 0.91f32 } else { 0.98f32 };
                 let air = f64::from(corrected(air, m.air_drag_modifier()));
                 let drag = 1.0 + (air - 1.0) * portion;
@@ -915,31 +949,43 @@ impl Server {
 
     /// "Fall on" block: rule of the touched block `on` (`fall_rule`), then damage.
     pub(crate) fn fall_on(&mut self, m: &mut Mob, on: u32, dist: f64) {
-        // Breeze landing (sound beyond 3 blocks).
-        if m.kind == Kind::Breeze {
-            super::recent::breeze::on_fall(self, m, dist);
-        }
-        let honey = self.data.block_of(on).is_some_and(|b| b.name == "minecraft:honey_block");
+        let honey = self.phys.is_honey(on);
         // Honey block: audible slide and jump particles (event 54), before the damage.
         if honey {
             self.mob_sound(m, "minecraft:block.honey_block.slide", 1.0, 1.0);
             let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id: m.id, event: 54 }));
         }
-        // Powder snow: no damage, species fall sound from 4 blocks (loud from 7).
-        let Some((dist, mult, ty)) = self.fall_rule(on, dist, false) else {
-            if dist >= 4.0 {
+        match self.phys.fall_rule(on, dist, false) {
+            FallRule::Damage(dist, mult, ty) => {
+                // Honey: fall sound of the block replayed after the damage (volume ½, pitch ¾).
+                if self.mob_takes_fall(m, dist, mult, ty) && honey {
+                    self.mob_sound(m, "minecraft:block.honey_block.fall", 0.5, 0.75);
+                }
+            }
+            // Powder snow: no damage, species fall sound from 4 blocks (loud from 7).
+            FallRule::Snow if dist >= 4.0 => {
                 let s = self.mob_fall_sound(m, dist >= 7.0);
                 self.mob_sound(m, s, 1.0, 1.0);
             }
-            return;
-        };
-        // Fall of equids (landing sound, riders hit too).
-        if self.mount_fall(m, dist, mult) {
-            return;
+            FallRule::Snow | FallRule::Nothing => {}
+        }
+    }
+
+    /// A mob takes a fall of `dist` blocks (factor `mult`, damage type `ty`): its own landing, or
+    /// that of what it rides. Its riders take the same fall just before it. True when it was hurt.
+    pub(crate) fn mob_takes_fall(&mut self, m: &mut Mob, dist: f64, mult: f64, ty: &str) -> bool {
+        // Breeze landing (sound beyond 3 blocks).
+        if m.kind == Kind::Breeze {
+            super::recent::breeze::on_fall(self, m, dist);
+        }
+        // Equids: their own landing sound and order.
+        if let Some(hurt) = self.mount_fall(m, dist, mult, ty) {
+            return hurt;
         }
         if m.kind.info().fall_immune {
-            return;
+            return false;
         }
+        self.propagate_fall(m, dist, mult, ty);
         let safe = m.attrs.safe_fall.value();
         // Goat −10, frog −5.
         let dmg = ((dist + 1.0e-6 - safe) * mult * m.attrs.fall_mult.value()).floor() as i32
@@ -949,15 +995,12 @@ impl Server {
             self.mob_sound(m, s, 1.0, 1.0);
             self.mob_block_fall_sound(m);
             self.mob_hurt(m, ty, dmg as f32, None, None);
-            // Honey: fall sound of the block replayed after the damage (volume ½, pitch ¾).
-            if honey {
-                self.mob_sound(m, "minecraft:block.honey_block.fall", 0.5, 0.75);
-            }
         }
         // Creeper: the fall advances the fuse (1.5 tick per block, up to 5 ticks from the end).
         if m.kind == Kind::Creeper {
             m.swell = (m.swell + (dist * 1.5) as i32).min(m.fuse - 5);
         }
+        dmg > 0
     }
 
     /// Fall sound of the species (small or big).
@@ -1279,7 +1322,7 @@ impl Server {
         if super::sealife::travel(self, m) {
             return;
         }
-        let gravity = m.gravity();
+        let gravity = m.effective_gravity();
         let falling = m.vel[1] <= 0.0;
         // The strider whose cell holds lava walks on it like on the ground.
         if (m.in_water || m.lava_height > 0.0) && !super::nether::strider::stands_on_fluid(self, m) {
@@ -1367,8 +1410,11 @@ impl Server {
             Some(read) => read.is_some(),
             None => self.state_at(below).is_some(),
         };
-        if below_loaded {
-            my -= gravity;
+        // Levitation: towards 0.05 × (amplifier + 1) instead of the gravity.
+        if let Some(e) = m.x.effects.iter().find(|e| e.id == "minecraft:levitation") {
+            my += (0.05 * f64::from(e.amp + 1) - my) * 0.2;
+        } else if below_loaded {
+            my -= m.effective_gravity();
         } else {
             my = if m.pos()[1] > f64::from(self.dim.height.min_y) { -0.1 } else { 0.0 };
         }
@@ -1994,16 +2040,19 @@ impl Server {
     /// Current player in water (box shrunk by 0.001 touching water) or in the rain
     /// (at the feet block, or at the top block of their box in the same column).
     pub(crate) fn player_in_water_or_rain(&self) -> bool {
-        let b = self.player_aabb();
-        let mut vel = [0.0; 3];
-        let w = self.world();
-        let (water, ..) =
-            rc_physics::scan_fluids(&w, &self.phys, &b, self.pos, self.player_eye_y(), false, self.fast_lava(), &mut vel);
-        if water > 0.0 {
+        if self.player_fluids().0 > 0.0 {
             return true;
         }
         let feet = super::mth::block_of(self.pos);
-        self.is_raining_at(feet) || self.is_raining_at([feet[0], b.max[1].floor() as i32, feet[2]])
+        self.is_raining_at(feet) || self.is_raining_at([feet[0], self.player_aabb().max[1].floor() as i32, feet[2]])
+    }
+
+    /// Fluids the player's box (shrunk by 0.001) touches: heights of water and of lava above its
+    /// feet (0: none), eyes in water. Whatever holds the fluid: kelp, sea grass, a bubble column,
+    /// a waterlogged block.
+    pub(crate) fn player_fluids(&self) -> (f64, f64, bool) {
+        let (b, eye) = (self.player_aabb(), self.player_eye_y());
+        rc_physics::scan_fluids(&self.world(), &self.phys, &b, self.pos, eye, false, self.fast_lava(), &mut [0.0; 3])
     }
 
     pub(crate) fn player_eye_h(&self) -> f64 {

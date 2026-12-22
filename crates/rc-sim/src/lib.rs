@@ -123,6 +123,8 @@ mod tests_g4f12; // G4-F12: iron and copper golems
 mod tests_g5f02c; // G5-F02c: fall (wind charge, per-block rules, multiplier, sound, dust)
 #[cfg(test)]
 mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
+#[cfg(test)]
+mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
 mod tests_g5f05; // G5-F05: orbs, ground items, displays, interaction, marker

@@ -793,7 +793,7 @@ impl Server {
         in_water: bool,
         on_ground: bool,
     ) -> bool {
-        if *fall != 0.0 && self.move_resets_fall(from, mv) {
+        if *fall != 0.0 && self.move_resets_fall(from, mv, |_| false) {
             *fall = 0.0;
         }
         if !in_water && mv[1] < 0.0 {
@@ -804,96 +804,9 @@ impl Server {
 
     /// A move `mv` from `from` of at least one block crosses, within its first 8 blocks, water or
     /// a block that cancels falls: the fall distance restarts from zero (any entity's move, before
-    /// its landing is worked out). Shorter moves never test.
-    pub(crate) fn move_resets_fall(&self, from: [f64; 3], mv: [f64; 3]) -> bool {
-        let len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
-        if len2 < 1.0 {
-            return false;
-        }
-        let len = len2.sqrt();
-        let k = len.min(8.0) / len;
-        let to = [from[0] + mv[0] * k, from[1] + mv[1] * k, from[2] + mv[2] * k];
-        self.fall_ray_resets(from, to)
-    }
-
-    /// Does the segment cross water or a block of the tag `fall_damage_resetting` (climbables,
-    /// sweet berry bush, cobweb)? (`clip` in "fall reset" mode, fluid: water.)
-    fn fall_ray_resets(&self, from: [f64; 3], to: [f64; 3]) -> bool {
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let mut cell = from.map(|v| v.floor() as i32);
-        let step = d.map(|v| {
-            if v > 0.0 {
-                1
-            } else if v < 0.0 {
-                -1
-            } else {
-                0
-            }
-        });
-        let delta: [f64; 3] = std::array::from_fn(|i| if step[i] == 0 { f64::MAX } else { 1.0 / d[i].abs() });
-        let mut tmax: [f64; 3] = std::array::from_fn(|i| match step[i] {
-            1 => (f64::from(cell[i]) + 1.0 - from[i]) * delta[i],
-            -1 => (from[i] - f64::from(cell[i])) * delta[i],
-            _ => f64::MAX,
-        });
-        for _ in 0..64 {
-            if self.fall_reset_cell(cell, from, d) {
-                return true;
-            }
-            let a = if tmax[0] < tmax[1] {
-                if tmax[0] < tmax[2] { 0 } else { 2 }
-            } else if tmax[1] < tmax[2] {
-                1
-            } else {
-                2
-            };
-            if tmax[a] > 1.0 {
-                return false;
-            }
-            cell[a] += step[a];
-            tmax[a] += delta[a];
-        }
-        false
-    }
-
-    /// Does the segment `from + t·d` (t in [0, 1]) touch the cell's reset shape?
-    /// Tag block: full cube; water (also inside a water-filled block): box of the height of the
-    /// fluid (1 under water).
-    fn fall_reset_cell(&self, cell: P, from: [f64; 3], d: [f64; 3]) -> bool {
-        let st = self.get(cell);
-        if self.view().is_air(st) {
-            return false;
-        }
-        let mut height = 0.0f64;
-        if self.phys.climbable(st) || matches!(self.state_name(st), "minecraft:sweet_berry_bush" | "minecraft:cobweb") {
-            height = 1.0;
-        }
-        let f = self.fluid_of(st);
-        if f.kind == 1 {
-            let h = if self.fluid_at(above(cell)).kind == 1 { 1.0 } else { f64::from(f.own_height()) };
-            height = height.max(h);
-        }
-        if height <= 0.0 {
-            return false;
-        }
-        let c = cell.map(f64::from);
-        let (lo, hi) = ([c[0], c[1], c[2]], [c[0] + 1.0, c[1] + height, c[2] + 1.0]);
-        let (mut t0, mut t1) = (0.0f64, 1.0f64);
-        for i in 0..3 {
-            if d[i].abs() < 1.0e-12 {
-                if from[i] < lo[i] || from[i] > hi[i] {
-                    return false;
-                }
-            } else {
-                let (a, b) = ((lo[i] - from[i]) / d[i], (hi[i] - from[i]) / d[i]);
-                t0 = t0.max(a.min(b));
-                t1 = t1.min(a.max(b));
-                if t0 > t1 {
-                    return false;
-                }
-            }
-        }
-        true
+    /// its landing is worked out). Shorter moves never test. `also`: other states that do it.
+    pub(crate) fn move_resets_fall(&self, from: [f64; 3], mv: [f64; 3], also: impl Fn(u32) -> bool) -> bool {
+        rc_physics::move_resets_fall(&self.world(), &self.phys, from, mv, also)
     }
 
     /// Rest of the fall-damage check on landing of a non-living entity after a fall:
@@ -924,7 +837,7 @@ impl Server {
         };
         let on = self.get(below);
         // Distance passed on by the block hit (the damage factor is ignored here).
-        let Some((fall, ..)) = self.fall_rule(on, e.fall, false) else { return };
+        let rc_physics::FallRule::Damage(fall, ..) = self.phys.fall_rule(on, e.fall, false) else { return };
         let Some((per, max)) = e.hurt else { return };
         let n = (fall - 1.0).ceil() as i32;
         if n < 0 {
@@ -1448,8 +1361,8 @@ impl Server {
         self.entities_in(b, living, None, true)
     }
 
-    /// Non-spectator entities whose box touches `b`: player, mobs, armor stands and mannequins,
-    /// and, unless `living`, falling blocks, TNT, items on the ground, orbs, projectiles, effect
+    /// Non-spectator entities whose box touches `b`: the players of this world, mobs, armor stands
+    /// and mannequins, and, unless `living`, falling blocks, TNT, items on the ground, orbs, projectiles, effect
     /// clouds, llama spit, minecarts and boats. `except`: mob left out; `triggers`: without those
     /// that ignore trigger blocks (bats, marker armor stands); the decorations a trigger block
     /// feels (armor stands, mannequins, and unless `living` the hung or laid ones) count then.
@@ -1460,9 +1373,13 @@ impl Server {
             max: [pos[0] + w / 2.0, pos[1] + h, pos[2] + w / 2.0],
         };
         let mut n = 0;
-        if self.game_mode != 3 && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| hit(&pb)) {
+        if self.game_mode != 3
+            && self.player_stands_here()
+            && self.ent_bbox(crate::mobs::mob::Ent::Player).is_some_and(|pb| hit(&pb))
+        {
             n += 1;
         }
+        n += self.other_players_in(b).len();
         n += self
             .mobs
             .list
@@ -1521,24 +1438,6 @@ impl Server {
             n += usize::from(self.carts.ticking.is_some_and(|(p, kind)| hit(&crate::minecart::bbox_of(kind, p))));
         }
         n
-    }
-
-    /// Plates under the player after an accepted movement (feet from `from` to the position).
-    pub(crate) fn player_touch_blocks(&mut self, from: [f64; 3]) {
-        let p = [self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32];
-        for q in [p, below(p)] {
-            if matches!(self.view().kind(self.get(q)), Kind::Plate { .. } | Kind::WeightedPlate { .. }) {
-                self.plate_entity_inside(q, Src::Living(crate::mobs::mob::Ent::Player));
-            }
-        }
-        let (w, h, _) = self.player_dims();
-        self.tripwire_entity_inside(p, self.game_mode == 3, from, self.pos, w / 2.0, h, false);
-        // G5-F09: big dripleaf under the feet (the full pass over crossed blocks, G5-F02,
-        // calls it for all entities; a second call has no effect).
-        if self.game_mode != 3 && self.view().kind(self.get(p)) == Kind::BigDripleaf {
-            let (g, y) = (self.on_ground, self.pos[1]);
-            self.dripleaf_entity_inside(p, g, y);
-        }
     }
 
     // --- Container inventories. ---
