@@ -1,6 +1,6 @@
 # Version facts extractor
 
-Queries the player's official server jar and writes, outside the repository, the per-block-state
+Queries the player's official game jar and writes, outside the repository, the per-block-state
 facts the client needs and that neither the server nor the official reports provide: collision,
 outline, occlusion and support shapes (deduplicated), light emission and dampening, flags (air,
 liquid, skylight passing through, replaceable…), fluid, and per block: friction, speed and jump
@@ -9,19 +9,24 @@ factors.
 Launch (Git Bash; the launcher's Java contains the compiler, no prior compilation):
 
 ```bash
-S="$LOCALAPPDATA/rustcraft-re/26.3/server"
+D="${RUSTCRAFT_CACHE:-$LOCALAPPDATA/rustcraft/cache}/26.3"  # the version's folder in rc-data's cache
+S="$D/server"                                               # where the server jar was run (see below)
 CP="$(cygpath -w "$S/versions/26.3/server-26.3.jar")"
 while IFS= read -r j; do CP="$CP;$(cygpath -w "$j")"; done < <(find "$S/libraries" -name "*.jar")
-"$JAVA" -cp "$CP" tools/extractor/Extractor.java "$LOCALAPPDATA/rustcraft-re/26.3/facts.json"
+"$JAVA" -cp "$CP" tools/extractor/Extractor.java "$D/facts.json"
 ```
 
-The server jar must have been run once (it then unpacks `versions/` and `libraries/`).
-Bench: 3.7 s, 1.1 MB for 26.3. Check: id ranges and default state of each block identical to the
-`blocks.json` report (0 differences over 1,286 blocks).
+`$JAVA` is the launcher's Java. The server jar must have been run once (it then unpacks `versions/`
+and `libraries/`): the preparation does it in `$D/server` only when the installed game is
+incomplete; otherwise run the jar in a folder of your own and set `S` to it.
+Output: 2.4 MB for 26.3; duration: see "Preparation at 1st launch" in `docs/perf.md`. Check: id
+ranges and default state of each block identical to the `blocks.json` report (0 differences over
+1,286 blocks).
 
 The names called here are the game's public API, as for a mod: no code is copied.
-`rc-data` will run this extraction automatically on the first start of a version.
+`rc-data` runs this extraction by itself on the first start of a version, from the installed client
+jar (the server jar when the game is incomplete).
 
 `datafix_oracle/` (development tool, run by hand through its `oracle.py`) calls the game's own data
 conversion on NBT files we write, to give the reference outputs of the `rc-datafix` comparison
-tests (`docs/specs/datafix.md`, Proof).
+tests (`docs/specs/datafix.md`, Proof). Its tests: `test_oracle.py`, in the same folder.

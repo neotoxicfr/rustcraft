@@ -5,7 +5,9 @@
 // Run it through `oracle.py`, which builds the classpath of the installed game.
 //
 //   convert <type> <from-version> <in.nbt> <out.nbt>   one uncompressed named-root NBT file
-//   batch <list.txt>                                   one "type from in out" line per file
+//   batch <list.txt>                                   one line per file: type, from, in, out and,
+//                                                      for a chunk, dimension and generator,
+//                                                      separated by tabs (paths may have spaces)
 //   dump <version[.sub]> <out.txt>                     every data type's shape at that version
 //
 // <type> is the lowercase name of one of the game's data file types (chunk, player, level,
@@ -15,13 +17,14 @@ import com.mojang.datafixers.DSL;
 import com.mojang.datafixers.DataFixUtils;
 import com.mojang.datafixers.DataFixer;
 import com.mojang.datafixers.schemas.Schema;
+import java.io.BufferedWriter;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
@@ -38,14 +41,20 @@ public class DatafixOracle {
         switch (args[0]) {
             case "convert" -> convert(fixer, args);
             case "batch" -> {
-                for (String line : Files.readAllLines(Path.of(args[1]), StandardCharsets.UTF_8)) {
-                    String[] f = line.trim().split("\\s+");
-                    if (f.length >= 4) {
-                        String[] withMode = new String[f.length + 1];
-                        withMode[0] = "convert";
-                        System.arraycopy(f, 0, withMode, 1, f.length);
-                        convert(fixer, withMode);
+                List<String> lines = Files.readAllLines(Path.of(args[1]), StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (lines.get(i).isBlank()) {
+                        continue;
                     }
+                    String[] f = lines.get(i).split("\t"); // empty last fields are dropped
+                    if (f.length < 4 || f.length > 6) {
+                        throw new IllegalArgumentException(args[1] + ":" + (i + 1)
+                                + ": expected 4 to 6 fields separated by tabs, found " + f.length);
+                    }
+                    String[] withMode = new String[f.length + 1];
+                    withMode[0] = "convert";
+                    System.arraycopy(f, 0, withMode, 1, f.length);
+                    convert(fixer, withMode);
                 }
             }
             case "dump" -> dump(fixer, args[1], Path.of(args[2]));
@@ -90,15 +99,18 @@ public class DatafixOracle {
         int sub = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
         int key = DataFixUtils.makeKey(Integer.parseInt(parts[0]), sub);
         Schema schema = ((com.mojang.datafixers.DataFixerUpper) fixer).getSchema(key);
-        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out, StandardCharsets.UTF_8))) {
+        // Not a PrintWriter: it hides write errors, and a cut report would pass for a full one.
+        try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
             for (var field : References.class.getFields()) {
                 if (field.get(null) instanceof DSL.TypeReference ref) {
-                    w.println("== " + ref.typeName());
+                    w.write("== " + ref.typeName());
+                    w.newLine();
                     try {
-                        w.println(schema.getType(ref));
+                        w.write(String.valueOf(schema.getType(ref)));
                     } catch (RuntimeException e) {
-                        w.println("(absent: " + e.getMessage() + ")");
+                        w.write("(absent: " + e.getMessage() + ")");
                     }
+                    w.newLine();
                 }
             }
         }

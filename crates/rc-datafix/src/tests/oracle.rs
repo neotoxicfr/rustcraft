@@ -108,7 +108,8 @@ pub(super) fn cases() -> Vec<Case> {
             dimension: Some("minecraft:overworld"),
             input: r#"{DataVersion: 4950, xPos: 0, zPos: 1, Status: "minecraft:structure_starts",
                 below_zero_retrogen: {target_status: "surface"},
-                sections: [{Y: -1b, block_states: {palette: [{Name: "minecraft:stone"}]}}, {Y: 2b, block_states: {palette: [{Name: "minecraft:stone"}]}}]}"#,
+                sections: [{Y: -1b, block_states: {palette: [{Name: "minecraft:stone"}]}}, {Y: 2b, block_states: {palette: [{Name: "minecraft:stone"}]}},
+                    {Y: 3b, block_states: 5}]}"#,
         },
         Case {
             name: "chunk_full_4899_nether",
@@ -247,6 +248,22 @@ pub(super) fn cases() -> Vec<Case> {
                     {Slot: 1b, id: "minecraft:bundle", count: 1, components: {"minecraft:bundle_contents": ["minecraft:woodland_explorer_map"]}}]}],
                 entities: [{id: "item_frame", Item: {id: "filled_map", count: 1}}]}"#,
         },
+        Case {
+            // Values that pick the second form of their field: predicates as a list, a page
+            // written as a list of texts.
+            name: "chunk_component_forms_4899_overworld",
+            kind: FileKind::Chunk,
+            oracle_kind: "chunk",
+            dimension: Some("minecraft:overworld"),
+            input: r#"{DataVersion: 4899, xPos: 0, zPos: 0, Status: "minecraft:full",
+                block_entities: [{id: "minecraft:chest", x: 0, y: 64, z: 0, Items: [
+                    {Slot: 0b, id: "minecraft:stone_pickaxe", count: 1, components: {
+                        "minecraft:can_break": [{blocks: "stone"}, {blocks: ["dirt", "minecraft:sand"]}],
+                        "minecraft:can_place_on": {blocks: "grass_block"}}},
+                    {Slot: 1b, id: "minecraft:written_book", count: 1, components: {
+                        "minecraft:written_book_content": {title: {raw: "t"}, author: "me", pages: [[{text: "p",
+                            hover_event: {action: "show_item", id: "minecraft:ocean_explorer_map", count: 1}}]]}}}]}]}"#,
+        },
     ]
 }
 
@@ -282,8 +299,9 @@ fn write_oracle_inputs() {
         rc_proto::nbt::write_named(&mut bytes, "", &nbt(case.input));
         std::fs::write(&input, bytes).unwrap();
         let from = crate::data_version(&nbt(case.input), case.kind);
+        // Tabs: the paths may contain spaces.
         batch.push_str(&format!(
-            "{} {from} {} {} {}\n",
+            "{}\t{from}\t{}\t{}\t{}\n",
             case.oracle_kind,
             input.display(),
             expected_path(&case).display(),

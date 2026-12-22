@@ -711,12 +711,18 @@ impl Env {
             if let Some(&(b, _)) = weights.iter().max_by(|x, y| x.1.total_cmp(&y.1)) {
                 v = biome(b);
             }
-        } else if let Some((&(b0, w0), rest)) = weights.split_first() {
-            v = biome(b0);
-            let mut total = w0;
-            for &(b, w) in rest {
-                total += w;
-                v = lerp4(w / total, v, biome(b));
+        } else {
+            // A zero weight adds nothing (fraction 0); skipped, so that leading ones never make
+            // 0 / 0. They come from a kernel fraction rounded to 1 in f32 (the game keeps it in
+            // f64, where it stays below 1).
+            let mut positive = weights.iter().filter(|e| e.1 > 0.0);
+            if let Some(&(b0, w0)) = positive.next() {
+                v = biome(b0);
+                let mut total = w0;
+                for &(b, w) in positive {
+                    total += w;
+                    v = lerp4(w / total, v, biome(b));
+                }
             }
         }
         // Timeline clocks: local indices → world clocks.
@@ -1305,6 +1311,21 @@ mod tests {
         let total: f32 = w.iter().map(|e| e.1).sum();
         assert!((total - 4096.0).abs() < 1e-2);
         assert_eq!(w.len(), 2);
+    }
+
+    /// Two biomes weighed 0 first (an x fraction rounded to 1 in f32 empties the first slice)
+    /// blend to a number, the third biome's value.
+    #[test]
+    fn leading_zero_weights_blend_to_a_number() {
+        let w = biome_weights([5.999_999_99, 2.0, 2.0], |x, y, _| match (x, y) {
+            (-2, -2) => 0,
+            (-2, _) => 1,
+            _ => 2,
+        });
+        assert_eq!(w, [(0, 0.0), (1, 0.0), (2, 4096.0)]);
+        let mut env = Env::default();
+        let plain = env.eval(Attr::SkyColor, &[]);
+        assert_eq!(env.eval(Attr::SkyColor, &w), plain);
     }
 
     #[test]
