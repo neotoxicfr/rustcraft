@@ -1992,6 +1992,10 @@ fn build(
 }
 
 #[cfg(test)]
+#[path = "tests_ecarts_m36.rs"]
+mod tests_ecarts_m36;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

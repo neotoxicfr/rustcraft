@@ -1895,6 +1895,10 @@ impl RulesEditor {
 }
 
 #[cfg(test)]
+#[path = "tests_ecarts_m36_world.rs"]
+mod tests_ecarts_m36_world;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,0 +1,420 @@
+//! Keys, options and menus: pause without its menu, keys that acted on nothing, option values on the
+//! grid of the game, screens of the options, window at launch, demo mode. Each test fails on the code
+//! before it.
+
+use super::*;
+use crate::keys::{self, Input};
+
+const NO_MOD: ModifiersState = ModifiersState::empty();
+const MIDDLE: u8 = 2;
+
+/// Menus open on `ids`, in the world.
+fn menus(ids: &[Id]) -> Menus {
+    let mut m = Menus::default();
+    for &id in ids {
+        m.open(id, false);
+    }
+    m
+}
+
+fn text(msg: &[StyledChar]) -> String {
+    msg.iter().map(|s| s.c).collect()
+}
+
+/// Interface of the installed game at scale 2; `None` (test skipped) without a game or a GPU.
+fn interface() -> Option<(crate::gui::tests_opt::Env, Gui)> {
+    let e = crate::gui::tests_opt::env()?;
+    let mut gui = crate::gui::tests_opt::gui(&e, crate::gui::tests_opt::ALL);
+    gui.begin(1280, 720);
+    Some((e, gui))
+}
+
+// ---------- Pause ----------
+
+/// F3 held with Escape pauses without the menu, only where the game can pause.
+#[test]
+fn debug_modifier_pauses_without_the_menu() {
+    assert_eq!(pause_screen(true, true, false), Id::Paused);
+    assert_eq!(pause_screen(false, true, false), Id::Pause, "Escape alone");
+    assert_eq!(pause_screen(true, false, false), Id::Pause, "on a server");
+    assert_eq!(pause_screen(true, true, true), Id::Pause, "world open to the LAN");
+    assert_eq!(Id::Paused.title(), "menu.paused");
+}
+
+/// Escape used with F3 does not leave the debug overlay toggling when F3 is released.
+#[test]
+fn escape_counts_as_use_of_the_debug_modifier() {
+    for (held, same_key, used) in [(true, true, true), (true, false, false), (false, true, false)] {
+        let mut d = crate::debug_screen::DebugScreen::new(None);
+        d.modifier_down = held;
+        d.escape_in_game(same_key);
+        assert_eq!(d.modifier_used, used, "held {held}, overlay on the modifier {same_key}");
+    }
+}
+
+/// The bare pause has no component; Escape gives the game back, once. Outside the world no resume.
+#[test]
+fn leaving_the_last_screen_resumes_the_game() {
+    let mut o = Options::default();
+    let resumes = |out: &[Action]| out.iter().filter(|a| matches!(a, Action::Resume)).count();
+    for id in [Id::Paused, Id::Pause, Id::Social, Id::Confirm(Confirm::DemoIntro)] {
+        let (mut m, mut out) = (menus(&[id]), Vec::new());
+        m.pop(&mut o, &mut out);
+        assert_eq!((m.is_open(), resumes(&out)), (false, 1), "{id:?}");
+    }
+    let (mut m, mut out) = (menus(&[Id::Pause, Id::Options]), Vec::new());
+    m.pop(&mut o, &mut out);
+    assert_eq!((m.top(), resumes(&out)), (Some(Id::Pause), 0));
+    let (mut m, mut out) = (menus(&[Id::Options]), Vec::new());
+    m.outside = true;
+    m.pop(&mut o, &mut out);
+    assert_eq!(resumes(&out), 0, "title screen below");
+}
+
+// ---------- Keys ----------
+
+/// The middle button picks a block and uses the menu of the spectator; both follow their own option.
+#[test]
+fn middle_button_serves_two_actions() {
+    let mut o = Options::default();
+    let mut binds = keys::Binds::default();
+    binds.sync(&o);
+    let on = |b: &keys::Binds, button| b.matching(Input::Mouse(button)).collect::<Vec<_>>();
+    assert_eq!(on(&binds, MIDDLE), [keys::PICK, keys::SPECTATOR_HOTBAR]);
+    o.set("key_key.spectatorHotbar", Val::S("key.keyboard.m".into()));
+    o.set("key_key.advancements", Val::S("key.mouse.4".into()));
+    binds.sync(&o);
+    assert_eq!(on(&binds, MIDDLE), [keys::PICK]);
+    let m = Input::Key(KeyCode::KeyM);
+    assert_eq!(binds.matching(m).collect::<Vec<_>>(), [keys::SPECTATOR_HOTBAR]);
+    let side = binds.matching(Input::Mouse(3)).collect::<Vec<_>>();
+    assert_eq!(side, [keys::ADVANCEMENTS], "advancements on a mouse button");
+}
+
+/// Presses of the spectator's menu key wait for the spectator mode, one by one, and a screen drops
+/// them.
+#[test]
+fn spectator_menu_presses_wait_for_the_mode() {
+    let mut act = crate::interact::Interact::default();
+    act.spectator_press();
+    act.spectator_press();
+    assert!(!act.take_spectator_press(0), "survival: kept");
+    assert!(act.take_spectator_press(3));
+    assert!(act.take_spectator_press(3));
+    assert!(!act.take_spectator_press(3), "all used");
+    act.spectator_press();
+    act.forget_presses();
+    assert!(!act.take_spectator_press(3), "forgotten with the screen");
+}
+
+/// Outlines of the players shown to a spectator who holds the key: every player, in the colour of its
+/// team or white; nothing else.
+#[test]
+fn spectator_sees_every_player_outlined() {
+    use rc_client::EntityEvent;
+    use rc_proto_v777::entity::AddEntity;
+    let data = rc_testdata::version_data().expect("version data missing (extraction)");
+    let names = data.registry("minecraft:entity_type").expect("type registry").entries.clone();
+    let mut ents = crate::entities::Entities {
+        type_names: names,
+        dims: data.entity_dims.clone(),
+        local: -7,
+        ..Default::default()
+    };
+    let mut players = crate::players::PlayerList::default();
+    for (id, kind) in [(1, "player"), (2, "player"), (3, "mannequin"), (4, "cow")] {
+        let at = ents.type_names.iter().position(|n| n.strip_prefix("minecraft:") == Some(kind)).expect(kind);
+        ents.apply(EntityEvent::Add(Box::new(AddEntity {
+            id,
+            uuid: id as u128,
+            kind: at as i32,
+            pos: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        })));
+        let entry = crate::players::PlayerEntry { name: format!("p{id}"), ..Default::default() };
+        players.map.insert(id as u128, entry);
+    }
+    let mut scores = crate::scoreboard::Scoreboard::default();
+    let params = rc_proto_v777::scores::TeamParams {
+        display: None,
+        prefix: None,
+        suffix: None,
+        nametag: 0,
+        collision: 0,
+        color: Some(12),
+        options: 0,
+    };
+    scores.apply(rc_proto_v777::scores::ScoreEvent::Team {
+        name: "red".into(),
+        mode: 0,
+        params: Some(params),
+        members: vec!["p2".into()],
+    });
+    let mut out = hashbrown::HashMap::new();
+    crate::app_entity_sets::add_player_outlines(&mut out, &ents, &players, &scores);
+    let red = scores.team_rgb("p2").expect("coloured team");
+    assert_eq!((out.len(), out.get(&1), out.get(&2)), (2, Some(&0xff_ffff), Some(&red)));
+}
+
+/// The mouse turns the head in single precision, from a sensitivity worked out like the game's.
+#[test]
+fn mouse_turn_is_worked_out_in_single_precision() {
+    let mut o = Options::default();
+    o.set("mouseSensitivity", Val::F(0.5));
+    let base = 0.5 * f64::from(0.6f32) + f64::from(0.2f32);
+    assert_eq!(o.mouse_factor().to_bits(), (base * base * base * 8.0).to_bits());
+    assert_ne!(o.mouse_factor().to_bits(), 1.0f64.to_bits(), "0.6 and 0.2 are not exact");
+    for offset in [1.0f64, 7.3, -12.125, 1e-3] {
+        assert_eq!(keys::turn_step(offset).to_bits(), (offset as f32 * 0.15f32).to_bits());
+    }
+}
+
+// ---------- Option values ----------
+
+/// A value written between two steps in `options.txt` is brought back to the step below, as the game
+/// does on reading and on setting; the steps themselves stay.
+#[test]
+fn stepped_values_follow_the_game_grid() {
+    let read = |key: &str, value: &str| Options::parse(&format!("{key}:{value}"));
+    assert_eq!(read("entityDistanceScaling", "0.55").f("entityDistanceScaling"), 0.5);
+    assert_eq!(read("maxFps", "125").i("maxFps"), 120);
+    assert_eq!(read("chatDelay", "0.37").f("chatDelay"), 0.3);
+    assert_eq!(read("chunkSectionFadeInTime", "0.76").f("chunkSectionFadeInTime"), 0.75);
+    let mut o = Options::default();
+    o.set("maxFps", Val::I(125));
+    assert_eq!(o.i("maxFps"), 120);
+    for (key, per_unit, steps) in [("entityDistanceScaling", 4.0, 2..=20), ("chatDelay", 10.0, 0..=60)] {
+        for n in steps {
+            let v = f64::from(n) / per_unit;
+            o.set(key, Val::F(v));
+            assert_eq!(o.f(key), v, "{key}");
+        }
+    }
+}
+
+/// The wheel setting shows the value of its handle; the preset's handle stands on its quarter.
+#[test]
+fn sliders_show_the_step_they_stand_on() {
+    let mut o = Options::default();
+    for n in [-200, 0, 30, 100] {
+        let v = 10f64.powf(f64::from(n) / 100.0);
+        o.set("mouseWheelSensitivity", Val::F(v));
+        let Val::F(shown) = pos_value("mouseWheelSensitivity", slider_pos("mouseWheelSensitivity", &o)) else {
+            panic!("not a real");
+        };
+        assert!((shown - v).abs() < 1e-9 * v.max(1.0), "step {n}: {shown} for {v}");
+    }
+    for (preset, pos) in [("fast", 0.0), ("fancy", 1.0 / 3.0), ("fabulous", 2.0 / 3.0), ("custom", 1.0)] {
+        o.set("graphicsPreset", Val::S(preset.into()));
+        assert_eq!(slider_pos("graphicsPreset", &o), pos, "{preset}");
+    }
+}
+
+/// Directional audio: the sound engine restarts at each change, never at the first pass, and the
+/// tooltip follows the state.
+#[test]
+fn directional_audio_restarts_the_sound_at_each_change() {
+    let mut v = crate::video::VideoState::default();
+    assert!(!v.directional_audio_toggled(true, true), "read at launch");
+    assert!(!v.directional_audio_toggled(true, false), "unchanged");
+    assert!(v.directional_audio_toggled(false, false));
+    assert!(!v.directional_audio_toggled(false, false));
+    let mut o = Options::default();
+    assert_eq!(directional_audio_tooltip(&o), "options.directionalAudio.off.tooltip");
+    o.set(DIRECTIONAL_AUDIO, Val::B(true));
+    assert_eq!(directional_audio_tooltip(&o), "options.directionalAudio.on.tooltip");
+}
+
+// ---------- Window at launch ----------
+
+/// Both sizes of `options.txt`, once given, win over the launcher's; one alone does nothing.
+#[test]
+fn window_size_of_the_options_wins() {
+    let size = |w, h| crate::launch::launch_size((854, 480), (w, h));
+    assert_eq!(size(1280, 720), (1280, 720));
+    assert_eq!([size(1280, 0), size(0, 720), size(-1, -1), size(0, 0)], [(854, 480); 4]);
+}
+
+/// Fullscreen mode: the one of the options, otherwise the size given by the launcher.
+#[test]
+fn launcher_gives_the_fullscreen_size() {
+    use crate::video::{VideoMode, wanted_mode};
+    let of_launcher = wanted_mode("", Some((1280, 720))).expect("size of the launcher");
+    assert_eq!((of_launcher.width, of_launcher.height), (1280, 720));
+    assert!(wanted_mode("", None).is_none());
+    let of_options = VideoMode { width: 1920, height: 1080, bits: [8; 3], refresh: 75.0 };
+    assert_eq!(wanted_mode(&of_options.write(), Some((1280, 720))), Some(of_options));
+}
+
+/// "Current" fullscreen mode: the one of the screen's own rate, not the first of its size.
+#[test]
+fn current_mode_keeps_the_rate_of_the_screen() {
+    use crate::video::{VideoMode, current_mode};
+    let mode = |width, height, refresh| VideoMode { width, height, bits: [8; 3], refresh };
+    let modes = [mode(1280, 720, 60.0), mode(1920, 1080, 144.0), mode(1920, 1080, 120.0), mode(1920, 1080, 60.0)];
+    let at = |rate| current_mode(&modes, (1920, 1080), rate);
+    assert_eq!((at(Some(59_950)), at(Some(120_000)), at(Some(144_000))), (Some(3), Some(2), Some(1)));
+    assert_eq!(at(None), Some(1), "rate unknown");
+    assert_eq!(current_mode(&modes, (800, 600), Some(60_000)), None);
+}
+
+// ---------- Screens ----------
+
+/// No friends list here: its button is there, inactive.
+#[test]
+fn friends_button_is_greyed() {
+    assert!(!friends_available());
+}
+
+/// Statistics: header band, then the menu background, whatever the size.
+#[test]
+fn statistics_have_two_backgrounds() {
+    let [head, body] = crate::stats_screen::background_rects(427, 240);
+    assert_eq!((head.0, body.0), ("bg/tab_header_background", "bg/inworld_menu_background"));
+    assert_eq!((head.2[1], head.2[3]), (0, body.2[1]), "one above the other");
+    assert_eq!((body.2[2], body.2[3]), (427, 240));
+}
+
+/// Escape on the language screen leaves the language as it was; "Done" applies the one highlighted.
+#[test]
+fn escape_does_not_apply_the_language() {
+    let Some((_e, gui)) = interface() else { return };
+    let code = |c: &str| Language { code: c.into(), name: c.into(), region: String::new(), bidirectional: false };
+    let applied = |out: &[Action]| out.iter().any(|a| matches!(a, Action::Language(c) if c == "fr_fr"));
+    for confirm in [false, true] {
+        let mut o = Options::default();
+        let mut m = Menus { languages: vec![code("en_us"), code("fr_fr")], ..menus(&[Id::Options, Id::Language]) };
+        m.layout(&gui, &o);
+        let row = m.stack[1].shown.iter().position(|c| c == "fr_fr").expect("listed");
+        m.stack[1].panel.list.as_mut().expect("list").selected = Some(row);
+        let out = if confirm {
+            m.handle(&gui, &mut o, vec![Event::Press(DONE)])
+        } else {
+            m.key(&gui, &mut o, KeyCode::Escape, NO_MOD)
+        };
+        assert_eq!(m.top(), Some(Id::Options));
+        assert_eq!((applied(&out), o.s("lang") == "fr_fr"), (confirm, confirm));
+    }
+}
+
+/// Key list: category titles take the focus and span the list, at the heights of the game.
+#[test]
+fn key_categories_take_the_focus() {
+    let Some((_e, gui)) = interface() else { return };
+    let mut o = Options::default();
+    let mut m = menus(&[Id::Keybinds]);
+    m.layout(&gui, &o);
+    let s = &m.stack[0];
+    let titles: Vec<&Widget> = s.panel.widgets.iter().filter(|w| w.in_list && matches!(w.kind, Kind::Title)).collect();
+    assert_eq!((titles[0].y, titles[0].h), (3, 17));
+    let first_name = s.panel.widgets.iter().find(|w| matches!(w.kind, Kind::Label { .. })).expect("name");
+    assert_eq!(first_name.y, 28);
+    let ids: hashbrown::HashSet<u32> = titles.iter().map(|w| w.id).collect();
+    assert_eq!(ids.len(), titles.len(), "one id per category: the focus is found again");
+    m.key(&gui, &mut o, KeyCode::Tab, NO_MOD);
+    let s = &m.stack[0];
+    assert_eq!(s.panel.focus.map(|i| s.panel.widgets[i].id), Some(titles_first_id(s)));
+}
+
+fn titles_first_id(s: &Screen) -> u32 {
+    s.panel.widgets.iter().find(|w| matches!(w.kind, Kind::Title)).expect("title").id
+}
+
+/// A screen built again (value changed, world state received) keeps its focus where it was.
+#[test]
+fn rebuilt_screen_keeps_its_focus() {
+    let Some((_e, gui)) = interface() else { return };
+    let mut o = Options::default();
+    let mut m = menus(&[Id::Social]);
+    m.layout(&gui, &o);
+    let focus = |m: &Menus| {
+        let p = &m.stack[0].panel;
+        p.focus.map(|i| p.widgets[i].id)
+    };
+    assert_eq!(focus(&m), Some(SEARCH), "new screen");
+    m.stack[0].panel.focus_widget(DONE);
+    m.rebuild();
+    m.layout(&gui, &o);
+    assert_eq!(focus(&m), Some(DONE));
+    m.key(&gui, &mut o, KeyCode::KeyP, NO_MOD);
+    assert!(!m.is_open(), "its own key closes the social interactions");
+    let mut m = menus(&[Id::Social]);
+    m.key(&gui, &mut o, KeyCode::KeyP, NO_MOD);
+    assert!(m.is_open(), "the search field takes the letter");
+}
+
+/// Buttons of a social row: the tooltip waits for half a second under the mouse.
+#[test]
+fn social_tooltip_waits_half_a_second() {
+    let Some((e, mut gui)) = interface() else { return };
+    let o = Options::default();
+    let mut m = menus(&[Id::Social]);
+    m.world.set_players(vec![crate::world_options::Player { uuid: 7, name: "Amy".into() }]);
+    m.layout(&gui, &o);
+    let p = &mut m.stack[0].panel;
+    // Out of the search field, whose cursor blinks.
+    p.focus_widget(DONE);
+    let hide = p.widgets.iter().find(|w| w.tooltip_delay > 0.0).expect("button of the row");
+    let (x, y, ..) = p.rect(hide);
+    let mouse = Some(((x + 10) as f32, (y + 10) as f32));
+    let mut frame = |time: f64| {
+        gui.begin(1280, 720);
+        m.draw(&mut gui, &e.queue, &o, mouse, time, &mut |_, _, _, _| {});
+        crate::gui::tests_opt::layer_bytes(&gui)
+    };
+    let first = frame(10.0);
+    assert!(frame(10.45) == first, "too early");
+    assert!(frame(10.55) != first, "tooltip shown");
+}
+
+// ---------- Demo ----------
+
+/// Time left in the demo, at the tick rate of the server.
+#[test]
+fn demo_shows_the_time_left() {
+    let at = |time, rate| crate::hud_extra::demo_text(time, rate);
+    let left = |s: &str| rc_text::Component::translate("demo.remainingTime", vec![rc_text::Arg::Text(s.into())]);
+    assert_eq!(at(0, 20.0), left("01:40:25"));
+    assert_eq!(at(0, 40.0), left("50:12"));
+    assert_eq!(at(120_499, 20.0), left("00:00"));
+    for over in [120_500, 200_000] {
+        assert_eq!(at(over, 20.0), rc_text::Component::translate("demo.demoExpired", Vec::new()));
+    }
+    assert_eq!(crate::hud_extra::effect_rows(false), (1.0, 27.0));
+    assert_eq!(crate::hud_extra::effect_rows(true), (16.0, 42.0), "under the time left");
+}
+
+/// Welcome of the demo: title, controls with the keys of the player, presentation, two buttons; "buy"
+/// asks about the link in its place, then the game comes back.
+#[test]
+fn demo_welcome_window() {
+    let Some((_e, gui)) = interface() else { return };
+    let mut o = Options::default();
+    let mut m = menus(&[Id::Confirm(Confirm::DemoIntro)]);
+    m.world.demo_keys = ["W1", "A2", "S3", "D4", "J5", "E6"].map(str::to_owned);
+    m.layout(&gui, &o);
+    let p = &m.stack[0].panel;
+    let lines: Vec<String> =
+        p.widgets.iter().filter(|w| matches!(w.kind, Kind::Label { .. })).map(|w| text(&w.msg)).collect();
+    let all = lines.join(" ");
+    let places: Vec<usize> = ["W1", "A2", "S3", "D4", "J5", "E6"]
+        .iter()
+        .map(|k| all.find(k).unwrap_or_else(|| panic!("{k}: {all}")))
+        .collect();
+    assert!(places.is_sorted(), "{all}");
+    let buttons: Vec<&Widget> = p.widgets.iter().filter(|w| matches!(w.kind, Kind::Button)).collect();
+    let middle = gui.width as i32 / 2;
+    let boxes: Vec<_> = buttons.iter().map(|w| (w.x, w.w, w.h)).collect();
+    assert_eq!(boxes, [(middle - 107, 104, 20), (middle + 3, 104, 20)]);
+    let buy = buttons[0].id;
+    let out = m.handle(&gui, &mut o, vec![Event::Press(buy)]);
+    assert!(!out.iter().any(|a| matches!(a, Action::Resume)));
+    assert_eq!((m.stack.len(), m.top()), (1, Some(Id::Confirm(Confirm::Link))));
+    assert_eq!(m.world.url, "https://aka.ms/BuyMinecraftJava");
+    let out = m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+    assert!(!m.is_open() && out.iter().any(|a| matches!(a, Action::Resume)), "back to the game");
+}
