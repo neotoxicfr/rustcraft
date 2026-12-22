@@ -4,7 +4,7 @@
 //! "Done" rewrites `options.txt` and reloads the resources if the list changed.
 
 use hashbrown::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use rc_assets::packs::Compat;
@@ -283,9 +283,11 @@ impl PackScreen {
         s
     }
 
-    /// Lists from the known packs: `selected` (display order) kept if it still exists.
+    /// Lists from the known packs: `selected` (display order) kept if it still exists. Read again, only
+    /// the available packs show what their files now say: like in the game, a selected one keeps
+    /// its description and its compatibility as first shown (its icon alone is read again).
     fn fill(&mut self, stack: &pack_stack::PackStack, selected: Vec<String>) {
-        self.known.clear();
+        let mut shown = std::mem::take(&mut self.known);
         for p in &stack.known {
             let builtin = !p.id.starts_with("file/");
             let desc = if builtin {
@@ -330,19 +332,30 @@ impl PackScreen {
             self.known.insert(id.clone(), Shown { entry, fixed: true, desc });
             server.push(id);
         }
+        for id in &selected {
+            if let (Some(new), Some(old)) = (self.known.get_mut(id), shown.remove(id))
+                && new.entry.path == old.entry.path
+            {
+                *new = old;
+            }
+        }
         self.selected = server;
         self.selected
             .extend(selected.into_iter().filter(|id| self.known.contains_key(id) && !id.starts_with("server/")));
         let mut avail: Vec<String> = stack.known.iter().map(|p| p.id.clone()).collect();
         avail.retain(|id| !self.selected.contains(id));
         self.available = avail;
-        for side in [Side::Available, Side::Selected] {
-            if let Some(Row::Pack(id)) = &self.rows[side as usize]
-                && !self.list(side).contains(id)
-            {
-                self.rows[side as usize] = None;
-            }
+        // Lists filled again: nothing chosen any more, like in the game.
+        self.rows = [None, None];
+    }
+
+    /// Dropped files accepted: copied into `dir`, the packs then read again at once, like the game.
+    fn accept_drop(&mut self, lang: &rc_text::Lang, dir: &Path, files: &[PathBuf], now: Instant) {
+        let (copied, notice) = drop_packs(lang, dir, files);
+        if copied {
+            self.watch.changed_here(now);
         }
+        self.confirm = notice.map(Confirm::Notice);
     }
 
     fn shown(&self, id: &str) -> Option<&Shown> {
@@ -879,11 +892,10 @@ impl App {
                             s.reveal(&gui.lang);
                         }
                         Some(Confirm::Drop(files, _)) if b == YES => {
-                            let (copied, next) = drop_packs(gui, &files);
-                            if copied {
-                                s.watch.changed_here(Instant::now());
+                            s.accept_drop(&gui.lang, &pack_stack::pack_dir(), &files, Instant::now());
+                            if let Some(Confirm::Notice(c)) = &mut s.confirm {
+                                c.layout(gui);
                             }
-                            s.confirm = next;
                         }
                         _ => {}
                     }
@@ -1040,10 +1052,10 @@ fn drop_confirm(gui: &Gui, files: Vec<PathBuf>) -> Confirm {
 }
 
 /// Dropped files accepted ("Yes"): each entry examined as a pack (links checked).
-/// A refused link: warning, nothing copied. Otherwise the packs are copied into the folder (under
+/// A refused link: warning, nothing copied. Otherwise the packs are copied into `dir` (under
 /// the name of their target for an allowed link) and the other entries reported — an allowed link
-/// also counts among them, like in the game. Returns (copy done, next screen).
-fn drop_packs(gui: &Gui, files: &[PathBuf]) -> (bool, Option<Confirm>) {
+/// also counts among them, like in the game. Returns (copy done, notice to show).
+fn drop_packs(lang: &rc_text::Lang, dir: &Path, files: &[PathBuf]) -> (bool, Option<Column>) {
     let allow = crate::servers::allowed_symlinks();
     let mut refused = Vec::new();
     let mut packs: Vec<PathBuf> = Vec::new();
@@ -1058,11 +1070,8 @@ fn drop_packs(gui: &Gui, files: &[PathBuf]) -> (bool, Option<Confirm>) {
         for r in &refused {
             eprintln!("drop: symbolic link refused {} -> {}", r.link.display(), r.target.display());
         }
-        let mut c = crate::symlink_notice::column(&gui.lang, false);
-        c.layout(gui);
-        return (false, Some(Confirm::Notice(c)));
+        return (false, Some(crate::symlink_notice::column(lang, false)));
     }
-    let dir = pack_stack::pack_dir();
     for p in &packs {
         let Some(name) = p.file_name() else { continue };
         let to = dir.join(name);
@@ -1080,15 +1089,14 @@ fn drop_packs(gui: &Gui, files: &[PathBuf]) -> (bool, Option<Confirm>) {
     if left.is_empty() {
         return (!packs.is_empty(), None);
     }
-    let mut c = Column::new(
+    let c = Column::new(
         Component::translate("pack.dropRejected.title", vec![]),
         Component::translate("pack.dropRejected.message", vec![rc_text::Arg::Text(left.join(", "))]),
-        vec![(crate::symlink_notice::BACK, tr(&gui.lang, "gui.back", &[]), 150)],
+        vec![(crate::symlink_notice::BACK, tr(lang, "gui.back", &[]), 150)],
         20,
         20,
     );
-    c.layout(gui);
-    (!packs.is_empty(), Some(Confirm::Notice(c)))
+    (!packs.is_empty(), Some(c))
 }
 
 /// Source and target are the same file or folder (a pack dropped from the packs folder itself); a
@@ -1152,6 +1160,9 @@ fn classify(e: &WindowEvent) -> In<'_> {
         _ => In::PassOn,
     }
 }
+
+#[cfg(test)]
+mod reread_tests;
 
 #[cfg(test)]
 mod tests {

@@ -17436,6 +17436,9 @@ To be measured on the quiet bench; nothing below has been timed yet.
   compares the names, sizes and dates of the folder four times a second, like the resource pack
   screen, and reads the packs one second after the last change. To measure: that screen open for
   10 s, with no pack then with 30 archives, `slowest frame`. No gain expected without a data pack.
+  The resource pack screen follows the same watch without a switch: it looks four times a second
+  instead of once, inside the pack folders too. Same measurement there, with 30 pack folders, against
+  the build before this change.
 - `RUSTCRAFT_OPT_PACK_INDEX_KEPT` (`=0` restores the old path): the built-in packs are looked for in the
   launcher's asset index (583 KB of JSON) once per launch instead of at each reading of the pack
   list (resource pack screen opened, folder changed). To measure: `slowest frame` when that screen

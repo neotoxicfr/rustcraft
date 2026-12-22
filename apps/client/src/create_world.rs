@@ -1719,8 +1719,16 @@ impl PackSelect {
         s
     }
 
+    /// Packs of the folder read again. Like in the game, a selected one still there stays as it was
+    /// shown: only the available ones take their new description.
     fn rescan(&mut self) {
+        let shown = std::mem::take(&mut self.folder_packs);
         self.folder_packs = self.folder.as_deref().map(rc_sim::packs::folder_packs).unwrap_or_default();
+        for old in shown.into_iter().filter(|p| self.selected.contains(&p.id)) {
+            if let Some(new) = self.folder_packs.iter_mut().find(|p| p.id == old.id) {
+                *new = old;
+            }
+        }
     }
 
     /// Every frame: packs read again if their folder changed.

@@ -87,8 +87,33 @@ fn pack_folder_edited_in_place_is_seen() {
     assert_eq!(s.folder_packs[0].description, "Mine, second version");
 }
 
-/// Packs the screen copied itself after a drop: listed at the next image (the resource pack screen waited
-/// for a second), then not read a second time for that copy.
+/// Two packs edited in place, one of them selected: only the available one takes its new description. The
+/// selected one takes it once removed and the folder read again.
+#[test]
+fn selected_data_pack_stays_as_first_shown() {
+    let folder = root("test-pack-folder-selected");
+    pack(&folder, "alpha", "Mine");
+    pack(&folder, "beta", "Mine");
+    let (mut s, t) = screen(&folder);
+    s.selected.insert(0, "file/alpha".into());
+    let texts = |s: &PackSelect| {
+        ["file/alpha", "file/beta"].map(|id| s.folder_pack(id).unwrap().description.as_str().unwrap().to_owned())
+    };
+    pack(&folder, "alpha", "Second version");
+    pack(&folder, "beta", "Second version");
+    s.refresh(t + ms(250));
+    s.refresh(t + ms(1250));
+    assert_eq!(texts(&s), ["Mine", "Second version"]);
+    s.selected.remove(0);
+    assert_eq!(texts(&s), ["Mine", "Second version"], "not before the next reading");
+    pack(&folder, "beta", "Its third version");
+    s.refresh(t + ms(1500));
+    s.refresh(t + ms(2500));
+    assert_eq!(texts(&s), ["Second version", "Its third version"]);
+}
+
+/// Packs the screen copied itself after a drop: listed at the next image, then not read a second time for
+/// that copy.
 #[test]
 fn dropped_pack_is_listed_at_once() {
     let root = root("test-pack-folder-drop");

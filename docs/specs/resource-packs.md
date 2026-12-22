@@ -75,7 +75,9 @@ Drawing: `option-menus.md` § 3.13. Title `resourcePack.title`.
 - "Open Pack Folder" (`pack.openFolder`, tooltip `pack.folderInfo`): opens the
   `resourcepacks` folder in the file explorer. The folder is watched, with what each of its own folders directly
   holds (a `pack.mcmeta` edited in place): the packs are re-read 20 ticks after the last change,
-  keeping the choices.
+  keeping the choices. Only the "Available" list shows the new descriptions and compatibilities: a
+  pack that stays selected keeps those already on screen (search included), except its icon,
+  re-read for every pack. No entry is highlighted any more after a re-read.
 - Dropping files onto the window (`pack.dropInfo`): confirmation `pack.dropConfirm`, copy into
   the folder, packs re-read at once.
 - "Done" / Escape: choice confirmed, `options.txt` rewritten; if the list of ids
