@@ -7966,7 +7966,7 @@ Micro-figures, LOADED machine (other agents compiling), test
   and holds the first other one, applied first at the next frame; then the meshing settings, the
   light and the meshing run as in a frame. Startup only (a reload keeps its frames' order). Before
   any of it, the GPU formats are set from the mesh tables at startup; a read before that setting is
-  now reported (`FormatsOnce`). Approach "leave a core to the build": the pool already runs below
+  now reported (`FormatsInForce`). Approach "leave a core to the build": the pool already runs below
   the main thread's priority (`RUSTCRAFT_POOLPRIO`), nothing added. To measure: "meshing caught up
   at", first frame (must not move back), longest frame of the first two seconds (a backlog of
   finished meshes waits for the first frame and its upload budget).

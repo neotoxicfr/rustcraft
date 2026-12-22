@@ -786,8 +786,8 @@ struct Screen {
     pending: Vec<(&'static str, Val, Instant)>,
     /// Key awaiting reassignment (index into `KEYS`).
     waiting: Option<usize>,
-    /// Languages displayed (indices into the full list).
-    shown: Vec<usize>,
+    /// Codes of the languages displayed, in the order of the list.
+    shown: Vec<String>,
     /// Maximum interface scale (cyclic scale button).
     max_scale: u32,
 }
@@ -839,6 +839,16 @@ fn declared_languages(pack_mcmeta: &[u8]) -> Vec<Language> {
     section.iter().map(entry).collect::<Option<Vec<_>>>().unwrap_or_default()
 }
 
+impl Screen {
+    /// Code of the language chosen in the list (language screen only).
+    fn chosen_language(&self) -> Option<&String> {
+        self.panel.list.as_ref().and_then(|l| l.selected).and_then(|i| self.shown.get(i))
+    }
+}
+
+/// `Screen::size` of a screen to lay out again as after a resize: no interface has this size.
+const OUTDATED: (i32, i32) = (i32::MAX, i32::MAX);
+
 /// Stack of the open menu screens.
 #[derive(Default)]
 pub struct Menus {
@@ -859,6 +869,17 @@ pub struct Menus {
 impl Menus {
     pub fn new(languages: Vec<Language>) -> Menus {
         Menus { languages, ..Default::default() }
+    }
+
+    /// Resources replaced (texts, fonts, `languages`): the screen on top is laid out again as after
+    /// a resize; those below are built again when it closes.
+    pub fn resources_replaced(&mut self, languages: Vec<Language>) {
+        self.languages = languages;
+        if let Some(top) = self.stack.last_mut()
+            && top.size.0 >= 0
+        {
+            top.size = OUTDATED;
+        }
     }
 
     /// Game state seen by the world options; a change rebuilds the top screen.
@@ -921,7 +942,7 @@ impl Menus {
         });
     }
 
-    /// Layout if the size changed; focus and scroll kept.
+    /// Layout if the size or the resources changed; focus, scroll and chosen language kept.
     fn layout(&mut self, gui: &Gui, o: &Options) {
         let size = (gui.width as i32, gui.height as i32);
         let langs = &self.languages;
@@ -933,6 +954,7 @@ impl Menus {
         let first = s.size.0 < 0;
         let focus_id = s.panel.focus.and_then(|i| s.panel.widgets.get(i)).map(|w| w.id);
         let scroll = s.panel.list.as_ref().map(|l| l.scroll);
+        let chosen = s.chosen_language().filter(|_| !first).cloned();
         let keyboard = s.panel.keyboard;
         let search = s.panel.get(SEARCH).and_then(|w| match &w.kind {
             Kind::Field(t) => Some(t.value()),
@@ -950,6 +972,10 @@ impl Menus {
         }
         if let (Some(l), Some(sc)) = (&mut s.panel.list, scroll) {
             l.set_scroll(sc);
+        }
+        // Gone from the list with its pack: the current language, chosen by `build`.
+        if let (Some(l), Some(i)) = (&mut s.panel.list, chosen.and_then(|c| s.shown.iter().position(|code| *code == c))) {
+            l.selected = Some(i);
         }
         if first {
             s.panel.initial_focus(keyboard);
@@ -972,12 +998,11 @@ impl Menus {
         match s.id {
             Id::Pause => out.push(Action::Resume),
             Id::Language => {
-                if let Some(sel) = s.panel.list.as_ref().and_then(|l| l.selected).and_then(|i| s.shown.get(i))
-                    && let Some(l) = self.languages.get(*sel)
-                    && l.code != o.s("lang")
+                if let Some(code) = s.chosen_language()
+                    && code != o.s("lang")
                 {
-                    o.set("lang", Val::S(l.code.clone()));
-                    out.push(Action::Language(l.code.clone()));
+                    o.set("lang", Val::S(code.clone()));
+                    out.push(Action::Language(code.clone()));
                 }
                 out.push(Action::Save);
             }
@@ -1794,21 +1819,20 @@ fn build(
             widgets.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 17, 200, 15, Vec::new()));
             let mut l = List::new(0, 36, w, h - 36 - 53, 270, 18);
             let needle = search.to_lowercase();
-            s.shown = (0..langs.len())
-                .filter(|&i| {
-                    needle.is_empty()
-                        || langs[i].name.to_lowercase().contains(&needle)
-                        || langs[i].region.to_lowercase().contains(&needle)
-                })
-                .collect();
+            let found = langs.iter().filter(|lg| {
+                needle.is_empty()
+                    || lg.name.to_lowercase().contains(&needle)
+                    || lg.region.to_lowercase().contains(&needle)
+            });
+            s.shown.clear();
             let mut top = 0;
-            for &i in &s.shown {
-                let lg = &langs[i];
+            for lg in found {
                 l.entries.push(Entry { top, h: 18, label: chars(&format!("{} ({})", lg.name, lg.region)) });
+                s.shown.push(lg.code.clone());
                 top += 18;
             }
             l.content = top + 4;
-            l.selected = s.shown.iter().position(|&i| langs[i].code == o.s("lang"));
+            l.selected = s.shown.iter().position(|code| code == o.s("lang"));
             if let Some(sel) = l.selected {
                 // Current language centred when opened.
                 l.set_scroll(f64::from(2 + 18 * sel as i32 + 9 - l.h / 2));
@@ -1892,6 +1916,36 @@ mod tests {
         assert_eq!(pos_value("graphicsPreset", 0.5), Val::S("fabulous".into()));
         assert!((slider_pos("mouseWheelSensitivity", &o) - 2.0 / 3.0).abs() < 1e-9);
         assert_eq!(slider_pos("gamma", &o), 0.5);
+    }
+
+    /// Resources replaced under an open language screen: its title is that of the new texts, the
+    /// language chosen before stays chosen though the new list holds it elsewhere, and "Done" writes
+    /// it; before, the old texts stayed and the index picked another language of the new list.
+    #[test]
+    fn reloaded_resources_lay_the_language_screen_out_again() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let lang = |&c: &&str| Language { code: c.into(), name: c.into(), region: c.into(), bidirectional: false };
+        let langs = |codes: &[&str]| codes.iter().map(lang).collect::<Vec<_>>();
+        let mut o = Options::default();
+        let mut menus = Menus::new(langs(&["de_de", "en_us", "fr_fr"]));
+        menus.open(Id::Language, false);
+        menus.layout(&gui, &o);
+        let list = |m: &mut Menus| m.stack.last_mut().expect("screen").panel.list.take().expect("list");
+        let mut l = list(&mut menus);
+        assert_eq!(l.selected, Some(1), "current language");
+        l.selected = Some(2);
+        menus.stack[0].panel.list = Some(l);
+        gui.lang = std::sync::Arc::new(rc_text::Lang::load(br#"{"options.language.title":"Langue"}"#, None, None));
+        menus.resources_replaced(langs(&["en_us", "fr_fr", "ja_jp"]));
+        menus.layout(&gui, &o);
+        assert!(menus.stack[0].title == chars("Langue"), "title of the new texts");
+        let mut actions = Vec::new();
+        menus.pop(&mut o, &mut actions);
+        assert_eq!(o.s("lang"), "fr_fr");
+        assert!(actions.iter().any(|a| matches!(a, Action::Language(code) if code == "fr_fr")));
     }
 
     /// Darkness pulsing: like the field-of-view effects, the slider position is the square root
