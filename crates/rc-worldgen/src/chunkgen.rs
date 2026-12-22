@@ -1046,7 +1046,7 @@ impl DimGen {
                 // start lists held here, which the placement uses too. Another task's insertion
                 // can empty the start cache at any time: a list read from it again would hold
                 // fresh pieces, never restored, whose placement is not seen.
-                let held: Vec<((i32, i32), Arc<Vec<Start>>)> = r
+                let held: Vec<HeldStarts> = r
                     .chunks
                     .iter()
                     .filter_map(|c| {
@@ -1245,10 +1245,13 @@ fn with_references(saved: rc_proto::nbt::Nbt, fresh: impl FnOnce() -> rc_proto::
     }
 }
 
+/// A chunk and its start list, held for the whole placement.
+type HeldStarts = ((i32, i32), Arc<Vec<Start>>);
+
 /// `references` with each list born in a chunk of `held` replaced by the held list, when the walk
 /// handed out another one (the start cache was emptied since it was taken: its pieces are fresh
 /// copies that never received the restored state); `None` when every such list is already held.
-fn with_held_lists(references: &References, held: &[((i32, i32), Arc<Vec<Start>>)]) -> Option<References> {
+fn with_held_lists(references: &References, held: &[HeldStarts]) -> Option<References> {
     let held_for = |list: &Arc<Vec<Start>>| {
         let s = list.first()?;
         held.iter().find(|(p, _)| *p == (s.cx, s.cz)).map(|(_, h)| h)
