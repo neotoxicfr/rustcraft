@@ -389,9 +389,6 @@ impl Server {
     pub(super) fn frame_map_forgotten(&mut self, id: i32, e: &Nbt) {
         if let Some((item, pos)) = framed_map_of(e) {
             self.map_left_frame(&item, id, pos);
-            // A player of this world not yet shown the maps due this tick (a LAN guest, later in
-            // the tick) must not read the old one and mark the frame again.
-            self.deco.frame_maps_due.retain(|f| f.frame.entity_id != id);
         }
     }
 

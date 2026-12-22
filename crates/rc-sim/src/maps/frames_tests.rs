@@ -189,3 +189,28 @@ fn frame_emptied_leaves_the_maps_due() {
     assert_eq!(p.s.deco_hurt(first, "minecraft:cactus", 1.0, None, None), Some(true));
     assert_eq!(due(&p), vec![second], "the emptied frame is still due");
 }
+
+/// Same with commands run after the maps due were drawn up: a frame killed and a frame whose data
+/// loses its item leave the list, and showing the maps again (a LAN guest's turn) does not mark
+/// them. Before: the guest's turn put back the marker of a frame gone for good.
+#[test]
+fn frame_killed_or_emptied_by_a_command_leaves_the_maps_due() {
+    let (mut p, _dir) = open("command-due");
+    let map = p.s.map_create(8.0, 8.0, 0, true, false);
+    let [first, second] = two_framed_maps(&mut p, map);
+    next_frame_tick(&mut p);
+    let nearest = |z: f64| format!("@e[type=minecraft:item_frame,x=8.0,y=-58.5,z={z},sort=nearest,limit=1]");
+    let left = |p: &mut Probe| {
+        p.s.frame_maps_for_player();
+        let due = p.s.deco.frame_maps_due.iter().map(|f| f.frame.entity_id).collect::<Vec<_>>();
+        let m = p.s.maps.maps.get(&map).expect("map loaded");
+        let marked = |id: i32| m.decorations.iter().any(|(k, _)| *k == format!("frame-{id}"));
+        (due, m.frames.iter().map(|f| f.entity_id).collect::<Vec<_>>(), [marked(first), marked(second)])
+    };
+    let (due, frames, marks) = left(&mut p);
+    assert_eq!((due.len(), frames.len(), marks), (2, 2, [true, true]), "both frames shown");
+    run(&mut p, &format!("kill {}", nearest(8.5)));
+    assert_eq!(left(&mut p), (vec![second], vec![second], [false, true]), "the killed frame is shown again");
+    run(&mut p, &format!("data remove entity {} Item", nearest(10.5)));
+    assert_eq!(left(&mut p), (vec![], vec![], [false, false]), "the emptied frame is shown again");
+}
