@@ -25,7 +25,13 @@ fn anchor_blast_hurts_mobs() {
     let (x, y, z) = (p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32);
     let cmd = |c: &str| s.link.send_command(c).unwrap();
     cmd(&format!("setblock {} {} {} minecraft:respawn_anchor[charges=1]", x + 3, y, z));
-    cmd(&format!("summon minecraft:zombie {} {} {} {{NoAI:1b,PersistenceRequired:1b}}", x + 5, y, z));
+    // Helmet: without it the zombie burns in the sun (even without AI), and that damage sends the
+    // same hurt report as the blast.
+    cmd(&format!(
+        "summon minecraft:zombie {} {y} {z} {{NoAI:1b,PersistenceRequired:1b,\
+         equipment:{{head:{{id:\"minecraft:iron_helmet\",count:1}}}}}}",
+        x + 5
+    ));
     let zk = kind_id(&data, "minecraft:zombie");
     let mut zombie = None;
     drain_until(&s, 10, |e| {
@@ -41,9 +47,10 @@ fn anchor_blast_hurts_mobs() {
     s.link.send_use_item_on([x + 3, y, z], 1, [0.5, 1.0, 0.5], false, 9).unwrap();
     // Horizontal knockback toward +x (the mob is east of the anchor): only the common explosion
     // pushes mobs; the fire placed around can also hurt them, hence this criterion.
-    // Damage is checked apart from the push: the explosion hurts mobs before its packet is sent,
-    // so a hurt report ahead of `Explode` comes from the blast itself, not from the fire it lights
-    // (which can only act on a later tick).
+    // Damage is checked apart from the push, by a hurt report received ahead of `Explode`: the
+    // explosion hurts mobs before its packet is sent. The report does not name its cause, but
+    // nothing else can hurt the zombie by then: its helmet keeps it from burning in the sun, it
+    // stands still in the open, and the fire the blast lights only acts on a later tick.
     let (mut boom, mut pushed, mut hurt_by_blast) = (false, false, false);
     drain_until(&s, 4, |e| {
         match e {
