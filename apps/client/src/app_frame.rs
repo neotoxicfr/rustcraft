@@ -212,8 +212,8 @@ impl App {
             let done = self.world.mesh_done(d);
             let t_send = Instant::now();
             t_done += t_send - t;
-            if let Some(remesh::Done { mesh, prep, in_place, .. }) = done {
-                self.misc.column_meshed(mesh.x, mesh.z);
+            if let Some(remesh::Done { mesh, prep, in_place, remeshed, .. }) = done {
+                self.misc.column_meshed((mesh.x, mesh.z), mesh.version, remeshed, self.world.min_y);
                 r.upload(&mesh, prep, in_place);
                 // Large arrays freed on the pool, not on the frame thread.
                 if o.pack == remesh::PackAt::Pool {

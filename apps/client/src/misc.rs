@@ -7,6 +7,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rc_client::misc::{Misc as Packet, MinecartStep};
+use rc_mesh::wire::Sections;
 use rc_proto_v777::entity::Meta;
 
 use crate::App;
@@ -29,6 +30,9 @@ pub struct Transient {
     pub pos: [i32; 3],
     pub state: u32,
     born: Instant,
+    /// Version of the block's column when the block landed, its own change included: a mesh started
+    /// from this version or a later one holds the block.
+    landed_at: u64,
 }
 
 /// Experimental minecart: queue of steps and batch in progress (§ 5.6).
@@ -228,9 +232,17 @@ impl Misc {
             .collect()
     }
 
-    /// A column mesh accepted: its transient blocks are now in it.
-    pub fn column_meshed(&mut self, x: i32, z: i32) {
-        self.transient.retain(|t| (t.pos[0] >> 4, t.pos[2] >> 4) != (x, z));
+    /// Mesh accepted for `column`, launched at `version` of the column with the sections `remeshed`
+    /// (from the bottom of the world, `min_y`): the transient blocks it holds are no longer drawn
+    /// apart. A mesh launched before the block landed, or that took the block's section from the
+    /// previous mesh, does not hold it: the block would vanish until the next one.
+    pub fn column_meshed(&mut self, column: (i32, i32), version: u64, remeshed: Sections, min_y: i32) {
+        self.transient.retain(|t| {
+            let section = usize::try_from((t.pos[1] - min_y) >> 4);
+            (t.pos[0] >> 4, t.pos[2] >> 4) != column
+                || version < t.landed_at
+                || !section.is_ok_and(|s| remeshed.contains(s))
+        });
     }
 
     /// "Low disk space" notification (§ 5.7), without a notification manager: top
@@ -292,7 +304,9 @@ impl App {
                 let p = [pos.x, pos.y, pos.z];
                 self.misc.transient.retain(|t| t.pos != p);
                 let state = u32::try_from(state).unwrap_or(0);
-                self.misc.transient.push(Transient { pos: p, state, born: Instant::now() });
+                // The block's own change came just before and moved the version of its column.
+                let landed_at = self.world.versions.get(&(p[0] >> 4, p[2] >> 4)).copied().unwrap_or(0);
+                self.misc.transient.push(Transient { pos: p, state, born: Instant::now(), landed_at });
             }
             Packet::MinecartSteps { id, steps } => {
                 if self.exact.features.iter().any(|f| f == "minecraft:minecart_improvements")
@@ -545,6 +559,30 @@ mod tests {
         assert_eq!(waiting.take().len(), 1);
         assert!(waiting.take().is_empty());
         assert!(waiting.put(entry("a"), vec![201]), "the writer stopped");
+    }
+
+    /// A block that landed leaves the transient list only with a mesh that holds it: launched since
+    /// its column took the block, and that meshed its section again.
+    #[test]
+    fn transient_block_stays_until_a_mesh_holds_it() {
+        let landed = |pos: [i32; 3]| Transient { pos, state: 1, born: Instant::now(), landed_at: 10 };
+        let only = |section: i32| {
+            let mut s = Sections::default();
+            s.insert(section);
+            s
+        };
+        // y = 5 of a world whose bottom is -64: section 4.
+        let mut d = Misc { transient: vec![landed([-3, 5, 40])], ..Misc::default() };
+        let column = (-1, 2);
+        d.column_meshed(column, 9, Sections::ALL, -64);
+        d.column_meshed(column, 9, only(4), -64);
+        assert_eq!(d.transient.len(), 1, "mesh launched before the block landed");
+        d.column_meshed(column, 10, only(5), -64);
+        assert_eq!(d.transient.len(), 1, "section taken from the previous mesh");
+        d.column_meshed((0, 2), 11, Sections::ALL, -64);
+        assert_eq!(d.transient.len(), 1, "another column");
+        d.column_meshed(column, 10, only(4), -64);
+        assert!(d.transient.is_empty(), "the mesh holds the block");
     }
 
     #[test]
