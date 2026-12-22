@@ -1362,7 +1362,7 @@ impl Server {
         if t.missing_respawn {
             let _ = self.send(Event::GameEvent { kind: 0, param: 0.0 });
         }
-        let flat = self.is_flat();
+        let flat = self.spawn_info_flat();
         let height = self.current_height();
         let dimension = self.dimension_type_of(&self.dim.name);
         let _ = self.send(Event::Respawn { height, dimension, flat, keep, last_death: self.life.vit.last_death.clone() });

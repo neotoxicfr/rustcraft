@@ -1624,6 +1624,19 @@ fn spawn_info_flat_flag_and_sea_level_follow_the_game() {
     assert_eq!(p.s.in_world(END, |s| read(s)), (true, 0), "end");
 }
 
+/// The host's own client is told the save's flat flag when it changes dimension, like the guests'
+/// (its fog and its horizon follow the flag). Before: not flat outside the overworld.
+#[cfg(test)]
+#[test]
+fn spawn_info_flat_flag_of_the_hosts_client() {
+    use crate::other_dimension_send_tests::{new_world, run};
+    let flags = |events: Vec<Event>| -> Vec<bool> {
+        events.iter().filter_map(|e| if let Event::Respawn { flat, .. } = e { Some(*flat) } else { None }).collect()
+    };
+    let (mut p, _dir) = new_world("host-flat-flag");
+    assert_eq!(flags(run(&mut p, "execute in minecraft:the_nether run tp @a 0.5 80 0.5")), [true], "travel");
+}
+
 #[cfg(test)]
 pub(crate) mod container_tests {
     use rc_world::{Container, SECTION_BIOMES, SECTION_BLOCKS, longs_for};

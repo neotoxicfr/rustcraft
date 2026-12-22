@@ -761,7 +761,7 @@ impl Server {
         let _ = self.send(Event::EnabledFeatures(self.features.clone()));
         self.send_registries_to_host_client();
         let _ = self.send(Event::Tags(self.regs.tags.clone()));
-        let flat = self.flat();
+        let flat = self.spawn_info_flat();
         let height = DimensionHeight {
             min_y: self.dim.height.min_y,
             height: self.dim.height.sections as i32 * 16,
@@ -784,7 +784,7 @@ impl Server {
                 game_mode: self.game_mode,
                 previous_game_mode: self.pdata.previous_game_mode,
                 debug: false,
-                flat: self.spawn_info_flat(),
+                flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
                 sea_level: self.spawn_info_sea_level(),
