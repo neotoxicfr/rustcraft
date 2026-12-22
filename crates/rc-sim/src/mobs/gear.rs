@@ -42,7 +42,8 @@ pub(crate) fn bag_get(m: &Mob, i: usize) -> Option<&Stack> {
 }
 
 /// The bag of `m`, just read from its data, filled again stack by stack like the game's: each
-/// first completes those of the same item that have room, then takes the first free slot.
+/// first completes those of the same item that have room, then takes the first free slot; what finds
+/// none is lost.
 pub(crate) fn bag_settle(items: &crate::items::Items, m: &mut Mob) {
     let size = bag_size(m.kind);
     let Some(bag) = bag_mut(m) else { return };
@@ -62,6 +63,7 @@ pub(crate) fn bag_settle(items: &crate::items::Items, m: &mut Mob) {
             let _ = bag_put(bag, size, st);
         }
     }
+    bag.truncate(size);
 }
 
 /// Puts `st` in the first free slot of a bag of `size` slots; gives it back when there is none.

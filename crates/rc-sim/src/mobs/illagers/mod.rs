@@ -318,9 +318,8 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     }
     match m.kind {
         Kind::Pillager => {
-            let size = crate::mobs::gear::bag_size(m.kind);
-            m.ill.inventory =
-                nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).take(size).map(Some).collect();
+            // Every entry: `bag_settle` gathers the stacks, then keeps the slots of the bag.
+            m.ill.inventory = nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).map(Some).collect();
             m.can_pickup = true;
         }
         Kind::Vindicator => {

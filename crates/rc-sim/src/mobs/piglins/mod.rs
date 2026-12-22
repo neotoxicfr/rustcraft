@@ -288,7 +288,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
             set_piglin_baby(m, m.baby);
             m.pig.cannot_hunt = flag("CannotHunt");
             m.pig.inventory = match e.get("Inventory") {
-                Some(Nbt::List(l)) => l.iter().filter_map(Stack::from_nbt).take(INVENTORY_SIZE).map(Some).collect(),
+                Some(Nbt::List(l)) => l.iter().filter_map(Stack::from_nbt).map(Some).collect(),
                 _ => Vec::new(),
             };
         }

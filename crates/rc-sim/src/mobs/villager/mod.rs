@@ -1659,11 +1659,8 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     }
     let mut n = Npc { inv: vec![None; 8], ..Npc::default() };
     n.offers = e.get("Offers").map(super::trades::offers_from_nbt);
-    for it in nbtio::list(e.get("Inventory")) {
-        if let Some(s) = Stack::from_nbt(it) {
-            let _ = n.inv.iter_mut().find(|x| x.is_none()).map(|x| *x = Some(s));
-        }
-    }
+    // Every entry: `bag_settle` gathers the stacks, then keeps the slots of the bag.
+    n.inv.splice(0..0, nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).map(Some));
     if m.kind == Kind::Villager {
         n.food = nbtio::int(e, "FoodLevel").unwrap_or(0) as i32;
         n.gossips = Gossips::from_nbt(e.get("Gossips"));
