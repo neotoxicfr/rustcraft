@@ -419,6 +419,11 @@ impl StackRef<'_> {
         None
     }
 
+    /// The item has the component `id` by default.
+    fn is_default(&self, id: u16) -> bool {
+        self.info.is_some_and(|info| info.components.contains(&id))
+    }
+
     fn removed(&self, id: Option<u16>) -> bool {
         id.is_some_and(|i| self.stack.removed.contains(&i))
     }
@@ -684,19 +689,16 @@ impl rc_assets::item::StackView for StackRef<'_> {
     }
 
     fn has(&self, component: &str) -> bool {
-        let id = self.ids.of(component);
-        if self.removed(id) {
-            return false;
-        }
-        id.is_some_and(|i| self.stack.component(i).is_some())
-            || match component.strip_prefix("minecraft:").unwrap_or(component) {
-                "max_damage" | "damage" => self.info.is_some_and(|i| i.max_damage > 0),
-                _ => false,
-            }
+        self.ids.of(component).is_some_and(|id| {
+            self.stack.component(id).is_some() || (self.is_default(id) && !self.stack.removed.contains(&id))
+        })
     }
 
+    /// The patch replaces the component or removes it from the item's defaults.
     fn patched(&self, component: &str) -> bool {
-        self.ids.of(component).is_some_and(|i| self.stack.component(i).is_some())
+        self.ids.of(component).is_some_and(|id| {
+            self.stack.component(id).is_some() || (self.is_default(id) && self.stack.removed.contains(&id))
+        })
     }
 
     fn damage(&self) -> i32 {
@@ -1254,6 +1256,50 @@ mod tests {
         assert_eq!(super::charge_type(&ids, Some(&list(&[3, 3]))), "arrow");
         assert_eq!(super::charge_type(&ids, Some(&list(&[]))), "none");
         assert_eq!(super::charge_type(&ids, None), "none");
+    }
+
+    /// A component of the item's defaults is present unless the stack removes it; it differs from
+    /// the default when the stack carries it or removes it (removing what the item does not have
+    /// changes nothing). On the game's items, the defaults say which ones wear out.
+    #[test]
+    fn default_components_are_present_unless_removed() {
+        use rc_assets::item::StackView;
+        let data = rc_testdata::version_data().expect("version data missing (extraction)");
+        let ids = super::ComponentIds::new(&data);
+        let items = &data.registry("minecraft:item").expect("item registry").entries;
+        let item = |name: &str| items.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name}"));
+        let id = |name: &str| ids.of(name).unwrap_or_else(|| panic!("{name}"));
+        let stack = |item: usize, added: &[&str], removed: &[&str]| rc_proto_v777::item::ItemStack {
+            item: item as i32,
+            count: 1,
+            added: added.iter().map(|name| (id(name), Box::default())).collect(),
+            removed: removed.iter().map(|name| id(name)).collect(),
+        };
+        // (present, not the default) of `component`, named with and without its namespace.
+        let read = |stack: &rc_proto_v777::item::ItemStack, component: &str| {
+            let info = data.items.get(stack.item as usize);
+            let view = super::StackRef { stack, info, ids: &ids, data: &data, hold: super::Hold::NONE };
+            let full = (view.has(component), view.patched(component));
+            let path = component.strip_prefix("minecraft:").expect("full name");
+            assert_eq!((view.has(path), view.patched(path)), full, "{component} without its namespace");
+            full
+        };
+        const EQUIPPABLE: &str = "minecraft:equippable";
+        let (helmet, stone) = (item("minecraft:iron_helmet"), item("minecraft:stone"));
+        assert_eq!(read(&stack(helmet, &[], &[]), EQUIPPABLE), (true, false), "helmet as made");
+        assert_eq!(read(&stack(helmet, &[EQUIPPABLE], &[]), EQUIPPABLE), (true, true), "helmet with its own");
+        assert_eq!(read(&stack(helmet, &[], &[EQUIPPABLE]), EQUIPPABLE), (false, true), "removed from a helmet");
+        assert_eq!(read(&stack(stone, &[], &[]), EQUIPPABLE), (false, false), "stone as made");
+        assert_eq!(read(&stack(stone, &[EQUIPPABLE], &[]), EQUIPPABLE), (true, true), "stone to wear");
+        assert_eq!(read(&stack(stone, &[], &[EQUIPPABLE]), EQUIPPABLE), (false, false), "nothing to remove");
+        assert_eq!(read(&stack(helmet, &[], &[]), "minecraft:absent"), (false, false), "no such component");
+        for (k, info) in data.items.iter().enumerate() {
+            for component in ["minecraft:damage", "minecraft:max_damage"] {
+                let (present, _) = read(&stack(k, &[], &[]), component);
+                assert_eq!(present, info.max_damage > 0, "{}: {component}", items[k]);
+                assert!(!read(&stack(k, &[], &[component]), component).0, "{}: {component} removed", items[k]);
+            }
+        }
     }
 
     /// Hands of the local player: chosen hotbar slot and fishing line (main if it
