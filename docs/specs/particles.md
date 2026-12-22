@@ -239,9 +239,10 @@ is ambient (beacon).
   per tick. Past 65,536 asked in one tick the group is all but full (≈ 16,090 of 16,384 from an
   empty one), so almost nothing more would be admitted.
 - Safety bound, not the game's, on a level event whose particle count comes from the server
-  (2013 smash attack, 1505 bone meal, 2011/2012 growth): each of its loops asks for at most
-  262,144 (4 × 65,536) particles, enough to fill the waiting queue even at "reduced". The game
-  loops over the whole count, so a count near 2³¹ would hold the client for minutes.
+  (2013 smash attack, 1505 bone meal, 2011/2012 growth, 3006 sculk charge on each face): each of
+  its loops asks for at most 262,144 (4 × 65,536) particles, enough to fill the waiting queue even
+  at "reduced". The game loops over the whole count, so a count near 2³¹ would hold the client for
+  minutes.
 - Engine tick: each group in insertion order → tick of each particle, removal
   of the dead; then emitters; then flushing of the waiting queue.
 - World change: everything is cleared.

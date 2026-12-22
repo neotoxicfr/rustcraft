@@ -90,8 +90,8 @@ pub fn hsv_rgb(hue: f32, sat: f32, val: f32) -> u32 {
 }
 
 /// Safety bound, not the game's, on the particles one loop of a level event asks for when the
-/// server gives their number (smash attack, bone meal, growth): the game loops over the whole count,
-/// so a count near `i32::MAX` would hold the frame for minutes (`SECURITY.md`). The particle queue
+/// server gives their number (smash attack, bone meal, growth, sculk charge): the game loops over the
+/// whole count, so a count near `i32::MAX` would hold the frame for minutes (`SECURITY.md`). The particle queue
 /// refuses every quad past 65,536 asked in a tick (`docs/specs/particles.md` § 2.1); four times as
 /// many asks fill it even at the "reduced" setting (two in three go through), so past the bound
 /// almost nothing would be kept anyway. A smash asks for 750.
@@ -102,6 +102,19 @@ const SERVER_COUNT_MAX: i32 = 4 * 65_536;
 /// index is exact as a float, so the loop stops at the first integer not below `limit`.
 fn asks_below(limit: f32) -> i32 {
     if limit > 0.0 { limit.ceil().min(SERVER_COUNT_MAX as f32) as i32 } else { 0 }
+}
+
+/// Charges asked for on one face by a sculk charge of `count`: 0 to `count` for a draw `r` in
+/// `[0, 1)`, bounded by [`SERVER_COUNT_MAX`] (a packet can carry a count of 2^25 - 1).
+fn charges_on_face(count: i32, r: f64) -> i32 {
+    ((r * (f64::from(count) + 1.0)) as i32).min(SERVER_COUNT_MAX)
+}
+
+/// Volume of a sculk charge of `count` for a draw `r`: multiplied as floats from left to right, as
+/// the game does (the square of a large count does not fit an `i32`).
+fn charge_volume(count: i32, r: f32) -> f32 {
+    let c = count as f32;
+    0.15 + 0.02 * c * c * r
 }
 
 impl crate::App {
@@ -374,7 +387,7 @@ impl crate::App {
                 if count > 0 {
                     let r = self.world_random.f();
                     if r < 0.3 + count as f32 * 0.1 {
-                        let v = 0.15 + 0.02 * (count * count) as f32 * self.world_random.f();
+                        let v = charge_volume(count, self.world_random.f());
                         let pitch = 0.4 + 0.3 * count as f32 * self.world_random.f();
                         self.fx_sound("minecraft:block.sculk.charge", Category::Block, p, v, pitch);
                     }
@@ -389,7 +402,7 @@ impl crate::App {
                         } else {
                             continue;
                         };
-                        let n = (self.fx_r() * f64::from(count + 1)) as i32;
+                        let n = charges_on_face(count, self.fx_r());
                         for _ in 0..n {
                             let speed = [
                                 (self.fx_r() * 2.0 - 1.0) * 0.005,
@@ -944,7 +957,7 @@ fn unsecure_due(seen: &mut bool, enforces_secure_chat: bool, solo: bool) -> bool
 
 #[cfg(test)]
 mod tests {
-    use super::{MusicToast, SERVER_COUNT_MAX, asks_below, unsecure_due};
+    use super::{MusicToast, SERVER_COUNT_MAX, asks_below, charge_volume, charges_on_face, unsecure_due};
 
     /// The notification keeps the song title it built from frame to frame and builds it again for
     /// another song, even on the same sound handle: always what a fresh build gives. Without an
@@ -995,6 +1008,30 @@ mod tests {
         assert_eq!((asks_below(750.0 / 3.0), asks_below(750.0 / 1.5)), (250, 500), "a smash");
         assert_eq!(asks_below(i32::MAX as f32 / 3.0), SERVER_COUNT_MAX);
         assert_eq!(asks_below(i32::MAX as f32 / 1.5), SERVER_COUNT_MAX);
+    }
+
+    /// A sculk charge puts 0 to `count` charges on a face, both ends included, up to the safety bound,
+    /// and its volume stays right for the largest count a packet can carry (its square overflows an
+    /// `i32`).
+    #[test]
+    fn sculk_charge_follows_the_count_up_to_the_bound() {
+        let last = f64::from(1.0f32.next_down());
+        for count in (1..=1000).chain([46_341, SERVER_COUNT_MAX - 1, SERVER_COUNT_MAX]) {
+            assert_eq!(charges_on_face(count, 0.0), 0, "count {count}");
+            assert_eq!(charges_on_face(count, last), count, "count {count}");
+        }
+        assert_eq!([0.0, 0.3, 0.6, 0.9].map(|r| charges_on_face(3, r)), [0, 1, 2, 3], "even shares");
+        let largest = i32::MAX >> 6;
+        for r in [0.01, 0.5, last] {
+            assert_eq!(charges_on_face(largest, r), SERVER_COUNT_MAX, "draw {r}");
+        }
+        assert_eq!(charge_volume(5, 0.0), 0.15);
+        assert!((charge_volume(5, 0.5) - 0.4).abs() < 1e-6);
+        for count in [46_341, largest] {
+            let want = 0.15 + 0.01 * f64::from(count) * f64::from(count);
+            let got = f64::from(charge_volume(count, 0.5));
+            assert!((got / want - 1.0).abs() < 1e-6, "count {count}: {got}, not {want}");
+        }
     }
 
     /// Shown at the first connection packet, not after a reconfiguration (same connection),
