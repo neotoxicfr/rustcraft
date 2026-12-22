@@ -1604,6 +1604,7 @@ impl Server {
             self.life.vit.sprinting = false;
         }
         self.player_swing_feedback(&swing, id, &b);
+        self.set_last_hurt_player(id);
         // G5-F04: the mace's smash on the other player (on the ground or not), the weapon's
         // after-hit effects (Wind Burst; the victim's equipment is not read).
         if swing.smash {
@@ -1790,6 +1791,7 @@ impl Server {
         if magic > 0.0 {
             let _ = self.send(Event::Entity(EntityEvent::Animate { id, action: 2 }));
         }
+        self.set_last_hurt_player(id);
         if r.hurt {
             self.player_weapon_post_attack(crate::commands::ents::E::Other(id), pos, &ty, weapon.as_ref());
         }

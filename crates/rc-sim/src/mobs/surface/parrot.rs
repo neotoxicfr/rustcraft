@@ -250,7 +250,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     Some(true)
 }
 
-/// Tick of the tamed panic: joins its owner if it is too far.
+/// Tick of the tamed panic (parrot, wolf, cat): joins its owner if it is too far.
 pub fn panic_tick(s: &mut Server, m: &mut Mob) {
     let owner_here = m.tame && m.owner == Some(s.uuid);
     if !owner_here || s.unable_to_move_to_owner(m) {

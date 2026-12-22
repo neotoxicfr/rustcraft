@@ -1707,9 +1707,12 @@ impl Server {
         // W8a: new player, equipment to rediscover; the client restarts from fresh attributes.
         self.life.attrs = crate::attrs::EquipAttrs::default();
         self.life.combat = crate::vitals::Combat::default();
-        // The new player remembers no attacker (nobody is credited with a later death).
+        // The new player remembers no attacker (nobody is credited with a later death), nor any
+        // victim.
         self.mobs.player_hurt_by = None;
         self.mobs.player_hurt_by_player = None;
+        self.mobs.player_hit = None;
+        self.mobs.player_hit_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
         let height = self.current_height();

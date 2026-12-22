@@ -1096,6 +1096,11 @@ impl Server {
     // ---------- Goal operations ----------
 
     pub(crate) fn goal_can_use(&mut self, g: &mut Goal, m: &mut Mob) -> bool {
+        if (g.is_about_owner() || g.takes_owners_fight())
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_can_use(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_can_use(x, m),
             Goal::Cube(c) => self.cube_goal_can_use(c, m),
@@ -1311,7 +1316,7 @@ impl Server {
                 if !self.owner_here(m) {
                     return true;
                 }
-                if dist2(m.pos(), self.pos) < 144.0 && self.mobs.player_hurt_by.is_some() {
+                if dist2(m.pos(), self.pos) < 144.0 && self.foe_of_installed_player(false).is_some() {
                     return false;
                 }
                 m.ordered_to_sit
@@ -1406,17 +1411,17 @@ impl Server {
                 if !recent {
                     return false;
                 }
-                let Some((who, ts)) = self.mobs.player_hurt_by else { return false };
+                let Some((who, other_player, ts)) = self.foe_of_installed_player(false) else { return false };
                 *by = Some(who);
-                ts != *stamp && self.target_can_attack(base, m, who, true, true) && self.wolf_wants_to_attack(who)
+                ts != *stamp && self.takes_on_owners_foe(base, m, who, other_player)
             }
             Goal::OwnerHurt { base, stamp, hit } => {
                 if !m.tame || m.ordered_to_sit || !self.owner_here(m) {
                     return false;
                 }
-                let Some((who, ts)) = self.mobs.player_hit else { return false };
+                let Some((who, other_player, ts)) = self.foe_of_installed_player(true) else { return false };
                 *hit = Some(who);
-                ts != *stamp && self.target_can_attack(base, m, who, true, true) && self.wolf_wants_to_attack(who)
+                ts != *stamp && self.takes_on_owners_foe(base, m, who, other_player)
             }
             Goal::ResetAnger { stamp, .. } => {
                 self.rule("minecraft:universal_anger", false)
@@ -1441,6 +1446,11 @@ impl Server {
     }
 
     pub(crate) fn goal_can_continue(&mut self, g: &mut Goal, m: &mut Mob) -> bool {
+        if g.is_about_owner()
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_can_continue(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_can_continue(x, m),
             Goal::Panic { .. } | Goal::Stroll { .. } | Goal::FleeSun { .. } => !m.nav.is_done(),
@@ -1573,6 +1583,11 @@ impl Server {
     }
 
     pub(crate) fn goal_start(&mut self, g: &mut Goal, m: &mut Mob) {
+        if (g.is_about_owner() || g.takes_owners_fight())
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_start(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_start(x, m),
             Goal::Cube(c) => self.cube_goal_start(c, m),
@@ -1690,12 +1705,12 @@ impl Server {
             }
             Goal::OwnerHurtBy { base, stamp, by } => {
                 m.target = *by;
-                *stamp = self.mobs.player_hurt_by.map_or(0, |h| h.1);
+                *stamp = self.start_owners_fight(m, false);
                 Self::target_start(base);
             }
             Goal::OwnerHurt { base, stamp, hit } => {
                 m.target = *hit;
-                *stamp = self.mobs.player_hit.map_or(0, |h| h.1);
+                *stamp = self.start_owners_fight(m, true);
                 Self::target_start(base);
             }
             Goal::ResetAnger { stamp, alert } => {
@@ -1735,6 +1750,11 @@ impl Server {
     }
 
     pub(crate) fn goal_stop(&mut self, g: &mut Goal, m: &mut Mob) {
+        if g.is_about_owner()
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_stop(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_stop(x, m),
             Goal::CatRelax { on_bed, .. } => self.cat_relax_stop(m, on_bed),
@@ -1812,6 +1832,11 @@ impl Server {
     }
 
     pub(crate) fn goal_tick(&mut self, g: &mut Goal, m: &mut Mob) {
+        if g.is_about_owner()
+            && let Some(owner) = self.seat_of_owner_not_installed(m)
+        {
+            return self.with_owner_installed(m, owner, |s, m| s.goal_tick(g, m));
+        }
         match g {
             Goal::Extra(x) => self.xg_tick(x, m),
             Goal::Cube(c) => self.cube_goal_tick(c, m),
@@ -2477,6 +2502,30 @@ impl Server {
 
     pub(crate) fn bright_outside(&self) -> bool {
         !self.day_cycle().fixed_time && self.mob_sky_darken() < 4
+    }
+
+    /// Whether the tamed animal `m` takes on `who`, the being its owner (the installed player)
+    /// fought: a mob, or another player (entity id `other_player`) the owner may hurt.
+    fn takes_on_owners_foe(&mut self, base: &mut TBase, m: &mut Mob, who: Ent, other_player: Option<i32>) -> bool {
+        match other_player {
+            Some(id) => {
+                self.owners_enemy_passes(m, id, |s, m| s.target_can_attack(base, m, Ent::Player, true, true))
+            }
+            None => self.target_can_attack(base, m, who, true, true) && self.wolf_wants_to_attack(who),
+        }
+    }
+
+    /// Start of an owner's fight: against another player, the animal deals with that one from now
+    /// on, installed for the rest of its tick. Returns the date of the hit it answers.
+    fn start_owners_fight(&mut self, m: &mut Mob, victim: bool) -> i32 {
+        let Some((_, other_player, at)) = self.foe_of_installed_player(victim) else { return 0 };
+        if let Some(id) = other_player
+            && let Some(enemy) = self.seat_of_player_here(id)
+        {
+            m.bind_to_player(id);
+            self.install_player_for_mob(m, enemy);
+        }
+        at
     }
 
     fn owner_here(&self, m: &Mob) -> bool {

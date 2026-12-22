@@ -135,6 +135,10 @@ impl Server {
         let shot_by_player = author.is_some();
         let (r, report) = self.on_other_player(id, author, |sv| hit(sv, p))?;
         if shot_by_player {
+            // Whatever came of the hit: only these projectiles tell their shooter's last victim.
+            if matches!(p.kind, PKind::Arrow | PKind::SpectralArrow | PKind::WindCharge | PKind::BreezeWindCharge) {
+                self.set_last_hurt_player(id);
+            }
             self.credit_arrow_shooter(p, id, &report);
             self.credit_author(&report);
         }

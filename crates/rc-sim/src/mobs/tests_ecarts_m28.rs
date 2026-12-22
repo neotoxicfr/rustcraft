@@ -508,3 +508,29 @@ fn a_lamp_does_not_burn_a_zombie_at_night() {
     assert!(!burns(18_000), "burnt at night by a lamp");
     assert!(burns(6_000), "never burnt at noon");
 }
+
+// ---------- Panic of a tamed animal ----------
+
+/// A tamed wolf, cat or parrot that panics far from its owner teleports to them; a wild one, or one
+/// told to sit, does not. Fails on the code before for the wolf and the cat.
+#[test]
+fn a_tamed_animal_panics_toward_its_owner() {
+    let (mut p, _dir) = world("tame-panic", 6_000);
+    let owner = p.s.uuid;
+    let mut joins = |kind: Kind, tame: bool, sit: bool| {
+        // Ten draws of a place at each try: one try in many finds none.
+        (0..20).any(|seed| {
+            let mut m = creature(&mut p, kind, [20.5, Y, 0.5], seed);
+            m.tame = tame;
+            m.owner = tame.then_some(owner);
+            m.ordered_to_sit = sit;
+            super::surface::panic_tick(&mut p.s, &mut m, 1.5);
+            super::mth::dist2(m.pos(), p.s.pos) < 36.0
+        })
+    };
+    for kind in [Kind::Wolf, Kind::Cat, Kind::Parrot] {
+        assert!(joins(kind, true, false), "{kind:?} did not join its owner");
+        assert!(!joins(kind, true, true), "{kind:?} told to sit");
+        assert!(!joins(kind, false, false), "wild {kind:?}");
+    }
+}

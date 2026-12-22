@@ -165,6 +165,9 @@ pub struct Mobs {
     /// ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
     pub player_hurt_by_player: Option<(i32, i32)>,
     pub player_hit: Option<(Ent, i32)>,
+    /// Player: last victim when it is another player (entity id, timestamp; `player_hit` empty
+    /// then): the owner's wolves turn on them.
+    pub player_hit_player: Option<(i32, i32)>,
     pub player_ticks: i32,
     /// Attack strength of the player.
     pub attack_ticker: i32,
@@ -256,6 +259,7 @@ impl Default for Mobs {
             player_hurt_by: None,
             player_hurt_by_player: None,
             player_hit: None,
+            player_hit_player: None,
             player_ticks: 0,
             attack_ticker: 0,
             interaction_swing: brains::InteractSwing::Predicted,
