@@ -892,7 +892,7 @@ fn stab_reaches_another_player_who_sees_the_swing() {
 }
 
 /// The host's stab (`player_action` 8) with a full attack charge.
-fn host_stab(t: &mut T) {
+pub(super) fn host_stab(t: &mut T) {
     t.s.mobs.attack_ticker = 100;
     let mut pkt = Vec::new();
     write_varint(&mut pkt, ids(t).player_action);

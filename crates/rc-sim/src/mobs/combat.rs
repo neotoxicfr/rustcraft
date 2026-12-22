@@ -1134,6 +1134,7 @@ impl Server {
                 let kb = (m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]);
                 let r = self.player_hurt_by_mob(m, ty, dmg, Some(kb));
                 self.take_riposte(m);
+                self.forgive_player_it_killed(m);
                 r
             }
             Ent::Mob(id) => {
@@ -1678,16 +1679,19 @@ impl Server {
     /// invulnerability window, that player is its last attacker and is credited with its death for
     /// 100 ticks. The hurt report is left in `prog.hurt_parts`. Returns whether the hit landed.
     pub(crate) fn hurt_by_player(&mut self, ty: &str, amount: f32, author: i32) -> bool {
-        let before = (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player);
+        let before = (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died);
         // Recorded before the hurt: a death inside it reads its killer there, as the game names
         // the responsible player before checking for death. The last attacker becomes a player,
         // which the mob attacker slot cannot hold.
         self.mobs.player_hurt_by_player = Some((author, self.mobs.player_ticks));
+        // An arrow may outlive the player who shot it.
+        self.mobs.player_attacker_died =
+            self.other_player(author).is_some_and(|c| c.vit.dead && c.client_world == self.client_world);
         self.mobs.player_hurt_by = None;
         self.prog.hurt_parts = None;
         let ok = self.hurt(ty, amount);
         if !ok && self.prog.hurt_parts.is_none() {
-            (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player) = before;
+            (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died) = before;
         }
         ok
     }
@@ -1716,7 +1720,8 @@ impl Server {
 
     /// The last attacker a player remembers, as a command entity (the game's last hurt-by): its
     /// mob attacker (`mob`), otherwise the player who hurt it (`player`: entity id and time on the
-    /// victim's clock `ticks`) in the last 100 ticks, found only in the victim's world.
+    /// victim's clock `ticks`; none if they died since) in the last 100 ticks, found only in the
+    /// victim's world.
     pub(crate) fn remembered_attacker(
         &self,
         mob: Option<(Ent, i32)>,

@@ -867,16 +867,26 @@ impl Server {
             max: [b[0] + 33.0, b[1] + 11.0, b[2] + 33.0],
         };
         let (uuid, id) = (self.uuid, self.player_id);
-        for m in self.mobs.list.iter_mut() {
-            let neutral = matches!(
-                m.kind,
-                Kind::Bee | Kind::IronGolem | Kind::PolarBear | Kind::Wolf | Kind::Enderman | Kind::ZombifiedPiglin
-            );
-            if neutral && !m.removed && m.touches(&area) && m.angry_at_player(uuid, id) {
-                let had = m.target;
-                m.stop_being_angry();
-                Self::enderman_target_changed(m, had);
-            }
+        for m in self.mobs.list.iter_mut().filter(|m| !m.removed && m.touches(&area)) {
+            Self::forgive_player(m, uuid, id);
+        }
+    }
+
+    /// The neutral mob `m` drops its anger if it is at the player `uuid` (entity `id`).
+    fn forgive_player(m: &mut Mob, uuid: u128, id: i32) {
+        if m.kind.keeps_anger() && m.angry_at_player(uuid, id) {
+            let had = m.target;
+            m.stop_being_angry();
+            Self::enderman_target_changed(m, had);
+        }
+    }
+
+    /// The mob `m`, held out of the list for its tick, has just hurt the installed player: killed
+    /// by that hit, they are forgiven by it too ([`Self::forgive_dead_player`] only walks the
+    /// list, so it missed the killer).
+    pub(crate) fn forgive_player_it_killed(&self, m: &mut Mob) {
+        if self.life.vit.dead && self.rule("minecraft:forgive_dead_players", true) {
+            Self::forgive_player(m, self.uuid, self.player_id);
         }
     }
 
@@ -1294,7 +1304,7 @@ impl Server {
 
     /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline, 0.7 from 23667 to 362
     /// (24000 loop), 0 elsewhere and in a world it does not apply to.
-    fn cat_gift_chance(&self) -> f32 {
+    pub(crate) fn cat_gift_chance(&self) -> f32 {
         if self.day_cycle().follows_day && !self.day_is_within(362..23_667) { 0.7 } else { 0.0 }
     }
 

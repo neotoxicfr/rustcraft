@@ -1,9 +1,11 @@
 //! Tamed animals of a guest: they follow, defend and avenge their owner whoever is installed in the
 //! server, against creatures and other players alike.
 
-use super::tests_g3f05::{FLOOR, G, T, feet, guest_ready, host_ready, join, open, publish, server_tick};
+use super::tests_g3f05::{FLOOR, G, T, feet, guest_ready, host_ready, host_stab, join, open, publish, server_tick};
 use crate::mobs::mob::{Ent, Mob};
 use crate::mobs::species::Kind;
+use crate::player::Stack;
+use crate::projectiles::{PKind, Proj};
 
 const Y: i32 = FLOOR + 1;
 
@@ -198,4 +200,159 @@ fn a_guest_s_animal_panics_toward_the_guest() {
         assert!(joined, "{kind:?} did not join the guest");
     }
     assert_eq!(t.s.installed_seat(), None, "the host is installed again");
+}
+
+/// The host hits the guest once, with a full attack charge.
+fn host_hits_guest(t: &mut T) {
+    let guest_id = guest(t).player_id;
+    t.s.mobs.attack_ticker = 100;
+    t.s.player_attack(guest_id);
+}
+
+/// The dead guest respawns and stands at `x`, ready.
+fn guest_back(t: &mut T, x: i32) {
+    t.s.as_guest(0, |sv| sv.perform_respawn());
+    guest_ready(t, feet([x, Y, 0]));
+}
+
+/// Whether the wolf goes for the guest within 100 ticks.
+fn goes_for_the_guest(t: &mut T, wolf: i32) -> bool {
+    let guest_id = guest(t).player_id;
+    ticks_until(t, 100, |t| player_after(t, wolf) == Some(guest_id))
+}
+
+/// The host kills the guest: back 5 blocks from the host's wolf, at once or after a while, the guest
+/// is a new player nobody hit, the wolf leaves them alone. Fails on the code before (the last victim
+/// was kept, under the id the respawned player keeps).
+#[test]
+fn a_killed_guest_is_not_attacked_once_back() {
+    for dead_for in [0, 25] {
+        let (mut t, _g) = host_and_guest(&format!("victim-back-{dead_for}"), 2);
+        let host = t.s.uuid;
+        let wolf = tamed(&mut t, Kind::Wolf, 1, host);
+        ticks(&mut t, 5);
+        guest_mut(&mut t).vit.health = 0.5;
+        host_hits_guest(&mut t);
+        assert!(guest(&t).vit.dead, "setup: the guest survived");
+        ticks(&mut t, dead_for);
+        guest_back(&mut t, 6);
+        assert!(!goes_for_the_guest(&mut t, wolf), "attacked {dead_for} ticks after the kill");
+    }
+}
+
+/// The guest hits the host, dies, and is back within the 100 ticks an attacker is remembered: the
+/// host's wolf does not avenge the hit any more, `execute on attacker` finds nobody, but the guest
+/// is still credited with the host's death. An arrow landing after its shooter died names nobody
+/// either. Fails on the code before (the wolf attacked the respawned guest).
+#[test]
+fn a_dead_attacker_is_not_avenged_once_back() {
+    use crate::commands::ents::E;
+    let (mut t, _g) = host_and_guest("attacker-back", 2);
+    let (host, guest_id) = ((t.s.uuid, t.s.player_id), guest(&t).player_id);
+    let wolf = tamed(&mut t, Kind::Wolf, 1, host.0);
+    ticks(&mut t, 5);
+    t.s.as_guest(0, |sv| {
+        sv.mobs.attack_ticker = 100;
+        sv.player_attack(host.1);
+    });
+    assert!(matches!(t.s.relation_attacker(E::Player), Some(E::OtherPlayer(id)) if id == guest_id), "setup: no attacker");
+    t.s.as_guest(0, |sv| {
+        sv.hurt("minecraft:generic_kill", 100.0);
+    });
+    assert!(guest(&t).vit.dead, "setup: the guest survived");
+    assert!(t.s.relation_attacker(E::Player).is_none(), "a dead attacker is still the last one");
+    ticks(&mut t, 10);
+    t.s.life.vit.cooldown = 0;
+    assert!(t.s.hurt_by_player("minecraft:arrow", 1.0, guest_id), "setup: the late arrow did nothing");
+    guest_back(&mut t, 6);
+    assert_eq!(t.s.recent_player_attacker(), Some(guest_id), "the credit of a death is lost");
+    assert!(!goes_for_the_guest(&mut t, wolf), "avenged on the player back in the game");
+}
+
+/// The host hits the guest, dies and respawns: the new player has hit nobody. Fails without the
+/// last victim forgotten at the respawn.
+#[test]
+fn a_respawned_owner_has_no_victim() {
+    let (mut t, _g) = host_and_guest("owner-back", 6);
+    let host = t.s.uuid;
+    let wolf = tamed(&mut t, Kind::Wolf, 1, host);
+    ticks(&mut t, 5);
+    host_hits_guest(&mut t);
+    assert!(t.s.foe_of_installed_player(true).is_some(), "setup: no victim");
+    t.s.hurt("minecraft:generic_kill", 100.0);
+    assert!(t.s.life.vit.dead, "setup: the host survived");
+    t.s.perform_respawn();
+    host_ready(&mut t, feet([0, Y, 0]));
+    assert!(!goes_for_the_guest(&mut t, wolf), "the wolf took on the victim of the old player");
+}
+
+/// An arrow, a wind charge and a spear's stab of the host name the guest as its last victim, like a
+/// plain hit: the host's wolf goes for them. Fails on the code before (no player was a victim).
+#[test]
+fn projectiles_and_stabs_name_the_victim() {
+    for how in ["arrow", "wind_charge", "iron_spear"] {
+        let (mut t, _g) = host_and_guest(&format!("named-by-{how}"), 3);
+        let host = t.s.uuid;
+        let wolf = tamed(&mut t, Kind::Wolf, 1, host);
+        ticks(&mut t, 5);
+        let stack = Stack { id: format!("minecraft:{how}"), count: 1, components: None };
+        let kind = match how {
+            "arrow" => Some(PKind::Arrow),
+            "wind_charge" => Some(PKind::WindCharge),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            let id = t.s.proj_new_id();
+            let mut p = Proj::new(kind, id, [1.5, f64::from(Y) + 1.0, 0.5], stack);
+            (p.owner, p.damage, p.vel, p.left_owner) = (Some(host), 2.0, [1.0, 0.0, 0.0], true);
+            t.s.proj_add(p);
+        } else {
+            (t.s.yaw, t.s.pitch) = (-90.0, 0.0);
+            t.s.proj_player.known_move = [0.0; 3];
+            let held = 36 + t.s.held as usize;
+            t.s.slots[held] = Some(stack);
+            t.s.equipment_tick();
+            host_stab(&mut t);
+        }
+        assert!(goes_for_the_guest(&mut t, wolf), "{how}: victim {:?}", t.s.foe_of_installed_player(true));
+    }
+}
+
+/// Two players of a team without friendly fire: a hit from before they joined it is not taken up by
+/// the wolf. Guard, with the plain hit as its control.
+#[test]
+fn a_wolf_spares_its_owners_team() {
+    for team in [true, false] {
+        let (mut t, _g) = host_and_guest(&format!("team-{team}"), 3);
+        let (host, names) = (t.s.uuid, [t.s.name.clone(), guest(&t).name.clone()]);
+        let wolf = tamed(&mut t, Kind::Wolf, 1, host);
+        ticks(&mut t, 5);
+        host_hits_guest(&mut t);
+        if team {
+            for command in ["team add red", "team modify red friendlyFire false"] {
+                let src = t.s.server_source();
+                assert!(t.s.perform(src, command).0, "{command}");
+            }
+            for name in &names {
+                t.s.cmd.scores.join_team(name, "red");
+            }
+            for name in &names {
+                t.s.cmd.scores.join_team(name, "red");
+            }
+        }
+        assert_eq!(goes_for_the_guest(&mut t, wolf), !team, "same team {team}");
+    }
+}
+
+/// What a fox asks of the attacker of a trusted being, a last victim, counts players: alive only.
+/// Fails on the code before (a player who had just hit a player had no victim).
+#[test]
+fn a_player_is_a_victim_for_a_fox() {
+    let (mut t, _g) = host_and_guest("fox", 2);
+    let has_victim = |t: &T| crate::mobs::wild::fox::has_last_hurt_mob(&t.s, Ent::Player);
+    assert!(!has_victim(&t), "setup: nobody hit");
+    host_hits_guest(&mut t);
+    assert!(has_victim(&t), "the guest is no victim");
+    guest_mut(&mut t).vit.dead = true;
+    assert!(!has_victim(&t), "a dead victim");
 }

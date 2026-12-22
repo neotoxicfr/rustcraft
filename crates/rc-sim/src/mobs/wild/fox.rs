@@ -509,6 +509,10 @@ pub fn in_snow(s: &Server, m: &Mob) -> bool {
 /// Selector of trusted targets: the entity has a last victim still alive.
 pub fn has_last_hurt_mob(s: &Server, e: Ent) -> bool {
     let victim = match e {
+        // The player's last victim may be another player.
+        Ent::Player if let Some((id, _)) = s.mobs.player_hit_player => {
+            return s.other_player(id).is_some_and(|c| !c.vit.dead);
+        }
         Ent::Player => s.mobs.player_hit.map(|h| h.0),
         Ent::Mob(id) => s.mob_ref(id).and_then(|o| o.last_hurt_mob),
     };

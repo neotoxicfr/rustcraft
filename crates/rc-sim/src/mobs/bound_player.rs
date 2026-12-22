@@ -214,7 +214,8 @@ impl Server {
     }
 
     /// The last attacker of the installed player it still remembers, or its last victim
-    /// (`victim`): who, the entity id when it is another player, and when.
+    /// (`victim`): who, the entity id when it is another player, and when. An attacker who died
+    /// since is forgotten, even back in the game; so is a victim ([`Self::forget_the_old_player`]).
     pub(crate) fn foe_of_installed_player(&self, victim: bool) -> Option<(Ent, Option<i32>, i32)> {
         let s = &self.mobs;
         let (mob, player) = if victim {
@@ -222,9 +223,32 @@ impl Server {
         } else {
             // A mob's hit is forgotten by the player's tick after 100 ticks; a player's stays for
             // the credit of a death, dated.
-            (s.player_hurt_by, s.player_hurt_by_player.filter(|&(_, at)| s.player_ticks - at <= 100))
+            let remembered = |&(_, at): &(i32, i32)| !s.player_attacker_died && s.player_ticks - at <= 100;
+            (s.player_hurt_by, s.player_hurt_by_player.filter(remembered))
         };
         mob.map(|(e, at)| (e, None, at)).or_else(|| player.map(|(id, at)| (Ent::Player, Some(id), at)))
+    }
+
+    /// The installed player dies: the players of its world it hurt no longer have it as their last
+    /// attacker (the credit of their death stays). In another world, they do not see it die.
+    pub(crate) fn forget_dead_attacker(&mut self) {
+        let (id, world) = (self.player_id, self.client_world.as_str());
+        let Some(lan) = self.lan.as_deref_mut() else { return };
+        for c in lan.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
+            if c.client_world == world && c.player_hurt_by_player.is_some_and(|(by, _)| by == id) {
+                c.player_attacker_died = true;
+            }
+        }
+    }
+
+    /// The installed player becomes a new entity (respawn, end of the credits) under the same id:
+    /// the other players' last victim was the old one, forgotten.
+    pub(crate) fn forget_the_old_player(&mut self) {
+        let id = self.player_id;
+        let Some(lan) = self.lan.as_deref_mut() else { return };
+        for c in lan.guests.iter_mut().filter_map(|g| g.ctx.as_deref_mut()) {
+            c.player_hit_player = c.player_hit_player.filter(|&(victim, _)| victim != id);
+        }
     }
 
     /// Runs `test` with the player of entity `id`, whom the owner of `m` (the installed player)

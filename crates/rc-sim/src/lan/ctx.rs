@@ -68,6 +68,7 @@ pub struct PlayerCtx {
     // Combat.
     pub player_hurt_by: Option<(crate::mobs::mob::Ent, i32)>,
     pub player_hurt_by_player: Option<(i32, i32)>,
+    pub player_attacker_died: bool,
     pub player_hit: Option<(crate::mobs::mob::Ent, i32)>,
     pub player_hit_player: Option<(i32, i32)>,
     pub player_ticks: i32,
@@ -172,6 +173,7 @@ impl Server {
         let m = &mut *self.mobs;
         swap(&mut m.player_hurt_by, &mut c.player_hurt_by);
         swap(&mut m.player_hurt_by_player, &mut c.player_hurt_by_player);
+        swap(&mut m.player_attacker_died, &mut c.player_attacker_died);
         swap(&mut m.player_hit, &mut c.player_hit);
         swap(&mut m.player_hit_player, &mut c.player_hit_player);
         swap(&mut m.player_ticks, &mut c.player_ticks);
@@ -282,6 +284,7 @@ impl Server {
             seat: None,
             player_hurt_by: None,
             player_hurt_by_player: None,
+            player_attacker_died: false,
             player_hit: None,
             player_hit_player: None,
             player_ticks: 0,

@@ -1081,6 +1081,7 @@ impl Server {
         if self.rule("minecraft:forgive_dead_players", true) {
             self.forgive_dead_player();
         }
+        self.forget_dead_attacker();
         if self.game_mode != 3 && !self.rule("minecraft:keep_inventory", false) {
             // Vanishing curse: deleted; the rest scattered.
             for i in 0..crate::player::MENU_SLOTS {
@@ -1787,6 +1788,7 @@ impl Server {
         // The new player looks through its own eyes. Nothing to send: the respawn packet already
         // puts the client's camera back on the player.
         self.prog.cmds.camera = None;
+        self.forget_the_old_player();
     }
 
     /// An item on the ground announced again to every client that shows its world (it went

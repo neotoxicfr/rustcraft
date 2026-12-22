@@ -19,6 +19,18 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     m.anger_relink = m.anger_uuid.is_some();
 }
 
+/// Worlds saved before the anger end was dated hold the ticks left instead (`AngerTime`): the end
+/// of the neutral mob `m` just read from `e`, at game time `now`.
+pub fn load_ticks_left(m: &mut Mob, e: &Nbt, now: i64) {
+    let read = |k: &str| e.get(k).and_then(super::mob::f64_of);
+    if m.kind.keeps_anger()
+        && read("anger_end_time").is_none()
+        && let Some(left) = read("AngerTime")
+    {
+        m.anger_end = now + i64::from(left as i32);
+    }
+}
+
 /// The anger end is always written (-1 included); the reference only when there is one, even if
 /// its entity is not loaded (it is erased with the anger).
 pub fn save(m: &Mob, e: &mut Nbt) {

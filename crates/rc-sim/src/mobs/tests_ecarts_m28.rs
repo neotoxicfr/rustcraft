@@ -196,6 +196,64 @@ fn a_forgiven_player_calms_the_enderman() {
     assert_eq!(m.attrs.speed.value(), calm, "speed bonus kept");
 }
 
+/// A neutral creature that kills its player itself forgives them like the others around: its anger
+/// ends with the hit. Back a few blocks away, the player is left alone. With the rule off, it stays
+/// angry. Fails on the code before (the killer, out of the list while it hit, was not walked).
+#[test]
+fn the_killer_itself_forgives_the_player() {
+    for kind in [Kind::Enderman, Kind::Wolf, Kind::PolarBear, Kind::IronGolem, Kind::ZombifiedPiglin] {
+        for forgives in [true, false] {
+            let (mut p, _dir) = world(&format!("killer-{kind:?}-{forgives}"), 18_000);
+            let rule = rc_proto::nbt::Nbt::Byte(i8::from(forgives));
+            crate::nbtio::set(&mut p.s.rules, "minecraft:forgive_dead_players", rule);
+            // Eyes on the sky: no stare.
+            p.s.pitch = -90.0;
+            let near = [p.s.pos[0] + 1.2, Y, p.s.pos[2]];
+            let id = spawn(&mut p, kind, near, 0x28);
+            after_the_player(&mut p, id);
+            run_ticks(&mut p, 1);
+            assert!(mob(&p, id).angry_at_player(p.s.uuid, p.s.player_id), "{kind:?}: setup: not angry");
+            p.s.life.vit.health = 0.5;
+            assert!(ticks_until(&mut p, 100, |p| p.s.life.vit.dead), "{kind:?}: setup: never killed the player");
+            let m = mob(&p, id);
+            let angry = m.angry_at_player(p.s.uuid, p.s.player_id);
+            assert_eq!(angry, !forgives, "{kind:?}, rule {forgives}: angry once its player is dead");
+            if !forgives {
+                continue;
+            }
+            assert_eq!((m.target, m.anger_end, m.creepy), (None, -1, false), "{kind:?}: forgiven");
+            run_ticks(&mut p, 5);
+            p.s.perform_respawn();
+            p.s.pitch = -90.0;
+            p.s.pos = [near[0] - 6.0, Y, near[2]];
+            let again = ticks_until(&mut p, 400, |p| mob(p, id).target == Some(Ent::Player));
+            assert!(!again, "{kind:?}: after the player back in the game");
+        }
+    }
+}
+
+/// Worlds saved before the anger end was dated: the ticks left count from the load; a dated end wins.
+/// Fails on the code before (the old field was not read).
+#[test]
+fn the_old_ticks_of_anger_left_are_read() {
+    use rc_proto::nbt::Nbt;
+    let (mut p, _dir) = world("old-anger", 6_000);
+    p.s.time = 5_000;
+    let mut end = |kind: Kind, dated: Option<i64>| {
+        let mut e = vec![("id".to_owned(), Nbt::String(kind.info().name.into())), ("AngerTime".to_owned(), Nbt::Int(200))];
+        e.extend(dated.map(|t| ("anger_end_time".to_owned(), Nbt::Long(t))));
+        p.s.next_entity += 1;
+        let id = p.s.next_entity;
+        let id = p.s.adopt_with_passengers(id, &Nbt::Compound(e), None).expect("read");
+        mob(&p, id).anger_end
+    };
+    for kind in [Kind::Enderman, Kind::Wolf, Kind::PolarBear, Kind::IronGolem, Kind::ZombifiedPiglin, Kind::Bee] {
+        assert_eq!(end(kind, None), 5_200, "{kind:?}: ticks left");
+        assert_eq!(end(kind, Some(5_050)), 5_050, "{kind:?}: dated end");
+    }
+    assert_eq!(end(Kind::Cow, None), end(Kind::Cow, Some(1)), "a cow has no anger");
+}
+
 /// The two sounds of an enderman's teleport both come from where it arrives; a silent one makes
 /// neither, nor the trail of particles. Fails on the code before (one stayed at the start, and a
 /// silent enderman still made it, with the trail).
@@ -365,6 +423,19 @@ fn a_parrot_on_a_lead_does_not_follow() {
     assert!(!walks(on_lead(Some(Holder::Player))), "parrot held on a lead");
 }
 
+/// A parrot goes after a creature even while it falls over dead, as long as it is there. Fails on
+/// the code before (a dying one was left out).
+#[test]
+fn a_parrot_follows_a_dying_creature() {
+    let (mut p, _dir) = world("dying-parrot", 6_000);
+    let cow = spawn(&mut p, Kind::Cow, [12.5, Y, 0.5], 2);
+    let m = mob_mut(&mut p, cow);
+    (m.health, m.dead) = (0.0, true);
+    let mut parrot = creature(&mut p, Kind::Parrot, [10.5, Y, 0.5], 1);
+    let mut g = Goal::Surf(SGoal::FollowMob { following: None, recalc: 0, old_water: 0.0 });
+    assert!(p.s.goal_can_use(&mut g, &mut parrot), "the dying cow is not followed");
+}
+
 /// A sniffer on a lead never searches the ground. Fails on the code before.
 #[test]
 fn a_sniffer_on_a_lead_never_searches() {
@@ -460,8 +531,9 @@ fn the_rider_of_a_strider_does_not_mind_lava() {
 // ---------- Night in a data pack dimension ----------
 
 /// A data pack dimension of the overworld's type has nights: dark outside, players sleep there, the
-/// undead burn by day. One of the End's type has neither day nor night. Fails on the code before
-/// (only the dimension named like the overworld had a night).
+/// undead burn by day, bees go home, creakings wake, eyeblossoms open, turtle eggs hatch and cats
+/// bring gifts at their hours. One of the End's type has neither day nor night. Fails on the code
+/// before (only the dimension named like the overworld had a night).
 #[test]
 fn a_pack_dimension_of_the_overworld_type_has_nights() {
     let (mut p, _dir) = world("pack-night", 18_000);
@@ -479,7 +551,32 @@ fn a_pack_dimension_of_the_overworld_type_has_nights() {
             assert_eq!(outside(&p), (false, false), "{still} at {time}");
         }
     }
+    // Bees at home, creakings awake, eyeblossoms open, chance of turtle eggs and of a cat's gift.
+    let hours = |p: &mut Probe, time: i64| {
+        set_time(p, time);
+        let s = &p.s;
+        let night = (super::wild::bee::stay_in_hive(s), super::recent::creaking_active(s), s.eyeblossom_should_open());
+        (night, s.turtle_egg_hatch_chance(), s.cat_gift_chance())
+    };
+    let burns = |p: &mut Probe| {
+        set_time(p, 6_000);
+        let mut z = creature(p, Kind::Zombie, [10.5, Y, 0.5], 1);
+        (0..2_000).any(|_| {
+            p.s.sun_burn(&mut z);
+            z.fire > 0
+        })
+    };
+    p.s.dim.rename("test:isles");
+    for time in [0, 6_000, 18_000, 21_500] {
+        assert_eq!(hours(&mut p, time), ((false, false, None), 0.002, 0.0), "End type at {time}");
+    }
+    assert!(!burns(&mut p), "burnt without a day");
     p.s.dim.rename("test:meadow");
+    assert_eq!(hours(&mut p, 0), ((false, false, Some(false)), 0.002, 0.7), "pack dimension at dawn");
+    assert_eq!(hours(&mut p, 6_000), ((false, false, Some(false)), 0.002, 0.0), "at noon");
+    assert_eq!(hours(&mut p, 18_000), ((true, true, Some(true)), 0.002, 0.0), "at midnight");
+    assert_eq!(hours(&mut p, 21_500), ((true, true, Some(true)), 1.0, 0.0), "before dawn");
+    assert!(burns(&mut p), "a zombie does not burn at noon in the pack dimension");
     set_time(&mut p, 6_000);
     assert_eq!(outside(&p), (false, true), "pack dimension at noon");
     set_time(&mut p, 18_000);
