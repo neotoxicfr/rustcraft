@@ -102,7 +102,6 @@ fn rewritten_data_files_hold_what_the_game_writes_only() {
 fn portal_tickets_go_on_after_reopening() {
     const AT: (i32, i32) = (50, -1);
     let (mut p, dir) = new_world("saved-portal-ticket");
-    run(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
     p.s.place_portal_ticket(NETHER, [808.5, 64.0, -7.5]);
     for _ in 0..5 {
         p.s.game_tick();
@@ -132,11 +131,14 @@ fn portal_tickets_go_on_after_reopening() {
     assert_eq!(held(&mut p), left, "tickets read back");
     let around: Vec<(i32, i32)> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (AT.0 + x, AT.1 + z))).collect();
     p.s.in_world(NETHER, |s| {
+        let absent: Vec<_> = around.iter().filter(|c| !s.chunks.contains_key(*c)).collect();
+        assert!(absent.is_empty(), "chunks of the ticket not asked for at opening: {absent:?}");
         s.load_now(&around);
         assert!(s.chunk_entity_ticking(AT, &[]), "the ticket read back keeps nothing alive");
         // The end of the ticket: nothing left to generate around it, one tick to go.
         s.portal_tickets = PortalTickets::from_saved(vec![(AT, 1)]);
     });
+    run(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
     for _ in 0..10 {
         p.s.game_tick();
         p.s.tick += 1;
