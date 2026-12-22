@@ -157,6 +157,7 @@ impl App {
                     r.clear();
                 }
             }
+            Event::ChunkCenter { x, z } => self.world.grid.set_center(x, z),
             Event::ViewDistance(d) if d > 0 => {
                 self.world.grid.set_radius(d as u32);
                 self.env.server_view = d;
