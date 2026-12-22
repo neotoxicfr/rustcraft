@@ -1048,6 +1048,24 @@ fn enchant_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
 // ---------------------------------------------------------------------------------------------
 // Anvil (`inventories.md` § 5.9).
 
+/// Name field for the image's corner.
+fn anvil_field((gx, gy): (i32, i32)) -> [i32; 4] {
+    [gx + 62, gy + 24, 103, 12]
+}
+
+/// Press of button `b`: true if it is a left one in the name field, an item in the anvil or not. The
+/// cursor goes there (Shift extends, `double` takes the word), then the selection follows the mouse.
+pub(crate) fn anvil_press(w: &mut Work, corner: (i32, i32), m: (f32, f32), b: u8, shift: bool, double: bool) -> bool {
+    let [x, y, fw, fh] = anvil_field(corner);
+    w.dragging = b == 0 && w.name.is_some() && inside(Some(m), x, y, fw, fh);
+    if w.dragging
+        && let Some(t) = &mut w.name
+    {
+        t.click(m.0.floor() as i32 - x, fw, shift, double);
+    }
+    w.dragging
+}
+
 fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
@@ -1057,7 +1075,7 @@ fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     cx.gui.sprite(bg, f(gx + 59), f(gy + 20), 110.0, 16.0, 0xffff_ffff);
     if let Some(t) = &w.name {
         let blink = has && (cx.it.env.tick / 6) % 2 == 0;
-        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, [gx + 62, gy + 24, 103, 12], has, blink);
+        crate::widgets::draw_field_blink(cx.gui, cx.queue, t, anvil_field((gx, gy)), has, blink);
     }
     // Cost.
     let cost = c.props[0];
@@ -1390,6 +1408,10 @@ impl crate::App {
     pub(crate) fn work_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
         let Some(corner) = self.work_origin(s) else { return false };
         let Some(c) = &mut self.inventory.container else { return false };
+        if s == Sp::Anvil {
+            let (shift, double) = (self.mods.shift_key(), self.screens.clicks.quick);
+            return anvil_press(&mut c.extra.work, corner, m, b, shift, double);
+        }
         match press_at(c, s, corner, m, b) {
             Pressed::Nothing => false,
             Pressed::Button(i, sound) => {
@@ -1429,10 +1451,22 @@ impl crate::App {
     }
 
     pub(crate) fn work_motion(&mut self, s: Sp, m: (f32, f32)) {
-        let Some((_, gy)) = self.work_origin(s) else { return };
+        let Some((gx, gy)) = self.work_origin(s) else { return };
+        // Over a slot or with a stack on the cursor, the motion is the slots', not the anvil field's.
+        let of_slots = s == Sp::Anvil
+            && (self.inventory.carried.is_some()
+                || (self.renderer.as_ref())
+                    .is_some_and(|r| self.screens.hovered_slot(&r.gui, &self.inventory, m).is_some()));
         let Some(c) = &mut self.inventory.container else { return };
         let w = &mut c.extra.work;
-        if !w.dragging {
+        if !w.dragging || of_slots {
+            return;
+        }
+        if s == Sp::Anvil {
+            let [x, _, fw, _] = anvil_field((gx, gy));
+            if let Some(t) = &mut w.name {
+                t.drag(m.0.floor() as i32 - x, fw);
+            }
             return;
         }
         // The bar follows the mouse only if it is active (more elements than slots).
@@ -1945,3 +1979,7 @@ mod tests {
         assert_eq!((m[4], m[5]), (12.0, 21.0));
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/screens_work.rs"]
+mod tests_ecarts_m30;

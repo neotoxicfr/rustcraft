@@ -634,7 +634,15 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
+                if let Some(m) = self.gui_mouse() {
+                    self.overlay_drag(Some(m));
+                }
                 true
+            }
+            // The rest of the application sees the release too.
+            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                self.overlay_drag(None);
+                false
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
                 let b = match button {
@@ -677,6 +685,19 @@ impl crate::App {
             }
             _ => false,
         }
+    }
+
+    /// Mouse moved to `m` or button let go (`None`): selections that follow the mouse.
+    fn overlay_drag(&mut self, m: Option<(f32, f32)>) {
+        let mods = self.mods;
+        let actions = match (&mut self.special.overlay, &self.renderer, m) {
+            (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
+            (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Op(op)), _, Some(m)) => op.motion(m, mods),
+            (Some(Overlay::Op(op)), _, None) => op.release(mods),
+            _ => return,
+        };
+        self.op_action(actions);
     }
 
     fn overlay_press(&mut self, m: (f32, f32), b: u8) {

@@ -314,10 +314,6 @@ impl OpScreen {
 
     fn set_value(&mut self, id: u32, s: &str) {
         if let Some(t) = self.text_field(id) {
-            t.text.clear();
-            t.cursor = 0;
-            t.anchor = 0;
-            t.offset = 0;
             t.set_value(s);
         }
         self.values.resize(10, String::new());
@@ -819,6 +815,35 @@ impl OpScreen {
         self.handle(Some(gui), ev, mods.alt_key())
     }
 
+    /// Mouse moved: a field held by the mouse extends its selection; the suggestions follow the
+    /// cursor of the command.
+    pub fn motion(&mut self, m: (f32, f32), mods: ModifiersState) -> Vec<OpAction> {
+        let before = self.command_cursor();
+        let mut ev = Vec::new();
+        self.panel.motion(m, &mut ev);
+        if self.command_cursor() != before {
+            self.push_chat();
+            self.pull_chat();
+        }
+        self.handle(None, ev, mods.alt_key()).0
+    }
+
+    /// The button comes up: end of the drag.
+    pub fn release(&mut self, mods: ModifiersState) -> Vec<OpAction> {
+        let mut ev = Vec::new();
+        self.panel.release(&mut ev);
+        self.handle(None, ev, mods.alt_key()).0
+    }
+
+    /// Cursor of the command field, if this screen has suggestions.
+    fn command_cursor(&self) -> Option<usize> {
+        self.chat.as_ref()?;
+        match self.panel.get(1).map(|w| &w.kind) {
+            Some(W::Field(t)) => Some(t.cursor),
+            _ => None,
+        }
+    }
+
     /// Mouse on the test instance's information area (frame and scroll bar).
     fn over_info(&self, gui: &Gui, m: (f32, f32)) -> bool {
         if !self.is_test_instance() {
@@ -963,9 +988,10 @@ impl OpScreen {
             return;
         };
         if let Some(t) = self.text_field(1) {
-            t.text = text;
-            t.cursor = cursor.min(t.text.len());
-            t.anchor = t.cursor;
+            // An arrow in the suggestion list changes neither: the selection stays.
+            if t.text != text || t.cursor != cursor {
+                t.replace(text, cursor);
+            }
         }
         self.pull_chat();
     }
@@ -1781,3 +1807,7 @@ mod tests {
         assert_eq!(parse_integrity("x"), 1.0);
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/op_screens.rs"]
+mod tests_ecarts_m30;

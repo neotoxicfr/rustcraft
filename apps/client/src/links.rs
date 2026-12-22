@@ -569,7 +569,9 @@ impl crate::App {
     /// Left click in the chat screen (`m` in interface units): suggestion list,
     /// then message text (Shift: insertion), then input field.
     pub(crate) fn chat_click_at(&mut self, m: (f32, f32), shift: bool) {
+        let now = Instant::now();
         if self.cmd.click(&mut self.chat, m) {
+            self.chat.last_click.accept(now, 0);
             return;
         }
         let Some(r) = &self.renderer else { return };
@@ -577,20 +579,20 @@ impl crate::App {
         if let Some(s) = style {
             if shift {
                 if let Some(ins) = &s.insertion {
+                    self.chat.last_click.accept(now, 0);
                     if self.chat.insert_text(ins, false) {
                         self.cmd.text_changed(&mut self.chat);
                     }
                     return;
                 }
             } else if let Some(ev) = &s.click {
+                self.chat.last_click.accept(now, 0);
                 self.click_event(ev, Origin::Chat);
                 return;
             }
         }
         let Some(r) = &self.renderer else { return };
-        let double = self.chat.last_click.is_some_and(|(t, p)| t.elapsed().as_millis() < 250 && p == m);
-        self.chat.last_click = Some((Instant::now(), m));
-        self.chat.field_click(&r.gui, m, shift, double);
+        self.chat.press_field(&r.gui, m, shift, now);
     }
 
     /// Action of a click on a text.

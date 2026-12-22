@@ -757,9 +757,7 @@ impl CreateWorld {
                 let (x0, y0) = ((w - 210) / 2, TAB_H + (area - 117).max(0) / 6);
                 self.origin = (x0, y0);
                 let mut f = TextField::new(Vec::new());
-                f.text = self.name.chars().collect();
-                f.cursor = f.text.len();
-                f.anchor = f.cursor;
+                f.replace(self.name.chars().collect(), usize::MAX);
                 let mut name = Widget::new(NAME, Kind::Field(Box::new(f)), x0 + 1, y0 + 13, 208, 20, Vec::new());
                 self.name_tooltip(gui, &mut name);
                 v.push(name);
@@ -825,9 +823,7 @@ impl CreateWorld {
                 cu.active = self.customizable();
                 v.push(cu);
                 let mut f = TextField::new(chars(&t(gui, "selectWorld.seedInfo")));
-                f.text = self.seed.chars().collect();
-                f.cursor = f.text.len();
-                f.anchor = f.cursor;
+                f.replace(self.seed.chars().collect(), usize::MAX);
                 v.push(Widget::new(SEED, Kind::Field(Box::new(f)), x0, y0 + 41, 308, 20, Vec::new()));
                 let mut st = Widget::new(
                     STRUCTURES,
@@ -2410,9 +2406,7 @@ impl Buffet {
         self.refill(gui, biomes);
         let (w, h) = size;
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "createWorld.customize.buffet.search"))));
-        field.text = self.filter.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.filter.chars().collect(), usize::MAX);
         // Header of 40: title (9) + 3 + search (15) centred, rounded to nearest (y 7, 19).
         let search =
             Widget::new(B_SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, BUFFET_TITLE_Y + 12, 200, 15, Vec::new());

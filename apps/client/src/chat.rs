@@ -176,8 +176,9 @@ pub struct Input {
     pub anchor: usize,
     /// First character displayed (horizontal scrolling).
     display: usize,
-    /// Scrolling to recompute at the next draw (cursor moved).
-    rescroll: bool,
+    /// Places given to the cursor and to the anchor since the last draw: each one scrolls the
+    /// field ([`crate::widgets::scroll_to`]).
+    pending_scroll: Vec<usize>,
     focus: Instant,
     history_pos: usize,
     history_buffer: String,
@@ -198,7 +199,7 @@ impl Input {
             cursor: n,
             anchor: n,
             display: 0,
-            rescroll: true,
+            pending_scroll: vec![n],
             focus: Instant::now(),
             history_pos: 0,
             history_buffer: String::new(),
@@ -227,15 +228,18 @@ impl Input {
     pub fn set(&mut self, mut text: Vec<char>, cursor: usize) {
         crate::book::truncate_u16(&mut text, self.max);
         self.text = text;
+        self.pending_scroll.clear();
+        self.move_to(self.text.len(), false);
         self.move_to(cursor, false);
     }
 
     pub fn move_to(&mut self, to: usize, extend: bool) {
         self.cursor = to.min(self.text.len());
+        self.pending_scroll.push(self.cursor);
         if !extend {
             self.anchor = self.cursor;
+            self.pending_scroll.push(self.cursor);
         }
-        self.rescroll = true;
     }
 
     /// Insertion in place of the selection (disallowed characters removed, length bounded in
@@ -328,33 +332,13 @@ impl Input {
         chars.len()
     }
 
-    /// Number of characters from the end that fit in `w` pixels.
-    fn fit_rev(gui: &Gui, chars: &[char], w: f32) -> usize {
-        let mut acc = 0.0;
-        for (i, &c) in chars.iter().rev().enumerate() {
-            acc += rc_text::Metrics::advance(gui, "", c).0;
-            if acc > w {
-                return i;
-            }
+    /// Horizontal scrolling for the places given to the cursor and to the anchor since the last draw.
+    fn follow_cursor(&mut self, m: &dyn rc_text::Metrics, inner: f32) {
+        let (n, text) = (self.text.len(), &self.text);
+        for pos in self.pending_scroll.drain(..) {
+            let width = |i: usize| m.advance("", text[i]).0;
+            crate::widgets::scroll_to(n, width, &mut self.display, pos.min(n), inner as i32);
         }
-        chars.len()
-    }
-
-    /// Horizontal scrolling to keep `pos` visible.
-    fn scroll_to(&mut self, gui: &Gui, pos: usize, inner: f32) {
-        let n = self.text.len();
-        self.display = self.display.min(n);
-        let shown = Self::fit(gui, &self.text[self.display..], inner);
-        let last = self.display + shown;
-        if pos == self.display {
-            self.display = self.display.saturating_sub(Self::fit_rev(gui, &self.text, inner));
-        }
-        if pos > last {
-            self.display += pos - last;
-        } else if pos <= self.display {
-            self.display = pos;
-        }
-        self.display = self.display.min(n);
     }
 
     /// Index of the character under `x` (interface units; field at x = 4).
@@ -493,9 +477,10 @@ pub struct Chat {
     field_chars: Vec<StyledChar>,
     /// Confirmation screen (link, command) above everything (`links.rs`).
     pub confirm: Option<crate::links::Confirm>,
-    /// Selection drag in progress in the field; last click (double click).
+    /// Selection drag in progress in the field.
     pub dragging: bool,
-    pub last_click: Option<(Instant, (f32, f32))>,
+    /// Clicks the open screen took, on a text as in the field.
+    pub(crate) last_click: crate::widgets::ClickTimer,
     /// Mouse forced by the test script (`RUSTCRAFT_CMDTEST`, step `mX,Y`).
     pub test_mouse: Option<(f32, f32)>,
     /// Player message added last (signature to attach), even if delayed.
@@ -815,14 +800,14 @@ impl Chat {
         i.history_pos = self.history.len();
         self.input = Some(i);
         self.dragging = false;
+        self.last_click = Default::default();
     }
 
     /// Text inserted at the cursor (Shift + click on an insertion) or replaced (`suggest_command`).
     pub fn insert_text(&mut self, text: &str, replace: bool) -> bool {
         let Some(i) = &mut self.input else { return false };
         if replace {
-            i.text.clear();
-            i.move_to(0, false);
+            i.set(Vec::new(), 0);
         }
         let changed = i.insert(text) || replace;
         if changed {
@@ -880,7 +865,9 @@ impl Chat {
     pub fn select_all(&mut self) {
         if let Some(i) = &mut self.input {
             i.move_to(i.text.len(), false);
+            // The anchor, placed last, scrolls a long text back to its start.
             i.anchor = 0;
+            i.pending_scroll.push(0);
         }
     }
 
@@ -1329,11 +1316,7 @@ impl Chat {
         let Some(i) = &mut self.input else { return };
         gui.fill(2.0, h - 14.0, w - 2.0, h - 2.0, bg);
         let inner = w - 4.0;
-        if i.rescroll {
-            let c = i.cursor;
-            i.scroll_to(gui, c, inner);
-            i.rescroll = false;
-        }
+        i.follow_cursor(gui, inner);
         let (tx, ty) = (4.0f32, h - 12.0);
         let color = 0xFFE0_E0E0;
         let n = i.text.len();
@@ -1393,9 +1376,16 @@ impl Chat {
         }
     }
 
+    /// Left click at the instant `now`, which decides a double click, once nothing else took it.
+    pub fn press_field(&mut self, gui: &Gui, m: (f32, f32), shift: bool, now: Instant) {
+        if self.field_click(gui, m, shift, self.last_click.double(now, 0)) {
+            self.last_click.accept(now, 0);
+        }
+    }
+
     /// Click in the field (`x`, `y` in interface units): cursor placed, Shift extends,
     /// double click selects the word; true if the click fell in the field.
-    pub fn field_click(&mut self, gui: &Gui, m: (f32, f32), shift: bool, double: bool) -> bool {
+    fn field_click(&mut self, gui: &Gui, m: (f32, f32), shift: bool, double: bool) -> bool {
         let (w, h) = (gui.width, gui.height);
         let Some(i) = &mut self.input else { return false };
         if !(m.0 >= 4.0 && m.0 < w && m.1 >= h - 12.0 && m.1 < h) {
@@ -1692,3 +1682,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/chat.rs"]
+mod tests_ecarts_m30;

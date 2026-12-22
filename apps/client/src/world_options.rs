@@ -769,9 +769,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
         v.push(lan);
         let hint = if w.wanted_lan { w.port_num.to_string() } else { t(gui, "lanServer.port") };
         let mut f = TextField::new(chars(&hint));
-        f.text = w.port.chars().collect();
-        f.cursor = f.text.len();
-        f.anchor = f.cursor;
+        f.replace(w.port.chars().collect(), usize::MAX);
         f.editable = w.wanted_lan;
         f.text_color = port_color(w.port_err);
         let mut pf = Widget::new(W_PORT, Kind::Field(Box::new(f)), x1, y, 150, 20, Vec::new());
@@ -836,9 +834,7 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
 fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Widget>, Option<List>) {
     let mut v = Vec::new();
     let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.game_rule.search"))));
-    field.text = search.chars().collect();
-    field.cursor = field.text.len();
-    field.anchor = field.cursor;
+    field.replace(search.chars().collect(), usize::MAX);
     v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), sw / 2 - 100, 17, 200, 15, Vec::new()));
     let fx = (sw - 308) / 2;
     let mut done = Widget::button(DONE, fx, sh - 26, 150, &t(gui, "gui.done"));
@@ -896,9 +892,7 @@ fn build_rules(gui: &Gui, w: &World, search: &str, sw: i32, sh: i32) -> (Vec<Wid
                 }
                 Def::Int(..) => {
                     let mut f = TextField::new(Vec::new());
-                    f.text = value.chars().collect();
-                    f.cursor = f.text.len();
-                    f.anchor = f.cursor;
+                    f.replace(value.chars().collect(), usize::MAX);
                     if r.parse(&value).is_none() {
                         f.text_color = 0xffff_0000;
                     }
@@ -1088,9 +1082,7 @@ fn build_social(gui: &Gui, w: &mut World, search: &str, sw: i32, sh: i32) -> (Ve
         v.push(Widget::button(S_TAB + k as u32, *x, 45, bw, &text));
     }
     let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.socialInteractions.search_hint"))));
-    field.text = search.chars().collect();
-    field.cursor = field.text.len();
-    field.anchor = field.cursor;
+    field.replace(search.chars().collect(), usize::MAX);
     field.max_len = 16;
     v.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), margin_x + 28, 74, 200, 15, Vec::new()));
     if w.social_page == 2 {

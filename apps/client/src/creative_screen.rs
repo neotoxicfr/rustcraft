@@ -207,6 +207,8 @@ pub struct CreativeScreen {
     /// Scroll `s ∈ [0, 1]` (§ 6.3).
     pub scroll: f32,
     pub bar_drag: bool,
+    /// Left button held since a press in the search field: the selection follows the mouse.
+    pub search_drag: bool,
     pub lists: CreativeLists,
     /// Stacks of the current tab's grid.
     grid: Grid,
@@ -341,6 +343,7 @@ impl CreativeScreen {
             tab: 0,
             scroll: 0.0,
             bar_drag: false,
+            search_drag: false,
             lists: CreativeLists::default(),
             grid: Grid::Copies(Vec::new()),
             search,
@@ -568,7 +571,7 @@ impl CreativeScreen {
     /// Click of any kind on a grid slot: the whole search text is selected, the next character typed
     /// replaces it (§ 4.3). Gives the stack of the slot.
     pub fn click_grid(&mut self, i: usize) -> Option<ItemStack> {
-        (self.search.cursor, self.search.anchor) = (self.search.text.len(), 0);
+        self.search.select_all();
         self.grid_stack(i).cloned()
     }
 
@@ -641,9 +644,33 @@ impl CreativeScreen {
     }
 
     fn clear_search(&mut self) {
-        self.search.text.clear();
-        self.search.cursor = 0;
-        self.search.anchor = 0;
+        self.search.replace(Vec::new(), 0);
+        self.search_drag = false;
+    }
+
+    /// Search field on the screen, for the image's corner.
+    fn search_rect((gx, gy): (i32, i32)) -> [i32; 4] {
+        [gx + 82, gy + 6, 80, 9]
+    }
+
+    /// Left press in the search tab (image's corner at `corner`), before the slots: true if it fell
+    /// in the search field, whose cursor goes there (Shift extends, `double` takes the word).
+    pub fn search_press(&mut self, corner: (i32, i32), m: (f32, f32), shift: bool, double: bool) -> bool {
+        let [x, y, w, h] = Self::search_rect(corner);
+        let (mx, my) = (m.0.floor() as i32, m.1.floor() as i32);
+        self.search_drag = (x..x + w).contains(&mx) && (y..y + h).contains(&my);
+        if self.search_drag {
+            self.search.click(mx - x, w, shift, double);
+        }
+        self.search_drag
+    }
+
+    /// Mouse moved with the button held since [`Self::search_press`].
+    pub fn search_motion(&mut self, corner: (i32, i32), m: (f32, f32)) {
+        if self.search_drag {
+            let [x, _, w, _] = Self::search_rect(corner);
+            self.search.drag(m.0.floor() as i32 - x, w);
+        }
     }
 
     /// Opening (§ 1): the remembered tab, or the default one if it can no longer be shown. The
@@ -806,7 +833,7 @@ impl CreativeScreen {
         }
         if kind == CreativeKind::Search {
             let blink = (time * 1000.0) as i64 / 300 % 2 == 0;
-            crate::widgets::draw_field_blink(gui, queue, &self.search, [gx + 82, gy + 6, 80, 9], true, blink);
+            crate::widgets::draw_field_blink(gui, queue, &self.search, Self::search_rect((gx, gy)), true, blink);
         }
         if cur.scroll {
             let name = if self.can_scroll(data) { Pre::CREATIVE_SCROLLER } else { Pre::CREATIVE_SCROLLER_DISABLED };
@@ -1299,3 +1326,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/creative_screen.rs"]
+mod tests_ecarts_m30;

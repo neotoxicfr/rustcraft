@@ -117,6 +117,7 @@ impl App {
         };
         let ctx = Ctx { data: &self.data, rec: &self.creative_rec, item_names: &self.item_names };
         let shift = self.mods.shift_key();
+        self.recipe_book.quick = self.screens.clicks.quick;
         let used = self.recipe_book.press(
             &r.gui,
             &self.inventory,
@@ -133,6 +134,12 @@ impl App {
         self.screens.book = (self.recipe_book.visible, narrow);
         self.play_book_clicks();
         used
+    }
+
+    /// Mouse moved over a container screen: true if the search field of the book took it.
+    pub(crate) fn book_motion(&mut self) -> bool {
+        let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return false };
+        book_type(crate::screens::current(&self.inventory).0).is_some() && self.recipe_book.motion(&r.gui, m)
     }
 
     /// Button sounds of the book since the last call.

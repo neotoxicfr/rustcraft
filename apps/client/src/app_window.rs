@@ -173,6 +173,7 @@ impl ApplicationHandler for App {
                     self.menu_actions(actions);
                 }
                 if self.screens.open
+                    && !self.book_motion()
                     && let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse())
                 {
                     let rules = screens::ItemRules {

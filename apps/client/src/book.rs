@@ -51,8 +51,9 @@ pub struct Book {
     /// Split lines of the page read (page, lines).
     cache: Option<(usize, Vec<Vec<StyledChar>>)>,
     focus_at: std::time::Instant,
-    /// Last click handled (double-click: under 250 ms, same button).
-    last_click: Option<(std::time::Instant, u8)>,
+    last_click: crate::widgets::ClickTimer,
+    /// Left button held since a press in the page or the title: the selection follows the mouse.
+    dragging: bool,
 }
 
 const PAGE_W: f32 = 114.0;
@@ -68,6 +69,11 @@ const CHAR_LIMIT: usize = 1024;
 
 fn area_x(screen_w: i32) -> i32 {
     (screen_w - 114) / 2 - 8
+}
+
+/// Title field of the signing screen.
+fn title_rect(screen_w: i32) -> [i32; 4] {
+    [(screen_w - 114) / 2 - 3, 50, 114, 20]
 }
 
 /// Length in UTF-16 units (the game's limits count this way).
@@ -302,6 +308,14 @@ impl Area {
         let (a, b) = self.lines[row];
         let n = prefix_by_width(m, &self.text[a..b], x.floor());
         self.seek(a + n);
+    }
+
+    /// Mouse moved with the button held since a click in the area: the selection follows it; the
+    /// next move of the cursor extends it only with Shift.
+    pub(crate) fn drag(&mut self, m: &dyn rc_text::Metrics, x: f32, y: f32, shift: bool) {
+        self.selecting = true;
+        self.seek_point(m, x, y);
+        self.selecting = shift;
     }
 
     fn is_space(&self, i: usize) -> bool {
@@ -576,7 +590,8 @@ impl Book {
     }
 
     fn new(mode: Mode) -> Book {
-        Book { mode, page: 0, cache: None, focus_at: std::time::Instant::now(), last_click: None }
+        let focus_at = std::time::Instant::now();
+        Book { mode, page: 0, cache: None, focus_at, last_click: Default::default(), dragging: false }
     }
 
     /// Signing title field: 15 characters, no frame, centered, black with no shadow.
@@ -702,21 +717,50 @@ impl Book {
 
     pub fn press(&mut self, gui: &Gui, m: (f32, f32), b: u8, shift: bool) -> Vec<BookAction> {
         let mut out = Vec::new();
+        self.dragging = false;
         if b != 0 {
             return out;
         }
         let now = std::time::Instant::now();
-        let double = self.last_click.is_some_and(|(t, lb)| lb == b && now.duration_since(t).as_millis() < 250);
+        let double = self.last_click.double(now, b);
         if self.press_at(gui, m, shift, double, &mut out) {
-            self.last_click = Some((now, b));
+            self.last_click.accept(now, b);
         }
         out
+    }
+
+    /// The button comes up: end of the drag.
+    pub fn release(&mut self) {
+        self.dragging = false;
+    }
+
+    /// Mouse moved: held since a press in the page or the title, the cursor follows it, even out of
+    /// them, and the other end of the selection stays.
+    pub fn motion(&mut self, gui: &Gui, m: (f32, f32), shift: bool) {
+        let w = gui.width as i32;
+        let Mode::Edit { area, signing, .. } = &mut self.mode else { return };
+        if !self.dragging {
+            return;
+        }
+        if let Some(t) = signing {
+            let [x, _, fw, _] = title_rect(w);
+            t.drag(m.0.floor() as i32 - x, fw);
+            return;
+        }
+        area.reflow(gui);
+        area.drag(gui, m.0 - (area_x(w) + AREA_PAD) as f32, m.1 - (AREA_Y + AREA_PAD) as f32, shift);
     }
 
     /// Left click; true if an element took it (basis of the double-click).
     fn press_at(&mut self, gui: &Gui, m: (f32, f32), shift: bool, double: bool, out: &mut Vec<BookAction>) -> bool {
         let (w, l) = (gui.width as i32, (gui.width as i32 - 192) / 2);
         if let Mode::Edit { signing: Some(t), kept_title, .. } = &mut self.mode {
+            let [x, y, fw, fh] = title_rect(w);
+            if inside(Some(m), x, y, fw, fh) {
+                t.click(m.0.floor() as i32 - x, fw, shift, double);
+                self.dragging = true;
+                return true;
+            }
             let blank = t.value().trim().is_empty();
             if inside(Some(m), w / 2 - 100, 196, 98, 20) {
                 if !blank {
@@ -750,6 +794,7 @@ impl Book {
                 area.selecting = shift;
                 area.seek_point(gui, m.0 - (ax + AREA_PAD) as f32, m.1 - (AREA_Y + AREA_PAD) as f32);
             }
+            self.dragging = true;
             return true;
         }
         let sound = !self.is_lectern();
@@ -903,7 +948,7 @@ impl Book {
             };
             // Game order: buttons and field (widgets) first, screen texts on top.
             let blink = (self.focus_at.elapsed().as_millis() / 300).is_multiple_of(2);
-            crate::widgets::draw_field_blink(gui, q, field, [(w - 114) / 2 - 3, 50, 114, 20], true, blink);
+            crate::widgets::draw_field_blink(gui, q, field, title_rect(w), true, blink);
             let blank = field.value().trim().is_empty();
             let t = tr(gui, "book.editTitle", &[]);
             centered(gui, &t, 34, black);
@@ -1159,3 +1204,7 @@ mod tests {
         assert_eq!(rc_proto::read_str(&mut r, 1024).unwrap(), "Hello");
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/book.rs"]
+mod tests_ecarts_m30;

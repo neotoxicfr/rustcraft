@@ -455,9 +455,7 @@ impl PackScreen {
             c.style.color = Some(0xAA_AAAA);
         }
         let mut field = TextField::new(hint);
-        field.text = self.search_text.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.search_text.chars().collect(), usize::MAX);
         let keyboard = self.panel.keyboard;
         // The focus survives a change of size.
         let focus = self.panel.focus.map(|i| self.panel.widgets[i].id).or_else(|| first.then_some(SEARCH));

@@ -1165,9 +1165,7 @@ pub enum EditOut {
 fn field(id: u32, x: i32, y: i32, max: usize, hint: Vec<StyledChar>, value: &str) -> Widget {
     let mut t = TextField::new(hint);
     t.max_len = max;
-    t.text = value.chars().take(max).collect();
-    t.cursor = t.text.len();
-    t.anchor = t.cursor;
+    t.replace(value.chars().take(max).collect(), usize::MAX);
     Widget::new(id, Kind::Field(Box::new(t)), x, y, 200, 20, Vec::new())
 }
 

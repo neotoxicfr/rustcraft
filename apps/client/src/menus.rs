@@ -1843,9 +1843,7 @@ fn build(
         Id::Language => {
             // Header of 36 (title, search 200 × 15), footer of 53 (§ 3.11).
             let mut field = TextField::new(chars(&format!("§7§o{}", t("gui.language.search"))));
-            field.text = search.chars().collect();
-            field.cursor = field.text.len();
-            field.anchor = field.cursor;
+            field.replace(search.chars().collect(), usize::MAX);
             widgets.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 17, 200, 15, Vec::new()));
             let mut l = List::new(0, 36, w, h - 36 - 53, 270, 18);
             let needle = search.to_lowercase();
