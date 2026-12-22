@@ -28,6 +28,11 @@ pub(crate) fn on() -> bool {
 
 /// Per-species index in service (default); `RUSTCRAFT_OPT_KINDINDEX=0`: scan alone.
 pub(crate) fn kind_on() -> bool {
+    // Proof tests force the whole set of goal switches on their thread, this one included.
+    #[cfg(test)]
+    if let Some(forced) = super::goals::switches::FORCED.get() {
+        return forced.kind_index;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_KINDINDEX") != Some("0"))
 }

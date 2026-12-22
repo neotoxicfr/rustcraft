@@ -27,6 +27,10 @@ pub(crate) struct GoalSwitches {
     /// `RUSTCRAFT_OPT_BLOCK_GOAL_BOX_PRECHECK`: a "go to a block" search walks nothing when no
     /// section of its box can hold a block the goal accepts.
     pub block_goal_box_precheck: bool,
+    /// `RUSTCRAFT_OPT_KINDINDEX` (shared with the mob list): the parent, partner and nearest-mob
+    /// searches read the per-species index instead of walking the whole list. Read by
+    /// `index::kind_on`, which follows a forced set in tests.
+    pub kind_index: bool,
 }
 
 #[cfg(test)]
@@ -40,6 +44,7 @@ impl GoalSwitches {
         tempt_food_memo: false,
         block_ids: false,
         block_goal_box_precheck: false,
+        kind_index: false,
     };
     /// Every new path.
     pub(crate) const ALL_NEW: GoalSwitches = GoalSwitches {
@@ -50,6 +55,7 @@ impl GoalSwitches {
         tempt_food_memo: true,
         block_ids: true,
         block_goal_box_precheck: true,
+        kind_index: true,
     };
 }
 
@@ -97,4 +103,25 @@ pub(crate) fn block_ids() -> bool {
 pub(crate) fn block_goal_box_precheck() -> bool {
     forced()
         .map_or_else(|| rc_data::opt_switch!("RUSTCRAFT_OPT_BLOCK_GOAL_BOX_PRECHECK"), |f| f.block_goal_box_precheck)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A forced set reaches the per-species index too: the reference run of the proof tests walks
+    /// the whole list. Each case on its own thread, the forced set being specific to a thread.
+    #[test]
+    fn a_forced_set_decides_the_per_species_index() {
+        let on_thread = |set: GoalSwitches| {
+            std::thread::spawn(move || {
+                FORCED.set(Some(set));
+                crate::mobs::index::kind_on()
+            })
+            .join()
+            .expect("thread")
+        };
+        assert!(!on_thread(GoalSwitches::OLD), "the reference run still reads the index");
+        assert!(on_thread(GoalSwitches::ALL_NEW));
+    }
 }
