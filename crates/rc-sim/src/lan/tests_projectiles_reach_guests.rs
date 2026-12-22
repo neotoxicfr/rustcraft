@@ -94,7 +94,14 @@ fn a_guest_splash_potion_spares_the_host_when_pvp_is_off() {
     crate::nbtio::set(&mut t.s.rules, "minecraft:pvp", rc_proto::nbt::Nbt::Byte(0));
     let owner = guest(&t).uuid;
     splash_harming(&mut t, owner, [3.5, f64::from(FLOOR) + 2.5, 3.5]);
-    let _ = ticks_until(&mut t, 20, |_| false);
+    // The harm is dealt as the potion breaks: wait for its breaking event (2007) before judging
+    // the host's health, or a potion that never broke would pass.
+    let mut broke = false;
+    let _ = ticks_until(&mut t, 20, |t| {
+        broke |= drain(t).iter().any(|e| matches!(e, rc_client::Event::LevelEvent { kind: 2007, .. }));
+        broke
+    });
+    assert!(broke, "the guest's splash potion never broke");
     assert_eq!(t.s.life.vit.health, 20.0, "the guest's splash hurt the host despite the pvp rule");
 }
 
