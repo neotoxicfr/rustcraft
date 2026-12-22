@@ -79,6 +79,8 @@ mod g6f23_tests;
 #[cfg(test)]
 mod g6f09a_tests;
 #[cfg(test)]
+mod geyser_player_tests; // fall of the players standing in an erupting geyser
+#[cfg(test)]
 mod g6f07_tests;
 #[cfg(test)]
 mod draw_order_tests;

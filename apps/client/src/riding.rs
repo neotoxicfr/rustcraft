@@ -358,6 +358,13 @@ impl Riding {
         self.sim.as_ref().map(|(id, _)| *id)
     }
 
+    /// Erupting geysers under the piloted vehicle.
+    pub fn launch_vehicle(&mut self, columns: &[crate::geyser::GeyserLaunch]) {
+        if let Some((_, m)) = &mut self.sim {
+            crate::geyser::launch_vehicle(columns, m);
+        }
+    }
+
     /// The piloted vehicle `id` was pushed by a piston: its physics keeps the speed and ground
     /// flag the push left (its position is read back from the entity at its next tick).
     pub fn pushed_by_piston(&mut self, id: i32, vel: [f64; 3], on_ground: bool) {

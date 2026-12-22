@@ -54,6 +54,7 @@ mod flow;
 mod frame_pacing;
 mod frame_stages;
 mod front;
+mod geyser;
 mod glyph_pool;
 mod gui;
 mod hand;

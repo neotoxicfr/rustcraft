@@ -1043,6 +1043,9 @@ pub struct GasTables {
 impl GasTables {
     pub fn new(d: &rc_data::VersionData) -> Self {
         let water = d.blocks.iter().position(|b| b.name == "minecraft:water");
+        // Their shape is only there for who stands above: it stops neither gas nor geyser.
+        let open_from_below = ["minecraft:scaffolding", "minecraft:powder_snow"]
+            .map(|name| d.blocks.iter().position(|b| b.name == name));
         let water_fluid: Vec<bool> = d.fluids.iter().map(|n| n == "minecraft:water").collect();
         GasTables {
             water_block: d.states.iter().map(|s| Some(usize::from(s.block)) == water).collect(),
@@ -1054,7 +1057,15 @@ impl GasTables {
                         && water_fluid.get(usize::from(s.fluid)).copied().unwrap_or(false)
                 })
                 .collect(),
-            open: d.states.iter().map(|s| s.has(rc_data::flags::AIR) || d.shape(s.collision).is_empty()).collect(),
+            open: d
+                .states
+                .iter()
+                .map(|s| {
+                    s.has(rc_data::flags::AIR)
+                        || d.shape(s.collision).is_empty()
+                        || open_from_below.contains(&Some(usize::from(s.block)))
+                })
+                .collect(),
         }
     }
 
@@ -1079,6 +1090,12 @@ impl GasTables {
             }
         }
         None
+    }
+
+    /// Blocks above the sulfur `origin` a geyser goes through before the first that stops it, `max` at
+    /// most.
+    pub fn free_height(&self, state: impl Fn(i32, i32, i32) -> u32, origin: [i32; 3], max: i32) -> i32 {
+        (0..max).find(|&i| !self.passable(state(origin[0], origin[1] + 1 + i, origin[2]))).unwrap_or(max)
     }
 
     /// The gas coming out of `source` reaches `pos`: passable block, at most 3 blocks from the centre

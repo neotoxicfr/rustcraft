@@ -44,6 +44,11 @@ fn family_of(e: &Entity, by_facts: bool) -> Option<Family> {
     if by_facts { family_of_motion(e.facts.motion) } else { family(&e.kind) }
 }
 
+/// The entity is a projectile this client moves between two server resyncs.
+pub(crate) fn simulated(e: &Entity) -> bool {
+    family_of(e, kind_id_filters_on()).is_some()
+}
+
 fn family_of_motion(m: MotionFamily) -> Option<Family> {
     Some(match m {
         MotionFamily::None => return None,
