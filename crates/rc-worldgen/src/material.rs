@@ -918,20 +918,24 @@ pub struct MatState {
     vein_rows_end: i32,
 }
 
+/// A recorded cave top material call: world position (x, y, z) and whether it was made under a fluid.
+pub type TopMaterialCall = ([i32; 3], bool);
+
 thread_local! {
     /// Evaluation state reused per thread (`MAT_REUSE`).
     static STATE: RefCell<Option<MatState>> = const { RefCell::new(None) };
-    /// Positions (world x, y, z) of the cave top material calls, while a test or a bench records them.
-    static TOP_MATERIAL_CALLS: RefCell<Option<Vec<[i32; 3]>>> = const { RefCell::new(None) };
+    /// Positions (world x, y, z) of the cave top material calls and whether each was made under a
+    /// fluid, while a test or a bench records them.
+    static TOP_MATERIAL_CALLS: RefCell<Option<Vec<TopMaterialCall>>> = const { RefCell::new(None) };
     /// Column levels of the last surface step of this thread (`CAVE_TOP_COLUMN_MEMO`): the caves
     /// step of the same chunk follows it on the same thread.
     static LAST_CHUNK_LEVELS: RefCell<Option<Box<ChunkLevels>>> = const { RefCell::new(None) };
 }
 
-/// Runs `f` and returns the positions of the cave top material calls it made on this thread
-/// (equivalence tests and call counts of the benches).
+/// Runs `f` and returns the positions of the cave top material calls it made on this thread, with
+/// their under-fluid flag (equivalence tests and call counts of the benches).
 #[doc(hidden)]
-pub fn record_top_material_calls<R>(f: impl FnOnce() -> R) -> (R, Vec<[i32; 3]>) {
+pub fn record_top_material_calls<R>(f: impl FnOnce() -> R) -> (R, Vec<TopMaterialCall>) {
     let outer = TOP_MATERIAL_CALLS.with(|c| c.borrow_mut().replace(Vec::new()));
     let r = f();
     let calls = TOP_MATERIAL_CALLS.with(|c| std::mem::replace(&mut *c.borrow_mut(), outer)).unwrap_or_default();
@@ -2202,7 +2206,7 @@ impl MaterialSystem {
         let (bx, bz) = (chunk.min_x() + x, chunk.min_z() + z);
         TOP_MATERIAL_CALLS.with(|c| {
             if let Some(v) = c.borrow_mut().as_mut() {
-                v.push([bx, y, bz]);
+                v.push(([bx, y, bz], under_fluid));
             }
         });
         let reuse = self.opts.reuse;
