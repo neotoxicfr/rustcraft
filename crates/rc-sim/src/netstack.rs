@@ -652,12 +652,17 @@ mod tests {
         codec.from_net(items, &net).expect("stack received")
     }
 
+    /// The component without a network form of its own goes out as NBT and comes back.
     #[test]
-    fn creative_stacks_keep_projectile_effects_and_contents() {
+    fn intangible_projectile_is_sent_as_nbt() {
         let Some((codec, items)) = setup() else { return };
         // A crossbow loaded in creative: its arrow cannot be picked up again.
         let arrow = stack("minecraft:arrow", 1, vec![("minecraft:intangible_projectile", c(vec![]))]);
-        let crossbow = stack("minecraft:crossbow", 1, vec![("minecraft:charged_projectiles", Nbt::List(vec![arrow.to_nbt(None)]))]);
+        let crossbow = stack(
+            "minecraft:crossbow",
+            1,
+            vec![("minecraft:charged_projectiles", Nbt::List(vec![arrow.to_nbt(None)]))],
+        );
         let back = round_trip(&codec, &items, &arrow);
         assert!(crate::items::same(&back, &arrow), "{back:?}");
         let ty = codec.ids["minecraft:intangible_projectile"];
@@ -665,8 +670,10 @@ mod tests {
         let bytes = net.component(ty).expect("component sent");
         assert!(codec.hasher.hash(ty, bytes).is_some(), "fingerprint of the received bytes");
         let _ = round_trip(&codec, &items, &crossbow);
+    }
 
-        // Potion with its own effects (one hidden under another, one without a duration).
+    /// Potion with its own effects (one hidden under another, one without a duration).
+    fn brew() -> Stack {
         let effects = Nbt::List(vec![
             c(vec![
                 ("id", Nbt::String("minecraft:speed".into())),
@@ -686,7 +693,7 @@ mod tests {
             ]),
             c(vec![("id", Nbt::String("minecraft:luck".into())), ("show_icon", Nbt::Byte(1))]),
         ]);
-        let potion = stack(
+        stack(
             "minecraft:potion",
             1,
             vec![(
@@ -698,11 +705,22 @@ mod tests {
                     ("custom_name", Nbt::String("brew".into())),
                 ]),
             )],
-        );
+        )
+    }
+
+    #[test]
+    fn received_potion_keeps_its_own_effects() {
+        let Some((codec, items)) = setup() else { return };
+        let potion = brew();
         let back = round_trip(&codec, &items, &potion);
         assert!(crate::items::same(&back, &potion), "{back:?}");
+    }
 
-        // Shulker box holding a stack, a gap, then the potion.
+    /// Shulker box holding a stack, a gap, then a potion.
+    #[test]
+    fn received_shulker_box_keeps_its_contents() {
+        let Some((codec, items)) = setup() else { return };
+        let potion = brew();
         let diamonds = Stack { id: "minecraft:diamond".into(), count: 3, components: None };
         let slot = |k: i32, s: &Stack| c(vec![("slot", Nbt::Int(k)), ("item", s.to_nbt(None))]);
         let shulker = stack(
