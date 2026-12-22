@@ -435,8 +435,8 @@ impl Server {
         let mut e = e.clone();
         let passengers = mounts::riding::take_passengers(&mut e);
         m.load(&e);
-        gear::bag_settle(&self.life.items, &mut m);
         self.enderman_load_carried(&mut m, &e);
+        gear::bag_settle(&self.life.items, &mut m);
         // UUID already present (vehicle returned with the player): duplicate ignored.
         if m.uuid != 0 && self.mobs.index_of_uuid(m.uuid).is_some() {
             return None;

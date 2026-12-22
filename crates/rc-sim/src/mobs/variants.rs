@@ -432,9 +432,9 @@ impl Server {
     /// on the server side (generators, summoning, `data`).
     pub(crate) fn load_mob(&self, m: &mut Mob, e: &Nbt) {
         m.load(e);
-        super::gear::bag_settle(&self.life.items, m);
         super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         self.resolve_variants(m);
+        super::gear::bag_settle(&self.life.items, m);
     }
 
     /// Complete NBT of a mob: `Mob::save` plus the variant identifiers, which
