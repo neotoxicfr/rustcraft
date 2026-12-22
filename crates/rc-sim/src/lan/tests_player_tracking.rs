@@ -247,6 +247,7 @@ fn a_low_ceiling_forces_a_crouch_then_a_crawl() {
     assert_eq!(last_value(&guest_told(&t, &g, host), 6), Some(Meta::Pose(3)));
     // A spectator is never forced.
     t.s.game_mode = 3;
+    t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Standing);
     t.s.game_mode = 0;
     // Open air again: standing.

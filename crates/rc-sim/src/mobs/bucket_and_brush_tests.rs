@@ -1,6 +1,8 @@
 //! Mobs taken into a bucket and an armadillo brushed, through the player's interaction on the
 //! platform of the test world (`RUSTCRAFT_SOLO_WORLD`).
 
+use super::mob::Mob;
+use super::spawn::{Group, Reason};
 use super::species::Kind;
 use super::tests_spawn_paths::open;
 use crate::blocks::probe::Probe;
@@ -23,6 +25,11 @@ fn held_id(p: &Probe) -> Option<&str> {
 /// A new mob of `kind` beside the player, used with the held item; true if the use took place.
 fn use_held_item_on_new(p: &mut Probe, kind: Kind) -> bool {
     let mob = p.s.new_mob(kind, MOB_AT, 0.0);
+    use_held_item_on(p, mob)
+}
+
+/// `mob` added to the world and used with the held item; true if the use took place.
+fn use_held_item_on(p: &mut Probe, mob: Mob) -> bool {
     let id = mob.id;
     p.s.add_mob(mob);
     p.s.player_interact(id, 0)
@@ -53,13 +60,16 @@ fn bucketing_a_mob_fires_the_filled_bucket_trigger() {
 }
 
 /// A sulfur cube taken with an empty bucket goes through the same pickup: the filled bucket
-/// in hand, the cube gone.
+/// in hand, the cube gone. The cube spawned like the game's: an adult, of size 2.
 #[test]
 fn sulfur_cube_bucketed_like_the_others() {
     let Some((mut p, _dir)) = open("sulfur-cube-bucket") else { return };
     p.s.pos = PLAYER_AT;
     hold(&mut p, "minecraft:bucket");
-    assert!(use_held_item_on_new(&mut p, Kind::SulfurCube), "sulfur cube not taken");
+    let mut cube = p.s.new_mob(Kind::SulfurCube, MOB_AT, 0.0);
+    p.s.finalize_spawn(&mut cube, Reason::SpawnEgg, &mut Group::default());
+    assert_eq!((cube.is_baby(), cube.cube.size), (false, 2), "an adult cube");
+    assert!(use_held_item_on(&mut p, cube), "sulfur cube not taken");
     assert_eq!(held_id(&p), Some("minecraft:sulfur_cube_bucket"));
     assert!(!p.s.mobs.list.iter().any(|m| m.kind == Kind::SulfurCube && !m.removed), "cube still in the world");
 }

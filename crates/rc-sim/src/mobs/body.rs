@@ -72,6 +72,10 @@ const PLAYER_CONTACT_SLOT: u32 = u32::MAX;
 /// Contacts of one push stored in place up to eight (a crowded mob rarely touches more).
 type InlineContacts = smallvec::SmallVec<[PushContact; 8]>;
 
+/// Seats of players other than the installed one (`Server::switch_installed_player`); an open
+/// world holds eight players at most.
+type OtherPlayerSeats = smallvec::SmallVec<[Option<usize>; 8]>;
+
 /// Where the contacts of one mob's push are collected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PushContactStorage {
@@ -177,8 +181,8 @@ pub(crate) enum PlayerPose {
     Crouching,
 }
 
-/// What decides the pose a player asks for: read from the installed player
-/// ([`Server::player_pose`]) or from a guest's kept state ([`guest_pose`]).
+/// What decides the pose a player asks for, read at the end of its tick
+/// ([`Server::update_player_pose`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PoseWish {
     pub asleep: bool,
@@ -205,7 +209,10 @@ pub(crate) enum Headroom {
     Standing,
 }
 
-/// The room around a player at its last tick, and the pose it had then.
+/// The room around a player at its last tick, and the pose it has: chosen at the end of that tick,
+/// or set since by lying down, getting up or starting a ride. The keys pressed since then do not
+/// change it: a player who has just pressed shift still has its standing box and eyes until its
+/// own tick, like the game's.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PoseRoom {
     pub headroom: Headroom,
@@ -302,18 +309,10 @@ impl PlayerPose {
     }
 }
 
-/// Pose of a guest from its kept state (not installed), by the same rule as the host's.
+/// Pose of a guest from its kept state (not installed), like the installed player's
+/// ([`Server::player_pose`]).
 pub(crate) fn guest_pose(c: &crate::lan::ctx::PlayerCtx) -> PlayerPose {
-    let wish = PoseWish {
-        asleep: c.vit.sleeping.is_some(),
-        swimming: c.swimming,
-        fall_flying: c.proj_player.fall_flying,
-        spin_attack: c.proj_player.spin > 0,
-        shift_held: c.sneaking,
-        flying: c.flying,
-        ignores_room: c.game_mode == 3 || c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some(),
-    };
-    PlayerPose::resolve(wish, c.vit.pose_room)
+    c.vit.pose_room.last
 }
 
 /// Box of a guest from its kept state: its pose's, at its scale.
@@ -764,6 +763,7 @@ impl Server {
         if moved.blocked_z {
             v[2] = -cur[2] * own;
         }
+        let mut bounced = own > 0.0 && m.horizontal_collision;
         if m.vertical_collision {
             let mut r = own;
             if delta[1] < 0.0 {
@@ -781,6 +781,7 @@ impl Server {
                 };
             }
             v[1] = if r > 0.0 {
+                bounced = true;
                 let portion = moved.allowed[1] / cur[1];
                 let comp = portion * m.gravity();
                 let air = if m.omnidirectional_air() { 0.91f32 } else { 0.98f32 };
@@ -791,10 +792,15 @@ impl Server {
                 0.0
             };
         }
-        m.vel = v;
-        // Vertical bounce: the shelf mushroom's sound (at the block below that affects the
-        // movement), the `bounce` event.
-        if m.vertical_collision && v[1] != 0.0 {
+        // Stopped vertically with no vertical speed of its own (a web took the speed away before
+        // the movement), the share above is a division by zero: the game refuses such a velocity
+        // as a whole, the mob keeps the one it had.
+        if v.iter().all(|c| c.is_finite()) {
+            m.vel = v;
+        }
+        // Bounce off a wall, the ground or a ceiling: the shelf mushroom's sound (at the block
+        // below that affects the movement), the `bounce` event.
+        if bounced {
             if self.data.block_of(effect_state).is_some_and(|b| b.name == "minecraft:shelf_mushroom") {
                 let below = self.mob_below(m, 0.500_001);
                 self.block_sound(below, "minecraft:block.shelf_mushroom.bounce", 1.0, 1.0);
@@ -1459,18 +1465,27 @@ impl Server {
     /// Team (rank) and collision rule of the mob with UUID `who`, or of the player for `None`
     /// (no team: rule 0): lookup in the scoreboard index.
     fn team_rule(&self, who: Option<u128>) -> (Option<u32>, u8) {
+        let Some(uuid) = who else { return self.player_team_rule(&self.name) };
         if !push_uses_team_index() {
-            let holder = who.map_or_else(|| self.name.clone(), crate::nbtio::uuid_text);
-            let teams = &self.cmd.scores.teams;
-            return teams.iter().position(|t| t.players.contains(&holder)).map_or((None, 0), |i| {
-                (Some(i as u32), crate::commands::scores::collision_code(&teams[i].collision))
-            });
+            return self.team_rule_by_members(&crate::nbtio::uuid_text(uuid));
         }
-        let rule = match who {
-            Some(u) => self.cmd.scores.collision_rule_by_uuid(u),
-            None => self.cmd.scores.collision_rule_by_name(&self.name),
-        };
-        rule.map_or((None, 0), |(t, r)| (Some(t), r))
+        self.cmd.scores.collision_rule_by_uuid(uuid).map_or((None, 0), |(t, r)| (Some(t), r))
+    }
+
+    /// `team_rule` of the player named `name`.
+    fn player_team_rule(&self, name: &str) -> (Option<u32>, u8) {
+        if !push_uses_team_index() {
+            return self.team_rule_by_members(name);
+        }
+        self.cmd.scores.collision_rule_by_name(name).map_or((None, 0), |(t, r)| (Some(t), r))
+    }
+
+    /// `team_rule` found by walking the members of each team (old path).
+    fn team_rule_by_members(&self, holder: &str) -> (Option<u32>, u8) {
+        let teams = &self.cmd.scores.teams;
+        teams.iter().position(|t| t.players.iter().any(|n| n == holder)).map_or((None, 0), |i| {
+            (Some(i as u32), crate::commands::scores::collision_code(&teams[i].collision))
+        })
     }
 
     /// Team filter of the push as seen from `who` (`team_rule`): `None` when no team has a rule
@@ -1493,6 +1508,13 @@ impl Server {
     fn push_team_allows(&self, own: PushTeamFilter, who: Option<u128>) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.team_rule(who);
+        team_allows(own_rule, own_team, their_rule, their_team)
+    }
+
+    /// `push_team_allows` for the player named `name`.
+    fn push_team_allows_player(&self, own: PushTeamFilter, name: &str) -> bool {
+        let Some((own_team, own_rule)) = own else { return true };
+        let (their_team, their_rule) = self.player_team_rule(name);
         team_allows(own_rule, own_team, their_rule, their_team)
     }
 
@@ -1530,7 +1552,8 @@ impl Server {
     }
 
     /// Collects in `contacts` (empty on entry) the mobs and the player that `m` touches, then
-    /// applies the crowding damage and the pushes, minecarts included.
+    /// applies the crowding damage and the pushes, the other players of its world (local
+    /// network) and minecarts included.
     fn push_touched_entities<Contacts>(&mut self, m: &mut Mob, contacts: &mut Contacts)
     where
         Contacts: Extend<PushContact> + std::ops::Deref<Target = [PushContact]>,
@@ -1544,26 +1567,32 @@ impl Server {
         if super::index::verify() {
             self.check_pushed_mobs_with_every_scan(m, &bb, team, contacts, riders);
         }
-        let carts = self.carts_touching(&bb, team);
+        let mut carts = std::mem::take(&mut self.mobs.push_slots);
+        self.carts_touching(&bb, team, &mut carts);
         if self.mob_pushes_player(m, &bb, team) {
             contacts.extend([(Ent::Player, PLAYER_CONTACT_SLOT)]);
             riders += i32::from(self.player_riding_any());
         }
-        if contacts.is_empty() && carts.is_empty() {
-            return;
-        }
-        self.cramming_hurt(m, (contacts.len() + carts.len()) as i32, riders);
-        for &(entity, recorded_slot) in contacts.iter() {
-            // The warden pushed against an entity gets irritated by it.
-            if m.kind == Kind::Warden {
-                super::recent::warden::on_push(self, m, entity);
+        let (others, others_riding) = self.other_players_pushed(m, &bb, team);
+        riders += others_riding;
+        let touched = contacts.len() + others.len() + carts.len();
+        if touched > 0 {
+            self.cramming_hurt(m, touched as i32, riders);
+            for &(entity, recorded_slot) in contacts.iter() {
+                // The warden pushed against an entity gets irritated by it.
+                if m.kind == Kind::Warden {
+                    super::recent::warden::on_push(self, m, entity);
+                }
+                match entity {
+                    Ent::Mob(id) => self.push_one_mob(m, id, recorded_slot as usize),
+                    Ent::Player => self.push_against_player(m),
+                }
             }
-            match entity {
-                Ent::Mob(id) => self.push_one_mob(m, id, recorded_slot as usize),
-                Ent::Player => self.push_against_player(m),
-            }
+            self.push_against_other_players(m, &others);
+            self.push_carts(m, &carts);
         }
-        self.push_carts(m, carts);
+        carts.clear();
+        self.mobs.push_slots = carts;
     }
 
     /// The mobs that `m` (box `bb`) pushes, appended to `contacts` with their slot in the order
@@ -1647,11 +1676,10 @@ impl Server {
         }
     }
 
-    /// Minecarts touched (slots of the minecart list): always pushable, the one the mob rides
-    /// included (only the minecart's own push skips its passenger); counted for the cramming like
-    /// the game.
-    fn carts_touching(&self, bb: &rc_physics::Aabb, team: PushTeamFilter) -> Vec<usize> {
-        let mut carts = Vec::new();
+    /// Minecarts touched, appended to `carts` (slots of the minecart list): always pushable, the
+    /// one the mob rides included (only the minecart's own push skips its passenger); counted for
+    /// the cramming like the game.
+    fn carts_touching(&self, bb: &rc_physics::Aabb, team: PushTeamFilter, carts: &mut Vec<usize>) {
         for (i, c) in self.carts.list.iter().enumerate() {
             if let Some(c) = c
                 && !c.removed
@@ -1661,17 +1689,46 @@ impl Server {
                 carts.push(i);
             }
         }
-        carts
     }
 
-    /// Does `m` (box `bb`) push the player?
+    /// Does `m` (box `bb`) push the player? Never one who stands in another world (a world ticked
+    /// without its player).
     fn mob_pushes_player(&self, m: &Mob, bb: &rc_physics::Aabb, team: PushTeamFilter) -> bool {
         self.game_mode != 3
             && !self.life.vit.dead
             && self.player_aabb().intersects(bb)
+            && self.player_stands_here()
             && super::surface::pushes_player(m)
             && !self.player_same_root(m)
             && self.push_team_allows(team, None)
+    }
+
+    /// The other players of the mob's world that `m` (box `bb`) pushes like the installed one:
+    /// their seats, and how many of them ride something. Nobody in singleplayer.
+    fn other_players_pushed(&self, m: &Mob, bb: &rc_physics::Aabb, team: PushTeamFilter) -> (OtherPlayerSeats, i32) {
+        let mut seats = OtherPlayerSeats::new();
+        let mut riders = 0;
+        if self.lan.is_none() || !super::surface::pushes_player(m) {
+            return (seats, riders);
+        }
+        for (seat, c) in self.kept_players() {
+            if c.game_mode != 3
+                && !c.vit.dead
+                && guest_box(c).intersects(bb)
+                && self.stands_here(&c.client_world)
+                && !self.rides_with(c.ride.vehicle, m)
+                && self.push_team_allows_player(team, &c.name)
+            {
+                seats.push(seat);
+                riders += i32::from(c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some());
+            }
+        }
+        (seats, riders)
+    }
+
+    /// Does the player riding mob `vehicle` (`None`: no mob) share its root vehicle with `m`?
+    fn rides_with(&self, vehicle: Option<i32>, m: &Mob) -> bool {
+        vehicle.is_some() && self.root_of(-1, vehicle) == self.root_of(m.id, m.mount.vehicle)
     }
 
     /// Crowding: past the cramming rule, one draw in four hurts the mob. The draw uses every
@@ -1725,9 +1782,41 @@ impl Server {
         }
     }
 
+    /// `m` touches the players of `seats`, each installed in turn for its push, then the one
+    /// installed before put back.
+    fn push_against_other_players(&mut self, m: &mut Mob, seats: &[Option<usize>]) {
+        if seats.is_empty() {
+            return;
+        }
+        let before = self.installed_seat();
+        for &seat in seats {
+            self.install_player_for_mob(m, seat);
+            if m.kind == Kind::Warden {
+                self.warden_pushed_by_other_player(m);
+            }
+            self.push_against_player(m);
+        }
+        self.install_player_for_mob(m, before);
+    }
+
+    /// The installed player, not the one warden `m` was ticking with, touches it: irritated by
+    /// them, it deals with them from now on. It holds its anger against one player at a time:
+    /// already suspecting another one, it only notices the touch.
+    fn warden_pushed_by_other_player(&mut self, m: &mut Mob) {
+        use super::recent::warden;
+        if m.rec.anger.suspects.iter().any(|s| s.0 == Ent::Player && s.1 != self.uuid) {
+            warden::on_push_at(self, m, None, Some(self.pos));
+            return;
+        }
+        warden::on_push(self, m, Ent::Player);
+        if m.rec.anger.suspects.iter().any(|s| s.0 == Ent::Player) {
+            self.bind_mob_to_installed_player(m);
+        }
+    }
+
     /// Push between `m` and the minecarts of slots `carts`.
-    fn push_carts(&mut self, m: &mut Mob, carts: Vec<usize>) {
-        for i in carts {
+    fn push_carts(&mut self, m: &mut Mob, carts: &[usize]) {
+        for &i in carts {
             let Some(mut c) = self.carts.list[i].take() else { continue };
             if m.kind == Kind::Warden {
                 // Touch cooldown and disturbance; a minecart is never a target (no anger).
@@ -1777,7 +1866,8 @@ impl Server {
         let pb = self.player_aabb();
         let ppos = self.pos;
         let team = self.push_team(None);
-        let mut idx = Vec::new();
+        // Slots of the mobs touched, in the buffer kept by `Mobs`.
+        let mut touched = std::mem::take(&mut self.mobs.push_slots);
         for (i, o) in self.mobs.list.slots().iter().enumerate() {
             if let Some(o) = o
                 && o.alive()
@@ -1786,10 +1876,10 @@ impl Server {
                 && !self.player_same_root(o)
                 && self.push_team_allows(team, Some(o.uuid))
             {
-                idx.push(i);
+                touched.push(i);
             }
         }
-        for i in idx {
+        for i in touched.drain(..) {
             let Some(mut o) = self.mobs.list.take(i) else { continue };
             if let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
                 && self.mob_pushable(&o)
@@ -1800,13 +1890,13 @@ impl Server {
             }
             self.mobs.list.put(i, o);
         }
+        self.mobs.push_slots = touched;
     }
 
-    /// The installed player's pose ([`PlayerPose::resolve`]): the one asked for now, with the room
-    /// measured at its last tick. On the server side, death does not change the pose (the dead
-    /// player keeps theirs).
+    /// The installed player's pose ([`PoseRoom::last`]), the one its boxes and its eyes follow. On
+    /// the server side, death does not change the pose (the dead player keeps theirs).
     pub(crate) fn player_pose(&self) -> PlayerPose {
-        PlayerPose::resolve(self.pose_wish(), self.life.vit.pose_room)
+        self.life.vit.pose_room.last
     }
 
     /// What decides the installed player's pose.

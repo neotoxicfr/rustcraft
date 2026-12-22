@@ -69,10 +69,12 @@ fn host_and_guest_see_each_other() {
     assert_eq!(about(&host_waypoints(&t), guest_uuid(&t)), vec![(WaypointOp::Track, block(guest_pos))], "host sees the guest");
 
     t.s.sneaking = true;
+    t.s.update_player_pose();
     assert_eq!(t.s.player_attribute(crate::waypoints::TRANSMIT_RANGE), 0.0, "crouching hides");
     t.s.waypoints_sync();
     assert_eq!(about(&guest_waypoints(&t, &g.from), host), vec![(WaypointOp::Untrack, WaypointPos::Empty)]);
     t.s.sneaking = false;
+    t.s.update_player_pose();
     t.s.waypoints_sync();
     assert_eq!(about(&guest_waypoints(&t, &g.from), host), vec![(WaypointOp::Track, block(t.s.pos))], "standing up shows again");
 
@@ -268,14 +270,17 @@ fn short_hex_colour_doubles_each_digit() {
 #[test]
 fn only_the_crouching_pose_hides() {
     let mut t = open("waypoint-crouch-pose");
-    let range = |t: &T| t.s.player_attribute(crate::waypoints::TRANSMIT_RANGE);
+    let range = |t: &mut T| {
+        t.s.update_player_pose();
+        t.s.player_attribute(crate::waypoints::TRANSMIT_RANGE)
+    };
     t.s.sneaking = true;
-    assert_eq!(range(&t), 0.0, "crouching");
+    assert_eq!(range(&mut t), 0.0, "crouching");
     t.s.flying = true;
-    assert!(range(&t) > 0.0, "shift held while flying");
+    assert!(range(&mut t) > 0.0, "shift held while flying");
     t.s.flying = false;
     t.s.proj_player.spin = 10;
-    assert!(range(&t) > 0.0, "shift held while spinning");
+    assert!(range(&mut t) > 0.0, "shift held while spinning");
 }
 
 /// `RUSTCRAFT_OPT_WAYPOINT_GUEST_VIEW_FROM_TICK`: over 30 real ticks (world tick then the

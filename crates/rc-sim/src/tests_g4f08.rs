@@ -259,6 +259,46 @@ fn sulfur_cube_explosion_contact_and_priming() {
     finish(p, dir);
 }
 
+/// A primed sulfur cube is invulnerable for good, saved with the world like any invulnerable mob:
+/// read back it still refuses a hit, a hit that its block absorbs still throws it, and the spear
+/// still reaches it. A saved fuse alone protects nothing. Priming is announced (`prime_fuse`).
+/// Before: the reloaded cube could be killed before its explosion.
+#[test]
+fn a_primed_sulfur_cube_stays_invulnerable_once_reloaded() {
+    const BODY: usize = 6; // body slot of the equipment
+    let (mut p, dir) = open("sulfur-reload");
+    cmd(&mut p, "summon minecraft:sulfur_cube 40.5 -60 0.5 {PersistenceRequired:1b}");
+    let (i, mut m) = take(&mut p, Kind::SulfurCube, 40.5);
+    m.equipment[BODY] = stack("minecraft:tnt", 1);
+    put(&mut p, i, m);
+    game_ticks(&mut p, 1);
+    let (_, mut m) = take(&mut p, Kind::SulfurCube, 40.5);
+    p.s.mobs.rec.vib.log.clear();
+    assert!(!p.s.mob_hurt(&mut m, "minecraft:on_fire", 1.0, None, None), "primed, not hurt");
+    assert!(m.is_primed(), "not primed by the fire");
+    assert!(p.s.mobs.rec.vib.log.iter().any(|e| e.0 == "minecraft:prime_fuse"), "priming not announced");
+    let saved = m.save();
+    let reloaded = |p: &mut Probe, saved: &rc_proto::nbt::Nbt| {
+        let mut m = p.s.new_mob(Kind::SulfurCube, [40.5, -60.0, 0.5], 0.0);
+        m.load(saved);
+        m
+    };
+    let mut back = reloaded(&mut p, &saved);
+    assert!(back.is_primed(), "fuse not saved");
+    let health = back.health;
+    assert!(!p.s.mob_hurt(&mut back, "minecraft:magic", 4.0, None, None), "hurt once reloaded");
+    assert_eq!(back.health, health);
+    let before = back.vel;
+    assert!(p.s.mob_hurt(&mut back, "minecraft:mob_attack", 4.0, None, Some([39.5, -60.0, 0.5])), "hit refused");
+    assert!(back.vel != before && back.health == health, "thrown, not hurt");
+    assert!(p.s.spear_can_hit_mob(&back), "out of reach of the spear");
+    let mut unprotected = saved;
+    crate::nbtio::set(&mut unprotected, "Invulnerable", rc_proto::nbt::Nbt::Byte(0));
+    let mut m = reloaded(&mut p, &unprotected);
+    assert!(p.s.mob_hurt(&mut m, "minecraft:magic", 4.0, None, None), "protected by its fuse alone");
+    finish(p, dir);
+}
+
 /// The creaking's landed hit plays its attack sound. Before: silent.
 #[test]
 fn creaking_hit_plays_its_attack_sound() {

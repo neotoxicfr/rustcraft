@@ -238,6 +238,9 @@ pub struct Mobs {
     /// Buffer of the entities one mob pushes (`mob_push_entities`), kept between mobs for its
     /// capacity; always empty outside that call.
     pub(crate) push_contacts: Vec<body::PushContact>,
+    /// Buffer of the slots one push touches in a list (the minecarts pushed by a mob, the mobs
+    /// pushed by the player), kept for its capacity; always empty outside a push.
+    pub(crate) push_slots: Vec<usize>,
     /// Kept answers of "does the player hold this food?" for the current tick (tempted animals).
     pub(crate) held_food: std::cell::RefCell<goals::HeldFoodMemo>,
 }
@@ -287,6 +290,7 @@ impl Default for Mobs {
             inside: Default::default(),
             census: None,
             push_contacts: Vec::new(),
+            push_slots: Vec::new(),
             held_food: Default::default(),
         }
     }
