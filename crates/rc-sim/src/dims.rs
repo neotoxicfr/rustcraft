@@ -238,6 +238,8 @@ pub(crate) struct PortalTickets {
     list: Vec<PortalTicket>,
     /// Game time of the last purge: a world purges once per tick.
     purged: Option<i64>,
+    /// The world's `chunk_tickets.dat` holds some, to be rewritten even once none is left.
+    on_disk: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -301,6 +303,27 @@ impl PortalTickets {
     /// Chunks of the applied tickets.
     pub(crate) fn live_chunks(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.list.iter().filter(|t| t.live).map(|t| t.chunk)
+    }
+}
+
+/// Portal tickets kept with the world.
+impl PortalTickets {
+    /// The tickets of a saved world (chunk, purges left), applied before its first tick.
+    pub(crate) fn from_saved(saved: Vec<((i32, i32), i32)>) -> PortalTickets {
+        let list: Vec<_> = saved.into_iter().map(|(chunk, left)| PortalTicket { chunk, left, live: true }).collect();
+        PortalTickets { on_disk: !list.is_empty(), list, purged: None }
+    }
+
+    /// Chunk and purges left of each ticket.
+    pub(crate) fn to_save(&self) -> impl Iterator<Item = ((i32, i32), i32)> + '_ {
+        self.list.iter().map(|t| (t.chunk, t.left))
+    }
+
+    /// At a save: whether the file must be written for them (they count down at every tick; once
+    /// gone, they leave the file).
+    pub(crate) fn take_unsaved(&mut self) -> bool {
+        let holds_some = !self.list.is_empty();
+        std::mem::replace(&mut self.on_disk, holds_some) || holds_some
     }
 }
 
@@ -686,6 +709,7 @@ impl Server {
         let height = self.wgs.height(&self.data, &self.life.pack, name);
         let dim = Dimension::new(&self.world, name, height);
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
+        let portal_tickets = crate::commands::cmds_world::read_portal_tickets(&dim.dir);
         World {
             forced,
             forced_dirty: false,
@@ -707,7 +731,7 @@ impl Server {
             pending_light_updates: Vec::new(),
             relight: Vec::new(),
             relight_sky: Vec::new(),
-            portal_tickets: PortalTickets::default(),
+            portal_tickets,
             dim,
             proj: Box::default(),
             carts: Box::default(),
@@ -1302,6 +1326,22 @@ impl Server {
             s.portal_tickets.place(chunk);
             s.ensure_loaded(&around);
         });
+    }
+
+    /// Loads what the portal tickets saved with the active world keep loaded, read or generated.
+    pub(crate) fn load_portal_ticket_chunks(&mut self) {
+        let r = PORTAL_TICKET_LOADED_RADIUS;
+        let mut around: Vec<(i32, i32)> = self
+            .portal_tickets
+            .live_chunks()
+            .flat_map(|(x, z)| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (x + dx, z + dz))))
+            .collect();
+        if around.is_empty() {
+            return;
+        }
+        around.sort_unstable();
+        around.dedup();
+        self.ensure_loaded(&around);
     }
 
     /// Height and flags of the active dimension type (`login`/`respawn` packets). The shading is

@@ -1137,11 +1137,12 @@ impl Server {
         }
     }
 
-    /// Forced chunks of the active world, written to its own folder when they changed (each
-    /// parked world writes its own from `save_parked`).
+    /// Forced chunks and portal tickets of the active world, written to its own folder when they
+    /// changed (each parked world writes its own from `save_parked`).
     pub(crate) fn forced_save_jobs(&mut self, jobs: &mut Vec<crate::save::Job>) {
-        if std::mem::take(&mut self.cmd.forced_dirty) {
-            jobs.push(cmds_world::forced_job(&self.dim.dir, &self.cmd.forced));
+        let portal = self.portal_tickets.take_unsaved();
+        if std::mem::take(&mut self.cmd.forced_dirty) || portal {
+            jobs.push(cmds_world::tickets_job(&self.dim.dir, &self.cmd.forced, &self.portal_tickets));
         }
     }
 

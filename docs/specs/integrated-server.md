@@ -381,8 +381,9 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   entity arrives in through a portal and lasts 300 ticks of its world after its last renewal; at
   its own chunk it has level 30 (full level 33 − radius 3): entities tick one chunk around,
   blocks two around, chunks stay loaded three around (loaded at the arrival). Each dimension
-  keeps its own forced chunks (`forceload`, saved in its folder's `chunk_tickets.dat`), portal
-  tickets and border.
+  keeps its own forced chunks (`forceload`), portal tickets and border; the first two are saved in
+  its folder's `chunk_tickets.dat`. On opening, a portal ticket goes on with the time it had left:
+  its dimension is opened and the chunks around it are loaded.
 - `execute` across worlds (`commands/entity_worlds.rs`): every entity argument of a step or of a
   final condition is searched like the game's: a selector limited to one world (`distance`,
   `x`…`dz`) in the source's world (players: only those standing there), `@s` where its entity
@@ -427,9 +428,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   anchor: glowstone charge, one charge consumed per respawn. Bed outside the overworld and
   anchor outside the Nether: explosion of power 5 with fire (`bad_respawn_point`).
 - Known differences: no `poi/` files written (the official server rebuilds them from the
-  blocks); gateway without age or periodic radius; explosions without loot; portal tickets not
-  saved with the world (the game keeps them across a reload); the client's loading screen on
-  `respawn` not displayed.
+  blocks); gateway without age or periodic radius; explosions without loot; the client's loading
+  screen on `respawn` not displayed.
 - Forced chunks (`forceload`): `forceload add` loads each forced chunk with every chunk within two
   of it (read or generated), like the game's forced ticket, so it ticks wherever the player stands.
   The command ends once the forced chunks themselves are there: the next command of the same

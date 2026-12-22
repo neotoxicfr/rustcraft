@@ -586,7 +586,7 @@ impl Server {
             maps: Box::default(), // S8
             peer,
             wgs,
-            portal_tickets: Default::default(),
+            portal_tickets: crate::commands::cmds_world::read_portal_tickets(&dim.dir),
             world,
             lock: Some(lock),
             time: level.time,

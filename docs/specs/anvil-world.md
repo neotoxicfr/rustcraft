@@ -365,7 +365,9 @@ file) by the game; Rust singleplayer still uses the safe replacement (§ 8.2) wi
 ### 6.2 Per dimension (`dimensions/…/data/minecraft/`)
 - `world_border.dat`: `center_x`, `center_z`, `size`, `lerp_target`, `lerp_time`, `safe_zone`,
   `damage_per_block`, `warning_blocks`, `warning_time`.
-- `chunk_tickets.dat`: persistent tickets (`/forceload`) `{ chunk_pos: int[2], level, type }`.
+- `chunk_tickets.dat`: persistent tickets `{ chunk_pos: int[2], level, type, ticks_left }`:
+  `minecraft:forced` (`/forceload`, level 31) and `minecraft:portal` (level 30, up to 300 ticks);
+  `ticks_left` (long) is left out at 0. Rewritten whole from memory.
 - `raids.dat`: `tick`, `next_id`, raids in progress.
 - `ender_dragon_fight.dat` (End).
 All kept as is at milestone 1, except `world_border` (read to send it to the client).
