@@ -288,7 +288,9 @@ impl App {
     /// (which has no physics).
     pub(crate) fn push_tracked_by_lid(&mut self, lid: &entity_motion::LidPush) {
         let touches = |id: i32, e: &crate::entities::Entity, b: &Aabb| {
-            lid.area.intersects(b) && lid.vehicle != Some(id) && !matches!(e.kind.as_str(), "shulker" | "shulker_bullet")
+            lid.area.intersects(b)
+                && lid.vehicle != Some(id)
+                && !matches!(e.kind.as_str(), "shulker" | "shulker_bullet")
         };
         self.move_tracked(touches, None, 0, |target| target.shove(lid.by));
     }

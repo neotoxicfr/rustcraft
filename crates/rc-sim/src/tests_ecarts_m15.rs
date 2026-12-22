@@ -143,7 +143,11 @@ fn shulker_snaps_to_the_grid_and_resets_when_riding() {
     cmd(&mut p, "ride @e[type=minecraft:shulker,limit=1] dismount");
     let s = the(&p, Kind::Shulker);
     assert_eq!(s.body_yaw, 0.0, "body turned back");
-    assert_eq!([s.pos()[0].fract().abs(), s.pos()[1].fract(), s.pos()[2].fract().abs()], [0.5, 0.0, 0.5], "on the grid");
+    assert_eq!(
+        [s.pos()[0].fract().abs(), s.pos()[1].fract(), s.pos()[2].fract().abs()],
+        [0.5, 0.0, 0.5],
+        "on the grid"
+    );
     finish(p, dir);
 }
 
@@ -386,10 +390,8 @@ fn fortress_wing_far_from_its_unloaded_start() {
     let start_chunk = (30, 0);
     p.s.load_now(&[start_chunk]);
     let piece = Nbt::Compound(vec![("BB".into(), Nbt::IntArray(vec![100, -62, -10, 480, 80, 10]))]);
-    let start = Nbt::Compound(vec![
-        ("id".into(), Nbt::String(fortress.into())),
-        ("Children".into(), Nbt::List(vec![piece])),
-    ]);
+    let start =
+        Nbt::Compound(vec![("id".into(), Nbt::String(fortress.into())), ("Children".into(), Nbt::List(vec![piece]))]);
     let refs = Nbt::Compound(vec![(fortress.into(), Nbt::LongArray(vec![30]))]);
     for (at, key, value) in
         [(start_chunk, "starts", Nbt::Compound(vec![(fortress.into(), start)])), ((9, 0), "References", refs)]
