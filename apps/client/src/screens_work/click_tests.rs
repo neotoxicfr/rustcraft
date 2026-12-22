@@ -122,6 +122,95 @@ fn stonecutter_cells_answer_once() {
     assert_eq!(stonecutter_cell(&w, 0, 100, 50, (0.0, 0.0)), None);
 }
 
+/// Screen `s` open in an inventory, its corner at (100, 50).
+fn open(s: Sp) -> PlayerInventory {
+    let mut inv = PlayerInventory::default();
+    inv.open(1, Kind::Special(s), None);
+    inv
+}
+
+const CORNER: (i32, i32) = (100, 50);
+
+fn at(x: i32, y: i32) -> (f32, f32) {
+    ((CORNER.0 + x) as f32, (CORNER.1 + y) as f32)
+}
+
+/// Stonecutter: any mouse button chooses the recipe at once and empties the result; the second click
+/// on it sends nothing. A cell past the list is sent but chooses nothing.
+#[test]
+fn stonecutter_chooses_with_any_button_once() {
+    for b in 0..3 {
+        let mut inv = open(Sp::Stonecutter);
+        let c = inv.container.as_mut().expect("stonecutter");
+        c.props[0] = -1;
+        c.slots[1] = Some(stack(1, 1));
+        c.extra.work.recipes = vec![None; 3];
+        let sound = Some("minecraft:ui.stonecutter.select_recipe");
+        let second = at(52 + 16 + 1, 14 + 1);
+        assert_eq!(press_at(c, Sp::Stonecutter, CORNER, second, b), Pressed::Button(1, sound), "button {b}");
+        assert_eq!((c.props[0], c.slots[1].clone()), (1, None), "chosen without waiting for the server");
+        assert_eq!(press_at(c, Sp::Stonecutter, CORNER, second, b), Pressed::Nothing, "sent once");
+        c.slots[1] = Some(stack(1, 1));
+        let past = at(52 + 1, 14 + 18 + 1);
+        assert_eq!(press_at(c, Sp::Stonecutter, CORNER, past, b), Pressed::Button(4, sound));
+        assert_eq!((c.props[0], c.slots[1].clone()), (1, Some(stack(1, 1))));
+    }
+}
+
+/// Loom: any mouse button chooses the pattern at once; nothing while no pattern is offered.
+#[test]
+fn loom_chooses_with_any_button() {
+    for b in 0..3 {
+        let mut inv = open(Sp::Loom);
+        let c = inv.container.as_mut().expect("loom");
+        c.props[0] = -1;
+        c.extra.work.patterns = vec![0, 1, 2];
+        let third = at(60 + 14 * 2 + 1, 13 + 1);
+        assert_eq!(press_at(c, Sp::Loom, CORNER, third, b), Pressed::Nothing, "no pattern shown");
+        c.extra.work.show_patterns = true;
+        let sent = Pressed::Button(2, Some("minecraft:ui.loom.select_pattern"));
+        assert_eq!(press_at(c, Sp::Loom, CORNER, third, b), sent, "button {b}");
+        assert_eq!(c.props[0], 2, "chosen without waiting for the server");
+        assert_eq!(press_at(c, Sp::Loom, CORNER, third, b), sent, "the loom sends every click");
+    }
+}
+
+/// Enchanting table: any mouse button on an available line enchants, without a sound of the client.
+#[test]
+fn enchanting_lines_answer_to_any_button() {
+    for b in 0..3 {
+        let mut inv = open(Sp::Enchant);
+        let c = inv.container.as_mut().expect("table");
+        c.props[..3].copy_from_slice(&[1, 5, 30]);
+        (c.slots[0], c.slots[1]) = (Some(stack(1, 1)), Some(stack(2, 3)));
+        c.extra.work.level = 10;
+        let line = |i: i32| at(61, 14 + 19 * i + 1);
+        assert_eq!(press_at(c, Sp::Enchant, CORNER, line(1), b), Pressed::Button(1, None), "button {b}");
+        assert_eq!(press_at(c, Sp::Enchant, CORNER, line(2), b), Pressed::Nothing, "not enough levels");
+    }
+}
+
+/// Beacon: the left click alone gives a button the focus; it is then activated again (Enter, Space)
+/// as long as it is active, the mouse being elsewhere.
+#[test]
+fn the_beacon_button_clicked_last_is_activated_again() {
+    let mut inv = open(Sp::Beacon);
+    let c = inv.container.as_mut().expect("beacon");
+    c.extra.work.effects = ["speed", "haste"].map(|e| format!("minecraft:{e}")).to_vec();
+    c.props[0] = 1;
+    let places: Vec<_> = beacon_buttons(&c.extra.work, 0, 0).take(2).map(|b| at(b.x + 11, b.y + 11)).collect();
+    assert_eq!(beacon_activate(c), None, "no focus");
+    for b in [1, 2] {
+        assert_eq!(press_at(c, Sp::Beacon, CORNER, places[1], b), Pressed::Nothing, "button {b}");
+    }
+    assert_eq!(press_at(c, Sp::Beacon, CORNER, places[1], 0), Pressed::BeaconFocus);
+    assert_eq!((beacon_activate(c), c.extra.work.primary), (Some(1), Some(1)));
+    c.extra.work.primary = Some(0);
+    assert_eq!((beacon_activate(c), c.extra.work.primary), (Some(1), Some(1)), "again without the mouse");
+    c.props[0] = 0;
+    assert_eq!(beacon_activate(c), None, "no longer active");
+}
+
 /// Beacon: only the active buttons take the click; confirm needs a payment and an effect.
 #[test]
 fn beacon_buttons_take_the_click_when_active() {

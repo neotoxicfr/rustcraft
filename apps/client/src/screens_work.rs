@@ -1301,6 +1301,77 @@ fn see_inputs(seen: &mut Vec<Option<ItemStack>>, slots: &[Option<ItemStack>]) ->
     changes
 }
 
+/// What a press on a work screen does.
+#[derive(Debug, PartialEq, Eq)]
+enum Pressed {
+    /// Nothing there: the press goes on to the slots.
+    Nothing,
+    /// This button of the menu goes to the server, after this sound.
+    Button(i32, Option<&'static str>),
+    /// The beacon button that has just taken the focus is activated.
+    BeaconFocus,
+}
+
+/// Press of the mouse button `b` at `m` on the screen `s` whose corner is `(gx, gy)`, its local
+/// effects applied. Cells, enchanting lines and bars answer to every mouse button, the beacon to the
+/// left one; a grabbed bar lets the press go on to the slots (nothing underneath).
+fn press_at(c: &mut Container, s: Sp, (gx, gy): (i32, i32), m: (f32, f32), b: u8) -> Pressed {
+    let w = &mut c.extra.work;
+    match s {
+        Sp::Stonecutter => {
+            if let Some(i) = stonecutter_cell(w, c.props[0], gx, gy, m) {
+                // Chosen at once, without waiting for the server, which alone knows the result.
+                if (i as usize) < w.recipes.len() {
+                    c.props[0] = i;
+                    c.slots[1] = None;
+                }
+                return Pressed::Button(i, Some("minecraft:ui.stonecutter.select_recipe"));
+            }
+            w.dragging |= !w.recipes.is_empty() && inside(Some(m), gx + 119, gy + 9, 12, 54);
+        }
+        Sp::Loom if w.show_patterns => {
+            if let Some(i) = pattern_at(w, gx, gy, m) {
+                c.props[0] = i as i32;
+                return Pressed::Button(i as i32, Some("minecraft:ui.loom.select_pattern"));
+            }
+            w.dragging |= inside(Some(m), gx + 119, gy + 9, 12, 56);
+        }
+        Sp::Enchant => {
+            let line = (0..3).find(|&i| inside(Some(m), gx + 60, gy + 14 + 19 * i, 108, 19));
+            if let Some(i) = line.filter(|&i| enchant_available(c, i as usize)) {
+                return Pressed::Button(i, None);
+            }
+        }
+        Sp::Beacon if b == 0 => {
+            if let Some(i) = beacon_button_at(c, gx, gy, m) {
+                c.extra.work.beacon_focus = Some(i);
+                return Pressed::BeaconFocus;
+            }
+        }
+        _ => {}
+    }
+    Pressed::Nothing
+}
+
+/// The beacon button that has the focus, its choice of effects made; `None` if there is none or if
+/// it is no longer active.
+fn beacon_activate(c: &mut Container) -> Option<usize> {
+    let i = c.extra.work.beacon_focus.filter(|&i| beacon_active(c, i))?;
+    let w = &mut c.extra.work;
+    let chosen = beacon_buttons(w, 0, 0).nth(i).map(|b| (b.primary, b.effect));
+    if let Some((primary, effect)) = chosen {
+        if !primary {
+            w.secondary = effect;
+        } else if w.primary != effect {
+            w.primary = effect;
+            if w.secondary != w.primary {
+                w.secondary = None;
+            }
+        }
+    }
+    Some(i)
+}
+
 impl crate::App {
     fn work_origin(&self, s: Sp) -> Option<(i32, i32)> {
         let r = self.renderer.as_ref()?;
@@ -1317,77 +1388,27 @@ impl crate::App {
     }
 
     pub(crate) fn work_press(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
-        let Some((gx, gy)) = self.work_origin(s) else { return false };
+        let Some(corner) = self.work_origin(s) else { return false };
         let Some(c) = &mut self.inventory.container else { return false };
-        // Cells, enchanting lines and bars answer to every mouse button; a grabbed bar lets the
-        // press go on to the slots (nothing underneath).
-        match s {
-            Sp::Stonecutter => {
-                let w = &mut c.extra.work;
-                if let Some(i) = stonecutter_cell(w, c.props[0], gx, gy, m) {
-                    // Chosen at once, without waiting for the server, which alone knows the result.
-                    if (i as usize) < w.recipes.len() {
-                        c.props[0] = i;
-                        c.slots[1] = None;
-                    }
-                    self.play_ui("minecraft:ui.stonecutter.select_recipe", 1.0);
-                    self.send_button(i);
-                    return true;
+        match press_at(c, s, corner, m, b) {
+            Pressed::Nothing => false,
+            Pressed::Button(i, sound) => {
+                if let Some(sound) = sound {
+                    self.play_ui(sound, 1.0);
                 }
-                w.dragging |= !w.recipes.is_empty() && inside(Some(m), gx + 119, gy + 9, 12, 54);
-                false
-            }
-            Sp::Loom => {
-                let w = &mut c.extra.work;
-                if !w.show_patterns {
-                    return false;
-                }
-                if let Some(i) = pattern_at(w, gx, gy, m) {
-                    c.props[0] = i as i32;
-                    self.play_ui("minecraft:ui.loom.select_pattern", 1.0);
-                    self.send_button(i as i32);
-                    return true;
-                }
-                w.dragging |= inside(Some(m), gx + 119, gy + 9, 12, 56);
-                false
-            }
-            Sp::Enchant => {
-                let line = (0..3).find(|&i| inside(Some(m), gx + 60, gy + 14 + 19 * i, 108, 19));
-                let Some(i) = line.filter(|&i| enchant_available(c, i as usize)) else { return false };
                 self.send_button(i);
                 true
             }
-            Sp::Beacon if b == 0 => self.beacon_press(gx, gy, m),
-            _ => false,
+            Pressed::BeaconFocus => self.beacon_button(),
         }
-    }
-
-    /// A left click on an active button of the beacon gives it the focus and activates it.
-    fn beacon_press(&mut self, gx: i32, gy: i32, m: (f32, f32)) -> bool {
-        let Some(c) = &mut self.inventory.container else { return false };
-        let Some(i) = beacon_button_at(c, gx, gy, m) else { return false };
-        c.extra.work.beacon_focus = Some(i);
-        self.beacon_button()
     }
 
     /// The beacon button that has the focus is activated (click, then Enter or Space); false if there
     /// is none or if it is no longer active.
     pub(crate) fn beacon_button(&mut self) -> bool {
         let Some(c) = &mut self.inventory.container else { return false };
-        let Some(i) = c.extra.work.beacon_focus.filter(|&i| beacon_active(c, i)) else { return false };
-        let w = &mut c.extra.work;
-        let chosen = beacon_buttons(w, 0, 0).nth(i).map(|b| (b.primary, b.effect));
-        if let Some((primary, effect)) = chosen {
-            if !primary {
-                w.secondary = effect;
-            } else if w.primary != effect {
-                w.primary = effect;
-                if w.secondary != w.primary {
-                    w.secondary = None;
-                }
-            }
-        }
-        let (p, s) = (w.primary, w.secondary);
+        let Some(i) = beacon_activate(c) else { return false };
+        let (p, s) = (c.extra.work.primary, c.extra.work.secondary);
         self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
         if i == BEACON_CONFIRM {
             let link = &self.session.link;

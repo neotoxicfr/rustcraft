@@ -362,6 +362,35 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
     }
 }
 
+/// Press of the mouse button `b` at `m` on the trading screen whose corner is `(gx, gy)`: true if it
+/// is on an offer button, which takes any button; the left one gives it the focus.
+fn press_at(t: &mut Trade, (gx, gy): (i32, i32), m: (f32, f32), b: u8) -> bool {
+    let n = t.offers.len();
+    // Scrollbar, whatever the button: held, the list follows the mouse once it moves (not at the
+    // press), and the press goes on to the slots (nothing underneath).
+    t.dragging |= n > 7
+        && m.0 > (gx + 94) as f32
+        && m.0 < (gx + 100) as f32
+        && m.1 > (gy + 18) as f32
+        && m.1 <= (gy + 158) as f32;
+    let over = |i: &usize| {
+        let (x, y, w, h) = offer_button(*i, gx, gy);
+        inside(Some(m), x, y, w, h)
+    };
+    let Some(i) = (0..7.min(n)).find(over) else { return false };
+    if b == 0 {
+        t.focused = Some(i);
+    }
+    true
+}
+
+/// Offer shown now by the button that has the focus; `None` without focus or once the button is
+/// gone (shorter list).
+fn focused_offer(t: &Trade) -> Option<usize> {
+    let n = t.offers.len();
+    t.focused.filter(|&i| i < n).map(|i| i + if n <= 7 { 0 } else { t.scroll })
+}
+
 impl crate::App {
     fn trade_origin(&self) -> Option<(i32, i32)> {
         let r = self.renderer.as_ref()?;
@@ -391,37 +420,20 @@ impl crate::App {
     }
 
     pub(crate) fn trade_press(&mut self, m: (f32, f32), b: u8) -> bool {
-        let Some((gx, gy)) = self.trade_origin() else { return false };
+        let Some(corner) = self.trade_origin() else { return false };
         let Some(c) = &mut self.inventory.container else { return false };
-        let t = &mut c.extra.trade;
-        let n = t.offers.len();
-        // Scrollbar, whatever the button: held, the list follows the mouse once it moves (not at
-        // the press), and the press goes on to the slots (nothing underneath).
-        t.dragging |= n > 7
-            && m.0 > (gx + 94) as f32
-            && m.0 < (gx + 100) as f32
-            && m.1 > (gy + 18) as f32
-            && m.1 <= (gy + 158) as f32;
-        let over = |i: &usize| {
-            let (x, y, w, h) = offer_button(*i, gx, gy);
-            inside(Some(m), x, y, w, h)
-        };
-        let Some(i) = (0..7.min(n)).find(over) else { return false };
-        if b == 0 {
-            t.focused = Some(i);
+        let on_offer = press_at(&mut c.extra.trade, corner, m, b);
+        if on_offer && b == 0 {
             self.trade_button();
         }
-        true
+        on_offer
     }
 
     /// The offer button that has the focus is activated: by the click that gave it the focus, then by
     /// Enter or Space. False if there is none.
     pub(crate) fn trade_button(&mut self) -> bool {
         let Some(c) = &self.inventory.container else { return false };
-        let t = &c.extra.trade;
-        let n = t.offers.len();
-        let Some(i) = t.focused.filter(|&i| i < n) else { return false };
-        let index = i + if n <= 7 { 0 } else { t.scroll };
+        let Some(index) = focused_offer(&c.extra.trade) else { return false };
         self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
         self.trade_select(index);
         true
@@ -658,6 +670,29 @@ mod tests {
         let over = |x, y| over_sold_out_arrow(0, 0, (x, y));
         assert!(over(185.0, 34.0) && over(208.9, 56.9));
         assert!(!over(184.9, 34.0) && !over(185.0, 33.9) && !over(209.0, 40.0) && !over(190.0, 57.0));
+    }
+
+    /// The button clicked last is activated again by Enter or Space: it shows another offer once the
+    /// list has scrolled, and none once the list is shorter. Every mouse button is taken by an offer,
+    /// the left one alone gives the focus.
+    #[test]
+    fn the_focused_button_follows_the_offer_it_shows() {
+        let mut t = Trade { offers: vec![offer(st(1, 3), None, 9); 9], ..Default::default() };
+        let third = (110.0, 50.0 + 18.0 + 45.0);
+        for b in [1, 2] {
+            assert!(press_at(&mut t, (100, 50), third, b), "button {b} goes no further");
+            assert_eq!(focused_offer(&t), None);
+        }
+        assert!(press_at(&mut t, (100, 50), third, 0));
+        assert_eq!(focused_offer(&t), Some(2));
+        t.scroll = 2;
+        assert_eq!(focused_offer(&t), Some(4));
+        assert!(!press_at(&mut t, (100, 50), (100.0 + 120.0, 60.0), 0), "beside the offers");
+        assert_eq!(focused_offer(&t), Some(4), "the focus stays");
+        t.offers.truncate(5);
+        assert_eq!(focused_offer(&t), Some(2), "whole list shown: no scroll");
+        t.offers.truncate(2);
+        assert_eq!(focused_offer(&t), None, "button gone");
     }
 
     #[test]
