@@ -178,9 +178,16 @@ fn entity_chunks_saved_from_lent_compounds() {
     assert_eq!(lent, cloned, "same entity chunks");
     let kept: usize = p.s.entities.values().map(Vec::len).sum();
     assert!(kept >= 25, "kept entities to lend: {kept}");
-    let bytes = |name: &str| lent.iter().filter(|c| c.2.windows(name.len()).any(|w| w == name.as_bytes())).count();
-    assert!(bytes("minecraft:item_frame") > 0 && bytes("minecraft:item") > 0, "saved with items and frames");
-    assert_eq!(bytes("minecraft:leash_knot"), 0, "lead knot never saved");
+    // Chunks holding the string `name`, with its NBT length before it: `minecraft:item` alone is
+    // also the start of `minecraft:item_frame`.
+    let chunks_with = |name: &str| {
+        let string = [&(name.len() as u16).to_be_bytes()[..], name.as_bytes()].concat();
+        lent.iter().filter(|c| c.2.windows(string.len()).any(|w| w == string)).count()
+    };
+    for saved in ["minecraft:item", "minecraft:experience_orb", "minecraft:item_frame", "minecraft:armor_stand"] {
+        assert!(chunks_with(saved) > 0, "no {saved} in the save");
+    }
+    assert_eq!(chunks_with("minecraft:leash_knot"), 0, "lead knot never saved");
     assert!(before.contains("leash_knot"), "lead knot kept in its list");
     finish(p, dir);
 }
