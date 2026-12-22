@@ -995,8 +995,12 @@ impl NormalNoise {
             .map_or(Some(1), Json::as_i32)
             .filter(|n| (1..=32).contains(n))
             .ok_or_else(|| bad("octave_count (integer from 1 to 32)"))?;
-        let base_amplitude =
-            j.get("base_amplitude").map_or(Some(1.0), Json::as_f64).ok_or_else(|| bad("base_amplitude"))?;
+        const LARGEST: f64 = 1_000_000.0;
+        let base_amplitude = j
+            .get("base_amplitude")
+            .map_or(Some(1.0), Json::as_f64)
+            .filter(|a| (f64::from(1.0e-5f32)..=LARGEST).contains(a))
+            .ok_or_else(|| bad("base_amplitude (from 0.00001 to 1000000)"))?;
         let normalize = match j.get("normalize") {
             None | Some(Json::Bool(true)) => Normalize::Enabled,
             Some(Json::Bool(false)) => Normalize::Disabled,
@@ -1009,7 +1013,10 @@ impl NormalNoise {
                 .as_array()
                 .ok_or_else(|| bad("amplitude_modifiers"))?
                 .iter()
-                .map(|v| v.as_f64().ok_or_else(|| bad("amplitude_modifiers")))
+                .map(|v| {
+                    let modifier = v.as_f64().filter(|a| (0.0..=LARGEST).contains(a));
+                    modifier.ok_or_else(|| bad("amplitude_modifiers (each from 0 to 1000000)"))
+                })
                 .collect::<Result<_, _>>()?,
         };
         if !modifiers.is_empty() && modifiers.len() != octave_count as usize {

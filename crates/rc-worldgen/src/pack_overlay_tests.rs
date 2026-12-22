@@ -131,3 +131,21 @@ fn settings_written_in_place_make_the_same_ground() {
     assert!(a.blocks == b.blocks, "another ground");
     assert!(a.biomes == b.biomes, "another biome");
 }
+
+/// A noise whose amplitudes leave the format's bounds is refused, the bounds themselves are not.
+#[test]
+fn noise_amplitudes_out_of_bounds_are_refused() {
+    let read = |fields: &str| {
+        let j = json::parse(&format!(r#"{{"base_octave": -3, {fields}}}"#)).unwrap();
+        crate::noise::NormalNoise::from_json(&j).is_ok()
+    };
+    for amplitude in ["1e6", "1.0", "0.0000100001"] {
+        assert!(read(&format!(r#""base_amplitude": {amplitude}"#)), "{amplitude} refused");
+    }
+    for amplitude in ["0", "-1", "1.1e6", "0.000009"] {
+        assert!(!read(&format!(r#""base_amplitude": {amplitude}"#)), "{amplitude} accepted");
+    }
+    for (modifiers, valid) in [("[0]", true), ("[1000000]", true), ("[-0.1]", false), ("[1000001]", false)] {
+        assert_eq!(read(&format!(r#""amplitude_modifiers": {modifiers}"#)), valid, "{modifiers}");
+    }
+}
