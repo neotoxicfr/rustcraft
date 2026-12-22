@@ -640,3 +640,40 @@ fn a_dragon_strafing_a_guest_gone_leaves_the_host_alone() {
     t.s.phase_tick(&mut m, &mut d);
     assert_eq!(d.phase, Phase::StrafePlayer, "the strafe of the host ended");
 }
+
+/// A witch four blocks from the guest, the host farther but within its range: its player search
+/// takes the nearest player, the guest. Fails on the code before (the witch only tried the host,
+/// whom it then chased).
+#[test]
+fn a_witch_takes_the_nearest_player_a_guest() {
+    let (mut t, _g) = host_and_guest("witch-guest", feet([-5, FLOOR + 1, -5]), feet([5, FLOOR + 1, 5]));
+    let w = spawn(&mut t, Kind::Witch, feet([5, FLOOR + 1, 1]));
+    let guest_id = guest(&t).player_id;
+    let found = ticks_until(&mut t, 400, |_| {}, |t| t.s.mob_ref(w).is_some_and(|m| m.target.is_some()));
+    assert!(found.is_some(), "the witch never took a target");
+    assert_eq!(mob(&t, w).target, Some(Ent::Player));
+    assert_eq!(mob(&t, w).bound_player(), Some(guest_id), "the witch picked the guest, the nearer player");
+}
+
+/// An evoker (without AI, so it keeps its target) fighting the guest; its vex next to the host
+/// copies the evoker's target: the guest, the vex bound like its owner. Fails on the code before
+/// (the vex took "the player" unbound: the host it ticked with).
+#[test]
+fn a_vex_copies_its_evokers_guest_target() {
+    let (mut t, _g) = host_and_guest("vex-guest", feet([-2, FLOOR + 1, 0]), feet([5, FLOOR + 1, 5]));
+    let e = spawn(&mut t, Kind::Evoker, feet([4, FLOOR + 1, 4]));
+    let guest_id = guest(&t).player_id;
+    let evoker_uuid = mob(&t, e).uuid;
+    let ev = mob_mut(&mut t, e);
+    ev.no_ai = true;
+    ev.bind_to_player(guest_id);
+    ev.target = Some(Ent::Player);
+    let v = spawn(&mut t, Kind::Vex, feet([-1, FLOOR + 2, 0]));
+    let vex = mob_mut(&mut t, v);
+    vex.ill.owner = Some(evoker_uuid);
+    vex.ill.owner_id = Some(e);
+    let found = ticks_until(&mut t, 100, |_| {}, |t| t.s.mob_ref(v).is_some_and(|m| m.target.is_some()));
+    assert!(found.is_some(), "the vex never took a target");
+    assert_eq!(mob(&t, v).target, Some(Ent::Player));
+    assert_eq!(mob(&t, v).bound_player(), Some(guest_id), "the vex fights its evoker's guest");
+}

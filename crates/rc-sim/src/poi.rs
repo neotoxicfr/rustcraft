@@ -39,13 +39,19 @@ thread_local! {
     /// Tests: every new path of the village, golem and raid searches turned off on this thread
     /// (registries created afterwards, and the switches of the golem and illager modules).
     pub(crate) static FORCE_OLD_SEARCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: every new path turned on on this thread, whatever the environment sets.
+    pub(crate) static FORCE_NEW_SEARCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A new path's switch, unless a test forced the old searches on this thread.
+/// A new path's switch, unless a test forced the old (or the new) searches on this thread.
 pub(crate) fn new_search_path(switch: bool) -> bool {
     #[cfg(test)]
     if FORCE_OLD_SEARCHES.get() {
         return false;
+    }
+    #[cfg(test)]
+    if FORCE_NEW_SEARCHES.get() {
+        return true;
     }
     switch
 }

@@ -13,6 +13,25 @@ fn old_searches() {
     crate::poi::FORCE_OLD_SEARCHES.set(true);
 }
 
+/// Every new path on in this thread, even with a `RUSTCRAFT_OPT_*` switch set to 0 outside, and
+/// the paths run counted from now on.
+fn new_searches() {
+    crate::poi::FORCE_NEW_SEARCHES.set(true);
+    crate::poi::start_noting_search_paths();
+}
+
+/// The forced modes win over the switches read from the environment, each in its own thread.
+#[test]
+fn forced_search_modes_override_the_switches() {
+    let run = |force: fn(), switch: bool| std::thread::spawn(move || {
+        force();
+        crate::poi::new_search_path(switch)
+    });
+    assert!(run(new_searches, false).join().expect("thread"), "new path forced on a switch at 0");
+    assert!(!run(old_searches, true).join().expect("thread"), "old path forced on a switch at 1");
+    assert!(!run(|| {}, false).join().expect("thread") && run(|| {}, true).join().expect("thread"));
+}
+
 /// First tick where two traces differ, with both snapshots.
 fn first_difference(a: &[String], b: &[String]) -> Option<(usize, String, String)> {
     let at = a.iter().zip(b).position(|(x, y)| x != y).or_else(|| (a.len() != b.len()).then(|| a.len().min(b.len())))?;
@@ -32,7 +51,7 @@ fn scenarios_run_the_same_with_the_old_and_new_searches() {
     };
     for sc in &SCENARIOS {
         let Some(old) = record(sc, "old", old_searches, registry) else { return };
-        let Some(new) = record(sc, "new", crate::poi::start_noting_search_paths, registry_and_paths) else { return };
+        let Some(new) = record(sc, "new", new_searches, registry_and_paths) else { return };
         let paths = NEW_PATHS_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
         eprintln!("scenario {}: new paths run {paths}", sc.name);
         if let Some((tick, a, b)) = first_difference(&old, &new) {
@@ -89,21 +108,27 @@ fn ominous_banner_test_agrees_with_the_built_reference() {
         patterns.swap(0, 1);
     }
     cases.push(("patterns swapped", Stack { components: Some(Nbt::Compound(nested)), ..banner.clone() }));
+    // A pattern written color first (another writer's key order): the same banner for the game.
+    let mut inner = comps.clone();
+    if let Nbt::List(patterns) = &mut inner[0].1
+        && let Nbt::Compound(fields) = &mut patterns[0]
+    {
+        fields.reverse();
+    }
+    cases.push(("pattern keys reordered", Stack { components: Some(Nbt::Compound(inner)), ..banner.clone() }));
     let mut extra = comps.clone();
     extra.push(("minecraft:repair_cost".into(), Nbt::Int(1)));
     cases.push(("extra component", Stack { components: Some(Nbt::Compound(extra)), ..banner.clone() }));
     cases.push(("missing component", Stack { components: Some(Nbt::Compound(comps[..3].to_vec())), ..banner.clone() }));
     cases.push(("stone", Stack { id: "minecraft:stone".into(), count: 1, components: None }));
-    let expected = [true, false, false, false, true, false, false, false, false, false];
+    let expected = [true, false, false, false, true, false, false, true, false, false, false];
     for ((name, s), want) in cases.iter().zip(expected) {
         let old = super::is_ominous_banner_building_reference(s);
         assert_eq!(super::is_ominous_banner_against_kept_reference(s), old, "{name}");
         assert_eq!(old, want, "{name}");
     }
     // Sabotage: a fast test that forgot the count is caught by the count-2 case.
-    let forgot_count = |s: &Stack| {
-        s.id == banner.id && super::top_level_components_eq(s.components.as_ref(), banner.components.as_ref())
-    };
+    let forgot_count = |s: &Stack| crate::items::same(s, &banner);
     assert_ne!(forgot_count(&cases[1].1), super::is_ominous_banner_building_reference(&cases[1].1));
 }
 
