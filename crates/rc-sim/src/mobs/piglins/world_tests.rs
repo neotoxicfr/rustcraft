@@ -172,8 +172,9 @@ fn piglin_admires_and_barters_gold() {
     let (s, handle, p) = start_test(&dir, data.clone());
     settle(&s, p.pos);
     cmd(&s, "item replace entity @s armor.head with minecraft:golden_helmet");
-    // Speed 0: it stays where it is summoned, what it throws leaves from a known place.
-    let at = [p.pos[0] + 2.0, p.pos[1], p.pos[2]];
+    // Speed 0: it stays where it is summoned, what it throws leaves from a known place. 1.2 blocks
+    // away, the player is within its melee reach (1.43 between centres): it could hit.
+    let at = [p.pos[0] + 1.2, p.pos[1], p.pos[2]];
     cmd(
         &s,
         &format!(
@@ -182,9 +183,12 @@ fn piglin_admires_and_barters_gold() {
         ),
     );
     let id = added(&s, &data, "minecraft:piglin");
-    let mut hit = false;
-    // A hit during these ticks counts too (the piglin must never attack).
-    run_ticks(&s, 30, |e| hit |= hurt(e));
+    // Watched from its first data on: neither a target taken (aggressive flag) nor a hit.
+    let (mut angry, mut hit) = (false, false);
+    run_ticks(&s, 30, |e| {
+        angry |= matches!(e, Event::Entity(EntityEvent::Data { id: i, values }) if *i == id && aggressive(values));
+        hit |= hurt(e);
+    });
     s.link.send_interact(id, 0, [0.0, 1.0, 0.0], false).unwrap();
     let gold = item_id(&data, "minecraft:gold_ingot");
     let item = kind_id(&data, "minecraft:item");
@@ -205,6 +209,7 @@ fn piglin_admires_and_barters_gold() {
                     }
                 }
             }
+            Event::Entity(EntityEvent::Data { id: i, values }) if *i == id => angry |= aggressive(values),
             Event::Entity(EntityEvent::Add(a)) if a.kind == item && emptied && from_hand(a.pos) => thrown.push(a.id),
             // Its stack: something else than the ingot received.
             Event::Entity(EntityEvent::Data { id: i, values }) if thrown.contains(i) => {
@@ -217,12 +222,12 @@ fn piglin_admires_and_barters_gold() {
         admiring && emptied && bartered > 0
     });
     eprintln!(
-        "bartering: admired {admiring}, hand emptied {emptied}, thrown {thrown:?}, {bartered} in exchange, hit {hit}"
+        "bartering: admired {admiring}, hand emptied {emptied}, thrown {thrown:?}, {bartered} in exchange, angry {angry}, hit {hit}"
     );
     assert!(admiring, "the ingot is not taken in the off-hand");
     assert!(emptied, "the ingot stays in the off-hand");
     assert!(bartered > 0, "nothing thrown in exchange for the ingot");
-    assert!(!hit, "the piglin attacks a gold-helmeted player");
+    assert!(!angry && !hit, "the piglin attacks a gold-helmeted player: angry {angry}, hit {hit}");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
