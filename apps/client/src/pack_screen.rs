@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime};
 use rc_assets::packs::Compat;
 use rc_text::{Component, StyledChar};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::keyboard::KeyCode;
+use winit::keyboard::{KeyCode, ModifiersState};
 
 use crate::App;
 use crate::gui::Gui;
@@ -22,6 +22,8 @@ use crate::widgets::{self, Event, Kind, Panel, TextField, Widget, chars, tr};
 const SEARCH: u32 = 1;
 const OPEN_FOLDER: u32 = 2;
 const DONE: u32 = 3;
+const AVAILABLE: u32 = 4;
+const SELECTED: u32 = 5;
 const YES: u32 = 10;
 const NO: u32 = 11;
 
@@ -37,6 +39,22 @@ const DESC_W: f32 = 157.0;
 enum Side {
     Available,
     Selected,
+}
+
+/// Row of a list: its title is the first entry, reached by the keyboard and the mouse like a pack.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Row {
+    Title,
+    Pack(String),
+}
+
+/// Key acting on the chosen pack.
+#[derive(PartialEq, Eq, Debug)]
+enum PackKey {
+    /// Select or remove.
+    Toggle(String),
+    /// Up (−1) or down (+1) in the selected ones.
+    Move(String, i32),
 }
 
 /// Confirmation in progress: selection of an incompatible pack, or copy of dropped files.
@@ -68,8 +86,9 @@ pub(crate) struct PackScreen {
     panel: Panel,
     size: (i32, i32),
     scroll: [f32; 2],
-    /// Entry chosen by keyboard or click (list, id).
-    focus: Option<(Side, String)>,
+    /// Row chosen in each list by keyboard or click. The focus is the panel's (`list_focus`): a list
+    /// without it remembers its row.
+    rows: [Option<Row>; 2],
     /// Icons: slot `dyn/pack_icon/<i>` per pack (`None`: unknown icon); to write.
     icons: HashMap<String, Option<usize>>,
     uploads: Vec<(usize, Vec<u8>)>,
@@ -159,6 +178,107 @@ fn icon_rgba(png: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Left edge of a list on a screen of width `w`.
+fn list_left(w: i32, side: Side) -> i32 {
+    match side {
+        Side::Available => w / 2 - 15 - LIST_W,
+        Side::Selected => w / 2 + 15,
+    }
+}
+
+/// Components in the Tab order. The two lists are drawn by the screen: here they only hold the focus
+/// and the place the arrows leave from and reach.
+fn components((w, h): (i32, i32), search: TextField, open: &str, done: &str) -> Vec<Widget> {
+    let list = |id: u32, side: Side| {
+        let mut l = Widget::new(id, Kind::Title, list_left(w, side), HEADER, LIST_W, h - HEADER - FOOTER, Vec::new());
+        l.drawn = false;
+        l
+    };
+    let x0 = (w - 308) / 2;
+    vec![
+        Widget::new(SEARCH, Kind::Field(Box::new(search)), w / 2 - 100, 30, 200, 15, Vec::new()),
+        list(AVAILABLE, Side::Available),
+        list(SELECTED, Side::Selected),
+        Widget::button(OPEN_FOLDER, x0, h - 26, 150, open),
+        Widget::button(DONE, x0 + 158, h - 26, 150, done),
+    ]
+}
+
+/// List that has the focus.
+fn list_focus(panel: &Panel) -> Option<Side> {
+    match panel.widgets.get(panel.focus?)?.id {
+        AVAILABLE => Some(Side::Available),
+        SELECTED => Some(Side::Selected),
+        _ => None,
+    }
+}
+
+/// Place of a chosen row (0: title) in a list showing `packs`.
+fn row_index(row: Option<&Row>, packs: &[String]) -> Option<usize> {
+    match row? {
+        Row::Title => Some(0),
+        Row::Pack(id) => packs.iter().position(|p| p == id).map(|i| i + 1),
+    }
+}
+
+/// Key pressed (Escape apart), `packs` being the packs shown by each list. A focused list comes
+/// first: validation and Shift + arrow act on its chosen pack, the vertical arrows walk its rows,
+/// title included. Past its ends, and with a horizontal arrow, the choice is dropped and the focus
+/// goes to the next component; Tab leaves at once and the row is found again on return. A list
+/// without a chosen row is entered by its title, or by its last row when going up or back.
+fn keyboard(
+    panel: &mut Panel,
+    rows: &mut [Option<Row>; 2],
+    packs: &[Vec<String>; 2],
+    k: KeyCode,
+    mods: ModifiersState,
+    ev: &mut Vec<Event>,
+) -> Option<PackKey> {
+    panel.keyboard = true;
+    let row = |list: usize, n: usize| if n == 0 { Row::Title } else { Row::Pack(packs[list][n - 1].clone()) };
+    let backwards = k == KeyCode::ArrowUp || k == KeyCode::Tab && mods.shift_key();
+    let entrance = |list: usize| Some(row(list, if backwards { packs[list].len() } else { 0 }));
+    if let Some(side) = list_focus(panel) {
+        let i = side as usize;
+        let at = row_index(rows[i].as_ref(), &packs[i]);
+        let pack = at.filter(|&n| n > 0).map(|n| packs[i][n - 1].clone());
+        match k {
+            KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => return pack.map(PackKey::Toggle),
+            KeyCode::ArrowUp | KeyCode::ArrowDown if mods.shift_key() && pack.is_some() => {
+                return pack.map(|id| PackKey::Move(id, if backwards { -1 } else { 1 }));
+            }
+            KeyCode::Tab | KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight => {
+                let Some(n) = at else {
+                    rows[i] = entrance(i);
+                    return None;
+                };
+                let next = match k {
+                    KeyCode::ArrowUp => n.checked_sub(1),
+                    KeyCode::ArrowDown => (n < packs[i].len()).then_some(n + 1),
+                    _ => None,
+                };
+                if let Some(n) = next {
+                    rows[i] = Some(row(i, n));
+                    return None;
+                }
+                if k != KeyCode::Tab {
+                    rows[i] = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    let before = panel.focus;
+    panel.key(k, mods, ev);
+    if panel.focus != before
+        && let Some(side) = list_focus(panel)
+        && rows[side as usize].is_none()
+    {
+        rows[side as usize] = entrance(side as usize);
+    }
+    None
+}
+
 impl PackScreen {
     fn new(stack: &pack_stack::PackStack, inworld: bool) -> PackScreen {
         let mut s = PackScreen {
@@ -169,7 +289,7 @@ impl PackScreen {
             panel: Panel::default(),
             size: (-1, -1),
             scroll: [0.0; 2],
-            focus: None,
+            rows: [None, None],
             icons: HashMap::new(),
             uploads: Vec::new(),
             confirm: None,
@@ -236,10 +356,12 @@ impl PackScreen {
         let mut avail: Vec<String> = stack.known.iter().map(|p| p.id.clone()).collect();
         avail.retain(|id| !self.selected.contains(id));
         self.available = avail;
-        if let Some((_, id)) = &self.focus
-            && !self.known.contains_key(id)
-        {
-            self.focus = None;
+        for side in [Side::Available, Side::Selected] {
+            if let Some(Row::Pack(id)) = &self.rows[side as usize]
+                && !self.list(side).contains(id)
+            {
+                self.rows[side as usize] = None;
+            }
         }
     }
 
@@ -272,10 +394,7 @@ impl PackScreen {
     }
 
     fn list_x(&self, side: Side) -> i32 {
-        match side {
-            Side::Available => self.size.0 / 2 - 15 - LIST_W,
-            Side::Selected => self.size.0 / 2 + 15,
-        }
+        list_left(self.size.0, side)
     }
 
     fn list_h(&self) -> i32 {
@@ -292,6 +411,41 @@ impl PackScreen {
         HEADER + 4 + TITLE_H - self.scroll[k] as i32 + i as i32 * ENTRY_H + 2
     }
 
+    /// Top of row `n` (0: title) in the scrolling content, and its height.
+    fn row_span(n: usize) -> (i32, i32) {
+        if n == 0 { (4, TITLE_H) } else { (4 + TITLE_H + (n as i32 - 1) * ENTRY_H, ENTRY_H) }
+    }
+
+    fn focus_list(&mut self, side: Side) {
+        self.panel.focus_widget(if side == Side::Available { AVAILABLE } else { SELECTED });
+    }
+
+    /// The pack becomes the only chosen row and its list takes the focus, like after any change of
+    /// the lists in the game.
+    fn choose(&mut self, side: Side, id: &str) {
+        self.rows = [None, None];
+        self.rows[side as usize] = Some(Row::Pack(id.to_owned()));
+        self.focus_list(side);
+    }
+
+    /// Scrolls the focused list to its chosen row: always after a key, only if it is cut after a click.
+    fn reveal(&mut self, lang: &rc_text::Lang) {
+        let Some(side) = list_focus(&self.panel) else { return };
+        let k = side as usize;
+        let ids = self.visible(side, lang);
+        let Some(n) = row_index(self.rows[k].as_ref(), &ids) else { return };
+        let (top, h) = PackScreen::row_span(n);
+        let (from, to) = (self.scroll[k] as i32, self.scroll[k] as i32 + self.list_h());
+        if !self.panel.keyboard && top + 2 >= from && top + h - 2 <= to {
+            return;
+        }
+        if top - 4 < from {
+            self.scroll[k] = (top - 4) as f32;
+        } else if top + h + 4 > to {
+            self.scroll[k] = (top + h + 4 - self.list_h()) as f32;
+        }
+    }
+
     fn layout(&mut self, gui: &Gui) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size {
@@ -299,7 +453,6 @@ impl PackScreen {
         }
         let first = self.size.0 < 0;
         self.size = size;
-        let (w, h) = size;
         let t = |k: &str| tr(&gui.lang, k, &[]);
         let mut hint = chars(&t("gui.packSelection.search"));
         for c in &mut hint {
@@ -311,18 +464,16 @@ impl PackScreen {
         field.text = self.search_text.chars().collect();
         field.cursor = field.text.len();
         field.anchor = field.cursor;
-        let x0 = (w - 308) / 2;
-        let widgets = vec![
-            Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 30, 200, 15, Vec::new()),
-            Widget::button(OPEN_FOLDER, x0, h - 26, 150, &t("pack.openFolder"))
-                .with_tooltip(gui, &t("pack.folderInfo")),
-            Widget::button(DONE, x0 + 158, h - 26, 150, &t("gui.done")),
-        ];
         let keyboard = self.panel.keyboard;
-        self.panel = Panel::new(widgets);
+        // The focus survives a change of size.
+        let focus = self.panel.focus.map(|i| self.panel.widgets[i].id).or(first.then_some(SEARCH));
+        self.panel = Panel::new(components(size, field, &t("pack.openFolder"), &t("gui.done")));
         self.panel.keyboard = keyboard;
-        if first {
-            self.panel.focus_widget(SEARCH);
+        if let Some(open) = self.panel.get_mut(OPEN_FOLDER) {
+            open.set_tooltip(gui, &t("pack.folderInfo"));
+        }
+        if let Some(id) = focus {
+            self.panel.focus_widget(id);
         }
         if let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut self.confirm {
             c.layout(gui);
@@ -337,13 +488,13 @@ impl PackScreen {
             }
             self.selected.remove(i);
             self.available.insert(0, id.to_owned());
-            self.focus = Some((Side::Available, id.to_owned()));
+            self.choose(Side::Available, id);
         } else if let Some(i) = self.available.iter().position(|x| x == id) {
             self.available.remove(i);
             // Under the server's fixed packs.
             let at = self.selected.iter().take_while(|x| self.known.get(*x).is_some_and(|s| s.fixed)).count();
             self.selected.insert(at, id.to_owned());
-            self.focus = Some((Side::Selected, id.to_owned()));
+            self.choose(Side::Selected, id);
         }
     }
 
@@ -361,6 +512,7 @@ impl PackScreen {
             && let Some(i) = self.selected.iter().position(|x| x == id)
         {
             self.selected.swap(i, (i as i32 + dir) as usize);
+            self.choose(Side::Selected, id);
         }
     }
 
@@ -383,31 +535,53 @@ impl PackScreen {
         self.confirm = Some(Confirm::Incompatible(id.to_owned(), c));
     }
 
-    /// Pack under the mouse: list, id, position relative to the icon.
-    fn hit(&self, m: (f32, f32), lang: &rc_text::Lang) -> Option<(Side, String, f32, f32)> {
+    /// List under the mouse.
+    fn list_at(&self, m: (f32, f32)) -> Option<Side> {
         if m.1 < HEADER as f32 || m.1 >= (self.size.1 - FOOTER) as f32 {
             return None;
         }
-        for side in [Side::Available, Side::Selected] {
+        [Side::Available, Side::Selected].into_iter().find(|&side| {
             let x = self.list_x(side);
-            if m.0 < x as f32 || m.0 >= (x + LIST_W) as f32 {
-                continue;
-            }
-            for (i, id) in self.visible(side, lang).iter().enumerate() {
-                let y = self.entry_y(side, i);
-                let (cx, cy) = (x + 2, y);
-                if m.1 >= (cy - 2) as f32 && m.1 < (cy - 2 + ENTRY_H) as f32 {
-                    return Some((side, id.clone(), m.0 - cx as f32, m.1 - cy as f32));
-                }
+            m.0 >= x as f32 && m.0 < (x + LIST_W) as f32
+        })
+    }
+
+    /// Pack under the mouse: list, id, position relative to the icon.
+    fn hit(&self, m: (f32, f32), lang: &rc_text::Lang) -> Option<(Side, String, f32, f32)> {
+        let side = self.list_at(m)?;
+        for (i, id) in self.visible(side, lang).iter().enumerate() {
+            let (cx, cy) = (self.list_x(side) + 2, self.entry_y(side, i));
+            if m.1 >= (cy - 2) as f32 && m.1 < (cy - 2 + ENTRY_H) as f32 {
+                return Some((side, id.clone(), m.0 - cx as f32, m.1 - cy as f32));
             }
         }
         None
     }
 
-    fn press(&mut self, gui: &Gui, m: (f32, f32)) {
-        let Some((side, id, rx, ry)) = self.hit(m, &gui.lang) else { return };
-        self.focus = Some((side, id.clone()));
-        let Some(s) = self.shown(&id) else { return };
+    /// Click in the list `side`; true if a pack is under the mouse.
+    fn press(&mut self, gui: &Gui, side: Side, m: (f32, f32)) -> bool {
+        self.panel.keyboard = false;
+        let Some((_, id, rx, ry)) = self.hit(m, &gui.lang) else {
+            let (top, h) = PackScreen::row_span(0);
+            let y = m.1 - (HEADER + top) as f32 + self.scroll[side as usize].floor();
+            if (0.0..h as f32).contains(&y) {
+                self.rows[side as usize] = Some(Row::Title);
+                self.focus_list(side);
+                self.reveal(&gui.lang);
+            }
+            return false;
+        };
+        self.rows[side as usize] = Some(Row::Pack(id.clone()));
+        self.focus_list(side);
+        self.press_icon(gui, side, &id, rx, ry);
+        self.reveal(&gui.lang);
+        // The clicked list has the focus, even when the pack has just left it for the other one.
+        self.focus_list(side);
+        true
+    }
+
+    fn press_icon(&mut self, gui: &Gui, side: Side, id: &str, rx: f32, ry: f32) {
+        let Some(s) = self.shown(id) else { return };
         if s.fixed && s.entry.required {
             return;
         }
@@ -416,16 +590,16 @@ impl PackScreen {
             return;
         }
         match side {
-            Side::Available => self.ask_select(gui, &id),
+            Side::Available => self.ask_select(gui, id),
             Side::Selected => {
                 if rx < 16.0 {
                     if !s.entry.required {
-                        self.toggle(&id);
+                        self.toggle(id);
                     }
                 } else if ry < 16.0 {
-                    self.shift(&id, -1);
+                    self.shift(id, -1);
                 } else {
-                    self.shift(&id, 1);
+                    self.shift(id, 1);
                 }
             }
         }
@@ -498,8 +672,19 @@ impl PackScreen {
             c.style.underlined = true;
         }
         let ty = y0 + 4 - self.scroll[k] as i32 + (TITLE_H - 9) / 2 + 1;
-        widgets::centered(gui, q, &tc, x + LIST_W / 2, ty, 0xffff_ffff);
         let scrollable = self.max_scroll(ids.len()) > 0.0;
+        let list_focused = list_focus(&self.panel) == Some(side);
+        // Outline of the chosen row, white when the list has the focus.
+        let outline = |gui: &mut Gui, t0: i32, h: i32| {
+            let (a, b) = (x as f32, (x + LIST_W - if scrollable { 6 } else { 0 }) as f32);
+            let (t0, t1) = (t0 as f32, (t0 + h) as f32);
+            gui.fill(a, t0, b, t1, crate::widgets::selection_outline(list_focused));
+            gui.fill(a + 1.0, t0 + 1.0, b - 1.0, t1 - 1.0, 0xff00_0000);
+        };
+        if self.rows[k] == Some(Row::Title) {
+            outline(gui, y0 + 4 - self.scroll[k] as i32, TITLE_H);
+        }
+        widgets::centered(gui, q, &tc, x + LIST_W / 2, ty, 0xffff_ffff);
         for (i, id) in ids.iter().enumerate() {
             let cy = self.entry_y(side, i);
             if cy + ENTRY_H < y0 || cy - 2 > y1 {
@@ -507,13 +692,9 @@ impl PackScreen {
             }
             let cx = x + 2;
             let Some(s) = self.shown(id).cloned() else { continue };
-            let focused = self.focus.as_ref().is_some_and(|(fs, fid)| *fs == side && fid == id);
-            if focused {
-                let (a, b, t0, t1) =
-                    (x as f32, (x + LIST_W - if scrollable { 6 } else { 0 }) as f32, (cy - 2) as f32, (cy + 34) as f32);
-                // White outline when the list has focus (no button or field has it).
-                gui.fill(a, t0, b, t1, crate::widgets::selection_outline(self.panel.focus.is_none()));
-                gui.fill(a + 1.0, t0 + 1.0, b - 1.0, t1 - 1.0, 0xff00_0000);
+            let chosen = matches!(&self.rows[k], Some(Row::Pack(r)) if r == id);
+            if chosen {
+                outline(gui, cy - 2, ENTRY_H);
             }
             if !s.entry.compat.ok() {
                 gui.fill(
@@ -531,7 +712,7 @@ impl PackScreen {
                 None => gui.sprite("tex/misc/unknown_pack", cx as f32, cy as f32, 32.0, 32.0, 0xffff_ffff),
             }
             let hovered = hover.is_some_and(|h| h.0 == side && h.1 == *id);
-            let overlay = !(s.fixed && s.entry.required) && (hovered || focused);
+            let overlay = !(s.fixed && s.entry.required) && (hovered || chosen && list_focused);
             let mut name = styled(&s.entry.title, &gui.lang);
             let mut desc = styled(&s.desc, &gui.lang);
             if overlay {
@@ -724,7 +905,10 @@ impl App {
                 if let Event::Press(b @ (YES | NO)) = e {
                     self.front.clicks += 1;
                     match s.confirm.take() {
-                        Some(Confirm::Incompatible(id, _)) if b == YES => s.toggle(&id),
+                        Some(Confirm::Incompatible(id, _)) if b == YES => {
+                            s.toggle(&id);
+                            s.reveal(&gui.lang);
+                        }
                         Some(Confirm::Drop(files, _)) if b == YES => {
                             let (copied, next) = drop_packs(gui, &files);
                             if copied {
@@ -747,10 +931,17 @@ impl App {
             }
             In::Press => {
                 if let Some(m) = mouse {
-                    s.panel.press(m, 0, false, &mut ev);
-                    if ev.is_empty() && s.hit(m, &gui.lang).is_some() {
-                        s.press(gui, m);
-                        self.front.clicks += 1;
+                    if let Some(side) = s.list_at(m) {
+                        self.front.clicks += u32::from(s.press(gui, side, m));
+                    } else {
+                        let list = list_focus(&s.panel);
+                        s.panel.press(m, 0, false, &mut ev);
+                        // A click on nothing leaves the focus to the list.
+                        if s.panel.focus.is_none()
+                            && let Some(side) = list
+                        {
+                            s.focus_list(side);
+                        }
                     }
                 }
             }
@@ -764,39 +955,21 @@ impl App {
             }
             In::Key(event) => {
                 let Some(k) = crate::widgets::edit_key(event, self.mods) else { return true };
-                let shift = self.mods.shift_key();
-                let field_focus = s.panel.focus.and_then(|i| s.panel.widgets.get(i)).is_some_and(|w| w.id == SEARCH);
-                let list_key = !field_focus && s.focus.is_some();
-                match k {
-                    KeyCode::Escape => done = true,
-                    KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space if list_key => {
-                        if let Some((side, id)) = s.focus.clone() {
-                            match side {
-                                Side::Available => s.ask_select(gui, &id),
-                                Side::Selected => s.toggle(&id),
+                if k == KeyCode::Escape {
+                    done = true;
+                } else {
+                    let packs = [Side::Available, Side::Selected].map(|side| s.visible(side, &gui.lang));
+                    match keyboard(&mut s.panel, &mut s.rows, &packs, k, self.mods, &mut ev) {
+                        Some(PackKey::Toggle(id)) if s.available.contains(&id) => s.ask_select(gui, &id),
+                        Some(PackKey::Toggle(id)) => s.toggle(&id),
+                        Some(PackKey::Move(id, dir)) => s.shift(&id, dir),
+                        None => {
+                            if let Some(t) = crate::widgets::typed_text(event, self.mods) {
+                                s.panel.typed(t, &mut ev);
                             }
                         }
                     }
-                    KeyCode::ArrowUp | KeyCode::ArrowDown if list_key => {
-                        let dir = if k == KeyCode::ArrowUp { -1 } else { 1 };
-                        if let Some((side, id)) = s.focus.clone() {
-                            if shift {
-                                s.shift(&id, dir);
-                            } else {
-                                let v = s.visible(side, &gui.lang);
-                                if let Some(i) = v.iter().position(|x| *x == id) {
-                                    let j = (i as i32 + dir).clamp(0, v.len() as i32 - 1) as usize;
-                                    s.focus = Some((side, v[j].clone()));
-                                }
-                            }
-                        }
-                    }
-                    _ => {
-                        s.panel.key(k, self.mods, &mut ev);
-                        if let Some(t) = crate::widgets::typed_text(event, self.mods) {
-                            s.panel.typed(t, &mut ev);
-                        }
-                    }
+                    s.reveal(&gui.lang);
                 }
             }
             In::Text(t) => s.panel.typed(t, &mut ev),
@@ -817,6 +990,8 @@ impl App {
                         s.search_text = f.value();
                     }
                     s.scroll = [0.0; 2];
+                    // Lists filled again: nothing chosen any more, like in the game.
+                    s.rows = [None, None];
                 }
                 _ => {}
             }
@@ -845,7 +1020,9 @@ impl App {
                 for id in files {
                     s.toggle(&id);
                 }
-                s.focus = s.selected.first().map(|id| (Side::Selected, id.clone()));
+                if let Some(id) = s.selected.first().cloned() {
+                    s.choose(Side::Selected, &id);
+                }
             }
         } else if *step == 2 && t >= at + 3.0 {
             *step = 3;
@@ -1066,9 +1243,8 @@ mod tests {
     /// failed on Windows and emptied the file elsewhere); a new target is still written.
     #[test]
     fn pack_already_in_the_folder_is_left_alone() {
-        let root = rc_testdata::scratch(
-            std::env::temp_dir().join(format!("rc-pack-screen-same-{}", std::process::id())),
-        );
+        let root =
+            rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-screen-same-{}", std::process::id())));
         std::fs::create_dir_all(&root).unwrap();
         let zip = root.join("p.zip");
         std::fs::write(&zip, b"zip bytes").unwrap();
@@ -1086,5 +1262,89 @@ mod tests {
         assert_eq!(std::fs::read(copy.join("assets").join("x.txt")).unwrap(), b"x");
         copy_file(&zip, &root.join("q.zip")).unwrap();
         assert_eq!(std::fs::read(root.join("q.zip")).unwrap(), b"zip bytes");
+    }
+
+    /// Screen as opened (search focused): `a` and `b` available, `c` selected.
+    fn opened() -> (Panel, [Option<Row>; 2], [Vec<String>; 2]) {
+        let mut panel = Panel::new(components((480, 300), TextField::new(Vec::new()), "", ""));
+        panel.screen = (480, 300);
+        panel.focus_widget(SEARCH);
+        (panel, [None, None], [vec!["a".into(), "b".into()], vec!["c".into()]])
+    }
+
+    fn focused(panel: &Panel) -> u32 {
+        panel.widgets[panel.focus.expect("something has the focus")].id
+    }
+
+    fn pack(id: &str) -> Option<Row> {
+        Some(Row::Pack(id.into()))
+    }
+
+    const SHIFT: ModifiersState = ModifiersState::SHIFT;
+    const PLAIN: ModifiersState = ModifiersState::empty();
+
+    /// Without a mouse no key reached the lists. Tab now goes search, available, selected, buttons,
+    /// entering a list by its title; the packs are then chosen, removed and moved from the keyboard.
+    #[test]
+    fn tab_enters_the_lists_between_the_search_and_the_buttons() {
+        let (mut p, mut rows, packs) = opened();
+        let mut ev = Vec::new();
+        let mut key = |p: &mut Panel, rows: &mut _, k, mods| keyboard(p, rows, &packs, k, mods, &mut ev);
+        assert_eq!(key(&mut p, &mut rows, KeyCode::Tab, PLAIN), None);
+        assert_eq!((focused(&p), &rows), (AVAILABLE, &[Some(Row::Title), None]));
+        // The title is not a pack: nothing to validate.
+        assert_eq!(key(&mut p, &mut rows, KeyCode::Enter, PLAIN), None);
+        assert_eq!(key(&mut p, &mut rows, KeyCode::ArrowDown, PLAIN), None);
+        assert_eq!(rows[0], pack("a"));
+        assert_eq!(key(&mut p, &mut rows, KeyCode::Enter, PLAIN), Some(PackKey::Toggle("a".into())));
+        // The list left by Tab remembers its row.
+        key(&mut p, &mut rows, KeyCode::Tab, PLAIN);
+        assert_eq!((focused(&p), &rows), (SELECTED, &[pack("a"), Some(Row::Title)]));
+        key(&mut p, &mut rows, KeyCode::ArrowDown, PLAIN);
+        assert_eq!(key(&mut p, &mut rows, KeyCode::ArrowUp, SHIFT), Some(PackKey::Move("c".into(), -1)));
+        key(&mut p, &mut rows, KeyCode::Tab, SHIFT);
+        assert_eq!((focused(&p), &rows), (AVAILABLE, &[pack("a"), pack("c")]));
+        key(&mut p, &mut rows, KeyCode::Tab, SHIFT);
+        assert_eq!(focused(&p), SEARCH);
+    }
+
+    /// Shift+Tab enters a list by its last row; an arrow past an end drops the choice and leaves.
+    #[test]
+    fn arrows_leave_a_list_by_its_ends() {
+        let (mut p, mut rows, packs) = opened();
+        let mut ev = Vec::new();
+        let mut key = |p: &mut Panel, rows: &mut _, k, mods| keyboard(p, rows, &packs, k, mods, &mut ev);
+        p.focus_widget(OPEN_FOLDER);
+        key(&mut p, &mut rows, KeyCode::Tab, SHIFT);
+        assert_eq!((focused(&p), &rows), (SELECTED, &[None, pack("c")]));
+        key(&mut p, &mut rows, KeyCode::ArrowDown, PLAIN);
+        assert_eq!((focused(&p), &rows), (DONE, &[None, None]));
+        // Back up from below: last row again, then the title, then the search field.
+        key(&mut p, &mut rows, KeyCode::ArrowUp, PLAIN);
+        assert_eq!((focused(&p), &rows), (SELECTED, &[None, pack("c")]));
+        key(&mut p, &mut rows, KeyCode::ArrowUp, PLAIN);
+        assert_eq!((focused(&p), &rows), (SELECTED, &[None, Some(Row::Title)]));
+        key(&mut p, &mut rows, KeyCode::ArrowUp, PLAIN);
+        assert_eq!((focused(&p), &rows), (SEARCH, &[None, None]));
+        // Down from the search: the list on the left; right: the other one.
+        key(&mut p, &mut rows, KeyCode::ArrowDown, PLAIN);
+        assert_eq!((focused(&p), &rows), (AVAILABLE, &[Some(Row::Title), None]));
+        key(&mut p, &mut rows, KeyCode::ArrowRight, PLAIN);
+        assert_eq!((focused(&p), &rows), (SELECTED, &[None, Some(Row::Title)]));
+    }
+
+    /// A pack clicked, then Tab up to "Done" and Enter: the pack used to be switched instead.
+    #[test]
+    fn enter_on_done_presses_the_button_after_a_pack_was_clicked() {
+        let (mut p, mut rows, packs) = opened();
+        rows[0] = pack("b");
+        p.focus_widget(AVAILABLE);
+        let mut ev = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(keyboard(&mut p, &mut rows, &packs, KeyCode::Tab, PLAIN, &mut ev), None);
+        }
+        assert_eq!((focused(&p), &rows[0]), (DONE, &pack("b")));
+        assert_eq!(keyboard(&mut p, &mut rows, &packs, KeyCode::Enter, PLAIN, &mut ev), None);
+        assert_eq!(ev, [Event::Press(DONE)]);
     }
 }

@@ -61,7 +61,11 @@ Drawing: `option-menus.md` § 3.13. Title `resourcePack.title`.
   `pack.incompatible.confirm.title` / `pack.incompatible.confirm.<old|new|unknown>`, Yes/No.
   Selected: left half → removal (at the top of the available ones; impossible for a required one),
   upper right quarter → move up, lower right quarter → move down (without crossing a fixed pack).
-  Keyboard: Enter = select/remove the chosen entry, Shift+↑/↓ = move.
+  Keyboard: Enter = select/remove the chosen entry, Shift+↑/↓ = move. Tab order: search,
+  available, selected, buttons. A list is entered by its title (by its last entry with Shift+Tab
+  or ↑), or by the entry it had when Tab left it; ↑/↓ walk the entries, and leave the list past
+  its ends, like ←/→, dropping the choice. White outline when the list has the focus, else gray;
+  a pack that changes list by a click leaves the focus to the clicked list.
 - Hovering an incompatible pack: name replaced by `pack.incompatible`, description by
   `pack.incompatible.<old|new|unknown>` (gray).
 - Search field (hint `gui.packSelection.search`, initial focus): filters both lists
