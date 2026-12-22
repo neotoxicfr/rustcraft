@@ -248,7 +248,7 @@ Chat open: hovering the bar → tooltip (width ≤ 210) with `chat.tag.*`; the "
 - Chat restrictions (account): extra red underlined line `chat_screen.restricted` above the messages **[out of scope offline]**.
 
 ### 3.8 Deferred queue
-If the delay > 0, messages are queued and released one at a time when `now ≥ last_display + delay`. Line `chat.queue` ("[+n pending line(s)]") below the chat, opacity ×0.5, on a background `x ∈ [−2, L+4]`, `y ∈ [bottom, bottom+9]`. Delay 0 by default: immediate display.
+If the delay > 0, messages are queued and released one at a time when `now ≥ last_display + delay`. Line `chat.queue` ("[+n pending line(s)]") below the chat, opacity ×0.5, on a background `x ∈ [−2, L+4]`, `y ∈ [bottom, bottom+9]`; neither drawn nor clickable, like the rest of the chat, as long as no message has been displayed (unless the open chat is restricted). Singleplayer pause: the queue is frozen and each paused tick moves `last_display` forward by 50 ms, so that the wait left is the same afterwards. Delay 0 by default: immediate display.
 
 ---
 

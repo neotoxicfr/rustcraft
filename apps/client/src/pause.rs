@@ -173,11 +173,11 @@ impl App {
         self.pause.acc(self.tick_acc) / self.exact.rate.tick_len()
     }
 
-    /// Client tick while paused: the chat queue, the interface and screens, the save
-    /// indicator, the music and the sound engine; nothing of the world (no rate clock, no
-    /// player, entities, block entities, particles, weather, tutorial, end of tick sent).
+    /// Client tick while paused: the interface and screens, the save indicator, the music and the
+    /// sound engine; nothing of the world (no rate clock, no player, entities, block entities,
+    /// particles, weather, tutorial, end of tick sent), and the delayed messages keep waiting.
     pub(crate) fn paused_tick(&mut self) {
-        self.chat.tick_queue();
+        self.chat.tick_paused();
         self.commands_tick();
         self.front.loading_tick();
         crate::world_list::tick_autosave(self.solo.as_ref().is_some_and(rc_sim::Handle::saving));

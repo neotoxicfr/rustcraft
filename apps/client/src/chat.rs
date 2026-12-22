@@ -769,9 +769,24 @@ impl Chat {
         self.tick_queue();
     }
 
-    /// Queue of delayed messages ("chat delay" setting): the only part of the tick that also runs
-    /// during the singleplayer pause (fade, deletions and action bar are frozen there).
-    pub fn tick_queue(&mut self) {
+    /// Tick during the singleplayer pause: everything is frozen, and the time paused does not count
+    /// towards the wait of the next delayed message.
+    pub fn tick_paused(&mut self) {
+        if self.settings.delay > 0.0
+            && let Some(last) = &mut self.last_player_message
+        {
+            *last += Duration::from_millis(50);
+        }
+    }
+
+    /// Displayed messages, delayed ones, and when the last player message was displayed.
+    #[cfg(test)]
+    pub(crate) fn queue_state(&self) -> (usize, usize, Option<Instant>) {
+        (self.messages.len(), self.queue.len(), self.last_player_message)
+    }
+
+    /// Queue of delayed messages ("chat delay" setting).
+    pub(crate) fn tick_queue(&mut self) {
         if self.settings.delay <= 0.0 {
             if !self.queue.is_empty() {
                 self.flush_queue();
@@ -1071,9 +1086,10 @@ impl Chat {
         })
     }
 
-    /// `chat.queue` line (queue of delayed messages), with click and tooltip.
+    /// `chat.queue` line (queue of delayed messages), with click and tooltip: like all the chat, only
+    /// once a message has been displayed, or with the prompt of the restricted chat.
     fn queue_line(&self) -> Option<Component> {
-        if self.queue.is_empty() {
+        if self.queue.is_empty() || self.lines.is_empty() && !(self.restricted && self.shown()) {
             return None;
         }
         let mut c = Component::translate("chat.queue", vec![rc_text::Arg::Text(self.queue.len().to_string())]);
