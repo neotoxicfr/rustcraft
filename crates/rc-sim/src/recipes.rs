@@ -83,6 +83,8 @@ pub struct Recipes {
     group_ids: Vec<Option<i32>>,
     /// Rank of a recipe by identifier.
     by_id: hashbrown::HashMap<String, usize>,
+    /// Members of the pack's `minecraft:curse` enchantment tag: what the repair keeps.
+    curses: std::sync::Arc<[String]>,
 }
 
 /// Scale of a known map of the world (`None`: unknown map).
@@ -336,7 +338,8 @@ impl Recipes {
         for (i, r) in list.iter().enumerate() {
             by_id.entry(r.id.clone()).or_insert(i);
         }
-        Recipes { list, display_start, group_ids, by_id }
+        let curses = pack.tag("enchantment", "minecraft:curse");
+        Recipes { list, display_start, group_ids, by_id, curses }
     }
 
     /// Book group number of recipe `i`.
@@ -374,7 +377,7 @@ impl Recipes {
         let t = TrimmedGrid::of(grid, w)?;
         for (i, r) in self.list.iter().enumerate() {
             let Body::Craft(c) = &r.body else { continue };
-            if let Some(out) = Self::assemble(items, c, &t.cells, t.width, t.height, &t.stacks, maps) {
+            if let Some(out) = self.assemble(items, c, &t.cells, t.width, t.height, &t.stacks, maps) {
                 return Some((i, out));
             }
         }
@@ -386,7 +389,7 @@ impl Recipes {
     /// like the rocket with stars) must not hide it.
     pub fn craft_matches(&self, i: usize, items: &Items, grid: &[Option<Stack>], w: usize, maps: MapScale<'_>) -> bool {
         let (Some(t), Body::Craft(c)) = (TrimmedGrid::of(grid, w), &self.list[i].body) else { return false };
-        Self::assemble(items, c, &t.cells, t.width, t.height, &t.stacks, maps).is_some()
+        self.assemble(items, c, &t.cells, t.width, t.height, &t.stacks, maps).is_some()
     }
 
     /// Whether cooking recipe `i` itself accepts this input stack.
@@ -394,7 +397,9 @@ impl Recipes {
         matches!(&self.list[i].body, Body::Cook(c) if test(items, &c.ingredient, input))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
+        &self,
         items: &Items,
         c: &Craft,
         input: &[Option<&Stack>],
@@ -544,22 +549,21 @@ impl Recipes {
                 if damage > 0 {
                     crate::items::set_component(&mut out, "minecraft:damage", Nbt::Int(damage));
                 }
-                // Only curses are kept, at the highest level of the two.
+                // Only curses are kept (the enchantments of the `minecraft:curse` tag, a pack's
+                // own included), at the highest level of the two.
                 let mut curses: Vec<(String, Nbt)> = Vec::new();
                 for s in [a, b] {
-                    let Some(Nbt::Compound(f)) = crate::items::component(s, "minecraft:enchantments") else { continue };
-                    for (k, v) in f {
-                        if !k.ends_with("_curse") {
+                    for (k, lvl) in crate::enchanting::enchants_of(items, s) {
+                        if !self.curses.contains(&k) {
                             continue;
                         }
-                        let lvl = v.as_i64().unwrap_or(0);
-                        match curses.iter_mut().find(|c| &c.0 == k) {
+                        match curses.iter_mut().find(|c| c.0 == k) {
                             Some(c) => {
-                                if lvl > c.1.as_i64().unwrap_or(0) {
-                                    c.1 = Nbt::Int(lvl as i32);
+                                if i64::from(lvl) > c.1.as_i64().unwrap_or(0) {
+                                    c.1 = Nbt::Int(lvl);
                                 }
                             }
-                            None => curses.push((k.clone(), Nbt::Int(lvl as i32))),
+                            None => curses.push((k, Nbt::Int(lvl))),
                         }
                     }
                 }
@@ -648,4 +652,40 @@ pub fn mix_colors(current: Option<i32>, dyes: &[i32]) -> i32 {
     let max = ar.max(ag).max(ab) as f32;
     let scale = |v: i32| if max == 0.0 { v } else { (v as f32 * avg_max / max) as i32 };
     (scale(ar) << 16) | (scale(ag) << 8) | scale(ab)
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+
+    /// The workbench repair keeps the enchantments of the pack's `minecraft:curse` tag, at the
+    /// highest level of the two items: a pack's curse without the `_curse` suffix is kept, an
+    /// ordinary enchantment named `..._curse` is dropped (the suffix decided before).
+    #[test]
+    fn repair_keeps_the_curse_tag() {
+        let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let items = Items::new(data, &Vec::new());
+        let pack = DataPack::from_files(&[
+            ("recipe/repair_item", r#"{"type":"minecraft:crafting_special_repairitem"}"#),
+            ("enchantment/binding_curse", "{}"),
+            ("enchantment/sharpness", "{}"),
+            ("enchantment/fake_curse", "{}"),
+            ("x:enchantment/hex", "{}"),
+            ("tags/enchantment/curse", r#"{"values":["binding_curse","x:hex"]}"#),
+        ]);
+        let recipes = Recipes::load(&pack, &items);
+        let sword = |enchantments: &[(&str, i32)]| {
+            let mut s = Stack { id: "minecraft:iron_sword".into(), count: 1, components: None };
+            let fields = enchantments.iter().map(|(k, l)| ((*k).to_owned(), Nbt::Int(*l))).collect();
+            crate::items::set_component(&mut s, "minecraft:enchantments", Nbt::Compound(fields));
+            crate::items::set_component(&mut s, "minecraft:damage", Nbt::Int(100));
+            s
+        };
+        let a = sword(&[("x:hex", 1), ("minecraft:fake_curse", 1), ("minecraft:sharpness", 3)]);
+        let b = sword(&[("minecraft:binding_curse", 1), ("x:hex", 2)]);
+        let grid = [Some(a), Some(b), None, None];
+        let (_, out) = recipes.craft(&items, &grid, 2, &|_| None).expect("swords repaired");
+        let kept = crate::enchanting::enchants_of(&items, &out);
+        assert_eq!(kept, [("x:hex".to_owned(), 2), ("minecraft:binding_curse".to_owned(), 1)]);
+    }
 }
