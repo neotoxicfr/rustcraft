@@ -102,7 +102,7 @@ pub fn player_message(
         |content: Component| decorate(&m.chat_type, types, content, m.sender_name.as_ref(), m.target_name.as_ref());
     let signed = match verdict {
         Verdict::Rejected => {
-            if should_hide(m.sender) || friend_only_restricted(m.sender) || !visible {
+            if is_blocked(m.sender) || friend_only_restricted(m.sender) || !visible {
                 return (None, false);
             }
             let mut error = Component::translate("chat.validation_error", Vec::new());
@@ -128,7 +128,7 @@ pub fn player_message(
         ChatTag::Secure
     };
     if (only_secure && tag == ChatTag::NotSecure)
-        || should_hide(m.sender)
+        || is_blocked(m.sender)
         || m.filter.0 == 1
         || friend_only_restricted(m.sender)
         || !visible
@@ -294,7 +294,13 @@ pub fn set_hide_matched_names(on: bool) {
 
 /// Player whose messages are hidden (hidden or blocked), except the local player and the nil identifier.
 pub fn is_blocked(uuid: u128) -> bool {
-    uuid != 0 && !is_local(uuid) && should_hide(uuid)
+    asks_block_list(uuid) && should_hide(uuid)
+}
+
+/// Showing a message of this player depends on the account's block list: anyone but the local
+/// player and the nil identifier, whose messages never wait for it.
+pub(crate) fn asks_block_list(uuid: u128) -> bool {
+    uuid != 0 && !is_local(uuid)
 }
 
 /// Account limited to chat between friends: only friends (active friends list) are read. Rustcraft
@@ -306,12 +312,21 @@ pub fn friend_only_restricted(uuid: u128) -> bool {
 /// Is a system message displayed? Sender guessed from the raw text (known `<username>`):
 /// hidden if blocked (with `hideMatchedNames`) or if the account is limited to friends.
 pub fn system_message_shown(c: &Component) -> bool {
-    let text = rc_text::plain_string(c, &rc_text::Lang::default());
-    let guessed = text.split_once('<').and_then(|(_, r)| r.split_once('>')).map_or(0, |(n, _)| discovered(n));
+    let guessed = guessed_sender(c);
     if HIDE_MATCHED.load(std::sync::atomic::Ordering::Relaxed) && is_blocked(guessed) {
         return false;
     }
     guessed == 0 || !friend_only_restricted(guessed)
+}
+
+/// Whether [`system_message_shown`] consults the account's block list for this message.
+pub(crate) fn system_message_asks_block_list(c: &Component) -> bool {
+    HIDE_MATCHED.load(std::sync::atomic::Ordering::Relaxed) && asks_block_list(guessed_sender(c))
+}
+
+fn guessed_sender(c: &Component) -> u128 {
+    let text = rc_text::plain_string(c, &rc_text::Lang::default());
+    text.split_once('<').and_then(|(_, r)| r.split_once('>')).map_or(0, |(n, _)| discovered(n))
 }
 
 #[cfg(test)]
@@ -421,6 +436,10 @@ mod tests {
         // Local player: never hidden.
         set_local(0x7701);
         assert!(system_message_shown(&line));
+        assert!(!system_message_asks_block_list(&line), "own message held for the block list");
+        let mut own = msg("hello");
+        own.sender = 0x7701;
+        assert!(player_message(&own, &types(), Verdict::Accepted { signed: false }, true, 0).1, "own message hidden");
         set_local(0);
         set_hidden(0x7701, false);
     }

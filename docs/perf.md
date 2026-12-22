@@ -17446,3 +17446,24 @@ To be measured on the quiet bench; nothing below has been timed yet.
   multiplayer buttons are laid out without the answer, then again once it is in. No change when the
   services answer within the first second (the title is still hidden then); to measure with
   unreachable services.
+
+## FL-M8: what the network thread no longer waits for
+
+To be measured on the quiet bench, joining a remote server at view distance 32; nothing below has
+been timed yet.
+
+- `RUSTCRAFT_OPT_CFB8_DECRYPT_ON_CALLER` (`=0` restores the old path): an encrypted read of 128 KiB or
+  more is decrypted on the network thread instead of being split over the shared pool, where the
+  thread slept behind the meshing already queued. Known cost: 133 µs instead of 26 µs per 128 KiB
+  when the pool is idle (table at the top), about 1 ms per MiB received.
+- Prepared, not decided: large packets are still inflated and decoded on the pool. With
+  `RUSTCRAFT_PERFLOG`, the end of a connection prints how many there were, how long they waited for
+  the pool (mean, longest) and how long they took to read. Move them only if the wait dominates.
+- `RUSTCRAFT_OPT_CHAT_HELD_FOR_BLOCKLIST` (`=0` restores the old path): while the account's block list is
+  being read, the chat lines wait aside, in order, instead of the network thread, which goes on
+  with the keep-alives, the chunks and the entities. Nothing changes when the services answer. To
+  measure: unreachable services, a talkative server.
+- No switch: the services key set is read once, at startup, for the chat and the skins, and asked
+  for again 5, 10… 320 min after a failure, as in the game. The skins thread used to ask again
+  for every player as long as it had none. With `RUSTCRAFT_PERFLOG`, each skin prints the time
+  since its request: 30 players joining at once tell whether one thread is enough.

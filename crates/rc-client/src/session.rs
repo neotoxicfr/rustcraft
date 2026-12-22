@@ -896,7 +896,8 @@ fn can_request(b: &BlockList) -> bool {
     b.next_request.is_none_or(|t| std::time::Instant::now() >= t)
 }
 
-/// Forced request, lock released during the call.
+/// Forced request, lock released during the call. Only ever made by the "block list" thread: the
+/// network thread also answers the server's keep-alives, which the game never delays.
 fn force_fetch(mut b: std::sync::MutexGuard<'_, BlockList>) -> std::sync::MutexGuard<'_, BlockList> {
     b.next_request = Some(std::time::Instant::now() + BLOCKLIST_COOLDOWN);
     drop(b);
@@ -943,25 +944,41 @@ pub fn stop_online_mode() {
     b.online = b.online.saturating_sub(1);
 }
 
-/// Player blocked by the account (online only; never the nil UUID).
+/// A missing list that may be requested again is, in a background task.
+fn request_missing(b: std::sync::MutexGuard<'static, BlockList>) -> std::sync::MutexGuard<'static, BlockList> {
+    if !request_due(&b, has_account_token()) {
+        return b;
+    }
+    let mut b = b;
+    b.refreshing = true;
+    drop(b);
+    spawn_blocklist_refresh();
+    lock(&BLOCKS)
+}
+
+fn request_due(b: &BlockList, has_token: bool) -> bool {
+    b.online > 0 && b.list.is_none() && !b.refreshing && has_token && can_request(b)
+}
+
+/// Player blocked by the account (online only; never the nil UUID). Waits for a reading of the
+/// list in progress, and for the one it starts when the list is missing, like the game.
 pub fn is_blocked(uuid: u128) -> bool {
     let mut b = lock(&BLOCKS);
-    if b.online == 0 {
+    if b.online == 0 || uuid == 0 {
         return false;
     }
+    b = request_missing(b);
     while b.refreshing {
         b = BLOCKS_DONE.wait(b).unwrap_or_else(std::sync::PoisonError::into_inner);
     }
-    if uuid == 0 {
-        return false;
-    }
-    if b.list.is_none() {
-        if !can_request(&b) || !has_account_token() {
-            return false;
-        }
-        b = force_fetch(b);
-    }
     b.list.as_ref().is_some_and(|l| l.contains(&uuid))
+}
+
+/// Whether [`is_blocked`] would answer at once. `false`: the list is being read (a missing one is
+/// requested here), ask again later.
+pub fn blocklist_settled() -> bool {
+    let b = request_missing(lock(&BLOCKS));
+    b.online == 0 || !b.refreshing
 }
 
 /// Player blocked by the account, for a screen drawn every frame: the last known list, without
@@ -978,19 +995,11 @@ pub fn is_blocked_last_known(uuid: u128) -> bool {
 }
 
 fn in_last_known_blocklist(uuid: u128) -> bool {
-    let mut b = lock(&BLOCKS);
+    let b = lock(&BLOCKS);
     if b.online == 0 || uuid == 0 {
         return false;
     }
-    if b.list.is_none() {
-        if !b.refreshing && can_request(&b) && has_account_token() {
-            b.refreshing = true;
-            drop(b);
-            spawn_blocklist_refresh();
-        }
-        return false;
-    }
-    b.list.as_ref().is_some_and(|l| l.contains(&uuid))
+    request_missing(b).list.as_ref().is_some_and(|l| l.contains(&uuid))
 }
 
 /// Reply to the encryption request: `join` if the server requires it (and we have a token),
@@ -1329,6 +1338,7 @@ mod tests {
             released
         });
         assert!(in_last_known_blocklist(old) && !in_last_known_blocklist(new), "last known list (the row reading waited)");
+        assert!(!blocklist_settled(), "settled while the list is being read");
         // Waiting reading started before the release: it can only see the new list by waiting.
         let (started, reading) = crossbeam_channel::bounded::<()>(1);
         let waiting = std::thread::spawn(move || {
@@ -1339,12 +1349,28 @@ mod tests {
         let _ = release.send(());
         assert!(waiting.join().unwrap(), "the waiting reading did not wait for the new list");
         assert!(refresh.join().unwrap(), "refresh released by the anti-hang guard: the row reading waited");
+        assert!(blocklist_settled(), "not settled after the refresh");
         for uuid in [old, new, 0] {
             assert_eq!(in_last_known_blocklist(uuid), is_blocked(uuid), "{uuid:#x} after the refresh");
         }
         let mut b = lock(&BLOCKS);
         b.online -= 1;
         b.list = None;
+    }
+
+    /// A missing list is requested again only online, with a token, once the 120 s are over and
+    /// when no reading is already in progress.
+    #[test]
+    fn a_missing_blocklist_is_requested_again_after_its_delay() {
+        let now = std::time::Instant::now();
+        let missing = |next_request| BlockList { list: None, next_request, online: 1, refreshing: false };
+        assert!(request_due(&missing(None), true));
+        assert!(request_due(&missing(Some(now)), true));
+        assert!(!request_due(&missing(Some(now + BLOCKLIST_COOLDOWN)), true));
+        assert!(!request_due(&missing(None), false));
+        assert!(!request_due(&BlockList { refreshing: true, ..missing(None) }, true));
+        assert!(!request_due(&BlockList { online: 0, ..missing(None) }, true));
+        assert!(!request_due(&BlockList { list: Some(Default::default()), ..missing(None) }, true));
     }
 
     #[test]
