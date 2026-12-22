@@ -2567,7 +2567,7 @@ mod tests {
         ];
         let accepted: Vec<&str> = refused.iter().filter(|(_, dims)| with(dims).is_ok()).map(|(case, _)| *case).collect();
         assert!(accepted.is_empty(), "{accepted:?}");
-        assert!(recreate(&[seed.clone()]).is_err(), "no dimensions");
+        assert!(recreate(std::slice::from_ref(&seed)).is_err(), "no dimensions");
         let dims = compound(&[("minecraft:overworld", dimension(&normal))]);
         assert!(recreate(&[("dimensions", dims)]).is_err(), "no seed");
     }
