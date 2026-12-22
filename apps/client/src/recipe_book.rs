@@ -173,7 +173,7 @@ type WidgetTip = (Vec<Vec<StyledChar>>, (i32, i32, i32, i32));
 type HoverSprites = [&'static str; 2];
 
 /// Filter button by book (crafting, the three furnaces) and state (all, craftable only).
-const FILTER_SPRITES: [[HoverSprites; 2]; 2] = [
+const FILTER_BUTTON_IMAGES: [[HoverSprites; 2]; 2] = [
     [
         ["recipe_book/filter_disabled", "recipe_book/filter_disabled_highlighted"],
         ["recipe_book/filter_enabled", "recipe_book/filter_enabled_highlighted"],
@@ -1692,7 +1692,7 @@ impl RecipeBook {
         let filter = self.settings[self.book].1;
         let (x, y) = (layout.bx + 110, layout.by + 12);
         let hovered = at.over(x, y, 26, 16);
-        let sprites = FILTER_SPRITES[usize::from(self.book != 0)][usize::from(filter)];
+        let sprites = FILTER_BUTTON_IMAGES[usize::from(self.book != 0)][usize::from(filter)];
         gui.sprite(sprites[usize::from(hovered)], x as f32, y as f32, 26.0, 16.0, WHITE);
         if hovered {
             let key = if filter { ["craftable", "smeltable", "blastable", "smokable"][self.book] } else { "all" };

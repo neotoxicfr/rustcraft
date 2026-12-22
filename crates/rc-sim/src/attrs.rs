@@ -381,7 +381,7 @@ impl Server {
         for m in self.life.attrs.mods.iter().filter(|m| m.attr == name) {
             visit(&m.id, m.amount, m.op);
         }
-        self.life.fx.for_each_modifier(name, visit);
+        self.life.fx.visit_bonuses(name, visit);
     }
 
     /// Whether the modifiers of player attribute `name` are exactly `mods`, in order.
