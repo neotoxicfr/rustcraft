@@ -247,7 +247,8 @@ Context seen by the conditions at block (X, y, Z): `sd`, `ss`, `smin`, `gX`, `gZ
 
 The per-column and per-block caches are pure optimizations (no condition has a side
 effect). Allowed optimization: at compile time, a `biome` condition none of whose biomes is present
-in the palettes of the 3×3 neighboring chunks is always false; if all are there, always true.
+in the palettes of the 3×3 neighboring chunks is always false; if every biome present in those
+palettes belongs to its list, always true (its listed biomes merely being present is not enough).
 
 Named conditions (`material_condition/`): `on_floor` = stone_depth floor (0, without sd);
 `under_floor` = floor (0, +sd); `deep_under_floor` = floor (0, +sd, sec 6);
@@ -290,7 +291,7 @@ Then from `yd` downward, while the block is air: place `default_block`.
 if the temperature of the surface biome at (X, sea, Z) is > 0.1 → `t −= 2`. If `t > 2`:
 `bottom = sea − t − 7`, `top = sea + t`; randomness `R.at(X, 0, Z)` (new draw):
 `snowMax = 2 + next_int(4)`, `snowMin = sea + 18 + next_int(10)`, `snow = 0`.
-For `y` from `max(h0, (int)top + 1)` up to `smin(X, Z)` inclusive: if
+For `y` **descending** from `max(h0, (int)top + 1)` down to `smin(X, Z)` inclusive: if
 (block air and `y < (int)top` and `next_double() > 0.01`) or (block water and `y > (int)bottom` and `y < sea` and
 `next_double() > 0.15`) — short-circuit evaluation, a draw only happens if the previous tests
 pass — then: if `snow ≤ snowMax` and `y > snowMin` → `snow_block`, `snow += 1`; otherwise
