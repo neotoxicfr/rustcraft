@@ -125,8 +125,9 @@ fn others_see_the_arm_of_a_use_on_a_block() {
     let below = [2, FLOOR, 0];
     let twice = vec![[0, 1, 6]; 2];
     let nothing: Vec<[i32; 3]> = Vec::new();
-    // Block clicked, item in hand, swings shown to the guest, swings sent to the host.
-    let cases: [(Option<&str>, Option<&str>, &Vec<[i32; 3]>, usize); 13] = [
+    /// Block clicked, item in hand, swings shown to the guest, swings sent to the host.
+    type Case<'a> = (Option<&'a str>, Option<&'a str>, &'a Vec<[i32; 3]>, usize);
+    let cases: [Case; 13] = [
         (None, Some("minecraft:stone"), &twice, 0),
         (None, None, &nothing, 0),
         (None, Some("minecraft:stick"), &nothing, 0),
