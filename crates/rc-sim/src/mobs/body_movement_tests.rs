@@ -401,6 +401,35 @@ fn a_player_changes_pose_at_its_own_tick_only() {
     assert_eq!(heights(&p), [180, 180], "standing again");
 }
 
+/// A mob pushes every player it touches, not only the one it ticks with: a guest alone against it
+/// moves it back, and host and guest together cram it with the rule at 2. A spectator does not
+/// count. Before: the guests were neither pushed nor counted.
+#[test]
+fn a_mob_pushes_every_player_it_touches() {
+    let (mut p, _dir) = crate::tests_g3f13::open("mob-pushes-guests");
+    let _guest = add_guest(&mut p.s, "Guest", [20.8, -60.0, 0.5]);
+    let cow = |p: &mut Probe| p.s.new_mob(Kind::Cow, [20.5, -60.0, 0.5], 0.0);
+    let mut m = cow(&mut p);
+    guest_mut(&mut p).game_mode = 3;
+    p.s.mob_push_entities(&mut m);
+    assert_eq!(m.vel, [0.0; 3], "pushed by a spectator");
+    guest_mut(&mut p).game_mode = 0;
+    p.s.mob_push_entities(&mut m);
+    assert!(m.vel[0] < 0.0, "not pushed back by the guest: {:?}", m.vel);
+    assert_eq!(p.s.installed_seat(), None, "the host is the installed player again");
+    cmd(&mut p, "gamerule max_entity_cramming 2");
+    let crammed = |p: &mut Probe| {
+        let mut m = cow(p);
+        for _ in 0..64 {
+            p.s.mob_push_entities(&mut m);
+        }
+        m.health < 10.0
+    };
+    assert!(!crammed(&mut p), "crammed by the guest alone");
+    p.s.pos = [20.2, -60.0, 0.5];
+    assert!(crammed(&mut p), "two players do not cram the cow");
+}
+
 fn guest(p: &Probe) -> &crate::lan::ctx::PlayerCtx {
     p.s.lan.as_ref().expect("LAN open").guests[0].ctx.as_deref().expect("guest in game")
 }
