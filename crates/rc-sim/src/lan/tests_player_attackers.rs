@@ -42,9 +42,13 @@ fn death_by_the_hosts_damage_credits_the_host() {
     let _ = p.take_events();
     assert!(host_runs(&mut p, "damage Guest 100 minecraft:player_attack by @s").0);
     assert!(guest(&p, 0).vit.dead, "the guest died");
-    assert_eq!(death_message(&mut p), Some(("death.attack.player".into(), 2)), "the host named in the guest's death");
-    assert_kill_credited_to_the_host(&mut p);
     let host = p.s.name.clone();
+    assert_eq!(
+        death_message(&mut p),
+        Some(("death.attack.player".into(), vec!["Guest".into(), host.clone()])),
+        "the guest named first, then the host that killed it"
+    );
+    assert_kill_credited_to_the_host(&mut p);
     assert_eq!(p.s.cmd.scores.get(&host, "kills"), Some(1), "playerKillCount of the host");
     p.s.lan_close();
 }
@@ -116,15 +120,33 @@ fn assert_kill_credited_to_the_host(p: &mut Probe) {
     assert_eq!(p.s.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "the host not credited");
 }
 
-/// Translation key and argument count of the first death message the host was told.
-fn death_message(p: &mut Probe) -> Option<(String, usize)> {
+/// Translation key and plain text of each argument of the first death message the host was told.
+fn death_message(p: &mut Probe) -> Option<(String, Vec<String>)> {
     p.take_events().into_iter().find_map(|e| match e {
         Event::Chat { component, .. } => match &component.content {
             rc_text::Content::Translate { key, with, .. } if key.starts_with("death.attack.") => {
-                Some((key.clone(), with.len()))
+                Some((key.clone(), with.iter().map(arg_text).collect()))
             }
             _ => None,
         },
         _ => None,
     })
+}
+
+/// The text a message argument shows, styles aside.
+fn arg_text(a: &rc_text::Arg) -> String {
+    fn plain(c: &rc_text::Component, out: &mut String) {
+        if let rc_text::Content::Text(t) = &c.content {
+            out.push_str(t);
+        }
+        c.extra.iter().for_each(|e| plain(e, out));
+    }
+    match a {
+        rc_text::Arg::Text(t) => t.clone(),
+        rc_text::Arg::Component(c) => {
+            let mut out = String::new();
+            plain(c, &mut out);
+            out
+        }
+    }
 }
