@@ -757,6 +757,12 @@ of that player are no longer displayed for the rest of this launch; message
   `startedCleanly`, `modelPart_*` (booleans: only the exact text `true` is true);
   `overrideWidth`, `overrideHeight`, `glDebugVerbosity` (integers). `resourcePacks` and
   `incompatibleResourcePacks`: JSON list of strings.
+- Stepped values (`entityDistanceScaling` 1/4, `chunkSectionFadeInTime` 1/20, `chatDelay` and
+  `notificationDisplayTime` 1/10, `maxFps` 10, `mouseWheelSensitivity` 1/100 of its logarithm): read
+  or set between two steps, they are brought back to the step below.
+- `overrideWidth` and `overrideHeight` both above 0: size of the window at launch, before the one
+  given by the launcher (`--width`, `--height`). `--fullscreenWidth` and `--fullscreenHeight`: mode of
+  the fullscreen as long as `fullscreenResolution` is empty.
 
 ### 4.2 Encoding pitfalls
 

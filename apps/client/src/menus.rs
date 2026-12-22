@@ -551,9 +551,9 @@ fn current_int(key: &str, o: &Options, k: Sk) -> i32 {
     match k {
         Sk::Int(..) => o.i(key),
         Sk::Mul(_, _, m) => o.i(key) / m,
-        Sk::Div(_, _, d) => (o.f(key) * d).round() as i32,
+        Sk::Div(_, _, d) => (o.f(key) * d) as i32,
         Sk::Fov => o.fov(),
-        Sk::Wheel => (o.f(key).log10() * 100.0).round() as i32,
+        Sk::Wheel => (o.f(key).log10() * 100.0).floor() as i32,
         Sk::Preset => PRESET_NAMES.iter().position(|p| *p == o.s(key)).unwrap_or(1) as i32,
         Sk::Modes => crate::video::mode_index(o.s(key)),
         Sk::Unit | Sk::Square => 0,
@@ -581,7 +581,6 @@ fn slider_pos(key: &str, o: &Options) -> f64 {
         Sk::Unit => o.f(key),
         Sk::Square => o.f(key).sqrt(),
         Sk::Preset => f64::from(current_int(key, o, k)) / 3.0,
-        Sk::Wheel => f64::from(current_int(key, o, k) + 200) / 300.0,
         _ => {
             let (lo, hi) = int_range(k).unwrap_or((0, 1));
             int_pos(current_int(key, o, k), lo, hi)
@@ -596,7 +595,6 @@ fn pos_value(key: &str, v: f64) -> Val {
         Sk::Unit => Val::F(v),
         Sk::Square => Val::F(v * v),
         Sk::Preset => int_value(k, ((v * 4.0).floor() as i32).clamp(0, 3)),
-        Sk::Wheel => int_value(k, (v * 300.0).round() as i32 - 200),
         _ => {
             let (lo, hi) = int_range(k).unwrap_or((0, 1));
             int_value(k, pos_int(v, lo, hi))
@@ -724,6 +722,8 @@ fn opt_label(lang: &rc_text::Lang, o: &Options, opt: &Opt, pending: Option<&Val>
         }
         Opt::Slider(key, name) => {
             let v = pending.cloned().unwrap_or_else(|| match o.ty(key) {
+                // Written from the handle, itself placed on a step of the value kept.
+                _ if matches!(slider_kind(key), Sk::Wheel) => pos_value(key, slider_pos(key, o)),
                 Some(Ty::Int(..)) => Val::I(o.i(key)),
                 Some(Ty::Enum(_) | Ty::RawStr) => Val::S(o.s(key).to_owned()),
                 _ => Val::F(o.f(key)),
@@ -1139,7 +1139,7 @@ impl Menus {
                                 if let Some(w) = top.panel.get_mut(wid)
                                     && let Kind::Slider { value, .. } = &mut w.kind
                                 {
-                                    *value = int_pos(n, lo, hi);
+                                    *value = if let Sk::Preset = k { slider_pos(key, o) } else { int_pos(n, lo, hi) };
                                 }
                             }
                         }
@@ -1956,7 +1956,7 @@ mod tests {
         assert_eq!(pos_value("maxFps", 1.0), Val::I(260));
         assert_eq!(pos_value("fov", 0.0), Val::F(-1.0));
         assert_eq!(pos_value("graphicsPreset", 0.5), Val::S("fabulous".into()));
-        assert!((slider_pos("mouseWheelSensitivity", &o) - 2.0 / 3.0).abs() < 1e-9);
+        assert_eq!(slider_pos("mouseWheelSensitivity", &o), 200.5 / 301.0);
         assert_eq!(slider_pos("gamma", &o), 0.5);
     }
 

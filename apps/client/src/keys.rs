@@ -603,10 +603,16 @@ impl App {
         }
         let xo = if self.options.b("invertXMouse") { -xo } else { xo };
         let yo = if self.options.b("invertYMouse") { -yo } else { yo };
-        self.yaw += (xo * 0.15) as f32;
-        self.pitch = (self.pitch + (yo * 0.15) as f32).clamp(-90.0, 90.0);
+        self.yaw += turn_step(xo);
+        self.pitch = (self.pitch + turn_step(yo)).clamp(-90.0, 90.0);
         self.clamp_boat_view();
     }
+}
+
+/// Degrees turned for a mouse offset: brought to single precision first, then 0.15 per unit in
+/// single precision (the last bits of the angles sent are those of the game).
+pub(crate) fn turn_step(offset: f64) -> f32 {
+    offset as f32 * 0.15f32
 }
 
 #[cfg(test)]
