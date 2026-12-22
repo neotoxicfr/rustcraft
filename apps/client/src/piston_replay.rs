@@ -3,6 +3,8 @@
 //! `rc_sim::PistonReplay`, same resolution as the server), then their tick pushes the local
 //! player and places the final block if it has not arrived from the server in the meantime.
 
+use std::cell::Cell;
+
 use rc_physics::Aabb;
 use rc_physics::piston::{BodyTarget, Moving, PistonTarget, Sweep, carry_stuck, push_collided};
 use rc_sim::{MovingBlock, PistonWorld, ReplayOp, ReplayWorld};
@@ -41,6 +43,13 @@ impl ReplayWorld for ClientWorld<'_> {
     }
 }
 
+thread_local! {
+    /// Lists of the pistons' tick, kept from one tick to the next: moving blocks of the tick,
+    /// tracked entities touched by one of them.
+    static MOVING_BLOCKS: Cell<Vec<PistonTick>> = const { Cell::new(Vec::new()) };
+    static TOUCHED: Cell<Vec<i32>> = const { Cell::new(Vec::new()) };
+}
+
 /// One tick of a moving block's push: the area it sweeps and the honey drag above it.
 #[derive(Clone, Copy)]
 struct Push<'a> {
@@ -48,12 +57,15 @@ struct Push<'a> {
     m: &'a Moving,
     sweep: Option<&'a Sweep>,
     carry: Option<&'a (Aabb, u8, f64)>,
-    /// Both areas, for the quick "is it touched at all" test.
-    areas: &'a [Aabb],
     time: i64,
 }
 
 impl Push<'_> {
+    /// Quick "is it touched at all" test: `b` meets the swept area or the honey's.
+    fn touches(&self, b: &Aabb) -> bool {
+        self.sweep.is_some_and(|s| s.area.intersects(b)) || self.carry.is_some_and(|c| c.0.intersects(b))
+    }
+
     /// The sweep's push, then the honey's drag, applied to one entity.
     fn apply(&self, e: &mut dyn PistonTarget) {
         if let Some(sw) = self.sweep {
@@ -207,9 +219,11 @@ impl App {
         if !std::mem::take(&mut self.pistons_due) {
             return;
         }
-        let mut list = Vec::new();
+        let mut list = MOVING_BLOCKS.take();
+        list.clear();
         self.block_entities.tick_pistons(&mut list);
         self.piston_ticks(&list);
+        MOVING_BLOCKS.set(list);
     }
 
     /// Entities pushed by the block at `pos` on this side: the bodies simulated here, then the
@@ -217,11 +231,10 @@ impl App {
     fn push_entities(&mut self, pos: [i32; 3], m: &Moving, next: f32, time: i64) {
         let sweep = self.phys.piston_sweep(pos, m, next);
         let carry = self.phys.honey_carry(pos, m, next);
-        let areas: Vec<rc_physics::Aabb> = sweep.iter().map(|s| s.area).chain(carry.iter().map(|c| c.0)).collect();
-        if areas.is_empty() {
+        if sweep.is_none() && carry.is_none() {
             return;
         }
-        let push = Push { pos, m, sweep: sweep.as_ref(), carry: carry.as_ref(), areas: &areas, time };
+        let push = Push { pos, m, sweep: sweep.as_ref(), carry: carry.as_ref(), time };
         self.push_bodies(&push);
         self.push_tracked(&push);
     }
@@ -230,7 +243,7 @@ impl App {
     fn push_bodies(&mut self, push: &Push) {
         let hit = |e: &crate::entities::Entity| {
             e.vehicle.is_none()
-                && e.motion.as_ref().is_some_and(|b| push.areas.iter().any(|a| a.intersects(&b.bounding_box())))
+                && e.motion.as_ref().is_some_and(|b| push.touches(&b.bounding_box()))
         };
         if !self.entities.map.values().any(hit) {
             return;
@@ -266,16 +279,15 @@ impl App {
         // Cheap flags first, then the area test (the entity's cached box; never for an item frame,
         // whose box depends on its map and which is not pushed here anyway), the kind rules only
         // for the few inside.
-        let touched: Vec<i32> = (self.entities.map.iter())
+        let inside = (self.entities.map.iter())
             .filter(|(_, e)| e.motion.is_none() && e.vehicle.is_none() && !e.facts.item_frame)
-            .filter(|(_, e)| {
-                let b = e.cached_box(dims, &|_| None, &|_| false);
-                push.areas.iter().any(|a| a.intersects(&b))
-            })
+            .filter(|(_, e)| push.touches(&e.cached_box(dims, &|_| None, &|_| false)))
             .filter(|(_, e)| pushed_as_tracked(e))
-            .map(|(&id, _)| id)
-            .collect();
-        for id in touched {
+            .map(|(&id, _)| id);
+        let mut touched = TOUCHED.take();
+        touched.clear();
+        touched.extend(inside);
+        for &id in &touched {
             let colliders = entity_motion::colliders(&self.entities, Some(id), None);
             let world = GridWorld {
                 grid: &self.world.grid,
@@ -297,6 +309,7 @@ impl App {
                 self.riding.pushed_by_piston(id, e.velocity, e.on_ground);
             }
         }
+        TOUCHED.set(touched);
     }
 
     /// Pushes and ends of the moving blocks of the tick.
