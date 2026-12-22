@@ -93,14 +93,21 @@ fn a_world_opened_in_a_data_pack_dimension_has_its_types_height() {
 /// A data pack gives the Nether another type (the surface's, then a type of its own, shorter than
 /// the terrain): the world and its generator both take that type's height. Fails on the code
 /// before: the generator read the type saved with the world, and a type of the pack was unknown.
+/// The shading sent to the client is that type's too, whichever way its name is written, and the
+/// default one when it names none: it was looked up by full name in the version's own types.
 #[test]
 fn a_data_pack_type_sets_the_height_of_the_world_and_its_generator() {
-    let own_type = r#"{"has_skylight":false,"has_ceiling":true,"coordinate_scale":4.0,"min_y":-32,"height":96,"logical_height":96,"ambient_light":0.2}"#;
+    let own_type = r#"{"cardinal_light":"nether","has_skylight":false,"has_ceiling":true,"coordinate_scale":4.0,"min_y":-32,"height":96,"logical_height":96,"ambient_light":0.2}"#;
+    let unshaded = own_type.replace(r#""cardinal_light":"nether","#, "");
+    let (own, game) = ("data/x/dimension_type/nether.json", "data/minecraft/dimension_type/the_nether.json");
+    let short = Height { min_y: -32, sections: 6 };
     let cases = [
-        ("minecraft:overworld", Height { min_y: -64, sections: 24 }),
-        ("x:nether", Height { min_y: -32, sections: 6 }),
+        ("minecraft:overworld", own, own_type, Height { min_y: -64, sections: 24 }, false),
+        ("x:nether", own, own_type, short, true),
+        ("the_nether", own, own_type, Height { min_y: 0, sections: 16 }, true),
+        ("minecraft:the_nether", game, unshaded.as_str(), short, false),
     ];
-    for (i, (ty, want)) in cases.into_iter().enumerate() {
+    for (i, (ty, type_file, type_text, want, nether_light)) in cases.into_iter().enumerate() {
         let (data, dir) = flat_world(&format!("pack-{i}"));
         let definition = format!(
             r#"{{"type":"{ty}","generator":{{"type":"minecraft:noise","settings":"minecraft:nether","biome_source":{{"type":"minecraft:multi_noise","preset":"minecraft:nether"}}}}}}"#
@@ -109,7 +116,7 @@ fn a_data_pack_type_sets_the_height_of_the_world_and_its_generator() {
         for (path, text) in [
             ("pack.mcmeta", PACK_META),
             ("data/minecraft/dimension/the_nether.json", &definition),
-            ("data/x/dimension_type/nether.json", own_type),
+            (type_file, type_text),
         ] {
             let file = pack.join(path);
             std::fs::create_dir_all(file.parent().expect("folder")).expect("folder made");
@@ -118,5 +125,6 @@ fn a_data_pack_type_sets_the_height_of_the_world_and_its_generator() {
         let mut p = Probe::open(&dir, data);
         p.s.enter_world(NETHER);
         check_nether_world(&mut p, want);
+        assert_eq!(p.s.current_height().nether_light, nether_light, "Nether shading with the type {ty}");
     }
 }

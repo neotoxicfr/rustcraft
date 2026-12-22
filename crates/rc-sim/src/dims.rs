@@ -1262,13 +1262,21 @@ impl Server {
         });
     }
 
-    /// Height and flags of the active dimension type (`login`/`respawn` packets).
+    /// Height and flags of the active dimension type (`login`/`respawn` packets). The shading is
+    /// read like the height, from the pack stack's file of the type (none named there: the default
+    /// one), from the version's types only without such a file.
     pub(crate) fn current_height(&self) -> rc_proto_v777::config::DimensionHeight {
-        let t = self.dimension_type_of(&self.dim.name);
+        let nether_light = match self.dim_type_json(&self.dim.name) {
+            Some(t) => t.get("cardinal_light").and_then(|v| v.as_str()) == Some("nether"),
+            None => {
+                let t = self.dimension_type_of(&self.dim.name);
+                self.data.dimension_types.iter().any(|d| d.name == t && d.nether_light)
+            }
+        };
         rc_proto_v777::config::DimensionHeight {
             min_y: self.dim.height.min_y,
             height: self.dim.height.sections as i32 * 16,
-            nether_light: self.data.dimension_types.iter().any(|d| d.name == t && d.nether_light),
+            nether_light,
         }
     }
 
