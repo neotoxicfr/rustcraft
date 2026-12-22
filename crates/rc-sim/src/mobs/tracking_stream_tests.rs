@@ -461,8 +461,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // The mob's oxygen bonus: +16, a boxed slot in the attributes (+8) and one more
         // fingerprint in the tracker (+8). AUDIT-068: -32, the wither no longer keeps the custom
         // name last shown by its bar. Then -32: the polar bear no longer keeps an anger reference
-        // of its own.
-        ("Mob", size_of::<Mob>(), 6960),
+        // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
+        // which leaves room for the boxed profile of a fox's feeder.
+        ("Mob", size_of::<Mob>(), 6912),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
@@ -480,7 +481,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),
         ("brainy::Bm", size_of::<super::brainy::Bm>(), 168),
-        ("wild::Wild", size_of::<super::wild::Wild>(), 304),
+        ("wild::Wild", size_of::<super::wild::Wild>(), 256),
         ("nether::Neth", size_of::<super::nether::Neth>(), 32),
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
         ("recent::Rec", size_of::<super::recent::Rec>(), 432),

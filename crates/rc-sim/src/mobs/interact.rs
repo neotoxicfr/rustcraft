@@ -277,6 +277,9 @@ impl Server {
                 self.consume_held(slot);
                 m.in_love = 600;
                 m.love_cause = true; // S9: breeding credited to the player
+                if m.kind == Kind::Fox {
+                    m.wild.fed_by = Some(Box::new(self.uuid)); // trusted by the baby fox
+                }
                 self.mob_event(m, 18);
                 self.eating_sound(m);
                 // Only the server knows the animal fell in love: it swings the player's arm.

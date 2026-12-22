@@ -37,11 +37,10 @@ pub fn is_angry(s: &Server, m: &Mob) -> bool {
     m.anger_end > 0 && m.anger_end - s.time > 0
 }
 
-/// The proximity test between positions (distance² between block positions).
+/// The proximity test between positions (distance² between block positions), in doubles: a hive or
+/// a flower read from a save may be anywhere, integers would wrap.
 pub fn closer_than(m: &Mob, p: [i32; 3], d: i32) -> bool {
-    let b = m.block_pos();
-    let (dx, dy, dz) = (i64::from(b[0] - p[0]), i64::from(b[1] - p[1]), i64::from(b[2] - p[2]));
-    dx * dx + dy * dy + dz * dz < i64::from(d) * i64::from(d)
+    dist2(m.block_pos().map(f64::from), p.map(f64::from)) < f64::from(d) * f64::from(d)
 }
 
 /// Block center within `d` of the position.
@@ -442,23 +441,19 @@ pub fn reset_visited_multiplier(m: &mut Mob) {
     set_visited_multiplier(m, 1.0);
 }
 
-/// Positions of a cube traversed by increasing Manhattan distance.
-pub fn manhattan_box(o: [i32; 3], rx: i32, ry: i32, rz: i32) -> Vec<[i32; 3]> {
-    let mut out = Vec::new();
-    for depth in 0..=rx + ry + rz {
+/// Positions of a cube traversed by increasing Manhattan distance, produced one by one: a search
+/// stops at its first match without listing the rest.
+pub fn manhattan_box(o: [i32; 3], rx: i32, ry: i32, rz: i32) -> impl Iterator<Item = [i32; 3]> {
+    (0..=rx + ry + rz).flat_map(move |depth| {
         let max_x = rx.min(depth);
-        for x in -max_x..=max_x {
+        (-max_x..=max_x).flat_map(move |x| {
             let max_y = ry.min(depth - x.abs());
-            for y in -max_y..=max_y {
+            (-max_y..=max_y).flat_map(move |y| {
                 let z = depth - x.abs() - y.abs();
-                if z <= rz {
-                    out.push([o[0] + x, o[1] + y, o[2] + z]);
-                    if z != 0 {
-                        out.push([o[0] + x, o[1] + y, o[2] - z]);
-                    }
-                }
-            }
-        }
-    }
-    out
+                // Both sides of the origin, once when they are the same, none outside the cube.
+                let sides = if z > rz { 0 } else { 1 + usize::from(z != 0) };
+                [z, -z].into_iter().take(sides).map(move |z| [o[0] + x, o[1] + y, o[2] + z])
+            })
+        })
+    })
 }

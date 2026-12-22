@@ -893,7 +893,7 @@ impl Server {
                 continue;
             }
             let st = self.st(p);
-            let name = self.bname(p).to_owned();
+            let name = self.bname(p);
             let age = |s: &Server| {
                 s.view().get(st, PropKey::Age).and_then(|v| v.parse::<i32>().ok())
             };
@@ -915,7 +915,7 @@ impl Server {
                 )
             } else {
                 // Crop: max age according to the plant.
-                let max = crop_max_age(&name);
+                let max = crop_max_age(name);
                 age(self).filter(|a| *a < max).and_then(|a| self.with_prop_int(st, PropKey::Age, a + 1))
             };
             if let Some(ns) = grown {

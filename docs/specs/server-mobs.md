@@ -2750,7 +2750,10 @@ aerial and land random positions: `rpos.rs`).
   snow, shelter, berries, items, perch, village wander at night, melee without gesture with
   audible bite…); defence of trusted beings (growl, waking); meal of the item in the mouth after
   600 ticks (sound and particles drawn on its random generator), pickup (one piece, the old item spat out,
-  delay 40), item dropped on death; night cry at volume 2 with no player within 16 blocks.
+  delay 40), item dropped on death; night cry at volume 2 with no player within 16 blocks. Its nap
+  and its perch look at every player of its world (trust, crouching, mode, sleep of each). A baby
+  trusts the player who fed its first parent, then the one who fed the other if it is someone else,
+  each only while in the game.
 - **Panda**: genes drawn out of 16 (world random generator), recessive brown and weak, attributes (weak 10 HP,
   lazy 0.07), heredity (one gene from each parent, 1 in 32 mutation); babies at 20 %; the game's
   goals (panic stopped when sitting, breeding requiring bamboo at 8 blocks over 3 layers otherwise

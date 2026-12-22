@@ -121,7 +121,7 @@ fn one_of(p: &mut Mob) -> u8 {
 
 /// One gene from each parent (random which), 1 in 32 mutation
 /// for each; draws from the baby's and parents' random.
-pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, p2: Option<&Mob>) {
+pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, p2: Option<&mut Mob>) {
     match p2 {
         None => {
             if baby.rng.next_bool() {
@@ -137,14 +137,13 @@ pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, p2: Option<&Mob>) {
             }
         }
         Some(p2) => {
-            let mut p2 = p2.clone();
             if baby.rng.next_bool() {
                 let a = one_of(p1);
                 set_gene(baby, true, a);
-                let b = one_of(&mut p2);
+                let b = one_of(p2);
                 set_gene(baby, false, b);
             } else {
-                let a = one_of(&mut p2);
+                let a = one_of(p2);
                 set_gene(baby, true, a);
                 let b = one_of(p1);
                 set_gene(baby, false, b);
