@@ -642,6 +642,94 @@ fn a_dragon_strafing_a_guest_gone_leaves_the_host_alone() {
     assert_eq!(d.phase, Phase::StrafePlayer, "the strafe of the host ended");
 }
 
+/// One contact pass of a flying dragon that deals with the host, only its part `part` (at `at`)
+/// near the players, its body at the origin. Both players are at rest and out of the delay
+/// between two wing hits. Checks that the host is installed back for the rest of the tick and that the
+/// dragon still deals with them.
+fn dragon_part_touches(t: &mut T, part: usize, at: [f64; 3]) {
+    let host_id = t.s.player_id;
+    (t.s.mobs.player_ticks, t.s.mobs.player_vel) = (100, [0.0; 3]);
+    let c = guest_mut(t);
+    (c.player_ticks, c.player_vel) = (100, [0.0; 3]);
+    let (mut m, mut d) = dragon_in(t, feet([0, FLOOR + 40, 0]), Phase::HoldingPattern);
+    d.parts = [feet([0, FLOOR + 40, 0]); 8];
+    d.parts[part] = at;
+    m.bind_to_player(host_id);
+    t.s.with_mob_player(&mut m, |s, m| {
+        s.dragon_contacts(m, &mut d);
+        assert_eq!(s.installed_seat(), None, "the host is installed back for the rest of the tick");
+    });
+    assert_eq!(m.bound_player(), Some(host_id), "the dragon went on dealing with the host");
+}
+
+/// Health of the host, then of the guest.
+fn healths(t: &T) -> (f32, f32) {
+    (t.s.life.vit.health, guest(t).vit.health)
+}
+
+const DRAGON_HEAD: usize = crate::mobs::end::dragon::HEAD;
+const DRAGON_WING: usize = crate::mobs::end::dragon::WING1;
+
+/// A dragon dealing with the host (who hit it last) charges through the guest: its head bites the
+/// guest, not the host out of reach. Fails on the code before (only the installed player, the
+/// host, was looked at: the guest lost nothing).
+#[test]
+fn a_dragon_dealing_with_the_host_bites_the_guest_in_its_way() {
+    let (mut t, _g) = host_and_guest("dragon-bite-guest", feet([-9, FLOOR + 1, 0]), feet([4, FLOOR + 1, 0]));
+    dragon_part_touches(&mut t, DRAGON_HEAD, feet([4, FLOOR + 1, 0]));
+    let (host, guest) = healths(&t);
+    assert_eq!(host, 20.0, "the host out of reach was bitten");
+    assert!(guest < 20.0, "the head went through the guest");
+}
+
+/// Both players in the mouth of the dragon: both are bitten, as hard. Fails on the code before
+/// (the host alone was).
+#[test]
+fn a_dragon_bites_every_player_in_its_mouth() {
+    let (mut t, _g) = host_and_guest("dragon-bite-both", feet([0, FLOOR + 1, 0]), feet([1, FLOOR + 1, 0]));
+    dragon_part_touches(&mut t, DRAGON_HEAD, feet([0, FLOOR + 1, 0]));
+    let (host, guest) = healths(&t);
+    assert!(host < 20.0, "the host was not bitten");
+    assert_eq!(guest, host, "the guest was not bitten like the host");
+}
+
+/// A wing over the guest alone, then over both players, one on each side of the body: every one
+/// touched is pushed away from the body, each from where they stand, and hurt. Fails on the code
+/// before (the guest was neither pushed nor hurt).
+#[test]
+fn a_dragon_wing_pushes_and_hurts_every_player_it_touches() {
+    let (mut t, _g) = host_and_guest("dragon-wing-guest", feet([-9, FLOOR + 1, 0]), feet([4, FLOOR + 1, 0]));
+    dragon_part_touches(&mut t, DRAGON_WING, feet([4, FLOOR + 1, 0]));
+    assert_eq!((t.s.life.vit.health, t.s.mobs.player_vel), (20.0, [0.0; 3]), "the wing reached the host");
+    assert!(guest(&t).vit.health < 20.0, "the wing did not hurt the guest");
+    assert!(guest(&t).player_vel[0] > 0.0, "the wing did not push the guest: {:?}", guest(&t).player_vel);
+
+    let (mut t, _g) = host_and_guest("dragon-wing-both", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    dragon_part_touches(&mut t, DRAGON_WING, feet([0, FLOOR + 1, 0]));
+    let (host, guest_health) = healths(&t);
+    assert!(host < 20.0, "the wing did not hurt the host");
+    assert_eq!(guest_health, host, "the wing did not hurt the guest like the host");
+    let (host_vel, guest_vel) = (t.s.mobs.player_vel, guest(&t).player_vel);
+    assert!(host_vel[0] < 0.0, "the host was not pushed away from the body: {host_vel:?}");
+    assert!(guest_vel[0] > 0.0, "the guest was not pushed away from the body: {guest_vel:?}");
+}
+
+/// A guest in creative or spectating is neither pushed nor hurt by the dragon, whose contact with
+/// the host beside them goes on as usual. Sabotage verified (failure): the creative mode not asked.
+#[test]
+fn a_dragon_spares_a_guest_in_creative_or_spectating() {
+    for (mode, tag) in [(1, "dragon-creative"), (3, "dragon-spectator")] {
+        let (mut t, _g) = host_and_guest(tag, feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+        guest_mut(&mut t).game_mode = mode;
+        for (part, x) in [(DRAGON_WING, 0), (DRAGON_HEAD, 3)] {
+            dragon_part_touches(&mut t, part, feet([x, FLOOR + 1, 0]));
+            let untouched = (guest(&t).vit.health, guest(&t).player_vel);
+            assert_eq!(untouched, (20.0, [0.0; 3]), "game mode {mode}, part {part}");
+        }
+        assert!(t.s.life.vit.health < 20.0, "game mode {mode}: the wing did not hurt the host");
+    }
+}
+
 /// A witch four blocks from the guest, the host farther but within its range: its player search
 /// takes the nearest player, the guest. Fails on the code before (the witch only tried the host,
 /// whom it then chased).
