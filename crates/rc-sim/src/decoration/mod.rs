@@ -1332,7 +1332,7 @@ impl Server {
             if k.attached() {
                 self.deco_attached_moved(id, d);
             } else {
-                self.living_shove(id, d);
+                self.living_shove(id, d, false);
             }
         }
     }

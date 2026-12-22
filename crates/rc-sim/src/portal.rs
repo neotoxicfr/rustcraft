@@ -1439,6 +1439,42 @@ impl Server {
         go
     }
 
+    /// Crystals in a portal: they go through at once, like an item.
+    pub(crate) fn crystals_portal_tick(&mut self) {
+        let (w, h) = (2.0, 2.0);
+        let mut i = 0;
+        while let Some(c) = self.mobs.end.crystals.get(i) {
+            let (id, pos) = (c.id, c.pos);
+            i += 1;
+            if c.removed || !self.entity_ticks_at(pos) {
+                continue;
+            }
+            let touched = self.portals_touched(&ent_box(pos, w, h));
+            if touched.is_empty() && !self.dims.ents.contains_key(&id) {
+                continue;
+            }
+            let Some(process) = self.entity_portal_step(id, &touched, ENTITY_COOLDOWN) else { continue };
+            let Some(t) = self.entity_destination(process, pos, w, h, false) else { continue };
+            i -= 1;
+            let mut c = self.mobs.end.crystals.remove(i);
+            if std::mem::take(&mut c.seen) {
+                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
+            }
+            c.pos = t.pos;
+            (c.vel, c.yaw, _) = transition_motion(&t, c.vel, c.yaw, 0.0);
+            c.track = Default::default();
+            if t.dim == self.dim.name {
+                self.mobs.end.crystals.insert(i, c);
+                i += 1;
+            } else {
+                let dim = t.dim.clone();
+                c.rank = crate::walk::next_rank();
+                self.in_world(&dim, move |s| s.mobs.end.crystals.push(c));
+                self.place_transition_ticket(&t);
+            }
+        }
+    }
+
     /// Minecarts in a portal (G5-F06, return delay 10 like any vehicle): passage, the
     /// passenger player changes dimension with it (seat offset kept) and stays seated.
     /// A minecart carrying a mob does not pass (same difference as loaded mounts).

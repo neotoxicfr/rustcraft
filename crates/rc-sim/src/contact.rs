@@ -39,7 +39,7 @@ const NONE: u8 = 0;
 pub(crate) const PLATE: u8 = 1;
 pub(crate) const TRIPWIRE: u8 = 2;
 const BERRY: u8 = 3;
-const WEB: u8 = 4;
+pub(crate) const WEB: u8 = 4;
 const WITHER_ROSE: u8 = 5;
 /// Big dripleaf: any entity standing on it tilts it (projectiles hit it elsewhere).
 const DRIPLEAF: u8 = 6;

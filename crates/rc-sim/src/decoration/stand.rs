@@ -643,21 +643,34 @@ impl Server {
     }
 
     /// Piston move of an armor stand or a mannequin: a weightless stand has no physics and is
-    /// placed as is (no cap, no collision); the others are capped at 0.51 block per axis and per
-    /// tick (their own total), then moved with their collisions. Its tick's tracking sends it.
+    /// placed as is (no cap, no collision, no block effects); the others are capped at 0.51 block
+    /// per axis and per tick (their own total), moved with their collisions, then get the effects of
+    /// the blocks the push crossed, even when the cap brought it to zero (a plate is pressed by the
+    /// push itself, not by their next tick). Its tick's tracking sends it.
     pub(crate) fn deco_piston_move(&mut self, id: i32, d: [f64; 3]) {
-        let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) else { return };
-        let Some(e) = self.live_nbt(i) else { return };
-        if self.deco.live[i].kind == DKind::Stand && flag(e, "NoGravity") {
-            let Some(p) = nbtio::f64s::<3>(e.get("Pos")) else { return };
-            let np = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
-            self.deco_edit(id, |n| nbtio::set(n, "Pos", super::dbl(np)));
+        if self.deco_place_weightless(id, d) {
             return;
         }
+        let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) else { return };
+        let Some(from) = self.deco_nbt(id).and_then(|e| nbtio::f64s::<3>(e.get("Pos"))) else { return };
         let d = self.deco.live[i].piston.limit(self.time, d);
         if d != [0.0; 3] {
-            self.living_shove(id, d);
+            self.living_shove(id, d, true);
         }
+        self.living_pushed_effects(i, from);
+    }
+
+    /// A weightless stand has no physics: pushed, it is placed as is. True if `id` is one (a
+    /// marker, which ignores the pushes, stays where it is).
+    pub(super) fn deco_place_weightless(&mut self, id: i32, d: [f64; 3]) -> bool {
+        let Some(e) = self.deco_nbt(id) else { return false };
+        if kind_of(e) != Some(DKind::Stand) || !flag(e, "NoGravity") || marker(e) {
+            return false;
+        }
+        let Some(p) = nbtio::f64s::<3>(e.get("Pos")) else { return false };
+        let np = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+        self.deco_edit(id, |n| nbtio::set(n, "Pos", super::dbl(np)));
+        true
     }
 
     /// Velocity of an armor stand or a mannequin set on one axis (slime block in motion: the
@@ -671,9 +684,10 @@ impl Server {
 
     /// An ordinary move of an armor stand or a mannequin by `d` with its collisions (opening
     /// shulker, capped piston push): position, ground flag, horizontal speed stopped against a
-    /// wall. A marker or a weightless stand has no physics and is not moved. The tracking of its
+    /// wall. Caught in a cobweb or a berry bush, it is slowed, except by a piston, and its speed is
+    /// lost. A marker or a weightless stand has no physics and is not moved. The tracking of its
     /// tick sends it.
-    pub(super) fn living_shove(&mut self, id: i32, d: [f64; 3]) {
+    pub(super) fn living_shove(&mut self, id: i32, mut d: [f64; 3], piston: bool) {
         let Some(e) = self.deco_nbt(id) else { return };
         let stand = kind_of(e) == Some(DKind::Stand);
         if stand && (marker(e) || flag(e, "NoGravity")) {
@@ -683,6 +697,14 @@ impl Server {
         let (w, h, _) = self.living_size(e, stand);
         let on_ground = flag(e, "OnGround");
         let mut vel = nbtio::motion(e.get("Motion")).unwrap_or_default();
+        let stuck = self.deco.live.iter().find(|l| l.id == id).map_or([0.0; 3], |l| l.stuck);
+        let caught = stuck.iter().map(|c| c * c).sum::<f64>() > 1.0e-7;
+        if caught {
+            vel = [0.0; 3];
+            if !piston {
+                d = std::array::from_fn(|a| d[a] * stuck[a]);
+            }
+        }
         let b = Aabb { min: [pos[0] - w / 2.0, pos[1], pos[2] - w / 2.0], max: [pos[0] + w / 2.0, pos[1] + h, pos[2] + w / 2.0] };
         let step = if stand { 0.0 } else { f64::from(0.6f32) };
         let world = self.world_for_room(Self::room_for_object(id, pos));
@@ -703,6 +725,9 @@ impl Server {
             nbtio::set(n, "Motion", super::dbl(vel));
             nbtio::set(n, "OnGround", Nbt::Byte(i8::from(ground)));
         });
+        if caught && let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+            l.stuck = [0.0; 3];
+        }
     }
 }
 

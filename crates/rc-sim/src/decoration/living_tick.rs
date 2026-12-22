@@ -651,6 +651,17 @@ impl Server {
         }
     }
 
+    /// The same pass for a piston's push, from `from` to where it stands now: its own movement of
+    /// the tick keeps its pass.
+    pub(super) fn living_pushed_effects(&mut self, i: usize, from: [f64; 3]) {
+        let Some(e) = self.live_nbt(i) else { return };
+        let stand = self.deco.live[i].kind == super::DKind::Stand;
+        let body = Body::read(self, e, stand);
+        let size = [body.width, body.height];
+        let moved = DecoMove { index: i, from, to: body.pos, wanted: None, size, falling: body.fall > 2.5 };
+        self.living_block_effects(i, moved);
+    }
+
     /// No cell its box covers, where it was and where it is, holds a block or a fluid the pass acts
     /// with for something that does not burn (water only puts a fire out, the other blocks only
     /// split the steps).

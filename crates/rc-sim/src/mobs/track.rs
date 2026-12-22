@@ -54,6 +54,11 @@ impl Tracker {
         }
     }
 
+    /// A tick of an entity that is only sent on demand, with nothing to send: counted alone.
+    pub(crate) fn skip_tick(&mut self) {
+        self.tick += 1;
+    }
+
     /// The host's client holds the entity (an object not tracked per player: every client).
     pub(crate) fn seen(&self) -> bool {
         self.observers & 1 != 0

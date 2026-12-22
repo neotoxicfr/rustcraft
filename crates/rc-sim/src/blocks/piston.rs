@@ -38,8 +38,8 @@ impl PistonTarget for MobTarget<'_> {
         self.m.needs_sync = true;
     }
     fn piston_push(&mut self, d: [f64; 3]) {
-        // Without physics (vex): placed as is, no ceiling.
-        if crate::mobs::illagers::no_physics(self.m) {
+        // Without physics (dragon; a vex only during its own tick): placed as is, no ceiling.
+        if self.m.kind == crate::mobs::species::Kind::EnderDragon {
             self.m.add_pos(d);
             return;
         }
@@ -151,6 +151,40 @@ impl PistonTarget for LivingDecoTarget<'_> {
         self.s.deco_piston_move(self.id, d);
         if let Some(b) = self.s.deco_piston_body(self.id) {
             self.b = b;
+        }
+    }
+}
+
+/// End crystal pushed by a piston: an entity like another, except that nothing but the push ever
+/// moves it. Box and position as the last push left them (a cactus on the way destroys it).
+struct CrystalTarget<'a> {
+    s: &'a mut Server,
+    id: i32,
+    bbox: Aabb,
+    pos: [f64; 3],
+    on_ground: bool,
+}
+
+impl PistonTarget for CrystalTarget<'_> {
+    fn bbox(&self) -> Aabb {
+        self.bbox
+    }
+    fn position(&self) -> [f64; 3] {
+        self.pos
+    }
+    fn grounded(&self) -> bool {
+        self.on_ground
+    }
+    fn supported_by(&self, p: [i32; 3]) -> bool {
+        self.on_ground && rc_physics::support_of(&self.s.world(), &self.bbox, self.pos) == Some(p)
+    }
+    fn launch(&mut self, axis: usize, v: f64) {
+        self.s.crystal_launch(self.id, axis, v);
+    }
+    fn piston_push(&mut self, d: [f64; 3]) {
+        self.s.crystal_piston_move(self.id, d);
+        if let Some(c) = self.s.crystal(self.id) {
+            (self.bbox, self.pos, self.on_ground) = (c.bbox(), c.pos, c.on_ground);
         }
     }
 }
@@ -425,7 +459,7 @@ impl Server {
 
     /// Entities touched by the moving block at `p` going to `next`: pushed by the
     /// swept area (mobs, minecarts and boats, projectiles and fishing bobbers, items, orbs, primed
-    /// TNT, falling blocks, armor stands and mannequins; what hangs on a block falls), then
+    /// TNT, falling blocks, End crystals, armor stands and mannequins; what hangs on a block falls), then
     /// dragged by honey. The player is pushed by their client, which replays the piston.
     fn mover_push_entities(&mut self, p: P, m: &Moving, next: f32) {
         let sweep = self.phys.piston_sweep(p, m, next);
@@ -441,8 +475,8 @@ impl Server {
         self.bs.noclip = prev;
     }
 
-    /// Mobs, minecarts and boats, projectiles, items, orbs, TNT, falling blocks and decorations
-    /// whose box touches `area`, pushed or dragged.
+    /// Mobs, minecarts and boats, projectiles, items, orbs, TNT, falling blocks, End crystals and
+    /// decorations whose box touches `area`, pushed or dragged.
     fn push_targets(&mut self, area: Aabb, sw: Option<&Sweep>, carry: Option<&(Aabb, u8, f64)>, p: P) {
         let apply = |e: &mut dyn PistonTarget| {
             if let Some(sw) = sw {
@@ -487,6 +521,11 @@ impl Server {
         // push followed by the effects of the blocks it crossed.
         self.push_sim_entities(&area, &apply);
         self.push_items_and_orbs(&area, &apply);
+        for id in self.crystals_touching(&area) {
+            let Some(c) = self.crystal(id) else { continue };
+            let (bbox, pos, on_ground) = (c.bbox(), c.pos, c.on_ground);
+            apply(&mut CrystalTarget { s: self, id, bbox, pos, on_ground });
+        }
         // Decorations: attached to a block (knocked off), armor stands and mannequins (moved).
         for (id, k) in self.deco_touching(&area, false) {
             if matches!(k, DKind::Stand | DKind::Mannequin) {

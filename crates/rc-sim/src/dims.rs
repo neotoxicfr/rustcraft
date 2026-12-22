@@ -865,6 +865,7 @@ impl Server {
             self.drops_portal_tick();
             self.mobs_portal_tick();
             self.carts_portal_tick(); // G5-F06
+            self.crystals_portal_tick();
         }
         self.player_portal_tick();
         // Like the game, which ticks every world: the worlds where a guest stands, chunks are
@@ -1062,6 +1063,7 @@ impl Server {
             self.drops_portal_tick();
             self.mobs_portal_tick();
             self.carts_portal_tick();
+            self.crystals_portal_tick();
         }
         // Every family walked: when the world goes back to a parked tick, what no longer ticks
         // there leaves the list again (`walk_park_sweep`).
