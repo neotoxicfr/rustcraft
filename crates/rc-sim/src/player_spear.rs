@@ -480,9 +480,10 @@ impl Server {
 
     /// Stab of a left click (`player_action` 8): nothing for a spectator, nor with an item that
     /// cannot attack yet or carries no piercing weapon. Otherwise every target along the weapon's
-    /// reach is stabbed with the player's attack damage; then the weapon's after-stab enchantment
-    /// effects run (Lunge), the hit sound plays for everyone when something was hit and the
-    /// weapon's sound for the others, who also see the arm swing; the charge restarts with it.
+    /// reach is stabbed with the player's attack damage; then the attack charge restarts, whether or
+    /// not the arm is free to swing, the weapon's after-stab enchantment effects run (Lunge), the
+    /// hit sound plays for everyone when something was hit and the weapon's sound for the others,
+    /// who also see the arm swing unless a swing keeps it busy.
     pub(crate) fn player_stab(&mut self) {
         if self.game_mode == 3 {
             return;
@@ -502,6 +503,7 @@ impl Server {
         for target in self.player_spear_targets(weapon.as_ref()) {
             hit_something |= self.player_stab_target(target, MAIN_HAND, fx);
         }
+        self.mobs.attack_ticker = 0;
         self.player_post_piercing_attack();
         let pos = self.pos;
         if hit_something && let Some(s) = &piercing.hit_sound {
@@ -510,7 +512,7 @@ impl Server {
         if let Some(s) = &piercing.sound {
             self.play_sound_for_others(s, PLAYERS, pos, 1.0, 1.0);
         }
-        self.swing_and_restart_charge(0, self.attack_animation(weapon.as_ref()), false);
+        self.swing_arm(0, self.attack_animation(weapon.as_ref()), false);
     }
 
     /// One stab of the weapon of `hand` on `target`; true if it touched it.
@@ -666,7 +668,6 @@ impl Server {
         self.mobs.list.put(i, v);
         true
     }
-
 
     // ---------- Charge ----------
 

@@ -716,7 +716,6 @@ impl Server {
         }
     }
 
-
     /// Experience orbs.
     pub(crate) fn spawn_orbs(&mut self, pos: [f64; 3], mut amount: i32) {
         while amount > 0 {

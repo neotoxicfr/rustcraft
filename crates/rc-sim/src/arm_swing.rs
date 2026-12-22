@@ -40,11 +40,11 @@ impl Server {
     /// ticks), unless a swing keeps it busy; true if the swing started. Shown to the players who
     /// see the current player, and to that player too with `to_self` (their client did not foresee
     /// it).
-    pub(crate) fn swing_arm(&mut self, hand: i32, animation: [u8; 2], to_self: bool) -> bool {
+    pub(crate) fn swing_arm(&mut self, hand: i32, animation: [impl Into<i32>; 2], to_self: bool) -> bool {
         if self.mobs.arm.is_some_and(ArmSwing::busy) {
             return false;
         }
-        let [kind, duration] = animation.map(i32::from);
+        let [kind, duration] = animation.map(Into::into);
         self.mobs.arm = Some(ArmSwing { ticks: 0, duration: self.swing_duration(duration) });
         let swing = EntityEvent::Swing { id: self.player_id, hand: i32::from(hand != 0), kind, duration };
         if to_self {

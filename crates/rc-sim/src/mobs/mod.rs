@@ -594,7 +594,8 @@ impl Server {
             self.acknowledge(seq);
             if self.sulfur_bucket_use(slot, [bp.x, bp.y, bp.z], face) {
                 self.broadcast_menus();
-                self.swing_after_block_use(hand, Some(&in_hand));
+                // The game empties a bucket by its use in the air: tried once, shown once.
+                self.swing_after_use(hand, Some(&in_hand));
             }
             return true;
         }

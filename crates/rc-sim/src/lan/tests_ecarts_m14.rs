@@ -124,10 +124,11 @@ fn others_see_the_arm_of_a_use_on_a_block() {
     let at = [2, FLOOR + 1, 0];
     let below = [2, FLOOR, 0];
     let twice = vec![[0, 1, 6]; 2];
+    let once = vec![[0, 1, 6]];
     let nothing: Vec<[i32; 3]> = Vec::new();
     /// Block clicked, item in hand, swings shown to the guest, swings sent to the host.
     type Case<'a> = (Option<&'a str>, Option<&'a str>, &'a Vec<[i32; 3]>, usize);
-    let cases: [Case; 13] = [
+    let cases: [Case; 14] = [
         (None, Some("minecraft:stone"), &twice, 0),
         (None, None, &nothing, 0),
         (None, Some("minecraft:stick"), &nothing, 0),
@@ -141,6 +142,8 @@ fn others_see_the_arm_of_a_use_on_a_block() {
         (Some("minecraft:flower_pot"), Some("minecraft:poppy"), &twice, 0),
         (Some("minecraft:respawn_anchor[charges=1]"), None, &twice, 2),
         (None, Some("minecraft:pig_spawn_egg"), &twice, 0),
+        // Emptied by its use in the air: tried once.
+        (None, Some("minecraft:sulfur_cube_bucket"), &once, 0),
     ];
     for (block, item, to_guest, to_self) in cases {
         let (x, y, z) = (at[0], at[1], at[2]);
@@ -203,6 +206,45 @@ fn others_see_the_arm_that_throws_an_item() {
     src.level = 4;
     assert!(t.s.perform(src, "give @s minecraft:dirt").0);
     assert_eq!(seen(&t, &g), (vec![], 0), "give");
+}
+
+/// A stab restarts the attack charge even when a swing keeps the arm busy: the blow lands, the
+/// others are shown no second swing, and the next stab has to wait. Fails on the code before (charge
+/// kept: stabs in a row at full strength).
+#[test]
+fn a_stab_restarts_the_charge_with_a_busy_arm() {
+    let (mut t, g) = watched("arm-stab");
+    let slot = t.s.hand_slot(0);
+    t.s.slots[slot] = Some(stack("minecraft:iron_spear", 1));
+    t.s.equipment_tick();
+    for busy in [false, true] {
+        t.s.mobs.arm = None;
+        if busy {
+            assert!(t.s.swing_arm(0, [1, 6], false), "setup: a swing starts");
+            t.s.arm_swing_tick();
+            seen(&t, &g);
+        }
+        t.s.mobs.attack_ticker = 100;
+        t.s.player_stab();
+        assert_eq!(t.s.mobs.attack_ticker, 0, "charge kept, arm busy: {busy}");
+        assert_eq!(seen(&t, &g).0.len(), usize::from(!busy), "swings shown, arm busy: {busy}");
+    }
+}
+
+/// `/swing` moves a player's arm by the arm's own rule: shown to the player and to the others, then
+/// refused until the arm is free again. Fails on the code before (always sent, the arm left free).
+#[test]
+fn the_swing_command_waits_for_a_busy_arm() {
+    let (mut t, g) = watched("arm-command");
+    let src = t.s.server_source();
+    let mut shown = Vec::new();
+    for _ in 0..7 {
+        assert!(t.s.perform(src.clone(), "swing @a[limit=1,sort=arbitrary] offhand stab 10").0, "command refused");
+        shown.push(seen(&t, &g));
+        t.s.arm_swing_tick();
+    }
+    let (one, none) = ((vec![[1, 2, 10]], 1), (vec![], 0));
+    assert_eq!(shown, [one.clone(), none.clone(), none.clone(), none.clone(), none.clone(), none, one]);
 }
 
 /// A guest feeds two cows: the birth counts for the guest, not for the host whose world it is.
