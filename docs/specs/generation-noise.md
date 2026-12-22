@@ -264,7 +264,9 @@ its content, a simple macro); an object carries `type` and its fields.
 ### 3.2 Preparation (compilation)
 
 Before use, the tree is prepared; only the steps marked ⚠ change values:
-1. References are expanded.
+1. References are expanded. Checked first: a reference to a missing function, or a function that
+   reaches itself through its references (the expansion would never end), is a load error naming
+   it or the cycle; a function shared by several branches is fine.
 2. Each `cache` is deduplicated by **structural** equality of its input (two `cache`s with equal
    inputs share one cache slot); the input is prepared recursively on its own.
 3. Domain axes (subset of {x, y, z}): a child whose axes are strictly included in
@@ -341,7 +343,8 @@ The outputs of `find_top_surface` and `round` are integers converted to f32.
 ### 3.5 Spline and End islands
 
 **Spline**: JSON `{"coordinate": function, "points": [{"location": f32, "value": f32 or spline,
-"derivative": f32}, …]}` (at least one point, increasing locations). Evaluation, `c` = coordinate at the
+"derivative": f32}, …]}` (at least one point; the locations are meant to increase, but loading does not check
+their order, as the game's decoder does not: an unordered list is evaluated by the same search). Evaluation, `c` = coordinate at the
 current point (each distinct coordinate function is evaluated only once per point):
 `s = (first i such that c < loc[i]) − 1` (binary search, `n` if none);
 - `s < 0`: `ext(0)`; `s = n − 1`: `ext(n−1)`, with `ext(k) = d[k] = 0 ? v[k] : v[k] + d[k] × (c − loc[k])`;

@@ -216,7 +216,7 @@ decoration_seed(G, x, z):            x, z = BLOCK coordinates of the chunk corne
     r = (x·a + z·b) XOR G
     reseed(r) ; return r
 
-feature_seed(r, i, s):  reseed(r + i + 10000·s)
+feature_seed(r, i, s):  reseed(r + i + 10000·s)   10000·s: 32-bit int product (wraps), then widened
 
 large_seed(G, cx, cz):                  cx, cz = CHUNK coordinates
     reseed(G) ; a = next_long() ; b = next_long()
