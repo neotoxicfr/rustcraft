@@ -2,6 +2,7 @@
 //! compact writing (conversion to the game's text) and colored rendering of `data get` (cyan keys, green
 //! strings, gold numbers, red suffixes; key order of a Java hash table).
 
+use rc_commands::reader::is_whitespace;
 use rc_proto::nbt::Nbt;
 use rc_text::Component;
 
@@ -12,22 +13,24 @@ pub struct P<'a> {
     pub i: usize,
 }
 
-fn ws(c: char) -> bool {
-    c.is_whitespace()
-}
-
 fn unq(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+')
 }
 
 impl P<'_> {
     fn skip(&mut self) {
-        while self.i < self.s.len() && ws(self.s[self.i]) {
+        while self.i < self.s.len() && is_whitespace(self.s[self.i]) {
             self.i += 1;
         }
     }
     fn peek(&self) -> Option<char> {
         self.s.get(self.i).copied()
+    }
+    /// Is `c` the next character past the whitespace found from `at`? Its index (nothing is read).
+    fn symbol_from(&self, at: usize, c: char) -> Option<usize> {
+        let rest = self.s.get(at..)?;
+        let k = at + rest.iter().position(|&x| !is_whitespace(x))?;
+        (self.s[k] == c).then_some(k)
     }
     fn eat(&mut self, c: char) -> bool {
         self.skip();
@@ -158,11 +161,11 @@ impl P<'_> {
     fn list(&mut self) -> Result<Nbt, &'static str> {
         self.i += 1;
         self.skip();
-        // Typed array `[B;`, `[I;`, `[L;`.
-        if let (Some(t), Some(';')) = (self.peek(), self.s.get(self.i + 1).copied())
-            && matches!(t, 'B' | 'I' | 'L')
+        // Typed array `[B;`, `[I;`, `[L;` (whitespace allowed before the `;`).
+        if let Some(t @ ('B' | 'I' | 'L')) = self.peek()
+            && let Some(semicolon) = self.symbol_from(self.i + 1, ';')
         {
-            self.i += 2;
+            self.i = semicolon + 1;
             // Accepted element types: byte alone; int, byte, short; long, byte, short, int.
             let allowed: &[char] = match t {
                 'B' => &['b'],
@@ -234,8 +237,9 @@ impl P<'_> {
             };
         }
         // Built-in operations `name(arguments…)`: `bool/1`, `uuid/1`; any other name is refused.
-        if self.peek() == Some('(') {
-            self.i += 1;
+        // Without a parenthesis, the whitespace after the word is left to the caller.
+        if let Some(open) = self.symbol_from(self.i, '(') {
+            self.i = open + 1;
             let mut args = Vec::new();
             loop {
                 if self.eat(')') {
@@ -855,6 +859,31 @@ fn num(out: &mut Vec<Component>, n: String, suffix: Option<&str>, rich: bool) {
     }
 }
 
+/// Typed array of prefix `kind`: only the 128 values shown are written out.
+fn array_into(
+    out: &mut Vec<Component>,
+    kind: &str,
+    values: impl ExactSizeIterator<Item = String>,
+    suffix: Option<&str>,
+    rich: bool,
+) {
+    out.push(lit("["));
+    out.push(paint(rich, lit(kind), RED));
+    out.push(lit(";"));
+    let n = values.len();
+    for (i, x) in values.take(128).enumerate() {
+        out.push(lit(" "));
+        num(out, x, suffix, rich);
+        if i != n - 1 {
+            out.push(lit(","));
+        }
+    }
+    if n > 128 {
+        out.push(paint(rich, lit("<...>"), 0xAAAAAA));
+    }
+    out.push(lit("]"));
+}
+
 fn pretty_into(v: &Nbt, out: &mut Vec<Component>, depth: usize, rich: bool) {
     match v {
         Nbt::Byte(b) => num(out, b.to_string(), Some("b"), rich),
@@ -872,29 +901,9 @@ fn pretty_into(v: &Nbt, out: &mut Vec<Component>, depth: usize, rich: bool) {
             out.push(paint(rich, lit(inner), GREEN));
             out.push(lit(first.to_string()));
         }
-        Nbt::ByteArray(_) | Nbt::IntArray(_) | Nbt::LongArray(_) => {
-            let (p, vals, suf): (&str, Vec<String>, Option<&str>) = match v {
-                Nbt::ByteArray(a) => ("B", a.iter().map(|b| (*b as i8).to_string()).collect(), Some("b")),
-                Nbt::IntArray(a) => ("I", a.iter().map(i32::to_string).collect(), None),
-                Nbt::LongArray(a) => ("L", a.iter().map(i64::to_string).collect(), Some("L")),
-                _ => unreachable!(),
-            };
-            out.push(lit("["));
-            out.push(paint(rich, lit(p), RED));
-            out.push(lit(";"));
-            let n = vals.len();
-            for (i, x) in vals.into_iter().take(128).enumerate() {
-                out.push(lit(" "));
-                num(out, x, suf, rich);
-                if i != n - 1 {
-                    out.push(lit(","));
-                }
-            }
-            if n > 128 {
-                out.push(paint(rich, lit("<...>"), 0xAAAAAA));
-            }
-            out.push(lit("]"));
-        }
+        Nbt::ByteArray(a) => array_into(out, "B", a.iter().map(|b| (*b as i8).to_string()), Some("b"), rich),
+        Nbt::IntArray(a) => array_into(out, "I", a.iter().map(i32::to_string), None, rich),
+        Nbt::LongArray(a) => array_into(out, "L", a.iter().map(i64::to_string), Some("L"), rich),
         Nbt::List(l) => {
             if l.is_empty() {
                 out.push(lit("["));
@@ -1069,6 +1078,43 @@ mod tests {
         let l = parse("[1,\"a\",{b:1}]").unwrap();
         assert_eq!(l, Nbt::List(vec![Nbt::Int(1), Nbt::String("a".into()), parse("{b:1}").unwrap()]));
         assert_eq!(to_snbt(&l), "[1,\"a\",{b:1}]");
+    }
+
+    /// Whitespace is skipped before every symbol, like the game's grammar and the command checker:
+    /// between an array's type and its `;`, between an operation's name and its `(`. Without a
+    /// parenthesis the word ends the value and the spaces after it stay to be read.
+    #[test]
+    fn spaces_before_symbols() {
+        assert_eq!(parse("[I ;1]"), Ok(Nbt::IntArray(vec![1])));
+        assert_eq!(parse("[I;1]"), parse("[I ;1]"));
+        assert_eq!(parse("[ B  ; 1 , 2 ]"), Ok(Nbt::ByteArray(vec![1, 2])));
+        assert_eq!(parse("[L\t;]"), Ok(Nbt::LongArray(Vec::new())));
+        assert_eq!(parse("[I ,B]"), Ok(Nbt::List(vec![Nbt::String("I".into()), Nbt::String("B".into())])));
+        assert_eq!(parse("{v:bool (1)}"), Ok(Nbt::Compound(vec![("v".into(), Nbt::Byte(1))])));
+        assert_eq!(parse("uuid  ( \"0-0-0-0-1\" )"), Ok(Nbt::IntArray(vec![0, 0, 0, 1])));
+        assert_eq!(parse("foo (1)"), Err("snbt.parser.no_such_operation"));
+        assert_eq!(parse("[a , b ]"), Ok(Nbt::List(vec![Nbt::String("a".into()), Nbt::String("b".into())])));
+        for text in ["bool  run", "I ", "true "] {
+            let s: Vec<char> = text.chars().collect();
+            let mut i = 0;
+            assert!(parse_at(&s, &mut i).is_ok(), "{text}");
+            assert_eq!(i, text.find(' ').unwrap(), "{text}: spaces read past the value");
+        }
+        // A no-break space is no whitespace for the game.
+        assert!(parse("[I\u{A0};1]").is_err());
+    }
+
+    /// Arrays in `data get`: 128 values at most, a comma after each but the array's last one, then
+    /// the fold mark.
+    #[test]
+    fn arrays_are_folded_after_128_values() {
+        let shown = |v: &Nbt| super::super::cmds_ents::plain(&pretty(v));
+        assert_eq!(shown(&Nbt::ByteArray(vec![1, 255])), "[B; 1b, -1b]");
+        assert_eq!(shown(&Nbt::LongArray(vec![-5])), "[L; -5L]");
+        assert_eq!(shown(&Nbt::IntArray(Vec::new())), "[I;]");
+        let values = |n: i32| (0..n).map(|i| format!(" {i}")).collect::<Vec<_>>().join(",");
+        assert_eq!(shown(&Nbt::IntArray((0..128).collect())), format!("[I;{}]", values(128)));
+        assert_eq!(shown(&Nbt::IntArray((0..129).collect())), format!("[I;{},<...>]", values(128)));
     }
 
     #[test]
