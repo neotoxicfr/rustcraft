@@ -116,6 +116,52 @@ fn a_phantom_picks_the_highest_player_a_guest() {
     assert_eq!(mob(&t, ph).bound_player(), Some(guest_id), "the phantom picked the guest, the higher player");
 }
 
+/// The guest stands over a happy ghast nobody rides, the host on the floor: the ghast stays still
+/// under them, but not under a spectator nor under the guest once they ride a ghast. Fails on the
+/// code before (only the host's place counted: the ghast could leave).
+#[test]
+fn a_happy_ghast_stays_still_under_a_guest() {
+    let (mut t, _g) = host_and_guest("ghast-guest", feet([-8, FLOOR + 1, -8]), feet([8, FLOOR + 1, 8]));
+    let ghast = spawn(&mut t, Kind::HappyGhast, feet([0, FLOOR + 3, 0]));
+    let still = |t: &mut T, over: bool| {
+        let top = mob(t, ghast).bbox().max[1];
+        let [x, _, z] = mob(t, ghast).pos();
+        guest_mut(t).pos = if over { [x, top + 0.5, z] } else { feet([8, FLOOR + 1, 8]) };
+        mob_mut(t, ghast).rec.still_timeout = 0;
+        server_tick(t);
+        mob(t, ghast).rec.still_timeout > 0
+    };
+    assert!(!still(&mut t, false), "nobody on top");
+    assert!(still(&mut t, true), "the guest is on top");
+    guest_mut(&mut t).game_mode = 3;
+    assert!(!still(&mut t, true), "a spectator does not hold it");
+    guest_mut(&mut t).game_mode = 0;
+    let other = spawn(&mut t, Kind::HappyGhast, feet([0, FLOOR + 20, 0]));
+    guest_mut(&mut t).ride.vehicle = Some(other);
+    assert!(!still(&mut t, true), "a ghast's rider does not hold it");
+}
+
+/// The guest's eyes stay inside a creaking, the host far away: it counts them as stuck after more
+/// than four tests in a row, and starts over once they are out. Fails on the code before (only the
+/// host's eyes were tested: never stuck).
+#[test]
+fn a_creaking_notices_a_guest_stuck_inside_it() {
+    use crate::mobs::recent::creaking::player_stuck_in_you;
+    let (mut t, _g) = host_and_guest("creaking-stuck", feet([-8, FLOOR + 1, -8]), feet([0, FLOOR + 1, 5]));
+    let c = spawn(&mut t, Kind::Creaking, feet([0, FLOOR + 1, -1]));
+    let guest_id = guest(&t).player_id;
+    let sensed = |t: &T| mob(t, c).bm.brain.as_ref().is_some_and(|b| b.nearby_players.contains(&guest_id));
+    assert!(ticks_until(&mut t, 60, |_| {}, sensed).is_some(), "the guest was never sensed");
+    let mut m = mob(&t, c).clone();
+    m.rec.stuck_counter = 0;
+    guest_mut(&mut t).pos = m.pos();
+    let tests: Vec<bool> = (0..6).map(|_| player_stuck_in_you(&t.s, &mut m)).collect();
+    assert_eq!(tests, [false, false, false, false, true, true]);
+    guest_mut(&mut t).pos[0] += 3.0;
+    assert!(!player_stuck_in_you(&t.s, &mut m));
+    assert_eq!(m.rec.stuck_counter, 0, "out of it: the count starts over");
+}
+
 /// A creaking 6 blocks from the guest, the host behind it looking away: the guest's gaze
 /// activates it against the guest and freezes it. Fails on the code before (only the host's gaze
 /// counted: the creaking walked on); sabotage verified (failure): the nearby players' list left

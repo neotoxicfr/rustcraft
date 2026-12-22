@@ -302,9 +302,9 @@ pub fn set_discard_friction(m: &mut Mob, v: bool) {
     m.bm.discard_friction = v;
 }
 
-/// Friction ignored (long jump in progress).
+/// Friction ignored (long jump in progress: goat, frog, breeze).
 pub fn discard_friction(m: &Mob) -> bool {
-    handles(m.kind) && m.bm.discard_friction
+    m.bm.discard_friction
 }
 
 // ---------- Server-side construction ----------

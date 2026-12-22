@@ -291,7 +291,7 @@ fn dangerous_blocks_per_species_and_copper_bars_sight() {
     assert!(d(Kind::Breeze, 80), "lava cauldron safe for the breeze");
     assert!(!d(Kind::Strider, 81) && d(Kind::Zombie, 81), "fire");
     assert!(!d(Kind::Fox, 82) && d(Kind::Zombie, 82), "berry bush");
-    assert!(p.s.visual_boxes([83, -60, 0]).is_empty(), "copper bars block the gaze");
+    assert!(p.s.visual_boxes([83, -60, 0]).next().is_none(), "copper bars block the gaze");
     // A pack that puts the cactus in `default_immune_to`: safe for a species without its own
     // tag (zombie), still dangerous for the fox (its own tag).
     cmd(&mut p, "setblock 84 -60 0 minecraft:cactus");
