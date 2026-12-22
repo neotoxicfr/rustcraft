@@ -435,12 +435,14 @@ fn turtle_helmet_by_pose_and_fluid_height() {
     s.slots[5] = turtle_helmet();
     s.pos = [8.5, f64::from(Y) + 0.5, 8.5];
     s.mobs.sea.player_swimming = true;
+    s.update_player_pose();
     s.life.vit.air = 300;
     s.vitals_tick();
     assert!(!s.life.fx.has("minecraft:water_breathing"), "breathing set while swimming under the surface");
     assert!(s.life.vit.air < 300, "air does not drop while swimming under the surface");
     // Standing at the same place: eyes at y + 2.12, out of water.
     s.mobs.sea.player_swimming = false;
+    s.update_player_pose();
     s.vitals_tick();
     assert!(s.life.fx.has("minecraft:water_breathing"), "eyes out of water standing");
     // Flowing water of height 2/9 in the eye cell (y + 1.62): below the eye, hence out of water.
