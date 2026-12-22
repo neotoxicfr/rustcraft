@@ -631,43 +631,51 @@ class Launch(unittest.TestCase):
                 for e in range(10):
                     self.assertEqual(scenes.parse_run_dir(f"{n}-{p}-{e}"), (n, p, e), n)
 
-    def test_run_folders_with_a_known_mode(self):
+    def test_run_folders_that_read_both_ways(self):
         # `run --passes 1000` is accepted: with two exes, pass 1000 of `crowd` on exe 1 is `crowd-1000-1`,
         # the folder name of pass 1 of the scene `crowd-1000` in a single-exe bench.
-        self.assertEqual(scenes.parse_run_dir("crowd-1000-1", False), ("crowd-1000", 1, None))
-        self.assertEqual(scenes.parse_run_dir("crowd-1000-1", True), ("crowd", 1000, 1))
-        self.assertEqual(scenes.parse_run_dir("crowd-1000-2-1", True), ("crowd-1000", 2, 1))
-        self.assertIsNone(scenes.parse_run_dir("crowd-1000-2-1", False))
-        self.assertIsNone(scenes.parse_run_dir("plains12-3", True))
-        self.assertIsNone(scenes.parse_run_dir("plains12-3-0", False))
-        # Every scene named `<scene>-<number>` (the pass of the other one) reads back both ways.
         pairs = [(m.group(1), int(m.group(2)), n) for n in scenes.SCENES
                  if (m := re.fullmatch(r"(.+)-(\d+)", n)) and m.group(1) in scenes.SCENES]
         self.assertIn(("crowd", 1000, "crowd-1000"), pairs)
         for scene, p, whole in pairs:
+            # The pass before must itself read one way only.
+            self.assertNotIn(f"{scene}-{p - 1}", scenes.SCENES)
             for e in range(10):
-                self.assertEqual(scenes.parse_run_dir(f"{scene}-{p}-{e}", True), (scene, p, e), whole)
-            self.assertEqual(scenes.parse_run_dir(f"{whole}-1", False), (whole, 1, None), whole)
+                d = f"{scene}-{p}-{e}"
+                self.assertEqual(scenes.parse_run_dir(d, {d, f"{scene}-{p - 1}-{e}"}), (scene, p, e), whole)
+                self.assertEqual(scenes.parse_run_dir(d, {d, f"{scene}-1-{e}"}), (whole, e, None), whole)
 
-    def test_reanalyse_uses_the_mode_of_the_bench(self):
-        base = os.path.join(scenes.ROOT, "target", "bench-tests")
-        os.makedirs(base, exist_ok=True)
-        for exes, key in ((["a.exe", "b.exe"], "crowd#1"), (["a.exe"], "crowd-1000")):
-            with tempfile.TemporaryDirectory(dir=base) as t:
-                run = os.path.join(t, "bench", "crowd-1000-1")
+    def reanalysed(self, folders, exes=None):
+        """Columns and number of passes that `reanalyse` finds in a bench made of `folders`, with the
+        `resultats.json` of a bench of `exes`."""
+        with bench_dir() as t:
+            for d in folders:
+                run = os.path.join(t, "bench", d)
                 os.makedirs(run)
                 for src, dst in (("new.log", "client.log"), ("images.txt", "images.txt")):
                     shutil.copy(data(src), os.path.join(run, dst))
+            if exes:
                 with open(os.path.join(t, "bench", "resultats.json"), "w", encoding="utf-8") as f:
                     json.dump({"exe": exes}, f)
-                saved, scenes.PERF = scenes.PERF, t
-                try:
-                    self.assertEqual(list(scenes.reanalyse("bench")), [key], exes)
-                finally:
-                    scenes.PERF = saved
-        # An interrupted bench has no resultats.json: the mode is unknown.
-        with tempfile.TemporaryDirectory(dir=base) as t:
-            self.assertIsNone(scenes.run_mode(t))
+            saved, scenes.PERF = scenes.PERF, t
+            try:
+                return {k: len(v) for k, v in scenes.reanalyse("bench").items()}
+            finally:
+                scenes.PERF = saved
+
+    def test_reanalyse_tells_pass_1000_from_the_scene_crowd_1000(self):
+        self.assertEqual(self.reanalysed(["crowd-1000-1"]), {"crowd-1000": 1})
+        self.assertEqual(self.reanalysed(["crowd-999-1", "crowd-1000-1"]), {"crowd#1": 2})
+
+    def test_reanalyse_ignores_the_results_of_an_earlier_bench(self):
+        # `resultats.json` is written at the end of a bench only: after an interrupted one it still
+        # describes the bench run before it in the same label.
+        self.assertEqual(self.reanalysed(["plains12-1-0", "plains12-1-1"], ["a.exe"]),
+                         {"plains12#0": 1, "plains12#1": 1})
+        self.assertEqual(self.reanalysed(["plains12-1", "plains12-1-0", "plains12-1-1"], ["a.exe"]),
+                         {"plains12#None": 1, "plains12#0": 1, "plains12#1": 1})
+        self.assertEqual(self.reanalysed(["plains12-1", "crowd-1000-1"], ["a.exe", "b.exe"]),
+                         {"plains12": 1, "crowd-1000": 1})
 
 
 class Micro(unittest.TestCase):
