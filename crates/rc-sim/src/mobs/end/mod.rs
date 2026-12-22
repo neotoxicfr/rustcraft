@@ -534,6 +534,9 @@ impl Server {
             self.cloud_add(crate::projectiles::cloud::Cloud::from_nbt(id, &e));
             return Some(id);
         }
+        if ty == "minecraft:evoker_fangs" {
+            return Some(self.fangs_summon(&e));
+        }
         if ty != "minecraft:end_crystal" {
             return None;
         }
