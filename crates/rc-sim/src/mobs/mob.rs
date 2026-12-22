@@ -1289,6 +1289,15 @@ impl Mob {
         super::mth::block_of(self.pos)
     }
 
+    /// Place in a bed (head block): a villager's own state, the synced value of any other mob.
+    pub fn sleeping_in(&self) -> Option<[i32; 3]> {
+        match (&self.npc, self.get(14)) {
+            (Some(n), _) => n.sleeping,
+            (None, Some(&Meta::BlockPos(bed))) => bed,
+            _ => None,
+        }
+    }
+
     pub fn alive(&self) -> bool {
         !self.removed && self.health > 0.0
     }
@@ -1563,7 +1572,7 @@ impl Mob {
         if super::brainy::handles(self.kind) || super::recent::handles(self.kind) {
             return self.bm.pose;
         }
-        if self.npc.as_ref().is_some_and(|n| n.sleeping.is_some()) {
+        if self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some()) {
             return 2;
         }
         if super::mounts::is_camel(self.kind) {

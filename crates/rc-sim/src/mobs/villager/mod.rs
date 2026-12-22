@@ -312,7 +312,7 @@ impl Server {
     }
 
     pub(crate) fn npc_sleeping(&self, m: &Mob) -> Option<[i32; 3]> {
-        m.npc.as_ref().and_then(|n| n.sleeping)
+        m.sleeping_in()
     }
 
     pub(crate) fn npc_count(&self, m: &Mob, item: &str) -> i32 {
@@ -1340,16 +1340,34 @@ impl Server {
     /// Position on the bed, occupied bed, lying pose.
     pub(crate) fn start_sleeping(&mut self, m: &mut Mob, bed: [i32; 3]) -> bool {
         let s = self.st(bed);
-        let Some(h) = self.bed_sleep_height(bed) else { return false };
+        if !self.put_on_bed(m, bed) {
+            return false;
+        }
         let ns = self.view().set_bool(s, PropKey::Occupied, true);
         self.set_block(bed, ns, 3);
-        m.set_pos([f64::from(bed[0]) + 0.5, f64::from(bed[1]) + h + 0.125, f64::from(bed[2]) + 0.5]);
         m.vel = [0.0; 3];
         m.needs_sync = true;
         if let Some(n) = m.npc.as_mut() {
             n.sleeping = Some(bed);
         }
         true
+    }
+
+    /// Puts `m` on top of `bed`; false if there is no bed there.
+    pub(crate) fn put_on_bed(&self, m: &mut Mob, bed: [i32; 3]) -> bool {
+        let Some(h) = self.bed_sleep_height(bed) else { return false };
+        m.set_pos([f64::from(bed[0]) + 0.5, f64::from(bed[1]) + h + 0.125, f64::from(bed[2]) + 0.5]);
+        true
+    }
+
+    /// Every tick, a sleeper whose bed is gone wakes up.
+    pub(crate) fn wake_without_bed(&mut self, m: &mut Mob) {
+        if let Some(bed) = m.sleeping_in()
+            && self.is_loaded(bed)
+            && self.bed_sleep_height(bed).is_none()
+        {
+            self.npc_wake(m);
+        }
     }
 
     /// Waking: bed freed, stands up next to it like the player (the game's search for a
@@ -1366,13 +1384,14 @@ impl Server {
         b.mem.last_woken = Some(self.time);
     }
 
-    /// `stop_sleeping` for a villager whose brain is still in place (bed kicked, hit, death), and
-    /// for the mob one became in its sleep.
+    /// `stop_sleeping` for a villager whose brain is still in place (bed kicked or gone, hit, death),
+    /// and for the mob one became in its sleep.
     pub(crate) fn npc_wake(&mut self, m: &mut Mob) {
         if m.npc.is_none()
-            && let Some(&Meta::BlockPos(Some(bed))) = m.get(14)
+            && let Some(bed) = m.sleeping_in()
         {
             m.set(14, Meta::BlockPos(None));
+            m.x.lying = false;
             if let Some((stand, yaw)) = self.leave_bed(bed, m.yaw, (m.width(), m.height()), false) {
                 m.set_pos(stand);
                 m.yaw = yaw;

@@ -391,6 +391,108 @@ fn a_mob_converted_in_its_sleep_keeps_the_bed() {
     assert!(p.s.npc_sleeping(&sleeper).is_none() && !taken(&p), "a hit villager sleeps on");
 }
 
+/// The head of a bed in front of the player, with its foot.
+const BED: [i32; 3] = [0, G as i32, 3];
+
+fn place_bed(p: &mut Probe) {
+    run(p, "setblock 0 -60 4 minecraft:red_bed[facing=north,part=foot] strict");
+    run(p, "setblock 0 -60 3 minecraft:red_bed[facing=north,part=head] strict");
+}
+
+fn bed_taken(p: &Probe) -> bool {
+    p.s.view().get(p.s.get(BED), PropKey::Occupied) == Some("true")
+}
+
+/// The witch a villager struck by lightning in its bed became, out of the list.
+fn witch_in_bed(p: &mut Probe) -> Mob {
+    place_bed(p);
+    let mut villager = p.s.new_mob(Kind::Villager, [0.5, G, 2.5], 0.0);
+    assert!(p.s.start_sleeping(&mut villager, BED), "setup: asleep");
+    assert!(p.s.villager_struck(&mut villager), "struck");
+    let i = p.s.mobs.list.iter().position(|o| o.kind == Kind::Witch).expect("witch");
+    *p.s.mobs.list.take(i).expect("witch")
+}
+
+/// The place a converted sleeper has in its bed goes with the bed, one tick after it is broken; a
+/// villager wakes the same way. Fails on the code before (a place kept in a bed that is gone).
+#[test]
+fn a_sleeper_wakes_when_its_bed_is_gone() {
+    let mut p = world("m14-bed-gone");
+    let mut witch = witch_in_bed(&mut p);
+    witch.pitch = 30.0;
+    p.s.tick_mob(&mut witch);
+    assert_eq!(witch.sleeping_in(), Some(BED), "woken beside a whole bed");
+    assert_eq!(witch.pitch, 0.0, "a sleeper looks straight ahead");
+    let mut villager = p.s.new_mob(Kind::Villager, [0.5, G, 2.5], 0.0);
+    assert!(p.s.start_sleeping(&mut villager, BED), "setup: asleep");
+    run(&mut p, "setblock 0 -60 3 minecraft:air strict");
+    for m in [&mut witch, &mut villager] {
+        p.s.tick_mob(m);
+        assert_eq!(m.sleeping_in(), None, "{:?} asleep in no bed", m.kind);
+        assert_eq!(m.get(14), Some(&Meta::BlockPos(None)), "{:?}: place still shown", m.kind);
+    }
+}
+
+/// The place in the bed is saved with the converted sleeper; read back, it lies on its bed until a
+/// hit puts it beside it, bed freed; without a bed it wakes at its first tick. Fails on the code
+/// before (place forgotten, bed taken for good).
+#[test]
+fn a_converted_sleeper_is_saved_with_its_bed() {
+    let mut p = world("m14-bed-saved");
+    let witch = witch_in_bed(&mut p);
+    let saved = p.s.mob_nbt(&witch);
+    assert_eq!(saved.get("sleeping_pos"), Some(&Nbt::IntArray(BED.to_vec())), "saved");
+    let read_back = |p: &mut Probe| {
+        let mut m = p.s.new_mob(Kind::Witch, [0.5, G, 2.5], 0.0);
+        p.s.load_mob(&mut m, &saved);
+        m.set_pos([3.5, G, 2.5]);
+        m.sync_data();
+        assert_eq!(m.get(6), Some(&Meta::Pose(2)), "lying");
+        assert_eq!(m.get(14), Some(&Meta::BlockPos(Some(BED))), "place read back");
+        p.s.tick_mob(&mut m);
+        m.sync_data();
+        m
+    };
+    let mut back = read_back(&mut p);
+    assert!((back.pos()[0] - 0.5).abs() < 0.5 && (back.pos()[2] - 3.5).abs() < 0.5, "off its bed: {:?}", back.pos());
+    assert!(bed_taken(&p));
+    assert!(p.s.mob_hurt(&mut back, "minecraft:generic", 1.0, None, None), "hit");
+    back.sync_data();
+    assert!(!bed_taken(&p), "bed taken for good");
+    assert_eq!((back.get(6), back.sleeping_in()), (Some(&Meta::Pose(0)), None), "up");
+    assert!(p.s.mob_nbt(&back).get("sleeping_pos").is_none(), "place saved once up");
+    run(&mut p, "setblock 0 -60 3 minecraft:air strict");
+    let lost = read_back(&mut p);
+    assert_eq!((lost.get(6), lost.sleeping_in()), (Some(&Meta::Pose(0)), None), "asleep in no bed");
+}
+
+/// A villager asleep under a ceiling two blocks above the floor does not suffocate, and neither a
+/// player nor a mob against its bed pushes it off. Fails on the code before (hurt, so woken, by the
+/// ceiling; pushed).
+#[test]
+fn a_sleeping_villager_is_left_in_peace() {
+    let mut p = world("m14-low-ceiling");
+    place_bed(&mut p);
+    run(&mut p, "fill -1 -58 2 1 -58 5 minecraft:stone strict");
+    let id = mob(&mut p, Kind::Villager, |_| {});
+    let i = p.s.mob_index(id).expect("villager");
+    let mut villager = p.s.mobs.list.take(i).expect("villager");
+    assert!(p.s.start_sleeping(&mut villager, BED), "setup: asleep");
+    let wakes = villager.health;
+    p.s.tick_mob(&mut villager);
+    assert_eq!(villager.health, wakes, "suffocates in its bed");
+    assert!(p.s.start_sleeping(&mut villager, BED), "setup: still in bed");
+    villager.vel = [0.0; 3];
+    p.s.mobs.list.put(i, villager);
+    p.s.pos = [0.8, G + 0.5, 3.5];
+    p.s.player_pushes_mobs();
+    p.s.pos = [8.5, G, 8.5];
+    let mut pig = p.s.new_mob(Kind::Pig, [0.2, G + 0.5, 3.5], 0.0);
+    p.s.mob_push_entities(&mut pig);
+    assert_eq!(seen(&p, id).vel, [0.0; 3], "sleeper pushed");
+    assert_eq!(pig.vel, [0.0; 3], "pushed back by a sleeper");
+}
+
 /// The player who fed an animal is saved with it and stays known once the love is over; the birth
 /// is theirs, or the partner's feeder's when the first one is not in the game. Fails on the code
 /// before (forgotten by a save and by the end of love, a parent fed by someone absent counted for

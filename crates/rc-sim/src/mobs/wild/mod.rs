@@ -117,7 +117,6 @@ pub struct Wild {
     pub angry_at: Option<u128>,
     // Fox.
     pub trusted: [Option<u128>; 2],
-
     pub since_eaten: i32,
     pub crouch: f32,
     // Panda.
