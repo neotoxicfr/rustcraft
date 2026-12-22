@@ -1612,4 +1612,56 @@ mod tests {
             assert_eq!(left, Some(4), "{block}: the item taken elsewhere came back");
         }
     }
+
+    /// A click in the recipe book of a furnace starts from what the furnace holds now, not from
+    /// the menu's copy (hoppers and cooking run after the menus are sent): an ingot taken
+    /// meanwhile does not come back, an ingredient brought is not lost, and a furnace already
+    /// broken, its contents thrown, gives nothing to the player.
+    #[test]
+    fn furnace_recipe_book_acts_on_the_current_contents() {
+        let (mut p, _dir) = open("furnace-book-source");
+        let recipe = "minecraft:iron_ingot_from_smelting_raw_iron";
+        p.s.life.known.insert(recipe.to_owned());
+        let i = p.s.life.recipes.index(recipe).expect("smelting recipe");
+        let shown = p.s.life.recipes.displays(i).start;
+        let (raw, ingot) = ("minecraft:raw_iron", "minecraft:iron_ingot");
+        let stack = |id: &str, count| Some(Stack { id: id.into(), count, components: None });
+        let open_furnace = |p: &mut Probe, x: i32, items: [Option<Stack>; 3]| {
+            let at = [x, -60, 2];
+            cmd(p, &format!("setblock {x} -60 2 minecraft:furnace"));
+            p.s.ensure_furnace_at(at);
+            p.s.life.furnaces.get_mut(&at).expect("furnace").items = items;
+            assert!(p.s.use_block(at), "no menu");
+            at
+        };
+        // (Player, furnace, thrown on the ground.)
+        let held = |p: &Probe, at: [i32; 3], id: &str| {
+            let sum = |l: &[Option<Stack>]| l.iter().flatten().filter(|s| s.id == id).map(|s| s.count).sum::<i32>();
+            (sum(&p.s.slots), p.s.life.furnaces.get(&at).map_or(0, |f| sum(&f.items)), thrown(p, id))
+        };
+        // Sources changed directly, like a hopper does (a command would re-read the menu).
+        let at = open_furnace(&mut p, 1, [None, None, stack(ingot, 1)]);
+        p.s.life.furnaces.get_mut(&at).expect("furnace").items[2] = None;
+        p.s.place_recipe(p.s.current_window(), shown, false);
+        let taken = held(&p, at, ingot);
+
+        let at = open_furnace(&mut p, 2, [None, None, None]);
+        p.s.life.furnaces.get_mut(&at).expect("furnace").items[0] = stack(raw, 5);
+        p.s.place_recipe(p.s.current_window(), shown, false);
+        let brought = held(&p, at, raw);
+
+        let at = open_furnace(&mut p, 0, [None, None, stack(ingot, 3)]);
+        p.s.container_broken(at);
+        let air = p.s.air();
+        p.s.set_block(at, air, crate::blocks::flag::ALL);
+        assert!(p.s.life.menu.is_some(), "menu closed before the click");
+        p.s.place_recipe(p.s.current_window(), shown, false);
+        let broken = held(&p, at, ingot);
+
+        assert_eq!(
+            (taken, brought, broken),
+            ((0, 0, 0), (0, 5, 0), (0, 0, 3)),
+            "ingot taken, raw iron brought, furnace broken"
+        );
+    }
 }
