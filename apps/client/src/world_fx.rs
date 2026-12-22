@@ -720,15 +720,6 @@ impl crate::App {
         list.retain_mut(|t| self.fx_track(t));
         list.append(&mut self.fx.trackers);
         self.fx.trackers = list;
-        // Music track: start detected → notification (§ musicToast).
-        // Called by the game tick, after the world sounds that joined the engine.
-        if let Some(a) = self.audio.peek() {
-            let music = self.world_sounds.music();
-            let h = music.current_handle();
-            let key = music.now_playing_key(a);
-            let audible = self.options.f("soundCategory_master") * self.options.f("soundCategory_music") > 0.0;
-            self.fx.music.observe(h, key, audible, self.options.f("notificationDisplayTime"));
-        }
     }
 }
 
@@ -737,6 +728,11 @@ impl crate::App {
 /// menu ("pause" and "pause and notification" settings).
 pub struct MusicToast {
     current: Option<SoundHandle>,
+    /// The notification of the current song has been shown: a song started at volume zero shows it
+    /// when the volume comes back, once.
+    announced: bool,
+    /// `musicToast` setting in force, as an index of its values; `None` before the first frame.
+    mode: Option<usize>,
     /// Translation key of the song (`music.game.sweden`).
     key: Option<String>,
     anim_start: f64,
@@ -761,6 +757,8 @@ impl Default for MusicToast {
     fn default() -> Self {
         MusicToast {
             current: None,
+            announced: false,
+            mode: None,
             key: None,
             anim_start: -1.0,
             became_visible: -1.0,
@@ -806,18 +804,60 @@ const NOTE_COLORS: [u32; 12] = {
 };
 
 impl MusicToast {
-    /// Current song seen on every tick: a new audible song restarts the notification;
-    /// no more song → hidden.
+    /// Follows the song and the settings on every frame, in a world or not (`now` in ms).
+    pub fn follow(
+        &mut self,
+        audio: Option<&rc_audio::AudioEngine>,
+        music: &rc_audio::ambience::Music,
+        options: &crate::options::Options,
+        now: f64,
+    ) {
+        if let Some(a) = audio {
+            let audible = options.f("soundCategory_master") * options.f("soundCategory_music") > 0.0;
+            let mult = options.f("notificationDisplayTime");
+            let h = music.current_handle();
+            if h != self.current || self.key.is_none() {
+                self.observe(h, music.now_playing_key(a), audible, mult);
+            } else {
+                self.announce(audible, mult);
+            }
+            let mode = ["never", "pause", "pause_and_toast"].iter().position(|m| *m == options.s("musicToast"));
+            self.choose(mode.unwrap_or(0), audible, mult);
+        }
+        self.update(now);
+    }
+
+    /// `musicToast` setting: any change forgets the notification in progress; choosing the one
+    /// with the notification shows it at once when the music is audible.
+    fn choose(&mut self, mode: usize, audible: bool, mult: f64) {
+        if self.mode.replace(mode).is_some_and(|before| before != mode) {
+            (self.anim_start, self.became_visible) = (-1.0, -1.0);
+            (self.updating, self.wanted, self.shown) = (false, false, false);
+            self.pending = mode == 2 && audible;
+            self.mult = mult;
+        }
+    }
+
+    /// Shows the notification of a song that can be heard and has not shown it yet.
+    fn announce(&mut self, audible: bool, mult: f64) {
+        if self.current.is_some() && audible && !self.announced {
+            self.announced = true;
+            self.pending = true;
+            self.mult = mult;
+        }
+    }
+
+    /// Current song: a new audible song restarts the notification, like the return of the sound
+    /// for a song that has not shown it yet; no more song → hidden.
     fn observe(&mut self, h: Option<SoundHandle>, key: Option<String>, audible: bool, mult: f64) {
         if h != self.current {
-            if h.is_some() && audible {
-                self.pending = true;
-                self.mult = mult;
-            } else if h.is_none() {
+            self.announced = false;
+            if h.is_none() {
                 self.wanted = false;
             }
             self.current = h;
         }
+        self.announce(audible, mult);
         let key = if h.is_some() { key } else { None };
         if key != self.key {
             self.title.forget();
@@ -841,7 +881,7 @@ impl MusicToast {
     }
 
     /// Update (on every frame, `now` in ms).
-    pub fn update(&mut self, now: f64) {
+    fn update(&mut self, now: f64) {
         if std::mem::take(&mut self.pending) {
             self.anim_start = -1.0;
             self.became_visible = -1.0;
@@ -985,6 +1025,37 @@ mod tests {
         assert_eq!(toast.title(&gui).cloned(), Some(fresh("music.game.mice_on_venus")), "another song");
         toast.observe(None, None, true, 1.0);
         assert!(toast.title(&gui).is_none(), "song over");
+    }
+
+    /// A song started at volume zero shows its notification when the volume comes back, once; the
+    /// setting shows it at once when it is chosen with the music audible, and forgets it otherwise.
+    #[test]
+    fn music_toast_shows_when_the_song_becomes_audible() {
+        let shown = |t: &mut MusicToast, now: f64| {
+            let asked = t.pending;
+            t.update(now);
+            (asked, t.wanted)
+        };
+        let mut toast = MusicToast::default();
+        toast.choose(2, false, 1.0);
+        let song = Some(rc_audio::SoundHandle(1));
+        toast.observe(song, Some("music.game.sweden".into()), false, 1.0);
+        assert!(!shown(&mut toast, 0.0).0, "silent song");
+        toast.announce(true, 1.0);
+        assert_eq!(shown(&mut toast, 1000.0), (true, true), "volume back");
+        toast.announce(false, 1.0);
+        toast.announce(true, 1.0);
+        assert!(!shown(&mut toast, 2000.0).0, "once per song");
+        toast.choose(0, true, 1.0);
+        assert_eq!(shown(&mut toast, 2100.0), (false, false), "the setting forgets it");
+        toast.choose(2, true, 1.0);
+        assert_eq!(shown(&mut toast, 2200.0), (true, true), "chosen again: shown at once");
+        toast.choose(1, true, 1.0);
+        toast.choose(2, false, 1.0);
+        assert_eq!(shown(&mut toast, 2300.0), (false, false), "chosen without sound");
+        assert_eq!(toast.portion, 0.0, "off the screen");
+        toast.observe(Some(rc_audio::SoundHandle(2)), Some("music.game.minecraft".into()), true, 1.0);
+        assert_eq!(shown(&mut toast, 2400.0), (true, true), "next song");
     }
 
     /// A smash attack's loops over the server count turn like the game's (integer index compared as

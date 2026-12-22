@@ -150,7 +150,14 @@ impl App {
             let (now, mult) = (time * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
             self.toasts.update(now, mult);
-            self.toasts.draw(&mut r.gui, &q, &items, now, mult);
+            self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
+            // The HUD hidden in the last world hides them here too, like the game.
+            if !self.hud.hidden {
+                self.toasts.draw(&mut r.gui, &q, &items, now, mult);
+                if self.options.s("musicToast") == "pause_and_toast" {
+                    self.fx.music.draw_toast(&mut r.gui, &q);
+                }
+            }
             // Dialog received during configuration (`dialog.rs`): objects of the built-in registry.
             if let Some(d) = &mut self.exact.dialog {
                 let backdrop =
