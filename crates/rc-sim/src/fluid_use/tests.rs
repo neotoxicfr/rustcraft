@@ -122,7 +122,6 @@ fn spawn_egg_into_water() {
 #[test]
 fn use_item_packet_fills_bucket() {
     use rc_client::Event;
-    use std::time::{Duration, Instant};
     let (Some(_), Some(data)) = (crate::tests::test_world(), rc_testdata::version_data()) else { return };
     // Prerequisites checked above: a preparation that fails now is a failure, never a skip.
     let dir = crate::tests_s8::prep_world("fluid-e2e", 0, [112.5, -59.0, 110.5], &[(0, "minecraft:bucket", 1)])
@@ -135,43 +134,41 @@ fn use_item_packet_fills_bucket() {
     let data = std::sync::Arc::new(data);
     let (s, handle, _p) = crate::tests::start_test(&dir, data.clone());
     let link = &s.link;
-    link.send_carried_item(0).unwrap();
     let full = data.registry("minecraft:item").unwrap().entries.iter().position(|e| e == "minecraft:water_bucket");
-    let t = Instant::now();
+    // The client holds the two chunks of the basin first: `fill` refuses a chunk that is not
+    // loaded, and a changed block of a chunk not sent yet is not broadcast (anti-hang guard only).
+    let mut missing = vec![(6, 7), (7, 7)];
+    let ready = crate::tests::wait_game(&s, 120, |e| {
+        if let Event::Chunk(c) = e {
+            missing.retain(|&at| at != (c.x, c.z));
+        }
+        missing.is_empty()
+    });
+    assert!(ready, "chunks of the basin never sent: {missing:?}");
+    // Packets handled in their order, each sent once: a second round handled in the same tick would
+    // put the source back before the broadcast of the tick, which only sends the final state.
+    link.send_carried_item(0).unwrap();
+    link.send_command("fill 110 -62 112 114 -60 116 minecraft:water").unwrap();
+    link.send_use_item(0, 7, 0.0, 37.0).unwrap();
     // Both results are required, in whatever order their packets arrive: the water bucket in
     // the hotbar and the targeted source turned to air.
     let (mut filled, mut removed) = (false, false);
     let mut seen = Vec::new();
-    // Chunks slow to load when other tests are running: basin and use redone every
-    // 500 ms until both results (anti-hang guard only, never the normal path). A use resent
-    // after the pick-up holds the water bucket: it can neither fill a bucket nor leave air.
-    let mut next = Instant::now() + Duration::from_millis(400);
-    let mut seq = 7;
-    while !(filled && removed) {
-        assert!(
-            t.elapsed() < crate::tests::STALL_GUARD,
-            "anti-hang guard: water bucket {filled}, source removed {removed} after {:?}: {seen:#?}",
-            crate::tests::STALL_GUARD
-        );
-        if Instant::now() >= next {
-            link.send_command("fill 110 -62 112 114 -60 116 minecraft:water").unwrap();
-            link.send_use_item(0, seq, 0.0, 37.0).unwrap();
-            seq += 1;
-            next += Duration::from_millis(500);
-        }
-        let Ok(e) = s.events.recv_timeout(Duration::from_millis(20)) else { continue };
-        filled |= matches!(&e, Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 36, stack: Some(st), .. })
+    let done = crate::tests::wait_game(&s, 120, |e| {
+        filled |= matches!(e, Event::Inventory(rc_proto_v777::item::Inventory::Slot { slot: 36, stack: Some(st), .. })
             if Some(st.item as usize) == full);
-        removed |= match &e {
+        removed |= match e {
             Event::BlockUpdate { pos, state } => [pos.x, pos.y, pos.z] == target && *state == air,
             Event::SectionUpdate { section: s, changes } => *s == section && changes.contains(&(local, air)),
             _ => false,
         };
-        if !matches!(e, Event::Chunk { .. }) {
+        if !matches!(e, Event::Chunk(_)) {
             let n = if matches!(e, Event::Chat { .. }) { 1200 } else { 160 };
             seen.push(format!("{e:?}").chars().take(n).collect::<String>());
         }
-    }
+        filled && removed
+    });
+    assert!(done, "water bucket {filled}, source removed {removed}: {seen:#?}");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
