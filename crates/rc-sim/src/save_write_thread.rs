@@ -443,6 +443,27 @@ fn retry(mut f: impl FnMut() -> io::Result<()>) -> io::Result<()> {
 /// crash would.
 pub(crate) static CRASH_BEFORE_RENAME: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
+#[cfg(test)]
+/// Tests: step of a replacement made to fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Write,
+    LastRename,
+}
+
+#[cfg(test)]
+/// Tests: files whose replacement fails at the given step, at every attempt.
+static FAILING_STEPS: std::sync::Mutex<Vec<(PathBuf, Step)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn fail_step(path: &Path, step: Step) -> io::Result<()> {
+    let failing = FAILING_STEPS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if failing.iter().any(|(p, s)| p == path && *s == step) {
+        return Err(io::Error::other(format!("simulated failure: {step:?}")));
+    }
+    Ok(())
+}
+
 /// Temporary next to `path`, created new: two replacements running side by side never share one.
 fn create_temporary(dir: &Path, stem: &str) -> io::Result<(PathBuf, std::fs::File)> {
     let mut nonce = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.subsec_nanos());
@@ -456,6 +477,18 @@ fn create_temporary(dir: &Path, stem: &str) -> io::Result<(PathBuf, std::fs::Fil
     }
 }
 
+/// Windows refuses to rename over a read-only file (a world copied from a disc or an archive).
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)] // The lint is about Unix permission bits.
+fn make_writable(path: &Path) {
+    if let Ok(mut access) = std::fs::metadata(path).map(|m| m.permissions())
+        && access.readonly()
+    {
+        access.set_readonly(false);
+        let _ = std::fs::set_permissions(path, access);
+    }
+}
+
 /// Safe replacement (§ 8.2): temporary forced to disk, old copy as a backup, rename.
 pub(crate) fn replace(path: &Path, bytes: &[u8], backup: bool) -> io::Result<()> {
     use std::io::Write;
@@ -463,9 +496,15 @@ pub(crate) fn replace(path: &Path, bytes: &[u8], backup: bool) -> io::Result<()>
     std::fs::create_dir_all(dir)?;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let (tmp, mut f) = create_temporary(dir, &stem)?;
-    f.write_all(bytes)?;
-    crate::region::sync_file(&f)?;
+    let written = f.write_all(bytes).and_then(|()| crate::region::sync_file(&f));
+    #[cfg(test)]
+    let written = written.and_then(|()| fail_step(path, Step::Write));
     drop(f);
+    if let Err(e) = written {
+        // Full disk: a partial temporary would keep its space, one more at every attempt.
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     #[cfg(test)]
     if CRASH_BEFORE_RENAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|p| p == path) {
         return Err(io::Error::other("simulated crash before the rename"));
@@ -478,14 +517,85 @@ pub(crate) fn replace(path: &Path, bytes: &[u8], backup: bool) -> io::Result<()>
         }
         retry(|| std::fs::rename(path, &old))?;
     }
-    if path.exists() {
-        retry(|| std::fs::remove_file(path))?;
-    }
-    if let Err(e) = retry(|| std::fs::rename(&tmp, path)) {
+    #[cfg(windows)]
+    make_writable(path);
+    // The rename takes the place of a target still there in one step: the old file stays until the
+    // new one is in place, even when every attempt fails.
+    let put_in_place = || {
+        #[cfg(test)]
+        fail_step(path, Step::LastRename)?;
+        std::fs::rename(&tmp, path)
+    };
+    if let Err(e) = retry(put_in_place) {
         if backup && old.exists() {
             let _ = std::fs::copy(&old, path);
         }
         return Err(e);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod replace_tests {
+    use super::*;
+
+    fn folder(tag: &str) -> PathBuf {
+        let name = format!("rc-replace-{tag}-{}", std::process::id());
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
+        std::fs::create_dir_all(&dir).expect("test folder");
+        dir
+    }
+
+    /// `replace` with `step` failing at every attempt.
+    fn replace_failing(path: &Path, step: Step, bytes: &[u8], backup: bool) -> io::Result<()> {
+        let steps = || FAILING_STEPS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        steps().push((path.to_owned(), step));
+        let r = replace(path, bytes, backup);
+        steps().retain(|(p, _)| p != path);
+        r
+    }
+
+    /// The last rename never succeeds: the old file is still in place, with a backup copy or
+    /// without (saved data, statistics). Before, a target without a backup copy was deleted ahead
+    /// of the rename, and lost.
+    #[test]
+    fn a_failed_last_rename_keeps_the_old_file() {
+        for (backup, tag) in [(false, "rename"), (true, "rename-backup")] {
+            let path = folder(tag).join("raids.dat");
+            std::fs::write(&path, "old").expect("old file");
+            let r = replace_failing(&path, Step::LastRename, b"new", backup);
+            assert!(r.is_err(), "backup {backup}: failure not reported");
+            let kept = std::fs::read_to_string(&path).ok();
+            assert_eq!(kept.as_deref(), Some("old"), "backup {backup}: old file lost");
+            replace(&path, b"new", backup).expect("next attempt");
+            assert_eq!(std::fs::read_to_string(&path).expect("new file"), "new", "backup {backup}");
+        }
+    }
+
+    /// A failed write (full disk) leaves its partial temporary nowhere: before, one more stayed in
+    /// the folder at every attempt.
+    #[test]
+    fn a_failed_write_leaves_no_temporary() {
+        let dir = folder("write");
+        let path = dir.join("raids.dat");
+        std::fs::write(&path, "old").expect("old file");
+        for _ in 0..2 {
+            assert!(replace_failing(&path, Step::Write, b"new", false).is_err(), "failure not reported");
+        }
+        let files: Vec<_> = std::fs::read_dir(&dir).expect("folder").flatten().map(|f| f.file_name()).collect();
+        assert_eq!(files, ["raids.dat"]);
+        assert_eq!(std::fs::read_to_string(&path).expect("old file"), "old");
+    }
+
+    /// A read-only target without a backup copy is replaced too.
+    #[test]
+    fn a_read_only_target_is_replaced() {
+        let path = folder("read-only").join("raids.dat");
+        std::fs::write(&path, "old").expect("old file");
+        let mut access = std::fs::metadata(&path).expect("metadata").permissions();
+        access.set_readonly(true);
+        std::fs::set_permissions(&path, access).expect("read-only");
+        replace(&path, b"new", false).expect("replacement");
+        assert_eq!(std::fs::read_to_string(&path).expect("new file"), "new");
+    }
 }

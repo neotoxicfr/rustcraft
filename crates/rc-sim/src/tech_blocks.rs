@@ -24,7 +24,8 @@ use crate::tr;
 
 /// Largest offset and size per axis of a structure block.
 const MAX_AXIS: i32 = 48;
-/// Half side of the area searched for corner blocks (size detection).
+/// Half side, along x and z, of the area searched for corner blocks (size detection); like the
+/// game, the search covers the whole height of the world.
 const SCAN_RANGE: i32 = 80;
 
 /// A template known to the server, with its author (kept in memory only: the file does not carry
@@ -50,11 +51,11 @@ impl Templates {
 }
 
 /// Identifier of a template (`ns:path`, default namespace), or `None` if it is not a valid
-/// identifier (allowed characters of the game).
+/// identifier (allowed characters of the game, which refuses the `..` namespace too).
 pub(crate) fn template_id(text: &str) -> Option<String> {
     let (ns, path) = text.split_once(':').unwrap_or(("minecraft", text));
     let ns = if ns.is_empty() { "minecraft" } else { ns };
-    let ns_ok = ns.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'));
+    let ns_ok = ns != ".." && ns.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.'));
     let path_ok = path.bytes().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.' | b'/'));
     (ns_ok && path_ok).then(|| format!("{ns}:{path}"))
 }
@@ -791,9 +792,9 @@ impl Server {
         self.place_template_live(&t.t.clone(), origin, &set, flags);
     }
 
-    /// Size detection (save mode): box of the corner blocks of the same name within 80
-    /// blocks (the block itself counted when there is only one corner); each side must exceed
-    /// one block, the interior becomes the area.
+    /// Size detection (save mode): box of the corner blocks of the same name within 80 blocks along
+    /// x and z, at any height (the block itself counted when there is only one corner); each side must
+    /// exceed one block, the interior becomes the area.
     fn structure_detect_size(&mut self, p: P, sb: &mut Sb) -> bool {
         if sb.mode != 0 {
             return false;
@@ -1314,5 +1315,27 @@ fn edge_shapes(srv: &mut Server, placed: &[(P, bool)], lo: [i32; 3], hi: [i32; 3
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod template_path_tests {
+    use super::{template_file, template_id};
+
+    /// A `..` namespace is no identifier for the game: accepted, it placed the file of a structure
+    /// block outside the `generated` folder. The other namespaces with dots stay valid, and the path
+    /// parts that would leave the folder have no file.
+    #[test]
+    fn a_template_never_leaves_the_generated_folder() {
+        let world = std::path::Path::new("world");
+        assert_eq!(template_id("..:foo"), None);
+        assert_eq!(template_id("a..b:foo").as_deref(), Some("a..b:foo"));
+        assert_eq!(template_id(":foo").as_deref(), Some("minecraft:foo"));
+        let file = |id: &str| template_id(id).and_then(|id| template_file(world, &id));
+        assert_eq!(file("..:foo"), None);
+        assert_eq!(file("rc:../foo"), None);
+        let generated = world.join("generated");
+        assert_eq!(file("foo"), Some(generated.join("minecraft").join("structure").join("foo.nbt")));
+        assert_eq!(file("rc:a/b"), Some(generated.join("rc").join("structure").join("a").join("b.nbt")));
     }
 }

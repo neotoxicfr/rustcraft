@@ -86,7 +86,7 @@ impl Server {
 
     /// Block still valid for the open station.
     pub(crate) fn station_block_ok(&self, st: St, p: [i32; 3]) -> bool {
-        let name = self.block_name_s7(p).unwrap_or_default();
+        let name = self.block_id_at(p).unwrap_or_default();
         let short = name.trim_start_matches("minecraft:");
         station_of(short) == Some(st) && (st != St::Brewing || self.block_entity(p).is_some())
     }
@@ -137,13 +137,13 @@ impl Server {
         match st {
             St::Enchanting => self.enchant_button(button),
             St::Stonecutter => {
-                self.with_menu_s7(|m, inv, env| {
+                self.with_station_menu(|m, inv, env| {
                     let _ = inv;
                     stations::stonecutter_select(m, env, button);
                 });
             }
             St::Loom => {
-                self.with_menu_s7(|m, inv, env| {
+                self.with_station_menu(|m, inv, env| {
                     let _ = inv;
                     stations::loom_select(m, env, button);
                 });
@@ -193,10 +193,10 @@ impl Server {
             let id = self.life.stations.ench.list[*e].id.clone();
             crate::enchanting::upgrade(&self.life.items, &mut out, &id, *l);
         }
-        self.s9_enchanted(&out, need); // S9
+        self.award_enchanted_item(&out, need);
         let new_seed = self.life.vit.xp_seed;
         let pos = self.life.menu.as_ref().and_then(|m| m.block);
-        self.with_menu_s7(|m, inv, env| {
+        self.with_station_menu(|m, inv, env| {
             m.own[0] = Some(out);
             if !creative && let Some(l) = &mut m.own[1] {
                 l.count -= need;
@@ -222,13 +222,13 @@ impl Server {
             return;
         }
         let name = name.to_owned();
-        self.with_menu_s7(|m, inv, env| {
+        self.with_station_menu(|m, inv, env| {
             stations::anvil_rename(m, env, inv, &name);
         });
         self.after_menu_action();
     }
 
-    fn with_menu_s7(&mut self, f: impl FnOnce(&mut Menu, &mut [Option<Stack>], &mut crate::life::MenuEnv<'_>)) {
+    fn with_station_menu(&mut self, f: impl FnOnce(&mut Menu, &mut [Option<Stack>], &mut crate::life::MenuEnv<'_>)) {
         self.with_menu(true, f);
     }
 
@@ -252,7 +252,7 @@ impl Server {
                 Ev::AnvilUsed => {
                     let Some(p) = pos else { continue };
                     let creative = self.game_mode == 1;
-                    let name = self.block_name_s7(p).unwrap_or_default();
+                    let name = self.block_id_at(p).unwrap_or_default();
                     let is_anvil = name.ends_with("anvil");
                     if !creative && is_anvil && self.life.rng.next_float() < 0.12 {
                         let next = match name.as_str() {

@@ -112,9 +112,9 @@ mod beacon; // G5-F11: beacon
 pub(crate) mod tag_bits; // C6-M02: block tags as bits
 mod crafter; // G5-F11: crafter menu
 #[cfg(test)]
-mod tests_g5f11;
+mod tests_beacon_crafter_recipe_book;
 #[cfg(test)]
-mod tests_g1f16; // G1-F16: F3 values answered by the server
+mod tests_debug_report; // F3 values answered by the server
 #[cfg(test)]
 mod tests_g4f09; // G4-F09: turtle helmet, 1.21 effects, hurt sound, statistics
 #[cfg(test)]
@@ -272,7 +272,7 @@ mod tests_w8c;
 #[cfg(test)]
 mod tests_g3f02;
 #[cfg(test)]
-mod tests_g5f10;
+mod tests_item_use;
 #[cfg(test)]
 mod tests_g3f03;
 #[cfg(test)]

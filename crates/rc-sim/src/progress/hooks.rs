@@ -160,7 +160,7 @@ impl Server {
     }
 
     /// Enchantment at the table: statistic and `enchanted_item`.
-    pub(crate) fn s9_enchanted(&mut self, s: &Stack, cost: i32) {
+    pub(crate) fn award_enchanted_item(&mut self, s: &Stack, cost: i32) {
         self.award_custom("enchant_item", 1);
         self.trig_enchanted_item(s, cost);
     }

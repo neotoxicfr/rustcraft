@@ -274,7 +274,7 @@ fn bench_g3f13_entity_test_and_furnace_list() {
         for _ in 0..rounds {
             let positions: Vec<[i32; 3]> = p.s.life.brewers.keys().copied().collect();
             for q in positions {
-                if p.s.block_name_s7(q).as_deref() == Some("minecraft:brewing_stand") && p.s.be_ticking(q) {
+                if p.s.block_id_at(q).as_deref() == Some("minecraft:brewing_stand") && p.s.be_ticking(q) {
                     p.s.brewer_tick(q);
                 }
             }
