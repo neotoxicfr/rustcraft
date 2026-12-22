@@ -11,6 +11,7 @@ use rc_proto::nbt::Nbt;
 use crate::chunkgen::DimGen;
 use crate::decor::Ctx;
 use crate::decor_blocks::Dir;
+use crate::decor_data::DecorData;
 use crate::decor_region::{BeData, DecoChunk, Region, Retro};
 use crate::decor_rng::DecoRng;
 use crate::structure::tests::{dim, single_biome, world_data};
@@ -241,4 +242,22 @@ fn template_without_blocks_needs_its_entities_placed() {
         };
         assert_eq!((done, chunks[4].entities.len()), (placed, usize::from(placed)));
     }
+}
+
+/// Flat world whose structure list is a tag: the tag file read with the generation data gives the
+/// sets to keep (without it, the list came out empty and the world had no structure at all).
+#[test]
+fn flat_world_keeps_the_sets_of_a_tag_file() {
+    let Some(w) = world_data() else { return };
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-flat-set-tag-{}", std::process::id())));
+    let folder = root.join("data/minecraft/tags/worldgen/structure_set");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("only_villages.json"), r#"{"values":["minecraft:villages"]}"#).unwrap();
+    let data = DecorData::from_dir(&root).unwrap();
+    let mut dg = dim(w, None);
+    let sg = Arc::get_mut(dg.structures.as_mut().expect("structures")).expect("generator not shared");
+    assert_eq!(sg.sets.len(), 2, "strongholds and villages of the classic flat world");
+    sg.keep_flat_sets(&data, Some(&["#only_villages".to_owned()]));
+    let kept: Vec<&str> = sg.sets.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(kept, ["minecraft:villages"]);
 }
