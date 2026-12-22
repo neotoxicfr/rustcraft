@@ -108,7 +108,9 @@ impl Gpu {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.bind, &[]);
-            pass.dispatch_workgroups(self.n, 1, 1);
+            // One group per section, in rows along y: an axis is limited (65,535 groups in general).
+            let row = self.device.limits().max_compute_workgroups_per_dimension;
+            pass.dispatch_workgroups(self.n.min(row), self.n.div_ceil(row), 1);
         }
         enc.copy_buffer_to_buffer(&self.output, 0, &self.readback, 0, u64::from(self.n) * 8);
         self.queue.submit([enc.finish()]);
@@ -125,8 +127,8 @@ impl Gpu {
 }
 
 fn bench(c: &mut Criterion) {
-    let Some(bits) = sections() else {
-        eprintln!("capture or cache absent");
+    let Some(bits) = sections().filter(|bits| !bits.is_empty()) else {
+        eprintln!("capture or cache absent, or capture without sections");
         return;
     };
     eprintln!("{} non-empty sections", bits.len());
