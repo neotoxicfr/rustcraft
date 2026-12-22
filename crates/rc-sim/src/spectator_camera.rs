@@ -39,8 +39,9 @@ impl Server {
         let _ = self.send(Event::SetCamera(looked_through));
     }
 
-    /// Pairs the camera's new target with the installed player if they now see it (a mob or a
-    /// vehicle; the other entities keep the end-of-tick pass).
+    /// Pairs the camera's new target with the installed player if they now see it (a mob, a vehicle
+    /// or an end crystal). Items and orbs are announced everywhere, kept compounds with their chunk;
+    /// another player keeps the end-of-tick pass.
     fn pair_camera_target(&mut self, e: E) {
         match e {
             E::Mob(id) => {
@@ -50,7 +51,10 @@ impl Server {
                 self.mobs.list.put(i, m);
             }
             E::Other(id) => {
-                let Some((i, mut c)) = self.cart_take(id) else { return };
+                let Some((i, mut c)) = self.cart_take(id) else {
+                    self.pair_crystal_with_installed_player(id);
+                    return;
+                };
                 if !c.track.seen && self.cart_visible(&c) {
                     self.cart_pair(&mut c);
                 }

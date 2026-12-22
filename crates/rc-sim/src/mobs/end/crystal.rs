@@ -333,44 +333,65 @@ impl Server {
         true
     }
 
+    /// Whether the installed player's client is shown crystal `c` (range 16 chunks).
+    fn crystal_visible(&self, c: &Crystal) -> bool {
+        let range = (16.0f64 * 16.0).min(f64::from(self.view) * 16.0);
+        let chunk = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);
+        let (dx, dz) = (self.pos[0] - c.pos[0], self.pos[2] - c.pos[2]);
+        !c.removed && dx * dx + dz * dz <= range * range && self.sent.contains(&chunk)
+    }
+
+    /// Pairing: add, then the data that differ from the defaults.
+    fn crystal_pair(&self, c: &mut Crystal) {
+        c.seen = true;
+        c.meta_dirty = false;
+        let add = AddEntity {
+            id: c.id,
+            uuid: c.uuid,
+            kind: self.entity_kind_id("minecraft:end_crystal"),
+            pos: c.pos,
+            velocity: c.vel,
+            pitch: 0.0,
+            yaw: c.yaw,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
+        let mut values = Vec::new();
+        if c.beam.is_some() {
+            values.push((8, Meta::BlockPos(c.beam)));
+        }
+        if !c.show_bottom {
+            values.push((9, Meta::Bool(false)));
+        }
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
+        }
+    }
+
+    /// Pairs crystal `id` with the installed player if they now see it, ahead of the end-of-tick
+    /// pass (a camera change: the game runs a moved player's entity tracking right away).
+    pub(crate) fn pair_crystal_with_installed_player(&mut self, id: i32) {
+        let mut list = std::mem::take(&mut self.mobs.end.crystals);
+        if let Some(c) = list.iter_mut().find(|c| c.id == id && !c.seen)
+            && self.crystal_visible(c)
+        {
+            self.crystal_pair(c);
+        }
+        self.mobs.end.crystals = list;
+    }
+
     /// Network tracking of a crystal (range 16 chunks, never a position update).
     pub(crate) fn track_crystals(&mut self) {
-        // Most worlds have no crystal: skip the registry lookup and the list shuffling.
+        // Most worlds have no crystal: skip the list shuffling.
         if self.mobs.end.crystals.is_empty() && tracking_skip_empty_enabled() {
             return;
         }
-        let range = (16.0f64 * 16.0).min(f64::from(self.view) * 16.0);
-        let kind = self.entity_kind_id("minecraft:end_crystal");
         let mut list = std::mem::take(&mut self.mobs.end.crystals);
         for c in &mut list {
-            let chunk = ((c.pos[0].floor() as i32) >> 4, (c.pos[2].floor() as i32) >> 4);
-            let (dx, dz) = (self.pos[0] - c.pos[0], self.pos[2] - c.pos[2]);
-            let visible = !c.removed && dx * dx + dz * dz <= range * range && self.sent.contains(&chunk);
+            let visible = self.crystal_visible(c);
             if visible && !c.seen {
-                c.seen = true;
-                c.meta_dirty = false;
-                let add = AddEntity {
-                    id: c.id,
-                    uuid: c.uuid,
-                    kind,
-                    pos: c.pos,
-                    velocity: c.vel,
-                    pitch: 0.0,
-                    yaw: c.yaw,
-                    head_yaw: 0.0,
-                    data: 0,
-                };
-                let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-                let mut values = Vec::new();
-                if c.beam.is_some() {
-                    values.push((8, Meta::BlockPos(c.beam)));
-                }
-                if !c.show_bottom {
-                    values.push((9, Meta::Bool(false)));
-                }
-                if !values.is_empty() {
-                    let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
-                }
+                self.crystal_pair(c);
             } else if !visible && c.seen {
                 c.seen = false;
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![c.id])));
