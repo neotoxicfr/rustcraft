@@ -159,17 +159,20 @@ class Workflows(unittest.TestCase):
 
     def test_commit_date_is_set_before_every_build(self):
         # On Linux gcc writes the clock into mimalloc's "built on" line unless SOURCE_DATE_EPOCH is set,
-        # so the local recipe and both workflows must set it before cargo builds the C code.
-        def date_comes_before_build(text):
-            date = text.find("SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)")
-            return date != -1 and date < text.index(SHIPPED_BUILD)
+        # so the local recipe and both workflows must set it before cargo builds the C code. The whole
+        # line counts: without $GITHUB_ENV (a workflow step) or `export` (a shell) the build never sees it.
+        date = "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
+
+        def lines_before_build(text):
+            lines = [line.strip() for line in text.splitlines()]
+            return lines[:next(i for i, line in enumerate(lines) if SHIPPED_BUILD in line)]
 
         for name in ("release.yml", "reproducibility.yml"):
             text = read_text(os.path.join(pack.ROOT, ".github", "workflows", name))
-            self.assertTrue(date_comes_before_build(text), name)
+            self.assertIn(f'echo "{date}" >> "$GITHUB_ENV"', lines_before_build(text), name)
         doc = read_text(os.path.join(pack.ROOT, "docs", "reproducible-builds.md"))
         recipe = doc[doc.index("## Build the executable the way a release does"):]
-        self.assertTrue(date_comes_before_build(recipe), "docs/reproducible-builds.md")
+        self.assertIn(f"export {date}", lines_before_build(recipe), "docs/reproducible-builds.md")
 
     def test_shipped_file_comes_from_the_dist_profile(self):
         # Settings meant for the published file only (fat LTO, panic = "abort") live in `dist`:
