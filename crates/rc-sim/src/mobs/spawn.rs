@@ -957,7 +957,7 @@ impl Server {
     /// Custom name and custom data of a stack, copied to the mob it placed or bred.
     pub(crate) fn apply_stack_name_and_data(m: &mut Mob, stack: &Stack) {
         if let Some(name) = crate::items::component(stack, "minecraft:custom_name") {
-            m.custom_name = Some(name.clone());
+            super::interact::set_custom_name(m, name);
         }
         if let Some(data) = crate::items::component(stack, "minecraft:custom_data") {
             let kept = m.nbt.get_or_insert_with(|| Nbt::Compound(Vec::new()));
