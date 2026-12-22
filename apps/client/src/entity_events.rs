@@ -285,7 +285,10 @@ impl crate::App {
             ("snowball" | "egg", 3) => {
                 let default = if k == "snowball" { "minecraft:snowball" } else { "minecraft:egg" };
                 let item = match self.entities.map.get(&id).and_then(|e| e.meta.get(&8)) {
-                    Some(Meta::Item(Some(s))) if s.count > 0 => Some(s.item),
+                    Some(Meta::Item(Some(s))) if s.count > 0 => {
+                        let s = s.clone();
+                        Some(self.item_shards(&s).item)
+                    }
                     Some(Meta::Item(_)) => None,
                     _ => self.ev_item_id(default),
                 };
@@ -381,7 +384,7 @@ impl crate::App {
             // Fox eating: 8 crumbs of the item in its mouth.
             ("fox", 45) => {
                 if let Some(s) = self.ev_equipment(id, 0) {
-                    let o = POptions { item: s.item, ..Default::default() };
+                    let o = self.item_shards(&s);
                     let look = rot_xy([0.0, 0.0, 1.0], b.pitch, b.yaw);
                     for _ in 0..8 {
                         let d = rot_xy([(self.ev_r() - 0.5) * 0.1, self.ev_r() * 0.1 + 0.1, 0.0], b.pitch, b.yaw);
@@ -637,7 +640,7 @@ impl crate::App {
             let pitch = (0.8 + self.ev_r() * 0.4) as f32;
             self.ev_sound(&name, b.category, b.pos, 0.8, pitch);
         }
-        let o = POptions { item: s.item, ..Default::default() };
+        let o = self.item_shards(s);
         for _ in 0..5 {
             let d = rot_xy([(self.ev_r() - 0.5) * 0.1, self.ev_r() * 0.1 + 0.1, 0.0], b.pitch, b.yaw);
             let y = -self.ev_r() * 0.6 - 0.3;

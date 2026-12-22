@@ -673,7 +673,7 @@ impl Server {
                 kind: kind as i32,
                 color: 0,
                 state: 0,
-                item: -1,
+                item: None,
                 scale: 1.0,
                 color2: 0,
                 vib: Some((target, ticks)),

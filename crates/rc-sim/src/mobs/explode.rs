@@ -552,7 +552,7 @@ impl Server {
             kind: self.registry_entry_id("minecraft:particle_type", name, indexed),
             color: 0,
             state: 0,
-            item: -1,
+            item: None,
             scale: 1.0,
             color2: 0,
             vib: None,

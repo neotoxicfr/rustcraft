@@ -242,7 +242,12 @@ impl Server {
                 kind: kind as i32,
                 color: 0,
                 state: 0,
-                item: item as i32,
+                item: Some(Box::new(rc_proto_v777::item::ItemStack {
+                    item: item as i32,
+                    count: 1,
+                    added: Vec::new(),
+                    removed: Vec::new(),
+                })),
                 scale: 1.0,
                 color2: 0,
                 vib: None,
@@ -278,7 +283,16 @@ impl Server {
             return;
         };
         let p = LevelParticles {
-            particle: Particle { kind: kind as i32, color, state: 0, item: -1, scale: 1.0, color2: 0, vib: None, trail: None },
+            particle: Particle {
+                kind: kind as i32,
+                color,
+                state: 0,
+                item: None,
+                scale: 1.0,
+                color2: 0,
+                vib: None,
+                trail: None,
+            },
             force: false,
             always_visible: false,
             pos,

@@ -360,7 +360,8 @@ pub struct Options {
     /// blocks (`geyser`, `geyser_plume`, `geyser_base`, `geyser_poof`): the packet carries both
     /// in the same integer.
     pub state: u32,
-    /// Item (`item`), network id.
+    /// Item (`item`): network id, or what [`Particles::item_sprites`] gave for a stack whose
+    /// components change its model.
     pub item: i32,
     /// RGB of `dust`, `effect`, `instant_effect`.
     pub rgb: [f32; 3],
@@ -404,7 +405,7 @@ impl Options {
         let c = p.color;
         Options {
             state: p.state.max(0) as u32,
-            item: p.item,
+            item: p.item.as_ref().map_or(-1, |s| s.item),
             rgb: rgb_of(c),
             argb: c,
             scale: p.scale,
@@ -448,8 +449,11 @@ pub struct ParticleAssets {
     blocks: Vec<BlockPart>,
     state_block: Vec<u16>,
     /// "Particle" sprites of the layers of each item (ground rendering, default stack), drawn
-    /// at random; empty or 0: missing.
+    /// at random; empty or 0: missing. Past the registry, those of the stacks whose components
+    /// change the model ([`Particles::item_sprites`]).
     items: Vec<Vec<u16>>,
+    /// "Particle" sprite of each baked item model.
+    model_sprite: Vec<u16>,
     snowball: u16,
     slime: u16,
     cobweb: u16,
@@ -471,6 +475,7 @@ rc_assets::codec_struct!(ParticleAssets {
     blocks,
     state_block,
     items,
+    model_sprite,
     snowball,
     slime,
     cobweb,
@@ -478,6 +483,25 @@ rc_assets::codec_struct!(ParticleAssets {
     image,
     state_sprite
 });
+
+/// What it takes to find the model of a stack ([`Particles::item_sprites`]).
+pub struct ItemLook<'a> {
+    /// `None` before the renderer exists: default model of the item.
+    pub models: Option<&'a rc_assets::item::ItemModels>,
+    pub data: &'a rc_data::VersionData,
+    pub ids: &'a crate::stack::ComponentIds,
+}
+
+impl<'a> ItemLook<'a> {
+    pub fn new(
+        renderer: &'a Option<crate::Renderer>,
+        data: &'a rc_data::VersionData,
+        ids: &'a crate::stack::ComponentIds,
+    ) -> Self {
+        let models = renderer.as_ref().and_then(|r| r.gui.items.as_ref()).map(|a| &a.models);
+        ItemLook { models, data, ids }
+    }
+}
 
 /// Default stack placed on the ground, without carrier: evaluation of the item models of the shards.
 struct GroundItem;
@@ -581,6 +605,17 @@ impl ParticleAssets {
             items.sprite_names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
         let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
         let mut placed: HashMap<usize, u16> = HashMap::new();
+        // Every model, not only those of the default stacks: a stack's components lead to any.
+        let model_sprite: Vec<u16> = items
+            .baked
+            .iter()
+            .map(|b| {
+                *placed.entry(b.particle as usize).or_insert_with(|| {
+                    images.push(items.sprites[b.particle as usize].clone());
+                    (images.len() - 1) as u16
+                })
+            })
+            .collect();
         let mut item_sprites = Vec::with_capacity(item_names.len());
         let (mut layers, mut key) = (Vec::new(), Vec::new());
         for (i, n) in item_names.iter().enumerate() {
@@ -589,13 +624,7 @@ impl ParticleAssets {
             items.layers(n, model, &GroundItem, &GroundItem, 0, &mut layers, &mut key);
             let list: Vec<u16> = layers
                 .iter()
-                .map(|l| match items.baked(l.model) {
-                    Some(b) => *placed.entry(b.particle as usize).or_insert_with(|| {
-                        images.push(items.sprites[b.particle as usize].clone());
-                        (images.len() - 1) as u16
-                    }),
-                    None => 0,
-                })
+                .map(|l| model_sprite.get(l.model as usize).copied().unwrap_or(0))
                 .collect();
             item_sprites.push(list);
         }
@@ -737,6 +766,7 @@ impl ParticleAssets {
             blocks,
             state_block,
             items: item_sprites,
+            model_sprite,
             snowball,
             slime,
             cobweb,
@@ -3366,6 +3396,33 @@ impl Particles {
         }
     }
 
+    /// [`Options::item`] of the shards of `stack`: its item, or the sprites of the model its
+    /// components give (evaluated like an item on the ground without carrier).
+    pub fn item_sprites(&mut self, stack: &rc_proto_v777::item::ItemStack, look: &ItemLook<'_>) -> i32 {
+        let ItemLook { models: Some(models), data, ids } = look else { return stack.item };
+        if stack.added.is_empty() && stack.removed.is_empty() {
+            return stack.item;
+        }
+        let info = usize::try_from(stack.item).ok().and_then(|i| data.items.get(i));
+        let view = crate::stack::StackRef { stack, info, ids, data, hold: crate::stack::Hold::NONE };
+        let entry = |i: usize| data.items()?.entries.get(i).map(String::as_str);
+        let name = usize::try_from(stack.item).ok().and_then(entry).unwrap_or("");
+        let (mut layers, mut key) = (Vec::new(), Vec::new());
+        if let Some(model) = view.model() {
+            models.layers(name, &model, &view, &GroundItem, 0, &mut layers, &mut key);
+        }
+        let a = &mut self.assets;
+        let sprite = |l: &rc_assets::item::Layer| a.model_sprite.get(l.model as usize).copied().unwrap_or(0);
+        let sprites: Vec<u16> = layers.iter().map(sprite).collect();
+        // Each list once: as many as the models lead to, not as many as the stacks seen.
+        let known = data.items.len().min(a.items.len());
+        let at = a.items[known..].iter().position(|s| *s == sprites).unwrap_or_else(|| {
+            a.items.push(sprites);
+            a.items.len() - 1 - known
+        });
+        (known + at) as i32
+    }
+
     #[allow(dead_code)] // for the level_particles packets (wired elsewhere)
     /// Type of a network id (`minecraft:particle_type`), if supported.
     pub fn kind_of(&self, id: i32) -> Option<Kind> {
@@ -4464,6 +4521,7 @@ pub(crate) mod tests {
             ],
             state_block: vec![0, 1, 2],
             items: vec![vec![0]],
+            model_sprite: Vec::new(),
             snowball: 0,
             slime: 0,
             cobweb: 0,
@@ -5149,7 +5207,7 @@ pub(crate) mod tests {
             kind: 0,
             color: 0x00ff_0000,
             state: 0,
-            item: -1,
+            item: None,
             scale: 2.0,
             color2: 0x0000_ff00,
             vib: None,
@@ -5302,7 +5360,7 @@ pub(crate) mod tests {
             kind: 0,
             color: 0,
             state: 0,
-            item: -1,
+            item: None,
             scale: 1.0,
             color2: 0,
             vib: Some((VibDest::Entity { id: 7, y_offset: 1.62 }, 9)),

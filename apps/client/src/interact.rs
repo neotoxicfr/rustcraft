@@ -2106,7 +2106,7 @@ impl crate::App {
             [v[0] * k + v[2] * s, v[1], v[2] * k - v[0] * s]
         };
         if c.particles {
-            let o = POptions { item: stack.item, ..Default::default() };
+            let o = self.item_shards(stack);
             let eye = [self.player.pos[0], self.player.pos[1] + self.player.eye_height(), self.player.pos[2]];
             for _ in 0..count {
                 let d = rot([(self.act.rand() - 0.5) * 0.1, self.act.rand() * 0.1 + 0.1, 0.0]);

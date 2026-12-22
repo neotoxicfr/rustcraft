@@ -1450,10 +1450,19 @@ impl Server {
     fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
         // Registry identifiers through the name index (`RUSTCRAFT_OPT_NAMEINDEX`).
         let kind = self.data.particle_types().and_then(|r| r.id(name)).map_or(0, |i| i as i32);
-        decode_particle(kind, name, o, &|v| self.states.state_of(&self.data, v).map(|s| s as i32), &|id| {
-            self.data.items().and_then(|r| r.id(id)).map(|i| i as i32).filter(|&i| i != 0)
-        })
-        .map_err(|m| Fail(tr!("particle.invalidOptions", m)))
+        let block_state = |v: &Nbt| self.states.state_of(&self.data, v).map(|s| s as i32);
+        let item_index = |id: &str| self.data.items().and_then(|r| r.id(id)).map(|i| i as i32).filter(|&i| i != 0);
+        let mut part = decode_particle(kind, name, o, &block_state, &item_index)
+            .map_err(|m| Fail(tr!("particle.invalidOptions", m)))?;
+        // `item{item:{id:…,components:{…}}}`: the components go to the client with the item.
+        if let (Some(plain), Some(given)) = (&part.item, o.get("item").filter(|v| v.get("components").is_some())) {
+            let id = self.data.items().and_then(|r| r.entries.get(plain.item as usize)).cloned();
+            let stack = id.and_then(|id| Stack::from_nbt(given).map(|s| Stack { id, count: 1, ..s }));
+            if let Some(net) = self.net(stack.as_ref()) {
+                part.item = Some(Box::new(net));
+            }
+        }
+        Ok(part)
     }
 
     fn cmd_random(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -1889,7 +1898,9 @@ fn decode_particle(
                 item_index(&id)
                     .ok_or_else(|| format!("Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: {id}"))
             });
-            part.item = item.unwrap_or(-1);
+            part.item = item.map(|item| {
+                Box::new(rc_proto_v777::item::ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() })
+            });
         }
         "vibration" => {
             let dest = f.req("destination", vibration_destination);
