@@ -225,25 +225,17 @@ fn side_heads(s: &mut Server, m: &mut Mob) {
 }
 
 /// Living entities targetable by a head (box inflated by 20 / 8 / 20, range 20, sight,
-/// excluding undead): mobs in list order, then the player.
-fn nearby_targets(s: &Server, m: &mut Mob) -> Vec<Ent> {
+/// excluding undead): mobs in list order, then the player. Only the accepted ones are kept, inline:
+/// a head that finds nobody (a player behind a wall) searches again every 10 to 19 ticks.
+fn nearby_targets(s: &Server, m: &mut Mob) -> smallvec::SmallVec<[Ent; 16]> {
     let bb = m.bbox();
     let area = rc_physics::Aabb {
         min: [bb.min[0] - 20.0, bb.min[1] - 8.0, bb.min[2] - 20.0],
         max: [bb.max[0] + 20.0, bb.max[1] + 8.0, bb.max[2] + 20.0],
     };
-    let mut cands: Vec<Ent> = s
-        .mobs
-        .list
-        .iter()
-        .filter(|o| o.id != m.id && !o.kind.undead() && o.touches(&area))
-        .map(|o| Ent::Mob(o.id))
-        .collect();
-    if s.player_aabb().intersects(&area) {
-        cands.push(Ent::Player);
-    }
-    cands.retain(|e| s.targeting_ok(m, *e, true, 20.0, true, true));
-    cands
+    let mobs = s.mobs.list.iter().filter(|o| !o.kind.undead() && o.touches(&area)).map(|o| Ent::Mob(o.id));
+    let player = s.player_aabb().intersects(&area).then_some(Ent::Player);
+    mobs.chain(player).filter(|&e| s.targeting_ok(m, e, true, 20.0, true, true)).collect()
 }
 
 /// Toward the middle of the eye height; the center
