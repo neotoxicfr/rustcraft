@@ -32,7 +32,8 @@ impl Clone for Stack {
 
 impl Stack {
     pub fn from_nbt(v: &Nbt) -> Option<Stack> {
-        let id = v.get("id")?.as_str()?.to_owned();
+        let id = v.get("id")?.as_str()?;
+        let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
         let count = int(v, "count").unwrap_or(1) as i32;
         // Components in the form the game keeps them, one it refuses lost alone; then the patch
         // reduced to the differences from the prototype, like the game on each application of a patch.
@@ -51,6 +52,9 @@ impl Stack {
         let count = int(v, "count").unwrap_or(1) as i32;
         let id = v.get("id").and_then(Nbt::as_str).filter(|&id| count > 0 && id != "minecraft:air");
         let (Some(id), Some(held)) = (id, held) else { return Some(id.is_none() && held.is_none()) };
+        if !id.contains(':') {
+            return None;
+        }
         if held.id != id || held.count != count {
             return Some(false);
         }

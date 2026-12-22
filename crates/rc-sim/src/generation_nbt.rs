@@ -379,7 +379,8 @@ impl<'a> Conv<'a> {
         }
         let finals = [Hm::OceanFloor, Hm::MotionBlockingNoLeaves, Hm::MotionBlocking, Hm::WorldSurface];
         let block_containers: Vec<&Container> = sections.iter().map(|s| &s.blocks).collect();
-        let block_entities = self.block_entities(dc, false, disk, &block_containers);
+        let mut block_entities = self.block_entities(dc, false, disk, &block_containers);
+        block_entities.iter_mut().for_each(crate::loot::be::settle_stacks);
         let (root_sections, disk_sections) = if keeping.slim {
             (Vec::new(), self.generated_disk_sections(nbt_sections, &sections, lazy, keeping))
         } else {

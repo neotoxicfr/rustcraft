@@ -1188,11 +1188,12 @@ pub(crate) fn parse_with(
     }
     // With height rules, the live maps are completed below and the save writes them all.
     let heightmaps = read_heightmaps(&mut root, keeping.slim && !states.heightmap_rules.is_empty());
-    let block_entities = if keeping.no_duplicate_block_entities {
+    let mut block_entities = if keeping.no_duplicate_block_entities {
         chunk_disk::take_list(&mut root, "block_entities")
     } else {
         list(root.get("block_entities")).to_vec()
     };
+    block_entities.iter_mut().for_each(crate::loot::be::settle_stacks);
     let light_on = int(&root, "isLightOn") == Some(1);
     let inhabited_time = int(&root, "InhabitedTime").unwrap_or(0);
     let mut c = Chunk {

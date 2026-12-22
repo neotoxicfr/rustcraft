@@ -634,3 +634,146 @@ fn nested_values_are_bounded() {
     assert!(component_net::decode("can_break", &nested(3), &ids).is_some());
     assert!(component_net::decode("can_break", &nested(100_000), &ids).is_none());
 }
+
+/// Contents of the block entity at `at`, as its data shows them.
+fn contents(p: &crate::blocks::probe::Probe, at: [i32; 3], key: &str) -> Nbt {
+    p.s.be_get(at).and_then(|b| b.get(key).cloned()).unwrap_or_else(|| panic!("no {key} at {at:?}"))
+}
+
+/// A container written by a command in another way than the game keeps it: the same item, thrown
+/// in, pushed one by one or given whole, joins the stack that is there (a sorter used to stop).
+#[test]
+fn items_join_a_stack_written_by_a_command() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-hopper");
+    let at = [2, -60, 2];
+    let raw = "{Slot:3b,id:\"stick\",count:1b,components:{custom_name:{text:\"A\"},\"minecraft:damage\":5b,\
+               \"minecraft:enchantments\":\"x\"}}";
+    assert!(run(&mut p, &format!("setblock 2 -60 2 minecraft:hopper{{Items:[{raw}]}}")));
+    let kept = |count: i32| {
+        let c = "{\"minecraft:custom_name\":\"A\",\"minecraft:damage\":5}";
+        written(&format!("[{{Slot:3b,id:\"minecraft:stick\",count:{count},components:{c}}}]"))
+    };
+    assert_eq!(contents(&p, at, "Items"), kept(1), "data get shows the game's form");
+
+    // Slots 0 to 2 are filled so that only the stack of slot 3 can take the item.
+    for i in 0..3 {
+        assert!(run(&mut p, &format!("item replace block 2 -60 2 container.{i} with stone 64")));
+    }
+    assert!(run(&mut p, "item replace block 2 -60 2 container.4 with stone 64"));
+    let counted = |p: &crate::blocks::probe::Probe| {
+        let slots = p.s.slots(at);
+        crate::nbtio::int(slots[3].as_ref().expect("the stick"), "count")
+    };
+    // Thrown in: the same components, written in the other order.
+    let thrown = "summon item 2.5 -50 2.5 {Item:{id:\"minecraft:stick\",count:2,\
+                  components:{\"minecraft:damage\":5,\"minecraft:custom_name\":\"A\"}}}";
+    assert!(run(&mut p, thrown));
+    let mut drops = std::mem::take(&mut p.s.life.drops);
+    let d = drops.iter_mut().find(|d| d.stack.id == "minecraft:stick").expect("thrown item");
+    assert!(p.s.hopper_add_item(at, d), "the item stays on the ground");
+    assert_eq!(counted(&p), Some(3));
+    let same = p.s.item_input("stick[damage=5,custom_name=\"A\"]", 4).expect("item");
+    assert!(p.s.insert_one(&[at], &same.to_nbt(None), None), "refused from a dropper");
+    assert_eq!(counted(&p), Some(4));
+    assert_eq!(p.s.insert_stack(&[at], same, None), None, "refused whole");
+    assert_eq!(counted(&p), Some(8));
+    // Another item stays out.
+    let other = p.s.item_input("stick[damage=6,custom_name=\"A\"]", 1).expect("item");
+    assert!(!p.s.insert_one(&[at], &other.to_nbt(None), None));
+
+    // A single stack too, and one put down with its contents in the item.
+    let pot = [4, -60, 2];
+    let item = "{id:\"minecraft:stick\",count:1b,components:{\"minecraft:custom_name\":{text:\"A\"}}}";
+    assert!(run(&mut p, &format!("setblock 4 -60 2 minecraft:decorated_pot{{item:{item}}}")));
+    let named = p.s.item_input("stick[custom_name=\"A\"]", 1).expect("item");
+    assert!(p.s.insert_one(&[pot], &named.to_nbt(None), None));
+    assert_eq!(contents(&p, pot, "item"), Stack { count: 2, ..named }.to_nbt(None));
+    assert!(run(&mut p, "setblock 6 -60 2 minecraft:shulker_box"));
+    let inside = "[{slot:1,item:{id:\"minecraft:stick\",count:1,components:{\"minecraft:max_stack_size\":64}}}]";
+    p.s.placed_components([6, -60, 2], &stack("shulker_box", vec![("container", written(inside))]));
+    let plain = written("[{Slot:1b,id:\"minecraft:stick\",count:1}]");
+    assert_eq!(contents(&p, [6, -60, 2], "Items"), plain, "a value equal to the default stays in the way");
+}
+
+/// Entries of a contents list as the game reads them: the last one of a slot wins, one without a
+/// slot goes to the first, one the game refuses or past the last slot is lost, the rest in order.
+#[test]
+fn contents_are_read_like_the_game() {
+    let (_p, _dir) = crate::tests_g3f13::open("m07-contents");
+    let read = |id: &str, items: &str| {
+        let mut be = written(&format!("{{id:\"minecraft:{id}\",Items:{items}}}"));
+        crate::loot::be::settle_stacks(&mut be);
+        be.get("Items").cloned().unwrap()
+    };
+    let raw = "[{Slot:2b,id:\"minecraft:stone\",count:1},{id:\"minecraft:dirt\",count:3},\
+               {Slot:2,id:\"minecraft:stick\"},{Slot:5b,id:\"minecraft:stone\",count:1},\
+               {Slot:1b,id:\"minecraft:air\",count:1},{Slot:3b,count:1}]";
+    let kept = "[{Slot:0b,id:\"minecraft:dirt\",count:3},{Slot:2b,id:\"minecraft:stick\",count:1}]";
+    assert_eq!(read("hopper", raw), written(kept));
+    // Anything else than a container keeps its data.
+    assert_eq!(read("beacon", raw), written(raw));
+}
+
+/// A world saved by an earlier version, its firework star kept with its colours in an array: read
+/// again, a new star joins it.
+#[test]
+fn contents_of_a_saved_chunk_take_the_game_form() {
+    let (mut p, dir) = crate::tests_g3f13::open("m07-chunk");
+    let at = [2, -60, 2];
+    assert!(run(&mut p, "setblock 2 -60 2 minecraft:hopper"));
+    let star = "{Slot:0b,id:\"minecraft:firework_star\",count:1,\
+                components:{\"minecraft:firework_explosion\":{shape:\"star\",colors:[I;1,2]}}}";
+    let be = p.s.be_get_mut(at).expect("hopper");
+    crate::nbtio::set(be, "Items", written(&format!("[{star}]")));
+    let data = p.s.data.clone();
+    p.s.save(true);
+    drop(p);
+    let mut p = crate::tests_g3f13::reopen(&dir, data);
+    let new = p.s.item_input("firework_star[firework_explosion={shape:star,colors:[1,2]}]", 1).expect("item");
+    assert_eq!(p.s.slots(at)[0], Some(new.to_nbt(Some(0))));
+    assert!(p.s.insert_one(&[at], &new.to_nbt(None), None));
+    assert_eq!(contents(&p, at, "Items"), Nbt::List(vec![Stack { count: 2, ..new }.to_nbt(Some(0))]));
+}
+
+/// Lines of a sign written by a command, shown by `data get` as the game keeps them.
+#[test]
+fn sign_lines_take_the_game_form() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-lines");
+    let text = "{messages:[{text:\"A\"},\"\",\"\",{text:\"B\",color:\"red\"}]}";
+    let kept = "{messages:[\"A\",\"\",\"\",{text:\"B\",color:\"red\"}],color:\"black\",has_glowing_text:0b}";
+    for (x, operator) in [(2, ""), (3, ",allow_op_features:1b")] {
+        assert!(run(&mut p, &format!("setblock {x} -60 2 minecraft:oak_sign{{front_text:{text}{operator}}}")));
+        let shown = contents(&p, [x, -60, 2], "front_text");
+        assert!(crate::items::nbt_eq(&shown, &written(kept)), "{shown:?}");
+    }
+}
+
+/// Children and arguments of a text: one level each, up to the hundredth (a list used to count
+/// for one more, half as deep).
+#[test]
+fn texts_are_resolved_a_hundred_levels_deep() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-levels");
+    assert!(run(&mut p, "scoreboard objectives add o dummy"));
+    assert!(run(&mut p, "scoreboard players set #a o 7"));
+    let src = p.s.server_source();
+    let score = written("{score:{name:\"#a\",objective:\"o\"}}");
+    for key in ["extra", "with"] {
+        for (levels, resolved) in [(100, true), (101, false)] {
+            let text = (0..levels).fold(score.clone(), |inner, _| {
+                let own = if key == "with" { "translate" } else { "text" };
+                Nbt::Compound(vec![(own.into(), Nbt::String("%s".into())), (key.into(), Nbt::List(vec![inner]))])
+            });
+            let done = p.s.resolve_component(&src, &text, None, 0).unwrap_or_else(|_| panic!("refused"));
+            let mut at = &done;
+            while let Some(Nbt::List(l)) = at.get(key) {
+                at = &l[0];
+            }
+            assert_eq!(*at != score, resolved, "{key}, {levels} levels: {at:?}");
+        }
+    }
+    // The first text of a list carries the others: it stays at the level of the list.
+    let text = Nbt::List(vec![score.clone(), score.clone()]);
+    let Ok(Nbt::List(l)) = p.s.resolve_component(&src, &text, None, 100) else { panic!("refused") };
+    assert_ne!(l[0], score);
+    assert_eq!(l[1], score);
+}

@@ -1931,8 +1931,13 @@ impl Server {
         crate::nbtio::int(it, "count").unwrap_or(1) as i32
     }
 
+    /// Same item and same components, whatever the order these were written in.
     pub(super) fn same_item(a: &Nbt, b: &Nbt) -> bool {
-        a.get("id") == b.get("id") && a.get("components") == b.get("components")
+        a.get("id") == b.get("id")
+            && match (a.get("components"), b.get("components")) {
+                (Some(x), Some(y)) => crate::items::nbt_eq(x, y),
+                (x, y) => x == y,
+            }
     }
 
     /// Maximum stack size of item `it` (`max_stack_size` component included).
