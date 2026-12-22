@@ -253,9 +253,11 @@ impl Server {
     /// ghost recipe is sent back.
     pub(crate) fn place_recipe(&mut self, window: i32, id: i32, max: bool) {
         use crate::menus::Kind;
-        if self.game_mode == 3 || window != self.current_window() {
+        if self.game_mode == 3 || window != self.current_window() || !self.menu_valid() {
             return;
         }
+        // Like a click: from the actual contents of the furnace (hopper, cooking since the last send).
+        self.pull_menu();
         // Book display number → recipe (and display rank, for the ghost recipe).
         let Some((ridx, sub)) = self.life.recipes.of_display(id) else { return };
         let r = self.life.recipes.list[ridx].clone();
