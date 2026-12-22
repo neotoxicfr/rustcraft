@@ -685,6 +685,15 @@ impl DimGen {
         }
     }
 
+    /// The `starts` of [`Self::structures_nbt`] alone, as their pieces are now (empty without
+    /// structures).
+    pub fn starts_nbt(&self, cx: i32, cz: i32) -> rc_proto::nbt::Nbt {
+        match (&self.structures, self.structure_terrain()) {
+            (Some(sg), Some(t)) => crate::structure_nbt::chunk_starts(sg, cx, cz, t, &self.blocks, None),
+            _ => rc_proto::nbt::Nbt::Compound(Vec::new()),
+        }
+    }
+
     /// Writes into the chunk's `structures` compound the current state of its starts' pieces that
     /// placement changed (kept height, chest or spawner placed), as the game saves its live start.
     /// Called after a decoration for the region, for the starting chunk of a spider corridor placed

@@ -4,7 +4,8 @@
 //! the Nether fortress has its own fixed list when the block below is Nether bricks.
 //! Structures are read from the `structures` compound kept by each loaded chunk
 //! (references to the starting chunks, `BB` boxes of the pieces). The starts of a chunk that is not
-//! loaded are read from disk, once (the game loads it up to the "starts" step).
+//! loaded are read once from disk or, when the chunk is not there, asked of the generator (the game
+//! loads or generates it up to the "starts" step).
 
 use std::sync::Arc;
 
@@ -50,33 +51,33 @@ fn fortress_enemies() -> Vec<Value> {
     .collect()
 }
 
-/// Ticks before looking again on disk for the starts of a chunk that had none there: the generator
-/// writes its unfinished chunks at the saves.
+/// Ticks before looking again for the starts of a chunk found neither on disk nor with the
+/// generator (still being built, or none).
 const LOOK_AGAIN: u64 = 200;
 
-/// Structure starts of chunks that are not loaded, read from disk, by dimension then chunk. A chunk
-/// that gets loaded is read from memory from then on, and nothing else changes its starts.
+/// Structure starts of chunks that are not loaded (disk or generator), by dimension then chunk. A
+/// chunk that gets loaded is read from memory from then on, and nothing else changes its starts.
 #[derive(Default)]
-pub struct StartsOnDisk {
-    by_dimension: std::cell::RefCell<hashbrown::HashMap<String, ReadChunks>>,
+pub struct UnloadedStarts {
+    by_dimension: std::cell::RefCell<hashbrown::HashMap<String, KnownChunks>>,
     #[cfg(test)]
     pub(crate) reads: std::cell::Cell<usize>,
 }
 
-/// What was found on disk for the chunks of a dimension.
-type ReadChunks = hashbrown::HashMap<(i32, i32), OnDisk>;
+/// What was found for the chunks of a dimension.
+type KnownChunks = hashbrown::HashMap<(i32, i32), Unloaded>;
 
 /// The `starts` compound of a chunk, or the tick to look for it again.
 #[derive(Clone)]
-enum OnDisk {
+enum Unloaded {
     Starts(Arc<Nbt>),
     AbsentUntil(u64),
 }
 
-/// The `starts` compound of a chunk, loaded or on disk.
+/// The `starts` compound of a chunk, loaded or not.
 pub(crate) enum ChunkStarts<'a> {
     Loaded(&'a Nbt),
-    OnDisk(Arc<Nbt>),
+    Unloaded(Arc<Nbt>),
 }
 
 impl std::ops::Deref for ChunkStarts<'_> {
@@ -85,31 +86,38 @@ impl std::ops::Deref for ChunkStarts<'_> {
     fn deref(&self) -> &Nbt {
         match self {
             ChunkStarts::Loaded(starts) => starts,
-            ChunkStarts::OnDisk(starts) => starts,
+            ChunkStarts::Unloaded(starts) => starts,
         }
     }
 }
 
 impl Server {
-    /// The structure starts of chunk `chunk`, loaded or not.
+    /// The structure starts of chunk `chunk`, loaded or not. A chunk absent from the disk is one the
+    /// generator still holds unfinished, or has not begun: its starts are the generator's.
     pub(crate) fn structure_starts_of(&self, chunk: (i32, i32)) -> Option<ChunkStarts<'_>> {
         if let Some(Some(c)) = self.chunks.get(&chunk) {
             return c.root.get("structures")?.get("starts").map(ChunkStarts::Loaded);
         }
-        let cache = &self.mobs.starts_on_disk;
+        let cache = &self.mobs.unloaded_starts;
         let known = cache.by_dimension.borrow().get(self.dim.name.as_str()).and_then(|d| d.get(&chunk)).cloned();
         match known {
-            Some(OnDisk::Starts(starts)) => return Some(ChunkStarts::OnDisk(starts)),
-            Some(OnDisk::AbsentUntil(tick)) if self.tick < tick => return None,
+            Some(Unloaded::Starts(starts)) => return Some(ChunkStarts::Unloaded(starts)),
+            Some(Unloaded::AbsentUntil(tick)) if self.tick < tick => return None,
             _ => {}
         }
         #[cfg(test)]
         cache.reads.set(cache.reads.get() + 1);
-        let read = self.dim.load_raw("region", &[chunk]).pop().and_then(|(_, root)| root);
-        let starts = read.as_ref().and_then(|r| r.get("structures")?.get("starts")).cloned().map(Arc::new);
-        let entry = starts.clone().map_or(OnDisk::AbsentUntil(self.tick + LOOK_AGAIN), OnDisk::Starts);
+        let starts = match self.dim.load_raw("region", &[chunk]).pop().and_then(|(_, root)| root) {
+            Some(root) => root.get("structures").and_then(|s| s.get("starts")).cloned(),
+            None => {
+                let generator = self.generator.as_ref().and_then(|g| g.built_generator(&self.dim.name));
+                generator.map(|g| g.starts_nbt(chunk.0, chunk.1))
+            }
+        };
+        let starts = starts.map(Arc::new);
+        let entry = starts.clone().map_or(Unloaded::AbsentUntil(self.tick + LOOK_AGAIN), Unloaded::Starts);
         cache.by_dimension.borrow_mut().entry_ref(self.dim.name.as_str()).or_default().insert(chunk, entry);
-        starts.map(ChunkStarts::OnDisk)
+        starts.map(ChunkStarts::Unloaded)
     }
 
     /// Valid starts of a structure referenced by the chunk of `p`, in the order of the

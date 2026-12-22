@@ -847,8 +847,8 @@ impl Server {
         true
     }
 
-    /// Structure (set) one of whose pieces contains `p`, from the
-    /// references and starts of the loaded chunks.
+    /// Structure (set) one of whose pieces contains `p`, from the references of its loaded chunk
+    /// and the starts they name, in loaded chunks or not.
     pub(crate) fn p_structure_at(&self, p: [i32; 3], set: &Value) -> bool {
         let Some(Some(c)) = self.chunks.get(&(p[0] >> 4, p[2] >> 4)) else { return false };
         let refs = c.root.get("structures").and_then(|s| s.get("References"));
@@ -860,10 +860,9 @@ impl Server {
             if !in_set(set, name, &in_tag) {
                 continue;
             }
-            for (sx, sz) in referenced_start_chunks(starts) {
-                let Some(Some(sc)) = self.chunks.get(&(sx, sz)) else { continue };
-                let start = sc.root.get("structures").and_then(|s| s.get("starts")).and_then(|s| s.get(name));
-                let Some(start) = start else { continue };
+            for start_chunk in referenced_start_chunks(starts) {
+                let Some(starts) = self.structure_starts_of(start_chunk) else { continue };
+                let Some(start) = starts.get(name) else { continue };
                 if crate::nbtio::list(start.get("Children")).iter().any(|piece| piece_box_holds(piece, p)) {
                     return true;
                 }

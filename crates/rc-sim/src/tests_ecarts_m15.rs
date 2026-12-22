@@ -419,7 +419,47 @@ fn fortress_wing_far_from_its_unloaded_start() {
         let list = p.s.spawn_list_at(Category::Monster, "monster", at);
         assert!(list.iter().any(|e| e["type"] == "minecraft:blaze"), "not the fortress's list: {list:?}");
     }
-    assert_eq!(p.s.mobs.starts_on_disk.reads.get(), 1, "disk reads");
+    assert_eq!(p.s.mobs.unloaded_starts.reads.get(), 1, "disk reads");
+    // The location condition (advancements, loot, variant of a spawned mob) finds the same start.
+    let condition = serde_json::json!({ "structures": fortress });
+    assert!(p.s.p_location(&condition, 150.5, -60.0, 4.5), "in a piece of the fortress");
+    assert!(!p.s.p_location(&condition, 150.5, 100.0, 4.5), "above the piece");
+    finish(p, dir);
+}
+
+/// During a first exploration, the start of a structure lies in a chunk the generator has not
+/// written yet: its far wing is the structure's all the same. Before: no start on disk, no structure.
+#[test]
+fn structure_wing_whose_start_is_not_written_yet() {
+    let (mut p, dir) = open("m15-start-unwritten");
+    let dimension = p.s.dim.name.clone();
+    let generator = p.s.generator.as_ref().and_then(|g| g.thread_generator(&dimension, true)).expect("generator");
+    // A village of this flat world and a block of one of its pieces, out of its starting chunk.
+    let mut chunks = (40..140).flat_map(|x| (40..140).map(move |z| (x, z)));
+    let (start_chunk, at) = chunks
+        .find_map(|c| {
+            let starts = generator.structure_starts(c.0, c.1);
+            let mut corners = starts.iter().flat_map(|s| &s.pieces).map(|piece| piece.bbox().min);
+            corners.find(|b| (b[0] >> 4, b[2] >> 4) != c).map(|b| (c, b))
+        })
+        .expect("a village");
+    let Nbt::Compound(starts) = generator.starts_nbt(start_chunk.0, start_chunk.1) else { panic!("starts") };
+    let village = starts[0].0.as_str();
+    assert!(p.s.dim.load_raw("region", &[start_chunk])[0].1.is_none(), "setup: the start must not be on disk");
+
+    let wing = (at[0] >> 4, at[2] >> 4);
+    let mut c = p.s.chunks.get(&(0, 0)).and_then(|c| c.as_deref()).expect("chunk loaded").clone();
+    (c.x, c.z) = wing;
+    let key = i64::from(start_chunk.0) | i64::from(start_chunk.1) << 32;
+    let refs = Nbt::Compound(vec![(village.into(), Nbt::LongArray(vec![key]))]);
+    crate::nbtio::set(&mut c.root, "structures", Nbt::Compound(vec![("References".into(), refs)]));
+    p.s.chunks.insert(wing, Some(Box::new(c)));
+    for _ in 0..100 {
+        assert!(p.s.in_structure(at, village), "outside {village}");
+        assert!(p.s.p_structure_at(at, &serde_json::json!(village)), "in no piece of {village}");
+    }
+    assert_eq!(p.s.mobs.unloaded_starts.reads.get(), 1, "searches");
+    p.s.chunks.remove(&wing);
     finish(p, dir);
 }
 
