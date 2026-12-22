@@ -349,7 +349,7 @@ impl Server {
         if n == 0 {
             return Err(Fail(tr!("commands.test.error.no_test_instances")));
         }
-        self.output_player_coordinates(s, &dims);
+        self.output_player_coordinates(s, &mut self.keep_source(s), &dims);
         self.ok(s, tr!("commands.test.locate.done", n));
         Ok(n as i32)
     }
