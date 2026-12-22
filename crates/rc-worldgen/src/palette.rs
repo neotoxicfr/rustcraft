@@ -70,7 +70,8 @@ impl BlockTable {
             "minecraft:lava" => f |= FLAG_FLUID | FLAG_LAVA,
             _ => {}
         }
-        if state.contains("waterlogged=true") {
+        // The whole pair: a property whose name merely ends the same way carries no fluid.
+        if state[b.len()..].split(['[', ',', ']']).any(|pair| pair == "waterlogged=true") {
             f |= FLAG_FLUID;
         }
         if self.motion.contains(b) {
@@ -193,4 +194,25 @@ pub fn resolve_tag(pack: &DataPack, tag: &str) -> HashSet<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the pair `waterlogged=true` carries a fluid, wherever it stands among the properties.
+    #[test]
+    fn only_the_waterlogged_property_carries_a_fluid() {
+        let mut t = BlockTable::new(&DataPack::default());
+        for wet in
+            ["a:b[waterlogged=true]", "a:b[facing=up,waterlogged=true]", "a:b[half=top,waterlogged=true,x=1]", "water"]
+        {
+            let id = t.intern(wet);
+            assert!(t.has_fluid(id) && !t.is_solid(id), "{wet}");
+        }
+        for dry in ["a:b", "a:b[waterlogged=false]", "a:b[not_waterlogged=true]", "a:b[waterlogged=trueish]"] {
+            let id = t.intern(dry);
+            assert!(!t.has_fluid(id) && t.is_solid(id), "{dry}");
+        }
+    }
 }
