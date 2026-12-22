@@ -11,7 +11,6 @@
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
-use crate::blocks::rules::BlockReader;
 use crate::blocks::ticks::FLUID_NAMES;
 use crate::blocks::{Dir, P, flag, rel};
 use crate::nbtio::{int, list, remove, set};
@@ -90,6 +89,14 @@ fn written(tag: &Nbt, sections: usize) -> Option<Nbt> {
     Some(Nbt::Compound(out))
 }
 
+/// Is the loot of this container still sealed? A table name with a character no identifier allows
+/// counts as none, like in the game.
+fn is_sealed(be: &Nbt) -> bool {
+    let allowed = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'/' | b':');
+    be.get("id").and_then(Nbt::as_str).is_some_and(crate::loot::be::randomizable)
+        && be.get("LootTable").and_then(Nbt::as_str).is_some_and(|table| table.bytes().all(allowed))
+}
+
 /// How a marked block takes the shape of its neighbours.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reaction {
@@ -130,13 +137,28 @@ const PLACEMENT: u32 = flag::CLIENTS | flag::KNOWN_SHAPE;
 
 impl Server {
     /// Runs what the conversion left to do in the chunks around those of `arrived` (themselves
-    /// included) whose eight neighbours are now loaded.
+    /// included, just read or generated) whose eight neighbours are now loaded.
     pub(crate) fn upgrade_marked_chunks(&mut self, arrived: &[(i32, i32)]) {
+        for &ch in arrived {
+            self.forget_stacks_beside_sealed_loot(ch);
+        }
         for &(x, z) in arrived {
             for dx in -1..=1 {
                 for dz in -1..=1 {
                     self.upgrade_marked_chunk((x + dx, z + dz));
                 }
+            }
+        }
+    }
+
+    /// A container read with its loot still sealed is empty: the game writes the table alone and
+    /// reads nothing beside it. Stacks a sealed chest got from [`Self::swap_chest_stacks`] are thus
+    /// there for whoever opens it before its chunk is unloaded, and lost afterwards.
+    fn forget_stacks_beside_sealed_loot(&mut self, ch: (i32, i32)) {
+        let Some(Some(c)) = self.chunks.get_mut(&ch) else { return };
+        for be in &mut c.block_entities {
+            if is_sealed(be) {
+                remove(be, "Items");
             }
         }
     }
@@ -270,6 +292,7 @@ impl Server {
             self.schedule_tick_priority(p, block, delay, priority);
         }
         for (name, p, delay, priority) in list(tag.get(FLUID_TICKS)).iter().filter_map(neighbour_tick) {
+            let name = crate::commands::args::id(name);
             let fluid = match FLUID_NAMES.iter().position(|n| *n == name) {
                 Some(named @ 1..) => named as u32,
                 _ => u32::from(self.fluid_at(p).type_id()),
@@ -302,6 +325,13 @@ mod tests {
         let v = p.s.view();
         let state = props.iter().fold(v.default_state(p.s.table().block_id(name)), |s, &(k, value)| v.set(s, k, value));
         p.s.set_block(at, state, PLACEMENT | flag::SKIP_ON_PLACE);
+    }
+
+    /// `count` items `id` in slot 4 of the container at `pos`.
+    fn put(p: &mut Probe, pos: P, id: &str, count: i32) {
+        let mut slots = p.s.slots(pos);
+        slots[4] = Some(Stack { id: id.to_owned(), count, components: None }.to_nbt(None));
+        p.s.store_slots(pos, &slots);
     }
 
     fn at(p: &Probe, pos: P) -> String {
@@ -367,6 +397,26 @@ mod tests {
         crate::tests_g3f13::finish(p, dir);
     }
 
+    /// Each bit of `Sides` walks its own row or corner and nothing else.
+    #[test]
+    fn each_side_bit_walks_its_own_cells() {
+        let (mut p, dir) = crate::tests_g3f13::open("upgrade-sides");
+        // In the order of the bits: north, then clockwise.
+        let fences =
+            [[87, 0], [95, 0], [95, 7], [95, 15], [87, 15], [80, 15], [80, 7], [80, 0]].map(|[x, z]| [x, Y, z]);
+        for (bit, marked) in fences.into_iter().enumerate() {
+            for fence in fences {
+                raw(&mut p, fence, "minecraft:oak_fence", &[]);
+                raw(&mut p, rel(fence, Dir::East), "minecraft:stone", &[]);
+            }
+            mark(&mut p, marks((1u8 << bit) as i8, &[], Vec::new()));
+            p.s.upgrade_marked_chunks(&[CH]);
+            let connected: Vec<P> = fences.into_iter().filter(|&f| connects_east(&p, f)).collect();
+            assert_eq!(connected, [marked], "bit {bit}");
+        }
+        crate::tests_g3f13::finish(p, dir);
+    }
+
     /// The update waits for the eight neighbours, whichever arrives last.
     #[test]
     fn marked_chunk_waits_for_its_neighbours() {
@@ -385,36 +435,64 @@ mod tests {
         crate::tests_g3f13::finish(p, dir);
     }
 
-    /// Single chests side by side become the halves of a double one; facing north they exchange
-    /// their stacks, facing south they keep them. A trapped chest does not pair with a plain one.
+    /// Single chests side by side become the halves of a double one, across a chunk border too;
+    /// facing north or east they exchange their stacks, facing south they keep them. A trapped chest
+    /// does not pair with a plain one.
     #[test]
     fn marked_chests_pair_up() {
         let (mut p, dir) = crate::tests_g3f13::open("upgrade-chests");
-        let (north, south, mixed) = ([82, Y, 2], [82, Y, 5], [82, Y, 8]);
-        for (first, facing, second_kind) in [
-            (north, "north", "minecraft:chest"),
-            (south, "south", "minecraft:chest"),
-            (mixed, "north", "minecraft:trapped_chest"),
+        let [north, south, mixed, east, border] = [[82, Y, 2], [82, Y, 5], [82, Y, 8], [86, Y, 2], [95, Y, 11]];
+        for (first, side, facing, second_kind) in [
+            (north, Dir::East, "north", "minecraft:chest"),
+            (south, Dir::East, "south", "minecraft:chest"),
+            (mixed, Dir::East, "north", "minecraft:trapped_chest"),
+            (east, Dir::South, "east", "minecraft:chest"),
+            (border, Dir::East, "north", "minecraft:chest"),
         ] {
             raw(&mut p, first, "minecraft:chest", &[(PropKey::Facing, facing)]);
-            raw(&mut p, rel(first, Dir::East), second_kind, &[(PropKey::Facing, facing)]);
-            let mut slots = p.s.slots(first);
-            slots[4] = Some(Stack { id: "minecraft:diamond".into(), count: 3, components: None }.to_nbt(None));
-            p.s.store_slots(first, &slots);
+            raw(&mut p, rel(first, side), second_kind, &[(PropKey::Facing, facing)]);
+            put(&mut p, first, "minecraft:diamond", 3);
         }
-        mark(&mut p, marks(0, &[north, rel(north, Dir::East), south, mixed], Vec::new()));
+        mark(&mut p, marks(0, &[north, rel(north, Dir::East), south, mixed, east, border], Vec::new()));
         p.s.upgrade_marked_chunks(&[CH]);
 
         let half = |pos: P| p.s.view().get(p.s.get(pos), PropKey::Type).map(str::to_owned);
-        let halves = |first: P| [first, rel(first, Dir::East)].map(|pos| half(pos).unwrap_or_default());
-        let diamonds = |first: P| {
-            [first, rel(first, Dir::East)].map(|pos| p.s.be_item_counts(pos).iter().map(|i| i.1).sum::<i32>())
+        let halves = |first: P, side: Dir| [first, rel(first, side)].map(|pos| half(pos).unwrap_or_default());
+        let diamonds = |first: P, side: Dir| {
+            [first, rel(first, side)].map(|pos| p.s.be_item_counts(pos).iter().map(|i| i.1).sum::<i32>())
         };
-        assert_eq!(halves(north), ["left", "right"]);
-        assert_eq!(diamonds(north), [0, 3], "facing north, the stacks change sides");
-        assert_eq!(halves(south), ["right", "left"]);
-        assert_eq!(diamonds(south), [3, 0], "facing south, the stacks stay");
-        assert_eq!(halves(mixed), ["single", "single"]);
+        for (first, side) in [(north, Dir::East), (east, Dir::South), (border, Dir::East)] {
+            assert_eq!(halves(first, side), ["left", "right"], "{first:?}");
+            assert_eq!(diamonds(first, side), [0, 3], "{first:?}: the stacks change sides");
+        }
+        assert_eq!(halves(south, Dir::East), ["right", "left"]);
+        assert_eq!(diamonds(south, Dir::East), [3, 0], "facing south, the stacks stay");
+        assert_eq!(halves(mixed, Dir::East), ["single", "single"]);
+        crate::tests_g3f13::finish(p, dir);
+    }
+
+    /// A chest whose loot is still sealed gives no stacks (those written beside its table do not
+    /// count) and loses the ones it receives once its chunk is read again.
+    #[test]
+    fn sealed_chest_loses_the_stacks_it_receives() {
+        let (mut p, dir) = crate::tests_g3f13::open("upgrade-sealed");
+        let sealed = [82, Y, 2];
+        let full = rel(sealed, Dir::East);
+        for chest in [sealed, full] {
+            raw(&mut p, chest, "minecraft:chest", &[(PropKey::Facing, "north")]);
+        }
+        put(&mut p, sealed, "minecraft:emerald", 1);
+        put(&mut p, full, "minecraft:diamond", 3);
+        let table = Nbt::String("minecraft:chests/simple_dungeon".to_owned());
+        set(p.s.be_get_mut(sealed).expect("chest"), "LootTable", table.clone());
+        mark(&mut p, marks(0, &[sealed], Vec::new()));
+        p.s.upgrade_marked_chunks(&[CH]);
+        assert_eq!(p.s.be_item_counts(sealed), [("minecraft:diamond".to_owned(), 3)]);
+        assert!(p.s.be_item_counts(full).is_empty(), "the sealed chest gave stacks");
+
+        p.s.upgrade_marked_chunks(&[CH]);
+        assert!(p.s.be_item_counts(sealed).is_empty(), "stacks kept beside the sealed loot");
+        assert_eq!(p.s.be_get(sealed).and_then(|be| be.get("LootTable")), Some(&table));
         crate::tests_g3f13::finish(p, dir);
     }
 
