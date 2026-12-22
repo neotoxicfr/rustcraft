@@ -129,6 +129,24 @@ mod tests {
         }
     }
 
+    /// A server may write the style without its namespace: the packet read by the client gives the
+    /// sprite of the full identifier, not the missing texture.
+    #[test]
+    fn style_received_without_its_namespace_is_drawn() {
+        use rc_proto_v777::waypoint::{Waypoint, WaypointId, WaypointOp, WaypointPos, read_waypoint, write_waypoint};
+        let table = styles(&[(
+            "assets/minecraft/waypoint_style/bowtie.json",
+            r#"{"near_distance":64,"sprites":["bowtie","default_0"]}"#,
+        )]);
+        for style in ["bowtie", ":bowtie", "minecraft:bowtie"] {
+            let (id, pos) = (WaypointId::Uuid(1), WaypointPos::Block([0, 64, 0]));
+            let mut sent = Vec::new();
+            write_waypoint(&mut sent, &Waypoint { op: WaypointOp::Track, id, style: style.into(), color: None, pos });
+            let got = read_waypoint(&mut rc_proto::Reader::new(&sent)).expect("packet");
+            assert_eq!(&**table.sprite(&got.style, 63.0), "hud/locator_bar_dot/bowtie", "{style}");
+        }
+    }
+
     /// The files of the installed game, with its interface atlas: both styles read, every sprite
     /// found. Skipped without the game.
     #[test]

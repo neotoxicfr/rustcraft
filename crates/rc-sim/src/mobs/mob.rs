@@ -1851,7 +1851,9 @@ impl Mob {
         super::variants::load_extra(self, e);
         super::villager::load(self, e);
         super::leash::load(self, e);
-        self.nbt = Some(e.clone());
+        let mut kept = e.clone();
+        crate::waypoints::Icon::rewrite(&mut kept);
+        self.nbt = Some(kept);
     }
 
     /// Compound to write: the compound read, managed fields replaced.

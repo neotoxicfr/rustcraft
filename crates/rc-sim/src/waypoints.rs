@@ -72,11 +72,15 @@ impl Icon {
         Icon { color: self.color.or(team_color), ..self }
     }
 
-    /// Icon saved under `locator_bar_icon` in an entity compound (the default when absent).
+    /// Icon saved under `locator_bar_icon` in an entity compound (the default when absent). The
+    /// style is completed like any identifier (`bowtie` is `minecraft:bowtie`); without a valid
+    /// one, the game reads nothing of the icon, its colour included.
     pub(crate) fn of_entity(entity: Option<&Nbt>) -> Icon {
         let Some(saved) = entity.and_then(|e| e.get("locator_bar_icon")) else { return Icon::default() };
+        let style = saved.get("style").and_then(Nbt::as_str);
+        let Some(style) = style.filter(|s| rc_commands::components::identifier(s).is_ok()) else { return Icon::default() };
         // Styles are a handful of identifiers: interned, the icon stays a plain copyable value.
-        let style = saved.get("style").and_then(Nbt::as_str).map_or(DEFAULT_STYLE, crate::mobs::mob::intern);
+        let style = crate::mobs::mob::intern(&crate::resource_id::full_id(style));
         let color = match saved.get("color") {
             // Three floats: each channel rounded down at single precision, out of range values
             // wrapped to 8 bits (no clamp), opaque: the game's reading.
@@ -94,17 +98,32 @@ impl Icon {
         Icon { style, color }
     }
 
-    /// `locator_bar_icon` of an entity compound rewritten (left out when it is the default).
-    pub(crate) fn save_into(self, entity: &mut Nbt) {
+    /// Value of `locator_bar_icon`, `None` for the default (not saved).
+    pub(crate) fn to_nbt(self) -> Option<Nbt> {
         if !self.has_data() {
-            crate::nbtio::remove(entity, "locator_bar_icon");
-            return;
+            return None;
         }
         let mut fields = vec![("style".to_owned(), Nbt::String(self.style.to_owned()))];
         if let Some(c) = self.color {
             fields.push(("color".to_owned(), Nbt::Int(c as i32)));
         }
-        crate::nbtio::set(entity, "locator_bar_icon", Nbt::Compound(fields));
+        Some(Nbt::Compound(fields))
+    }
+
+    /// `locator_bar_icon` of an entity compound rewritten (left out when it is the default).
+    pub(crate) fn save_into(self, entity: &mut Nbt) {
+        match self.to_nbt() {
+            Some(icon) => crate::nbtio::set(entity, "locator_bar_icon", icon),
+            None => crate::nbtio::remove(entity, "locator_bar_icon"),
+        }
+    }
+
+    /// The icon written in an entity compound as the game writes it back: identifier completed,
+    /// colour as an integer, nothing for the default or an icon it refuses.
+    pub(crate) fn rewrite(entity: &mut Nbt) {
+        if entity.get("locator_bar_icon").is_some() {
+            Icon::of_entity(Some(entity)).save_into(entity);
+        }
     }
 }
 

@@ -230,6 +230,7 @@ impl Server {
         if root.get("post_effects").is_none() {
             set(&mut root, "post_effects", Nbt::List(Vec::new()));
         }
+        crate::waypoints::Icon::rewrite(&mut root);
         root
     }
 

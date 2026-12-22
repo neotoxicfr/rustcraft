@@ -274,7 +274,8 @@ fn colours_read_like_the_game() {
         assert_eq!(hex_color(refused), None, "{refused:?}");
     }
     let icon_of = |color: rc_proto::nbt::Nbt| {
-        let saved = rc_proto::nbt::Nbt::Compound(vec![("color".into(), color)]);
+        let style = rc_proto::nbt::Nbt::String("minecraft:default".into());
+        let saved = rc_proto::nbt::Nbt::Compound(vec![("style".into(), style), ("color".into(), color)]);
         let entity = rc_proto::nbt::Nbt::Compound(vec![("locator_bar_icon".into(), saved)]);
         Icon::of_entity(Some(&entity)).color
     };
