@@ -84,15 +84,12 @@ fn probe_script() {
     }
 }
 
-/// Probe on a copy of the test world (area 4000..4031 generated); `None` without a world.
+/// Probe on a copy of the test world; `None` without a world. Each scenario lays its own floor
+/// ([`BASE`], which reads the chunks of the area).
 fn probe(tag: &str) -> Option<(probe::Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = crate::tests::fresh_copy(&world, tag);
     let p = probe::Probe::open(&dir, std::sync::Arc::new(data));
-    // Area absent from the copy: skipped, but a failure under `RUSTCRAFT_OPT_REQUIRE=1` (the copy
-    // is erased at the end of the test's thread either way).
-    let present = p.s.get([4000, -61, 4000]) != p.s.get([4000, 400, 4000]);
-    rc_testdata::need(present.then_some(()), "test area 4000..4031 in the test world")?;
     Some((p, dir))
 }
 
@@ -100,18 +97,18 @@ fn name_at(p: &probe::Probe, at: P) -> String {
     probe::state_string(&p.s, p.s.get(at))
 }
 
-const BASE: &str = "fill 4000 -60 4000 4031 -60 4031 minecraft:stone\nfill 4000 -59 4000 4031 -40 4031 minecraft:air\n";
+const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 100 131 -40 131 minecraft:air\n";
 
 #[test]
 fn wire_line_loses_one_per_block() {
     let Some((mut p, dir)) = probe("wire") else { return };
     let mut s = String::from(BASE);
-    s.push_str("setblock 4000 -59 4005 minecraft:redstone_block\n");
-    s.push_str("fill 4001 -59 4005 4017 -59 4005 minecraft:redstone_wire\ntick 2\n");
+    s.push_str("setblock 100 -59 105 minecraft:redstone_block\n");
+    s.push_str("fill 101 -59 105 117 -59 105 minecraft:redstone_wire\ntick 2\n");
     p.run(&s);
     for i in 1..=17 {
         let want = (16 - i).max(0);
-        let got = p.s.view().get_int(p.s.get([4000 + i, -59, 4005]), PropKey::Power);
+        let got = p.s.view().get_int(p.s.get([100 + i, -59, 105]), PropKey::Power);
         assert_eq!(got, want, "dust {i}");
     }
     drop(p);
@@ -122,15 +119,15 @@ fn wire_line_loses_one_per_block() {
 fn piston_pushes_twelve_not_thirteen() {
     let Some((mut p, dir)) = probe("piston12") else { return };
     let mut s = String::from(BASE);
-    s.push_str("setblock 4002 -59 4010 minecraft:piston[facing=east]\n");
-    s.push_str("fill 4003 -59 4010 4014 -59 4010 minecraft:stone\n");
-    s.push_str("setblock 4002 -59 4012 minecraft:piston[facing=east]\n");
-    s.push_str("fill 4003 -59 4012 4015 -59 4012 minecraft:stone\n");
-    s.push_str("wait 2\nsetblock 4001 -59 4010 minecraft:redstone_block\nsetblock 4001 -59 4012 minecraft:redstone_block\ntick 4\n");
+    s.push_str("setblock 102 -59 110 minecraft:piston[facing=east]\n");
+    s.push_str("fill 103 -59 110 114 -59 110 minecraft:stone\n");
+    s.push_str("setblock 102 -59 112 minecraft:piston[facing=east]\n");
+    s.push_str("fill 103 -59 112 115 -59 112 minecraft:stone\n");
+    s.push_str("wait 2\nsetblock 101 -59 110 minecraft:redstone_block\nsetblock 101 -59 112 minecraft:redstone_block\ntick 4\n");
     p.run(&s);
-    assert!(name_at(&p, [4003, -59, 4010]).starts_with("minecraft:piston_head"), "{}", name_at(&p, [4003, -59, 4010]));
-    assert_eq!(name_at(&p, [4015, -59, 4010]), "minecraft:stone");
-    assert_eq!(name_at(&p, [4002, -59, 4012]), "minecraft:piston[extended=false,facing=east]");
+    assert!(name_at(&p, [103, -59, 110]).starts_with("minecraft:piston_head"), "{}", name_at(&p, [103, -59, 110]));
+    assert_eq!(name_at(&p, [115, -59, 110]), "minecraft:stone");
+    assert_eq!(name_at(&p, [102, -59, 112]), "minecraft:piston[extended=false,facing=east]");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -139,9 +136,9 @@ fn piston_pushes_twelve_not_thirteen() {
 fn water_flows_seven_blocks() {
     let Some((mut p, dir)) = probe("water") else { return };
     let mut s = String::from(BASE);
-    s.push_str("setblock 4015 -59 4015 minecraft:water\ntick 60\n");
+    s.push_str("setblock 115 -59 115 minecraft:water\ntick 60\n");
     p.run(&s);
-    let lvl = |x: i32| p.s.fluid_at([4015 + x, -59, 4015]).amount;
+    let lvl = |x: i32| p.s.fluid_at([115 + x, -59, 115]).amount;
     assert_eq!((lvl(0), lvl(1), lvl(7), lvl(8)), (8, 7, 1, 0));
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
@@ -151,10 +148,10 @@ fn water_flows_seven_blocks() {
 fn sand_falls_and_lands() {
     let Some((mut p, dir)) = probe("sand") else { return };
     let mut s = String::from(BASE);
-    s.push_str("setblock 4005 -50 4005 minecraft:sand\ntick 40\n");
+    s.push_str("setblock 105 -50 105 minecraft:sand\ntick 40\n");
     p.run(&s);
-    assert_eq!(name_at(&p, [4005, -59, 4005]), "minecraft:sand");
-    assert_eq!(name_at(&p, [4005, -50, 4005]), "minecraft:air");
+    assert_eq!(name_at(&p, [105, -59, 105]), "minecraft:sand");
+    assert_eq!(name_at(&p, [105, -50, 105]), "minecraft:air");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -165,34 +162,34 @@ fn placement_two_block_and_connections() {
     p.run(BASE);
     let s = &mut p.s;
     // Player north of the area, looking south.
-    s.pos = [4005.5, -59.0, 4000.5];
+    s.pos = [105.5, -59.0, 100.5];
     s.yaw = 0.0;
     s.pitch = 30.0;
     s.game_mode = 1;
     let top = |x: i32, z: i32| [f64::from(x) + 0.5, -59.0, f64::from(z) + 0.5];
-    assert!(s.place_item("minecraft:oak_door", [4005, -60, 4004], Dir::Up, top(4005, 4004)));
-    assert!(probe::state_string(s, s.get([4005, -59, 4004])).contains("half=lower"));
-    assert!(probe::state_string(s, s.get([4005, -58, 4004])).contains("half=upper"));
-    assert!(s.place_item("minecraft:red_bed", [4008, -60, 4004], Dir::Up, top(4008, 4004)));
-    assert!(probe::state_string(s, s.get([4008, -59, 4005])).contains("part=head"));
+    assert!(s.place_item("minecraft:oak_door", [105, -60, 104], Dir::Up, top(105, 104)));
+    assert!(probe::state_string(s, s.get([105, -59, 104])).contains("half=lower"));
+    assert!(probe::state_string(s, s.get([105, -58, 104])).contains("half=upper"));
+    assert!(s.place_item("minecraft:red_bed", [108, -60, 104], Dir::Up, top(108, 104)));
+    assert!(probe::state_string(s, s.get([108, -59, 105])).contains("part=head"));
     // Two fences side by side: connected.
-    assert!(s.place_item("minecraft:oak_fence", [4010, -60, 4004], Dir::Up, top(4010, 4004)));
-    assert!(s.place_item("minecraft:oak_fence", [4011, -60, 4004], Dir::Up, top(4011, 4004)));
-    assert!(probe::state_string(s, s.get([4010, -59, 4004])).contains("east=true"));
+    assert!(s.place_item("minecraft:oak_fence", [110, -60, 104], Dir::Up, top(110, 104)));
+    assert!(s.place_item("minecraft:oak_fence", [111, -60, 104], Dir::Up, top(111, 104)));
+    assert!(probe::state_string(s, s.get([110, -59, 104])).contains("east=true"));
     // Double slab: second slab on the first.
-    assert!(s.place_item("minecraft:stone_slab", [4013, -60, 4004], Dir::Up, top(4013, 4004)));
-    assert!(s.place_item("minecraft:stone_slab", [4013, -59, 4004], Dir::Up, [4013.5, -58.5, 4004.5]));
-    assert!(probe::state_string(s, s.get([4013, -59, 4004])).contains("type=double"));
+    assert!(s.place_item("minecraft:stone_slab", [113, -60, 104], Dir::Up, top(113, 104)));
+    assert!(s.place_item("minecraft:stone_slab", [113, -59, 104], Dir::Up, [113.5, -58.5, 104.5]));
+    assert!(probe::state_string(s, s.get([113, -59, 104])).contains("type=double"));
     // Wall torch against the east face of a block.
-    assert!(s.place_item("minecraft:stone", [4015, -60, 4004], Dir::Up, top(4015, 4004)));
-    assert!(s.place_item("minecraft:torch", [4015, -59, 4004], Dir::East, [4016.0, -58.5, 4004.5]));
-    assert!(probe::state_string(s, s.get([4016, -59, 4004])).starts_with("minecraft:wall_torch[facing=east"));
+    assert!(s.place_item("minecraft:stone", [115, -60, 104], Dir::Up, top(115, 104)));
+    assert!(s.place_item("minecraft:torch", [115, -59, 104], Dir::East, [116.0, -58.5, 104.5]));
+    assert!(probe::state_string(s, s.get([116, -59, 104])).starts_with("minecraft:wall_torch[facing=east"));
     // Break the support block: the torch falls (shape cascade).
-    s.player_destroy([4015, -59, 4004]);
-    assert_eq!(probe::state_string(s, s.get([4016, -59, 4004])), "minecraft:air");
+    s.player_destroy([115, -59, 104]);
+    assert_eq!(probe::state_string(s, s.get([116, -59, 104])), "minecraft:air");
     // Break the upper half of the door: the lower one disappears.
-    s.player_destroy([4005, -58, 4004]);
-    assert_eq!(probe::state_string(s, s.get([4005, -59, 4004])), "minecraft:air");
+    s.player_destroy([105, -58, 104]);
+    assert_eq!(probe::state_string(s, s.get([105, -59, 104])), "minecraft:air");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
 }
