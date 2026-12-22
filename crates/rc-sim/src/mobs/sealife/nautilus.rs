@@ -83,6 +83,14 @@ pub struct Brain {
     pub fight: bool,
 }
 
+impl Brain {
+    /// The brain may still name the player the mob is bound to (`bound_player.rs`): the one it
+    /// charges, or the one its anger holds by UUID.
+    pub(crate) fn may_name_a_player(&self) -> bool {
+        self.attack == Some(Ent::Player) || self.angry.is_some()
+    }
+}
+
 /// Constructor: delays of the five sensors (entity random), knockback resistance 0.3.
 pub fn on_new(m: &mut Mob) {
     let mut b = Brain::default();
@@ -668,7 +676,9 @@ impl Server {
 
     fn charge_can_continue(&mut self, m: &mut Mob, b: &Brain) -> bool {
         let Some(e) = b.attack else { return false };
-        if m.tame {
+        // The player charged is gone from this world: the charge ends, instead of going on against
+        // the player installed in their place.
+        if m.tame || !self.is_mobs_player(m, e) {
             return false;
         }
         if dist2(m.pos(), b.charge_start) >= 144.0 {
@@ -1194,4 +1204,83 @@ fn can_mate(m: &Mob, o: &Mob) -> bool {
 /// Anger set by a hit received from a living entity.
 pub fn set_anger_target(s: &mut Server, m: &mut Mob, by: Ent) {
     s.nautilus_anger(m, by);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// Pool of the flat world, and the height of its swimmers.
+    const POOL: &str = "fill 8 -63 -8 40 -61 8 minecraft:water";
+    const WATER_Y: f64 = -62.5;
+
+    fn dig_pool(s: &mut Server) {
+        let src = s.server_source();
+        assert!(s.perform(src, POOL).0, "command refused: {POOL}");
+    }
+
+    /// Brain tick of a nautilus out of the list, with the player it deals with installed.
+    fn brain_tick(s: &mut Server, m: &mut Mob) {
+        m.sight.clear();
+        s.with_mob_player(m, |s, m| s.nautilus_brain_tick(m));
+    }
+
+    fn brain(m: &Mob) -> &Brain {
+        m.sea.brain.as_ref().expect("nautilus brain")
+    }
+
+    /// The guest who angered a nautilus goes to the Nether while it charges them, the host in sight
+    /// at the same distance: the charge ends with its cooldown instead of going on against the host,
+    /// and the anger, which names the guest, brings the target back on their return. While the guest
+    /// is there, the charge goes on. Fails on the code before (the charge went on, now measured to
+    /// the host).
+    #[test]
+    fn a_charge_ends_when_the_guest_charged_leaves_the_world() {
+        let (mut p, dir) = open("naut-charge-guest");
+        let s = &mut p.s;
+        dig_pool(s);
+        s.pos = [16.5, WATER_Y, 0.5];
+        let _link = crate::mobs::tests_spawn_paths::add_guest(s, "Guest", [24.5, WATER_Y, 0.5]);
+        let guest_goes = |s: &mut Server, world: &str| {
+            let c = s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+            c.client_world = world.to_owned();
+            c.player_id
+        };
+        let guest = guest_goes(s, "minecraft:overworld");
+        let mut m = s.new_mob(Kind::Nautilus, [20.5, WATER_Y, 0.5], 0.0);
+        m.in_water = true;
+        s.as_guest(0, |s| {
+            s.bind_mob_to_installed_player(&mut m);
+            s.nautilus_anger(&mut m, Ent::Player);
+        });
+        assert!(brain(&m).angry.is_some(), "setup: the guest does not anger the nautilus");
+        // Target taken, then charge started, then charge going on.
+        for _ in 0..3 {
+            brain_tick(s, &mut m);
+        }
+        assert!(brain(&m).charge.running, "the guest present is not charged");
+        assert!(m.vel[0] > 0.5, "charge toward the guest: velocity {:?}", m.vel);
+
+        guest_goes(s, "minecraft:the_nether");
+        brain_tick(s, &mut m);
+        assert!(!brain(&m).charge.running, "the charge goes on without its target");
+        assert_eq!((brain(&m).attack, brain(&m).charge_cd), (None, Some(80)));
+        brain_tick(s, &mut m);
+        assert_eq!(brain(&m).attack, None, "the host is not the one it is angry at");
+
+        guest_goes(s, "minecraft:overworld");
+        brain_tick(s, &mut m);
+        assert_eq!((brain(&m).attack, m.bound_player()), (Some(Ent::Player), Some(guest)), "guest back, anger running");
+
+        // Neither charge nor anger left: the guest away is forgotten.
+        guest_goes(s, "minecraft:the_nether");
+        m.sea.brain.as_mut().unwrap().angry = None;
+        for _ in 0..2 {
+            m.sea.brain.as_mut().unwrap().attack = None;
+            brain_tick(s, &mut m);
+        }
+        assert_eq!(m.bound_player(), None);
+        finish(p, dir);
+    }
 }
