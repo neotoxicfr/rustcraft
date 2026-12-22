@@ -1539,8 +1539,10 @@ impl Server {
         // Weapon wear (`weapon` component).
         if let Some(w) = &swing.weapon {
             let per = self.weapon_wear(w);
-            if per > 0 {
-                self.hurt_item(36 + self.held as usize, per);
+            if per > 0
+                && let Some(slot) = self.hit_wear_slot()
+            {
+                self.hurt_item(slot, per);
             }
         }
         self.s9_player_hit(dealt, swing.weapon.as_ref());

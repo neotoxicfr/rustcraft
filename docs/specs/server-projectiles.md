@@ -56,7 +56,11 @@ target hit), then drag 0.99 out of water and gravity 0.05.
   always for a player; multishot: 3 projectiles at 0 and ±10°, non-pickable copies;
   sound pitch 1 then `1/(r×0.5+1.8) + 0.63/0.43`; rocket: wear 3.
 - Trident: at least 10 ticks; riptide: only when wet, spin attack 20 ticks
-  (8 damage to the first mob hit).
+  (8 damage to the first living entity met: mob, armor stand, mannequin, player). The zone tested
+  each tick is the box where the player stands, extended by its velocity up to the obstacles: the
+  server slows the impulse down by itself, one step ahead of the positions it receives. The hit
+  wears the trident that launched the attack, whichever hand it was in. From the ground, the server
+  first lifts the player by 1.1999999 like its client: no jump is counted.
 - Thrown: snowball/egg/pearl 1.5; potions 0.5 with −20°; experience bottle 0.7 with −20°; start at the eyes
   − 0.1. Gravities: 0.03 (snowball, egg, pearl), 0.05 (potions), 0.07 (experience bottle); gravity then
   inertia (0.99, water 0.8) before the trace.

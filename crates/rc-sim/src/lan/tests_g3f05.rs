@@ -794,6 +794,46 @@ fn hits_between_players() {
     assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:damage_dealt"), ((h0 - h1) * 10.0).round() as i32, "hit refused: nothing more");
 }
 
+/// A trident's spin attack hits another player like a mob: the guest passed within the tick is
+/// hurt and stops the spin; unhurt under the `pvp` rule, it stops the spin all the same; at the
+/// same place in another world, it is not there.
+#[test]
+fn a_spin_attack_hits_another_player_of_the_same_world() {
+    let mut t = open("pvp-spin");
+    publish(&mut t, false);
+    let _g = join(&mut t, "Guest", 2);
+    let guest = |t: &mut T, f: &dyn Fn(&mut crate::lan::ctx::PlayerCtx)| {
+        f(t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap());
+    };
+    let host = t.s.pos;
+    let world = t.s.client_world.clone();
+    guest(&mut t, &|c| {
+        (c.loaded, c.teleport, c.game_mode) = (true, None, 0);
+        c.pos = [host[0] + 1.5, host[1], host[2]];
+    });
+    let health = |t: &T| t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().vit.health;
+    let spin = |t: &mut T| {
+        t.s.mobs.attack_ticker = 100;
+        t.s.on_ground = false;
+        let pp = &mut t.s.proj_player;
+        (pp.spin, pp.spin_damage, pp.known_move) = (20, 8.0, [3.0, 0.0, 0.0]);
+        t.s.spin_attack_tick();
+        t.s.proj_player.spin
+    };
+    let h0 = health(&t);
+    guest(&mut t, &|c| c.client_world = "minecraft:the_nether".into());
+    assert_eq!(spin(&mut t), 19, "stopped by a player of another world");
+    assert_eq!(health(&t), h0, "player of another world hurt");
+    guest(&mut t, &|c| c.client_world = world.clone());
+    assert_eq!(spin(&mut t), 0, "spin not stopped by the other player");
+    let h1 = health(&t);
+    assert!(h1 < h0, "other player not hurt: {h0} → {h1}");
+    crate::nbtio::set(&mut t.s.rules, "minecraft:pvp", rc_proto::nbt::Nbt::Byte(0));
+    guest(&mut t, &|c| c.vit.cooldown = 0);
+    assert_eq!(spin(&mut t), 0, "spin not stopped with pvp forbidden");
+    assert_eq!(health(&t), h1, "pvp forbidden");
+}
+
 /// The host's spear stab reaches a guest standing 3 blocks ahead: the guest is hurt and knocked
 /// back, sees the host's arm swing (stab animation) and hears the spear's attack sound; with the
 /// `pvp` rule off the guest is left out of the stab. Fails on the code before (stab dropped).

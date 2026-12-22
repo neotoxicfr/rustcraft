@@ -691,6 +691,13 @@ impl Server {
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
+        self.proj_player.spin_slot = slot;
+        // From the ground, both sides first lift the player: its next movement packet then tells
+        // the impulse alone, and leaves a ground already left (no jump counted).
+        if self.on_ground {
+            self.pos[1] += self.player_carried([0.0, f64::from(1.199_999_9_f32), 0.0])[1];
+            self.on_ground = false;
+        }
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);
         true
@@ -727,28 +734,74 @@ impl Server {
         }
     }
 
-    /// Spin attack: the first mob touched takes the player's full melee hit (base damage of the
-    /// impulse, its trident as the weapon: type, charge, enchantments, after-hit effects); the
-    /// attack stops at the first hit, against a wall with nobody touched, or after 20 ticks.
+    /// What the obstacles leave of a movement `d` of the player from where it stands.
+    fn player_carried(&self, d: [f64; 3]) -> [f64; 3] {
+        let world = self.world_for_room(self.room_for_player());
+        rc_physics::collide::resolve(&world, &self.player_aabb(), d, self.on_ground, 0.6)
+    }
+
+    /// The zone the spinning player sweeps this tick: from where it stands, carried by its
+    /// velocity up to the obstacles. The game's server slows the impulse down by itself, at the
+    /// rate of the player's client: that velocity is the last movement received.
+    fn spin_swept_box(&self) -> rc_physics::Aabb {
+        let b = self.player_aabb();
+        let d = self.player_carried(self.proj_player.known_move);
+        b.union(&b.offset(d[0], d[1], d[2]))
+    }
+
+    /// A living entity of the player's world in `area`: a mob (dying ones too), an armor stand or
+    /// a mannequin, another player.
+    fn spin_target(&self, area: &rc_physics::Aabb) -> Option<i32> {
+        use crate::decoration::DKind;
+        let mob = self.mobs.list.iter().find(|m| !m.removed && m.touches(area)).map(|m| m.id);
+        mob.or_else(|| {
+            let living = |k: DKind| matches!(k, DKind::Stand | DKind::Mannequin);
+            self.deco_touching(area, false).into_iter().find(|d| living(d.1)).map(|d| d.0)
+        })
+        .or_else(|| {
+            self.lan_others_here()
+                .find(|c| !c.vit.dead && c.game_mode != 3 && crate::mobs::guest_box(c).intersects(area))
+                .map(|c| c.player_id)
+        })
+    }
+
+    /// Inventory slot of the stack a landed hit wears: during a spin attack the trident that
+    /// launched it, in the slot it was released from or where it was moved since (`None`: no longer
+    /// carried); otherwise the main hand.
+    pub(crate) fn hit_wear_slot(&self) -> Option<usize> {
+        let spinning = self.proj_player.spin_item.as_ref().filter(|_| self.proj_player.spin > 0);
+        let Some(item) = spinning else { return Some(self.hand_slot(0)) };
+        let from = self.proj_player.spin_slot;
+        if self.slots[from].as_ref().is_some_and(|s| s.id == item.id) {
+            return Some(from);
+        }
+        self.slots.iter().position(|s| s.as_ref() == Some(item))
+    }
+
+    /// Spin attack: the first living entity in the zone swept this tick takes the player's full
+    /// melee hit (base damage of the impulse, its trident as the weapon: type, charge,
+    /// enchantments, after-hit effects); the attack stops at the first hit, against a wall with
+    /// nobody touched, or after 20 ticks.
     pub(crate) fn spin_attack_tick(&mut self) {
         if self.proj_player.spin <= 0 {
             return;
         }
-        let b = self.player_aabb();
-        let hit = self.mobs.list.iter().find(|m| m.alive() && m.touches(&b)).map(|m| m.id);
-        if let Some(id) = hit {
-            if let Some(i) = self.mob_index(id)
-                && let Some(mut m) = self.mobs.list.take(i)
-            {
-                self.player_attack_mob(&mut m);
-                self.mobs.list.put(i, m);
+        let area = self.spin_swept_box();
+        if let Some(id) = self.spin_target(&area) {
+            if let Some(i) = self.mob_index(id) {
+                if let Some(mut m) = self.mobs.list.take(i) {
+                    self.player_attack_mob(&mut m);
+                    self.mobs.list.put(i, m);
+                }
+            } else if !self.deco_attacked(id) {
+                self.player_attack(id); // another player, within the rules of a hit between players
             }
             self.proj_player.spin = 0;
             self.mobs.player_vel = self.mobs.player_vel.map(|v| v * -0.2);
-        } else if self.proj_player.horizontal_collision && !self.spin_box_holds_an_entity(&b) {
+        } else if self.proj_player.horizontal_collision && !self.spin_box_holds_an_entity(&area) {
             // Against a wall (as the client reports it) with nothing at all touched: the spin
-            // ends. Any entity in the box (a ground item, a stuck arrow, a frame, a dying mob)
-            // keeps it going, as in the game.
+            // ends. Any entity in the zone (a ground item, a stuck arrow, a frame) keeps it going,
+            // as in the game.
             self.proj_player.spin = 0;
         } else {
             self.proj_player.spin -= 1;
@@ -760,7 +813,7 @@ impl Server {
     }
 
     /// True when an entity other than the spinning player, of any family and not a spectator,
-    /// touches `area`: mobs (dying ones too), ground items, orbs, projectiles, falling blocks,
+    /// touches `area`: mobs, ground items, orbs, projectiles, falling blocks,
     /// minecarts and boats, decorations, the other players.
     fn spin_box_holds_an_entity(&self, area: &rc_physics::Aabb) -> bool {
         // The count below includes the player itself whenever it is not a spectator.

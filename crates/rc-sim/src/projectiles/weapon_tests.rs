@@ -167,10 +167,121 @@ fn a_crossbow_charge_sounds_and_loads_once() {
     assert_eq!(loaded.len(), 1);
 }
 
+/// A spin attack in progress with a trident in the main hand, moving `v` per tick, in the air.
+fn spinning(p: &mut Probe, v: [f64; 3]) {
+    let trident = stack("minecraft:trident", 1);
+    let slot = main_hand(p);
+    p.s.slots[slot] = Some(trident.clone());
+    p.s.pos = [4.5, -57.0, 6.5];
+    p.s.on_ground = false;
+    p.s.mobs.attack_ticker = 100;
+    let pp = &mut p.s.proj_player;
+    (pp.spin, pp.spin_damage, pp.spin_item, pp.spin_slot) = (20, 8.0, Some(trident), slot);
+    pp.known_move = v;
+}
+
+/// A zombie with 100 health at `pos`.
+fn zombie(p: &mut Probe, pos: [f64; 3]) -> i32 {
+    let mut z = p.s.new_mob(Kind::Zombie, pos, 180.0);
+    z.attrs.max_health.base = 100.0;
+    z.health = 100.0;
+    let id = z.id;
+    p.s.add_mob(z);
+    id
+}
+
 /// The spin attack hits what its tick sweeps, not only what the player's box touches where it
 /// stands: a mob halfway through a 4-block step is hit and stops the spin. Behind a wall that
+/// stops the step, or out of the step's reach, it is not.
+#[test]
+fn a_spin_attack_hits_a_mob_passed_within_the_tick() {
+    let (mut p, _dir) = open("spin-sweep");
+    spinning(&mut p, [4.0, 0.0, 0.0]);
+    let id = zombie(&mut p, [6.5, -57.0, 6.5]);
+    p.run("fill 5 -58 6 5 -54 6 minecraft:stone\n");
+    p.s.spin_attack_tick();
+    assert_eq!(p.s.proj_player.spin, 19, "hit through a wall");
+    p.run("fill 5 -58 6 5 -54 6 minecraft:air\n");
+    p.s.proj_player.known_move = [1.0, 0.0, 0.0];
+    p.s.spin_attack_tick();
+    assert_eq!(p.s.proj_player.spin, 18, "hit out of reach");
+    p.s.proj_player.known_move = [4.0, 0.0, 0.0];
+    p.s.spin_attack_tick();
+    assert_eq!(p.s.proj_player.spin, 0, "spin not stopped by the mob passed");
+    assert!(p.s.mob_ref(id).expect("zombie").health < 100.0, "mob passed without a hit");
+}
+
 /// Any living entity takes the hit and stops the spin: a mob that is dying (the hit then does
+/// nothing), an armor stand. A ground item does not.
+#[test]
+fn a_spin_attack_stops_on_every_living_entity() {
+    let (mut p, _dir) = open("spin-living");
+    spinning(&mut p, [0.0; 3]);
+    let [x, y, z] = p.s.pos;
+    let id = zombie(&mut p, [x, y, z]);
+    let i = p.s.mob_index(id).expect("zombie");
+    let mut m = p.s.mobs.list.take(i).expect("zombie");
+    m.health = 0.0;
+    p.s.mobs.list.put(i, m);
+    p.s.spin_attack_tick();
+    assert_eq!(p.s.proj_player.spin, 0, "spin goes on through a dying mob");
+    let mut m = p.s.mobs.list.take(i).expect("zombie");
+    m.removed = true;
+    p.s.mobs.list.put(i, m);
+    spinning(&mut p, [0.0; 3]);
+    let source = p.s.server_source();
+    let item = format!("summon minecraft:item {x} {y} {z} {{Item:{{id:\"minecraft:stone\"}}}}");
+    assert!(p.s.perform(source, &item).0, "command refused: {item}");
+    p.s.spin_attack_tick();
+    assert_eq!(p.s.proj_player.spin, 19, "spin stopped by a ground item");
+    let source = p.s.server_source();
+    let stand = format!("summon minecraft:armor_stand {x} {y} {z}");
+    assert!(p.s.perform(source, &stand).0, "command refused: {stand}");
+    p.s.spin_attack_tick();
+    assert_eq!(p.s.proj_player.spin, 0, "spin goes on through an armor stand");
+}
+
 /// A trident launched from the off hand wears itself with its hit, not the tool in the main hand,
+/// and still does once moved to another slot. From the ground, the launch lifts the player.
+#[test]
+fn a_spin_attack_wears_the_trident_that_launched_it() {
+    let (mut p, _dir) = open("spin-wear");
+    let mut trident = stack("minecraft:trident", 1);
+    set_component(&mut trident, "minecraft:enchantments", compound(vec![("minecraft:riptide", Nbt::Int(3))]));
+    let main = main_hand(&p);
+    p.run("fill 4 -60 6 4 -59 6 minecraft:water\n");
+    for moved in [false, true] {
+        p.s.pos = [4.5, -60.0, 6.5];
+        p.s.on_ground = true;
+        p.s.slots.iter_mut().for_each(|s| *s = None);
+        p.s.slots[main] = Some(stack("minecraft:diamond_pickaxe", 1));
+        p.s.slots[OFF_HAND_SLOT] = Some(trident.clone());
+        p.s.proj_player.known_move = [0.0; 3];
+        assert!(p.s.proj_use_item(1), "use not handled");
+        p.s.life.vit.using = Some((1, USE_DURATION - 10));
+        assert!(p.s.proj_release(), "release not handled");
+        assert_eq!(p.s.proj_player.spin, 20, "no spin attack");
+        assert!((p.s.pos[1] - (-60.0 + 1.2)).abs() < 1.0e-6 && !p.s.on_ground, "not lifted: {:?}", p.s.pos);
+        assert_eq!(wear(p.s.slots[OFF_HAND_SLOT].as_ref()), 1, "wear of the launch");
+        let mut at = OFF_HAND_SLOT;
+        if moved {
+            p.s.slots.swap(OFF_HAND_SLOT, 20);
+            at = 20;
+        }
+        p.s.mobs.attack_ticker = 100;
+        let here = p.s.pos;
+        let id = zombie(&mut p, here);
+        p.s.spin_attack_tick();
+        assert!(p.s.mob_ref(id).expect("zombie").health < 100.0, "no hit");
+        assert_eq!(wear(p.s.slots[main].as_ref()), 0, "pickaxe worn, moved {moved}");
+        assert_eq!(wear(p.s.slots[at].as_ref()), 2, "trident not worn, moved {moved}");
+        let i = p.s.mob_index(id).expect("zombie");
+        let mut m = p.s.mobs.list.take(i).expect("zombie");
+        m.removed = true;
+        p.s.mobs.list.put(i, m);
+    }
+}
+
 /// Elytra wear at the 20th tick of the flight and every 20 ticks, not one tick early.
 #[test]
 fn a_glider_wears_at_the_20th_tick_of_the_flight() {
