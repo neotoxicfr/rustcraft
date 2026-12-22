@@ -728,6 +728,14 @@ impl Server {
         }
     }
 
+    /// Dragon (alive) and current box of the part of network id `id` (dragon id + 1..8).
+    pub(crate) fn dragon_part_box(&self, id: i32) -> Option<(i32, rc_physics::Aabb)> {
+        self.mobs.list.iter().filter(|m| m.alive()).find_map(|m| {
+            let part = usize::try_from(id.checked_sub(m.id)?.checked_sub(1)?).ok().filter(|p| *p < 8)?;
+            m.end.dragon.as_ref().map(|d| (m.id, part_box(d, part)))
+        })
+    }
+
     /// Player hit on a dragon part (dragon id + 1..8); true if handled.
     pub(crate) fn dragon_part_attacked(&mut self, id: i32) -> bool {
         let Some(i) = self.mobs.list.slots().iter().position(|o| {
