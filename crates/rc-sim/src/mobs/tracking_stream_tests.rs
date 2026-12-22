@@ -4,13 +4,14 @@
 //! - a crowd of 1,040 mobs of 28 species lives 400 ticks on the course of `body_movement_tests`
 //!   while it is renamed, given effects, set on fire, hurt, killed, crammed in a pen, and taken
 //!   out of the tracking and back (one chunk is never sent, and for 50 ticks none is). Every
-//!   entity packet sent, in order, goes into one stored fingerprint, the same when the tracking
-//!   refreshes the synced data itself and when 1, 2, 8 or 32 runs refresh it ahead;
+//!   entity packet sent, in order, goes into one fingerprint (stored for Windows), the same when
+//!   the tracking refreshes the synced data itself and when 1, 2, 8 or 32 runs refresh it ahead;
 //! - every species defines each synced index once, at the position its index gives;
 //! - the network id of every species is its position in the registry;
 //! - an attribute without modifier reads like the modifier passes;
 //! - the mob and each family's state keep their recorded sizes;
 //! - a large crowd left to a single thread is refreshed by the tracking;
+//! - the tracking range of a mount follows its riders without allocating;
 //! - a bench started beside the proofs leaves their cross-checks on.
 //!
 //! Besides, every test of the crate compares each shortcut with the former computation when it
@@ -21,7 +22,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use super::body_movement_tests::{COURSE, CROWD, cmd, game_ticks};
-use super::mob::{Attr, Mob, cross_checks};
+use super::mob::{Attr, Mob, Passenger, cross_checks};
 use super::species::Kind;
 use super::track::{ForcedRefresh, RefreshAheadRule, force_refresh, mobs_per_thread_from};
 use crate::blocks::probe::Probe;
@@ -277,14 +278,32 @@ const TRACKED_CROWD_STREAM: (&str, usize) =
     ("81a6606daa4cdae9fa016f8674545cf7b2d2086fa3e9c238cc7222879a533c7a", 325_232);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
-/// synced data as `refresh` says (`None`: the game's rule), checked against the stored stream.
-fn assert_stored_stream(what: &'static str, refresh: Option<ForcedRefresh>) {
+/// synced data as `refresh` says (`None`: the game's rule).
+fn stream_refreshed(what: &'static str, refresh: Option<ForcedRefresh>) -> StreamPrint {
     let run = move || {
         force_refresh(refresh);
         tracked_crowd_stream(&format!("mob-stream-{}", what.replace(' ', "-")))
     };
     let got = std::thread::spawn(run).join().expect("simulation");
     eprintln!("{what}: stream {} ({} packets), {:?}", got.sha256, got.packets, got.coverage);
+    got
+}
+
+/// The stream every path must send: the stored one on Windows. Elsewhere the C library's
+/// trigonometry may give other values: the stream of the refresh by the tracking (the former
+/// path), run once for all the tests of the process.
+fn expected_stream() -> (&'static str, usize) {
+    static BY_THE_TRACKING: std::sync::OnceLock<StreamPrint> = std::sync::OnceLock::new();
+    if cfg!(windows) {
+        return TRACKED_CROWD_STREAM;
+    }
+    let reference = BY_THE_TRACKING.get_or_init(|| stream_refreshed("reference", Some(ForcedRefresh::InTracking)));
+    (&reference.sha256, reference.packets)
+}
+
+/// The scenario refreshed as `refresh` says, checked against the stream every path must send.
+fn assert_stored_stream(what: &'static str, refresh: Option<ForcedRefresh>) {
+    let got = stream_refreshed(what, refresh);
     let c = &got.coverage;
     assert!(
         c.pairings > 2000 && c.removals > 1000 && c.moves > 10_000 && c.full_syncs > 100 && c.metadata > 5000,
@@ -293,7 +312,7 @@ fn assert_stored_stream(what: &'static str, refresh: Option<ForcedRefresh>) {
     assert!(c.names_sent > 200 && c.names_cleared > 30, "{what}: names sent and cleared: {c:?}");
     assert_eq!(
         (got.sha256.as_str(), got.packets),
-        TRACKED_CROWD_STREAM,
+        expected_stream(),
         "{what}: the packets sent changed: an optimisation must never change them; an intended \
          behaviour fix replaces TRACKED_CROWD_STREAM with ({:?}, {})",
         got.sha256,
@@ -500,6 +519,41 @@ fn large_crowd_with_a_single_thread_is_refreshed_by_the_tracking() {
     assert_eq!([per_256(32).runs(511), per_256(32).runs(1277), per_256(1).runs(512)], [Some(1), Some(4), None]);
     assert_eq!([mobs_per_thread_from(None), mobs_per_thread_from(Some(" 256 "))], [512, 256]);
     assert_eq!([mobs_per_thread_from(Some("0")), mobs_per_thread_from(Some("many"))], [512, 512]);
+    // A count per thread whose double does not fit in the integer: no crowd is large enough.
+    let huge = RefreshAheadRule { threads: 32, mobs_per_thread: usize::MAX / 2 + 1, large_crowd_alone: false };
+    assert_eq!(huge.runs(1000), Some(1));
+}
+
+/// The tracking range of a mount follows its riders and theirs (a player two floors up brings it
+/// to 32 chunks, a list that loops is left after 64 riders) without allocating: every mob is
+/// asked for it on every tick.
+#[test]
+fn tracking_range_follows_the_riders_without_allocating() {
+    let (mut p, _dir) = crate::tests_g3f13::open("mob-riders-range");
+    let mut add = |riders: Vec<Passenger>| {
+        let mut m = p.s.new_mob(Kind::Cow, [8.5, -60.0, 8.5], 0.0);
+        m.mount.passengers = riders;
+        let id = m.id;
+        p.s.add_mob(m);
+        id
+    };
+    let alone = add(Vec::new());
+    let ridden_by_a_player = add(vec![Passenger::Player(1), Passenger::Mob(alone)]);
+    let looping = add(vec![Passenger::Mob(alone)]);
+    p.s.mobs.get_mut(looping).expect("added").mount.passengers.push(Passenger::Mob(looping));
+    let cow = Kind::Cow.info().tracking;
+    let before = crate::test_alloc::allocations();
+    let range = |base, riders: &[Passenger]| p.s.tracking_with_passengers(base, riders);
+    let ranges = [
+        range(4, &[]),
+        range(4, &[Passenger::Mob(alone)]),
+        range(20, &[Passenger::Mob(alone)]),
+        range(4, &[Passenger::Mob(alone), Passenger::Mob(ridden_by_a_player)]),
+        range(4, &[Passenger::Mob(looping)]),
+    ];
+    let allocations = crate::test_alloc::allocations() - before;
+    assert_eq!(ranges, [4, cow, 20, 32, cow]);
+    assert_eq!(allocations, 0, "allocations of five range readings");
 }
 
 /// A bench started beside the proofs (`--include-ignored`) leaves their cross-checks on; started
