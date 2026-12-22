@@ -3,8 +3,10 @@
 
 use rc_proto_v777::item::ItemStack;
 use rc_proto_v777::special::{MerchantOffers, Offer};
+use rc_text::StyledChar;
 
 use crate::inventory::Container;
+use crate::kept_text::Kept;
 use crate::menu::{Kind, Menu, Rules};
 use crate::menu_special::Sp;
 use crate::special::{Ctx, TITLE_COLOR, inside};
@@ -27,6 +29,8 @@ pub struct Trade {
     pub future_xp: i32,
     /// Payment slots at the last computation.
     last: (Option<ItemStack>, Option<ItemStack>),
+    /// Title as drawn and its width, kept until other offers arrive (they carry the level).
+    title: std::cell::RefCell<Kept<(Vec<StyledChar>, i32)>>,
 }
 
 impl Trade {
@@ -36,6 +40,7 @@ impl Trade {
         self.xp = o.xp;
         self.show_progress = o.show_progress;
         self.can_restock = o.can_restock;
+        self.title.get_mut().forget();
         self.scroll = self.scroll.min(self.offers.len().saturating_sub(7));
     }
 }
@@ -166,6 +171,26 @@ fn pay(o: &Offer, slots: &mut [Option<ItemStack>], a: usize, b: usize, rules: &d
     true
 }
 
+/// Payment slots other than at the last computation.
+fn payment_changed(t: &Trade, slots: &[Option<ItemStack>]) -> bool {
+    slots.len() >= 2 && (&slots[0], &slots[1]) != (&t.last.0, &t.last.1)
+}
+
+/// Title of the window, with the merchant's level when the progress is shown.
+fn title_component(t: &Trade, title: Option<&rc_text::Component>) -> rc_text::Component {
+    let title = title.cloned().unwrap_or_else(|| rc_text::Component::text(""));
+    if !((1..=5).contains(&t.level) && t.show_progress) {
+        return title;
+    }
+    rc_text::Component::translate(
+        "merchant.title",
+        vec![
+            rc_text::Arg::Component(title),
+            rc_text::Arg::Component(rc_text::Component::translate(format!("merchant.level.{}", t.level), vec![])),
+        ],
+    )
+}
+
 /// Background, titles, offer buttons, list, scrolling, experience bar.
 pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
@@ -203,25 +228,17 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
         }
     }
     // Titles.
-    let title = c.title.clone().unwrap_or_else(|| rc_text::Component::text(""));
-    let title = if (1..=5).contains(&t.level) && t.show_progress {
-        rc_text::Component::translate(
-            "merchant.title",
-            vec![
-                rc_text::Arg::Component(title),
-                rc_text::Arg::Component(rc_text::Component::translate(format!("merchant.level.{}", t.level), vec![])),
-            ],
-        )
-    } else {
-        title
-    };
-    let title = crate::special::chars(g, &title);
-    let tw = rc_text::width(g, &title);
-    g.text(cx.queue, &title, f(gx + 187 - tw / 2), f(gy + 6), TITLE_COLOR, false, 0);
-    let trades = crate::special::tr(g, "merchant.trades");
+    let mut kept = t.title.borrow_mut();
+    let (title, tw) = kept.get(g, g.keeps_translated_texts(), |g| {
+        let title = crate::special::chars(g, &title_component(t, c.title.as_ref()));
+        let width = rc_text::width(g, &title);
+        (title, width)
+    });
+    g.text(cx.queue, title, f(gx + 187 - tw / 2), f(gy + 6), TITLE_COLOR, false, 0);
+    let trades = g.translated("merchant.trades");
     let ttw = rc_text::width(g, &trades);
     g.text(cx.queue, &trades, f(gx + 53 - ttw / 2), f(gy + 6), TITLE_COLOR, false, 0);
-    let inv = crate::special::tr(g, "container.inventory");
+    let inv = g.translated("container.inventory");
     g.text(cx.queue, &inv, f(gx + 107), f(gy + 72), TITLE_COLOR, false, 0);
     // Offer buttons.
     for i in 0..7.min(n) as i32 {
@@ -337,11 +354,7 @@ impl crate::App {
     }
 
     pub(crate) fn trade_tick(&mut self) {
-        let changed = self
-            .inventory
-            .container
-            .as_ref()
-            .is_some_and(|c| c.slots.len() >= 2 && (c.slots[0].clone(), c.slots[1].clone()) != c.extra.trade.last);
+        let changed = self.inventory.container.as_ref().is_some_and(|c| payment_changed(&c.extra.trade, &c.slots));
         if changed {
             self.trade_predict();
         }
@@ -511,6 +524,27 @@ mod tests {
 
     fn st(item: i32, count: i32) -> ItemStack {
         ItemStack { item, count, added: vec![], removed: vec![] }
+    }
+
+    /// The payment is compared with the one of the last computation, both slots, components
+    /// included; a menu whose slots have not arrived yet never counts as changed.
+    #[test]
+    fn payment_change_is_seen_on_both_slots() {
+        let mut t = Trade::default();
+        let mut slots = vec![None; 39];
+        assert!(!payment_changed(&t, &slots) && !payment_changed(&t, &slots[..1]));
+        slots[0] = Some(ItemStack { added: vec![(1, vec![1].into())], ..st(1, 3) });
+        assert!(payment_changed(&t, &slots));
+        refresh(&mut t, &mut slots, &R);
+        assert!(!payment_changed(&t, &slots));
+        slots[0].as_mut().unwrap().added[0].1 = vec![2].into();
+        assert!(payment_changed(&t, &slots), "another component value");
+        refresh(&mut t, &mut slots, &R);
+        slots[1] = Some(st(2, 1));
+        assert!(payment_changed(&t, &slots), "second slot");
+        slots[1] = None;
+        slots[2] = Some(st(2, 1));
+        assert!(!payment_changed(&t, &slots), "the result is not a payment");
     }
 
     fn offer(a: ItemStack, b: Option<ItemStack>, out: i32) -> Offer {
