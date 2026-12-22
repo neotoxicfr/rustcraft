@@ -35,8 +35,8 @@ pub struct FrameIn<'a> {
     pub pt: f32,
     pub first_person: bool,
     pub spectator: bool,
-    /// Overlays of equipped items (`equippable.camera_overlay`).
-    pub equipped: Vec<&'a str>,
+    /// Overlays of equipped items (`equippable.camera_overlay`), by equipment slot.
+    pub equipped: [Option<&'a str>; 8],
     /// "Distortion effects" option (0..1).
     pub screen_effect_scale: f32,
     /// State of the block that obstructs the view (see [`HudMore::view_blocking`]).
@@ -307,6 +307,8 @@ pub struct HudMore {
     waypoints: Vec<Tracked>,
     /// Locator bar points of the frame, from farthest to nearest.
     dots: Vec<Dot>,
+    /// Kept buffer the points are sorted in (squared distance, point).
+    dots_by_distance: Vec<(f64, Dot)>,
     /// Spyglass in use (local player): full-screen mask in first person.
     pub scoping: bool,
     /// Mask scale (0.5 → 1.125) and instant of the previous frame.
@@ -557,7 +559,7 @@ impl HudMore {
         if let Some(scale) = f.scope {
             out.gui.push(GuiOverlay::Scope(scale));
         } else if f.first_person {
-            for id in &f.equipped {
+            for id in f.equipped.iter().flatten() {
                 out.gui.push(GuiOverlay::Texture(id, 1.0));
             }
         }
@@ -719,7 +721,8 @@ impl HudMore {
             }
         };
         let by_horizon = |h: f64| if h < -1.0 { -1 } else { i8::from(h > 1.0) };
-        let mut list: Vec<(f64, Dot)> = Vec::new();
+        let list = &mut self.dots_by_distance;
+        list.clear();
         for w in &self.waypoints {
             if w.id == WaypointId::Uuid(l.me_uuid) {
                 continue;
@@ -775,7 +778,7 @@ impl HudMore {
             list.push((d2, Dot { sprite: style_sprite(&w.style, d), offset, color, arrow }));
         }
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
-        self.dots = list.into_iter().map(|(_, d)| d).collect();
+        self.dots.extend(list.drain(..).map(|(_, d)| d));
     }
 
     /// Background of the locator bar.
@@ -909,32 +912,29 @@ pub fn vehicle_of(
 
 /// Overlays of equipped items: `equippable.camera_overlay` texture of an item worn in
 /// the slot its component designates. The component is the stack's (`equippable` of the
-/// patch, removed by `!equippable`), otherwise the item's; `equippable`: its id.
+/// patch, removed by `!equippable`), otherwise the item's; `equippable`: its id. One place per
+/// equipment slot, in their order (no allocation on any frame).
 pub fn equipped_overlays<'a>(
     equipment: &'a [Option<rc_proto_v777::item::ItemStack>; 8],
     data: &'a rc_data::VersionData,
     equippable: Option<u16>,
-) -> Vec<&'a str> {
+) -> [Option<&'a str>; 8] {
     // Network slot → `equip_slot` code (1 main hand, 2 feet … 5 head, 6 off hand, 7 body, 8 saddle).
     const CODE: [u8; 8] = [1, 6, 2, 3, 4, 5, 7, 8];
-    equipment
-        .iter()
-        .zip(CODE)
-        .filter_map(|(s, code)| {
-            let s = s.as_ref()?;
-            if equippable.is_some_and(|id| s.removed.contains(&id)) {
-                return None;
+    std::array::from_fn(|i| {
+        let s = equipment[i].as_ref()?;
+        if equippable.is_some_and(|id| s.removed.contains(&id)) {
+            return None;
+        }
+        let (slot, overlay) = match equippable.and_then(|id| s.component(id)) {
+            Some(b) => crate::stack::equippable_overlay(b)?,
+            None => {
+                let info = data.items.get(usize::try_from(s.item).ok()?)?;
+                (info.equip_slot, Some(info.equip_overlay.as_str()).filter(|o| !o.is_empty()))
             }
-            let (slot, overlay) = match equippable.and_then(|id| s.component(id)) {
-                Some(b) => crate::stack::equippable_overlay(b)?,
-                None => {
-                    let info = data.items.get(usize::try_from(s.item).ok()?)?;
-                    (info.equip_slot, Some(info.equip_overlay.as_str()).filter(|o| !o.is_empty()))
-                }
-            };
-            overlay.filter(|_| slot == code)
-        })
-        .collect()
+        };
+        overlay.filter(|_| slot == CODE[i])
+    })
 }
 
 /// Player in a Nether portal: their box (0.6 × 1.8, shrunk by 1e−5) touches the shape
@@ -1023,16 +1023,17 @@ mod tests {
             e[5] = s;
             e
         };
+        let worn = |e| equipped_overlays(e, &data, Some(EQ)).into_iter().flatten().collect::<Vec<_>>();
         let pumpkin = head(st(1, Vec::new(), Vec::new()));
-        assert_eq!(equipped_overlays(&pumpkin, &data, Some(EQ)), ["minecraft:misc/pumpkinblur"]);
+        assert_eq!(worn(&pumpkin), ["minecraft:misc/pumpkinblur"]);
         let carved_off = head(st(1, Vec::new(), vec![EQ]));
-        assert!(equipped_overlays(&carved_off, &data, Some(EQ)).is_empty());
+        assert!(worn(&carved_off).is_empty());
         let helmet = head(st(2, vec![(EQ, comp(4, Some("minecraft:misc/nausea")))], Vec::new()));
-        assert_eq!(equipped_overlays(&helmet, &data, Some(EQ)), ["minecraft:misc/nausea"]);
+        assert_eq!(worn(&helmet), ["minecraft:misc/nausea"]);
         let wrong_slot = head(st(2, vec![(EQ, comp(3, Some("minecraft:misc/nausea")))], Vec::new()));
-        assert!(equipped_overlays(&wrong_slot, &data, Some(EQ)).is_empty());
+        assert!(worn(&wrong_slot).is_empty());
         let no_overlay = head(st(1, vec![(EQ, comp(4, None))], Vec::new()));
-        assert!(equipped_overlays(&no_overlay, &data, Some(EQ)).is_empty());
+        assert!(worn(&no_overlay).is_empty());
     }
 
     /// Under `/tick rate 5`, entering the spyglass is 4× slower than at 20 t/s.

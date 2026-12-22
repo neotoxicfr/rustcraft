@@ -93,9 +93,6 @@ const FLAGS: &[&str] = &[
     "offlineDeveloperMode",
 ];
 
-/// Main class of the game in a launcher's Java command line.
-pub const MAIN_CLASS: &str = "net.minecraft.client.main.Main";
-
 /// JVM options whose value is the next argument.
 const JVM_WITH_VALUE: &[&str] = &[
     "-cp",
@@ -129,14 +126,11 @@ pub enum Command {
 
 /// The official launcher, when the "Java executable" of an installation is `rustcraft.exe`,
 /// passes the complete Java command line: JVM options, main class, then the game
-/// arguments. Everything before the main class is ignored. Without JVM options
-/// (first argument not `-x…`), the line is the game's as it is.
+/// arguments. The main class is the first argument that is neither a JVM option nor the value of
+/// one, whatever its name; everything up to it is ignored. Without JVM options first, the line is
+/// the game's as it is.
 pub fn split_command(args: Vec<String>) -> Command {
-    if let Some(i) = args.iter().position(|a| a == MAIN_CLASS) {
-        return Command::Game(args[i + 1..].to_vec());
-    }
-    let jvm = args.first().is_some_and(|a| a.starts_with('-') && !a.starts_with("--"));
-    if !jvm {
+    if !args.first().is_some_and(|a| is_jvm_option(a)) {
         return match args.as_slice() {
             [only] if JAVA_VERSION.contains(&only.as_str()) => Command::JavaVersion(java_version()),
             _ => Command::Game(args),
@@ -149,12 +143,20 @@ pub fn split_command(args: Vec<String>) -> Command {
             asked = true;
         } else if JVM_WITH_VALUE.contains(&a.as_str()) {
             it.next();
-        } else if !a.starts_with('-') {
-            // Other main class (or `-jar` absent): what follows remains the game arguments.
+        } else if !a.starts_with(['-', '@']) {
+            // Main class (or file of `-jar`): what follows is the game's.
             return Command::Game(it.collect());
         }
     }
     if asked { Command::JavaVersion(java_version()) } else { Command::Game(Vec::new()) }
+}
+
+/// First argument of a Java command line: `-x…`, an option of the long form that takes a value
+/// (`--name value` or `--name=value`), or a file of arguments (`@file`). The game's own options all
+/// start with `--` and share none of those names.
+fn is_jvm_option(first: &str) -> bool {
+    let name = first.split_once('=').map_or(first, |(name, _)| name);
+    first.starts_with('@') || first.starts_with('-') && !first.starts_with("--") || JVM_WITH_VALUE.contains(&name)
 }
 
 /// Answer to `-version`, in Java's format (version requested by 26.3: 25).
@@ -400,8 +402,9 @@ fn icon_decoding_all(
 }
 
 /// Same choice decoding only the image retained: the names announce the sides, so the candidates
-/// are tried narrowest first among those wide enough, then largest first. An image whose real side
-/// differs from its name makes the choice on every decoded image, as before.
+/// are tried narrowest first among those wide enough, then largest first. A candidate whose real side
+/// differs from its name makes the choice on every decoded image, as before; the images not tried
+/// are taken at their name's word, which the official asset index keeps for the five.
 fn icon_decoding_one(
     want: u32,
     load: impl Fn(&str) -> Option<rc_assets::texture::Image>,
@@ -579,15 +582,24 @@ mod tests {
             "-Dminecraft.launcher.brand=minecraft-launcher",
             "-cp",
             "C:/libs/a.jar;C:/versions/26.3/26.3.jar",
-            MAIN_CLASS,
+            "some.package.Start",
             "--username",
             "Steve",
             "--version",
             "26.3",
         ]);
         assert_eq!(c, Command::Game(vec!["--username".into(), "Steve".into(), "--version".into(), "26.3".into()]));
-        // Without a known class: first value outside a JVM option.
         assert_eq!(split(&["-Xmx1G", "-cp", "a.jar", "other.Main", "--demo"]), Command::Game(vec!["--demo".into()]));
+        // A long option or a file of arguments first: a Java line all the same.
+        let demo = Command::Game(vec!["--demo".into()]);
+        for start in [
+            &["--enable-native-access=ALL-UNNAMED"][..],
+            &["--add-opens", "java.base/java.lang=ALL-UNNAMED"],
+            &["@jvm-args.txt"],
+            &["-Xmx1G", "@jvm-args.txt"],
+        ] {
+            assert_eq!(split(&[start, &["-cp", "a.jar", "other.Main", "--demo"]].concat()), demo, "{start:?}");
+        }
         assert!(matches!(split(&["-version"]), Command::JavaVersion(v) if v.starts_with("openjdk version \"25\"")));
         assert!(matches!(split(&["-XshowSettings:properties", "-version"]), Command::JavaVersion(_)));
         assert!(matches!(split(&["--version"]), Command::JavaVersion(_)));

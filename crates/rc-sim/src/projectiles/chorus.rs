@@ -6,6 +6,10 @@ use rc_client::{EntityEvent, Event};
 
 use crate::server::Server;
 
+#[cfg(test)]
+#[path = "chorus_tests.rs"]
+mod tests;
+
 impl Server {
     /// Vertical bounds of the attempts: from the world bottom to the dimension's logical height.
     fn chorus_bounds(&self) -> (f64, f64) {
@@ -17,12 +21,13 @@ impl Server {
         (f64::from(h.min_y), f64::from(h.min_y + logical - 1))
     }
 
-    /// Directed particles (event 2017): offset bounded to ±127 per axis, 8 bits each.
+    /// Directed particles (event 2017): offset bounded to ±127 per axis, then shifted by 127 so
+    /// that each axis fits 8 bits (the client takes the 127 back off).
     fn chorus_trail(&self, old: [f64; 3], new: [f64; 3]) {
         let o = old.map(|v| v.floor() as i32);
         let t = new.map(|v| v.floor() as i32);
-        let d = |i: usize| (t[i] - o[i]).clamp(-127, 127);
-        let packed = ((d(0) & 255) << 16) | ((d(1) & 255) << 8) | (d(2) & 255);
+        let d = |i: usize| (t[i] - o[i]).clamp(-127, 127) + 127;
+        let packed = d(0) << 16 | d(1) << 8 | d(2);
         self.level_event(2017, o, packed);
     }
 
@@ -83,8 +88,18 @@ impl Server {
         false
     }
 
+    /// Destination of a random teleport brought back inside the world border (1e-5 short of its
+    /// high sides), height unchanged: one drawn outside is not refused.
+    pub(crate) fn random_teleport_inside_border(&self, to: [f64; 3]) -> [f64; 3] {
+        let [west, east, north, south] = self.border_bounds();
+        let e = f64::from(1.0e-5f32);
+        let bring = |v: f64, lo: f64, hi: f64| if v < lo { lo } else { v.min(hi) };
+        [bring(to[0], west, east - e), to[1], bring(to[2], north, south - e)]
+    }
+
     /// The random teleportation of a mob for the player.
     fn random_teleport(&mut self, xx: f64, yy: f64, zz: f64) -> bool {
+        let [xx, yy, zz] = self.random_teleport_inside_border([xx, yy, zz]);
         let mut y = yy;
         let mut p = [xx.floor() as i32, yy.floor() as i32, zz.floor() as i32];
         let c = (p[0] >> 4, p[2] >> 4);

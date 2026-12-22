@@ -41,7 +41,7 @@ pub struct Src {
     pub origin: Origin,
     pub entity: Option<E>,
     pub pos: [f64; 3],
-    /// Pitch, yaw (the game's `Vec2(x, y)`).
+    /// Pitch, then yaw.
     pub rot: [f32; 2],
     pub dim: String,
     pub level: u8,
@@ -73,16 +73,27 @@ impl Src {
 }
 
 /// Source kept past the end of its command (test runs, profile lookups answered later): the
-/// player in it is found again by their profile at each report, since LAN seats move when a guest
+/// players in it are found again by their profile at each report, since LAN seats move when a guest
 /// leaves.
 #[derive(Debug, Clone)]
 pub(crate) struct KeptSource {
     pub src: Src,
-    /// Profile of the source's player (the one who typed it, or the executing player); `None`
-    /// without one.
+    /// Profile of the source's player, who gets its reports (the one who typed it, or the
+    /// installed one executing it); `None` without one.
     pub player: Option<u128>,
-    /// Last known position of that player (kept after they leave, like the game's player object).
-    pub last: [f64; 3],
+    /// The player executing it: that one, or another one (`execute as <player>`).
+    pub executor: Option<ExecutingPlayer>,
+}
+
+/// A player executing a kept source, where they are, or were when they left (their place is kept,
+/// like the game's player object).
+#[derive(Debug, Clone)]
+pub(crate) struct ExecutingPlayer {
+    pub uuid: u128,
+    pub pos: [f64; 3],
+    /// Yaw, then pitch.
+    pub rot: [f32; 2],
+    pub world: String,
 }
 
 impl KeptSource {
@@ -142,30 +153,42 @@ impl Server {
         s
     }
 
-    /// Source kept past its command; its player is the current one (the only player a command
-    /// can name as its executing entity).
+    /// Source kept past its command, whose player is the current one.
     pub(crate) fn keep_source(&self, s: &Src) -> KeptSource {
         let player = (s.origin == Origin::Player || s.entity == Some(E::Player)).then_some(self.uuid);
-        KeptSource { src: s.clone(), player, last: self.pos }
+        let executor = s.entity.filter(|e| e.is_player()).and_then(|e| self.executing_player(self.ent_uuid(e)));
+        KeptSource { src: s.clone(), player, executor }
     }
 
-    /// Runs `f` as a kept source: its dimension, its player installed. A player who left gets
-    /// nothing (their messages are lost), but their relayed successes still reach the operators.
+    /// The player of profile `uuid` where they are now; `None` when they are not in game.
+    pub(crate) fn executing_player(&self, uuid: u128) -> Option<ExecutingPlayer> {
+        if self.uuid == uuid {
+            let (rot, world) = ([self.yaw, self.pitch], self.client_world.clone());
+            return Some(ExecutingPlayer { uuid, pos: self.pos, rot, world });
+        }
+        let c = self.other_players().find(|c| c.uuid == uuid)?;
+        Some(ExecutingPlayer { uuid, pos: c.pos, rot: [c.yaw, c.pitch], world: c.client_world.clone() })
+    }
+
+    /// Runs `f` as a kept source: its dimension, its player installed, its executing player named
+    /// from there. A player who left gets nothing (their messages are lost), but their relayed
+    /// successes still reach the operators.
     pub(crate) fn as_kept_source(&mut self, ks: &KeptSource, f: impl FnOnce(&mut Server, &Src)) {
         let mut src = ks.src.clone();
         let seat = ks.player.and_then(|u| self.seat_of_uuid(u));
-        if ks.player.is_some() && seat.is_none() {
-            if src.origin == Origin::Player {
-                src.origin = Origin::Server;
-            }
-            if src.entity == Some(E::Player) {
-                src.entity = None;
-            }
+        if ks.player.is_some() && seat.is_none() && src.origin == Origin::Player {
+            src.origin = Origin::Server;
         }
         let dim = src.dim.clone();
+        let run = |sv: &mut Server| {
+            if let Some(x) = &ks.executor {
+                src.entity = sv.player_with_uuid(x.uuid);
+            }
+            f(sv, &src);
+        };
         self.in_dimension(&dim, |sv| match seat {
-            Some(who) => sv.as_player(who, |sv| f(sv, &src)),
-            None => f(sv, &src),
+            Some(who) => sv.as_player(who, run),
+            None => run(sv),
         });
     }
 

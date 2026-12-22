@@ -24,6 +24,12 @@ fn main() {
     let t = Instant::now();
     let assets = Arc::new(assets);
     let mut engine = AudioEngine::new(assets.clone());
+    // The output opens in the background: its rate is only known once ready, and sounds launched
+    // before are dropped under `RUSTCRAFT_OPT_AUDIOFILE=0`.
+    while engine.is_opening() {
+        std::thread::sleep(Duration::from_millis(1));
+        engine.tick();
+    }
     println!(
         "{} events, output {} Hz ({}), ready in {:.0} ms",
         engine.table().len(),
@@ -31,6 +37,9 @@ fn main() {
         if engine.has_output() { "opened" } else { "absent" },
         t.elapsed().as_secs_f64() * 1e3
     );
+    if !engine.has_output() {
+        return;
+    }
     engine.set_listener([0.0; 3], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]);
     let pos = x.map(|x| [x, 0.0, 0.0]);
     // Same seed for display and playback: same variant.

@@ -131,13 +131,15 @@ fn probe(tag: &str) -> Option<Probe> {
     Some(p)
 }
 
-/// Metadata and movement packets of one entity in a batch of events.
-fn data_and_moves(events: &[Event], id: i32) -> (usize, usize) {
-    let mut counts = (0, 0);
+/// Packets of one entity in a batch of events: metadata, moves that carry a displacement
+/// (rotation-only moves left out), and absolute position syncs.
+fn data_moves_and_syncs(events: &[Event], id: i32) -> (usize, usize, usize) {
+    let mut counts = (0, 0, 0);
     for e in events {
         match e {
             Event::Entity(EntityEvent::Data { id: i, .. }) if *i == id => counts.0 += 1,
-            Event::Entity(EntityEvent::Move(mv)) if mv.id == id => counts.1 += 1,
+            Event::Entity(EntityEvent::Move(mv)) if mv.id == id && mv.delta.is_some() => counts.1 += 1,
+            Event::Entity(EntityEvent::Sync(sync)) if sync.id == id => counts.2 += 1,
             _ => {}
         }
     }
@@ -145,7 +147,8 @@ fn data_and_moves(events: &[Event], id: i32) -> (usize, usize) {
 }
 
 /// A slowly moving mob in a steady state: its metadata goes once, then nothing; its position
-/// goes only on the tracking interval ticks (every 3), never on the ticks in between.
+/// goes only on the tracking interval ticks (every 3), never on the ticks in between, and never
+/// as an absolute position sync.
 #[test]
 fn steady_mob_sends_moves_only_on_interval_ticks() {
     let Some(mut p) = probe("steady-synced-data") else { return };
@@ -159,16 +162,16 @@ fn steady_mob_sends_moves_only_on_interval_ticks() {
         let _ = p.take_events();
         setup(&mut m);
         p.s.send_changes(&mut m); // tick 1: the change itself
-        let (data, _) = data_and_moves(&p.take_events(), m.id);
+        let (data, ..) = data_moves_and_syncs(&p.take_events(), m.id);
         assert_eq!(data, 1, "{name}: the change is sent once");
         for tick in 2..9 {
             let pos = m.pos();
             m.set_pos([pos[0] + 0.01, pos[1], pos[2]]);
             p.s.send_changes(&mut m);
-            let (data, moves) = data_and_moves(&p.take_events(), m.id);
+            let (data, moves, syncs) = data_moves_and_syncs(&p.take_events(), m.id);
             let expected_moves = usize::from(tick % 3 == 0);
-            if data != 0 || moves != expected_moves {
-                extra_packets.push(format!("{name}, tick {tick}: {data} metadata, {moves} moves"));
+            if data != 0 || moves != expected_moves || syncs != 0 {
+                extra_packets.push(format!("{name}, tick {tick}: {data} metadata, {moves} moves, {syncs} syncs"));
             }
         }
     }

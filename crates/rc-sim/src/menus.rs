@@ -3,7 +3,7 @@
 //! swap, clone, throw, drag, gather), remote copy per slot and state number.
 //! The menu only knows the rest of the server through `Env` (recipes, thrown items, experience).
 
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::items::{Items, matches, same};
 use crate::player::Stack;
@@ -91,7 +91,7 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Remote {
     Exact(Option<Stack>),
-    Hashed(Option<HashedStack>),
+    Hashed(Option<FingerprintedStack>),
 }
 
 /// Menu packet to send (stacks in disk form, translated by the server).
@@ -187,7 +187,7 @@ pub trait Env {
     fn is_fuel(&self, s: &Stack) -> bool;
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool;
     /// Network fingerprint of a stack.
-    fn hashed(&self, s: Option<&Stack>) -> Option<HashedStack>;
+    fn hashed(&self, s: Option<&Stack>) -> Option<FingerprintedStack>;
     /// S7: station data (brewing, smithing, stonecutter recipes; enchantments).
     fn st_data(&self) -> Option<&crate::stations::Data> {
         None
@@ -1621,13 +1621,13 @@ impl Menu {
     }
 
     /// What the client announces after its click (the remote memory of the held item).
-    pub fn set_remote(&mut self, slot: i16, h: Option<HashedStack>) {
+    pub fn set_remote(&mut self, slot: i16, h: Option<FingerprintedStack>) {
         if let Some(r) = usize::try_from(slot).ok().and_then(|i| self.remote.get_mut(i)) {
             *r = Remote::Hashed(h);
         }
     }
 
-    pub fn set_remote_carried(&mut self, h: Option<HashedStack>) {
+    pub fn set_remote_carried(&mut self, h: Option<FingerprintedStack>) {
         self.remote_carried = Remote::Hashed(h);
     }
 

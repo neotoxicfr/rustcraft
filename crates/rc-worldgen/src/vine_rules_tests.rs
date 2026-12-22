@@ -30,12 +30,15 @@ fn vine_up_face_reads_the_top_of_the_block_above() {
     let vine = b.with_bool(b.default_state(vine_id), b.prop("up").expect("up"), true);
     let slab_id = b.block_id("minecraft:smooth_stone_slab").expect("slab");
     let ty = b.prop("type").expect("type");
+    let air = b.default_state(b.block_id("minecraft:air").expect("air"));
     for (slab, kept) in [("bottom", false), ("top", true)] {
         let above = b.with_str(b.default_state(slab_id), ty, slab);
         r.set_p(add(P, Dir::Up), above, 2);
         r.set_p(P, vine, 2);
         assert_eq!(crate::decor_rules::can_survive(&r, vine, P), kept, "survival, slab {slab}");
         let got = crate::decor_rules::update_shape(&r, vine, P, Dir::Up, above);
-        assert_eq!(got == vine, kept, "shape update, slab {slab}");
+        // The bottom slab leaves the vine without any face: it must become air, not a vine with
+        // `up=false`.
+        assert_eq!(got, if kept { vine } else { air }, "shape update, slab {slab}");
     }
 }

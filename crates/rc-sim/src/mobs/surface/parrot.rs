@@ -310,8 +310,8 @@ pub fn player_tick(s: &mut Server) {
         return;
     }
     for side in 0..2 {
-        let Some(t) = s.mobs.shoulder[side].clone() else { continue };
-        if crate::nbtio::int(&t, "Silent").is_some_and(|v| v != 0) {
+        let Some(t) = &s.mobs.shoulder[side] else { continue };
+        if crate::nbtio::int(t, "Silent").is_some_and(|v| v != 0) {
             continue;
         }
         if s.mobs.rng.next_int_bound(200) == 0 {
@@ -353,7 +353,6 @@ pub fn remove_from_shoulders(s: &mut Server) {
         m.owner = Some(s.uuid);
         m.set_pos([s.pos[0], s.pos[1] + f64::from(0.7f32), s.pos[2]]);
         m.old = m.pos();
-        s.init_mob(&mut m);
         s.add_mob(m);
     }
     send_shoulders(s);

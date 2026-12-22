@@ -44,7 +44,7 @@ fn find(dg: &DimGen, id: &str, radius: i32) -> Option<Start> {
 
 fn find_with(dg: &DimGen, ok: impl Fn(&str) -> bool, radius: i32) -> Option<Start> {
     let sg = dg.structures.clone()?;
-    for r in 0..radius {
+    for r in 0..=radius {
         for x in -r..=r {
             for z in -r..=r {
                 if x.abs() != r && z.abs() != r {
@@ -308,7 +308,7 @@ fn stronghold_chest_written_when_the_start_chunk_is_saved() {
             let starts = dg.structure_starts(x, z);
             let st = starts.iter().find(|s| sg.defs[s.structure].id == "minecraft:stronghold")?;
             let (i, p) = st.pieces.iter().enumerate().find(|(_, p)| {
-                matches!(p, Piece::Coded { data, .. } if matches!(&**data, CodedPiece::Stronghold(sp) if matches!(sp.kind, ShKind::ChestCorridor)))
+                matches!(p, Piece::Coded { data, .. } if matches!(&**data, CodedPiece::Stronghold(sp) if matches!(sp.kind, ShKind::ChestHall)))
             })?;
             Some(((x, z), i, p.bbox()))
         })
@@ -571,31 +571,31 @@ fn text_field<'a>(n: &'a Nbt, k: &str) -> &'a str {
 /// whole stronghold with it) and the fields of its type, with the values of the piece.
 #[test]
 fn stronghold_pieces_save_entry_door_and_own_fields() {
-    let start = stronghold(ShKind::StairsDown { source: true }, Door::Opening, 0, false);
+    let start = stronghold(ShKind::SpiralStairs { source: true }, Door::Opening, 0, false);
     assert_eq!(text_field(&start, "id"), "minecraft:shstart");
     assert_eq!((text_field(&start, "EntryDoor"), byte(&start, "Source")), ("OPENING", 1));
-    let stairs = stronghold(ShKind::StairsDown { source: false }, Door::Iron, 3, false);
+    let stairs = stronghold(ShKind::SpiralStairs { source: false }, Door::Iron, 3, false);
     assert_eq!((text_field(&stairs, "EntryDoor"), byte(&stairs, "Source")), ("IRON_DOOR", 0));
-    let straight = stronghold(ShKind::Straight { left: true, right: false }, Door::Wood, 1, false);
+    let straight = stronghold(ShKind::StraightHall { left: true, right: false }, Door::Wood, 1, false);
     let straight_fields = (text_field(&straight, "EntryDoor"), byte(&straight, "Left"), byte(&straight, "Right"));
     assert_eq!(straight_fields, ("WOOD_DOOR", 1, 0));
-    let room = stronghold(ShKind::RoomCrossing(3), Door::Grates, 2, false);
+    let room = stronghold(ShKind::Crossroads(3), Door::Grates, 2, false);
     assert_eq!((text_field(&room, "EntryDoor"), int(&room, "Type")), ("GRATES", 3));
     let five = stronghold(
-        ShKind::FiveCrossing { left_low: true, left_high: false, right_low: false, right_high: true },
+        ShKind::FiveWay { left_low: true, left_high: false, right_low: false, right_high: true },
         Door::Opening,
         4,
         false,
     );
     let five_flags = ["leftLow", "leftHigh", "rightLow", "rightHigh"].map(|k| byte(&five, k));
     assert_eq!(five_flags, [1, 0, 0, 1]);
-    assert_eq!(byte(&stronghold(ShKind::Library { tall: true }, Door::Opening, 5, false), "Tall"), 1);
+    assert_eq!(byte(&stronghold(ShKind::BookRoom { tall: true }, Door::Opening, 5, false), "Tall"), 1);
     assert_eq!(int(&stronghold(ShKind::Filler { steps: 7 }, Door::Opening, 5, false), "Steps"), 7);
     // Chest and spawner flags: the current state of the piece (placed or not).
-    assert_eq!(byte(&stronghold(ShKind::ChestCorridor, Door::Opening, 5, true), "Chest"), 1);
-    assert_eq!(byte(&stronghold(ShKind::ChestCorridor, Door::Opening, 5, false), "Chest"), 0);
-    assert_eq!(byte(&stronghold(ShKind::PortalRoom, Door::Iron, 6, true), "Mob"), 1);
-    for kind in [ShKind::PrisonHall, ShKind::LeftTurn, ShKind::RightTurn, ShKind::StraightStairsDown] {
+    assert_eq!(byte(&stronghold(ShKind::ChestHall, Door::Opening, 5, true), "Chest"), 1);
+    assert_eq!(byte(&stronghold(ShKind::ChestHall, Door::Opening, 5, false), "Chest"), 0);
+    assert_eq!(byte(&stronghold(ShKind::PortalChamber, Door::Iron, 6, true), "Mob"), 1);
+    for kind in [ShKind::Cells, ShKind::BendLeft, ShKind::BendRight, ShKind::StairFlight] {
         let n = stronghold(kind, Door::Grates, 2, false);
         assert_eq!(check_official_fields(&n), Ok(true), "{kind:?}");
         assert_eq!(text_field(&n, "EntryDoor"), "GRATES");
@@ -715,7 +715,45 @@ fn check_generated_square(dg: &DimGen, radius: i32, seen: &mut HashMap<String, u
             if dg.structure_starts(cx, cz).is_empty() {
                 continue;
             }
-            check_compound(&dg.structures_nbt(cx, cz), seen);
+            check_generated_chunk(dg, cx, cz, seen);
+        }
+    }
+}
+
+/// Whether `official_fields` covers the saved compound of this piece (template pieces of the
+/// ruined portal, ocean ruin and shipwreck, stronghold pieces, the Nether fortress pieces with
+/// a saved flag): its identifier must then be one the check knows.
+fn is_checked(piece: &Piece) -> bool {
+    let Piece::Coded { data, .. } = piece else { return false };
+    match &**data {
+        CodedPiece::Template(tp) => matches!(tp.kind, TKind::Portal { .. } | TKind::Shipwreck { .. } | TKind::OceanRuin { .. }),
+        CodedPiece::Stronghold(_) => true,
+        CodedPiece::Fortress(fp) => {
+            matches!(fp.kind, FKind::LeftTurn | FKind::RightTurn | FKind::Throne | FKind::EndFiller { .. })
+        }
+        _ => false,
+    }
+}
+
+/// The compounds of the starts born in a chunk: every piece the check covers (known from the
+/// start's own pieces) carries an identifier the check recognises, so that a wrong one fails the
+/// test instead of being skipped as a type outside the check.
+fn check_generated_chunk(dg: &DimGen, cx: i32, cz: i32, seen: &mut HashMap<String, usize>) {
+    let structures = dg.structures_nbt(cx, cz);
+    check_compound(&structures, seen);
+    let sg = dg.structures.as_ref().expect("structures");
+    for start in dg.structure_starts(cx, cz).iter() {
+        let id = sg.defs[start.structure].id.as_str();
+        let Some(Nbt::List(children)) =
+            structures.get("starts").and_then(|starts| starts.get(id)).and_then(|saved| saved.get("Children"))
+        else {
+            panic!("start {id} of chunk ({cx}, {cz}) not saved");
+        };
+        assert_eq!(children.len(), start.pieces.len(), "start {id}: saved children and pieces differ");
+        for (piece, child) in start.pieces.iter().zip(children) {
+            if is_checked(piece) {
+                assert_eq!(check_official_fields(child), Ok(true), "start {id}: identifier unknown to the check: {child:?}");
+            }
         }
     }
 }
@@ -746,7 +784,7 @@ fn generated_pieces_hold_the_fields_the_game_reads_back() {
     let (sg, t) = (dg.structures.clone().expect("structures"), dg.structure_terrain().expect("terrain"));
     let rings = sg.sets.iter().position(|s| matches!(s.placement, Placement::Rings { .. })).expect("ring set");
     for &(x, z) in sg.ring_positions(rings, t).iter().take(3) {
-        check_compound(&dg.structures_nbt(x, z), &mut seen);
+        check_generated_chunk(&dg, x, z, &mut seen);
     }
     eprintln!("pieces checked: {seen:?}");
     for id in ["minecraft:rupo", "minecraft:orp", "minecraft:shipwreck", "minecraft:shstart", "minecraft:shpr"] {

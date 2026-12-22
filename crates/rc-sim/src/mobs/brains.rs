@@ -640,8 +640,8 @@ impl Server {
         self.cloud_add(c);
     }
 
-    /// Creeper ignited by an item of `#creeper_igniters`: sound (flint and steel or fire charge), fuse
-    /// lit, item worn (or one unit removed if it does not wear).
+    /// Creeper ignited by an item of `#creeper_igniters`: sound (flint and steel or fire charge; the
+    /// player's own client plays theirs), fuse lit, item worn (or one unit removed if it does not wear).
     fn creeper_ignite(&mut self, m: &mut Mob, slot: usize, item: &str) -> bool {
         if !self.item_tag(item, "minecraft:creeper_igniters") {
             return false;
@@ -649,7 +649,7 @@ impl Server {
         let snd = if item == "minecraft:fire_charge" { "minecraft:item.firecharge.use" } else { "minecraft:item.flintandsteel.use" };
         let pitch = m.rng.next_float() * 0.4 + 0.8;
         let cat = Self::mob_sound_source(m);
-        self.world_sound(snd, cat, m.pos(), 1.0, pitch);
+        self.play_sound_for_others(snd, cat, m.pos(), 1.0, pitch);
         m.ignited = true;
         let damageable = self.slots[slot].as_ref().is_some_and(|s| self.life.items.damageable(s));
         if damageable {
@@ -679,17 +679,15 @@ impl Server {
         }
         // F04: the zombie horse shelters under its armor (= body).
         let slot = if m.kind == Kind::ZombieHorse || m.kind == Kind::ZombieNautilus { 6 } else { 5 };
-        if let Some(h) = m.equipment[slot].clone() {
-            if self.life.items.damageable(&h) {
+        if let Some(h) = m.equipment[slot].as_mut() {
+            if self.life.items.damageable(h) {
                 let n = m.rng.next_int_bound(2);
                 if n > 0 {
-                    let mut h = h;
-                    let d = self.life.items.damage(&h) + n;
-                    if d >= self.life.items.max_damage(&h) {
+                    let d = self.life.items.damage(h) + n;
+                    if d >= self.life.items.max_damage(h) {
                         m.equipment[slot] = None;
                     } else {
-                        crate::items::set_component(&mut h, "minecraft:damage", rc_proto::nbt::Nbt::Int(d));
-                        m.equipment[slot] = Some(h);
+                        crate::items::set_component(h, "minecraft:damage", rc_proto::nbt::Nbt::Int(d));
                     }
                 }
             }
@@ -1011,7 +1009,7 @@ impl Server {
         match m.kind {
             Kind::Creeper => return self.creeper_ignite(m, slot, &item),
             Kind::Cow if item == "minecraft:bucket" && !m.is_baby() => {
-                self.world_sound("minecraft:entity.cow.milk", 7, self.pos, 1.0, 1.0);
+                self.play_sound_for_others("minecraft:entity.cow.milk", 7, self.pos, 1.0, 1.0);
                 // The common filled result: the milk goes to the hand or the inventory (on the
                 // ground only when full); creative adds one milk bucket unless it holds one.
                 let milk = Stack { id: "minecraft:milk_bucket".into(), count: 1, components: None };
@@ -1320,6 +1318,7 @@ impl Server {
     /// free box with no liquid, no forbidden block (tag `avoid`) under or in the
     /// box. True if the mob moved.
     pub(crate) fn mob_random_teleport(&mut self, m: &mut Mob, to: [f64; 3], avoid: &str) -> bool {
+        let to = self.random_teleport_inside_border(to);
         let mut y = to[1];
         let mut p = to.map(|v| v.floor() as i32);
         if !self.chunks.get(&(p[0] >> 4, p[2] >> 4)).is_some_and(Option::is_some) {

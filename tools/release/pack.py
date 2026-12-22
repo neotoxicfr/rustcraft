@@ -22,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 EXECUTABLE = 0o755
 PLAIN_FILE = 0o644
 COMPRESSION_LEVEL = 9  # fixed: the default can differ between library versions
+ZIP_YEARS = range(1980, 2108)  # what the date field of a zip entry can hold
 
 # platform -> (archive suffix, name of the program in the archive, [(source file, mode), ...])
 PLATFORMS = {
@@ -68,6 +69,10 @@ def read_entries(program_name, program_mode, program_path, others):
 
 def write_zip(path, entries, epoch):
     stamp = time.gmtime(epoch)[:6]  # UTC: the local time zone must not change the bytes
+    # Before the file is opened: zipfile refuses the date at the first entry only, and by then an
+    # archive already there under this name is empty.
+    if stamp[0] not in ZIP_YEARS:
+        raise SystemExit(f"SOURCE_DATE_EPOCH={epoch}: a zip entry holds dates from 1980 to 2107 only")
     with zipfile.ZipFile(path, "w") as zf:
         for name, mode, data in sorted(entries, key=lambda e: e[0]):
             info = zipfile.ZipInfo(name, date_time=stamp)

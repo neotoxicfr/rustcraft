@@ -30,7 +30,7 @@ struct FarCorridor {
     chunks: Vec<(i32, i32)>,
 }
 
-fn world(tag: &str) -> Option<(Server, std::path::PathBuf)> {
+pub(super) fn world(tag: &str) -> Option<(Server, std::path::PathBuf)> {
     let data = std::sync::Arc::new(rc_testdata::version_data()?);
     crate::registries::client_jar(&data)?;
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-far-pieces-{tag}-{}", std::process::id())));
@@ -51,7 +51,7 @@ fn far_chest_corridor(dg: &DimGen) -> Option<FarCorridor> {
         st.pieces.iter().enumerate().find_map(|(index, p)| {
             let Piece::Coded { data, .. } = p else { return None };
             let CodedPiece::Stronghold(sp) = &**data else { return None };
-            if !matches!(sp.kind, ShKind::ChestCorridor) {
+            if !matches!(sp.kind, ShKind::ChestHall) {
                 return None;
             }
             let b = p.bbox();
@@ -98,7 +98,7 @@ fn far_chest_corridor_reaches_the_saved_starting_chunk() {
 }
 
 /// The generation thread's worker (without its thread) on the world in `dir`.
-fn worker_on(dir: &std::path::Path) -> (super::Worker, crossbeam_channel::Receiver<super::Out>) {
+pub(super) fn worker_on(dir: &std::path::Path) -> (super::Worker, crossbeam_channel::Receiver<super::Out>) {
     const DIM: &str = crate::dims::OVERWORLD;
     let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data"));
     let jar = crate::registries::client_jar(&data).expect("client jar");

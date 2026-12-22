@@ -28,7 +28,7 @@ fn tree(items: &[(&str, Value)]) -> Tree {
 #[test]
 fn jar_tree() {
     let Some(data) = rc_testdata::version_data() else { return };
-    let Some(jar) = crate::registries::client_jar(&data) else { return };
+    let Some(jar) = rc_testdata::need(crate::registries::client_jar(&data), "26.3 client jar") else { return };
     let jar = crate::registries::Jar::read(&jar).unwrap();
     let t = Tree::load(&jar);
     // 26.3: 1,866 advancements of which 1,740 recipes; 5 tabs displayed.

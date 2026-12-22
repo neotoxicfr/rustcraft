@@ -829,6 +829,12 @@ impl StructureGen {
         self.starts_clears.load(Ordering::Relaxed)
     }
 
+    /// Lowers the capacity of each start cache table (tests: 0 empties a table at each insertion).
+    #[cfg(test)]
+    pub(crate) fn set_start_table_capacity(&mut self, n: usize) {
+        self.starts.table_capacity = n;
+    }
+
     /// Positions of the concentric rings (§ 7.2), computed once (all the strongholds: /locate,
     /// eye of Ender).
     pub fn ring_positions(&self, set: usize, t: &TerrainGenerator) -> Arc<Vec<(i32, i32)>> {
@@ -886,7 +892,19 @@ impl StructureGen {
     /// all such chunks, is then not handed out. The reference walk mostly meets such chunks, and
     /// each handle taken on that list writes its count, a memory line every thread would fight for.
     fn starts_if_any(&self, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks) -> Option<Starts> {
-        let (or_insert, empty_arc) = (starts_or_insert(), starts_empty_arc());
+        self.starts_if_any_with(cx, cz, t, b, starts_or_insert(), starts_empty_arc())
+    }
+
+    /// [`Self::starts_if_any`] with the two start-cache switches given (see [`Self::starts_with`]).
+    fn starts_if_any_with(
+        &self,
+        cx: i32,
+        cz: i32,
+        t: &TerrainGenerator,
+        b: &Blocks,
+        or_insert: bool,
+        empty_arc: bool,
+    ) -> Option<Starts> {
         self.cached_starts(cx, cz, t, b, or_insert, empty_arc, |list| (!list.is_empty()).then(|| list.clone()))
     }
 
@@ -985,7 +1003,7 @@ impl StructureGen {
             return read(&compute());
         }
         let list = pending.list.get_or_init(|| {
-            pending.set_computing_thread(this_thread);
+            let _computing = pending.computing_on(this_thread);
             compute()
         });
         let Some(mut table) = self.lock_start_cache(cx, cz) else { return read(list) };

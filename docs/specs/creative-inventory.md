@@ -123,6 +123,10 @@ Parts depending on data (to be generated on the client):
 The other families (wood, copper in 4 oxidation states then waxed, lanterns, etc.) are fixed and
 come from the extraction.
 
+Known gap: the game's `enchantment` registry accepts a `max_level` of 1 to 255 only, and a value
+outside that range fails the connection. We keep the connection and ignore that value (the
+extracted maximum is used, else 1): the per-level books stay bounded whatever a server sends.
+
 ### 3.3 "Operator" tab
 
 Content only if the **permission** is true, otherwise empty list → tab hidden.
@@ -190,7 +194,9 @@ without duplicates. Any modification of the text resets the scroll to the top.
 
 - Field at `(gx + 82, gy + 6)`, 80 × 9, **borderless**, white text, non-inverted selection,
   visible only in the search tab. In this tab it always has focus and cannot lose it; switching
-  to the tab → text kept if we were already in it, otherwise cleared.
+  to the tab → text kept if we were already in it, otherwise cleared. Empty at each opening of the
+  screen, even on this tab; kept when the lists are rebuilt (§ 3.1), whose results it filters
+  again at once, from the same row.
 - Outside the search tab: the "chat" key (T) switches to the search tab, and the character of
   this keystroke is ignored (it does not reach the field).
 - In the search tab: if a number key is pressed while the hovered slot is not a creative grid
@@ -385,7 +391,8 @@ materials**, on pressing a hotbar slot key 1–9 (index i):
   empty ones included;
 - otherwise if C is held: **save** — hotbar i receives the 9 current hotbar slots; action
   message (action bar, no rainbow animation) `inventory.hotbarSaved` with arguments (name of the
-  X key, name of the key of slot i); the file is rewritten.
+  X key, name of the key of slot i); the file is rewritten, after the message: a write that fails
+  is only logged.
 - otherwise: normal slot selection (`hud.md`).
 
 Outside creative, or if a screen is open, or as a spectator: normal key behaviour.

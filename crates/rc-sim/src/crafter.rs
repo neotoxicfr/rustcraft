@@ -245,18 +245,22 @@ impl Server {
         rest
     }
 
-    /// The craft credited to the player near the crafter (box of 17 blocks centred on it,
-    /// spectators left out), with the grid's items as the ingredients.
-    fn crafter_credit_players(&mut self, p: P, recipe: usize, grid: &[Option<Stack>]) {
+    /// The craft credited to every player of this world near the crafter (box of 17 blocks
+    /// centred on it, spectators left out), host and LAN guests alike, each with its own progress
+    /// installed; the grid's items are the ingredients.
+    pub(crate) fn crafter_credit_players(&mut self, p: P, recipe: usize, grid: &[Option<Stack>]) {
         let half = CRAFT_CREDIT_SIDE / 2.0;
         let centre = p.map(|c| f64::from(c) + 0.5);
         let area = rc_physics::Aabb { min: centre.map(|c| c - half), max: centre.map(|c| c + half) };
-        if self.game_mode == 3 || !self.player_aabb().intersects(&area) {
+        let seats = self.seats_of_players_touching(&area);
+        if seats.is_empty() {
             return;
         }
         let Some(id) = self.life.recipes.list.get(recipe).map(|r| r.id.clone()) else { return };
         let used: Vec<Stack> = grid.iter().flatten().cloned().collect();
-        self.trig_recipe_crafted("minecraft:crafter_recipe_crafted", &id, &used);
+        for seat in seats {
+            self.as_player(seat, |sv| sv.trig_recipe_crafted("minecraft:crafter_recipe_crafted", &id, &used));
+        }
     }
 
     /// Six ticks of the `crafting` face counted down by the block entity (saved with it). Its
@@ -293,5 +297,25 @@ impl Server {
         } else if !counting && registered {
             self.bs.be_ticks.remove(&p);
         }
+    }
+}
+
+#[cfg(test)]
+mod credit_tests {
+    use crate::player::Stack;
+
+    /// A crafter makes a crafter next to a LAN guest, the host far away: the guest alone earns
+    /// the advancement. Fails on the code before (only the installed player, the
+    /// host, was looked at). Fresh flat world: the 26.3 data cache and the client jar are required.
+    #[test]
+    fn a_crafter_credits_every_player_near_it() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("crafter-credit");
+        let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [40.5, -60.0, 0.5]);
+        let recipe = p.s.life.recipes.list.iter().position(|r| r.id == "minecraft:crafter").expect("crafter recipe");
+        let grid = vec![Some(Stack { id: "minecraft:iron_ingot".into(), count: 1, components: None }); 9];
+        p.s.crafter_credit_players([40, -60, 3], recipe, &grid);
+        let i = p.s.prog.tree.get("minecraft:adventure/crafters_crafting_crafters").expect("advancement");
+        let guest = p.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap();
+        assert_eq!((p.s.prog.done(i), guest.prog.done(i)), (false, true), "(host, guest) credited");
     }
 }

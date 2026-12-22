@@ -26,10 +26,37 @@ pub struct EditWorld {
     pub panel: Panel,
     size: (i32, i32),
     dir: PathBuf,
+    /// Folder of the backups, created when its button opens it.
+    backups: PathBuf,
     name: String,
     /// World lock held during editing (released when the screen closes).
     _lock: rc_sim::lock::SessionLock,
     top: i32,
+    /// Title and name label, kept for one language table.
+    title: Kept<u64>,
+    label: Kept<u64>,
+}
+
+/// Styled text kept between frames while its key (language table, shown values) stays the same.
+struct Kept<K> {
+    key: Option<K>,
+    chars: Vec<StyledChar>,
+}
+
+impl<K> Default for Kept<K> {
+    fn default() -> Self {
+        Kept { key: None, chars: Vec::new() }
+    }
+}
+
+impl<K: PartialEq> Kept<K> {
+    fn get(&mut self, key: K, make: impl FnOnce() -> Vec<StyledChar>) -> &[StyledChar] {
+        if self.key.as_ref() != Some(&key) {
+            self.chars = make();
+            self.key = Some(key);
+        }
+        &self.chars
+    }
 }
 
 impl EditWorld {
@@ -38,7 +65,17 @@ impl EditWorld {
         let lock = rc_sim::lock::SessionLock::take(&s.dir).map_err(|e| e.to_string())?;
         let level = rc_sim::level::Level::read(&s.dir).map_err(|e| e.to_string())?;
         let name = if level.name.is_empty() { s.id.clone() } else { level.name };
-        Ok(EditWorld { panel: Panel::default(), size: (-1, -1), dir: s.dir.clone(), name, _lock: lock, top: 0 })
+        Ok(EditWorld {
+            panel: Panel::default(),
+            size: (-1, -1),
+            dir: s.dir.clone(),
+            backups: crate::servers::game_dir().join("backups"),
+            name,
+            _lock: lock,
+            top: 0,
+            title: Kept::default(),
+            label: Kept::default(),
+        })
     }
 
     fn value(&self) -> String {
@@ -136,12 +173,11 @@ impl EditWorld {
                         b.active = false;
                     }
                 }
-                Event::Press(FOLDER) => crate::links::open_file(&self.dir.to_string_lossy()),
+                Event::Press(FOLDER) => crate::links::open_dir(&self.dir),
                 Event::Press(BACKUP) => out.push(Msg::Job(Job::Backup(self.dir.clone(), After::ToList))),
                 Event::Press(BACKUP_FOLDER) => {
-                    let d = crate::servers::game_dir().join("backups");
-                    let _ = std::fs::create_dir_all(&d);
-                    crate::links::open_file(&d.to_string_lossy());
+                    let _ = std::fs::create_dir_all(&self.backups);
+                    crate::links::open_dir(&self.backups);
                 }
                 Event::Press(OPTIMIZE) => {
                     out.push(Msg::Push(Scr::Backup(Box::new(BackupConfirm::optimize(gui, &self.dir)))));
@@ -158,9 +194,11 @@ impl EditWorld {
         self.layout(gui);
         background(gui, o);
         let w = gui.width as i32;
-        widgets::centered(gui, q, &chars(&t(gui, "selectWorld.edit.title")), w / 2, 15, 0xffff_ffff);
-        let label = colored(&t(gui, "selectWorld.enterName"), 0xaa_aaaa);
-        gui.text(q, &label, ((w - 200) / 2) as f32, (self.top + 25) as f32, 0xffff_ffff, true, 0);
+        let lang = gui.lang.generation;
+        let title = self.title.get(lang, || chars(&t(gui, "selectWorld.edit.title")));
+        widgets::centered(gui, q, title, w / 2, 15, 0xffff_ffff);
+        let label = self.label.get(lang, || colored(&t(gui, "selectWorld.enterName"), 0xaa_aaaa));
+        gui.text(q, label, ((w - 200) / 2) as f32, (self.top + 25) as f32, 0xffff_ffff, true, 0);
         self.panel.draw(gui, q, mouse, time);
     }
 }
@@ -175,6 +213,17 @@ pub struct Optimizing {
     title: String,
     progress: Arc<rc_sim::storage::Optimize>,
     thread: Option<std::thread::JoinHandle<()>>,
+    texts: OptimizeTexts,
+}
+
+/// Texts of the optimisation screen, each rebuilt when its value or the language table changes.
+#[derive(Default)]
+struct OptimizeTexts {
+    title: Kept<u64>,
+    status: Kept<(u8, u8, u64)>,
+    counts: [Kept<(u32, u64)>; 3],
+    counter: Kept<(u32, u32, u64)>,
+    percent: Kept<(i32, u64)>,
 }
 
 /// Status line of the optimisation: counting before any pass works, then "upgrading" or
@@ -199,12 +248,13 @@ impl Optimizing {
             .name("world-optimization".into())
             .spawn(move || rc_sim::storage::optimize(&d, erase, &p))
             .ok();
-        Optimizing { panel: Panel::default(), size: (-1, -1), title: name, progress, thread }
+        Optimizing { panel: Panel::default(), size: (-1, -1), title: name, progress, thread, texts: Default::default() }
     }
 
-    /// End of the work: back to the list.
+    /// End of the work: back to the list. A worker that could not be started ends it at once,
+    /// instead of showing a progress that never moves.
     pub(crate) fn tick(&mut self) -> Vec<Msg> {
-        if self.thread.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+        if self.thread.as_ref().is_none_or(std::thread::JoinHandle::is_finished) {
             if let Some(t) = self.thread.take() {
                 let _ = t.join();
             }
@@ -241,26 +291,32 @@ impl Optimizing {
         background(gui, o);
         let (w, h) = (gui.width as i32, gui.height as i32);
         let p = &self.progress;
-        let title = chars(&tr(&gui.lang, "optimizeWorld.title", std::slice::from_ref(&self.title)));
-        widgets::centered(gui, q, &title, w / 2, 20, 0xffff_ffff);
+        let lang = gui.lang.generation;
+        let name = &self.title;
+        let texts = &mut self.texts;
+        let title = texts.title.get(lang, || chars(&tr(&gui.lang, "optimizeWorld.title", std::slice::from_ref(name))));
+        widgets::centered(gui, q, title, w / 2, 20, 0xffff_ffff);
         let (x0, x1) = (w / 2 - 150, w / 2 + 150);
         let y0 = h / 4 + 100;
         let y1 = y0 + 10;
         const GRAY: u32 = 0xffa0_a0a0;
-        let status = optimize_status(p.stage.load(Ordering::Acquire), p.pass.load(Ordering::Acquire));
-        widgets::centered(gui, q, &chars(&t(gui, &status)), w / 2, y0 - 9 - 2, GRAY);
+        let (stage, pass) = (p.stage.load(Ordering::Acquire), p.pass.load(Ordering::Acquire));
+        let status = texts.status.get((stage, pass, lang), || chars(&t(gui, &optimize_status(stage, pass))));
+        widgets::centered(gui, q, status, w / 2, y0 - 9 - 2, GRAY);
         let total = p.total.load(Ordering::Relaxed);
         if total > 0 {
             let f = |v: i32| v as f32;
             gui.fill(f(x0 - 1), f(y0 - 1), f(x1 + 1), f(y1 + 1), 0xff00_0000);
             let (conv, skip) = (p.converted.load(Ordering::Relaxed), p.skipped.load(Ordering::Relaxed));
-            let line = |gui: &mut Gui, key: &str, v: u32, y: i32| {
-                let s: Vec<StyledChar> = chars(&tr(&gui.lang, key, &[v.to_string()]));
-                gui.text(q, &s, x0 as f32, y as f32, GRAY, true, 0);
-            };
-            line(gui, "optimizeWorld.info.converted", conv, 40);
-            line(gui, "optimizeWorld.info.skipped", skip, 40 + 12);
-            line(gui, "optimizeWorld.info.total", total, 40 + 24);
+            let lines = [
+                ("optimizeWorld.info.converted", conv, 40),
+                ("optimizeWorld.info.skipped", skip, 40 + 12),
+                ("optimizeWorld.info.total", total, 40 + 24),
+            ];
+            for (kept, (key, v, y)) in texts.counts.iter_mut().zip(lines) {
+                let s = kept.get((v, lang), || chars(&tr(&gui.lang, key, &[v.to_string()])));
+                gui.text(q, s, x0 as f32, y as f32, GRAY, true, 0);
+            }
             // Bar: one color per dimension, each as long as its share of the pass's region files.
             let colors = [0xff33_6622, 0xff66_4433, 0xff77_8855];
             let mut x = 0;
@@ -270,12 +326,15 @@ impl Optimizing {
                 x += len;
             }
             let done = conv + skip;
-            let counter =
-                chars(&tr(&gui.lang, "optimizeWorld.progress.counter", &[done.to_string(), total.to_string()]));
+            let counter = texts.counter.get((done, total, lang), || {
+                chars(&tr(&gui.lang, "optimizeWorld.progress.counter", &[done.to_string(), total.to_string()]))
+            });
+            widgets::centered(gui, q, counter, w / 2, y0 + 2 * 9 + 2, GRAY);
             let pct = (p.progress() * 100.0).floor() as i32;
-            let percent = chars(&tr(&gui.lang, "optimizeWorld.progress.percentage", &[pct.to_string()]));
-            widgets::centered(gui, q, &counter, w / 2, y0 + 2 * 9 + 2, GRAY);
-            widgets::centered(gui, q, &percent, w / 2, y0 + (y1 - y0) / 2 - 9 / 2, GRAY);
+            let percent = texts.percent.get((pct, lang), || {
+                chars(&tr(&gui.lang, "optimizeWorld.progress.percentage", &[pct.to_string()]))
+            });
+            widgets::centered(gui, q, percent, w / 2, y0 + (y1 - y0) / 2 - 9 / 2, GRAY);
         }
         self.panel.draw(gui, q, mouse, time);
     }
@@ -284,6 +343,70 @@ impl Optimizing {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No worker (its thread could not be started): the next tick goes back to the list instead
+    /// of leaving a screen that only Cancel can close.
+    #[test]
+    fn optimizing_without_a_worker_returns_to_the_list() {
+        let mut o = Optimizing {
+            panel: Panel::default(),
+            size: (-1, -1),
+            title: String::new(),
+            progress: Arc::default(),
+            thread: None,
+            texts: OptimizeTexts::default(),
+        };
+        assert!(matches!(o.tick()[..], [Msg::ToList]));
+    }
+
+    /// "Open World Folder" and "Open Backups Folder" clicked: each opens its folder, the backups one
+    /// created if missing. Without an installed game or a GPU: skipped (`RUSTCRAFT_OPT_REQUIRE=1`:
+    /// failure).
+    #[test]
+    fn folder_buttons_open_their_folder() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let root = rc_testdata::scratch(std::env::temp_dir().join("rc-edit-world-folders"));
+        let (dir, backups) = (root.join("world"), root.join("backups"));
+        std::fs::create_dir_all(&dir).expect("world folder");
+        let mut s = EditWorld {
+            panel: Panel::default(),
+            size: (-1, -1),
+            dir: dir.clone(),
+            backups: backups.clone(),
+            name: "world".into(),
+            _lock: rc_sim::lock::SessionLock::take(&dir).expect("lock"),
+            top: 0,
+            title: Kept::default(),
+            label: Kept::default(),
+        };
+        s.layout(&gui);
+        for (button, folder) in [(FOLDER, dir), (BACKUP_FOLDER, backups)] {
+            let w = s.panel.get(button).expect("button");
+            let middle = ((w.x + w.w / 2) as f32, (w.y + w.h / 2) as f32);
+            s.input(&gui, &In::Press(middle, 0, false));
+            s.input(&gui, &In::Release);
+            assert_eq!(crate::links::tests::take_opened(), [folder.to_string_lossy()]);
+            assert!(folder.is_dir());
+        }
+    }
+
+    /// A kept text is made again only when its key changes.
+    #[test]
+    fn kept_text_is_rebuilt_on_a_new_key_only() {
+        let mut kept = Kept::default();
+        let mut made = 0;
+        for key in [1, 1, 2, 2, 1] {
+            let s = kept.get(key, || {
+                made += 1;
+                crate::gui::plain(&key.to_string())
+            });
+            assert_eq!(s.len(), 1);
+        }
+        assert_eq!(made, 3);
+    }
 
     /// Status per pass, with the names of the game (chunks for the block pass).
     #[test]

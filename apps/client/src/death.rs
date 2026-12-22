@@ -3,6 +3,8 @@
 //! confirmation screen on the same background ("Title Screen" / "Respawn"), buttons active
 //! after 20 ticks, Esc = "Respawn".
 
+use std::time::Instant;
+
 use rc_text::{Arg, Component, StyledChar};
 
 use crate::gui::Gui;
@@ -30,7 +32,8 @@ impl Button {
         mx >= self.x as f32 && my >= self.y as f32 && mx < (self.x + self.w) as f32 && my < (self.y + 20) as f32
     }
 
-    fn draw(&self, gui: &mut Gui, queue: &wgpu::Queue, mouse: Option<(f32, f32)>) {
+    /// `time`: seconds, for a label too wide for the button (it scrolls).
+    fn draw(&self, gui: &mut Gui, queue: &wgpu::Queue, mouse: Option<(f32, f32)>, time: f64) {
         let hovered = mouse.is_some_and(|(mx, my)| self.contains(mx, my));
         let sprite = match (self.active, hovered) {
             (false, _) => "widget/button_disabled",
@@ -40,11 +43,8 @@ impl Button {
         gui.sprite(sprite, self.x as f32, self.y as f32, self.w as f32, 20.0, 0xffff_ffff);
         // Label centered between 2 px margins, 9 px line centered vertically.
         let label = if self.active { &self.label } else { &self.inactive_label };
-        let lw = rc_text::width(gui, label);
         let (left, right) = (self.x + 2, self.x + self.w - 2);
-        let cx = ((left + right) / 2).clamp(left + lw / 2, right - lw / 2);
-        let top = (self.y + self.y + 20 - 9) / 2 + 1;
-        gui.text(queue, label, (cx - lw / 2) as f32, top as f32, 0xffff_ffff, true, 0);
+        crate::widgets::scrolling_text(gui, queue, label, left, self.y, right, self.y + 20, 0xffff_ffff, time);
     }
 }
 
@@ -69,6 +69,8 @@ pub struct DeathScreen {
     confirm: Option<i32>,
     /// "Respawn" chosen from the confirmation: the screen is closed while waiting for the server.
     hidden: bool,
+    /// Clock of the labels that scroll.
+    opened: Instant,
 }
 
 struct Built {
@@ -93,6 +95,7 @@ impl DeathScreen {
             respawn_active: true,
             confirm: None,
             hidden: false,
+            opened: Instant::now(),
         }
     }
 
@@ -155,6 +158,7 @@ impl DeathScreen {
         let active = self.active();
         let respawn_active = self.respawn_active;
         let confirm = self.confirm;
+        let time = self.opened.elapsed().as_secs_f64();
         let Some(b) = &mut self.built else { return };
         let (w, h) = (gui.width as i32, gui.height as i32);
         gui.stratum(crate::gui::Blend::Normal);
@@ -162,7 +166,7 @@ impl DeathScreen {
         if let Some(delay) = confirm {
             for bt in &mut b.confirm_buttons {
                 bt.active = delay <= 0;
-                bt.draw(gui, queue, mouse);
+                bt.draw(gui, queue, mouse, time);
             }
             crate::widgets::centered(gui, queue, &b.confirm_title, w / 2, (h - 70) / 2, 0xffff_ffff);
             return;
@@ -170,7 +174,7 @@ impl DeathScreen {
         b.buttons[0].active = active && respawn_active;
         b.buttons[1].active = active;
         for bt in &b.buttons {
-            bt.draw(gui, queue, mouse);
+            bt.draw(gui, queue, mouse, time);
         }
         // Texts: title at scale 2 centered on (W/2)/2 in the enlarged frame, then cause, score.
         let mid = w / 2;
@@ -297,6 +301,53 @@ impl crate::App {
                 (18, rc_proto_v777::entity::Meta::Int(s)) => self.hud.score = *s,
                 _ => {}
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::tests_opt;
+
+    /// A label that fits is centered; a wider one (translation of a resource pack) scrolls between
+    /// the 2 px margins instead of stopping the game, active or not. Without an installed game or a
+    /// GPU: skipped.
+    #[test]
+    fn a_label_wider_than_its_button_scrolls() {
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let mut frame = |letters: usize, active: bool, time: f64| {
+            gui.begin(1600, 900);
+            let mut b = Button::new(crate::gui::plain(&"w".repeat(letters)), 100, 50, 150);
+            b.active = active;
+            b.draw(&mut gui, &e.queue, None, time);
+            let width = rc_text::width(&gui, &b.label);
+            let drawn = tests_opt::layer_bytes(&gui);
+            // The same button drawn by hand: its image, then the text where it is expected.
+            gui.begin(1600, 900);
+            let image = if active { "widget/button" } else { "widget/button_disabled" };
+            gui.sprite(image, 100.0, 50.0, 150.0, 20.0, 0xffff_ffff);
+            let label = if active { &b.label } else { &b.inactive_label };
+            if width <= 146 {
+                gui.text(&e.queue, label, (175 - width / 2) as f32, 56.0, 0xffff_ffff, true, 0);
+            } else {
+                gui.set_clip(Some([102.0, 50.0, 248.0, 70.0]));
+                // Period of 3 s at least: end of the text at 0 s, start of it at half a period.
+                let period = (f64::from(width - 146) * 0.5).max(3.0);
+                let shift = if time == 0.0 { width - 146 } else { 0 };
+                assert!(time == 0.0 || time == period / 2.0);
+                gui.text(&e.queue, label, (102 - shift) as f32, 56.0, 0xffff_ffff, true, 0);
+                gui.set_clip(None);
+            }
+            assert!(drawn == tests_opt::layer_bytes(&gui), "{letters} letters, {width} px, at {time} s");
+            width
+        };
+        assert!(frame(10, true, 0.0) < 146);
+        for active in [true, false] {
+            let width = frame(30, active, 0.0);
+            assert!(width > 150, "{width} px");
+            frame(30, active, (f64::from(width - 146) * 0.5).max(3.0) / 2.0);
         }
     }
 }

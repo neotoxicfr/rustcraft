@@ -1072,30 +1072,24 @@ impl Server {
     /// saved (cooldown state change, which the game marks in the gateway's tick).
     pub(crate) fn gateways_tick(&mut self) {
         // G6-F12: the cooldown is counted down by the block entity tick, which does not run outside
-        // the border nor outside tick range (empty, hence without allocation, usually).
-        let frozen: Vec<P> = self
-            .dims
-            .gateways
-            .keys()
-            .filter(|(d, p)| *d == self.dim.name && !self.be_ticking(*p))
-            .map(|(_, p)| *p)
-            .collect();
-        let (chunks, dim) = (&mut self.chunks, &self.dim.name);
-        self.dims.gateways.retain(|(d, p), c| {
-            if d == dim && frozen.contains(p) {
+        // the border nor outside tick range. The map is taken out for the walk, so that each
+        // gateway is tested in place (no list of the frozen ones built every tick).
+        let mut gateways = std::mem::take(&mut self.dims.gateways);
+        gateways.retain(|(d, p), c| {
+            let here = *d == self.dim.name;
+            if here && !self.be_ticking(*p) {
                 return true;
             }
             *c -= 1;
             if *c > 0 {
                 return true;
             }
-            if d == dim
-                && let Some(Some(ch)) = chunks.get_mut(&(p[0] >> 4, p[2] >> 4))
-            {
+            if here && let Some(Some(ch)) = self.chunks.get_mut(&(p[0] >> 4, p[2] >> 4)) {
                 ch.dirty = true;
             }
             false
         });
+        self.dims.gateways = gateways;
     }
 
     fn be_exit(&self, p: P) -> (Option<P>, bool) {
@@ -1818,4 +1812,34 @@ pub(crate) fn transition_motion(t: &Transition, vel: [f64; 3], yaw: f32, pitch: 
     }
     let keep = |bit: i32, c: f64| if t.relative & (1 << bit) != 0 { c } else { 0.0 };
     ([keep(5, v[0]), keep(6, v[1]), keep(7, v[2])], ayaw, apitch)
+}
+
+#[cfg(test)]
+mod gateway_tick_tests {
+    use std::sync::Arc;
+
+    /// A gateway cooling outside tick range keeps its cooldown, one of another dimension counts
+    /// down and is forgotten at 0; the countdown allocates nothing (a list of the frozen gateways
+    /// was built every tick while one of them waited outside tick range).
+    #[test]
+    fn frozen_gateway_keeps_its_cooldown_without_allocating() {
+        let data = Arc::new(rc_testdata::version_data().expect("version data 26.3 missing"));
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-gateway-tick-{}", std::process::id())));
+        let mut w = crate::newworld::NewWorld::new("gateways");
+        w.preset = crate::newworld::Preset::Flat;
+        w.seed = 0;
+        w.generate_structures = false;
+        crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+        let mut p = crate::blocks::probe::Probe::open(&dir, data);
+        let here = p.s.dim.name.clone();
+        let far = [100_000, 80, 0];
+        p.s.dims.gateways.insert((here.clone(), far), 40);
+        p.s.dims.gateways.insert(("minecraft:the_end".to_owned(), [0, 80, 0]), 2);
+        p.s.gateways_tick();
+        let before = crate::test_alloc::allocations();
+        p.s.gateways_tick();
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations in the gateway countdown");
+        assert_eq!(p.s.dims.gateways.get(&(here, far)), Some(&40), "frozen gateway counted down");
+        assert_eq!(p.s.dims.gateways.len(), 1, "gateway of another dimension kept at 0");
+    }
 }

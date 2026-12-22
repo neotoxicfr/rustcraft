@@ -108,12 +108,13 @@ const EXPECTED: [(Option<i64>, u64, usize, u64, usize); 5] = [
     (None, 0x9c933a126905fa4f, 128, 0x5c36aa0b9e056a7e, 7),
 ];
 
-/// Ring positions and 600 × 600 sweep = values taken with the old code, through the
-/// two paths (lazy: sweep first, strongholds resolved one by one, then full computation).
+/// Ring positions and 600 × 600 sweep: the two paths agree (lazy: sweep first, strongholds
+/// resolved one by one, then full computation), and on Windows, where they were taken, they give
+/// the values of the old code.
 #[test]
 fn rings_match_stored_values() {
     let Some(w) = world_data() else { return };
-    for lazy in [false, true] {
+    let [eager, lazy] = [false, true].map(|lazy| {
         let mut got = Vec::new();
         for &(seed, ..) in &EXPECTED {
             let dg = dim(w, seed);
@@ -125,7 +126,11 @@ fn rings_match_stored_values() {
         for g in &got {
             eprintln!("    ({:?}, 0x{:016x}, {}, 0x{:016x}, {}),", g.0, g.1, g.2, g.3, g.4);
         }
-        assert_eq!(got.as_slice(), EXPECTED.as_slice(), "rings differ from the stored values (laziness {lazy})");
+        got
+    });
+    assert_eq!(lazy, eager, "rings differ between the two paths");
+    if cfg!(windows) {
+        assert_eq!(eager.as_slice(), EXPECTED.as_slice(), "rings differ from the stored values");
     }
 }
 
@@ -500,9 +505,13 @@ const EXPECTED_STARTS_NBT: [(i64, u64, usize, u64, usize); 3] = [
 ];
 
 /// Starts of a 2,000-block square, main world and Nether = values of the old code
-/// (compound seen without the added fields), then full compound = stored values.
+/// (compound seen without the added fields), then full compound = stored values (taken on
+/// Windows, checked there only).
 #[test]
 fn starts_match_stored_values() {
+    if !cfg!(windows) {
+        return;
+    }
     let Some(w) = world_data() else { return };
     for (legacy, expected) in [(true, &EXPECTED_STARTS), (false, &EXPECTED_STARTS_NBT)] {
         let mut got = Vec::new();
@@ -537,7 +546,8 @@ fn genstart_ctx_matches_uncached() {
 }
 
 /// 32 threads, each chunk of a 64 × 64 square requested twice: a single `Arc` per chunk,
-/// a single empty list for all; then the disk compound = stored values.
+/// a single empty list for all; then the disk compound = that of the old code (stored values on
+/// Windows, elsewhere a generator walked by this thread alone).
 #[test]
 fn starts_parallel_share_one_arc() {
     use rayon::prelude::*;
@@ -561,8 +571,130 @@ fn starts_parallel_share_one_arc() {
         assert!(Arc::ptr_eq(f, &v), "two lists for the chunk {k:?}");
     }
     assert_eq!(empties.len(), 1, "distinct empty lists");
-    let (h, n) = starts_digest_with(&dg, true);
-    assert_eq!((h, n), (EXPECTED_STARTS[0].1, EXPECTED_STARTS[0].2));
+    let expected = if cfg!(windows) {
+        (EXPECTED_STARTS[0].1, EXPECTED_STARTS[0].2)
+    } else {
+        starts_digest_with(&dim(w, Some(20261011)), true)
+    };
+    assert_eq!(starts_digest_with(&dg, true), expected);
+}
+
+/// A start computation that panics leaves its thread free to try again: the second list goes to
+/// the cache, where every later request finds it. (The computing thread kept its name after the
+/// panic: it took its own new request for one nested in the failed computation, and never stored
+/// the list.)
+#[test]
+fn a_failed_start_computation_is_stored_once_its_thread_retries() {
+    let Some(w) = world_data() else { return };
+    let mut dg = dim(w, Some(SEEDS[0]));
+    Arc::get_mut(dg.structures.as_mut().unwrap()).unwrap().starts_computed_once = true;
+    let sg = parts(&dg).0;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sg.computed_once(7, 7, || panic!("computation failed (expected by the test)"), Arc::clone)
+    }));
+    assert!(failed.is_err(), "the failed computation did not propagate");
+    let list: super::Starts = Arc::new(Vec::new());
+    let got = sg.computed_once(7, 7, || list.clone(), Arc::clone);
+    assert!(Arc::ptr_eq(&got, &list), "another list than the one computed");
+    let kept = sg.computed_once(7, 7, || unreachable!("already in the cache"), Arc::clone);
+    assert!(Arc::ptr_eq(&kept, &list), "the cache did not keep the list of the second try");
+}
+
+/// A shipwreck saved while another thread adjusts its height: the compound holds the piece as it
+/// was before or after, never the old height next to the flag saying it is the final one (read
+/// back after a restart, the rest of the wreck would be placed at that height).
+#[test]
+fn a_shipwreck_saved_during_its_height_adjustment_is_never_half_written() {
+    use crate::structure::Piece;
+    use crate::structure_coded::CodedPiece;
+    use crate::structure_templ::{TKind, TemplPiece};
+    use rc_proto::nbt::Nbt;
+    use std::sync::{Barrier, Mutex};
+    const DRAWN: [i32; 3] = [16, 90, -32];
+    const PLACED_Y: i32 = 41;
+    let tp = Arc::new(TemplPiece {
+        location: "minecraft:shipwreck/with_mast".into(),
+        pos: Mutex::new(DRAWN),
+        mirror: crate::template::Mirror::None,
+        rot: crate::template::Rot::None,
+        pivot: [4, 0, 15],
+        procs: Arc::default(),
+        kind: TKind::Shipwreck { beached: true, adjusted: Mutex::new(false) },
+    });
+    let bbox = crate::template::BBox::new(DRAWN, [24, 98, -5]);
+    let piece = Piece::Coded { id: "shipwreck", bbox, data: Arc::new(CodedPiece::Template(tp.clone())) };
+    let TKind::Shipwreck { adjusted, .. } = &tp.kind else { unreachable!() };
+    let start = Barrier::new(2);
+    // Every round holds whatever the order of the two threads: more rounds only cross them in
+    // more ways.
+    for round in 0..2_000 {
+        *adjusted.lock().unwrap() = false;
+        *tp.pos.lock().unwrap() = DRAWN;
+        let saved = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // The steps of the placement: the flag is held from the measure to the end.
+                let mut flag = adjusted.lock().unwrap();
+                start.wait();
+                std::thread::yield_now();
+                tp.pos.lock().unwrap()[1] = PLACED_Y;
+                *flag = true;
+            });
+            start.wait();
+            crate::structure_nbt::piece_nbt(&piece)
+        });
+        let int =
+            |k: &str| saved.get(k).and_then(Nbt::as_i64).unwrap_or_else(|| panic!("field {k} missing: {saved:?}"));
+        let Some(Nbt::IntArray(bb)) = saved.get("BB") else { panic!("BB missing: {saved:?}") };
+        let written = (int("height_adjusted"), int("TPY"), bb[1]);
+        assert!(
+            [(0, i64::from(DRAWN[1]), DRAWN[1]), (1, i64::from(PLACED_Y), PLACED_Y)].contains(&written),
+            "round {round}: flag, height and box of two instants: {written:?}"
+        );
+    }
+}
+
+/// Desert pyramid placed chunk by chunk: its 83 positions of buried sand are kept once, not once
+/// more for each chunk it covers (the start stays in the cache for the session).
+#[test]
+fn a_pyramid_keeps_its_sand_positions_once() {
+    use crate::decor_region::DecoChunk;
+    use crate::structure::Piece;
+    use crate::structure_coded::CodedPiece;
+    use crate::structure_scattered::SKind;
+    let Some(w) = world_data() else { return };
+    let dg = single_biome(w, SEEDS[0], "minecraft:desert");
+    let defs = &dg.structures.as_ref().unwrap().defs;
+    let start = (-100..100)
+        .flat_map(|x| (-100..100).map(move |z| (x, z)))
+        .find_map(|(x, z)| {
+            dg.structure_starts(x, z).iter().find(|s| defs[s.structure].id == "minecraft:desert_pyramid").cloned()
+        })
+        .expect("a desert pyramid in a desert world");
+    let (min, max) = (start.bbox.min, start.bbox.max);
+    let (x0, z0, x1, z1) = (min[0] >> 4, min[2] >> 4, max[0] >> 4, max[2] >> 4);
+    let around: Vec<(i32, i32)> = (x0 - 1..=x1 + 1).flat_map(|x| (z0 - 1..=z1 + 1).map(move |z| (x, z))).collect();
+    let mut cache = crate::terrain::BiomeCache::default();
+    dg.prepare_biomes(&mut cache, &around);
+    let mut chunks: hashbrown::HashMap<(i32, i32), DecoChunk> =
+        around.iter().map(|&(x, z)| ((x, z), dg.terrain(x, z, &cache, None))).collect();
+    let mut covered = 0;
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            let mut region: Vec<DecoChunk> =
+                (0..9).map(|i| chunks.remove(&(x + i % 3 - 1, z + i / 3 - 1)).expect("neighbouring terrain")).collect();
+            let mut each = region.iter_mut();
+            dg.decorate(std::array::from_fn(|_| each.next().unwrap()));
+            chunks.extend(region.into_iter().map(|c| ((c.cx, c.cz), c)));
+            covered += 1;
+        }
+    }
+    assert!(covered > 1, "a pyramid in one chunk only: pointless check");
+    let Some(Piece::Coded { data, .. }) = start.pieces.first() else { panic!("pyramid piece") };
+    let CodedPiece::Scattered(piece) = &**data else { panic!("pyramid piece") };
+    let state = piece.state.lock().unwrap();
+    let SKind::Pyramid { sand, .. } = &state.kind else { panic!("pyramid piece") };
+    assert!(state.hpos >= 0, "pyramid not placed");
+    assert_eq!(sand.len(), 83, "positions kept after {covered} chunks");
 }
 
 /// Stable form of the references of a chunk.

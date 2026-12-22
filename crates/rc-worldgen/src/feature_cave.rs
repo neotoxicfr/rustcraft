@@ -2,18 +2,11 @@
 
 use crate::decor::Ctx;
 use crate::decor_blocks::{BlockId, Blocks, Dir, State};
-use crate::decor_pred::{Pred, clamped_map_d, clamped_map_f, jclamp_f};
+use crate::decor_pred::{Blockset, clamped_map_d, clamped_map_f, jclamp_f};
 use crate::decor_region::{Hm, Region, add};
 use crate::decor_rng::DecoRng;
 use crate::feature::{LargeDripstone, Speleothem, SpeleothemCluster};
 use crate::feature_basic::column_scan;
-
-fn in_set(pred: &Pred, b: &Blocks, s: State) -> bool {
-    match pred {
-        Pred::Blocks(_, set) => set.contains(b.block(s)),
-        _ => false,
-    }
-}
 
 fn empty_or_water(b: &Blocks, s: State) -> bool {
     b.is_air(s) || b.is(s, b.k.water)
@@ -23,13 +16,13 @@ fn empty_water_lava(b: &Blocks, s: State) -> bool {
     b.is_air(s) || b.is(s, b.k.water) || b.is(s, b.k.lava)
 }
 
-fn is_base(b: &Blocks, s: State, base: BlockId, repl: &Pred) -> bool {
-    b.is(s, base) || in_set(repl, b, s)
+fn is_base(b: &Blocks, s: State, base: BlockId, repl: &Blockset) -> bool {
+    b.is(s, base) || repl.contains(b.block(s))
 }
 
-fn place_base(r: &mut Region, p: [i32; 3], base: State, repl: &Pred) -> bool {
+fn place_base(r: &mut Region, p: [i32; 3], base: State, repl: &Blockset) -> bool {
     let b = r.b;
-    if in_set(repl, b, r.get_p(p)) {
+    if repl.contains(b.block(r.get_p(p))) {
         r.set_p(p, base, 2);
         true
     } else {
@@ -53,7 +46,7 @@ fn grow(
     merged: bool,
     base: BlockId,
     pointed_block: BlockId,
-    repl: &Pred,
+    repl: &Blockset,
 ) {
     let b = r.b;
     if !is_base(b, r.get_p(add(start, d.opposite())), base, repl) {
@@ -386,7 +379,7 @@ pub fn large_dripstone(cx: &mut Ctx, s: &LargeDripstone, rng: &mut DecoRng, o: [
         o,
         s.search_range,
         |st| empty_or_water(b, st),
-        |st| b.is(st, drip) || in_set(&s.replaceable, b, st) || b.is(st, b.k.lava),
+        |st| is_base(b, st, drip, &s.replaceable) || b.is(st, b.k.lava),
     ) else {
         return false;
     };

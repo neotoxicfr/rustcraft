@@ -460,6 +460,14 @@ impl Front {
         matches!(self.stack.last(), Some(Screen::Connecting(_)))
     }
 
+    /// Connection screen of a closed connection removed, with what was opened over it (code of
+    /// conduct): its parent is on top again.
+    pub fn close_connecting(&mut self) {
+        if let Some(i) = self.stack.iter().rposition(|s| matches!(s, Screen::Connecting(_))) {
+            self.stack.truncate(i);
+        }
+    }
+
     pub fn open_connecting(&mut self) {
         self.kicked = None;
         self.stack.push(Screen::Connecting(Connect {
@@ -513,15 +521,10 @@ impl Front {
     ) {
         self.in_world = false;
         self.pending = None;
-        // Multiplayer refused by the launcher or the account: back to the title screen, like the game.
-        let to_title = !solo && !rc_client::session::allows_multiplayer();
-        if self.is_connecting() {
-            self.stack.pop();
-        } else if solo || to_title {
-            self.open_title(o, false);
-        } else {
-            self.back_to_list(o);
-        }
+        // Multiplayer refused by the launcher or the account: a `gui.toTitle` button leading to a new
+        // title screen whatever the session, even from a connection screen, like the game.
+        let to_title = !rc_client::session::allows_multiplayer();
+        self.disconnect_parent(o, solo, to_title);
         // Game order: report to the server, open the report folder, back.
         let mut buttons = Vec::new();
         if info.bug_link.is_some() {
@@ -533,6 +536,21 @@ impl Front {
         buttons.push((TO_MENU, tr(lang, if to_title { "gui.toTitle" } else { "gui.toMenu" }, &[]), 200));
         let col = Column::new(Component::text(tr(lang, title, &[])), reason, buttons, 10, 2).stacked();
         self.stack.push(Screen::Disconnected(Box::new(col), info));
+    }
+
+    /// Screen under the disconnect screen: the title screen when multiplayer is refused
+    /// (`to_title`) or for the integrated server, otherwise the parent of the connection screen,
+    /// otherwise the server list.
+    fn disconnect_parent(&mut self, o: &Options, solo: bool, to_title: bool) {
+        if to_title {
+            self.open_title(o, false);
+        } else if self.is_connecting() {
+            self.stack.pop();
+        } else if solo {
+            self.open_title(o, false);
+        } else {
+            self.back_to_list(o);
+        }
     }
 
     /// Singleplayer quick launch to a missing world: error screen whose button leads to the
@@ -1253,14 +1271,9 @@ impl Front {
                     LoadReason::NetherPortal => {
                         // Portal texture stretched over the whole screen, animated (one image per tick).
                         let frame = ((time * 20.0) as usize) % 32;
-                        let name = if frame == 0 {
-                            "tex/block/nether_portal".to_owned()
-                        } else {
-                            format!("tex/block/nether_portal#{frame}")
-                        };
                         // Written without blending: solid colours despite the texture's alpha.
                         gui.stratum(crate::gui::Blend::Opaque);
-                        gui.sprite(&name, 0.0, 0.0, w, h, 0xffff_ffff);
+                        gui.sprite(&portal_frames()[frame], 0.0, 0.0, w, h, 0xffff_ffff);
                         gui.stratum(crate::gui::Blend::Normal);
                     }
                     LoadReason::EndPortal => end_portal_background(gui),
@@ -1302,6 +1315,18 @@ enum Input<'a> {
 fn end_portal_background(gui: &mut Gui) {
     let (w, h) = (gui.width, gui.height);
     gui.end_portal(0.0, 0.0, w, h);
+}
+
+/// Sprite names of the 32 images of the portal loading background (image 0: the texture's own
+/// name), built once rather than on every frame.
+fn portal_frames() -> &'static [String; 32] {
+    static NAMES: std::sync::OnceLock<[String; 32]> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        std::array::from_fn(|frame| match frame {
+            0 => "tex/block/nether_portal".to_owned(),
+            _ => format!("tex/block/nether_portal#{frame}"),
+        })
+    })
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
@@ -1429,6 +1454,8 @@ mod tests {
     fn screens_with_kept_texts(o: &Options, keep: bool) -> Vec<Front> {
         let open = |setup: &dyn Fn(&mut Front)| {
             let mut front = Front::new(Vec::new(), "Player".into());
+            // Same draws on both paths (the rare "Minceraft" logo, one title in 10,000).
+            front.rng = JavaRandom::new(1);
             setup(&mut front);
             for screen in &mut front.stack {
                 if let Screen::Title(t) = screen {
@@ -1726,6 +1753,61 @@ mod tests {
         f.quick_play_connection = true;
         f.open_solo_loading(std::sync::Arc::default());
         assert_eq!(f.disconnect_title(), "connect.failed");
+    }
+
+    /// Transfer during the configuration: the closed connection's screen gives way with what was
+    /// over it (code of conduct), its parent is on top again and the new attempt opens its own
+    /// (the old one stayed on top and the new connection never started).
+    #[test]
+    fn transfer_replaces_the_connection_screen() {
+        let mut f = Front::new(Vec::new(), "x".into());
+        // The reconfiguration screen stands for the parent (server list).
+        f.stack.push(Screen::Reconfig(Box::default()));
+        f.open_connecting();
+        f.open_notice(crate::notices::NoticeKind::Multiplayer);
+        f.close_connecting();
+        assert!(matches!(f.stack.as_slice(), [Screen::Reconfig(_)]) && !f.is_connecting());
+        f.open_connecting();
+        assert!(f.is_connecting() && f.stack.len() == 2);
+        // Without a connection screen (transfer in play): nothing removed.
+        f.stack.pop();
+        f.close_connecting();
+        assert!(matches!(f.stack.as_slice(), [Screen::Reconfig(_)]));
+    }
+
+    /// Disconnection from a connection screen: back to its parent; with multiplayer refused, a new
+    /// title screen, where its `gui.toTitle` button says it goes (it led to the server list).
+    #[test]
+    fn refused_multiplayer_disconnects_to_the_title_screen() {
+        let o = Options::default();
+        let mut f = Front::new(Vec::new(), "x".into());
+        for to_title in [false, true] {
+            f.stack.clear();
+            f.stack.push(Screen::Reconfig(Box::default()));
+            f.open_connecting();
+            f.disconnect_parent(&o, false, to_title);
+            if to_title {
+                assert!(matches!(f.stack.as_slice(), [Screen::Title(_)]));
+            } else {
+                assert!(matches!(f.stack.as_slice(), [Screen::Reconfig(_)]));
+            }
+        }
+        // Integrated server: the title screen in both cases.
+        for to_title in [false, true] {
+            f.stack.clear();
+            f.disconnect_parent(&o, true, to_title);
+            assert!(matches!(f.stack.as_slice(), [Screen::Title(_)]));
+        }
+    }
+
+    /// Names of the portal background images: those built on every frame before.
+    #[test]
+    fn portal_frame_names() {
+        let names = portal_frames();
+        assert_eq!(names[0], "tex/block/nether_portal");
+        assert_eq!(names[1], "tex/block/nether_portal#1");
+        assert_eq!(names[31], "tex/block/nether_portal#31");
+        assert!(std::ptr::eq(names, portal_frames()), "built once");
     }
 
     /// Singleplayer: loading screen opened right away (the old code went through the

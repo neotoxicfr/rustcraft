@@ -147,6 +147,9 @@ struct Voice {
     /// Stream: frames i−1, i, i+1, i+2 around the position (4-point interpolation).
     win: [[f32; 2]; 4],
     primed: bool,
+    /// Stream: zero frames at the end of `win` once the producer left (its last frames still
+    /// have to reach the interpolated position before the voice ends).
+    pads: u8,
     gl: f32,
     gr: f32,
     fresh: bool,
@@ -262,6 +265,7 @@ impl Mixer {
                     pos: 0.0,
                     win: [[0.0; 2]; 4],
                     primed: false,
+                    pads: 0,
                     gl: 0.0,
                     gr: 0.0,
                     fresh: true,
@@ -517,6 +521,12 @@ fn render(v: &mut Voice, out: &mut [f32], frames: usize, tl: f32, tr: f32) {
     let (dl, dr) = ((tl - v.gl) * inv, (tr - v.gr) * inv);
     let (mut gl, mut gr) = (v.gl, v.gr);
     let stereo = v.channels == 2;
+    if matches!(v.src, Source::Stream(_)) && !prime(v) {
+        // No data yet: silence, the decoding thread is filling.
+        v.gl = tl;
+        v.gr = tr;
+        return;
+    }
     match &mut v.src {
         Source::Buffer(pcm) => {
             let data = &pcm.data[..];
@@ -557,31 +567,6 @@ fn render(v: &mut Voice, out: &mut [f32], frames: usize, tl: f32, tr: f32) {
         }
         Source::Stream(s) => {
             let ch = v.channels;
-            let pull = |ring: &mut rtrb::Consumer<i16>| -> Option<[f32; 2]> {
-                if ring.slots() < ch {
-                    return None;
-                }
-                let a = ring.pop().ok()? as f32 * I16;
-                let b = if ch == 2 { ring.pop().ok()? as f32 * I16 } else { a };
-                Some([a, b])
-            };
-            if !v.primed {
-                // Zero history before the first frame, then the first 3 frames.
-                if s.ring.slots() < 3 * ch {
-                    if s.ring.is_abandoned() && s.ring.slots() < 2 * ch {
-                        v.done = true;
-                    }
-                    // No data yet: silence, the decoding thread is filling.
-                    v.gl = tl;
-                    v.gr = tr;
-                    return;
-                }
-                v.win[0] = [0.0; 2];
-                for k in 1..4 {
-                    v.win[k] = pull(&mut s.ring).unwrap_or([0.0; 2]);
-                }
-                v.primed = true;
-            }
             let mut f = v.pos;
             for o in out.as_chunks_mut::<2>().0.iter_mut().take(frames) {
                 gl += dl;
@@ -600,14 +585,12 @@ fn render(v: &mut Voice, out: &mut [f32], frames: usize, tl: f32, tr: f32) {
                 f += v.step;
                 while f >= 1.0 {
                     f -= 1.0;
-                    match pull(&mut s.ring) {
-                        Some(nf) => {
+                    match next_frame(&mut s.ring, ch, &mut v.pads) {
+                        Ok(nf) => {
                             v.win = [v.win[1], v.win[2], v.win[3], nf];
                         }
-                        None => {
-                            if s.ring.is_abandoned() {
-                                v.done = true;
-                            }
+                        Err(end) => {
+                            v.done |= end;
                             // Underfeeding: we hold the window until it returns.
                             f = 0.0;
                             break;
@@ -660,26 +643,57 @@ fn tap(data: &[i16], ch: usize, n: usize, looping: bool, i: usize, c: usize, w: 
     }
 }
 
-/// Priming of a stream: window filled as soon as 3 frames are there. False: nothing to read this block
-/// (`done` set if the producer left without data).
+/// Priming of a stream: zero history, then the first 3 frames as soon as they are there, or what is
+/// left (zeros after it) once the producer left. False: nothing to read this block (`done` set if
+/// the producer left without data).
 fn prime(v: &mut Voice) -> bool {
     if v.primed {
         return true;
     }
     let Source::Stream(s) = &mut v.src else { return true };
     let ch = v.channels;
-    if s.ring.slots() < 3 * ch {
-        if s.ring.is_abandoned() && s.ring.slots() < 2 * ch {
-            v.done = true;
-        }
+    // Seen gone first: the ring then holds every frame the producer will ever push.
+    if !s.ring.is_abandoned() && s.ring.slots() < 3 * ch {
         return false;
     }
     v.win[0] = [0.0; 2];
     for k in 1..4 {
-        v.win[k] = pull(&mut s.ring, ch).unwrap_or([0.0; 2]);
+        v.win[k] = match pull(&mut s.ring, ch) {
+            Some(frame) => frame,
+            None => {
+                v.pads += 1;
+                [0.0; 2]
+            }
+        };
+    }
+    if v.pads == 3 {
+        v.done = true;
+        return false;
     }
     v.primed = true;
     true
+}
+
+/// Next frame for the window of a primed stream. `Ok`: a frame, or a zero one once the producer
+/// left (two at most: its last frame then sits at the interpolated position). `Err(true)`: nothing
+/// left to render; `Err(false)`: underfed, the producer is still there.
+#[inline]
+fn next_frame(ring: &mut rtrb::Consumer<i16>, ch: usize, pads: &mut u8) -> Result<[f32; 2], bool> {
+    if let Some(frame) = pull(ring, ch) {
+        return Ok(frame);
+    }
+    if !ring.is_abandoned() {
+        return Err(false);
+    }
+    // Gone: the frames it pushed before leaving are all visible now.
+    if let Some(frame) = pull(ring, ch) {
+        return Ok(frame);
+    }
+    if *pads < 2 {
+        *pads += 1;
+        return Ok([0.0; 2]);
+    }
+    Err(true)
 }
 
 /// One stream frame (`ch` samples), `None` if the ring does not have a whole one.
@@ -699,12 +713,10 @@ fn stream_step(v: &mut Voice, f: &mut f64) -> bool {
     let Source::Stream(s) = &mut v.src else { return false };
     while *f >= 1.0 {
         *f -= 1.0;
-        match pull(&mut s.ring, v.channels) {
-            Some(nf) => v.win = [v.win[1], v.win[2], v.win[3], nf],
-            None => {
-                if s.ring.is_abandoned() {
-                    v.done = true;
-                }
+        match next_frame(&mut s.ring, v.channels, &mut v.pads) {
+            Ok(nf) => v.win = [v.win[1], v.win[2], v.win[3], nf],
+            Err(end) => {
+                v.done |= end;
                 *f = 0.0;
                 return false;
             }
@@ -1270,6 +1282,7 @@ mod tests {
             pos: 0.0,
             win: [[0.0; 2]; 4],
             primed: false,
+            pads: 0,
             gl: 0.0,
             gr: 0.0,
             fresh: true,
@@ -1543,8 +1556,9 @@ mod tests {
     }
 
     /// Frozen fingerprint of the old mixer (all switches at 0), recorded on Windows: the listener
-    /// turns with the C library's `sin`/`cos`, whose last bits differ on Linux.
-    const MIX_DIGEST: u64 = 0x9b76_17dd_9db9_66f2;
+    /// turns with the C library's `sin`/`cos`, whose last bits differ on Linux. Recorded again when
+    /// an abandoned stream started rendering its last two frames (was `0x9b76_17dd_9db9_66f2`).
+    const MIX_DIGEST: u64 = 0x123e_63d1_a8d9_1e8c;
 
     /// Every combination of the optimisations reproduces the old mixer bit for bit (the AVX2 ones
     /// run the 4-lane path on a processor without AVX2).
@@ -1758,6 +1772,42 @@ mod tests {
 
     fn bits(out: &[f32]) -> Vec<u32> {
         out.iter().map(|x| x.to_bits()).collect()
+    }
+
+    /// A stream whose producer left: every frame it pushed is rendered (its last two included),
+    /// then the voice ends, whatever the number of frames left before priming (0 to 5), by the
+    /// plain, the weighted and the muted paths.
+    #[test]
+    fn abandoned_stream_renders_its_last_frames_then_ends() {
+        type Path = fn(&mut Voice, &mut [f32], usize);
+        let paths: [(&str, Path); 3] = [
+            ("plain", |v, out, n| render(v, out, n, 0.3, 0.7)),
+            ("weights", |v, out, n| render_fast(v, out, n, 0.3, 0.7)),
+            ("muted", |v, _, n| advance(v, n)),
+        ];
+        for (name, path) in paths {
+            for n in 0..6i16 {
+                let (mut producer, ring) = rtrb::RingBuffer::new(8);
+                for k in 0..n {
+                    producer.push(1000 * (k + 1)).unwrap();
+                }
+                drop(producer);
+                let mut v = ready_voice(Source::Stream(StreamIn::manual(1, 48_000, ring)), false, 0.0, 1 << 16);
+                let mut heard = 0;
+                for _ in 0..4 {
+                    let mut out = vec![0.0f32; 2 * 16];
+                    path(&mut v, &mut out, 16);
+                    heard += out.chunks(2).filter(|f| f[0] != 0.0).count();
+                    if v.done {
+                        break;
+                    }
+                }
+                assert!(v.done, "{name}, {n} frames: the voice never ends");
+                if name != "muted" {
+                    assert_eq!(heard, n as usize, "{name}: frames rendered out of {n}");
+                }
+            }
+        }
     }
 
     /// Steps below and above one source frame per output frame, and the largest one (pitch 2).

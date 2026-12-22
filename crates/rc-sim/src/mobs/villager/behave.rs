@@ -1087,7 +1087,7 @@ impl Server {
                     return;
                 }
                 self.lock_gaze(m, b, id, 0.5, 2);
-                self.gossip_with(m, id, t);
+                self.gossip_with(m, b, id, t);
                 let farmer = m.villager[1] == PROF_FARMER;
                 let wants_food = self.other_wants_food(id);
                 if self.npc_food_points(m) >= 24 && (farmer || wants_food) {

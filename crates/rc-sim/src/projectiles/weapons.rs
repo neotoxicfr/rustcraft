@@ -189,15 +189,21 @@ impl Server {
         if self.game_mode == 2 && !self.adventure_can_place_on(Some(&s), pos) {
             return false;
         }
-        if crate::maps::is_map_item(&s.id) {
+        let map = crate::maps::is_map_item(&s.id);
+        if !map && (s.id != "minecraft:firework_rocket" || self.proj_player.fall_flying) {
+            return false;
+        }
+        // On cooldown, the item does nothing on the block either.
+        if self.on_cooldown(&s) {
+            return false;
+        }
+        if map {
             let ok = self.map_use_on_banner(slot, pos);
             if ok {
                 self.award_stat("minecraft:used", &s.id, 1);
+                self.apply_after_use_effects(slot, &s);
             }
             return ok;
-        }
-        if s.id != "minecraft:firework_rocket" || self.proj_player.fall_flying {
-            return false;
         }
         let d = super::physics::FACES[face.min(5)];
         let c = [
@@ -220,6 +226,8 @@ impl Server {
             }
         }
         self.award_stat("minecraft:used", &s.id, 1);
+        // The stack's remainder and cooldown, as it was before the use.
+        self.apply_after_use_effects(slot, &s);
         self.broadcast_menus();
         true
     }
@@ -345,12 +353,17 @@ impl Server {
         let Some((hand, left)) = self.life.vit.using else { return false };
         let slot = self.hand_slot(hand);
         let Some(w) = self.slots[slot].clone() else { return false };
+        // Another item took the place of the one in use since the last tick: its use ends without
+        // a release (the time counted is the other item's).
+        if w.id != self.life.vit.use_item {
+            return false;
+        }
         let held = USE_DURATION - left;
         let released = match w.id.as_str() {
             "minecraft:bow" => self.bow_release(hand, &w, held),
             "minecraft:trident" => self.trident_release(hand, &w, held),
             // The crossbow loads while in use; its release only counts once fully charged.
-            "minecraft:crossbow" => held >= self.charge_duration(&w) && !Self::charged(&w).is_empty(),
+            "minecraft:crossbow" => held >= self.charge_duration(&w) && Self::is_charged(&w),
             _ => return false,
         };
         if released {
@@ -480,11 +493,11 @@ impl Server {
     /// Addition, then spawn effects (flame) of the stack and of
     /// the weapon.
     pub(crate) fn proj_spawn(&mut self, mut p: Proj, pickup: &Stack) {
-        let mut fire = self.ench_spawn_fire(pickup);
+        let mut fire = self.ench_spawn_fire(pickup, &p);
         if let Some(w) = p.weapon.clone()
             && w.id != pickup.id
         {
-            fire = fire.max(self.ench_spawn_fire(&w));
+            fire = fire.max(self.ench_spawn_fire(&w, &p));
         }
         if fire > 0 && p.fire < fire {
             p.fire = fire;
@@ -499,6 +512,13 @@ impl Server {
         component(s, "minecraft:charged_projectiles")
             .map(|n| crate::nbtio::list(Some(n)).iter().filter_map(Stack::from_nbt).collect())
             .unwrap_or_default()
+    }
+
+    /// Whether `charged` would find a projectile, told without building any.
+    fn is_charged(s: &Stack) -> bool {
+        crate::nbtio::list(component(s, "minecraft:charged_projectiles"))
+            .iter()
+            .any(|v| Stack::decodes_to(v, None) == Some(false))
     }
 
     fn crossbow_use(&mut self, hand: i32, w: &Stack) -> bool {
@@ -533,12 +553,19 @@ impl Server {
     pub(crate) fn proj_use_tick(&mut self) {
         let Some((hand, left)) = self.life.vit.using else { return };
         let slot = self.hand_slot(hand);
-        let Some(w) = self.slots[slot].clone() else { return };
-        if w.id != "minecraft:crossbow" {
+        // Read in place: a bow, and most ticks of a crossbow, have nothing to start here.
+        let Some(w) = self.slots[slot].as_ref().filter(|w| w.id == "minecraft:crossbow") else { return };
+        let pct = (USE_DURATION - left) as f32 / self.charge_duration(w).max(1) as f32;
+        if pct < 0.2 {
+            self.proj_player.xbow_sounds = (false, false);
+        }
+        let played = self.proj_player.xbow_sounds;
+        let (start, middle) = (pct >= 0.2 && !played.0, pct >= 0.5 && !played.1);
+        let load = pct >= 1.0 && !Self::is_charged(w);
+        if !(start || middle || load) {
             return;
         }
-        let dur = self.charge_duration(&w).max(1);
-        let pct = (USE_DURATION - left) as f32 / dur as f32;
+        let w = w.clone();
         let sounds = self.ench_highest(&w, "minecraft:crossbow_charging_sounds");
         let snd = |k: &str, d: &str| -> Option<String> {
             match &sounds {
@@ -546,23 +573,19 @@ impl Server {
                 None => Some(d.to_owned()),
             }
         };
-        if pct < 0.2 {
-            self.proj_player.xbow_sounds = (false, false);
-        }
-        if pct >= 0.2 && !self.proj_player.xbow_sounds.0 {
+        if start {
             self.proj_player.xbow_sounds.0 = true;
             if let Some(s) = snd("start", "minecraft:item.crossbow.loading_start") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
-        if pct >= 0.5 && !self.proj_player.xbow_sounds.1 {
+        if middle {
             self.proj_player.xbow_sounds.1 = true;
             if let Some(s) = snd("mid", "minecraft:item.crossbow.loading_middle") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
-        if pct >= 1.0
-            && Self::charged(&w).is_empty()
+        if load
             && let Some((aslot, ammo)) = self.find_ammo(&w)
         {
             let drawn = self.draw(&w, aslot, &ammo);
@@ -650,12 +673,8 @@ impl Server {
             let ctx = super::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };
             p.loyalty =
                 self.ench_value(&thrown, "minecraft:trident_return_acceleration", 0.0, &ctx).clamp(0.0, 127.0) as u8;
-            let foil = crate::enchanting::has_any(&self.life.items, &thrown)
-                || component(&thrown, "minecraft:enchantment_glint_override")
-                    .and_then(Nbt::as_i64)
-                    .is_some_and(|v| v != 0);
             p.set_meta(11, Meta::Byte(p.loyalty as i8));
-            p.set_meta(12, Meta::Bool(foil));
+            p.set_meta(12, Meta::Bool(crate::mobs::aquatic::trident::glints(&self.life.items, &thrown)));
             self.shoot_from_player(&mut p, self.pitch, self.yaw, 0.0, 2.5, 1.0);
             let at = p.pos;
             self.proj_spawn(p, &thrown);
@@ -668,6 +687,14 @@ impl Server {
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
+        self.proj_player.spin_slot = slot;
+        crate::mobs::surface::parrot::remove_from_shoulders(self);
+        // From the ground, both sides first lift the player: its next movement packet then tells
+        // the impulse alone, and leaves a ground already left (no jump counted).
+        if self.on_ground {
+            self.pos[1] += self.player_carried([0.0, f64::from(1.199_999_9_f32), 0.0])[1];
+            self.on_ground = false;
+        }
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);
         true
@@ -704,28 +731,74 @@ impl Server {
         }
     }
 
-    /// Spin attack: the first mob touched takes the player's full melee hit (base damage of the
-    /// impulse, its trident as the weapon: type, charge, enchantments, after-hit effects); the
-    /// attack stops at the first hit, against a wall with nobody touched, or after 20 ticks.
+    /// What the obstacles leave of a movement `d` of the player from where it stands.
+    fn player_carried(&self, d: [f64; 3]) -> [f64; 3] {
+        let world = self.world_for_room(self.room_for_player());
+        rc_physics::collide::resolve(&world, &self.player_aabb(), d, self.on_ground, 0.6)
+    }
+
+    /// The zone the spinning player sweeps this tick: from where it stands, carried by its
+    /// velocity up to the obstacles. The game's server slows the impulse down by itself, at the
+    /// rate of the player's client: that velocity is the last movement received.
+    fn spin_swept_box(&self) -> rc_physics::Aabb {
+        let b = self.player_aabb();
+        let d = self.player_carried(self.proj_player.known_move);
+        b.union(&b.offset(d[0], d[1], d[2]))
+    }
+
+    /// A living entity of the player's world in `area`: a mob (dying ones too), an armor stand or
+    /// a mannequin, another player.
+    fn spin_target(&self, area: &rc_physics::Aabb) -> Option<i32> {
+        use crate::decoration::DKind;
+        let mob = self.mobs.list.iter().find(|m| !m.removed && m.touches(area)).map(|m| m.id);
+        mob.or_else(|| {
+            let living = |k: DKind| matches!(k, DKind::Stand | DKind::Mannequin);
+            self.deco_touching(area, false).into_iter().find(|d| living(d.1)).map(|d| d.0)
+        })
+        .or_else(|| {
+            self.lan_others_here()
+                .find(|c| !c.vit.dead && c.game_mode != 3 && crate::mobs::guest_box(c).intersects(area))
+                .map(|c| c.player_id)
+        })
+    }
+
+    /// Inventory slot of the stack a landed hit wears: during a spin attack the trident that
+    /// launched it, in the slot it was released from or where it was moved since (`None`: no longer
+    /// carried); otherwise the main hand.
+    pub(crate) fn hit_wear_slot(&self) -> Option<usize> {
+        let spinning = self.proj_player.spin_item.as_ref().filter(|_| self.proj_player.spin > 0);
+        let Some(item) = spinning else { return Some(self.hand_slot(0)) };
+        let from = self.proj_player.spin_slot;
+        if self.slots[from].as_ref().is_some_and(|s| s.id == item.id) {
+            return Some(from);
+        }
+        self.slots.iter().position(|s| s.as_ref() == Some(item))
+    }
+
+    /// Spin attack: the first living entity in the zone swept this tick takes the player's full
+    /// melee hit (base damage of the impulse, its trident as the weapon: type, charge,
+    /// enchantments, after-hit effects); the attack stops at the first hit, against a wall with
+    /// nobody touched, or after 20 ticks.
     pub(crate) fn spin_attack_tick(&mut self) {
         if self.proj_player.spin <= 0 {
             return;
         }
-        let b = self.player_aabb();
-        let hit = self.mobs.list.iter().find(|m| m.alive() && m.touches(&b)).map(|m| m.id);
-        if let Some(id) = hit {
-            if let Some(i) = self.mob_index(id)
-                && let Some(mut m) = self.mobs.list.take(i)
-            {
-                self.player_attack_mob(&mut m);
-                self.mobs.list.put(i, m);
+        let area = self.spin_swept_box();
+        if let Some(id) = self.spin_target(&area) {
+            if let Some(i) = self.mob_index(id) {
+                if let Some(mut m) = self.mobs.list.take(i) {
+                    self.player_attack_mob(&mut m);
+                    self.mobs.list.put(i, m);
+                }
+            } else if !self.deco_attacked(id) {
+                self.player_attack(id); // another player, within the rules of a hit between players
             }
             self.proj_player.spin = 0;
             self.mobs.player_vel = self.mobs.player_vel.map(|v| v * -0.2);
-        } else if self.proj_player.horizontal_collision && !self.spin_box_holds_an_entity(&b) {
+        } else if self.proj_player.horizontal_collision && !self.spin_box_holds_an_entity(&area) {
             // Against a wall (as the client reports it) with nothing at all touched: the spin
-            // ends. Any entity in the box (a ground item, a stuck arrow, a frame, a dying mob)
-            // keeps it going, as in the game.
+            // ends. Any entity in the zone (a ground item, a stuck arrow, a frame) keeps it going,
+            // as in the game.
             self.proj_player.spin = 0;
         } else {
             self.proj_player.spin -= 1;
@@ -737,7 +810,7 @@ impl Server {
     }
 
     /// True when an entity other than the spinning player, of any family and not a spectator,
-    /// touches `area`: mobs (dying ones too), ground items, orbs, projectiles, falling blocks,
+    /// touches `area`: mobs, ground items, orbs, projectiles, falling blocks,
     /// minecarts and boats, decorations, the other players.
     fn spin_box_holds_an_entity(&self, area: &rc_physics::Aabb) -> bool {
         // The count below includes the player itself whenever it is not a spectator.
@@ -873,16 +946,17 @@ impl Server {
 
     /// Slot carrying a usable glider (not about to break).
     fn glider_slot(&self) -> Option<usize> {
-        (5..9).find(|&i| {
-            self.slots[i].as_ref().is_some_and(|s| {
-                (component(s, "minecraft:glider").is_some()
-                    || self.life.items.default_component(s, "minecraft:glider").is_some())
-                    && !self.next_damage_breaks(s)
-            })
-        })
+        // Presence only, nothing built: read at every tick of a flight.
+        let glider = |s: &Stack| {
+            component(s, "minecraft:glider").is_some()
+                || component(s, "!minecraft:glider").is_none()
+                    && !self.life.items.defaults(&s.id)["minecraft:glider"].is_null()
+        };
+        (5..9).find(|&i| self.slots[i].as_ref().is_some_and(|s| glider(s) && !self.next_damage_breaks(s)))
     }
 
-    /// Gliding: glider wear every 20 ticks, end on the ground.
+    /// Gliding: vibration at the 10th tick of the flight and every 10 ticks, glider wear at the
+    /// 20th and every 20 ticks, end on the ground.
     pub(crate) fn fall_flying_tick(&mut self) {
         if !self.proj_player.fall_flying {
             return;
@@ -896,7 +970,7 @@ impl Server {
             return;
         }
         self.proj_player.fall_fly_ticks += 1;
-        let t = self.proj_player.fall_fly_ticks + 1;
+        let t = self.proj_player.fall_fly_ticks;
         if t % 10 == 0 {
             if (t / 10) % 2 == 0 {
                 self.hurt_item(slot, 1);

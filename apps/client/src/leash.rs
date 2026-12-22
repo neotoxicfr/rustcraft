@@ -18,6 +18,7 @@ pub struct Vertex {
 }
 
 /// A rope: start, end (world), sag.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rope {
     pub start: [f64; 3],
     pub end: [f64; 3],
@@ -162,8 +163,14 @@ fn pitch_rot(v: [f64; 3], a: f64) -> [f64; 3] {
     [v[0], v[1] * c + v[2] * s, v[2] * c - v[1] * s]
 }
 
-/// Ropes between the held entity and its holder.
-pub fn ropes(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> Vec<Rope> {
+/// Ropes between the held entity and its holder: one, or the four corners of a square.
+pub fn ropes(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> impl Iterator<Item = Rope> + use<> {
+    let (corners, n) = rope_ends(held, holder, holder_id, ctx);
+    corners.into_iter().take(n)
+}
+
+/// Ropes of [`ropes`] (the first ones of the array) and their count.
+fn rope_ends(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> ([Rope; 4], usize) {
     let pt = ctx.pt;
     let p = held.render_pos(pt);
     let (w, h, eye) = size(held, ctx.table);
@@ -176,12 +183,12 @@ pub fn ropes(held: &Entity, holder: &Entity, holder_id: i32, ctx: &Ctx<'_>) -> V
         let hbody = f64::from(rot_lerp(pt, holder.body_o, holder.body));
         let from = square(sq, w, h);
         let to = square([-0.03125, 0.4375, 0.46875, 0.03125], hw, hh);
-        return (0..4)
-            .map(|i| Rope { start: add(p, yaw_rot(from[i], body)), end: add(hp, yaw_rot(to[i], hbody)), sag: false })
-            .collect();
+        let corner =
+            |i| Rope { start: add(p, yaw_rot(from[i], body)), end: add(hp, yaw_rot(to[i], hbody)), sag: false };
+        return (std::array::from_fn(corner), 4);
     }
     let start = add(p, yaw_rot(attach(held, w, h, eye), body));
-    vec![Rope { start, end: grip(holder, ctx, holder_id), sag: true }]
+    ([Rope { start, end: grip(holder, ctx, holder_id), sag: true }; 4], 1)
 }
 
 /// Step of a rope.
@@ -367,6 +374,28 @@ mod tests {
         assert_ne!(grip(&me, &ctx, 7), l);
         ctx.first_person = true;
         assert_ne!(grip(&me, &ctx, 8), l);
+    }
+
+    /// One sagging rope to an ordinary holder; four straight ones, corner to corner in the same
+    /// order at both ends, from a mount to a happy ghast.
+    #[test]
+    fn one_rope_or_the_four_of_a_square() {
+        let at = |kind: &str, x: f64| {
+            let mut e = crate::debug_render::tests::test_entity(kind);
+            (e.pos, e.pos_o) = ([x, 64.0, 0.0], [x, 64.0, 0.0]);
+            e
+        };
+        let table = [[1.0, 2.0, 1.5, 0.0]];
+        let ctx = Ctx { pt: 1.0, table: &table, local: 7, local_left: false, first_person: false };
+        let single: Vec<Rope> = ropes(&at("horse", 0.0), &at("leash_knot", 3.0), 9, &ctx).collect();
+        assert_eq!(single.iter().map(|r| r.sag).collect::<Vec<_>>(), [true]);
+        let four: Vec<Rope> = ropes(&at("horse", 0.0), &at("happy_ghast", 3.0), 9, &ctx).collect();
+        let (from, to) =
+            (square([0.04, 0.52, 0.23, 0.87], 1.0, 2.0), square([-0.03125, 0.4375, 0.46875, 0.03125], 1.0, 2.0));
+        let want: Vec<Rope> = (0..4)
+            .map(|i| Rope { start: add([0.0, 64.0, 0.0], from[i]), end: add([3.0, 64.0, 0.0], to[i]), sag: false })
+            .collect();
+        assert_eq!(four, want);
     }
 
     #[test]

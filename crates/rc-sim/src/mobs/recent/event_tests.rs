@@ -201,11 +201,15 @@ fn mob_motion_events() {
     // Damage then death.
     let i = p.s.mob_index(pig).expect("pig");
     let mut m = p.s.mobs.list.take(i).expect("pig");
+    p.s.mobs.rec.vib.log.clear();
     p.s.mob_hurt(&mut m, "minecraft:generic", 1.0, None, None);
+    let damage = evs(&p, "entity_damage");
+    assert_eq!(damage.len(), 1, "non-lethal damage without event: {damage:?}");
+    assert_eq!(damage[0].1, Some(Src::Living(Ent::Mob(pig))));
+    assert!(evs(&p, "entity_die").is_empty(), "the pig survives the first hit");
     m.damage_cooldown = 0;
     p.s.mob_hurt(&mut m, "minecraft:generic", 100.0, None, None);
     p.s.mobs.list.put(i, m);
-    assert!(!evs(&p, "entity_damage").is_empty(), "damage without event");
     assert_eq!(evs(&p, "entity_die").len(), 1, "death without event");
     cleanup(p, dir);
 }

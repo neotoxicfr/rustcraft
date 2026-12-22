@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hashbrown::HashSet;
 use rc_audio::{AudioEngine, Category, JavaRandom, SoundTable};
 
 struct Counting;
@@ -57,6 +58,9 @@ const MIX: [&str; 12] = [
     "entity.generic.eat",
 ];
 
+/// Ticks of a measured round, 3 launches each.
+const TICKS: u32 = 2000;
+
 fn main() {
     let install = rc_data::locate("26.3").expect("installation 26.3");
     let index = install.asset_index();
@@ -101,31 +105,39 @@ fn main() {
         );
     }
 
-    // 2. Full launch, warm cache.
+    // 2. Full launch, warm cache: launch `n` of a round plays event `n % 12` with seed `n`. Every
+    // file these seeds draw is launched once, then awaited to its end: a sound only starts once
+    // decoded, so none of the measured launches waits for a load.
+    let event = |n: u32| MIX[(n % MIX.len() as u32) as usize];
+    let mut files = HashSet::new();
+    let first_draws: Vec<u32> = (0..3 * TICKS)
+        .filter(|&n| {
+            table.pick_fast(event(n), &mut JavaRandom::new(i64::from(n))).is_some_and(|p| files.insert(p.file))
+        })
+        .collect();
     let (mut e, mut m) = AudioEngine::headless(assets.clone(), table, 48_000);
     let mut out = vec![0.0f32; 2 * 480];
-    for _ in 0..3 {
-        for ev in MIX {
-            e.play(ev, Category::Neutral, Some([1.0, 64.0, 1.0]), 1.0, 1.0, None);
-        }
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_millis(1500) {
-            m.process(&mut out);
-            e.tick();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+    let warming: Vec<_> = first_draws
+        .iter()
+        .filter_map(|&n| e.play(event(n), Category::Neutral, Some([1.0, 64.0, 1.0]), 1.0, 1.0, Some(i64::from(n))))
+        .collect();
+    while warming.iter().any(|&h| e.is_playing(h)) {
+        m.process(&mut out);
+        e.tick();
+        std::thread::sleep(Duration::from_millis(1));
     }
     println!("cache: {} sounds, {:.1} MB", e.cache_len(), e.cache_bytes() as f64 / 1e6);
     let ids = rc_audio::sound_ids_enabled();
     for round in 0..3 {
         let (mut plays, mut started, mut allocated, mut spent) = (0u64, 0u64, 0u64, Duration::ZERO);
-        for tick in 0..2000u32 {
+        for tick in 0..TICKS {
             let a0 = allocs();
             let t = Instant::now();
             for k in 0..3u32 {
-                let ev = MIX[((tick * 3 + k) % MIX.len() as u32) as usize];
+                let n = tick * 3 + k;
                 let pos = [f64::from(k) * 2.0, 64.0, f64::from(tick % 16)];
-                started += u64::from(e.play(ev, Category::Neutral, Some(pos), 1.0, 1.0, Some(i64::from(tick * 3 + k))).is_some());
+                started +=
+                    u64::from(e.play(event(n), Category::Neutral, Some(pos), 1.0, 1.0, Some(i64::from(n))).is_some());
                 plays += 1;
             }
             spent += t.elapsed();

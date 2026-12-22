@@ -149,8 +149,8 @@ impl XMem {
 /// Own sensors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XSn {
-    /// Nearby entities, then the first attackable (neither creative nor
-    /// spectator).
+    /// Nearby entities, then the first the breeze may attack (survival or adventure player,
+    /// iron golem) and sees.
     BreezeAttack,
     /// Nearby entities, then the closest targetable player, failing that
     /// another targetable entity.
@@ -174,7 +174,7 @@ pub enum Hook {
     Slide,
 }
 
-/// Target search of `StartAttacking`.
+/// Where the behavior that acquires an attack target looks for one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Find {
     /// Creaking: active, closest visible attackable player.
@@ -235,14 +235,14 @@ pub enum XBk {
     // Warden.
     WardenLook,
     Emerging,
-    ForceUnmount,
+    LeaveVehicle,
     Digging,
     DigCooldown,
-    SetRoarTarget,
-    TryToSniff,
+    PickRoarTarget,
+    StartSniff,
     Roar,
     Sniffing,
-    SonicBoom,
+    SonicBlast,
     GoToDisturbance,
 }
 
@@ -256,12 +256,12 @@ impl XBk {
             XBk::TemptEye { .. } => Ctl::Timed(60, 60),
             XBk::BreezeShoot => Ctl::Timed(20, 20),
             XBk::BreezeJump => Ctl::Timed(200, 200),
-            XBk::BreezeStuck | XBk::BreezeSlide | XBk::ForceUnmount => Ctl::Timed(60, 60),
+            XBk::BreezeStuck | XBk::BreezeSlide | XBk::LeaveVehicle => Ctl::Timed(60, 60),
             XBk::Emerging => Ctl::Timed(super::warden::EMERGE_DURATION, super::warden::EMERGE_DURATION),
             XBk::Digging => Ctl::Timed(super::warden::DIGGING_DURATION, super::warden::DIGGING_DURATION),
             XBk::Roar => Ctl::Timed(super::warden::ROAR_DURATION, super::warden::ROAR_DURATION),
             XBk::Sniffing => Ctl::Timed(super::warden::SNIFFING_DURATION, super::warden::SNIFFING_DURATION),
-            XBk::SonicBoom => Ctl::Timed(super::warden::SONIC_DURATION, super::warden::SONIC_DURATION),
+            XBk::SonicBlast => Ctl::Timed(super::warden::SONIC_DURATION, super::warden::SONIC_DURATION),
             _ => Ctl::OneShot,
         }
     }
@@ -323,11 +323,11 @@ impl XBk {
                 (K::Attack, Absent),
             ],
             XBk::Emerging => &[(KX(IsEmerging), Present), (K::Walk, Absent), (K::Look, Registered)],
-            XBk::ForceUnmount => &[],
+            XBk::LeaveVehicle => &[],
             XBk::Digging => &[(K::Attack, Absent), (K::Walk, Absent)],
             XBk::DigCooldown => &[(KX(DigCooldown), Registered)],
-            XBk::SetRoarTarget => &[(KX(RoarTarget), Absent), (K::Attack, Absent), (K::CantReach, Registered)],
-            XBk::TryToSniff => &[
+            XBk::PickRoarTarget => &[(KX(RoarTarget), Absent), (K::Attack, Absent), (K::CantReach, Registered)],
+            XBk::StartSniff => &[
                 (KX(IsSniffing), Registered),
                 (K::Walk, Registered),
                 (KX(SniffCooldown), Absent),
@@ -349,7 +349,7 @@ impl XBk {
                 (KX(Disturbance), Registered),
                 (KX(SniffCooldown), Registered),
             ],
-            XBk::SonicBoom => &[
+            XBk::SonicBlast => &[
                 (K::Attack, Present),
                 (KX(SonicCooldown), Absent),
                 (KX(SonicSoundCooldown), Registered),
@@ -400,19 +400,12 @@ impl Server {
         }
         // The two other sensors inherit from the nearby-entities sensor (list recomputed).
         self.bz_sense(m, b, Sn::Living);
-        let list: Vec<Ent> = b.mem.living.v.clone().unwrap_or_default();
+        let list = b.mem.living.v.as_deref().unwrap_or_default();
         match x {
             XSn::BreezeAttack => {
-                let mut found = None;
-                for e in list {
-                    if e == Ent::Player && matches!(self.game_mode, 1 | 3) {
-                        continue;
-                    }
-                    if self.bz_brain_attackable(m, b, e) {
-                        found = Some(e);
-                        break;
-                    }
-                }
+                // The breeze's own rule comes first: a pig nearer than the player must not take
+                // the player's place in the memory.
+                let found = list.iter().copied().find(|&e| can_attack(self, m, e) && self.bz_brain_attackable(m, b, e));
                 b.mem.attackable.set_opt(found);
             }
             XSn::WardenEntity => {
@@ -468,8 +461,10 @@ impl Server {
                             !(target == Ent::Player && b.mem.attackable_player.get() == Some(Ent::Player))
                         }
                         Stop::BreezeForgot => {
-                            // Counter specific to the
-                            // behavior, reset to 100 on each positive test.
+                            // Counter of the behavior itself, reset to 100 on each positive test
+                            // whoever the target is. As in the game it starts at 0 and carries
+                            // over from one target to the next: a first target already out of
+                            // sight at the first test is dropped at once.
                             if self.bz_brain_attackable(m, b, target) {
                                 *positives = 100;
                                 false
@@ -523,8 +518,8 @@ impl Server {
                 }
                 true
             }
-            XBk::SetRoarTarget => super::warden::set_roar_target(self, m, b),
-            XBk::TryToSniff => super::warden::try_to_sniff(self, m, b),
+            XBk::PickRoarTarget => super::warden::set_roar_target(self, m, b),
+            XBk::StartSniff => super::warden::try_to_sniff(self, m, b),
             XBk::GoToDisturbance => {
                 let Some(loc) = b.mem.x.disturbance.get() else { return false };
                 let bp = m.block_pos();
@@ -578,9 +573,9 @@ impl Server {
             XBk::BreezeJump => super::breeze::jump_can_run(self, m, b),
             XBk::BreezeStuck => m.mount.vehicle.is_some() || m.in_water || super::has_effect(m, "minecraft:levitation"),
             XBk::BreezeSlide => m.on_ground && !m.in_water && super::super::brainy::pose(m) == super::POSE_STANDING,
-            XBk::ForceUnmount => m.mount.vehicle.is_some(),
+            XBk::LeaveVehicle => m.mount.vehicle.is_some(),
             XBk::Digging => m.on_ground || m.in_water || m.lava_height > 0.0,
-            XBk::SonicBoom => b
+            XBk::SonicBlast => b
                 .mem
                 .attack
                 .get()
@@ -604,12 +599,12 @@ impl Server {
             XBk::BreezeJump => super::breeze::jump_start(self, m, b),
             XBk::BreezeStuck => b.mem.x.shoot.set_exp((), 60),
             XBk::BreezeSlide => super::breeze::slide_start(self, m, b),
-            XBk::ForceUnmount => self.x_unride(m),
+            XBk::LeaveVehicle => self.x_unride(m),
             XBk::Emerging => super::warden::emerging_start(self, m),
             XBk::Digging => super::warden::digging_start(self, m, b, t, end),
             XBk::Roar => super::warden::roar_start(self, m, b),
             XBk::Sniffing => super::warden::sniffing_start(self, m),
-            XBk::SonicBoom => super::warden::sonic_start(self, m, b),
+            XBk::SonicBlast => super::warden::sonic_start(self, m, b),
             _ => {}
         }
     }
@@ -622,7 +617,7 @@ impl Server {
             XBk::BreezeShoot => b.mem.attack.has() && b.mem.x.shoot.has(),
             XBk::BreezeJump => super::super::brainy::pose(m) != super::POSE_STANDING && !b.mem.x.jump_cooldown.has(),
             XBk::Digging => !m.removed,
-            XBk::Emerging | XBk::Roar | XBk::Sniffing | XBk::SonicBoom => true,
+            XBk::Emerging | XBk::Roar | XBk::Sniffing | XBk::SonicBlast => true,
             _ => false,
         }
     }
@@ -645,7 +640,7 @@ impl Server {
             XBk::BreezeShoot => super::breeze::shoot_tick(self, m, b),
             XBk::BreezeJump => super::breeze::jump_tick(self, m, b),
             XBk::Roar => super::warden::roar_tick(self, m, b),
-            XBk::SonicBoom => super::warden::sonic_tick(self, m, b),
+            XBk::SonicBlast => super::warden::sonic_tick(self, m, b),
             _ => {}
         }
     }
@@ -681,7 +676,7 @@ impl Server {
             }
             XBk::Roar => super::warden::roar_stop(self, m, b),
             XBk::Sniffing => super::warden::sniffing_stop(self, m, b),
-            XBk::SonicBoom => b.mem.x.sonic_cooldown.set_exp((), 40),
+            XBk::SonicBlast => b.mem.x.sonic_cooldown.set_exp((), 40),
             _ => {}
         }
     }
@@ -693,5 +688,44 @@ impl Server {
         let Some(mut v) = self.mobs.list.take(i) else { return };
         self.mob_dismount_from(m, &mut v);
         self.mobs.list.put(i, v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// A pig two blocks from a breeze and the player six blocks away: the breeze's sensor keeps the
+    /// player, then the iron golem that comes nearer; in creative, with the pig alone, nobody.
+    /// Fails on the code before (the sensor kept the pig, which the breeze then refuses to attack:
+    /// it left the player alone as long as the pig stood nearer).
+    #[test]
+    fn a_breeze_looks_past_an_animal_nearer_than_the_player() {
+        let (mut p, dir) = open("breeze-target");
+        p.s.pos = [6.5, -60.0, 0.5];
+        let mut breeze = p.s.new_mob(Kind::Breeze, [0.5, -60.0, 0.5], 0.0);
+        let mut brain = breeze.bm.brain.take().expect("the breeze's brain");
+        p.s.mobs.pig.sensor_range = breeze.follow_range();
+        let spawn = |p: &mut crate::blocks::probe::Probe, kind, pos| {
+            let m = p.s.new_mob(kind, pos, 0.0);
+            let id = m.id;
+            p.s.add_mob(m);
+            Ent::Mob(id)
+        };
+        let pig = spawn(&mut p, Kind::Pig, [0.5, -60.0, 2.5]);
+        let mut sensed = |p: &mut crate::blocks::probe::Probe| {
+            breeze.sight.clear();
+            p.s.x_sense(&mut breeze, &mut brain, XSn::BreezeAttack);
+            assert_eq!(brain.mem.living.v.as_ref().map(|l| l[0]), Some(pig), "the pig is the nearest");
+            brain.mem.attackable.get()
+        };
+        assert_eq!(sensed(&mut p), Some(Ent::Player));
+        p.s.game_mode = 1;
+        assert_eq!(sensed(&mut p), None, "a creative player");
+        p.s.game_mode = 0;
+        let golem = spawn(&mut p, Kind::IronGolem, [0.5, -60.0, -3.5]);
+        assert_eq!(sensed(&mut p), Some(golem), "nearer than the player");
+        finish(p, dir);
     }
 }

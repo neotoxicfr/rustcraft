@@ -156,7 +156,7 @@ impl Server {
     }
 
     /// New fluid computed at `p` for fluid `kind`.
-    fn new_liquid(&self, kind: u8, p: P, s: u32) -> Fluid {
+    fn next_fluid_at(&self, kind: u8, p: P, s: u32) -> Fluid {
         let mut highest = 0u8;
         let mut sources = 0;
         for d in Dir::HORIZONTAL {
@@ -187,7 +187,7 @@ impl Server {
         if amount <= 0 { Fluid::EMPTY } else { Fluid { kind, source: false, amount: amount as u8, falling: false } }
     }
 
-    fn can_be_replaced_with(&self, existing: Fluid, p: P, other_kind: u8, dir: Dir) -> bool {
+    fn yields_to(&self, existing: Fluid, p: P, other_kind: u8, dir: Dir) -> bool {
         match existing.kind {
             0 => true,
             1 => dir == Dir::Down && other_kind != 1,
@@ -201,7 +201,7 @@ impl Server {
         let (mut bs, mut fs) = (s, f);
         if !f.source {
             let cur = self.get(p);
-            let nf = self.new_liquid(f.kind, p, cur);
+            let nf = self.next_fluid_at(f.kind, p, cur);
             let mut delay = self.fluid_delay(f.kind);
             if f.kind == 2
                 && !nf.is_empty()
@@ -234,10 +234,10 @@ impl Server {
         let bs = self.get(bp);
         let bf = self.fluid_of(bs);
         if self.maybe_pass(f.kind, s, Dir::Down, bs, bf) {
-            let nb = self.new_liquid(f.kind, bp, bs);
+            let nb = self.next_fluid_at(f.kind, bp, bs);
             let nt = nb.type_id();
-            if self.can_be_replaced_with(bf, bp, nb.kind, Dir::Down) && self.can_hold_specific(bs, nt) {
-                self.spread_to(f.kind, bp, bs, Dir::Down, nb);
+            if self.yields_to(bf, bp, nb.kind, Dir::Down) && self.can_hold_specific(bs, nt) {
+                self.flow_into(f.kind, bp, bs, Dir::Down, nb);
                 if self.source_neighbors(f.kind, p) >= 3 {
                     self.spread_sides(p, f, s);
                 }
@@ -261,27 +261,27 @@ impl Server {
         if n <= 0 {
             return;
         }
-        let spreads = self.get_spread(f.kind, p, s);
+        let spreads = self.side_flows(f.kind, p, s);
         // Order of the game's directions: north, south, west, east.
         for d in [Dir::North, Dir::South, Dir::West, Dir::East] {
             if let Some(nf) = spreads.iter().find(|e| e.0 == d).map(|e| e.1) {
                 let np = rel(p, d);
                 let ns = self.get(np);
-                self.spread_to(f.kind, np, ns, d, nf);
+                self.flow_into(f.kind, np, ns, d, nf);
             }
         }
     }
 
-    fn get_spread(&self, kind: u8, p: P, s: u32) -> Vec<(Dir, Fluid)> {
+    fn side_flows(&self, kind: u8, p: P, s: u32) -> Vec<(Dir, Fluid)> {
         let mut lowest = 1000;
         let mut result: Vec<(Dir, Fluid)> = Vec::new();
-        let mut ctx = SpreadContext { origin: p, states: HashMap::new(), holes: HashMap::new() };
+        let mut ctx = SideFlowCache { origin: p, states: HashMap::new(), holes: HashMap::new() };
         for d in Dir::HORIZONTAL {
             let tp = rel(p, d);
             let ts = self.get(tp);
             let tf = self.fluid_of(ts);
             if self.maybe_pass(kind, s, d, ts, tf) {
-                let nf = self.new_liquid(kind, tp, ts);
+                let nf = self.next_fluid_at(kind, tp, ts);
                 if self.can_hold_specific(ts, nf.type_id()) {
                     let distance = if self.ctx_hole(&mut ctx, kind, tp) {
                         0
@@ -292,7 +292,7 @@ impl Server {
                         result.clear();
                     }
                     if distance <= lowest {
-                        if self.can_be_replaced_with(tf, tp, nf.kind, d) {
+                        if self.yields_to(tf, tp, nf.kind, d) {
                             result.retain(|e| e.0 != d);
                             result.push((d, nf));
                         }
@@ -304,12 +304,12 @@ impl Server {
         result
     }
 
-    fn ctx_state(&self, ctx: &mut SpreadContext, q: P) -> u32 {
+    fn ctx_state(&self, ctx: &mut SideFlowCache, q: P) -> u32 {
         let k = ctx.key(q);
         *ctx.states.entry(k).or_insert_with(|| self.get(q))
     }
 
-    fn ctx_hole(&self, ctx: &mut SpreadContext, kind: u8, q: P) -> bool {
+    fn ctx_hole(&self, ctx: &mut SideFlowCache, kind: u8, q: P) -> bool {
         let k = ctx.key(q);
         if let Some(&h) = ctx.holes.get(&k) {
             return h;
@@ -320,7 +320,7 @@ impl Server {
         h
     }
 
-    fn slope(&self, ctx: &mut SpreadContext, kind: u8, p: P, pass: i32, from: Dir, s: u32) -> i32 {
+    fn slope(&self, ctx: &mut SideFlowCache, kind: u8, p: P, pass: i32, from: Dir, s: u32) -> i32 {
         let mut lowest = 1000;
         for d in Dir::HORIZONTAL {
             if d == from {
@@ -342,7 +342,7 @@ impl Server {
         lowest
     }
 
-    fn spread_to(&mut self, kind: u8, p: P, s: u32, dir: Dir, target: Fluid) {
+    fn flow_into(&mut self, kind: u8, p: P, s: u32, dir: Dir, target: Fluid) {
         if kind == 2 && dir == Dir::Down && self.fluid_of(s).kind == 1 {
             if self.view().kind(s) == Kind::Water {
                 let stone = self.view().default_state(self.bs.t.id.stone);
@@ -377,7 +377,7 @@ impl Server {
     // --- Liquid blocks. ---
 
     /// Water-lava meeting (in the lava block); false if the lava was transformed.
-    fn should_spread_liquid(&mut self, s: u32, p: P) -> bool {
+    fn settle_lava_contact(&mut self, s: u32, p: P) -> bool {
         if self.view().kind(s) != Kind::Lava {
             return true;
         }
@@ -405,7 +405,7 @@ impl Server {
     /// Liquid block placed (or warned by a neighbour, same reaction): its fluid tick, then the
     /// bubble column a full source water over soul sand or magma plans.
     pub(crate) fn liquid_on_place(&mut self, s: u32, p: P) {
-        if self.should_spread_liquid(s, p) {
+        if self.settle_lava_contact(s, p) {
             let f = self.fluid_of(s);
             let delay = self.fluid_delay(f.kind);
             self.schedule_fluid_tick(p, f.type_id(), delay);
@@ -512,13 +512,13 @@ impl Server {
     }
 }
 
-struct SpreadContext {
+struct SideFlowCache {
     origin: P,
     states: HashMap<i16, u32>,
     holes: HashMap<i16, bool>,
 }
 
-impl SpreadContext {
+impl SideFlowCache {
     fn key(&self, q: P) -> i16 {
         let rx = q[0] - self.origin[0];
         let rz = q[2] - self.origin[2];

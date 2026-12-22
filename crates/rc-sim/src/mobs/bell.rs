@@ -19,7 +19,8 @@ pub struct Bell {
     nearby: Option<Vec<Ent>>,
 }
 
-/// Block centre within `d`.
+/// Block centre strictly closer than `d` (the game's test is exclusive: a subject exactly `d`
+/// away is out of range).
 fn near(b: [i32; 3], p: [f64; 3], d: f64) -> bool {
     let c = b.map(|v| f64::from(v) + 0.5);
     (0..3).map(|i| (c[i] - p[i]) * (c[i] - p[i])).sum::<f64>() < d * d

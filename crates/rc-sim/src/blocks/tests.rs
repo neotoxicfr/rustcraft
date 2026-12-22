@@ -89,10 +89,10 @@ fn probe(tag: &str) -> Option<(probe::Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = crate::tests::fresh_copy(&world, tag);
     let p = probe::Probe::open(&dir, std::sync::Arc::new(data));
-    if p.s.get([4000, -61, 4000]) == p.s.get([4000, 400, 4000]) {
-        // Area absent from the copy.
-        return None;
-    }
+    // Area absent from the copy: skipped, but a failure under `RUSTCRAFT_OPT_REQUIRE=1` (the copy
+    // is erased at the end of the test's thread either way).
+    let present = p.s.get([4000, -61, 4000]) != p.s.get([4000, 400, 4000]);
+    rc_testdata::need(present.then_some(()), "test area 4000..4031 in the test world")?;
     Some((p, dir))
 }
 
@@ -195,4 +195,45 @@ fn placement_two_block_and_connections() {
     assert_eq!(probe::state_string(s, s.get([4005, -59, 4004])), "minecraft:air");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The gaze order reads the game's tabulated sine: facing exactly along an axis (yaw -90) or
+/// halfway between two (yaw 45), the C library's sine and cosine break the tie between the
+/// horizontal axes the other way, and a piston or an observer is placed facing another side.
+#[test]
+fn gaze_order_reads_the_game_sine_table() {
+    const RAD: f32 = (std::f64::consts::PI / 180.0) as f32;
+    let cases = [
+        (-90.0, -40.0, [Dir::East, Dir::Up, Dir::South, Dir::North, Dir::Down, Dir::West]),
+        (45.0, -90.0, [Dir::Up, Dir::West, Dir::South, Dir::North, Dir::East, Dir::Down]),
+    ];
+    for (yaw, pitch, expected) in cases {
+        let (p, y): (f32, f32) = (pitch * RAD, -yaw * RAD);
+        let libm = placement::order_by_trig(p.sin(), p.cos(), y.sin(), y.cos());
+        assert_ne!(libm, expected, "yaw {yaw} pitch {pitch}: the case no longer tells the two sines apart");
+        assert_eq!(placement::directions_by_gaze(yaw, pitch), expected, "yaw {yaw} pitch {pitch}");
+    }
+}
+
+/// The neighbour updates of a dust walk the game's hashed set of its position and the six around
+/// it: the stable sort by bucket gives the order of the table itself, for any position.
+#[test]
+fn wire_update_order_matches_the_hashed_set() {
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    let mut cases: Vec<P> = vec![[0, 0, 0], [-1, -1, -1], [i32::MAX, i32::MIN, 0], [29_999_999, 319, -29_999_999]];
+    for _ in 0..20_000 {
+        let r = next();
+        // Small and large coordinates, of both signs.
+        let wide = |bits: u64| (bits as i32) >> (r & 15);
+        cases.push([wide(r >> 8), wide(r >> 24) & 0x1ff, wide(r >> 40)]);
+    }
+    for p in cases {
+        assert_eq!(redstone::wire_update_order(p), redstone::wire_update_order_by_map(p), "{p:?}");
+    }
 }

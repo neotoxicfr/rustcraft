@@ -112,6 +112,8 @@ struct WalkResult {
     launch: u64,
     /// Sections per column of the walked world.
     sections: i32,
+    /// Eye the walk started from.
+    eye: [f64; 3],
 }
 
 /// What a walk is redone for: camera cell of 8 blocks, connectivity version, occlusion rules,
@@ -236,7 +238,8 @@ pub(crate) fn face_indices(faces: u32) -> Vec<u16> {
 /// Connectivity of the sections of each column, input of the visibility walk.
 type VisSnapshot = Arc<HashMap<(i32, i32), Arc<[rc_mesh::visibility::Vis]>>>;
 
-/// GPU formats of the explicit quads, chosen once at startup (same image; `docs/perf.md`).
+/// GPU formats of the explicit quads, chosen from the mesh tables at startup and again with those of
+/// each resource reload (same image; `docs/perf.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GpuFormats {
     /// `RUSTCRAFT_OPT_FLUID96`: region fluids (lava, layers 0 and 1) in 96 bytes, a
@@ -256,6 +259,13 @@ const TRANS_WORDS: usize = 27;
 const TRANS_SLOTS: usize = 1 << 16;
 
 impl GpuFormats {
+    /// Formats the tables' models and textures fit in.
+    fn of_tables(t: &rc_mesh::blocks::Tables) -> Self {
+        let f = GpuFormats::decide(t.offsets_all_compact(), t.models.texture_names.len());
+        eprintln!("[opt] GPU formats: {f:?}");
+        f
+    }
+
     fn decide(all_compact: bool, textures: usize) -> Self {
         let on = |n: &str| rc_data::env_flags::read_os(n).is_none_or(|v| v != "0");
         GpuFormats {
@@ -289,54 +299,69 @@ impl GpuFormats {
     }
 }
 
-/// Formats fixed once per launch. A read before they are set from the mesh tables fixes the
-/// environment's defaults for the whole session (a meshing task started too early would do it):
-/// the setting then reports it.
-struct FormatsOnce {
-    formats: std::sync::OnceLock<GpuFormats>,
+/// Formats fixed from one resource load to the next. A read before they are set from the mesh tables
+/// fixes the environment's defaults until the next load (a meshing task started too early would do
+/// it): the setting then reports it.
+struct FormatsInForce {
+    formats: std::sync::RwLock<Option<GpuFormats>>,
     read_before_set: std::sync::atomic::AtomicBool,
 }
 
-impl FormatsOnce {
+impl FormatsInForce {
     const fn new() -> Self {
-        FormatsOnce {
-            formats: std::sync::OnceLock::new(),
+        FormatsInForce {
+            formats: std::sync::RwLock::new(None),
             read_before_set: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
     fn read(&self) -> GpuFormats {
-        *self.formats.get_or_init(|| {
+        if let Some(f) = *self.formats.read().expect("GPU formats") {
+            return f;
+        }
+        self.get_or_init(|| {
             self.read_before_set.store(true, std::sync::atomic::Ordering::Relaxed);
             GpuFormats::decide(true, 0)
         })
     }
 
+    fn get_or_init(&self, decide: impl FnOnce() -> GpuFormats) -> GpuFormats {
+        *self.formats.write().expect("GPU formats").get_or_insert_with(decide)
+    }
+
     /// Formats in force; `Err` when a read already fixed the defaults before this setting.
     fn set(&self, decide: impl FnOnce() -> GpuFormats) -> Result<GpuFormats, GpuFormats> {
-        let f = *self.formats.get_or_init(decide);
+        let f = self.get_or_init(decide);
         if self.read_before_set.load(std::sync::atomic::Ordering::Relaxed) { Err(f) } else { Ok(f) }
+    }
+
+    /// Formats of other tables, whatever those in force.
+    fn replace(&self, f: GpuFormats) {
+        *self.formats.write().expect("GPU formats") = Some(f);
     }
 }
 
-static GPU_FORMATS: FormatsOnce = FormatsOnce::new();
+static GPU_FORMATS: FormatsInForce = FormatsInForce::new();
 
-/// Formats in force (set at startup from the mesh tables; without it, from the environment).
+/// Formats in force (set from the mesh tables of the last resource load; without it, from the
+/// environment).
 pub fn gpu_formats() -> GpuFormats {
     GPU_FORMATS.read()
 }
 
-/// Sets the formats from the mesh tables (once per launch, before the first meshing task).
+/// Sets the formats from the mesh tables (at startup, before the first meshing task).
 pub fn init_gpu_formats(t: &rc_mesh::blocks::Tables) -> GpuFormats {
-    let set = GPU_FORMATS.set(|| {
-        let f = GpuFormats::decide(t.offsets_all_compact(), t.models.texture_names.len());
-        eprintln!("[opt] GPU formats: {f:?}");
-        f
-    });
-    set.unwrap_or_else(|f| {
-        eprintln!("GPU formats read before the mesh tables were known: {f:?} kept for the session");
+    GPU_FORMATS.set(|| GpuFormats::of_tables(t)).unwrap_or_else(|f| {
+        eprintln!("GPU formats read before the mesh tables were known: {f:?} kept until the next reload");
         f
     })
+}
+
+/// Sets the formats from the mesh tables of reloaded resources: a pack with more textures or models
+/// than the compact quads can name needs the wide ones. To be called before the renderer is built
+/// again, with every mesh made until then thrown away: it carries the former formats.
+pub fn renew_gpu_formats(t: &rc_mesh::blocks::Tables) {
+    GPU_FORMATS.replace(GpuFormats::of_tables(t));
 }
 
 /// Everything the renderer is built from besides the GPU context.
@@ -551,8 +576,10 @@ pub struct Renderer {
     /// Bumped each time a frame's meshing view differs from the previous one.
     meshing_view_rev: u64,
     reached_key: Option<WalkKey>,
-    /// Sight limit of the walk in use: a frame whose fog shows farther redoes the walk on the spot.
+    /// Sight limit of the walk in use: a frame whose fog shows farther redoes the walk on the spot,
+    /// and so does one whose eye got too far from `reached_eye`, where that walk started.
     reached_sight_limit: f64,
+    reached_eye: [f64; 3],
     /// Walks launched so far, and the rank of the one in use.
     walk_launches: u64,
     applied_walk_launch: u64,
@@ -875,6 +902,7 @@ impl Renderer {
             meshing_view_rev: 0,
             reached_key: None,
             reached_sight_limit: f64::INFINITY,
+            reached_eye: [0.0; 3],
             walk_launches: 0,
             applied_walk_launch: 0,
             drawn_sections: Default::default(),
@@ -1225,13 +1253,28 @@ mod tests {
     #[test]
     fn formats_read_before_being_set_are_reported() {
         let tables = GpuFormats { fluid96: false, trans_compact: false };
-        let early = FormatsOnce::new();
+        let early = FormatsInForce::new();
         let defaults = early.read();
         assert_eq!(early.set(|| tables), Err(defaults), "early read not reported");
-        let in_order = FormatsOnce::new();
+        let in_order = FormatsInForce::new();
         assert_eq!(in_order.set(|| tables), Ok(tables));
         assert_eq!(in_order.read(), tables);
         assert_eq!(in_order.set(|| unreachable!("set twice")), Ok(tables), "second setting keeps the first");
+    }
+
+    /// Resources reloaded with more textures than 15 bits can name, or with offset models that do
+    /// not fit in a compact face: the formats in force follow, in both directions. Before, those of
+    /// the launch stayed and the translucents drew textures 32,768 places too low.
+    #[test]
+    fn formats_follow_the_reloaded_tables() {
+        let in_force = FormatsInForce::new();
+        let launch = GpuFormats::decide(true, 1_000);
+        assert_eq!(in_force.set(|| launch), Ok(launch));
+        for reloaded in [GpuFormats::decide(true, 0x8001), GpuFormats::decide(false, 1_000), launch] {
+            in_force.replace(reloaded);
+            assert_eq!(in_force.read(), reloaded);
+        }
+        assert!(!GpuFormats::decide(true, 0x8001).trans_compact && !GpuFormats::decide(false, 1_000).fluid96);
     }
 
     /// Totem and interface do not read the fade clock: their cameras do not change

@@ -112,9 +112,9 @@ mod beacon; // G5-F11: beacon
 pub(crate) mod tag_bits; // C6-M02: block tags as bits
 mod crafter; // G5-F11: crafter menu
 #[cfg(test)]
-mod tests_g5f11;
+mod tests_beacon_crafter_recipe_book;
 #[cfg(test)]
-mod tests_g1f16; // G1-F16: F3 values answered by the server
+mod tests_debug_report; // F3 values answered by the server
 #[cfg(test)]
 mod tests_g4f09; // G4-F09: turtle helmet, 1.21 effects, hurt sound, statistics
 #[cfg(test)]
@@ -193,7 +193,9 @@ pub(crate) mod test_alloc {
         REQUESTED_BYTES.with(Cell::get)
     }
 
-    fn count(bytes: usize) {
+    /// One allocation of `bytes` by the current thread (called by the allocator in place: `Counting`,
+    /// or that of `bench_kit` with the `memstats` feature).
+    pub(crate) fn count(bytes: usize) {
         let _ = ALLOCATIONS.try_with(|c| c.set(c.get() + 1));
         let _ = REQUESTED_BYTES.try_with(|c| c.set(c.get() + bytes as u64));
     }
@@ -260,9 +262,9 @@ mod tests_c6m02;
 #[cfg(test)]
 mod collision_walk_tests;
 #[cfg(test)]
-mod tests_light_m04;
+mod tests_light_update_sections;
 #[cfg(test)]
-mod tests_light_m05;
+mod tests_solo_relight_cut;
 #[cfg(test)]
 mod jar_index_tests;
 #[cfg(test)]
@@ -270,7 +272,7 @@ mod tests_w8c;
 #[cfg(test)]
 mod tests_g3f02;
 #[cfg(test)]
-mod tests_g5f10;
+mod tests_item_use;
 #[cfg(test)]
 mod tests_g3f03;
 #[cfg(test)]
@@ -280,9 +282,9 @@ mod tests_g3f11;
 #[cfg(test)]
 mod tests_g3f13;
 #[cfg(test)]
-mod tests_l9tick; // L9-TICK: pearl and fight tickets, state kept with its dimension
+mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
 #[cfg(test)]
-mod tests_l10order; // L10-ORDER: one entity walk, every kind in the order of arrival
+mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
 #[cfg(test)]
 mod bench_l10order; // L10-ORDER: server tick with 1,000 entities of five families
 #[cfg(test)]
@@ -334,13 +336,15 @@ mod bench_player_effect_data; // player effect data: sync of the particle list a
 #[cfg(test)]
 mod tests_perf_pack; // the scene bench's `perf` data pack compiles with our command parser
 #[cfg(test)]
+mod tests_test_map; // the test map's data pack builds a complete, lasting map (docs/test-map.md)
+#[cfg(test)]
 mod tests_g4f08; // G4-F08: shulker push, TNT, sulfur cube, creaking, warden, smaller mob gaps
 #[cfg(test)]
 mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, loot targets
 #[cfg(test)]
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]
-mod tests_l9combat; // L9-COMBAT: smash and wind reach, hurt trigger, stand attributes, summon, profile cache
+mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
@@ -353,6 +357,8 @@ mod registry_contents_tests; // a data pack's registry entries carry their conte
 mod block_change_order_tests; // block packets of a tick: changed blocks before block events, light after its relight
 #[cfg(test)]
 mod light_async_tests; // real loop turns with the relight on its thread: every join, the old outputs
+#[cfg(test)]
+mod dimension_height_tests; // a world and its generator at the height of the declared type, data packs included
 #[cfg(test)]
 mod other_dimension_send_tests; // `execute in`: player and server-wide packets leave, the other world's stay
 #[cfg(test)]

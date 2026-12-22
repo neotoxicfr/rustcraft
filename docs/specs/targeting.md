@@ -41,8 +41,9 @@ The targeted entity is used for the name at the crosshair (label of named mobs).
 - Both ends are first pushed outwards by 1e-7 of the length.
 - Start block = floor of the start, tested first.
 - Grid step (DDA): `t` per axis = remaining fraction up to the next face, divided
-  by |delta|; we advance on the axis with the smallest `t` (ties: z before x, then y before z
-  following the order `tX < tY ? (tX < tZ ? x : z) : (tY < tZ ? y : z)`), while one of the `t` ≤ 1.
+  by |delta|; we advance on the axis with the smallest `t` (ties: z wins over x and over y, y wins
+  over x, i.e. priority z, then y, then x, following the order
+  `tX < tY ? (tX < tZ ? x : z) : (tY < tZ ? y : z)`), while one of the `t` ≤ 1.
 - Testing a shape: empty → nothing. If the point origin + 0.001 × (end − origin) is inside the
   shape: hit "from the inside" at that point. Otherwise, for each box (offset by the block),
   entry face: for each axis whose |delta| > 1e-7, min plane (delta > 0) or max plane (delta < 0),

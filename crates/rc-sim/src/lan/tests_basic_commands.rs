@@ -1,14 +1,15 @@
-//! G3-F07: basic commands (`/difficulty` in hardcore, `/kick`, `/unpublish`, `/playsound`,
+//! Basic commands (`/difficulty` in hardcore, `/kick`, `/unpublish`, `/playsound`,
 //! `/teammsg`, `/version`), "server" source, debug world and demo mode. New world created
 //! by the generator: version data and jar required (absent: explicit failure).
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 
+use super::tests_g3f05::HOST_NAME;
 use crate::server::Server;
 
 struct T {
@@ -27,13 +28,13 @@ impl Drop for T {
 const FLOOR: i32 = 199;
 
 fn data() -> Arc<rc_data::VersionData> {
-    let data = Arc::new(rc_testdata::version_data().expect("version data missing: G3-F07 tests impossible"));
-    crate::registries::client_jar(&data).expect("client jar missing: G3-F07 tests impossible");
+    let data = Arc::new(rc_testdata::version_data().expect("version data missing: basic-command tests impossible"));
+    crate::registries::client_jar(&data).expect("client jar missing: basic-command tests impossible");
     data
 }
 
 fn world_dir(tag: &str) -> std::path::PathBuf {
-    rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g3f07-{tag}-{}", std::process::id())))
+    rc_testdata::scratch(std::env::temp_dir().join(format!("rc-basic-commands-{tag}-{}", std::process::id())))
 }
 
 fn open(tag: &str) -> T {
@@ -44,11 +45,11 @@ fn open(tag: &str) -> T {
     w.allow_commands = true;
     crate::newworld::create_world(&dir, &data, &w).expect("world creation");
     crate::tests::solo_slot();
-    let uuid = rc_client::offline_uuid("G3F07");
+    let uuid = rc_client::offline_uuid(HOST_NAME);
     let (session, peer) = rc_client::memory::session(data.clone(), uuid).expect("session");
     let opts = crate::Options {
         world: dir.clone(),
-        name: "G3F07".into(),
+        name: HOST_NAME.into(),
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
@@ -114,27 +115,35 @@ fn publish(t: &mut T) {
     t.s.lan_publish(&req).expect("opening");
 }
 
-fn join(t: &mut T, name: &str) -> Receiver<Vec<u8>> {
+/// A plugged-in guest: what it is sent, and the sender that keeps its connection open (dropped
+/// with the guest at the end of the test, which frees the channel).
+struct Guest {
+    from: Receiver<Vec<u8>>,
+    _to: Sender<Vec<u8>>,
+}
+
+fn join(t: &mut T, name: &str) -> Guest {
     let (out, from) = crossbeam_channel::unbounded();
-    let (_to, inp) = crossbeam_channel::unbounded();
+    let (to, inp) = crossbeam_channel::unbounded();
     let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
     let j = super::conn::Joined {
         name: name.into(),
         uuid: rc_client::offline_uuid(name),
         properties: Vec::new(),
+        latency: 0,
         info,
         out,
         inp,
     };
-    // Input channel kept open: otherwise the guest would be taken as gone at the first poll.
-    std::mem::forget(_to);
+    // Input channel kept open (the sender returned): otherwise the guest would be taken as gone at
+    // the first poll.
     t.s.lan_join(j);
-    from
+    Guest { from, _to: to }
 }
 
 /// A packet received by the guest contains this text (translation key encoded as is).
-fn got(from: &Receiver<Vec<u8>>, text: &str) -> bool {
-    from.try_iter().any(|p| p.windows(text.len()).any(|w| w == text.as_bytes()))
+fn got(guest: &Guest, text: &str) -> bool {
+    guest.from.try_iter().any(|p| p.windows(text.len()).any(|w| w == text.as_bytes()))
 }
 
 /// Hardcore: `/difficulty easy` succeeds (message, return 0) but the difficulty stays hard;
@@ -159,7 +168,7 @@ fn hardcore_difficulty_stays_hard() {
 #[test]
 fn kick_singleplayer_host_and_guest() {
     let mut t = open("kick");
-    assert!(!run(&mut t, "kick G3F07").0);
+    assert!(!run(&mut t, &format!("kick {HOST_NAME}")).0);
     assert!(chat_keys(&drain(&t)).contains(&"commands.kick.singleplayer.failed".to_owned()));
     publish(&mut t);
     let bob = join(&mut t, "Bob");
@@ -234,7 +243,7 @@ fn teammsg_recipients() {
     let bob = join(&mut t, "Bob");
     let carl = join(&mut t, "Carl");
     assert!(run(&mut t, "team add blue").0);
-    assert!(run(&mut t, "team join blue G3F07").0);
+    assert!(run(&mut t, &format!("team join blue {HOST_NAME}")).0);
     assert!(run(&mut t, "team join blue Bob").0);
     drain(&t);
     let _ = (got(&bob, "-"), got(&carl, "-"));
@@ -259,7 +268,9 @@ fn version_values_from_the_jar() {
     assert_eq!(keys[0], "commands.version.header");
     assert_eq!(keys[9], "commands.version.stable.yes");
     let dump = format!("{ev:?}");
-    for v in ["5023", "\"main\"", "0x309", "97.1", "121.0", "Sep 15", "2026"] {
+    // The build date shows in the machine's time zone: its calendar day is left to `date_java`,
+    // which is given an explicit offset.
+    for v in ["5023", "\"main\"", "0x309", "97.1", "121.0", "Sep ", "2026"] {
         assert!(dump.contains(v), "{v} missing: {dump}");
     }
     // Launched by the player then passed to a mob: the original output (the player) still

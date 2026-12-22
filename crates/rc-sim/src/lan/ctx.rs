@@ -71,7 +71,7 @@ pub struct PlayerCtx {
     pub player_hit: Option<(crate::mobs::mob::Ent, i32)>,
     pub player_ticks: i32,
     pub attack_ticker: i32,
-    pub last_main_hand: Option<(String, i32)>,
+    pub last_main_hand: Option<String>,
     pub player_vel: [f64; 3],
     // Player body as seen by mobs: parrots, swimming, stingers, mount, cube contact.
     pub shoulder: [Option<rc_proto::nbt::Nbt>; 2],
@@ -112,6 +112,11 @@ impl PlayerCtx {
     /// `Server::player_ready` for the installed player.
     pub(crate) fn world_loaded(&self, tick: u64) -> bool {
         self.loaded || tick >= self.joined_tick + 60
+    }
+
+    /// The mob, minecart or boat it rides.
+    pub(crate) fn vehicle_id(&self) -> Option<i32> {
+        self.ride.vehicle.or(self.pcart.vehicle)
     }
 }
 

@@ -636,6 +636,8 @@ pub struct Gate {
 pub struct Kid {
     pub node: Node,
     pub weight: i32,
+    /// Sort key of the last shuffle of a shuffled gate (kept here so a shuffle needs no buffer).
+    pub key: f64,
 }
 
 /// Placed behavior: priority, activity, execution state.
@@ -811,6 +813,8 @@ pub struct Brain {
     /// the players sensor, nearest first, by entity id (`mem.players` only names the installed
     /// one).
     pub nearby_players: Vec<i32>,
+    /// Distances of the living sensor's last pass: its capacity serves the next one.
+    sensing_buffer: Vec<(f64, Ent)>,
 }
 
 impl Brain {
@@ -834,6 +838,7 @@ impl Brain {
             acts: defs,
             act: Act::Idle,
             nearby_players: Vec::new(),
+            sensing_buffer: Vec::new(),
         }
     }
 
@@ -847,6 +852,7 @@ impl Brain {
             acts: Vec::new(),
             act: Act::Idle,
             nearby_players: Vec::new(),
+            sensing_buffer: Vec::new(),
         }
     }
 
@@ -909,7 +915,7 @@ pub fn gate(entry: &[(K, St)], shuffle: bool, run_one: bool, salt: i64, kids: Ve
         shuffle,
         run_one,
         rng: JRand::from_time(salt),
-        kids: kids.into_iter().map(|(k, w)| Kid { node: Node::new(0, Act::Core, k), weight: w }).collect(),
+        kids: kids.into_iter().map(|(k, w)| Kid { node: Node::new(0, Act::Core, k), weight: w, key: 0.0 }).collect(),
     }))
 }
 
@@ -1043,9 +1049,10 @@ impl Server {
                 self.bz_node_try_start(m, b, n, t);
             }
         }
-        let running: Vec<usize> = (0..nodes.len()).filter(|&i| nodes[i].running).collect();
-        for i in running {
-            self.bz_node_tick_or_stop(m, b, &mut nodes[i], t);
+        // Second phase over the nodes running once the first is done: a node's own tick only
+        // touches that node, so the test can be made as each one is reached.
+        for n in nodes.iter_mut().filter(|n| n.running) {
+            self.bz_node_tick_or_stop(m, b, n, t);
         }
         b.nodes = nodes;
     }
@@ -1065,16 +1072,14 @@ impl Server {
                 }
                 n.running = true;
                 if g.shuffle {
-                    // Key −U^(1/weight), stable ascending sort.
-                    let mut keyed: Vec<(f64, Kid)> = std::mem::take(&mut g.kids)
-                        .into_iter()
-                        .map(|k| {
-                            let r = g.rng.next_float();
-                            (-(f64::from(r).powf(1.0 / f64::from(k.weight))), k)
-                        })
-                        .collect();
-                    keyed.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
-                    g.kids = keyed.into_iter().map(|k| k.1).collect();
+                    // Key −U^(1/weight), drawn child by child in list order, then a stable
+                    // ascending sort of the children themselves (no buffer: the key lives in the
+                    // child).
+                    for k in g.kids.iter_mut() {
+                        let r = g.rng.next_float();
+                        k.key = -(f64::from(r).powf(1.0 / f64::from(k.weight)));
+                    }
+                    g.kids.sort_by(|a, c| a.key.partial_cmp(&c.key).unwrap_or(std::cmp::Ordering::Equal));
                 }
                 let run_one = g.run_one;
                 let mut kids = std::mem::take(&mut g.kids);
@@ -1190,22 +1195,34 @@ impl Server {
                 let r = m.follow_range();
                 let bb = m.bbox();
                 let area = rc_physics::Aabb { min: bb.min.map(|v| v - r), max: bb.max.map(|v| v + r) };
-                let mut list: Vec<(f64, Ent)> = self
-                    .mobs
-                    .list
-                    .iter()
-                    .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
-                    .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id)))
-                    .collect();
+                // The buffers of the last pass are emptied and filled again: no allocation once
+                // their capacity has grown to the size of the crowd.
+                let mut list = std::mem::take(&mut b.sensing_buffer);
+                list.extend(
+                    self.mobs
+                        .list
+                        .iter()
+                        .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
+                        .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id))),
+                );
                 if self.ent_alive(Ent::Player) && self.player_aabb().intersects(&area) {
                     list.push((dist2(m.pos(), self.pos), Ent::Player));
                 }
                 list.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
-                let ents: Vec<Ent> = list.into_iter().map(|x| x.1).collect();
-                // Empty list = memory absent; the "seen" object always exists.
-                let n = ents.len();
-                b.mem.living.set_opt((!ents.is_empty()).then(|| ents.clone()));
-                b.mem.visible.set(Visible { list: ents, cache: vec![None; n] });
+                // Empty list = memory absent; the "seen" object always exists, its results to be
+                // computed again.
+                let mut seen = b.mem.visible.v.take().unwrap_or_default();
+                seen.list.clear();
+                seen.list.extend(list.iter().map(|x| x.1));
+                seen.cache.clear();
+                seen.cache.resize(seen.list.len(), None);
+                let mut living = b.mem.living.v.take().unwrap_or_default();
+                living.clear();
+                living.extend_from_slice(&seen.list);
+                b.mem.living.set_opt((!living.is_empty()).then_some(living));
+                b.mem.visible.set(seen);
+                list.clear();
+                b.sensing_buffer = list;
             }
             Sn::Players => {
                 let r = m.follow_range();
@@ -1237,13 +1254,20 @@ impl Server {
             Sn::FoodTempt | Sn::FrogTempt => {
                 let tag = if s == Sn::FrogTempt { Some("minecraft:frog_food") } else { super::food_tag(m.kind) };
                 let range = m.attrs.tempt_range.value();
-                let held = [&self.slots[36 + self.held as usize], &self.slots[45]];
-                let holds = tag
-                    .is_some_and(|tag| held.iter().any(|st| st.as_ref().is_some_and(|st| self.item_tag(&st.id, tag))));
-                let ok = self.game_mode != 3
-                    && holds
-                    && !m.mount.passengers.contains(&self.player_passenger())
-                    && self.targeting_ok(m, Ent::Player, false, range, false, true);
+                // The nearest player of the world holding the food (main hand or off hand) and
+                // not riding the mob, like the game's search over all the players; on a game
+                // open to the local network, the mob deals with the one it picks from here on.
+                let tempts = |s: &mut Server, m: &mut Mob| {
+                    let held = [&s.slots[36 + s.held as usize], &s.slots[45]];
+                    let holds = tag
+                        .is_some_and(|tag| held.iter().any(|st| st.as_ref().is_some_and(|st| s.item_tag(&st.id, tag))));
+                    s.game_mode != 3
+                        && holds
+                        && !m.mount.passengers.contains(&s.player_passenger())
+                        && s.targeting_ok(m, Ent::Player, false, range, false, true)
+                };
+                let from = m.pos();
+                let ok = self.pick_nearest_player(m, from, tempts);
                 b.mem.tempting.set_opt(ok.then_some(Ent::Player));
             }
             Sn::Adult => {
@@ -1732,21 +1756,24 @@ impl Server {
                 }
             }
             Bk::MoveSink { path, last, speed, .. } => {
-                let nav_path = m.nav.path.clone().map(Box::new);
-                let changed = match (&*path, &nav_path) {
+                // The navigation's path is compared where it stands and copied only when the
+                // kept one has to be replaced.
+                let nav_path = m.nav.path.as_ref();
+                let has_path = nav_path.is_some();
+                let changed = match (&*path, nav_path) {
                     (Some(a), Some(c)) => a.nodes.len() != c.nodes.len() || a.target != c.target,
                     (None, None) => false,
                     _ => true,
                 };
                 if changed {
-                    *path = nav_path.clone();
-                    if nav_path.is_some() {
+                    *path = nav_path.cloned().map(Box::new);
+                    if has_path {
                         b.mem.path.set(());
                     } else {
                         b.mem.path.erase();
                     }
                 }
-                if nav_path.is_some()
+                if has_path
                     && let Some(l) = *last
                     && let Some(w) = b.mem.walk.get()
                     && let Some(tb) = self.bz_track_block(w.target)
@@ -1771,7 +1798,7 @@ impl Server {
                 self.bz_lock_gaze(m, b, pid, *speed, *close);
                 let pp = self.mob_ref(pid).map(|p| p.pos());
                 if pp.is_some_and(|pp| dist2(m.pos(), pp) < 9.0) && t >= *at {
-                    super::spawn_child(self, m, pid);
+                    super::spawn_child(self, m, b, pid);
                     b.mem.breed.erase();
                     self.bz_with_brain(pid, |_, ob| ob.mem.breed.erase());
                 }
@@ -2012,17 +2039,19 @@ impl Server {
 
     /// Closest visible partner.
     fn bz_love_partner(&self, m: &mut Mob, b: &mut Brain) -> Option<i32> {
-        let me = m.clone();
-        let f = move |s: &Server, e: Ent| match e {
-            Ent::Mob(id) => s
+        // The same walk as `bz_visible_closest`, with the mob itself in reach of the filter: the
+        // filter only reads it, the visibility test (which may write its sight cache) comes after.
+        let n = b.mem.visible.v.as_ref()?.list.len();
+        for i in 0..n {
+            let Ent::Mob(id) = b.mem.visible.v.as_ref()?.list[i] else { continue };
+            let fits = self
                 .mob_ref(id)
-                .is_some_and(|o| o.kind == me.kind && super::can_mate(s, &me, o) && !super::is_panicking(o)),
-            Ent::Player => false,
-        };
-        match self.bz_visible_closest(m, b, &f) {
-            Some(Ent::Mob(id)) => Some(id),
-            _ => None,
+                .is_some_and(|o| o.kind == m.kind && super::can_mate(self, m, o) && !super::is_panicking(o));
+            if fits && self.bz_visible_test(m, b, i) {
+                return Some(id);
+            }
         }
+        None
     }
 
     /// Mutual gaze with both walking toward each other.
@@ -2056,6 +2085,8 @@ impl Server {
         if self.mob_fluid(o) != Fluid::Water {
             return false;
         }
+        // As in the game, a pass inside the wait pushes the next search back and still counts as
+        // a search in progress: evaluated every tick, the behavior does not look again.
         if t < *next {
             *next = t + 60;
             return true;
@@ -2088,6 +2119,7 @@ impl Server {
         if self.mob_source_water(o) {
             return false;
         }
+        // The wait pushes the deadline back, as in the game (see the other shore search).
         if t < *next {
             *next = t + 40;
             return true;
@@ -2119,6 +2151,7 @@ impl Server {
         if self.mob_source_water(o) {
             return false;
         }
+        // The wait pushes the deadline back, as in the game (see the other shore search).
         if t < *next {
             *next = t + 22;
             return true;
@@ -2161,4 +2194,184 @@ pub fn direction(pitch: f32, yaw: f32) -> [f64; 3] {
     let h = -cos(-pitch * DEG);
     let i = sin(-pitch * DEG);
     [f64::from(g * h), f64::from(i), f64::from(f * h)]
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::mobs::species::Kind;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    /// First air layer of the flat world.
+    pub(in crate::mobs::brainy) const Y: i32 = -60;
+
+    /// Fresh flat world, the chunks around the origin loaded; the host stands far away.
+    pub(in crate::mobs::brainy) fn flat_world(tag: &str) -> (Probe, PathBuf) {
+        let data = Arc::new(rc_testdata::version_data().expect("brain tests: 26.3 data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "brain tests: 26.3 client jar missing");
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-brainy-{tag}-{}", std::process::id())));
+        let mut w = NewWorld::new(tag);
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        w.allow_commands = true;
+        create_world(&dir, &data, &w).expect("world creation");
+        let mut p = Probe::open(&dir, data);
+        p.s.pos = [1000.5, f64::from(Y), 1000.5];
+        p.s.loaded = true;
+        p.s.teleport = None;
+        let around: Vec<(i32, i32)> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).collect();
+        p.s.load_now(&around);
+        p.s.sent.extend(around);
+        let _ = p.take_events();
+        (p, dir)
+    }
+
+    pub(in crate::mobs::brainy) fn spawn(p: &mut Probe, kind: Kind, pos: [f64; 3]) -> i32 {
+        let m = p.s.new_mob(kind, pos, 0.0);
+        let id = m.id;
+        p.s.add_mob(m);
+        id
+    }
+
+    /// Runs `f` on mob `id` and its brain, both taken out of their places the way a tick has them.
+    pub(in crate::mobs::brainy) fn with_brain_of<R>(
+        p: &mut Probe,
+        id: i32,
+        f: impl FnOnce(&mut Server, &mut Mob, &mut Brain) -> R,
+    ) -> R {
+        let i = p.s.mob_index(id).expect("mob");
+        let mut m = p.s.mobs.list.take(i).expect("mob");
+        let mut b = m.bm.brain.take().expect("brain");
+        let r = f(&mut p.s, &mut m, &mut b);
+        m.bm.brain = Some(b);
+        p.s.mobs.list.put(i, m);
+        r
+    }
+
+    fn remove(p: &mut Probe, id: i32) {
+        let i = p.s.mob_index(id).expect("mob");
+        p.s.mobs.list.get_mut(i).expect("mob").removed = true;
+    }
+
+    /// What one pass of the living sensor leaves: the memory, the seen list, its cache and where
+    /// their buffers are.
+    type Sensed = (Option<Vec<Ent>>, Option<Vec<Ent>>, Option<Vec<Option<bool>>>, [usize; 3]);
+
+    fn sense(p: &mut Probe, id: i32) -> Sensed {
+        with_brain_of(p, id, |s, m, b| {
+            s.bz_sense(m, b, Sn::Living);
+            let seen = b.mem.visible.v.as_ref();
+            let ptrs = [
+                b.mem.living.v.as_ref().map_or(0, |v| v.as_ptr() as usize),
+                seen.map_or(0, |v| v.list.as_ptr() as usize),
+                seen.map_or(0, |v| v.cache.as_ptr() as usize),
+            ];
+            (b.mem.living.v.clone(), seen.map(|v| v.list.clone()), seen.map(|v| v.cache.clone()), ptrs)
+        })
+    }
+
+    /// The living sensor lists what is around, nearest first, with an empty cache of sight tests;
+    /// the next pass refills the same buffers and forgets the sight tests; with nobody around the
+    /// memory is absent while the seen list stays, empty.
+    #[test]
+    fn the_living_sensor_reuses_its_buffers_and_keeps_its_meaning() {
+        let (mut p, _dir) = flat_world("living-sensor");
+        let me = spawn(&mut p, Kind::Goat, [0.5, f64::from(Y), 0.5]);
+        let far = spawn(&mut p, Kind::Goat, [6.5, f64::from(Y), 0.5]);
+        let near = spawn(&mut p, Kind::Goat, [2.5, f64::from(Y), 0.5]);
+        let (living, seen, cache, first) = sense(&mut p, me);
+        let order = vec![Ent::Mob(near), Ent::Mob(far)];
+        assert_eq!(living, Some(order.clone()), "the memory lists the nearest first");
+        assert_eq!(seen, Some(order.clone()), "so does the seen list");
+        assert_eq!(cache, Some(vec![None, None]), "no sight test made yet");
+        // A sight test result is kept until the next pass.
+        with_brain_of(&mut p, me, |_, _, b| b.mem.visible.v.as_mut().expect("seen").cache[0] = Some(true));
+        let (living, seen, cache, second) = sense(&mut p, me);
+        assert_eq!((living, seen), (Some(order.clone()), Some(order)));
+        assert_eq!(cache, Some(vec![None, None]), "the sight tests are forgotten");
+        assert_eq!(first, second, "the buffers of the last pass served again (memory, list, cache)");
+        remove(&mut p, near);
+        remove(&mut p, far);
+        let (living, seen, cache, _) = sense(&mut p, me);
+        assert_eq!(living, None, "nobody around: the memory is absent");
+        assert_eq!((seen, cache), (Some(Vec::new()), Some(Vec::new())), "the seen list stays, empty");
+    }
+
+    /// The shuffled gate draws one key per child in list order and sorts the children by them,
+    /// equal keys keeping their order, restart after restart, in the same buffer.
+    #[test]
+    fn a_shuffled_gate_orders_its_children_by_keys_drawn_in_list_order() {
+        let (mut p, _dir) = flat_world("gate-shuffle");
+        let me = spawn(&mut p, Kind::Goat, [0.5, f64::from(Y), 0.5]);
+        // Children told apart by their duration bound `lo` (their weight is `weight_of`).
+        let weight_of = |lo: i32| [1, 3, 2, 5, 1][(lo / 10 - 1) as usize];
+        let kids: Vec<(Bk, i32)> =
+            (1..=5).map(|i| (Bk::DoNothing { lo: i * 10, hi: i * 10 }, weight_of(i * 10))).collect();
+        let mut node = Node::new(0, Act::Core, gate(&[], true, false, 7, kids));
+        let Bk::Gate(g) = &node.k else { panic!("gate") };
+        let mut rng = g.rng;
+        let mut expected: Vec<i32> = vec![10, 20, 30, 40, 50];
+        let mut first_buffer = 0;
+        for restart in 0..4 {
+            // The reference: a key per child, in the order they stand in, then a stable sort.
+            let mut keyed: Vec<(f64, i32)> = expected
+                .iter()
+                .map(|&lo| (-(f64::from(rng.next_float()).powf(1.0 / f64::from(weight_of(lo)))), lo))
+                .collect();
+            keyed.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
+            expected = keyed.into_iter().map(|k| k.1).collect();
+            with_brain_of(&mut p, me, |s, m, b| {
+                assert!(s.bz_node_try_start(m, b, &mut node, 100), "the gate starts");
+            });
+            let Bk::Gate(g) = &mut node.k else { panic!("gate") };
+            let got: Vec<i32> = g
+                .kids
+                .iter()
+                .map(|k| match k.node.k {
+                    Bk::DoNothing { lo, .. } => lo,
+                    _ => -1,
+                })
+                .collect();
+            assert_eq!(got, expected, "children order at start {restart}");
+            if restart == 0 {
+                first_buffer = g.kids.as_ptr() as usize;
+            }
+            assert_eq!(g.kids.as_ptr() as usize, first_buffer, "children kept in the same buffer at start {restart}");
+            // Stopped again for the next start.
+            node.running = false;
+            let Bk::Gate(g) = &mut node.k else { panic!("gate") };
+            g.kids.iter_mut().for_each(|k| k.node.running = false);
+        }
+    }
+
+    /// The closest partner of a goat in love is the nearest visible goat in love that is not
+    /// panicking.
+    #[test]
+    fn the_love_partner_is_the_nearest_visible_mate_not_panicking() {
+        let (mut p, _dir) = flat_world("love-partner");
+        let me = spawn(&mut p, Kind::Goat, [0.5, f64::from(Y), 0.5]);
+        let near = spawn(&mut p, Kind::Goat, [2.5, f64::from(Y), 0.5]);
+        let far = spawn(&mut p, Kind::Goat, [5.5, f64::from(Y), 0.5]);
+        let lonely = spawn(&mut p, Kind::Goat, [4.5, f64::from(Y), 3.5]);
+        for id in [me, near, far] {
+            let i = p.s.mob_index(id).expect("mob");
+            p.s.mobs.list.get_mut(i).expect("mob").in_love = 600;
+        }
+        let _ = lonely;
+        let partner = |p: &mut Probe| {
+            with_brain_of(p, me, |s, m, b| {
+                s.bz_sense(m, b, Sn::Living);
+                s.bz_love_partner(m, b)
+            })
+        };
+        assert_eq!(partner(&mut p), Some(near), "the nearest one in love (the one not in love is passed over)");
+        p.s.bz_with_brain(near, |_, b| b.mem.panicking.set(true));
+        assert_eq!(partner(&mut p), Some(far), "a panicking mate is passed over");
+        p.s.bz_with_brain(far, |_, b| b.mem.panicking.set(true));
+        assert_eq!(partner(&mut p), None, "nobody left");
+    }
 }

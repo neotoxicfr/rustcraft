@@ -779,6 +779,13 @@ impl Renderer {
         self.lists.forget_columns();
         self.columns_rev += 1;
         self.vis_rev += 1;
+        // Walks of the old world (another height, other columns) are refused when they come back:
+        // applied, they would compile its sections in the new one. The next walk starts from
+        // nothing and is made in place, like the very first.
+        self.applied_walk_launch = self.walk_launches + 1;
+        self.reached.clear();
+        (self.reached_grid, self.reached_columns, self.reached_key) = (None, None, None);
+        self.reached_gen += 1;
     }
 }
 

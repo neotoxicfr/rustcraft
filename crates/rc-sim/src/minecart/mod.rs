@@ -22,7 +22,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::mobs::jrand::JRand;
-use crate::mobs::mob::{Ent, Passenger};
+use crate::mobs::mob::Passenger;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -190,8 +190,10 @@ pub struct Cart {
     pub fuse: i32,
     pub power_base: f32,
     pub speed_factor: f32,
-    /// Lit by a source (author of the explosion): `Some(None)` for an anonymous source.
-    pub ignition: Option<Option<Ent>>,
+    /// Lit by a source (author of the explosion): `Some(None)` for an anonymous source. A player
+    /// is named by its entity id, like a passenger: it may no longer be the installed one when
+    /// the fuse runs out.
+    pub ignition: Option<Option<Passenger>>,
     // --- Hopper. ---
     pub enabled: bool,
     /// Item taken during this tick.
@@ -204,8 +206,8 @@ pub struct Cart {
     pub boat: crate::boat::BoatState,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
-    /// Passengers not simulated (NBT kept as is).
-    pub foreign: Vec<Nbt>,
+    /// Passengers not simulated, in the order read.
+    pub foreign: Vec<KeptPassenger>,
     /// Fields kept as is (name, tags, spawner, command…), simulated keys removed.
     pub nbt: Nbt,
     pub rng: JRand,
@@ -218,6 +220,15 @@ pub struct Cart {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub(crate) rank: u64,
+}
+
+/// Passenger not simulated.
+#[derive(Debug, Clone)]
+pub struct KeptPassenger {
+    /// Its compound, kept as read.
+    pub nbt: Nbt,
+    /// Simulated passengers seated before it when it was read (entity ids): the order is saved.
+    pub after: Vec<i32>,
 }
 
 /// Minecarts of the open world (exchanged with the dimension, like projectiles).
@@ -240,6 +251,8 @@ pub struct Carts {
     /// A boat may be in the list: set when one enters it, recomputed before each tick. The solid
     /// entity searches (every entity's move) skip the list when it holds no boat.
     pub any_boat: bool,
+    /// Mobs touched by the rolling minecart being ticked (buffer kept from one tick to the next).
+    touched: Vec<i32>,
 }
 
 /// `RUSTCRAFT_OPT_SKIP_VEHICLES_WITHOUT_BOATS` (default on): the solid entity searches skip the

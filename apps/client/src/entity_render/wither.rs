@@ -110,10 +110,17 @@ fn rotlerp(a: f32, b: f32, max: f32) -> f32 {
     a + rc_data::java_math::wrap_degrees(b - a).clamp(-max, max)
 }
 
+thread_local! {
+    /// Aims computed by [`track`] before they are written (the targets are read from the same
+    /// map), kept between ticks.
+    static UPDATES: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// One aiming tick of the side heads of each wither: pitch 40°/tick and yaw 10°/tick
 /// towards the target (eyes), otherwise yaw towards the body direction.
 pub(super) fn track(ents: &mut Entities) {
-    let mut updates: Vec<(i32, [f32; 4])> = Vec::new();
+    let mut updates = UPDATES.take();
+    updates.clear();
     for (&id, e) in &ents.map {
         if e.kind != KIND {
             continue;
@@ -147,11 +154,12 @@ pub(super) fn track(ents: &mut Entities) {
         }
         updates.push((id, [x[0], x[1], y[0], y[1]]));
     }
-    for (id, v) in updates {
+    for (id, v) in updates.drain(..) {
         if let Some(e) = ents.map.get_mut(&id) {
             e.extra[..4].copy_from_slice(&v);
         }
     }
+    UPDATES.set(updates);
 }
 
 #[cfg(test)]
@@ -164,6 +172,43 @@ mod tests {
         assert_eq!(rotlerp(0.0, -100.0, 40.0), -40.0);
         // By the shortest path: 170 → -170 goes through 180.
         assert_eq!(rotlerp(170.0, -170.0, 10.0), 180.0);
+    }
+
+    /// Two withers without a target turn their side heads towards their own body, 10 degrees per
+    /// tick each, tick after tick and with one of them gone: the kept buffer of aims carries
+    /// nothing from a tick to the next.
+    #[test]
+    fn track_aims_every_wither_each_tick() {
+        let mut all = Entities { type_names: vec![format!("minecraft:{KIND}")], ..Default::default() };
+        for id in [7, 8] {
+            let add = rc_proto_v777::entity::AddEntity {
+                id,
+                uuid: 1000 + id as u128,
+                kind: 0,
+                pos: [0.5, 64.0, 0.5],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                data: 0,
+            };
+            all.apply(rc_client::EntityEvent::Add(Box::new(add)));
+        }
+        all.map.get_mut(&7).expect("first wither").body = 100.0;
+        all.map.get_mut(&8).expect("second wither").body = -100.0;
+        let yaws = |all: &Entities, id: i32| {
+            let e = &all.map[&id];
+            [e.extra[2], e.extra[3]]
+        };
+        for tick in 1..=2 {
+            track(&mut all);
+            let t = 10.0 * tick as f32;
+            assert_eq!(yaws(&all, 7), [t, t], "tick {tick}");
+            assert_eq!(yaws(&all, 8), [-t, -t], "tick {tick}");
+        }
+        all.map.remove(&7);
+        track(&mut all);
+        assert_eq!(yaws(&all, 8), [-30.0, -30.0]);
     }
 
     #[test]

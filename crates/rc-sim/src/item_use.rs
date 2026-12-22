@@ -760,21 +760,26 @@ impl Server {
     /// bundle, which drops a stack on the first tick, then one tick out of two after the first 10.
     pub(crate) fn w8c_use_tick(&mut self, hand: i32, left: i32) {
         let slot = self.hand_slot(hand);
-        let Some(mut bag_stack) = self.slots[slot].clone() else { return };
+        // Read by reference: most ticks (food, bow, a bundle between two drops) change nothing.
+        let Some(held) = self.slots[slot].as_ref() else { return };
         // A kinetic weapon's tick replaces the item's own (spear charge).
-        if let Some(kin) = self.kinetic_weapon(&bag_stack) {
+        if let Some(kin) = self.kinetic_weapon(held) {
             self.player_kinetic_tick(hand, left, &kin);
             return;
         }
-        if bag_stack.id == "minecraft:brush" {
+        if held.id == "minecraft:brush" {
             self.brush_use_tick(hand, left); // G5-F10
             return;
         }
-        let Some(list) = crate::menus::bundle::contents(&self.life.items, &bag_stack) else { return };
         let first = left == BUNDLE_USE_TICKS;
-        if !(first || (left < BUNDLE_USE_TICKS - 10 && left % 2 == 0)) || list.is_empty() {
+        if !(first || (left < BUNDLE_USE_TICKS - 10 && left % 2 == 0)) {
             return;
         }
+        let Some(list) = crate::menus::bundle::contents(&self.life.items, held) else { return };
+        if list.is_empty() {
+            return;
+        }
+        let mut bag_stack = held.clone();
         let id = bag_stack.id.clone();
         let mut bag = crate::menus::bundle::Bag::of(&self.life.items, list);
         let Some(out) = bag.remove_one(&self.life.items, -1) else { return };

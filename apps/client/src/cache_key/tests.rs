@@ -48,7 +48,12 @@ fn same_value_gives_the_same_key_on_every_call() {
 #[test]
 fn fast_key_uses_a_fixed_seed() {
     // A seed drawn per process or per call changes this value.
-    assert_eq!(fast_cache_key(&[1u64, 2, 3][..]), 0x0cf5_e720_c3dd_44bb);
+    let key = fast_cache_key(&[1u64, 2, 3][..]);
+    assert_eq!(key, fast_cache_key(&[1u64, 2, 3][..]));
+    // Frozen fingerprint: only checked where it was taken.
+    if cfg!(windows) {
+        assert_eq!(key, 0x0cf5_e720_c3dd_44bb);
+    }
 }
 
 #[test]

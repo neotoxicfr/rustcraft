@@ -17,7 +17,7 @@ pub const PART_SIZES: [(f64, f64); 8] =
 pub const HEAD: usize = 0;
 pub const NECK: usize = 1;
 pub const BODY: usize = 2;
-const WING1: usize = 6;
+pub const WING1: usize = 6;
 const WING2: usize = 7;
 
 /// Flight history: 64 samples (height, yaw).
@@ -385,7 +385,7 @@ impl Server {
     /// The four contact boxes of a tick, in the game's order: both wings push (and hurt), then
     /// head and neck bite. Each box is computed when its turn comes, from the state left by the
     /// previous ones.
-    pub(super) fn dragon_contacts(&mut self, m: &mut Mob, d: &mut Dragon) {
+    pub(crate) fn dragon_contacts(&mut self, m: &mut Mob, d: &mut Dragon) {
         // One walk of the mob list for the four boxes, kept while no box has touched anything:
         // until then nothing has moved, died or appeared, so filtering that walk by each box gives
         // what a fresh walk would. After the first contact every box walks the list again.
@@ -434,7 +434,30 @@ impl Server {
         ids
     }
 
-    /// Wings: living entities in the box (the mobs `ids`, then the player) are pushed back, and
+    /// Runs `contact` on every living player of this world standing in `area`, creative players
+    /// and spectators aside, each one installed for the time of its contact, whichever player the
+    /// dragon deals with; then puts the player installed before back. True if it touched anyone.
+    fn dragon_touches_players(
+        &mut self,
+        m: &mut Mob,
+        area: &rc_physics::Aabb,
+        mut contact: impl FnMut(&mut Server, &mut Mob),
+    ) -> bool {
+        let before = self.installed_seat();
+        let mut touched = false;
+        for seat in self.seats_of_players_touching(area) {
+            self.install_player_for_mob(m, seat);
+            if self.game_mode == 1 || !self.ent_alive(Ent::Player) {
+                continue;
+            }
+            touched = true;
+            contact(self, m);
+        }
+        self.install_player_for_mob(m, before);
+        touched
+    }
+
+    /// Wings: living entities in the box (the mobs `ids`, then the players) are pushed back, and
     /// hurt (5) outside the sitting phase if their last injury by a mob is at least 3 ticks old;
     /// true if it touched anyone.
     fn dragon_knockback_targets(&mut self, m: &mut Mob, d: &mut Dragon, area: rc_physics::Aabb, ids: Vec<i32>) -> bool {
@@ -456,22 +479,17 @@ impl Server {
             }
             self.mobs.list.put(i, o);
         }
-        if self.game_mode != 1
-            && self.game_mode != 3
-            && self.ent_alive(Ent::Player)
-            && self.player_aabb().intersects(&area)
-        {
-            touched = true;
-            let (xd, zd) = (self.pos[0] - xm, self.pos[2] - zm);
+        touched |= self.dragon_touches_players(m, &area, |s, m| {
+            let (xd, zd) = (s.pos[0] - xm, s.pos[2] - zm);
             let dd = (xd * xd + zd * zd).max(0.1);
-            self.player_push([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
-            let stamp = self.mobs.player_hurt_by.map_or(0, |h| h.1);
-            if !d.phase.sitting() && stamp < self.mobs.player_ticks - 2 {
-                let kb = Some((m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]));
-                self.player_hurt_by_mob(m, "minecraft:mob_attack", 5.0, kb);
-                self.dragon_thorns(m, d); // even without a hit dealt, like the game
+            s.player_push([xd / dd * 4.0, f64::from(0.2f32), zd / dd * 4.0]);
+            let stamp = s.mobs.player_hurt_by.map_or(0, |h| h.1);
+            if !d.phase.sitting() && stamp < s.mobs.player_ticks - 2 {
+                let kb = Some((m.pos()[0] - s.pos[0], m.pos()[2] - s.pos[2]));
+                s.player_hurt_by_mob(m, "minecraft:mob_attack", 5.0, kb);
+                s.dragon_thorns(m, d); // even without a hit dealt, like the game
             }
-        }
+        });
         touched
     }
 
@@ -482,7 +500,7 @@ impl Server {
         self.dragon_bite_targets(m, d, area, ids);
     }
 
-    /// Bite on the mobs `ids`, then on the player; true if it touched anyone.
+    /// Bite on the mobs `ids`, then on the players; true if it touched anyone.
     fn dragon_bite_targets(&mut self, m: &mut Mob, d: &mut Dragon, area: rc_physics::Aabb, ids: Vec<i32>) -> bool {
         let mut touched = !ids.is_empty();
         for id in ids {
@@ -492,16 +510,11 @@ impl Server {
             self.dragon_post_attack(m, d, &mut o); // even without a hit dealt, like the game
             self.mobs.list.put(i, o);
         }
-        if self.game_mode != 1
-            && self.game_mode != 3
-            && self.ent_alive(Ent::Player)
-            && self.player_aabb().intersects(&area)
-        {
-            touched = true;
-            let kb = Some((m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]));
-            self.player_hurt_by_mob(m, "minecraft:mob_attack", 10.0, kb);
-            self.dragon_thorns(m, d); // even without a hit dealt, like the game
-        }
+        touched |= self.dragon_touches_players(m, &area, |s, m| {
+            let kb = Some((m.pos()[0] - s.pos[0], m.pos()[2] - s.pos[2]));
+            s.player_hurt_by_mob(m, "minecraft:mob_attack", 10.0, kb);
+            s.dragon_thorns(m, d); // even without a hit dealt, like the game
+        });
         touched
     }
 

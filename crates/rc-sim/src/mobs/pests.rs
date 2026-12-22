@@ -89,14 +89,13 @@ impl Server {
                 let mut z = 0;
                 while (-10..=10).contains(&z) {
                     let p = [base[0] + x, base[1] + y, base[2] + z];
-                    let name = self.bname(p).to_owned();
-                    if is_infested(&name) {
+                    if is_infested(self.bname(p)) {
                         if griefing {
                             // Event 2001, loot (the silverfish) then removal.
                             let by = super::recent::vibration::Src::Living(super::mob::Ent::Mob(m.id));
                             self.destroy_block_by(p, true, 512, Some(by));
                         } else {
-                            let host = format!("minecraft:{}", name.trim_start_matches("minecraft:infested_"));
+                            let host = self.bname(p).replacen("infested_", "", 1);
                             if let Some(s) = self.swap_block(self.st(p), &host) {
                                 self.set_block(p, s, crate::blocks::flag::ALL);
                             }
@@ -155,5 +154,55 @@ impl Server {
         }
         self.mob_event(m, 20);
         m.removed = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rc_data::PropKey;
+
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::test_alloc::allocations;
+
+    /// One silverfish at the player's feet in a flat world, its countdown at its last tick.
+    fn about_to_wake(p: &mut Probe) -> Mob {
+        let mut m = p.s.new_mob(Kind::Silverfish, [0.5, -60.0, 0.5], 0.0);
+        m.x.friends = 1;
+        m
+    }
+
+    /// The wake scan of a silverfish with no infested block around reads the names of its 4,851
+    /// blocks in place, without an allocation. Fails on the code before (a copy of each name).
+    #[test]
+    fn a_wake_scan_without_infested_blocks_does_not_allocate() {
+        let (mut p, _dir) = crate::tests_g3f13::open("silverfish-wake-scan");
+        let mut m = about_to_wake(&mut p);
+        p.s.silverfish_wake_tick(&mut m); // lazily built tables
+        m.x.friends = 1;
+        let before = allocations();
+        p.s.silverfish_wake_tick(&mut m);
+        assert_eq!(allocations() - before, 0, "allocations of one scan");
+    }
+
+    /// The scan wakes an infested block both ways: its host block comes back with the same
+    /// properties (the axis of deepslate) when mobs may not grief, else the block is destroyed.
+    #[test]
+    fn a_wake_scan_turns_infested_blocks_back_or_destroys_them() {
+        let (mut p, _dir) = crate::tests_g3f13::open("silverfish-wake-blocks");
+        let at = [1, -60, 0];
+        for (griefing, left) in [("false", "minecraft:deepslate"), ("true", "minecraft:air")] {
+            let src = p.s.server_source();
+            let _ = p.s.perform(src, &format!("gamerule minecraft:mob_griefing {griefing}")); // refused when unchanged
+            let deepslate = p.s.default_state("minecraft:infested_deepslate");
+            let along_x = p.s.with_prop(deepslate, PropKey::Axis, "x").expect("axis");
+            p.s.set_block(at, along_x, 2);
+            let mut m = about_to_wake(&mut p);
+            p.s.silverfish_wake_tick(&mut m);
+            assert_eq!(p.s.bname(at), left, "griefing {griefing}");
+            if griefing == "false" {
+                assert_eq!(p.s.prop(at, PropKey::Axis), Some("x"), "axis kept");
+            }
+        }
     }
 }

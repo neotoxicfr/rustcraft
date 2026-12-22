@@ -12,6 +12,7 @@ use crate::blocks::probe::Probe;
 use crate::server::Server;
 
 /// Stone floor at −60, air above, player at (216.5, −59, 202.5), survival, normal difficulty.
+/// `None`: test world or version data absent; a world without the zone fails.
 pub(super) fn open(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = super::super::tests::prep(&world, tag, 0, "normal", &[]);
@@ -19,10 +20,8 @@ pub(super) fn open(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if crate::blocks::probe::state_string(&p.s, p.s.get([216, -60, 216])) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    let floor = crate::blocks::probe::state_string(&p.s, p.s.get([216, -60, 216]));
+    assert_eq!(floor, "minecraft:stone", "floor at 216 -60 216: zone 200..231 missing from the copy");
     p.s.game_mode = 0;
     p.s.loaded = true;
     p.s.view = 8;
@@ -169,8 +168,11 @@ fn raid_at_village(p: &mut Probe) {
     p.s.give_player_effect("minecraft:bad_omen", 6000, 0);
 }
 
-/// During the raid the houses move two sections east: the centre is no longer in the village and
-/// moves to the closest village section.
+/// During the raid the houses are gone, then a bell is claimed two sections east. The tick between
+/// the two sees the centre out of the village and searches for the closest village section, but the
+/// new bell is nobody's yet: unless another village of the copy is near, the raid is lost there.
+/// This order is the one the kept traces were recorded with;
+/// `a_raid_follows_a_village_claimed_before_its_tick` has the raid that goes on.
 fn village_moves_east(p: &mut Probe) {
     p.run(
         "setblock 214 -59 205 minecraft:air\nsetblock 218 -59 205 minecraft:air\nsetblock 210 -59 208 minecraft:air\nsetblock 210 -59 209 minecraft:air\nsetblock 222 -59 208 minecraft:air\nsetblock 222 -59 209 minecraft:air\nsetblock 250 -59 207 minecraft:bell\n",
@@ -244,6 +246,49 @@ pub(super) const SCENARIOS: [Scenario; 3] = [
 /// Fingerprints of the scenarios' traces recorded with the code before the search optimisations
 /// (commit 2e768c2f, this file added alone).
 const TRACES_BEFORE: [u64; 3] = [0x9a9b_c327_269e_10ed, 0x51bd_1f9b_650f_d34d, 0x9234_c4d3_841b_8866];
+
+/// The village of an ongoing raid moves two sections east: with the new bell claimed before the
+/// raid's tick, the same raid goes on, its centre in the closest village section; claimed only
+/// afterwards, the raid is lost (`village_moves_east`). Same outcome with the old and the new
+/// searches. Fresh flat world (no test world required).
+#[test]
+fn a_raid_follows_a_village_claimed_before_its_tick() {
+    use super::raids::{Raid, test_raid};
+    let after_the_move = |old_searches: bool, claimed_before: bool| -> Raid {
+        crate::poi::FORCE_OLD_SEARCHES.set(old_searches);
+        let (mut p, dir) = crate::tests_g3f13::open(&format!("raid-moves-{old_searches}-{claimed_before}"));
+        crate::poi::FORCE_OLD_SEARCHES.set(false);
+        let block = |p: &mut Probe, line: &str| {
+            let src = p.s.server_source();
+            assert!(p.s.perform(src, line).0, "command refused: {line}");
+        };
+        block(&mut p, "setblock 8 -60 8 minecraft:bell");
+        assert!(p.s.poi_acquire([8, -60, 8]), "first bell");
+        let mut raid = test_raid([8, -60, 8], 2);
+        (raid.active, raid.groups_spawned) = (true, 1);
+        p.s.mobs.ill.raids.loaded = true;
+        p.s.mobs.ill.raids.list.push(raid);
+        p.s.raids_tick();
+        let r = &p.s.mobs.ill.raids.list[0];
+        assert_eq!((r.center, r.is_over()), ([8, -60, 8], false), "in its village");
+        block(&mut p, "setblock 8 -60 8 minecraft:air");
+        block(&mut p, "setblock 44 -60 8 minecraft:bell");
+        if claimed_before {
+            assert!(p.s.poi_acquire([44, -60, 8]), "second bell");
+        }
+        p.s.raids_tick();
+        let raid = p.s.mobs.ill.raids.list[0].clone();
+        crate::tests_g3f13::finish(p, dir);
+        raid
+    };
+    for old_searches in [true, false] {
+        let r = after_the_move(old_searches, true);
+        assert!(!r.is_over() && !r.is_stopped(), "old searches {old_searches}: the raid goes on");
+        assert_eq!((r.id, r.ticks_active), (2, 2), "old searches {old_searches}: the same raid");
+        assert_eq!(r.center.map(|v| v >> 4), [1, -4, 0], "old searches {old_searches}: closest village section");
+        assert!(after_the_move(old_searches, false).is_loss(), "old searches {old_searches}: no village left");
+    }
+}
 
 /// The current code reproduces, tick by tick, what the code before the search optimisations did.
 #[test]

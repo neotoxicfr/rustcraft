@@ -6,12 +6,18 @@ use aes::cipher::{Array, BlockCipherEncrypt, KeyInit};
 pub struct Cfb8 {
     aes: Aes128,
     register: [u8; 16],
+    /// Starting register of each piece of a parallel decryption, kept for its allocation.
+    piece_registers: Vec<[u8; 16]>,
 }
 
 impl Cfb8 {
     /// Key and initialisation vector are both equal to the shared secret.
     pub fn new(shared_secret: &[u8; 16]) -> Self {
-        Self { aes: Aes128::new(&Array::from(*shared_secret)), register: *shared_secret }
+        Self::starting_at(Aes128::new(&Array::from(*shared_secret)), *shared_secret)
+    }
+
+    fn starting_at(aes: Aes128, register: [u8; 16]) -> Self {
+        Self { aes, register, piece_registers: Vec::new() }
     }
 
     #[inline]
@@ -101,18 +107,15 @@ impl Cfb8 {
             return self.decrypt_batched(data);
         }
         let piece = data.len().div_ceil(rayon::current_num_threads()).max(PIECE_MIN);
-        let registers: Vec<[u8; 16]> = (0..data.len().div_ceil(piece))
-            .map(|k| match k {
-                0 => self.register,
-                _ => data[k * piece - 16..k * piece].try_into().expect("16 bytes"),
-            })
-            .collect();
-        let last: [u8; 16] = data[data.len() - 16..].try_into().expect("16 bytes");
+        let register_before = |end: usize| -> [u8; 16] { data[end - 16..end].try_into().expect("16 bytes") };
+        self.piece_registers.clear();
+        self.piece_registers.push(self.register);
+        self.piece_registers.extend((piece..data.len()).step_by(piece).map(register_before));
+        self.register = register_before(data.len());
         let aes = &self.aes;
-        data.par_chunks_mut(piece).zip(registers).for_each(|(chunk, register)| {
-            Cfb8 { aes: aes.clone(), register }.decrypt_batched(chunk);
+        data.par_chunks_mut(piece).zip(&self.piece_registers).for_each(|(chunk, register)| {
+            Self::starting_at(aes.clone(), *register).decrypt_batched(chunk);
         });
-        self.register = last;
     }
 
     /// Decryption depends only on encrypted bytes already known: the AES blocks of a batch
@@ -226,11 +229,11 @@ mod tests {
         let expected = [
             0x3b, 0x79, 0x42, 0x4c, 0x9c, 0x0d, 0xd4, 0x36, 0xba, 0xce, 0x9e, 0x0e, 0xd4, 0x58, 0x6a, 0x4f, 0x32, 0xb9,
         ];
-        let mut c = Cfb8 { aes: Aes128::new(&Array::from(key)), register: iv };
+        let mut c = Cfb8::starting_at(Aes128::new(&Array::from(key)), iv);
         let mut data = plain;
         c.encrypt(&mut data);
         assert_eq!(data, expected);
-        let mut d = Cfb8 { aes: Aes128::new(&Array::from(key)), register: iv };
+        let mut d = Cfb8::starting_at(Aes128::new(&Array::from(key)), iv);
         d.decrypt(&mut data);
         assert_eq!(data, plain);
     }
@@ -273,6 +276,27 @@ mod tests {
             assert_eq!([pa, pb].concat(), s, "length {len}");
             assert_eq!(s, msg);
         }
+    }
+
+    /// The starting registers of the pieces are written in the same allocation from one parallel
+    /// decryption to the next, and those of a longer buffer do not leak into a shorter one.
+    #[test]
+    fn parallel_decrypt_reuses_its_registers() {
+        let msg = pseudo_random(5 << 18, 41);
+        let mut wire = msg.clone();
+        Cfb8::new(&[5; 16]).encrypt(&mut wire);
+        let mut cipher = Cfb8::new(&[5; 16]);
+        // Wider than any call needs: a new vector would be recognized by its capacity.
+        cipher.piece_registers.reserve(1000);
+        let kept = (cipher.piece_registers.as_ptr(), cipher.piece_registers.capacity());
+        let mut done = 0;
+        for len in [1 << 19, 1 << 17, 100, 1 << 19] {
+            cipher.decrypt_parallel(&mut wire[done..done + len]);
+            done += len;
+            let now = (cipher.piece_registers.as_ptr(), cipher.piece_registers.capacity());
+            assert_eq!(now, kept, "new allocation for {len} bytes");
+        }
+        assert!(wire[..done] == msg[..done], "decrypted stream");
     }
 
     use crate::test_bytes::pseudo_random;

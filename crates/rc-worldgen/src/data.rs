@@ -116,8 +116,9 @@ impl DataPack {
         let mut stack = vec![root.join("data")];
         while let Some(dir) = stack.pop() {
             let rd = std::fs::read_dir(&dir).map_err(|e| Error::Io(dir.display().to_string(), e))?;
-            for ent in rd.flatten() {
-                let p = ent.path();
+            for ent in rd {
+                // An entry that cannot be listed fails the read: never a pack missing files.
+                let p = ent.map_err(|e| Error::Io(dir.display().to_string(), e))?.path();
                 if p.is_dir() {
                     stack.push(p);
                     continue;
@@ -139,12 +140,20 @@ impl DataPack {
     /// Adds the reports `biome_parameters/<ns>/<name>.json` of a `reports/` folder.
     pub fn add_reports(&mut self, reports: &Path) -> Result<(), Error> {
         let base = reports.join("biome_parameters");
-        let rd = std::fs::read_dir(&base).map_err(|e| Error::Io(base.display().to_string(), e))?;
-        for ns in rd.flatten() {
-            let Ok(files) = std::fs::read_dir(ns.path()) else { continue };
+        let io = |p: &Path, e| Error::Io(p.display().to_string(), e);
+        let rd = std::fs::read_dir(&base).map_err(|e| io(&base, e))?;
+        for ns in rd {
+            // Only the namespace folders hold reports; one that cannot be read fails the read
+            // instead of leaving its reports missing.
+            let ns = ns.map_err(|e| io(&base, e))?;
+            let dir = ns.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let files = std::fs::read_dir(&dir).map_err(|e| io(&dir, e))?;
             let nsn = ns.file_name().to_string_lossy().into_owned();
-            for f in files.flatten() {
-                let p = f.path();
+            for f in files {
+                let p = f.map_err(|e| io(&dir, e))?.path();
                 let Some(stem) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")) else {
                     continue;
                 };
@@ -257,4 +266,29 @@ pub fn with_file_key<R>(kind: &str, id: &str, f: impl FnOnce(&str) -> R) -> R {
 pub fn with_file_key_mode<R>(kind: &str, id: &str, borrow: bool, f: impl FnOnce(&str) -> R) -> R {
     let ns = if id.contains(':') { "" } else { "minecraft:" };
     rc_data::ids::with_key_mode(&[kind, "/", ns, id], borrow, f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reports: a file beside the namespace folders is skipped, the folders' reports are read, a
+    /// missing `biome_parameters` fails. (A folder that exists but cannot be listed now fails the
+    /// read too; no portable test makes an existing folder unreadable.)
+    #[test]
+    fn reports_skip_files_beside_the_namespace_folders() {
+        let root = rc_testdata::scratch(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/test-tmp")
+                .join(format!("a038-reports-{}", std::process::id())),
+        );
+        let base = root.join("biome_parameters");
+        std::fs::create_dir_all(base.join("minecraft")).unwrap();
+        std::fs::write(base.join("minecraft").join("overworld.json"), "{}").unwrap();
+        std::fs::write(base.join("stray.txt"), "x").unwrap();
+        let mut pack = DataPack::default();
+        pack.add_reports(&root).unwrap();
+        assert_eq!(pack.raw("biome_parameters", "minecraft:overworld"), Some("{}"));
+        assert!(pack.add_reports(&root.join("missing")).is_err());
+    }
 }

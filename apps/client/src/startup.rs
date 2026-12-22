@@ -37,6 +37,12 @@ fn log_allocator_settings(
     }
 }
 
+/// Trace written line by line: the client of a scenario is killed, never closed, so a line left in
+/// memory (the last ticks, a late correction teleport) would be missing from the file.
+fn create_trace(path: &std::path::Path) -> Option<std::io::LineWriter<std::fs::File>> {
+    std::fs::File::create(path).ok().map(std::io::LineWriter::new)
+}
+
 /// Runs the game: arguments, startup steps, the event loop, then the shutdown.
 pub(crate) fn run() {
     // Before any large allocation: allocator pages committed on demand.
@@ -369,9 +375,7 @@ pub(crate) fn run() {
         free_cam: false,
         autowalk: rc_data::env_str!("RUSTCRAFT_AUTOWALK").and_then(|v| v.parse().ok()),
         autowalk_ticks: 0,
-        trace: rc_data::env_os!("RUSTCRAFT_TRACE")
-            .and_then(|p| std::fs::File::create(p).ok())
-            .map(std::io::BufWriter::new),
+        trace: rc_data::env_os!("RUSTCRAFT_TRACE").and_then(|p| create_trace(p.as_ref())),
         camera: camera::Camera::default(),
         shot: camera::Shot { pos: [0.0; 3], yaw: 0.0, pitch: 0.0 },
         quick_play: (args.launch.quick_play_singleplayer.clone().map(|w| (quickplay::Kind::Singleplayer, w)))
@@ -401,4 +405,24 @@ pub(crate) fn run() {
     el.run_app(&mut app).expect("run");
     app.close_solo();
     rc_assets::cache::wait_writer();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    /// The lines are read while the writer is still open: a killed client drops nothing.
+    #[test]
+    fn trace_line_is_in_the_file_as_soon_as_written() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-trace-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trace.txt");
+        let mut trace = super::create_trace(&path).unwrap();
+        let mut expected = String::new();
+        for line in ["1.0000 -59.0000 2.0000 0.0000 0.0000 0.0000 1", "tp 7.0000 8.0000 9.0000"] {
+            writeln!(trace, "{line}").unwrap();
+            expected = format!("{expected}{line}\n");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        }
+    }
 }

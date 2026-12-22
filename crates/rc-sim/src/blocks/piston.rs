@@ -14,7 +14,7 @@ use crate::server::Server;
 use rc_physics::Aabb;
 use rc_physics::piston::{Moving, PistonTarget, Sweep, carry_stuck, push_collided};
 
-/// Mob pushed by a piston (`move(PISTON)`: movement with server collisions).
+/// Mob pushed by a piston: piston-driven movement with server collisions.
 struct MobTarget<'a> {
     s: &'a mut Server,
     m: &'a mut Mob,

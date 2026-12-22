@@ -137,7 +137,12 @@ impl CellWalk {
         });
         let delta: [f64; 3] = std::array::from_fn(|i| if sign[i] == 0 { f64::MAX } else { f64::from(sign[i]) / d[i] });
         let frac = |v: f64| v - v.floor();
-        let t: [f64; 3] = std::array::from_fn(|i| delta[i] * if sign[i] > 0 { 1.0 - frac(fe[i]) } else { frac(fe[i]) });
+        let t: [f64; 3] = std::array::from_fn(|i| {
+            let to_face = if sign[i] > 0 { 1.0 - frac(fe[i]) } else { frac(fe[i]) };
+            // A motion so small that its reciprocal overflows: `inf * 0` would be NaN, which the
+            // walk answers by stepping along that axis for ever. Taken from the distance instead.
+            if delta[i].is_infinite() { to_face / d[i].abs() } else { delta[i] * to_face }
+        });
         CellWalk { cell: fe.map(|v| v.floor() as i32), sign, delta, t }
     }
 
@@ -299,4 +304,25 @@ pub fn ray_t(b: &rc_physics::Aabb, o: [f64; 3], d: [f64; 3]) -> Option<f64> {
         }
     }
     Some(t0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A segment crossing four cells along X while its Z motion is so small that the reciprocal
+    /// overflows, starting where `1 - frac` of Z is exactly 0 (`inf * 0`): the walk still ends,
+    /// on the last cell along X. Fails on the code before (the first Z fraction was NaN: every
+    /// step went along Z and the walk never ended).
+    #[test]
+    fn walk_ends_when_the_reciprocal_of_a_motion_overflows() {
+        let (from, to) = ([0.5, 0.5, 0.0], [3.5, 0.5, 1.0e-310]);
+        let mut walk = CellWalk::new(from, to);
+        let mut steps = 0;
+        while walk.advance() {
+            steps += 1;
+            assert!(steps < 100, "the walk never ends: stuck at {:?}", walk.cell());
+        }
+        assert_eq!(walk.cell()[0], 3, "the walk did not reach the last cell along X");
+    }
 }

@@ -1,9 +1,9 @@
-//! L9-COMBAT: limits of combat, entities and commands. The smash knockback and the wind bursts
-//! reach armor stands, mannequins, minecarts and End crystals; `player_hurt_entity` fires for
-//! every hurt whose source is the player; `/attribute` reads armor stands and mannequins;
-//! `/summon` writes their living fields; `/fetchprofile` goes through the profile cache. On a
-//! copy of the test world (`RUSTCRAFT_SOLO_WORLD`). Absent: tests skipped (failure under
-//! `RUSTCRAFT_OPT_REQUIRE=1`).
+//! Combat on entities of every kind, and the commands that read or write them. The smash
+//! knockback and the wind bursts reach armor stands, mannequins, minecarts and End crystals;
+//! `player_hurt_entity` fires for every hurt whose source is the player; `/attribute` reads armor
+//! stands and mannequins; `/summon` writes their living fields; `/fetchprofile` goes through the
+//! profile cache. On a copy of the test world (`RUSTCRAFT_SOLO_WORLD`). Absent: tests skipped
+//! (failure under `RUSTCRAFT_OPT_REQUIRE=1`).
 #![cfg(test)]
 
 use rc_proto::nbt::Nbt;

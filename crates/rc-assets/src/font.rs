@@ -437,13 +437,9 @@ pub struct FontOptions {
     pub jp: bool,
 }
 
-/// Number read like the game: a boolean is 1 or 0.
+/// Number read like the game, which refuses a boolean in its place.
 fn num(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => n.as_f64(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        _ => None,
-    }
+    v.as_f64()
 }
 
 /// Integer read like the game: truncated number.
@@ -451,13 +447,9 @@ fn int(v: &Value) -> Option<i32> {
     num(v).map(|x| x as i32)
 }
 
-/// Boolean read like the game: a number is true if its low byte is not zero.
+/// Boolean read like the game, which refuses a number in its place.
 fn boolean(v: &Value) -> Option<bool> {
-    match v {
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => n.as_f64().map(|x| x as i64 as i8 != 0),
-        _ => None,
-    }
+    v.as_bool()
 }
 
 /// Valid identifier: `[namespace:]path`, lowercase, digits, `_-.`, and `/` in the path.
@@ -776,20 +768,21 @@ fn load_ttf(assets: &Assets, p: &Value) -> Result<Provider, String> {
     })
 }
 
-/// Unihex providers already read (file and settings → glyphs), kept as long as a font
-/// uses them.
+/// Unihex providers already read (file, its contents' fingerprint and settings → glyphs), kept as
+/// long as a font uses them. The fingerprint keeps apart the same file of two stacks (a pack that
+/// replaces it, loaded while the fonts of the previous stack are still alive).
 static UNIHEX: std::sync::Mutex<Vec<(String, std::sync::Weak<HexTable>)>> = std::sync::Mutex::new(Vec::new());
 
 /// `Err`: file not found or non-conforming line.
 fn load_unihex(assets: &Assets, p: &Value) -> Result<Arc<HexTable>, String> {
-    let key = format!("{}|{}", p["hex_file"], p["size_overrides"]);
+    let file = p["hex_file"].as_str().unwrap_or_default();
+    let path = id_path(file, "", "");
+    let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
+    let key = format!("{}|{}|{}|{:016x}", p["hex_file"], p["size_overrides"], bytes.len(), crate::cache::fnv(&bytes));
     let cached = UNIHEX.lock().ok().and_then(|c| c.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()));
     if let Some(g) = cached {
         return Ok(g);
     }
-    let file = p["hex_file"].as_str().unwrap_or_default();
-    let path = id_path(file, "", "");
-    let bytes = assets.read(&path).ok_or_else(|| format!("{path} not found"))?;
     let g = Arc::new(parse_unihex(bytes, p).map_err(|e| format!("{path} : {e}"))?);
     if let Ok(mut c) = UNIHEX.lock() {
         c.retain(|(_, w)| w.strong_count() > 0);
@@ -1263,6 +1256,11 @@ mod tests {
             ("filter", r#"{"type":"space","advances":{"b":1},"filter":{"other":true}}"#),
             ("codepoint", r#"{"type":"space","advances":{"bc":1}}"#),
             ("id", r#"{"type":"reference","id":"Uppercase"}"#),
+            // A boolean is not a number, nor a number a boolean.
+            ("advance", r#"{"type":"space","advances":{"b":true}}"#),
+            ("size", r#"{"type":"ttf","file":"minecraft:x.ttf","size":true}"#),
+            ("shift", r#"{"type":"ttf","file":"minecraft:x.ttf","shift":[true,0]}"#),
+            ("option", r#"{"type":"space","advances":{"b":1},"filter":{"jp":0}}"#),
         ] {
             let def = format!(r#"{{"providers":[{{"type":"space","advances":{{"a":9}}}},{bad}]}}"#);
             let pack = dir(&format!("fnt-codec-{name}"), &[(DEFAULT, def.as_bytes())]);
@@ -1312,6 +1310,30 @@ mod tests {
         ] {
             assert!(hex_lines(bad.as_bytes(), |_, _, _| {}).is_err(), "{bad:?}");
         }
+    }
+
+    /// The unihex cache keeps apart the same file of two stacks: a pack replacing it, loaded while
+    /// a font of the previous stack is still alive, gets its own glyphs.
+    #[test]
+    fn unihex_replaced_by_another_stack_is_read_again() {
+        let def = r#"{"providers":[{"type":"unihex","hex_file":"minecraft:font/stack_swap.zip"}]}"#;
+        let zip = |row: &str| {
+            let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            z.start_file("glyphs.hex", zip::write::SimpleFileOptions::default()).expect("entry");
+            std::io::Write::write_all(&mut z, format!("0041:{}\n", row.repeat(16)).as_bytes()).expect("line");
+            z.finish().expect("zip").into_inner()
+        };
+        let font = |name: &str, row: &str| {
+            let hex = zip(row);
+            let pack = dir(name, &[(DEFAULT, def.as_bytes()), ("assets/minecraft/font/stack_swap.zip", &hex)]);
+            let base = dir(&format!("{name}-base"), &[]);
+            Font::load(&stack(&[&pack], &base), "minecraft:default", FontOptions::default())
+        };
+        // One column, then eight: the narrow font stays alive while the wide one loads.
+        let narrow = font("fnt-hex-narrow", "80");
+        let wide = font("fnt-hex-wide", "FF");
+        let (a, b) = (narrow.advance('A' as u32), wide.advance('A' as u32));
+        assert!(a.is_some() && b.is_some() && a != b, "narrow {a:?}, wide {b:?}");
     }
 
     #[test]

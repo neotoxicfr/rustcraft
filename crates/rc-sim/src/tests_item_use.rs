@@ -1,4 +1,4 @@
-//! G5-F10: item uses on a fresh flat world (26.3 data required). Expected values
+//! Item uses on a fresh flat world (26.3 data required). Expected values
 //! taken from the game's rules, not from our code.
 
 use std::path::PathBuf;
@@ -15,7 +15,7 @@ use crate::player::Stack;
 fn open(tag: &str) -> (Probe, PathBuf) {
     let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
     assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
-    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-g5f10-{tag}-{}", std::process::id())));
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-item-use-{tag}-{}", std::process::id())));
     let mut w = NewWorld::new(tag);
     w.seed = 1;
     w.preset = Preset::Flat;
@@ -352,10 +352,10 @@ fn brush_suspicious_sand() {
     finish(p, dir);
 }
 
-/// Micro-bench of the work added per tick (docs/perf.md, G5-F10).
+/// Micro-bench of the work added per tick (docs/perf.md, "Item uses").
 #[test]
 #[ignore]
-fn bench_g5f10_ticks() {
+fn bench_compass_gateway_eye_ticks() {
     use std::time::Instant;
     let (mut p, dir) = open("bench");
     let n = 20_000u32;
@@ -402,7 +402,7 @@ fn bench_g5f10_ticks() {
     }
     let eye = per(t, k);
     eprintln!(
-        "G5F10 compasses: {none:.0} ns/tick without compass, {tracked:.0} ns/tick with 36 tracked; \
+        "compasses: {none:.0} ns/tick without compass, {tracked:.0} ns/tick with 36 tracked; \
          gateway {gw:.0} ns/tick; eye {eye:.0} ns/tick"
     );
     finish(p, dir);

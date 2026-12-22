@@ -2,20 +2,20 @@
 
 use rc_client::Event;
 use rc_client::ids::Ids;
-use rc_client::recipes::{HolderSet, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
+use rc_client::recipes::{IdsOrTag, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
 use rc_proto::Encode;
 use rc_proto::varint::write_varint;
 
 use super::encode::write_template;
 use crate::server::Server;
 
-fn holder_set(w: &mut Vec<u8>, h: &HolderSet) {
+fn ids_or_tag(w: &mut Vec<u8>, h: &IdsOrTag) {
     match h {
-        HolderSet::Tag(t) => {
+        IdsOrTag::Tag(t) => {
             write_varint(w, 0);
             rc_proto::write_str(w, t);
         }
-        HolderSet::Ids(v) => {
+        IdsOrTag::Ids(v) => {
             write_varint(w, v.len() as i32 + 1);
             for x in v {
                 write_varint(w, *x);
@@ -47,7 +47,7 @@ fn slot(_sv: &Server, w: &mut Vec<u8>, s: &SlotDisplay, trim_pattern: i32) {
         }
         SlotDisplay::Tag(h) => {
             write_varint(w, 6);
-            holder_set(w, h);
+            ids_or_tag(w, h);
         }
         SlotDisplay::Dyed(a, b) => {
             write_varint(w, 7);
@@ -141,7 +141,7 @@ fn entry(sv: &Server, w: &mut Vec<u8>, e: &RecipeEntry) {
     if let Some(r) = &e.requirements {
         write_varint(w, r.len() as i32);
         for h in r {
-            holder_set(w, h);
+            ids_or_tag(w, h);
         }
     }
 }

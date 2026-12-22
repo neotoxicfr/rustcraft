@@ -120,6 +120,12 @@ fn wild_horse_bucks_then_tames() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Whether `e` is the answer of an `execute … if entity …` that found its entity.
+fn says_entity_found(e: &Event) -> bool {
+    let Event::Chat { component, .. } = e else { return false };
+    matches!(&component.content, rc_text::Content::Translate { key, .. } if key == "commands.execute.conditional.pass_count")
+}
+
 /// Tamed and saddled horse: the player pilots it (`move_vehicle`), the server follows, then
 /// sneaking makes them dismount (teleportation next to it).
 #[test]
@@ -152,38 +158,20 @@ fn saddled_horse_is_driven_then_left() {
     s.link.send_accept_teleport(tp.id, tp.pos, tp.yaw, tp.pitch).unwrap();
     run_ticks(&s, 4, |_| {});
     // The client advances the mount by 3 blocks east, in steps of 0.3, one per tick (counted by
-    // the world, not by 50 ms sleeps: under load, several steps fell in one tick). The server's
-    // answers seen meanwhile are kept: a move of the horse counts as reaching the last step.
-    let (far, moved) = (std::cell::Cell::new(0.0f64), std::cell::Cell::new(false));
-    let track = |e: &Event| {
-        if let Event::Entity(EntityEvent::Sync(p)) = e
-            && p.id == id
-        {
-            far.set(far.get().max(p.path.steps[0].0[0]));
-        }
-        if let Event::Entity(EntityEvent::Move(m)) = e
-            && m.id == id
-            && m.delta.is_some()
-        {
-            moved.set(true);
-        }
-    };
+    // the world, not by 50 ms sleeps: under load, several steps fell in one tick).
     let mut x = X + 2.0;
     for _ in 0..10 {
         x += 0.3;
         s.link.send_move_vehicle([x, Y, Z], -90.0, 0.0, true).unwrap();
-        run_ticks(&s, 1, track);
+        run_ticks(&s, 1, |_| {});
     }
-    drain_until(&s, 2, |e| {
-        track(e);
-        if moved.get() {
-            far.set(far.get().max(x));
-        }
-        far.get() >= X + 4.5
-    });
-    let far = far.get();
-    eprintln!("horse ridden to x = {far:.2}");
-    assert!(far >= X + 4.5, "the server does not follow the vehicle");
+    // Where the server has the horse, asked once every step was handled: a move announced after
+    // the first steps would not say that the last ones were accepted.
+    let there = format!("execute positioned {x} {Y} {Z} if entity @e[type=minecraft:horse,distance=..0.01]");
+    s.link.send_command(&there).unwrap();
+    let mut arrived = false;
+    run_ticks(&s, 1, |e| arrived |= says_entity_found(e));
+    assert!(arrived, "the server's horse is not at its rider's last step");
     s.link.send_input(32).unwrap();
     let off = drain_until(&s, 3, |e| matches!(e, Event::Teleport(_)));
     assert!(off, "no dismount on sneaking");
@@ -232,8 +220,8 @@ fn donkey_inventory_opens() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Demo world (`RUSTCRAFT_F04_PREP=<folder>`): player on a saddled and armored horse
-/// (`RootVehicle`), looking south; the nine species in an arc in front of them
+/// Demo world (`RUSTCRAFT_F04_PREP=<folder>`, which must not exist yet): player on a saddled and
+/// armored horse (`RootVehicle`), looking south; the nine species in an arc in front of them
 /// (`RUSTCRAFT_F04_AI`: AI active).
 #[test]
 #[ignore]
@@ -339,9 +327,44 @@ fn prep_f04_world() {
             ),
         ],
     );
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::rename(&made, &dir).unwrap();
+    publish_demo_world(&made, &dir).unwrap();
     eprintln!("world prepared: {}", dir.display());
+}
+
+/// Puts the prepared world `made` at `dest`, a folder that must not exist yet (a world named by
+/// mistake is refused, never erased): copied beside it, as the temporary folder may stand on
+/// another volume, then renamed in one step.
+fn publish_demo_world(made: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    let mut name = dest.file_name().ok_or("no folder name")?.to_owned();
+    name.push(".part");
+    let part = dest.with_file_name(name);
+    for p in [dest, &part] {
+        if p.exists() {
+            return Err(format!("{} already exists: give a folder that does not exist yet", p.display()));
+        }
+    }
+    crate::tests::copy_dir(made, &part);
+    std::fs::rename(&part, dest).map_err(|e| format!("{} -> {}: {e}", part.display(), dest.display()))
+}
+
+/// An existing destination is refused and keeps what it held; a free one receives the prepared
+/// world with its subfolders. Before, the existing folder was erased first.
+#[test]
+fn a_demo_world_never_replaces_an_existing_folder() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-mounts-demo-{}", std::process::id())));
+    let world = |name: &str, content: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("players")).unwrap();
+        std::fs::write(dir.join("level.dat"), content).unwrap();
+        dir
+    };
+    let (made, taken, free) = (world("made", "prepared"), world("taken", "kept"), root.join("free"));
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("level.dat")).unwrap();
+    assert!(publish_demo_world(&made, &taken).is_err(), "an existing folder is refused");
+    assert_eq!(read(&taken), "kept");
+    publish_demo_world(&made, &free).unwrap();
+    assert_eq!(read(&free), "prepared");
+    assert!(free.join("players").is_dir(), "with its subfolders");
 }
 
 /// Survival: a hit llama spits (`llama_spit` entity) at the player.

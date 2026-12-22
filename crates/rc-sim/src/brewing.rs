@@ -91,7 +91,7 @@ impl Server {
         self.life.brewers.insert(pos, b);
     }
 
-    pub(crate) fn block_name_s7(&self, p: [i32; 3]) -> Option<String> {
+    pub(crate) fn block_id_at(&self, p: [i32; 3]) -> Option<String> {
         self.state_at(p).and_then(|s| self.data.block_of(s)).map(|b| b.name.clone())
     }
 
@@ -140,7 +140,8 @@ impl Server {
         if b.brew_time > 0 {
             b.brew_time -= 1;
             let done = b.brew_time == 0;
-            let same_ing = b.items[3].as_ref().map(|s| s.id.clone()) == b.ingredient;
+            // Compared by borrowing: this runs on every brewing tick.
+            let same_ing = b.items[3].as_ref().map(|s| s.id.as_str()) == b.ingredient.as_deref();
             if done && brewable {
                 self.do_brew(&mut b, p);
             } else if !brewable || !same_ing {
@@ -232,9 +233,14 @@ impl Server {
         }
     }
 
-    /// Block broken: contents thrown out.
+    /// Block broken: contents thrown out, and consumed from the block entity as well (the
+    /// player's break comes back here at the removal, and the stored `Items` must not be thrown
+    /// a second time).
     pub(crate) fn brewer_broken(&mut self, p: [i32; 3]) -> bool {
         let Some(b) = self.life.brewers.remove(&p) else { return false };
+        if let Some(be) = self.be_get_mut(p) {
+            crate::nbtio::remove(be, "Items");
+        }
         let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
         for s in b.items.into_iter().flatten() {
             self.drop_contents(at, s);

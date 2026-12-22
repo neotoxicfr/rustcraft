@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use winit::event::WindowEvent;
+use winit::event::{Ime, WindowEvent};
 
 use crate::gpu_backend::GpuContext;
 use crate::gui::Gui;
@@ -32,6 +32,20 @@ fn keep_gpu_on_reload() -> bool {
 /// arrive (`RUSTCRAFT_OPT_RELOAD_FADE_AFTER_APPLY`; `=0`: the application ate the start of the fade).
 fn fade_after_apply() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_RELOAD_FADE_AFTER_APPLY")
+}
+
+/// Input the loading screen takes: keyboard, mouse, dropped files and the text an input method
+/// commits (typed in the field below otherwise). Window and focus pass through, and so does the
+/// text being composed: its state follows the input method's behind the loading screen too.
+fn taken_by_loading_screen(e: &WindowEvent) -> bool {
+    matches!(
+        e,
+        WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::DroppedFile(_)
+            | WindowEvent::Ime(Ime::Commit(_))
+    )
 }
 
 /// Instant the exit fade starts from: the end of the application, or the arrival of the resources.
@@ -354,16 +368,9 @@ impl App {
         }
     }
 
-    /// Input taken by the loading screen (keyboard, mouse); window and focus pass through.
+    /// The loading screen is up and takes this input.
     pub(crate) fn reload_blocks_input(&self, e: &WindowEvent) -> bool {
-        self.packs.reload.as_ref().is_some_and(|r| !r.finished())
-            && matches!(
-                e,
-                WindowEvent::KeyboardInput { .. }
-                    | WindowEvent::MouseInput { .. }
-                    | WindowEvent::MouseWheel { .. }
-                    | WindowEvent::DroppedFile(_)
-            )
+        self.packs.reload.as_ref().is_some_and(|r| !r.finished()) && taken_by_loading_screen(e)
     }
 
     /// Replaces the resources and recreates the renderer on the same window.
@@ -372,6 +379,8 @@ impl App {
         self.models = l.models;
         self.textures = l.textures;
         self.tables = l.tables;
+        // Before the renderer is rebuilt; the meshes of the old formats are all thrown away below.
+        crate::render::renew_gpu_formats(&self.tables);
         self.colormaps = l.colormaps;
         self.sky_assets = l.sky_assets;
         self.panorama_assets = l.panorama_assets;
@@ -382,7 +391,7 @@ impl App {
         self.particles.level = level;
         self.weather.images = Some(l.weather_images);
         self.weather.built = None;
-        self.menus.languages = l.languages;
+        self.menus.resources_replaced(l.languages);
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
         self.assets = l.assets;
         self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.data, &self.colormaps, &self.biome_names));
@@ -529,6 +538,22 @@ mod tests {
         assert_eq!(screen_alphas(0.0, None, true), (0.15, 0.0));
         assert_eq!(screen_alphas(250.0, None, true), (0.5, 0.5));
         assert_eq!(screen_alphas(900.0, None, true), (1.0, 1.0));
+    }
+
+    /// Text committed by an input method behind the loading screen does not reach the field below,
+    /// like a key; the end of the composition and the focus still get through.
+    #[test]
+    fn loading_screen_takes_committed_text() {
+        assert!(taken_by_loading_screen(&WindowEvent::Ime(Ime::Commit("é".into()))));
+        assert!(taken_by_loading_screen(&WindowEvent::DroppedFile("pack.zip".into())));
+        for passing in [
+            WindowEvent::Ime(Ime::Preedit(String::new(), None)),
+            WindowEvent::Ime(Ime::Disabled),
+            WindowEvent::Focused(false),
+            WindowEvent::CloseRequested,
+        ] {
+            assert!(!taken_by_loading_screen(&passing), "{passing:?}");
+        }
     }
 
     /// The launch screen exists (there was none: the title screen came at once) and is opaque from

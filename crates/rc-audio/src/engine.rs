@@ -558,7 +558,14 @@ impl AudioEngine {
         }
     }
 
-    /// Subtitles conveyed since the last call.
+    /// Subtitles conveyed since the last call, drained in place: the queue keeps its capacity, so
+    /// the subtitles of each frame cost no allocation once it has grown.
+    pub fn drain_subtitles(&mut self) -> impl Iterator<Item = SubtitleEvent> + '_ {
+        self.subtitles.iter_mut().flat_map(|list| list.drain(..))
+    }
+
+    /// Subtitles conveyed since the last call, as a list of their own (the queue starts again
+    /// empty, without capacity).
     pub fn take_subtitles(&mut self) -> Vec<SubtitleEvent> {
         self.subtitles.as_mut().map(std::mem::take).unwrap_or_default()
     }
@@ -1064,7 +1071,10 @@ impl AudioEngine {
             return None;
         }
         let max = if r.stream { self.max_stream } else { self.max_normal };
-        if self.counts[usize::from(r.stream)] >= max {
+        // A repeat replaces its own finished instance, which no longer holds a channel (the game
+        // frees a source as soon as it stops): that one does not count against the reserve.
+        let replaced = id.and_then(|i| self.instances.get(&i)).is_some_and(|i| i.stream == r.stream);
+        if self.counts[usize::from(r.stream)] - usize::from(replaced) >= max {
             return None;
         }
         let id = id.unwrap_or_else(|| self.alloc_id());
@@ -1217,7 +1227,8 @@ impl AudioEngine {
             return None;
         }
         let (count, max) = {
-            let n = self.instances.values().filter(|i| i.stream == r.stream).count();
+            // The instance a repeat replaces left out, like the new launch.
+            let n = self.instances.iter().filter(|(k, i)| i.stream == r.stream && Some(**k) != id).count();
             (n, if r.stream { self.max_stream } else { self.max_normal })
         };
         if count >= max {
@@ -1401,10 +1412,20 @@ impl AudioEngine {
         });
     }
 
-    /// Client tick during the singleplayer pause: no deferred queue, no repeated subtitles, no counter
-    /// (the game then only releases finished music channels); voice ends polled.
+    /// Client tick during the singleplayer pause: no deferred queue, no repeated subtitles, no counter;
+    /// voice ends polled. Like the game, only ended or stopped music channels are released, at once
+    /// (no minimum lifetime): the music manager can schedule the next track during the pause.
     pub fn tick_paused(&mut self) {
         self.pump();
+        let counts = &mut self.counts;
+        self.instances.retain(|_, inst| {
+            let keep =
+                !(inst.params.category == Category::Music && matches!(inst.state, State::Finished | State::Stopped));
+            if !keep {
+                counts[usize::from(inst.stream)] -= 1;
+            }
+            keep
+        });
     }
 
     /// Entering the singleplayer pause: running voices frozen, except those of the `keep` categories.

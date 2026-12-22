@@ -6,10 +6,13 @@ use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
 use crate::commands::ents::E;
+use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::projectiles::Proj;
+use crate::randsrc::Rand as _;
 use crate::resource_id::{full_id, id_eq};
+use crate::rng::Rng;
 use crate::server::Server;
 
 /// Entity targeted by a predicate: designated (commands) or held outside the list (mob
@@ -65,9 +68,9 @@ pub struct AnswerAboutThis {
 }
 
 /// The location parts of entity predicates (`location`, `stepping_on`, `movement_affected_by`)
-/// met while `this` is read in its own world for a command source of another one: the game reads
-/// them in the SOURCE's world, at the coordinates the entity has in its own
-/// ([`Server::command_predicate`]).
+/// and the location checks (inside a value check) met while `this` is read in its own world for a
+/// command source of another one: the game reads them in the SOURCE's world, the former at the
+/// coordinates the entity has in its own ([`Server::command_predicate`]).
 #[derive(Default)]
 pub struct LocationsInSourceWorld {
     /// Questions already answered in the source's world.
@@ -113,6 +116,9 @@ pub struct Ctx<'a> {
     /// The conditions reading `this` already answered in the world holding it
     /// ([`Server::answers_about_this`]); empty almost always.
     pub answers_about_this: &'a [AnswerAboutThis],
+    /// Answers the entity predicates about a `this` no longer held as an entity (a lightning bolt,
+    /// the vanished cause of an explosion), of which the caller knows a few facts.
+    pub this_known_by: Option<&'a dyn Fn(&Value) -> bool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -201,32 +207,40 @@ impl crate::loot::LootWorld for LootView<'_> {
     }
 }
 
-/// Random source of the conditions outside loot (the generator of `random_chance` here).
+/// Random source of the conditions read outside loot tables (criteria, `execute if predicate`), one
+/// per thread. The game draws them on the level's source, seeded from the clock too: no player or
+/// server can tell the two apart.
 struct LocalRand;
+
+impl LocalRand {
+    /// One draw at a time: a provider being drawn may read another condition.
+    fn draw<T>(&self, draw: impl FnOnce(&mut Rng) -> T) -> T {
+        thread_local!(static SOURCE: std::cell::RefCell<Rng> = std::cell::RefCell::new(Rng::from_time()));
+        SOURCE.with_borrow_mut(draw)
+    }
+}
 
 impl crate::randsrc::Rand for LocalRand {
     fn next_int(&mut self) -> i32 {
-        (rand_bits() >> 32) as i32
+        self.draw(Rng::next_int)
     }
     fn next_int_bound(&mut self, bound: i32) -> i32 {
-        if bound <= 0 { 0 } else { ((rand_bits() >> 33) % bound as u64) as i32 }
+        self.draw(|r| r.next_int_bound(bound))
     }
     fn next_long(&mut self) -> i64 {
-        rand_bits() as i64
+        self.draw(Rng::next_long)
     }
     fn next_float(&mut self) -> f32 {
-        rand_float()
+        self.draw(Rng::next_float)
     }
     fn next_double(&mut self) -> f64 {
-        (rand_bits() >> 11) as f64 / (1u64 << 53) as f64
+        self.draw(Rng::next_double)
     }
     fn next_bool(&mut self) -> bool {
-        rand_bits() >> 63 != 0
+        self.draw(Rng::next_bool)
     }
     fn next_gaussian(&mut self) -> f64 {
-        // Box-Muller on two uniform draws (no condition reads it; kept for completeness).
-        let (a, b) = (self.next_double().max(f64::MIN_POSITIVE), self.next_double());
-        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+        self.draw(Rng::next_gaussian)
     }
 }
 
@@ -329,6 +343,9 @@ pub fn json_eq_nbt(j: &Value, n: &Nbt) -> bool {
                 Nbt::Float(f) => f64::from(*f),
                 Nbt::Double(d) => *d,
                 o => match o.as_i64() {
+                    // An integer against an integer tag: exact (the margin below is for reals;
+                    // it let 1000000 equal 1000001).
+                    Some(i) if a.is_i64() => return a.as_i64() == Some(i),
                     Some(i) => i as f64,
                     None => return false,
                 },
@@ -761,7 +778,7 @@ impl Server {
             return false;
         }
         let s = self.get(p);
-        if !self.p_block_state(b, s) {
+        if !self.p_block_state(b.get("blocks"), b.get("state"), s) {
             return false;
         }
         if let Some(n) = b.get("nbt") {
@@ -774,15 +791,15 @@ impl Server {
         true
     }
 
-    /// "State" part of a block predicate.
-    pub(crate) fn p_block_state(&self, b: &Value, s: u32) -> bool {
+    /// "State" part of a block predicate: its block set and its state properties.
+    pub(crate) fn p_block_state(&self, blocks: Option<&Value>, state: Option<&Value>, s: u32) -> bool {
         let name = self.data.block_of(s).map_or("", |b| b.name.as_str());
-        if let Some(set) = b.get("blocks")
+        if let Some(set) = blocks
             && !self.p_set("minecraft:block", set, name)
         {
             return false;
         }
-        if let Some(Value::Object(props)) = b.get("state") {
+        if let Some(Value::Object(props)) = state {
             let v = self.view();
             for (k, want) in props {
                 let Some(have) = v.get_named(s, k) else { return false };
@@ -935,22 +952,14 @@ impl Server {
         }
     }
 
-    /// Active effects: (id, amplifier, duration, ambient, visible).
-    fn w_effects(&self, w: Who<'_>) -> Vec<(String, i32, i32, bool, bool)> {
+    /// Active effects: the player's, a mob's, or those of a living entity kept as its compound.
+    fn w_effects(&self, w: Who<'_>) -> Vec<Inst> {
         match w {
-            Who::E(E::Player) => {
-                self.life.fx.list.iter().map(|i| (i.id.clone(), i.amp, i.dur, i.ambient, i.visible)).collect()
-            }
-            _ => {
-                let id = self.w_id(w);
-                self.cmd
-                    .mob_effects
-                    .get(&id)
-                    .map(|l| {
-                        l.iter().map(|e| (e.id.clone(), e.amplifier, e.duration, e.ambient, e.particles)).collect()
-                    })
-                    .unwrap_or_default()
-            }
+            Who::E(E::Player) => self.life.fx.list.clone(),
+            _ => match self.w_mob(w) {
+                Some(m) => m.x.effects.clone(),
+                None => self.other(self.w_id(w)).map(crate::effects::saved).unwrap_or_default(),
+            },
         }
     }
 
@@ -984,7 +993,10 @@ impl Server {
                     let n = self.w_nbt(w);
                     match flag {
                         "on_ground" => n.get("OnGround").and_then(Nbt::as_i64).is_some_and(|v| v != 0),
-                        "on_fire" => n.get("Fire").and_then(Nbt::as_i64).is_some_and(|v| v > 0),
+                        "on_fire" => {
+                            n.get("Fire").and_then(Nbt::as_i64).is_some_and(|v| v > 0)
+                                || self.living_deco_burns(self.w_id(w))
+                        }
                         "baby" => n.get("Age").and_then(Nbt::as_i64).is_some_and(|v| v < 0),
                         _ => false,
                     }
@@ -1037,9 +1049,9 @@ impl Server {
         true
     }
 
-    /// Location part of an entity predicate at `at`: read in this world, unless the entity is read
-    /// in its own world for a command source of another one, whose world answers it
-    /// ([`LocationsInSourceWorld`]).
+    /// Location part of an entity predicate, or location check, at `at`: read in this world, unless
+    /// the entity is read in its own world for a command source of another one, whose world
+    /// answers it ([`LocationsInSourceWorld`]).
     fn p_entity_location(&self, v: &Value, at: [f64; 3]) -> bool {
         if let Some(asked) = self.locations_in_source_world.borrow_mut().as_mut() {
             return asked.answer_or_ask(v, at);
@@ -1085,11 +1097,11 @@ impl Server {
                 }
                 let Value::Object(want) = v else { return true };
                 want.iter().all(|(id, pr)| {
-                    have.iter().find(|e| id_eq(id, &e.0)).is_some_and(|e| {
-                        ints(pr.get("amplifier"), i64::from(e.1))
-                            && ints(pr.get("duration"), i64::from(e.2))
-                            && opt_bool(pr, "ambient").is_none_or(|b| b == e.3)
-                            && opt_bool(pr, "visible").is_none_or(|b| b == e.4)
+                    have.iter().find(|e| id_eq(id, &e.id)).is_some_and(|e| {
+                        ints(pr.get("amplifier"), i64::from(e.amp))
+                            && ints(pr.get("duration"), i64::from(e.dur))
+                            && opt_bool(pr, "ambient").is_none_or(|b| b == e.ambient)
+                            && opt_bool(pr, "visible").is_none_or(|b| b == e.visible)
                     })
                 })
             }
@@ -1460,7 +1472,7 @@ impl Server {
             Value::Null => true,
             Value::Array(list) => list.iter().all(|c| self.p_condition(c, ctx)),
             Value::Object(o) if !o.contains_key("type") && !o.contains_key("condition") => {
-                self.p_entity(v, ctx.this, ctx.origin)
+                ctx.this_known_by.map_or_else(|| self.p_entity(v, ctx.this, ctx.origin), |known| known(v))
             }
             o => self.p_condition(o, ctx),
         }
@@ -1469,7 +1481,7 @@ impl Server {
     /// Loot condition in a context.
     pub(crate) fn p_condition(&self, v: &Value, ctx: &Ctx<'_>) -> bool {
         if let Value::String(id) = v {
-            return match self.life.pack.get("predicate", &full_id(id)) {
+            return match self.life.pack.enter("predicate", &full_id(id)) {
                 Some(p) => self.p_condition(&p, ctx),
                 None => false,
             };
@@ -1490,13 +1502,14 @@ impl Server {
             "minecraft:all_of" => v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.p_condition(c, ctx))),
             "minecraft:reference" => {
                 let id = full_id(v["name"].as_str().unwrap_or(""));
-                self.life.pack.get("predicate", &id).is_some_and(|p| self.p_condition(&p, ctx))
+                self.life.pack.enter("predicate", &id).is_some_and(|p| self.p_condition(&p, ctx))
             }
             "minecraft:entity_properties" => {
                 let who = target(v["entity"].as_str());
-                match v.get("predicate") {
-                    Some(p) => ctx.origin.is_some() && self.p_entity(p, who, ctx.origin),
-                    None => true,
+                match (v.get("predicate"), ctx.this_known_by) {
+                    (Some(p), Some(known)) if v["entity"].as_str().unwrap_or("this") == "this" => known(p),
+                    (Some(p), _) => ctx.origin.is_some() && self.p_entity(p, who, ctx.origin),
+                    (None, _) => true,
                 }
             }
             "minecraft:location_check" => {
@@ -1504,7 +1517,9 @@ impl Server {
                 // W8c: offsets at the condition's first level (`offsetX/Y/Z`).
                 let off = |k: &str| v[k].as_i64().unwrap_or(0) as f64;
                 match v.get("predicate") {
-                    Some(p) => self.p_location(p, o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")),
+                    Some(p) => {
+                        self.p_entity_location(p, [o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")])
+                    }
                     None => true,
                 }
             }
@@ -1519,18 +1534,8 @@ impl Server {
             },
             "minecraft:match_block" => match ctx.block {
                 Some(s) => {
-                    let mut b = v.clone();
-                    if let Some(o) = b.as_object_mut()
-                        && let Some(bl) = o.remove("block")
-                    {
-                        o.insert("blocks".into(), bl);
-                    }
-                    if let Some(o) = b.as_object_mut()
-                        && let Some(pr) = o.remove("properties")
-                    {
-                        o.insert("state".into(), pr);
-                    }
-                    self.p_block_state(&b, s)
+                    let blocks = v.get("block").or_else(|| v.get("blocks"));
+                    self.p_block_state(blocks, v.get("properties").or_else(|| v.get("state")), s)
                 }
                 None => false,
             },
@@ -1558,20 +1563,24 @@ impl Server {
                 }
                 self.p_int_range(&v["value"], t as i32)
             }
-            "minecraft:random_chance" => {
-                let c = v["chance"].as_f64().unwrap_or(0.0) as f32;
-                rand_float() < c
-            }
-            "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| rand_float() <= 1.0 / r),
+            "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
             "minecraft:enchantment_active_check" => false,
-            // Value and bounds are number providers: the loot engine's evaluator, this
-            // context lent as its world, drawn on the source of `random_chance` here.
-            "minecraft:int_value_check" | "minecraft:float_value_check" => {
+            // Chance, value and bounds are number providers: the loot engine's evaluator, this
+            // context lent as its world, drawn on the local source.
+            kind @ ("minecraft:random_chance" | "minecraft:int_value_check" | "minecraft:float_value_check") => {
                 let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
                 let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
                 let view = LootView { sv: self, ctx: ctx.clone(), all: true };
                 let lctx = crate::loot::Ctx { world: Some(&view), ..Default::default() };
-                loot.cond(v, &lctx, &mut LocalRand)
+                let rng = &mut LocalRand;
+                match kind {
+                    "minecraft:random_chance" => {
+                        let chance = loot.float(&v["chance"], &lctx, rng);
+                        rng.next_float() < chance
+                    }
+                    "minecraft:int_value_check" => loot.int_test(&v["test"], &v["value"], &lctx, rng),
+                    _ => loot.float_test(&v["test"], &v["value"], &lctx, rng),
+                }
             }
             "minecraft:table_bonus" | "minecraft:random_chance_with_enchanted_bonus" => false,
             _ => false,
@@ -1581,24 +1590,21 @@ impl Server {
     /// The conditions of predicate `v` that read `this` (entity properties and scores, value
     /// checks), each answered in the world the server works in: for a command source whose
     /// entity lives in another world, worked out where that entity lives before the rest of the
-    /// predicate is read in the source's world (the location parts of the entity properties
-    /// excepted: [`LocationsInSourceWorld`]). Answering them all up front changes nothing a
-    /// player or a server sees: they draw on no world random (`random_chance` keeps its own).
+    /// predicate is read in the source's world (the location parts of the entity properties and
+    /// the location checks excepted: [`LocationsInSourceWorld`]). Answering them all up front
+    /// changes nothing a player or a server sees: they draw on no world random (`random_chance`
+    /// keeps its own).
     pub(crate) fn answers_about_this(&self, v: &Value, ctx: &Ctx<'_>) -> Vec<AnswerAboutThis> {
         let mut out = Vec::new();
-        self.collect_answers_about_this(v, ctx, 0, &mut out);
+        self.collect_answers_about_this(v, ctx, &mut out);
         out
     }
 
-    fn collect_answers_about_this(&self, v: &Value, ctx: &Ctx<'_>, depth: u32, out: &mut Vec<AnswerAboutThis>) {
-        // A predicate naming itself never ends its own evaluation either; the walk stops.
-        if depth > 64 {
-            return;
-        }
-        let named = |id: &str| self.life.pack.get("predicate", &full_id(id));
-        let mut walk = |c: &Value| self.collect_answers_about_this(c, ctx, depth + 1, out);
+    fn collect_answers_about_this(&self, v: &Value, ctx: &Ctx<'_>, out: &mut Vec<AnswerAboutThis>) {
+        let named = |id: &str| self.life.pack.enter("predicate", &full_id(id));
+        let mut walk = |c: &Value| self.collect_answers_about_this(c, ctx, out);
         match v {
-            Value::String(id) => named(id).iter().for_each(|p| walk(p.as_ref())),
+            Value::String(id) => named(id).iter().for_each(|p| walk(p)),
             Value::Array(terms) => terms.iter().for_each(walk),
             _ => {
                 let ty = v.get("type").or_else(|| v.get("condition")).and_then(Value::as_str).unwrap_or("");
@@ -1606,7 +1612,7 @@ impl Server {
                 match full_id(ty).as_ref() {
                     "minecraft:inverted" => walk(&v["term"]),
                     "minecraft:any_of" | "minecraft:all_of" => terms().for_each(walk),
-                    "minecraft:reference" => named(v["name"].as_str().unwrap_or("")).iter().for_each(|p| walk(p.as_ref())),
+                    "minecraft:reference" => named(v["name"].as_str().unwrap_or("")).iter().for_each(|p| walk(p)),
                     "minecraft:entity_properties"
                     | "minecraft:entity_scores"
                     | "minecraft:int_value_check"
@@ -1783,22 +1789,3 @@ const DYES: [&str; 16] = [
 #[cfg(test)]
 #[path = "tests_pred.rs"]
 mod tests;
-
-/// Draw of a random condition outside loot (criteria, `execute if predicate`).
-fn rand_float() -> f32 {
-    (rand_bits() >> 40) as f32 / (1u64 << 24) as f32
-}
-
-/// Next 64 bits of the thread's xorshift source of the conditions outside loot.
-fn rand_bits() -> u64 {
-    use std::cell::Cell;
-    thread_local!(static S: Cell<u64> = Cell::new(0x2545_F491_4F6C_DD1D ^ std::process::id() as u64));
-    S.with(|s| {
-        let mut x = s.get();
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        s.set(x);
-        x
-    })
-}

@@ -7,7 +7,7 @@ use rc_proto_v777::item::{ItemCodec, ItemStack};
 
 /// Set of item references: named tag or list of identifiers.
 #[derive(Debug, Clone, PartialEq)]
-pub enum HolderSet {
+pub enum IdsOrTag {
     Tag(String),
     Ids(Vec<i32>),
 }
@@ -21,7 +21,7 @@ pub enum SlotDisplay {
     OnlyWithComponent(Box<SlotDisplay>, i32),
     Item(i32),
     Stack(ItemStack),
-    Tag(HolderSet),
+    Tag(IdsOrTag),
     Dyed(Box<SlotDisplay>, Box<SlotDisplay>),
     SmithingTrim(Box<SlotDisplay>, Box<SlotDisplay>),
     WithRemainder(Box<SlotDisplay>),
@@ -94,7 +94,7 @@ pub struct RecipeEntry {
     pub display: RecipeDisplay,
     pub group: Option<i32>,
     pub category: i32,
-    pub requirements: Option<Vec<HolderSet>>,
+    pub requirements: Option<Vec<IdsOrTag>>,
 }
 
 /// Clientbound packets of the book.
@@ -117,17 +117,19 @@ fn count(r: &mut Reader<'_>) -> Result<usize> {
     rc_proto::read_count(r, 1)
 }
 
-fn holder_set(r: &mut Reader<'_>) -> Result<HolderSet> {
+fn ids_or_tag(r: &mut Reader<'_>) -> Result<IdsOrTag> {
     let n = read_varint(r)?;
     if n == 0 {
-        return Ok(HolderSet::Tag(rc_proto::read_str(r, 32767)?.to_owned()));
+        return Ok(IdsOrTag::Tag(rc_proto::read_str(r, 32767)?.to_owned()));
     }
-    let n = usize::try_from(n - 1)
+    // Java's int arithmetic, as in the game: `i32::MIN - 1` wraps (then fails the length check)
+    // instead of overflowing.
+    let n = usize::try_from(n.wrapping_sub(1))
         .map_err(|_| rc_proto::Error::InvalidValue { what: "reference set", value: 0 })?;
     if n > r.rest().len() {
         return Err(rc_proto::Error::InvalidValue { what: "reference set", value: 0 });
     }
-    (0..n).map(|_| read_varint(r)).collect::<Result<_>>().map(HolderSet::Ids)
+    (0..n).map(|_| read_varint(r)).collect::<Result<_>>().map(IdsOrTag::Ids)
 }
 
 fn slot(r: &mut Reader<'_>, items: &ItemCodec, depth: u32) -> Result<SlotDisplay> {
@@ -145,7 +147,7 @@ fn slot(r: &mut Reader<'_>, items: &ItemCodec, depth: u32) -> Result<SlotDisplay
         }
         4 => SlotDisplay::Item(read_varint(r)?),
         5 => SlotDisplay::Stack(items.read_template(r)?),
-        6 => SlotDisplay::Tag(holder_set(r)?),
+        6 => SlotDisplay::Tag(ids_or_tag(r)?),
         7 => {
             let d = sub(r)?;
             SlotDisplay::Dyed(d, sub(r)?)
@@ -210,14 +212,15 @@ fn display(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeDisplay> {
 fn entry(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeEntry> {
     let id = read_varint(r)?;
     let display = display(r, items)?;
+    // Optional int sent as value + 1: the game's `i - 1` wraps, `i32::MIN` gives `i32::MAX`.
     let group = match read_varint(r)? {
         0 => None,
-        g => Some(g - 1),
+        g => Some(g.wrapping_sub(1)),
     };
     let category = read_varint(r)?;
     let requirements = if bool::decode(r)? {
         let n = count(r)?;
-        Some((0..n).map(|_| holder_set(r)).collect::<Result<_>>()?)
+        Some((0..n).map(|_| ids_or_tag(r)).collect::<Result<_>>()?)
     } else {
         None
     };
@@ -250,4 +253,36 @@ pub fn read_settings(r: &mut Reader<'_>) -> Result<RecipeEvent> {
 pub fn read_ghost(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeEvent> {
     let window = read_varint(r)?;
     Ok(RecipeEvent::Ghost { window, display: Box::new(display(r, items)?) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rc_proto::varint::write_varint;
+
+    /// Stonecutter entry (empty slots) with `group` written as sent, value + 1.
+    fn entry_bytes(group: i32) -> Vec<u8> {
+        let mut w = Vec::new();
+        [1, 3, 0, 0, 0, group, 0].into_iter().for_each(|v| write_varint(&mut w, v));
+        w.push(0);
+        w
+    }
+
+    /// Sent values are one more than the group and the set length, read with Java's int
+    /// arithmetic: `i32::MIN` wraps to `i32::MAX` like the game, where `- 1` overflowed (a panic
+    /// in builds with overflow checks).
+    #[test]
+    fn minus_one_wraps_like_the_game() {
+        let group = |sent: i32| {
+            let bytes = entry_bytes(sent);
+            let mut r = Reader::new(&bytes);
+            let e = entry(&mut r, &ItemCodec::default()).unwrap();
+            assert!(r.is_empty());
+            e.group
+        };
+        assert_eq!((group(0), group(5), group(i32::MIN)), (None, Some(4), Some(i32::MAX)));
+        let mut set = Vec::new();
+        write_varint(&mut set, i32::MIN);
+        assert!(ids_or_tag(&mut Reader::new(&set)).is_err());
+    }
 }

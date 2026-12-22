@@ -140,6 +140,10 @@ pub(super) struct Objects {
     pub(super) texts: Vec<TextDraw>,
     /// Names of the map decorations of the frame (designated by `TextDraw::label`).
     pub(super) labels: Vec<rc_proto::nbt::Nbt>,
+    /// Copy of the decorations of the map being drawn (the store is released before drawing) and
+    /// the path of the decoration sprite looked up: kept between frames, `maps.rs`.
+    pub(super) map_decorations: Vec<super::maps::DecorationRow>,
+    pub(super) decoration_path: String,
     /// Bobbers whose owner player is known (only these are drawn), and segments of their
     /// lines (frame relative to the camera origin) of the frame.
     bobber_owners: hashbrown::HashSet<i32>,
@@ -273,6 +277,8 @@ impl Objects {
             bolt_next: 0,
             texts: Vec::new(),
             labels: Vec::new(),
+            map_decorations: Vec::new(),
+            decoration_path: String::new(),
             bobber_owners: Default::default(),
             fishers: Default::default(),
             local: -1,
@@ -1574,17 +1580,19 @@ impl EntityRenderer {
                     .flat_map(|q| [0, 1, 2, 0, 2, 3].map(|k| q[k]))
                     .map(|p| StaticVertex { pos: p.map(|c| c * 16.0), uv, normal: [0.0, 1.0, 0.0], part: 0 })
                     .collect();
-                let first = if self.objects.bolts.len() < BOLT_SLOTS {
-                    let f = self.item_verts.len() as u32;
-                    self.item_verts.extend_from_slice(&verts);
-                    self.objects.bolts.push((seed, f));
-                    f
-                } else {
-                    let slot = self.objects.bolt_next % BOLT_SLOTS;
-                    self.objects.bolt_next += 1;
+                // Past the slots kept, the oldest slot no bolt of this frame has been placed on is
+                // rewritten (the instances only name their first vertex: the mesh is read when the
+                // frame is drawn); with every slot in use, one more slot is added.
+                let slot = (self.objects.bolts.len() >= BOLT_SLOTS).then(|| self.free_bolt_slot()).flatten();
+                let first = if let Some(slot) = slot {
                     let f = self.objects.bolts[slot].1;
                     self.item_verts[f as usize..(f + BOLT_VERTS) as usize].copy_from_slice(&verts);
                     self.objects.bolts[slot] = (seed, f);
+                    f
+                } else {
+                    let f = self.item_verts.len() as u32;
+                    self.item_verts.extend_from_slice(&verts);
+                    self.objects.bolts.push((seed, f));
                     f
                 };
                 self.item_dirty = true;
@@ -1603,6 +1611,18 @@ impl EntityRenderer {
             Instance { base, rect: [0.0, 0.0, 1.0, 1.0], color, light: 0xf0f0, overlay: NEUTRAL },
         ));
         true
+    }
+
+    /// Slot of the lightning meshes, from the oldest rewritten, that no bolt placed in this frame
+    /// uses; moves the rotation past it. `None` if every slot is in use.
+    fn free_bolt_slot(&mut self) -> Option<usize> {
+        let n = self.objects.bolts.len();
+        let slot = (0..n).map(|k| (self.objects.bolt_next + k) % n).find(|&s| {
+            let first = self.objects.bolts[s].1;
+            !self.instances[4].iter().any(|&(_, f, count, _)| f == first && count == BOLT_VERTS)
+        })?;
+        self.objects.bolt_next = slot + 1;
+        Some(slot)
     }
 
     /// Boat or raft (§ 1.3, 1.4), water mask included.
@@ -2656,5 +2676,54 @@ mod display_tests {
         tick(&mut e);
         let _ = shown_x(&e, 0.0);
         assert_eq!(display_shadow(&e.map[&7], 2.0), Some((1.0, 1.0)));
+    }
+}
+
+#[cfg(test)]
+mod bolt_tests {
+    use super::super::tests_g2f03::{Kit, kit};
+    use super::*;
+
+    /// Position of every vertex of the mesh a bolt of `seed` is drawn from.
+    fn bolt_positions(seed: u64) -> Vec<[f32; 3]> {
+        bolt_quads(seed).iter().flat_map(|q| [0, 1, 2, 0, 2, 3].map(|k| q[k])).map(|p| p.map(|c| c * 16.0)).collect()
+    }
+
+    /// More simultaneous bolts than mesh slots: each one is drawn from the mesh of its own seed
+    /// (the 17th used to be written over the slot of the first, which the frame still names), in
+    /// the frame that meets them first and in the next one.
+    #[test]
+    fn simultaneous_bolts_keep_their_own_mesh() {
+        let Some(mut k) = kit() else { return };
+        let bolts: Vec<Entity> =
+            (0..BOLT_SLOTS + 4).map(|i| Kit::entity("lightning_bolt", 10 + i as i32, |_| {})).collect();
+        let seeds: Vec<u64> = bolts.iter().map(|e| (e.uuid as u64) ^ ((e.uuid >> 64) as u64)).collect();
+        let state = |_: i32, _: i32, _: i32| 0u32;
+        let bright = |_: i32, _: i32, _: i32| 15i32;
+        let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
+        let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+        for frame in 0..2 {
+            k.r.prepare(
+                bolts.iter(),
+                0.0,
+                [0, 0],
+                [0.5, 65.0, 5.5],
+                &|_, _, _| (15, 15),
+                &crate::render::FrameVisibility::everything(),
+                Some(&k.items),
+                &world,
+            );
+            let placed: Vec<u32> = k.r.instances[4].iter().filter(|i| i.2 == BOLT_VERTS).map(|i| i.1).collect();
+            assert_eq!(placed.len(), bolts.len(), "frame {frame}: every bolt placed");
+            let mut meshes = Vec::new();
+            for first in placed {
+                let slice = &k.r.item_verts[first as usize..(first + BOLT_VERTS) as usize];
+                let pos: Vec<[f32; 3]> = slice.iter().map(|v| v.pos).collect();
+                let seed = seeds.iter().position(|&s| bolt_positions(s) == pos);
+                meshes.push(seed.unwrap_or_else(|| panic!("frame {frame}: a bolt draws the mesh of no seed")));
+            }
+            meshes.sort_unstable();
+            assert_eq!(meshes, (0..bolts.len()).collect::<Vec<_>>(), "frame {frame}: one mesh per seed");
+        }
     }
 }

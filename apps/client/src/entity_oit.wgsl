@@ -47,7 +47,9 @@ fn fs_translucent_accum(i: Out, @builtin(front_facing) front: bool) -> @location
     return fog_premultiplied(oit_accumulate(i.pos, translucent_color(i, front), false), i.fogd);
 }
 
-// Eyes: 0.1 cutout on the texture (like all the entities of this family), without light.
+// Eyes: 0.1 cutout on the texture, without light. The game gives it to this pass because every
+// entity pass of its improved-transparency path starts from the cutout entity base; the plain
+// (non-OIT) eyes pass has no cutout (`fs_eyes` in entity.wgsl), as in the game.
 fn eyes_color(i: Out) -> vec4<f32> {
     let t = textureSampleLevel(sheet, nearest, i.uv, 0.0);
     if t.a < 0.1 {

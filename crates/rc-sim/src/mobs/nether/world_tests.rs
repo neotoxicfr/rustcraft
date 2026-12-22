@@ -3,14 +3,12 @@
 //! wither effect of the wither skeleton, strider placed on lava and chilled on grass, saddle,
 //! mounting and boost with the stick, save.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
-use super::super::tests::{drain_until, kind_id, prep, run_ticks, saved, server_time};
-use crate::tests::{start_test, test_world};
+use super::super::tests::{HANG_GUARD, drain_until, kind_id, prep, run_ticks, saved, server_time};
+use crate::tests::{copy_dir, start_test, test_world};
 
 /// Copy of the world, commands allowed.
 fn neth_prep(world: &std::path::Path, tag: &str, mode: i32, items: &[(&str, i32)]) -> std::path::PathBuf {
@@ -35,6 +33,17 @@ fn cmd(s: &rc_client::Session, c: &str) {
     s.link.send_command(c).unwrap();
 }
 
+/// The frozen world (`tick freeze`) runs `ticks` ticks and stops again; everything it sent
+/// meanwhile goes to `seen`. Between two calls nothing moves, however long the machine takes.
+fn step(s: &rc_client::Session, ticks: i64, mut seen: impl FnMut(&Event)) {
+    let end = server_time(s, &mut seen) + ticks;
+    cmd(s, &format!("tick step {ticks}"));
+    let start = std::time::Instant::now();
+    while server_time(s, &mut seen) < end {
+        assert!(start.elapsed() < HANG_GUARD, "anti-hang guard: the world did not step (is it frozen?)");
+    }
+}
+
 /// Id of the mob announced of this type (bounded wait).
 fn added(s: &rc_client::Session, data: &rc_data::VersionData, kind: &str) -> i32 {
     let k = kind_id(data, kind);
@@ -56,7 +65,7 @@ fn item_id(data: &rc_data::VersionData, name: &str) -> i32 {
 }
 
 /// Survival: a blaze at 6 blocks charges up (index 16), shoots small fireballs
-/// (event 1018) that hit the player.
+/// (event 1018) that hurt the player: nothing else in the scene can.
 #[test]
 fn blaze_charges_and_shoots() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
@@ -64,6 +73,10 @@ fn blaze_charges_and_shoots() {
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
     settle(&s, p.pos);
+    // No other mob comes, and a ball that misses sets no fire around the player. The blaze keeps
+    // its distance from a target it sees: no blow at contact (under 2 blocks).
+    cmd(&s, "gamerule spawn_mobs false");
+    cmd(&s, "gamerule mob_griefing false");
     cmd(&s, &format!("summon minecraft:blaze {} {} {} {{PersistenceRequired:1b}}", p.pos[0] + 6.0, p.pos[1], p.pos[2]));
     let b = added(&s, &data, "minecraft:blaze");
     let small = kind_id(&data, "minecraft:small_fireball");
@@ -79,7 +92,8 @@ fn blaze_charges_and_shoots() {
             }
             Event::LevelEvent { kind: 1018, .. } => shots += 1,
             Event::Entity(EntityEvent::Add(a)) if a.kind == small => balls += 1,
-            Event::Health { .. } => {
+            // Health really lost (20 at the start): the event also tells the hunger alone.
+            Event::Health { health, .. } if *health < 20.0 => {
                 hit = true;
                 first.get_or_insert(shots);
             }
@@ -90,7 +104,7 @@ fn blaze_charges_and_shoots() {
     eprintln!("blaze: charged {charged}, {shots} shots, {balls} balls, player hit {hit} (at shot {first:?})");
     assert!(charged, "the blaze does not charge");
     assert!(shots >= 3 && balls >= 3, "no burst of three");
-    assert!(hit, "the player is not hit");
+    assert!(hit, "the player is not hurt by the balls");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -117,23 +131,14 @@ fn ghast_fireball_reflected() {
     let [px, py, pz] = [p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32];
     cmd(&s, &format!("fill {} {} {} {} {} {} minecraft:glass hollow", px + 12, py, pz - 2, px + 17, py + 5, pz + 3));
     cmd(&s, &format!("fill {} {} {} {} {} {} minecraft:air", px + 12, py + 2, pz - 1, px + 12, py + 4, pz + 1));
-    let g = [f64::from(px + 15), f64::from(py + 1), f64::from(pz + 1)];
-    cmd(&s, &format!("summon minecraft:ghast {} {} {} {{PersistenceRequired:1b}}", g[0], g[1], g[2]));
+    // World frozen from here on, run tick by tick: the ball waits where it is while the player
+    // aims and hits it, instead of flying on while this thread is suspended.
+    cmd(&s, "tick freeze");
+    cmd(&s, &format!("summon minecraft:ghast {} {} {} {{PersistenceRequired:1b}}", px + 15, py + 1, pz + 1));
     // Ghast position tracked along the announcements: it floats at random (entity's random source, not
     // seeded like in the game) and the player must aim where it IS at the time of the reflection, not where it
     // was at the shot; aiming at the old position made the ball miss one time in a few.
     let ghast = kind_id(&data, "minecraft:ghast");
-    let mut gpos = None;
-    drain_until(&s, 10, |e| {
-        if let Event::Entity(EntityEvent::Add(a)) = e
-            && a.kind == ghast
-        {
-            gpos = Some((a.id, a.pos));
-        }
-        gpos.is_some()
-    });
-    let (gid, mut gpos) = gpos.expect("minecraft:ghast not spawned");
-    let _ = g;
     let track = |e: &Event, who: i32, at: &mut [f64; 3]| match e {
         Event::Entity(EntityEvent::Move(m)) if m.id == who => {
             if let Some(d) = &m.delta {
@@ -145,17 +150,26 @@ fn ghast_fireball_reflected() {
         _ => {}
     };
     let big = kind_id(&data, "minecraft:fireball");
-    let (mut warn, mut shot, mut ball) = (false, false, None);
-    drain_until(&s, 20, |e| {
-        track(e, gid, &mut gpos);
-        match e {
-            Event::LevelEvent { kind: 1015, .. } => warn = true,
-            Event::LevelEvent { kind: 1016, .. } => shot = true,
-            Event::Entity(EntityEvent::Add(a)) if a.kind == big => ball = Some((a.id, a.pos, a.velocity)),
-            _ => {}
-        }
-        warn && shot && ball.is_some()
-    });
+    let (mut found, mut warn, mut shot, mut ball) = (None, false, false, None);
+    // 30 s of game at most. The shot comes 10 ticks after its warning: tick by tick from there.
+    let mut ticks = 0;
+    while ticks < 600 && ball.is_none() {
+        let n = if warn { 1 } else { 5 };
+        step(&s, n, |e| {
+            if let Some((id, at)) = &mut found {
+                track(e, *id, at);
+            }
+            match e {
+                Event::LevelEvent { kind: 1015, .. } => warn = true,
+                Event::LevelEvent { kind: 1016, .. } => shot = true,
+                Event::Entity(EntityEvent::Add(a)) if a.kind == ghast => found = Some((a.id, a.pos)),
+                Event::Entity(EntityEvent::Add(a)) if a.kind == big => ball = Some((a.id, a.pos, a.velocity)),
+                _ => {}
+            }
+        });
+        ticks += n;
+    }
+    let (gid, mut gpos) = found.expect("minecraft:ghast not spawned");
     eprintln!("ghast: warning {warn}, shot {shot}, ball {ball:?}, ghast at {gpos:?}, player at {:?}", p.pos);
     assert!(warn && shot, "the ghast does not shoot");
     let (ball, mut bpos, v) = ball.expect("big ball missing");
@@ -165,10 +179,8 @@ fn ghast_fireball_reflected() {
     // Repeated hits until the ball comes within range (6 blocks, checked by the server;
     // velocity returned toward the ghast), the gaze turned before each hit toward the ghast's center
     // (2 blocks above its feet). Starting at 10 blocks, the ball then has at least 8 ticks.
-    // One hit per tick, for 200 ticks at most: counted in ticks (the world's answer to a query
-    // after each hit), not in 50 ms steps of wall clock, which gave too few ticks under load.
-    // The events after the reflection go to `after` wherever they are read: under load, the
-    // answer to the query can come several ticks later, the ball's flight included.
+    // One hit per tick of the frozen world, for 200 ticks at most, always at the ball where the
+    // last tick left it. The events of the tick that sees it reflected already go to `after`.
     let mut seen = Vec::new();
     let mut after = |e: &Event, ball_at: [f64; 3], ghast_at: [f64; 3]| {
         match e {
@@ -184,14 +196,17 @@ fn ghast_fireball_reflected() {
         }
         matches!(e, Event::Entity(EntityEvent::Event { id, event: 3 }) if *id == gid)
     };
-    let (mut back, mut first, mut dead) = (false, None, false);
-    while !back {
+    let (mut back, mut dead) = (false, false);
+    for _ in 0..200 {
+        if back {
+            break;
+        }
         let (dx, dy, dz) = (gpos[0] - p.pos[0], gpos[1] + 2.0 - eye, gpos[2] - p.pos[2]);
         let yaw = (-dx.atan2(dz)).to_degrees() as f32;
         let pitch = (-dy.atan2((dx * dx + dz * dz).sqrt())).to_degrees() as f32;
         s.link.send_move(rc_client::link::Move::Rot { yaw, pitch }, true, false).unwrap();
         s.link.send_attack(ball).unwrap();
-        let now = server_time(&s, |e| {
+        step(&s, 1, |e| {
             track(e, gid, &mut gpos);
             track(e, ball, &mut bpos);
             if back {
@@ -203,17 +218,19 @@ fn ghast_fireball_reflected() {
                 back = true;
             }
         });
-        if now - *first.get_or_insert(now) >= 200 {
-            break;
-        }
     }
     eprintln!("ball reflected: {back} at {bpos:?}, ghast at {gpos:?}");
-    let dead = dead
-        || drain_until(&s, 5, |e| {
+    // Its flight back: 5 s of game at most.
+    for _ in 0..100 {
+        if dead {
+            break;
+        }
+        step(&s, 1, |e| {
             track(e, ball, &mut bpos);
             track(e, gid, &mut gpos);
-            after(e, bpos, gpos)
+            dead |= after(e, bpos, gpos);
         });
+    }
     eprintln!("ghast killed by its reflected ball: {dead}; {seen:?}");
     assert!(dead, "ball not reflected onto the ghast");
     s.link.disconnect();
@@ -254,9 +271,9 @@ fn wither_skeleton_sword_and_wither() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Creative: a strider placed on a lava pool stays there (bottom at the half cell), warm;
-/// another on grass is chilled (index 19). Save: ghast (power), wither skeleton
-/// (base damage 4), strider (locked age).
+/// Creative: a strider dropped above a lava pool, its AI running, lands on the lava, stays there
+/// (bottom at the half cell) and warms up; another on grass stays chilled (index 19). Save: ghast
+/// (power), wither skeleton (base damage 4), strider (locked age).
 #[test]
 fn strider_on_lava_and_saved() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
@@ -267,15 +284,17 @@ fn strider_on_lava_and_saved() {
     let (x, y, z) = (p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32);
     cmd(&s, &format!("fill {} {} {} {} {} {} minecraft:lava", x + 3, y - 1, z - 3, x + 9, y - 1, z + 3));
     run_ticks(&s, 6, |_| {});
+    // Glass shell around the middle of the pool: 3 × 3 cells of lava inside, which the strider
+    // cannot leave.
+    cmd(&s, &format!("fill {} {} {} {} {} {} minecraft:glass outline", x + 4, y - 2, z - 2, x + 8, y + 3, z + 2));
     let lx = f64::from(x) + 6.5;
     let lz = f64::from(z) + 0.5;
-    cmd(&s, &format!("summon minecraft:strider {lx} {} {lz} {{PersistenceRequired:1b,NoAI:1b}}", f64::from(y) - 0.5));
-    let on_lava = added(&s, &data, "minecraft:strider");
+    // 1.5 blocks above the lava, chilled in the air.
+    cmd(&s, &format!("summon minecraft:strider {lx} {} {lz} {{PersistenceRequired:1b}}", f64::from(y) + 1.0));
     cmd(
         &s,
         &format!("summon minecraft:strider {} {} {} {{PersistenceRequired:1b}}", p.pos[0] - 3.0, p.pos[1], p.pos[2]),
     );
-    let cold = added(&s, &data, "minecraft:strider");
     cmd(
         &s,
         &format!(
@@ -287,21 +306,31 @@ fn strider_on_lava_and_saved() {
     );
     // Without a compound: finalized (sword, base damage 4).
     cmd(&s, &format!("summon minecraft:wither_skeleton {} {} {}", p.pos[0] - 2.0, p.pos[1], p.pos[2] - 3.0));
-    let (mut cold_seen, mut warm_bad) = (false, false);
+    // Values taken by index 19 of the strider above the lava, then of the one on grass.
+    let strider = kind_id(&data, "minecraft:strider");
+    let mut ids = [None; 2];
+    let mut chilled = [Vec::new(), Vec::new()];
     drain_until(&s, 4, |e| {
-        if let Event::Entity(EntityEvent::Data { id, values }) = e {
-            for (i, v) in values {
-                if *i == 19 && matches!(v, Meta::Bool(true)) {
-                    cold_seen |= *id == cold;
-                    warm_bad |= *id == on_lava;
+        match e {
+            Event::Entity(EntityEvent::Add(a)) if a.kind == strider => {
+                ids[usize::from((a.pos[0] - lx).abs() > 1.5)] = Some(a.id);
+            }
+            Event::Entity(EntityEvent::Data { id, values }) => {
+                for (k, _) in ids.iter().enumerate().filter(|(_, of)| **of == Some(*id)) {
+                    chilled[k].extend(values.iter().filter_map(|v| match v {
+                        (19, Meta::Bool(on)) => Some(*on),
+                        _ => None,
+                    }));
                 }
             }
+            _ => {}
         }
         false
     });
-    eprintln!("strider chilled on grass {cold_seen}, on lava {warm_bad}");
-    assert!(cold_seen, "the strider on grass is not cold");
-    assert!(!warm_bad, "the strider on lava is cold");
+    eprintln!("striders {ids:?}, chilled: above the lava then on it {:?}, on grass {:?}", chilled[0], chilled[1]);
+    assert_eq!(chilled[1].last(), Some(&true), "the strider on grass is not cold");
+    assert!(chilled[0].contains(&true), "the strider above the lava was never cold");
+    assert_eq!(chilled[0].last(), Some(&false), "the strider on the lava did not warm up");
     s.link.disconnect();
     handle.wait();
     let mut all = Vec::new();
@@ -316,7 +345,7 @@ fn strider_on_lava_and_saved() {
     let lava_one = striders
         .iter()
         .filter_map(|e| crate::nbtio::f64s::<3>(e.get("Pos")))
-        .find(|q| (q[0] - lx).abs() < 1.0 && (q[2] - lz).abs() < 1.0)
+        .find(|q| (q[0] - lx).abs() < 1.5 && (q[2] - lz).abs() < 1.5)
         .expect("lava strider saved");
     eprintln!("lava strider: y {:.4} (surface {})", lava_one[1], f64::from(y) - 0.5);
     assert!((lava_one[1] - (f64::from(y) - 0.5)).abs() < 1.0e-3, "the strider sinks or floats");
@@ -333,6 +362,33 @@ fn strider_on_lava_and_saved() {
     eprintln!("wither skeleton: base damage {base:?}");
     assert!(matches!(base, Some(Nbt::Double(b)) if b == 4.0), "wither skeleton base damage");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// On a new flat world (no test world needed), tick by tick: a strider dropped 1.5 blocks above
+/// lava, its AI running, is chilled in the air, lands on the lava with its bottom at the half cell,
+/// warms up and stays there. Sabotage verified (failure): the lava without its collision shape,
+/// then the cold computed without looking at the lava.
+#[test]
+fn a_strider_lands_on_lava_and_warms_up() {
+    let (mut p, _dir) = crate::tests_g3f13::open("strider-lava");
+    p.s.pos = [100.5, -60.0, 0.5];
+    // Glass walls around 3 × 3 cells of lava, flush with the ground.
+    p.run("fill 6 -61 6 10 -57 10 minecraft:glass\nfill 7 -60 7 9 -57 9 minecraft:air\nfill 7 -61 7 9 -61 9 minecraft:lava\n");
+    let m = p.s.new_mob(super::super::species::Kind::Strider, [8.5, -59.0, 8.5], 0.0);
+    let id = m.id;
+    p.s.add_mob(m);
+    let mut seen = Vec::new();
+    for _ in 0..200 {
+        p.s.game_tick();
+        p.s.tick += 1;
+        let m = p.s.mob_ref(id).expect("strider");
+        seen.push((m.pos()[1], m.neth.suffocating));
+    }
+    assert!(seen[0].1, "warm in the air");
+    let landed = seen.iter().position(|(y, _)| *y == -60.5).expect("never on the lava's surface");
+    assert!(landed < 20, "landed after {landed} ticks");
+    let astray = seen[landed + 1..].iter().find(|s| **s != (-60.5, false));
+    assert_eq!(astray, None, "it left the surface or stayed cold");
 }
 
 /// Survival: saddled strider on lava, mounted (passengers), boost with the stick (index 18 > 0,
@@ -402,12 +458,46 @@ fn strider_ride_and_boost() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// F12 demo world (`RUSTCRAFT_F12_PREP`): lava pool, striders (one saddled),
-/// blaze, ghast and wither skeleton without AI, creative player, gaze toward the east.
+/// World `dir` moved to `out`, which must not exist: a world already there is left as it is. Copied
+/// next to `out` first (the temporary folder may be on another drive), then renamed at once.
+fn publish_world(dir: &std::path::Path, out: &std::path::Path) -> std::io::Result<()> {
+    if out.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} exists", out.display())));
+    }
+    let mut name = out.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".rc-prep-{}", std::process::id()));
+    let near = rc_testdata::scratch(out.with_file_name(name));
+    copy_dir(dir, &near);
+    std::fs::rename(&near, out)
+}
+
+/// A prepared world never replaces one already at its destination. Fails on the code before (the
+/// folder there was erased).
+#[test]
+fn a_prepared_world_replaces_nothing() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-f12publish-{}", std::process::id())));
+    let (made, out) = (root.join("made"), root.join("saves").join("World"));
+    std::fs::create_dir_all(made.join("data")).unwrap();
+    std::fs::write(made.join("data").join("new"), "new").unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("level.dat"), "old").unwrap();
+    let refused = publish_world(&made, &out).expect_err("an existing world was replaced");
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(out.join("level.dat")).unwrap(), "old", "the world there changed");
+    std::fs::remove_dir_all(&out).unwrap();
+    publish_world(&made, &out).expect("free destination");
+    assert_eq!(std::fs::read_to_string(out.join("data").join("new")).unwrap(), "new");
+    assert_eq!(std::fs::read_dir(root.join("saves")).unwrap().count(), 1, "a temporary folder was left");
+}
+
+/// F12 demo world (`RUSTCRAFT_F12_PREP`, a folder that does not exist yet): lava pool, striders
+/// (one saddled), blaze, ghast and wither skeleton without AI, creative player, gaze toward the
+/// east.
 #[test]
 #[ignore]
 fn prep_f12_world() {
-    let Ok(out) = std::env::var("RUSTCRAFT_F12_PREP") else { return };
+    let Some(out) = std::env::var_os("RUSTCRAFT_F12_PREP").map(std::path::PathBuf::from) else { return };
+    assert!(!out.exists(), "{} exists: left as it is, choose another folder", out.display());
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = neth_prep(&world, "f12prep", 1, &[("warped_fungus_on_a_stick", 1), ("saddle", 1)]);
     let data = std::sync::Arc::new(data);
@@ -434,11 +524,24 @@ fn prep_f12_world() {
         );
     }
     cmd(&s, &format!("tp @s {} {} {} -90 20", f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Every command carried out: the mobs announced, the player moved.
+    let mut missing: Vec<i32> = mobs.iter().map(|(k, ..)| kind_id(&data, &format!("minecraft:{k}"))).collect();
+    let mut moved = false;
+    drain_until(&s, 30, |e| {
+        match e {
+            Event::Entity(EntityEvent::Add(a)) => {
+                if let Some(i) = missing.iter().position(|k| *k == a.kind) {
+                    missing.swap_remove(i);
+                }
+            }
+            Event::Teleport(_) => moved = true,
+            _ => {}
+        }
+        missing.is_empty() && moved
+    });
+    assert!(missing.is_empty() && moved, "mobs not announced (types {missing:?}), player moved: {moved}");
     s.link.disconnect();
     handle.wait();
-    let out = std::path::PathBuf::from(out);
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&dir, &out).unwrap();
+    publish_world(&dir, &out).expect("world not published");
     eprintln!("F12 world prepared: {}", out.display());
 }

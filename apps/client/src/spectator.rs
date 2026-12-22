@@ -17,11 +17,6 @@ use crate::scoreboard::Scoreboard;
 
 const FADE_DELAY_MS: f32 = 5000.0;
 const FADE_TIME_MS: f32 = 2000.0;
-/// RGB colors of the 16 team colors.
-const TEAM_RGB: [u32; 16] = [
-    0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xFFAA00, 0xAAAAAA, 0x555555, 0x5555FF, 0x55FF55,
-    0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF,
-];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlayerItem {
@@ -32,7 +27,6 @@ pub struct PlayerItem {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TeamItem {
     pub name: Component,
-    pub color: Option<u32>,
     pub players: Vec<PlayerItem>,
     /// Player whose face serves as the icon (drawn at random on creation).
     pub icon: u128,
@@ -325,8 +319,7 @@ fn team_items(players: &PlayerList, scores: &Scoreboard) -> Vec<TeamItem> {
             let icon = found[rng.next_int_bounded(found.len() as i32) as usize].uuid;
             let t = scores.teams.get(team)?;
             let name = t.params.display.as_ref().and_then(rc_text::from_nbt).unwrap_or_else(|| Component::text(team));
-            let color = t.params.color.and_then(|c| TEAM_RGB.get(c as usize).copied());
-            Some(TeamItem { name, color, players: found, icon })
+            Some(TeamItem { name, players: found, icon })
         })
         .collect()
 }
@@ -529,19 +522,9 @@ impl SpectatorUi {
                 ItemRef::TeleportPlayers { .. } => sprite(gui, "spectator/teleport_to_player"),
                 ItemRef::TeleportTeams { .. } => sprite(gui, "spectator/teleport_to_team"),
                 ItemRef::Player(p) => faces.draw(gui, queue, slot, p.uuid, (f(x + 2), f(iy + 2)), white),
-                ItemRef::Team(t) => {
-                    if let Some(rgb) = t.color {
-                        let c = |s: u32| (((rgb >> s) & 0xff) as f32 * b) as u32;
-                        gui.fill(
-                            f(x + 1),
-                            f(iy + 1),
-                            f(x + 15),
-                            f(iy + 15),
-                            0xff00_0000 | c(16) << 16 | c(8) << 8 | c(0),
-                        );
-                    }
-                    faces.draw(gui, queue, slot, t.icon, (f(x + 2), f(iy + 2)), gray);
-                }
+                // The game also fills a square of the team's colour behind the face, with an opacity
+                // of zero: it never shows.
+                ItemRef::Team(t) => faces.draw(gui, queue, slot, t.icon, (f(x + 2), f(iy + 2)), gray),
                 ItemRef::Empty => {}
             }
             if on {
@@ -740,7 +723,7 @@ mod tests {
         ui.spectators.clear();
         assert_eq!(ui.select(1), Action::Teleport(1));
         let p = |u: u128| PlayerItem { uuid: u, name: format!("p{u}") };
-        let team = TeamItem { name: Component::text("t"), color: None, players: vec![p(9), p(1u128 << 127), p(4)], icon: 9 };
+        let team = TeamItem { name: Component::text("t"), players: vec![p(9), p(1u128 << 127), p(4)], icon: 9 };
         ui.menu = Some(Menu { selected: 0, ..Menu::new(Category::Teams(vec![team])) });
         assert_eq!(ui.select(0), Action::None);
         let m = ui.menu.as_ref().expect("menu");
@@ -771,13 +754,12 @@ mod tests {
         let Some(e) = tests_opt::env() else { return };
         let player = |u: u128| PlayerItem { uuid: u, name: format!("Player{u}") };
         let players: Vec<PlayerItem> = (1..=10).map(player).collect();
-        let team = |name: &str, color: Option<u32>, members: &[u128]| TeamItem {
+        let team = |name: &str, members: &[u128]| TeamItem {
             name: Component::text(name),
-            color,
             players: members.iter().map(|&u| player(u)).collect(),
             icon: members[0],
         };
-        let teams = vec![team("Red team", Some(0xAA_0000), &[3, 1, 2]), team("No colour", None, &[9])];
+        let teams = vec![team("First team", &[3, 1, 2]), team("Second team", &[9])];
         let root = || Menu::new(Category::Root { players: players.clone(), teams: teams.clone() });
         let mut uis = [false, true].map(|_| SpectatorUi { menu: Some(root()), ..Default::default() });
         let mut guis = [false, true].map(|_| tests_opt::gui(&e, tests_opt::ALL));
@@ -850,6 +832,47 @@ mod tests {
         assert!(menus[0].is_some() && menus[0] == menus[1], "both bars end in the same menu");
     }
 
+    /// The game fills a square of the team's colour behind the face with an opacity of zero: the
+    /// slot of a coloured team shows the face alone, like that of a team without a colour, at full
+    /// opacity and while the bar fades. Without an installed game or a GPU: skipped
+    /// (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
+    #[test]
+    fn team_colour_does_not_show_behind_the_face() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut players = PlayerList::default();
+        let member = crate::players::PlayerEntry { name: "Member".into(), ..Default::default() };
+        players.map.insert(5, member);
+        let bar = |color: Option<i32>, alpha: f32| {
+            let mut scores = Scoreboard::default();
+            let params = rc_proto_v777::scores::TeamParams {
+                display: None,
+                prefix: None,
+                suffix: None,
+                nametag: 0,
+                collision: 0,
+                color,
+                options: 0,
+            };
+            scores.teams.insert("team".into(), crate::scoreboard::Team { params });
+            scores.members.insert("Member".into(), "team".into());
+            let teams = team_items(&players, &scores);
+            assert_eq!(teams.len(), 1, "the team has a known member");
+            let mut ui = SpectatorUi { menu: Some(Menu::new(Category::Teams(teams))), ..Default::default() };
+            let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+            gui.begin(1600, 900);
+            let face = |_: u128| Some(vec![200; 8 * 8 * 4]);
+            ui.draw_faded(&mut gui, &e.queue, (0, alpha), &face, &|_| "key.keyboard.1", true);
+            tests_opt::layer_bytes(&gui)
+        };
+        for alpha in [1.0, 0.02] {
+            let plain = bar(None, alpha);
+            for color in [0, 12, 15] {
+                assert!(bar(Some(color), alpha) == plain, "colour {color} shows at opacity {alpha}");
+            }
+        }
+    }
+
     /// Micro-bench of a frame of the bar (loaded machine possible): first page of ten players
     /// with one selected, then two teams of five with one selected; slots copied and action text
     /// flattened on every frame against slots read in place and text kept. Time and bytes
@@ -864,7 +887,6 @@ mod tests {
         let players: Vec<PlayerItem> = (1..=10).map(player).collect();
         let team = |k: u128| TeamItem {
             name: Component::text(format!("Team {k}")),
-            color: Some(0x55_FF55),
             players: (0..5).map(|m| player(k * 5 + m)).collect(),
             icon: k * 5,
         };

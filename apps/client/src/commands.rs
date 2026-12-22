@@ -114,6 +114,8 @@ pub struct CommandUi {
     script: Option<(std::collections::VecDeque<String>, i32)>,
     /// Input in a screen field (command block) instead of the chat.
     pub field: Option<FieldAnchor>,
+    /// Player list state the names of `data.players` were taken from.
+    players_revision: Option<crate::players::Revision>,
 }
 
 /// Screen field that carries the input (field text = input without the leading "/"): list and
@@ -257,9 +259,15 @@ impl crate::App {
 
     /// Online players, crosshair target, settings (read on opening and on every tick).
     pub(crate) fn commands_refresh(&mut self) {
-        let mut names: Vec<String> = self.players.map.values().map(|p| p.name.clone()).collect();
-        names.sort();
-        self.cmd.data.players = names;
+        // Names taken again only when the player list changed (this runs on every tick while open).
+        let revision = Some(self.players.revision());
+        if self.cmd.players_revision != revision {
+            self.cmd.players_revision = revision;
+            let names = &mut self.cmd.data.players;
+            names.clear();
+            names.extend(self.players.map.values().map(|p| p.name.clone()));
+            names.sort();
+        }
         let (mut block, mut point, mut entity) = (None, None, None);
         match self.pick() {
             crate::pick::Hit::Block { pos, at, .. } => {
@@ -498,7 +506,17 @@ impl CommandUi {
         if chat.input.as_ref().is_none_or(|i| i.text != w.input) {
             return;
         }
-        let (start, end) = (s.start.max(0) as usize, (s.start + s.length).max(0) as usize);
+        // Range in UTF-16 units, brought back to characters of the input.
+        let chars = |units: i32| {
+            let mut left = units;
+            let before = |c: &&char| {
+                let inside = left > 0;
+                left = left.saturating_sub(c.len_utf16() as i32);
+                inside
+            };
+            w.input.iter().take_while(before).count()
+        };
+        let (start, end) = (chars(s.start), chars(s.start.saturating_add(s.length)));
         self.tips = s.list.iter().map(|(_, t)| t.as_ref().and_then(rc_text::from_nbt)).collect();
         let list: Vec<Suggestion> = s
             .list
@@ -817,7 +835,8 @@ impl CommandUi {
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, chat: &mut Chat, mouse: Option<(f32, f32)>) {
         let Some(input) = &chat.input else { return };
         let h = gui.height;
-        let field = self.field.clone();
+        // Borrowed, not copied (its positions are read on every frame); not used after `select`.
+        let field = &self.field;
         let inner = field.as_ref().map_or(gui.width - 4.0, |f| f.inner);
         let fill = field.as_ref().map_or(FILL, |f| f.fill);
         let lines = self.lines();
@@ -953,6 +972,28 @@ fn suggestion_box_bounded_by_the_field_right_edge() {
     assert_eq!(box_left(2000.0, 100.0, 292.0, 50.0), 342.0);
     assert_eq!(box_left(-5.0, 100.0, 292.0, 50.0), 0.0);
     assert_eq!(box_left(130.0, 100.0, 292.0, 500.0), -108.0);
+}
+
+/// The server counts its range in UTF-16 units, where a character outside the basic plane is two:
+/// its suggestions replace the typed word all the same.
+#[test]
+fn server_range_is_counted_in_utf16_units() {
+    // (text, start and length sent by the server, range replaced)
+    let word = Some((7, 9));
+    for (text, start, length, range) in [
+        ("/say \u{1F600} ti", 8, 2, word),
+        ("/say \u{E9} ti", 7, 2, word),
+        ("/say \u{1F600}\u{1F600}", 5, 4, Some((5, 7))),
+        ("/say \u{1F600} ti", 8, i32::MAX, word),
+    ] {
+        let mut ui = CommandUi::default();
+        let mut chat = Chat::default();
+        chat.open(text);
+        ui.waiting = Some(Waiting { id: 1, input: text.chars().collect(), local: Vec::new() });
+        let list = vec![("time".to_owned(), None)];
+        ui.server_suggestions(&mut chat, rc_proto_v777::commands::ServerSuggestions { id: 1, start, length, list });
+        assert_eq!(ui.ready.as_ref().map(|s| (s.start, s.end)), range, "{text}");
+    }
 }
 
 /// Enter on an empty or whitespace-only field: outcome distinct from Esc (the in-bed chat does not

@@ -155,6 +155,8 @@ value).
 
 - **E**: integer with thousands separator "," (`1,234,567`).
 - **X**: `v × 0.1` in the 2-decimals template (`125` → `12.50`).
+The divisions of D and T are on doubles, not integer ones (51 cm → `0.51 m`, 1 tick → `0.05 s`).
+
 - **D** (v in cm): `m = v/100`, `km = m/1000`; if `km > 0.5` → `km` in the template + `" km"`;
   otherwise if `m > 0.5` → `m` in the template + `" m"`; otherwise `v + " cm"` (raw integer).
 - **T** (v in ticks): `s = v/20`, `min = s/60`, `h = min/60`, `d = h/24`, `y = d/365`; first
@@ -426,8 +428,15 @@ Sound: `ui.toast.challenge_complete`. Key: `key.advancements` (L).
 - Visibility (game rule): an advancement is displayed if it is done, or if a descendant up to two levels below is, or if its parent / grandparent is done, except `hidden` while it is not done; roots without a display are never sent.
 - Sending: first packet `reset=true` with all the visible ones and their progress; then, on every tick where something changed, additions / removals / progress of only the changed ones (`reset=false`). Selected tab: `select_advancements_tab` in response to `seen_advancements` (action 0).
 - Triggers: those of the jar (`trig.rs`) evaluated at the matching game points (breaking, placing, picking up, crafting, hits, deaths, dimension change, sleeping, breeding, taming, interactions, loot chests, enchanting, effects, position every second, falling, inventory on every change…). Full predicates: entities, locations, items, damage sources, loot conditions (`pred.rs`).
+  - Sets of recipes (`recipes`) and loot tables (`loot_tables`): an identifier, a list of identifiers, or a `#tag` read from `data/<ns>/tags/recipe/` and `data/<ns>/tags/loot_table/`.
+  - `brewed_potion`: fired only when the item taken carries `potion_contents` (an empty bottle taken back gives nothing); `potion` is the partial component predicate (`potions`, `effects`).
+  - Entity conditions (`player`, `cause`, `lightning`, `bystander`…): any loot condition, or the identifier of a predicate of the packs.
+  - The criteria met by one event are chosen first, then awarded one by one. A reward function that reloads the packs in between: the rest is awarded by advancement identifier and criterion name, with the rewards and the announcement of the advancement as it was when it was hit; one the reload removed still gives its rewards, its progress starting empty (Rustcraft does not write that progress in the file, the game does until its next load).
+  - Return from the Nether: `changed_dimension` first, its rewards included, then `nether_travel` measured from the player's position at that moment.
+- Conditions read outside a loot table (criteria, `execute if predicate`, selectors) have no named sequence: they draw on a source of their own, seeded from the clock, where the game draws on the level's, seeded from the clock too. Neither can be reproduced, so nothing tells them apart.
+- A predicate, a value provider, an item modifier or a slot source that reaches itself has no result: the reading stops there (`DataPack::enter`). The game refuses to load a data pack that holds one; the packs are not checked that way here yet.
 - Rewards on completion: experience, loot tables given to the player, unlocked recipes, executed function (level 2). Chat message `chat.type.advancement.<task|goal|challenge>` if `announce_to_chat` and the `show_advancement_messages` rule; toast only if `show_toast`.
-- Save `players/advancements/<uuid>.json`: object `{"<id>": {"criteria": {"<name>": "yyyy-MM-dd HH:mm:ss +zzzz"}, "done": bool}, …, "DataVersion": N}` sorted by id, without the advancements that have no obtained criterion.
+- Save `players/advancements/<uuid>.json`: object `{"<id>": {"criteria": {"<name>": "yyyy-MM-dd HH:mm:ss +zzzz"}, "done": bool}, …, "DataVersion": N}` in the order the advancements were started, without those that have no obtained criterion. A file read again starts them by their earliest date (equal dates as written).
 
 ## 8. Statistics on the integrated server (`rc-sim/src/stats.rs`)
 

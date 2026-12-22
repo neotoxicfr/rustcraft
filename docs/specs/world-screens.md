@@ -8,7 +8,8 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
 - Header of 49: title at y = 8, search 200 × 20 at y = 21 (initial focus, gray italic hint text). Footer of 60:
   grid of 4 columns of 71, spacing 8 × 4: "Play" and "Create" (150 each) at the top,
   "Edit", "Delete", "Re-Create", "Back" at the bottom.
-- Worlds = folders of `saves` containing `level.dat`. Sort: last played (`LastPlayed`)
+- Worlds = folders of `saves` containing `level.dat` or, failing that, `level.dat_old` (then shown
+  unreadable, so that it can be recovered). Sort: last played (`LastPlayed`)
   descending, then folder name. Filter: name or folder contains the search (case ignored).
   No world: creation opens directly ("Cancel" goes back to the title).
 - Row of 36 by 270: icon 32 (`icon.png` 64 × 64, otherwise the unknown server icon), then at
@@ -69,8 +70,11 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
 - Re-create: name, mode, difficulty, cheats, seed, structures, chest, rules and packs carried over;
   type deduced from the generator like the game: flat → "Superflat" (layers kept), debug → debug,
   any noise generator → "Default" reset (quirk: an amplified, large biomes or single biome world
-  is re-created as a normal world); other generator → "Custom"
-  inactive, carried over as is.
+  is re-created as a normal world). Generation settings that cannot be read refuse the re-creation
+  with the "cannot re-create" alert, like the game: file missing, no seed, no Overworld, or any
+  dimension without its type, with an unknown generator (a mod's), a generator without its settings,
+  or a noise generator whose biome source is missing, has no type or an unknown one (only `fixed`,
+  `multi_noise`, `checkerboard` and `the_end` exist: no pack can add any).
 - Changing the type resets the setting of the chosen type to its default (flat layers, single biome
   "Plains"): a customized setting is lost when cycling through the types.
 - Enter creates the world when no component uses it (name field focus included).

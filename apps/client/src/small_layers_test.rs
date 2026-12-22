@@ -567,12 +567,18 @@ fn small_layers_make_no_staging_buffer_through_the_ring() {
 /// Micro-bench on the GPU (machine loaded by other agents' builds: an order of magnitude only):
 /// 400,000 debug segments of one pixel (2.4 million vertices, the vertex stage dominates) drawn
 /// with the corner table as an array literal and packed in a constant, on Vulkan and DirectX 12;
-/// submission to the end of the GPU work, best of 9 alternating rounds.
+/// submission to the end of the GPU work, best of 10 rounds, the two forms in the opposite order
+/// every other round. DirectX 12 on Windows only.
 #[test]
 #[ignore = "micro-bench: cargo test --release -p rc-app packed_shader_constants_gpu_bench -- --ignored --nocapture"]
 fn packed_shader_constants_gpu_bench() {
     const SEGMENTS: u32 = 400_000;
-    for backends in [wgpu::Backends::VULKAN, wgpu::Backends::DX12] {
+    let every_backend = [
+        wgpu::Backends::VULKAN,
+        #[cfg(windows)]
+        wgpu::Backends::DX12,
+    ];
+    for backends in every_backend {
         let Some((device, queue)) = gpu_on(backends) else { continue };
         let target = Target::new(&device, &queue, test_projection(), Vec3::ZERO);
         let forms = [("array literal", SmallLayerOptions::OLD), ("packed", SmallLayerOptions::NEW)];
@@ -587,10 +593,10 @@ fn packed_shader_constants_gpu_bench() {
             lines
         });
         let mut best = [f64::MAX; 2];
-        for _round in 0..9 {
-            for (form, lines) in lines.iter().enumerate() {
+        for round in 0..10 {
+            for form in if round % 2 == 0 { [0, 1] } else { [1, 0] } {
                 let mut enc = device.create_command_encoder(&Default::default());
-                lines.draw(&mut target.pass(&mut enc, true), Layer::Depth);
+                lines[form].draw(&mut target.pass(&mut enc, true), Layer::Depth);
                 let t = std::time::Instant::now();
                 let submitted = queue.submit([enc.finish()]);
                 let wait = wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None };
@@ -607,12 +613,14 @@ fn packed_shader_constants_gpu_bench() {
 /// the new ones, in a frame where another layer already writes through the ring (its transit
 /// command buffer exists anyway, as in the client). "Target": the outline of a still targeted
 /// block alone (the usual frame of a game); "mining": that outline and one cracked block whose
-/// stage moves every sixteenth frame; "all": every layer, the whole script. The counters are those
-/// of the small layers alone.
+/// stage moves every sixteenth frame; "all": every layer, the whole script. The paths take turns by
+/// runs of eight frames, each ended by a wait for the GPU, in the opposite order every other time.
+/// The counters are those of the small layers alone.
 #[test]
 #[ignore = "micro-bench: cargo test --release -p rc-app small_layer_writes_bench -- --ignored --nocapture"]
 fn small_layer_writes_bench() {
     const BENCH_FRAMES: u32 = 600;
+    const FRAMES_PER_TURN: u32 = 8;
     let Some((device, queue)) = gpu() else { return };
     let target = Target::new(&device, &queue, test_projection(), Vec3::ZERO);
     let other_layer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -640,25 +648,34 @@ fn small_layer_writes_bench() {
     ];
     let empty_frame = || device.create_command_encoder(&Default::default()).finish();
     for (scene_name, fill, sent, window_moves) in scenes {
-        for (name, paths) in [("before", OLD), ("ring alone", Paths { ring: true, ..OLD }), ("all new paths", NEW)] {
-            let mut scene = Scene::new(&device, &queue, &target, paths);
-            // Uploader of the frame's other layer when the small layers write through the queue.
-            let mut other_ring = Uploader::new(&device, true);
-            let mut times = Vec::new();
-            for n in 0..BENCH_FRAMES {
-                fill(&mut scene, n);
-                let frame_uploader = if paths.ring { &mut scene.up } else { &mut other_ring };
-                frame_uploader.write(&queue, &other_layer, 0, &[7; 256]);
-                let t = std::time::Instant::now();
-                scene.upload_layers(&device, &queue, if window_moves { n } else { 0 }, sent);
-                let frame_uploader = if paths.ring { &mut scene.up } else { &mut other_ring };
-                let submitted = frame_uploader.submit(&queue, empty_frame());
-                times.push(t.elapsed().as_secs_f64() * 1e6);
-                if n % 8 == 7 {
-                    let wait = wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None };
-                    device.poll(wait).expect("GPU wait");
+        let every_path = [("before", OLD), ("ring alone", Paths { ring: true, ..OLD }), ("all new paths", NEW)];
+        // Each path with its scene, the uploader of the frame's other layer when the small layers
+        // write through the queue, and its times.
+        let mut runs = every_path.map(|(name, paths)| {
+            let scene = Scene::new(&device, &queue, &target, paths);
+            (name, paths, scene, Uploader::new(&device, true), Vec::new())
+        });
+        for turn in 0..BENCH_FRAMES / FRAMES_PER_TURN {
+            for step in 0..runs.len() {
+                let run = if turn % 2 == 0 { step } else { runs.len() - 1 - step };
+                let (_, paths, scene, other_ring, times) = &mut runs[run];
+                for n in turn * FRAMES_PER_TURN..(turn + 1) * FRAMES_PER_TURN {
+                    fill(scene, n);
+                    let frame_uploader = if paths.ring { &mut scene.up } else { &mut *other_ring };
+                    frame_uploader.write(&queue, &other_layer, 0, &[7; 256]);
+                    let t = std::time::Instant::now();
+                    scene.upload_layers(&device, &queue, if window_moves { n } else { 0 }, sent);
+                    let frame_uploader = if paths.ring { &mut scene.up } else { &mut *other_ring };
+                    let submitted = frame_uploader.submit(&queue, empty_frame());
+                    times.push(t.elapsed().as_secs_f64() * 1e6);
+                    if n % FRAMES_PER_TURN == FRAMES_PER_TURN - 1 {
+                        let wait = wgpu::PollType::Wait { submission_index: Some(submitted), timeout: None };
+                        device.poll(wait).expect("GPU wait");
+                    }
                 }
             }
+        }
+        for (name, paths, mut scene, _, mut times) in runs {
             times.sort_by(f64::total_cmp);
             let s = scene.up.take_stats();
             // Through the ring the frame's other write is counted with the small layers: taken out.

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
-use super::{CKind, Cart};
+use super::{CKind, Cart, KeptPassenger};
 use crate::mobs::mob::Passenger;
 use crate::mobs::species::Kind;
 use crate::nbtio::{int, list, set, uuid_nbt};
@@ -153,16 +153,20 @@ impl Server {
             }
         }
         let mut passengers: Vec<Nbt> = Vec::new();
+        let mut kept_passengers = c.foreign.iter().peekable();
         for p in &c.passengers {
-            if let Passenger::Mob(pid) = p
-                && let Some(o) = self.mob_ref(*pid)
+            let Passenger::Mob(pid) = p else { continue };
+            while let Some(k) = kept_passengers.next_if(|k| !k.after.contains(pid)) {
+                passengers.push(k.nbt.clone());
+            }
+            if let Some(o) = self.mob_ref(*pid)
                 && !o.removed
                 && !o.dead
             {
                 passengers.push(self.save_with_passengers(o));
             }
         }
-        passengers.extend(c.foreign.iter().cloned());
+        passengers.extend(kept_passengers.map(|k| k.nbt.clone()));
         if !passengers.is_empty() {
             f.push(("Passengers".into(), Nbt::List(passengers)));
         }
@@ -193,7 +197,8 @@ impl Server {
                     c.passengers.push(Passenger::Mob(mid));
                 }
             } else {
-                c.foreign.push(p.clone());
+                let after = c.passengers.iter().map(|q| q.id()).collect();
+                c.foreign.push(KeptPassenger { nbt: p.clone(), after });
             }
         }
         Some(c)
@@ -216,11 +221,13 @@ impl Server {
             }
             self.life.drop_chunks.insert(*ch);
             for (_, e) in mine {
+                // UUID already present (minecart returned with the player): duplicate ignored, before its
+                // passengers are made live.
+                let uuid = crate::nbtio::uuid(e.get("UUID"));
+                if uuid.is_some_and(|u| self.carts.list.iter().flatten().any(|o| o.uuid == u)) {
+                    continue;
+                }
                 if let Some(c) = self.cart_from_nbt(&e) {
-                    // UUID already present (minecart returned with the player): duplicate ignored.
-                    if self.carts.list.iter().flatten().any(|o| o.uuid == c.uuid) {
-                        continue;
-                    }
                     self.cart_add(c);
                 }
             }

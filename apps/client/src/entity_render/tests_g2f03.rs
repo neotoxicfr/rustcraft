@@ -300,6 +300,7 @@ pub(super) struct Kit {
     pub(super) r: EntityRenderer,
     pub(super) items: rc_assets::item::ItemModels,
     pub(super) item_names: Vec<String>,
+    pub(super) gpu: (wgpu::Device, wgpu::Queue),
 }
 
 pub(super) fn kit() -> Option<Kit> {
@@ -320,7 +321,7 @@ pub(super) fn kit() -> Option<Kit> {
     // A software adapter (WARP, llvmpipe) is not the real GPU these proofs are about.
     let hardware = adapter.filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
     let adapter = rc_testdata::need(hardware, "hardware GPU adapter")?;
-    let (device, _queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
     let items = rc_assets::item::ItemModels::load(&assets, data.items.iter().map(|i| i.model.as_str()));
     let mut blocks = rc_assets::build(&assets, &data);
     let textures = std::mem::take(&mut blocks.textures);
@@ -328,7 +329,7 @@ pub(super) fn kit() -> Option<Kit> {
     let item_names = data.registry("minecraft:item").map(|r| r.entries.clone()).unwrap_or_default();
     let layout = crate::render::camera_layout(&device, false);
     let r = EntityRenderer::new(&device, &layout, wgpu::TextureFormat::Bgra8UnormSrgb, Arc::new(data), tex);
-    Some(Kit { r, items, item_names })
+    Some(Kit { r, items, item_names, gpu: (device, queue) })
 }
 
 impl Kit {

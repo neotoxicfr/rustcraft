@@ -10,8 +10,8 @@ use glam::{EulerRot, Mat4, Vec3};
 use rc_proto_v777::item::ItemStack;
 
 use super::{
-    EntityRenderer, HeldEnv, Instance, PASS_CUTOUT_CULL, PASS_SOLID, PartChain, Pass, Pose, SKINS, animate_head,
-    default_skin, deg, items_in, table_cos, table_sin,
+    EntityRenderer, HeldEnv, Instance, PASS_CUTOUT_CULL, PASS_SOLID, PartChain, Pass, Pose, animate_head, default_skin,
+    deg, items_in, table_cos, table_sin,
 };
 use crate::block_entities::{BlockEntities, BlockEntity, Data, Kind, Stack, dye_rgb, head_key};
 use crate::block_fx::{BeamVertex, PortalVertex};
@@ -114,6 +114,14 @@ fn beam_scale(pos: [i32; 3], f: &BlockFrame<'_>) -> f32 {
 pub struct BlockCache {
     /// Visibility of the frame's sections (column x, section, column z).
     sections: HashMap<(i32, i32, i32), bool>,
+    /// Block entities drawn this frame (squared distance, position, column), kept for their
+    /// capacity.
+    visible: Vec<(f64, [i32; 3], (i32, i32))>,
+    /// Name of the sprite being looked up (pot faces): one buffer for every face of every frame.
+    sprite_name: String,
+    /// Layers and identity of the stack whose box `item_bounds` measures, kept for their capacity.
+    bounds_layers: Vec<rc_assets::item::Layer>,
+    bounds_key: Vec<u64>,
     /// Christmas chests (date read once, at load).
     pub(super) christmas: Option<bool>,
     /// Block entities drawn in the last frame.
@@ -249,6 +257,29 @@ pub(super) const CHEST_SPRITES: [[&str; 3]; 8] = [
     ["entity/chest/ender", "entity/chest/ender", "entity/chest/ender"],
 ];
 
+/// Sprites of the default skins, in the order of `default_skin` (the nine slim ones, then the nine
+/// wide ones, each in the order of `SKINS`).
+const DEFAULT_SKIN_SPRITES: [&str; 18] = [
+    "entity/player/slim/alex",
+    "entity/player/slim/ari",
+    "entity/player/slim/efe",
+    "entity/player/slim/kai",
+    "entity/player/slim/makena",
+    "entity/player/slim/noor",
+    "entity/player/slim/steve",
+    "entity/player/slim/sunny",
+    "entity/player/slim/zuri",
+    "entity/player/wide/alex",
+    "entity/player/wide/ari",
+    "entity/player/wide/efe",
+    "entity/player/wide/kai",
+    "entity/player/wide/makena",
+    "entity/player/wide/noor",
+    "entity/player/wide/steve",
+    "entity/player/wide/sunny",
+    "entity/player/wide/zuri",
+];
+
 impl EntityRenderer {
     /// Instance of a baked layer with matrix `m` and the pose adjusted by `anim`.
     #[allow(clippy::too_many_arguments)]
@@ -309,8 +340,9 @@ impl EntityRenderer {
         // Portals of blocks drawn as entities (placed earlier, by `prepare`).
         self.blocks.fx.portals.extend_from_slice(&self.objects.portals);
         self.blocks.fx.time = (f.game_time.rem_euclid(24_000) as f32 + f.pt) / 24_000.0;
-        let mut list: Vec<(f64, [i32; 3], &BlockEntity)> = Vec::new();
-        for map in bes.chunks.values() {
+        let mut list = std::mem::take(&mut self.blocks.visible);
+        list.clear();
+        for (&column, map) in &bes.chunks {
             for (pos, e) in map {
                 let c = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 0.5, f64::from(pos[2]) + 0.5];
                 let (dx, dy, dz) = (c[0] - f.cam[0], c[1] - f.cam[1], c[2] - f.cam[2]);
@@ -347,14 +379,17 @@ impl EntityRenderer {
                         continue;
                     }
                 }
-                list.push((d2, *pos, e));
+                list.push((d2, *pos, column));
             }
         }
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut drawn = 0;
-        for (_, pos, e) in list {
-            drawn += usize::from(self.push_block_entity(bes, pos, e, f));
+        for &(_, pos, column) in &list {
+            if let Some(e) = bes.chunks.get(&column).and_then(|map| map.get(&pos)) {
+                drawn += usize::from(self.push_block_entity(bes, pos, e, f));
+            }
         }
+        self.blocks.visible = list;
         self.blocks.drawn = drawn;
         self.hand_from = std::array::from_fn(|i| self.instances[i].len());
     }
@@ -645,8 +680,7 @@ impl EntityRenderer {
                     let custom = head_key(p).and_then(|k| self.custom_skins.get(&k)).map(|&i| self.arena[i][0].rect);
                     let rect = custom.or_else(|| {
                         let i = usize::from(default_skin(p.uuid.unwrap_or(0)));
-                        let dir = if i < 9 { "slim" } else { "wide" };
-                        self.atlas.rect(&format!("entity/player/{dir}/{}", SKINS[i % 9]))
+                        self.atlas.rect(DEFAULT_SKIN_SPRITES[i % 18])
                     });
                     (rect, 1)
                 }
@@ -743,15 +777,20 @@ impl EntityRenderer {
         self.push_book(m, light, 0.0, 0.1, 0.9, 1.2)
     }
 
-    /// Sprite of a pot face: sherd pattern, otherwise plain face.
-    fn pot_sprite(&mut self, item: Option<i32>) -> String {
-        let name = item
+    /// Sprite of a pot face written into `out`: sherd pattern, otherwise plain face.
+    fn pot_sprite(&self, item: Option<i32>, out: &mut String) {
+        let pattern = item
             .and_then(|i| usize::try_from(i).ok())
-            .and_then(|i| self.item_names()?.get(i).cloned())
-            .unwrap_or_default();
-        match name.strip_prefix("minecraft:").and_then(|n| n.strip_suffix("_pottery_sherd")) {
-            Some(p) => format!("entity/decorated_pot/{p}_pottery_pattern"),
-            None => "entity/decorated_pot/decorated_pot_side".to_owned(),
+            .and_then(|i| self.item_names()?.get(i))
+            .and_then(|n| n.strip_prefix("minecraft:")?.strip_suffix("_pottery_sherd"));
+        out.clear();
+        match pattern {
+            Some(p) => {
+                out.push_str("entity/decorated_pot/");
+                out.push_str(p);
+                out.push_str("_pottery_pattern");
+            }
+            None => out.push_str("entity/decorated_pot/decorated_pot_side"),
         }
     }
 
@@ -784,8 +823,9 @@ impl EntityRenderer {
             _ => [None; 4],
         };
         const SIDES: [&str; 4] = ["back", "left", "right", "front"];
+        let mut sprite = std::mem::take(&mut self.blocks.sprite_name);
         for (i, part) in SIDES.into_iter().enumerate() {
-            let sprite = self.pot_sprite(faces[i]);
+            self.pot_sprite(faces[i], &mut sprite);
             self.push_named("minecraft:decorated_pot_sides#main", &sprite, m, PASS_SOLID, white, light, |p| {
                 for other in SIDES {
                     if other != part {
@@ -794,6 +834,7 @@ impl EntityRenderer {
                 }
             });
         }
+        self.blocks.sprite_name = sprite;
         true
     }
 
@@ -878,14 +919,15 @@ impl EntityRenderer {
     /// Display entity of a spawner (§ 4.14): layers of the kind at the definition pose,
     /// spinning on itself.
     fn push_spawn_entity(&mut self, id: &str, e: &BlockEntity, t: Mat4, light: u32, pt: f32) -> bool {
-        let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
+        // A bare name stands for the `minecraft:` one (compared without building it).
+        let named = |n: &String| if id.contains(':') { n == id } else { n.strip_prefix("minecraft:") == Some(id) };
         let Some(kind_id) =
-            self.source.registry("minecraft:entity_type").and_then(|r| r.entries.iter().position(|n| *n == id))
+            self.source.registry("minecraft:entity_type").and_then(|r| r.entries.iter().position(named))
         else {
             return false;
         };
-        let kind = id.trim_start_matches("minecraft:").to_owned();
-        let layers = self.resolve(kind_id as i32, &kind, false, 0);
+        let kind = id.trim_start_matches("minecraft:");
+        let layers = self.resolve(kind_id as i32, kind, false, 0);
         if self.arena[layers].is_empty() {
             return false;
         }
@@ -938,7 +980,10 @@ impl EntityRenderer {
             .and_then(|i| items_in(&source, self.item_idx())?.get(i))
             .map_or("", String::as_str);
         let env = HeldEnv(rc_assets::model::DISPLAY_CONTEXTS[ctx]);
-        let (mut layers, mut key) = (Vec::new(), Vec::new());
+        let (mut layers, mut key) =
+            (std::mem::take(&mut self.blocks.bounds_layers), std::mem::take(&mut self.blocks.bounds_key));
+        layers.clear();
+        key.clear();
         models.layers(name, &model, &view, &env, 0, &mut layers, &mut key);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for l in &layers {
@@ -953,6 +998,8 @@ impl EntityRenderer {
                 }
             }
         }
+        self.blocks.bounds_layers = layers;
+        self.blocks.bounds_key = key;
         (lo <= hi).then_some((lo, hi))
     }
 
@@ -1214,5 +1261,20 @@ impl EntityRenderer {
         }
         let tint = self.world_tint(&[state], biome_colours);
         self.push_block_tinted(state, moved, light, NEUTRAL, tint)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity_render::SKINS;
+
+    /// The prepared sprite names are the ones the skin number used to build.
+    #[test]
+    fn default_skin_sprites_match_the_skin_number() {
+        for (i, sprite) in DEFAULT_SKIN_SPRITES.iter().enumerate() {
+            let dir = if i < 9 { "slim" } else { "wide" };
+            assert_eq!(*sprite, format!("entity/player/{dir}/{}", SKINS[i % 9]));
+        }
     }
 }

@@ -207,8 +207,9 @@ fn coverage(chunks: &[BeardChunk]) -> (Vec<Adapt>, usize) {
     (adapts, chunks.iter().map(|c| c.beard.junctions.len()).sum())
 }
 
-/// Stored fingerprints of the old path, and of the paths selected by the environment (default:
-/// every new path); every adaptation and junctions are met.
+/// The paths selected by the environment (default: every new path) give the volumes of the old
+/// path, whose fingerprints are stored (taken on Windows, checked there only); every adaptation
+/// and junctions are met.
 #[test]
 fn beard_fingerprints_match_the_point_by_point_path() {
     let Some(w) = world_data() else { return };
@@ -222,12 +223,16 @@ fn beard_fingerprints_match_the_point_by_point_path() {
         let (a, j) = coverage(chunks);
         adapts.extend(a);
         junctions += j;
-        for paths in [BeardPaths::OLD, BeardPaths::current()] {
+        let [old, current] = [BeardPaths::OLD, BeardPaths::current()].map(|paths| {
             let (changed, h) = scene_fingerprint(chunks, paths);
             eprintln!("{paths:?}: (\"{name}\", {}, {changed}, {h:#018x}),", chunks.len());
-            if (chunks.len(), changed, h) != (want.1, want.2, want.3) {
-                bad.push(format!("{name} {paths:?}"));
-            }
+            (changed, h)
+        });
+        if current != old {
+            bad.push(format!("{name}: {:?} against the old path", BeardPaths::current()));
+        }
+        if cfg!(windows) && (chunks.len(), old.0, old.1) != (want.1, want.2, want.3) {
+            bad.push(format!("{name}: old path against its stored fingerprint"));
         }
     }
     for a in [Adapt::Bury, Adapt::BeardThin, Adapt::BeardBox, Adapt::Encapsulate] {

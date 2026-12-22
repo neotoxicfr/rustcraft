@@ -18,6 +18,8 @@ rc-proto-v777.workspace = true
 rc-commands.workspace = true
 crossbeam-channel.workspace = true
 rayon.workspace = true
+# First bytes of a large compressed packet, to learn its kind (`conn.rs`).
+flate2.workspace = true
 md-5.workspace = true
 thiserror.workspace = true
 serde_json.workspace = true

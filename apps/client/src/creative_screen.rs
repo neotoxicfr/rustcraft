@@ -152,10 +152,19 @@ impl MeasuredLine {
     }
 }
 
-/// Texts of the screen that change only with the language or the fonts.
+/// Atlas name of the image behind a tab (`container_bg/<file>`).
+fn background_sprite(t: &rc_data::CreativeTab) -> String {
+    let file = t.background.strip_prefix("minecraft:textures/gui/container/").unwrap_or(&t.background);
+    format!("container_bg/{}", file.strip_suffix(".png").unwrap_or(file))
+}
+
+/// Texts of the screen that change only with the language or the fonts, and the names made once
+/// with them.
 struct ScreenTexts {
     /// Title of each tab (drawn on the image and as the tab's tooltip).
     tab_titles: Vec<MeasuredLine>,
+    /// [`background_sprite`] of each tab.
+    tab_backgrounds: Vec<String>,
     /// Tooltip of the trash.
     trash: MeasuredLine,
 }
@@ -164,9 +173,17 @@ impl ScreenTexts {
     fn build(gui: &Gui, tabs: &[rc_data::CreativeTab]) -> ScreenTexts {
         ScreenTexts {
             tab_titles: tabs.iter().map(|t| MeasuredLine::translated(gui, &t.title)).collect(),
+            tab_backgrounds: tabs.iter().map(background_sprite).collect(),
             trash: MeasuredLine::translated(gui, "inventory.binSlot"),
         }
     }
+}
+
+/// What the search index reads besides the lists and the server's registries (§ 4.1).
+pub struct SearchNames<'a> {
+    pub lang: &'a rc_text::Lang,
+    pub items: HotbarItems<'a>,
+    pub enchantments: &'a [String],
 }
 
 pub struct CreativeScreen {
@@ -196,7 +213,7 @@ pub struct CreativeScreen {
     tooltip: Option<ExtendedTooltip<OwnTooltipInputs>>,
     /// Counts the changes of the lists and tags those added lines are made from.
     tooltip_lists_revision: u64,
-    /// Tab titles and trash tooltip ([`CreativeOpts::draw_without_copies`]).
+    /// Tab titles, tab backgrounds and trash tooltip ([`CreativeOpts::draw_without_copies`]).
     texts: Kept<ScreenTexts>,
     /// Last hovered stack and its container contents, decoded once per stack
     /// ([`CreativeOpts::draw_without_copies`]).
@@ -480,8 +497,13 @@ impl CreativeScreen {
     /// Grid contents for the current tab; `keep_row` keeps the starting row. The grid's stacks are
     /// new (saved hotbars read again), without chosen bundle items.
     pub fn reload(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>], keep_row: bool) {
+        let row = keep_row.then(|| self.first_row());
+        self.reload_at(data, hotbars, row);
+    }
+
+    /// [`Self::reload`] starting at `row` (`None`: at the top).
+    fn reload_at(&mut self, data: &rc_data::VersionData, hotbars: &[Option<ItemStack>], row: Option<i32>) {
         crate::bundle::forget_grid();
-        let row = self.first_row();
         self.grid = match self.kind(data) {
             CreativeKind::Category if self.opts.grid_by_index => Grid::TabList(self.tab),
             CreativeKind::Category => Grid::Copies(
@@ -491,8 +513,10 @@ impl CreativeScreen {
             CreativeKind::Hotbar => Grid::Copies(hotbars.to_vec()),
             CreativeKind::Inventory => Grid::Copies(Vec::new()),
         };
-        self.scroll =
-            if keep_row && self.rows_over() > 0 { (row as f32 / self.rows_over() as f32).clamp(0.0, 1.0) } else { 0.0 };
+        self.scroll = match row {
+            Some(row) if self.rows_over() > 0 => (row as f32 / self.rows_over() as f32).clamp(0.0, 1.0),
+            _ => 0.0,
+        };
     }
 
     fn filtered(&mut self) -> Grid {
@@ -518,28 +542,53 @@ impl CreativeScreen {
         }
     }
 
-    /// Choice of a tab (§ 6.2, § 4.3).
-    pub fn select(&mut self, data: &rc_data::VersionData, k: usize, hotbars: &[Option<ItemStack>]) {
-        let was = self.tab;
-        self.tab = k;
-        if self.kind(data) == CreativeKind::Search && was != k {
-            self.search.text.clear();
-            self.search.cursor = 0;
-            self.search.anchor = 0;
-        }
-        self.bar_drag = false;
-        self.reload(data, hotbars, false);
+    fn clear_search(&mut self) {
+        self.search.text.clear();
+        self.search.cursor = 0;
+        self.search.anchor = 0;
     }
 
-    /// Rebuilding the lists if the parameters changed (§ 3.1); on opening and on
-    /// every tick of the open screen.
-    pub fn update_lists(
+    /// Opening (§ 1): the remembered tab, or the default one if it can no longer be shown. The
+    /// search field starts empty: the game makes a new one each time.
+    pub fn open_remembered_tab(
         &mut self,
         data: &rc_data::VersionData,
         rec: &Received,
         params: Params,
         hotbars: &[Option<ItemStack>],
     ) {
+        self.open = true;
+        self.tab_pressed = false;
+        self.clear_search();
+        self.update_lists(data, rec, params, hotbars, None);
+        let tab = if self.visible(data, self.tab) { self.tab } else { Self::default_tab(data) };
+        self.select(data, tab, hotbars);
+    }
+
+    /// Choice of a tab (§ 6.2, § 4.3).
+    pub fn select(&mut self, data: &rc_data::VersionData, k: usize, hotbars: &[Option<ItemStack>]) {
+        let was = self.tab;
+        self.tab = k;
+        if self.kind(data) == CreativeKind::Search && was != k {
+            self.clear_search();
+        }
+        self.bar_drag = false;
+        self.reload(data, hotbars, false);
+    }
+
+    /// Rebuilding the lists if the parameters changed (§ 3.1); on opening and on
+    /// every tick of the open screen. The grid keeps its starting row, and the search typed in the
+    /// field filters the new lists at once, with an index made again from `names`.
+    pub fn update_lists(
+        &mut self,
+        data: &rc_data::VersionData,
+        rec: &Received,
+        params: Params,
+        hotbars: &[Option<ItemStack>],
+        names: Option<&SearchNames<'_>>,
+    ) {
+        // Counted on the lists shown until now: the grid reads the new ones in place.
+        let row = self.first_row();
         if !self.lists.update(data, rec, params, self.opts.hashed_dedup) {
             return;
         }
@@ -548,9 +597,15 @@ impl CreativeScreen {
         self.index = None;
         if self.kind(data) == CreativeKind::Category && !self.visible(data, self.tab) {
             self.select(data, Self::default_tab(data), hotbars);
-        } else {
-            self.reload(data, hotbars, true);
+            return;
         }
+        if self.kind(data) == CreativeKind::Search
+            && !self.search.text.is_empty()
+            && let Some(n) = names
+        {
+            self.ensure_index(n.lang, &n.items, n.enchantments, rec);
+        }
+        self.reload_at(data, hotbars, Some(row));
     }
 
     /// Search index (§ 4.1), redone after a rebuild or a language change.
@@ -628,9 +683,15 @@ impl CreativeScreen {
             let (x, y) = tab_rect(t);
             tab_sprite(gui, t.row == 0, false, usize::from(t.column), f(x), f(y));
         }
-        let bg = cur.background.strip_prefix("minecraft:textures/gui/container/").unwrap_or(&cur.background);
-        let bg = format!("container_bg/{}", bg.strip_suffix(".png").unwrap_or(bg));
-        gui.sprite_region(&bg, 256.0, 256.0, 0.0, 0.0, f(gx), f(gy), f(W), f(H));
+        let made;
+        let bg = if self.opts.draw_without_copies {
+            let tab = self.tab;
+            &self.screen_texts(gui, tabs).tab_backgrounds[tab]
+        } else {
+            made = background_sprite(cur);
+            &made
+        };
+        gui.sprite_region(bg, 256.0, 256.0, 0.0, 0.0, f(gx), f(gy), f(W), f(H));
         // Inventory tab: local player following the mouse (size 20, offset 1/16).
         if kind == CreativeKind::Inventory
             && let Some(id) = self.player_model
@@ -737,7 +798,7 @@ impl CreativeScreen {
         }
     }
 
-    /// Tab titles and trash tooltip, built again after a change of language, fonts or tabs.
+    /// Tab titles and backgrounds, trash tooltip, built again after a change of language, fonts or tabs.
     fn screen_texts(&mut self, gui: &Gui, tabs: &[rc_data::CreativeTab]) -> &ScreenTexts {
         if self.texts.get(gui, true, |gui| ScreenTexts::build(gui, tabs)).tab_titles.len() != tabs.len() {
             self.texts.forget();

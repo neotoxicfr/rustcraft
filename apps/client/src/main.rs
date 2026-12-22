@@ -476,7 +476,7 @@ struct App {
     autowalk: Option<f64>,
     autowalk_ticks: u32,
     /// Per-tick trace (`RUSTCRAFT_TRACE=file`): position, velocity, ground, and received teleports.
-    trace: Option<std::io::BufWriter<std::fs::File>>,
+    trace: Option<std::io::LineWriter<std::fs::File>>,
     /// Camera (perspective, field of view, sways) and position of the current frame.
     camera: camera::Camera,
     shot: camera::Shot,

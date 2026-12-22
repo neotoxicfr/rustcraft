@@ -10,7 +10,7 @@ development history before the first public release, which is not published.
 
 | Building block | Before | After | Gain | Variant |
 |---|---|---|---|---|
-| Bidirectional text, 60-character line (G1-F13, micro-bench `bench_visual`, loaded machine) | — (no reordering) | Latin: 25 ns (fast path, no allocation); Arabic/Hebrew: 3.9 to 9 µs without cache, 32-37 ns with the interface's per-line cache | ×110 on a redrawn right-to-left line | cache (text, direction) → visual order, forgotten after 64 frames without drawing (`RUSTCRAFT_OPT_NOBIDICACHE=1` disables it). Multi-core and GPU not applicable: a few lines per frame, cost < 2 µs in total once cached. Scene bench (ar_sa language, full chat) to do on a quiet machine |
+| Bidirectional text, 60-character line (G1-F13, micro-bench `bench_visual`, loaded machine) | — (no reordering) | Latin: 25 ns (fast path, no allocation); Arabic/Hebrew: 3.9 to 9 µs without cache, 43-68 ns with the interface's per-line cache (lookup in a table of 100 lines included; to be measured on the quiet bench) | ×110 on a redrawn right-to-left line | cache (text, direction) → visual order, forgotten after 64 frames without drawing (`RUSTCRAFT_OPT_NOBIDICACHE=1` disables it). Multi-core and GPU not applicable: a few lines per frame, cost < 2 µs in total once cached. Scene bench (ar_sa language, full chat) to do on a quiet machine |
 | Tick of an empty campfire (G6-F01, micro-bench `bench_campfire_empty_tick`, 256 campfires × 2,000 ticks, loaded machine) | 808 ns (block entity re-read) | 20.8 ns | ×39 | "food" / "cooking started" flags kept with the ticker; tick skipped without re-reading the NBT (identical result: a tick with nothing to cook or cool down does nothing; flags re-read at every write of the block entity, `/data`, `/setblock`, `/clone`, `/item` commands included, test `campfire_food_written_by_command_cooks`) |
 | CFB8 decryption, 1 core | 58 MiB/s | 943 MiB/s | ×16 | AES blocks of a batch of 64 computed together |
 | CFB8 decryption, ≥ 128 KiB | 133 µs (128 KiB) | 26 µs | ×5 | 4 KiB pieces on the pool; 1 MiB ×8, 16 MiB ×11 (10.7 GiB/s) |
@@ -272,7 +272,10 @@ the whole cave computation, the veins are under `range_choice(y)`, and the choic
 of the y rows where an element reads it (whatever the input), the start brought back to a cell
 boundary of the interpolated nodes of the subtree (otherwise the `val += step` accumulation starts elsewhere:
 the "bound + 1" sabotage gives 3 to 152 differences per chunk); a cache filled for a volume also
-serves its row sub-volumes.
+serves its row sub-volumes. Block by block, a subtree that interpolates also computes one row above the
+last one read: on a cell boundary that row still goes through the corner above it, which shows when the
+corner is infinite (NaN) or changes the sign of a zero. Shown by built functions only, no difference on
+the 26.3 data; the cost of the extra row is to be measured on the quiet bench.
 
 Limit (review): a choice is NOT restricted when a cache of its subtree has an entry
 whose point path differs from the volume (interpolated, noise with a non-power-of-2 scale, § 2.4 of
@@ -444,9 +447,10 @@ multiplies and compares. −0, +0 and NaN can then differ between the two paths,
 so `mul`, `div`, `min`, `max` (and a constant min or max at zero) are no longer counted exact. Found by
 `point_after_volume_on_every_cache` (−0 against 0 on 6 reads when the memo answered before the buffer);
 the memo now keeps the game's order (last point, buffer, then the column). The 26.3 choices restricted in
-y are unchanged (25.4 branches per chunk before and after). Lead noted: the rows read of a restricted
-choice (`rows_of`) keeps the larger volume where the game's cache would hold the smaller one; with the
-tightened rule only exact caches are affected, whose buffer and point give the same bits.
+y are unchanged (25.4 branches per chunk before and after). The rows read of a restricted choice
+(`rows_of`) keeps the larger volume where the game's cache would hold the smaller one for exact caches
+only, whose buffer and point give the same bits; a cache with a non-exact entry, asked for some rows of
+the volume it holds, holds these rows afterwards.
 
 Equivalence: `sampler_opt` (each new variant alone and combined with the old code, 200 chunks, six volume
 shapes; `sublattice_reads_match_old_code`: nested volume pairs over overworld, amplified, nether and end,
@@ -1472,7 +1476,7 @@ switched one tick after another lamp of its section would have been skipped with
 (its glow one tick late on screen, review finding). The server now announces such a section to
 its own client first (`BlocksAheadOfLight`, in process only, encoded as nothing for LAN guests):
 lamps switched by redstone, fluids, burnt-out torches are relit by the client again, as the
-official client always does. Deterministic count, scenario of `tests_light_m05` run on exactly the
+official client always does. Deterministic count, scenario of `tests_solo_relight_cut` run on exactly the
 events of each tick (241 ticks, two lamps of one section switched off on consecutive ticks
 included): client positions relit without the skip 1,798; with it, old order 175 (61 relights),
 game order 515 (87 relights); the skip that ignores the announcement (512) gives other layers
@@ -1623,6 +1627,11 @@ code agree within 1.5 %, so the gaps below are not build noise):
   exchanges, 7,201 -> 6,801 allocations per command, 238 -> 201/208 µs best (-13 to -15 %);
   `at @s run …` 404 -> 204 exchanges, 10,809 -> 10,409 allocations, 350-356 -> 316-334 µs best
   (-5 to -10 %, three passes); one world unchanged (127-130 µs).
+- Switch `RUSTCRAFT_OPT_OWN_RECORD_IN_PLACE` (audit AUDIT-136, `=0` visits the source's world as
+  before the lead above; the search across worlds does not depend on it): the exchange counts
+  above are deterministic (test `reading_the_own_entity_in_place_matches_a_visit_of_its_world`
+  checks the same answers on both paths and fewer exchanges in place); the timings to be measured
+  on the quiet bench.
 - Lead not taken, figures above to re-measure: one visit for a run of consecutive sources of the
   same world (the final command of each `at @s` source still visits its world: 2 exchanges per
   source; needs the step loop of `run_parsed` regrouped). Multi-core and GPU: not applicable
@@ -1731,8 +1740,8 @@ test world required), trial profile, other agents were compiling: indicative fig
 
 ### Beacon, crafter and recipe book (G5-F11, 23/10/2026, loaded machine)
 
-Micro-benches `tests_g5f11::bench_beacon_tick` and `bench_recipe_book` (ignored, `-- --ignored
-bench_ --nocapture`, new flat world), trial profile, other agents were compiling: indicative.
+Micro-benches `tests_beacon_crafter_recipe_book::bench_beacon_tick` and `bench_recipe_book` (ignored,
+`-- --ignored bench_ --nocapture`, new flat world), trial profile, other agents were compiling: indicative.
 
 | Measurement | Value |
 |---|---|
@@ -1861,7 +1870,7 @@ component, nothing else without a compass), one tick per loaded End gateway (rea
 write of the `Age` field), one tick per eye of ender in flight (movement without collision), the
 recoil of brushed suspicious blocks (only if they have a brushing in progress, table by position).
 End of cooldown: "is a cooldown due?" test without allocation before the list of ends.
-Bench `tests_g5f10::bench_g5f10_ticks` (ignored, `--ignored --nocapture`): figures below.
+Bench `tests_item_use::bench_compass_gateway_eye_ticks` (ignored, `--ignored --nocapture`): figures below.
 
 | Measurement (2 alternating passes) | Value |
 |---|---|
@@ -1941,6 +1950,14 @@ during IME input. Restricted chat prompt: a cut to the width only if it overflow
 Clickable hover: search for the style under the mouse (open chat, book, death screen) once per
 frame, already done for the tooltips. Multi-core and GPU not applicable (a few dozen glyphs).
 To re-measure on a quiet machine: menu scenes (title, world list, open chat).
+Audit follow-up (AUDIT-046, 30/11/2026): the single pass is behind
+`RUSTCRAFT_OPT_FIELD_SINGLE_PASS_WIDTHS` (`=0`: the old search, measuring again per character added,
+same end and widths, test `single_pass_visible_end_matches_the_old_search`); to be measured on the
+quiet bench. Without a switch (same result, buffers reused): a drawn field keeps its styled
+characters until its text or colours change and refills its widths buffer; a sprite button and a
+section title draw from reused buffers; the "Now Playing" notification keeps its song title and
+width until the song or the text context changes (follows `RUSTCRAFT_OPT_TRANSLATED_LABEL_MEMO`
+like the other kept translated texts).
 ### Item predicates, components and command texts (fidelity G3-F11, 24/10/2026, loaded-machine micro-bench)
 
 Command code (an isolated execution) and component writes. Item predicate: read once
@@ -2079,8 +2096,15 @@ Decisions (to settle on a quiet machine on the scene bench: opening, "generator 
   a world is open).
 - `RUSTCRAFT_OPT_JARIO=mmap` (default) / `read` / `file`: `read` and `mmap` indistinguishable within noise;
   `mmap` retained because it does not add the transient 41.5 MB of `read`. `file` ≈ 170-184 ms.
+  Since 30/11 (audit A050-04) `mmap` is the default on Windows only, where the jar is opened
+  with writers kept off for the read (`read` when a writer already holds it); elsewhere nothing
+  keeps another process from truncating a mapped file (the read would fault), so `read` is the
+  default there (`mmap` stays selectable).
 - `RUSTCRAFT_OPT_JARFILTER=1`: sort by name before opening the entry (file: 230 → 170-184 ms;
-  memory: 66-88 → 47-55 ms).
+  memory: 66-88 → 47-55 ms). Accepted gap: an entry the index does not keep is never opened, so a
+  jar whose only damaged entries lie outside `data/` (an unreadable local header, an unknown
+  compression) is read, where the unfiltered path and `RUSTCRAFT_OPT_JARINDEX=0` refuse it. Only a
+  damaged jar shows it, and the game too reads a jar entry by entry, only those it needs.
 - `RUSTCRAFT_OPT_JARPAR=1`: slices of at least 256 entries; gain 1 → 4 threads ≈ 30%, beyond 8 threads
   slower (waking threads for ≈ 10 MB to decompress); kept on, to re-measure.
 - `RUSTCRAFT_OPT_WORLDDATA_SHARE=1`: generation data shared as long as a generator
@@ -3057,7 +3081,8 @@ Seven switches, default 1, `=0` = old path, read once (`opt_switch!`):
   without arguments (shared `Arc<[StyledChar]>`) until the language table changes (address and
   generation; the fonts play no part in a styled label); the screens' own kept titles follow it
   (`Gui::keeps_translated_texts`). Converted here: connection status, loading text,
-  reconfiguration title, online play warning title (kept with its `§l`).
+  reconfiguration title, online play warning title (kept with its `§l`). Since then also the
+  container screens: merchant title, enchanting options, anvil cost, their fixed labels.
 - `RUSTCRAFT_OPT_TITLE_TEXT_CACHE`: version, copyright notice, its width, its underlined variant
   (made at the first hover) and the splash width kept in the title screen (`Kept`, text context),
   shared by the drawing and the click on the notice.
@@ -3253,7 +3278,7 @@ from the two pads of the model, same text on every run), off-world fixtures to
 | New readings | `tick max` (longest tick of the window: the server's 100-tick report has p99 = rank 99 of 100 = their maximum; the server line has no date: the report is dated by the client line before it when the next one follows within 1.5 s; across a longer gap (client stall) it counts only if the whole gap is inside the window), `tick p99 last minute` (NaN when the scene has no full minute after the start of its window: it would count loading ticks), chunks per save, resource reload, entities and block entities drawn, allocator and server chunk data (last value and growth over the window, `[perf] ram` line); `bruit.md` gains a "load of the passes" table ("differs" when a deterministic scene's load moved between passes) | ready |
 | Safeguards | a scene is skipped, with the reason, when its view, located path or model is missing, or when an exe does not contain the name of a driver variable it needs (older version); placeholders `{view:NAME}` / `{site:NAME:dx:dy:dz}` fail explicitly on an unknown name; `crates/rc-sim/src/tests_perf_pack.rs` compiles every function of the pack with our command parser (sabotage: 3 invalid lines → 3 functions refused with the game's message, among them a `team join` with two members, which the game refuses) | ready |
 | Micro-bench kit (`crates/rc-sim/src/bench_kit.rs`) | flat world with the bench's own pack, timed ticks, allocation calls with `--features memstats` (mimalloc behind a counter), `[bench] <bench> <case> <metric> <value>` lines tabled by `scenes.py micro` | first bench `bench_datapack_tick` (below) |
-| `bench_datapack_tick` (loaded machine; per world, 40 warm-up ticks then 3 runs of 200 ticks, median µs per tick; 2 worlds per launch, one line each; allocation calls per tick with `memstats`, deterministic: ±0.1%; the case fails unless the macro of the `#tick` workload wrote 7 and `#blocks` ≥ 32 × 600, so it cannot time the crowd alone) | first launch (`scenes.py micro` of its lines): crowd of 1,000 animals alone 9,452 µs (best 7,795–10,896), 2,962 allocations; + `#tick` workload 21,929 µs (best 16,949–17,899), 45,036 allocations; + 256 repeating command blocks 110,533 µs (best 97,171–109,081), 216,605 allocations. Rerun 03/11 with the checks, per world: 12,616 / 8,463 µs; 27,876 / 21,018 µs; 108,822 / 95,561 µs | finding for the command missions (C6-M12, selectors): the `#tick` workload ≈ +8 ms and +42,000 allocations per tick, the command blocks ≈ +85 ms and ≈ 670 allocations each per tick; 4 of their 8 commands select entities by distance among 1,000 (lead: spatial lookup for distance-bounded selectors, no allocation per test); timings to settle on a quiet machine |
+| `bench_datapack_tick` (loaded machine; per world, 40 warm-up ticks then 3 runs of 200 ticks, median µs per tick; 2 worlds per launch, one line each; allocation calls per tick with `memstats`, deterministic: ±0.1%; the case fails unless the macro of the `#tick` workload wrote 7 and `#blocks` gained ≥ 32 × 600 over the measured ticks, so it cannot time the crowd alone) | first launch (`scenes.py micro` of its lines): crowd of 1,000 animals alone 9,452 µs (best 7,795–10,896), 2,962 allocations; + `#tick` workload 21,929 µs (best 16,949–17,899), 45,036 allocations; + 256 repeating command blocks 110,533 µs (best 97,171–109,081), 216,605 allocations. Rerun 03/11 with the checks, per world: 12,616 / 8,463 µs; 27,876 / 21,018 µs; 108,822 / 95,561 µs | finding for the command missions (C6-M12, selectors): the `#tick` workload ≈ +8 ms and +42,000 allocations per tick, the command blocks ≈ +85 ms and ≈ 670 allocations each per tick; 4 of their 8 commands select entities by distance among 1,000 (lead: spatial lookup for distance-bounded selectors, no allocation per test); timings to settle on a quiet machine |
 
 To measure on a quiet machine before the series (D1): 3 passes of `@reference-extended` and of
 each new group on main, noise of every new scene written into the reference table; no decision
@@ -3415,8 +3440,8 @@ resource loading 107–110 ms in both cases (layer mips computed in parallel).
   draw instead of the fluid draw); to measure on the screenshots. Not done: full faces in
   16 B (`FACE16`), small shader costs (`TEXINV`, `FACEHALF`, `OITFUSE`).
 
-- Callers of the server relight and faithful `light_update` (C2-M04, `crates/rc-sim/src/play.rs`, 24/10, loaded machine). Three switches (`play::LightOpts`, `=0`: old path): `SKYBIT` (shared with M03): the changes that touch the sky are picked up at write time (`write_raw`) and passed separately to `relight_sections_split`, a lamp no longer restarts the sky resolution; `LIGHTSECTIONS`: update limited to the sections the game signals (changed sections and edge neighbours, created sheets and their 26 neighbours, sky and block separated), null sheet in the empty mask (also in the chunk packet and in LAN); `SIMLIGHTMISC`: dimension type picked up once per dimension (relight, spawns under a ceiling, weather), implicit sheets looked up once per (column, section), consecutive duplicate of a position discarded (exact; the full deduplication is `LIGHTDEDUP` of M03, off). Proof `tests_light_m04`: same server light at every tick old/new and each switch alone, client rebuilt from the packets alone = server, game section rule, empty mask; 4 sabotages seen. Test scenario (slabs, glowstone in a corner, lamp, water on a roof, removals, 5 × 5 columns sent): sheet bytes sent 1,921,024 → 497,664 (−74%), updates 46 → 102 (more neighbouring columns, each smaller). Defect of the old path fixed: a sheet created around a change in an intact column was never sent. CPU gain of the filter: negligible (micro-bench below). Sheets shared through `Arc` in the singleplayer channel: already the case (no 2,048-byte copy). Accepted differences (A3): a cell written then returned to its value in the same relight is not signaled (zone engine); a sheet already written that returned to 0 goes in the empty mask (the game sends it as data, same zeros received). To measure on a quiet machine: `scenes.py` redstone (median/p99 tick, sky share of the relight), lan (bytes/s), cave, building, village, flight, plains12, plains32; each switch at 0.
-- Singleplayer client, relight cut (C2-M05, `apps/client/src/main.rs`, `light_engine.rs`, `crates/rc-light/src/received.rs`, 24/10/2026, loaded machine). The integrated server sends the light of the changed sections BEFORE the blocks of the same tick; the client restarted the local recalculation on the same positions (≈ half of the process's relight in redstone, on the main thread). `RUSTCRAFT_OPT_SOLONORELIGHT` (default 1, `=0`: local recalculation of everything, validation of the client engine): in singleplayer (LAN host included), a change received from the server does not restart the recalculation if its section received a sheet in the frame (`rc_light::Received`, emptied after the frame's recalculation); otherwise (light arrived in the previous frame, nothing changed on the server side) recalculation kept: a section written by a local recalculation on a client-own state (piston replay, prediction) never waits for a correction the server would not send. Predictions, acknowledgements and piston replay always keep the recalculation; remote servers unchanged. `RUSTCRAFT_OPT_SKYBIT` (shared) on the client side: `relight_masked`, sky resolved around the changes that touch it only. `RUSTCRAFT_OPT_LIGHTNOCOPY` (default 1): light update without any different sheet = column left as is (neither `Arc::make_mut` of the column held by a meshing task, nor the weather counter); identical shared (`Arc`) sheet recognized without comparing its 2,048 bytes (the integrated server sends back its own `Arc`s); identical biomes (`chunks_biomes`): neither copy nor re-meshing. Already done, nothing to code: sections of the empty mask applied (network: `read_light` sets the null sheet; singleplayer: null sheet carried); diagnostic variables read once (macro `env_flag!`, C4-M02); a single recalculation per frame (changes of a frame already merged). Proofs `rc-sim::tests_light_m05` (real integrated server, slabs, glowstone, lamps by block then by torch, water, lava, removals, emitter placed and removed in the tick; mirror clients following the client's path): old, cut, cut + sky bit, and the three with the packets of a tick shared between two frames: sheets = server bit for bit at every tick (0 different cells over 225 ticks); client alone (received light ignored) `relight_masked` = `relight_sections` bit for bit; sabotages seen: received light ignored (≈ 10⁸ cells), received sections never noted (cut without effect), sky list emptied. `remesh::tests::touch_light_reports_real_changes`: true only if a sheet differs, same sections to re-mesh with and without the shortcut. Test setup: positions passed to the local recalculation 1,552 → 89 (−94%), recalculations 64 → 35, local recalculation time (micro-bench, 1 pass, loaded machine, calling thread + light reserve) 157.4 → 79.5 ms (−49%; the groups whose light did not follow in the frame remain); sky bit on the client side: 79.5 / 81.2 ms cut, 88.0 / 88.6 ms client alone, within noise (kept on, bit for bit, to settle on the scene bench); tick shared over two frames (light arrived in the previous frame): 1,552 → 1,480, the cautious rule keeps the recalculation. Finding: the client engine alone (without the server's light) differs from the server by the presence of the sheets (the server creates the missing sheets around a change, the client alone does not); with the received light, the old path is already bit for bit. Check for the bench: `RUSTCRAFT_SOLOLIGHTCHECK=1` (singleplayer) keeps the received light per column and writes, after the recalculation of each frame, the differences of the touched columns (a one-frame difference = packets of a tick over two frames; a lasting difference = defect). Not done (low lead): relight on the thread reserve with copies and join before the meshing (`RELIGHTBG`, multiplayer only, join in the same frame hence gain bounded by what `LIGHTGROUPS` already does); distance buckets of `schedule_meshing` (`MESHSCHED`: the current choice is already O(n) through `select_nth_unstable`, and its order among ties is not fixed, hence "same sequence" without a reference). To measure on a quiet machine: `scenes.py` redstone, cave, building, plains32, plains12, flight (frame p99, relight ms/s, main thread CPU, packet time), each switch at 0, and `RUSTCRAFT_SOLOLIGHTCHECK=1` on the 13 scenes (no lasting difference).
+- Callers of the server relight and faithful `light_update` (C2-M04, `crates/rc-sim/src/play.rs`, 24/10, loaded machine). Three switches (`play::LightOpts`, `=0`: old path): `SKYBIT` (shared with M03): the changes that touch the sky are picked up at write time (`write_raw`) and passed separately to `relight_sections_split`, a lamp no longer restarts the sky resolution; `LIGHTSECTIONS`: update limited to the sections the game signals (changed sections and edge neighbours, created sheets and their 26 neighbours, sky and block separated), null sheet in the empty mask (also in the chunk packet and in LAN); `SIMLIGHTMISC`: dimension type picked up once per dimension (relight, spawns under a ceiling, weather), implicit sheets looked up once per (column, section), consecutive duplicate of a position discarded (exact; the full deduplication is `LIGHTDEDUP` of M03, off). Proof `tests_light_update_sections`: same server light at every tick old/new and each switch alone, client rebuilt from the packets alone = server, game section rule, empty mask; 4 sabotages seen. Test scenario (slabs, glowstone in a corner, lamp, water on a roof, removals, 5 × 5 columns sent): sheet bytes sent 1,921,024 → 497,664 (−74%), updates 46 → 102 (more neighbouring columns, each smaller). Defect of the old path fixed: a sheet created around a change in an intact column was never sent. CPU gain of the filter: negligible (micro-bench below). Sheets shared through `Arc` in the singleplayer channel: already the case (no 2,048-byte copy). Accepted differences (A3): a cell written then returned to its value in the same relight is not signaled (zone engine); a sheet already written that returned to 0 goes in the empty mask (the game sends it as data, same zeros received). To measure on a quiet machine: `scenes.py` redstone (median/p99 tick, sky share of the relight), lan (bytes/s), cave, building, village, flight, plains12, plains32; each switch at 0.
+- Singleplayer client, relight cut (C2-M05, `apps/client/src/main.rs`, `light_engine.rs`, `crates/rc-light/src/received.rs`, 24/10/2026, loaded machine). The integrated server sends the light of the changed sections BEFORE the blocks of the same tick; the client restarted the local recalculation on the same positions (≈ half of the process's relight in redstone, on the main thread). `RUSTCRAFT_OPT_SOLONORELIGHT` (default 1, `=0`: local recalculation of everything, validation of the client engine): in singleplayer (LAN host included), a change received from the server does not restart the recalculation if its section received a sheet in the frame (`rc_light::Received`, emptied after the frame's recalculation); otherwise (light arrived in the previous frame, nothing changed on the server side) recalculation kept: a section written by a local recalculation on a client-own state (piston replay, prediction) never waits for a correction the server would not send. Predictions, acknowledgements and piston replay always keep the recalculation; remote servers unchanged. `RUSTCRAFT_OPT_SKYBIT` (shared) on the client side: `relight_masked`, sky resolved around the changes that touch it only. `RUSTCRAFT_OPT_LIGHTNOCOPY` (default 1): light update without any different sheet = column left as is (neither `Arc::make_mut` of the column held by a meshing task, nor the weather counter); identical shared (`Arc`) sheet recognized without comparing its 2,048 bytes (the integrated server sends back its own `Arc`s); identical biomes (`chunks_biomes`): neither copy nor re-meshing. Already done, nothing to code: sections of the empty mask applied (network: `read_light` sets the null sheet; singleplayer: null sheet carried); diagnostic variables read once (macro `env_flag!`, C4-M02); a single recalculation per frame (changes of a frame already merged). Proofs `rc-sim::tests_solo_relight_cut` (real integrated server, slabs, glowstone, lamps by block then by torch, water, lava, removals, emitter placed and removed in the tick; mirror clients following the client's path): old, cut, cut + sky bit, and the three with the packets of a tick shared between two frames: sheets = server bit for bit at every tick (0 different cells over 225 ticks); client alone (received light ignored) `relight_masked` = `relight_sections` bit for bit; sabotages seen: received light ignored (≈ 10⁸ cells), received sections never noted (cut without effect), sky list emptied. `remesh::tests::touch_light_reports_real_changes`: true only if a sheet differs, same sections to re-mesh with and without the shortcut. Test setup: positions passed to the local recalculation 1,552 → 89 (−94%), recalculations 64 → 35, local recalculation time (micro-bench, 1 pass, loaded machine, calling thread + light reserve) 157.4 → 79.5 ms (−49%; the groups whose light did not follow in the frame remain); sky bit on the client side: 79.5 / 81.2 ms cut, 88.0 / 88.6 ms client alone, within noise (kept on, bit for bit, to settle on the scene bench); tick shared over two frames (light arrived in the previous frame): 1,552 → 1,480, the cautious rule keeps the recalculation. Finding: the client engine alone (without the server's light) differs from the server by the presence of the sheets (the server creates the missing sheets around a change, the client alone does not); with the received light, the old path is already bit for bit. Check for the bench: `RUSTCRAFT_SOLOLIGHTCHECK=1` (singleplayer) keeps the received light per column and writes, after the recalculation of each frame, the differences of the touched columns (a one-frame difference = packets of a tick over two frames; a lasting difference = defect). Not done (low lead): relight on the thread reserve with copies and join before the meshing (`RELIGHTBG`, multiplayer only, join in the same frame hence gain bounded by what `LIGHTGROUPS` already does); distance buckets of `schedule_meshing` (`MESHSCHED`: the current choice is already O(n) through `select_nth_unstable`, and its order among ties is not fixed, hence "same sequence" without a reference). To measure on a quiet machine: `scenes.py` redstone, cave, building, plains32, plains12, flight (frame p99, relight ms/s, main thread CPU, packet time), each switch at 0, and `RUSTCRAFT_SOLOLIGHTCHECK=1` on the 13 scenes (no lasting difference).
 - Lightened relight (C2-M03, `crates/rc-light/src/fast.rs`): new resolution path, bit for bit the old `solve` (kept as is, taken when all the switches are at 0) except `LIGHTDEDUP`: the sorting of the changes changes the groups, hence the zones resolved, the repair of inconsistent data (sheets of the official server, saves) and the signaled sections; from step 0 on random data (`shipped_defaults_match_old` catches it). Gain ±5%, within noise: off by default (rule C3). Shipped configuration (all except `SKYMEMO` and `LIGHTDEDUP`) compared with the old path, sheets and sections, on consistent data, random and real tables. Buffers kept per thread (`ZONEBUF`): 8 MiB at most, buckets, memo and sections included (`retained_buffers_are_bounded`). Micro-bench `bench_relight` (1 core, loaded machine, best of 7, µs per relight) old → all on: plains 1,150 → 418 (−64%), cave 1,128 → 487 (−57%), building 1,450 → 536 (−63%), redstone with `relight_masked` 1,140 → 133 (−88%). Biggest contributions ("all except it"): `SKYSKIP`, `ZONEUNPACK`, `ZONESENT`, `ZONEONCE`, `ZONEBUF` (2 threads: 0.75 against 1.13 ms in plains). `SKYMEMO` loses alone (+2 to +7%) and in combination (`bench_ab`: −0.5 to −3.5% without it): off by default (`RUSTCRAFT_OPT_SKYMEMO=1`). `LIGHTQDIR` and `RELIGHT_OCCTAB`: ±5% depending on the scene, within noise: on (bit for bit), to settle on the scene bench. "All on" figures above: `LIGHTDEDUP` included. `SKYBIT` only acts through `relight_masked` (callers migrated by M04/M05). `tests_opt` fingerprints (new world, bench world) unchanged. To measure: `scenes.py` redstone, cave, building, plains12, plains32, forest, village, flight, lan (relight ms/s, median/p99 tick, frame p99), then each switch at 0 on the scene where it weighs.
 
 - Multi-core relight (C2-M11, `crates/rc-light/src/fast/par.rs`, 22/10/2026, micro-bench `bench_par`, loaded machine: ±15% differences between two passes of the same path). Bit for bit the sequential path (sheets and sections touched, reserves of 1 and 32 threads, sabotages 8 to 11 caught). Switches, default = new except `LIGHTJOIN`: `RUSTCRAFT_OPT_LIGHTGROUPS` (groups scheduled by levels: a group waits for any earlier group whose written zone crosses its read zone, per kind of sheet; sky zone taken down to the bottom of the world; the groups of a level are computed at the same time then written in order): four scattered placements (`eloignes`) −29 to −40% outside the reserve (light reserve at 2, 4, 8 threads), −32 to −44% in reserve of 2 to 32 threads; a single group (plains, cave, building, water, slab, redstone): same path, no measurable difference. `RUSTCRAFT_OPT_LIGHTPARSOLVE` (zone ≥ 65,536 cells: reading in slices of 16 ranks, sky source heights by rows, propagation by synchronous levels with atomic maximum, tasks of 2,048 entries per level). The first figures (slab −15 to −19%, "threshold 0: +20 to +90%") had been taken with tasks of 64 entries (value of the tests, compiled into the bench): re-measured with the shipped value (the tests now force their 64 entries through `Opts`), outside the default light reserve: 16 × 16 slab (142,500 cells) −13 to −16%, reserve of 4 threads −33%, 16 threads −23%; zones of 43,000 to 53,000 cells at threshold 0 or 32k: plains and torches −18 to −21%, cave and water +12 to +18%, hence split depending on the scene: threshold kept at 65,536 (no trace loses), to settle on the scene bench. `RUSTCRAFT_OPT_LIGHTJOIN` (sky and block of a group at the same time, the block on another thread only if it has light to spread: estimated work ≥ 16,384): OFF by default (`=1` to turn it on): neutral on the micro-bench (±2%, cave +9% at re-measurement), and the synthetic trace of one group (where it alone acts) is slower on every pass turned on; the block weighs 40 µs against 280 for the sky. With `RUSTCRAFT_OPT_ZONEONCE=0`, `LIGHTJOIN` and `LIGHTGROUPS` keep the two zone reads (block then sky): the switch says what it measures. Light's own reserve (`RUSTCRAFT_LIGHT_THREADS`, default cores / 8, at least 2): the server thread or the main thread does not wait behind the meshing of the common reserve (low priority); with 32 threads it lost everywhere. Phases of a sky resolution (sequential, µs per group): plains 42,875 cells read 104, sources + seeds 125, propagation 125, write 19; slab 142,500 cells 357 / 394 / 256 / 78: write not parallelized (7%, gain bounded). Server background thread ruled out (spawns and plants read the light in the tick); GPU not applicable (zones of 40,000 to 150,000 cells, round trip longer than the resolution). Order of the `LightUpdate`s (hashed set, already non-deterministic): reported to C2-M04 (`play.rs`). Replay of the server's real traces (`benches/relight.rs -- --test`, `RUSTCRAFT_OPT_REQUIRE=1`, outputs = frozen copy and known fingerprints; one replay per pass, order off / on / on / off, ms per relight): surface (409 relights, 1,728 resolutions of each sheet: water makes several groups) 2.63 / 1.86 / 1.46 / 2.71 (−30 to −45%), `LIGHTGROUPS=0` alone 2.53: the gain comes from the groups; Nether (block alone) 3.54 / 2.79 / 2.35 / 3.52 (−21 to −33%), `LIGHTGROUPS=0` 3.60; synthetic (one group per relight) 0.72 / 0.96 / 0.79 / 0.72, within the noise of pass 2 (reference also slower). To measure: `scenes.py` redstone, cave, building, plains12, plains32, flight, lan, each switch at 0 on the scene where it weighs.
@@ -3933,6 +3958,10 @@ Tracking range read by the passengers: immediate exit without a passenger (no al
   requires; the other leads gain nothing there). A single thread (game order imposed, effects
   on the world), GPU not applicable. No allocation per tick outside nearby portals. To
   re-measure on a quiet machine (bow shooting scenes, Nether).
+- Short per-axis paths by envelopes instead of the walk (`RUSTCRAFT_OPT_CONTACT_SHORT_PATH_ENVELOPE`,
+  on; `=0` walks every path). A segment shorter than 1e-5 now always takes the walk, which sees
+  only its arrival box (the envelope also counted the start box). Never measured alone: to be
+  measured on the quiet bench (`bench_mob_contacts`, both values).
 - Player thorns, armor wear and protections (G5-F02d, `rc_sim::thorns`, `vitals.rs`): event code
   (one hit received), never in a per-tick loop. Thorns: six slots read, one random draw per
   enchanted item, no allocation; wear: one `equippable` component read per piece and per hit
@@ -3975,7 +4004,7 @@ Bench `bench_g6f08_scan_and_grass` (ignored; `--ignored bench_g6f08 --nocapture`
 - Server values of the F3 screen in singleplayer (`rc_sim::debug_report`: server heightmaps,
   forced chunks, sprint, local difficulty, spawn census): the screen posts its request only while
   one of the five entries is shown, the server answers once per loop turn with the values of its
-  last tick. Micro-bench (`tests_g1f16::bench_debug_report`, 2 passes): values 36 ns, loop turn
+  last tick. Micro-bench (`tests_debug_report::bench_debug_report`, 2 passes): values 36 ns, loop turn
   without a request 3 ns, request + answer 47-48 ns; `Copy` report, no allocation per frame or per
   tick (dimension names copied into kept buffers). Leads not taken: per-frame direct reads of the
   server state (impossible without sharing the server's structures across threads, and the
@@ -4453,7 +4482,7 @@ runs), so only the order of magnitude is claimed.
 
 - Wind Burst / wind charge bursts now reach armor stands, mannequins, what is hung, items, orbs,
   TNT, falling blocks, minecarts, crystals and the other players. Bench
-  `tests_l9combat::bench_wind_burst_decorations` (50 bursts per figure, 2 passes): burst alone
+  `tests_combat_and_entity_commands::bench_wind_burst_decorations` (50 bursts per figure, 2 passes): burst alone
   371-443 us (block rays, unchanged); with 400 armor stands around (68 in range) 825-903 us, of
   which the decoration pass 454-636 us: scan of the 400 entries 17-25 us, visible part of the 68
   stands 404-601 us (about 6 us each, 54 rays per stand box: the game's own computation, shared
@@ -4632,6 +4661,11 @@ Fidelity fix (the world's entities tick in the order they joined its list, every
 bench_l10order -- --ignored --nocapture`): server ticks of a flat world with 1,000 entities,
 test executables of `integ/lot9` (before) and of this branch (after) run alternately, three
 rounds, minimum of 5 passes of 400 ticks per scene, loaded machine (other agents compiling).
+Found since: an arrow stuck in the ground goes away after 1,200 ticks, so the scenes holding
+arrows had lost them during the third pass (1,000 entities down to 800 when interleaved or
+grouped, to none alone) and their minima may come from the passes after it. The bench now
+keeps its arrows and prints the count after each pass: figures of these scenes to be measured
+again on the quiet bench.
 
 - Design: a rank per entity (stamped when it enters its family's list, renewed when it comes
   back into a ticking chunk), each family list kept in rank order, a k-way merge of the lists by
@@ -5610,8 +5644,8 @@ To measure on the quiet machine: the six scenes of the mission, `bench_load_ever
 at 0 for the A/B.
 ## C5-M40: client network thread dispatch, lazy packet log, small client copies, block list snapshot (03/11, loaded machine)
 
-Micro-benches (ignored tests, 3 trials, loaded machine): `cargo test --release -p rc-client
-packet_dispatch_bench network_thread_handle_bench memory_send_bench hidden_rows_bench -- --ignored
+Micro-benches (ignored tests, 3 trials, loaded machine): `cargo test --release -p rc-client --
+packet_dispatch_bench network_thread_handle_bench memory_send_bench hidden_rows_bench --ignored
 --nocapture`, `cargo test --release -p rc-sim entity_lookup_bench -- --ignored --nocapture`.
 Scenes to measure on the quiet machine: `lan-1` (network thread of the guest), `plains12`, `pause`;
 the social screen during an online connection (frame p99 while the block list is re-read).
@@ -7063,7 +7097,11 @@ per line, load 182-188 ms; cache: load 91-104 ms (the parser without copies; the
 checks the lines, as before), +≈ 40 bytes per line that never runs (its empty parse slot),
 805 bytes per line that ran (first runs of all 100,000 lines: 164-186 ms, once). The same 20
 lines repeated 5,000 times (generated pack): 24 bytes per line, load 3.6-5.5 ms (each distinct
-line checked once) against 130-145 ms. Investigated: the first layout kept 997 bytes per line
+line checked once) against 130-145 ms. In these passes the different lines were not all so: the
+two `data modify storage` lines came back in every copy and a counter line three times in each,
+hence shared; the bench now writes 100,000 different lines (938 bytes per line that ran, 24
+repeated; load to be measured again on the quiet bench). Investigated: the first layout kept
+997 bytes per line
 (`Vec<char>` input, owned argument names, growth slack, every parse made at load: load 243 ms);
 UTF-8 text with `u32` byte ranges, argument names shared with the level (`Arc<str>`), exact
 capacities, boxed macro lines and plain functions holding only their shared line list brought
@@ -7108,7 +7146,7 @@ list was read twice at the drawing position). Switches, default = new, `=0` = ol
   time, duplicated UUID, empty list, `Long` total, spawn data without entity) is still normalized.
 - `RUSTCRAFT_OPT_TRIAL_BORROW`: block entity read in place, configuration sharing the pack's NBT
   (`TrialSpawnSettings`: six numbers decoded, lists read in place, eject list built only when a
-  reward is ejected; an inline configuration is still copied, rare), state read from the block
+  reward is ejected; an inline one is copied only when it changes), state read from the block
   property, block entity found once per tick (its rank rechecked before the write: a state change
   may shift the chunk's list). `trial_tick` split into one function per state (`TrialState`).
   `=0` repeats the copies the former decode made (spawn potentials, eject list, ominous loot
@@ -7131,6 +7169,11 @@ list was read twice at the drawing position). Switches, default = new, `=0` = ol
   `/place structure` or a start chunk loaded later is seen by the next pass), pieces grouped by
   chunk column on the first piece query (pieces wider than 32 chunks per axis tested apart), the
   list not read again at the position the entry was drawn from.
+- `RUSTCRAFT_OPT_FEW_PIECES_DIRECT` (default on; to be measured on the quiet bench): a start of at
+  most 16 pieces (a witch hut) is searched box by box instead of building its column index, a table
+  and its lists rebuilt for every pass that meets it. Same answer for every block around a small
+  and a large start (`structure_spawn::tests::few_pieces_are_searched_without_the_column_index`).
+  The starts themselves are still decoded again each pass (exactness without invalidation).
 - `RUSTCRAFT_OPT_SPAWN_PLACEMENT_FIRST`, OFF by default: placement tested before the list. With
   decoded lists the list is the cheaper test away from structures (the placement test allocates a
   block name): +7 allocations per pass on the flat world (deterministic count). Kept behind its
@@ -7763,7 +7806,7 @@ former way (read once; `drops::DropSwitches`, `walk.rs`):
   old 150-215 us per tick, index alone 112-177, slot alone 132-217, both 110-152 (never above
   old in a pass). Both kept on. Not taken: a cached position per entry (the lookups no longer
   dominate once both leads are on, and it would need a refresh on every `Pos` write).
-- Wind burst bench `tests_l9combat::bench_wind_burst_decorations` (400 stands, 68 in reach), new
+- Wind burst bench `tests_combat_and_entity_commands::bench_wind_burst_decorations` (400 stands, 68 in reach), new
   / old switches, 2 alternating passes: deco pass 585 / 455 then 447 / 533 us: within noise, the
   visible part of the 68 boxes (403-533 us) dominates; the scan stays 16-18 us.
 - Blast pass over the still compounds (`blast_push_still`): the distance tested before the type
@@ -7966,7 +8009,7 @@ Micro-figures, LOADED machine (other agents compiling), test
   and holds the first other one, applied first at the next frame; then the meshing settings, the
   light and the meshing run as in a frame. Startup only (a reload keeps its frames' order). Before
   any of it, the GPU formats are set from the mesh tables at startup; a read before that setting is
-  now reported (`FormatsOnce`). Approach "leave a core to the build": the pool already runs below
+  now reported (`FormatsInForce`). Approach "leave a core to the build": the pool already runs below
   the main thread's priority (`RUSTCRAFT_POOLPRIO`), nothing added. To measure: "meshing caught up
   at", first frame (must not move back), longest frame of the first two seconds (a backlog of
   finished meshes waits for the first frame and its upload budget).
@@ -8711,9 +8754,10 @@ change, `id_eq` written with the mission's formula, recipe key not completed, re
 keeping its first value, started flag not set at load, block tag read for the next block, the
 several-item bits testing the first item only, biome read 64 blocks away.
 
-Difference faithful to the game (A3): a key written with a space before its colon (or any form the
-game does not write) was not found by the former search and placed by its earliest date; the one
-pass keeps the written order, as the game's ordered table does (`one_pass_reading_keeps_the_written_order`).
+Difference faithful to the game (A3): the game takes the advancements of the file up again by their
+earliest date (a criterion it no longer knows counts, equal dates stay as written, those without a
+date go last) and writes them back in that order. Both readings do it, whatever white space the file
+has around a key's colon, so the switch changes no order (`both_readings_take_the_advancements_by_date`).
 Checked against the game (read outside the repository): a structure start without pieces is
 skipped by the structure lookup of the location predicate; ours finds no piece in an `INVALID`
 start: same answer, no difference.
@@ -8768,7 +8812,10 @@ by the proofs):
   living, visible, players, babies and secondary memories refilled in place; lists of the living,
   babies and farmland lent instead of copied (competitor scan, job yield, tag game, stroll); doors
   filtered in place; the 27 hiding cells and the five points of a POI acquisition on the stack; the
-  held item and the inventory stacks read in place.
+  held item and the inventory stacks read in place. Added by AUDIT-014: the living entities sorted
+  in place with their rank of collection as second key (the stable sort allocated its buffer beyond
+  ≈ 170 entities in range; same order, `sensing_sort_in_place_keeps_the_order_without_allocating`;
+  to be measured on the quiet bench).
 - `RUSTCRAFT_OPT_VILLAGER_MOVE_PATHS`: the computed path is moved into the navigation; the behaviour
   keeps `has_path`, overwritten by every computation (a failed one leaves none, as the game's).
 - `RUSTCRAFT_OPT_VILLAGER_FOOD_CACHE`: default food value per item identifier, read on first need;
@@ -8991,7 +9038,7 @@ forest (relight ms/s, tick p99), 2 alternating passes against `main`; then `LIGH
 
 ## C7-M08: the last SipHash of the client, one item atlas key, map preview version, clippy guard (07/11, loaded machine)
 
-Micro-benches `cargo test --release -p rc-app bench_cache_key bench_map_preview_stamp -- --ignored
+Micro-benches `cargo test --release -p rc-app -- bench_cache_key bench_map_preview_stamp --ignored
 --nocapture --test-threads 1`, trial profile, machine loaded by other agents compiling, 3 runs
 (figures below: range of the 3). Main thread work of a few keys per frame: one core only, nothing
 to spread over threads or the GPU.
@@ -9039,7 +9086,7 @@ to spread over threads or the GPU.
   and `DefaultHasher` (the type, so `::new()` too), each with its replacement in the reason. Test
   sites were moved to hashbrown (or a `BTreeSet` in rc-proto-v777, which has no hashbrown);
   explicit allows remain for the three test fingerprints that compare runs with one fixed SipHash
-  (`generation_tests`, `tests_light_m05`, `generator_sharing_tests`), the old-path SipHash of
+  (`generation_tests`, `tests_solo_relight_cut`, `generator_sharing_tests`), the old-path SipHash of
   `cache_key`, and the capture tool (`tools/rc-capture`). Sabotage: a standard `HashMap` put back
   in the team index fails `clippy -D warnings`.
 - Scenes to measure (quiet machine): equipped-humanoids, dropped-items, crowd-1000, redstone, and a
@@ -9524,7 +9571,8 @@ fruit searched the block's name in the whole block list at every cell of its des
 - `RUSTCRAFT_OPT_PROJECTILE_TARGET_PREFILTER`: species bound (`may_touch`) before a mob's box,
   after the dragon's parts.
 - `RUSTCRAFT_OPT_PROJECTILE_TARGETS_IN_PLACE`: the nearest target picked while walking
-  (`for_each_target`, same order); the piercing search keeps its list and stable sort.
+  (`for_each_target`, same order); the piercing search walks the same way and lists only the
+  boxes its segment meets (then its stable sort), no list of every candidate per tick.
 - `RUSTCRAFT_OPT_HIT_WITHOUT_MOB_CLONE`: one copy of the mob, moved into the damage source
   (`player_hurt_by_mob_copy`); the mace smash of a mob borrows the attacker. Taking the mob out of
   its slot for the hit (as the pufferfish and `/damage` do) was refused: when the hit kills the
@@ -10289,9 +10337,9 @@ items, a fifth of the stacks with copies, one in seven moving). Before (1 core, 
 - `RUSTCRAFT_OPT_ITEM_GROUPS_IN_PLACE`: the tint groups of an item mesh read in place (they were
   copied into a new vector for every layer drawn).
 - `RUSTCRAFT_OPT_DISTANCE_SORT_KEYS`: the frame's far-to-near order sorted on (distance key,
-  rank) pairs, then the 72-byte rows copied once into a new vector (the merge sort moved them at
-  every step and allocated a buffer; the rows borrow the frame's entities, so the vector cannot be
-  kept); the translucent items sorted on a distance computed once per instance (the
+  rank) pairs, then the 72-byte rows copied once into a second vector (the merge sort moved them
+  at every step and allocated a buffer; both vectors keep their storage between frames, emptied of
+  their borrows); the translucent items sorted on a distance computed once per instance (the
   comparator rebuilt two matrices at every comparison). Same order as the stable sort (IEEE
   total order as an integer, NaN and ±0 tested).
 - `RUSTCRAFT_OPT_INSTANCE_BUCKETS`: instances grouped by geometry in one counting pass (a list
@@ -10990,6 +11038,10 @@ allocations per command, deterministic, `memstats`):
 | `kill` of 500 items | 734 / 724 | 582 / 569 | 5,539 → 535 |
 | `particle dust{…}` (registry index in both) | 1.68 | 0.97 | 32 → 30 |
 
+The lines `tag … add` and `effect give` timed the refusal, not the addition, in all runs but the
+first (the pigs already had the tag, the same effect): the bench now takes both away before each
+run, unmeasured, and fails if a command is refused; to be measured again on the quiet bench.
+
 Registry identifier of a particle and an item: 319 ns (walk) → 19 ns (index) per pair.
 
 | Storage of 10,000 elements / keys | former | borrow | merge changed | all | allocations former → all |
@@ -11437,19 +11489,17 @@ in one run):
 
 ```
 python tools/bench/scenes.py run --exe <main exe> --exe <branch exe> --scenes tnt-heap,plains32,crowd-1000,flight-clouds128,title,flight,plains32-rotation,flight-rotation-32 --passes 2 --label d-m05
-python tools/bench/scenes.py run --exe <branch exe> --scenes flight,flight-clouds128 --passes 2 --matrix RUSTCRAFT_OPT_CLOUD_POOL=0 --label d-m05-clouds
-python tools/bench/scenes.py run --exe <branch exe> --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1|RUSTCRAFT_LIST_THREADS=2" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1|RUSTCRAFT_LIST_THREADS=4" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1|RUSTCRAFT_LIST_THREADS=16" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LIST_KINDS=1" --scenes plains32-rotation,flight-rotation-32,flight,ocean-walk,plains32 --passes 2 --label d-m05-lists
-python tools/bench/scenes.py run --exe <branch exe> --scenes tnt-heap,crowd-1000 --passes 2 --matrix RUSTCRAFT_OPT_STILL_TNT_CACHE=1 --label d-m05-tnt
 python tools/bench/scenes.py run --exe <branch exe> --scenes crowd-1000,tnt-heap,title --passes 2 --matrix RUSTCRAFT_OPT_ANGLE_WRAP_STERBENZ=0 --label d-m05-angles
 python tools/bench/scenes.py run --exe <branch exe> --scenes cave,redstone,tnt,plains32 --passes 2 --matrix RUSTCRAFT_OPT_MESH_BASE_SECOND_ADMISSION=1 --label d-m05-bases
 python tools/bench/scenes.py run --exe <branch exe> --scenes crowd-1000,tnt,dropped-items,generation,plains32,flight --passes 3 --matrix RUSTCRAFT_OPT_MI_PURGE_LONG=1 --label d-m05-purge
 ```
 
-Expected decisions: clouds stay on if their p99 and CPU ms are not worse than at 0 on `flight`
-and `flight-clouds128` (otherwise back off, with the figure here); the parallel lists turn on, at
-the thread count that wins, only if they are not worse than off on the rotations and `flight`;
-the list kinds and the still TNT cache are removed unless they win; second admission and the long
-purge turn on only if private memory or p99 gain without a loss on the other.
+The runs that compared the cloud pool, the parallel lists and kinds, and the still TNT cache are no
+longer listed: the quiet bench of 09/11/2026 settled them and their switches are gone (figures at
+each lead above).
+
+Expected decisions: second admission and the long purge turn on only if private memory or p99 gain
+without a loss on the other.
 ## C2-M12: incremental light checked by the uniqueness of the fixed point, `LIGHTINC` on by default (09/11, loaded machine)
 
 `crates/rc-light/src/fast/checked_inc.rs` (new), `fast.rs`, `fast/inc.rs`, `fast/par.rs`, `lib.rs`,
@@ -12818,7 +12868,7 @@ built and from 11 to 24 kept, the stack hiding its whole tooltip aside: 41 built
   compare with. The game gives the creative flag only in the creative inventory and its search
   trees (checked in the decompiled client): unchanged here.
 
-Proofs (`cargo test --release -p rc-app component_id tooltips:: creative_screen`):
+Proofs (`cargo test --release -p rc-app -- component_id tooltips:: creative_screen`):
 `component_ids_of_the_game_registry_match_the_former_walk` and `…_of_odd_registries_…` (every entry
 with, without and with a doubled namespace, absent names, `foo:bar`; registries with a bare entry,
 both forms of one path in either order, a foreign namespace, a duplicate; the eight combinations of
@@ -14536,7 +14586,7 @@ Micro-benches, trial profile, loaded machine (other agents compiling), best of s
   without walking the 2,000 stacks (50 µs per keystroke today); the index could be built in the
   background when the screen opens instead of at the first keystroke (2 to 3 ms once).
 
-Proofs (`cargo test --release -p rc-app creative hotbars item_ids`, test world and game data):
+Proofs (`cargo test --release -p rc-app -- creative hotbars item_ids`, test world and game data):
 `item_ids::indexed_item_ids_match_the_walk` (every item of the game by full name and by path,
 absent names, a list with bare entries, repeats and a doubled namespace);
 `lists_are_the_same_with_and_without_the_hash_table` (the game's tabs with received paintings,
@@ -14780,7 +14830,7 @@ machine loaded by the other agents, 7 alternated passes, median:
 | Server pass, 5,000 mobs, none transmitting (usual world) | 8.9 to 10.0 µs (walk of the mob list, about 2 ns per mob) | 0.16 µs | no walk while no mob of the process holds a range: the boxed range counts itself (`RUSTCRAFT_OPT_WAYPOINT_SKIP_IDLE_MOB_SCAN`, default on) |
 | Server pass, 1,000 mobs, none transmitting | 1.13 to 1.48 µs | 0.16 µs | same switch |
 | Server pass, allocations | 2 per pass (snapshot vectors) | 0 | snapshot memory kept from tick to tick (no switch) |
-| Pass with 8 LAN guests walking (`lan::tests_waypoints::bench_waypoint_pass_with_guests`) | 3.86 µs (each guest installed again: 1.78 µs of state swaps) | 1.34 µs | the guest's view taken at the end of its own tick, already installed, used by that tick's pass only (`RUSTCRAFT_OPT_WAYPOINT_GUEST_VIEW_FROM_TICK`, default on); 4 guests 1.85 → 0.59 µs, 1 guest 0.55 → 0.26 µs |
+| Pass with 7 LAN guests walking, the LAN's seats (`lan::tests_waypoints::bench_waypoint_pass_with_guests`; the 8-guest case it once had could not be set up) | 4.99 µs (each guest installed again: 1.78 µs of state swaps) | 2.18 µs | the guest's view taken at the end of its own tick, already installed, used by that tick's pass only (`RUSTCRAFT_OPT_WAYPOINT_GUEST_VIEW_FROM_TICK`, default on); 4 guests 2.67 → 1.06 µs, 1 guest 0.80 → 0.38 µs (both variants now timed pass by pass, mode fixed explicitly; loaded machine, to be measured on the quiet bench) |
 
 - Axes. Server CPU: above; the usual singleplayer world pays 0.16 µs per tick (two attribute
   values of the host, the game rule, no walk). Network: a packet only when what the receiver was
@@ -16318,18 +16368,33 @@ the official game (structure placed as air, starts rejected), so there is no old
   terrain stage; only the scattered pieces were written again after placement. Now every piece
   whose placement changes it is: shipwreck (`TPY`, `BB` at the placed height, `height_adjusted`),
   stronghold chest corridor and portal room (`Chest`, `Mob`), fortress turns and throne (`Chest`,
-  `Mob`), mineshaft corridor (`hps`); after each decoration for the chunks of the region, and once
-  more when the chunk leaves as a full chunk. A shipwreck's recorded height is read back after a
-  restart, like a pyramid's (`restore_placement_state`), which closes the restart gap noted in
-  the spawn generator reuse entry above. The rewrite only happens for a piece past its generation
-  state, so a start computed again after a cache clear never overwrites a recorded state. Not done
+  `Mob`), mineshaft corridor (`hps`), buried treasure (`BB` at its chest); after each decoration
+  for the chunks of the region, and once more when the chunk leaves as a full chunk. A shipwreck's
+  recorded height and a corridor's `hps` are read back after a restart, like a pyramid's height
+  (`restore_placement_state`), which closes the restart gap noted in
+  the spawn generator reuse entry above. That reading covers the 3 x 3 chunks of a decoration, enough
+  for a height; a mineshaft reaches about 6 chunks from its starting chunk, so the generation thread
+  also reads back, before a decoration, the starting chunk of a farther spider corridor crossing it
+  (`read_back_far_corridors`: proto-chunk held, else the disk), and records a spawner placed that far
+  in a starting chunk that is not full (`record_far_corridors`: proto-chunk, or a chunk with its
+  structure starts alone when nothing was generated there yet). The rewrite only happens for a
+  piece past its generation state, so a start computed again after a cache clear never overwrites a recorded state. Not done
   at a proto-chunk write: that moment depends on evictions (tried: the saved regions then differ
   between the map variants of `all_regions`).
-  Remaining gaps (A3, file only): a starting chunk already handed to the server as a full chunk
-  keeps the flags it had then (the game writes its live start at each save of that chunk; the
-  chest or spawner sits in one chunk, decorated once, so nothing placed differs); ocean ruins and
+  Remaining gaps: a starting chunk already handed to the server as a full chunk takes its far pieces
+  while the server holds it (`Out::PlacedPieces`, entry below) and writes them at its next save; full
+  on disk and not held, or saved before and unchanged since, it keeps the old flags in its file, so a
+  spider corridor crossing chunks can still receive a second spawner if the world is reopened between
+  two of them (the game has the same gap: placing the spawner does not mark the starting chunk to
+  save). The other flags are file only (each chest or spawner sits in one chunk, decorated once); a
+  proto-chunk far from the piece takes them when it becomes full. Ocean ruins and
   igloos keep their generation `TPY` / `BB` where the game writes the last placed height (its
   reader computes both again at placement).
+  Cost of the far corridors: two scans per batch of the starts referenced by the chunks decorated
+  (already cached), a disk read only when an unmarked spider corridor crosses one of them from
+  farther than its region: to be measured on the quiet bench. `EXPECTED_REGIONS` 27678a26… to
+  e2cf569e…, 1283 (same under the six variants): one starting proto-chunk takes its `hps`; without
+  the recording the previous value comes back (measured). `EXPECTED_NEW` and `EXPECTED_MECH` unchanged.
   Cost: the rewrite reads the start only for a compound holding such a piece (micro-bench
   `scattered_sync_cost`, loaded machine, figures in the commit). Frozen fingerprints changed on
   purpose: `EXPECTED_REGIONS` 1f3d0eb2…, 1292 (same under the six variants), `EXPECTED_NEW`
@@ -17295,3 +17360,50 @@ before) and the launch's copy is unchanged in kind (the sections' reuse accounts
 this run). Mean tick within the noise of a loaded machine; the point is the allocation removed
 (one per written layer and per lot, 3 to 19 per lot here), to be confirmed on the quiet bench of
 the release with the other figures.
+
+## AUDIT-015 (switch only): geode cells skipped by the noise bound (21/11)
+
+`RUSTCRAFT_OPT_GEODE_CELLSKIP` (on; `=0`: the noise is evaluated for every cell of the geode's
+cube, as the game does) puts the skip that was already there behind a switch: a cell whose
+noise-free sum stays under the outer crust even with the largest possible noise is outside the
+geode and draws nothing, so its noise is not evaluated. With the three geode switches at 0
+(`GEODE_REUSE`, `GEODE_ROWSKIP`, `GEODE_CELLSKIP`) the cube is walked as the game walks it, for
+comparison. No figure yet: to be measured on the quiet bench (`decor_ref decoration_profile`,
+geode column, against the three at 0).
+### Light relight: planning and parallel-read buffers kept between calls
+
+The relight (`rc-light`, `fast.rs`) allocated again at every call, even with `ZONEBUF`: the
+resolutions and their lists of changes, the grouping boxes, the incremental relight's per-group
+vectors, the groups' schedule and results, the source heights of a large sky zone, the caches and
+the row buffer of each task of the parallel read and of the parallel source heights, and the sky
+columns of a zone. They now live in a plan the thread keeps (bounded by the same 8 MiB as the zone
+buffers), in pools the parallel tasks lease buffers from, in the lane and the work buffers, or, for
+the sky columns, on the stack up to 4 × 4 chunk columns. Results unchanged (the equivalence proofs
+of `fast::` and `full::` pass as before); no switch, nothing observable changes.
+
+Measured with a throw-away probe (not kept: a counting allocator in the test binary), steady state,
+one light-changing block toggled in a 96-high test world, machine loaded, release profile:
+
+| Relight | Allocations before → after | Bytes before → after | Time per relight before / after |
+|---|---|---|---|
+| lamp, 1 group | 39.1 → 1.1 | 72 250 → 179 | 210 / 219 µs |
+| stone, 1 group | 38.4 → 1.1 | 72 215 → 160 | 184 / 183 µs |
+| stone, 2 groups | 66.8 → 2.1 | 144 488 → 380 | 580 / 580 µs |
+| stone, 3 groups | 74.1 → 3.1 | 146 348 → 619 | 609 / 590 µs |
+
+The one allocation per group that remains was not looked into. Time within the noise of a loaded
+machine: the point is the allocation removed (mostly the 16 KB row buffer of each parallel read
+task), to be confirmed on the quiet bench of the release with the other figures.
+## Audit A135: dust update order without the hashed table, chunk lists kept between ticks
+
+- Neighbour updates of a dust (`RUSTCRAFT_OPT_WIRE_UPDATE_ORDER`, `=0` restores the hashed
+  table): every power change built the game's hashed set of the dust and its six neighbours
+  just to read its walk order, about 9 allocations (the bucket vector, up to 7 bucket lists,
+  the order list), some 135 per tick for a row of 15 dust lighting up. Seven entries never make
+  the 16-bucket table grow, so the walk is the insertion order stably sorted by bucket: a
+  `[P; 7]` on the stack, none allocated. Same order (a seeded test compares both over 20,000
+  positions, negatives and extremes included). To be measured on the quiet bench.
+- World tick's chunk lists (no switch, same result): the ticking chunks, the loaded-flags grid
+  and the random-tick chunks reuse buffers kept in the block state instead of three fresh
+  vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
+  12). To be measured on the quiet bench.

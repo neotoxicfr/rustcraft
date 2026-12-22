@@ -9,10 +9,12 @@ Complements `protocol-supplements.md` § 9 (packets, states, network-side state 
 
 Priority order, from strongest to weakest (the first one that has a path wins):
 
-1. active server packs, the **last one pushed** first;
-2. packs chosen by the player, in the order of the "Selected" list (top = priority);
-3. `vanilla` pack (the launcher's jar and asset index). It is **required** (never removed)
-   but not fixed: the player can drag a pack below it.
+1. active server packs, the **last one pushed** first (always above the player's list, position
+   fixed);
+2. the "Selected" list, in its order (top = priority), **`vanilla` included at its position**.
+   `vanilla` (the launcher's jar and asset index) is **required** (never removed) and starts at
+   the bottom, but it is not fixed: the player can drag a pack below it, and that pack then
+   only supplies what the packs above it (`vanilla` included) do not have.
 
 Ids: `vanilla`; optional built-in packs `programmer_art` and `high_contrast` (zips of the
 asset index, `minecraft/resourcepacks/<name>.zip`, absent if the index does not have them); packs from the
@@ -61,7 +63,11 @@ Drawing: `option-menus.md` § 3.13. Title `resourcePack.title`.
   `pack.incompatible.confirm.title` / `pack.incompatible.confirm.<old|new|unknown>`, Yes/No.
   Selected: left half → removal (at the top of the available ones; impossible for a required one),
   upper right quarter → move up, lower right quarter → move down (without crossing a fixed pack).
-  Keyboard: Enter = select/remove the chosen entry, Shift+↑/↓ = move.
+  Keyboard: Enter = select/remove the chosen entry, Shift+↑/↓ = move. Tab order: search,
+  available, selected, buttons. A list is entered by its title (by its last entry with Shift+Tab
+  or ↑), or by the entry it had when Tab left it; ↑/↓ walk the entries, and leave the list past
+  its ends, like ←/→, dropping the choice. White outline when the list has the focus, else gray;
+  a pack that changes list by a click leaves the focus to the clicked list.
 - Hovering an incompatible pack: name replaced by `pack.incompatible`, description by
   `pack.incompatible.<old|new|unknown>` (gray).
 - Search field (hint `gui.packSelection.search`, initial focus): filters both lists
@@ -119,6 +125,8 @@ Reception of a `resource_pack_push` (`id`, `url`, `fingerprint`, `required`, `pr
   `X-Minecraft-Pack-Format` (`97.1`, major.minor), `User-Agent: Minecraft Java/26.3`.
 - Maximum size 262,144,000 bytes (announced or read): beyond that, failure.
 - Packs accepted at the same time go out as a batch, one after the other on a background thread.
+  A batch accepted meanwhile waits for the end of the previous one. A result only serves the packs
+  the batch was started for: a pack pushed again under the same `id` waits for its own.
   System notification per batch (5 s, updated in place): title `download.pack.title` n/N on
   each file (reused ones included), message `download.pack.progress.percent` (bytes × 100 / announced
   size) or `.bytes` ("1.5 KB", one decimal, powers of 1024) on the response then on each

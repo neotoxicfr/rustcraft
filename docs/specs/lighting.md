@@ -97,6 +97,8 @@ on one side is enough). Two empty faces do not block.
 - Sky: `S(p) = 15` if `p.y ≥ sourceTop(x, z)`; otherwise `max over the 6 non-occluded neighbours n of
   (S(n) − max(1, D(p)))`, clamped to 0. No "lossless downward" rule outside the source column:
   under a leaf (D = 1) the sky is 14, then 13 below, etc.
+  The open sky above the top of the world counts as sources too (the section above the world carries data): a column whose first
+  edge from the top is already occluded still receives 15 − max(1, D) in its top cell from it, unless the faces close that edge.
 - Only positions in sections that carry data are written; a position outside the data propagates
   nothing.
 

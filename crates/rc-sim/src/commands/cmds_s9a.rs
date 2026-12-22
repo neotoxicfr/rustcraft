@@ -68,7 +68,9 @@ impl Server {
             "datapack" => self.cmd_datapack(s, p, seg),
             "reload" => {
                 self.ok_with(s, |_| tr!("commands.reload.success"));
-                self.s9_reload();
+                if !self.s9_reload() {
+                    self.fail(s, tr!("commands.reload.failure"));
+                }
                 Ok(0)
             }
             "spectate" => self.cmd_spectate(s, p, seg),
@@ -830,6 +832,8 @@ impl Server {
                 pos.iter().enumerate().filter(|(j, _)| *j != idx).map(|(_, o)| dist(q, *o)).fold(f64::MAX, f64::min);
             avg += closest;
         }
+        // Like the game, the average is taken over the targets, not the positions: several
+        // targets sharing a single position (one team) average `f64::MAX` twice, "Infinity".
         let avg = if targets.len() < 2 { 0.0 } else { avg / targets.len() as f64 };
         let kind = if teams { "teams" } else { "entities" };
         self.ok(
@@ -839,7 +843,7 @@ impl Server {
                 pos.len(),
                 c[0].clone(),
                 c[1].clone(),
-                format!("{avg:.2}")
+                super::cmds_ents::java_2f(avg)
             ),
         );
         Ok(pos.len() as i32)
@@ -968,13 +972,23 @@ impl Server {
         if changed == 0 {
             return Err(Fail(tr!("commands.fillbiome.no_changes")));
         }
-        for p2 in touched {
-            if self.sent.contains(&p2)
-                && let Some(Some(c)) = self.chunks.get(&p2)
-            {
-                let packet = self.chunk_packet(c);
-                let _ = self.send(Event::Chunk(Box::new(packet)));
-            }
+        // The game sends the new biomes of the changed chunks (`chunks_biomes`) to the players
+        // following them: a world event, so the guests standing here get it too. Before: a whole
+        // chunk packet to the installed player alone.
+        let followed = |p2: &(i32, i32)| {
+            (self.stands_here(&self.client_world) && self.sent.contains(p2))
+                || self.lan_others_here().any(|c| c.sent.contains(p2))
+        };
+        let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
+            .into_iter()
+            .filter(followed)
+            .filter_map(|p2| match self.chunks.get(&p2) {
+                Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
+                _ => None,
+            })
+            .collect();
+        if !biomes.is_empty() {
+            let _ = self.send(Event::ChunkBiomes(biomes));
         }
         self.ok_with(s, |_| tr!("commands.fillbiome.success.count", changed, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
         Ok(changed)
@@ -1082,7 +1096,10 @@ impl Server {
                     enabled.retain(|e| *e != id);
                     self.ok_with(s, |sv| tr!("commands.datapack.modify.disable", sv.pack_link(&entry, true)));
                 }
-                self.reload_packs(&repo, &enabled);
+                // Announced before the reload, like the game; a failed reload says so after.
+                if !self.reload_packs(&repo, &enabled) {
+                    self.fail(s, tr!("commands.reload.failure"));
+                }
                 Ok(enabled.len() as i32)
             }
             _ => {
@@ -1124,7 +1141,8 @@ impl Server {
     }
 
     /// `/reload`: chosen packs, plus the packs that appeared since and are not disabled.
-    pub(crate) fn s9_reload(&mut self) {
+    /// `false`: the reload failed and nothing changed (`reload_packs`).
+    pub(crate) fn s9_reload(&mut self) -> bool {
         let repo = self.datapack_repo();
         let (mut enabled, disabled, _) = crate::packs::config_of(self.level.root.get("Data"));
         for p in &repo {
@@ -1132,27 +1150,30 @@ impl Server {
                 enabled.push(p.id.clone());
             }
         }
-        self.reload_packs(&repo, &enabled);
+        self.reload_packs(&repo, &enabled)
     }
 
-    /// Data reload with the `enabled` packs (in order): selection rewritten in level.dat, stack
-    /// rebuilt, then tags, functions, recipes and loot data, advancements; every player in game
-    /// then gets the tags, the recipes and their recipe book again.
-    fn reload_packs(&mut self, repo: &[crate::packs::Pack], enabled: &[String]) {
-        // G6-F14: the template manager forgets everything, unsaved captures included.
-        self.cmd.templates.clear();
-        let sel = crate::packs::explicit(repo, enabled, &self.features);
-        if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
-            crate::packs::write_config(d, &sel);
-        }
+    /// Data reload with the `enabled` packs (in order): stack rebuilt, selection rewritten in
+    /// level.dat, then tags, functions, recipes and loot data, advancements; every player in game
+    /// then gets the tags, the recipes and their recipe book again. `false`: the new stack could
+    /// not be built (game jar unreadable) and, like the game's failed reload, nothing changed
+    /// (selection, templates and data stay); the caller answers `commands.reload.failure`.
+    #[must_use]
+    fn reload_packs(&mut self, repo: &[crate::packs::Pack], enabled: &[String]) -> bool {
         // The world settings, the dimensions the packs declared included, stay those of the
         // opening (`self.wgs` untouched): the game reads them again only on a restart.
         let Some(mut jar) =
             crate::registries::client_jar(&self.data).and_then(|j| crate::registries::Jar::read(&j).ok())
         else {
             eprintln!("singleplayer: reload impossible, game jar unreadable");
-            return;
+            return false;
         };
+        // G6-F14: the template manager forgets everything, unsaved captures included.
+        self.cmd.templates.clear();
+        let sel = crate::packs::explicit(repo, enabled, &self.features);
+        if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
+            crate::packs::write_config(d, &sel);
+        }
         crate::packs::stack(&mut jar, repo, &sel);
         self.set_known_packs(crate::packs::known_pack_ids(repo, &sel.enabled));
         // Registries frozen at opening, like the game: only the tags are rebuilt.
@@ -1169,6 +1190,7 @@ impl Server {
         let recipes_before = self.reload_pack_data(&jar);
         let advancements = crate::progress::Tree::shared(&jar, sel.vanilla_only());
         self.players_after_reload(&recipes_before, &advancements);
+        true
     }
 
     /// Data the game reads again on a reload, taken from the new pack stack: recipes, loot
@@ -1237,4 +1259,97 @@ fn path_part_portable(name: &str) -> bool {
 fn escape_if_required(s: &str) -> String {
     let plain = !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "_-.+".contains(c));
     if plain { s.to_owned() } else { format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")) }
+}
+
+/// `spreadplayers` average text, `fillbiome` biomes for every follower, `datapack enable` with a
+/// failed reload. Fresh flat world: the 26.3 data cache and the client jar are required
+/// (absent: FAILURE).
+#[cfg(test)]
+mod s9a_tests {
+    use std::sync::Arc;
+
+    use rc_client::Event;
+
+    use crate::blocks::probe::Probe;
+    use crate::other_dimension_send_tests::new_world;
+
+    /// The command run by an operator: (success, what it sent to the host).
+    fn operator(p: &mut Probe, text: &str) -> (bool, Vec<Event>) {
+        let _ = p.take_events();
+        let mut src = p.s.player_source();
+        src.level = 4;
+        let ok = p.s.perform(src, text).0;
+        (ok, p.take_events())
+    }
+
+    fn text(events: &[Event]) -> String {
+        events.iter().map(|e| format!("{e:?}")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Two entities that are not players share one position when teams are respected: the game
+    /// averages over the targets, each nearest other position being the largest double, and
+    /// writes "Infinity". Before: Rust's "inf".
+    #[test]
+    fn spread_of_one_shared_position_writes_infinity_like_the_game() {
+        let (mut p, _dir) = new_world("spread-infinity");
+        for x in ["2.5", "4.5"] {
+            assert!(operator(&mut p, &format!("summon minecraft:marker {x} -60 0.5")).0, "marker");
+        }
+        let (ok, events) = operator(&mut p, "spreadplayers 0 0 1 10 true @e[type=minecraft:marker]");
+        let sent = text(&events);
+        assert!(ok, "{sent}");
+        assert!(sent.contains("commands.spreadplayers.success.teams"), "{sent}");
+        assert!(sent.contains("Infinity") && !sent.contains("\"inf\""), "{sent}");
+    }
+
+    /// `fillbiome` sends the new biomes of each changed chunk (`chunks_biomes`) to the players
+    /// following it, the guest included. Before: a whole chunk packet to the host alone, the
+    /// guest kept the old biomes until the chunk was sent again.
+    #[test]
+    fn fillbiome_sends_the_biomes_to_every_player_following_the_chunk() {
+        let (mut p, _dir) = new_world("fillbiome-followers");
+        let (packets, _keep) = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
+        p.s.sent.insert((0, 0));
+        p.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()).expect("guest").sent.insert((0, 0));
+        let _ = packets.try_iter().count();
+        let (ok, events) = operator(&mut p, "fillbiome 0 -64 0 15 -50 15 minecraft:desert");
+        assert!(ok, "{}", text(&events));
+        let host = events.iter().find_map(|e| match e {
+            Event::ChunkBiomes(list) => Some(list.iter().map(|c| (c.0, c.1)).collect::<Vec<_>>()),
+            _ => None,
+        });
+        assert_eq!(host, Some(vec![(0, 0)]), "biomes to the host");
+        assert!(!events.iter().any(|e| matches!(e, Event::Chunk(_))), "whole chunk sent again");
+        let chunks_biomes = p.s.peer.ids().chunks_biomes;
+        let id_of = |b: &[u8]| rc_proto::varint::read_varint(&mut rc_proto::Reader::new(b)).unwrap_or(-1);
+        assert!(packets.try_iter().any(|b| id_of(&b) == chunks_biomes), "biomes to the guest");
+        p.s.lan_close();
+    }
+
+    /// A reload that cannot build the new pack stack (game jar unreadable) changes nothing, like
+    /// the game's failed reload: the pack stays off and is enabled once the jar reads again; the
+    /// enable message comes first, then the reload failure. Before: the selection was written
+    /// anyway, and the retry was refused as "already enabled".
+    #[test]
+    fn a_failed_reload_leaves_the_pack_selection_as_it_was() {
+        let (mut p, dir) = new_world("reload-failure");
+        let pack = dir.join("datapacks").join("x");
+        std::fs::create_dir_all(pack.join("data")).expect("pack folder");
+        let meta = r#"{"pack":{"description":"x","min_format":121,"max_format":121}}"#;
+        std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack meta");
+        let data = p.s.data.clone();
+        let mut unreadable = (*data).clone();
+        unreadable.version = "rustcraft-missing-version".into();
+        p.s.data = Arc::new(unreadable);
+        let (ok, events) = operator(&mut p, "datapack enable \"file/x\"");
+        let sent = text(&events);
+        assert!(ok, "{sent}");
+        let (enable, failure) = (sent.find("commands.datapack.modify.enable"), sent.find("commands.reload.failure"));
+        assert!(enable.is_some() && failure.is_some() && enable < failure, "{sent}");
+        assert!(!p.s.datapack_enabled().contains(&"file/x".to_owned()), "selection written");
+        p.s.data = data;
+        let (ok, events) = operator(&mut p, "datapack enable \"file/x\"");
+        assert!(ok, "retry: {}", text(&events));
+        assert!(p.s.datapack_enabled().contains(&"file/x".to_owned()), "enabled after the retry");
+    }
 }

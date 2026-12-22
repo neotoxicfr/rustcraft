@@ -7,5 +7,6 @@ execute as Rustcraft at @s run tp @s ~ ~5 ~
 sleep 3
 execute as Rustcraft at @s run tp @s ~3 ~ ~-2
 sleep 3
+# Relative rotation: the trace prints the yaw after each teleport, 90 more than the previous one.
 execute as Rustcraft at @s run tp @s ~ ~ ~ ~90 ~
 sleep 3

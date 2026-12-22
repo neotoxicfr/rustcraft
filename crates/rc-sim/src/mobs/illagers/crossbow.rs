@@ -173,7 +173,14 @@ impl Server {
             let half_pi = std::f32::consts::FRAC_PI_2;
             let axis = rotate_axis(view, half_pi, right);
             let shot = rotate_axis(view, angle * (std::f32::consts::PI / 180.0), axis);
+            let spawn_motion = (p.vel, p.yaw, p.pitch);
             p.shoot(shot.map(f64::from), 1.6, unc);
+            if !shot.iter().all(|c| c.is_finite()) {
+                // A zero aim vector (target straight above or below, aimed point at the
+                // projectile's height) normalises to NaN, as in the game, whose entities then
+                // refuse the non-finite motion and rotations: the projectile keeps its spawn ones.
+                (p.vel, p.yaw, p.pitch) = spawn_motion;
+            }
             self.proj_spawn(p, &ammo);
             let pitch = if index == 0 {
                 1.0
@@ -188,5 +195,53 @@ impl Server {
             }
         }
         self.send_mob_equipment(m, &[h]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rc_proto::nbt::Nbt;
+
+    use super::super::super::mob::Ent;
+    use super::super::super::species::Kind;
+    use crate::player::Stack;
+
+    /// A pillager straight below the player, its arrow leaving at the very height it aims at (a
+    /// third up the player's box): the aim vector is zero. The game normalises it to NaN and its
+    /// entities refuse non-finite motion and rotations: the arrow keeps its spawn velocity and
+    /// rotation. Fails on the code before (the arrow left with a NaN velocity).
+    #[test]
+    fn a_zero_aim_vector_leaves_the_arrow_its_spawn_motion() {
+        let Some((mut s, _dir)) = crate::portal_tests::open_new_world("crossbow-zero-aim", 7) else { return };
+        s.loaded = true;
+        s.teleport = None;
+        s.game_mode = 0;
+        s.load_now(&[s.chunk_pos()]);
+        let tb = s.ent_bbox(Ent::Player).expect("player box");
+        let aimed = tb.min[1] + (tb.max[1] - tb.min[1]) * 0.333_333_333_333_333_3;
+        let [x, _, z] = s.pos;
+        let mut m = s.new_mob(Kind::Pillager, [x, aimed, z], 0.0);
+        let spawn_y = |m: &super::super::super::mob::Mob| m.eye_y() - f64::from(0.1f32);
+        m.set_pos([x, aimed - (spawn_y(&m) - aimed), z]);
+        // Then one representable step at a time until the arrow's spawn height is exactly `aimed`.
+        for _ in 0..1_000 {
+            let y = spawn_y(&m);
+            if y == aimed {
+                break;
+            }
+            let at = m.pos()[1];
+            m.set_pos([x, if y < aimed { at.next_up() } else { at.next_down() }, z]);
+        }
+        assert_eq!(spawn_y(&m), aimed, "no pillager height gives a zero aim vector");
+        let arrow = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
+        let mut crossbow = Stack { id: "minecraft:crossbow".into(), count: 1, components: None };
+        crate::items::set_component(&mut crossbow, super::CHARGED, Nbt::List(vec![arrow.to_nbt(None)]));
+        m.equipment[0] = Some(crossbow);
+        let before = s.proj.list.len();
+        s.crossbow_shoot(&mut m, Ent::Player);
+        assert_eq!(s.proj.list.len(), before + 1, "one arrow shot");
+        let p = s.proj.list.last().expect("arrow");
+        assert_eq!(p.vel, [0.0; 3], "spawn velocity kept");
+        assert!(p.yaw.is_finite() && p.pitch.is_finite(), "rotation {} {}", p.yaw, p.pitch);
     }
 }

@@ -238,6 +238,11 @@ is ambient (beacon).
   `geyser` packet (16,384 emitters of 16,382 water blocks) would otherwise build 2.7 × 10⁸ plumes
   per tick. Past 65,536 asked in one tick the group is all but full (≈ 16,090 of 16,384 from an
   empty one), so almost nothing more would be admitted.
+- Safety bound, not the game's, on a level event whose particle count comes from the server
+  (2013 smash attack, 1505 bone meal, 2011/2012 growth, 3006 sculk charge on each face): each of
+  its loops asks for at most 262,144 (4 × 65,536) particles, enough to fill the waiting queue even
+  at "reduced". The game loops over the whole count, so a count near 2³¹ would hold the client for
+  minutes.
 - Engine tick: each group in insertion order → tick of each particle, removal
   of the dead; then emitters; then flushing of the waiting queue.
 - World change: everything is cleared.
@@ -296,6 +301,10 @@ resetting the box loses this offset on the first movement (case of the flame, §
 - Block fragments: "particle" sprite of the state's model (blocks atlas). Item fragments:
   particle material of the item model in "ground" context, drawn at random from
   those of the model (items atlas; failing that the missing sprite of that atlas).
+- Rustcraft copies the item sprites, and the block sprites the block texture array cannot draw, into
+  the particle atlas (one sheet, at most 8192 × 8192). Assumed approximation: when a pack needs more (all
+  the items at 256 pixels), the largest of these copies are halved, without filtering; the particle
+  sprites come first and keep their size.
 
 ### 2.4 Quad, interpolation, colour, light
 
@@ -532,7 +541,7 @@ Template: without velocity, F 0.91; full light; **Tr**; anim; after half the lif
 Static; life 4; grey `0.4 + 0.6r`; T `1 − p_x/2`; full light; anim `sweep_0..7`; O.
 
 #### white_smoke, dragon_breath, sculk_charge(_pop), shriek, trial detection, omens, vault, dripstone drops (noted 13/10)
-- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, passes through), then
+- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, collisions), then
   colour set to `(0.729, 0.694, 0.761)`; O; grows; anim `generic_7 → generic_0`.
 - `dragon_breath`: option = power (network float). `v = p`, then power (§ 2.2); F 0.96;
   colour `(0.718..0.875, 0, 0.824..0.976)`; T × 0.75; life `⌊20/(0.8r + 0.2)⌋`; no collision;

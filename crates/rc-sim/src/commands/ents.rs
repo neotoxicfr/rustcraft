@@ -36,42 +36,6 @@ impl E {
     }
 }
 
-/// Active effect: identifier (`minecraft:speed`), amplifier, duration (−1 infinite), flags.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Effect {
-    pub id: String,
-    pub amplifier: i32,
-    pub duration: i32,
-    pub ambient: bool,
-    pub particles: bool,
-    pub icon: bool,
-}
-
-impl Effect {
-    pub fn to_nbt(&self) -> Nbt {
-        Nbt::Compound(vec![
-            ("id".into(), Nbt::String(self.id.clone())),
-            ("amplifier".into(), Nbt::Byte(self.amplifier as i8)),
-            ("duration".into(), Nbt::Int(self.duration)),
-            ("ambient".into(), Nbt::Byte(i8::from(self.ambient))),
-            ("show_particles".into(), Nbt::Byte(i8::from(self.particles))),
-            ("show_icon".into(), Nbt::Byte(i8::from(self.icon))),
-        ])
-    }
-
-    pub fn from_nbt(v: &Nbt) -> Option<Effect> {
-        let b = |k: &str, d: bool| nbtio::int(v, k).map_or(d, |x| x != 0);
-        Some(Effect {
-            id: v.get("id")?.as_str()?.to_owned(),
-            amplifier: nbtio::int(v, "amplifier").unwrap_or(0) as i32,
-            duration: nbtio::int(v, "duration").unwrap_or(0) as i32,
-            ambient: b("ambient", false),
-            particles: b("show_particles", true),
-            icon: b("show_icon", true),
-        })
-    }
-}
-
 impl Server {
     /// All living entities of the open world, in order of addition (identifiers).
     pub fn all_ents(&self) -> Vec<E> {
@@ -81,8 +45,10 @@ impl Server {
         }
         let mut rest: Vec<E> = Vec::new();
         rest.extend(self.mobs.list.iter().filter(|m| m.alive()).map(|m| E::Mob(m.id)));
-        rest.extend(self.life.drops.iter().map(|d| E::Item(d.id)));
-        rest.extend(self.life.orbs.iter().map(|o| E::Orb(o.id)));
+        // An item or orb killed during the entity walk keeps its slot until the walk ends, but
+        // has already left the world.
+        rest.extend(self.life.drops.iter().filter(|d| !d.is_removed()).map(|d| E::Item(d.id)));
+        rest.extend(self.life.orbs.iter().filter(|o| !o.is_removed()).map(|o| E::Orb(o.id)));
         for l in self.entities.values() {
             rest.extend(l.iter().map(|(id, _)| E::Other(*id)));
         }
@@ -221,7 +187,11 @@ impl Server {
             E::Player => [self.yaw, self.pitch],
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or([0.0; 2], |m| [m.yaw, m.pitch]),
             E::Item(_) | E::Orb(_) => [0.0; 2],
-            E::Other(i) => self.other(i).and_then(|n| nbtio::f32s::<2>(n.get("Rotation"))).unwrap_or_default(),
+            E::Other(i) => self
+                .other(i)
+                .and_then(|n| nbtio::f32s::<2>(n.get("Rotation")))
+                .or_else(|| self.live_bolt(i).map(|b| b.rot))
+                .unwrap_or_default(),
             E::OtherPlayer(id) => self.other_player(id).map_or([0.0; 2], |c| [c.yaw, c.pitch]),
         }
     }
@@ -455,7 +425,10 @@ impl Server {
             E::Player => self.pdata.root.get("Tags").cloned(),
             E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.pdata.root.get("Tags").cloned()),
             E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| m.nbt.as_ref()?.get("Tags").cloned()),
-            E::Other(i) => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            E::Other(i) => match self.live_bolt(i) {
+                Some(b) => Some(b.tags.clone()),
+                None => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            },
             _ => None,
         };
         nbtio::list(n.as_ref()).iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()
@@ -474,6 +447,8 @@ impl Server {
             E::Other(i) => {
                 if let Some(o) = self.other_mut(i) {
                     nbtio::set(o, "Tags", v);
+                } else if let Some(b) = self.live_bolt_mut(i) {
+                    b.tags = v;
                 }
             }
             E::OtherPlayer(_) => {
@@ -618,6 +593,9 @@ impl Server {
                     if let Some([y, p]) = rot {
                         nbtio::set(o, "Rotation", Nbt::List(vec![Nbt::Float(y), Nbt::Float(p)]));
                     }
+                } else if let Some(b) = self.live_bolt_mut(i) {
+                    b.pos = pos;
+                    b.rot = rot.unwrap_or(b.rot);
                 }
                 let moved = self.refile_kept_entity(i);
                 if matches!(moved, KeptEntityMove::OutOfView | KeptEntityMove::ViewChanged) {
@@ -780,6 +758,7 @@ impl Server {
                 if let Some(d) = self.life.orbs.iter_mut().find(|d| d.id == i) {
                     d.vel[1] = 0.0;
                     zero_absolute(&mut d.vel, rel);
+                    d.on_ground = true;
                 }
             }
             E::Other(i) => {
@@ -872,6 +851,7 @@ impl Server {
             }
             // F15: crystal (fight notified), cloud, ball, bullet.
             E::Other(i) if self.end_kill_other(i) => {}
+            E::Other(i) if self.bolt_kill(i) => {}
             // G5-F06: minecart killed (the contents drop), removed on the next minecart tick.
             E::Other(i) if self.cart_ref(i).is_some() => {
                 if let Some((k, mut c)) = self.cart_take(i) {
@@ -976,9 +956,6 @@ impl Server {
         if !self.life.vit.dead && self.uuid == u {
             return Some(E::Player);
         }
-        if let Some(e) = self.living_other_player_with_uuid(u) {
-            return Some(e);
-        }
         // Smallest identifier over the families; on a tie the earlier family, like the stable
         // sort of `all_ents` (families pushed in this order).
         let mut best: Option<(i32, E)> = None;
@@ -992,10 +969,10 @@ impl Server {
         }
         // Ground items and orbs carry a UUID made from their identifier.
         if let Some(id) = crate::drops::ground_id_of_uuid(u) {
-            if self.life.drops.iter().any(|d| d.id == id) {
+            if self.life.drops.iter().any(|d| d.id == id && !d.is_removed()) {
                 offer(id, E::Item(id));
             }
-            if self.life.orbs.iter().any(|o| o.id == id) {
+            if self.life.orbs.iter().any(|o| o.id == id && !o.is_removed()) {
                 offer(id, E::Orb(id));
             }
         }
@@ -1010,7 +987,8 @@ impl Server {
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed && c.uuid == u) {
             offer(c.id, E::Other(c.id));
         }
-        best.map(|(_, e)| e)
+        // Another player only after the world's entities, like the reference path.
+        best.map(|(_, e)| e).or_else(|| self.living_other_player_with_uuid(u))
     }
 
     /// Name of a stack (custom name or item name).
@@ -1090,5 +1068,81 @@ fn zero_absolute(vel: &mut [f64; 3], rel: [bool; 3]) {
         if !rel[k] {
             vel[k] = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod entity_access_tests {
+    use super::*;
+    use crate::blocks::probe::Probe;
+
+    fn cmd(p: &mut Probe, text: &str) {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, text).0, "command refused: {text}");
+    }
+
+    /// The first entity of type `ty` the commands list.
+    fn first_of(p: &Probe, ty: &str) -> E {
+        p.s.all_ents().into_iter().find(|e| p.s.ent_type(*e) == ty).unwrap_or_else(|| panic!("no {ty}"))
+    }
+
+    /// An effect of amplifier 200 is saved as a byte and read back unsigned. Before: read back
+    /// as -56.
+    #[test]
+    fn effect_amplifier_above_127_survives_its_compound() {
+        let e = crate::effects::Inst::new("minecraft:speed", 40, 200);
+        assert_eq!(crate::effects::Inst::from_nbt(&e.to_nbt()), Some(e));
+    }
+
+    /// An item and an orb killed during the entity walk (a command block minecart's command)
+    /// keep their slots until the walk ends, but no selector nor UUID finds them any more.
+    /// Before: `execute if entity @e[type=item]` still found the killed item.
+    #[test]
+    fn items_and_orbs_killed_during_the_entity_walk_are_no_longer_found() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("walk-kill");
+        cmd(&mut p, "summon minecraft:item 0.5 -60 0.5 {Item:{id:\"minecraft:stone\",count:1}}");
+        cmd(&mut p, "summon minecraft:experience_orb 0.5 -60 0.5 {Value:3}");
+        let (item, orb) = (first_of(&p, "minecraft:item"), first_of(&p, "minecraft:experience_orb"));
+        let own = p.s.walk_begin();
+        assert!(own, "a walk was already in progress");
+        cmd(&mut p, "kill @e[type=minecraft:item]");
+        cmd(&mut p, "kill @e[type=minecraft:experience_orb]");
+        for ty in ["minecraft:item", "minecraft:experience_orb"] {
+            let src = p.s.server_source();
+            assert!(!p.s.perform(src, &format!("execute if entity @e[type={ty}]")).0, "killed {ty} still found");
+        }
+        for e in [item, orb] {
+            assert!(!p.s.all_ents().contains(&e), "{e:?} still listed");
+            assert_eq!(p.s.ent_by_uuid(p.s.ent_uuid(e)), None, "{e:?} still found by UUID");
+        }
+        p.s.walk_end(own);
+    }
+
+    /// `tp` puts an orb in flight on the ground, like every entity the game teleports. Before:
+    /// its compound still said `OnGround:0b`.
+    #[test]
+    fn a_teleported_orb_stands_on_the_ground() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("orb-tp");
+        cmd(&mut p, "summon minecraft:experience_orb 0.5 -50 0.5 {Value:3,Motion:[0.0d,0.3d,0.0d]}");
+        let orb = first_of(&p, "minecraft:experience_orb");
+        assert_eq!(nbtio::int(&p.s.ent_nbt(orb), "OnGround"), Some(0), "orb on the ground before the jump");
+        cmd(&mut p, "tp @e[type=minecraft:experience_orb] 2.5 -50 2.5");
+        assert_eq!(nbtio::int(&p.s.ent_nbt(orb), "OnGround"), Some(1));
+    }
+
+    /// A marker carrying a guest's UUID: the indexed search finds the marker, as the reference
+    /// search does (the world's entities, then the other players). Before: the guest.
+    #[test]
+    fn uuid_search_prefers_the_world_entities_to_a_guest() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("uuid-guest");
+        let u = rc_client::offline_uuid("Guest");
+        let [a, b, c, d] = [96, 64, 32, 0].map(|k| (u >> k) as u32 as i32);
+        // Before the guest joins: `summon` refuses the UUID of a player of the world.
+        cmd(&mut p, &format!("summon minecraft:marker 0.5 -60 0.5 {{UUID:[I;{a},{b},{c},{d}]}}"));
+        let _keep = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
+        let marker = first_of(&p, "minecraft:marker");
+        assert_eq!(p.s.ent_uuid(marker), u, "marker UUID");
+        assert_eq!(p.s.ent_by_uuid_reference(u), Some(marker));
+        assert_eq!(p.s.ent_by_uuid_direct(u), Some(marker));
     }
 }

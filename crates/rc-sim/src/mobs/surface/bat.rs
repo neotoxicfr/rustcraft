@@ -23,6 +23,22 @@ fn conductor(s: &Server, p: [i32; 3]) -> bool {
     s.view().conductor(s.get(p))
 }
 
+/// A player of the world, any of them, within 4 blocks (less when hidden) and in its line of
+/// sight. The bat only notices them: it does not deal with that player afterwards.
+fn player_nearby(s: &mut Server, m: &mut Mob) -> bool {
+    let notices = |s: &Server, m: &mut Mob| s.targeting_ok(m, Ent::Player, false, 4.0, true, true);
+    if s.lan.is_none() {
+        return notices(s, m);
+    }
+    let before = s.installed_seat();
+    let noticed = s.players_standing_here().into_iter().any(|p| {
+        s.install_player_for_mob(m, p.seat);
+        notices(s, m)
+    });
+    s.install_player_for_mob(m, before);
+    noticed
+}
+
 /// End of `tick`: stuck to the ceiling at rest, otherwise vertical velocity damped.
 pub fn post_tick(m: &mut Mob) {
     if m.removed {
@@ -47,7 +63,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
             if m.rng.next_int_bound(200) == 0 {
                 m.head_yaw = m.rng.next_int_bound(360) as f32;
             }
-            if s.targeting_ok(m, Ent::Player, false, 4.0, true, true) {
+            if player_nearby(s, m) {
                 set_resting(m, false);
                 if !silent {
                     s.level_event(1025, pos, 0);

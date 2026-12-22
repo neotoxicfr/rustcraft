@@ -27,6 +27,11 @@ fn normal_noises_match_game() {
     let mut checked = 0;
     for seed in [0i64, -6_214_586_474_519_478_921, 1_234_567_890_123_456_789] {
         let Some(lines) = common::read_lines(&format!("noises_{seed}.txt")) else { return };
+        // Each reference file must cover every noise of the pack exactly once: a global count would
+        // let duplicates in one file stand for the entries missing from another.
+        let mut listed: Vec<&str> = lines.iter().filter_map(|l| l.split(' ').next()).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, pack.ids("noise"), "noises_{seed}.txt: ids listed against the pack's, each once");
         let root = Rng::xoroshiro(seed).fork_positional();
         for l in &lines {
             let t: Vec<&str> = l.split(' ').collect();

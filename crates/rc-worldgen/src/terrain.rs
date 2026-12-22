@@ -1250,7 +1250,11 @@ impl TerrainGenerator {
     #[doc(hidden)]
     pub fn carving_mask_sabotaged(&self, cx: i32, cz: i32, cache: &BiomeCache, sabotage: CarvingSabotage) -> CarvingMask {
         let gc = self.gc;
-        let max_y = gc.min_y + gc.depth - 1 - self.protect_top;
+        // A world may end below the height of its generator: nothing above the world is written, and
+        // the aquifer has no cells there. (Not cut at the top of the noise: in a world that goes
+        // higher, the game carves above it.)
+        let world_top = self.world_min_y + self.world_height - 1;
+        let max_y = (gc.min_y + gc.depth - 1 - self.protect_top).min(world_top);
         let mut mask = CarvingMask::new(gc.min_y + 1, max_y);
         {
             let o = self.opts;
@@ -1369,5 +1373,49 @@ impl TerrainGenerator {
                 y -= 1;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// World that ends below its noise (a data pack's dimension type over the stock noise
+    /// settings): the caves reach up to the height of the generator, but nothing above the world is
+    /// read nor written, and the aquifer of a chunk has no cells that high. Under hills the caves
+    /// left above the top asked the aquifer for a cell outside its grid (panic). The caves are
+    /// now those of the whole world cut at the top.
+    #[test]
+    fn caves_stop_at_the_top_of_a_world_lower_than_its_noise() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let generator = |min_y: i32| {
+            let (source, settings) =
+                BiomeSource::from_preset(&w.pack, "minecraft:normal", "minecraft:overworld").unwrap();
+            TerrainGenerator::new(&w.pack, &settings, source, 1, min_y, 384).unwrap()
+        };
+        let (whole, low) = (generator(-64), generator(-256));
+        let low_top = 127;
+        assert_eq!((low.gc.min_y, low.gc.depth), (whole.gc.min_y, whole.gc.depth), "other caves drawn");
+        // Hills of the seed 1.
+        let targets: Vec<(i32, i32)> = (-210..-194).flat_map(|x| (-36..-28).map(move |z| (x, z))).collect();
+        let mut cache = BiomeCache::default();
+        low.prepare_biomes(&mut cache, &targets);
+        let caves = |t: &TerrainGenerator, (cx, cz): (i32, i32)| {
+            let mut runs = Vec::new();
+            t.carving_mask(cx, cz, &cache).visit_with(true, |x, z, bottom, top| runs.push([x, z, bottom, top]));
+            runs
+        };
+        let mut runs_above = 0;
+        for &at in &targets {
+            let mut cut = caves(&whole, at);
+            runs_above += cut.iter().filter(|[.., top]| *top > low_top).count();
+            cut.retain(|[_, _, bottom, _]| *bottom <= low_top);
+            for [.., top] in &mut cut {
+                *top = low_top.min(*top);
+            }
+            assert_eq!(caves(&low, at), cut, "caves of the chunk {at:?}");
+        }
+        assert!(runs_above > 0, "no cave above the low world: pointless test");
+        assert_eq!(low.generate_many(&targets).len(), targets.len());
     }
 }

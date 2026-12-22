@@ -114,18 +114,24 @@ fn decode_mutf8(bytes: &[u8], fast_path: bool) -> Result<String> {
     decode_mutf8_units(bytes)
 }
 
-/// Unit-by-unit decoder: null on 2 bytes, surrogate halves on 3 bytes each.
+/// Unit-by-unit decoder: null on 2 bytes, surrogate halves on 3 bytes each. The bytes after the
+/// first must be continuation bytes (`10xxxxxx`), as the game's reader requires.
 fn decode_mutf8_units(bytes: &[u8]) -> Result<String> {
+    let continuation = |i: usize| bytes.get(i).filter(|&&b| b & 0xc0 == 0x80).map(|&b| u16::from(b & 0x3f));
     let mut units = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
         let (u, n) = if b < 0x80 {
             (u16::from(b), 1)
-        } else if b & 0xe0 == 0xc0 && i + 1 < bytes.len() {
-            ((u16::from(b & 0x1f) << 6) | u16::from(bytes[i + 1] & 0x3f), 2)
-        } else if b & 0xf0 == 0xe0 && i + 2 < bytes.len() {
-            ((u16::from(b & 0x0f) << 12) | (u16::from(bytes[i + 1] & 0x3f) << 6) | u16::from(bytes[i + 2] & 0x3f), 3)
+        } else if b & 0xe0 == 0xc0
+            && let Some(low) = continuation(i + 1)
+        {
+            ((u16::from(b & 0x1f) << 6) | low, 2)
+        } else if b & 0xf0 == 0xe0
+            && let (Some(middle), Some(low)) = (continuation(i + 1), continuation(i + 2))
+        {
+            ((u16::from(b & 0x0f) << 12) | (middle << 6) | low, 3)
         } else {
             return Err(Error::InvalidUtf8);
         };
@@ -589,6 +595,28 @@ mod tests {
                 write_string(&mut w, s, options);
                 assert_eq!(w[1..], *want, "{s:?} with {options:?}");
             }
+        }
+    }
+
+    /// A character of two or three bytes whose following bytes are not continuation bytes
+    /// (`10xxxxxx`) is refused, as by the game's reader, on both read paths; the null on two bytes
+    /// stays read.
+    #[test]
+    fn wrong_continuation_bytes_are_refused() {
+        let refused: [&[u8]; 7] = [
+            &[0xc3, 0x28],
+            &[0xc3, 0xe9],
+            &[0xc0, 0x00],
+            &[0xe2, 0x28, 0xa1],
+            &[0xe2, 0x82, 0x28],
+            &[0xed, 0xa0, 0x34, 0xed, 0xb4, 0x9e],
+            &[0xe2, 0x82],
+        ];
+        for fast_path in [false, true] {
+            for bytes in refused {
+                assert!(decode_mutf8(bytes, fast_path).is_err(), "{bytes:x?}, fast path {fast_path}");
+            }
+            assert_eq!(decode_mutf8(&[b'a', 0xc0, 0x80, 0xc3, 0xa9], fast_path).unwrap(), "a\0é");
         }
     }
 

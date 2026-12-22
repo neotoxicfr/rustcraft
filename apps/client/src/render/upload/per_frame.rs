@@ -91,7 +91,8 @@ impl Uploader {
     /// transit encoder, the pending writes already at its head: one command buffer fewer per
     /// submission. A write made after this call goes into a new transit submitted before the frame,
     /// so it must not touch a resource written before the call (it would land before that earlier
-    /// write): checked in debug builds and tests, per resource.
+    /// write), nor the source of a growth copy made before the call (the copy would read the later
+    /// value): checked in debug builds and tests, per resource.
     pub fn frame_encoder(&mut self) -> wgpu::CommandEncoder {
         if !(self.ring && self.layer_opts.single_command_buffer) {
             return new_encoder(&self.device, "frame");

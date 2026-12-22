@@ -83,12 +83,19 @@ fn parser_without_copies_parses_like_before() {
     assert!(compared > 5_000, "only {compared} parses compared");
 }
 
+/// The texts of the corpus a level-4 parse refuses; every other one must be kept.
+const REFUSED: &[&str] = &["scoreboard bogus", "foo bar", "  say leading spaces"];
+
 /// The kept parse reads its arguments from the UTF-8 text by byte ranges: the values are those
-/// of the character ranges of the parser, accents and symbols included.
+/// of the character ranges of the parser, accents and symbols included. Every text but the
+/// expected refusals is kept (a parse refusing everything would check nothing).
 #[test]
 fn kept_parse_reads_the_arguments_parsed() {
     let (lv, data) = levels();
     let l = &lv[4];
+    let refused: Vec<&str> =
+        CORPUS.iter().copied().filter(|t| analyse(l, &data, t.strip_prefix('/').unwrap_or(t), 4).is_err()).collect();
+    assert_eq!(refused, REFUSED, "refusals of the corpus");
     for text in CORPUS {
         let Ok(p) = analyse(l, &data, text.strip_prefix('/').unwrap_or(text), 4) else { continue };
         let chars: Vec<char> = p.text.chars().collect();

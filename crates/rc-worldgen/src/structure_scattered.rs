@@ -511,7 +511,10 @@ fn pyramid(p: &mut P, sp: &ScatPiece, st: &mut ScatState, rng: &mut DecoRng) {
     p.place(cut, x, y + 1, z - 4);
     p.place(chis, x, -2, z - 4);
     if let SKind::Pyramid { sand, roof: r, .. } = &mut st.kind {
-        sand.extend(sandpos);
+        // Each chunk of the pyramid lists the same positions again as long as its height is kept.
+        if !sand.ends_with(&sandpos) {
+            sand.extend(sandpos);
+        }
         *r = roof;
     }
 }

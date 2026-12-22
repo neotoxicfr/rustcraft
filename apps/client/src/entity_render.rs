@@ -48,6 +48,9 @@ mod tests_moving_block_tints;
 // Primed TNT and ground items in bulk: fast paths and their benches.
 #[cfg(test)]
 mod tests_mass_entities;
+// Layers, arms, shadows, beams and kept storage of a whole prepared frame.
+#[cfg(test)]
+mod tests_frame_rules;
 // Dragon effects, creaking tearing itself down (mission G4-F16a).
 #[cfg(test)]
 mod tests_g4f16a;
@@ -250,7 +253,7 @@ pub fn event_extra(e: &mut Entity, id: i8) -> bool {
 }
 
 /// Poses tracked client-side for every living entity: swim progress, glide duration,
-/// elytra opening, duration of the current use, movement of the previous tick.
+/// elytra opening, duration of the current use, movement sampled by the last two ticks.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PoseAnim {
     swim: f32,
@@ -260,6 +263,7 @@ pub struct PoseAnim {
     elytra_o: [f32; 3],
     use_ticks: i32,
     using: bool,
+    vel: [f64; 3],
     vel_o: [f64; 3],
 }
 
@@ -351,12 +355,12 @@ fn flat_view_vector(e: &Entity, pt: f32) -> [f64; 2] {
 }
 
 /// Glide yaw (radians) towards the movement direction: signed angle between the
-/// horizontal movement (interpolated from the previous tick) and the horizontal gaze; none
-/// if either is almost zero.
+/// horizontal movement (interpolated between the samples of the last two ticks) and the
+/// horizontal gaze; none if either is almost zero.
 fn flying_y_rot(e: &Entity, pt: f32) -> Option<f32> {
     let pt64 = f64::from(pt);
     let a = &e.pose_anim;
-    let mv: [f64; 3] = std::array::from_fn(|i| a.vel_o[i] + pt64 * (e.velocity[i] - a.vel_o[i]));
+    let mv: [f64; 3] = std::array::from_fn(|i| a.vel_o[i] + pt64 * (a.vel[i] - a.vel_o[i]));
     let look = flat_view_vector(e, pt);
     let m2 = mv[0] * mv[0] + mv[2] * mv[2];
     let l2 = look[0] * look[0] + look[1] * look[1];
@@ -457,7 +461,8 @@ fn tick_pose(e: &mut Entity) {
         1
     };
     a.using = using;
-    a.vel_o = vel;
+    a.vel_o = a.vel;
+    a.vel = vel;
 }
 
 /// Static vertex of a baked layer: position in pixels of the part's frame, UV
@@ -615,6 +620,7 @@ pub struct EntityTextures {
     pub variants: HashMap<(String, String), VariantDef>,
     /// Equipment: asset → layer type → layers (texture, default colour if dyeable).
     pub equipment: Equipment,
+    wings: WornWings,
     /// Hats of the villager type and profession textures (`.mcmeta`): texture → 0 none,
     /// 1 partial, 2 full.
     pub villager_hats: HashMap<String, u8>,
@@ -748,36 +754,51 @@ fn load_variants(assets: &rc_assets::source::Assets) -> HashMap<(String, String)
 /// Equipment: asset → layer type → layers (texture, default colour if dyeable).
 pub type Equipment = HashMap<String, HashMap<String, Vec<(String, Option<u32>)>>>;
 
+/// One texture of the wings worn on the chest.
+struct WingTexture {
+    /// Name in the atlas.
+    texture: String,
+    /// Default colour of a dyeable layer (0: hidden until the stack is dyed).
+    dye: Option<u32>,
+    /// Drawn with the wearer's own elytra (or shown cape) texture when their skin has one.
+    player: bool,
+}
+
+/// Equipment: asset → layers of its "wings" type, in drawing order.
+type WornWings = HashMap<String, Arc<[WingTexture]>>;
+
 /// Definitions `assets/<ns>/equipment/*.json` of every namespace (`entities.md` part 3 § 3.5), by
 /// full identifier. A layer texture keeps its namespace unless it is `minecraft`: it is drawn
 /// from the atlas name `entity/equipment/<type>/<texture>` ([`equipment_texture_sources`]).
-fn load_equipment(assets: &rc_assets::source::Assets) -> Equipment {
-    let mut out = HashMap::new();
+fn load_equipment(assets: &rc_assets::source::Assets) -> (Equipment, WornWings) {
+    let (mut out, mut wings) = (HashMap::new(), HashMap::new());
     for (id, f) in crate::item_regs::equipment_files(assets) {
         let Some(json) = assets.read(&f).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else {
             continue;
         };
         let mut types = HashMap::new();
         for (ty, list) in json["layers"].as_object().into_iter().flatten() {
-            let layers = list
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|l| {
-                    let tex = l["texture"].as_str()?;
-                    let dye = l.get("dyeable").map(|d| d["color_when_undyed"].as_i64().map_or(0, |c| c as u32));
-                    Some((tex.strip_prefix("minecraft:").unwrap_or(tex).to_owned(), dye))
-                })
-                .collect();
-            // Layer that takes the player's texture (elytra: cape): type marked "@player".
-            if list.as_array().into_iter().flatten().any(|l| l["use_player_texture"].as_bool() == Some(true)) {
-                types.insert(format!("{ty}@player"), Vec::new());
+            let (mut layers, mut worn) = (Vec::new(), Vec::new());
+            for l in list.as_array().into_iter().flatten() {
+                let Some(tex) = l["texture"].as_str() else { continue };
+                let tex = tex.strip_prefix("minecraft:").unwrap_or(tex);
+                // A colour written in the file is opaque: black (0) is not "hidden".
+                let undyed = |d: &serde_json::Value| d["color_when_undyed"].as_i64();
+                let dye = l.get("dyeable").map(|d| undyed(d).map_or(0, |c| c as u32 | 0xff00_0000));
+                if ty == "wings" {
+                    let player = l["use_player_texture"].as_bool() == Some(true);
+                    worn.push(WingTexture { texture: format!("entity/equipment/wings/{tex}"), dye, player });
+                }
+                layers.push((tex.to_owned(), dye));
+            }
+            if ty == "wings" {
+                wings.insert(id.clone(), worn.into());
             }
             types.insert(ty.clone(), layers);
         }
         out.insert(id, types);
     }
-    out
+    (out, wings)
 }
 
 /// Atlas sources of the equipment textures outside the `minecraft` namespace (the others are
@@ -892,7 +913,7 @@ impl EntityTextures {
         sources
             .extend(item_sprites.iter().enumerate().map(|(i, img)| (format!("#item/{i}"), Source::Image(img.clone()))));
         let named_models = objects::load_named_models(assets, &mut sources);
-        let equipment = load_equipment(assets);
+        let (equipment, wings) = load_equipment(assets);
         sources.extend(equipment_texture_sources(&equipment));
         // Default grass colour (palette at temperature 0.5, humidity 1), opaque ARGB.
         let grass = rc_assets::texture::load(assets, "minecraft:colormap/grass");
@@ -902,6 +923,7 @@ impl EntityTextures {
             sources,
             variants: load_variants(assets),
             equipment,
+            wings,
             villager_hats: villager_hats(&metas),
             blocks: None,
             named_models,
@@ -1470,7 +1492,8 @@ fn pose_one_arm(p: &mut Pose<'_>, s: &AnimState, right: bool) {
             a[4] = 0.0;
         }),
         arm::CHARGE => {
-            // The arm that draws the string follows the charge (25 ticks without Quick Charge).
+            // The arm that draws the string follows the charge (25 ticks without Quick Charge; 0 at
+            // level V, where the game divides 0 by 0 too: see `crossbow_charge`).
             let k = s.use_ticks.clamp(0.0, s.crossbow_charge) / s.crossbow_charge;
             p.set(me, |a| {
                 a[4] = -sign * 0.8;
@@ -2220,6 +2243,13 @@ fn avatar_extras(
     }
 }
 
+/// Shader colour (ABGR) of a worn layer, `dye` its default colour if it is dyeable and `dyed`
+/// that of the stack; none if the layer is hidden (drawn dyed only, on an undyed stack).
+fn worn_layer_color(dye: Option<u32>, dyed: Option<u32>) -> Option<u32> {
+    let tint = dye.map_or(0xffff_ffff, |undyed| dyed.unwrap_or(undyed));
+    (tint != 0).then_some((tint >> 16 & 0xff) | (tint & 0xff00) | (tint & 0xff) << 16 | 0xff00_0000)
+}
+
 /// "Cape" part shown for an avatar (player or mannequin: bit 0 of the skin parts).
 fn shows_cape(e: &Entity) -> bool {
     matches!(e.kind.as_str(), "player" | "mannequin") && e.meta_byte(16) & 1 != 0
@@ -2355,6 +2385,22 @@ struct GpuLayer {
 type Sizes = (Size, Size);
 /// Entity of the frame's list: squared distance to the camera, sizes (`SIZEONCE`), kind flags.
 type ListRow<'e> = (&'e Entity, f64, Option<Sizes>, KindInfo);
+
+/// Storage of `rows` once emptied, for the rows of another frame (which borrow other entities):
+/// collecting no row in place keeps the allocation.
+fn emptied(mut rows: Vec<ListRow<'_>>) -> Vec<ListRow<'static>> {
+    rows.clear();
+    rows.into_iter().map(|_| -> ListRow<'static> { unreachable!("no row left") }).collect()
+}
+
+/// Main arm on the right (player and mannequin: hand option; mobs: left-handed flag).
+fn right_handed(e: &Entity) -> bool {
+    match e.kind.as_str() {
+        "player" | "mannequin" => e.meta_int(15).is_none_or(|v| v != 0),
+        _ => e.meta_byte(15) & 2 == 0,
+    }
+}
+
 /// Kept probe at the eyes' block: exact position (bits), (block, sky).
 type EyeProbe = ([u64; 3], (u8, u8));
 
@@ -2626,7 +2672,7 @@ pub struct EntityRenderer {
     full_cube: Vec<bool>,
     /// Piston heads and bases (moving blocks).
     piston_states: rc_physics::piston::PistonStates,
-    /// Shadow radius and strength per entity kind, filled on first use.
+    /// Shadow radius and strength per type of the entity registry, filled on first use.
     shadow_kinds: Vec<Option<(f32, f32)>>,
     has_shadow: bool,
     /// Setting `entityShadows`.
@@ -2681,6 +2727,8 @@ pub struct EntityRenderer {
     glint_started: Instant,
     /// Animated textures copied into the atlas (name, playback, current frame already written).
     anims: Vec<(String, crate::sprite_anim::SpriteAnim, bool)>,
+    /// Pixels of a cross-faded frame, kept from one advance to the next.
+    blend_buffer: Vec<u8>,
     /// Settings `glintSpeed` and `glintStrength`.
     pub glint: (f32, f32),
     /// Free geometry: beams (cutout) and rays (additive, depth written).
@@ -2706,6 +2754,9 @@ pub struct EntityRenderer {
     /// instances and free geometry flattened for upload.
     sort_keys: Vec<(u64, u32)>,
     entity_order: Vec<u128>,
+    /// Rows of the frame's list, as listed and as sorted, between two frames: empty, only their
+    /// storage is kept.
+    spare_rows: [Vec<ListRow<'static>>; 2],
     translucent_order: draw_order::TranslucentOrder,
     geometry_buckets: draw_order::GeometryBuckets,
     flat_instances: Vec<Instance>,
@@ -2768,7 +2819,7 @@ pub struct EntityRenderer {
     /// Batches of the frame: (pass, source, vertices, first instance, count).
     batches: Vec<(usize, u8, std::ops::Range<u32>, u32, u32)>,
     /// Meshes of the item models (baked on first use): per model, groups
-    /// (tint index, first vertex, count, at least one translucent face).
+    /// (tint index, first vertex, count, translucent faces).
     item_meshes: HashMap<u32, Vec<(i32, u32, u32, bool)>>,
     /// Baked special models (kind + data [+ resolved skin]): groups (ABGR tint, first
     /// vertex, count) in the same buffer as the object meshes.
@@ -2787,6 +2838,7 @@ pub struct EntityRenderer {
     ids: crate::stack::ComponentIds,
     source: Arc<VersionData>,
     equipment: Equipment,
+    wings: WornWings,
     villager_hats: HashMap<String, u8>,
     /// Default states of the poppy (iron golem) and the carved pumpkin (snow golem).
     held_blocks: [Option<u32>; 4],
@@ -3400,6 +3452,7 @@ impl EntityRenderer {
             layer_index,
             atlas,
             equipment: tex.equipment,
+            wings: tex.wings,
             villager_hats: tex.villager_hats,
             held_blocks: [
                 "minecraft:poppy",
@@ -3419,7 +3472,7 @@ impl EntityRenderer {
                     sh.len() == 1 && sh[0].min == [0.0; 3] && sh[0].max == [1.0; 3]
                 })
                 .collect(),
-            shadow_kinds: Vec::new(),
+            shadow_kinds: vec![None; data.registry("minecraft:entity_type").map_or(0, |r| r.entries.len())],
             has_shadow,
             shadows: true,
             view_scale: 1.0,
@@ -3474,6 +3527,7 @@ impl EntityRenderer {
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
             glint_started: Instant::now(),
             anims: tex.anims.into_iter().map(|(n, s)| (n, s, false)).collect(),
+            blend_buffer: Vec::new(),
             glint: (0.5, 0.75),
             glint_pass: pipeline_ex(
                 "enchantment glint",
@@ -3504,6 +3558,7 @@ impl EntityRenderer {
             mats: Vec::new(),
             sort_keys: Vec::new(),
             entity_order: Vec::new(),
+            spare_rows: Default::default(),
             translucent_order: Default::default(),
             geometry_buckets: Default::default(),
             flat_instances: Vec::new(),
@@ -3599,8 +3654,8 @@ impl EntityRenderer {
     }
 
     /// Downloaded textures of a profile (`uuid`: player or head key): skin (image, slim
-    /// model, stable name), cape and elytra, each optional; without a skin, the default skin
-    /// remains.
+    /// model, stable name), cape and elytra. They replace those of the profile before it: what this
+    /// one does not have is forgotten (default skin, no cape, no own elytra).
     pub fn set_skin(
         &mut self,
         uuid: u128,
@@ -3609,14 +3664,19 @@ impl EntityRenderer {
         elytra: Option<(rc_assets::texture::Image, String)>,
     ) {
         for (tex, map) in [(cape, &mut self.custom_capes), (elytra, &mut self.custom_elytras)] {
-            if let Some((img, k)) = tex {
+            let rect = tex.and_then(|(img, k)| {
                 self.atlas.insert(&k, img);
-                if let Some(rect) = self.atlas.rect(&k) {
-                    map.insert(uuid, rect);
-                }
-            }
+                self.atlas.rect(&k)
+            });
+            match rect {
+                Some(rect) => map.insert(uuid, rect),
+                None => map.remove(&uuid),
+            };
         }
-        let Some((image, slim, key)) = skin else { return };
+        let Some((image, slim, key)) = skin else {
+            self.custom_skins.remove(&uuid);
+            return;
+        };
         let key = key.as_str();
         self.atlas.insert(key, image);
         let model = if slim { "minecraft:player_slim#main" } else { "minecraft:player#main" };
@@ -3636,8 +3696,9 @@ impl EntityRenderer {
             if !changed && *written {
                 continue;
             }
-            if let Some(img) = anim.current(r[2] as u32).filter(|img| img.height == r[3] as u32) {
-                self.atlas.write(r[0] as u32, r[1] as u32, img);
+            let [x, y, width, height] = r.map(|v| v as u32);
+            if let Some(frame) = anim.current_pixels(width, &mut self.blend_buffer).filter(|f| f.height == height) {
+                self.atlas.write_frame([x, y, width, height], frame.rgba);
                 *written = true;
             }
         }
@@ -4446,6 +4507,7 @@ impl EntityRenderer {
             }
         }
         self.entity_order = order;
+        self.spare_rows[0] = emptied(list);
         self.set_current(None, None);
         self.collect_glow(glowing.take());
         self.drawn = drawn;
@@ -4488,15 +4550,18 @@ impl EntityRenderer {
         // One thread: the entities hold the crosshair's kept boxes (`Entity::cached_box`, a `Cell`),
         // so they cannot be shared between threads; spreading this list over the cores is left to
         // the multi-core prepare (C3-M25, `docs/perf.md`).
-        let mut list: Vec<ListRow<'e>> = entities.filter_map(row).collect();
+        let [mut list, mut other]: [Vec<ListRow<'e>>; 2] = std::mem::take(&mut self.spare_rows);
+        list.extend(entities.filter_map(row));
         self.entity_order.clear();
         if opt.entity_sort_key {
             draw_order::far_to_near_order(&list, |r| r.1, &mut self.entity_order);
         } else if opt.distance_sort_keys {
-            draw_order::sort_far_to_near(&mut list, |r| r.1, &mut self.sort_keys);
+            draw_order::sort_far_to_near(&mut list, &mut other, |r| r.1, &mut self.sort_keys);
         } else {
             list.sort_by(|a, b| b.1.total_cmp(&a.1));
         }
+        // The list itself comes back at the end of `prepare`, which walks it.
+        self.spare_rows[1] = emptied(other);
         list
     }
 
@@ -4706,7 +4771,7 @@ impl EntityRenderer {
     /// "Spear" arm poses of a humanoid mob (right, left): lunge in progress of
     /// this arm or held spear; `[0, 0]` if no spear.
     fn mob_spear_poses(&self, e: &Entity) -> [u8; 2] {
-        let main_right = self.right_handed(e);
+        let main_right = right_handed(e);
         let spear = |hand: usize| -> bool {
             e.swing.is_some_and(|s| usize::try_from(s.0) == Ok(hand) && s.1 == 2)
                 || e.equipment[hand].as_ref().is_some_and(|st| {
@@ -4867,14 +4932,14 @@ impl EntityRenderer {
                 e.equipment[hand].as_ref().map_or(25, |s| self.crossbow_charge(s)) as f32
             },
             spear: [self.arm_kinetic(e, true), self.arm_kinetic(e, false)],
-            use_right: (e.meta_byte(8) & 2 == 0) == self.right_handed(e),
+            use_right: (e.meta_byte(8) & 2 == 0) == right_handed(e),
             walk_pos,
             walk_speed,
             age: e.age as f32 + pt,
             yaw,
             pitch,
             swing: e.swing_at(pt),
-            swing_right: e.swing.is_none_or(|s| (s.0 == 0) == e.meta_int(15).is_none_or(|v| v != 0)),
+            swing_right: e.swing.is_none_or(|s| (s.0 == 0) == right_handed(e)),
             swing_on: e.swing.is_some(),
             swing_kind: e.swing.map_or(1, |s| s.1),
             crouching: e.pose() == 5,
@@ -4931,27 +4996,16 @@ impl EntityRenderer {
         };
         // Light at the eyes' block, block at 15 if the entity is burning.
         let (b, s) = self.eye_light(e, world, light);
-        // Glow squid: 15 falling back to 0 over the last 10 ticks of darkness (index 17).
-        let glow_squid = || {
-            let dark = e.meta_int(17).unwrap_or(0);
-            let g = ((1.0 - dark as f32 / 10.0).clamp(0.0, 1.0) * 15.0) as u8;
-            if g == 15 { 15 } else { g.max(b) }
-        };
         let block = if new {
             if e.flags() & 1 != 0 || ki.has(K_SELF_LIT) {
                 15
             } else if ki.has(K_GLOW_SQUID) {
-                glow_squid()
+                glow_squid_light(e, b)
             } else {
                 b
             }
         } else {
-            match e.kind.as_str() {
-                _ if e.flags() & 1 != 0 => 15,
-                "vex" | "magma_cube" | "wither" | "blaze" | "allay" => 15,
-                "glow_squid" => glow_squid(),
-                _ => b,
-            }
+            block_light(e, b)
         };
         let packed = (u32::from(block) * 16) | ((u32::from(s) * 16) << 8);
         let red = red_overlay(e);
@@ -5289,17 +5343,9 @@ impl EntityRenderer {
         self.atlas.rect(&name)
     }
 
-    /// Main arm on the right (player and mannequin: hand option; mobs: left-handed flag).
-    fn right_handed(&self, e: &Entity) -> bool {
-        match e.kind.as_str() {
-            "player" | "mannequin" => e.meta_int(15).is_none_or(|v| v != 0),
-            _ => e.meta_byte(15) & 2 == 0,
-        }
-    }
-
     /// Kinetic weapon (spear) held by the right or left arm.
     fn arm_kinetic(&self, e: &Entity, right: bool) -> Option<crate::hand::Kinetic> {
-        let slot = usize::from(right != self.right_handed(e));
+        let slot = usize::from(right != right_handed(e));
         let stack = e.equipment[slot].as_ref()?;
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
@@ -5471,12 +5517,12 @@ impl EntityRenderer {
         i
     }
 
-    /// Tint (colour component) of a stack, if there is one.
+    /// Tint (colour component) of a stack, if there is one; opaque, so that black is not 0.
     fn dyed(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<u32> {
         let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i));
         let view =
             crate::stack::StackRef { stack, info, ids: &self.ids, data: &self.source, hold: crate::stack::Hold::NONE };
-        rc_assets::item::StackView::dyed_color(&view)
+        rc_assets::item::StackView::dyed_color(&view).map(|c| c | 0xff00_0000)
     }
 
     /// Worn armor (`entities.md` part 3 § 3.5): body pose copied part by part
@@ -5506,14 +5552,7 @@ impl EntityRenderer {
             let mut glint = if trim.is_some() { 0 } else { foil };
             for j in 0..n {
                 let a = self.armor_arena[idx][j];
-                let tint = match a.dye {
-                    None => 0xffff_ffff,
-                    Some(d) => match dyed.unwrap_or(d) {
-                        0 => continue,
-                        c => c | 0xff00_0000,
-                    },
-                };
-                let color = (tint >> 16 & 0xff) | (tint & 0xff00) | (tint & 0xff) << 16 | (tint & 0xff00_0000);
+                let Some(color) = worn_layer_color(a.dye, dyed) else { continue };
                 self.instances[0].push((
                     0,
                     gl_first,
@@ -5755,7 +5794,7 @@ impl EntityRenderer {
         if !matches!(e.kind.as_str(), "villager" | "wandering_trader" | "witch" | "fox" | "panda" | "dolphin") {
             return;
         }
-        let Some(stack) = e.equipment[0].clone() else { return };
+        let Some(stack) = &e.equipment[0] else { return };
         let mtx = match e.kind.as_str() {
             "witch" if self.holds(e, 0, "potion") => {
                 let Some(nose) = self.base_part(base, "nose") else { return };
@@ -5819,7 +5858,7 @@ impl EntityRenderer {
                 m * Mat4::from_translation(o)
             }
         };
-        self.push_stack_ground(e, models, &stack, mtx, light);
+        self.push_stack_ground(e, models, stack, mtx, light);
     }
 
     /// Arrows (value 12) and stingers (13) stuck in an avatar: Java generator seeded by
@@ -6087,8 +6126,9 @@ impl EntityRenderer {
 
     /// Wings worn on the chest (the equipment asset's "wings" layer: elytra) for
     /// avatars, armor stands and undead humanoids or piglins: own wing model,
-    /// moved back by 2/16, angles tracked client-side, lowered by 3 px when crouching; player's cape
-    /// texture if the asset asks for it and their cape is shown; glint if the stack glows.
+    /// moved back by 2/16, angles tracked client-side, lowered by 3 px when crouching. Each layer of
+    /// the asset is drawn with its texture and dye; only those that ask for it take the wearer's own
+    /// texture (elytra, or shown cape). Glint on the first drawn layer if the stack glows.
     fn push_wings(&mut self, e: &Entity, m: Mat4, pt: f32, baby: bool, light: u32) {
         if !matches!(
             e.kind.as_str(),
@@ -6112,50 +6152,48 @@ impl EntityRenderer {
         }
         let Some(stack) = &e.equipment[4] else { return };
         let Some(info) = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i)) else { return };
-        let Some(types) = self.equipment.get(&info.equip_asset) else { return };
-        let Some(defs) = types.get("wings") else { return };
-        let player_tex = types.contains_key("wings@player");
+        let Some(worn) = self.wings.get(&info.equip_asset).cloned() else { return };
         let model = if baby { "minecraft:elytra_baby#main" } else { "minecraft:elytra#main" };
         let Some(&layer) = self.layer_index.get(model) else { return };
-        let own = if player_tex {
-            wings_texture(avatar_extras(&mut self.atlas, &self.custom_capes, &self.custom_elytras, e), shows_cape(e))
+        let own = if worn.iter().any(|l| l.player) {
+            wings_texture(self.avatar_extras(e), shows_cape(e))
         } else {
             None
         };
-        let rects: Vec<[f32; 4]> = match own {
-            Some(r) => vec![r],
-            None => defs.iter().filter_map(|(t, _)| self.atlas.rect(&format!("entity/equipment/wings/{t}"))).collect(),
-        };
-        if rects.is_empty() {
-            return;
-        }
+        let dyed = if worn.iter().any(|l| l.dye.is_some()) { self.dyed(stack) } else { None };
         let rot = e.pose_anim.elytra(pt);
         let y = if e.pose() == 5 { 3.0 } else { 0.0 };
         let root = m * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.125));
         let layer_offset = if self.gui_root.is_some() { Mat4::IDENTITY } else { self.layering };
         let chain = PartChain::under(root).with_drawn_offset(layer_offset);
-        let first = self.push_layer_parts(layer, None, &chain, |pose| {
-            pose.set("left_wing", |w| {
-                w[1] = y;
-                w[3] = rot[0];
-                w[4] = rot[1];
-                w[5] = rot[2];
-            });
-            pose.set("right_wing", |w| {
-                w[1] = y;
-                w[3] = rot[0];
-                w[4] = -rot[1];
-                w[5] = -rot[2];
-            });
-        });
         let (gl_first, gl_count) = (self.layers[layer].first, self.layers[layer].count);
         let mut glint = if self.foil(stack) { GLINT_ARMOR } else { 0 };
-        for rect in rects {
+        // Matrices of the wings, placed once with the first layer drawn.
+        let mut wings = None;
+        for l in worn.iter() {
+            let Some(color) = worn_layer_color(l.dye, dyed) else { continue };
+            let Some(rect) = own.filter(|_| l.player).or_else(|| self.atlas.rect(&l.texture)) else { continue };
+            let base = *wings.get_or_insert_with(|| {
+                self.push_layer_parts(layer, None, &chain, |pose| {
+                    pose.set("left_wing", |w| {
+                        w[1] = y;
+                        w[3] = rot[0];
+                        w[4] = rot[1];
+                        w[5] = rot[2];
+                    });
+                    pose.set("right_wing", |w| {
+                        w[1] = y;
+                        w[3] = rot[0];
+                        w[4] = -rot[1];
+                        w[5] = -rot[2];
+                    });
+                })
+            });
             self.instances[0].push((
                 0,
                 gl_first,
                 gl_count,
-                Instance { base: first, rect, color: 0xffff_ffff, light: light | glint, overlay: 10 << 16 },
+                Instance { base, rect, color, light: light | glint, overlay: 10 << 16 },
             ));
             glint = 0;
         }
@@ -6179,7 +6217,7 @@ impl EntityRenderer {
             pos: e.pos,
             yaw: e.body,
             living: Some(e.kind.as_str()),
-            right_handed: self.right_handed(e),
+            right_handed: right_handed(e),
             local,
             camera: self.camera.map_or(local, |c| c == e.id),
         }
@@ -6198,7 +6236,7 @@ impl EntityRenderer {
         light: u32,
         st: &AnimState,
     ) {
-        let right_handed = self.right_handed(e);
+        let right_handed = right_handed(e);
         let baby = e.baby();
         // Copper golem at rest (state 0): item turned by a quarter turn.
         let golem_idle = e.meta_int(17).unwrap_or(0) == 0;
@@ -6427,6 +6465,9 @@ impl EntityRenderer {
                     self.instances[6].push((1, g.first, g.count, Instance { light: light | glint, ..inst }));
                 }
             }
+            // The base model gives its display transforms only: a pack that puts faces in it
+            // does not see them drawn.
+            return;
         }
         if self.opt.item_groups_in_place {
             self.item_mesh(models, l.model);
@@ -6524,14 +6565,13 @@ impl EntityRenderer {
         if !self.has_shadow || !self.shadows {
             return;
         }
-        let k = usize::try_from(e.kind_id).unwrap_or(0);
-        if k >= self.shadow_kinds.len() {
-            self.shadow_kinds.resize(k + 1, None);
-        }
-        let (mut r, strength) = match objects::display_shadow(e, pt) {
-            Some(s) => s,
-            None => *self.shadow_kinds[k].get_or_insert_with(|| shadow_of(&e.kind)),
-        };
+        let (mut r, strength) = objects::display_shadow(e, pt).unwrap_or_else(|| {
+            // A type id outside the registry (the server sends it as it likes) is never kept.
+            match usize::try_from(e.kind_id).ok().and_then(|k| self.shadow_kinds.get_mut(k)) {
+                Some(kept) => *kept.get_or_insert_with(|| shadow_of(&e.kind)),
+                None => shadow_of(&e.kind),
+            }
+        });
         if r <= 0.0 || e.flags() & 0x20 != 0 {
             return;
         }
@@ -6582,19 +6622,19 @@ impl EntityRenderer {
         }
     }
 
-    /// Mesh of an item model (first use): groups by tint index, positions in
-    /// model pixels, UV in the atlas.
+    /// Mesh of an item model (first use): groups by tint index, cutout faces apart from the
+    /// translucent ones (each face has its own render type, as in the game), positions in model
+    /// pixels, UV in the atlas.
     fn item_mesh(&mut self, models: &rc_assets::item::ItemModels, model: u32) -> &[(i32, u32, u32, bool)] {
         if !self.item_meshes.contains_key(&model) {
             let baked = models.baked(model).unwrap_or(&models.missing);
-            let mut tints: Vec<i32> = baked.quads().iter().map(|q| q.tint).collect();
-            tints.sort_unstable();
-            tints.dedup();
+            let mut kinds: Vec<(i32, bool)> = baked.quads().iter().map(|q| (q.tint, q.translucent)).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
             let mut groups = Vec::new();
-            for t in tints {
+            for (t, translucent) in kinds {
                 let first = self.item_verts.len() as u32;
-                let translucent = baked.quads().iter().any(|q| q.tint == t && q.translucent);
-                for q in baked.quads().iter().filter(|q| q.tint == t) {
+                for q in baked.quads().iter().filter(|q| (q.tint, q.translucent) == (t, translucent)) {
                     let rect = self.atlas.rect(&format!("#item/{}", q.sprite)).unwrap_or([0.0; 4]);
                     let n = q.dir.normal();
                     for k in [0, 1, 2, 0, 2, 3] {
@@ -6689,12 +6729,14 @@ impl EntityRenderer {
             }
             queue.write_buffer(&self.free_buf.as_ref().expect("created above").0, 0, bytes);
         }
+        let nothing_placed = self.mats.is_empty() && free.is_empty() && self.shadow_count == 0;
         if self.opt.instance_buckets {
             self.flat_free_verts = free;
         }
-        if self.mats.is_empty() {
-            // Nothing placed: `build_batches` (which rebuilds the batches) is skipped, so the
-            // last frame's batches must not be drawn again.
+        if nothing_placed {
+            // `build_batches` (which rebuilds the batches) is skipped, so the last frame's
+            // batches must not be drawn again. Beams, rays and shadows alone (a crystal whose
+            // texture a pack removed) still need the bindings below.
             self.batches.clear();
             self.glow_batches.clear();
             return;
@@ -6927,7 +6969,9 @@ impl EntityRenderer {
             (2, Some(b), _) | (3, _, Some(b)) => b,
             _ => bind,
         };
-        if batches.is_empty() && (hand || self.shadow_count == 0) {
+        let [beams, rays, gbeams] = [FREE_BEAM, FREE_RAYS, FREE_GBEAM].map(|k| self.free_verts[k].len() as u32);
+        let free_buf = self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && beams + rays + gbeams > 0);
+        if batches.is_empty() && free_buf.is_none() && (hand || self.shadow_count == 0) {
             return;
         }
         pass.set_bind_group(1, bind, &[]);
@@ -6940,11 +6984,7 @@ impl EntityRenderer {
             pass.set_vertex_buffer(0, sb.slice(..));
             pass.draw(0..6, 0..self.shadow_count);
         }
-        let beams = self.free_verts[FREE_BEAM].len() as u32;
-        let rays = self.free_verts[FREE_RAYS].len() as u32;
-        let gbeams = self.free_verts[FREE_GBEAM].len() as u32;
         let g_range = beams + rays..beams + rays + gbeams;
-        let free_buf = self.free_buf.as_ref().map(|(b, _)| b).filter(|_| !hand && beams + rays + gbeams > 0);
         let mut beams_done = beams + gbeams == 0;
         pass.set_vertex_buffer(1, inst.slice(..));
         let (mut current, mut bound) = (usize::MAX, u8::MAX);
@@ -7053,6 +7093,25 @@ fn pulse_alpha(e: &Entity, id: u8, pt: f32) -> f32 {
         5 => f32::from(u8::from(e.meta_bool(17))),
         _ => 1.0,
     }
+}
+
+/// Block light a mob is drawn with, `world` being the one at the block of its eyes: 15 while it burns
+/// and for the kinds that light themselves. Its leash rope uses the same value at that end.
+pub(crate) fn block_light(e: &Entity, world: u8) -> u8 {
+    match e.kind.as_str() {
+        _ if e.flags() & 1 != 0 => 15,
+        "vex" | "magma_cube" | "wither" | "blaze" | "allay" => 15,
+        "glow_squid" => glow_squid_light(e, world),
+        _ => world,
+    }
+}
+
+/// Glow squid: 15 falling back to 0 over the last 10 ticks of darkness (index 17), never under the
+/// world's.
+fn glow_squid_light(e: &Entity, world: u8) -> u8 {
+    let dark = e.meta_int(17).unwrap_or(0);
+    let glow = ((1.0 - dark as f32 / 10.0).clamp(0.0, 1.0) * 15.0) as u8;
+    glow.max(world)
 }
 
 /// Red overlay on injury or death. The dragon is not a living-entity render: damage only;
@@ -7763,7 +7822,8 @@ fn crossbow_hold(p: &mut Pose<'_>, s: &AnimState, right: bool) {
 }
 
 /// Crossbow charging (`right`: held in the right arm): the other arm draws the string over
-/// the use ticks, up to the charge duration.
+/// the use ticks, up to the charge duration. Quick Charge V makes that duration 0: the game divides
+/// 0 by 0 too, its arm gets no angle and disappears for the tick (quirk kept, not guarded).
 fn crossbow_charge(p: &mut Pose<'_>, s: &AnimState, right: bool) {
     let sign = if right { 1.0 } else { -1.0 };
     let (me, other) = if right { ("right_arm", "left_arm") } else { ("left_arm", "right_arm") };
@@ -7915,7 +7975,9 @@ fn vex(p: &mut Pose<'_>, e: &Entity, s: &AnimState) {
     p.set("left_arm", |a| a[5] = -(PI / 5.0 + b));
     if e.meta_byte(16) & 1 != 0 {
         p.set("body", |x| x[3] = 0.0);
-        let (r, l) = (e.equipment[0].is_some(), e.equipment[1].is_some());
+        // The arm that holds something, not the hand: a left-handed vex raises its left arm.
+        let held = |right: bool| e.equipment[usize::from(right != right_handed(e))].is_some();
+        let (r, l) = (held(true), held(false));
         if !r && !l {
             p.set("right_arm", |a| {
                 *a = [a[0], a[1], a[2], -1.221_730_5, PI / 12.0, -0.471_238_88 - b, a[6], a[7], a[8]]
@@ -8260,13 +8322,22 @@ mod tests {
     }
 
     /// Equipment definitions of a pack's own namespace are loaded under their full identifier,
-    /// their textures read from that namespace; the game's stay keyed as before.
+    /// their textures read from that namespace; the game's stay keyed as before. Wings remember
+    /// layer by layer the texture, the default dye (a written black is opaque, no colour is 0) and
+    /// whether the wearer's texture replaces it.
     #[test]
     fn equipment_of_every_namespace_is_loaded() {
         let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-equipment-{}", std::process::id())));
         let files = [
             ("assets/myserver/equipment/ruby.json", r#"{"layers": {"humanoid": [{"texture": "myserver:ruby"}]}}"#),
             ("assets/minecraft/equipment/iron.json", r#"{"layers": {"humanoid": [{"texture": "minecraft:iron"}]}}"#),
+            (
+                "assets/myserver/equipment/cloth.json",
+                r#"{"layers": {"wings": [
+                    {"texture": "minecraft:elytra", "use_player_texture": true},
+                    {"texture": "cloth", "dyeable": {"color_when_undyed": 0}},
+                    {"texture": "trim", "dyeable": {}}]}}"#,
+            ),
         ];
         for (path, body) in files {
             let file = root.join(path);
@@ -8274,7 +8345,16 @@ mod tests {
             std::fs::write(file, body).expect("write");
         }
         let assets = rc_assets::Assets::new(vec![rc_assets::Source::dir(&root)]);
-        let equipment = load_equipment(&assets);
+        let (equipment, wings) = load_equipment(&assets);
+        assert!(!wings.contains_key("minecraft:iron") && equipment["myserver:cloth"]["wings"].len() == 3);
+        let cloth: Vec<(&str, Option<u32>, bool)> =
+            wings["myserver:cloth"].iter().map(|l| (l.texture.as_str(), l.dye, l.player)).collect();
+        let expected = [
+            ("entity/equipment/wings/elytra", None, true),
+            ("entity/equipment/wings/cloth", Some(0xff00_0000), false),
+            ("entity/equipment/wings/trim", Some(0), false),
+        ];
+        assert_eq!(cloth, expected);
         assert_eq!(equipment["myserver:ruby"]["humanoid"], [("myserver:ruby".to_owned(), None)]);
         assert_eq!(equipment["minecraft:iron"]["humanoid"], [("iron".to_owned(), None)]);
         let sources: Vec<(String, String)> = equipment_texture_sources(&equipment)
@@ -8427,13 +8507,33 @@ mod tests {
     fn flying_yaw_follows_motion() {
         let mut all = testkit::spawn("player");
         let e = all.map.get_mut(&7).unwrap();
-        e.velocity = [1.0, 0.0, 0.0];
-        e.pose_anim.vel_o = [1.0, 0.0, 0.0];
+        (e.pose_anim.vel, e.pose_anim.vel_o) = ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         let a = flying_y_rot(e, 0.0).unwrap();
         assert!((a - PI / 2.0).abs() < 1e-5, "{a}");
-        e.velocity = [0.0; 3];
-        e.pose_anim.vel_o = [0.0; 3];
+        (e.pose_anim.vel, e.pose_anim.vel_o) = ([0.0; 3], [0.0; 3]);
         assert!(flying_y_rot(e, 0.0).is_none());
+    }
+
+    /// The glide yaw turns from the movement of the previous tick to that of the last one: gaze
+    /// towards +z, a tick towards +x then one towards +x +z, the angle goes from π/2 to π/4
+    /// between the two. A velocity received since the last tick waits for the next one.
+    #[test]
+    fn glide_yaw_starts_from_the_movement_of_the_previous_tick() {
+        let mut all = testkit::spawn("player");
+        all.local = 7;
+        all.me = all.map.remove(&7);
+        let [x, y, z] = all.me.as_ref().unwrap().pos;
+        all.tick_me([x + 1.0, y, z], 0.0, 0.0, false, false);
+        all.tick_me([x + 2.0, y, z + 1.0], 0.0, 0.0, false, false);
+        let me = all.me.as_mut().unwrap();
+        let angles = |e: &Entity| [0.0, 0.5, 1.0].map(|pt| flying_y_rot(e, pt).unwrap());
+        let turned = angles(me);
+        for (angle, movement_z) in turned.into_iter().zip([0.0f32, 0.5, 1.0]) {
+            let expected = PI / 2.0 - movement_z.atan2(1.0);
+            assert!((angle - expected).abs() < 1e-5, "{turned:?}");
+        }
+        me.velocity = [0.0, 0.0, 5.0];
+        assert_eq!(angles(me), turned, "a velocity received between two ticks moved the angle");
     }
 
     /// The gaze of a gliding avatar is its HEAD yaw: body turned towards −x, head towards +z,
@@ -8442,13 +8542,45 @@ mod tests {
     fn flying_yaw_looks_where_the_head_turns() {
         let mut all = testkit::spawn("player");
         let e = all.map.get_mut(&7).unwrap();
-        e.velocity = [1.0, 0.0, 0.0];
-        e.pose_anim.vel_o = [1.0, 0.0, 0.0];
+        (e.pose_anim.vel, e.pose_anim.vel_o) = ([1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         (e.yaw, e.yaw_o, e.head, e.head_o) = (90.0, 90.0, 0.0, 0.0);
         for pt in [0.0, 0.5, 1.0] {
             let a = flying_y_rot(e, pt).unwrap();
             assert!((a - PI / 2.0).abs() < 1e-5, "pt {pt}: {a}");
         }
+    }
+
+    /// A charging vex raises the arm that holds its sword: the left one if it is left-handed.
+    #[test]
+    fn a_left_handed_vex_charges_with_its_left_arm() {
+        let l = testkit::test_layer(&[("right_arm", None), ("left_arm", None)]);
+        let raised = |flags: i8, slot: usize| {
+            let mut all = testkit::spawn("vex");
+            let e = all.map.get_mut(&7).unwrap();
+            e.meta.insert(16, Meta::Byte(1));
+            e.meta.insert(15, Meta::Byte(flags));
+            let sword = rc_proto_v777::item::ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
+            e.equipment[slot] = Some(sword);
+            let p = testkit::posed(&l, e, 0.0);
+            ["right_arm", "left_arm"].map(|arm| testkit::part(&p, arm)[3] == 7.0 * PI / 6.0)
+        };
+        assert_eq!(raised(0, 0), [true, false], "right-handed, main hand");
+        assert_eq!(raised(2, 0), [false, true], "left-handed, main hand");
+        assert_eq!(raised(2, 1), [true, false], "left-handed, off hand");
+    }
+
+    /// Quick Charge V: the charge lasts 0 tick and the game divides 0 by 0, so that the arm drawing
+    /// the string has no angle (quirk kept); the one holding the crossbow keeps its own.
+    #[test]
+    fn a_crossbow_charged_at_once_leaves_the_drawing_arm_without_angle() {
+        let l = testkit::test_layer(&[("right_arm", None), ("left_arm", None)]);
+        let all = testkit::spawn("player");
+        let mut s = testkit::state(&all.map[&7], 0.0);
+        (s.use_ticks, s.crossbow_charge) = (1.0, 0.0);
+        let mut p = Pose::reset(&l, Vec::new(), Vec::new());
+        crossbow_charge(&mut p, &s, true);
+        assert_eq!(testkit::part(&p, "right_arm")[3], -0.970_796_35);
+        assert!(testkit::part(&p, "left_arm")[3].is_nan());
     }
 
     /// The local player's head yaw interpolates between two ticks like a remote one: after
@@ -8463,7 +8595,7 @@ mod tests {
         all.tick_me([2.0, 0.0, 0.0], 40.0, 0.0, false, false);
         let me = all.me.as_mut().unwrap();
         assert_eq!((me.head_o, me.head), (0.0, 40.0));
-        me.pose_anim.vel_o = me.velocity;
+        me.pose_anim.vel_o = me.pose_anim.vel;
         let [start, middle, end] = [0.0, 0.5, 1.0].map(|pt| flying_y_rot(me, pt).unwrap());
         assert!(start != end && middle > start.min(end) && middle < start.max(end), "{start} {middle} {end}");
     }
@@ -8476,8 +8608,7 @@ mod tests {
         let e = all.map.get_mut(&7).unwrap();
         let x = 9.999_999_9e-6f64.sqrt();
         assert!(x * x > f64::from(1.0e-5f32) && x * x <= 1.0e-5, "{}", x * x);
-        e.velocity = [x, 0.0, 0.0];
-        e.pose_anim.vel_o = e.velocity;
+        (e.pose_anim.vel, e.pose_anim.vel_o) = ([x, 0.0, 0.0], [x, 0.0, 0.0]);
         assert!(flying_y_rot(e, 1.0).is_some());
     }
 
@@ -8519,9 +8650,8 @@ mod tests {
         for _ in 0..2000 {
             (e.pitch, e.head) = (random(-89.0, 89.0), random(-720.0, 720.0));
             e.yaw = random(-180.0, 180.0);
-            e.velocity = [f64::from(random(-2.0, 2.0)), 0.0, f64::from(random(-2.0, 2.0))];
-            e.pose_anim.vel_o = e.velocity;
-            let mv = [e.velocity[0], e.velocity[2]];
+            let mv = [f64::from(random(-2.0, 2.0)), f64::from(random(-2.0, 2.0))];
+            (e.pose_anim.vel, e.pose_anim.vel_o) = ([mv[0], 0.0, mv[1]], [mv[0], 0.0, mv[1]]);
             let want = game(e.pitch, e.head, mv);
             let got = flying_y_rot(e, 1.0).unwrap();
             assert_eq!(got.to_bits(), want.to_bits(), "pitch {} head {} movement {mv:?}", e.pitch, e.head);
@@ -8811,25 +8941,27 @@ mod tests {
         assert!(worst < 1e-6, "{worst}");
     }
 
-    /// Floats of magnitude under 2^22 that `round` rounds to another integer than the library.
-    fn rounding_mismatches(round: impl Fn(f32) -> f32 + Sync) -> usize {
-        use rayon::prelude::*;
-        (0..4_194_304.0f32.to_bits())
-            .into_par_iter()
-            .flat_map_iter(|b| [f32::from_bits(b), -f32::from_bits(b)])
-            .filter(|&v| round(v) != v.round())
-            .count()
+    /// `round` gives the library's integer on `v` and on `-v`.
+    fn rounds_like_the_library(round: impl Fn(f32) -> f32, v: f32) -> bool {
+        round(v) == v.round() && round(-v) == (-v).round()
     }
 
-    /// Every float quotient under 2^22: the truncation rounds it to the library's integer (a
+    /// Every multiple of a half under 2^22 with the float on each side of it, both signs: a
+    /// rounding changes integer nowhere else. The truncation gives the library's integer there (a
     /// zero may lose its sign, which no product or sum of `sin_cos` keeps), so `sin_cos` picks
     /// the same quadrant and gives the same bits. Sabotage: rounding halves to even (the
     /// 1.5·2^23 shift) is caught, on the halves `sin_cos` really meets.
     #[test]
     fn truncated_quadrant_matches_library_rounding() {
-        assert_eq!(rounding_mismatches(round_half_away_from_zero), 0);
-        let to_even = |v: f32| (v + 12_582_912.0) - 12_582_912.0;
-        assert!(rounding_mismatches(to_even) > 0, "sabotage not detected");
+        use rayon::prelude::*;
+        let same_around_every_half = |round: fn(f32) -> f32| {
+            (0..8_388_608u32).into_par_iter().all(|halves| {
+                let v = halves as f32 * 0.5;
+                [v.next_down(), v, v.next_up()].into_iter().all(|v| rounds_like_the_library(round, v))
+            })
+        };
+        assert!(same_around_every_half(round_half_away_from_zero));
+        assert!(!same_around_every_half(|v| (v + 12_582_912.0) - 12_582_912.0), "sabotage not detected");
         let halved_right_angle = std::hint::black_box(PI / 2.0) * 0.5;
         assert_eq!(halved_right_angle * std::f32::consts::FRAC_2_PI, 0.5, "a halved right angle is a half quarter");
         let mut x = -20.0f32;
@@ -8842,6 +8974,18 @@ mod tests {
             );
             x += 0.000_37;
         }
+    }
+
+    /// The same over every float under 2^22: 2.5 billion roundings, on demand only.
+    #[test]
+    #[ignore = "exhaustive: every float under 2^22"]
+    fn truncation_rounds_every_float_like_the_library() {
+        use rayon::prelude::*;
+        let first_wrong = (0..4_194_304.0f32.to_bits())
+            .into_par_iter()
+            .map(f32::from_bits)
+            .find_any(|&v| !rounds_like_the_library(round_half_away_from_zero, v));
+        assert_eq!(first_wrong, None);
     }
 
     /// The polynomial rotations about each axis stay within 2e-6 of the double-precision

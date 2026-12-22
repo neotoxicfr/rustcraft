@@ -167,12 +167,22 @@ fn shared_setup_builds_the_same_generators() {
                 assert_eq!(program_digest(&a.g), program_digest(&b.g), "{what}: program");
             }
             assert_eq!(new.biome_names, old.biome_names, "{what}: biomes");
-            assert_eq!(new.spawn_chunk(), old.spawn_chunk(), "{what}: spawn chunk");
-            let mut cache = crate::terrain::BiomeCache::default();
+            // The spawn search reads its switch when it runs, and `dim_gen` has released the forced
+            // values: force it around each call.
+            let spawn = |dg: &DimGen, on: bool| {
+                crate::opt::force(&["PARALLEL_SPAWN_SEARCH"], Some(on));
+                let chunk = dg.spawn_chunk();
+                crate::opt::force(&["PARALLEL_SPAWN_SEARCH"], None);
+                chunk
+            };
+            assert_eq!(spawn(&new, true), spawn(&old, false), "{what}: spawn chunk");
+            // Each generator prepares, and then reads, the biomes of its own cache.
+            let (mut new_cache, mut old_cache) = (crate::terrain::BiomeCache::default(), crate::terrain::BiomeCache::default());
             let chunks = [(0, 0), (3, -2), (-7, 5)];
-            new.prepare_biomes(&mut cache, &chunks);
+            new.prepare_biomes(&mut new_cache, &chunks);
+            old.prepare_biomes(&mut old_cache, &chunks);
             for &(cx, cz) in &chunks {
-                let (a, b) = (new.terrain(cx, cz, &cache, None), old.terrain(cx, cz, &cache, None));
+                let (a, b) = (new.terrain(cx, cz, &new_cache, None), old.terrain(cx, cz, &old_cache, None));
                 assert!(a.blocks == b.blocks && a.biomes == b.biomes, "{what}: terrain of ({cx}, {cz})");
             }
             for cx in -8..8 {

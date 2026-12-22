@@ -158,6 +158,14 @@ fn use_transform(i: f32, hh: f32, pt: f32, anim: UseAnim, remaining: f32, durati
     }
 }
 
+/// Displayed stack replaced by the expected one; an equal one is kept as it is (the copy made on
+/// every tick allocated its components again).
+fn show(shown: &mut Option<ItemStack>, expected: Option<&ItemStack>) {
+    if shown.as_ref() != expected {
+        *shown = expected.cloned();
+    }
+}
+
 fn same_ignoring(a: &ItemStack, b: &ItemStack, ignore: Option<u16>) -> bool {
     let keep = |t: &u16| ignore != Some(*t);
     a.item == b.item
@@ -470,7 +478,7 @@ impl HandState {
                 (_, None) => false,
             };
             if replace {
-                self.shown[k] = expected[k].cloned();
+                show(&mut self.shown[k], expected[k]);
             }
         }
         let delay = if attack_speed > 0.0 { (20.0 / attack_speed) as f32 } else { 5.0 };
@@ -489,7 +497,7 @@ impl HandState {
                 self.h[k] += (target - self.h[k]).clamp(-0.4, 0.4);
             }
             if self.h[k] < 0.1 {
-                self.shown[k] = expected[k].cloned();
+                show(&mut self.shown[k], expected[k]);
             }
         }
     }
@@ -516,15 +524,14 @@ impl HandState {
         }
     }
 
-    /// What the hand draws this frame (§ 2.3 to 2.7); `base` = view frame after shake,
-    /// bobbing and tilt.
-    pub fn build<'a>(&'a self, base: Mat4, c: &HandCtx<'_>) -> Vec<Draw<'a>> {
+    /// What the hand draws this frame (§ 2.3 to 2.7), handed to `out` in order (up to four
+    /// pieces, nothing allocated per frame); `base` = view frame after shake, bobbing and tilt.
+    pub fn build<'a>(&'a self, base: Mat4, c: &HandCtx<'_>, mut out: impl FnMut(Draw<'a>)) {
         let me = c.me;
         let right_handed = me.meta_int(15).is_none_or(|v| v != 0);
         let invisible = me.flags() & 0x20 != 0;
         let swing_hand = me.swing.map_or(0, |s| s.0.clamp(0, 1) as usize);
         let swing_kind = me.swing.map_or(1, |s| s.1);
-        let mut out = Vec::new();
         let hh_of = |k: usize| c.scale[k] * (1.0 - (self.h_o[k] + c.pt * (self.h[k] - self.h_o[k])));
         let swing_of = |k: usize| if swing_hand == k { me.swing_at(c.pt) } else { 0.0 };
         // Two-handed map: map in the main hand, off hand empty (§ 2.9).
@@ -540,12 +547,12 @@ impl HandState {
             if !invisible {
                 for (right, i) in [(true, 1.0), (false, -1.0)] {
                     let arm = m * ry(90.0) * ry(92.0) * rx(45.0) * rz(-41.0 * i) * t(0.3 * i, -1.1, 0.45);
-                    out.push(Draw::Arm { right, m: arm });
+                    out(Draw::Arm { right, m: arm });
                 }
             }
             let m = m * rx(20.0 * (s * PI).sin()) * Mat4::from_scale(Vec3::splat(2.0)) * map_frame();
-            out.push(Draw::Map { stack, m });
-            return out;
+            out(Draw::Map { stack, m });
+            return;
         }
         for k in 0..2 {
             if !c.draw[k] {
@@ -558,7 +565,7 @@ impl HandState {
             let Some(stack) = self.shown[k].as_ref() else {
                 // Empty arm: main hand only, player visible (§ 2.4).
                 if k == 0 && !invisible {
-                    out.push(Draw::Arm { right, m: base * full_arm(i, hh, a) });
+                    out(Draw::Arm { right, m: base * full_arm(i, hh, a) });
                 }
                 continue;
             };
@@ -566,7 +573,7 @@ impl HandState {
                 // One-handed map (§ 2.9): complete arm tilted, map in front.
                 let m = base * t(0.125 * i, -0.125, 0.0);
                 if !invisible {
-                    out.push(Draw::Arm { right, m: m * rz(10.0 * i) * full_arm(i, hh, a) });
+                    out(Draw::Arm { right, m: m * rz(10.0 * i) * full_arm(i, hh, a) });
                 }
                 let s = a.sqrt();
                 let x = (s * PI).sin();
@@ -576,7 +583,7 @@ impl HandState {
                     * rx(-45.0 * x)
                     * ry(-30.0 * i * x)
                     * map_frame();
-                out.push(Draw::Map { stack, m });
+                out(Draw::Map { stack, m });
                 continue;
             }
             // Use of this hand with ticks remaining (otherwise ordinary pose).
@@ -596,7 +603,7 @@ impl HandState {
                         }
                     }
                 }
-                out.push(Draw::Item { stack, right, m });
+                out(Draw::Item { stack, right, m });
                 continue;
             }
             let mut m = match using {
@@ -617,9 +624,8 @@ impl HandState {
                     _ => {}
                 }
             }
-            out.push(Draw::Item { stack, right, m });
+            out(Draw::Item { stack, right, m });
         }
-        out
     }
 }
 
@@ -774,17 +780,15 @@ pub fn push(
         spin: extra.spin,
         kinetic_ticks: extra.kinetic_ticks,
     };
-    for d in hand.build(base, &ctx) {
-        match d {
-            Draw::Arm { right, m } => er.push_hand_arm(me, right, m, light),
-            Draw::Item { stack, right, m } => {
-                // Main hand on the side of the main arm.
-                let main = right == me.meta_int(15).is_none_or(|v| v != 0);
-                er.push_hand_item(models, stack, right, crate::stack::Hold::local_hand(main), extra.env, m, light)
-            }
-            Draw::Map { stack, m } => er.push_hand_map(stack, m, light),
+    hand.build(base, &ctx, |d| match d {
+        Draw::Arm { right, m } => er.push_hand_arm(me, right, m, light),
+        Draw::Item { stack, right, m } => {
+            // Main hand on the side of the main arm.
+            let main = right == me.meta_int(15).is_none_or(|v| v != 0);
+            er.push_hand_item(models, stack, right, crate::stack::Hold::local_hand(main), extra.env, m, light)
         }
-    }
+        Draw::Map { stack, m } => er.push_hand_map(stack, m, light),
+    });
 }
 
 #[cfg(test)]
@@ -870,11 +874,45 @@ mod tests {
             spin: false,
             kinetic_ticks: 0.0,
         };
-        let main_only = h.build(Mat4::IDENTITY, &c);
+        let mut main_only = Vec::new();
+        h.build(Mat4::IDENTITY, &c, |d| main_only.push(d));
         assert_eq!(main_only.len(), 1);
         assert!(matches!(main_only[0], Draw::Item { stack, .. } if stack.item == -2));
         c.draw = [true, true];
-        assert_eq!(h.build(Mat4::IDENTITY, &c).len(), 2);
+        let mut n = 0;
+        h.build(Mat4::IDENTITY, &c, |_| n += 1);
+        assert_eq!(n, 2);
+        // A map in each hand: arm and map per hand, four pieces (the most a frame draws).
+        h.shown = [Some(stack(-3)), Some(stack(-3))];
+        c.is_map = [true; 2];
+        let mut kinds = Vec::new();
+        h.build(Mat4::IDENTITY, &c, |d| kinds.push(matches!(d, Draw::Map { .. })));
+        assert_eq!(kinds, [false, true, false, true]);
+    }
+
+    /// An unchanged stack (with components) stays the displayed one from tick to tick, its storage
+    /// kept: it was copied again on every tick, raised or lowered (busy hands).
+    #[test]
+    fn unchanged_stack_is_not_copied_every_tick() {
+        let mut h = state();
+        let mut sword = stack(5);
+        sword.added.push((9, vec![1, 2, 3].into_boxed_slice()));
+        for busy in [false, true] {
+            h.busy = busy;
+            h.tick([Some(&sword), None], 1.6, &|_| true);
+            let kept = h.shown(0).expect("shown").added.as_ptr();
+            for _ in 0..20 {
+                h.tick([Some(&sword), None], 1.6, &|_| true);
+                assert_eq!(h.shown(0), Some(&sword));
+                assert_eq!(h.shown(0).expect("shown").added.as_ptr(), kept, "busy {busy}");
+            }
+        }
+        // Damage alone changed: the new stack is shown without lowering the hand.
+        h.busy = false;
+        let mut worn = sword.clone();
+        worn.added.push((1, vec![4].into_boxed_slice()));
+        h.tick([Some(&worn), None], 1.6, &|_| true);
+        assert_eq!(h.shown(0), Some(&worn));
     }
 
     /// Use without movement of its own (shield): simple arm offset; bow: arm offset then

@@ -99,7 +99,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         return Some(true);
     }
     if item == "minecraft:shears" && !m.is_baby() {
-        shear(s, m);
+        let shears = s.slots[slot].clone();
+        shear(s, m, shears.as_ref());
         s.sheared_by_player(m);
         s.hurt_item(slot, 1);
         return Some(true);
@@ -132,7 +133,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
 /// Bucket → milk (otherwise animal food).
 fn bucket(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     if item == "minecraft:bucket" && !m.is_baby() {
-        s.world_sound("minecraft:entity.cow.milk", 7, s.pos, 1.0, 1.0);
+        s.play_sound_for_others("minecraft:entity.cow.milk", 7, s.pos, 1.0, 1.0);
         let milk = Stack { id: "minecraft:milk_bucket".into(), count: 1, components: None };
         fill_held(s, slot, milk, true);
         return Some(true);
@@ -140,8 +141,9 @@ fn bucket(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> 
     None
 }
 
-/// Shearing: sound, conversion into a cow (same place, same flags), explosion, mushrooms.
-fn shear(s: &mut Server, m: &mut Mob) {
+/// Shearing with `shears`, as they were before this wear: sound, conversion into a cow (same
+/// place, same flags), explosion, mushrooms.
+fn shear(s: &mut Server, m: &mut Mob, shears: Option<&Stack>) {
     s.entity_sound(m.id, "minecraft:entity.mooshroom.shear", 7, 1.0, 1.0);
     // The game's single conversion, without equipment or pickup; no spawn preparation: default
     // variant ("temperate", set at construction).
@@ -149,8 +151,11 @@ fn shear(s: &mut Server, m: &mut Mob) {
     let center = [m.pos()[0], m.pos()[1] + f64::from(m.height()) * 0.5, m.pos()[2]];
     s.particles("minecraft:explosion", center, [0.0; 3], 0.0, 1);
     let variant = if m.variant == 1 { "brown" } else { "red" };
-    let ctx =
-        crate::loot::Ctx { comps: vec![("minecraft:mooshroom/variant".into(), variant.into())], ..Default::default() };
+    let ctx = crate::loot::Ctx {
+        comps: vec![("minecraft:mooshroom/variant".into(), variant.into())],
+        tool: Some(shears),
+        ..Default::default()
+    };
     let drops = super::loot(s, "minecraft:shearing/mooshroom", &ctx);
     let top = [m.pos()[0], m.pos()[1] + f64::from(m.height()), m.pos()[2]];
     for d in drops {

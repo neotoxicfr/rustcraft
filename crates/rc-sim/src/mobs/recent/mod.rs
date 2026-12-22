@@ -962,10 +962,10 @@ impl Server {
         if !self.on_ground {
             return None;
         }
-        let p = self.pos;
-        let b = rc_physics::Aabb { min: [p[0] - 0.3, p[1], p[2] - 0.3], max: [p[0] + 0.3, p[1] + 1.8, p[2] + 0.3] };
+        // The player's real box (scale attribute and pose), like the game's supporting block.
+        let b = self.player_aabb();
         let w = self.world();
-        rc_physics::support_of(&w, &b, p)
+        rc_physics::support_of(&w, &b, self.pos)
     }
 
     /// Block under the feet and effect block at 0.2: the supporting
@@ -1033,5 +1033,27 @@ impl Server {
             let pos = self.pos;
             self.sensor_entity_on(pos, support, vibration::Src::Living(Ent::Player), false);
         }
+    }
+}
+
+#[cfg(test)]
+mod support_tests {
+    use crate::other_dimension_send_tests::{new_world, run};
+
+    /// A player of scale 2 (box 1.2 blocks wide) whose feet stand over air rests on the block under
+    /// the edge of its box: that block is its support (sculk sensor steps, effect blocks). Before:
+    /// a fixed 0.3 half-width box missed it.
+    #[test]
+    fn a_scaled_player_rests_on_the_block_under_its_box_edge() {
+        let (mut p, _dir) = new_world("support-scale");
+        run(&mut p, "fill -2 -61 -2 2 -61 2 minecraft:air");
+        run(&mut p, "setblock 1 -61 0 minecraft:stone");
+        p.s.pos = [0.45, -60.0, 0.5];
+        p.s.on_ground = true;
+        assert_eq!(p.s.player_support(), None, "setup: the box of scale 1 rests on nothing");
+        let mut src = p.s.player_source();
+        src.level = 4;
+        assert!(p.s.perform(src, "attribute @s minecraft:scale base set 2").0, "scale refused");
+        assert_eq!(p.s.player_support(), Some([1, -61, 0]), "the block under the box edge is not the support");
     }
 }

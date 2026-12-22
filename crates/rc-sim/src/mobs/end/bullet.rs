@@ -66,8 +66,8 @@ fn axis(d: i32) -> i32 {
 }
 
 impl Server {
-    /// New bullet (`ShulkerBullet(level, shulker, target, forbidden axis)`): at the center of the
-    /// shulker's box, initial direction "up", first segment chosen immediately.
+    /// New bullet of the shulker toward `target`, never along the axis `avoid_axis`: at the
+    /// center of the shulker's box, initial direction "up", first segment chosen immediately.
     pub(crate) fn shoot_bullet(&mut self, owner: &Mob, target: Ent, avoid_axis: i32) {
         let id = self.proj_new_id();
         let b = super::shulker::bbox(owner);

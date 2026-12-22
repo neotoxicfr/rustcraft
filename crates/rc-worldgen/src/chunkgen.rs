@@ -185,7 +185,27 @@ impl FlatSpec {
             structure_overrides: Some(vec!["minecraft:strongholds".into(), "minecraft:villages".into()]),
         }
     }
+
+    /// Refuses the layers the game refuses to read (a thickness outside 0..=4064, or a total
+    /// above 4064: the span of heights a dimension can have), before any layer is expanded block
+    /// by block: a thickness read from a world's settings can be anything.
+    pub fn check_layers(&self) -> Result<(), Error> {
+        let mut total = 0i64;
+        for (name, n) in &self.layers {
+            if !(0..=FLAT_LAYERS_MAX).contains(&i64::from(*n)) {
+                return Err(Error::Format(format!("flat layer {name}: thickness {n} outside 0..={FLAT_LAYERS_MAX}")));
+            }
+            total += i64::from(*n);
+        }
+        if total > FLAT_LAYERS_MAX {
+            return Err(Error::Format(format!("flat layers: total thickness {total} above {FLAT_LAYERS_MAX}")));
+        }
+        Ok(())
+    }
 }
+
+/// Highest thickness of a flat world's layer, and of all its layers together.
+const FLAT_LAYERS_MAX: i64 = 4064;
 
 enum Kind {
     Noise(Box<TerrainGenerator>),
@@ -398,10 +418,20 @@ fn parse_param(j: &Json) -> Option<(i64, i64)> {
 }
 
 impl DimGen {
-    /// `dimension`: `minecraft:overworld`… (world height); `decorate`: decoration active
-    /// (disabled for flat worlds without features).
+    /// Generator of one of the game's dimensions (`minecraft:overworld`…), at its usual height.
     pub fn new(w: &WorldData, spec: &GenSpec, dimension: &str, seed: i64) -> Result<Self, Error> {
-        let (min_y, height) = world_height(dimension);
+        Self::with_height(w, spec, dimension, world_height(dimension), seed)
+    }
+
+    /// Generator of a dimension whose world has the given bottom and height (`min_y`, `height`):
+    /// its dimension type decides them, not its name nor its noise settings.
+    pub fn with_height(
+        w: &WorldData,
+        spec: &GenSpec,
+        dimension: &str,
+        (min_y, height): (i32, i32),
+        seed: i64,
+    ) -> Result<Self, Error> {
         let dimension = full_id(dimension);
         match spec {
             GenSpec::Noise { settings, source } => {
@@ -453,6 +483,8 @@ impl DimGen {
                 })
             }
             GenSpec::Flat(f) => {
+                // Checked once here: `enable_structures` expands the same settings again.
+                f.check_layers()?;
                 let mut layers = Vec::new();
                 for (name, n) in &f.layers {
                     let s = crate::data::with_full_id(name, |n| w.blocks.state_from_str(n))
@@ -655,14 +687,35 @@ impl DimGen {
 
     /// Writes into the chunk's `structures` compound the current state of its starts' pieces that
     /// placement changed (kept height, chest or spawner placed), as the game saves its live start.
-    /// Called after a decoration for the region and before the chunk leaves as a full chunk: a
-    /// stronghold corridor far from the starting chunk is placed outside its region. Not when a
-    /// proto-chunk is written: that moment depends on evictions, and the file would with it.
-    pub fn refresh_placement_state(&self, c: &mut DecoChunk) {
-        let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) else { return };
+    /// Called after a decoration for the region, for the starting chunk of a spider corridor placed
+    /// farther, and before the chunk leaves as a full chunk: a stronghold corridor far from the
+    /// starting chunk is placed outside its region. Not when a proto-chunk is written: that moment
+    /// depends on evictions, and the file would with it. Returns whether anything changed.
+    pub fn refresh_placement_state(&self, c: &mut DecoChunk) -> bool {
         let (cx, cz) = (c.cx, c.cz);
-        if let Some(s) = &mut c.structures {
-            crate::structure_nbt::refresh_placement_state(sg, cx, cz, t, &self.blocks, s);
+        c.structures.as_mut().is_some_and(|s| self.refresh_structures(cx, cz, s))
+    }
+
+    /// [`Self::refresh_placement_state`] on the `structures` compound of chunk (cx, cz) alone.
+    pub fn refresh_structures(&self, cx: i32, cz: i32, structures: &mut rc_proto::nbt::Nbt) -> bool {
+        let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) else { return false };
+        crate::structure_nbt::refresh_placement_state(sg, cx, cz, t, &self.blocks, structures)
+    }
+
+    /// Takes back the placement state recorded in the `structures` compound of chunk (cx, cz)
+    /// (`structure_nbt::restore_placement_state`).
+    pub fn restore_structures(&self, cx: i32, cz: i32, structures: &rc_proto::nbt::Nbt) {
+        if let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) {
+            crate::structure_nbt::restore_placement_state(sg, cx, cz, t, &self.blocks, structures);
+        }
+    }
+
+    /// A spider corridor born in chunk `start` crosses chunk `over`, its spawner placed or not
+    /// (`structure_nbt::spider_corridor_over`); false without structures.
+    pub fn spider_corridor_over(&self, start: (i32, i32), over: (i32, i32), placed: bool) -> bool {
+        match (&self.structures, self.structure_terrain()) {
+            (Some(sg), Some(t)) => crate::structure_nbt::spider_corridor_over(sg, start, over, placed, t, &self.blocks),
+            _ => false,
         }
     }
 
@@ -778,8 +831,10 @@ impl DimGen {
     }
 
     /// New chunk at status `terrain` with its `structures` compound (`saved`: the compound of a
-    /// proto-chunk read from disk, kept as is). Its references are walked once, for the beard of
-    /// the terrain and for the compound, then handed back for [`Self::decorate_reusing`].
+    /// proto-chunk read from disk, kept as is; without `References`, its references were not
+    /// computed yet and are added, see [`with_references`]). Its references are walked once, for
+    /// the beard of the terrain and for the compound, then handed back for
+    /// [`Self::decorate_reusing`].
     pub fn terrain_with_structures(
         &self,
         cx: i32,
@@ -792,7 +847,10 @@ impl DimGen {
         else {
             // Old path: a walk inside the terrain, another for the compound.
             let mut c = self.terrain(cx, cz, cache, None);
-            c.structures = Some(saved.unwrap_or_else(|| self.structures_nbt(cx, cz)));
+            c.structures = Some(match saved {
+                Some(s) => with_references(s, || self.structures_nbt(cx, cz)),
+                None => self.structures_nbt(cx, cz),
+            });
             return (c, None);
         };
         // Counted before the walk: a clear during it must leave these references stale.
@@ -806,9 +864,11 @@ impl DimGen {
             // Flat and debug worlds: the structures do not shape the terrain.
             Kind::Flat { .. } | Kind::Debug => self.terrain(cx, cz, cache, None),
         };
-        c.structures = Some(saved.unwrap_or_else(|| {
-            crate::structure_nbt::chunk_structures_from(sg, cx, cz, t, &self.blocks, None, &references)
-        }));
+        let fresh = || crate::structure_nbt::chunk_structures_from(sg, cx, cz, t, &self.blocks, None, &references);
+        c.structures = Some(match saved {
+            Some(s) => with_references(s, fresh),
+            None => fresh(),
+        });
         let kept = self
             .reference_use
             .kept_for_decoration
@@ -951,10 +1011,11 @@ impl DimGen {
                 }
             }
         }
-        for i in 0..256 {
-            c.heights[Hm::WorldSurfaceWg as usize][i] = p.world_surface_wg[i] as i16;
-            c.heights[Hm::OceanFloorWg as usize][i] = p.ocean_floor_wg[i] as i16;
-        }
+        // Generation maps of the whole column, read from the final blocks: the game computes them
+        // from the old blocks when it reads the chunk, only raises them while it fills the band,
+        // then drops them to the bottom in an emptied column whose top was in the band; that ends
+        // on the same heights.
+        c.prime_maps(b, &[Hm::WorldSurfaceWg, Hm::OceanFloorWg]);
         for &m in &p.post_processing {
             let sec = (m >> 16) as i32;
             let (x, y, z) = ((m & 15) as i32, ((m >> 4) & 15) as i32, ((m >> 8) & 15) as i32);
@@ -1008,18 +1069,28 @@ impl DimGen {
     fn place_features(&self, r: &mut Region, kept: Option<&TerrainReferences>) -> DecorStats {
         let Some(d) = &self.deco else { return DecorStats::default() };
         let retro_mask: [bool; 9] = std::array::from_fn(|i| r.chunks[i].retro.is_some());
-        // Scattered pieces and shipwrecks only occupy their starting chunk and its neighbours,
-        // always in the region of whoever places them: their recorded state (kept height) is
-        // re-read before, the current state rewritten after.
-        if let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) {
-            for c in &r.chunks {
-                if let Some(s) = &c.structures {
-                    crate::structure_nbt::restore_placement_state(sg, c.cx, c.cz, t, &self.blocks, s);
-                }
-            }
-        }
         match (&self.structures, self.structure_terrain()) {
             (Some(sg), Some(t)) => {
+                // Scattered pieces and shipwrecks only occupy their starting chunk and its
+                // neighbours, always in the region of whoever places them: their recorded state
+                // (kept height) is re-read before, the current state rewritten after, both on the
+                // start lists held here, which the placement uses too. Another task's insertion
+                // can empty the start cache at any time: a list read from it again would hold
+                // fresh pieces, never restored, whose placement is not seen.
+                // The spider corridors of a mineshaft come from farther: the caller has read back
+                // the flag of those born outside the region (generation thread,
+                // `read_back_far_corridors`), and writes it again after.
+                let held: Vec<HeldStarts> = r
+                    .chunks
+                    .iter()
+                    .filter_map(|c| {
+                        let s = c.structures.as_ref()?;
+                        let live =
+                            crate::structure_nbt::placement_state_starts(sg, c.cx, c.cz, t, &self.blocks, s)?;
+                        crate::structure_nbt::restore_placement_state_in(sg, &live, s);
+                        Some(((c.cx, c.cz), live))
+                    })
+                    .collect();
                 // Checked here, after the scattered pieces were re-read above: reading them can
                 // clear the start cache.
                 let kept = kept
@@ -1032,13 +1103,20 @@ impl DimGen {
                         &walked
                     }
                 };
+                let with_held = with_held_lists(references, &held);
+                let references = with_held.as_ref().unwrap_or(references);
                 let stats = if self.reference_use.borrowed_starts {
                     place_structures_while_decorating(d, r, sg, t, referenced_starts(references), &retro_mask)
                 } else {
                     place_structures_while_decorating(d, r, sg, t, referenced_starts_cloned(references), &retro_mask)
                 };
+                // Only these chunks' compounds record pieces with a placement state.
                 for c in r.chunks.iter_mut() {
-                    self.refresh_placement_state(c);
+                    if let Some((_, live)) = held.iter().find(|(p, _)| *p == (c.cx, c.cz))
+                        && let Some(s) = &mut c.structures
+                    {
+                        crate::structure_nbt::refresh_placement_state_in(sg, live, s);
+                    }
                 }
                 stats
             }
@@ -1182,6 +1260,48 @@ fn mark_border_block(c: &mut DecoChunk, b: &Blocks, leaves: Option<u16>, p: [i32
     }
 }
 
+/// `structures` compound read from a proto-chunk: kept as is, except that a compound without
+/// `References` (saved at status `structure_starts`, before its reference step: the reader leaves
+/// them out) gets those of `fresh`, as the game adds them when it carries on with that chunk. Its
+/// recorded starts stay.
+fn with_references(saved: rc_proto::nbt::Nbt, fresh: impl FnOnce() -> rc_proto::nbt::Nbt) -> rc_proto::nbt::Nbt {
+    use rc_proto::nbt::Nbt;
+    match saved {
+        Nbt::Compound(mut fields) if !fields.iter().any(|(k, _)| k == "References") => {
+            if let Nbt::Compound(new) = fresh()
+                && let Some(refs) = new.into_iter().find(|(k, _)| k == "References")
+            {
+                fields.insert(0, refs);
+            }
+            Nbt::Compound(fields)
+        }
+        other => other,
+    }
+}
+
+/// A chunk and its start list, held for the whole placement.
+type HeldStarts = ((i32, i32), Arc<Vec<Start>>);
+
+/// `references` with each list born in a chunk of `held` replaced by the held list, when the walk
+/// handed out another one (the start cache was emptied since it was taken: its pieces are fresh
+/// copies that never received the restored state); `None` when every such list is already held.
+fn with_held_lists(references: &References, held: &[HeldStarts]) -> Option<References> {
+    let held_for = |list: &Arc<Vec<Start>>| {
+        let s = list.first()?;
+        held.iter().find(|(p, _)| *p == (s.cx, s.cz)).map(|(_, h)| h)
+    };
+    let stale = |list: &&Arc<Vec<Start>>| held_for(list).is_some_and(|h| !Arc::ptr_eq(h, list));
+    if held.is_empty() || !references.values().flatten().any(|l| stale(&l)) {
+        return None;
+    }
+    Some(
+        references
+            .iter()
+            .map(|(&k, lists)| (k, lists.iter().map(|l| held_for(l).unwrap_or(l).clone()).collect()))
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 #[path = "generator_sharing_tests.rs"]
 mod generator_sharing_tests;
@@ -1246,5 +1366,126 @@ mod tests {
         let last = (n as i32 - 1) / width;
         assert_eq!(debug_state_at(last * 2 + 1, (n as i32 - 1 - last * width) * 2 + 1, n, air), (n - 1) as State);
         assert_eq!(debug_state_at(last * 2 + 1, (width - 1) * 2 + 1, n, air), air);
+    }
+
+    use crate::structure::tests::{dim, world_data};
+    use rc_proto::nbt::Nbt;
+
+    fn flat(layers: &[(&str, i32)]) -> GenSpec {
+        GenSpec::Flat(FlatSpec { layers: layers.iter().map(|&(n, k)| (n.to_owned(), k)).collect(), ..FlatSpec::classic() })
+    }
+
+    /// Flat layers the game refuses to read are refused before being expanded block by block:
+    /// a total above 4064 (the limit itself is accepted), a negative thickness, a huge one.
+    #[test]
+    fn flat_layers_beyond_the_height_span_are_refused() {
+        let Some(w) = world_data() else { return };
+        let made = |layers: &[(&str, i32)]| DimGen::new(w, &flat(layers), "minecraft:overworld", 0).is_ok();
+        assert!(made(&[("minecraft:stone", 4000), ("minecraft:dirt", 64)]));
+        assert!(!made(&[("minecraft:stone", 4000), ("minecraft:dirt", 65)]));
+        assert!(!made(&[("minecraft:stone", -1)]));
+        assert!(!made(&[("minecraft:stone", i32::MAX)]));
+    }
+
+    /// A proto-chunk's compound without `References` (saved before its reference step) keeps its
+    /// starts and gets the references of a new chunk; one with references keeps them, on both
+    /// paths of the terrain.
+    #[test]
+    fn saved_starts_get_their_missing_references() {
+        let Some(w) = world_data() else { return };
+        let mut dg = dim(w, None);
+        let (x, z) = (-40..40)
+            .flat_map(|x| (-40..40).map(move |z| (x, z)))
+            .find(|&(x, z)| !dg.structure_starts(x, z).is_empty())
+            .expect("a start near the origin");
+        let fresh = dg.structures_nbt(x, z);
+        assert!(matches!(fresh.get("References"), Some(Nbt::Compound(r)) if !r.is_empty()), "{fresh:?}");
+        let Nbt::Compound(fields) = fresh.clone() else { unreachable!() };
+        let without = Nbt::Compound(fields.iter().filter(|(k, _)| k != "References").cloned().collect());
+        let empty = Nbt::Compound(
+            fields.into_iter().map(|(k, v)| if k == "References" { (k, Nbt::Compound(Vec::new())) } else { (k, v) }).collect(),
+        );
+        let cache = BiomeCache::default();
+        for one_walk in [true, false] {
+            dg.reference_use.one_walk_for_terrain = one_walk;
+            let got = dg.terrain_with_structures(x, z, &cache, Some(without.clone())).0.structures.unwrap();
+            assert_eq!(got.get("References"), fresh.get("References"), "one walk {one_walk}");
+            assert_eq!(got.get("starts"), without.get("starts"), "one walk {one_walk}");
+            let kept = dg.terrain_with_structures(x, z, &cache, Some(empty.clone())).0.structures.unwrap();
+            assert_eq!(kept, empty, "one walk {one_walk}");
+        }
+    }
+
+    /// Regeneration below y = 0: the generation maps are those of the whole final column (old
+    /// blocks above y = 0 included), and a column emptied over the band with no old block above
+    /// is at the bottom.
+    #[test]
+    fn regeneration_below_zero_generation_maps_follow_the_column() {
+        let Some(w) = world_data() else { return };
+        let spec = GenSpec::Noise {
+            settings: "minecraft:overworld".into(),
+            source: SourceSpec::MultiNoise("minecraft:overworld".into()),
+        };
+        let dg = DimGen::new(w, &spec, "minecraft:overworld", 1).unwrap();
+        let mut cache = BiomeCache::default();
+        dg.prepare_biomes(&mut cache, &[(0, 0)]);
+        let mut old = dg.terrain(0, 0, &cache, None);
+        let air = dg.blocks.default_state(dg.blocks.k.air);
+        for y in 0..old.min_y + old.height {
+            let i = old.index(0, y, 0);
+            old.blocks[i] = air;
+        }
+        old.retro = Some(crate::decor_region::Retro { missing_bedrock: vec![1, 0, 0, 0] });
+        let c = dg.retro_terrain(&old).expect("regeneration");
+        for hm in [Hm::WorldSurfaceWg, Hm::OceanFloorWg] {
+            assert_eq!(i32::from(c.heights[hm as usize][0]), c.min_y, "{hm:?}: emptied column");
+            let kept = 5 + 5 * 16;
+            assert!(c.heights[hm as usize][kept] > 0, "{hm:?}: {} under the old terrain", c.heights[hm as usize][kept]);
+        }
+    }
+
+    /// The start cache emptied at each insertion (another task's work, here made constant), on a
+    /// swamp hut whose chunk loses its list that way before the end of its own decoration: the
+    /// height kept when the hut was placed is still recorded.
+    #[test]
+    fn placement_state_recorded_when_the_start_cache_empties() {
+        let Some(w) = world_data() else { return };
+        let mut dg = dim(w, Some(12345));
+        let sg = Arc::get_mut(dg.structures.as_mut().unwrap()).unwrap();
+        // One table: any insertion empties the whole cache.
+        sg.reset_start_cache(false);
+        sg.set_start_table_capacity(0);
+        let (sg, t) = (dg.structures.clone().unwrap(), dg.structure_terrain().unwrap());
+        // Does the cache, after the walk of the references, hold another list than the walk's?
+        let dropped = |s: &Start| {
+            let walked = sg.references(s.cx, s.cz, t, &dg.blocks);
+            let cached = sg.starts(s.cx, s.cz, t, &dg.blocks);
+            !walked.values().flatten().any(|l| Arc::ptr_eq(l, &cached))
+        };
+        let (cx, cz) = (0..200)
+            .flat_map(|r: i32| {
+                (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z))).filter(move |(x, z)| x.abs() == r || z.abs() == r)
+            })
+            .find(|&(x, z)| {
+                let starts = dg.structure_starts(x, z);
+                starts.iter().any(|s| sg.defs[s.structure].id == "minecraft:swamp_hut" && dropped(s))
+            })
+            .expect("swamp hut dropped from the cache");
+        let ring: [(i32, i32); 9] = std::array::from_fn(|i| (cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1));
+        let mut cache = BiomeCache::default();
+        dg.prepare_biomes(&mut cache, &ring);
+        let mut chunks = ring.map(|(x, z)| {
+            let mut c = dg.terrain(x, z, &cache, None);
+            c.structures = Some(dg.structures_nbt(x, z));
+            c
+        });
+        let height = |c: &DecoChunk| {
+            let start = c.structures.as_ref()?.get("starts")?.get("minecraft:swamp_hut")?;
+            let Some(Nbt::List(children)) = start.get("Children") else { return None };
+            children[0].get("HPos").and_then(Nbt::as_i64)
+        };
+        assert_eq!(height(&chunks[4]), Some(-1), "recorded before any placement");
+        dg.decorate(chunks.each_mut());
+        assert!(height(&chunks[4]).is_some_and(|h| h >= 0), "kept height not recorded: {:?}", chunks[4].structures);
     }
 }

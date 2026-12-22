@@ -1,12 +1,16 @@
 //! Minecarts (G5-F06): expected trajectories computed by hand from the game's rules
 //! (no value read off our own code), mounting, breaking, contents, variants,
-//! save. Test world required (`RUSTCRAFT_SOLO_WORLD`).
+//! save. Test world required (`RUSTCRAFT_SOLO_WORLD`), except by the tests on a new flat world (`flat`).
 
+use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
 use super::CKind;
+use crate::blocks::probe::Probe;
 use crate::commands::ents::E;
+use crate::mobs::jrand::JRand;
+use crate::mobs::mob::Passenger;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -758,6 +762,11 @@ fn block_effects() {
     let fp = [f64::from(f[0]) + 0.5, f64::from(f[1]) + 0.1, f64::from(f[2]) + 0.5];
     cmd(&mut s, &format!("summon minecraft:tnt_minecart {} {} {} {{NoGravity:1b}}", fp[0], fp[1], fp[2]));
     let E::Other(tnt) = last_of(&s, "minecraft:tnt_minecart") else { panic!() };
+    // Fuse of a minecart primed by damage: two draws of its own random, long enough to be seen.
+    let mut rng = JRand::new(7);
+    s.cart_mut(tnt).expect("minecart").rng = rng;
+    let fuse = rng.next_int_bound(20) + rng.next_int_bound(20);
+    assert!(fuse > 2, "the seed gives a fuse of {fuse}");
     step(&mut s, 1);
     // Tick 1: movement of 0.2 then drag 0.95; tick 2: 0.19 × 0.25, zero speed.
     let c = s.cart_ref(web).expect("minecart");
@@ -768,8 +777,8 @@ fn block_effects() {
     assert!((c.pos[0] - want).abs() < 1.0e-9, "stuck: x {} expected {want}", c.pos[0]);
     assert_eq!(c.vel, [0.0; 3], "speed reset to zero");
     assert_eq!(s.cart_ref(plain).map(|c| c.fire), Some(0), "out of fire: back to 0 (only the player has −20)");
-    let lit = s.cart_ref(tnt).is_none_or(|c| c.fuse >= 0);
-    assert!(lit, "fire primes the TNT minecart");
+    // One less in each of the two ticks, the one that primes it included.
+    assert_eq!(s.cart_ref(tnt).map(|c| c.fuse), Some(fuse - 2), "the fire primes the TNT minecart");
 }
 
 /// Minecart removed under the player: raised to the minecart's height (free spot), not left
@@ -937,7 +946,13 @@ fn minecart_bench() {
     use std::time::Instant;
     let Some(mut s) = open("cart-bench") else { return };
     let o = origin(&s);
+    // The track is longer than the 3 × 3 chunks `open` loads: a `fill` in a missing chunk fails.
+    let row: Vec<(i32, i32)> = ((o[0] - 2) >> 4..=(o[0] + 72) >> 4)
+        .flat_map(|x| ((o[2] - 2) >> 4..=(o[2] + 2) >> 4).map(move |z| (x, z)))
+        .collect();
+    s.load_now(&row);
     track(&mut s, o, 70);
+    assert!((0..70).all(|i| s.rail_shape_at([o[0] + i, o[1], o[2]]).is_some()), "the track is laid");
     for i in 0..64 {
         let x = f64::from(o[0] + i) + 0.5;
         cmd(&mut s, &format!("summon minecraft:chest_minecart {} {} {} {{Motion:[0.3d,0d,0d]}}", x, o[1], f64::from(o[2]) + 0.5));
@@ -983,4 +998,167 @@ fn unseen_minecart_forgets_its_changes_like_the_dropped_copy() {
     assert_eq!(cart.meta, copied.meta);
     assert!(cart.meta.iter().all(|value| !value.2), "a change is still marked");
     assert_eq!(cart.take_dirty(), Vec::new());
+}
+
+/// New flat world (no test world needed), the chunks around the origin loaded and known to the
+/// client. The 26.3 data cache and the client jar are required (absent: FAILURE).
+fn flat(tag: &str) -> Probe {
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-{tag}-{}", std::process::id())));
+    let mut w = crate::newworld::NewWorld::new(tag);
+    (w.seed, w.preset, w.generate_structures) = (1, crate::newworld::Preset::Flat, false);
+    crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+    let mut p = Probe::open(&dir, data);
+    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.loaded = true;
+    p.s.teleport = None;
+    let around: Vec<(i32, i32)> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).collect();
+    p.s.load_now(&around);
+    p.s.sent.extend(around);
+    let _ = p.take_events();
+    p
+}
+
+/// The vehicle summoned last.
+fn last_vehicle(s: &Server) -> &super::Cart {
+    s.carts.list.iter().flatten().last().expect("vehicle")
+}
+
+/// Compound of an entity of which only the type is given.
+fn bare(id: &str) -> Nbt {
+    Nbt::Compound(vec![("id".into(), Nbt::String(format!("minecraft:{id}")))])
+}
+
+/// A mob that comes with its vehicle is announced after it, so the client cannot seat it from the
+/// list sent with the vehicle (it ignores the riders it does not know): the list is sent again
+/// once the rider is announced, like the game.
+#[test]
+fn a_rider_is_seated_once_the_client_knows_it() {
+    let mut p = flat("cart-rider-told");
+    for (vehicle, z) in [("minecraft:minecart", 3.5), ("minecraft:oak_boat", 9.5)] {
+        let rider = "{id:\"minecraft:pig\",NoAI:1b}";
+        cmd(&mut p.s, &format!("summon {vehicle} 3.5 -60 {z} {{Passengers:[{rider}]}}"));
+        step(&mut p.s, 1);
+        let (id, rider) = (last_vehicle(&p.s).id, last_vehicle(&p.s).passengers[0].id());
+        let told: Vec<EntityEvent> =
+            p.take_events().into_iter().filter_map(|e| if let Event::Entity(e) = e { Some(e) } else { None }).collect();
+        let known = told.iter().position(|e| matches!(e, EntityEvent::Add(a) if a.id == rider)).expect("pig announced");
+        let seated = told[known..].iter().any(
+            |e| matches!(e, EntityEvent::Passengers { vehicle, passengers } if *vehicle == id && passengers[..] == [rider]),
+        );
+        assert!(seated, "{vehicle}: the client is never told that the pig rides it");
+    }
+}
+
+/// Passengers the server does not simulate (an armor stand, an item) keep their place among the
+/// others when the vehicle is saved; a mob that boards later comes last. The order is the order of
+/// the seats: the first passenger steers a boat.
+#[test]
+fn saved_passengers_keep_their_order() {
+    let mut p = flat("cart-seat-order");
+    let s = &mut p.s;
+    let saved = |s: &Server, c: &super::Cart| -> Vec<String> {
+        let e = s.cart_to_nbt(c);
+        let ids = crate::nbtio::list(e.get("Passengers")).iter().filter_map(|p| p.get("id").and_then(Nbt::as_str));
+        ids.map(|id| id.trim_start_matches("minecraft:").to_owned()).collect()
+    };
+    let mut boat = bare("oak_boat");
+    let riders = ["armor_stand", "pig", "item", "cow"];
+    crate::nbtio::set(&mut boat, "Passengers", Nbt::List(riders.map(bare).to_vec()));
+    let mut c = s.cart_from_nbt(&boat).expect("boat read");
+    assert_eq!(c.passengers.len(), 2, "the pig and the cow are simulated");
+    assert_eq!(saved(s, &c), riders);
+    // The pig gets off, a chicken boards.
+    c.passengers.remove(0);
+    let chicken = s.adopt_with_passengers(900_401, &bare("chicken"), None).expect("chicken read");
+    c.passengers.push(Passenger::Mob(chicken));
+    assert_eq!(saved(s, &c), ["armor_stand", "item", "cow", "chicken"]);
+}
+
+/// A vehicle read with a chunk while one of the same UUID is live (it came back with the player) is
+/// ignored with the mobs it carries: none is left behind, to be simulated and saved on its own.
+#[test]
+fn a_duplicate_vehicle_leaves_no_passenger_behind() {
+    let mut p = flat("cart-duplicate");
+    let s = &mut p.s;
+    cmd(s, "summon minecraft:minecart 3.5 -60 3.5");
+    let mut copy = s.cart_to_nbt(last_vehicle(s));
+    crate::nbtio::set(&mut copy, "Passengers", Nbt::List(vec![bare("pig")]));
+    s.entities.entry((0, 0)).or_default().push((900_501, copy));
+    s.carts.adopted.remove(&(0, 0));
+    let pigs = |s: &Server| s.mobs.list.iter().filter(|m| m.kind == crate::mobs::species::Kind::Pig).count();
+    assert_eq!((s.carts.list.len(), pigs(s)), (1, 0), "before the read");
+    s.adopt_carts(&[(0, 0)]);
+    assert_eq!((s.carts.list.len(), pigs(s)), (1, 0), "vehicles, pigs");
+}
+
+/// The tick of a minecart asks nothing of the allocator once its buffers have grown: along a rail,
+/// pushing the mobs it rolls against, held in fire or in a cauldron.
+#[test]
+fn steady_ticks_do_not_allocate() {
+    let mut p = flat("cart-ticks-alloc");
+    let s = &mut p.s;
+    cmd(s, "setblock 2 -60 2 minecraft:rail[shape=east_west]");
+    cmd(s, "setblock 6 -60 2 minecraft:rail[shape=east_west]");
+    cmd(s, "setblock 2 -61 8 minecraft:netherrack");
+    cmd(s, "setblock 2 -60 8 minecraft:fire");
+    cmd(s, "setblock 6 -60 8 minecraft:water_cauldron[level=3]");
+    cmd(s, "summon minecraft:pig 6.6 -60 3.2 {NoAI:1b}");
+    cmd(s, "summon minecraft:pig 6.4 -60 3.2 {NoAI:1b}");
+    // Occupied: it pushes the pigs instead of taking one on board.
+    let rolling = "{Motion:[0.2d,0d,0d],Passengers:[{id:\"minecraft:armor_stand\"}]}";
+    let held = "{NoGravity:1b,Invulnerable:1b}";
+    let mut least_asked = Vec::new();
+    for (place, at, nbt) in [
+        ("on a rail", "2.5 -60 2.5", rolling),
+        ("against two pigs", "6.5 -60 2.5", rolling),
+        ("in fire", "2.5 -59.9 8.5", held),
+        ("in a cauldron", "6.5 -59.5 8.5", held),
+    ] {
+        cmd(s, &format!("summon minecraft:minecart {at} {nbt}"));
+        let (i, start) = s.cart_take(last_vehicle(s).id).expect("minecart");
+        let mut pushed = 0;
+        // The same tick several times over, the least counted: the first ones grow what is kept.
+        let least = (0..8)
+            .map(|_| {
+                let mut c = start.clone();
+                s.mobs.list.iter_mut().for_each(|m| m.vel = [0.0; 3]);
+                let before = crate::test_alloc::allocations();
+                s.cart_tick(&mut c);
+                let asked = crate::test_alloc::allocations() - before;
+                pushed = s.mobs.list.iter().filter(|m| m.vel != [0.0; 3]).count();
+                asked
+            })
+            .min();
+        assert_eq!(pushed, if place == "against two pigs" { 2 } else { 0 }, "pigs pushed {place}");
+        least_asked.push((place, least));
+        s.cart_put(i, start);
+        cmd(s, "kill @e[type=minecraft:minecart]");
+        s.carts_post(false);
+    }
+    assert!(least_asked.iter().all(|a| a.1 == Some(0)), "allocations of a tick: {least_asked:?}");
+}
+
+/// A vehicle whose player stays seated is tracked without building the list of its riders again.
+#[test]
+fn tracking_a_seated_player_builds_no_list() {
+    let mut p = flat("cart-track-alloc");
+    let s = &mut p.s;
+    cmd(s, "summon minecraft:minecart 3.5 -60 3.5");
+    let id = last_vehicle(s).id;
+    assert!(s.cart_ride_forced(id, E::Player));
+    let (i, mut c) = s.cart_take(id).expect("minecart");
+    // Out of the network interval (one tick in three), the range test is all that is left.
+    let least = (0..6)
+        .map(|_| {
+            let start = crate::test_alloc::allocations();
+            assert!(s.cart_visible(&c));
+            let range_test = crate::test_alloc::allocations();
+            s.cart_send_changes(&mut c);
+            (crate::test_alloc::allocations() - range_test).saturating_sub(range_test - start)
+        })
+        .min();
+    assert_eq!(c.track.sent_passengers, [s.player_id], "the player was announced on it");
+    assert_eq!(least, Some(0), "allocations beside the range test");
+    s.cart_put(i, c);
 }

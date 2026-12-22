@@ -26,7 +26,7 @@ const LIFETIME: i32 = 6000;
 #[cfg(test)]
 thread_local! {
     /// Tests: forces `RUSTCRAFT_OPT_ITEM_RUNS=0` in this thread (equivalence of the two ways,
-    /// `tests_l10order`), without touching the environment.
+    /// `tests_entity_tick_order`), without touching the environment.
     pub(crate) static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tests: the switches of the ground items used by this thread (every combination of the
     /// equivalence proofs), without touching the environment.
@@ -1882,8 +1882,9 @@ impl Server {
         use std::collections::BTreeMap;
         let mut by_chunk: BTreeMap<(i32, i32), Vec<Nbt>> = BTreeMap::new();
         // L10-ENT: the same compound as `/data` shows, with the game's common entity part
-        // (fall distance, air, invulnerability, portal delay included).
-        for d in &self.life.drops {
+        // (fall distance, air, invulnerability, portal delay included). One taken or destroyed
+        // during this tick (removed at its end) is not saved, like the orbs.
+        for d in self.life.drops.iter().filter(|d| !d.removed) {
             let c = ((d.pos[0].floor() as i32) >> 4, (d.pos[2].floor() as i32) >> 4);
             by_chunk.entry(c).or_default().push(self.item_ent_nbt(d));
         }
@@ -1963,7 +1964,10 @@ impl Server {
         }
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         let mut values: Vec<(u8, Meta)> = Vec::new();
-        let shared = shared_flags(e, int(e, "Fire").is_some_and(|f| f > 0));
+        // A living decoration's fire can outlast what its saved short holds.
+        let on_fire = int(e, "Fire").is_some_and(|f| f > 0)
+            || (crate::decoration::tracked_position(e).is_some() && self.living_deco_burns(id));
+        let shared = shared_flags(e, on_fire);
         if shared != 0 {
             values.push((0, Meta::Byte(shared)));
         }
@@ -2473,3 +2477,30 @@ pub(crate) fn shared_flags(e: &rc_proto::nbt::Nbt, on_fire: bool) -> i8 {
 #[cfg(test)]
 #[path = "player_pickup_tests.rs"]
 mod player_pickup_tests;
+
+#[cfg(test)]
+mod save_tests {
+    use crate::player::Stack;
+
+    /// An item taken or destroyed during the tick, still listed until its end, is not written
+    /// with the entities of a save run meanwhile; a live one beside it is. Fails on the code
+    /// before (every listed item was written: it came back on reload). Fresh flat world: the
+    /// 26.3 data cache and the client jar are required.
+    #[test]
+    fn a_removed_item_is_not_saved() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("removed-item-save");
+        let stack = |id: &str| Stack { id: id.into(), count: 1, components: None };
+        p.s.spawn_item([4.5, -60.0, 4.5], [0.0; 3], stack("minecraft:dirt"), 10);
+        p.s.spawn_item([5.5, -60.0, 4.5], [0.0; 3], stack("minecraft:diamond"), 10);
+        assert_eq!(p.s.life.drops.len(), 2, "two items");
+        p.s.life.drops[1].removed = true;
+        let mut jobs = Vec::new();
+        p.s.drops_save_jobs(&mut jobs);
+        let written = |id: &[u8]| {
+            jobs.iter()
+                .any(|j| matches!(j, crate::save::Job::Chunk { nbt, .. } if nbt.windows(id.len()).any(|w| w == id)))
+        };
+        assert!(written(b"minecraft:dirt"), "the live item is saved");
+        assert!(!written(b"minecraft:diamond"), "the removed item is not");
+    }
+}

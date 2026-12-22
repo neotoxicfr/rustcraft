@@ -85,6 +85,11 @@ impl Height {
     pub fn min_section(&self) -> i32 {
         self.min_y >> 4
     }
+
+    /// Bottom and number of blocks, as the generators take them.
+    pub(crate) fn bottom_and_blocks(&self) -> (i32, i32) {
+        (self.min_y, self.sections as i32 * 16)
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -71,6 +71,7 @@ fn rider_picks_up_items_beside_the_mount() {
 fn swimming_player_reaches_only_its_own_box() {
     let (mut p, _dir) = open("swimming");
     p.s.mobs.sea.player_swimming = true;
+    p.s.update_player_pose();
     assert_eq!(p.s.player_dims().1, 0.6, "swimming pose expected");
     lay(&mut p, [8.5, GROUND + 1.5, 8.5], 2);
     p.s.pick_up_touched_drops();

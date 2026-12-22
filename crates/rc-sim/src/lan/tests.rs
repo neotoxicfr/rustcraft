@@ -92,6 +92,15 @@ fn guest_joins_and_leaves() {
     // Test client without an account: authentication not required, link encrypted all the same.
     super::auth::VERIFY.store(false, std::sync::atomic::Ordering::Relaxed);
     let dir = crate::tests::fresh_copy(&world, "lan");
+    // The copy may already hold the guest's profile: clear it, so that finding the files at the end
+    // proves the session wrote them.
+    let u = crate::nbtio::uuid_text(rc_client::offline_uuid("Guest"));
+    let guest_files =
+        [format!("players/data/{u}.dat"), format!("players/advancements/{u}.json"), format!("players/stats/{u}.json")];
+    for f in &guest_files {
+        let _ = std::fs::remove_file(dir.join(f));
+        assert!(!dir.join(f).exists(), "{f} still present before the connection");
+    }
     let data = std::sync::Arc::new(data);
     let (host, handle, _) = crate::tests::start_test(&dir, data.clone());
     handle.publish(super::Publish { open: true, port: 0, guest_commands: false, force_mode: None });
@@ -122,7 +131,11 @@ fn guest_joins_and_leaves() {
     guest.link.send_accept_teleport(p.id, p.pos, p.yaw, p.pitch).unwrap();
     guest.link.send_player_loaded().unwrap();
     // The guest receives chunks and sees the host (list and entity).
-    let host_uuid = rc_client::offline_uuid("AgentSolo");
+    // The server uses the world's saved singleplayer UUID when there is one (offline UUID otherwise).
+    let host_uuid = crate::level::Level::read(&dir)
+        .ok()
+        .and_then(|l| l.singleplayer_uuid)
+        .unwrap_or_else(|| rc_client::offline_uuid("AgentSolo"));
     let (mut chunks, mut listed, mut entity) = (0, false, false);
     let mut clock = crate::tests::GameClock::new();
     while clock.ticks() < 15 * 20 && !(chunks > 8 && listed && entity) {
@@ -151,11 +164,8 @@ fn guest_joins_and_leaves() {
     host.link.disconnect();
     handle.wait();
     // Guest's files written (written in a background task, done at closing).
-    let u = crate::nbtio::uuid_text(rc_client::offline_uuid("Guest"));
-    for f in
-        [format!("players/data/{u}.dat"), format!("players/advancements/{u}.json"), format!("players/stats/{u}.json")]
-    {
-        assert!(dir.join(&f).is_file(), "{f}");
+    for f in &guest_files {
+        assert!(dir.join(f).is_file(), "{f}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -262,9 +272,14 @@ fn status_like_the_game() {
         o
     };
     assert_ne!(order, sorted, "sample shuffled");
-    if order.contains(&"Anonymous Player") {
-        assert!(sample.iter().any(|p| p["id"] == "00000000-0000-0000-0000-000000000000"));
-    }
+    // `J3` (the one who refuses to be listed, UUID 4) is inside all the possible windows of 12: it
+    // must appear under the anonymous identity only.
+    assert!(
+        sample.iter().any(|p| p["name"] == "Anonymous Player" && p["id"] == "00000000-0000-0000-0000-000000000000"),
+        "anonymous entry"
+    );
+    assert!(!order.contains(&"J3"), "real name of a hidden player");
+    assert!(!sample.iter().any(|p| p["id"] == crate::nbtio::uuid_text(4).as_str()), "real UUID of a hidden player");
     let json = super::conn::status_json(&sh, "26.3", &[], &mut rng);
     assert!(!json.contains("sample"));
 }
@@ -360,13 +375,20 @@ fn demo_guest() {
     let t = Instant::now();
     let mut said = false;
     while t.elapsed() < Duration::from_secs(40) {
-        while guest.events.try_recv().is_ok() {}
+        // The demonstration is over if the host closes the world: stop with the reason received.
+        while let Ok(e) = guest.events.try_recv() {
+            match e {
+                Event::Disconnected(r) => panic!("demonstration cut short, disconnected: {r}"),
+                Event::Kicked(c) => panic!("demonstration cut short, kicked: {c:?}"),
+                _ => {}
+            }
+        }
         let a = t.elapsed().as_secs_f64() * 0.5;
         let pos = [p.pos[0] + 2.0 * a.cos(), p.pos[1], p.pos[2] + 2.0 * a.sin()];
         let m = rc_client::link::Move::PosRot { pos, yaw: (a.to_degrees() as f32) % 360.0, pitch: 0.0 };
-        let _ = guest.link.send_move(m, true, false);
+        guest.link.send_move(m, true, false).expect("move not sent");
         if !said && t.elapsed() > Duration::from_secs(5) {
-            let _ = guest.link.send_chat("Hello from the local network");
+            guest.link.send_chat("Hello from the local network").expect("message not sent");
             said = true;
         }
         std::thread::sleep(Duration::from_millis(50));

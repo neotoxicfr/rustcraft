@@ -8,6 +8,7 @@ use super::mob::{Mob, SLOT_NAMES};
 use super::mounts::{BODY, SADDLE, is_tamed};
 use super::species::Kind;
 use crate::player::Stack;
+use rc_proto::nbt::Nbt;
 use crate::server::Server;
 
 pub(crate) const MAIN_HAND: usize = 0;
@@ -95,12 +96,43 @@ impl Server {
         if self.life.items.equip_slot(st).is_none() {
             return slot == MAIN_HAND;
         }
-        match self.equippable(st) {
+        match self.equippable_admits(st, m.kind, slot) {
             None => slot == MAIN_HAND,
-            Some(e) => {
-                e.slot == slot && species_has_slot(m, slot) && e.allowed.as_ref().is_none_or(|l| self.entity_in(m.kind, l))
-            }
+            Some(admitted) => admitted && species_has_slot(m, slot),
         }
+    }
+
+    /// Whether the `equippable` component of the stack names `slot` and admits `kind`, read in
+    /// place: the list of species is never copied (a mob left standing by an item it refuses asks
+    /// again every tick). `None` when the stack has no usable component, like `equippable`, which
+    /// reads the same two sources (the stack's own component, else the item's default).
+    fn equippable_admits(&self, st: &Stack, kind: Kind, slot: usize) -> Option<bool> {
+        if let Some(e) = crate::items::component(st, "minecraft:equippable") {
+            if super::mob::slot_index(e.get("slot").and_then(Nbt::as_str)?)? != slot {
+                return Some(false);
+            }
+            return Some(match e.get("allowed_entities") {
+                Some(Nbt::String(t)) => self.entity_among(kind, [t.as_str()]),
+                Some(Nbt::List(l)) => self.entity_among(kind, l.iter().filter_map(Nbt::as_str)),
+                _ => true,
+            });
+        }
+        if crate::items::component(st, "!minecraft:equippable").is_some() {
+            return None;
+        }
+        let defaults = self.life.items.defaults(&st.id);
+        let v = &defaults["minecraft:equippable"];
+        if v.is_null() {
+            return None;
+        }
+        if super::mob::slot_index(v["slot"].as_str()?)? != slot {
+            return Some(false);
+        }
+        Some(match &v["allowed_entities"] {
+            serde_json::Value::String(t) => self.entity_among(kind, [t.as_str()]),
+            serde_json::Value::Array(a) => self.entity_among(kind, a.iter().filter_map(serde_json::Value::as_str)),
+            _ => true,
+        })
     }
 
     /// The species may hold the item at all: a riding baby zombie no egg, a wither skeleton none
@@ -236,8 +268,8 @@ impl Server {
             slot = MAIN_HAND;
             can_replace = m.equipment[MAIN_HAND].is_none();
         }
-        // The one test that reads the whole `equippable` component (allocating its lists) comes
-        // last: a mob standing by items it keeps refusing never pays for it.
+        // The one test that reads the `equippable` component (in place, no copy of its lists)
+        // comes last: a mob standing by items it keeps refusing never pays for it.
         let taken = can_replace && self.species_may_hold(m, item) && self.item_fits_slot(m, item, item_slot);
         taken.then_some(slot)
     }
@@ -259,5 +291,45 @@ impl Server {
         m.persistent = true;
         self.send_mob_equipment(m, &[slot]);
         count
+    }
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::super::species::Kind;
+    use super::{BODY, MAIN_HAND};
+    use crate::player::Stack;
+    use crate::tests_g3f13::open;
+
+    fn item(id: &str) -> Stack {
+        Stack { id: id.into(), count: 1, components: None }
+    }
+
+    /// The component read in place answers like the copied one did: a carpet is for llamas only,
+    /// a horse armor for horses, a helmet for any mob in the head slot, and an item without the
+    /// component only for the main hand.
+    #[test]
+    fn fit_follows_the_allowed_entities() {
+        let (mut p, _dir) = open("equip-fit");
+        let mut mob = |kind| p.s.new_mob(kind, [0.5, -60.0, 0.5], 0.0);
+        let (zombie, llama, horse) = (mob(Kind::Zombie), mob(Kind::Llama), mob(Kind::Horse));
+        let s = &p.s;
+        let carpet = item("minecraft:black_carpet");
+        assert!(s.item_fits_slot(&llama, &carpet, BODY));
+        assert!(!s.item_fits_slot(&zombie, &carpet, BODY));
+        assert!(!s.item_fits_slot(&horse, &carpet, BODY));
+        assert!(!s.item_fits_slot(&llama, &carpet, MAIN_HAND));
+        let armor = item("minecraft:iron_horse_armor");
+        assert!(s.item_fits_slot(&horse, &armor, BODY));
+        assert!(!s.item_fits_slot(&zombie, &armor, BODY));
+        let helmet = item("minecraft:iron_helmet");
+        assert!(s.item_fits_slot(&zombie, &helmet, 5));
+        assert!(!s.item_fits_slot(&zombie, &helmet, MAIN_HAND));
+        let stick = item("minecraft:stick");
+        assert!(s.item_fits_slot(&zombie, &stick, MAIN_HAND));
+        assert!(!s.item_fits_slot(&zombie, &stick, 5));
+        // Nothing is taken when the item does not fit: a zombie leaves a carpet where it lies.
+        assert_eq!(s.slot_to_equip(&zombie, &carpet), None);
+        assert_eq!(s.slot_to_equip(&llama, &carpet), Some(BODY));
     }
 }

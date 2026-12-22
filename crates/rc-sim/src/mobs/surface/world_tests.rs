@@ -1,38 +1,100 @@
-//! Family F02 end to end on a copy of the test world (`RUSTCRAFT_SOLO_WORLD`, flat map):
-//! eggs, rabbit leaps, bat taking flight, parrot tamed then killed by cookie, mooshroom
-//! (stew, shearing into a cow), bear that rears up and strikes, save.
+//! Surface animals end to end. On a new flat world stepped tick by tick on the test thread (same draws
+//! on every run): eggs, rabbit leaps, bat taking flight, parrot tamed then killed by cookie,
+//! mooshroom (stew, shearing into a cow), bear that rears up and strikes, suffocation. On a copy of
+//! the test world (`RUSTCRAFT_SOLO_WORLD`, flat map): parrot on the shoulder, save.
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
+use super::super::species::Kind;
 use super::super::tests::{
     allow_commands, chunks_around, drain_until, kind_id, prep, run_ticks, saved, spawn_egg, wait_chunks,
 };
+use crate::blocks::probe::Probe;
+use crate::player::Stack;
 use crate::tests::{start_test, test_world};
+use crate::tests_g3f13::{finish, open};
 
 fn item_id(data: &rc_data::VersionData, name: &str) -> i32 {
     data.registry("minecraft:item").unwrap().entries.iter().position(|e| e == name).unwrap() as i32
+}
+
+fn cmd(p: &mut Probe, c: &str) {
+    let src = p.s.server_source();
+    let (ok, _) = p.s.perform(src, c);
+    assert!(ok, "command refused: {c}");
+}
+
+/// Fills the hotbar from its first slot (slot 36 of the inventory menu).
+fn hotbar(p: &mut Probe, items: &[(&str, i32)]) {
+    for (i, &(id, count)) in items.iter().enumerate() {
+        p.s.slots[36 + i] = Some(Stack { id: format!("minecraft:{id}"), count, components: None });
+    }
+}
+
+/// New flat world whose chunks around the player are known to the client (mobs are announced only
+/// there).
+fn scene(tag: &str) -> (Probe, std::path::PathBuf) {
+    let (mut p, dir) = open(tag);
+    p.s.sent.extend(chunks_around(p.s.pos, 2));
+    (p, dir)
+}
+
+/// One tick: the packets sent by the client, the world, then the events the client receives. Each
+/// packet is handled at a known tick, so the draws (`rng::test_seed`) are the same on every run,
+/// whatever the load of the machine.
+fn step(p: &mut Probe) -> Vec<Event> {
+    while let Ok(packet) = p.s.peer.packets.try_recv() {
+        p.s.dispatch_packet(&packet);
+    }
+    p.s.game_tick();
+    p.s.tick += 1;
+    p.take_events()
+}
+
+/// Ticks until an event satisfies `f`, `ticks` at most; `f` sees every event of each tick.
+fn step_until(p: &mut Probe, ticks: i32, mut f: impl FnMut(&Event) -> bool) -> bool {
+    (0..ticks).any(|_| step(p).iter().filter(|e| f(e)).count() > 0)
+}
+
+/// Uses the spawn egg of hotbar slot `slot` on the ground `dx` blocks east of the player; returns
+/// the identifier of the announced mob.
+fn use_egg(p: &mut Probe, dx: i32, slot: i16, kind: &str) -> i32 {
+    let [x, y, z] = p.s.pos.map(|v| v.floor() as i32);
+    p.session.link.send_carried_item(slot).unwrap();
+    p.session.link.send_use_item_on([x + dx, y - 1, z], 1, [0.5, 1.0, 0.5], false, 1).unwrap();
+    announced(p, kind)
+}
+
+/// Identifier of the next mob of this kind announced to the client.
+fn announced(p: &mut Probe, kind: &str) -> i32 {
+    let k = kind_id(&p.s.data, kind);
+    let mut id = None;
+    step_until(p, 2, |e| {
+        if let Event::Entity(EntityEvent::Add(a)) = e
+            && a.kind == k
+        {
+            id = Some(a.id);
+        }
+        id.is_some()
+    });
+    id.unwrap_or_else(|| panic!("{kind} did not appear"))
 }
 
 /// Creative: the rabbit leaps (event 1) and moves; the bat takes flight
 /// (level event 1025, rest flag cleared) and flies.
 #[test]
 fn rabbit_hops_bat_flies() {
-    let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = prep(&world, "f02hop", 1, "normal", &[("rabbit_spawn_egg", 1), ("bat_spawn_egg", 1)]);
-    let data = std::sync::Arc::new(data);
-    let (s, handle, p) = start_test(&dir, data.clone());
-    // Chunks loaded before aiming at the ground.
-    wait_chunks(&s, &chunks_around(p.pos, 1));
-    let rabbit = spawn_egg(&s, &data, p.pos, 3, 0, "minecraft:rabbit", 2);
-    let bat = spawn_egg(&s, &data, p.pos, -3, 1, "minecraft:bat", 3);
+    let (mut p, dir) = scene("rabbitbat");
+    p.s.game_mode = 1;
+    hotbar(&mut p, &[("rabbit_spawn_egg", 1), ("bat_spawn_egg", 1)]);
+    let rabbit = use_egg(&mut p, 3, 0, "minecraft:rabbit");
+    let bat = use_egg(&mut p, -3, 1, "minecraft:bat");
     let (mut hops, mut rmoves, mut woke, mut bat_awake, mut bmoves) = (0, 0, false, false, 0);
-    // The rabbit leaps only while strolling, start drawn at random (about one chance in 120
-    // per tick): in 20 s, a single stroll sometimes occurred. A minute of play gives about
-    // ten on average; the wait stops once three leaps are seen.
-    drain_until(&s, 60, |e| {
+    // The rabbit leaps only while strolling (about one start in 120 ticks): a minute of play.
+    step_until(&mut p, 1200, |e| {
         match e {
             Event::Entity(EntityEvent::Event { id, event: 1 }) if *id == rabbit => hops += 1,
             Event::Entity(EntityEvent::Move(m)) if m.id == rabbit && m.delta.is_some() => rmoves += 1,
@@ -51,15 +113,7 @@ fn rabbit_hops_bat_flies() {
     assert!(hops >= 3 && rmoves >= 3, "the rabbit does not leap");
     // Wake (1025, flag 16) on the first tick, before the announcement: only flight is checked.
     assert!(bmoves >= 10, "the bat does not fly");
-    s.link.disconnect();
-    handle.wait();
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// Waits for the chunk containing `(x, z)` to be sent: before that, the server considers it unloaded and
-/// refuses `fill` ("argument.pos.unloaded"), like the game just after joining.
-fn wait_chunk(s: &rc_client::Session, x: i32, z: i32) {
-    wait_chunks(s, &[(x >> 4, z >> 4)]);
+    finish(p, dir);
 }
 
 /// Glass cell of every other block around `(x, y, z)` (four walls and a roof):
@@ -75,173 +129,122 @@ fn glass_cell(x: i32, y: i32, z: i32) -> Vec<String> {
     ]
 }
 
-/// Survival: seeds until taming (event 7), then deadly cookie (event 3).
-///
-/// The parrot wanders (entity random, not seeded as in the game) and sometimes left the
-/// interaction range during the attempts: it is locked in a glass cell two
-/// blocks from the player (the interaction with an entity only looks at distance).
+/// Survival: seeds until taming (event 7, one chance in 10 per seed), each refusal announced
+/// (event 6), then deadly cookie (event 3). The parrot is locked in a glass cell two blocks from
+/// the player (the interaction with an entity only looks at distance).
 #[test]
 fn parrot_tamed_then_cookie() {
-    let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = prep(&world, "f02parrot", 0, "normal", &[("parrot_spawn_egg", 1), ("wheat_seeds", 64), ("cookie", 1)]);
-    allow_commands(&dir);
-    let data = std::sync::Arc::new(data);
-    let (s, handle, p) = start_test(&dir, data.clone());
-    let [x, y, z] = [p.pos[0].floor() as i32 + 2, p.pos[1].floor() as i32, p.pos[2].floor() as i32];
-    wait_chunk(&s, x, z);
-    for c in glass_cell(x, y, z) {
-        s.link.send_command(&c).unwrap();
+    let (mut p, dir) = scene("parrotcookie");
+    hotbar(&mut p, &[("wheat_seeds", 64), ("cookie", 1)]);
+    for c in glass_cell(2, -60, 0) {
+        cmd(&mut p, &c);
     }
-    s.link.send_command(&format!("summon minecraft:parrot {} {y} {}", f64::from(x) + 0.5, f64::from(z) + 0.5)).unwrap();
-    let parrot = kind_id(&data, "minecraft:parrot");
-    let mut id = None;
-    let mut refused_cmds = Vec::new();
-    drain_until(&s, 10, |e| {
-        if let Event::Chat { component, .. } = e
-            && component.style.color == Some(0xFF5555)
-        {
-            refused_cmds.push(format!("{component:?}"));
-        }
-        if let Event::Entity(EntityEvent::Add(a)) = e
-            && a.kind == parrot
-        {
-            id = Some(a.id);
-        }
-        id.is_some()
-    });
-    assert!(refused_cmds.is_empty(), "cell refused: {refused_cmds:?}");
-    let id = id.expect("parrot did not appear");
-    s.link.send_carried_item(1).unwrap();
-    run_ticks(&s, 6, |_| {});
-    let mut tamed = false;
-    let (mut tries, mut refused) = (0, 0);
-    let mut other: Vec<String> = Vec::new();
+    cmd(&mut p, "summon minecraft:parrot 2.5 -60 0.5");
+    let id = announced(&mut p, "minecraft:parrot");
+    p.session.link.send_carried_item(0).unwrap();
+    let (mut tamed, mut tries, mut refused) = (false, 0, 0);
     while !tamed && tries < 60 {
         tries += 1;
-        s.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
-        tamed = drain_until(&s, 1, |e| match e {
-            Event::Entity(EntityEvent::Event { id: i, event: 6 }) if *i == id => {
-                refused += 1;
-                false
+        p.session.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
+        for e in step(&mut p) {
+            match e {
+                Event::Entity(EntityEvent::Event { id: i, event: 6 }) if i == id => refused += 1,
+                Event::Entity(EntityEvent::Event { id: i, event: 7 }) if i == id => tamed = true,
+                _ => {}
             }
-            Event::Entity(EntityEvent::Event { id: i, event: 7 }) => *i == id,
-            Event::Entity(EntityEvent::Remove(l)) if l.contains(&id) => {
-                other.push(format!("removed (try {tries})"));
-                false
-            }
-            Event::Entity(EntityEvent::Event { id: i, event }) if *i == id => {
-                other.push(format!("event {event} (try {tries})"));
-                false
-            }
-            Event::Inventory(inv) => {
-                other.push(format!("inventory (try {tries}) {:.80}", format!("{inv:?}")));
-                false
-            }
-            _ => false,
-        });
+        }
     }
-    eprintln!("parrot tamed: {tamed} after {tries} seeds ({refused} refusals); {other:?}");
+    eprintln!("parrot tamed: {tamed} after {tries} seeds ({refused} refusals)");
     assert!(tamed, "parrot not tamed");
-    s.link.send_carried_item(2).unwrap();
-    run_ticks(&s, 6, |_| {});
-    s.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
-    let dead = drain_until(&s, 4, |e| matches!(e, Event::Entity(EntityEvent::Event { id: i, event: 3 }) if *i == id));
+    assert_eq!(refused, tries - 1, "every seed before the last refused");
+    p.session.link.send_carried_item(1).unwrap();
+    p.session.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
+    let dead =
+        step_until(&mut p, 2, |e| matches!(e, Event::Entity(EntityEvent::Event { id: i, event: 3 }) if *i == id));
     assert!(dead, "the cookie did not kill the parrot");
-    s.link.disconnect();
-    handle.wait();
-    let _ = std::fs::remove_dir_all(&dir);
+    finish(p, dir);
 }
 
-/// Survival: bowl → mushroom stew; shears → a cow appears, mushrooms on the ground.
+/// Survival: bowl → mushroom stew; shears → a cow appears, five red mushrooms on the ground.
 #[test]
 fn mooshroom_stew_and_shear() {
     use rc_proto_v777::item::Inventory;
-    let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = prep(&world, "f02moosh", 0, "normal", &[("mooshroom_spawn_egg", 1), ("bowl", 1), ("shears", 1)]);
-    allow_commands(&dir); // `run_ticks`
-    let data = std::sync::Arc::new(data);
-    let (s, handle, p) = start_test(&dir, data.clone());
-    // Chunks loaded before aiming at the ground.
-    wait_chunks(&s, &chunks_around(p.pos, 1));
-    let id = spawn_egg(&s, &data, p.pos, 2, 0, "minecraft:mooshroom", 2);
-    s.link.send_carried_item(1).unwrap();
-    run_ticks(&s, 6, |_| {});
-    s.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
-    let stew = item_id(&data, "minecraft:mushroom_stew");
-    let got = drain_until(
-        &s,
-        3,
+    let (mut p, dir) = scene("mooshroom");
+    hotbar(&mut p, &[("mooshroom_spawn_egg", 1), ("bowl", 1), ("shears", 1)]);
+    let id = use_egg(&mut p, 2, 0, "minecraft:mooshroom");
+    p.session.link.send_carried_item(1).unwrap();
+    p.session.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
+    let stew = item_id(&p.s.data, "minecraft:mushroom_stew");
+    let got = step_until(
+        &mut p,
+        2,
         |e| matches!(e, Event::Inventory(Inventory::Slot { stack: Some(st), .. }) if st.item == stew),
     );
     assert!(got, "no stew");
-    s.link.send_carried_item(2).unwrap();
-    run_ticks(&s, 6, |_| {});
-    s.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
-    let (cow, item) = (kind_id(&data, "minecraft:cow"), kind_id(&data, "minecraft:item"));
-    let (mut new_cow, mut items, mut gone) = (false, 0, false);
-    let (mut cow_id, mut cow_variant) = (None, None);
-    drain_until(&s, 4, |e| {
+    p.session.link.send_carried_item(2).unwrap();
+    p.session.link.send_interact(id, 0, [0.0, 0.5, 0.0], false).unwrap();
+    let (cow, item) = (kind_id(&p.s.data, "minecraft:cow"), kind_id(&p.s.data, "minecraft:item"));
+    let mushroom = item_id(&p.s.data, "minecraft:red_mushroom");
+    let (mut cow_id, mut cow_variant, mut gone) = (None, None, false);
+    // Item entities announced, and what each one holds.
+    let (mut dropped, mut held) = (Vec::new(), Vec::new());
+    step_until(&mut p, 2, |e| {
         match e {
-            Event::Entity(EntityEvent::Add(a)) if a.kind == cow => {
-                new_cow = true;
-                cow_id = Some(a.id);
-            }
-            Event::Entity(EntityEvent::Data { id, values }) if Some(*id) == cow_id => {
+            Event::Entity(EntityEvent::Add(a)) if a.kind == cow => cow_id = Some(a.id),
+            Event::Entity(EntityEvent::Add(a)) if a.kind == item => dropped.push(a.id),
+            Event::Entity(EntityEvent::Data { id, values }) => {
                 for (i, v) in values {
-                    if let (18, Meta::Variant(n, _)) = (*i, v) {
-                        cow_variant = Some(*n);
+                    match (*i, v) {
+                        (18, Meta::Variant(n, _)) if Some(*id) == cow_id => cow_variant = Some(*n),
+                        (8, Meta::Item(Some(st))) if dropped.contains(id) => held.push((st.item, st.count)),
+                        _ => {}
                     }
                 }
             }
-            Event::Entity(EntityEvent::Add(a)) if a.kind == item => items += 1,
             Event::Entity(EntityEvent::Remove(ids)) if ids.contains(&id) => gone = true,
             _ => {}
         }
-        new_cow && gone && items >= 5
+        false
     });
-    eprintln!("shearing: cow {new_cow}, mooshroom removed {gone}, items {items}");
-    assert!(new_cow && gone && items >= 5, "incomplete shearing");
+    assert!(cow_id.is_some() && gone, "incomplete shearing: cow {cow_id:?}, mooshroom removed {gone}");
+    assert_eq!(dropped.len(), 5, "item entities");
+    assert_eq!(held, [(mushroom, 1); 5], "five red mushrooms, one per item entity");
     // The cow resulting from shearing is "temperate", the default value: never announced (like
     // the game); another variant would be.
     assert_eq!(cow_variant, None, "cow variant announced (expected: temperate by default)");
-    s.link.disconnect();
-    handle.wait();
-    let _ = std::fs::remove_dir_all(&dir);
+    finish(p, dir);
 }
 
-/// Survival: the hit bear retaliates; it rears up (data 18) before striking the player.
+/// Survival: the hit bear retaliates; it is reared up (data 18) when its first blow lands (it
+/// starts out of reach, and rears up for the last 10 ticks before a blow).
 #[test]
 fn polar_bear_stands_and_hits() {
-    let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = prep(&world, "f02polar", 0, "normal", &[("polar_bear_spawn_egg", 1), ("wooden_sword", 1)]);
-    allow_commands(&dir); // `run_ticks`
-    let data = std::sync::Arc::new(data);
-    let (s, handle, p) = start_test(&dir, data.clone());
-    // Chunks loaded before aiming at the ground.
-    wait_chunks(&s, &chunks_around(p.pos, 1));
-    let id = spawn_egg(&s, &data, p.pos, 3, 0, "minecraft:polar_bear", 2);
-    s.link.send_carried_item(1).unwrap();
-    run_ticks(&s, 16, |_| {});
-    s.link.send_attack(id).unwrap();
-    let (mut stood, mut hit) = (false, false);
-    // Game time: under load, 15 s of wall clock covered too few ticks.
-    drain_until(&s, 15, |e| {
-        match e {
-            Event::Entity(EntityEvent::Data { id: i, values }) if *i == id => {
-                if values.iter().any(|(k, v)| *k == 18 && *v == Meta::Bool(true)) {
-                    stood = true;
+    let (mut p, dir) = scene("polarbear");
+    hotbar(&mut p, &[("polar_bear_spawn_egg", 1), ("wooden_sword", 1)]);
+    let id = use_egg(&mut p, 3, 0, "minecraft:polar_bear");
+    p.session.link.send_carried_item(1).unwrap();
+    p.session.link.send_attack(id).unwrap();
+    // The blow lowers the bear in the same tick: its posture is the one known at the tick before.
+    let (mut reared, mut reared_at_blow) = (false, None);
+    for _ in 0..300 {
+        let before = reared;
+        for e in step(&mut p) {
+            match e {
+                Event::Entity(EntityEvent::Data { id: i, values }) if i == id => {
+                    if let Some((_, Meta::Bool(up))) = values.iter().find(|(k, _)| *k == 18) {
+                        reared = *up;
+                    }
                 }
+                Event::Health { health, .. } if health < 20.0 => reared_at_blow = Some(before),
+                _ => {}
             }
-            Event::Health { health, .. } if *health < 20.0 => hit = true,
-            _ => {}
         }
-        stood && hit
-    });
-    eprintln!("bear: reared {stood}, player hit {hit}");
-    assert!(stood && hit, "the bear does not retaliate");
-    s.link.disconnect();
-    handle.wait();
-    let _ = std::fs::remove_dir_all(&dir);
+        if reared_at_blow.is_some() {
+            break;
+        }
+    }
+    assert_eq!(reared_at_blow, Some(true), "first blow (none: the bear does not retaliate), bear reared up");
+    finish(p, dir);
 }
 
 /// Survival: a tamed parrot placed on the player perches on it (player data 19),
@@ -267,7 +270,7 @@ fn parrot_lands_on_shoulder() {
     s.link.send_move(rc_client::link::Move::Pos { pos: p.pos }, true, false).unwrap();
     // Cell (230, 230) on y −59..−58: four walls and a roof, then the parrot inside
     // (commands processed in order: the cell exists before its spawn).
-    wait_chunk(&s, 230, 230);
+    wait_chunks(&s, &chunks_around(p.pos, 1));
     let mut cmds = glass_cell(230, -59, 230);
     cmds.push(format!("summon minecraft:parrot {x} -59 {z} {{Owner:[I;{},{},{},{}]}}", o[0], o[1], o[2], o[3]));
     for c in cmds {
@@ -301,14 +304,17 @@ fn parrot_lands_on_shoulder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Demo world (`RUSTCRAFT_F02_PREP=<folder>`): the seven species in front of the player
-/// (facing south), creative, for a client screenshot in singleplayer.
+/// Demo world (`RUSTCRAFT_SURFACE_MOB_DEMO=<folder to create>`): the seven species in front of the
+/// player (facing south), creative, for a client screenshot in singleplayer; motionless, unless
+/// `RUSTCRAFT_SURFACE_MOB_DEMO_AI` is set.
 #[test]
 #[ignore]
-fn prep_f02_world() {
-    let Ok(dir) = std::env::var("RUSTCRAFT_F02_PREP") else { return };
+fn prepare_surface_mob_demo_world() {
+    let Ok(dir) = std::env::var("RUSTCRAFT_SURFACE_MOB_DEMO") else { return };
     let Some(world) = test_world() else { return };
     let dir = std::path::PathBuf::from(dir);
+    // Never erased: it could be the test world itself.
+    assert!(!dir.exists(), "{} already exists: remove it or choose another folder", dir.display());
     let made = prep(&world, "f02prep", 1, "normal", &[("wheat_seeds", 64), ("bowl", 1), ("shears", 1)]);
     // Player at the center of the zone, facing south; mobs in an arc at 4..7 blocks.
     let (x, z) = (230.5, 230.5);
@@ -324,7 +330,7 @@ fn prep_f02_world() {
     }
     let ai = |extra: Vec<(String, Nbt)>| {
         let mut v = vec![
-            ("NoAI".to_owned(), Nbt::Byte(i8::from(std::env::var_os("RUSTCRAFT_F02_AI").is_none()))),
+            ("NoAI".to_owned(), Nbt::Byte(i8::from(std::env::var_os("RUSTCRAFT_SURFACE_MOB_DEMO_AI").is_none()))),
             ("Rotation".to_owned(), Nbt::List(vec![Nbt::Float(180.0), Nbt::Float(0.0)])),
         ];
         v.extend(extra);
@@ -343,8 +349,8 @@ fn prep_f02_world() {
             mob_nbt("parrot", [x + 0.5, -59.0, z + 3.5], ai(vec![("Variant".into(), Nbt::Int(2))])),
         ],
     );
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::rename(&made, &dir).unwrap();
+    // Copied, not renamed: the folder may be on another drive than the temporary one.
+    crate::tests::copy_dir(&made, &dir);
     eprintln!("world prepared: {}", dir.display());
 }
 
@@ -385,21 +391,17 @@ fn turtle_ocelot_parrot_saved() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Suffocation (the suffocation test then the "inside a wall" test): a parrot against a pane or in
-/// leaves does not suffocate; in stone, soul sand (not full) or a retracted piston, it does.
-/// Any collision at eye height used to suffocate mobs, panes included (a parrot that appeared in a
-/// pane died in it within a few seconds; in the game, it frees itself).
+/// Suffocation (the suffocation test then the "inside a wall" test): glass, leaves and grates never
+/// suffocate; stone, soul sand (not full) or a retracted piston do.
 #[test]
 fn suffocating_blocks_follow_the_game() {
-    use crate::blocks::probe::Probe;
-    let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = prep(&world, "f02suffoc", 0, "normal", &[]);
-    let p = Probe::open(&dir, std::sync::Arc::new(data));
+    let (p, dir) = open("suffocblocks");
     let s = &p.s;
     let st = |n: &str| s.default_state(n);
     for (name, want) in [
         ("minecraft:stone", true),
         ("minecraft:glass", false),
+        ("minecraft:glass_pane", false),
         ("minecraft:red_stained_glass", false),
         ("minecraft:tinted_glass", false),
         ("minecraft:oak_leaves", false),
@@ -414,6 +416,27 @@ fn suffocating_blocks_follow_the_game() {
     let piston = st("minecraft:piston");
     assert!(s.suffocating(piston));
     assert!(!s.suffocating(s.view().set_bool(piston, PropKey::Extended, true)));
-    drop(p);
-    let _ = std::fs::remove_dir_all(&dir);
+    finish(p, dir);
+}
+
+/// A parrot whose eyes touch a pane does not suffocate, one inside stone does. Any collision at eye
+/// height used to suffocate mobs, panes included (a parrot that appeared in a pane died in it
+/// within a few seconds; in the game, it frees itself).
+#[test]
+fn parrot_in_a_pane_does_not_suffocate() {
+    let (mut p, dir) = open("suffocpane");
+    for (x, block) in [(4, "glass_pane"), (8, "stone")] {
+        cmd(&mut p, &format!("setblock {x} -60 0 minecraft:{block}"));
+        cmd(&mut p, &format!("summon minecraft:parrot {x}.5 -60 0.5 {{NoAI:1b,PersistenceRequired:1b}}"));
+    }
+    for _ in 0..20 {
+        step(&mut p);
+    }
+    let parrot = |x: f64| p.s.mobs.of_kind(Kind::Parrot).find(|m| m.pos()[0] == x).expect("parrot");
+    let eyes = [4.5, parrot(4.5).eye_y(), 0.5];
+    let eye_box = rc_physics::Aabb { min: eyes.map(|v| v - 1.0e-3), max: eyes.map(|v| v + 1.0e-3) };
+    assert!(!rc_physics::is_free(&p.s.world(), &eye_box), "the eyes touch the pane");
+    assert_eq!(parrot(4.5).health, 6.0, "unharmed in the pane");
+    assert!(parrot(8.5).health < 6.0, "hurt in the stone");
+    finish(p, dir);
 }

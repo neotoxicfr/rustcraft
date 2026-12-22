@@ -10,6 +10,15 @@ use super::species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
+/// Gives the mob a custom name (name tag, spawn egg): a vindicator named "Johnny" turns Johnny at
+/// once, like the game's renaming, and no later name takes that back.
+pub(crate) fn set_custom_name(m: &mut Mob, name: &rc_proto::nbt::Nbt) {
+    if m.kind == Kind::Vindicator && super::illagers::plain_name(name) == "Johnny" {
+        m.ill.johnny = true;
+    }
+    m.custom_name = Some(name.clone());
+}
+
 /// Makes the mob a baby if its species allows it; true if it became one.
 pub(crate) fn set_baby(m: &mut Mob) -> bool {
     match m.kind {
@@ -149,7 +158,8 @@ impl Server {
         if held.id == "minecraft:name_tag"
             && let Some(name) = crate::items::component(&held, "minecraft:custom_name")
         {
-            m.custom_name = Some(name.clone());
+            set_custom_name(m, name);
+            super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
             m.persistent = true;
             self.consume_held(slot);
             return true;
@@ -252,7 +262,7 @@ impl Server {
         if c == m.wool & 15 {
             return false;
         }
-        self.entity_sound(m.id, "minecraft:item.dye.use", 7, 1.0, 1.0);
+        self.entity_sound_for_others(m.id, "minecraft:item.dye.use", 7, m.pos(), 1.0, 1.0);
         m.wool = c;
         self.consume_held(slot);
         true
@@ -267,6 +277,9 @@ impl Server {
                 self.consume_held(slot);
                 m.in_love = 600;
                 m.love_cause = true; // S9: breeding credited to the player
+                if m.kind == Kind::Fox {
+                    m.wild.fed_by = Some(Box::new(self.uuid)); // trusted by the baby fox
+                }
                 self.mob_event(m, 18);
                 self.eating_sound(m);
                 // Only the server knows the animal fell in love: it swings the player's arm.
@@ -481,4 +494,47 @@ impl Server {
 /// Species whose breeding baby is built by `breed_offspring`.
 fn bred_here(k: Kind) -> bool {
     matches!(k, Kind::Cow | Kind::Pig | Kind::Chicken | Kind::Cat | Kind::Wolf | Kind::Sheep)
+}
+
+#[cfg(test)]
+mod tests {
+    use rc_proto::nbt::Nbt;
+
+    use super::super::species::Kind;
+    use crate::player::Stack;
+
+    fn name_tag(name: &str) -> Stack {
+        let components = Nbt::Compound(vec![("minecraft:custom_name".into(), Nbt::String(name.into()))]);
+        Stack { id: "minecraft:name_tag".into(), count: 1, components: Some(components) }
+    }
+
+    /// A name tag "Johnny" makes a vindicator Johnny at once (saved with it), a later name does not
+    /// take it back, and the name "Johnny" on another species changes nothing else. Fails on the
+    /// code before (the name was set, Johnny only after a reload).
+    #[test]
+    fn name_tag_johnny_turns_a_vindicator_johnny_at_once() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("name-tag-johnny");
+        let hand = 36 + p.s.held as usize;
+        let mut v = p.s.new_mob(Kind::Vindicator, [2.5, -60.0, 0.5], 0.0);
+        p.s.slots[hand] = Some(name_tag("Bob"));
+        assert!(p.s.important_interact(&mut v, hand), "name tag refused");
+        assert!(!v.ill.johnny, "any name makes it Johnny");
+        p.s.slots[hand] = Some(name_tag("Johnny"));
+        assert!(p.s.important_interact(&mut v, hand), "name tag refused");
+        assert!(v.ill.johnny, "named Johnny, not Johnny");
+        assert_eq!(crate::nbtio::int(&v.save(), "Johnny"), Some(1), "Johnny not saved");
+        p.s.slots[hand] = Some(name_tag("Bob"));
+        assert!(p.s.important_interact(&mut v, hand), "name tag refused");
+        assert!(v.ill.johnny, "a later name takes Johnny back");
+        let mut pillager = p.s.new_mob(Kind::Pillager, [4.5, -60.0, 0.5], 0.0);
+        p.s.slots[hand] = Some(name_tag("Johnny"));
+        assert!(p.s.important_interact(&mut pillager, hand), "name tag refused");
+        assert!(!pillager.ill.johnny, "a pillager named Johnny");
+        // The name read with the entity (summoned, loaded) does not set the flag.
+        let mut named = p.s.new_mob(Kind::Vindicator, [2.5, -60.0, 0.5], 0.0).save();
+        crate::nbtio::set(&mut named, "CustomName", Nbt::String("Johnny".into()));
+        let mut read = p.s.new_mob(Kind::Vindicator, [2.5, -60.0, 0.5], 0.0);
+        read.load(&named);
+        assert!(read.custom_name.is_some() && !read.ill.johnny, "Johnny by the name read alone");
+    }
 }

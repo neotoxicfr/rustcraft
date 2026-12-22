@@ -1,6 +1,10 @@
 # Reference ground: grass at y = -60, walking at y = -59.
 # Zone plan: docs/test-map.md.
 forceload add -32 -32 159 175
+# The map is built only once, and peaceful refuses to summon the monsters of zone_entities.
+difficulty easy
+# Rain already falling would never stop once the weather is frozen.
+weather clear
 gamerule advance_time false
 gamerule advance_weather false
 gamerule spawn_mobs false

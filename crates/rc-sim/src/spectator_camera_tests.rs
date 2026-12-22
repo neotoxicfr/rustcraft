@@ -113,8 +113,9 @@ fn leaving_spectator_mode_gives_the_camera_back() {
     p.s.set_game_mode(1);
     let events = p.take_events();
     assert_eq!(camera_packets(&events), vec![p.s.player_id]);
-    let mode_at = events.iter().position(|e| matches!(e, Event::GameEvent { kind: 3, .. }));
-    let camera_at = events.iter().position(|e| matches!(e, Event::SetCamera(_)));
+    let mode_at =
+        events.iter().position(|e| matches!(e, Event::GameEvent { kind: 3, .. })).expect("mode not announced");
+    let camera_at = events.iter().position(|e| matches!(e, Event::SetCamera(_))).expect("no camera packet");
     assert!(mode_at < camera_at, "the game announces the mode first");
     assert_eq!(p.s.spectated_entity(), None);
 }
@@ -199,6 +200,27 @@ fn a_far_minecart_is_paired_before_the_camera_packet() {
     let (added, camera) = pairing_and_camera(&p.take_events(), id);
     assert!(camera.is_some(), "no camera packet");
     assert!(added.is_some_and(|a| Some(a) < camera), "minecart not paired before the camera packet: {added:?} / {camera:?}");
+}
+
+/// Same for an end crystal, tracked over a shorter range than a long view distance: before, the
+/// camera packet came alone and the view stayed on the player.
+#[test]
+fn a_far_crystal_is_paired_before_the_camera_packet() {
+    let (mut p, _dir) = crate::tests_g3f13::open("camera-far-crystal");
+    p.s.game_mode = 3;
+    p.s.view = 32;
+    p.s.sent.insert((18, 0));
+    let id = p.s.spawn_crystal([300.5, -60.0, 0.5], 0.0, true);
+    p.s.end_world_post();
+    p.take_events();
+    p.s.set_camera(Some(E::Other(id)));
+    let (added, camera) = pairing_and_camera(&p.take_events(), id);
+    let camera = camera.expect("no camera packet");
+    let added = added.expect("crystal never paired");
+    assert!(added < camera, "crystal paired after the camera packet: {added} / {camera}");
+    p.s.end_world_post();
+    let (again, _) = pairing_and_camera(&p.take_events(), id);
+    assert_eq!(again, None, "crystal paired a second time at the end of the tick");
 }
 
 /// Moves the watched pig far away, so that standing on it cannot pass for the respawn point.

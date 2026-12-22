@@ -7,14 +7,15 @@
 //! its absorption, its health; the hurt event, its velocity sent back, the default knockback
 //! (none for the types without knockback), the generic hurt sound; at zero health the death
 //! sound, its death (game event, death event, dying pose; its loot table is empty) and its
-//! removal 20 ticks later. Also the knockback of the living decorations (stands, mannequins).
+//! removal 20 ticks later. Also the knockback and the effects' countdown of the living decorations
+//! (stands, mannequins).
 
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
-use super::{DKind, dbl, flag};
+use super::{DKind, flag, set_dbl};
 use crate::commands::ents::E;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
@@ -53,12 +54,25 @@ fn has_effect(e: &Nbt, id: &str) -> bool {
     nbtio::list(e.get("active_effects")).iter().any(|x| x.get("id").and_then(Nbt::as_str) == Some(id))
 }
 
-/// Amplifier of the resistance effect among the saved effects, if any.
+/// One tick off a saved effect and off those it hides, written in place (every tick of a
+/// decoration under an effect): `Inst::tick_down` on its saved form.
+fn saved_effect_tick_down(x: &mut Nbt) {
+    let Nbt::Compound(fields) = x else { return };
+    for (key, value) in fields {
+        match (key.as_str(), value) {
+            ("duration", Nbt::Int(d)) if *d > 0 => *d -= 1,
+            ("hidden_effect", hidden) => saved_effect_tick_down(hidden),
+            _ => {}
+        }
+    }
+}
+
+/// Amplifier of the resistance effect among the saved effects, if any (saved as an unsigned byte).
 fn resistance(e: &Nbt) -> Option<i32> {
     nbtio::list(e.get("active_effects"))
         .iter()
         .find(|x| x.get("id").and_then(Nbt::as_str) == Some("minecraft:resistance"))
-        .map(|x| nbtio::int(x, "amplifier").map_or(0, |a| i32::from(a as i8)))
+        .map(|x| nbtio::int(x, "amplifier").map_or(0, |a| a as i32 & 0xFF))
 }
 
 impl Server {
@@ -81,9 +95,7 @@ impl Server {
         {
             return false;
         }
-        if self.dmg_tag(ty, "minecraft:is_fire")
-            && nbtio::list(e.get("active_effects")).iter().any(|x| x.get("id").and_then(Nbt::as_str) == Some("minecraft:fire_resistance"))
-        {
+        if self.dmg_tag(ty, "minecraft:is_fire") && has_effect(&e, "minecraft:fire_resistance") {
             return false;
         }
         let mut damage = amount.max(0.0);
@@ -194,25 +206,14 @@ impl Server {
     /// fire tick (8 s of fire, times its burning time, when that brings the counter to 0; the
     /// ignition also thaws it), then 5 points of lightning damage. A dead one is not struck.
     pub(crate) fn mannequin_struck_by_lightning(&mut self, id: i32) {
-        let Some(e) = self.deco_nbt(id) else { return };
-        if float(e, "Health", 20.0) <= 0.0 {
+        let Some(i) = self.deco.live.iter().position(|l| l.id == id && !l.removed) else { return };
+        if !self.deco_alive_at(i) {
             return;
         }
-        let mut fire = fire_ticks(e) + 1;
-        let ignited = fire == 0;
-        let thawed = ignited && nbtio::int(e, "TicksFrozen").is_some_and(|t| t > 0);
-        if ignited {
-            let burning_time = self.nbt_attribute(e, TYPE, "minecraft:burning_time").unwrap_or(1.0);
-            fire = fire.max((160.0 * burning_time).ceil() as i32);
-        }
-        self.deco_edit(id, |n| {
-            nbtio::set(n, "Fire", Nbt::Short(fire as i16));
-            if ignited {
-                nbtio::remove(n, "TicksFrozen");
-            }
-        });
-        if thawed {
-            self.deco_data(id, vec![(7, Meta::Int(0))]);
+        let fire = self.deco_fire_at(i) + 1;
+        self.deco_set_fire_at(i, fire);
+        if fire == 0 {
+            self.deco_ignite_at(i, 160);
         }
         self.mannequin_hurt(id, "minecraft:lightning_bolt", 5.0, None, None);
     }
@@ -359,7 +360,7 @@ impl Server {
         let v = nbtio::motion(e.get("Motion")).unwrap_or_default();
         let ground = flag(e, "OnGround");
         let nv = [v[0] / 2.0 - dx, if ground { (v[1] / 2.0 + power).min(0.4) } else { v[1] }, v[2] / 2.0 - dz];
-        self.deco_edit(id, |n| nbtio::set(n, "Motion", dbl(nv)));
+        self.deco_edit(id, |n| set_dbl(n, "Motion", nv));
         if let Some(l) = self.deco_live(id) {
             l.track.needs_sync = true;
         }
@@ -395,5 +396,46 @@ impl Server {
             return true;
         }
         false
+    }
+
+    /// Effects of a living decoration's tick: each counts down in its compound, where its damage,
+    /// its breath and the blocks read it; at its end it gives way to the longer one it hid, or goes.
+    pub(super) fn living_effects_tick(&mut self, i: usize) {
+        let Some(e) = self.live_nbt(i) else { return };
+        let (mut counts, mut ends) = (false, false);
+        for x in nbtio::list(e.get("active_effects")) {
+            match x.get("duration") {
+                Some(Nbt::Int(-1)) => {} // infinite
+                Some(Nbt::Int(d)) if *d > 1 => counts = true,
+                // Its last tick, or a duration a command wrote in another form.
+                _ => ends = true,
+            }
+        }
+        if ends {
+            let mut effects = crate::effects::saved(e);
+            let before: Vec<String> = effects.iter().map(|x| x.id.clone()).collect();
+            effects.retain_mut(|x| {
+                x.remaining() && {
+                    x.tick_down();
+                    x.downgrade();
+                    x.remaining()
+                }
+            });
+            self.deco_edit_at(i, |n| crate::effects::save(&effects, n));
+            let id = self.deco.live[i].id;
+            for gone in before.iter().filter(|g| !effects.iter().any(|x| x.id == **g)) {
+                if let Some(event) = self.effect_removal_event(id, gone) {
+                    let _ = self.send(event);
+                }
+            }
+        } else if counts {
+            self.deco_edit_at(i, |n| {
+                if let Nbt::Compound(fields) = n
+                    && let Some((_, Nbt::List(effects))) = fields.iter_mut().find(|(k, _)| k == "active_effects")
+                {
+                    effects.iter_mut().for_each(saved_effect_tick_down);
+                }
+            });
+        }
     }
 }

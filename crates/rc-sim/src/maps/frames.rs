@@ -136,7 +136,11 @@ impl Server {
         if self.deco.frame_maps_due_tick == Some(self.tick) {
             return;
         }
-        self.deco.frame_maps_due = self.frames_with_maps_due();
+        // The list is refilled in place: its capacity is kept from one world tick to the next.
+        let mut due = std::mem::take(&mut self.deco.frame_maps_due);
+        due.clear();
+        self.frames_with_maps_due(&mut due);
+        self.deco.frame_maps_due = due;
         self.deco.frame_maps_due_tick = Some(self.tick);
     }
 
@@ -156,8 +160,14 @@ impl Server {
 
     /// One frame's map carried by the current player, like the game: the player's own marker
     /// goes unless it holds that map, the frame's marker and entry are kept, the stack's static
-    /// markers added, then the map's changes sent.
+    /// markers added, then the map's changes sent. A frame killed or emptied since the list was
+    /// drawn up this tick (a command of another world ran in between) leaves no marker or entry
+    /// behind: the game showed the map before that, then forgot the frame.
     fn map_in_frame(&mut self, framed: &FramedMap) {
+        let still_there = self.deco_nbt(framed.frame.entity_id).is_some_and(|e| {
+            let held = e.get("Item").and_then(|i| i.get("components")).and_then(|c| c.get("minecraft:map_id"));
+            held.and_then(Nbt::as_i64) == Some(i64::from(framed.map))
+        });
         let carries = self.slots.iter().flatten().any(|s| {
             is_map_item(&s.id) && component(s, "minecraft:map_id").and_then(Nbt::as_i64) == Some(i64::from(framed.map))
         });
@@ -167,7 +177,7 @@ impl Server {
         if !carries {
             m.remove_deco(&name);
         }
-        if m.tracking {
+        if still_there && m.tracking {
             m.frame_seen(framed.frame, time);
         }
         m.add_static_decorations(&framed.stack, Some(time));
@@ -179,6 +189,9 @@ impl Server {
         if !is_map_item(&item.id) {
             return;
         }
+        // A player of this world not yet shown the maps due this tick (a LAN guest, later in the
+        // tick) must not read the old one and mark the frame again.
+        self.deco.frame_maps_due.retain(|f| f.frame.entity_id != entity_id);
         let Some(id) = component(item, "minecraft:map_id").and_then(Nbt::as_i64) else { return };
         if let Some(m) = self.map_get(id as i32) {
             m.left_frame(frame_pos, entity_id);

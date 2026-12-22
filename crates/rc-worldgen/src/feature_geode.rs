@@ -28,6 +28,10 @@ pub fn parse(j: &Json, c: &mut ParseCtx) -> Result<Geode, Error> {
     for s in blocks.get("inner_placements").and_then(Json::as_array).ok_or_else(|| bad("inner_placements"))? {
         inner_placements.push(b.parse_state(s)?);
     }
+    // The game refuses an empty list when loading (the crystal draw would have no bound).
+    if inner_placements.is_empty() {
+        return Err(bad("inner_placements: empty list"));
+    }
     Ok(Geode {
         filling: prov("filling_provider", c)?,
         inner: prov("inner_layer_provider", c)?,
@@ -127,7 +131,9 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
     let mut crystals: Vec<[i32; 3]> = Vec::new();
     let air = b.default_state(b.k.air);
     // Noise bound: a cell whose noise-free sum stays under the crust even with maximal noise
-    // is outside the geode (no draw takes place there); we then avoid evaluating the noise.
+    // is outside the geode (no draw takes place there); we then avoid evaluating the noise
+    // (`RUSTCRAFT_OPT_GEODE_CELLSKIP`; at 0 the noise is evaluated for every cell, as the game does).
+    let cellskip = rc_data::opt_switch!("RUSTCRAFT_OPT_GEODE_CELLSKIP");
     let range = noise.range();
     let bound = f64::from(range.min.abs().max(range.max.abs())) * g.noise_multiplier.abs() * points.len() as f64 + 1e-9;
     // 1/√ terms of the first pass kept for the second (`RUSTCRAFT_OPT_GEODE_REUSE`); row
@@ -162,7 +168,7 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
                     }
                     raw += t;
                 }
-                if raw + bound < outer_crust {
+                if cellskip && raw + bound < outer_crust {
                     continue;
                 }
                 let off = f64::from(noise.get(f64::from(x), f64::from(y), f64::from(z))) * g.noise_multiplier;
@@ -231,4 +237,46 @@ pub fn place(cx: &mut Ctx, g: &Geode, rng: &mut DecoRng, o: [i32; 3]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::decor_blocks::Blocks;
+    use crate::decor_data::DecorData;
+    use crate::decor_pred::ParseCtx;
+
+    /// An empty crystal list is refused at loading, as in the game (it used to load, then panic
+    /// on the crystal draw of the first geode). Game data absent: skipped.
+    #[test]
+    fn empty_inner_placements_are_refused() {
+        let Some(jar) = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        ) else {
+            return;
+        };
+        let Some(v) = rc_testdata::version_data() else { return };
+        let data = DecorData::from_jar(&jar).expect("decoration data");
+        let b = Blocks::new(&v, &data).expect("blocks");
+        let biome_index = Default::default();
+        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
+        let geode = |crystals: &str| {
+            let text = format!(
+                r##"{{"blocks": {{"filling_provider": {{"id": "minecraft:air"}},
+                    "inner_layer_provider": {{"id": "minecraft:amethyst_block"}},
+                    "alternate_inner_layer_provider": {{"id": "minecraft:budding_amethyst"}},
+                    "middle_layer_provider": {{"id": "minecraft:calcite"}},
+                    "outer_layer_provider": {{"id": "minecraft:smooth_basalt"}},
+                    "inner_placements": {crystals},
+                    "cannot_replace": "#minecraft:features_cannot_replace",
+                    "invalid_blocks": "#minecraft:geode_invalid_blocks"}},
+                  "layers": {{}}, "crack": {{}}, "invalid_blocks_threshold": 1}}"##
+            );
+            crate::json::parse(&text).expect("json")
+        };
+        let err = super::parse(&geode("[]"), &mut c).expect_err("empty crystal list");
+        assert!(err.to_string().contains("empty list"), "{err}");
+        let g = super::parse(&geode(r#"["minecraft:amethyst_cluster"]"#), &mut c).expect("one crystal");
+        assert_eq!(g.inner_placements.len(), 1);
+    }
 }

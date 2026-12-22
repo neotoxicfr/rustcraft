@@ -381,17 +381,16 @@ impl crate::App {
     /// with the box ticked, otherwise erased), then acceptance or disconnection.
     pub(crate) fn conduct_answer(&mut self, text: &str, accepted: bool, remember: bool) {
         if let Some((name, ip)) = self.menus.world.server.clone() {
-            let dir = crate::servers::game_dir();
-            let mut list = crate::servers::ServerList::load(&dir);
-            if let Some(e) =
-                list.visible.iter_mut().chain(list.hidden.iter_mut()).find(|e| e.name == name && e.ip == ip)
-            {
+            let written = crate::servers::ServerList::edit(&crate::servers::game_dir(), |list| {
+                let mut entries = list.visible.iter_mut().chain(list.hidden.iter_mut());
+                let Some(e) = entries.find(|e| e.name == name && e.ip == ip) else { return false };
                 e.accepted_code_of_conduct =
                     if accepted && remember { crate::servers::java_string_hash(text) } else { 0 };
                 eprintln!("code of conduct: accepted {accepted}, remembered {}", e.accepted_code_of_conduct != 0);
-                if let Err(e) = list.save(&dir) {
-                    eprintln!("servers.dat: {e}");
-                }
+                true
+            });
+            if let Err(e) = written {
+                eprintln!("servers.dat: {e}");
             }
         }
         if accepted {

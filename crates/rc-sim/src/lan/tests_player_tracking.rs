@@ -120,10 +120,17 @@ fn a_dead_player_leaves_and_comes_back_as_a_new_entity() {
     let told = guest_told(&t, &g, host);
     assert_eq!(last_value(&told, 9), Some(Meta::Float(0.0)), "health of zero: {told:?}");
     assert!(!told.contains(&Told::Removed), "the body stays during the death animation");
-    for _ in 0..19 {
+    // Read every tick: the body stays through tick 19 of the animation and goes at tick 20, not
+    // earlier (a removal read back only at the end would hide a removal sent at tick 2).
+    for _ in 0..18 {
         t.s.vitals_tick();
         t.s.lan_tick();
+        let told = guest_told(&t, &g, host);
+        let tick = t.s.life.vit.death_time;
+        assert!(!told.contains(&Told::Removed), "removed at death tick {tick}: {told:?}");
     }
+    t.s.vitals_tick();
+    t.s.lan_tick();
     assert_eq!(t.s.life.vit.death_time, 20);
     let told = guest_told(&t, &g, host);
     assert_eq!(told.last(), Some(&Told::Removed), "removed with the puff: {told:?}");
@@ -181,7 +188,24 @@ fn a_respawned_player_is_told_its_model_and_kept_score_again() {
     t.s.perform_respawn();
     t.s.loaded = true;
     t.s.vitals_tick();
-    let told = super::tests_g3f05::host_told(&t, host);
+    // In stream order: the client starts the new entity from its defaults at the respawn packet,
+    // so only values sent after it count.
+    let events = drain(&t);
+    let respawn = events.iter().position(|e| matches!(e, Event::Respawn { .. })).expect("the respawn packet");
+    let data_of = |events: &[Event]| -> Vec<Told> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Entity(EntityEvent::Data { id, values }) if *id == host => Some(Told::Data(values.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    let (before, told) = (data_of(&events[..respawn]), data_of(&events[respawn + 1..]));
+    assert!(
+        [15, 16, 18].iter().all(|i| last_value(&before, *i).is_none()),
+        "values the respawn would reset: {before:?}"
+    );
     let model = [(15, Meta::Variant(0, 42)), (16, Meta::Byte(0x3f))];
     assert!(data_packets(&told).iter().any(|values| model.iter().all(|v| values.contains(v))), "model: {told:?}");
     assert_eq!(last_value(&told, 18), Some(Meta::Int(7)), "kept score: {told:?}");
@@ -247,6 +271,7 @@ fn a_low_ceiling_forces_a_crouch_then_a_crawl() {
     assert_eq!(last_value(&guest_told(&t, &g, host), 6), Some(Meta::Pose(3)));
     // A spectator is never forced.
     t.s.game_mode = 3;
+    t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Standing);
     t.s.game_mode = 0;
     // Open air again: standing.
@@ -569,8 +594,8 @@ fn a_removed_host_leaves_the_guests_world_as_it_was() {
     let stone = t.s.default_state("minecraft:stone");
     t.s.set_block([5, FLOOR + 2, 5], stone, 3);
     server_tick(&mut t);
-    let block_update = ids(&t).block_update;
-    assert!(guest_packets(&g).iter().any(|p| id_of(p) == block_update), "the block change reaches the guest");
+    let updates = block_updates(&t, &guest_packets(&g));
+    assert!(updates.contains(&([5, FLOOR + 2, 5], stone)), "the stone reaches the guest: {updates:?}");
 
     // The respawned host's client alone is told the items and orbs again: the guest still sees them.
     t.s.perform_respawn();
@@ -608,8 +633,21 @@ fn a_guest_joining_while_the_host_is_removed_sees_the_world_move() {
     let stone = t.s.default_state("minecraft:stone");
     t.s.set_block([2, FLOOR + 2, 4], stone, 3);
     server_tick(&mut t);
-    let block_update = ids(&t).block_update;
-    assert!(guest_packets(&g).iter().any(|p| id_of(p) == block_update), "the block change reaches the guest");
+    let updates = block_updates(&t, &guest_packets(&g));
+    assert!(updates.contains(&([2, FLOOR + 2, 4], stone)), "the stone reaches the guest: {updates:?}");
+}
+
+/// Cell and state of every single-block update among packets `ps`, read back by the client's decoder.
+fn block_updates(t: &T, ps: &[Vec<u8>]) -> Vec<([i32; 3], u32)> {
+    let id = ids(t).block_update;
+    ps.iter()
+        .filter(|p| id_of(p) == id)
+        .map(|p| {
+            let (pos, state) = rc_proto_v777::play::read_block_update(&mut rc_proto::Reader::new(body(p)))
+                .expect("block update read back");
+            ([pos.x, pos.y, pos.z], state)
+        })
+        .collect()
 }
 
 /// What a client was told about where an entity is.

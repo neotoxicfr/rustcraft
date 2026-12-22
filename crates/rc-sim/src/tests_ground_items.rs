@@ -178,9 +178,16 @@ fn entity_chunks_saved_from_lent_compounds() {
     assert_eq!(lent, cloned, "same entity chunks");
     let kept: usize = p.s.entities.values().map(Vec::len).sum();
     assert!(kept >= 25, "kept entities to lend: {kept}");
-    let bytes = |name: &str| lent.iter().filter(|c| c.2.windows(name.len()).any(|w| w == name.as_bytes())).count();
-    assert!(bytes("minecraft:item_frame") > 0 && bytes("minecraft:item") > 0, "saved with items and frames");
-    assert_eq!(bytes("minecraft:leash_knot"), 0, "lead knot never saved");
+    // Chunks holding the string `name`, with its NBT length before it: `minecraft:item` alone is
+    // also the start of `minecraft:item_frame`.
+    let chunks_with = |name: &str| {
+        let string = [&(name.len() as u16).to_be_bytes()[..], name.as_bytes()].concat();
+        lent.iter().filter(|c| c.2.windows(string.len()).any(|w| w == string)).count()
+    };
+    for saved in ["minecraft:item", "minecraft:experience_orb", "minecraft:item_frame", "minecraft:armor_stand"] {
+        assert!(chunks_with(saved) > 0, "no {saved} in the save");
+    }
+    assert_eq!(chunks_with("minecraft:leash_knot"), 0, "lead knot never saved");
     assert!(before.contains("leash_knot"), "lead knot kept in its list");
     finish(p, dir);
 }
@@ -189,10 +196,11 @@ fn entity_chunks_saved_from_lent_compounds() {
 /// may not grow unnoticed (a list of items is moved by every removal in it).
 #[test]
 fn ground_item_and_orb_sizes() {
+    // +8 each: the tracker keeps one more fingerprint, the oxygen bonus of a living entity.
     let sizes = [
-        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 368),
-        ("orb", std::mem::size_of::<crate::drops::Orb>(), 288),
-        ("tracker", std::mem::size_of::<crate::mobs::track::Tracker>(), 184),
+        ("item", std::mem::size_of::<crate::drops::ItemEnt>(), 376),
+        ("orb", std::mem::size_of::<crate::drops::Orb>(), 296),
+        ("tracker", std::mem::size_of::<crate::mobs::track::Tracker>(), 192),
     ];
     for (name, size, bound) in sizes {
         assert!(size <= bound, "{name}: {size} bytes, more than {bound}");

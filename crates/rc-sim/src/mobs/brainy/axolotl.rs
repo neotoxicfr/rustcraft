@@ -80,7 +80,9 @@ pub fn brain(rng: &mut JRand) -> Brain {
 }
 
 /// Never left "play dead" through this choice; 2,400-tick hunt
-/// cooldown on leaving combat.
+/// cooldown on leaving combat. Like the game, an axolotl hit during its courtship stays in
+/// "play dead" once the courtship erased the countdown: only the end of a countdown leaves that
+/// activity, so the next time it plays dead frees it (or a reload, the activity is not saved).
 pub fn update_activity(b: &mut Brain) {
     let old = b.act;
     if old != Act::PlayDead {
@@ -164,26 +166,30 @@ pub fn handle_air(s: &mut Server, m: &mut Mob, before: i32) {
     }
 }
 
-/// End of combat: target killed by a player within 20 blocks → support effects.
+/// End of combat: target killed by a player within 20 blocks → support effects for that player
+/// (on the local network, the one the target was bound to by the hit).
 pub fn on_stop_attacking(s: &mut Server, m: &Mob, target: Ent) {
     let Ent::Mob(id) = target else { return };
     let Some(o) = s.mob_ref(id) else { return };
     if o.health > 0.0 && !o.dead {
         return;
     }
-    // The target's last hit, while the game still remembers it (40 ticks), dealt by the player.
+    // The target's last hit, while the game still remembers it (40 ticks), dealt by a player.
     if o.recent_hit(s.time).and_then(|h| h.by) != Some(Ent::Player) {
         return;
     }
+    let killer = o.bound_player().unwrap_or(s.player_id);
+    let Some(seat) = s.seat_of_player_here(killer) else { return };
     let bb = m.bbox();
     let area = rc_physics::Aabb { min: bb.min.map(|v| v - 20.0), max: bb.max.map(|v| v + 20.0) };
-    if s.player_aabb().intersects(&area) {
-        supporting_effects(s, m);
+    if s.seats_of_players_touching(&area).contains(&seat) {
+        s.as_player(seat, |sv| supporting_effects(sv, m));
     }
 }
 
-/// Regeneration I (100 + remaining duration, 2,400 at most) if it is missing or ends in under
-/// 2,399 ticks, given by the axolotl (trigger source); mining fatigue removed.
+/// For the installed player: Regeneration I (100 + remaining duration, 2,400 at most) if it is
+/// missing or ends in under 2,399 ticks, given by the axolotl (trigger source); mining fatigue
+/// removed.
 fn supporting_effects(s: &mut Server, m: &Mob) {
     let cur = s.fx().get("minecraft:regeneration").map(|e| e.dur);
     let ends_soon = cur.is_none_or(|d| d != -1 && d <= 2399);

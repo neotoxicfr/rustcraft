@@ -504,7 +504,8 @@ fn draw_image(
             }
         }
         let mut slot = 1;
-        let mut placed: Vec<(i32, i32, usize, bool)> = Vec::new();
+        // At most 3 rows of 4 cells: no allocation per frame.
+        let (mut placed, mut count) = ([(0, 0, 0, false); 12], 0);
         for row in 1..=grid {
             for col in 1..=4 {
                 let (dx, dy) = (x0 - col * 24, y0 - row * 24);
@@ -518,13 +519,15 @@ fn draw_image(
                     let back =
                         if hl { "container/bundle/slot_highlight_back" } else { "container/bundle/slot_background" };
                     gui.sprite(back, f(dx), f(dy), 24.0, 24.0, 0xffff_ffff);
-                    placed.push((dx, dy, k, hl));
+                    placed[count] = (dx, dy, k, hl);
+                    count += 1;
                     slot += 1;
                 }
             }
         }
+        let placed = &placed[..count];
         gui.stratum(Blend::Premultiplied);
-        for &(dx, dy, k, _) in &placed {
+        for &(dx, dy, k, _) in placed {
             if let Some(c) = &cache[k]
                 && !c.layers.is_empty()
             {
@@ -532,7 +535,7 @@ fn draw_image(
             }
         }
         gui.stratum(Blend::Normal);
-        for &(dx, dy, k, hl) in &placed {
+        for &(dx, dy, k, hl) in placed {
             if let Some(c) = &cache[k] {
                 decorate(gui, queue, c, f(dx + 4), f(dy + 4), (c.stack.count, false));
             }

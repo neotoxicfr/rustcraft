@@ -295,13 +295,19 @@ impl Server {
     /// Instant healing or damage: inverted for the undead.
     pub(crate) fn mob_instant(&mut self, m: &mut Mob, harm: bool, amp: i32, scale: f64) {
         if harm == m.kind.undead() {
-            let n = (scale * f64::from(4i32 << amp.min(30)) + 0.5) as i32;
+            let n = (scale * f64::from(instant_base(4, amp)) + 0.5) as i32;
             mob_heal(m, n.max(0) as f32);
         } else {
-            let n = (scale * f64::from(6i32 << amp.min(30)) + 0.5) as i32;
+            let n = (scale * f64::from(instant_base(6, amp)) + 0.5) as i32;
             self.mob_hurt(m, "minecraft:magic", n as f32, None, None);
         }
     }
+}
+
+/// `base << amp` on 32 bits like the game: the shift count keeps its 5 low bits, so an amplifier
+/// of 32 or more wraps around (and a negative one never panics) and bits shifted out are lost.
+fn instant_base(base: i32, amp: i32) -> i32 {
+    base.wrapping_shl(amp as u32)
 }
 
 // ---------- Effects of 1.21: hooks at removal (death) and on injury ----------
@@ -531,5 +537,28 @@ impl Server {
 fn mob_heal(m: &mut Mob, amount: f32) {
     if m.health > 0.0 {
         m.health = (m.health + amount).clamp(0.0, m.max_health());
+    }
+}
+
+#[cfg(test)]
+mod instant_base_tests {
+    use super::instant_base;
+
+    /// The amount of an instant effect shifts by the amplifier on 32 bits, count taken modulo 32.
+    /// Before, the count was capped at 30: amplifier 31 gave 6 << 30 (a huge negative) instead of
+    /// 0, amplifier 32 gave 0 instead of the base itself, and a negative amplifier shifted by a
+    /// negative count.
+    #[test]
+    fn instant_amount_shifts_modulo_32() {
+        assert_eq!(instant_base(4, 0), 4);
+        assert_eq!(instant_base(6, 3), 48);
+        assert_eq!(instant_base(6, 30), i32::MIN);
+        assert_eq!(instant_base(6, 31), 0);
+        assert_eq!(instant_base(4, 31), 0);
+        assert_eq!(instant_base(4, 32), 4);
+        assert_eq!(instant_base(6, 33), 12);
+        assert_eq!(instant_base(4, 255), 0);
+        assert_eq!(instant_base(6, -1), 0);
+        assert_eq!(instant_base(6, -2), i32::MIN);
     }
 }

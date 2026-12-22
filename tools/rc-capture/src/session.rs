@@ -18,31 +18,35 @@ pub struct Shared {
     pub phase: Phase,
     /// Threshold received from the server; `None` while compression is not enabled.
     pub threshold: Option<i32>,
-    /// Count and decompressed bytes per packet.
+    /// Count and decompressed bytes per packet; the ids missing from the catalog share one
+    /// entry per phase and direction (`UNKNOWN_ID`), so a peer cannot grow it id after id.
     stats: HashMap<(Phase, Dir, i32), (u64, u64)>,
     out: Option<BufWriter<File>>,
+    /// First write error of the recording: the file stops there, the counters do not.
+    capture_error: Option<String>,
     start: Instant,
     pub protocol: Option<i32>,
 }
 
+/// Statistics key of the ids the catalog does not know (the capture keeps their real ids).
+const UNKNOWN_ID: i32 = -1;
+
 pub type Session = Arc<Mutex<Shared>>;
 
 pub fn new_session(out: Option<File>) -> Session {
-    let mut out = out.map(BufWriter::new);
-    if let Some(w) = &mut out {
-        // A write error stops the recording, not the connection.
-        if w.write_all(MAGIC).is_err() {
-            out = None;
-        }
-    }
-    Arc::new(Mutex::new(Shared {
+    let mut s = Shared {
         phase: Phase::Handshake,
         threshold: None,
         stats: HashMap::new(),
-        out,
+        out: out.map(BufWriter::new),
+        capture_error: None,
         start: Instant::now(),
         protocol: None,
-    }))
+    };
+    if let Some(Err(e)) = s.out.as_mut().map(|w| w.write_all(MAGIC)) {
+        s.stop_recording(&e);
+    }
+    Arc::new(Mutex::new(s))
 }
 
 fn phase_code(p: Phase) -> u8 {
@@ -63,7 +67,8 @@ impl Shared {
         let mut r = Reader::new(packet);
         let id = VarInt::decode(&mut r).map_err(|e| e.to_string())?.0;
         let phase = self.phase;
-        let entry = self.stats.entry((phase, dir, id)).or_default();
+        let name = catalog.name(phase, dir, id);
+        let entry = self.stats.entry((phase, dir, if name.is_some() { id } else { UNKNOWN_ID })).or_default();
         entry.0 += 1;
         entry.1 += packet.len() as u64;
 
@@ -74,13 +79,13 @@ impl Shared {
             rec.push(phase_code(phase));
             write_varint(&mut rec, packet.len() as i32);
             rec.extend_from_slice(packet);
-            if w.write_all(&rec).is_err() {
-                self.out = None;
+            if let Err(e) = w.write_all(&rec) {
+                self.stop_recording(&e);
             }
         }
 
         if verbose {
-            let name = catalog.name(phase, dir, id).unwrap_or("?");
+            let name = name.unwrap_or("?");
             eprintln!(
                 "{:>10.3} ms {} {:<13} 0x{id:02x} {name} ({} B)",
                 self.start.elapsed().as_secs_f64() * 1e3,
@@ -120,9 +125,19 @@ impl Shared {
         Ok(())
     }
 
-    pub fn flush(&mut self) {
-        if let Some(w) = &mut self.out {
-            let _ = w.flush();
+    /// Writes out and closes the capture file; nothing is recorded afterwards.
+    pub fn finish(&mut self) {
+        if let Some(Err(e)) = self.out.take().map(|mut w| w.flush()) {
+            self.stop_recording(&e);
+        }
+    }
+
+    /// A write error stops the recording, not the connection; it is told once, then in the report.
+    fn stop_recording(&mut self, e: &std::io::Error) {
+        self.out = None;
+        if self.capture_error.is_none() {
+            eprintln!("capture: write failed ({e}), recording stopped, relay kept");
+            self.capture_error = Some(e.to_string());
         }
     }
 
@@ -137,6 +152,9 @@ impl Shared {
             self.start.elapsed().as_secs_f64(),
             self.protocol.map_or_else(|| "?".into(), |p| p.to_string()),
         );
+        if let Some(e) = &self.capture_error {
+            s += &format!("  capture INCOMPLETE: the file stops at a write error ({e}), these counts go further\n");
+        }
         for ((phase, dir, id), (count, bytes)) in rows.iter().take(25) {
             let name = catalog.name(*phase, *dir, *id).unwrap_or("?");
             s += &format!(
@@ -148,5 +166,54 @@ impl Shared {
             );
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packet(id: i32, body_len: usize) -> Vec<u8> {
+        let mut p = Vec::new();
+        write_varint(&mut p, id);
+        p.resize(p.len() + body_len, 0);
+        p
+    }
+
+    #[test]
+    fn unknown_ids_share_one_counter_per_phase_and_direction() {
+        let catalog = Catalog::for_tests();
+        let session = new_session(None);
+        let mut s = session.lock().unwrap();
+        s.phase = Phase::Play;
+        for id in 100..300 {
+            s.on_packet(&catalog, Dir::ToClient, &packet(id, 1), false).unwrap();
+        }
+        // A known id (no transition effect in this direction) keeps its own counter.
+        s.on_packet(&catalog, Dir::ToClient, &packet(3, 0), false).unwrap();
+        assert_eq!(s.stats.len(), 2);
+        assert_eq!(s.stats[&(Phase::Play, Dir::ToClient, UNKNOWN_ID)].0, 200);
+        assert_eq!(s.stats[&(Phase::Play, Dir::ToClient, 3)], (1, 1));
+    }
+
+    #[test]
+    fn a_failed_write_marks_the_capture_incomplete() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-capture-write-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("read-only.rccap");
+        std::fs::write(&path, b"").unwrap();
+        let catalog = Catalog::for_tests();
+        // A handle opened for reading only: every write reaching the file fails.
+        for body in [10, 100_000] {
+            let session = new_session(Some(File::open(&path).unwrap()));
+            let mut s = session.lock().unwrap();
+            s.phase = Phase::Play;
+            // The big packet does not fit the buffer and fails here; the small one at the end.
+            s.on_packet(&catalog, Dir::ToClient, &packet(3, body), false).unwrap();
+            s.finish();
+            let report = s.report(&catalog);
+            assert!(report.contains("capture INCOMPLETE"), "body {body}: {report}");
+            assert!(report.starts_with("1 packets"), "the relay counts every packet: {report}");
+        }
     }
 }

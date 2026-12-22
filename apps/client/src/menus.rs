@@ -786,10 +786,16 @@ struct Screen {
     pending: Vec<(&'static str, Val, Instant)>,
     /// Key awaiting reassignment (index into `KEYS`).
     waiting: Option<usize>,
-    /// Languages displayed (indices into the full list).
-    shown: Vec<usize>,
+    /// Codes of the languages displayed, in the order of the list.
+    shown: Vec<String>,
     /// Maximum interface scale (cyclic scale button).
     max_scale: u32,
+    /// Language screen: code highlighted in the list, kept over rebuilds (resize, return from a
+    /// sub-screen). Outer `None`: nothing chosen yet, the saved language is highlighted.
+    lang_pick: Option<Option<String>>,
+    /// Warning line under the title or above the buttons, with the translation table (its
+    /// `generation`) it was built from: rebuilt only when the language changes.
+    warning: Option<(u64, Vec<StyledChar>)>,
 }
 
 /// Available language: code, name, region.
@@ -839,6 +845,16 @@ fn declared_languages(pack_mcmeta: &[u8]) -> Vec<Language> {
     section.iter().map(entry).collect::<Option<Vec<_>>>().unwrap_or_default()
 }
 
+impl Screen {
+    /// Code of the language chosen in the list (language screen only).
+    fn chosen_language(&self) -> Option<&String> {
+        self.panel.list.as_ref().and_then(|l| l.selected).and_then(|i| self.shown.get(i))
+    }
+}
+
+/// `Screen::size` of a screen to lay out again as after a resize: no interface has this size.
+const OUTDATED: (i32, i32) = (i32::MAX, i32::MAX);
+
 /// Stack of the open menu screens.
 #[derive(Default)]
 pub struct Menus {
@@ -859,6 +875,17 @@ pub struct Menus {
 impl Menus {
     pub fn new(languages: Vec<Language>) -> Menus {
         Menus { languages, ..Default::default() }
+    }
+
+    /// Resources replaced (texts, fonts, `languages`): the screen on top is laid out again as after
+    /// a resize; those below are built again when it closes.
+    pub fn resources_replaced(&mut self, languages: Vec<Language>) {
+        self.languages = languages;
+        if let Some(top) = self.stack.last_mut()
+            && top.size.0 >= 0
+        {
+            top.size = OUTDATED;
+        }
     }
 
     /// Game state seen by the world options; a change rebuilds the top screen.
@@ -918,10 +945,12 @@ impl Menus {
             waiting: None,
             shown: Vec::new(),
             max_scale: 1,
+            lang_pick: None,
+            warning: None,
         });
     }
 
-    /// Layout if the size changed; focus and scroll kept.
+    /// Layout if the size or the resources changed; focus, scroll and chosen language kept.
     fn layout(&mut self, gui: &Gui, o: &Options) {
         let size = (gui.width as i32, gui.height as i32);
         let langs = &self.languages;
@@ -938,6 +967,9 @@ impl Menus {
             Kind::Field(t) => Some(t.value()),
             _ => None,
         });
+        if s.id == Id::Language && s.panel.list.is_some() {
+            s.lang_pick = Some(s.chosen_language().cloned());
+        }
         s.size = size;
         s.max_scale = crate::gui::auto_scale(gui.width as u32 * gui.scale, gui.height as u32 * gui.scale);
         s.title = chars(&tr(&gui.lang, s.id.title(), &[]));
@@ -972,12 +1004,11 @@ impl Menus {
         match s.id {
             Id::Pause => out.push(Action::Resume),
             Id::Language => {
-                if let Some(sel) = s.panel.list.as_ref().and_then(|l| l.selected).and_then(|i| s.shown.get(i))
-                    && let Some(l) = self.languages.get(*sel)
-                    && l.code != o.s("lang")
+                if let Some(code) = s.chosen_language()
+                    && code != o.s("lang")
                 {
-                    o.set("lang", Val::S(l.code.clone()));
-                    out.push(Action::Language(l.code.clone()));
+                    o.set("lang", Val::S(code.clone()));
+                    out.push(Action::Language(code.clone()));
                 }
                 out.push(Action::Save);
             }
@@ -1064,7 +1095,13 @@ impl Menus {
                     self.world.url = ACCESSIBILITY_URL.to_owned();
                     next = Some(Next::Open(Id::Confirm(Confirm::Link), top.panel.keyboard));
                 }
-                (Id::Language, Event::Edit(SEARCH)) => top.size = (-2, -2),
+                (Id::Language, Event::Edit(SEARCH)) => {
+                    // The filter replaces the entries: nothing is highlighted any more.
+                    if let Some(l) = &mut top.panel.list {
+                        l.selected = None;
+                    }
+                    top.size = (-2, -2);
+                }
                 (Id::Language, Event::Activate(_)) => next = Some(Next::Pop),
                 (_, e) => {
                     let Some(opt) = event_opt(top, &e) else { continue };
@@ -1311,31 +1348,31 @@ impl Menus {
             _ => 12,
         };
         widgets::centered(gui, q, &s.title, w / 2, title_y, 0xffff_ffff);
-        if restart {
-            let warn = chars(&tr(&gui.lang, "options.restartRequired", &[]));
-            widgets::centered(gui, q, &warn, w / 2, title_y + 11, 0xffdf_5050);
-        }
-        if s.id == Id::Language {
-            let warn = chars(&tr(&gui.lang, "options.languageAccuracyWarning", &[]));
-            widgets::centered(gui, q, &warn, w / 2, h - 45, 0xffba_baba);
+        let warning = if restart {
+            Some(("options.restartRequired", title_y + 11, 0xffdf_5050))
+        } else if s.id == Id::Language {
+            Some(("options.languageAccuracyWarning", h - 45, 0xffba_baba))
+        } else {
+            None
+        };
+        if let Some((key, y, color)) = warning {
+            let generation = gui.lang.generation;
+            if s.warning.as_ref().is_none_or(|(g, _)| *g != generation) {
+                s.warning = Some((generation, chars(&tr(&gui.lang, key, &[]))));
+            }
+            if let Some((_, text)) = &s.warning {
+                widgets::centered(gui, q, text, w / 2, y, color);
+            }
         }
         // Conflicting keys: yellow bar to the left of the button (§ 3.10).
         if s.id == Id::Keybinds
             && let Some(l) = &s.panel.list
         {
             let clip = [l.x as f32, l.y as f32, (l.x + l.w) as f32, (l.y + l.h) as f32];
-            let bars: Vec<(i32, i32)> = s
-                .panel
-                .widgets
-                .iter()
-                .filter(|wd| (BIND..RESET).contains(&wd.id) && !wd.tooltip.is_empty())
-                .map(|wd| {
-                    let (x, y, _, hh) = s.panel.rect(wd);
-                    (x - 6, y + hh / 2)
-                })
-                .collect();
             gui.set_clip(Some(clip));
-            for (x, mid) in bars {
+            for wd in s.panel.widgets.iter().filter(|wd| (BIND..RESET).contains(&wd.id) && !wd.tooltip.is_empty()) {
+                let (x, y, _, hh) = s.panel.rect(wd);
+                let (x, mid) = (x - 6, y + hh / 2);
                 gui.fill(x as f32, (mid - 9) as f32, (x + 3) as f32, (mid + 9) as f32, 0xffff_ff00);
             }
             gui.set_clip(None);
@@ -1410,6 +1447,18 @@ fn cycle(o: &mut Options, opt: &Opt, dir: i32, max_scale: u32) {
     }
 }
 
+/// Row of the language list to highlight: the code held over earlier builds (`pick`, `Some(None)`
+/// meaning none), else the saved language `saved`; also the saved one when the code held is no
+/// longer a language (gone with its pack).
+fn language_row(shown: &[String], langs: &[Language], pick: Option<&Option<String>>, saved: &str) -> Option<usize> {
+    let code = match pick {
+        Some(None) => return None,
+        Some(Some(code)) if langs.iter().any(|l| l.code == *code) => code,
+        _ => saved,
+    };
+    shown.iter().position(|c| c == code)
+}
+
 /// Assignment; a "quality" setting switches the preset to Custom, the
 /// preset itself applies (§ 3.1, 3.5).
 fn set_quality(o: &mut Options, key: &str, v: Val) {
@@ -1428,7 +1477,13 @@ fn set_slider(s: &mut Screen, o: &mut Options, key: &'static str, v: Val, out: &
         s.pending.push((key, v, Instant::now()));
     } else {
         let before = o.f(key);
+        let deferred_before: Vec<i32> = s.pending.iter().map(|p| o.i(p.0)).collect();
         set_quality(o, key, v);
+        // Like the game's preset, which resets the slider of each option it moves: a deferred value
+        // whose option changed is dropped (it would come back after 600 ms and turn the preset into
+        // Custom). Options left as they were keep theirs.
+        let mut old = deferred_before.into_iter();
+        s.pending.retain(|p| old.next() == Some(o.i(p.0)));
         out.push(Action::Changed);
         // Volume of a category changed: sound preview (played only outside the world).
         if let Some(c) = key.strip_prefix("soundCategory_").and_then(rc_audio::Category::from_name)
@@ -1794,21 +1849,20 @@ fn build(
             widgets.push(Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 17, 200, 15, Vec::new()));
             let mut l = List::new(0, 36, w, h - 36 - 53, 270, 18);
             let needle = search.to_lowercase();
-            s.shown = (0..langs.len())
-                .filter(|&i| {
-                    needle.is_empty()
-                        || langs[i].name.to_lowercase().contains(&needle)
-                        || langs[i].region.to_lowercase().contains(&needle)
-                })
-                .collect();
+            let found = langs.iter().filter(|lg| {
+                needle.is_empty()
+                    || lg.name.to_lowercase().contains(&needle)
+                    || lg.region.to_lowercase().contains(&needle)
+            });
+            s.shown.clear();
             let mut top = 0;
-            for &i in &s.shown {
-                let lg = &langs[i];
+            for lg in found {
                 l.entries.push(Entry { top, h: 18, label: chars(&format!("{} ({})", lg.name, lg.region)) });
+                s.shown.push(lg.code.clone());
                 top += 18;
             }
             l.content = top + 4;
-            l.selected = s.shown.iter().position(|&i| langs[i].code == o.s("lang"));
+            l.selected = language_row(&s.shown, langs, s.lang_pick.as_ref(), o.s("lang"));
             if let Some(sel) = l.selected {
                 // Current language centred when opened.
                 l.set_scroll(f64::from(2 + 18 * sel as i32 + 9 - l.h / 2));
@@ -1823,6 +1877,7 @@ fn build(
         id => {
             // Generic sub-screen (§ 3.3): list with row width 310, entries of 25.
             let mut l = List::new(0, 33, w, h - 66, 310, 25);
+            l.row_margin = Some((2, 3));
             let mut top = 0;
             let (x0, x1) = (w / 2 - 155, w / 2 + 5);
             let mut first = true;
@@ -1892,6 +1947,36 @@ mod tests {
         assert_eq!(pos_value("graphicsPreset", 0.5), Val::S("fabulous".into()));
         assert!((slider_pos("mouseWheelSensitivity", &o) - 2.0 / 3.0).abs() < 1e-9);
         assert_eq!(slider_pos("gamma", &o), 0.5);
+    }
+
+    /// Resources replaced under an open language screen: its title is that of the new texts, the
+    /// language chosen before stays chosen though the new list holds it elsewhere, and "Done" writes
+    /// it; before, the old texts stayed and the index picked another language of the new list.
+    #[test]
+    fn reloaded_resources_lay_the_language_screen_out_again() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let lang = |&c: &&str| Language { code: c.into(), name: c.into(), region: c.into(), bidirectional: false };
+        let langs = |codes: &[&str]| codes.iter().map(lang).collect::<Vec<_>>();
+        let mut o = Options::default();
+        let mut menus = Menus::new(langs(&["de_de", "en_us", "fr_fr"]));
+        menus.open(Id::Language, false);
+        menus.layout(&gui, &o);
+        let list = |m: &mut Menus| m.stack.last_mut().expect("screen").panel.list.take().expect("list");
+        let mut l = list(&mut menus);
+        assert_eq!(l.selected, Some(1), "current language");
+        l.selected = Some(2);
+        menus.stack[0].panel.list = Some(l);
+        gui.lang = std::sync::Arc::new(rc_text::Lang::load(br#"{"options.language.title":"Langue"}"#, None, None));
+        menus.resources_replaced(langs(&["en_us", "fr_fr", "ja_jp"]));
+        menus.layout(&gui, &o);
+        assert!(menus.stack[0].title == chars("Langue"), "title of the new texts");
+        let mut actions = Vec::new();
+        menus.pop(&mut o, &mut actions);
+        assert_eq!(o.s("lang"), "fr_fr");
+        assert!(actions.iter().any(|a| matches!(a, Action::Language(code) if code == "fr_fr")));
     }
 
     /// Darkness pulsing: like the field-of-view effects, the slider position is the square root
@@ -2019,6 +2104,78 @@ mod tests {
         cycle(&mut o, &Opt::Bool(HIGH_CONTRAST, HIGH_CONTRAST_LABEL), 1, 3);
         assert!(o.b(HIGH_CONTRAST));
         assert_ne!(o.s("graphicsPreset"), "custom");
+    }
+
+    fn lang(code: &str) -> Language {
+        Language { code: code.into(), name: code.into(), region: String::new(), bidirectional: false }
+    }
+
+    /// A language picked but not confirmed survives a rebuild (resize, return from the font screen);
+    /// before any pick the saved language is the one highlighted; a filter that clears the pick
+    /// leaves nothing highlighted.
+    #[test]
+    fn language_pick_survives_rebuilds() {
+        let langs = [lang("de_de"), lang("en_us"), lang("fr_fr")];
+        let shown = ["de_de", "en_us", "fr_fr"].map(str::to_owned);
+        assert_eq!(language_row(&shown, &langs, None, "en_us"), Some(1));
+        // The player clicks fr_fr (row 2); the screen is rebuilt: the pick is read back, not "en_us".
+        let pick = Some(Some("fr_fr".to_owned()));
+        assert_eq!(language_row(&shown, &langs, pick.as_ref(), "en_us"), Some(2));
+        // Filtered list without the pick: nothing highlighted, and the saved language is not
+        // put back in its place.
+        assert_eq!(language_row(&shown[..2], &langs, pick.as_ref(), "en_us"), None);
+        assert_eq!(language_row(&shown, &langs, Some(&None), "en_us"), None);
+        // The pick's language left with its pack: the saved one.
+        assert_eq!(language_row(&shown[..2], &langs[..2], pick.as_ref(), "en_us"), Some(1));
+    }
+
+    /// A render distance chosen on the slider and not yet applied, then the preset slider: the
+    /// preset's distance wins and the old deferred value is dropped (it used to come back 600 ms
+    /// later and turn the preset into Custom). A deferred value for an option the preset does not
+    /// move stays.
+    #[test]
+    fn preset_cancels_deferred_values_it_replaces() {
+        let mut o = Options::default();
+        o.set("graphicsPreset", Val::S("fancy".into()));
+        o.apply_preset();
+        assert_eq!(o.i("renderDistance"), 16);
+        // The keys as the video screen shows them: all sliders.
+        let sliders: Vec<&'static str> = rows(Id::Video, &o)
+            .into_iter()
+            .flat_map(|r| match r {
+                Row::Big(a) => [Some(a), None],
+                Row::Pair(a, b) => [Some(a), b],
+                _ => [None, None],
+            })
+            .filter_map(|o| match o {
+                Some(Opt::Slider(key, _)) => Some(key),
+                _ => None,
+            })
+            .collect();
+        let key = |k: &str| *sliders.iter().find(|s| **s == k).expect("slider of the video screen");
+        let (preset, render, simulation) = (key("graphicsPreset"), key("renderDistance"), key("simulationDistance"));
+        let mut menus = Menus::default();
+        menus.open(Id::Video, false);
+        let s = menus.stack.last_mut().expect("video screen");
+        let mut out = Vec::new();
+
+        set_slider(s, &mut o, render, Val::I(24), &mut out);
+        set_slider(s, &mut o, simulation, Val::I(20), &mut out);
+        assert_eq!((s.pending.len(), o.i("renderDistance")), (2, 16), "both deferred");
+        // Handle dragged to the left end: fast.
+        set_slider(s, &mut o, preset, pos_value(preset, 0.0), &mut out);
+        apply_pending(s, &mut o, true);
+        assert_eq!((o.s("graphicsPreset"), o.i("renderDistance"), o.i("simulationDistance")), ("fast", 8, 6));
+
+        // Fancy -> fabulous keeps the simulation distance at 12: its deferred value stays, and
+        // applies on time; the render distance (16 -> 32) loses its own.
+        set_slider(s, &mut o, preset, Val::S("fancy".into()), &mut out);
+        set_slider(s, &mut o, simulation, Val::I(20), &mut out);
+        set_slider(s, &mut o, render, Val::I(24), &mut out);
+        set_slider(s, &mut o, preset, Val::S("fabulous".into()), &mut out);
+        assert_eq!(s.pending.iter().map(|p| p.0).collect::<Vec<_>>(), ["simulationDistance"]);
+        apply_pending(s, &mut o, true);
+        assert_eq!((o.s("graphicsPreset"), o.i("renderDistance"), o.i("simulationDistance")), ("custom", 32, 20));
     }
 
     #[test]

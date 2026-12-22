@@ -72,7 +72,15 @@ pub fn simple_block(cx: &mut Ctx, provider: &Provider, schedule_tick: bool, rng:
 pub fn block_column(cx: &mut Ctx, c: &BlockColumn, rng: &mut DecoRng, p: [i32; 3]) -> bool {
     let r = &mut *cx.r;
     let n = c.layers.len();
-    let mut heights = [0i32; 8];
+    // On the stack for up to 8 layers (the game's features have 1 or 2), any number accepted.
+    let mut few = [0i32; 8];
+    let mut many = Vec::new();
+    let heights: &mut [i32] = if n <= few.len() {
+        &mut few[..n]
+    } else {
+        many.resize(n, 0);
+        &mut many
+    };
     let mut total = 0;
     for (i, l) in c.layers.iter().enumerate() {
         heights[i] = l.height.sample(rng);
@@ -85,12 +93,11 @@ pub fn block_column(cx: &mut Ctx, c: &BlockColumn, rng: &mut DecoRng, p: [i32; 3
     for y in 0..total {
         if !c.allowed.test(r, next) {
             let mut remove = total - y;
-            let idx: Box<dyn Iterator<Item = usize>> =
-                if c.prioritize_tip { Box::new(0..n) } else { Box::new((0..n).rev()) };
-            for i in idx {
+            for i in 0..n {
                 if remove <= 0 {
                     break;
                 }
+                let i = if c.prioritize_tip { i } else { n - 1 - i };
                 let k = heights[i].min(remove);
                 remove -= k;
                 heights[i] -= k;
@@ -201,6 +208,14 @@ pub fn ore(cx: &mut Ctx, o: &Ore, rng: &mut DecoRng, p: [i32; 3]) -> bool {
     tested.clear();
     tested.resize(((sxz * sy * sxz) as usize).div_ceil(64) + 1, 0);
     let r = &mut *cx.r;
+    // Heights written to: those of the world and, around a converted chunk, of its band alone. A
+    // refused cell is skipped before its targets are tested, like the game: neither counted nor
+    // drawing anything.
+    let (mut y_first, mut y_last) = (r.min_y, r.max_y());
+    if let Some((bottom, top)) = r.write_band {
+        y_first = y_first.max(bottom);
+        y_last = y_last.min(top - 1);
+    }
     let mut placed = 0;
     for i in 0..n {
         let rad = data[i * 4 + 3];
@@ -227,15 +242,14 @@ pub fn ore(cx: &mut Ctx, o: &Ore, rng: &mut DecoRng, p: [i32; 3]) -> bool {
                     cols[(z - z_min) as usize] = r.column_chunk(x, z).map_or(255, |c| c as u8);
                 }
             }
-            for y in y_min..=y_max {
+            for y in y_min.max(y_first)..=y_max.min(y_last) {
                 let yd = (f64::from(y) + 0.5 - yy) / rad;
                 if xd * xd + yd * yd >= 1.0 {
                     continue;
                 }
                 for z in z_min..=z_max {
                     let zd = (f64::from(z) + 0.5 - zz) / rad;
-                    let inside = xd * xd + yd * yd + zd * zd < 1.0;
-                    if !inside || r.outside_height(y) {
+                    if xd * xd + yd * yd + zd * zd >= 1.0 {
                         continue;
                     }
                     let bit = (x - xs + (y - ys) * sxz + (z - zs) * sxz * sy) as usize;
@@ -323,7 +337,8 @@ pub fn disk(cx: &mut Ctx, c: &Disk, rng: &mut DecoRng, p: [i32; 3]) -> bool {
             if xd * xd + zd * zd > rad * rad {
                 continue;
             }
-            // The top of each run of placed blocks makes what it carries be marked.
+            // The top of each run of placed blocks makes what it carries be marked. Only a cell off
+            // the target ends a run, like the game: a provider that gives nothing leaves it open.
             let mut placed_above = false;
             let mut y = top;
             while y > bottom {
@@ -579,7 +594,8 @@ pub fn underwater_magma(cx: &mut Ctx, range: i32, radius: i32, prob: f32, rng: &
 
 // ---------------------------------------------------------------- Monster room
 
-/// Reorientation of a chest against the walls (§ 6.4.1).
+/// Reorientation of a chest against the walls (§ 6.4.1). The walk ends at the second opaque
+/// neighbour, like the game: a chest beside it in a later direction goes unseen.
 pub fn reorient_chest(r: &Region, p: [i32; 3], chest: State) -> State {
     let b = r.b;
     let mut solid: Option<Dir> = None;

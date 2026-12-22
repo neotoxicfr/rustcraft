@@ -245,8 +245,8 @@ impl Server {
             Blast::None(_) => (false, false),
         };
         // Dropped items, orbs, falling blocks: touched if the mob rule allows it
-        // or if the explosion destroys blocks.
-        let blocklike = mob_griefing || matches!(blast, Blast::Block | Blast::Tnt(_) | Blast::TntCart { .. });
+        // or if the explosion destroys blocks (a bed or an anchor included).
+        let blocklike = mob_griefing || griefing;
         // 1. Blocks hit. They keep the order the rays first reached them, which the shuffle of
         // the destruction starts from; the game's own hash set has another order, so a given
         // random shuffles them differently (the distribution is the same).
@@ -260,45 +260,56 @@ impl Server {
             self.ghost_push(s);
         }
         let double = radius * 2.0;
-        self.explosion_hits_mobs(center, double, exclude, by, ty, paths);
-        // The current player, then the other players of the local network: hurt and pushed like
-        // the host (W8c: the direct cause is the explosion's, whoever is installed).
-        let cause = match (source, blast) {
-            (Some(s), _) => Some(s.kind.info().name),
-            (None, Blast::Tnt(_)) => Some("minecraft:tnt"),
-            _ => self.prog.expl_cause_next,
-        };
-        // A player author (TNT primer, crystal breaker…) read now: once another player is
-        // installed, `Ent::Player` designates that one.
-        let author = if by == Some(Ent::Player) { self.player_author(crate::commands::ents::E::Player) } else { None };
-        let (player_kb, own) = self.explosion_player(source, by, ty, center, double, cause, author.as_ref());
-        // The author hurt by its own explosion: `player_hurt_entity` on itself; no kill credit
-        // (the game never credits a player with its own death).
-        if let Some((original, taken, blocked)) = own {
-            let me = Some(crate::progress::pred::Who::E(crate::commands::ents::E::Player));
-            self.s9_player_hurt_living(me, ty, original, taken, blocked);
-        }
+        let mut player_kb = None;
         let mut peers: Vec<(Option<usize>, Option<[f64; 3]>)> = Vec::new();
-        for o in self.lan_peers().into_iter().filter(|o| o.game_mode != 3) {
-            let (kb, hit) = self.as_player(o.who, |sv| sv.explosion_player(source, by, ty, center, double, cause, author.as_ref()));
-            // Credited to the author (the current player again); its death credits the author
-            // through the attacker it recorded.
-            if let Some((original, taken, blocked)) = hit {
-                self.s9_player_hurt_living(None, ty, original, taken, blocked);
+        // The game reaches no entity at all when the radius is under 1e-5 (zero, negative): the
+        // divisions by the radius below would send a player 10 blocks away flying, or give NaN.
+        // A NaN radius is not under it, and goes on like the game (hence the negated comparison).
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        let reaches_entities = !(radius < 1.0e-5);
+        if reaches_entities {
+            self.explosion_hits_mobs(center, double, exclude, by, ty, paths);
+            // The current player, then the other players of the local network: hurt and pushed like
+            // the host (W8c: the direct cause is the explosion's, whoever is installed).
+            let cause = match (source, blast) {
+                (Some(s), _) => Some(s.kind.info().name),
+                (None, Blast::Tnt(_)) => Some("minecraft:tnt"),
+                _ => self.prog.expl_cause_next,
+            };
+            // A player author (TNT primer, crystal breaker…) read now: once another player is
+            // installed, `Ent::Player` designates that one.
+            let author =
+                if by == Some(Ent::Player) { self.player_author(crate::commands::ents::E::Player) } else { None };
+            let (kb, own) = self.explosion_player(source, by, ty, center, double, cause, author.as_ref());
+            player_kb = kb;
+            // The author hurt by its own explosion: `player_hurt_entity` on itself; no kill credit
+            // (the game never credits a player with its own death).
+            if let Some((original, taken, blocked)) = own {
+                let me = Some(crate::progress::pred::Who::E(crate::commands::ents::E::Player));
+                self.s9_player_hurt_living(me, ty, original, taken, blocked);
             }
-            peers.push((o.who, kb));
+            for o in self.lan_peers().into_iter().filter(|o| o.game_mode != 3) {
+                let (kb, hit) = self
+                    .as_player(o.who, |sv| sv.explosion_player(source, by, ty, center, double, cause, author.as_ref()));
+                // Credited to the author (the current player again); its death credits the author
+                // through the attacker it recorded.
+                if let Some((original, taken, blocked)) = hit {
+                    self.s9_player_hurt_living(None, ty, original, taken, blocked);
+                }
+                peers.push((o.who, kb));
+            }
+            // Non-living entities of blocks and loot: primed TNT, falling block, item, orb.
+            self.explosion_hits_objects(center, radius, exclude, ty, by, direct_wet, blocklike);
+            // G5-F06: minecarts (direct source: exploding projectile, otherwise none).
+            self.with_direct(direct, |s| s.carts_explosion_hit(center, radius, exclude, ty, by));
+            // Projectiles hurt and pushed (fireballs and wind charges: the author becomes their
+            // owner); displays, markers, interactions and clouds pushed.
+            let owner = self.blast_owner_uuid(by, source);
+            self.explosion_projectiles(center, radius, owner, 1.0, true);
+            self.blast_push_still(center, radius, 1.0);
+            // F15: crystals (destroyed without a new explosion) and shulker bullets in the radius.
+            self.end_explosion_hits(center, radius, by, ty, exclude);
         }
-        // Non-living entities of blocks and loot: primed TNT, falling block, item, orb.
-        self.explosion_hits_objects(center, radius, exclude, ty, by, direct_wet, blocklike);
-        // G5-F06: minecarts (direct source: exploding projectile, otherwise none).
-        self.with_direct(direct, |s| s.carts_explosion_hit(center, radius, exclude, ty, by));
-        // Projectiles hurt and pushed (fireballs and wind charges: the author becomes their
-        // owner); displays, markers, interactions and clouds pushed.
-        let owner = self.blast_owner_uuid(by, source);
-        self.explosion_projectiles(center, radius, owner, 1.0, true);
-        self.blast_push_still(center, radius, 1.0);
-        // F15: crystals (destroyed without a new explosion) and shulker bullets in the radius.
-        self.end_explosion_hits(center, radius, by, ty, exclude);
         if source.is_some() {
             self.ghost_pop();
         }
@@ -564,7 +575,8 @@ impl Server {
         id.unwrap_or(0) as i32
     }
 
-    /// The explosion reaching the installed player (spectators excluded): impact point and cause
+    /// The explosion reaching the installed player (spectators excluded, and a player standing in
+    /// another world than the explosion's, `execute in`): impact point and cause
     /// (`fall_after_explosion`), impulse grace cancelled, damage (from its author when a mob is
     /// behind it), then its knockback added to its server velocity; returned for its packet
     /// unless it flies in creative mode. `double`: twice the radius. A player `author` is refused
@@ -583,7 +595,7 @@ impl Server {
         author: Option<&PlayerAuthor>,
     ) -> (Option<[f64; 3]>, AuthorHit) {
         let none = (None, None);
-        if self.game_mode == 3 {
+        if self.game_mode == 3 || !self.player_stands_here() {
             return none;
         }
         let t = Ent::Player;
@@ -665,7 +677,7 @@ impl Server {
         Some(PlayerAuthor { id, name: name.clone(), display: self.ent_display(e), named_item })
     }
 
-    /// Explosion packet to each player within 64 blocks of its centre, carrying that player's
+    /// Explosion packet to each player of its world within 64 blocks of its centre, carrying that player's
     /// own knockback (`own`: the current player's; `peers`: those of other players by seat,
     /// none for the others), like the game sends one per player.
     pub(crate) fn send_explosion(
@@ -685,12 +697,20 @@ impl Server {
             }
             return;
         }
-        if dist2(self.pos, center) < 4096.0 {
+        // Only the players standing in the explosion's world get the packet (the game sends it to
+        // the players of the level). The current player may stand elsewhere (`execute in`).
+        if self.player_stands_here() && dist2(self.pos, center) < 4096.0 {
             let mut mine = ex.clone();
             mine.knockback = own;
             let _ = self.send_to_current(Event::Explode(Box::new(mine)));
         }
-        for who in self.other_player_seats() {
+        // The others are chosen before `as_player`, which would carry the range test into the
+        // guest's own world, where the same coordinates may well be in range.
+        let mut seats: Vec<Option<usize>> =
+            self.kept_players().filter(|(_, c)| self.stands_here(&c.client_world)).map(|(seat, _)| seat).collect();
+        // Stable: the host first, the guests in their arrival order (`other_player_seats`).
+        seats.sort_by_key(Option::is_some);
+        for who in seats {
             let mut theirs = ex.clone();
             theirs.knockback = peers.iter().find(|p| p.0 == who).and_then(|p| p.1);
             self.as_player(who, |sv| {
@@ -716,5 +736,70 @@ impl Server {
     /// (`RUSTCRAFT_OPT_NAMEINDEX=0`: a walk over the block list).
     pub(crate) fn default_state(&self, name: &str) -> u32 {
         self.data.default_state_of(name).unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod blast_edge_tests {
+    use super::Blast;
+    use crate::player::Stack;
+    use crate::tests_g3f13::open;
+
+    fn command(p: &mut crate::blocks::probe::Probe, c: &str) {
+        let src = p.s.server_source();
+        let (ok, _) = p.s.perform(src, c);
+        assert!(ok, "command refused: {c}");
+    }
+
+    /// Fresh flat world, the player standing at the world's origin, mobs not spawning.
+    fn probe(tag: &str) -> crate::blocks::probe::Probe {
+        let (mut p, _dir) = open(tag);
+        p.s.life.vit.health = 20.0;
+        p.s.mobs.player_vel = [0.0; 3];
+        p
+    }
+
+    /// A bed or an anchor blowing up is a "block" explosion: it destroys blocks whatever the
+    /// mob rule says, so it also takes the items lying on the ground (the game's blocklike
+    /// entities). Before, only a creeper-like mob rule or crystals, TNT and carts did, and with
+    /// `mob_griefing` off an item next to a bed or an anchor blast was left alone.
+    #[test]
+    fn respawn_blast_takes_ground_items_without_mob_griefing() {
+        let mut p = probe("blast-respawn-items");
+        command(&mut p, "gamerule minecraft:mob_griefing false");
+        let center = [64.5, -59.5, 0.5];
+        let stick = Stack { id: "minecraft:stick".into(), count: 1, components: None };
+        p.s.spawn_item([66.5, -60.0, 0.5], [0.0; 3], stick, 0);
+        let id = p.s.life.drops.last().expect("item laid").id;
+        p.s.explode_with(None, None, None, center, 5.0, false, "minecraft:bad_respawn_point", Blast::Respawn(None));
+        let touched = p.s.life.drops.iter().find(|d| d.id == id).is_none_or(|d| {
+            d.is_removed() || d.health < 5 || d.vel != [0.0; 3]
+        });
+        assert!(touched, "the item next to the bed or anchor blast was not touched");
+    }
+
+    /// An explosion whose radius is under 1e-5 reaches no entity: a negative radius (a fireball
+    /// charged with a negative power) used to give a player ten blocks away a normalized distance
+    /// of -5, and a zero radius with the player on the centre a NaN push.
+    #[test]
+    fn explosion_without_radius_reaches_nobody() {
+        let mut p = probe("blast-no-radius");
+        let at = [p.s.pos[0], p.s.pos[1], p.s.pos[2]];
+        p.s.explode_with(
+            None,
+            None,
+            None,
+            [at[0] + 10.0, at[1] + 1.0, at[2]],
+            -1.0,
+            false,
+            "minecraft:explosion",
+            Blast::None(false),
+        );
+        assert_eq!(p.s.mobs.player_vel, [0.0; 3], "pushed by an explosion of negative radius");
+        assert_eq!(p.s.life.vit.health, 20.0, "hurt by an explosion of negative radius");
+        let on_player = [at[0], at[1] + 1.0, at[2]];
+        p.s.explode_with(None, None, None, on_player, 0.0, false, "minecraft:explosion", Blast::None(false));
+        assert_eq!(p.s.mobs.player_vel, [0.0; 3], "pushed by an explosion of zero radius");
+        assert_eq!(p.s.life.vit.health, 20.0, "hurt by an explosion of zero radius");
     }
 }

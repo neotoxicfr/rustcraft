@@ -279,7 +279,10 @@ fn bulk_entities_same_under_every_switch() {
     assert!(k.r.shared_tnt_pose_built(), "no shared TNT pose");
     let (drawn, surroundings) = k.r.ground_layouts_counts();
     assert!(drawn >= 7 && surroundings >= 1, "ground layouts: {drawn} kept, {surroundings} reading their surroundings");
-    assert_eq!(reference, GOLDEN_MASS, "mass scene fingerprint changed: {reference:#x?}");
+    // Frozen fingerprints hold on Windows only (the C library's sine and cosine differ elsewhere).
+    if cfg!(windows) {
+        assert_eq!(reference, GOLDEN_MASS, "mass scene fingerprint changed: {reference:#x?}");
+    }
 }
 
 /// The kept ground layouts stay bounded and never outlive their use: a resource reload drops

@@ -42,15 +42,19 @@ fn terrain_timing() {
         }
         eprintln!("1 thread, {name}: {:.2} ms / chunk", s.elapsed().as_secs_f64() * 1e3 / grid.len() as f64);
     }
-    // Same condition as the Java probe (cave biome of the sources recomputed at each chunk).
+    // Same condition as the Java probe (cave biome of the sources recomputed at each chunk). The
+    // cold cache differs from `cache` by the cave biomes only: it keeps the chunk biomes and the
+    // aquifers' surface levels.
     let mut cold = BiomeCache::default();
     std::mem::swap(&mut cold.chunks, &mut cache.chunks);
+    std::mem::swap(&mut cold.surface_tiles, &mut cache.surface_tiles);
     let s = Instant::now();
     for &(x, z) in &grid[..48] {
         std::hint::black_box(t.generate(x, z, &cold, None));
     }
     eprintln!("1 thread, cave biomes without cache: {:.2} ms / chunk", s.elapsed().as_secs_f64() * 1e3 / 48.0);
     std::mem::swap(&mut cold.chunks, &mut cache.chunks);
+    std::mem::swap(&mut cold.surface_tiles, &mut cache.surface_tiles);
     for _ in 0..3 {
         let s = Instant::now();
         let out: Vec<_> = grid.par_iter().map(|&(x, z)| t.generate(x, z, &cache, None)).collect();

@@ -5,7 +5,9 @@
 //! player" in the list. Fresh flat world: the 26.3 data cache and the client jar are required
 //! (absent: FAILURE).
 
-use super::tests_commands_reach_guests::{guest, host_and_guest, host_runs, tagged_mob};
+use crossbeam_channel::Receiver;
+
+use super::tests_commands_reach_guests::{guest, guest_mut, host_and_guest, host_runs, tagged_mob};
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Passenger;
 use crate::mobs::species::Kind;
@@ -15,12 +17,15 @@ use crate::server::Server;
 /// (its own state still names the camel). Before: the guest's dismount removed every player entry.
 #[test]
 fn guest_dismount_leaves_the_host_on_the_camel() {
-    let (mut p, _dir, _packets, _keep) = host_and_guest("lan-shared-camel");
+    let (mut p, _dir, packets, _keep) = host_and_guest("lan-shared-camel");
     let camel = tagged_mob(&mut p, Kind::Camel, "summon minecraft:camel 0.5 -60 0.5 {NoAI:1b,Tags:[\"mount\"]}");
+    let _ = packets.try_iter().count();
     assert!(host_runs(&mut p, "ride @s mount @e[tag=mount,limit=1]").0, "the host mounts");
     assert!(host_runs(&mut p, "ride Guest mount @e[tag=mount,limit=1]").0, "the guest mounts");
     let (host, guest_id) = (p.s.player_id, guest(&p, 0).player_id);
-    assert_eq!(passenger_ids(&p, camel), [host, guest_id], "two distinct riders in the passengers packet");
+    assert_eq!(passenger_ids(&p, camel), [host, guest_id], "the camel's own list");
+    let told = passengers_told(&p, &packets, camel);
+    assert_eq!(told.last(), Some(&vec![host, guest_id]), "two distinct riders in the passengers packet: {told:?}");
     let guest_rides = "execute as @e[tag=mount] on passengers if entity @s[name=Guest]";
     assert_eq!(host_runs(&mut p, guest_rides), (true, 1), "the guest among the camel's passengers");
     assert!(host_runs(&mut p, "ride Guest dismount").0, "the guest gets off");
@@ -87,6 +92,30 @@ fn host_and_guest_share_a_boat() {
     assert_eq!(ids(&p), [host], "the host still aboard");
     assert_eq!(p.s.pcart.vehicle, Some(boat));
     assert!(room_in(&p, boat), "one seat free again");
+    p.s.lan_close();
+}
+
+/// A pig in the same boat as the guest is not pushed by them, like any two passengers of one
+/// vehicle; on foot at the same place, the guest pushes it. Before: only a ridden mob counted as
+/// the guest's vehicle, so the pig was pushed at each tick.
+#[test]
+fn a_guest_does_not_push_the_mob_sharing_its_boat() {
+    let (mut p, _dir, _packets, _keep) = host_and_guest("lan-boat-push");
+    // The host, on foot, well away from the boat: it would push the pig too.
+    p.s.pos = [20.5, -60.0, 20.5];
+    assert!(host_runs(&mut p, "summon minecraft:oak_boat 0.5 -60 0.5").0);
+    let boat = p.s.carts.list.iter().flatten().last().map(|c| c.id).expect("boat");
+    assert!(board(&mut p, Some(0), boat), "the guest boards");
+    let mut pig = p.s.new_mob(Kind::Pig, [0.5, -60.0, 0.5], 0.0);
+    let (i, mut c) = p.s.cart_take(boat).expect("boat");
+    assert!(p.s.cart_mob_start_riding(&mut c, &mut pig), "the pig boards");
+    p.s.cart_put(i, c);
+    pig.vel = [0.0; 3];
+    p.s.mob_push_entities(&mut pig);
+    assert_eq!(pig.vel, [0.0; 3], "pushed by the guest of its own boat");
+    guest_mut(&mut p, 0).pcart.vehicle = None;
+    p.s.mob_push_entities(&mut pig);
+    assert_ne!(pig.vel, [0.0; 3], "setup: the guest does not touch the pig");
     p.s.lan_close();
 }
 
@@ -170,6 +199,22 @@ fn host_and_guest_in_a_boat_both_go_through_a_portal() {
     p.s.lan_close();
 }
 
+/// The passenger lists the guest was sent for `vehicle` since the last read, in order, read back by
+/// the client's decoder.
+fn passengers_told(p: &Probe, packets: &Receiver<Vec<u8>>, vehicle: i32) -> Vec<Vec<i32>> {
+    let id = p.s.peer.ids().set_passengers;
+    packets
+        .try_iter()
+        .filter(|b| super::tests_g3f05::id_of(b) == id)
+        .filter_map(|b| {
+            let (v, riders) =
+                rc_proto_v777::entity::read_passengers(&mut rc_proto::Reader::new(super::tests_g3f05::body(&b)))
+                    .expect("passengers read back");
+            (v == vehicle).then_some(riders)
+        })
+        .collect()
+}
+
 fn passenger_ids(p: &Probe, vehicle: i32) -> Vec<i32> {
     p.s.mob_ref(vehicle).map(|m| p.s.passenger_ids(m)).unwrap_or_default()
 }
@@ -198,4 +243,30 @@ fn settle_teleports(p: &mut Probe) {
     if let Some(c) = p.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()) {
         c.teleport = None;
     }
+}
+
+/// A cushion takes one player: with the host on it, the guest's click is refused and the guest
+/// stays free; once the host gets up, the guest can sit. Before: both were seated on it, the
+/// clients being told one rider only.
+#[test]
+fn a_cushion_seats_one_player_of_the_lan_at_a_time() {
+    let (mut p, _dir, _packets, _keep) = host_and_guest("lan-cushion-seat");
+    assert!(host_runs(&mut p, "summon minecraft:cushion 3.5 -60 0.5 {color:\"red\"}").0, "setup: cushion");
+    let cushion = p
+        .s
+        .entities
+        .values()
+        .flatten()
+        .find(|(_, n)| n.get("id").and_then(rc_proto::nbt::Nbt::as_str) == Some("minecraft:cushion"))
+        .map(|(id, _)| *id)
+        .expect("cushion kept");
+    assert!(p.s.deco_interact(cushion, 0, [0.0; 3], false));
+    assert_eq!(p.s.deco.seat, Some(cushion), "the host sits");
+    p.s.as_player(Some(0), |sv| sv.deco_interact(cushion, 0, [0.0; 3], false));
+    assert_eq!(guest(&p, 0).seat, None, "the guest sat on the host's cushion");
+    assert_eq!(p.s.deco.seat, Some(cushion), "the host was moved");
+    p.s.cushion_stand_up();
+    p.s.as_player(Some(0), |sv| sv.deco_interact(cushion, 0, [0.0; 3], false));
+    assert_eq!(guest(&p, 0).seat, Some(cushion), "the free cushion refused the guest");
+    p.s.lan_close();
 }

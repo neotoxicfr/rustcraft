@@ -78,7 +78,15 @@ fn occupants(s: &Server, p: [i32; 3]) -> Vec<Nbt> {
 }
 
 pub fn occupant_count(s: &Server, p: [i32; 3]) -> usize {
-    occupants(s, p).len()
+    nbtio::list(s.block_entity(p).and_then(|b| b.get("bees"))).len()
+}
+
+/// Occupants taken out of the hive without a copy: [`store`] puts back those who stay.
+fn take_occupants(s: &mut Server, p: [i32; 3]) -> Vec<Nbt> {
+    match s.block_entity_mut(p, "minecraft:beehive").and_then(|b| nbtio::get_mut(b, "bees")) {
+        Some(Nbt::List(l)) => std::mem::take(l),
+        _ => Vec::new(),
+    }
 }
 
 pub fn is_full(s: &Server, p: [i32; 3]) -> bool {
@@ -86,8 +94,12 @@ pub fn is_full(s: &Server, p: [i32; 3]) -> bool {
 }
 
 fn flower_of(s: &Server, p: [i32; 3]) -> Option<[i32; 3]> {
-    match s.block_entity(p).and_then(|b| b.get("flower_pos")) {
-        Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
+    s.block_entity(p).and_then(stored_flower)
+}
+
+fn stored_flower(be: &Nbt) -> Option<[i32; 3]> {
+    match be.get("flower_pos") {
+        Some(Nbt::IntArray(a)) => <[i32; 3]>::try_from(a.as_slice()).ok(),
         _ => None,
     }
 }
@@ -96,6 +108,8 @@ fn store(s: &mut Server, p: [i32; 3], bees: Vec<Nbt>, flower: Option<[i32; 3]>) 
     let Some(be) = s.block_entity_mut(p, "minecraft:beehive") else { return };
     nbtio::set(be, "bees", Nbt::List(bees));
     match flower {
+        // Already the stored one: nothing to write (every tick of an inhabited hive).
+        Some(f) if stored_flower(be) == Some(f) => {}
         Some(f) => nbtio::set(be, "flower_pos", Nbt::IntArray(vec![f[0], f[1], f[2]])),
         None => nbtio::remove(be, "flower_pos"),
     }
@@ -386,25 +400,23 @@ impl Server {
     /// Occupants released at the deadline, buzzing (1 in
     /// 200, world random) if bees remain.
     pub(crate) fn hive_tick(&mut self, p: [i32; 3]) {
-        let bees = occupants(self, p);
-        if !bees.is_empty() {
+        if occupant_count(self, p) > 0 {
             let flower = flower_of(self, p);
-            let mut kept = Vec::with_capacity(bees.len());
-            for mut b in bees {
-                let t = int(&b, "ticks_in_hive").unwrap_or(0) as i32;
-                let min = int(&b, "min_ticks_in_hive").unwrap_or(600) as i32;
+            // Ticked in place, their entity data never copied (every hive, every tick).
+            let mut bees = take_occupants(self, p);
+            bees.retain_mut(|b| {
+                let t = int(b, "ticks_in_hive").unwrap_or(0) as i32;
+                let min = int(b, "min_ticks_in_hive").unwrap_or(600) as i32;
                 // The counter of time spent in the hive is compared to the minimum before its increment: the comparison sees the old value.
-                nbtio::set(&mut b, "ticks_in_hive", Nbt::Int(t + 1));
-                if t > min {
-                    let nectar = b.get("entity_data").and_then(|e| int(e, "HasNectar")).is_some_and(|v| v != 0);
-                    let st = if nectar { Release::HoneyDelivered } else { Release::BeeReleased };
-                    if release_occupant(self, p, &b, st, flower).is_some() {
-                        continue;
-                    }
+                nbtio::set(b, "ticks_in_hive", Nbt::Int(t + 1));
+                if t <= min {
+                    return true;
                 }
-                kept.push(b);
-            }
-            store(self, p, kept, flower);
+                let nectar = b.get("entity_data").and_then(|e| int(e, "HasNectar")).is_some_and(|v| v != 0);
+                let st = if nectar { Release::HoneyDelivered } else { Release::BeeReleased };
+                release_occupant(self, p, b, st, flower).is_none()
+            });
+            store(self, p, bees, flower);
         }
         if occupant_count(self, p) > 0 && self.mobs.rng.next_double() < 0.005 {
             let at = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];

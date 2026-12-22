@@ -318,6 +318,9 @@ pub(crate) struct Riding {
     script: Option<Script>,
     /// View yaw added by the boat's rotation at the last tick (camera smoothing).
     pub turn: f32,
+    /// Vehicles whose passengers are being seated (buffer kept between ticks, see
+    /// `place_passengers`).
+    seat_queue: Vec<i32>,
 }
 
 impl Riding {
@@ -772,14 +775,17 @@ impl App {
     /// not matter: a seat depends only on its own vehicle, placed before it, and a passenger rides
     /// one vehicle at most.
     fn place_passengers(&mut self) {
-        let mut queue = self.entities.seat_roots(RidePaths::current().rider_list);
+        let mut queue = std::mem::take(&mut self.riding.seat_queue);
+        self.entities.seat_roots(RidePaths::current().rider_list, &mut queue);
         let mut done = 0;
         while done < queue.len() && done < 4096 {
             let vid = queue[done];
             done += 1;
             let Some(v) = self.entities.map.get(&vid) else { continue };
-            let (list, body, equine) = (v.passengers.clone(), v.body, is_equine(&v.kind));
-            for (rank, pid) in list.into_iter().enumerate() {
+            let (count, body, equine) = (v.passengers.len(), v.body, is_equine(&v.kind));
+            for rank in 0..count {
+                // Read again at every rank instead of copied: seating changes no passenger list.
+                let Some(&pid) = self.entities.map.get(&vid).and_then(|v| v.passengers.get(rank)) else { break };
                 let Some(seat) = self.seat(vid, rank, pid) else { continue };
                 if pid == self.player_id {
                     self.player.pos = seat;
@@ -795,6 +801,7 @@ impl App {
                 }
             }
         }
+        self.riding.seat_queue = queue;
     }
 
     // ---------- Riding sounds ----------

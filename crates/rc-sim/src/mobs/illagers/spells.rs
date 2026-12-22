@@ -5,6 +5,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_proto_v777::entity::AddEntity;
 
+use super::super::allies::Party;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, cos, dist2, sin};
 use super::super::species::Kind;
@@ -295,7 +296,8 @@ impl Server {
         self.mobs.ill.fangs.retain(|f| !f.removed);
     }
 
-    /// 6 magic (indirect if the caster lives), allies and invulnerable mobs spared.
+    /// 6 magic (indirect if the caster lives), the caster's allies and invulnerable mobs spared;
+    /// every player of the world standing in the box is hurt on its own side.
     fn fangs_damage(&mut self, f: &Fangs, bb: &rc_physics::Aabb) {
         let ids: Vec<i32> = self
             .mobs
@@ -304,11 +306,12 @@ impl Server {
             .filter(|o| o.alive() && !o.is_invulnerable() && o.touches(bb) && Some(o.id) != f.owner)
             .map(|o| o.id)
             .collect();
+        let seats = self.seats_of_players_touching(bb);
         // The caster is copied as it is before any hit (it stays in the list: thorns and anger
         // reach it there). `RUSTCRAFT_OPT_FANGSLAZY`: the copy is made only when something is hit,
         // which most fangs never do.
         let lazy = crate::poi::new_search_path(rc_data::opt_switch!("RUSTCRAFT_OPT_FANGSLAZY"));
-        if lazy && ids.is_empty() && !self.fangs_reach_player(bb) {
+        if lazy && ids.is_empty() && seats.is_empty() {
             crate::poi::note_search_path("fangs without caster copy");
             return;
         }
@@ -321,7 +324,7 @@ impl Server {
                     self.mob_hurt(&mut o, "minecraft:magic", 6.0, None, None);
                 }
                 Some(ow) => {
-                    if !super::allied(self, ow, &o)
+                    if !self.allied(Party::Mob(ow), Party::Mob(&o))
                         && self.mob_hurt(&mut o, "minecraft:indirect_magic", 6.0, Some(Ent::Mob(ow.id)), Some(f.pos))
                     {
                         // G5-F04: thorns of the struck mob on the caster.
@@ -333,24 +336,28 @@ impl Server {
             }
             self.mobs.list.put(i, o);
         }
-        if self.fangs_reach_player(bb) {
-            match &owner {
-                None => {
-                    self.hurt("minecraft:magic", 6.0);
-                }
-                Some(ow) => {
-                    // Direct source: the fangs (knockback from their position).
-                    let kb = Some((f.pos[0] - self.pos[0], f.pos[2] - self.pos[2]));
-                    if self.player_hurt_by_mob(ow, "minecraft:indirect_magic", 6.0, kb) {
-                        self.player_thorns_by(Some(Ent::Mob(ow.id)), "minecraft:indirect_magic"); // G5-F02d: on the caster
-                    }
-                }
-            }
+        for seat in seats {
+            self.as_player(seat, |sv| sv.fangs_hurt_installed_player(f, owner.as_ref()));
         }
     }
 
-    fn fangs_reach_player(&self, bb: &rc_physics::Aabb) -> bool {
-        self.game_mode != 3 && self.ent_alive(Ent::Player) && self.player_aabb().intersects(bb)
+    /// The bite on the installed player, unless it is an ally of the living caster `owner`.
+    fn fangs_hurt_installed_player(&mut self, f: &Fangs, owner: Option<&Mob>) {
+        if !self.ent_alive(Ent::Player) {
+            return;
+        }
+        let Some(ow) = owner else {
+            self.hurt("minecraft:magic", 6.0);
+            return;
+        };
+        if self.allied(Party::Mob(ow), Party::Player) {
+            return;
+        }
+        // Direct source: the fangs (knockback from their position).
+        let kb = Some((f.pos[0] - self.pos[0], f.pos[2] - self.pos[2]));
+        if self.player_hurt_by_mob(ow, "minecraft:indirect_magic", 6.0, kb) {
+            self.player_thorns_by(Some(Ent::Mob(ow.id)), "minecraft:indirect_magic"); // G5-F02d: on the caster
+        }
     }
 
     /// Launch of the evoker's summoning spell: 3 vexes at ±2 blocks, one block higher, life of

@@ -22,7 +22,8 @@ pub enum AGoal {
     BreathAir,
     FindLiquid,
     Treasure { stuck: bool },
-    SwimWithPlayer { on: bool },
+    /// `player`: entity id of the swimmer accompanied, whoever the dolphin's own target is.
+    SwimWithPlayer { player: Option<i32> },
     Jump { interval: i32, breached: bool },
     MoveToItem { cooldown: i32 },
     PlayWithItems,

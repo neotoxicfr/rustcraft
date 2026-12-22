@@ -103,7 +103,7 @@ pub fn decode(ids: &Ids, packet: &[u8]) -> rc_proto::Result<Input> {
         Input::PickBlock { pos: p, with_data: bool::decode(r)? }
     } else if id == ids.spectator_action {
         let e = read_varint(r)?;
-        Input::SpectatorAction((e != 0).then(|| e - 1))
+        Input::SpectatorAction((e != 0).then(|| e.wrapping_sub(1)))
     } else if id == ids.player_input {
         Input::Keys(r.u8()?)
     } else if id == ids.client_tick_end {

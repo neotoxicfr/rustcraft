@@ -159,6 +159,9 @@ pub fn init(s: &Server, m: &mut Mob) {
     let temperate = reg.iter().position(|x| x == "minecraft:temperate").unwrap_or(0) as i32;
     let name = m.bm.frog_variant.clone();
     m.variant = name.and_then(|n| reg.iter().position(|x| *x == n)).map_or(temperate, |i| i as i32);
+    // The name follows the entry kept, the temperate one included when none was saved or the
+    // saved one is gone: it is what is saved back and what a loot table reads on a frog's kill.
+    m.bm.frog_variant = reg.get(m.variant as usize).cloned();
     if let Some(d) = m.data.iter_mut().find(|d| d.index == 18) {
         d.default = rc_proto_v777::entity::Meta::Variant(temperate, 27);
         d.value = rc_proto_v777::entity::Meta::Variant(m.variant, 27);
@@ -379,7 +382,8 @@ pub const TICKS_TO_FROG: i32 = 24000;
 /// End of the AI step: ages (unless locked), lock particle timer.
 pub fn tadpole_ai_step(s: &mut Server, m: &mut Mob) {
     if !m.mount.age_locked {
-        set_tadpole_age(s, m, m.bm.tadpole_age + 1);
+        // Wrapping like the game's int: a saved age at the top of the range goes negative.
+        set_tadpole_age(s, m, m.bm.tadpole_age.wrapping_add(1));
     }
     super::age_lock_particles(s, m);
 }
@@ -409,9 +413,9 @@ pub(crate) fn grow_up(s: &mut Server, m: &mut Mob) {
 pub fn tadpole_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     if s.item_tag(item, "minecraft:frog_food") && !m.mount.age_locked {
         s.consume_held(slot);
-        let left = (TICKS_TO_FROG - m.bm.tadpole_age).max(0);
+        let left = TICKS_TO_FROG.wrapping_sub(m.bm.tadpole_age).max(0);
         let secs = (left / 20) as f32 * 0.1;
-        let age = m.bm.tadpole_age + secs as i32 * 20;
+        let age = m.bm.tadpole_age.wrapping_add(secs as i32 * 20);
         set_tadpole_age(s, m, age);
         // Particle (no server-side effect): three draws from the entity random.
         let _ = (m.rng.next_double(), m.rng.next_double(), m.rng.next_double());
@@ -469,4 +473,52 @@ pub fn bucket_of(m: &Mob) -> Stack {
     }
     crate::items::set_component(&mut b, "minecraft:bucket_entity_data", data);
     b
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::brain::tests::{Y, flat_world};
+    use super::*;
+
+    /// The variant a frog carries has a name whatever came in: none saved (a loot table reads
+    /// it on a kill, the save writes it back), the saved one, or one the packs no longer know.
+    /// Fails on the code before for the first and last cases (no name kept).
+    #[test]
+    fn a_frog_always_carries_the_name_of_its_variant() {
+        let (mut p, _dir) = flat_world("frog-variant-name");
+        let reg: Vec<String> = p.s.regs.entries("minecraft:frog_variant").to_vec();
+        let index = |name: &str| reg.iter().position(|v| v == name).expect("variant in the registry") as i32;
+        let mut m = p.s.new_mob(Kind::Frog, [0.5, f64::from(Y), 0.5], 0.0);
+        for (saved, name) in [
+            (None, "minecraft:temperate"),
+            (Some("minecraft:cold"), "minecraft:cold"),
+            (Some("minecraft:warm"), "minecraft:warm"),
+            (Some("minecraft:no_such_frog"), "minecraft:temperate"),
+        ] {
+            m.bm.frog_variant = saved.map(str::to_owned);
+            init(&p.s, &mut m);
+            assert_eq!(m.bm.frog_variant.as_deref(), Some(name), "name kept for {saved:?}");
+            assert_eq!(variant_name(&m).as_deref(), Some(name));
+            assert_eq!(m.variant, index(name), "network variant for {saved:?}");
+        }
+    }
+
+    /// An age at the top of the range goes round like the game's int (negative, still a tadpole)
+    /// where a checked build would stop on the overflow; the step that reaches the age of a frog
+    /// still turns it into one.
+    #[test]
+    fn a_tadpole_age_goes_round_and_the_threshold_converts() {
+        let (mut p, _dir) = flat_world("tadpole-age");
+        let mut m = p.s.new_mob(Kind::Tadpole, [0.5, f64::from(Y), 0.5], 0.0);
+        m.bm.tadpole_age = i32::MAX;
+        tadpole_ai_step(&mut p.s, &mut m);
+        assert_eq!(m.bm.tadpole_age, i32::MIN, "the age went round");
+        assert!(!m.removed, "still a tadpole");
+        m.bm.tadpole_age = TICKS_TO_FROG - 2;
+        tadpole_ai_step(&mut p.s, &mut m);
+        assert!(!m.removed, "one tick short");
+        tadpole_ai_step(&mut p.s, &mut m);
+        assert!(m.removed, "converted at the threshold");
+        assert!(p.s.mobs.list.iter().any(|f| f.kind == Kind::Frog), "the frog stands in its place");
+    }
 }

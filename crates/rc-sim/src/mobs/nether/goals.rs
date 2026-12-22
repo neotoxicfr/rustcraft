@@ -107,7 +107,8 @@ impl Server {
                 if m.rng.next_float() >= 0.02 {
                     return false;
                 }
-                // Nearest strider in the box inflated by 8 / 3 / 8, at most 8 blocks away.
+                // Strider nearest to the eyes in the box inflated by 8 / 3 / 8, among those within
+                // 8 blocks of the feet (less if invisible) and in sight.
                 let bb = m.bbox();
                 let area = rc_physics::Aabb {
                     min: [bb.min[0] - 8.0, bb.min[1] - 3.0, bb.min[2] - 8.0],
@@ -116,13 +117,13 @@ impl Server {
                 let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
                 let mut best: Option<(f64, i32)> = None;
                 for o in self.mobs.list.iter() {
-                    if o.kind != Kind::Strider || o.id == m.id || !o.alive() || !o.touches(&area) {
+                    if o.kind != Kind::Strider || !o.touches(&area) {
+                        continue;
+                    }
+                    if !self.targeting_ok(m, Ent::Mob(o.id), false, 8.0, true, true) {
                         continue;
                     }
                     let d = dist2(eye, o.pos());
-                    if d > 64.0 {
-                        continue;
-                    }
                     if best.is_none_or(|b| d < b.0) {
                         best = Some((d, o.id));
                     }
@@ -205,5 +206,77 @@ impl Server {
             }
             NGoal::GhastFloat => {}
         }
+    }
+}
+
+/// Look at another strider, in a fresh flat world (first air layer at y = -60).
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bench_kit::cmd;
+    use crate::blocks::probe::Probe;
+    use crate::mobs::jrand::JRand;
+
+    /// Looking strider at (8.5, -60, 0.5).
+    fn watcher(p: &mut Probe) -> Mob {
+        p.s.new_mob(Kind::Strider, [8.5, -60.0, 0.5], 0.0)
+    }
+
+    /// Another strider `offset` away from the watcher's feet.
+    fn other(p: &mut Probe, offset: [f64; 3]) -> i32 {
+        let m = p.s.new_mob(Kind::Strider, [8.5 + offset[0], -60.0 + offset[1], 0.5 + offset[2]], 0.0);
+        let id = m.id;
+        p.s.add_mob(m);
+        id
+    }
+
+    /// The strider the goal picks at a draw that starts it, and whether it would go on looking.
+    fn picked(p: &mut Probe, m: &mut Mob) -> (Option<i32>, bool) {
+        let seed = (0..).find(|&s| JRand::new(s).next_float() < 0.02).expect("a starting draw");
+        m.rng = JRand::new(seed);
+        m.sight.clear();
+        let mut goal = NGoal::LookAtStrider { at: None, time: 0 };
+        let started = p.s.neth_can_use(&mut goal, m);
+        let NGoal::LookAtStrider { at, time } = &mut goal else { unreachable!() };
+        assert_eq!(at.is_some(), started);
+        *time = 1;
+        let at = *at;
+        (at, started && p.s.neth_can_continue(&mut goal, m))
+    }
+
+    /// The range is 8 blocks from feet to feet, when the look starts as when it goes on; the
+    /// distance from the eyes only orders the candidates.
+    #[test]
+    fn strider_look_starts_and_goes_on_within_the_same_range() {
+        let (mut p, _world_folder) = crate::tests_g3f13::open("strider-look-range");
+        let mut m = watcher(&mut p);
+        let level = other(&mut p, [7.9, 0.0, 0.0]);
+        assert_eq!(picked(&mut p, &mut m), (Some(level), true), "7.9 blocks away on level ground");
+        p.s.mobs.get_mut(level).expect("strider").set_pos([16.4, -58.0, 0.5]);
+        assert_eq!(picked(&mut p, &mut m), (None, false), "the same 2 blocks higher: 8.15 blocks away");
+        // Both at 5 blocks from the feet: the higher one is nearer to the eyes.
+        p.s.mobs.get_mut(level).expect("strider").set_pos([3.5, -60.0, 0.5]);
+        let higher = other(&mut p, [4.0, 3.0, 0.0]);
+        assert_eq!(picked(&mut p, &mut m), (Some(higher), true), "nearest to the eyes");
+    }
+
+    /// A strider that cannot be seen is not looked at: behind a wall, or invisible past the
+    /// distance its invisibility leaves (2 blocks at least).
+    #[test]
+    fn strider_does_not_look_at_what_it_cannot_see() {
+        let (mut p, _world_folder) = crate::tests_g3f13::open("strider-look-sight");
+        let mut m = watcher(&mut p);
+        let o = other(&mut p, [5.0, 0.0, 0.0]);
+        assert_eq!(picked(&mut p, &mut m).0, Some(o), "in the open");
+        cmd(&mut p, "fill 11 -60 -3 11 -57 3 minecraft:stone");
+        assert_eq!(picked(&mut p, &mut m).0, None, "behind a wall");
+        cmd(&mut p, "fill 11 -60 -3 11 -57 3 minecraft:air");
+        let i = p.s.mob_index(o).expect("strider");
+        let mut hidden = p.s.mobs.list.take(i).expect("strider");
+        p.s.give_mob_effect(&mut hidden, "minecraft:invisibility", 200, 0);
+        p.s.mobs.list.put(i, hidden);
+        assert_eq!(picked(&mut p, &mut m).0, None, "invisible 5 blocks away");
+        p.s.mobs.get_mut(o).expect("strider").set_pos([10.4, -60.0, 0.5]);
+        assert_eq!(picked(&mut p, &mut m).0, Some(o), "invisible within 2 blocks");
     }
 }

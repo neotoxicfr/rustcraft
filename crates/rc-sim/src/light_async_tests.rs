@@ -441,6 +441,25 @@ fn a_lot_allocates_nothing_once_its_buffers_have_grown() {
     );
 }
 
+/// The lists of changes a lot was launched from stay with the server, emptied: their capacity
+/// serves the next tick's changes (they were dropped at every launch, so grown again from nothing).
+#[test]
+fn a_launch_keeps_the_capacity_of_the_change_lists() {
+    let mut s = side("change-lists", true);
+    let s = &mut s.p.s;
+    s.light_async.hold = false;
+    s.relight.extend([[1, -60, 1]; 64]);
+    s.relight_sky.extend([[1, -60, 1]; 64]);
+    let grown = (s.relight.capacity(), s.relight_sky.capacity());
+    s.light_async.in_turn = true;
+    s.relight_changed_blocks_at_tick_end();
+    s.light_async.in_turn = false;
+    assert!(s.light_async.in_flight(), "the lot did not leave for the light thread");
+    assert!(s.relight.is_empty() && s.relight_sky.is_empty(), "changes left for a second relight");
+    assert_eq!((s.relight.capacity(), s.relight_sky.capacity()), grown, "capacity lost at the launch");
+    s.join_light(Site::Tick);
+}
+
 /// Turns until `n` lots have been joined in all.
 fn run_until_lots(s: &mut Side, n: usize) {
     for _ in 0..4000 {

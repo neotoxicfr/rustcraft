@@ -2,12 +2,14 @@
 //! game event; each active criterion (advancement not done, criterion not obtained) of the type is
 //! tested ("player" condition then own conditions), the successful ones are then obtained.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
+use super::Tree;
 use super::criteria_index::INVENTORY_CHANGED;
-use super::pred::{Ctx, Dmg, Who, doubles, ints, p_distance};
+use super::pred::{Ctx, Dmg, Who, doubles, in_set, ints, p_distance};
 use crate::commands::ents::E;
-use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::resource_id::{full_id, id_eq};
 use crate::server::Server;
@@ -15,6 +17,9 @@ use crate::server::Server;
 #[cfg(test)]
 #[path = "tests_trig.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_trig_packs.rs"]
+mod tests_packs;
 
 impl Server {
     /// At least one active criterion for this trigger.
@@ -31,32 +36,56 @@ impl Server {
         let tree = self.prog.tree.clone();
         let Some(list) = tree.by_trigger.get(name) else { return };
         let hits = self.passing_criteria(&tree, list.iter().copied(), test);
-        self.award_all(hits);
+        self.award_all(&tree, hits);
     }
 
     /// [`Self::trigger`] on the criteria the trigger's index keeps for an event about `id`
     /// (`None`: an emptied slot), when `indexed`; the whole list otherwise. Same hits in the same
-    /// order: a criterion left out names another identifier, so its test could not pass.
-    fn trigger_for_id(&mut self, name: &str, id: Option<&str>, indexed: bool, test: &dyn Fn(&Server, &Value) -> bool) {
+    /// order: a criterion left out names another identifier, or a tag that `in_tag(server, tag, id)`
+    /// says does not hold it, so its test could not pass.
+    fn trigger_for_id(
+        &mut self,
+        name: &str,
+        id: Option<&str>,
+        indexed: bool,
+        in_tag: &dyn Fn(&Server, &str, &str) -> bool,
+        test: &dyn Fn(&Server, &Value) -> bool,
+    ) {
         let tree = self.prog.tree.clone();
         let (Some(list), Some(index), true) = (tree.by_trigger.get(name), tree.indexed.get(name), indexed) else {
             return self.trigger(name, test);
         };
         let mut positions = std::mem::take(&mut self.prog.candidates);
-        index.candidates(id, |tag, item| self.p_tag("minecraft:item", tag, item), &mut positions);
+        index.candidates(id, |tag, id| in_tag(self, tag, id), &mut positions);
         let hits = self.passing_criteria(&tree, positions.iter().map(|&p| list[p as usize]), test);
         if super::paths::check_against_full_scan() {
             let full = self.passing_criteria(&tree, list.iter().copied(), test);
             assert_eq!(hits, full, "index of {name} for {id:?}: hits differ from the full scan");
         }
         self.prog.candidates = positions;
-        self.award_all(hits);
+        self.award_all(&tree, hits);
+    }
+
+    /// [`Self::trigger_for_id`] on the criteria whose `field` (identifier, `#tag` or list) holds
+    /// `id`, a file of the pack folder `folder` (a recipe, a loot table), and that pass `test`.
+    fn trigger_for_pack_file(
+        &mut self,
+        name: &str,
+        (folder, field): (&str, &str),
+        id: &str,
+        test: &dyn Fn(&Server, &Value) -> bool,
+    ) {
+        let in_tag = |sv: &Server, tag: &str, id: &str| sv.life.pack.tag(folder, tag).iter().any(|member| member == id);
+        let indexed = self.prog.paths.recipe_index;
+        self.trigger_for_id(name, Some(id), indexed, &in_tag, &|sv, c| {
+            c.get(field).is_some_and(|set| in_set(set, id, &|tag, id| in_tag(sv, tag, id))) && test(sv, c)
+        });
     }
 
     /// Active criteria among `criteria` that pass their `player` condition then `test`, in order.
     fn passing_criteria(
         &self,
-        tree: &super::Tree,
+        tree: &Tree,
         criteria: impl Iterator<Item = (usize, usize)>,
         test: &dyn Fn(&Server, &Value) -> bool,
     ) -> Vec<(usize, usize)> {
@@ -79,9 +108,33 @@ impl Server {
         hits
     }
 
-    fn award_all(&mut self, hits: Vec<(usize, usize)>) {
+    /// Obtains the criteria `hits` of `tree`. The reward function of one may replace the player's
+    /// tree (`/reload`, `/datapack disable`): the game awards the rest by the advancement's
+    /// identifier and the criterion's name, with the rewards of the advancement that was hit. One
+    /// that is gone starts a new progress, and still rewards the player when `hits` complete it.
+    fn award_all(&mut self, tree: &Arc<Tree>, hits: Vec<(usize, usize)>) {
+        let mut gone: Vec<(usize, usize)> = Vec::new();
         for (a, c) in hits {
-            self.adv_award(a, c);
+            if Arc::ptr_eq(tree, &self.prog.tree) {
+                self.adv_award(a, c);
+                continue;
+            }
+            let adv = &tree.list[a];
+            let completed = if let Some(now) = self.prog.tree.get(&adv.id) {
+                let name = &adv.criteria[c].name;
+                let same = self.prog.tree.list[now].criteria.iter().position(|x| x.name == *name);
+                same.is_some_and(|c| self.prog.grant(now, c).1)
+            } else {
+                let done = |got: &[(usize, usize)]| {
+                    !adv.req.is_empty() && adv.req.iter().all(|group| group.iter().any(|&c| got.contains(&(a, c))))
+                };
+                let was = done(&gone);
+                gone.push((a, c));
+                !was && done(&gone)
+            };
+            if completed {
+                self.adv_completed(adv);
+            }
         }
     }
 
@@ -94,6 +147,13 @@ impl Server {
                 self.p_context(c, &ctx)
             }),
         }
+    }
+
+    /// Contextual condition on an entity no longer held (a lightning bolt, the vanished cause of an
+    /// explosion), whose entity predicates `known` answers.
+    fn on_known_entity(&self, cond: Option<&Value>, known: &dyn Fn(&Value) -> bool) -> bool {
+        let ctx = Ctx { origin: Some(self.pos), this_known_by: Some(known), ..Ctx::default() };
+        cond.is_none_or(|c| self.p_context(c, &ctx))
     }
 
     fn item_ok(&self, cond: Option<&Value>, s: Option<&Stack>) -> bool {
@@ -123,8 +183,8 @@ impl Server {
         // Item in use (`using_item`, each tick of use).
         if self.life.vit.using.is_some() && self.trig_active("minecraft:using_item") {
             let hand = self.life.vit.using.map_or(0, |u| u.0);
-            let s = if hand == 1 { self.slots[45].clone() } else { self.slots[36 + self.held as usize].clone() };
-            self.trigger("minecraft:using_item", &|sv, c| sv.item_ok(c.get("item"), s.as_ref()));
+            let slot = if hand == 1 { 45 } else { 36 + self.held as usize };
+            self.trigger("minecraft:using_item", &|sv, c| sv.item_ok(c.get("item"), sv.slots[slot].as_ref()));
         }
     }
 
@@ -227,7 +287,8 @@ impl Server {
             None => inventory_criterion_ok(sv, c, changed, counts, inventory_slots(&sv.slots).flatten()),
         };
         let indexed = self.prog.paths.item_index;
-        self.trigger_for_id(INVENTORY_CHANGED, changed.map(|s| s.id.as_str()), indexed, &test);
+        let in_tag = |sv: &Server, tag: &str, item: &str| sv.p_tag("minecraft:item", tag, item);
+        self.trigger_for_id(INVENTORY_CHANGED, changed.map(|s| s.id.as_str()), indexed, &in_tag, &test);
     }
 
     /// Full, empty and occupied slots of the inventory, counted again for each change (a reward
@@ -253,9 +314,8 @@ impl Server {
         if !self.trig_active("minecraft:recipe_unlocked") {
             return;
         }
-        let indexed = self.prog.paths.recipe_index;
         for id in ids {
-            self.trigger_for_id("minecraft:recipe_unlocked", Some(id), indexed, &|_, c| id_in(c.get("recipes"), id));
+            self.trigger_for_pack_file("minecraft:recipe_unlocked", ("recipe", "recipes"), id, &|_, _| true);
         }
     }
 
@@ -360,11 +420,7 @@ impl Server {
         if !self.trig_active(kind) {
             return;
         }
-        let indexed = self.prog.paths.recipe_index;
-        self.trigger_for_id(kind, Some(id), indexed, &|sv, c| {
-            if !id_in(c.get("recipes"), id) {
-                return false;
-            }
+        self.trigger_for_pack_file(kind, ("recipe", "recipes"), id, &|sv, c| {
             let mut left: Vec<&Stack> = used.iter().collect();
             for p in c.get("ingredients").and_then(Value::as_array).into_iter().flatten() {
                 match left.iter().position(|s| sv.p_item(p, Some(s))) {
@@ -435,10 +491,8 @@ impl Server {
     /// `player_generates_container_loot`: loot table of an opened chest.
     pub(crate) fn trig_container_loot(&mut self, table: &str) {
         if self.trig_active("minecraft:player_generates_container_loot") {
-            let indexed = self.prog.paths.recipe_index;
-            self.trigger_for_id("minecraft:player_generates_container_loot", Some(table), indexed, &|_, c| {
-                id_in(c.get("loot_tables"), table)
-            });
+            let field = ("loot_table", "loot_tables");
+            self.trigger_for_pack_file("minecraft:player_generates_container_loot", field, table, &|_, _| true);
         }
     }
 
@@ -451,12 +505,14 @@ impl Server {
         }
     }
 
-    /// `brewed_potion`: potion taken from a brewing stand.
-    pub(crate) fn trig_brewed_potion(&mut self, potion: Option<&str>) {
-        if self.trig_active("minecraft:brewed_potion") {
-            self.trigger("minecraft:brewed_potion", &|_, c| match c.get("potion") {
+    /// `brewed_potion`: bottle taken from a brewing stand (an empty one, without potion contents,
+    /// fires nothing); `potion` is the component predicate (`potions`, `effects`).
+    pub(crate) fn trig_brewed_potion(&mut self, s: &Stack) {
+        const CONTENTS: &str = "minecraft:potion_contents";
+        if self.trig_active("minecraft:brewed_potion") && self.p_component(s, CONTENTS).is_some() {
+            self.trigger("minecraft:brewed_potion", &|sv, c| match c.get("potion") {
                 None | Some(Value::Null) => true,
-                Some(p) => potion.is_some_and(|x| p.as_str().is_some_and(|w| id_eq(w, x))),
+                Some(p) => p.is_object() && sv.p_partial(CONTENTS, p, s),
             });
         }
     }
@@ -516,7 +572,8 @@ impl Server {
     }
 
     /// `changed_dimension` then `nether_travel` (return from the Nether to the surface, start =
-    /// Nether entry saved with the player; the caller then clears it).
+    /// Nether entry saved with the player; the caller then clears it). Start and position are read
+    /// after the rewards of `changed_dimension`, as in the game: one may have moved the player.
     pub(crate) fn trig_changed_dimension(&mut self, from: &str, to: &str) {
         if self.trig_active("minecraft:changed_dimension") {
             self.trigger("minecraft:changed_dimension", &|_, c| {
@@ -756,26 +813,9 @@ pub(super) fn all_items_found<'a>(
     left.is_empty()
 }
 
-/// Set of identifiers of a criterion (`recipes`, `loot_tables`): identifier or list
-/// (a tag of recipes or tables does not exist in the base game: never true).
-fn id_in(v: Option<&Value>, id: &str) -> bool {
-    match v {
-        Some(Value::String(s)) => id_eq(s, id),
-        Some(Value::Array(a)) => a.iter().any(|x| x.as_str().is_some_and(|s| id_eq(s, id))),
-        _ => false,
-    }
-}
-
 /// `block` / `state` conditions (block triggers).
 fn block_cond(sv: &Server, c: &Value, s: u32) -> bool {
-    let mut b = serde_json::Map::new();
-    if let Some(x) = c.get("block").or_else(|| c.get("blocks")) {
-        b.insert("blocks".into(), x.clone());
-    }
-    if let Some(x) = c.get("state") {
-        b.insert("state".into(), x.clone());
-    }
-    sv.p_block_state(&Value::Object(b), s)
+    sv.p_block_state(c.get("block").or_else(|| c.get("blocks")), c.get("state"), s)
 }
 
 /// `start_position` and `distance`.
@@ -789,25 +829,22 @@ fn distance_ok(sv: &Server, c: &Value, start: [f64; 3], here: [f64; 3]) -> bool 
 }
 
 /// W8c: condition on a vanished entity of which only the type remains known (cause of an
-/// explosion: wind charge, TNT…): properties of "this" limited to the type; list =
-/// all true; any other form fails.
+/// explosion: wind charge, TNT…; `None`: no entity caused it, no condition passes). An entity
+/// predicate on anything but the type fails.
 fn typed_cause_ok(sv: &Server, cond: Option<&Value>, ty: Option<&str>) -> bool {
-    let Some(c) = cond.filter(|c| !c.is_null()) else { return true };
-    let Some(ty) = ty else { return false };
-    let one = |c: &Value| {
-        c["type"].as_str().map(|t| t.trim_start_matches("minecraft:")) == Some("entity_properties")
-            && c["entity"].as_str().unwrap_or("this") == "this"
-            && c["predicate"].as_object().is_some_and(|o| {
-                o.iter().all(|(k, v)| {
-                    matches!(k.as_str(), "minecraft:entity_type" | "minecraft:type")
+    if cond.is_none_or(Value::is_null) {
+        return true;
+    }
+    ty.is_some_and(|ty| {
+        sv.on_known_entity(cond, &|p| {
+            p.as_object().is_some_and(|parts| {
+                parts.iter().all(|(k, v)| {
+                    matches!(full_id(k).as_ref(), "minecraft:entity_type" | "minecraft:type")
                         && sv.p_set("minecraft:entity_type", v, ty)
                 })
             })
-    };
-    match c {
-        Value::Array(a) => a.iter().all(one),
-        o => one(o),
-    }
+        })
+    })
 }
 
 /// Damage predicate.
@@ -823,7 +860,7 @@ impl Server {
     /// `lightning_strike`: lightning that disappears within 256 blocks of the player. `pos`: its
     /// position, `fires`: cells set on fire, `hit`: entities struck, `viewers`: living
     /// entities of the ±15 box not struck (witnesses).
-    pub(crate) fn trig_lightning_strike(&mut self, pos: [f64; 3], fires: i32, hit: &[Ent], viewers: &[Ent]) {
+    pub(crate) fn trig_lightning_strike(&mut self, pos: [f64; 3], fires: i32, hit: &[E], viewers: &[E]) {
         let d = [self.pos[0] - pos[0], self.pos[1] - pos[1], self.pos[2] - pos[2]];
         if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32 >= 256.0
             || !self.trig_active("minecraft:lightning_strike")
@@ -831,47 +868,19 @@ impl Server {
             return;
         }
         self.trigger("minecraft:lightning_strike", &|sv, c| {
-            let bolt_ok = c.get("lightning").is_none_or(|l| sv.bolt_cond(l, pos, fires, hit));
-            bolt_ok
+            sv.on_known_entity(c.get("lightning"), &|p| sv.bolt_pred(p, pos, fires, hit))
                 && c.get("bystander").is_none_or(|b| {
                     viewers.iter().any(|&e| {
-                        let who = match e {
-                            Ent::Player => Who::E(E::Player),
-                            Ent::Mob(id) => Who::E(E::Mob(id)),
-                        };
-                        let ctx = Ctx { this: Some(who), origin: Some(sv.pos), ..Ctx::default() };
+                        let ctx = Ctx { this: Some(Who::E(e)), origin: Some(sv.pos), ..Ctx::default() };
                         sv.p_context(b, &ctx)
                     })
                 })
         });
     }
 
-    /// Contextual condition on the lightning itself (entity predicate: type, location, distance
-    /// to the player, `lightning` sub-predicate).
-    fn bolt_cond(&self, v: &Value, pos: [f64; 3], fires: i32, hit: &[Ent]) -> bool {
-        match v {
-            Value::Null => true,
-            Value::Array(l) => l.iter().all(|c| self.bolt_cond(c, pos, fires, hit)),
-            Value::Object(o) if o.contains_key("type") || o.contains_key("condition") => {
-                match full_id(v["type"].as_str().or_else(|| v["condition"].as_str()).unwrap_or("")).as_ref() {
-                    "minecraft:entity_properties" => {
-                        v.get("predicate").is_none_or(|p| self.bolt_pred(p, pos, fires, hit))
-                    }
-                    "minecraft:inverted" => !self.bolt_cond(&v["term"], pos, fires, hit),
-                    "minecraft:all_of" => {
-                        v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.bolt_cond(c, pos, fires, hit)))
-                    }
-                    "minecraft:any_of" => {
-                        v["terms"].as_array().is_some_and(|t| t.iter().any(|c| self.bolt_cond(c, pos, fires, hit)))
-                    }
-                    _ => false,
-                }
-            }
-            p => self.bolt_pred(p, pos, fires, hit),
-        }
-    }
-
-    fn bolt_pred(&self, p: &Value, pos: [f64; 3], fires: i32, hit: &[Ent]) -> bool {
+    /// Entity predicate on the lightning itself: type, location, distance to the player,
+    /// `lightning` sub-predicate.
+    fn bolt_pred(&self, p: &Value, pos: [f64; 3], fires: i32, hit: &[E]) -> bool {
         let Value::Object(parts) = p else { return true };
         parts.iter().all(|(k, v)| match full_id(k).as_ref() {
             "minecraft:entity_type" | "minecraft:type" => self.p_set("minecraft:entity_type", v, "minecraft:lightning_bolt"),
@@ -880,14 +889,8 @@ impl Server {
             "minecraft:type_specific/lightning" => {
                 ints(v.get("blocks_set_on_fire"), i64::from(fires))
                     && v.get("entity_struck").is_none_or(|e| {
-                        hit.iter().any(|&h| {
-                            let who = match h {
-                                Ent::Player => Who::E(E::Player),
-                                Ent::Mob(id) => Who::E(E::Mob(id)),
-                            };
-                            // Context origin: the player, not the lightning.
-                            self.p_entity(e, Some(who), Some(self.pos))
-                        })
+                        // Context origin: the player, not the lightning.
+                        hit.iter().any(|&h| self.p_entity(e, Some(Who::E(h)), Some(self.pos)))
                     })
             }
             _ => false,

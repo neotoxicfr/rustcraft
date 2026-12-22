@@ -338,6 +338,10 @@ pub struct Attrs {
     /// fed by the equipment modifiers.
     pub toughness: Attr,
     pub burning: Attr,
+    /// Oxygen bonus (Respiration of the helmet, a command): the chance that a tick spent
+    /// underwater does not cost a point of air is `1 - 1 / (bonus + 1)`. Boxed: almost no mob
+    /// carries it and every mob pays for the field; absent reads as the default.
+    pub oxygen: Option<Box<Attr>>,
     /// Range at which the mob shows on the players' locator bar (0, never, unless a command,
     /// its data or its equipment says otherwise). Boxed: almost no mob carries it and every mob
     /// pays for the field; absent reads as the default.
@@ -350,6 +354,9 @@ pub struct Attrs {
 /// `waypoint_transmit_range` of a mob that never had one: base 0, registry bounds.
 static NO_WAYPOINT_TRANSMIT: Attr =
     Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 6.0e7 };
+
+/// `oxygen_bonus` of a mob that never had one: base 0, registry bounds.
+static NO_OXYGEN: Attr = Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 1024.0 };
 
 /// Live [`WaypointRange`]s of the process (every world, parked ones included).
 static WAYPOINT_RANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -397,13 +404,18 @@ pub fn mobs_with_waypoint_range() -> usize {
 }
 
 impl Attrs {
+    /// The oxygen bonus, the default one while the mob never had any.
+    pub fn oxygen_attr(&self) -> &Attr {
+        self.oxygen.as_deref().unwrap_or(&NO_OXYGEN)
+    }
+
     /// Value of the locator bar transmit range (0 for almost every mob, without any work).
     pub fn waypoint_transmit_range(&self) -> f64 {
         self.waypoint_transmit.as_deref().map_or(0.0, Attr::value)
     }
 
     /// Modeled attributes, by id.
-    pub const NAMES: [&'static str; 21] = [
+    pub const NAMES: [&'static str; 22] = [
         "minecraft:max_health",
         "minecraft:movement_speed",
         "minecraft:attack_damage",
@@ -425,6 +437,7 @@ impl Attrs {
         "minecraft:armor_toughness",
         "minecraft:burning_time",
         "minecraft:waypoint_transmit_range",
+        "minecraft:oxygen_bonus",
     ];
 
     pub fn by_name(&self, n: &str) -> Option<&Attr> {
@@ -449,6 +462,7 @@ impl Attrs {
             "minecraft:spawn_reinforcements" => self.reinforcements.as_ref()?,
             "minecraft:armor_toughness" => &self.toughness,
             "minecraft:burning_time" => &self.burning,
+            "minecraft:oxygen_bonus" => self.oxygen_attr(),
             "minecraft:waypoint_transmit_range" => self.waypoint_transmit.as_deref().unwrap_or(&NO_WAYPOINT_TRANSMIT),
             _ => return None,
         })
@@ -476,6 +490,9 @@ impl Attrs {
             "minecraft:spawn_reinforcements" => self.reinforcements.as_mut()?,
             "minecraft:armor_toughness" => &mut self.toughness,
             "minecraft:burning_time" => &mut self.burning,
+            "minecraft:oxygen_bonus" => {
+                &mut **self.oxygen.get_or_insert_with(|| Box::new(Attr::ranged(0.0, 0.0, 1024.0)))
+            }
             "minecraft:waypoint_transmit_range" => {
                 &mut **self.waypoint_transmit.get_or_insert_with(|| WaypointRange::new(NO_WAYPOINT_TRANSMIT.clone()))
             }
@@ -877,6 +894,7 @@ impl Mob {
             reinforcements: kind.zombie_like().then(|| Attr::ranged(0.0, 0.0, 1.0)),
             toughness: Attr::ranged(0.0, 0.0, 20.0),
             burning: Attr::ranged(1.0, 0.0, 1024.0),
+            oxygen: None,
             waypoint_transmit: None,
             extra: Vec::new(),
         };
@@ -1081,7 +1099,6 @@ impl Mob {
         self.anger_target = None;
         self.anger_uuid = None;
         self.pig.anger_uuid = None;
-        self.surf.angry_at = None;
         self.wild.angry_at = None;
         self.target = None;
         self.anger_end = -1;
@@ -1095,7 +1112,7 @@ impl Mob {
     /// Persistent anger against the player `uuid` (entity `id`).
     pub fn angry_at_player(&self, uuid: u128, id: i32) -> bool {
         (self.anger_target == Some(Ent::Player) && self.may_mean_player(id))
-            || [self.anger_uuid, self.pig.anger_uuid, self.surf.angry_at, self.wild.angry_at].contains(&Some(uuid))
+            || [self.anger_uuid, self.pig.anger_uuid, self.wild.angry_at].contains(&Some(uuid))
     }
 
     pub fn is_baby(&self) -> bool {
@@ -1715,10 +1732,17 @@ impl Mob {
             self.vel = v;
         }
         if let Some([y, p]) = nbtio::f32s::<2>(e.get("Rotation")) {
-            self.yaw = y;
-            self.pitch = p;
-            self.head_yaw = y;
-            self.body_yaw = y;
+            // Head and body take the yaw as written, the yaw itself is then reduced to one turn;
+            // the pitch is clamped. A non-finite angle is ignored.
+            if y.is_finite() {
+                self.yaw = y;
+            }
+            self.head_yaw = self.yaw;
+            self.body_yaw = self.yaw;
+            self.yaw %= 360.0;
+            if p.is_finite() {
+                self.pitch = (p % 360.0).clamp(-90.0, 90.0);
+            }
         }
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         self.on_ground = flag("OnGround");
@@ -1984,17 +2008,18 @@ pub(crate) const SYNCABLE_MODELED: [&str; 12] = [
 
 /// G5-F04: modeled synced attributes that only exist once used (equipment modifier, command,
 /// save): sent at pairing only when they differ from their default state, then on change.
-pub(crate) const SYNCABLE_LAZY: [&str; 2] = ["minecraft:armor_toughness", "minecraft:burning_time"];
+pub(crate) const SYNCABLE_LAZY: [&str; 3] =
+    ["minecraft:armor_toughness", "minecraft:burning_time", "minecraft:oxygen_bonus"];
 
 impl Attrs {
     /// Fields of `SYNCABLE_LAZY`, same order, with their default base.
-    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 2] {
-        [(&self.toughness, 0.0), (&self.burning, 1.0)]
+    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 3] {
+        [(&self.toughness, 0.0), (&self.burning, 1.0), (self.oxygen_attr(), 0.0)]
     }
 }
 
 /// Synced attributes that the simulation keeps as they are (`extra` list).
-pub(crate) const SYNCABLE_EXTRA: [&str; 18] = [
+pub(crate) const SYNCABLE_EXTRA: [&str; 17] = [
     "minecraft:attack_speed",
     "minecraft:below_name_distance",
     "minecraft:block_break_speed",
@@ -2007,7 +2032,6 @@ pub(crate) const SYNCABLE_EXTRA: [&str; 18] = [
     "minecraft:mining_efficiency",
     "minecraft:movement_efficiency",
     "minecraft:name_tag_distance",
-    "minecraft:oxygen_bonus",
     "minecraft:scale",
     "minecraft:sneaking_speed",
     "minecraft:submerged_mining_speed",
@@ -2045,6 +2069,7 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
         &a.explosion_kb_resistance,
         &a.toughness,
         &a.burning,
+        a.oxygen_attr(),
     ];
     for (attr, h) in fields.into_iter().zip(&mut out) {
         *h = 0xcbf2_9ce4_8422_2325;
@@ -2061,7 +2086,8 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
     for e in &a.extra {
         mix(h, e.get("base").and_then(f64_of).map_or(0, f64::to_bits));
         for md in nbtio::list(e.get("modifiers")) {
-            mix(h, md.get("amount").and_then(f64_of).map_or(0, f64::to_bits));
+            let amount = md.get("amount").and_then(f64_of).map_or(0, f64::to_bits);
+            mix(h, amount ^ op_of(md.get("operation").and_then(Nbt::as_str)) as u64);
         }
         mix(h, e.get("id").and_then(Nbt::as_str).map_or(0, |s| s.len() as u64));
     }
@@ -2099,5 +2125,100 @@ pub fn f64_of(v: &Nbt) -> Option<f64> {
         Nbt::Double(d) => Some(*d),
         Nbt::Float(f) => Some(f64::from(*f)),
         other => other.as_i64().map(|i| i as f64),
+    }
+}
+
+#[cfg(test)]
+mod rotation_load_tests {
+    use super::*;
+
+    fn load_rotation(m: &mut Mob, yaw: f32, pitch: f32) {
+        let angles = Nbt::List(vec![Nbt::Float(yaw), Nbt::Float(pitch)]);
+        m.load(&Nbt::Compound(vec![("Rotation".into(), angles)]));
+    }
+
+    /// A `Rotation` several turns away is read back within one turn, its pitch clamped, and saved
+    /// so. Before: `/data get entity` showed 1080 and 120, and the mob looked past the vertical.
+    #[test]
+    fn a_rotation_beyond_one_turn_is_reduced_when_read() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        load_rotation(&mut m, 1080.0, 120.0);
+        assert_eq!([m.yaw, m.pitch], [0.0, 90.0]);
+        assert_eq!([m.head_yaw, m.body_yaw], [1080.0, 1080.0], "head and body keep the written yaw");
+        assert_eq!(nbtio::f32s::<2>(m.save().get("Rotation")), Some([0.0, 90.0]));
+        load_rotation(&mut m, -450.0, -100.0);
+        assert_eq!([m.yaw, m.pitch], [-90.0, -90.0], "the sign is kept");
+    }
+
+    /// A non-finite angle is ignored, the other one is still read.
+    #[test]
+    fn a_non_finite_angle_is_ignored_when_read() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        load_rotation(&mut m, 30.0, 10.0);
+        load_rotation(&mut m, f32::NAN, 20.0);
+        assert_eq!([m.yaw, m.head_yaw, m.body_yaw, m.pitch], [30.0, 30.0, 30.0, 20.0]);
+        load_rotation(&mut m, 40.0, f32::INFINITY);
+        assert_eq!([m.yaw, m.pitch], [40.0, 20.0]);
+    }
+}
+
+#[cfg(test)]
+mod attribute_save_tests {
+    use super::*;
+
+    fn jump_entry(e: &Nbt) -> Nbt {
+        let Some(Nbt::List(list)) = e.get("attributes") else { panic!("no attributes list") };
+        let mut jumps = list.iter().filter(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:jump_strength"));
+        let entry = jumps.next().expect("jump strength saved").clone();
+        assert!(jumps.next().is_none(), "jump strength saved twice");
+        entry
+    }
+
+    /// A horse's permanent jump bonus is saved with its jump strength and read back. Before: the
+    /// mount's save rewrote the entry with its base alone, the bonus was lost on reopening.
+    #[test]
+    fn a_mounts_permanent_jump_modifier_survives_the_save() {
+        let mut horse = Mob::new(Kind::Horse, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        horse.attrs.jump.base = 0.7;
+        let fresh = jump_entry(&horse.save());
+        assert_eq!(fresh.get("base").and_then(f64_of), Some(0.7), "drawn base of a fresh horse");
+        horse.attrs.jump.set_perm_mod("rustcraft:test_jump_bonus", 0.25, 0);
+        let saved = horse.save();
+        let entry = jump_entry(&saved);
+        assert_eq!(entry.get("base").and_then(f64_of), Some(0.7));
+        let mods = nbtio::list(entry.get("modifiers"));
+        assert_eq!(mods.len(), 1, "permanent modifier of the jump strength: {entry:?}");
+        assert_eq!(mods[0].get("amount").and_then(f64_of), Some(0.25));
+        let mut back = Mob::new(Kind::Horse, 2, 2, [0.0; 3], 0.0, JRand::new(2));
+        back.load(&saved);
+        assert_eq!(back.attrs.jump.base, 0.7);
+        assert_eq!(back.attrs.jump.value(), 0.95, "jump strength read back with its bonus");
+    }
+
+    /// A kept attribute (scale) whose modifier changes operation, same amount, changes the
+    /// fingerprint: the change is sent to the client. Before: only the amounts counted.
+    #[test]
+    fn a_kept_attributes_modifier_operation_changes_its_fingerprint() {
+        let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        let scale = |op: &str| {
+            Nbt::Compound(vec![
+                ("id".into(), Nbt::String("minecraft:scale".into())),
+                ("base".into(), Nbt::Double(1.0)),
+                (
+                    "modifiers".into(),
+                    Nbt::List(vec![Nbt::Compound(vec![
+                        ("id".into(), Nbt::String("rustcraft:test_scale".into())),
+                        ("amount".into(), Nbt::Double(0.5)),
+                        ("operation".into(), Nbt::String(op.into())),
+                    ])]),
+                ),
+            ])
+        };
+        m.attrs.load(&[scale("add_value")]);
+        let before = syncable_fingerprint(&m.attrs);
+        m.attrs.load(&[scale("add_multiplied_total")]);
+        let after = syncable_fingerprint(&m.attrs);
+        assert_ne!(after[EXTRA_PRINT], before[EXTRA_PRINT], "operation change not tracked");
+        assert_eq!(after[..EXTRA_PRINT], before[..EXTRA_PRINT], "only the kept attributes' fingerprint moves");
     }
 }

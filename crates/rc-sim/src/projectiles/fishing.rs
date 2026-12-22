@@ -313,6 +313,9 @@ impl Server {
             }
         }
         if !skip_move {
+            // As in the game, a still bobber on a block loses its ground contact every other tick
+            // (the zero move of a grounded tick clears it, the server recomputing it even
+            // without vertical movement), so `life` restarts and never reaches 1200 there.
             if self.water_height(bp) <= 0.0 && !h.p.on_ground && h.hooked.is_none() {
                 h.p.vel[1] -= f64::from(0.03f32);
             }
@@ -406,10 +409,13 @@ impl Server {
                 let c = self.cart_ref(id)?;
                 Some([c.pos[0], c.pos[1] + c.height() * 0.8, c.pos[2]])
             }
-            // Another player of the local network, as long as it lives and plays.
+            // Another player of the local network, as long as it lives, plays and stands in the
+            // bobber's world (the game unhooks an entity gone to another dimension).
             Target::OtherPlayer(id) => {
-                let (_, p, b, dead, mode) = self.lan_player(id)?;
-                (!dead && mode != 3).then(|| [p[0], p[1] + (b.max[1] - b.min[1]) * 0.8, p[2]])
+                let (_, c) = self.kept_players().find(|(_, c)| c.player_id == id)?;
+                let here = !c.vit.dead && c.game_mode != 3 && self.stands_here(&c.client_world);
+                let b = crate::mobs::guest_box(c);
+                here.then(|| [c.pos[0], c.pos[1] + (b.max[1] - b.min[1]) * 0.8, c.pos[2]])
             }
             // The hook does not yet target crystals or projectiles (`proj_targets`).
             Target::Crystal(_) | Target::Proj(_) => None,
@@ -612,6 +618,9 @@ impl Server {
             return 0;
         }
         let mut dmg = 0;
+        // The bobber's world: a criterion's reward may take the player to another dimension
+        // before the catch is thrown; the game still throws it, and removes the bobber, there.
+        let world = self.dim.name.clone();
         if let Some(t) = h.hooked {
             let d =
                 [(self.pos[0] - h.p.pos[0]) * 0.1, (self.pos[1] - h.p.pos[1]) * 0.1, (self.pos[2] - h.p.pos[2]) * 0.1];
@@ -637,14 +646,13 @@ impl Server {
                 }
             }
             let _ = self.send(Event::Entity(EntityEvent::Event { id: h.p.id, event: 31 }));
+            use crate::commands::ents::E;
             let hooked = match t {
-                Target::Living(e) => Some(e),
-                Target::Item(_)
-                | Target::Part(..)
-                | Target::Crystal(_)
-                | Target::Proj(_)
-                | Target::Cart(_)
-                | Target::OtherPlayer(_) => None,
+                Target::Living(Ent::Player) => Some(E::Player),
+                Target::Living(Ent::Mob(id)) => Some(E::Mob(id)),
+                // A guest is seen as the player it is (`minecraft:player`).
+                Target::OtherPlayer(id) => Some(E::OtherPlayer(id)),
+                Target::Item(_) | Target::Part(..) | Target::Crystal(_) | Target::Proj(_) | Target::Cart(_) => None,
             };
             self.s8_rod_hooked(rod, hooked, &[]); // S9
             dmg = if matches!(t, Target::Item(_)) { 3 } else { 5 };
@@ -652,9 +660,12 @@ impl Server {
             let items = self.fishing_loot(&h, rod);
             self.s8_rod_hooked(rod, None, &items); // S9: fish caught, trigger
             for s in items {
+                // Aimed at where the player is now (after the reward), like the game.
                 let (dx, dy, dz) = (self.pos[0] - h.p.pos[0], self.pos[1] - h.p.pos[1], self.pos[2] - h.p.pos[2]);
                 let v = [dx * 0.1, dy * 0.1 + (dx * dx + dy * dy + dz * dz).sqrt().sqrt() * 0.08, dz * 0.1];
-                self.spawn_item(h.p.pos, v, s, 10);
+                let at = h.p.pos;
+                self.in_world(&world, |sv| sv.spawn_item(at, v, s, 10));
+                // The orb goes to the player's world.
                 let xp = h.p.rng.next_int_bound(6) + 1;
                 self.add_orb([self.pos[0], self.pos[1] + 0.5, self.pos[2] + 0.5], xp);
             }
@@ -663,7 +674,7 @@ impl Server {
         if h.p.on_ground {
             dmg = 2;
         }
-        self.hook_gone(&h);
+        self.in_world(&world, |sv| sv.hook_gone(&h));
         dmg
     }
 

@@ -470,3 +470,140 @@ fn ridden_strider_stops_at_solid_entities_and_the_border() {
     let front = ridden_strider_front_after_40_ticks(&with_border);
     assert!((front - 4.0).abs() < 1.0e-9, "at the border's edge: {front}");
 }
+
+/// Climbable state without collision, added after the four base states.
+const LADDER: u32 = 4;
+
+fn tables_with_ladder() -> Tables {
+    let mut t = tables();
+    t.shapes.push(vec![]);
+    t.oversized.push(false);
+    t.friction.push(0.6);
+    t.speed_factor.push(1.0);
+    t.jump_factor.push(1.0);
+    t.bounce.push(0.0);
+    t.inside.push(0);
+    t.block.push(LADDER as u16);
+    t.climbable.push(true);
+    t.support_keep.push(0);
+    t.no_bounce.push(false);
+    t.suff_rule.push(crate::SUFF_NEVER);
+    t.suffocating.push(false);
+    let mut fluids = FluidTables::from_parts(
+        vec![Fluid::None, Fluid::None, Fluid::Water, Fluid::None, Fluid::None],
+        vec![0.0, 0.0, 8.0 / 9.0, 0.0, 0.0],
+    );
+    fluids.source[2] = true;
+    t.fluids = fluids;
+    t
+}
+
+/// Stone ground under y = 0, a stone wall from z = 3 on, a ladder cell at (0, 0, 2).
+struct LadderByWall;
+
+impl World for LadderByWall {
+    fn state(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+        Some(match [x, y, z] {
+            [0, 0, 2] => LADDER,
+            [_, y, _] if y < 0 => STONE,
+            [_, y, z] if z >= 3 && y < 4 => STONE,
+            _ => AIR,
+        })
+    }
+
+    fn collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
+        if self.state(x, y, z) == Some(STONE) {
+            out.push(Aabb::UNIT);
+        }
+        false
+    }
+}
+
+/// A mount that reaches a climbable block in the same movement that stops it against a wall
+/// climbs (vertical speed 0.2 before gravity and drag): the game reads the climbable block where
+/// the movement ended, not where it started.
+#[test]
+fn mount_climbs_a_ladder_it_reaches_against_a_wall() {
+    let t = tables_with_ladder();
+    let w = LadderByWall;
+    let mut m = horse();
+    m.pos[2] = 1.9;
+    for _ in 0..2 {
+        m.tick(&pilot(Controls::default()), &w, &t);
+    }
+    assert!(m.on_ground);
+    assert_eq!(m.block_pos(), [0, 0, 1], "starts out of the ladder cell");
+    m.vel[2] = 0.5;
+    m.tick(&pilot(Controls::default()), &w, &t);
+    assert!(m.horizontal_collision);
+    assert_eq!(m.block_pos(), [0, 0, 2], "ends in the ladder cell");
+    let want = (0.2 - m.attrs.gravity) * f(0.98);
+    assert!((m.vel[1] - want).abs() < 1.0e-12, "climbs: {} expected {want}", m.vel[1]);
+}
+
+/// Nothing loaded around, the dimension's bottom at y = 0.
+struct Unloaded;
+
+impl World for Unloaded {
+    fn state(&self, _x: i32, _y: i32, _z: i32) -> Option<u32> {
+        None
+    }
+
+    fn collision(&self, _x: i32, _y: i32, _z: i32, _out: &mut Vec<Aabb>) -> bool {
+        false
+    }
+
+    fn min_y(&self) -> i32 {
+        0
+    }
+}
+
+/// Over an unloaded block and below the dimension's bottom, a mount stops falling (vertical speed
+/// 0): the bottom is the dimension's, not a fixed −64. The ridden strider's lava world forwards it.
+#[test]
+fn mount_over_unloaded_blocks_stops_at_the_dimension_bottom() {
+    let t = tables();
+    for mut m in [horse(), Mount::new(Kind::Strider, [0.5, 0.0, 0.5], 0.0, 0.0, 0.9, 1.7)] {
+        m.pos[1] = -10.0;
+        for _ in 0..3 {
+            m.tick(&pilot(Controls::default()), &Unloaded, &t);
+        }
+        assert_eq!((m.pos[1], m.vel[1]), (-10.0, 0.0), "{:?}", m.kind);
+    }
+}
+
+/// Stone ground under y = 0, half blocks from x = 2 on, a stone wall from z = 2 on.
+struct StepByWall;
+
+impl World for StepByWall {
+    fn state(&self, _x: i32, y: i32, z: i32) -> Option<u32> {
+        Some(if y < 0 || (z >= 2 && y < 4) { STONE } else { AIR })
+    }
+
+    fn collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
+        if self.state(x, y, z) == Some(STONE) {
+            out.push(Aabb::UNIT);
+        } else if x >= 2 && y == 0 {
+            out.push(Aabb { min: [0.0; 3], max: [1.0, 0.5, 1.0] });
+        }
+        false
+    }
+}
+
+/// Bounciness 1 and no vertical speed: a mount that climbs a step while a wall stops it on the
+/// other axis has a "vertical impact" of 0.5 for a zero speed. The game refuses the non-finite
+/// velocity of that bounce as a whole: the mount keeps the one it had, wall axis included.
+#[test]
+fn step_up_beside_a_wall_with_bounciness_keeps_the_velocity() {
+    let t = tables();
+    let mut m = horse();
+    m.attrs.bounciness = 1.0;
+    m.pos = [1.0, 0.0, 1.0];
+    m.on_ground = true;
+    m.vel = [0.4, 0.0, 0.4];
+    m.do_move(m.vel, &StepByWall, &t, m.step());
+    assert!(m.horizontal_collision && m.vertical_collision && !m.on_ground);
+    assert!((m.pos[0] - 1.4).abs() < 1.0e-9 && (m.pos[1] - 0.5).abs() < 1.0e-9, "on the step: {:?}", m.pos);
+    assert!(m.pos[2] < 1.31, "stopped by the wall: {:?}", m.pos);
+    assert_eq!(m.vel, [0.4, 0.0, 0.4]);
+}

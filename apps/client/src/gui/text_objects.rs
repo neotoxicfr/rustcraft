@@ -83,7 +83,11 @@ impl TextObjects {
             if self.asked.insert(key) {
                 self.wanted.push((key, spec.to_owned()));
             }
-            (key, hat, self.skins.get(&key).map_or(0, |s| s.2))
+            match self.skins.get(&key) {
+                Some(s) => (key, hat, s.2),
+                // Default skin until it arrives: chosen by the identifier, not by the request.
+                None => (uuid, hat, 0),
+            }
         } else {
             (uuid, hat, 0)
         }
@@ -243,14 +247,28 @@ mod tests {
 
     #[test]
     fn skin_delivered_before_the_text_asks_is_kept() {
-        // Skin already requested by the Tab list (same key, same property) and delivered before the
-        // message: the skin queue will not send it again, the text's head must take it over.
+        // Skin already requested by the head of an item (same property, so same key) and delivered
+        // before the message: the skin queue will not send it again, the text's head must take it over.
         let mut o = objects();
         let key = 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10u128;
         o.skin(key, &Image { width: 64, height: 64, rgba: vec![7; 64 * 64 * 4] });
         assert_eq!(o.head_key(true, key, Some((key, "e30=")), ""), (key, true, 1));
-        // Requested anyway once (another property possible: the queue decides).
+        // Requested anyway once (the queue decides).
         assert_eq!(o.wanted, vec![(key, "e30=".to_owned())]);
+    }
+
+    /// Two players' heads asking for the same skin: until it arrives, each shows the default skin
+    /// of its own player, then both share the skin.
+    #[test]
+    fn heads_waiting_for_one_skin_keep_their_default_skins() {
+        let mut o = objects();
+        let request = Some((9, "e30="));
+        assert_eq!(o.head_key(true, 1, request, ""), (1, true, 0));
+        assert_eq!(o.head_key(true, 2, request, ""), (2, true, 0));
+        assert_eq!(o.wanted.len(), 1, "requested once");
+        o.skin(9, &Image { width: 64, height: 64, rgba: vec![7; 64 * 64 * 4] });
+        assert_eq!(o.head_key(true, 1, request, ""), (9, true, 1));
+        assert_eq!(o.head_key(true, 2, request, ""), (9, true, 1));
     }
 
     #[test]

@@ -8,6 +8,8 @@
 
 pub(crate) mod cushion;
 mod hanging;
+#[cfg(test)]
+mod living_attribute_and_effect_tests;
 mod living_blocks;
 #[cfg(test)]
 mod living_tests;
@@ -198,6 +200,10 @@ struct Live {
     /// Armor stand, mannequin: shown burning to the clients (its fire counter was above 0 at its
     /// last tick, or it has the visual fire).
     shown_burning: bool,
+    /// Armor stand, mannequin: its fire counter as last written. The compound holds the game's
+    /// saved form, cut to a short: too narrow for the lava or the lightning of a large burning
+    /// time (read through `deco_fire_at`).
+    fire: i32,
     /// Ticks since it entered the world: a frame shows its map every 10 (0 included), like the
     /// game's tracking of a frame.
     clock: u32,
@@ -215,6 +221,7 @@ struct Live {
 impl Live {
     /// Registry entry of decoration `id` kept as compound `e`.
     fn new(id: i32, kind: DKind, chunk: (i32, i32), slot: usize, e: &Nbt) -> Live {
+        let fire = mannequin::fire_ticks(e);
         Live {
             id,
             kind,
@@ -229,7 +236,8 @@ impl Live {
             piston: Default::default(),
             rank: crate::walk::next_rank(),
             ticked: false,
-            shown_burning: mannequin::shown_burning(e, mannequin::fire_ticks(e)),
+            shown_burning: mannequin::shown_burning(e, fire),
+            fire,
             clock: 0,
             tick_count: 0,
             was_in_water: false,
@@ -260,8 +268,11 @@ pub(crate) struct LivingDeco {
 }
 
 /// An explosion as the decoration pass sees it.
-struct DecoBlast {
+struct DecoBlast<'a> {
     center: [f64; 3],
+    /// Damage type and author (the entity behind the damage source).
+    ty: &'a str,
+    by: Option<crate::mobs::mob::Ent>,
     /// Twice the radius: the reach, and the damage scale of a mannequin.
     diameter: f64,
     /// A mob is the author and the `mob_griefing` rule is off: nothing is broken.
@@ -392,6 +403,19 @@ pub(crate) fn frame_box(pos: P, d: Dir, map: bool) -> Aabb {
 
 fn dbl(v: [f64; 3]) -> Nbt {
     Nbt::List(v.iter().map(|&x| Nbt::Double(x)).collect())
+}
+
+/// Field `key` of `n` set to the vector `v`: written over the three numbers it holds (a moving
+/// decoration does so every tick: no list rebuilt), or as a new list when it holds none.
+fn set_dbl(n: &mut Nbt, key: &str, v: [f64; 3]) {
+    if let Nbt::Compound(fields) = n
+        && let Some((_, Nbt::List(l))) = fields.iter_mut().find(|(k, _)| k == key)
+        && let [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] = l.as_mut_slice()
+    {
+        [*x, *y, *z] = v;
+        return;
+    }
+    nbtio::set(n, key, dbl(v));
 }
 
 /// Common fields of a new entity in the game's order (writing without identifier):
@@ -630,19 +654,24 @@ impl Server {
         id
     }
 
-    /// Removes a decoration (`discard`/`kill`): compound, registry, client.
+    /// Removes a decoration (`discard`/`kill`): compound, registry, identifier index, scores, client.
     pub(crate) fn deco_remove(&mut self, id: i32) {
         let mut at = None;
+        let mut uuid = 0;
         let mut visible = true;
         for (c, l) in self.entities.iter_mut() {
             if let Some(i) = l.iter().position(|(x, _)| *x == id) {
                 at = nbtio::f64s::<3>(l[i].1.get("Pos"));
+                uuid = nbtio::uuid(l[i].1.get("UUID")).unwrap_or(0);
                 visible = client_visible(&l[i].1);
                 l.remove(i);
                 self.life.drop_chunks.insert(*c);
                 break;
             }
         }
+        // The index and the scoreboard keep nothing of an entity gone for good, as after `/kill`.
+        self.kept_index.forget(id, uuid);
+        self.entity_scores_removed(uuid);
         self.cushion_ejected(id, at);
         for l in self.deco.live.iter_mut().filter(|l| l.id == id) {
             l.removed = true;
@@ -888,9 +917,8 @@ impl Server {
 
     /// The frames due to show their map this tick: the clock of each frame in an entity-ticking
     /// chunk moves on (elsewhere it stands still, like the game's tracker), those at a multiple of
-    /// 10 that hold a map are listed (a frame holding none costs one compare).
-    pub(crate) fn frames_with_maps_due(&mut self) -> Vec<crate::maps::FramedMap> {
-        let mut due = Vec::new();
+    /// 10 that hold a map are added to `due` (a frame holding none costs one compare).
+    pub(crate) fn frames_with_maps_due(&mut self, due: &mut Vec<crate::maps::FramedMap>) {
         for i in 0..self.deco.live.len() {
             let l = &self.deco.live[i];
             if l.removed || !l.kind.frame() {
@@ -912,7 +940,6 @@ impl Server {
                 due.push(framed);
             }
         }
-        due
     }
 
     /// Removed decorations, after the entity walk.
@@ -1033,8 +1060,7 @@ impl Server {
             let o = [pos[0] - center[0], pos[1] + eye - center[1], pos[2] - center[2]];
             let olen = (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt();
             let exposure = f64::from(self.seen_percent(center, &b));
-            // The hit: refused for a mob without the `mob_griefing` rule, or invulnerable.
-            let refused = (by_mob && !griefing) || flag(&e, "Invulnerable");
+            let refused = (by_mob && !griefing) || self.deco_refuses_blast(k, &e, ty, by);
             if matches!(k, DKind::Stand | DKind::Mannequin) {
                 if k == DKind::Mannequin {
                     let pow = (1.0 - dist) * exposure;
@@ -1078,6 +1104,8 @@ impl Server {
     ) {
         let blast = DecoBlast {
             center,
+            ty,
+            by,
             diameter: f64::from(radius * 2.0),
             refused_by_rule: matches!(by, Some(crate::mobs::mob::Ent::Mob(_))) && !self.rule("minecraft:mob_griefing", true),
             wet,
@@ -1110,7 +1138,7 @@ impl Server {
 
     /// What blast `blast` does to registry entry `i`, decided from its compound read in place
     /// (`None`: nothing, out of reach or ignored). Each mutating outcome carries what it needs.
-    fn deco_blast_effect(&self, i: usize, blast: &DecoBlast) -> Option<DecoBlastEffect> {
+    fn deco_blast_effect(&self, i: usize, blast: &DecoBlast<'_>) -> Option<DecoBlastEffect> {
         let entry = &self.deco.live[i];
         if entry.removed {
             return None;
@@ -1126,8 +1154,7 @@ impl Server {
             return None;
         }
         let reach = self.deco_blast_reach(compound, blast.center, blast.diameter)?;
-        // The hit: refused for a mob without the `mob_griefing` rule, or invulnerable.
-        let refused = blast.refused_by_rule || flag(compound, "Invulnerable");
+        let refused = blast.refused_by_rule || self.deco_refuses_blast(kind, compound, blast.ty, blast.by);
         let living = matches!(kind, DKind::Stand | DKind::Mannequin);
         // A smashed stand or a killed attached decoration does not read its exposure: deciding
         // these first spares the rays cast towards its box (the blast's dominant cost).
@@ -1158,6 +1185,16 @@ impl Server {
             return Some(DecoBlastEffect::KillAttached { compound: compound.clone(), credited: false });
         }
         None
+    }
+
+    /// The hit of a blast on decoration `e` is refused (the `mob_griefing` rule aside, read once
+    /// per blast): as for any hit, an invulnerable one or a fixed frame yields only to a creative
+    /// player or to damage that bypasses invulnerability.
+    fn deco_refuses_blast(&self, k: DKind, e: &Nbt, ty: &str, by: Option<crate::mobs::mob::Ent>) -> bool {
+        let creative_author = by == Some(crate::mobs::mob::Ent::Player) && self.game_mode == 1;
+        let fixed = k.frame() && flag(e, "Fixed");
+        (fixed && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability"))
+            || self.deco_refuses_hit(k, e, ty, by)
     }
 
     /// Reach of a blast centred on `center` over a decoration (`None`: beyond `diameter`, or
@@ -1251,11 +1288,14 @@ impl Server {
     /// unless `living_only`, what is hung or laid too (paintings, frames, cushions, knots). A
     /// count, without allocation: plates ask it on every check.
     pub(crate) fn deco_trigger_count(&self, area: &Aabb, living_only: bool) -> usize {
-        // No decoration box reaches past the next chunk (a painting is at most 4 blocks wide): the
-        // ones filed farther away are skipped before their compound is looked up.
+        // No decoration box reaches past two chunks from the one it is filed under (the chunk of its
+        // position): what hangs is boxed around its saved block, up to 16 blocks from that position,
+        // and reaches 9 blocks from it at most (a painting is at most 16 blocks wide). The ones
+        // filed farther away are skipped before their compound is looked up.
+        const REACH: i32 = 2;
         let chunk = |v: f64| (v.floor() as i32) >> 4;
-        let (x0, x1) = (chunk(area.min[0]) - 1, chunk(area.max[0]) + 1);
-        let (z0, z1) = (chunk(area.min[2]) - 1, chunk(area.max[2]) + 1);
+        let (x0, x1) = (chunk(area.min[0]) - REACH, chunk(area.max[0]) + REACH);
+        let (z0, z1) = (chunk(area.min[2]) - REACH, chunk(area.max[2]) + REACH);
         (0..self.deco.live.len())
             .filter(|&i| {
                 let l = &self.deco.live[i];
@@ -1684,8 +1724,9 @@ pub(crate) fn block_pos_of(e: &Nbt) -> P {
     let own = floor_pos(pos);
     match e.get("block_pos") {
         Some(Nbt::IntArray(a)) if a.len() == 3 => {
-            let d: i64 = (0..3).map(|i| i64::from(a[i] - own[i]).pow(2)).sum();
-            if (d as f64) < 256.0 { [a[0], a[1], a[2]] } else { own }
+            // In doubles, like the game: the squares of a corrupt block overflow the integers.
+            let d: f64 = (0..3).map(|i| (f64::from(a[i]) - f64::from(own[i])).powi(2)).sum();
+            if d < 256.0 { [a[0], a[1], a[2]] } else { own }
         }
         _ => own,
     }

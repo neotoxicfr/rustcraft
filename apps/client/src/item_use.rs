@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use rc_data::{BlockSet, Consumable, ItemInfo, Tool, ToolRule, VersionData};
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
-use rc_proto_v777::item::ItemStack;
+use rc_proto_v777::item::{ItemCodec, ItemStack};
 
 /// Network ids of the components read for the interactions.
 #[derive(Default, Clone)]
@@ -29,6 +29,8 @@ pub struct UseIds {
     potion_contents: Option<u16>,
     banner_patterns: Option<u16>,
     compostable: Option<u16>,
+    /// Layout of the component values: skips a block predicate that refuses the block.
+    codec: ItemCodec,
 }
 
 impl UseIds {
@@ -54,6 +56,10 @@ impl UseIds {
             potion_contents: id("potion_contents"),
             banner_patterns: id("banner_patterns"),
             compostable: id("compostable"),
+            codec: ItemCodec::new(
+                names,
+                data.registry("minecraft:consume_effect_type").map_or(&[], |r| r.entries.as_slice()),
+            ),
         }
     }
 }
@@ -102,7 +108,7 @@ fn boolean(r: &mut Reader<'_>) -> Option<bool> {
 }
 
 /// Set of network references: 0 → named tag, n > 0 → n − 1 ids.
-fn holder_set(r: &mut Reader<'_>) -> Option<BlockSet> {
+fn ids_or_tag(r: &mut Reader<'_>) -> Option<BlockSet> {
     let n = read_varint(r).ok()?;
     if n == 0 {
         let s = rc_proto::read_str(r, 32767).ok()?;
@@ -116,7 +122,7 @@ fn decode_tool(b: &[u8]) -> Option<Tool> {
     let n = read_varint(r).ok()?;
     let mut rules = Vec::new();
     for _ in 0..n.clamp(0, 256) {
-        let blocks = holder_set(r)?;
+        let blocks = ids_or_tag(r)?;
         let speed = if boolean(r)? { Some(f32_be(r)?) } else { None };
         let correct = if boolean(r)? { Some(boolean(r)?) } else { None };
         rules.push(ToolRule { blocks, speed, correct });
@@ -325,10 +331,12 @@ impl<'a> ItemView<'a> {
         let block = data.state(state).map_or(u32::MAX, |s| u32::from(s.block));
         let r = &mut Reader::new(b);
         let Ok(n) = read_varint(r) else { return false };
-        for _ in 0..n.clamp(0, 64) {
-            let Some(ok) = one_predicate(r, data, tags, state, block) else { return false };
-            if ok {
-                return true;
+        for _ in 0..n {
+            match one_predicate(&mut r.clone(), data, tags, state, block) {
+                Some(true) => return true,
+                // Refused: the next one starts after everything this one carries, tested or not.
+                Some(false) if self.ids.codec.skip_block_predicate(r).is_ok() => {}
+                _ => return false,
             }
         }
         false
@@ -343,17 +351,18 @@ impl<'a> ItemView<'a> {
     }
 }
 
-/// A block predicate; `None` if the bytes cannot be read (the rest is then abandoned).
+/// Block set and state properties of a block predicate, whose data and components are left unread;
+/// `None` if the bytes cannot be read (the rest is then abandoned).
 fn one_predicate(r: &mut Reader<'_>, data: &VersionData, tags: &BlockTags, state: u32, block: u32) -> Option<bool> {
     let mut ok = true;
     if boolean(r)? {
-        let set = holder_set(r)?;
+        let set = ids_or_tag(r)?;
         ok &= tags.set_has(&set, block);
     }
     if boolean(r)? {
         let props: Vec<(&str, &str)> = data.state_properties(state).collect();
         let n = read_varint(r).ok()?;
-        for _ in 0..n.clamp(0, 64) {
+        for _ in 0..n {
             let name = rc_proto::read_str(r, 32767).ok()?;
             let value = props.iter().find(|p| p.0 == name).map(|p| p.1);
             if boolean(r)? {
@@ -370,13 +379,6 @@ fn one_predicate(r: &mut Reader<'_>, data: &VersionData, tags: &BlockTags, state
                     .is_some_and(|v| min.is_none_or(|m| cmp(v, m).is_ge()) && max.is_none_or(|m| cmp(v, m).is_le()));
             }
         }
-    }
-    // Block-entity data, exact and partial components: not evaluated locally. If there are any,
-    // the rest of the bytes is not read and this predicate decides alone (verified if the start is).
-    let nbt = boolean(r)?;
-    if nbt || read_varint(r).ok()? != 0 || read_varint(r).ok()? != 0 {
-        r.take_rest();
-        return Some(ok);
     }
     Some(ok)
 }
@@ -424,6 +426,56 @@ mod tests {
         assert_eq!(tool_speed(Some(&t), &tags, 1), (8.0, true));
         assert_eq!(tool_speed(Some(&t), &tags, 2), (1.0, false));
         assert_eq!(tool_speed(None, &tags, 1), (1.0, false));
+    }
+
+    /// Two alternatives, the first with block data, an exact component and a component predicate: a
+    /// block it refuses is still offered to the second.
+    #[test]
+    fn block_predicate_after_a_refused_one_is_tested() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let ids = UseIds::new(&data);
+        let block = |name: &str| data.block_named(name).expect("block").default_state;
+        let set = |out: &mut Vec<u8>, state: u32| {
+            // Present, one direct reference.
+            out.extend_from_slice(&[1, 2]);
+            rc_proto::varint::write_varint(out, i32::from(data.state(state).expect("state").block));
+        };
+        let (chest, stone, dirt) = (block("minecraft:chest"), block("minecraft:stone"), block("minecraft:dirt"));
+        let names = &data.registry("minecraft:data_component_type").expect("components").entries;
+        let damage = names.iter().position(|n| n == "minecraft:damage").expect("damage component") as i32;
+        let empty_compound = [10, 0];
+        let mut value = vec![2];
+        set(&mut value, chest);
+        // No property; block data; one exact component (damage 5); one component predicate.
+        value.extend_from_slice(&[0, 1]);
+        value.extend_from_slice(&empty_compound);
+        value.push(1);
+        rc_proto::varint::write_varint(&mut value, damage);
+        value.extend_from_slice(&[5, 1, 1, 0]);
+        value.extend_from_slice(&empty_compound);
+        set(&mut value, stone);
+        value.extend_from_slice(&[0, 0, 0, 0]);
+        let mut whole = Reader::new(&value);
+        read_varint(&mut whole).expect("count");
+        for _ in 0..2 {
+            ids.codec.skip_block_predicate(&mut whole).expect("predicate");
+        }
+        assert!(whole.is_empty(), "the test's bytes are one component value");
+
+        let stack = ItemStack {
+            item: 0,
+            count: 1,
+            added: vec![
+                (ids.can_break.expect("can_break component"), value.clone().into_boxed_slice()),
+                (ids.can_place_on.expect("can_place_on component"), value.into_boxed_slice()),
+            ],
+            removed: Vec::new(),
+        };
+        let (view, tags) = (ItemView::new(&stack, &data, &ids), BlockTags::default());
+        for (state, accepted) in [(chest, true), (stone, true), (dirt, false)] {
+            assert_eq!(view.can_break(&data, &tags, state), accepted, "state {state}");
+            assert_eq!(view.can_place_on(&data, &tags, state), accepted, "state {state}");
+        }
     }
 
     /// A patched `consumable` naming its sound by registry id reads the name in the version data

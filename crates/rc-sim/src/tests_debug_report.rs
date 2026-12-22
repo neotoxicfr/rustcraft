@@ -1,4 +1,4 @@
-//! G1-F16: F3 values answered by the integrated server (`debug_report.rs`), on a fresh flat world
+//! F3 values answered by the integrated server (`debug_report.rs`), on a fresh flat world
 //! (26.3 data required: absent, explicit failure). Expected values from the game's rules.
 
 use std::path::PathBuf;
@@ -25,7 +25,7 @@ impl Drop for Cleanup {
 fn open(tag: &str) -> World {
     let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
     assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
-    let dir = std::env::temp_dir().join(format!("rc-g1f16-{tag}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rc-debug-report-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut w = NewWorld::new(tag);
     w.seed = 1;

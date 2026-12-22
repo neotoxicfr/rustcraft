@@ -56,9 +56,7 @@ pub fn move_control(s: &Server, m: &mut Mob) -> bool {
         m.zza = speed;
         // Raw horizontal deltas (not normalized), vertical normalized: like the game.
         let sp = f64::from(speed);
-        m.vel[0] += sp * xd * 0.005;
-        m.vel[1] += sp * yd * 0.1;
-        m.vel[2] += sp * zd * 0.005;
+        super::push(m, [sp * xd * 0.005, sp * yd * 0.1, sp * zd * 0.005]);
         return true;
     }
     if !m.on_ground {

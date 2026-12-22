@@ -206,12 +206,18 @@ fn read_meta(assets: &Assets, file: &str) -> Option<serde_json::Value> {
     assets.read(&format!("{file}.mcmeta")).and_then(|b| serde_json::from_slice(&b).ok())
 }
 
+/// Strictly positive integer `key` of an `animation` section; `None` if absent or not positive.
+/// Read like the game: the low 32 bits, signed, and only then the sign (2³² is a zero, refused).
+fn positive(animation: &serde_json::Value, key: &str) -> Option<u32> {
+    let v = animation.get(key)?.as_u64()? as i32;
+    (v > 0).then_some(v as u32)
+}
+
 /// Size of the frames an `animation` section declares for a `width` × `height` image: its
 /// `width` and `height`, each defaulting to the image's, or a square of the smaller side when
 /// it gives neither (the game's rule).
 pub fn declared_frame_size(animation: &serde_json::Value, width: u32, height: u32) -> (u32, u32) {
-    let positive = |k: &str| animation.get(k).and_then(serde_json::Value::as_u64).filter(|&v| v > 0).map(|v| v as u32);
-    match (positive("width"), positive("height")) {
+    match (positive(animation, "width"), positive(animation, "height")) {
         (Some(w), Some(h)) => (w, h),
         (Some(w), None) => (w, height),
         (None, Some(h)) => (width, h),
@@ -303,7 +309,6 @@ pub fn load_animated(assets: &Assets, id: &str) -> Option<Loaded> {
 /// Splits a strip of frames according to the animation metadata (spec: `docs/specs/models.md`);
 /// the mips are computed on the whole strip then split frame by frame, like the game.
 pub fn split_frames(img: Image, meta: &serde_json::Value, mip: (crate::mip::Strategy, f32)) -> Loaded {
-    let positive = |k: &str| meta.get(k).and_then(serde_json::Value::as_u64).filter(|&v| v > 0).map(|v| v as u32);
     let (fw, fh) = declared_frame_size(meta, img.width, img.height);
     let per_row = img.width / fw;
     let count = per_row * (img.height / fh);
@@ -320,7 +325,7 @@ pub fn split_frames(img: Image, meta: &serde_json::Value, mip: (crate::mip::Stra
         })
         .collect();
     let frames: Vec<Image> = levels.iter().map(|l| l[0].clone()).collect();
-    let time = positive("frametime").unwrap_or(1);
+    let time = positive(meta, "frametime").unwrap_or(1);
     let steps: Vec<(u32, u32)> = match meta.get("frames").and_then(serde_json::Value::as_array) {
         None => (0..count).map(|i| (i, time)).collect(),
         Some(list) => list
@@ -512,5 +517,19 @@ mod tests {
         // A single step: fixed texture.
         let l = split_frames(strip(), &serde_json::json!({"frames": [1]}), Default::default());
         assert_eq!(l.animation, None);
+    }
+
+    /// A pack giving 2³² as a size or a duration: the low 32 bits are a zero, ignored like any
+    /// value that is not positive (it used to pass the check, then divide by zero); 2³² + 1 is 1.
+    #[test]
+    fn animation_integers_beyond_32_bits() {
+        let strip = || Image { width: 2, height: 6, rgba: vec![255; 48] };
+        for key in ["width", "height", "frametime"] {
+            let l = split_frames(strip(), &serde_json::json!({ key: 1_u64 << 32 }), Default::default());
+            assert_eq!((l.frames[0].width, l.frames[0].height, l.frames.len()), (2, 2, 3), "{key}");
+            assert_eq!(l.animation.expect("animated").frames, [(0, 1), (1, 1), (2, 1)], "{key}");
+        }
+        assert_eq!(declared_frame_size(&serde_json::json!({"width": (1_u64 << 32) + 1}), 2, 6), (1, 6));
+        assert_eq!(declared_frame_size(&serde_json::json!({"width": 1_u64 << 31}), 2, 6), (2, 2));
     }
 }

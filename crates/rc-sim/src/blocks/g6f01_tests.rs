@@ -1,10 +1,9 @@
-//! G6-F01: click blocks of the integrated server (jukebox, lectern, decorated pot, campfire,
+//! Click blocks of the integrated server (jukebox, lectern, decorated pot, campfire,
 //! chiseled bookshelf, shelves, copper golem statue, dragon egg, note block,
 //! light block, water bottle on dirt, sounds of the bulb and the dried ghast, loot of
 //! redstone dust and repeaters deprived of support). Fresh flat world: no external data
 //! other than the 26.3 cache and the client jar, whose absence makes the test FAIL.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use rc_client::Event;
@@ -16,26 +15,20 @@ use crate::blocks::rules::*;
 use crate::blocks::probe::{Probe, state_string};
 use crate::player::Stack;
 
-/// Fresh flat world (commands allowed), grass floor at y = −61, player at the center.
+/// Fresh flat world (commands allowed), grass floor at y = −61, player at the center. Its folder
+/// is erased when the test's thread ends (`rc_testdata::scratch`), after the server is gone: a
+/// folder erased while the server holds its files open stays behind on Windows.
 pub(super) struct W {
     pub(super) p: Probe,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
 }
 
 pub(super) const Y: i32 = -60;
 
 pub(super) fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("G6-F01: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("click blocks: 26.3 data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "G6-F01: 26.3 client jar missing");
-    let dir = std::env::temp_dir().join(format!("rc-g6f01-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(crate::registries::client_jar(&data).is_some(), "click blocks: 26.3 client jar missing");
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-click-blocks-{tag}-{}", std::process::id())));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 7;
     w.preset = crate::newworld::Preset::Flat;
@@ -48,7 +41,7 @@ pub(super) fn world(tag: &str) -> W {
     p.s.ensure_loaded(&want);
     let t = std::time::Instant::now();
     while !want.iter().all(|c| p.s.chunks.get(c).is_some_and(Option::is_some)) {
-        assert!(t.elapsed().as_secs() < 300, "G6-F01: anti-hang guard: flat world generation stuck for 300 s");
+        assert!(t.elapsed().as_secs() < 300, "click blocks: anti-hang guard: flat world generation stuck for 300 s");
         p.s.poll_gen();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -56,7 +49,7 @@ pub(super) fn world(tag: &str) -> W {
     p.s.pos = [8.5, f64::from(Y), 8.5];
     p.s.game_mode = 0;
     let _ = p.take_events();
-    W { p, dir }
+    W { p }
 }
 
 impl W {
@@ -551,7 +544,7 @@ fn campfire_food_written_by_command_cooks() {
     assert_eq!(w.items_on_ground("minecraft:cooked_beef"), 1, "cooked at 600 ticks");
 }
 
-/// Disc poured by a hopper (G5-F01): same placement as on click (G6-F01): `has_record`,
+/// Disc poured by a hopper: same placement as on click: `has_record`,
 /// 1010 and signal 15; the full jukebox receives no other.
 #[test]
 fn hopper_inserts_disc_and_jukebox_plays() {
@@ -570,6 +563,28 @@ fn hopper_inserts_disc_and_jukebox_plays() {
     assert_eq!(level_events(&evs, 1010).len(), 1, "playback started once");
     assert_eq!(w.p.s.weak(w.p.s.get(j), j, Dir::Up), 15);
     assert_eq!(w.comparator(j, Dir::North), 1);
+}
+
+/// A dropped item sucked in by a hopper joins a slot of the same item up to the size limit of the
+/// stack itself: its `max_stack_size` component (16) wins over the item's (64).
+#[test]
+fn hopper_merges_an_item_up_to_the_stacks_own_limit() {
+    let mut w = world("hopper-own-limit");
+    let at = [4, Y + 1, 4];
+    w.cmd(&format!(
+        r#"setblock 4 {} 4 minecraft:hopper[facing=down]{{Items:[{{Slot:0b,id:"minecraft:stone",count:16,components:{{"minecraft:max_stack_size":16}}}}]}}"#,
+        Y + 1
+    ));
+    let counts = |w: &W| -> Vec<i32> {
+        w.p.s.slots(at).iter().map(|s| s.as_ref().and_then(Stack::from_nbt).map_or(0, |s| s.count)).collect()
+    };
+    assert_eq!(counts(&w), [16, 0, 0, 0, 0], "setup");
+    let components = Some(Nbt::Compound(vec![("minecraft:max_stack_size".into(), Nbt::Int(16))]));
+    let item = Stack { id: "minecraft:stone".to_owned(), count: 4, components };
+    w.p.s.spawn_item([4.5, f64::from(Y + 2), 4.5], [0.0; 3], item, 0);
+    let mut drop = w.p.s.life.drops.pop().expect("the dropped item");
+    assert!(w.p.s.hopper_add_item(at, &mut drop), "the 4 stones went in");
+    assert_eq!(counts(&w), [16, 4, 0, 0, 0], "the full slot stays at 16, the rest takes the next slot");
 }
 
 fn level_events_at(evs: &[Event], kind: i32, at: P) -> usize {

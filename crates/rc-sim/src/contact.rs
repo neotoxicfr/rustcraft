@@ -138,6 +138,10 @@ const MAX_STEPS: i32 = 16;
 /// most its length + 3 iterations, so the cap is out of reach.
 const SHORT: f64 = 7.0;
 
+/// Squared length under which the game's walk of a segment visits only its arrival box (1e-5
+/// squared in single precision, as the walk compares it).
+const STILL_SQUARED: f64 = (1.0e-5f32 * 1.0e-5f32) as f64;
+
 /// Order of the segments of a per-axis path: Y, then the larger of X and Z (X on a tie).
 fn axis_order(d: [f64; 3]) -> [usize; 3] {
     if d[0].abs() < d[2].abs() { [1, 2, 0] } else { [1, 0, 2] }
@@ -147,13 +151,18 @@ fn axis_order(d: [f64; 3]) -> [usize; 3] {
 /// to `to`, like the game's crossed-block walk: in a straight line (`straight`, projectile that
 /// takes its position without collision) or in one segment per axis (movement with
 /// collisions). At most 16 iterations for the whole path; cap reached: the arrival box as
-/// well. Short per-axis path: each segment covers exactly its envelope, each cell once, tested
-/// over the whole path (same result, without a walk).
+/// well. Short per-axis path (`RUSTCRAFT_OPT_CONTACT_SHORT_PATH_ENVELOPE`, `=0` walks it): each
+/// segment covers exactly its envelope, each cell once, tested over the whole path (same
+/// result, without a walk). Not when a segment is shorter than 1e-5: the walk then sees only
+/// its arrival box, which the envelope does not tell.
 pub(crate) fn path_cells(from: [f64; 3], to: [f64; 3], half: f64, h: f64, straight: bool, out: &mut Vec<Seen>) {
     let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let budget = if straight {
         MAX_STEPS - walk(from, to, half, h, MAX_STEPS, out)
-    } else if d[0].abs() + d[1].abs() + d[2].abs() < SHORT {
+    } else if d[0].abs() + d[1].abs() + d[2].abs() < SHORT
+        && !d.iter().any(|&v| v != 0.0 && v * v < STILL_SQUARED)
+        && rc_data::opt_switch!("RUSTCRAFT_OPT_CONTACT_SHORT_PATH_ENVELOPE")
+    {
         envelope_cells(from, to, half, h, out);
         return;
     } else {
@@ -856,25 +865,34 @@ fn berry_moved(d: [f64; 2]) -> bool {
 mod tests {
     use super::*;
 
-    /// Short per-axis path (sum of the axes under 7): the envelopes give exactly the cells
-    /// of the segments walked one by one, without reaching the cap, and the same shape verdict
-    /// for any box in each cell. Positions on the 1/16 grid every other time (entities at rest,
-    /// on the ground), one axis still one time in three.
+    /// Short per-axis path (sum of the axes under 7): the cells `path_cells` gives (envelopes,
+    /// or the walk when a segment is shorter than 1e-5) are exactly those of the segments walked
+    /// one by one, without reaching the cap, with the same shape verdict for any box in each cell.
+    /// Positions on the 1/16 grid every other time (entities at rest, on the ground), one axis
+    /// still one time in three, one moving axis under 1e-5 one time in five.
     #[test]
     fn envelopes_equal_walk_for_short_path() {
         let mut r = crate::mobs::jrand::JRand::new(crate::rng::test_seed());
         let (mut fast, mut exact) = (Vec::new(), Vec::new());
         let sizes = [(0.125, 0.25), (0.25, 0.5), (0.3, 1.8), (0.49, 0.98), (0.7, 1.95), (1.0, 2.9)];
+        // A move of 5e-6 on X: the walk sees only the arrival box, not the start box's cell x = 1.
+        let tiny = ([0.700012, 1.0, 0.5], [0.700007, 1.0, 0.5]);
+        path_cells(tiny.0, tiny.1, 0.3, 1.8, false, &mut fast);
+        assert!(!fast.iter().any(|s| s.0 == [1, 1, 0]), "start box of a move under 1e-5 walked");
         for i in 0..20_000 {
             let snap = |v: f64| if i % 2 == 0 { (v * 16.0).round() / 16.0 } else { v };
             let from: [f64; 3] = std::array::from_fn(|_| snap(r.next_double() * 8.0 - 4.0));
             let still = i % 3;
-            let d: [f64; 3] = std::array::from_fn(|a| if a == still { 0.0 } else { snap(r.next_double() * 6.8 - 3.4) });
+            let mut d: [f64; 3] =
+                std::array::from_fn(|a| if a == still { 0.0 } else { snap(r.next_double() * 6.8 - 3.4) });
+            if i % 5 == 0 {
+                d[(still + 1) % 3] = (r.next_double() * 2.0 - 1.0) * 1.0e-5;
+            }
             let to = [from[0] + d[0], from[1] + d[1], from[2] + d[2]];
             let (half, h) = sizes[i % sizes.len()];
             fast.clear();
             exact.clear();
-            envelope_cells(from, to, half, h, &mut fast);
+            path_cells(from, to, half, h, false, &mut fast);
             assert!(axis_walks(from, to, half, h, &mut exact) > 0, "cap reached: {from:?} -> {to:?}");
             let set = |v: &Vec<Seen>| {
                 let mut c: Vec<P> = v.iter().map(|s| s.0).collect();
@@ -889,7 +907,8 @@ mod tests {
                 let (a, b) = (r.next_double(), r.next_double());
                 let c =
                     Aabb { min: [x, y + a * 0.5, z + b * 0.5], max: [x + 1.0, y + a * 0.5 + 0.1, z + 0.5 + b * 0.5] };
-                let quick = swept_touches(&c, from, to, half, h);
+                // Each cell tested over the segment its entry gives (the whole path for an envelope).
+                let quick = fast.iter().filter(|s| s.0 == p).any(|s| swept_touches(&c, s.1, s.2, half, h));
                 let slow = exact.iter().filter(|s| s.0 == p).any(|s| swept_touches(&c, s.1, s.2, half, h));
                 assert_eq!(quick, slow, "shape {c:?}, {from:?} -> {to:?}, half-width {half}, height {h}");
             }

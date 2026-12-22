@@ -374,10 +374,12 @@ fn client_information_sets_model_parts() {
     rc_proto::varint::write_varint(&mut pk, ids.pick_item_from_block);
     rc_proto_v777::interact::write_pick_block(&mut pk, [1, 2, 3], true);
     assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::PickBlock { pos: [1, 2, 3], with_data: true });
-    let mut pk = Vec::new();
-    rc_proto::varint::write_varint(&mut pk, ids.spectator_action);
-    rc_proto_v777::interact::write_spectator_action(&mut pk, Some(41));
-    assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::SpectatorAction(Some(41)));
+    for target in [None, Some(41), Some(i32::MAX)] {
+        let mut pk = Vec::new();
+        rc_proto::varint::write_varint(&mut pk, ids.spectator_action);
+        rc_proto_v777::interact::write_spectator_action(&mut pk, target);
+        assert_eq!(crate::input::decode(&ids, &pk).unwrap(), Input::SpectatorAction(target));
+    }
 
     t.s.join();
     let id = t.s.player_id;

@@ -9,7 +9,7 @@ use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::gui::Gui;
+use crate::gui::{Gui, TextContext};
 
 /// Style of the character under the abscissa `x` (line frame, origin at the first character),
 /// looked up like the game in the line as it is drawn (visual order, Arabic forms).
@@ -138,53 +138,42 @@ pub fn set_clipboard(text: &str) {
     crate::debug_sys::set_clipboard(text);
 }
 
-/// Opening an `http(s)` address in the default browser, off the main thread.
-/// `RUSTCRAFT_NOBROWSER`: opening only logged (tests).
-/// Opens a local file with the default application (screenshots link).
+/// Opens `target` with the system, off the main thread. `RUSTCRAFT_NOBROWSER`: opening only
+/// logged; unit tests: only recorded.
+fn open(kind: &'static str, target: String) {
+    #[cfg(test)]
+    if tests::record_opening(&target) {
+        return;
+    }
+    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
+        eprintln!("{kind}: simulated opening of {target}");
+        return;
+    }
+    std::thread::spawn(move || {
+        if !sys::shell_open(&target) {
+            eprintln!("{kind}: cannot open {target}");
+        }
+    });
+}
+
+/// Opens what a local file link points to: a file with its default application (screenshot) or a
+/// folder in the system explorer (performance profile). Nothing if it is gone.
 pub fn open_file(path: &str) {
-    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
-        eprintln!("file: simulated opening of {path}");
-        return;
+    if std::path::Path::new(path).exists() {
+        open("file", path.to_owned());
     }
-    if !std::path::Path::new(path).is_file() {
-        return;
-    }
-    let path = path.to_owned();
-    std::thread::spawn(move || {
-        if !sys::shell_open(&path) {
-            eprintln!("file: cannot open {path}");
-        }
-    });
 }
 
-/// Opens a folder in the system explorer (disconnect report).
+/// Opens a folder in the system explorer.
 pub fn open_dir(dir: &std::path::Path) {
-    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
-        eprintln!("folder: simulated opening of {}", dir.display());
-        return;
-    }
-    let dir = dir.to_string_lossy().into_owned();
-    std::thread::spawn(move || {
-        if !sys::shell_open(&dir) {
-            eprintln!("folder: cannot open {dir}");
-        }
-    });
+    open("folder", dir.to_string_lossy().into_owned());
 }
 
+/// Opens an `http(s)` address in the default browser.
 pub fn open_url(url: &str) {
-    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
-        eprintln!("link: simulated opening of {url}");
-        return;
+    if rc_text::valid_url(url) {
+        open("link", url.to_owned());
     }
-    if !rc_text::valid_url(url) {
-        return;
-    }
-    let url = url.to_owned();
-    std::thread::spawn(move || {
-        if !sys::shell_open(&url) {
-            eprintln!("link: cannot open {url}");
-        }
-    });
 }
 
 /// Screen the click comes from (return after confirmation, effect of a command).
@@ -213,47 +202,40 @@ enum Kind {
 pub struct Confirm {
     kind: Kind,
     origin: Origin,
-    /// Buttons (x, y, width, label) at the last draw.
+    /// Content placed at the last draw, kept from one frame to the next.
+    layout: Option<Layout>,
+}
+
+/// Texts of a confirmation (centered column, spacing 8; buttons 16 lower, spaced by 4), placed for
+/// one interface size.
+struct Layout {
+    /// Texts and interface size it was built for.
+    built_for: (TextContext, i32, i32),
+    title: Vec<StyledChar>,
+    message: Vec<Vec<StyledChar>>,
+    warning: Option<Vec<StyledChar>>,
+    /// Top of the title.
+    top: i32,
+    /// Buttons (x, y, width, label).
     buttons: Vec<(i32, i32, i32, Vec<StyledChar>)>,
 }
 
-impl Confirm {
-    fn new(kind: Kind, origin: Origin) -> Confirm {
-        Confirm { kind, origin, buttons: Vec::new() }
-    }
+/// What a [`Layout`] depends on besides the confirmation itself.
+fn layout_key(gui: &Gui) -> (TextContext, i32, i32) {
+    (gui.text_context(), gui.width as i32, gui.height as i32)
+}
 
-    /// Index of the "no / back" button (Esc).
-    fn back(&self) -> usize {
-        match self.kind {
-            Kind::Link(_) => 2,
-            Kind::Command { .. } => 1,
-        }
-    }
-
-    pub(crate) fn hit(&self, m: (f32, f32)) -> Option<usize> {
-        self.buttons.iter().position(|(x, y, w, _)| {
-            m.0 >= *x as f32 && m.1 >= *y as f32 && m.0 < (x + w) as f32 && m.1 < (y + 20) as f32
-        })
-    }
-
-    /// Drawing (centered column, spacing 8; buttons 16 lower, spaced by 4) over the game's menu
-    /// background (blur, then texture): a confirmation is not an in-game interface.
-    pub fn draw(
-        &mut self,
-        gui: &mut Gui,
-        q: &wgpu::Queue,
-        mouse: Option<(f32, f32)>,
-        backdrop: crate::widgets::MenuBackdrop,
-    ) {
-        let line = |gui: &Gui, c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
-        let key = |gui: &Gui, k: &str| line(gui, &Component::translate(k, Vec::new()));
-        let (w, h) = (gui.width as i32, gui.height as i32);
-        let (title, message, warning, labels, bw) = match &self.kind {
+impl Layout {
+    fn new(kind: &Kind, gui: &Gui) -> Layout {
+        let line = |c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
+        let key = |k: &str| line(&Component::translate(k, Vec::new()));
+        let built_for @ (_, w, h) = layout_key(gui);
+        let (title, message, warning, labels, bw) = match kind {
             Kind::Link(url) => (
-                key(gui, "chat.link.confirm"),
-                line(gui, &Component::text(url.clone())),
-                Some(key(gui, "chat.link.warning")),
-                vec![key(gui, "gui.yes"), key(gui, "chat.copy"), key(gui, "gui.no")],
+                key("chat.link.confirm"),
+                line(&Component::text(url.clone())),
+                Some(key("chat.link.warning")),
+                vec![key("gui.yes"), key("chat.copy"), key("gui.no")],
                 100,
             ),
             Kind::Command { command, key: k, accept } => {
@@ -265,38 +247,71 @@ impl Confirm {
                     Accept::Copy => "chat.copy",
                 };
                 (
-                    key(gui, "multiplayer.confirm_command.title"),
-                    line(gui, &Component::translate(*k, vec![Arg::Component(cmd)])),
+                    key("multiplayer.confirm_command.title"),
+                    line(&Component::translate(*k, vec![Arg::Component(cmd)])),
                     None,
-                    vec![key(gui, accept), key(gui, "gui.back")],
+                    vec![key(accept), key("gui.back")],
                     150,
                 )
             }
         };
-        let mut lines = rc_text::wrap(gui, &message, (w - 50) as f32);
-        lines.truncate(15);
-        let total = 9 + 8 + 9 * lines.len() as i32 + 8 + warning.as_ref().map_or(0, |_| 9 + 8) + 16 + 20;
-        let mut y = (h - total) / 2;
+        let mut message = rc_text::wrap(gui, &message, (w - 50) as f32);
+        message.truncate(15);
+        let above_buttons = 9 + 8 + 9 * message.len() as i32 + 8 + warning.as_ref().map_or(0, |_| 9 + 8) + 16;
+        let top = (h - (above_buttons + 20)) / 2;
+        let n = labels.len() as i32;
+        let x0 = (w - (n * bw + (n - 1) * 4)) / 2;
+        let y = top + above_buttons;
+        let buttons = labels.into_iter().enumerate().map(|(i, l)| (x0 + i as i32 * (bw + 4), y, bw, l)).collect();
+        Layout { built_for, title, message, warning, top, buttons }
+    }
+}
+
+impl Confirm {
+    fn new(kind: Kind, origin: Origin) -> Confirm {
+        Confirm { kind, origin, layout: None }
+    }
+
+    /// Index of the "no / back" button (Esc).
+    fn back(&self) -> usize {
+        match self.kind {
+            Kind::Link(_) => 2,
+            Kind::Command { .. } => 1,
+        }
+    }
+
+    pub(crate) fn hit(&self, m: (f32, f32)) -> Option<usize> {
+        self.layout.as_ref()?.buttons.iter().position(|(x, y, w, _)| {
+            m.0 >= *x as f32 && m.1 >= *y as f32 && m.0 < (x + w) as f32 && m.1 < (y + 20) as f32
+        })
+    }
+
+    /// Drawing over the game's menu background (blur, then texture): a confirmation is not an
+    /// in-game interface.
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        mouse: Option<(f32, f32)>,
+        backdrop: crate::widgets::MenuBackdrop,
+    ) {
+        let kept = self.layout.take().filter(|l| l.built_for == layout_key(gui));
+        let layout = &*self.layout.insert(kept.unwrap_or_else(|| Layout::new(&self.kind, gui)));
         gui.next_layer();
         backdrop.draw(gui);
-        let mid = w / 2;
-        crate::widgets::centered(gui, q, &title, mid, y, 0xffff_ffff);
+        let mid = gui.width as i32 / 2;
+        let mut y = layout.top;
+        crate::widgets::centered(gui, q, &layout.title, mid, y, 0xffff_ffff);
         y += 9 + 8;
-        for l in &lines {
+        for l in &layout.message {
             crate::widgets::centered(gui, q, l, mid, y, 0xffff_ffff);
             y += 9;
         }
         y += 8;
-        if let Some(wn) = &warning {
+        if let Some(wn) = &layout.warning {
             crate::widgets::centered(gui, q, wn, mid, y, 0xffff_cccc);
-            y += 9 + 8;
         }
-        y += 16;
-        let n = labels.len() as i32;
-        let row = n * bw + (n - 1) * 4;
-        let x0 = (w - row) / 2;
-        self.buttons = labels.into_iter().enumerate().map(|(i, l)| (x0 + i as i32 * (bw + 4), y, bw, l)).collect();
-        for (x, by, bw, label) in &self.buttons {
+        for (x, by, bw, label) in &layout.buttons {
             let hovered = mouse.is_some_and(|(mx, my)| {
                 mx >= *x as f32 && my >= *by as f32 && mx < (x + bw) as f32 && my < (by + 20) as f32
             });
@@ -536,7 +551,7 @@ impl crate::App {
     /// placed on the field's area (pixels = units × scale).
     fn sync_ime(&mut self) {
         let Some(r) = &self.renderer else { return };
-        let (allow, area) = crate::ime::window_update();
+        let (allow, area) = crate::ime::window_update(r.gui.scale);
         if let Some(a) = allow {
             r.window.set_ime_allowed(a);
         }
@@ -708,8 +723,40 @@ impl crate::App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// What the current thread asked the system to open (each test has its own).
+        static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Records an opening instead of the system call; always true.
+    pub(super) fn record_opening(target: &str) -> bool {
+        OPENED.with_borrow_mut(|o| o.push(target.to_owned()));
+        true
+    }
+
+    /// Openings asked for since the last call.
+    pub(crate) fn take_opened() -> Vec<String> {
+        OPENED.take()
+    }
+
+    /// A local file link opens a file (screenshot) as well as a folder (the performance profile
+    /// link points to the folder of the archive), and nothing once its target is gone.
+    #[test]
+    fn file_link_opens_a_file_or_a_folder() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join("rc-file-link"));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let file = dir.join("shot.png");
+        std::fs::write(&file, b"x").expect("file");
+        let missing = dir.join("gone.png");
+        let [dir, file, missing] = [&dir, &file, &missing].map(|p| p.to_string_lossy().into_owned());
+        for path in [&dir, &file, &missing] {
+            open_file(path);
+        }
+        assert_eq!(take_opened(), [dir, file]);
+    }
 
     struct Fixed;
     impl rc_text::Metrics for Fixed {
@@ -730,6 +777,39 @@ mod tests {
         let mut c = Confirm::new(Kind::Link("https://example.com".into()), Origin::Chat);
         c.draw(&mut gui, &e.queue, None, crate::widgets::MenuBackdrop { blur: 5, in_world: true });
         assert_eq!(gui.blur_radius(), Some(5));
+    }
+
+    /// The content of a confirmation is built once for all its frames, then again for another window
+    /// size (the buttons follow) or another language. Same conditions as the test above.
+    #[test]
+    fn confirmation_content_is_kept_until_the_size_or_the_language_changes() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let mut c = Confirm::new(Kind::Link("https://example.com".into()), Origin::Chat);
+        // First button (place, label) after a frame, and whether the frame built the content: the
+        // title of a built content is emptied, so a kept one shows it.
+        let mut draw = |gui: &mut Gui, size: (u32, u32)| {
+            gui.begin(size.0, size.1);
+            c.draw(gui, &e.queue, None, crate::widgets::MenuBackdrop { blur: 5, in_world: true });
+            let layout = c.layout.as_mut().expect("drawn");
+            let built = !std::mem::take(&mut layout.title).is_empty();
+            let (x, y, _, label) = &layout.buttons[0];
+            let (at, label) = ((*x, *y), label.iter().map(|c| c.c).collect::<String>());
+            assert_eq!(c.hit((at.0 as f32, at.1 as f32)), Some(0));
+            (built, at, label)
+        };
+        let (built, at, label) = draw(&mut gui, (1600, 900));
+        assert!(built);
+        assert_eq!(draw(&mut gui, (1600, 900)), (false, at, label.clone()), "nothing changed: kept");
+        let (built, resized, same_label) = draw(&mut gui, (1000, 700));
+        assert!(built && resized != at && same_label == label, "the buttons follow the window");
+        gui.lang = std::sync::Arc::new(rc_text::Lang::load(
+            br#"{"gui.yes": "Oui", "chat.link.confirm": "Ouvrir ?"}"#,
+            None,
+            None,
+        ));
+        assert_eq!(draw(&mut gui, (1000, 700)), (true, resized, "Oui".to_owned()));
     }
 
     #[test]

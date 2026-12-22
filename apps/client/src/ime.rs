@@ -103,8 +103,9 @@ struct State {
     field: Option<(i32, i32, i32)>,
     /// Input area of the last frame (interface units), `None`: IME input off.
     area: Option<[i32; 4]>,
-    /// State applied to the window: IME input allowed, candidate area.
-    applied: (bool, Option<[i32; 4]>),
+    /// State applied to the window: IME input allowed, candidate area with the interface scale
+    /// it was converted to pixels with.
+    applied: (bool, Option<([i32; 4], u32)>),
 }
 
 thread_local! {
@@ -168,16 +169,18 @@ fn resolve(field: Option<(i32, i32, i32)>, pw: Option<i32>, w: i32, sh: i32) -> 
 }
 
 /// Changes to make to the window since the last call: IME input allowed or not (an
-/// editable field has focus), then candidate area (interface units) if it moved.
-pub fn window_update() -> (Option<bool>, Option<[i32; 4]>) {
+/// editable field has focus), then candidate area (interface units) if it moved or if the
+/// interface `scale` changed (its place in pixels moved: the game compares it in pixels).
+pub fn window_update(scale: u32) -> (Option<bool>, Option<[i32; 4]>) {
     STATE.with_borrow_mut(|s| {
         let want = s.area.is_some();
         let allow = (want != s.applied.0).then(|| {
             s.applied = (want, None);
             want
         });
-        let area = (want && s.area != s.applied.1).then(|| {
-            s.applied.1 = s.area;
+        let now = s.area.map(|a| (a, scale));
+        let area = (want && now != s.applied.1).then(|| {
+            s.applied.1 = now;
             s.area
         });
         (allow, area.flatten())
@@ -251,10 +254,13 @@ mod tests {
         assert_eq!(resolve(Some((5, 6, 9)), Some(20), 400, 300), Some([5, 19, 25, 28]));
         // Window: input allowed then area, once each; off without a field.
         STATE.with_borrow_mut(|s| s.area = Some([5, 6, 6, 16]));
-        assert_eq!(window_update(), (Some(true), Some([5, 6, 6, 16])));
-        assert_eq!(window_update(), (None, None));
+        assert_eq!(window_update(2), (Some(true), Some([5, 6, 6, 16])));
+        assert_eq!(window_update(2), (None, None));
+        // Same area at another interface scale: its pixels moved, the window hears of it once.
+        assert_eq!(window_update(3), (None, Some([5, 6, 6, 16])));
+        assert_eq!(window_update(3), (None, None));
         STATE.with_borrow_mut(|s| s.area = None);
-        assert_eq!(window_update(), (Some(false), None));
+        assert_eq!(window_update(3), (Some(false), None));
         assert!(observe(&WindowEvent::Ime(Ime::Preedit("ab".into(), None))));
         assert_eq!(preedit().map(|p| p.caret), Some(2));
         assert!(observe(&WindowEvent::Ime(Ime::Disabled)));

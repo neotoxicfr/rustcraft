@@ -127,7 +127,9 @@ fn dragon_body_part_hit() {
     }
     eprintln!("dragon {d}: hurt {hurt}, health {health}");
     assert!(hurt && health < 200.0, "hit on the body without effect");
-    assert!(health > 190.0, "body damage not reduced ({health})");
+    // A diamond sword at full charge hits for 7; a part of the body takes 7 / 4 + min(7, 1) = 2.75
+    // of it (200 - 2.75 is exact in a float).
+    assert!((health - 197.25).abs() < 1.0e-3, "body damage is not 2.75 ({health} left of 200)");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -185,21 +187,26 @@ fn end_fight_victory() {
     eprintln!("End: bar {bar}, dragon {dragon:?}, {crystals} crystals");
     assert!(bar, "no boss bar");
     assert!(dragon.is_some(), "dragon missing");
+    assert!(crystals >= 1, "no pillar crystal");
     cmd(&s, "kill @e[type=minecraft:ender_dragon]");
     let egg_state = data.blocks.iter().find(|b| b.name == "minecraft:dragon_egg").map_or(0, |b| b.default_state);
-    let (mut hidden, mut gateway, mut egg) = (false, false, false);
+    let portal_state = data.blocks.iter().find(|b| b.name == "minecraft:end_portal").expect("end portal block").default_state;
+    let (mut hidden, mut gateway, mut egg, mut portal) = (false, false, false, false);
     drain_until(&s, 10, |e| {
         match e {
             Event::Boss(b) if matches!(b.op, BossOp::Remove) => hidden = true,
             Event::LevelEvent { kind: 3000, .. } => gateway = true,
             Event::BlockUpdate { state, .. } if *state == egg_state => egg = true,
             Event::SectionUpdate { changes, .. } if changes.iter().any(|c| c.1 == egg_state) => egg = true,
+            Event::BlockUpdate { state, .. } if *state == portal_state => portal = true,
+            Event::SectionUpdate { changes, .. } if changes.iter().any(|c| c.1 == portal_state) => portal = true,
             _ => {}
         }
-        hidden && gateway && egg
+        hidden && gateway && egg && portal
     });
-    eprintln!("victory: bar hidden {hidden}, gateway {gateway}, egg {egg}");
+    eprintln!("victory: bar hidden {hidden}, gateway {gateway}, egg {egg}, exit portal {portal}");
     assert!(hidden && gateway, "incomplete victory");
+    assert!(portal, "the exit portal is not active");
     s.link.disconnect();
     handle.wait();
     let fight = dir.join("dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat");

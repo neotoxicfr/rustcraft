@@ -76,7 +76,7 @@ Exact effects:
      smoothing). The local player, other players and players' mounts continue
      normally (player physics intact, they can walk, fly);
    - if the camera follows a frozen entity, its tick fraction is also 1.0;
-   - stopped: animated textures, random block effects (`animateTick`), particle engine,
+   - stopped: animated textures, random block effects, particle engine,
      block entities, world border, advance of world clocks, weather effects, clearing
      of mining cracks, boss darkening, item activation (totem), minecart rolling sound,
      compass oscillation;
@@ -225,7 +225,17 @@ Per-server preference (`servers.dat`: `acceptTextures` true = Enabled, false = D
 entry: "Prompt".
 
 On receiving a `push`:
-1. URL not `http`/`https` or malformed → immediate `5`, nothing else.
+1. URL not `http`/`https` or malformed → immediate `5`, nothing else. The game's parse is
+   lenient (measured on its Java runtime): blanks and control characters around the text and a
+   `url:` prefix are dropped, and the URL without them is the one downloaded and written to
+   `downloads/log.json`; the scheme is the text before the first `:` met before any `/`, in any
+   case; fragment, query and path are never checked. Only the authority after `//` (not `////`)
+   can fail: a control character, `\` or DEL anywhere; with exactly one `@`, a bracket in
+   the user part; a host with a blank, control, ``"<>[\]^`{|}`` or a compatibility form of `?`,
+   `/`, `:`, `#`, `@`; a bracketed host that is not an IPv6 literal (optional non-empty `%` zone)
+   or is followed by anything but `:port`; a port that is not a signed integer ≥ -1. Two `@` or
+   more leave no host and pass. An empty host passes (`http://`, `http://?x`): the download fails
+   later instead.
 2. If preference ≠ Prompt **and** (pack not required **or** preference ≠ Disabled) → no prompt:
    - status "declined" → immediate `1`;
    - status "allowed" → pack added and immediate `3`.
@@ -299,8 +309,12 @@ Fields: `host: string(32767)`, `port: varint`.
 - **`server_links`** (configuration 0x11, play 0x8C): `links: list<{ known: bool, then if true
   type: varint, otherwise label: text; url: string(32767) }>`. Types: 0 `report_bug`,
   1 `community_guidelines`, 2 `support`, 3 `status`, 4 `feedback`, 5 `community`, 6 `website`,
-  7 `forums`, 8 `news`, 9 `announcements` (out of range → 0). Each URL must have an `http`
-  or `https` scheme (otherwise link ignored, warning). Replaces the list. Uses: dialog
+  7 `forums`, 8 `news`, 9 `announcements` (out of range → 0). Each URL must parse as a strict
+  generic URI (RFC 2396 with bracketed IPv6 hosts; nothing trimmed, no `url:` prefix skipped,
+  no blank, control or illegal character in any part, `%` only as a two-hex-digit escape, visible
+  non-ASCII characters admitted, `http://` alone refused but `http://?q` or `http:x` kept) with
+  an `http` or `https` scheme in any case; otherwise the link is ignored with a warning. This is
+  stricter than the pack URL check of § 9. Replaces the list. Uses: dialog
   `minecraft:server_links` (pause menu button, `option-menus.md`), bug report link on
   the disconnect screen after an error.
 - **`code_of_conduct`**: response described in `connection.md`. Full behaviour: second send

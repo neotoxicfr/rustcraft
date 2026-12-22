@@ -29,6 +29,10 @@ fn new_world(tag: &str) -> Probe {
     std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("pack meta");
     std::fs::write(&empty_tag, r#"{"values":[]}"#).expect("empty tag");
     let mut p = Probe::open(&world, data);
+    // The pack is loaded: the tag exists and lists nothing, while `lt:missing` is no tag at all
+    // (both would answer an empty list were the pack not read).
+    assert_eq!(p.s.cmd.function_tags.get("lt:empty").map(|members| members.len()), Some(0), "lt:empty not loaded");
+    assert!(!p.s.cmd.function_tags.contains_key("lt:missing"), "lt:missing defined");
     p.s.loaded = true;
     p.s.teleport = None;
     let src = p.s.server_source();

@@ -18,7 +18,7 @@ use rc_proto::nbt::Nbt;
 /// limit (W11, `commands::exec::MAX_NESTING`).
 pub const SOLO_STACK: usize = 1 << 30;
 use rc_proto_v777::chunk::{BlockEntity, ChunkPacket, LightData};
-use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};
+use rc_proto_v777::config::{Login, SpawnInfo};
 use rc_world::LightLayer;
 
 use crate::Error;
@@ -125,6 +125,12 @@ impl Handle {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+
+    /// Same wait, false if the server panicked: its closing save may be missing or incomplete.
+    #[cfg(test)]
+    pub(crate) fn closed_cleanly(mut self) -> bool {
+        self.thread.take().is_none_or(|t| t.join().is_ok())
     }
 }
 
@@ -495,8 +501,12 @@ impl Server {
             .clone()
             .filter(|d| DIMENSIONS.contains(&d.as_str()))
             .unwrap_or_else(|| level.spawn_dimension.clone());
+        // Its height, decided once for the world and its generator (data packs included).
+        let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
+        let wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
+        let height = wgs.height(&data, &dimension_pack, &dim_name);
         let early_generator = crate::generation::command_generators::early_generator_start()
-            .then(|| crate::generation::start_before_registries(&data, &world, &dim_name));
+            .then(|| crate::generation::start_before_registries(&data, &world, &dim_name, height));
         let mut regs = crate::registries::load_jar(&jar, &data);
         regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
         let block_tags = block_tag_map(&regs.tags);
@@ -516,7 +526,7 @@ impl Server {
                 generator
             })
         });
-        let dim = Dimension::new(&world, &dim_name, crate::dimension_height(&data, &dim_name));
+        let dim = Dimension::new(&world, &dim_name, height);
         let read = |f: &str| nbtio::read_dat(&world.join("data").join("minecraft").join(f)).ok();
         let rules = read("game_rules.dat").and_then(|v| v.get("data").cloned()).unwrap_or(Nbt::Compound(Vec::new()));
         let clocks_loaded = crate::world_clocks::read(&world, regs.entries("minecraft:world_clock"));
@@ -533,7 +543,7 @@ impl Server {
         step("player, survival and language");
         let generator = match early_generator {
             Some(started) => started,
-            None => crate::generation::start_for(&data, &world, &dim_name, &regs),
+            None => crate::generation::start_for(&data, &world, &dim_name, height, &regs),
         };
         step("generator started");
         let mut cmd = Box::new(crate::commands::Cmds::new(
@@ -547,7 +557,6 @@ impl Server {
         )); // S5
         cmd.builtin_packs = builtin_packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
-        let wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&life.pack);
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
         let prog = Box::new(crate::progress::Progress::new(tree, &world, uuid)); // S9
@@ -761,12 +770,8 @@ impl Server {
         let _ = self.send(Event::EnabledFeatures(self.features.clone()));
         self.send_registries_to_host_client();
         let _ = self.send(Event::Tags(self.regs.tags.clone()));
-        let flat = self.flat();
-        let height = DimensionHeight {
-            min_y: self.dim.height.min_y,
-            height: self.dim.height.sections as i32 * 16,
-            nether_light: self.data.dimension_types.iter().any(|t| t.name == self.dim.name && t.nether_light),
-        };
+        let flat = self.spawn_info_flat();
+        let height = self.current_height();
         let login = Login {
             player_id: self.player_id,
             hardcore: self.level.hardcore,
@@ -787,7 +792,7 @@ impl Server {
                 flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
-                sea_level: if flat { -63 } else { 63 },
+                sea_level: self.spawn_info_sea_level(),
             },
             online_mode: false,
             enforces_secure_chat: false,
@@ -1893,6 +1898,31 @@ impl Server {
     /// Rate changed (`tick rate`, end of sprint): the deadline is only brought closer.
     pub(crate) fn on_tick_rate_changed(&mut self) {
         self.autosave = self.autosave.min(self.autosave_interval());
+    }
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use std::sync::Arc;
+
+    fn handle(server: fn()) -> super::Handle {
+        super::Handle {
+            thread: Some(std::thread::spawn(server)),
+            paused: Arc::default(),
+            saving: Arc::default(),
+            publish: Arc::default(),
+            sim: Arc::default(),
+            prep: Arc::default(),
+            gen_debug: Arc::default(),
+            debug_report: Arc::default(),
+            language: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn a_panicked_server_did_not_close_cleanly() {
+        assert!(handle(|| ()).closed_cleanly());
+        assert!(!handle(|| panic!("expected by the test")).closed_cleanly());
     }
 }
 

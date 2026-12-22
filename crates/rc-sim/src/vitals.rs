@@ -651,9 +651,10 @@ impl Server {
                 3 => d * 1.5,
                 _ => d,
             };
-            if d == 0.0 {
-                return false;
-            }
+        }
+        // Exactly zero (snowball, egg, pearl, peaceful difficulty) is no hit for a player.
+        if d == 0.0 {
+            return false;
         }
         // A negative amount (instant damage of level 31: 6 << 30 wraps around) is brought back to
         // zero, like the game: a hit of nothing, never a gift to the absorption reserve.
@@ -1711,12 +1712,8 @@ impl Server {
         self.mobs.player_hurt_by_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
-        let height = rc_proto_v777::config::DimensionHeight {
-            min_y: self.dim.height.min_y,
-            height: self.dim.height.sections as i32 * 16,
-            nether_light: self.data.dimension_types.iter().any(|t| t.name == self.dim.name && t.nether_light),
-        };
-        let flat = self.is_flat();
+        let height = self.current_height();
+        let flat = self.spawn_info_flat();
         let last_death = self.life.vit.last_death.clone();
         self.renew_player_entity();
         let _ = self.send(Event::Respawn { height, dimension: self.dim.name.clone(), flat, keep: 0, last_death });
@@ -1830,10 +1827,6 @@ impl Server {
         let net = self.net(Some(&d.stack));
         let data = EntityEvent::Data { id: d.id, values: vec![(8, rc_proto_v777::entity::Meta::Item(net))] };
         [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
-    }
-
-    pub(crate) fn is_flat(&self) -> bool {
-        self.wgs.is_flat(&self.dim.name)
     }
 
     /// Respawn place (S6: bed, anchor or forced point in its dimension, otherwise world

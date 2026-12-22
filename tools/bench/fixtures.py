@@ -115,18 +115,23 @@ def serve_status(conn, k):
 
 
 class StatusServers:
-    """`n` fake status servers on 127.0.0.1, port `port` + k, for the time of a `with`."""
+    """`n` fake status servers on 127.0.0.1, port `port` + k (`port` 0: ports chosen by the
+    system, read from `ports`), for the time of a `with`."""
 
     def __init__(self, n, port=STATUS_PORT):
         self.stop = threading.Event()
+        # Connections being served, so that the end of the `with` can cut them.
+        self.lock = threading.Lock()
+        self.conns = set()
         self.socks = []
         for k in range(n):
             s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            s.bind(("127.0.0.1", port + k))
+            s.bind(("127.0.0.1", port + k if port else 0))
             s.listen(4)
             s.settimeout(0.5)
             self.socks.append(s)
+        self.ports = [s.getsockname()[1] for s in self.socks]
         self.threads = [threading.Thread(target=self._loop, args=(s, k), daemon=True) for k, s in enumerate(self.socks)]
 
     def _loop(self, s, k):
@@ -135,11 +140,19 @@ class StatusServers:
                 conn, _ = s.accept()
             except OSError:
                 continue
+            with self.lock:
+                if self.stop.is_set():
+                    conn.close()
+                    return
+                self.conns.add(conn)
             with conn:
                 try:
                     serve_status(conn, k)
                 except (OSError, ConnectionError):
                     pass
+                finally:
+                    with self.lock:
+                        self.conns.discard(conn)
 
     def __enter__(self):
         for t in self.threads:
@@ -147,7 +160,17 @@ class StatusServers:
         return self
 
     def __exit__(self, *_):
-        self.stop.set()
+        with self.lock:
+            self.stop.set()
+            serving = list(self.conns)
+        # A client that opened a connection and stopped writing holds its thread in a read until
+        # the 120 s guard: shutting the connection down wakes that read at once (a close from
+        # this thread would not on Linux); the serving thread then closes its own socket.
+        for conn in serving:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
         for t in self.threads:
             t.join(timeout=2)
         for s in self.socks:

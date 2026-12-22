@@ -75,8 +75,9 @@ seen" flag of the player); afterwards it brings the player straight back, and th
   remain), 8 = close; entry of slot `s` = `s + 6 × page`.
 - Root: "teleport to a player" (listed players excluding spectators, sorted by UUID,
   halves compared as signed integers); "to a team member" (teams with a member
-  known and not a spectator; icon: face of a randomly drawn member on a background of the team
-  color). Lists frozen when the menu opens.
+  known and not a spectator; icon: face of a randomly drawn member; the game fills a square of
+  the team color behind it with an opacity of zero, so it never shows). Lists frozen when the menu
+  opens.
 - Chosen player: `teleport_to_entity` (UUID).
 - Drawing: `hud/hotbar` bar at `y = H − 22 × α`, selection, 16 × 16 icons (×0.25 if
   inactive), 12 × 12 faces at (2, 2), key number on the right; action text at `H − 35`

@@ -182,7 +182,7 @@ struct Profile<'a> {
     name: Option<&'a str>,
     id: Option<u128>,
     textures: Option<&'a str>,
-    body: Option<String>,
+    body: Option<&'a str>,
 }
 
 impl<'a> Profile<'a> {
@@ -201,7 +201,7 @@ impl<'a> Profile<'a> {
             name: p.get("name").and_then(Nbt::as_str),
             id: p.get("id").and_then(nbt_uuid),
             textures,
-            body: p.get("texture").and_then(Nbt::as_str).map(full_id),
+            body: p.get("texture").and_then(Nbt::as_str),
         }
     }
 }
@@ -231,7 +231,9 @@ impl ObjectInfo {
     /// Head: default skin of the identifier (otherwise that of an offline player of that name,
     /// otherwise the null identifier); skin requested only for a `textures` property, or for
     /// a profile reduced to a name or an identifier (resolved by the profile service), like
-    /// a placed head.
+    /// a placed head. The skin is kept under a fingerprint of what it is requested by, never under
+    /// the identifier: anyone may write a head with a player's identifier and an unsigned skin,
+    /// which must not become the skin that player wears.
     pub fn font(&self) -> String {
         match self {
             ObjectInfo::Atlas { atlas, sprite } => format!("{OBJECT_FONT}{atlas}|{sprite}"),
@@ -243,12 +245,15 @@ impl ObjectInfo {
                     (None, None) => format!("{:032x}", 0),
                 };
                 let (key, spec) = match (textures, name, id) {
-                    (Some(t), _, _) => (id.unwrap_or_else(|| head_hash(t)), t.to_owned()),
+                    (Some(t), _, _) => (head_hash(t), t.to_owned()),
                     (None, Some(n), None) => (head_hash(&format!("name:{}", n.to_lowercase())), format!("name:{n}")),
-                    (None, None, Some(u)) => (u, format!("id:{u:032x}")),
+                    (None, None, Some(u)) => {
+                        let spec = format!("id:{u:032x}");
+                        (head_hash(&spec), spec)
+                    }
                     _ => (0, String::new()),
                 };
-                let body = body.unwrap_or_default();
+                let body = body.map(full_id).unwrap_or_default();
                 let hat = u8::from(*hat);
                 format!("{OBJECT_FONT}player|{hat}{FIELD}{uuid}{FIELD}{key:032x}{FIELD}{body}{FIELD}{spec}")
             }
@@ -389,32 +394,37 @@ fn nbt_text(v: &Nbt) -> Option<String> {
         Nbt::Short(b) => b.to_string(),
         Nbt::Int(b) => b.to_string(),
         Nbt::Long(b) => b.to_string(),
-        Nbt::Float(b) => java_number(f64::from(*b), format!("{b:e}"), b.to_string()),
-        Nbt::Double(b) => java_number(*b, format!("{b:e}"), b.to_string()),
+        Nbt::Float(b) => java_real(*b),
+        Nbt::Double(b) => java_real(*b),
         _ => return None,
     })
 }
 
-/// Text conversion of a Java real (`2.0`, `1.0E7`): numeric parameters of translations.
-fn java_number(v: f64, sci: String, plain: String) -> String {
-    if !v.is_finite() {
-        return if v.is_nan() {
-            "NaN".into()
-        } else if v > 0.0 {
-            "Infinity".into()
-        } else {
-            "-Infinity".into()
-        };
+/// Text conversion of a Java real (`2.0`, `1.0E7`): numeric parameters of translations. As few
+/// digits as needed to read `v` back, but at least two, the closest to `v` (`1.4E-45` for the
+/// smallest `f32`, not `1.0E-45`), and an even last digit when two are as close.
+fn java_real<T>(v: T) -> String
+where
+    T: Copy + Into<f64> + PartialEq + std::str::FromStr + std::fmt::Display + std::fmt::LowerExp,
+{
+    let real: f64 = v.into();
+    if real.is_nan() {
+        return "NaN".into();
     }
-    if v == 0.0 {
-        return if v.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    if real.is_infinite() {
+        return if real > 0.0 { "Infinity".into() } else { "-Infinity".into() };
     }
-    if (1e-3..1e7).contains(&v.abs()) {
-        return if plain.contains('.') { plain } else { format!("{plain}.0") };
-    }
-    let (m, e) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let m = if m.contains('.') { m.to_owned() } else { format!("{m}.0") };
-    format!("{m}E{e}")
+    let plain = real == 0.0 || (1e-3..1e7).contains(&real.abs());
+    let shortest = if plain { format!("{v}") } else { format!("{v:e}") };
+    let mantissa = shortest.split('e').next().unwrap_or_default();
+    let decimals = mantissa.split_once('.').map_or(1, |(_, d)| d.len());
+    // Rust writes the shortest digits, ties upward; a fixed number of decimals is rounded to the
+    // closest, ties to even. Around a power of two that closest number may read back as the real
+    // below: the shortest stands.
+    let closest = if plain { format!("{v:.decimals$}") } else { format!("{v:.decimals$e}") };
+    let text = if closest.parse::<T>().is_ok_and(|read| read == v) { closest } else { shortest };
+    let text = if text.contains('.') { text } else { text.replace('e', ".0e") };
+    text.replace('e', "E")
 }
 
 /// Font of a style as the game reads its identifier: namespace `minecraft` when none is given, so
@@ -447,7 +457,7 @@ pub fn from_nbt(v: &Nbt) -> Option<Component> {
             let get = |k: &str| v.get(k);
             let kind = get("type").and_then(Nbt::as_str);
             let content = if kind == Some("text") || (kind.is_none() && get("text").is_some()) {
-                Content::Text(get("text").and_then(nbt_text).unwrap_or_default())
+                Content::Text(get("text").and_then(nbt_text)?)
             } else if kind == Some("translatable") || (kind.is_none() && get("translate").is_some()) {
                 let with = match get("with") {
                     Some(Nbt::List(a)) => a
@@ -468,18 +478,19 @@ pub fn from_nbt(v: &Nbt) -> Option<Component> {
                 Content::Keybind(get("keybind").and_then(Nbt::as_str)?.to_owned())
             } else if kind == Some("selector") || (kind.is_none() && get("selector").is_some()) {
                 Content::Selector(get("selector").and_then(Nbt::as_str)?.to_owned())
-            } else if (kind == Some("object") || kind.is_none())
-                && let Some(info) = object_info(v)
-            {
+            } else if ["score", "nbt"].iter().any(|&k| kind.is_none_or(|t| t == k) && get(k).is_some()) {
+                Content::Nothing
+            } else if kind.is_none_or(|t| t == "object") {
+                // Last kind the game tries: with no other content and an object it refuses (or none
+                // at all), the whole component is refused.
+                let info = object_info(v)?;
                 let fallback = match get("fallback") {
                     Some(f) => Some(Box::new(from_nbt(f)?)),
                     None => None,
                 };
                 Content::Object { info, fallback }
-            } else if kind == Some("object") {
-                return None;
             } else {
-                Content::Nothing
+                return None;
             };
             let flag = |k: &str| get(k).and_then(nbt_bool);
             let color = match get("color").and_then(Nbt::as_str) {
@@ -547,12 +558,81 @@ pub fn allowed_chat_char(c: char) -> bool {
     c != '§' && c >= ' ' && c != '\u{7f}'
 }
 
-/// Accepted address of a server: scheme `http` or `https`, no whitespace (§ 3.6).
+/// Accepted address of a server (§ 3.6): a strict generic URI (RFC 2396, bracketed IPv6 hosts), as
+/// the game reads it, whose scheme is `http` or `https`. `https://` alone is refused (an authority is
+/// due after `//`), but a host is not required: `https:///a` or `http:a` pass, like in the game.
 pub fn valid_url(url: &str) -> bool {
     let Some((scheme, rest)) = url.split_once(':') else { return false };
-    matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
-        && !rest.is_empty()
-        && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    let (body, fragment) = split_before(rest, '#');
+    if !uri_chars(fragment.strip_prefix('#').unwrap_or_default(), URI_ANY) {
+        return false;
+    }
+    if !body.starts_with('/') {
+        return !body.is_empty() && uri_chars(body, URI_ANY);
+    }
+    let (hierarchy, query) = split_before(body, '?');
+    let path = match hierarchy.strip_prefix("//") {
+        Some(after) => {
+            let (authority, path) = split_before(after, '/');
+            // Without an authority, something must follow: a path, a query or a fragment.
+            let named = if authority.is_empty() { rest != "//" } else { valid_authority(authority) };
+            if !named {
+                return false;
+            }
+            path
+        }
+        None => hierarchy,
+    };
+    uri_chars(path, URI_PATH) && uri_chars(query.strip_prefix('?').unwrap_or_default(), URI_ANY)
+}
+
+/// ASCII punctuation allowed, beside letters and digits, in the parts of an address.
+const URI_ANY: &str = "-_.!~*'();/?:@&=+$,[]";
+const URI_PATH: &str = "-_.!~*'():@&=+$,;/";
+const URI_USER: &str = "-_.!~*'();:&=+$,";
+const URI_NAME: &str = "-_.!~*'()$,;:@&=+";
+
+/// `s` cut before the first `at` (the second half keeps it; empty without one).
+fn split_before(s: &str, at: char) -> (&str, &str) {
+    s.split_at(s.find(at).unwrap_or(s.len()))
+}
+
+/// Every character is a letter, a digit, one of `punctuation`, a `%` followed by two hexadecimal
+/// digits, or a visible character beyond ASCII (neither a control nor a space).
+fn uri_chars(s: &str, punctuation: &str) -> bool {
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        let ok = match c {
+            '%' => (0..2).all(|_| it.next().is_some_and(|h| h.is_ascii_hexdigit())),
+            c if c.is_ascii() => c.is_ascii_alphanumeric() || punctuation.contains(c),
+            c => !c.is_control() && !c.is_whitespace(),
+        };
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+/// Authority of an address: any name, otherwise `user@[IPv6%zone]:port` (brackets are the only
+/// thing a name cannot hold).
+fn valid_authority(authority: &str) -> bool {
+    if uri_chars(authority, URI_NAME) {
+        return true;
+    }
+    let (user, host) = authority.split_once('@').unwrap_or(("", authority));
+    let Some((literal, port)) = host.strip_prefix('[').and_then(|h| h.split_once(']')) else { return false };
+    let (address, zone) = split_before(literal, '%');
+    let zone_ok = zone.is_empty()
+        || zone.len() > 1 && zone[1..].bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'));
+    let port_ok = port.is_empty()
+        || port.strip_prefix(':').is_some_and(|p| {
+            p.is_empty() || p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<i32>().is_ok()
+        });
+    uri_chars(user, URI_USER) && zone_ok && port_ok && address.parse::<std::net::Ipv6Addr>().is_ok()
 }
 
 /// `click_event` (§ 3.6): actions allowed coming from a server, fields validated; otherwise `None`
@@ -586,11 +666,12 @@ fn valid_player_name(n: &str) -> bool {
     n.encode_utf16().count() <= 16 && n.chars().all(|c| ('!'..='~').contains(&c))
 }
 
-/// Valid resource identifier (optional namespace); returned complete.
+/// Valid resource identifier (optional namespace); returned complete. The namespace `..` is refused
+/// but a path may hold `..`, like in the game, whose folder packs then find no file.
 fn resource_id(s: &str) -> Option<String> {
     let (ns, path) = s.split_once(':').unwrap_or(("minecraft", s));
     let ok = |s: &str, slash: bool| s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-') || (slash && b == b'/'));
-    (ok(ns, false) && ok(path, true)).then(|| format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
+    (ns != ".." && ok(ns, false) && ok(path, true)).then(|| format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
 }
 
 /// Sequence of 4 integers (array of ints, bytes, longs, or list of numbers), like the game's
@@ -1023,11 +1104,56 @@ pub struct Segment {
 }
 
 /// Flattens a component for drawing (§ 3.3): content then children, inherited styles,
-/// translations resolved; an object becomes a carrier character in its reserved font.
+/// translations resolved; an object becomes a carrier character in its reserved font. A component
+/// beyond [`FLATTEN_LIMIT`] gives nothing.
 pub fn flatten(c: &Component, lang: &Lang) -> Vec<Segment> {
-    let mut out = Vec::new();
-    walk(c, &Style::default(), lang, Walk { plain: false, parts: lang_parts() }, &mut out);
-    out
+    flatten_as(c, lang, Walk { plain: false, parts: lang_parts() })
+}
+
+fn flatten_as(c: &Component, lang: &Lang, mode: Walk) -> Vec<Segment> {
+    let mut out = Flat { segments: Vec::new(), left: FLATTEN_LIMIT };
+    match walk(c, &Style::default(), lang, mode, &mut out) {
+        Some(()) => out.segments,
+        None => Vec::new(),
+    }
+}
+
+/// Memory one component may take once flattened and styled, in bytes; the text read on the way
+/// counts too, so that a walk that produces nothing ends as well. Translations nested in the
+/// arguments of others that repeat them double the work at each level: a message of a few hundred
+/// bytes would fill the memory (the game hangs on it). No message meant to be read comes near: this
+/// is more than a million characters in an ordinary font.
+const FLATTEN_LIMIT: usize = 256 << 20;
+
+/// Segments gathered so far, and what is left of [`FLATTEN_LIMIT`].
+struct Flat {
+    segments: Vec<Segment>,
+    left: usize,
+}
+
+impl Flat {
+    /// Counts `bytes`; `None` once the limit is passed, which ends the walk.
+    fn take(&mut self, bytes: usize) -> Option<()> {
+        self.left = self.left.checked_sub(bytes)?;
+        Some(())
+    }
+
+    /// Counts one style (a visited component, a piece of template) and `chars` bytes of text, each
+    /// of which may become a styled character with its own copy of the font name.
+    fn spend(&mut self, style: &Style, chars: usize) -> Option<()> {
+        let font = style.font.as_ref().map_or(0, String::len);
+        let text = chars.saturating_mul(size_of::<StyledChar>() + font);
+        self.take(text.saturating_add(size_of::<Segment>() + font))
+    }
+
+    /// An empty text gives no segment but counts as one: a template may repeat it endlessly.
+    fn push(&mut self, text: &str, style: &Style) -> Option<()> {
+        self.spend(style, text.len())?;
+        if !text.is_empty() {
+            self.segments.push(Segment { style: style.clone(), text: text.to_owned() });
+        }
+        Some(())
+    }
 }
 
 /// Way of flattening: plain text (objects replaced by their fallback), templates split without copying.
@@ -1040,73 +1166,73 @@ struct Walk {
 /// Plain text of a component (copy, search, comparisons): an object is worth its fallback
 /// text there, as in the game.
 pub fn plain_string(c: &Component, lang: &Lang) -> String {
-    let mut out = Vec::new();
-    walk(c, &Style::default(), lang, Walk { plain: true, parts: lang_parts() }, &mut out);
-    plain_text(&out)
+    plain_text(&flatten_as(c, lang, Walk { plain: true, parts: lang_parts() }))
 }
 
-fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Vec<Segment>) {
+/// `None`: stopped at the limit.
+fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Flat) -> Option<()> {
     let plain = mode.plain;
     let style = c.style.inherit(parent);
-    let push = |out: &mut Vec<Segment>, s: &str, st: &Style| {
-        if !s.is_empty() {
-            out.push(Segment { style: st.clone(), text: s.to_owned() });
-        }
-    };
+    out.spend(&style, 0)?;
     match &c.content {
-        Content::Text(s) | Content::Selector(s) => push(out, s, &style),
-        Content::Keybind(action) => push(out, &keybind_text(lang, action), &style),
+        Content::Text(s) | Content::Selector(s) => out.push(s, &style)?,
+        Content::Keybind(action) => out.push(&keybind_text(lang, action), &style)?,
         Content::Object { info, fallback } => {
             if plain {
                 match fallback {
-                    Some(f) => walk(f, &style, lang, mode, out),
-                    None => push(out, &info.default_fallback(), &style),
+                    Some(f) => walk(f, &style, lang, mode, out)?,
+                    None => out.push(&info.default_fallback(), &style)?,
                 }
             } else {
                 let mut st = style.clone();
                 st.font = Some(info.font());
-                push(out, &OBJECT_CHAR.to_string(), &st);
+                out.push(&OBJECT_CHAR.to_string(), &st)?;
             }
         }
         Content::Translate { key, fallback, with } if mode.parts => {
+            out.take(key.len())?;
             let template: &str = lang.map.get(key).or(fallback.as_ref()).unwrap_or(key);
+            out.take(template.len())?;
             match split_template_ref(template, with.len()) {
                 Some(parts) => {
                     for p in parts {
                         match p {
-                            PartRef::Lit(s) => push(out, &s, &style),
+                            PartRef::Lit(s) => out.push(&s, &style)?,
                             PartRef::Arg(i) => match &with[i] {
-                                Arg::Component(a) => walk(a, &style, lang, mode, out),
-                                Arg::Text(s) => push(out, s, &style),
+                                Arg::Component(a) => walk(a, &style, lang, mode, out)?,
+                                Arg::Text(s) => out.push(s, &style)?,
                             },
                         }
                     }
                 }
-                None => push(out, template, &style),
+                None => out.push(template, &style)?,
             }
         }
         Content::Translate { key, fallback, with } => {
+            out.take(key.len())?;
             let template = lang.map.get(key).or(fallback.as_ref()).cloned().unwrap_or_else(|| key.clone());
+            out.take(template.len())?;
             match split_template(&template, with.len()) {
                 Some(parts) => {
                     for p in parts {
                         match p {
-                            Part::Lit(s) => push(out, &s, &style),
+                            Part::Lit(s) => out.push(&s, &style)?,
                             Part::Arg(i) => match &with[i] {
-                                Arg::Component(a) => walk(a, &style, lang, mode, out),
-                                Arg::Text(s) => push(out, s, &style),
+                                Arg::Component(a) => walk(a, &style, lang, mode, out)?,
+                                Arg::Text(s) => out.push(s, &style)?,
                             },
                         }
                     }
                 }
-                None => push(out, &template, &style),
+                None => out.push(&template, &style)?,
             }
         }
         Content::Nothing => {}
     }
     for e in &c.extra {
-        walk(e, &style, lang, mode, out);
+        walk(e, &style, lang, mode, out)?;
     }
+    Some(())
 }
 
 /// Styled character after applying the § codes of its segment (§ 3.4).
@@ -1557,8 +1683,7 @@ mod tests {
                 const N: u32 = 200_000;
                 let t = std::time::Instant::now();
                 for _ in 0..N {
-                    let mut out = Vec::new();
-                    walk(std::hint::black_box(c), &Style::default(), &l, Walk { plain: false, parts }, &mut out);
+                    let out = flatten_as(std::hint::black_box(c), &l, Walk { plain: false, parts });
                     std::hint::black_box(styled_chars(&out));
                 }
                 let ns = t.elapsed().as_secs_f64() * 1e9 / f64::from(N);
@@ -1601,9 +1726,7 @@ mod tests {
         for _ in 0..10_000 {
             let c = component(&mut r, 3);
             for plain in [false, true] {
-                let (mut old, mut new) = (Vec::new(), Vec::new());
-                walk(&c, &Style::default(), &l, Walk { plain, parts: false }, &mut old);
-                walk(&c, &Style::default(), &l, Walk { plain, parts: true }, &mut new);
+                let [old, new] = [false, true].map(|parts| flatten_as(&c, &l, Walk { plain, parts }));
                 assert_eq!(old, new, "{c:?}");
                 assert_eq!(styled_chars(&old), styled_chars(&new));
             }
@@ -1827,7 +1950,9 @@ mod tests {
             Some(ObjectFont::Player {
                 hat: false,
                 uuid: Ok(id),
-                request: Some((id, "e30=")),
+                // Never requested under the player's identifier: the skin of this head would then
+                // replace, on the player, the one the server gave.
+                request: Some((head_hash("e30="), "e30=")),
                 body: "minecraft:entity/player/wide/alex"
             })
         );
@@ -1836,7 +1961,8 @@ mod tests {
         let c = from_nbt(&obj(&[("player", obj(&[("id", list)]))])).unwrap();
         let seg = flatten(&c, &Lang::default());
         let Some(ObjectFont::Player { request, .. }) = object_font(seg[0].style.font.as_deref().unwrap()) else { panic!() };
-        assert_eq!(request, Some((id, "id:0102030405060708090a0b0c0d0e0f10")));
+        let spec = "id:0102030405060708090a0b0c0d0e0f10";
+        assert_eq!(request, Some((head_hash(spec), spec)));
     }
 
     #[test]
@@ -1881,6 +2007,176 @@ mod tests {
         assert!(head(obj(&[("model", Nbt::String("large".into()))])).is_none());
         assert!(head(Nbt::String("é".into())).is_none());
         assert!(head(Nbt::String("Steve".into())).is_some());
+    }
+
+    /// Without a `type`, the game tries every kind of content; when none can be read, the whole
+    /// component is refused, siblings included.
+    #[test]
+    fn component_without_readable_content_is_refused() {
+        let s = |x: &str| Nbt::String(x.into());
+        let extra = || ("extra", Nbt::List(vec![s("kept?")]));
+        let bad_head = || ("player", obj(&[("name", s("a b"))]));
+        assert!(from_nbt(&obj(&[bad_head(), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("object")), bad_head(), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("color", s("red")), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("unknown")), ("text", s("a"))])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("text")), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("score")), extra()])).is_none());
+        // Score and NBT contents are resolved by the server: here they only hold their siblings.
+        let score = from_nbt(&obj(&[("score", obj(&[("name", s("a")), ("objective", s("b"))])), extra()])).unwrap();
+        assert_eq!(plain_string(&score, &Lang::default()), "kept?");
+        let head = from_nbt(&obj(&[("player", obj(&[("name", s("Steve"))])), extra()])).unwrap();
+        assert_eq!(plain_string(&head, &Lang::default()), "[Steve head]kept?");
+    }
+
+    /// Numbers given as arguments of a translation read like Java writes them.
+    #[test]
+    fn real_numbers_are_written_like_java() {
+        for (v, want) in [
+            (Nbt::Float(f32::from_bits(1)), "1.4E-45"),
+            (Nbt::Float(-f32::from_bits(1)), "-1.4E-45"),
+            (Nbt::Float(f32::from_bits(2)), "2.8E-45"),
+            (Nbt::Double(f64::from_bits(1)), "4.9E-324"),
+            (Nbt::Double(f64::from_bits(2)), "9.9E-324"),
+            (Nbt::Double(2e-323), "2.0E-323"),
+            (Nbt::Float(1e7), "1.0E7"),
+            (Nbt::Double(1.25e-4), "1.25E-4"),
+            (Nbt::Double(0.001), "0.001"),
+            (Nbt::Float(2.0), "2.0"),
+            (Nbt::Double(-0.0), "-0.0"),
+            // Halfway between two numbers of the same length: the even digit.
+            (Nbt::Float(2_579_462.0 + 0.25), "2579462.2"),
+            (Nbt::Float(3_850_235.0 + 0.75), "3850235.8"),
+            // Power of two: the closest number of that length reads back as the real below.
+            (Nbt::Float(2f32.powi(90)), "1.2379401E27"),
+            (Nbt::Float(f32::NEG_INFINITY), "-Infinity"),
+        ] {
+            assert_eq!(nbt_text(&v).as_deref(), Some(want));
+        }
+    }
+
+    /// Addresses a click may open: a strict syntax, but no host asked for, like the game's reader.
+    #[test]
+    fn click_addresses_follow_the_strict_syntax() {
+        for url in [
+            "https://example.org/a?b=c#d",
+            "HTTP://user@example.org:80/%20",
+            "http://[::1]:25565/",
+            "https://é.example.org/",
+            "https:///",
+            "https://?q",
+            "http:a",
+            "http:/a",
+            "https://:80",
+        ] {
+            assert!(valid_url(url), "{url} is accepted");
+        }
+        for url in [
+            "",
+            "https",
+            "https:",
+            "https://",
+            "https:#a",
+            "ftp://example.org/",
+            "https://example.org/a b",
+            "https://example.org/a|b",
+            "https://example.org/[a]",
+            "https://example.org/%2",
+            "https://example.org/%zz",
+            "https://example.org/#a#b",
+            "http://[::1",
+            "http://[example]/",
+        ] {
+            assert!(!valid_url(url), "{url} is refused");
+        }
+    }
+
+    #[test]
+    fn resource_ids_refuse_a_parent_namespace_only() {
+        assert_eq!(resource_id("entity/a"), Some("minecraft:entity/a".into()));
+        assert_eq!(resource_id("..:entity/a"), None);
+        // Readable by the game too; the folder packs find no file under such a path.
+        assert_eq!(resource_id("a:../b"), Some("a:../b".into()));
+    }
+
+    /// A message of a few hundred bytes whose nested translations double the text at each level:
+    /// the walk stops at the limit instead of filling the memory. Repetitions stay whole below it.
+    #[test]
+    fn nested_repeated_translations_stay_bounded() {
+        let l = lang(&[("twice", "%1$s%1$s")]);
+        let nested = |depth: usize| {
+            (0..depth).fold(Component::text("abcd"), |c, _| Component::translate("twice", vec![Arg::Component(c)]))
+        };
+        for parts in [false, true] {
+            for plain in [false, true] {
+                let mode = Walk { plain, parts };
+                assert_eq!(plain_text(&flatten_as(&nested(10), &l, mode)), "abcd".repeat(1 << 10));
+                assert!(flatten_as(&nested(23), &l, mode).is_empty());
+            }
+        }
+        assert_eq!(plain_string(&nested(23), &l), "");
+    }
+
+    /// Every styled character owns a copy of its font name: a message of 40 KB, a long text in a font
+    /// with a long name, took 400 MB while only one copy was counted. The limit counts them all.
+    #[test]
+    fn long_font_names_count_for_every_character() {
+        let l = Lang::default();
+        let text = |chars: usize| {
+            let mut c = Component::text("a".repeat(chars));
+            c.style.font = Some("f".repeat(20_000));
+            c
+        };
+        for parts in [false, true] {
+            for plain in [false, true] {
+                let mode = Walk { plain, parts };
+                assert_eq!(plain_text(&flatten_as(&text(1_000), &l, mode)).len(), 1_000);
+                assert!(flatten_as(&text(20_000), &l, mode).is_empty());
+            }
+        }
+        // What was counted covers what the styled characters really hold.
+        let mut out = Flat { segments: Vec::new(), left: FLATTEN_LIMIT };
+        walk(&text(1_000), &Style::default(), &l, Walk { plain: false, parts: true }, &mut out).expect("below the limit");
+        let chars = styled_chars(&out.segments);
+        let held: usize = chars.iter().map(|c| size_of::<StyledChar>() + c.style.font.len()).sum();
+        assert!(FLATTEN_LIMIT - out.left >= held);
+    }
+
+    /// Nested translations that repeat an empty argument, or whose template or key is long but shows
+    /// nothing, produce no segment: the walk went on for as long as the message asked, doubling at
+    /// each level. The text read counts, so it stops at the limit. The depths are small enough for a
+    /// walk without that count to end, with a result instead of `None`.
+    #[test]
+    fn repeated_translations_that_show_nothing_stay_bounded() {
+        let translate = |key: &str, template: &str, arg: Arg| {
+            let mut c = Component::translate(key, vec![arg]);
+            let Content::Translate { fallback, .. } = &mut c.content else { unreachable!() };
+            *fallback = Some(template.to_owned());
+            c
+        };
+        let nested = |leaf: Component, key: &str, template: &str, depth: usize| {
+            (0..depth).fold(leaf, |c, _| translate(key, template, Arg::Component(c)))
+        };
+        let twice = "%1$s%1$s";
+        let empty = || Arg::Text(String::new());
+        let pieces = nested(translate("k", &"%1$s".repeat(2_000), empty()), "k", twice, 12);
+        let marker = nested(Component::text(""), "k", &format!("%{}1$s%1$s", "0".repeat(60_000)), 13);
+        let key = nested(Component::text(""), &"k".repeat(60_000), twice, 13);
+        let short = nested(translate("k", twice, empty()), "k", twice, 4);
+        let l = Lang::default();
+        for parts in [false, true] {
+            for plain in [false, true] {
+                let run = |c: &Component| {
+                    let mut out = Flat { segments: Vec::new(), left: FLATTEN_LIMIT };
+                    let done = walk(c, &Style::default(), &l, Walk { plain, parts }, &mut out);
+                    (done, out.segments.len())
+                };
+                assert_eq!(run(&pieces), (None, 0), "empty pieces");
+                assert_eq!(run(&marker), (None, 0), "long marker");
+                assert_eq!(run(&key), (None, 0), "long key");
+                assert_eq!(run(&short), (Some(()), 0), "ordinary repetition");
+            }
+        }
     }
 
     struct Fixed;

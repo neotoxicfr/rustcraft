@@ -193,7 +193,8 @@ fn saved_events_are_read_like_the_game() {
     let events = vec![
         event(30, "minecraft:b", "function", "b"),
         event(10, "#minecraft:t", "minecraft:function_tag", "t"),
-        event(30, "minecraft:b", "minecraft:function", "minecraft:b"),
+        // Same id and tick, another callback: skipped, the first one stays.
+        event(30, "minecraft:b", "minecraft:function", "ns:last"),
         event(12, "other", "minecraft:function", "ns:runs"),
         event(5, "bad", "minecraft:unknown", "ns:x"),
         event(5, "bad", "minecraft:function", "Not Valid"),
@@ -236,4 +237,25 @@ fn missing_file_is_written_at_the_first_save() {
     ]);
     assert_eq!(nbt, crate::nbtio::encode_root(&empty));
     assert!(q.save_job(&world).is_none());
+}
+
+/// A function that schedules itself every tick, once warm, allocates nothing in the queue
+/// (before: its key and key list made again at every tick in the ordered layout).
+#[test]
+fn rescheduling_every_tick_allocates_nothing() {
+    for ordered in [false, true] {
+        let mut q = ScheduledFunctions::new(ordered);
+        let ids: Vec<String> = (0..64).map(|_| "ns:loop".to_owned()).collect();
+        q.add(1, "ns:loop".into());
+        assert_eq!(q.pop_due(1).as_deref(), Some("ns:loop"));
+        let before = crate::test_alloc::allocations();
+        for (n, id) in ids.into_iter().enumerate() {
+            let now = n as i64 + 2;
+            q.add(now, id);
+            let ran = q.pop_due(now);
+            assert!(ran.as_deref() == Some("ns:loop"), "ordered: {ordered}");
+        }
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "ordered: {ordered}");
+        assert_eq!(q.names(), Vec::<String>::new(), "an empty id left visible");
+    }
 }

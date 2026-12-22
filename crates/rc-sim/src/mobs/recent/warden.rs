@@ -27,41 +27,42 @@ pub const SONIC_DURATION: i32 = 60;
 const SONIC_SOUND_DELAY: i64 = 34;
 const MAX_ANGER: i32 = 150;
 
-// ---------- Anger (`AngerLevel`, anger management) ----------
+// ---------- Anger: the warden's temper and its anger per suspect ----------
 
+/// The warden's temper read from an anger value: calm under 40, agitated under 80, angry from 80.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AngerLevel {
+pub enum Temper {
     Calm,
     Agitated,
     Angry,
 }
 
-impl AngerLevel {
-    pub fn by_anger(a: i32) -> AngerLevel {
+impl Temper {
+    pub fn by_anger(a: i32) -> Temper {
         if a >= 80 {
-            AngerLevel::Angry
+            Temper::Angry
         } else if a >= 40 {
-            AngerLevel::Agitated
+            Temper::Agitated
         } else {
-            AngerLevel::Calm
+            Temper::Calm
         }
     }
 
     pub fn angry(self) -> bool {
-        self == AngerLevel::Angry
+        self == Temper::Angry
     }
 
     fn ambient(self) -> &'static str {
         match self {
-            AngerLevel::Calm => "minecraft:entity.warden.ambient",
-            AngerLevel::Agitated => "minecraft:entity.warden.agitated",
-            AngerLevel::Angry => "minecraft:entity.warden.angry",
+            Temper::Calm => "minecraft:entity.warden.ambient",
+            Temper::Agitated => "minecraft:entity.warden.agitated",
+            Temper::Angry => "minecraft:entity.warden.angry",
         }
     }
 
     fn listening(self) -> &'static str {
         match self {
-            AngerLevel::Calm => "minecraft:entity.warden.listening",
+            Temper::Calm => "minecraft:entity.warden.listening",
             _ => "minecraft:entity.warden.listening_angry",
         }
     }
@@ -100,7 +101,7 @@ impl Anger {
         }
         self.highest = self.suspects.iter().map(|s| s.2).max().unwrap_or(0);
         self.suspects.sort_by(|a, b| {
-            let (aa, ab) = (AngerLevel::by_anger(a.2).angry(), AngerLevel::by_anger(b.2).angry());
+            let (aa, ab) = (Temper::by_anger(a.2).angry(), Temper::by_anger(b.2).angry());
             if aa != ab {
                 return if aa { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater };
             }
@@ -125,13 +126,13 @@ pub fn brain(rng: &mut JRand) -> Brain {
         vec![Bk::Swim { chance: 0.8 }, Bk::X(XBk::WardenLook), Bk::LookSink { lo: 45, hi: 90 }, move_sink()],
     );
     let emerge = seq(5, Act::Emerge, vec![Bk::X(XBk::Emerging)]);
-    let dig = vec![at(0, Act::Dig, Bk::X(XBk::ForceUnmount)), at(1, Act::Dig, Bk::X(XBk::Digging))];
+    let dig = vec![at(0, Act::Dig, Bk::X(XBk::LeaveVehicle)), at(1, Act::Dig, Bk::X(XBk::Digging))];
     let idle = seq(
         10,
         Act::Idle,
         vec![
-            Bk::X(XBk::SetRoarTarget),
-            Bk::X(XBk::TryToSniff),
+            Bk::X(XBk::PickRoarTarget),
+            Bk::X(XBk::StartSniff),
             run_one(
                 &[(kx(IsSniffing), Absent)],
                 0x5741_5244,
@@ -148,12 +149,12 @@ pub fn brain(rng: &mut JRand) -> Brain {
             Bk::X(XBk::StopAttack { why: Stop::Warden, positives: 0 }),
             Bk::X(XBk::LookAtTarget),
             Bk::WalkToAttack(Spd::Fixed(1.2)),
-            Bk::X(XBk::SonicBoom),
+            Bk::X(XBk::SonicBlast),
             Bk::Melee { cd: 18 },
         ],
     );
-    let investigate = seq(5, Act::Investigate, vec![Bk::X(XBk::SetRoarTarget), Bk::X(XBk::GoToDisturbance)]);
-    let sniff = seq(5, Act::Sniff, vec![Bk::X(XBk::SetRoarTarget), Bk::X(XBk::Sniffing)]);
+    let investigate = seq(5, Act::Investigate, vec![Bk::X(XBk::PickRoarTarget), Bk::X(XBk::GoToDisturbance)]);
+    let sniff = seq(5, Act::Sniff, vec![Bk::X(XBk::PickRoarTarget), Bk::X(XBk::Sniffing)]);
     Brain::new(
         rng,
         &[Sn::Players, Sn::X(XSn::WardenEntity)],
@@ -219,8 +220,8 @@ pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
 }
 
 /// Active anger level (the active anger).
-pub fn anger_level(m: &Mob) -> AngerLevel {
-    AngerLevel::by_anger(active_anger(m))
+pub fn anger_level(m: &Mob) -> Temper {
+    Temper::by_anger(active_anger(m))
 }
 
 fn active_anger(m: &Mob) -> i32 {
@@ -270,7 +271,7 @@ fn increase_anger_at(s: &mut Server, m: &mut Mob, b: &mut Brain, e: Option<Ent>,
         x.2 = current;
     }
     a.sort();
-    if e == Ent::Player && maybe_switch && AngerLevel::by_anger(current).angry() {
+    if e == Ent::Player && maybe_switch && Temper::by_anger(current).angry() {
         b.mem.attack.erase();
         m.target = None;
     }
@@ -308,24 +309,25 @@ fn set_disturbance(s: &Server, m: &Mob, b: &mut Brain, p: [i32; 3]) {
 }
 
 /// The application of darkness around the warden / the application of an effect to nearby players: darkness 13 s
-/// (without particles) to players in survival or adventure within the radius, unless they already have it
-/// for more than 10 s.
+/// (without particles or icon) to players in survival or adventure within the radius, unless they already have it
+/// for more than 10 s. Every living player of the world is looked at, LAN guests included.
 pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>, radius: f64) {
-    if !matches!(s.game_mode, 0 | 2) || !s.ent_alive(Ent::Player) {
-        return;
-    }
-    let d2 = (0..3).map(|i| (s.pos[i] - pos[i]).powi(2)).sum::<f64>();
-    if d2 >= radius * radius {
-        return;
-    }
-    let ok = match s.fx().get("minecraft:darkness") {
-        None => true,
-        Some(e) => e.amp < 0 || (e.dur != -1 && e.dur <= 199),
-    };
-    if ok {
-        let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
-        e.visible = false;
-        s.add_effect(e);
+    for p in s.players_standing_here() {
+        if !matches!(p.game_mode, 0 | 2) || crate::mobs::mth::dist2(p.pos, pos) >= radius * radius {
+            continue;
+        }
+        s.as_player(p.seat, |sv| {
+            let ok = match sv.fx().get("minecraft:darkness") {
+                None => true,
+                Some(e) => e.amp < 0 || (e.dur != -1 && e.dur <= 199),
+            };
+            if ok {
+                let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
+                e.visible = false;
+                e.icon = false;
+                sv.add_effect(e);
+            }
+        });
     }
 }
 
@@ -523,7 +525,7 @@ pub fn look_trigger(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     true
 }
 
-/// `SetRoarTarget(the entity targeted by anger)`.
+/// Picks the roar target: the first targetable suspect, while the warden is angry.
 pub fn set_roar_target(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     let Some(t) = entity_angry_at(s, m) else { return false };
     if !can_target(s, m, t) {
@@ -534,7 +536,7 @@ pub fn set_roar_target(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     true
 }
 
-/// `TryToSniff`: sniffs (cooldown 100 to 200, world random).
+/// Starts sniffing; the next sniff waits 100 to 200 ticks (world random).
 pub fn try_to_sniff(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
     b.mem.x.is_sniffing.set(());
     let cd = s.mobs.rng.int_between(100, 200);

@@ -58,7 +58,7 @@ pub(crate) mod mounts;
 pub(crate) mod mth;
 pub(crate) mod nav;
 mod pests;
-pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf
+pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar bear
 pub(crate) mod piglins; // F13: piglins and hoglins
 mod phantom;
 pub(crate) mod sealife;
@@ -117,7 +117,7 @@ mod tests_explosion_rays;
 #[cfg(test)]
 mod tests_visible_part;
 #[cfg(test)]
-mod tests_w10;
+mod tests_ai_rules;
 #[cfg(test)]
 mod tests_g4f03;
 #[cfg(test)]
@@ -169,7 +169,8 @@ pub struct Mobs {
     /// Who swings the arm after the right click on a mob being handled (set by the reactions
     /// that differ from the usual case, read once the click succeeded).
     pub(crate) interaction_swing: brains::InteractSwing,
-    pub last_main_hand: Option<(String, i32)>,
+    /// Kind of item last seen in the main hand (attack strength reset).
+    pub last_main_hand: Option<String>,
     /// Speed of the player as seen by the server (knockback).
     pub player_vel: [f64; 3],
     /// Entity chunks whose mobs have already been read.
@@ -237,6 +238,9 @@ pub struct Mobs {
     /// Buffer of the entities one mob pushes (`mob_push_entities`), kept between mobs for its
     /// capacity; always empty outside that call.
     pub(crate) push_contacts: Vec<body::PushContact>,
+    /// Buffer of the slots one push touches in a list (the minecarts pushed by a mob, the mobs
+    /// pushed by the player), kept for its capacity; always empty outside a push.
+    pub(crate) push_slots: Vec<usize>,
     /// Kept answers of "does the player hold this food?" for the current tick (tempted animals).
     pub(crate) held_food: std::cell::RefCell<goals::HeldFoodMemo>,
 }
@@ -286,6 +290,7 @@ impl Default for Mobs {
             inside: Default::default(),
             census: None,
             push_contacts: Vec::new(),
+            push_slots: Vec::new(),
             held_food: Default::default(),
         }
     }
@@ -561,8 +566,15 @@ impl Server {
         let Ok(hand) = read_varint(r) else { return false };
         let Ok(bp) = BlockPos::decode(r) else { return false };
         let Ok(face) = read_varint(r) else { return false };
-        let _ = (f32::decode(r), f32::decode(r), f32::decode(r), bool::decode(r), bool::decode(r));
+        let (Ok(x), Ok(y), Ok(z)) = (f32::decode(r), f32::decode(r), f32::decode(r)) else { return false };
+        let _ = (bool::decode(r), bool::decode(r));
         let Ok(seq) = read_varint(r) else { return false };
+        // A block out of the interaction reach, or a hit point off it, uses no item: left to the
+        // common handling, which acknowledges and refuses it (the game checks this first).
+        let off_block = [x, y, z].iter().any(|v| (f64::from(*v) - 0.5).abs() >= 1.000_000_1);
+        if off_block || !self.within_block_range([bp.x, bp.y, bp.z], 1.0) {
+            return false;
+        }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
         let Some(item) = self.slots[slot].as_ref().map(|s| s.id.clone()) else { return false };
         // F03: sulfur cube bucket emptied on the targeted face.
@@ -619,12 +631,104 @@ impl Server {
         true
     }
 
-    /// Resets the attack strength when the item in hand changes.
+    /// Resets the attack strength when the kind of item in hand changes (like the game, a pile that
+    /// only grows or shrinks keeps the charge); the id is copied only then.
     pub(crate) fn watch_main_hand(&mut self) {
-        let now = self.slots[36 + self.held as usize].as_ref().map(|s: &Stack| (s.id.clone(), s.count));
-        if now != self.mobs.last_main_hand {
-            self.mobs.last_main_hand = now;
+        let now = self.slots[36 + self.held as usize].as_ref().map(|s: &Stack| s.id.as_str());
+        if now != self.mobs.last_main_hand.as_deref() {
+            self.mobs.last_main_hand = now.map(str::to_owned);
             self.mobs.attack_ticker = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod hand_rules_tests {
+    use rc_proto::varint::write_varint;
+    use rc_proto::{BlockPos, Encode};
+
+    use crate::blocks::probe::Probe;
+    use crate::player::Stack;
+    use crate::tests_g3f13::{finish, open};
+
+    fn stack(id: &str, count: i32) -> Stack {
+        Stack { id: id.into(), count, components: None }
+    }
+
+    fn cmd(p: &mut Probe, c: &str) {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, c).0, "command refused: {c}");
+    }
+
+    /// The main hand's use on the top face of `pos`, hit at `at` (relative to the block), as the
+    /// client sends it; true when the mobs' handling took it.
+    fn use_on(p: &mut Probe, pos: [i32; 3], at: [f32; 3], seq: i32) -> bool {
+        let mut pk = Vec::new();
+        write_varint(&mut pk, p.s.peer.ids().use_item_on);
+        write_varint(&mut pk, 0);
+        BlockPos { x: pos[0], y: pos[1], z: pos[2] }.encode(&mut pk);
+        write_varint(&mut pk, 1);
+        for v in at {
+            v.encode(&mut pk);
+        }
+        false.encode(&mut pk);
+        false.encode(&mut pk);
+        write_varint(&mut pk, seq);
+        p.s.mobs_packet(&pk)
+    }
+
+    fn crystals(p: &Probe) -> usize {
+        p.s.mobs.end.crystals.iter().filter(|c| !c.removed).count()
+    }
+
+    /// An End crystal used on obsidian out of the interaction reach, or with a hit point off the
+    /// block, places nothing (the common handling refuses it); within reach it is placed. Before:
+    /// the crystal (like spawn eggs, the sulfur cube bucket and hive harvests) skipped the reach.
+    #[test]
+    fn an_end_crystal_out_of_reach_is_not_placed() {
+        let (mut p, dir) = open("crystal-reach");
+        let hand = 36 + p.s.held as usize;
+        p.s.slots[hand] = Some(stack("minecraft:end_crystal", 4));
+        cmd(&mut p, "setblock 3 -61 0 minecraft:obsidian");
+        cmd(&mut p, "setblock 20 -61 0 minecraft:obsidian");
+        assert!(!use_on(&mut p, [20, -61, 0], [0.5, 1.0, 0.5], 1), "use out of reach taken by the mobs' handling");
+        assert!(!use_on(&mut p, [3, -61, 0], [0.5, 2.5, 0.5], 2), "hit point off the block taken");
+        assert_eq!(crystals(&p), 0, "crystal placed without a valid use");
+        assert_eq!(p.s.slots[hand].as_ref().map(|s| s.count), Some(4));
+        assert!(use_on(&mut p, [3, -61, 0], [0.5, 1.0, 0.5], 3), "use within reach");
+        assert_eq!(crystals(&p), 1, "crystal within reach");
+        assert_eq!(p.s.slots[hand].as_ref().map(|s| s.count), Some(3));
+        finish(p, dir);
+    }
+
+    /// The attack charge resets when the kind of item in the main hand changes, not when its pile
+    /// grows (a pickup); an unchanged hand costs no allocation. Before: the count was compared too
+    /// and the id copied at every tick.
+    #[test]
+    fn the_attack_charge_resets_on_a_new_kind_of_item_only() {
+        let (mut p, dir) = open("main-hand-charge");
+        let hand = 36 + p.s.held as usize;
+        p.s.slots[hand] = Some(stack("minecraft:stone", 1));
+        p.s.watch_main_hand();
+        p.s.mobs.attack_ticker = 10;
+        let before = crate::test_alloc::allocations();
+        p.s.watch_main_hand();
+        p.s.watch_main_hand();
+        let allocations = crate::test_alloc::allocations() - before;
+        // The `memstats` build replaces the per-thread counter (it reads 0).
+        if !cfg!(feature = "memstats") {
+            assert_eq!(allocations, 0, "allocations of an unchanged main hand");
+        }
+        p.s.slots[hand].as_mut().expect("stone").count = 5;
+        p.s.watch_main_hand();
+        assert_eq!(p.s.mobs.attack_ticker, 10, "charge reset by a pile that grew");
+        p.s.slots[hand] = Some(stack("minecraft:iron_sword", 1));
+        p.s.watch_main_hand();
+        assert_eq!(p.s.mobs.attack_ticker, 0, "charge kept with a new kind of item");
+        p.s.mobs.attack_ticker = 10;
+        p.s.slots[hand] = None;
+        p.s.watch_main_hand();
+        assert_eq!(p.s.mobs.attack_ticker, 0, "charge kept with an emptied hand");
+        finish(p, dir);
     }
 }

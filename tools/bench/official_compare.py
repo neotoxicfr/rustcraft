@@ -248,7 +248,8 @@ class Screen:
         self.hwnd = max(best)[1] if best and max(best)[0] > 0 else None
 
     def grab(self):
-        """Luma of the client area, or None while the window is not there."""
+        """Luma of the client area, or None while the window is not there or the copy failed (a
+        failed copy leaves the previous picture in the buffer, which would look unchanged)."""
         if self.hwnd is None:
             self.find()
             if self.hwnd is None:
@@ -258,10 +259,12 @@ class Screen:
             self.hwnd = None
             return None
         self.u.ClientToScreen(self.hwnd, ctypes.byref(p))
-        self.g.StretchBlt(self.mem, 0, 0, CAP_W, CAP_H, self.screen, p.x, p.y, r.right, r.bottom, 0x00CC0020)
+        ok = self.g.StretchBlt(self.mem, 0, 0, CAP_W, CAP_H, self.screen, p.x, p.y, r.right, r.bottom, 0x00CC0020)
         self.g.SelectObject(self.mem, self.spare)
-        self.g.GetDIBits(self.screen, self.bmp, 0, CAP_H, self.buf, ctypes.byref(self.info), 0)
+        ok = ok and self.g.GetDIBits(self.screen, self.bmp, 0, CAP_H, self.buf, ctypes.byref(self.info), 0) == CAP_H
         self.g.SelectObject(self.mem, self.bmp)
+        if not ok:
+            return None
         raw = self.buf.raw
         return bytes((b * 29 + g * 150 + r * 77) >> 8 for b, g, r in zip(raw[0::4], raw[1::4], raw[2::4]))
 
@@ -311,22 +314,33 @@ def run_one(a, game, scene, rd, out):
         # Only the time between presents is used. With the default 2,048 presents in flight PresentMon loses
         # presents above about 2,000 a second (gaps of hundreds of ms that the game's own frame log does not
         # have). Display tracking stays: Vulkan and OpenGL presents are only seen through it.
-        pm = subprocess.Popen([a.presentmon, "--process_id", str(p.pid), "--output_file", os.path.join(out, "frames.csv"),
-                               "--date_time", "--terminate_on_proc_exit", "--no_console_stats", "--stop_existing_session",
-                               "--no_track_gpu", "--no_track_input", "--set_circular_buffer_size", "65536"],
-                              stdout=open(os.path.join(out, "presentmon.log"), "w"), stderr=subprocess.STDOUT)
+        try:
+            pm = subprocess.Popen([a.presentmon, "--process_id", str(p.pid), "--output_file", os.path.join(out, "frames.csv"),
+                                   "--date_time", "--terminate_on_proc_exit", "--no_console_stats", "--stop_existing_session",
+                                   "--no_track_gpu", "--no_track_input", "--set_circular_buffer_size", "65536"],
+                                  stdout=open(os.path.join(out, "presentmon.log"), "w"), stderr=subprocess.STDOUT)
+        except BaseException:
+            # The game is already running: it must not stay behind (wrong path to PresentMon, say).
+            p.kill()
+            p.wait()
+            log.close()
+            raise
     screen = Screen(p.pid) if load else None
     shots = open(os.path.join(out, "frames.bin"), "wb") if load else None
     # Distant terrain can load a little at a time: each capture is compared with the one 5 s earlier.
-    joined, samples, recent, last_change = None, [], [], None
+    # `stop`: why the run ended; only "complete" (flight flown, view settled) gives figures.
+    joined, samples, recent, last_change, stop = None, [], [], None, "timeout"
     while time.time() - started < 300:
         time.sleep(0.1)
         if p.poll() is not None:
+            stop = "exited"
             break
         if joined is None and os.path.exists(joined_file):
             with open(joined_file, encoding="utf-8", errors="replace") as f:
-                if any(m in f.read() for m in joined_marks):
-                    joined = last_change = time.time()
+                # Read once: a second read() is empty, the English mark after the French one was never seen.
+                text = f.read()
+            if any(m in text for m in joined_marks):
+                joined = last_change = time.time()
         s = sample(p.pid)
         if s and joined is not None:
             samples.append((time.time() - joined, *s))
@@ -339,9 +353,14 @@ def run_one(a, game, scene, rd, out):
                     recent.pop(0)
                 if joined is not None and recent[0][0] <= now - 5.0 and changed(recent[0][1], shot) > 0.001:
                     last_change = now
+            elif joined is not None:
+                # A picture that could not be read does not count as unchanged.
+                last_change = now
             if joined is not None and now - joined > LOAD_MIN and (now - last_change > LOAD_QUIET or now - joined > LOAD_MAX):
+                stop = "complete" if now - last_change > LOAD_QUIET else "load_max"
                 break
         elif joined is not None and time.time() - joined > RUN_FOR:
+            stop = "complete"
             break
     ended = time.time()
     p.kill()
@@ -357,7 +376,7 @@ def run_one(a, game, scene, rd, out):
             pm.wait(timeout=30)
     log.close()
     meta = {"game": game, "scene": scene, "rd": rd, "mode": a.mode, "started": started, "joined": joined, "ended": ended,
-            "startup_to_join_s": (joined - started) if joined else None, "samples": samples}
+            "stop": stop, "startup_to_join_s": (joined - started) if joined else None, "samples": samples}
     json.dump(meta, open(os.path.join(out, "run.json"), "w", encoding="utf-8"))
     return meta
 
@@ -404,10 +423,29 @@ def analyse_load(out, meta):
             "start_to_all_s": done + meta["startup_to_join_s"], "watched_s": diffs[-1][0]}
 
 
+# PresentMon's `--date_time` dates pad neither the month, the day nor the hour ("2026-4-18 8:00:21.
+# 123456789"), which `fromisoformat` refuses; the nanoseconds are cut to microseconds.
+PRESENT_TIME = re.compile(r"(\d+)-(\d+)-(\d+)[ T](\d+):(\d+):(\d+)(?:\.(\d+))?")
+
+
+def present_time(when):
+    """Seconds since the epoch of a PresentMon date (local time); ValueError if it is not one."""
+    m = PRESENT_TIME.fullmatch(when)
+    if not m:
+        raise ValueError(f"not a PresentMon date: {when!r}")
+    *fields, frac = m.groups()
+    return datetime.datetime(*map(int, fields), int((frac or "0")[:6].ljust(6, "0"))).timestamp()
+
+
 def analyse(out):
     """Frame figures over the flight window, computed the same way for both games."""
     meta = json.load(open(os.path.join(out, "run.json"), encoding="utf-8"))
     if not meta["joined"]:
+        return None
+    # A run cut short (game closed, time limit, view still changing at LOAD_MAX) has no figures: its last
+    # capture is not the final view. Runs recorded before the reason was kept have none.
+    if meta.get("stop", "complete") != "complete":
+        print(f"{out}: incomplete run ({meta['stop']}), left out", file=sys.stderr)
         return None
     if meta.get("mode") == "load":
         return analyse_load(out, meta)
@@ -416,9 +454,8 @@ def analyse(out):
     path = os.path.join(out, "frames.csv")
     if os.path.exists(path):
         for row in csv.DictReader(open(path, encoding="utf-8", errors="replace")):
-            when = row.get("CPUStartDateTime") or row.get("CPUStartTime")
             try:
-                ts = datetime.datetime.fromisoformat(when.replace(" ", "T")[:26]).timestamp()
+                ts = present_time(row.get("CPUStartDateTime") or row.get("CPUStartTime"))
                 frames.append((ts, float(row["MsBetweenPresents"])))
             except (TypeError, ValueError, KeyError, AttributeError):
                 continue
@@ -449,19 +486,25 @@ def table(out_dir):
         r = analyse(os.path.join(out_dir, "runs", d))
         if r:
             rows.append(r)
-    if rows and "visible_all_s" in rows[0]:
-        keys = ["visible_95_s", "visible_all_s", "rustcraft_mark_s", "start_to_all_s", "watched_s"]
-    else:
-        keys = ["avg_fps", "low_1pct_fps", "low_01pct_fps", "p50_ms", "p99_ms", "max_ms", "working_set_mb",
-                "working_set_peak_mb", "cpu_cores", "startup_to_join_s"]
-    print("| scene | RD | game | runs | " + " | ".join(keys) + " |")
-    print("|---|---|---|---|" + "---|" * len(keys))
-    groups = {}
-    for r in rows:
-        groups.setdefault((r["scene"], r["rd"], r["game"]), []).append(r)
-    for (scene, rd, game), rs in sorted(groups.items()):
-        vals = " | ".join(f"{statistics.mean(r[k] for r in rs):.2f}" for k in keys)
-        print(f"| {scene} | {rd} | {game} | {len(rs)} | {vals} |")
+    # Flight and loading runs can share a folder: one table each, with its own columns.
+    flight = ["avg_fps", "low_1pct_fps", "low_01pct_fps", "p50_ms", "p99_ms", "max_ms", "working_set_mb",
+              "working_set_peak_mb", "cpu_cores", "startup_to_join_s"]
+    load = ["visible_95_s", "visible_all_s", "rustcraft_mark_s", "start_to_all_s", "watched_s"]
+    if not rows:
+        print(f"no complete run in {out_dir}")
+    for keys in (flight, load):
+        part = [r for r in rows if ("visible_all_s" in r) == (keys is load)]
+        if not part:
+            continue
+        print("| scene | RD | game | runs | " + " | ".join(keys) + " |")
+        print("|---|---|---|---|" + "---|" * len(keys))
+        groups = {}
+        for r in part:
+            groups.setdefault((r["scene"], r["rd"], r["game"]), []).append(r)
+        for (scene, rd, game), rs in sorted(groups.items()):
+            vals = " | ".join(f"{statistics.mean(r[k] for r in rs):.2f}" for k in keys)
+            print(f"| {scene} | {rd} | {game} | {len(rs)} | {vals} |")
+        print()
 
 
 def main():
@@ -485,6 +528,9 @@ def main():
     t = sub.add_parser("table")
     t.add_argument("--out", required=True)
     a = ap.parse_args()
+    # The games run in their own folder (cwd): a relative path handed to them (game folder, cache,
+    # frame log) would be read from there and point inside it.
+    a.out = os.path.abspath(a.out)
     if a.cmd == "table":
         table(a.out)
         return

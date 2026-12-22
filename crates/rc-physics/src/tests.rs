@@ -1155,3 +1155,45 @@ fn honey_slide_matches_inline_rule() {
     }
     assert!(slid > 20, "grid too poor: {slid} slides");
 }
+
+/// Sneaking speed at 0 (the attribute's range allows it): crouching with direction keys held, the
+/// input stays zero like the game and the player stays put. The square correction divided by the
+/// zero length: NaN in the velocity, then in the position.
+#[test]
+fn zero_sneaking_speed_keeps_the_player_still() {
+    let t = tables();
+    let w = Flat { t: &t, floor: STONE, extra: vec![] };
+    let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
+    settle(&mut p, &w, &t);
+    p.set_attribute("minecraft:sneaking_speed", 0.0, Vec::new());
+    // The crouch only counts from the tick after the key press: pressed first, without moving.
+    for _ in 0..2 {
+        p.tick(Input { shift: true, ..Default::default() }, &w, &t);
+    }
+    let sneak = Input { forward: true, left: true, shift: true, ..Default::default() };
+    for _ in 0..5 {
+        p.tick(sneak, &w, &t);
+    }
+    assert!(p.crouching);
+    assert!(p.pos.iter().chain(&p.vel).all(|v| v.is_finite()), "pos {:?} vel {:?}", p.pos, p.vel);
+    assert_eq!([p.pos[0], p.pos[2]], [0.5, 0.5], "moved");
+}
+
+/// Bounciness 1, zero vertical speed, pushed up by a shulker into a ceiling 0.2 above the head: the
+/// bounce divides by the vertical speed, and the game refuses the non-finite velocity as a whole.
+/// The player keeps the speed it had, instead of NaN spreading to its position.
+#[test]
+fn push_into_a_ceiling_without_vertical_speed_keeps_the_velocity() {
+    let t = tables();
+    let w = Flat { t: &t, floor: STONE, extra: vec![([0, 2, 0], STONE)] };
+    let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
+    settle(&mut p, &w, &t);
+    p.set_attribute("minecraft:bounciness", 1.0, Vec::new());
+    p.vel = [0.1, 0.0, 0.05];
+    p.shove([0.0, 0.5, 0.0], &w, &t);
+    assert!(p.vertical_collision && !p.on_ground);
+    assert!((p.pos[1] - 0.2).abs() < 1.0e-6, "stopped by the ceiling: {:?}", p.pos);
+    assert_eq!(p.vel, [0.1, 0.0, 0.05]);
+    p.tick(Input::default(), &w, &t);
+    assert!(p.pos.iter().chain(&p.vel).all(|v| v.is_finite()), "pos {:?} vel {:?}", p.pos, p.vel);
+}

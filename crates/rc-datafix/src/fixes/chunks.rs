@@ -4,7 +4,7 @@ use rc_proto::nbt::Nbt;
 
 use super::{compound, field_mut, remove, set};
 use crate::Context;
-use crate::walk::namespaced_id;
+use crate::walk::{namespaced_id, remove_unread};
 
 /// Statuses before any terrain: a chunk there has nothing to blend with.
 const BEFORE_TERRAIN: &[&str] =
@@ -109,6 +109,8 @@ fn remove_terrain_blocks(chunk: &mut Nbt, only_below_zero: bool) {
         let y = section.get("Y").and_then(Nbt::as_i64).map_or(0, |y| y as i8);
         if !(only_below_zero && y >= 0) {
             remove(section, "block_states");
+            // The game clears them even where they do not read.
+            remove_unread(section, "block_states");
         }
     }
 }

@@ -302,9 +302,9 @@ pub fn set_discard_friction(m: &mut Mob, v: bool) {
     m.bm.discard_friction = v;
 }
 
-/// Friction ignored (long jump in progress).
+/// Friction ignored (long jump in progress: goat, frog, breeze).
 pub fn discard_friction(m: &Mob) -> bool {
-    handles(m.kind) && m.bm.discard_friction
+    m.bm.discard_friction
 }
 
 // ---------- Server-side construction ----------
@@ -732,7 +732,10 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
         return;
     }
     let Some(mut b) = m.bm.brain.take() else { return };
-    s.bz_brain_tick(m, &mut b);
+    match m.kind {
+        Kind::Allay => allay::tick_brain(s, m, &mut b),
+        _ => s.bz_brain_tick(m, &mut b),
+    }
     match m.kind {
         Kind::Goat => b.first_valid(&[brain::Act::Ram, brain::Act::LongJump, brain::Act::Idle]),
         Kind::Frog => b.first_valid(&[
@@ -1142,14 +1145,12 @@ pub fn melee_hit(s: &mut Server, m: &mut Mob, target: Ent) {
     }
 }
 
-/// Birth by species.
-pub fn spawn_child(s: &mut Server, m: &mut Mob, partner: i32) {
+/// Birth by species. `b`: the brain of `m`, which does not hold it during its own AI step.
+pub fn spawn_child(s: &mut Server, m: &mut Mob, b: &mut Brain, partner: i32) {
     match m.kind {
         Kind::Frog => {
             finalize_breeding(s, m, partner, None);
-            if let Some(b) = m.bm.brain.as_mut() {
-                b.mem.pregnant.set(());
-            }
+            b.mem.pregnant.set(());
         }
         Kind::Sniffer => sniffer::spawn_egg(s, m, partner),
         _ => {

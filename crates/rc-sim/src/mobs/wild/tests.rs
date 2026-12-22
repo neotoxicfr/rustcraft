@@ -39,14 +39,20 @@ fn info_sheets() {
 
 #[test]
 fn panda_genes() {
-    // Draw out of 16: 0 lazy, 1 worried, 2 playful, 3 and 5..8 weak, 4 aggressive, 9..10 brown.
-    let mut seen = [0; 7];
-    let mut r = JRand::new(1);
-    for _ in 0..16_000 {
-        seen[usize::from(panda::random_gene(&mut r))] += 1;
+    // Gene of each of the sixteen draws, read by a second generator in step with the first.
+    use panda::{AGGRESSIVE, BROWN, LAZY, NORMAL, PLAYFUL, WEAK, WORRIED};
+    let genes = [
+        LAZY, WORRIED, PLAYFUL, WEAK, AGGRESSIVE, WEAK, WEAK, WEAK, WEAK, BROWN, BROWN, NORMAL, NORMAL, NORMAL, NORMAL,
+        NORMAL,
+    ];
+    let mut seen = [false; 16];
+    let (mut r, mut draws) = (JRand::new(1), JRand::new(1));
+    for _ in 0..1_000 {
+        let n = draws.next_int_bound(16) as usize;
+        assert_eq!(panda::random_gene(&mut r), genes[n], "draw {n}");
+        seen[n] = true;
     }
-    assert!(seen.iter().all(|&n| n > 0));
-    assert!(seen[usize::from(panda::WEAK)] > seen[usize::from(panda::NORMAL)]);
+    assert_eq!(seen, [true; 16]);
     // Recessives expressed only when double.
     assert_eq!(panda::variant(panda::BROWN, panda::NORMAL), panda::NORMAL);
     assert_eq!(panda::variant(panda::BROWN, panda::BROWN), panda::BROWN);
@@ -72,7 +78,7 @@ fn panda_heredity() {
     let mut agg = 0;
     for seed in 0..200 {
         let mut baby = Mob::new(Kind::Panda, 9, 2, [0.0; 3], 0.0, JRand::new(seed));
-        panda::genes_from_parents(&mut baby, &mut a, Some(&b));
+        panda::genes_from_parents(&mut baby, &mut a, Some(&mut b));
         let g = [baby.wild.main_gene, baby.wild.hidden_gene];
         // One gene from each parent, except mutation (1 in 32).
         if g.contains(&panda::AGGRESSIVE) && g.contains(&panda::PLAYFUL) {
@@ -82,14 +88,142 @@ fn panda_heredity() {
     assert!(agg > 150, "heredity: {agg}");
 }
 
+/// A birth draws one gene from each parent on that parent's own random: the partner's moves on
+/// too. Sabotage verified (failure): the gene drawn on a copy of the partner, as before.
+#[test]
+fn panda_birth_draws_on_both_parents_random() {
+    let (mut p, dir) = crate::tests_g3f13::open("panda-birth");
+    let s = &mut p.s;
+    let mut m = s.new_mob(Kind::Panda, [0.5, -60.0, 0.5], 0.0);
+    let partner = s.new_mob(Kind::Panda, [2.5, -60.0, 0.5], 0.0);
+    let id = partner.id;
+    s.add_mob(partner);
+    let mut expected = s.mob_ref(id).expect("partner").rng;
+    expected.next_bool();
+    s.breed(&mut m, id);
+    let mut after = s.mob_ref(id).expect("partner").rng;
+    assert_eq!(after.next_long(), expected.next_long(), "one draw on the partner's random");
+    crate::tests_g3f13::finish(p, dir);
+}
+
 #[test]
 fn manhattan_traversal() {
-    let l = bee::manhattan_box([0, 0, 0], 1, 1, 1);
+    let l: Vec<[i32; 3]> = bee::manhattan_box([0, 0, 0], 1, 1, 1).collect();
     assert_eq!(l[0], [0, 0, 0]);
     // Depth 1: x = −1, then y = −1 (z 0), y = 0 (z ±1), y = 1, then x = 0…
     assert_eq!(&l[1..4], &[[-1, 0, 0], [0, -1, 0], [0, 0, 1]]);
     assert_eq!(l[4], [0, 0, -1]);
     assert_eq!(l.len(), 27);
+}
+
+/// Flower search positions one by one: nothing allocated, and the order of the nested loops that
+/// listed them all beforehand. Sabotage verified (failure): the whole list built first.
+#[test]
+fn manhattan_traversal_keeps_its_order_without_a_list() {
+    let boxes: [([i32; 3], [i32; 3]); 3] = [([3, 64, -7], [5, 5, 5]), ([0, 0, 0], [3, 1, 2]), ([-9, 2, 4], [0, 2, 0])];
+    for (o, [rx, ry, rz]) in boxes {
+        let mut listed = Vec::new();
+        for depth in 0..=rx + ry + rz {
+            for x in -rx.min(depth)..=rx.min(depth) {
+                let max_y = ry.min(depth - x.abs());
+                for y in -max_y..=max_y {
+                    let z = depth - x.abs() - y.abs();
+                    if z <= rz {
+                        listed.push([o[0] + x, o[1] + y, o[2] + z]);
+                        if z != 0 {
+                            listed.push([o[0] + x, o[1] + y, o[2] - z]);
+                        }
+                    }
+                }
+            }
+        }
+        let volume = (2 * rx + 1) * (2 * ry + 1) * (2 * rz + 1);
+        assert_eq!(listed.len(), volume as usize, "every position once");
+        let before = crate::test_alloc::allocations();
+        let same = bee::manhattan_box(o, rx, ry, rz).eq(listed.iter().copied());
+        assert_eq!(crate::test_alloc::allocations(), before, "allocations of a whole traversal");
+        assert!(same, "order from {o:?}, radii {rx} {ry} {rz}");
+    }
+}
+
+/// A hive at the other end of the integers (edited or damaged save) is far, not near: the squared
+/// distance wrapped to a negative number. The limit itself stays excluded.
+#[test]
+fn a_hive_at_the_end_of_the_integers_is_far() {
+    let m = mob(Kind::Bee);
+    assert_eq!(m.block_pos(), [0, 64, 0]);
+    for far in [[i32::MIN, 64, i32::MIN], [i32::MIN, i32::MIN, i32::MIN], [i32::MAX, 64, i32::MIN]] {
+        assert!(!bee::closer_than(&m, far, 48), "{far:?} seen as near");
+        assert!(bee::too_far(&m, far));
+    }
+    assert!(bee::closer_than(&m, [47, 64, 9], 48));
+    assert!(!bee::closer_than(&m, [48, 64, 0], 48), "48 blocks away: not closer than 48");
+}
+
+/// Occupants of the hive at `at` (health, ticks spent inside), in their stored order.
+fn stored_bees(s: &crate::server::Server, at: [i32; 3]) -> Vec<(f32, i64)> {
+    let bees = s.block_entity(at).and_then(|b| b.get("bees"));
+    let one = |b: &rc_proto::nbt::Nbt| {
+        let health = b.get("entity_data").and_then(|e| crate::nbtio::float(e, "Health"));
+        (health.expect("health"), crate::nbtio::int(b, "ticks_in_hive").expect("ticks"))
+    };
+    crate::nbtio::list(bees).iter().map(one).collect()
+}
+
+/// Tick of a hive: every occupant counts its time, those past their minimum leave in order (all
+/// stay, still counting, while the front is blocked), the others keep their place and the known
+/// flower stays. Nothing is allocated when nobody leaves: the occupants, their whole entity data,
+/// were copied twice per tick. Sabotage verified (failure): the list copied before the tick.
+#[test]
+fn hive_tick_keeps_occupants_in_place_without_copying_them() {
+    let (mut p, dir) = crate::tests_g3f13::open("hive-tick");
+    let s = &mut p.s;
+    let at = [8, -60, 8];
+    let bee = |health: i32, ticks: i32, min: i32| {
+        format!(
+            "{{entity_data:{{id:\"minecraft:bee\",Health:{health}f}},min_ticks_in_hive:{min},ticks_in_hive:{ticks}}}"
+        )
+    };
+    let bees = [bee(1, 599, 600), bee(2, 601, 600), bee(3, 5, 2400)].join(",");
+    for c in [
+        "time set 1000".to_owned(),
+        "setblock 8 -60 9 minecraft:stone".to_owned(),
+        format!("setblock 8 -60 8 minecraft:beehive[facing=south]{{bees:[{bees}],flower_pos:[I;4,-60,9]}}"),
+    ] {
+        let src = s.server_source();
+        assert!(s.perform(src, &c).0, "command refused: {c}");
+    }
+    let outside = |s: &crate::server::Server| -> Vec<f32> {
+        s.mobs.list.iter().filter(|m| m.kind == Kind::Bee).map(|m| m.health).collect()
+    };
+    assert_eq!(stored_bees(s, at), [(1.0, 599), (2.0, 601), (3.0, 5)]);
+    s.hive_tick(at);
+    assert_eq!(stored_bees(s, at), [(1.0, 600), (2.0, 602), (3.0, 6)], "front blocked: all stay");
+    s.set_block([8, -60, 9], 0, 2);
+    s.hive_tick(at);
+    assert_eq!(stored_bees(s, at), [(1.0, 601), (3.0, 7)], "at its minimum, the first stays one more tick");
+    s.hive_tick(at);
+    assert_eq!(stored_bees(s, at), [(3.0, 8)]);
+    assert_eq!(outside(s), [2.0, 1.0], "bees outside, in their order of exit");
+
+    // A random under which 100 ticks never buzz (the sound sent would allocate).
+    let calm = |seed: &i64| {
+        let mut r = JRand::new(*seed);
+        (0..100).all(|_| r.next_double() >= 0.005)
+    };
+    s.mobs.rng = JRand::new((0..).find(calm).expect("calm seed"));
+    let before = crate::test_alloc::allocations();
+    for _ in 0..100 {
+        s.hive_tick(at);
+    }
+    assert_eq!(crate::test_alloc::allocations(), before, "allocations of 100 ticks of an inhabited hive");
+    assert_eq!(stored_bees(s, at), [(3.0, 108)]);
+    let flower = s.block_entity(at).and_then(|b| b.get("flower_pos"));
+    assert!(
+        matches!(flower, Some(rc_proto::nbt::Nbt::IntArray(f)) if f[..] == [4, -60, 9]),
+        "known flower: {flower:?}"
+    );
+    crate::tests_g3f13::finish(p, dir);
 }
 
 #[test]

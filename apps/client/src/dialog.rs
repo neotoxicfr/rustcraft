@@ -734,11 +734,26 @@ fn pack(widths: &[i32], columns: usize) -> (Vec<(i32, i32)>, i32, i32) {
     }
     let cols = columns.max(1);
     let full = n / cols * cols;
+    let rest_w = (full < n).then(|| widths[full..].iter().sum::<i32>() + 2 * (n - full - 1) as i32);
+    if full == 0 {
+        // Fewer buttons than columns: a single centred row over `cols` empty columns. Their
+        // widths add up to the row when it is wider than the gaps, otherwise they are all 0 and
+        // only the gaps remain. Computed without one entry per column: the server picks `columns`.
+        let rw = rest_w.unwrap_or(0);
+        let gaps = i32::try_from(cols - 1).map_or(i32::MAX, |c| c.saturating_mul(2));
+        let total_w = rw.max(gaps);
+        let mut x = center(total_w, rw);
+        let mut out = Vec::with_capacity(n);
+        for &w in widths {
+            out.push((x, 0));
+            x += w + 2;
+        }
+        return (out, total_w, 20);
+    }
     let mut col_w = vec![0; cols];
     for (i, &w) in widths[..full].iter().enumerate() {
         col_w[i % cols] = col_w[i % cols].max(w);
     }
-    let rest_w = (full < n).then(|| widths[full..].iter().sum::<i32>() + 2 * (n - full - 1) as i32);
     if let Some(rw) = rest_w {
         // Width of the line spread over the columns, remainder distributed along the columns.
         let (num, den) = (rw - 2 * (cols as i32 - 1), cols as i32);
@@ -1205,6 +1220,7 @@ impl Screen {
         list.background = false;
         list.separators = false;
         list.custom_rows = true;
+        list.row_margin = None;
         list.content = ch;
         let mut panel = Panel::new(widgets);
         panel.list = Some(list);
@@ -2077,6 +2093,64 @@ mod tests {
         assert_eq!(number_text(2.5), "2.5");
         assert_eq!(number_text(0.0001), "1.0E-4");
         assert_eq!(number_text(-3.0), "-3");
+    }
+
+    /// Grid placed with one width per column, as `pack` did for every column count.
+    fn pack_per_column(widths: &[i32], cols: usize) -> (Vec<(i32, i32)>, i32, i32) {
+        let n = widths.len();
+        let full = n / cols * cols;
+        let mut col_w = vec![0; cols];
+        for (i, &w) in widths[..full].iter().enumerate() {
+            col_w[i % cols] = col_w[i % cols].max(w);
+        }
+        let rest_w = (full < n).then(|| widths[full..].iter().sum::<i32>() + 2 * (n - full - 1) as i32);
+        if let Some(rw) = rest_w {
+            let (num, den) = (rw - 2 * (cols as i32 - 1), cols as i32);
+            let (q, m) = (num / den, num % den);
+            let mut acc = 0;
+            for w in &mut col_w {
+                acc += m;
+                let mut part = q;
+                if acc >= den {
+                    acc -= den;
+                    part += 1;
+                }
+                *w = (*w).max(part);
+            }
+        }
+        let mut col_x = vec![0; cols];
+        for c in 1..cols {
+            col_x[c] = col_x[c - 1] + col_w[c - 1] + 2;
+        }
+        let total_w = col_x[cols - 1] + col_w[cols - 1];
+        let mut out = Vec::new();
+        for (i, &w) in widths[..full].iter().enumerate() {
+            out.push((col_x[i % cols] + center(col_w[i % cols], w), (i / cols) as i32 * 22));
+        }
+        if let Some(rw) = rest_w {
+            let mut x = center(total_w, rw);
+            for &w in &widths[full..] {
+                out.push((x, (full / cols) as i32 * 22));
+                x += w + 2;
+            }
+        }
+        (out, total_w, n.div_ceil(cols) as i32 * 22 - 2)
+    }
+
+    /// More columns than buttons: same placement as with one width per column, and a column count
+    /// chosen by the server (up to 2^31 - 1) no longer sizes anything: before, `columns` =
+    /// 2147483647 asked for two tables of 8 GiB for a single button.
+    #[test]
+    fn grid_columns_do_not_size_the_layout() {
+        let sets: [&[i32]; 5] = [&[150], &[1], &[100, 40], &[150, 150, 150], &[20, 300, 7, 64, 1024]];
+        for widths in sets {
+            for cols in 1..=1100 {
+                assert_eq!(pack(widths, cols), pack_per_column(widths, cols), "{widths:?} in {cols} columns");
+            }
+        }
+        let (pos, w, h) = pack(&[150], i32::MAX as usize);
+        assert_eq!((pos, w, h), (vec![(center(i32::MAX, 150), 0)], i32::MAX, 20));
+        assert_eq!(pack(&[150, 20], usize::MAX).1, i32::MAX);
     }
 
     #[test]

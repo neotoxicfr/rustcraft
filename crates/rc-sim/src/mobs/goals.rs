@@ -16,8 +16,14 @@ pub const JUMP: u8 = 4;
 pub const TARGET: u8 = 8;
 const FLAGS: [u8; 4] = [MOVE, LOOK, JUMP, TARGET];
 
-/// Species a zombie calls for help: its own and its subspecies (the zombie tag without the
-/// zombified piglin). A test checks it against `Kind::zombie_like`.
+thread_local! {
+    /// Ground items in reach of a wanted-item search with their distance, kept between searches
+    /// (`Server::nearest_wanted_item`).
+    static ITEM_ORDER: std::cell::Cell<Vec<(f64, usize)>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Species a zombie calls for help and a trader's llama aims at: the zombie and its subspecies
+/// (the zombie tag without the zombified piglin). A test checks it against `Kind::zombie_like`.
 pub(crate) const ZOMBIE_CLASS: [Kind; 4] = [Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned];
 
 /// What a targeting or fleeing goal aims at.
@@ -38,7 +44,8 @@ pub enum Who {
     Fox,
     /// Rabbit (cat prey).
     Rabbit,
-    /// F04: untamed wolf (llama prey), zombies (trader's llama), illagers.
+    /// F04: untamed wolf (llama prey), zombies except the zombified piglin (trader's llama),
+    /// illagers.
     WildWolf,
     Zombie,
     Illager,
@@ -536,7 +543,7 @@ pub(crate) fn who_fits(who: Who, o: &Mob) -> bool {
         Who::PolarBear => o.kind == Kind::PolarBear,
         Who::IronGolem => o.kind == Kind::IronGolem,
         Who::WildWolf => o.kind == Kind::Wolf && !o.tame,
-        Who::Zombie => o.kind.zombie_like(),
+        Who::Zombie => ZOMBIE_CLASS.contains(&o.kind),
         Who::Illager => super::illagers::is_illager(o.kind),
         Who::Enemy => super::golems::is_enemy(o.kind),
         Who::GolemPrey => super::golems::is_enemy(o.kind) && o.kind != Kind::Creeper,
@@ -558,9 +565,8 @@ const CLOSED_CLASS_SPECIES: usize = 5;
 pub(crate) fn who_species(who: Who) -> Option<[Kind; CLOSED_CLASS_SPECIES]> {
     let species: &[Kind] = match who {
         Who::Villager => &[Kind::Villager, Kind::WanderingTrader],
-        Who::ZombieClass | Who::Zombie => {
-            &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin]
-        }
+        Who::ZombieClass => &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin],
+        Who::Zombie => &ZOMBIE_CLASS,
         Who::Skeleton => &[Kind::Skeleton, Kind::Stray, Kind::Bogged, Kind::Parched, Kind::WitherSkeleton],
         Who::Endermite => &[Kind::Endermite],
         Who::WolfPrey => &[Kind::Sheep, Kind::Rabbit, Kind::Fox],
@@ -740,12 +746,14 @@ impl Server {
     }
 
     /// The neutral mob's anger names the installed player: its own anger at them, or the
-    /// universal anger (rule on, still angry, at nobody in particular), which takes in every
-    /// player. Its own anger names one player, the one it is bound to: while a target search
-    /// tries another player, the mob is still bound to the one who angered it.
+    /// universal anger (rule on, still angry, at nobody in particular: not at someone away or not
+    /// loaded either), which takes in every player. Its own anger names one player, the one it is
+    /// bound to: while a target search tries another player, the mob is still bound to the one who
+    /// angered it.
     fn angry_at_the_player(&self, m: &Mob) -> bool {
         (m.anger_target == Some(Ent::Player) && m.may_mean_player(self.player_id))
             || (m.anger_target.is_none()
+                && [m.anger_uuid, m.pig.anger_uuid, m.wild.angry_at].iter().all(Option::is_none)
                 && m.anger_end > 0
                 && m.anger_end > self.time
                 && self.rule("minecraft:universal_anger", false))
@@ -990,29 +998,38 @@ impl Server {
             min: [bb.min[0] - 32.0, bb.min[1] - 16.0, bb.min[2] - 32.0],
             max: [bb.max[0] + 32.0, bb.max[1] + 16.0, bb.max[2] + 32.0],
         };
-        let mut list: Vec<(f64, usize)> = self
-            .life
-            .drops
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| {
-                let ib = rc_physics::Aabb {
-                    min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
-                    max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
-                };
-                !d.is_removed() && ib.intersects(&area)
-            })
-            .map(|(i, d)| (dist2(m.pos(), d.pos), i))
-            .collect();
+        // The order list of the previous search, refilled in place: an item the mob keeps refusing
+        // nearby no longer costs a new list at every sensor pass (taken out of its cell, so a
+        // nested search would only start an empty one).
+        let mut list = ITEM_ORDER.take();
+        list.clear();
+        list.extend(
+            self.life
+                .drops
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| {
+                    let ib = rc_physics::Aabb {
+                        min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
+                        max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
+                    };
+                    !d.is_removed() && ib.intersects(&area)
+                })
+                .map(|(i, d)| (dist2(m.pos(), d.pos), i)),
+        );
+        // Stable: items at the same distance keep the order of the ground items.
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
         let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-        list.into_iter()
-            .map(|(d, i)| (d, &self.life.drops[i]))
+        let found = list
+            .iter()
+            .map(|&(d, i)| (d, &self.life.drops[i]))
             .find(|(d, it)| {
                 let p = it.pos;
                 wants(&it.stack) && *d < 32.0 * 32.0 && !self.clip_blocks(eye, [p[0], p[1] + f64::from(0.2125f32), p[2]])
             })
-            .map(|(_, it)| it.id)
+            .map(|(_, it)| it.id);
+        ITEM_ORDER.set(list);
+        found
     }
 
     fn holding(&self, f: Food) -> bool {
@@ -1341,6 +1358,8 @@ impl Server {
                             && s.targeting_ok(m, Ent::Player, true, follow, true, true)
                     };
                     self.pick_nearest_player(m, eyes, passes).then_some(Ent::Player)
+                } else if !super::surface::may_hunt(m, w) {
+                    None
                 } else {
                     self.nearest_of(m, w, [follow, follow, follow], true, &mut |s, m, e| {
                         s.targeting_ok(m, e, true, follow, true, true)
@@ -2707,6 +2726,9 @@ impl Server {
             if m.kind != Kind::Parrot && self.bname([p[0], p[1] - 1, p[2]]).ends_with("_leaves") {
                 continue;
             }
+            // Like the game, the box tested is the mob's own moved by the whole blocks between its
+            // block and the landing one: it keeps the mob's fraction within its block, not the
+            // landing spot's centre (a wall next to that fraction can refuse a free centre).
             let bp = m.block_pos();
             let b = m.bbox().offset(f64::from(p[0] - bp[0]), f64::from(p[1] - bp[1]), f64::from(p[2] - bp[2]));
             if !self.room_free(room, &b) {

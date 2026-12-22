@@ -70,6 +70,7 @@ fn named_functions_match_game() {
                 assert_eq!(t[k], "vol");
                 k += 1;
                 let out = g.volume(s, &mut Ctx::uncached(), &vol);
+                assert_eq!(out.len(), vol.size(), "{id} seed {seed} volume {vol:?}");
                 let bad =
                     out.iter().enumerate().filter(|(i, v)| v.to_bits() != common::hex_f32(t[k + i]).to_bits()).count();
                 if bad > 0 {
