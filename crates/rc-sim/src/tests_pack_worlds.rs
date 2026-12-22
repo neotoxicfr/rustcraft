@@ -191,6 +191,39 @@ fn pack_biomes_and_timelines_reach_the_client() {
     assert!(why.contains("t:extra"), "{why}");
 }
 
+/// The markers of the game's timelines count with those of the packs: one marker is given once per
+/// clock, whatever pack gives it, at the creation of a world as at its opening.
+#[test]
+fn a_marker_of_the_game_is_not_given_again() {
+    let w = World::new("markers", Preset::Flat, &[("data/t/world_clock/clock.json", "{}")]);
+    let mine = "data/t/timeline/x.json";
+    let noon = |clock: &str, marker: &str| format!(r#"{{"clock":"{clock}","time_markers":{{"{marker}":5}}}}"#);
+    for (clock, marker) in [("minecraft:overworld", "minecraft:noon"), ("overworld", "wake_up_from_sleep")] {
+        w.write(mine, noon(clock, marker).as_bytes());
+        let why = w.refusal();
+        assert!(why.contains("t:x") && why.contains(marker), "{why}");
+    }
+    // The debug world generates nothing: its creation refuses them too.
+    let other = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-marker-{}", std::process::id())));
+    let pack = other.join("datapacks").join("t");
+    std::fs::create_dir_all(pack.join("data/t/timeline")).expect("folder made");
+    std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("file written");
+    std::fs::write(pack.join(mine), noon("minecraft:overworld", "minecraft:noon")).expect("file written");
+    let mut debug = NewWorld::new("refused");
+    debug.preset = Preset::Debug;
+    let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
+    let refused = create_world_with_packs(&other, &w.data, &debug, packs).expect_err("created");
+    assert!(refused.to_string().contains("minecraft:noon"), "{refused}");
+
+    w.write(mine, noon("t:clock", "minecraft:noon").as_bytes());
+    drop(w.open());
+    // The game's own day replaced: its markers are no longer there.
+    w.write("data/minecraft/timeline/day.json", noon("minecraft:overworld", "minecraft:noon").as_bytes());
+    drop(w.open());
+    w.write(mine, noon("minecraft:overworld", "minecraft:midnight").as_bytes());
+    drop(w.open());
+}
+
 /// A structure template of one block.
 fn one_block(name: &str) -> Vec<u8> {
     let ints = |v: [i32; 3]| Nbt::List(v.map(Nbt::Int).to_vec());

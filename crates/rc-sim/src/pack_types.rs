@@ -34,7 +34,8 @@ const OTHER_FROZEN: [&str; 20] = [
 
 /// Refuses the pack stack `jar` when a pack placed a file that is no JSON in a registry frozen at
 /// the opening: the game does not open a world with one. Files of the reloadable registries
-/// (recipes, loot…) and tags are only left out.
+/// (recipes, loot…) and tags are only left out. A timeline placed by a pack has all the timelines
+/// checked, those of the game with it.
 pub(crate) fn check_files(jar: &Jar) -> Result<(), crate::Error> {
     let synced = SYNCED.iter().map(|name| name.strip_prefix("minecraft:").unwrap_or(name));
     let folders: Vec<&str> = synced.chain(OTHER_FROZEN).collect();
@@ -50,6 +51,12 @@ pub(crate) fn check_files(jar: &Jar) -> Result<(), crate::Error> {
         if let Err(e) = text.and_then(rc_worldgen::json::parse) {
             return Err(crate::Error::Refused(format!("{key}: {e}")));
         }
+    }
+    let timelines = jar.resources_in("timeline");
+    if timelines.iter().any(|(_, key, _)| jar.origins.contains_key(*key)) {
+        let read = |(name, _, file): (String, &str, &Arc<[u8]>)| (name, serde_json::from_slice(file).unwrap_or_default());
+        let timelines: Vec<_> = timelines.into_iter().map(read).collect();
+        rc_data::check_world_timelines(&timelines).map_err(|e| crate::Error::Refused(e.to_string()))?;
     }
     Ok(())
 }

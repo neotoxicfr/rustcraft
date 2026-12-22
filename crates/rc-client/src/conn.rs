@@ -600,7 +600,8 @@ impl<'a> Connection<'a> {
             "minecraft:worldgen/biome" => {
                 self.biome_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
             }
-            // An invalid timeline refuses the connection, like the game: it is never repaired.
+            // An invalid timeline refuses the connection, like the game: it is never repaired. Two
+            // timelines giving one marker to one clock do not: only a world refuses them.
             "minecraft:timeline" => {
                 rc_data::resolve_timelines(&self.received.timelines, self.data).map_err(|e| invalid(e.to_string()))?;
             }

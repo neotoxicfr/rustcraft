@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::prepare::timeline_from_json;
-use crate::{EnvOp, VersionData, WorldEntries, resolve_timelines};
+use crate::{EnvOp, VersionData, WorldEntries, check_world_timelines, resolve_timelines};
 
 const CLOCK: &str = "minecraft:overworld";
 
@@ -61,14 +61,16 @@ fn curves_period_and_markers_are_checked() {
     assert!(timeline_from_json("t:x", &json!({ "period_ticks": 10 })).is_err(), "no clock");
 }
 
-/// One marker given two times of the same clock refuses the registry; on two clocks it does not.
+/// One marker given two times of the same clock refuses a world, not the registry of a server; on
+/// two clocks it refuses nothing.
 #[test]
-fn a_marker_is_defined_once_per_clock() {
-    let timeline = |clock: &str| Some(json!({ "clock": clock, "time_markers": { "t:noon": 5 } }));
-    let base = VersionData::default();
-    let entries = |second: &str| vec![("t:a".to_owned(), timeline("t:c")), ("t:b".to_owned(), timeline(second))];
-    assert!(resolve_timelines(&entries("t:c"), &base).is_err());
-    assert_eq!(resolve_timelines(&entries("t:d"), &base).unwrap().len(), 2);
+fn a_marker_is_defined_once_per_clock_of_a_world() {
+    let timeline = |clock: &str| json!({ "clock": clock, "time_markers": { "t:noon": 5 } });
+    let world = |second: &str| [("t:a".to_owned(), timeline("t:c")), ("t:b".to_owned(), timeline(second))];
+    assert!(check_world_timelines(&world("t:c")).is_err());
+    assert!(check_world_timelines(&world("t:d")).is_ok());
+    let sent = world("t:c").map(|(name, v)| (name, Some(v))).to_vec();
+    assert_eq!(resolve_timelines(&sent, &VersionData::default()).unwrap().len(), 2);
 }
 
 /// Contents sent are read, whatever the entry's name; an entry sent by name alone is the game's.

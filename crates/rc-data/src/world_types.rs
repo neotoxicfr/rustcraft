@@ -130,28 +130,36 @@ impl WorldEntries {
     }
 }
 
-/// The timelines of a registry: the received contents read, the others taken from `base`.
+/// The timelines of a registry: the received contents read, the others taken from `base`. What only
+/// an open world refuses is left to [`check_world_timelines`].
 pub fn resolve_timelines(entries: &Entries, base: &VersionData) -> Result<Vec<Timeline>> {
     let mut out = Vec::with_capacity(entries.len());
-    let mut markers: Vec<(String, String)> = Vec::new();
     for (name, contents) in entries {
         match contents {
-            Some(v) => {
-                out.push(timeline_from_json(name, v)?);
-                // One marker cannot be given two times of the same clock.
-                let clock = full_id(v["clock"].as_str().unwrap_or_default());
-                for marker in v["time_markers"].as_object().into_iter().flat_map(|m| m.keys()) {
-                    let marker = (clock.clone(), full_id(marker));
-                    if markers.contains(&marker) {
-                        return Err(Error::Format(format!("{name}: {} was defined multiple times in {clock}", marker.1)));
-                    }
-                    markers.push(marker);
-                }
-            }
+            Some(v) => out.push(timeline_from_json(name, v)?),
             None => out.extend(base.timelines.iter().find(|t| &t.name == name).cloned()),
         }
     }
     Ok(out)
+}
+
+/// The rules on the timelines of an open world, the game's own included: each one is valid, and one
+/// marker is not given two times of the same clock. That second rule is the world's alone: the
+/// game enters a server whose timelines break it.
+pub fn check_world_timelines(timelines: &[(String, Value)]) -> Result<()> {
+    let mut markers: Vec<(String, String)> = Vec::new();
+    for (name, v) in timelines {
+        timeline_from_json(name, v)?;
+        let clock = full_id(v["clock"].as_str().unwrap_or_default());
+        for marker in v["time_markers"].as_object().into_iter().flat_map(|m| m.keys()) {
+            let marker = (clock.clone(), full_id(marker));
+            if markers.contains(&marker) {
+                return Err(Error::Format(format!("{name}: {} was defined multiple times in {clock}", marker.1)));
+            }
+            markers.push(marker);
+        }
+    }
+    Ok(())
 }
 
 /// Identifier with its namespace (`minecraft` when it has none).

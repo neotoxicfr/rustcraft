@@ -92,6 +92,25 @@ fn contents_sent_by_the_server_are_in_force() {
     assert!(matches!(night.tracks[0].ease, rc_data::Ease::Named(_)), "curve lost: {:?}", night.tracks[0].ease);
 }
 
+/// Two timelines giving two times to one marker of one clock are refused by a world alone: the
+/// game enters a server that sends them.
+#[test]
+fn a_marker_sent_twice_does_not_end_the_connection() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let (link, seq, _events) = memory_link(&data);
+    let cfg = Config::default();
+    let mut conn = in_play(&cfg, &link, &data);
+    let mut out = Emit::new(&seq);
+    let marked = |ticks: i32| {
+        let markers = compound(vec![("minecraft:noon", Nbt::Int(ticks))]);
+        Some(compound(vec![("clock", text("minecraft:overworld")), ("time_markers", markers)]))
+    };
+    let body = registry("minecraft:timeline", &[("minecraft:day", None), ("t:a", marked(5)), ("t:b", marked(7))]);
+    conn.registry_data(&mut Reader::new(&body), &mut out).expect("registry accepted");
+    let types = conn.received.resolve(&data).expect("entered");
+    assert_eq!(types.timelines.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["minecraft:day", "t:a", "t:b"]);
+}
+
 /// The game never repairs a timeline: the registry it is in is refused, and the connection with it.
 #[test]
 fn an_invalid_timeline_ends_the_connection() {
