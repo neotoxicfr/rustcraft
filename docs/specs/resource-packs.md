@@ -125,6 +125,8 @@ Reception of a `resource_pack_push` (`id`, `url`, `fingerprint`, `required`, `pr
   `X-Minecraft-Pack-Format` (`97.1`, major.minor), `User-Agent: Minecraft Java/26.3`.
 - Maximum size 262,144,000 bytes (announced or read): beyond that, failure.
 - Packs accepted at the same time go out as a batch, one after the other on a background thread.
+  A batch accepted meanwhile waits for the end of the previous one. A result only serves the packs
+  the batch was started for: a pack pushed again under the same `id` waits for its own.
   System notification per batch (5 s, updated in place): title `download.pack.title` n/N on
   each file (reused ones included), message `download.pack.progress.percent` (bytes × 100 / announced
   size) or `.bytes` ("1.5 KB", one decimal, powers of 1024) on the response then on each

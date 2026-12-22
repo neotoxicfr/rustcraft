@@ -1415,13 +1415,15 @@ impl Entities {
     }
 
     /// Vehicles whose passengers are seated first: those with passengers that ride no known
-    /// entity. From the vehicles of `riders` (`from_list`), or from every entity (old path).
-    pub fn seat_roots(&self, from_list: bool) -> Vec<i32> {
+    /// entity. From the vehicles of `riders` (`from_list`), or from every entity (old path);
+    /// `out`, a buffer the caller keeps, is replaced.
+    pub fn seat_roots(&self, from_list: bool, out: &mut Vec<i32>) {
+        out.clear();
         let root = |e: &Entity| !e.passengers.is_empty() && e.vehicle.is_none_or(|v| !self.map.contains_key(&v));
         if from_list {
-            self.riders.iter().copied().filter(|id| self.map.get(id).is_some_and(root)).collect()
+            out.extend(self.riders.iter().copied().filter(|id| self.map.get(id).is_some_and(root)));
         } else {
-            self.map.iter().filter(|(_, e)| root(e)).map(|(id, _)| *id).collect()
+            out.extend(self.map.iter().filter(|(_, e)| root(e)).map(|(id, _)| *id));
         }
     }
 

@@ -3072,7 +3072,8 @@ Seven switches, default 1, `=0` = old path, read once (`opt_switch!`):
   without arguments (shared `Arc<[StyledChar]>`) until the language table changes (address and
   generation; the fonts play no part in a styled label); the screens' own kept titles follow it
   (`Gui::keeps_translated_texts`). Converted here: connection status, loading text,
-  reconfiguration title, online play warning title (kept with its `§l`).
+  reconfiguration title, online play warning title (kept with its `§l`). Since then also the
+  container screens: merchant title, enchanting options, anvil cost, their fixed labels.
 - `RUSTCRAFT_OPT_TITLE_TEXT_CACHE`: version, copyright notice, its width, its underlined variant
   (made at the first hover) and the splash width kept in the title screen (`Kept`, text context),
   shared by the drawing and the click on the notice.

@@ -249,7 +249,27 @@ pub fn local_offset_secs() -> i64 {
         };
         -i64::from(bias) * 60
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::ffi::{c_char, c_int, c_long};
+        /// Date and time split up by the C library (same layout under Linux, macOS and the BSDs):
+        /// nine counters, offset east of UTC in seconds, name of the zone.
+        #[repr(C)]
+        struct SplitTime {
+            counters: [c_int; 9],
+            offset: c_long,
+            zone: *const c_char,
+        }
+        unsafe extern "C" {
+            fn localtime_r(secs: *const i64, out: *mut SplitTime) -> *mut SplitTime;
+        }
+        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
+        let mut split = SplitTime { counters: [0; 9], offset: 0, zone: std::ptr::null() };
+        // SAFETY: both pointers are valid for the call, which only fills in `split`.
+        let known = !unsafe { localtime_r(&now, &mut split) }.is_null();
+        if known { split.offset } else { 0 }
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         0
     }
@@ -964,6 +984,26 @@ pub fn creation_data(data: &rc_data::VersionData) -> Result<CreationData, Error>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The local offset follows the system's time zone outside Windows too: it was always 0 there,
+    /// so screenshots, backups and command block outputs were dated in UTC. The C library reads
+    /// `TZ` once, hence a second process under its own zone (5:30 east of UTC).
+    #[cfg(unix)]
+    #[test]
+    fn local_offset_follows_the_time_zone() {
+        const ZONE: &str = "TEST-05:30";
+        if rc_data::env_str!("TZ").is_some_and(|zone| zone == ZONE) {
+            assert_eq!(local_offset_secs(), 19_800);
+            return;
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "storage::tests::local_offset_follows_the_time_zone"])
+            .env("TZ", ZONE)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "the second process ran the check");
+    }
 
     fn level_file(name: &str) -> Vec<u8> {
         let root = Nbt::Compound(vec![(
