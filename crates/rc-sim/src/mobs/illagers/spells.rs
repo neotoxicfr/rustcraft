@@ -363,8 +363,9 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|f| f.id).collect())));
     }
 
-    /// 6 magic (indirect as long as the caster is in the world, its death animation included), the caster's allies and invulnerable mobs spared;
-    /// every player of the world standing in the box is hurt on its own side.
+    /// 6 magic (indirect as long as the caster is in the world, its death animation included), the
+    /// caster's allies and invulnerable mobs spared; every player of the world standing in the box is
+    /// hurt on its own side.
     fn fangs_damage(&mut self, f: &Fangs, bb: &rc_physics::Aabb) {
         let ids: Vec<i32> = self
             .mobs
