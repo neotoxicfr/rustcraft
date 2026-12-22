@@ -194,15 +194,13 @@ impl ApplicationHandler for App {
                     return;
                 }
                 let PhysicalKey::Code(k) = event.physical_key else { return };
-                let (digit, drop, close) = self.screen_key_actions(k);
-                if close {
+                let keys = self.screen_key_actions(k);
+                if keys.close {
                     self.close_screen();
                     return;
                 }
                 let click = match (&self.renderer, self.gui_mouse()) {
-                    (Some(r), Some(m)) if digit.is_some() || drop.is_some() => {
-                        self.screens.key(&r.gui, &self.inventory, m, digit, drop)
-                    }
+                    (Some(r), Some(m)) => self.screens.key(&r.gui, &self.inventory, m, &keys),
                     _ => None,
                 };
                 if let Some(c) = click {
@@ -210,12 +208,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } if self.screens.open && self.death.is_none() => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    MouseButton::Middle => 2,
-                    _ => return,
-                };
+                let Some(index) = keys::mouse_index(button) else { return };
+                let input = keys::Input::Mouse(index);
+                let swaps = self.binds.screen_swaps(input);
+                let b = screens::ScreenButton { index, picks: self.binds.is(keys::PICK, input), swaps: &swaps };
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return };
                 let shift = self.mods.shift_key();
                 let clicks = if state == ElementState::Pressed {

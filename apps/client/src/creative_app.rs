@@ -2,7 +2,7 @@
 //! opening in place of the inventory in instant-build mode, mode switches, input.
 
 use rc_data::CreativeKind;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
 use rc_proto_v777::item::ItemStack;
@@ -11,6 +11,7 @@ use crate::App;
 use crate::creative::{Params, Received};
 use crate::creative_screen::{CreativeScreen, Hit, Release, SearchNames};
 use crate::hotbars::HotbarSources;
+use crate::screens::ScreenButton;
 
 impl App {
     /// Infinite materials ("instant build" ability).
@@ -253,12 +254,7 @@ impl App {
                 true
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    MouseButton::Middle => 2,
-                    _ => return true,
-                };
+                let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 let rows = self.hotbar_rows();
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return true };
                 if *state == ElementState::Pressed {
@@ -560,13 +556,21 @@ impl App {
         }
     }
 
-    fn creative_press(&mut self, button: u8, m: (f32, f32)) {
+    fn creative_press(&mut self, index: u8, m: (f32, f32)) {
         let Some(r) = &self.renderer else { return };
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
         let (holds, shift, quick) = (self.inventory.carried.is_some(), self.mods.shift_key(), self.screens.clicks.quick);
+        let input = crate::keys::Input::Mouse(index);
+        let swaps = self.binds.screen_swaps(input);
+        let button = ScreenButton { index, picks: self.binds.is(crate::keys::PICK, input), swaps: &swaps };
         if let Some(mode) = self.creative_ui.press_at(button, (hit, outside), holds, shift, quick) {
-            self.creative_mouse_click(hit, outside, button, mode);
+            self.creative_mouse_click(hit, outside, button.number() as u8, mode);
+        } else if index > 1 && !button.picks && !holds && hit.is_some() {
+            // Neither a click nor a clone: like the hotbar keys bound to this button.
+            for &to in &swaps {
+                self.creative_click(hit, false, to as u8, 2);
+            }
         }
     }
 
@@ -604,7 +608,9 @@ impl App {
         }
     }
 
-    fn creative_release(&mut self, button: u8, m: (f32, f32)) {
+    fn creative_release(&mut self, index: u8, m: (f32, f32)) {
+        let picks = self.binds.is(crate::keys::PICK, crate::keys::Input::Mouse(index));
+        let button = ScreenButton { index, picks, swaps: &[] };
         let Some(r) = &self.renderer else { return };
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
@@ -613,9 +619,9 @@ impl App {
         self.creative_ui.double &= self.screens.clicks.quick;
         match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
             Release::Nothing => {}
-            Release::Click(mode) => self.creative_mouse_click(hit, outside, button, mode),
+            Release::Click(mode) => self.creative_mouse_click(hit, outside, button.number() as u8, mode),
             Release::Gather(i) => self.creative_double_click(i),
-            Release::Drag(slots) => self.creative_drag_end(&slots, button.min(2)),
+            Release::Drag(slots) => self.creative_drag_end(&slots, index.min(2)),
         }
     }
 
@@ -646,7 +652,8 @@ impl App {
         }
     }
 
-    /// Keys while hovering outside the search: 1-9 / F swap, Q drops (Ctrl: whole stack).
+    /// Keys while hovering outside the search: 1-9 / F swap, Q drops (Ctrl: whole stack), "Pick
+    /// Block" clones.
     fn creative_key(&mut self, k: KeyCode) {
         let Some(m) = self.gui_mouse() else { return };
         let Some(r) = &self.renderer else { return };
@@ -654,14 +661,17 @@ impl App {
         if self.creative_ui.drag.is_some() {
             return;
         }
-        let (digit, drop, _) = self.screen_key_actions(k);
-        if let Some(d) = digit {
-            if self.inventory.carried.is_none() {
-                self.creative_click(Some(hit), false, d as u8, 2);
+        if self.inventory.carried.is_some() {
+            return;
+        }
+        let keys = self.screen_key_actions(k);
+        if let Some(d) = keys.digit {
+            self.creative_click(Some(hit), false, d as u8, 2);
+        } else if keys.pick {
+            if self.creative_stack(Some(hit)).is_some() {
+                self.creative_click(Some(hit), false, 0, 3);
             }
-        } else if let Some(ctrl) = drop
-            && self.inventory.carried.is_none()
-        {
+        } else if let Some(ctrl) = keys.drop {
             self.creative_click(Some(hit), false, u8::from(ctrl), 4);
         }
     }

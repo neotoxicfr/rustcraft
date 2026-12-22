@@ -896,6 +896,7 @@ impl crate::App {
         }
         let Some(r) = &self.renderer else { return };
         let creative = self.env.game_mode == 1;
+        let b = crate::screens::ScreenButton { index: b, picks: b == 2, swaps: &[] };
         let mut clicks = self.screens.press(&r.gui, &self.inventory, b, m, shift, creative);
         clicks.extend(self.screens.release(&r.gui, &self.inventory, b, m, shift));
         self.screen_clicks(clicks);

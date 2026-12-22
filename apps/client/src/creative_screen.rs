@@ -11,7 +11,7 @@ use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::kept_text::Kept;
 use crate::menu::{self, Kind};
-use crate::screens::{Cached, SearchIndexKey, decorate, draw_tooltip, refresh};
+use crate::screens::{Cached, ScreenButton, SearchIndexKey, decorate, draw_tooltip, refresh};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
@@ -573,10 +573,11 @@ impl CreativeScreen {
     }
 
     /// A press on the slots or around them, `quick` after another one of the same button: mode of the
-    /// click it does at once. With an item held it starts a drag instead, on a slot or outside.
+    /// click it does at once. With an item held it starts a drag instead, on a slot or outside. A
+    /// button that neither clicks nor clones starts nothing (its hotbar keys: `creative_press`).
     pub fn press_at(
         &mut self,
-        button: u8,
+        button: ScreenButton<'_>,
         (hit, outside): (Option<Hit>, bool),
         holds: bool,
         shift: bool,
@@ -585,36 +586,37 @@ impl CreativeScreen {
         self.double = quick && hit == self.last_hit;
         self.last_hit = hit;
         self.skip_release = false;
-        if self.drag.is_some() || (hit.is_none() && !outside) {
+        let acts = button.index < 2 || button.picks;
+        if !acts || self.drag.is_some() || (hit.is_none() && !outside) {
             return None;
         }
         if holds {
-            self.drag = Some((button, Vec::new()));
+            self.drag = Some((button.index, Vec::new()));
             return None;
         }
         self.skip_release = true;
-        Some(if button == 2 { 3 } else { i32::from(shift && hit.is_some()) })
+        Some(if button.picks { 3 } else { i32::from(shift && hit.is_some()) })
     }
 
     /// A button coming up on the slots or around them, by the rules of the container screens: an item
     /// held is put down there, whatever the press aimed at, unless it was dragged over slots.
     pub fn release_at(
         &mut self,
-        button: u8,
+        button: ScreenButton<'_>,
         (hit, outside): (Option<Hit>, bool),
         holds: bool,
         shift: bool,
     ) -> Release {
         // Never on the grid nor on the trash.
         if self.double
-            && button == 0
+            && button.index == 0
             && let Some(Hit::Menu(i)) = hit
         {
             self.double = false;
             self.drag = None;
             return Release::Gather(i);
         }
-        if self.drag.as_ref().is_some_and(|(b, _)| *b != button) {
+        if self.drag.as_ref().is_some_and(|(b, _)| *b != button.index) {
             self.drag = None;
             self.skip_release = true;
             return Release::Nothing;
@@ -628,14 +630,13 @@ impl CreativeScreen {
             return Release::Drag(slots);
         }
         // Shift on the background: a click on no slot, which leaves no stack to gather either.
-        if holds && shift && button != 2 && hit.is_none() && !outside {
+        if holds && shift && !button.picks && hit.is_none() && !outside {
             self.last_quick_moved = None;
         }
-        match (hit, button) {
+        match hit {
             _ if !holds => Release::Nothing,
-            (Some(_), 2) => Release::Click(3),
-            (None, 2) => Release::Nothing,
-            (None, _) if !outside => Release::Nothing,
+            Some(_) if button.picks => Release::Click(3),
+            None if button.picks || !outside => Release::Nothing,
             _ => Release::Click(i32::from(shift && hit.is_some())),
         }
     }
