@@ -1,0 +1,93 @@
+{
+    DataVersion: 4306,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:hide_tooltip": {},
+                "minecraft:tooltip_display": {hidden_components: ["minecraft:lore"]}
+            }
+        },
+        {
+            Slot: 1b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:hide_tooltip": 5, "minecraft:unbreakable": {show_in_tooltip: 0b}}
+        },
+        {
+            Slot: 2b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:hide_additional_tooltip": {}}
+        },
+        {
+            Slot: 3b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:hide_additional_tooltip": {},
+                "minecraft:potion_contents": {potion: "minecraft:water"},
+                "minecraft:enchantments": {"minecraft:mending": 1}
+            }
+        },
+        {
+            Slot: 4b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:enchantments": {levels: {}, show_in_tooltip: 1b},
+                "minecraft:unbreakable": {show_in_tooltip: "x"},
+                "minecraft:dyed_color": {show_in_tooltip: 0b},
+                "minecraft:attribute_modifiers": [],
+                "minecraft:trim": 5,
+                "minecraft:jukebox_playable": {song: {a: 1}}
+            }
+        },
+        {
+            Slot: 5b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:unbreakable": {show_in_tooltip: 256},
+                "minecraft:trim": {show_in_tooltip: 0.5f},
+                "minecraft:dyed_color": 255,
+                "minecraft:tooltip_display": {hide_tooltip: 1b}
+            }
+        },
+        {
+            Slot: 6b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:can_break": {
+                    predicates: [{blocks: "stone"}, {blocks: ["stone", "minecraft:dirt"], state: {a: "b"}}],
+                    show_in_tooltip: 0b
+                },
+                "minecraft:can_place_on": {blocks: "dirt", show_in_tooltip: 0b}
+            }
+        },
+        {
+            Slot: 7b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {
+                "minecraft:can_break": {predicates: [{blocks: "stone"}, 5, "x"]},
+                "minecraft:can_place_on": {predicates: {blocks: "stone"}, show_in_tooltip: 0b}
+            }
+        },
+        {
+            Slot: 8b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:can_break": {predicates: [I; 1, 2]}, "minecraft:can_place_on": 5}
+        },
+        {
+            Slot: 9b,
+            id: "minecraft:stone",
+            count: 1,
+            components: {"minecraft:can_break": {}, "minecraft:can_place_on": {predicates: [{blocks: 5}]}}
+        }
+    ]
+}

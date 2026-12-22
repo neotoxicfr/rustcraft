@@ -1,0 +1,4 @@
+{
+    "minecraft:nether/use_lodestone": {criteria: {use_lodestone: "2024-01-01 00:00:00 +0000"}, done: true},
+    "minecraft:adventure/use_lodestone": {criteria: {use_lodestone: "2024-01-01 00:00:00 +0000"}, done: true}
+}

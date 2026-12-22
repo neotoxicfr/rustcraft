@@ -1,0 +1,110 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            id: "minecraft:horse",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:skeleton_horse",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:zombie_horse",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:donkey",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:mule",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:camel",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:llama",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:trader_llama",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:pig",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:strider",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:cow",
+            CustomName: {
+                text: "x",
+                hover_event: {action: "show_item", id: "stone", components: {"minecraft:hide_tooltip": {}}}
+            },
+            Saddle: 1b
+        },
+        {
+            id: "minecraft:donkey",
+            Passengers: [
+                {id: "minecraft:splash_potion", SleepingX: 1, SleepingY: 2, SleepingZ: 3},
+                {
+                    id: "minecraft:cow",
+                    CustomName: {
+                        text: "x",
+                        hover_event: {
+                            action: "show_item",
+                            id: "stone",
+                            components: {"minecraft:hide_tooltip": {}}
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

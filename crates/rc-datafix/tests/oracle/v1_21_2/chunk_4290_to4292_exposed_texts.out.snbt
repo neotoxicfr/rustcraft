@@ -1,0 +1,213 @@
+{
+    block_entities: [
+        {
+            CustomName: {
+                extra: [
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                clickEvent: {action: "open_file", value: "f"},
+                                text: "i",
+                                bold: "true",
+                                separator: {clickEvent: {action: "open_file", value: "f"}, text: "s"},
+                                extra: [
+                                    {
+                                        clickEvent: {action: "open_file", value: "f"},
+                                        text: "e",
+                                        italic: "true"
+                                    }
+                                ]
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: [
+                                "l",
+                                {
+                                    hoverEvent: {contents: "h", action: "show_text"},
+                                    hover_event: {contents: "h", action: "show_text", value: "h"},
+                                    text: "m"
+                                }
+                            ]
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {
+                                    contents: {
+                                        clickEvent: {action: "open_file", value: "f"},
+                                        text: "h",
+                                        bold: "true"
+                                    },
+                                    action: "show_text"
+                                },
+                                clickEvent: {action: "open_file", value: "f"},
+                                text: "i",
+                                bold: "true",
+                                hover_event: {
+                                    contents: {
+                                        clickEvent: {action: "open_file", value: "f"},
+                                        text: "h",
+                                        bold: "true"
+                                    },
+                                    action: "show_text",
+                                    value: {
+                                        clickEvent: {action: "open_file", value: "f"},
+                                        text: "h",
+                                        bold: "true"
+                                    }
+                                }
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                separator: {
+                                    hoverEvent: {
+                                        name: {clickEvent: {action: "open_file", value: "f"}, text: "n"},
+                                        action: "show_entity",
+                                        type: "pig"
+                                    },
+                                    hover_event: {
+                                        name: {clickEvent: {action: "open_file", value: "f"}, text: "n"},
+                                        action: "show_entity",
+                                        id: "minecraft:pig",
+                                        type: "pig"
+                                    },
+                                    text: "s"
+                                },
+                                extra: [
+                                    {
+                                        hoverEvent: {contents: "h", action: "show_text"},
+                                        hover_event: {contents: "h", action: "show_text", value: "h"},
+                                        text: "e"
+                                    }
+                                ],
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {
+                                    contents: {hoverEvent: {contents: "k", action: "show_text"}, text: "h"},
+                                    action: "show_text"
+                                },
+                                hover_event: {
+                                    contents: {hoverEvent: {contents: "k", action: "show_text"}, text: "h"},
+                                    action: "show_text",
+                                    value: {
+                                        hoverEvent: {contents: "k", action: "show_text"},
+                                        hover_event: {contents: "k", action: "show_text", value: "k"},
+                                        text: "h"
+                                    }
+                                },
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {contents: {id: "v", type: "cow"}, action: "show_entity", id: "u"},
+                                hover_event: {
+                                    contents: {id: "v", type: "cow"},
+                                    action: "show_entity",
+                                    id: "minecraft:u"
+                                },
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {action: "show_entity", id: "u", type: "cow"},
+                                hover_event: {action: "show_entity", id: "minecraft:cow", type: "cow"},
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {contents: 5, action: "show_text"},
+                                hover_event: {contents: 5, action: "show_text"},
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {action: "show_text"},
+                                hover_event: {action: "show_text"},
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hoverEvent: {
+                                    action: "show_text",
+                                    value: {
+                                        hoverEvent: {contents: "stone", action: "show_item"},
+                                        text: "h"
+                                    }
+                                },
+                                hover_event: {
+                                    action: "show_text",
+                                    value: {
+                                        hoverEvent: {contents: "stone", action: "show_item"},
+                                        text: "h"
+                                    }
+                                },
+                                text: "i"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {hoverEvent: {action: "x", value: "v"}, text: "i"}
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {action: "show_text", value: {hoverEvent: "x", text: "i"}},
+                        text: "a"
+                    },
+                    {hover_event: {action: "show_text", value: 5}, text: "a"}
+                ],
+                text: "root"
+            },
+            id: "minecraft:banner"
+        }
+    ],
+    DataVersion: 4290
+}
