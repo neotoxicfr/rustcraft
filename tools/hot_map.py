@@ -203,26 +203,42 @@ def breakdown_path(chain, root):
     return tuple(path)
 
 
+def debug_id_key(debug_id):
+    """One spelling of a module's debug id: the symbol file writes it hyphenated (age after a last
+    hyphen, left out when 0), the profile in the breakpad form (32 hex digits then the age)."""
+    s = (debug_id or '').replace('-', '').upper()
+    return s + '0' if len(s) == 32 else s
+
+
 def load(path, mapped):
-    prof = json.load(gzip.open(path))
-    syms = json.load(open(path.replace('.json.gz', '.json.syms.json'), encoding='utf-8'))
+    """Profile, its modules as (name, debug id) and the naming function `symbol(module, id, address)`.
+    The symbol tables go by debug id: another build of a module has other addresses."""
+    with gzip.open(path) as f:
+        prof = json.load(f)
+    with open(path.replace('.json.gz', '.json.syms.json'), encoding='utf-8') as f:
+        syms = json.load(f)
     names = syms['string_table']
     tables = {}
     for lib in syms['data']:
-        rows = sorted((r['rva'], r['size'], names[r['symbol']]) for r in lib['symbol_table'])
-        tables[lib['debug_name']] = ([r[0] for r in rows], rows)
-    libs = [l['debugName'] for l in prof['libs']]
+        # `size` is absent when samply does not know it: only the addresses it resolved itself
+        # (`known_addresses`) and the exact address then have this name.
+        table = lib['symbol_table']
+        rows = sorted((r['rva'], r.get('size') or 1, names[r['symbol']]) for r in table)
+        known = {rva: names[table[i]['symbol']] for rva, i in lib.get('known_addresses', [])}
+        tables[debug_id_key(lib['debug_id'])] = (known, [r[0] for r in rows], rows)
+    libs = [(l['debugName'], debug_id_key(l.get('breakpadId'))) for l in prof['libs']]
 
-    def symbol(lib, addr):
+    def symbol(lib, lib_id, addr):
         if mapped and lib.lower().startswith('rustcraft'):
             i = bisect.bisect_right(mapped[0], addr) - 1
             if i >= 0 and addr - mapped[0][i] < mapped[1][i][2]:
                 return mapped[1][i][1]
-        t = tables.get(lib)
-        if t:
-            i = bisect.bisect_right(t[0], addr) - 1
-            if i >= 0 and addr < t[1][i][0] + max(t[1][i][1], 1):
-                return t[1][i][2]
+        known, starts, rows = tables.get(lib_id, ({}, [], []))
+        if addr in known:
+            return known[addr]
+        i = bisect.bisect_right(starts, addr) - 1
+        if i >= 0 and addr < rows[i][0] + rows[i][1]:
+            return rows[i][2]
         return f'{lib}+{addr:#x}'
 
     return prof, libs, symbol
@@ -243,9 +259,9 @@ def scene_stats(path, mapped, everything=False, roots=()):
         st, ft, fn, rt = th['stackTable'], th['frameTable'], th['funcTable'], th['resourceTable']
         fname = []
         for f in range(ft['length']):
-            res = fn['resource'][ft['func'][f]]
-            lib = libs[rt['lib'][res]] if res is not None and rt['lib'][res] is not None else '?'
-            fname.append(frame_name(lib, symbol(lib, ft['address'][f])))
+            res = fn['resource'][ft['func'][f]]  # -1: frame without a module
+            lib = libs[rt['lib'][res]] if res is not None and res >= 0 and rt['lib'][res] is not None else ('?', None)
+            fname.append(frame_name(lib[0], symbol(*lib, ft['address'][f])))
         for s, w in zip(th['samples']['stack'], window.weights(th, win)):
             w = w or 0
             if s is None or w == 0:
