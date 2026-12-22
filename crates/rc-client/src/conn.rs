@@ -85,6 +85,11 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
         let r = run(input, &cfg, &l, &d, &mut out, &mut decoding);
         l.mark_closed();
         crate::session::stop_online_mode(); // block list consulted online only
+        if rc_data::env_flag!("RUSTCRAFT_PERFLOG")
+            && let Some(line) = l.stats.pool.summary()
+        {
+            eprintln!("{line}");
+        }
         let reason = match r {
             Ok(reason) => reason,
             Err(e) => {
@@ -299,12 +304,15 @@ impl<'a> Connection<'a> {
         out.n += 1;
         let heavy_items = self.heavy_items.clone();
         let (seq, link) = (out.seq.clone(), self.link.clone());
+        let handed = Instant::now();
         rayon::spawn(move || {
+            let waited = handed.elapsed();
             let mut raw = Vec::new();
             let ev = match rc_net::inflate(&compressed, size, &mut raw) {
                 Err(e) => Event::Disconnected(crate::reason::from_net(&e)),
                 Ok(()) => decode_heavy(&raw, heavy, &c, &heavy_items),
             };
+            link.stats.pool.count(waited, handed.elapsed() - waited);
             // At the packet's rank: a later tree already read inline is not overwritten.
             if let Event::Commands(t) = &ev {
                 link.set_commands(s, t);

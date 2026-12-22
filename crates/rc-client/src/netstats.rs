@@ -32,6 +32,43 @@ pub struct NetStats {
     /// Tick time samples (ns: full, method, tasks, wait), not yet read. Fixed-size entries: the
     /// graph only reads these four values, and no sample needs an allocation of its own.
     pub samples: Mutex<Vec<TickSample>>,
+    /// Large packets handed to the shared pool.
+    pub(crate) pool: PoolWait,
+}
+
+/// How long the large packets waited for the shared pool, and how long it then worked on them: the
+/// figures that would tell whether they should be read elsewhere (perf log only).
+#[derive(Debug, Default)]
+pub(crate) struct PoolWait {
+    packets: AtomicU64,
+    waited_us: AtomicU64,
+    longest_wait_us: AtomicU64,
+    worked_us: AtomicU64,
+}
+
+impl PoolWait {
+    pub(crate) fn count(&self, waited: std::time::Duration, worked: std::time::Duration) {
+        let waited = waited.as_micros() as u64;
+        self.packets.fetch_add(1, Ordering::Relaxed);
+        self.waited_us.fetch_add(waited, Ordering::Relaxed);
+        self.longest_wait_us.fetch_max(waited, Ordering::Relaxed);
+        self.worked_us.fetch_add(worked.as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// Line of the end of a connection; `None` without any large packet.
+    pub(crate) fn summary(&self) -> Option<String> {
+        let packets = self.packets.load(Ordering::Relaxed);
+        let ms = |us: &AtomicU64| us.load(Ordering::Relaxed) as f64 / 1e3;
+        (packets > 0).then(|| {
+            format!(
+                "network: {packets} large packets read on the pool, waited {:.3} ms on average and {:.3} ms at \
+                 most, read in {:.3} ms on average",
+                ms(&self.waited_us) / packets as f64,
+                ms(&self.longest_wait_us),
+                ms(&self.worked_us) / packets as f64
+            )
+        })
+    }
 }
 
 /// Tick time sample: full, method, tasks, wait (ns).
@@ -199,6 +236,18 @@ mod tests {
         }
         let kept = taken(&s);
         assert_eq!((kept.len(), kept[0][0], kept[1023][0]), (1024, 0, 1023));
+    }
+
+    #[test]
+    fn pool_waits_are_summed_up_at_the_end() {
+        let pool = PoolWait::default();
+        assert_eq!(pool.summary(), None);
+        let ms = std::time::Duration::from_millis;
+        pool.count(ms(2), ms(1));
+        pool.count(ms(7), ms(4));
+        let want = "network: 2 large packets read on the pool, waited 4.500 ms on average and 7.000 ms at most, \
+                    read in 2.500 ms on average";
+        assert_eq!(pool.summary().as_deref(), Some(want));
     }
 
     fn taken(s: &NetStats) -> Vec<TickSample> {
