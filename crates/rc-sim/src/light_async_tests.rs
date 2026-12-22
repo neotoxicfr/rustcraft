@@ -71,6 +71,9 @@ fn side(tag: &str, threaded: bool) -> Side {
     p.s.turn_without_sleep = true;
     p.s.autosave = u64::MAX;
     for c in [
+        // The two sides draw different numbers: no block may change by chance on one of them only.
+        "gamerule random_tick_speed 0",
+        "gamerule spawn_mobs false",
         "fill 20 -58 -12 63 -58 28 minecraft:stone",
         "setblock 43 -60 8 minecraft:glowstone",
         "setblock 42 -60 8 minecraft:sticky_piston[facing=east]",
@@ -261,6 +264,10 @@ fn play(a: &mut Side, b: &mut Side) -> Result<(), String> {
             let (open_b, pb) = turn(b);
             if pa != pb {
                 return Err(format!("step {k} ({step:?}), attempt {attempt}: packets differ"));
+            }
+            // At once: a save whose join is skipped never counts as met, the end is not reached.
+            if a.p.s.light_async.saves != b.p.s.light_async.saves {
+                return Err(format!("step {k} ({step:?}), attempt {attempt}: the light written by a save differs"));
             }
             if open_a != open_b {
                 return Err(format!("step {k} ({step:?}): one side closed"));
