@@ -131,7 +131,8 @@ pub fn column(src: &Src, text: &str) -> [i32; 2] {
     [g(0, src.pos[0]).floor() as i32, g(1, src.pos[2]).floor() as i32]
 }
 
-/// `vec2`: real X Z (`+0.5` if an absolute integer).
+/// `vec2`: real X Z (`+0.5` if an absolute integer), in single precision like the game: the
+/// `f64`s returned are widened `f32`s, so 1.005 comes out as 1.00499999523162842.
 pub fn vec2(src: &Src, text: &str) -> [f64; 2] {
     let c = parts(text);
     let g = |i: usize, base: f64| match c.get(i) {
@@ -145,7 +146,7 @@ pub fn vec2(src: &Src, text: &str) -> [f64; 2] {
         Some(C::Rel(v)) => base + v,
         _ => base,
     };
-    [g(0, src.pos[0]), g(1, src.pos[2])]
+    [g(0, src.pos[0]), g(1, src.pos[2])].map(|v| f64::from(v as f32))
 }
 
 /// `rotation` ("yaw pitch") → [yaw, pitch].
