@@ -16,6 +16,8 @@ use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
 #[cfg(test)]
+mod click_tests;
+#[cfg(test)]
 mod equivalence_tests;
 
 /// Tab `container/creative_inventory/tab_<top|bottom>_<unselected|selected>_<column + 1>`
@@ -223,6 +225,12 @@ pub struct CreativeScreen {
     pub test: (u32, bool, u32, u32),
     /// Drag in progress: button, menu 0 slots retained.
     pub drag: Option<(u8, Vec<usize>)>,
+    /// Last press on the slots or around them: time, button, target.
+    last_press: Option<(std::time::Instant, u8, Option<Hit>)>,
+    /// The last press is the second of a double click.
+    double: bool,
+    /// Stack of the slot last Shift-clicked, gathered by a Shift + double click.
+    pub last_quick_moved: Option<ItemStack>,
     /// Local limiter of drops (§ 7.1).
     pub drops: i32,
     /// Entity of the local player, drawn in the inventory tab.
@@ -329,6 +337,9 @@ impl CreativeScreen {
             index_tags: Vec::new(),
             rebuilt: 0,
             tab_pressed: false,
+            last_press: None,
+            double: false,
+            last_quick_moved: None,
             cache: Vec::new(),
             icons: Vec::new(),
             carried_cache: None,
@@ -540,6 +551,30 @@ impl CreativeScreen {
                 if by_index { Grid::WholeSearch } else { Grid::Copies(search.iter().cloned().map(Some).collect()) }
             }
         }
+    }
+
+    /// Click of any kind on a grid slot: the whole search text is selected, the next character typed
+    /// replaces it (§ 4.3). Gives the stack of the slot.
+    pub fn click_grid(&mut self, i: usize) -> Option<ItemStack> {
+        (self.search.cursor, self.search.anchor) = (self.search.text.len(), 0);
+        self.grid_stack(i).cloned()
+    }
+
+    /// A press on the slots or around them: double click if the previous one had the same button and
+    /// target less than 250 ms before.
+    pub fn note_press(&mut self, button: u8, hit: Option<Hit>, now: std::time::Instant) {
+        self.double = self
+            .last_press
+            .is_some_and(|(t, b, h)| b == button && h == hit && now.duration_since(t).as_millis() < 250);
+        self.last_press = Some((now, button, hit));
+    }
+
+    /// Slot of the player's inventory where a double click ends, once per double click; the grid
+    /// and the trash have none.
+    pub fn take_double_click(&mut self, button: u8, hit: Option<Hit>) -> Option<usize> {
+        let Some(Hit::Menu(i)) = hit.filter(|_| self.double && button == 0) else { return None };
+        self.double = false;
+        Some(i)
     }
 
     fn clear_search(&mut self) {
