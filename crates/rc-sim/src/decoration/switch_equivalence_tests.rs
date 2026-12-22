@@ -54,10 +54,10 @@ fn record_events(p: &Probe, trace: &mut Vec<String>) {
     trace.extend(lines.filter(|l| !l.starts_with("Progress(Advancements(")));
 }
 
-/// What stays at the end: ground items, then each chunk's entity list in its order, encoded as
-/// the entity chunk saves it.
+/// What stays at the end: ground items (whole stacks, components included), then each chunk's
+/// entity list in its order, encoded as the entity chunk saves it.
 fn record_world(p: &Probe, trace: &mut Vec<String>) {
-    trace.extend(p.s.life.drops.iter().map(|d| format!("drop {} {} {:?} {:?}", d.stack.id, d.stack.count, d.pos, d.vel)));
+    trace.extend(p.s.life.drops.iter().map(|d| format!("drop {:?} {:?} {:?}", d.stack.to_nbt(None), d.pos, d.vel)));
     let mut chunks: Vec<_> = p.s.entities.iter().filter(|(_, list)| !list.is_empty()).collect();
     chunks.sort_by_key(|(c, _)| **c);
     for (c, list) in chunks {
@@ -192,7 +192,7 @@ fn explosion_scene(p: &mut Probe, trace: &mut Vec<String>) {
 }
 
 // L18-P2-29: the far stands lifted by the wind bursts count their fall in single precision.
-const EXPLOSION_FINGERPRINT: u64 = 0x7e00_acc6_3f21_c5f8;
+const EXPLOSION_FINGERPRINT: u64 = 0xdc84_9ab4_24d3_8f06;
 
 /// The explosion reads the compounds in place: same events, drops and compounds as the former
 /// copy of every compound, and the wind bursts (sharing its reach reckoning) keep their stored
@@ -257,7 +257,7 @@ fn tick_scene(p: &mut Probe, trace: &mut Vec<String>) {
 
 // The landing stands send their landing dust (any living entity's), counted on the fall from
 // before their last move: 50 shards each.
-const TICK_FINGERPRINT: u64 = 0xba04_e203_afa0_1193;
+const TICK_FINGERPRINT: u64 = 0xb797_6c76_64b9_c739;
 
 /// The lookups by registry index and by remembered slot find the same compounds as the walks by
 /// identifier: same packets and same entity lists over 400 ticks, each lead alone and together.
@@ -526,7 +526,8 @@ fn bench_decoration_ticks_with_falling_stands() {
         ("old", ALL_OLD),
         ("by index", DecoSwitches { by_index: true, ..ALL_OLD }),
         ("slot hint", DecoSwitches { slot_hint: true, ..ALL_OLD }),
-        ("both", ALL_NEW),
+        // The two lookup leads alone: `ALL_NEW` would also shorten the living ticks measured here.
+        ("both", DecoSwitches { by_index: true, slot_hint: true, ..ALL_OLD }),
     ];
     for pass in 0..4 {
         for (label, switches) in paths {
