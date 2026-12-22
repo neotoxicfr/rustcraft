@@ -30,7 +30,8 @@
 //!   innermost one, instead of one after the other over the whole file (4291 and 4292). What the
 //!   first one uncovers is then not visited by the next. Set on every rule of the group but its
 //!   first; nothing shows unless a rule uncovers values of a kind the next one changes. A rule in
-//!   between, of a kind the file cannot hold, does not part them.
+//!   between, of a kind the file cannot hold, does not part them. `same_pass_in(kind)`: only in
+//!   files of this kind (3097, the cats of a chunk).
 //! - A step that only adds identifiers to the map has no rule here.
 //! - A reference case that starts with `#failure` says that the game fails, not where: any
 //!   failure of ours passes. Check that the rule meant to stop it is the one that does.

@@ -14,7 +14,8 @@ pub(crate) const RULES: &[Rule] = &[
     rule(3094, 0, Kind::ItemStack, name_goat_horn_instrument),
     fallible_rule(3097, 0, Kind::ItemStack, drop_filtered_book_texts),
     // The second one, on signs, is in `super::signs`.
-    rule(3097, 0, Kind::Entity, rename_british_cats).nth(2),
+    // In a chunk, a cat uncovered by the rule on books keeps its name.
+    rule(3097, 0, Kind::Entity, rename_british_cats).nth(2).same_pass_in(Kind::Chunk),
     fallible_rule(3097, 0, Kind::Advancements, |file, _| rename_cat_criteria(file, BRITISH_CAT)).nth(3),
     rule(3097, 0, Kind::PoiChunk, drop_places_of_the_jobless).nth(4),
     rule(3209, 0, Kind::ItemStack, spawn_egg_of_its_entity),

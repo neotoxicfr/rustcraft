@@ -46,13 +46,22 @@ pub(crate) struct Rule {
     pub(crate) target: Kind,
     layouts: &'static [Kind],
     whole: bool,
-    same_pass: bool,
+    pass: Pass,
     fix: Fix,
+}
+
+/// Whether a rule goes over the file by itself, or with the one before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Own,
+    Shared,
+    /// Shared in files of this kind only.
+    SharedIn(Kind),
 }
 
 /// A rule that never fails, on every `target` of the file.
 pub(crate) const fn rule(version: i32, step: i32, target: Kind, fix: fn(&mut Nbt, &Step<'_>)) -> Rule {
-    Rule { version, step, nth: 0, target, layouts: &[], whole: false, same_pass: false, fix: Fix::Sure(fix) }
+    Rule { version, step, nth: 0, target, layouts: &[], whole: false, pass: Pass::Own, fix: Fix::Sure(fix) }
 }
 
 /// A rule that can stop the conversion.
@@ -62,7 +71,7 @@ pub(crate) const fn fallible_rule(
     target: Kind,
     fix: fn(&mut Nbt, &Step<'_>) -> Fixed,
 ) -> Rule {
-    Rule { version, step, nth: 0, target, layouts: &[], whole: false, same_pass: false, fix: Fix::Fallible(fix) }
+    Rule { version, step, nth: 0, target, layouts: &[], whole: false, pass: Pass::Own, fix: Fix::Fallible(fix) }
 }
 
 impl Rule {
@@ -91,8 +100,19 @@ impl Rule {
     /// kind the file can hold: both to a value, then both to its holder. What the first one
     /// uncovers, the second one does not visit.
     pub(crate) const fn same_pass(mut self) -> Rule {
-        self.same_pass = true;
+        self.pass = Pass::Shared;
         self
+    }
+
+    /// [`Rule::same_pass`] in files of kind `file` only: how the game groups its rules depends on
+    /// all those the file goes through.
+    pub(crate) const fn same_pass_in(mut self, file: Kind) -> Rule {
+        self.pass = Pass::SharedIn(file);
+        self
+    }
+
+    fn shares_the_pass(&self, file: Kind) -> bool {
+        self.pass == Pass::Shared || self.pass == Pass::SharedIn(file)
     }
 
     /// The rule's version key (`version * 10 + step`), the game's ordering.
@@ -194,7 +214,7 @@ pub(crate) fn apply_with(
     // two others that the game applies together (1961, of chunks, 1955 from 1963 in a player).
     let mut read = false;
     let reaches = |&(rule, _, nested): &(&Rule, Step<'_>, bool)| nested || rule.target == kind;
-    for pass in ready.chunk_by(|_, next| next.0.same_pass || !reaches(next)) {
+    for pass in ready.chunk_by(|_, next| next.0.shares_the_pass(kind) || !reaches(next)) {
         let first = pass.iter().find(|rule| reaches(rule));
         let now = first.unwrap_or(&pass[0]).1.now;
         let nested = pass.iter().any(|&(_, _, nested)| nested);
@@ -368,6 +388,9 @@ mod tests {
         assert_eq!(run(&[uncover, of_chunks, mark.same_pass()], 5001), all);
         let of_texts = rule(5002, 0, Kind::TextComponent, |_, _| ());
         assert_eq!(run(&[uncover, of_texts, mark.same_pass()], 5000), all);
+        // Together in some files only.
+        assert_eq!(run(&[uncover, mark.same_pass_in(Kind::TextComponent)], 5000), holder);
+        assert_eq!(run(&[uncover, mark.same_pass_in(Kind::Chunk)], 5000), all);
     }
 
     /// A failed rule stops everything and says where; a file no rule reaches is not even read.
