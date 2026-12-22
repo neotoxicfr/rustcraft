@@ -22,6 +22,15 @@ pub struct Spike {
     pub guarded: bool,
 }
 
+/// Pillars feature: its pillars, and what the crystal of each one is given.
+#[derive(Debug, Clone)]
+pub struct EndSpikes {
+    /// Empty: world pillars, drawn from the seed.
+    pub spikes: Vec<Spike>,
+    pub crystal_invulnerable: bool,
+    pub crystal_beam_target: Option<[i32; 3]>,
+}
+
 /// Pillars of a configuration (empty: world pillars, drawn from the seed).
 pub fn parse_spikes(j: &Json) -> Result<Vec<Spike>, Error> {
     let mut out = Vec::new();
@@ -58,23 +67,23 @@ pub fn world_spikes(seed: i64) -> [Spike; 10] {
     })
 }
 
-pub fn end_spike(cx: &mut Ctx, fixed: &[Spike], rng: &mut DecoRng, o: [i32; 3]) -> bool {
+pub fn end_spike(cx: &mut Ctx, c: &EndSpikes, rng: &mut DecoRng, o: [i32; 3]) -> bool {
     let world;
-    let spikes: &[Spike] = if fixed.is_empty() {
+    let spikes: &[Spike] = if c.spikes.is_empty() {
         world = world_spikes(cx.r.seed);
         &world
     } else {
-        fixed
+        &c.spikes
     };
     for s in spikes {
         if o[0] >> 4 == s.x >> 4 && o[2] >> 4 == s.z >> 4 {
-            place_spike(cx, s, rng);
+            place_spike(cx, c, s, rng);
         }
     }
     true
 }
 
-fn place_spike(cx: &mut Ctx, s: &Spike, rng: &mut DecoRng) {
+fn place_spike(cx: &mut Ctx, c: &EndSpikes, s: &Spike, rng: &mut DecoRng) {
     let b = cx.r.b;
     let obsidian = b.default_state(id(b, "obsidian"));
     let air = b.default_state(b.k.air);
@@ -110,15 +119,17 @@ fn place_spike(cx: &mut Ctx, s: &Spike, rng: &mut DecoRng) {
             }
         }
     }
-    // Crystal (F15): entity placed (orientation drawn, neither invulnerable nor beam for the
+    // Crystal (F15): entity placed (orientation drawn; neither invulnerable nor given a beam by the
     // world configuration), bedrock base and fire.
     let yaw = rng.next_float() * 360.0;
     let at = [f64::from(s.x) + 0.5, f64::from(s.height + 1), f64::from(s.z) + 0.5];
-    let crystal = crate::structure_entities::with(
-        Nbt::Compound(crate::structure_entities::base("minecraft:end_crystal", at, yaw)),
-        vec![("ShowBottom".into(), Nbt::Byte(1)), ("Invulnerable".into(), Nbt::Byte(0))],
-    );
-    cx.r.add_entity(s.x, s.z, crystal);
+    let mut crystal = crate::structure_entities::base("minecraft:end_crystal", at, yaw);
+    crystal.push(("ShowBottom".into(), Nbt::Byte(1)));
+    crystal.push(("Invulnerable".into(), Nbt::Byte(i8::from(c.crystal_invulnerable))));
+    if let Some(t) = c.crystal_beam_target {
+        crystal.push(("beam_target".into(), Nbt::IntArray(t.to_vec())));
+    }
+    cx.r.add_entity(s.x, s.z, Nbt::Compound(crystal));
     cx.r.set(s.x, s.height, s.z, b.default_state(id(b, "bedrock")), 3);
     cx.r.set(s.x, s.height + 1, s.z, b.default_state(id(b, "fire")), 3);
 }

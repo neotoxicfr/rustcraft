@@ -11,6 +11,7 @@ use crate::decor_blocks::Blocks;
 use crate::decor_data::DecorData;
 use crate::decor_region::{DecoChunk, Region, Retro};
 use crate::structure::tests::world_data;
+use rc_proto::nbt::Nbt;
 
 /// Loads the feature written in `json` with `reg`, its references read from `data`.
 fn load_in(reg: &mut Registry, b: &Blocks, data: &DecorData, json: &str) -> Result<Feature, Error> {
@@ -149,6 +150,33 @@ fn large_dripstone_radius_is_bounded() {
     for radius in ["0", "17", r#"{"type": "minecraft:uniform", "min_inclusive": 3, "max_inclusive": 19}"#] {
         assert!(with(radius).is_err(), "{radius}");
     }
+}
+
+/// The crystal of a pillar takes the invulnerability and the beam target of its feature, and by
+/// default neither.
+#[test]
+fn end_crystal_takes_the_settings_of_its_feature() {
+    let Some(w) = world_data() else { return };
+    let crystal = |settings: &str| {
+        let f = load(
+            w,
+            &format!(
+                r#"{{"type": "minecraft:end_spike",
+                    "spikes": [{{"centerX": 8, "centerZ": 8, "radius": 1, "height": 70}}]{settings}}}"#
+            ),
+        );
+        let Feature::EndSpike(c) = f.expect(settings) else { panic!("not a pillar feature") };
+        let mut ch = chunks(|_| 0);
+        place(w, &mut ch, |cx| crate::feature_end::end_spike(cx, &c, &mut DecoRng::xoroshiro(1), [0, 0, 0]));
+        assert_eq!(ch[4].entities.len(), 1);
+        ch[4].entities.remove(0)
+    };
+    let e = crystal(r#", "crystal_invulnerable": true, "crystal_beam_target": [0, 128, 0]"#);
+    assert_eq!(e.get("Invulnerable"), Some(&Nbt::Byte(1)));
+    assert_eq!(e.get("beam_target"), Some(&Nbt::IntArray(vec![0, 128, 0])));
+    let e = crystal("");
+    assert_eq!(e.get("Invulnerable"), Some(&Nbt::Byte(0)));
+    assert_eq!(e.get("beam_target"), None);
 }
 
 /// A block column takes any number of layers (the ninth used to panic).

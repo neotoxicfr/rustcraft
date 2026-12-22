@@ -288,7 +288,7 @@ pub enum Feature {
     NeighborSpread(Box<crate::feature_nether::NeighborSpread>),
     ReplaceBlobs(Box<crate::feature_nether::ReplaceBlobs>),
     SteppedColumns(Box<crate::feature_nether::SteppedColumns>),
-    EndSpike(Vec<crate::feature_end::Spike>),
+    EndSpike(crate::feature_end::EndSpikes),
     /// Gateway: known exit (`exit`, `exact`) noted in its block entity.
     EndGateway {
         exit: Option<[i32; 3]>,
@@ -710,7 +710,11 @@ impl Registry {
             "random_neighbor_spread" => Feature::NeighborSpread(Box::new(crate::feature_nether::parse_spread(j, c)?)),
             "netherrack_replace_blobs" => Feature::ReplaceBlobs(Box::new(crate::feature_nether::parse_blobs(j, c)?)),
             "stepped_column_cluster" => Feature::SteppedColumns(Box::new(crate::feature_nether::parse_columns(j, c)?)),
-            "end_spike" => Feature::EndSpike(crate::feature_end::parse_spikes(j)?),
+            "end_spike" => Feature::EndSpike(crate::feature_end::EndSpikes {
+                spikes: crate::feature_end::parse_spikes(j)?,
+                crystal_invulnerable: opt_bool(j, "crystal_invulnerable", false),
+                crystal_beam_target: opt_pos(j, "crystal_beam_target")?,
+            }),
             "end_gateway" => Feature::EndGateway { exit: opt_pos(j, "exit")?, exact: opt_bool(j, "exact", false) },
             "end_island" => Feature::EndIsland,
             "end_platform" => Feature::EndPlatform,
