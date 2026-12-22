@@ -1363,6 +1363,7 @@ mod tests {
         z.extend_from_slice(&cd_len.to_le_bytes());
         z.extend_from_slice(&cd.to_le_bytes());
         z.extend_from_slice(&0u16.to_le_bytes());
+        std::fs::create_dir_all(&root).expect("folder");
         let path = root.join("p.zip");
         std::fs::write(&path, &z).expect("archive");
         let a = zip::ZipArchive::new(std::fs::File::open(&path).expect("open")).expect("archive read");
