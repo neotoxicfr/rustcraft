@@ -154,9 +154,12 @@ rule after a respawn).
 - When the player's chunk changes (or the distance): `set_chunk_cache_center` if the center has
   changed, then difference between old and new area: entering ⇒ "to send", leaving ⇒
   removed from the queue if they were in it, otherwise `forget_level_chunk`.
-- Missing chunks are generated from the nearest to a player to the farthest. One whose generation
-  has not started is given up as soon as no player's view and no ticket (forced, portal, pearl, dragon
-  fight) holds it; one the server's thread needs at once is generated before all the others.
+- Only the chunks asked for by the players' views wait in a queue sorted by distance (the game lets
+  four of them through at a time): they are generated from the nearest to a player to the farthest.
+  Those a ticket holds (forced, portal, pearl, dragon fight) do not go through it: they are generated
+  before the views', however far they are. One the server's thread needs at once is generated before
+  all the others. One whose generation has not started is given up as soon as no view and no ticket
+  holds it. A portal's or a pearl's ticket does not count down while its own chunk is not ready.
 - A chunk is only sent once **loaded and complete**; in milestone 1, a missing or non-`full`
   chunk is sent **empty** (air sections, default biome, sky light 15 above the ground…)
   so that the client does not end up with a hole: to be decided (uncertain points).

@@ -54,7 +54,7 @@ use returned_chunks::ReturnedChunks;
 
 #[path = "generation_requests.rs"]
 mod requests;
-use requests::{RequestPaths, Requests};
+use requests::{Rank, RequestPaths, Requests};
 
 /// Chunks targeted per batch (close to one another: taken by distance to the players).
 const BATCH: usize = 24;
@@ -456,11 +456,15 @@ impl Gen {
     /// Request for full chunks (in priority order; see `generation_requests.rs` for what changes it
     /// afterwards).
     pub(crate) fn want(&mut self, list: Vec<(i32, i32)>) {
+        self.want_ranked(list, if self.requesting_awaited { Rank::Awaited } else { Rank::View });
+    }
+
+    fn want_ranked(&mut self, list: Vec<(i32, i32)>, rank: Rank) {
         let list: Vec<(i32, i32)> = list.into_iter().filter(|p| self.pending.insert(*p)).collect();
         if list.is_empty() {
             return;
         }
-        self.requests.add(list, self.requesting_awaited);
+        self.requests.add(list, rank);
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Requested);
         }

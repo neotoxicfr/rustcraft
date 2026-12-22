@@ -1087,15 +1087,13 @@ impl Server {
             // Before the request: the batch it starts lights its chunks with the current blocks.
             self.send_block_changes_to_generator();
         }
-        if let Some(g) = &mut self.generator {
-            if g.paths.follow_players && generate.len() > 1 {
-                // The read groups the chunks by region: back to the order asked, from the nearest to
-                // the farthest (the player's own region is not always the first read).
-                let absent: HashSet<(i32, i32)> = generate.drain(..).collect();
-                generate.extend(missing.iter().copied().filter(|p| absent.contains(p)));
-            }
-            g.want(generate);
+        if generate.len() > 1 && self.generator.as_ref().is_some_and(|g| g.paths.follow_players) {
+            // The read groups the chunks by region: back to the order asked, from the nearest to
+            // the farthest (the player's own region is not always the first read).
+            let absent: HashSet<(i32, i32)> = generate.drain(..).collect();
+            generate.extend(missing.iter().copied().filter(|p| absent.contains(p)));
         }
+        self.want_generated(generate);
         for &p in &read.too_old_entities {
             eprintln!("singleplayer: entities of chunk {p:?} ignored: data version older than the conversion covers");
             self.too_old_entity_chunks.insert(p);
@@ -2010,8 +2008,8 @@ fn perf_tick_report(t: &crate::tickrate::TickRate) {
 /// Loading landmarks of the chunk sending, once per world opening, in ms since the opening began
 /// (the origin of `singleplayer: opened in`): first chunk sent, then first tick that ends with an
 /// empty send queue. The generation itself has its own line (`singleplayer: generated`).
-/// After a move that leaves nothing of the view (teleport), since that move: first chunk sent, then
-/// the 3 × 3 around the player.
+/// After a move that leaves nothing of the view (teleport, but also respawn or change of dimension,
+/// which empty it), since that move: first chunk sent, then the 3 × 3 around the player.
 struct ChunkSendLandmarks {
     opened: Instant,
     first_sent: bool,

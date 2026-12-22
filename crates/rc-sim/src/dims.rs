@@ -277,15 +277,21 @@ impl PortalTickets {
     }
 
     /// Purge of the chunk source (once per ticking tick of the world, `now`: game time): one tick
-    /// less, expired ones removed.
-    pub(crate) fn purge(&mut self, now: i64) {
+    /// less, except where the ticket's own chunk is still being made (`pending`), expired ones
+    /// removed; true if there were any.
+    pub(crate) fn purge(&mut self, now: i64, pending: impl Fn((i32, i32)) -> bool) -> bool {
         if self.purged.replace(now) == Some(now) {
-            return;
+            return false;
         }
+        let before = self.list.len();
         self.list.retain_mut(|t| {
+            if pending(t.chunk) {
+                return true;
+            }
             t.left -= 1;
             t.left >= 0
         });
+        self.list.len() < before
     }
 
     /// Lowest level of the applied tickets at chunk `c` (`i32::MAX` without any).
@@ -1188,7 +1194,7 @@ impl Server {
                     if active {
                         // Tickets of the previous tick applied, then the chunk source's purge.
                         s.proj.pearl_tickets_apply();
-                        s.proj.pearl_tickets_purge(s.time);
+                        s.purge_tickets(s.time);
                     }
                     s.walk.swept = (s.walk.swept & !walked) | sweep;
                     s.walk_park_sweep(sweep);
@@ -1264,6 +1270,7 @@ impl Server {
             (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (chunk.0 + dx, chunk.1 + dz))).collect();
         self.in_world(name, |s| {
             s.portal_tickets.place(chunk);
+            s.generation_follows_tickets();
             s.ensure_loaded(&around);
         });
     }

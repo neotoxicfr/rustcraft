@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::dims::NETHER;
+use crate::dims::{NETHER, PORTAL_TICKET_LOADED_RADIUS};
 use crate::generation::{Out, start_before_registries};
 use crate::mobs::tests_spawn_paths::add_guest;
 
@@ -31,8 +31,19 @@ fn middle_of((x, z): Pos) -> [f64; 3] {
     [f64::from(x) * 16.0 + 8.5, 100.0, f64::from(z) * 16.0 + 8.5]
 }
 
+/// What waits without the server's thread waiting for it: held by a ticket, then the views.
 fn others(g: &Gen) -> Vec<Pos> {
-    g.requests.lock().others.iter().copied().collect()
+    let w = g.requests.lock();
+    w.ticketed.iter().chain(&w.others).copied().collect()
+}
+
+fn ticketed(g: &Gen) -> HashSet<Pos> {
+    g.requests.lock().ticketed.iter().copied().collect()
+}
+
+fn command(s: &mut Server, text: &str) {
+    let src = s.server_source();
+    let _ = s.perform(src, text);
 }
 
 fn ahead(g: &Gen) -> Vec<Pos> {
@@ -88,10 +99,10 @@ fn end(s: Server, dir: &std::path::Path, release: Release) {
 #[test]
 fn awaited_chunks_make_batches_of_their_own() {
     let list = Requests::default();
-    list.add((0..30).map(|x| (x, 0)).collect(), false);
+    list.add((0..30).map(|x| (x, 0)).collect(), Rank::View);
     // Two of them wanted at once, then a third nobody had asked for: the order of the list.
     list.pass_ahead(&[(29, 0), (7, 0), (99, 99)]);
-    list.add(vec![(50, 50)], true);
+    list.add(vec![(50, 50)], Rank::Awaited);
     assert_eq!(list.next_batch(24, ALL_ON), [(7, 0), (29, 0), (50, 50)], "the awaited ones alone");
     let next = list.next_batch(24, ALL_ON);
     assert_eq!(next.len(), 24);
@@ -104,23 +115,23 @@ fn awaited_chunks_make_batches_of_their_own() {
 fn a_moved_player_gets_the_nearest_chunks_first() {
     let list = Requests::default();
     let asked: Vec<Pos> = (0..40).map(|x| (x, 0)).collect();
-    list.add(asked.clone(), false);
+    list.add(asked.clone(), Rank::View);
     // Nobody moved: the order asked.
     assert_eq!(list.next_batch(4, ALL_ON), asked[..4]);
-    let gone = list.follow(PerPlayer::from_slice(&[(30, 0)]), |p| p.0 >= 20);
+    let gone = list.follow(PerPlayer::from_slice(&[(30, 0)]), |p| (p.0 >= 20).then_some(Rank::View));
     assert_eq!(gone, asked[4..20], "exactly the requests nothing holds are given up");
     // At equal distance, the order asked.
     assert_eq!(list.next_batch(5, ALL_ON), [(30, 0), (29, 0), (31, 0), (28, 0), (32, 0)]);
     // A later request nearer than what waits passes before it.
-    list.add(vec![(30, 1), (30, 40)], false);
+    list.add(vec![(30, 1), (30, 40)], Rank::View);
     assert_eq!(list.next_batch(3, ALL_ON), [(30, 1), (27, 0), (33, 0)]);
 }
 
 #[test]
 fn two_players_are_served_together() {
     let list = Requests::default();
-    list.add((0..10).chain(100..110).map(|x| (x, 0)).collect(), false);
-    list.follow(PerPlayer::from_slice(&[(0, 0), (109, 0)]), |_| true);
+    list.add((0..10).chain(100..110).map(|x| (x, 0)).collect(), Rank::View);
+    list.follow(PerPlayer::from_slice(&[(0, 0), (109, 0)]), |_| Some(Rank::View));
     assert_eq!(list.next_batch(4, ALL_ON), [(0, 0), (109, 0), (1, 0), (108, 0)]);
 }
 
@@ -129,13 +140,37 @@ fn the_players_square_is_a_batch_of_its_own_when_asked() {
     let apart = RequestPaths { player_square_apart: true, ..ALL_ON };
     for (paths, first) in [(ALL_ON, 24), (apart, 9)] {
         let list = Requests::default();
-        list.add(square((5, 5), 4), false);
-        list.follow(PerPlayer::from_slice(&[(5, 5)]), |_| true);
+        list.add(square((5, 5), 4), Rank::View);
+        list.follow(PerPlayer::from_slice(&[(5, 5)]), |_| Some(Rank::View));
         let batch = list.next_batch(24, paths);
         assert_eq!(batch.len(), first, "{paths:?}");
         assert!(square((5, 5), 1).iter().all(|p| batch[..9].contains(p)), "the player's square first");
         assert_eq!(list.next_batch(24, paths).len(), 24, "{paths:?}: full batches after it");
     }
+}
+
+/// A ticket's requests come before the views' however far they are, in the order asked; a batch they
+/// do not fill goes on with the nearest of the views.
+#[test]
+fn a_tickets_chunks_come_before_the_views() {
+    let list = Requests::default();
+    list.add((0..10).map(|x| (x, 0)).collect(), Rank::View);
+    list.add(vec![(900, 0), (500, 0)], Rank::Ticket);
+    // One the view asked for becomes held by a ticket, one held no longer is but stays in view.
+    let gone = list.follow(PerPlayer::from_slice(&[(9, 0)]), |p| match p.0 {
+        900 | 2 => Some(Rank::Ticket),
+        0 => None,
+        _ => Some(Rank::View),
+    });
+    assert_eq!(gone, [(0, 0)]);
+    assert_eq!(list.next_batch(5, ALL_ON), [(900, 0), (2, 0), (9, 0), (8, 0), (7, 0)]);
+    list.pass_to_tickets(|p| p == (500, 0));
+    assert_eq!(list.next_batch(2, ALL_ON), [(500, 0), (6, 0)]);
+    list.pass_ahead(&[(1, 0)]);
+    list.add(vec![(700, 0)], Rank::Ticket);
+    assert_eq!(list.next_batch(9, ALL_ON), [(1, 0)], "the server's thread waits: before the tickets");
+    assert_eq!(list.clear(), 4, "the tickets' requests are given up at closing too");
+    assert!(list.is_empty());
 }
 
 /// The first request of a view goes from the nearest chunk to the farthest although its files are
@@ -240,6 +275,154 @@ fn tickets_and_other_players_keep_their_chunks() {
     end(s, &dir, release);
 }
 
+/// A far forced chunk, a portal's arrival and a flying pearl's surroundings are made before the
+/// player's view, although each of its moves asks for nearer chunks: like the game, which sorts by
+/// distance the views alone.
+#[test]
+fn tickets_do_not_wait_behind_the_view_of_a_moving_player() {
+    let (mut s, dir, release) = held_world("tickets-first");
+    let (forced, portal, pearl) = ((400, 0), (0, 400), (-400, 0));
+    stand_in(&mut s, FAR);
+    s.cmd.forced.insert(forced);
+    s.load_forced_chunks(&[forced]);
+    let world = s.dim.name.clone();
+    s.place_portal_ticket(&world, middle_of(portal));
+    s.proj.pearl_ticket(pearl, true);
+    s.ensure_loaded(&square(pearl, 2));
+    let held: Vec<Pos> = [square(forced, 2), square(portal, PORTAL_TICKET_LOADED_RADIUS), square(pearl, 2)].concat();
+    for step in 1..4 {
+        stand_in(&mut s, (FAR.0 + 3 * step, FAR.1));
+    }
+    let list = &generator(&s).requests;
+    let mut taken = Vec::new();
+    while taken.len() < held.len() {
+        taken.extend(list.next_batch(held.len() - taken.len(), ALL_ON));
+    }
+    assert!(taken[..25].iter().all(|p| square(forced, 2).contains(p)), "not in the first batch: {taken:?}");
+    assert_eq!(taken.iter().copied().collect::<HashSet<Pos>>(), held.iter().copied().collect(), "behind the view");
+    assert_eq!(list.next_batch(1, ALL_ON), [(FAR.0 + 9, FAR.1)], "then the nearest of the view");
+    end(s, &dir, release);
+}
+
+/// A ticket placed on chunks the view asked for earlier takes them out of its queue, whatever places
+/// it.
+#[test]
+fn a_ticket_placed_in_a_waiting_view_does_not_wait_for_it() {
+    let (mut s, dir, release) = held_world("ticket-in-view");
+    s.view = 16;
+    stand_in(&mut s, FAR);
+    assert!(ticketed(generator(&s)).is_empty(), "a view alone holds no ticket");
+    let (forced, portal, pearl) = ((FAR.0 + 11, FAR.1), (FAR.0 - 11, FAR.1), (FAR.0, FAR.1 + 11));
+    let mut held: HashSet<Pos> = square(forced, 2).into_iter().collect();
+    s.cmd.forced.insert(forced);
+    s.load_forced_chunks(&[forced]);
+    assert_eq!(ticketed(generator(&s)), held, "forced chunk");
+    let world = s.dim.name.clone();
+    s.place_portal_ticket(&world, middle_of(portal));
+    held.extend(square(portal, PORTAL_TICKET_LOADED_RADIUS));
+    assert_eq!(ticketed(generator(&s)), held, "portal");
+    // The pearl enters the chunk at the end of its tick (its ticket applies at the next one).
+    s.proj.pearl_ticket(pearl, false);
+    s.generation_follows_tickets();
+    held.extend(square(pearl, 2));
+    assert_eq!(ticketed(generator(&s)), held, "pearl");
+    end(s, &dir, release);
+}
+
+/// Like the game's, a pearl's or a portal's ticket does not count down while its own chunk is being
+/// made; once it ends, what it alone kept waiting is given up without any player moving.
+#[test]
+fn a_ticket_lasts_until_its_chunk_is_made_then_lets_go_of_the_rest() {
+    let (mut s, dir, release) = held_world("ticket-end");
+    let (portal, pearl) = ((0, 400), (-400, 0));
+    let world = s.dim.name.clone();
+    s.place_portal_ticket(&world, middle_of(portal));
+    s.proj.pearl_ticket(pearl, true);
+    s.ensure_loaded(&square(pearl, 2));
+    let count = others(generator(&s)).len();
+    // Longer than both tickets last.
+    for now in 0..400 {
+        s.purge_tickets(now);
+    }
+    assert_eq!(others(generator(&s)).len(), count, "a ticket ended before its chunk was made");
+    // Their own chunks arrive, the ring around them still waits.
+    let g = s.generator.as_mut().expect("generator");
+    g.requests.pass_ahead(&[portal, pearl]);
+    assert_eq!(g.requests.next_batch(24, ALL_ON).len(), 2);
+    for c in [portal, pearl] {
+        g.pending.remove(&c);
+    }
+    for now in 400..800 {
+        s.purge_tickets(now);
+    }
+    assert!(others(generator(&s)).is_empty(), "still waiting although the tickets ended");
+    end(s, &dir, release);
+}
+
+/// The other ends of what holds a chunk, no player moving: `/forceload remove`, a spectator who
+/// generates nothing, a shorter view, a dead player removed from the world.
+#[test]
+fn what_nothing_holds_any_more_is_given_up_at_once() {
+    let (mut s, dir, release) = held_world("let-go");
+    s.game_mode = 0;
+    let forced = (400, 0);
+    for removal in ["forceload remove 6400 0", "forceload remove all"] {
+        s.cmd.forced.insert(forced);
+        s.load_forced_chunks(&[forced]);
+        assert_eq!(others(generator(&s)).len(), 25);
+        command(&mut s, removal);
+        assert!(others(generator(&s)).is_empty(), "{removal}");
+    }
+    s.view = 6;
+    stand_in(&mut s, FAR);
+    let wide = others(generator(&s)).len();
+    s.on_view_request(3);
+    let kept = others(generator(&s));
+    assert!(!kept.is_empty() && kept.len() < wide, "shorter view: {} of {wide}", kept.len());
+    assert!(kept.iter().all(|&p| in_sent_view(FAR, 3, p)), "shorter view: {kept:?}");
+    command(&mut s, "gamerule minecraft:spectators_generate_chunks false");
+    assert_eq!(others(generator(&s)).len(), kept.len(), "not a spectator");
+    s.set_game_mode(3);
+    assert!(others(generator(&s)).is_empty(), "spectator");
+    command(&mut s, "gamerule minecraft:spectators_generate_chunks true");
+    s.send_chunks();
+    assert_eq!(others(generator(&s)).len(), kept.len(), "spectator who generates: the view asked again");
+    command(&mut s, "gamerule minecraft:spectators_generate_chunks false");
+    assert!(others(generator(&s)).is_empty(), "rule changed under a spectator");
+    s.set_game_mode(0);
+    s.send_chunks();
+    assert_eq!(others(generator(&s)).len(), kept.len(), "back from spectator: the view asked again");
+    s.life.vit.dead = true;
+    s.life.vit.death_time = 20;
+    s.player_leaves_the_world();
+    assert!(others(generator(&s)).is_empty(), "dead player removed");
+    end(s, &dir, release);
+}
+
+/// A chunk on its way through the read thread, meanwhile read on the spot by another caller then
+/// given up by the generator: the late batch does not adopt it a second time.
+#[test]
+fn a_late_read_of_a_chunk_given_up_is_thrown_away() {
+    let (mut s, dir, release) = held_world("late-read");
+    let p = (400, 400);
+    crate::loader::ADOPTED.with(|a| a.borrow_mut().clear());
+    let mut l = crate::loader::Loader::start(s.data.clone(), s.states.clone()).expect("read thread");
+    l.want(&s.dim, &[p]);
+    s.loader = Some(l);
+    s.ensure_loaded(&[p]);
+    s.generation_follows_players();
+    assert!(generator(&s).gave_up(p) && !s.chunks.contains_key(&p), "nothing holds it: given up");
+    let t0 = Instant::now();
+    while s.loader.as_ref().is_some_and(|l| l.pending.contains(&p)) {
+        assert!(t0.elapsed() < GUARD, "anti-hang guard: the read never came");
+        std::thread::sleep(Duration::from_millis(2));
+        s.poll_loader();
+    }
+    assert_eq!(crate::loader::ADOPTED.with(|a| a.borrow().clone()), [p], "adopted twice: its entities doubled");
+    assert!(!s.chunks.contains_key(&p), "in the map without any request: it would pass for missing");
+    end(s, &dir, release);
+}
+
 /// The player goes to another world: what waited in the one it left is given up, forced chunks
 /// aside.
 #[test]
@@ -284,6 +467,36 @@ fn the_chunk_the_server_waits_for_is_made_first() {
     let mut want = awaited.to_vec();
     want.sort_unstable();
     assert_eq!(first, want, "the awaited chunks come back before the others");
+    s.abandon_generation();
+    end(s, &dir, release);
+}
+
+/// `load_now` (portal search, respawn, `/place`) itself passes before the view asked for earlier: the
+/// first batch the generator takes is what the server's thread waits for, alone.
+#[test]
+fn a_chunk_loaded_now_does_not_wait_behind_the_view() {
+    let (mut s, dir, release) = held_world("load-now");
+    s.ensure_loaded(&square(FAR, 3));
+    let awaited = (0, 300);
+    let (requests, biomes) = (generator(&s).requests.clone(), biomes(&s));
+    // Freed once the server has asked for the chunk, wherever it put it in the list.
+    let listed = move || {
+        let w = requests.lock();
+        [&w.awaited, &w.ticketed, &w.others].iter().any(|q| q.contains(&awaited))
+    };
+    let freed = std::thread::spawn(move || {
+        let t0 = Instant::now();
+        while !listed() && t0.elapsed() < GUARD {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let _ = release.send(biomes);
+        release
+    });
+    s.load_now(&[awaited]);
+    let release = freed.join().expect("helper thread");
+    assert!(matches!(s.chunks.get(&awaited), Some(Some(_))), "the chunk is there when the wait ends");
+    let first = generator(&s).requests.lock().taken.first().cloned();
+    assert_eq!(first, Some(vec![awaited]), "made behind the view, or along with it");
     s.abandon_generation();
     end(s, &dir, release);
 }

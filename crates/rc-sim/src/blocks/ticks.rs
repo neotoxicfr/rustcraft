@@ -638,6 +638,18 @@ impl Server {
         self.tick_block_entities();
     }
 
+    /// Purge of the expired pearl and portal tickets of the world the server works in: what they
+    /// alone kept in generation is given up.
+    pub(crate) fn purge_tickets(&mut self, now: i64) {
+        let generator = &self.generator;
+        let pending = |c| generator.as_ref().is_some_and(|g| g.pending.contains(&c));
+        let pearls = self.proj.pearl_tickets_purge(now, pending);
+        let portals = self.portal_tickets.purge(now, pending);
+        if pearls || portals {
+            self.generation_follows_players();
+        }
+    }
+
     /// Phases of a world tick from the scheduled ticks to the block events (§ 1.2, steps 7 to
     /// 10), after time advances: scheduled ticks of blocks then of fluids, raids, chunk source
     /// (spawning chunks: thunder and natural spawns; random ticks; special spawners), block
@@ -671,8 +683,7 @@ impl Server {
         }
         // 9. Chunk source: purge of the expired tickets first (L9-TICK: a pearl's ticket
         // stops counting from here, its chunks no longer simulated for the rest of the tick).
-        self.proj.pearl_tickets_purge(now);
-        self.portal_tickets.purge(now);
+        self.purge_tickets(now);
         // The chunks' new states: entities whose chunk ticks again join the entity list.
         self.walk_rejoin();
         if world {

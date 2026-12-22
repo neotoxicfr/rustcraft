@@ -927,15 +927,15 @@ fn portal_ticket_lifetime_and_levels() {
     t.apply();
     assert_eq!((t.level((0, 0)), t.level((2, -1)), t.level((3, 3))), (30, 32, 33));
     for now in 0..150 {
-        t.purge(now);
+        t.purge(now, |_| false);
     }
     t.place((0, 0));
     for now in 150..450 {
-        t.purge(now);
-        t.purge(now);
+        t.purge(now, |_| false);
+        t.purge(now, |_| false);
     }
     assert!(!t.is_empty(), "renewed ticket gone early");
-    t.purge(450);
+    t.purge(450, |_| false);
     assert!(t.is_empty(), "ticket kept past its 300 ticks");
 }
 

@@ -360,6 +360,7 @@ impl Server {
         // L9-TICK: its ticket is placed with it, applied before its first tick.
         let c = ((q.pos[0].floor() as i32) >> 4, (q.pos[2].floor() as i32) >> 4);
         self.proj.pearl_ticket(c, true);
+        self.generation_follows_tickets();
     }
 }
 

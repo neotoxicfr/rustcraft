@@ -1,10 +1,12 @@
 //! Chunks asked of the generation thread and not started yet.
 //!
 //! The list is shared: the server adds, reorders and withdraws, the thread takes one batch at a
-//! time. Like the game, whose generation follows the tickets of its chunks: the nearest to a player
-//! first, a chunk not started given up once no player's view and no ticket holds it any more, the
-//! chunks the server's thread waits for ahead of all, and at closing nothing but the work under
-//! way finished.
+//! time. Like the game, whose generation follows the tickets of its chunks: the chunks the server's
+//! thread waits for ahead of all; then those a ticket of their own holds (forced chunk, portal
+//! arrival, flying pearl, dragon fight), which in the game start at once while the players' views go
+//! through a queue sorted by distance, a few chunks at a time; then the views, the nearest to a
+//! player first. A chunk not started is given up once no player's view and no ticket holds it any
+//! more, and at closing nothing but the work under way is finished.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -23,8 +25,9 @@ const LOADED_LEVEL: i32 = 33;
 /// Switches of the request list, read when a dimension's generator starts.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RequestPaths {
-    /// Requests sorted by distance to the players when these move, those nothing holds any more given
-    /// up (`RUSTCRAFT_OPT_GENERATION_FOLLOWS_PLAYERS`; `0`: every request made, in the order received).
+    /// Requests held by a ticket first, the others sorted by distance to the players when these move,
+    /// those nothing holds any more given up (`RUSTCRAFT_OPT_GENERATION_FOLLOWS_PLAYERS`; `0`: every
+    /// request made, in the order received).
     pub(crate) follow_players: bool,
     /// The chunks the server's thread waits for pass ahead, in batches of their own
     /// (`RUSTCRAFT_OPT_GENERATION_AWAITED_FIRST`; `0`: behind every earlier request).
@@ -48,16 +51,33 @@ impl RequestPaths {
     }
 }
 
+/// What keeps a request in the list, from the first served to the last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rank {
+    /// The server's thread waits for the chunk.
+    Awaited,
+    /// A ticket other than a player's view holds it.
+    Ticket,
+    /// A player's view alone, or nothing known.
+    View,
+}
+
 #[derive(Default)]
 struct Waiting {
     /// Awaited by the server's thread, in the order asked.
     awaited: VecDeque<Pos>,
+    /// Held by a ticket, in the order asked: however far from the players and however fast these
+    /// move, each one's turn comes.
+    ticketed: VecDeque<Pos>,
     /// The others, in the order asked or, once a player moved, by distance.
     others: VecDeque<Pos>,
     /// Chunks of the players of that world, noted when they move.
     players: PerPlayer<Pos>,
     /// `others` no longer goes from the nearest to the farthest.
     unsorted: bool,
+    /// Every batch taken, in order.
+    #[cfg(test)]
+    taken: Vec<Vec<Pos>>,
 }
 
 impl Waiting {
@@ -66,6 +86,42 @@ impl Waiting {
         let squared = |a: i32, b: i32| (i64::from(a) - i64::from(b)).pow(2);
         players.iter().map(|c| squared(p.0, c.0) + squared(p.1, c.1)).min().unwrap_or(0)
     }
+
+    /// The next chunks to make, `most` at most, out of the list.
+    fn take_batch(&mut self, most: usize, paths: RequestPaths) -> Vec<Pos> {
+        if !self.awaited.is_empty() {
+            // Never filled up with other chunks: the server's thread waits for the whole batch.
+            let n = self.awaited.len().min(most);
+            return self.awaited.drain(..n).collect();
+        }
+        let ticketed = self.ticketed.len().min(most);
+        let mut batch: Vec<Pos> = self.ticketed.drain(..ticketed).collect();
+        let players = &self.players;
+        if batch.len() < most && std::mem::take(&mut self.unsorted) && !players.is_empty() {
+            // Stable: at equal distance, the order asked.
+            self.others.make_contiguous().sort_by_cached_key(|&p| Waiting::distance(players, p));
+        }
+        let mut n = self.others.len().min(most - ticketed);
+        if paths.player_square_apart && !players.is_empty() {
+            let square = self.others.iter().take(n).take_while(|&&p| Waiting::distance(players, p) <= 2).count();
+            if square > 0 {
+                n = square;
+            }
+        }
+        batch.extend(self.others.drain(..n));
+        batch
+    }
+}
+
+/// The requests of `from` that `chosen` accepts go to the end of `to`, in the order they were in.
+fn move_requests(from: &mut VecDeque<Pos>, to: &mut VecDeque<Pos>, chosen: impl Fn(Pos) -> bool) {
+    from.retain(|&p| {
+        let moved = chosen(p);
+        if moved {
+            to.push_back(p);
+        }
+        !moved
+    });
 }
 
 /// The request list, held by the server and by the generation thread.
@@ -77,14 +133,16 @@ impl Requests {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn add(&self, list: Vec<Pos>, awaited: bool) {
+    pub(super) fn add(&self, list: Vec<Pos>, rank: Rank) {
         let mut w = self.lock();
-        if awaited {
-            w.awaited.extend(list);
-        } else {
-            // Alone, a request keeps its own order: it was made from the nearest to the farthest.
-            w.unsorted |= !w.others.is_empty();
-            w.others.extend(list);
+        match rank {
+            Rank::Awaited => w.awaited.extend(list),
+            Rank::Ticket => w.ticketed.extend(list),
+            Rank::View => {
+                // Alone, a request keeps its own order: it was made from the nearest to the farthest.
+                w.unsorted |= !w.others.is_empty();
+                w.others.extend(list);
+            }
         }
     }
 
@@ -92,28 +150,31 @@ impl Requests {
     fn pass_ahead(&self, list: &[Pos]) {
         let list: HashSet<Pos> = list.iter().copied().collect();
         let w = &mut *self.lock();
-        let (awaited, others) = (&mut w.awaited, &mut w.others);
-        others.retain(|p| {
-            let ahead = list.contains(p);
-            if ahead {
-                awaited.push_back(*p);
-            }
-            !ahead
-        });
+        for queue in [&mut w.ticketed, &mut w.others] {
+            move_requests(queue, &mut w.awaited, |p| list.contains(&p));
+        }
     }
 
-    /// The players now stand in chunks `players`: the requests `held` refuses leave the list
-    /// (returned), the others will be taken from the nearest to a player to the farthest.
-    fn follow(&self, players: PerPlayer<Pos>, held: impl Fn(Pos) -> bool) -> Vec<Pos> {
-        let mut w = self.lock();
+    /// The chunks a view asked for that `ticketed` accepts pass among those held by a ticket.
+    fn pass_to_tickets(&self, ticketed: impl Fn(Pos) -> bool) {
+        let w = &mut *self.lock();
+        move_requests(&mut w.others, &mut w.ticketed, ticketed);
+    }
+
+    /// The players now stand in chunks `players`: the requests nothing holds (`held`: none) leave the
+    /// list (returned); the others wait at the rank of what holds them, those of the views to be
+    /// taken from the nearest to a player to the farthest.
+    fn follow(&self, players: PerPlayer<Pos>, held: impl Fn(Pos) -> Option<Rank>) -> Vec<Pos> {
+        let w = &mut *self.lock();
         let mut given_up = Vec::new();
-        w.others.retain(|&p| {
-            let kept = held(p);
-            if !kept {
-                given_up.push(p);
+        // Those already held by a ticket first: they keep their turn.
+        for p in std::mem::take(&mut w.ticketed).into_iter().chain(std::mem::take(&mut w.others)) {
+            match held(p) {
+                Some(Rank::View) => w.others.push_back(p),
+                Some(_) => w.ticketed.push_back(p),
+                None => given_up.push(p),
             }
-            kept
-        });
+        }
         w.players = players;
         w.unsorted = !w.others.is_empty();
         given_up
@@ -122,38 +183,23 @@ impl Requests {
     /// The next chunks to make, `most` at most; empty: nothing waits.
     pub(super) fn next_batch(&self, most: usize, paths: RequestPaths) -> Vec<Pos> {
         let w = &mut *self.lock();
-        if !w.awaited.is_empty() {
-            // Never filled up with other chunks: the server's thread waits for the whole batch.
-            let n = w.awaited.len().min(most);
-            return w.awaited.drain(..n).collect();
+        let batch = w.take_batch(most, paths);
+        #[cfg(test)]
+        if !batch.is_empty() {
+            w.taken.push(batch.clone());
         }
-        let players = &w.players;
-        if std::mem::take(&mut w.unsorted) && !players.is_empty() {
-            // Stable: at equal distance, the order asked.
-            w.others.make_contiguous().sort_by_cached_key(|&p| Waiting::distance(players, p));
-        }
-        let mut n = w.others.len().min(most);
-        if paths.player_square_apart && !players.is_empty() {
-            let square = w.others.iter().take(n).take_while(|&&p| Waiting::distance(players, p) <= 2).count();
-            if square > 0 {
-                n = square;
-            }
-        }
-        w.others.drain(..n).collect()
+        batch
     }
 
     /// Every request not started is given up; returns their number.
     fn clear(&self) -> usize {
         let w = &mut *self.lock();
-        let n = w.awaited.len() + w.others.len();
-        w.awaited.clear();
-        w.others.clear();
-        n
+        [&mut w.awaited, &mut w.ticketed, &mut w.others].map(|q| q.drain(..).count()).iter().sum()
     }
 
     fn is_empty(&self) -> bool {
         let w = self.lock();
-        w.awaited.is_empty() && w.others.is_empty()
+        w.awaited.is_empty() && w.ticketed.is_empty() && w.others.is_empty()
     }
 }
 
@@ -190,6 +236,28 @@ impl Server {
         }
     }
 
+    /// Asks the generator for the chunks of `list`, absent from the disk: those a ticket holds pass
+    /// before the views.
+    pub(crate) fn want_generated(&mut self, list: Vec<Pos>) {
+        let Some(g) = &self.generator else { return };
+        let (ticketed, rest): (Vec<Pos>, Vec<Pos>) = if g.paths.follow_players && !g.requesting_awaited {
+            list.into_iter().partition(|&p| self.held_by_a_ticket(p))
+        } else {
+            (Vec::new(), list)
+        };
+        let Some(g) = &mut self.generator else { return };
+        g.want_ranked(ticketed, Rank::Ticket);
+        g.want(rest);
+    }
+
+    /// A ticket was just placed: the chunks it holds that a view asked for earlier no longer wait for
+    /// the rest of that view.
+    pub(crate) fn generation_follows_tickets(&self) {
+        if let Some(g) = self.generator.as_ref().filter(|g| g.paths.follow_players) {
+            g.requests.pass_to_tickets(|p| self.held_by_a_ticket(p));
+        }
+    }
+
     /// The players of the world the server works in who load chunks, the host or a guest installed
     /// or not: chunk they stand in, view distance.
     fn loading_views(&self) -> PerPlayer<(Pos, i32)> {
@@ -208,19 +276,26 @@ impl Server {
     }
 
     /// Something other than a player's view keeps chunk `p` loaded: a forced chunk, a portal's
-    /// arrival (its ticket placed this very tick included), a flying pearl, the dragon fight.
+    /// arrival or a flying pearl (their ticket placed this very tick included), the dragon fight.
     fn held_by_a_ticket(&self, p: Pos) -> bool {
-        self.forced_near(p, 2) || self.portal_tickets.keeps_loaded(p) || self.ticket_level(p) <= LOADED_LEVEL
+        self.forced_near(p, 2)
+            || self.portal_tickets.keeps_loaded(p)
+            || self.proj.pearl_keeps_loaded(p)
+            || self.ticket_level(p) <= LOADED_LEVEL
     }
 
-    /// A player of this world changed chunk, view distance or world, or left: the requests not started
-    /// that nobody sees any more and no ticket holds are given up, the others are taken by distance to
-    /// the players. A chunk already started is finished.
+    /// A player of this world changed chunk, view distance, game mode or world, or left, or a ticket
+    /// ended: the requests not started that nobody sees any more and no ticket holds are given up,
+    /// those a ticket holds come first, the others are taken by distance to the players. A chunk
+    /// already started is finished.
     pub(crate) fn generation_follows_players(&mut self) {
         let Some(g) = self.generator.as_ref().filter(|g| g.paths.follow_players) else { return };
         let views = self.loading_views();
         let given_up = g.requests.follow(views.iter().map(|v| v.0).collect(), |p| {
-            views.iter().any(|&(center, view)| in_sent_view(center, view, p)) || self.held_by_a_ticket(p)
+            if self.held_by_a_ticket(p) {
+                return Some(Rank::Ticket);
+            }
+            views.iter().any(|&(center, view)| in_sent_view(center, view, p)).then_some(Rank::View)
         });
         if given_up.is_empty() {
             return;
@@ -270,9 +345,7 @@ impl Server {
         if !again.is_empty() {
             // Before the request, like the first time (`adopt_read`).
             self.send_block_changes_to_generator();
-            if let Some(g) = &mut self.generator {
-                g.want(again);
-            }
+            self.want_generated(again);
         }
         to_read
     }

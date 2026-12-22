@@ -17414,9 +17414,12 @@ The generation thread kept its requests in the order received and only ended onc
 The list is now shared with the server (`generation_requests.rs`), like the game's tickets:
 
 - `RUSTCRAFT_OPT_GENERATION_FOLLOWS_PLAYERS` (`=0`: every request made, in the order received): when a
-  player changes chunk, view distance or world, the requests not started that no view and no ticket
-  holds are given up, the others go from the nearest to a player to the farthest. The first request
-  of a view keeps that order too: the read used to hand the chunks back region by region.
+  player changes chunk, view distance, game mode or world, or a ticket ends, the requests not started
+  that no view and no ticket holds are given up. Those a ticket holds (forced chunk, portal arrival,
+  flying pearl, dragon fight) come first, in the order asked: sorted by distance with the rest, a far
+  forced chunk would wait behind every new chunk of a player who keeps moving. The views' go from the
+  nearest to a player to the farthest, and so does the first request of a view: the read used to hand
+  the chunks back region by region.
 - `RUSTCRAFT_OPT_GENERATION_AWAITED_FIRST` (`=0`: behind the earlier requests): what the server's tick
   waits for (portal search, respawn, `/place`) passes ahead, in batches of its own.
 - `RUSTCRAFT_OPT_GENERATION_ABANDONED_AT_CLOSE` (`=0`: the whole list made first): the closing waits for

@@ -424,16 +424,28 @@ impl Projs {
         }
     }
 
-    /// Purge of the chunk source (once per ticking tick, `now`: game time): one tick less,
-    /// expired ones removed.
-    pub(crate) fn pearl_tickets_purge(&mut self, now: i64) {
+    /// Purge of the chunk source (once per ticking tick, `now`: game time): one tick less, except
+    /// where the ticket's own chunk is still being made (`pending`), expired ones removed; true if
+    /// there were any.
+    pub(crate) fn pearl_tickets_purge(&mut self, now: i64, pending: impl Fn((i32, i32)) -> bool) -> bool {
         if self.purged.replace(now) == Some(now) {
-            return;
+            return false;
         }
+        let before = self.tickets.len();
         self.tickets.retain_mut(|t| {
+            if pending(t.chunk) {
+                return true;
+            }
             t.left -= 1;
             t.left >= 0
         });
+        self.tickets.len() < before
+    }
+
+    /// A pearl's ticket keeps chunk `c` loaded (two chunks around it), one placed this very tick
+    /// (not applied yet) included.
+    pub(crate) fn pearl_keeps_loaded(&self, c: (i32, i32)) -> bool {
+        self.tickets.iter().any(|t| (c.0 - t.chunk.0).abs() <= 2 && (c.1 - t.chunk.1).abs() <= 2)
     }
 
     /// Lowest level of the applied pearl tickets at chunk `c` (`i32::MAX` without any).
@@ -1084,6 +1096,9 @@ impl Server {
         let now = ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
         if (p.ticket_timer <= 0 || before != now) && self.player_pearl(p) {
             self.proj.pearl_ticket(now, false);
+            if before != now {
+                self.generation_follows_tickets();
+            }
             p.ticket_timer = i64::from(PEARL_TICKET_TIMEOUT) - 1;
         }
     }

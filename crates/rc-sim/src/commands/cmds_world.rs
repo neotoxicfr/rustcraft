@@ -466,6 +466,7 @@ impl Server {
             .collect();
         wanted.sort_unstable();
         wanted.dedup();
+        self.generation_follows_tickets();
         self.ensure_loaded(&wanted);
     }
 
@@ -529,6 +530,7 @@ impl Server {
             Some("remove") if w.get(2) == Some(&"all") => {
                 self.cmd.forced.clear();
                 self.cmd.forced_dirty = true;
+                self.generation_follows_players();
                 self.ok_with(s, |_| tr!("commands.forceload.removed.all", dim));
                 Ok(0)
             }
@@ -568,6 +570,8 @@ impl Server {
                     // The game waits for each forced chunk, generated if new: the next command of a
                     // function already builds there.
                     self.load_now(&changed);
+                } else {
+                    self.generation_follows_players();
                 }
                 let k = if add { "added" } else { "removed" };
                 if changed.len() == 1 {
