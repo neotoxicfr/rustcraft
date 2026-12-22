@@ -8,17 +8,6 @@ use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::server::Server;
 
-/// The damage that killed, as the kill criteria read it: its type, the author as source and
-/// direct entity, the victim's position.
-fn kill_damage(ty: &str, by: Option<Ent>, pos: [f64; 3]) -> Dmg<'static> {
-    let direct = match by {
-        Some(Ent::Player) => Some(Who::E(E::Player)),
-        Some(Ent::Mob(i)) => Some(Who::E(E::Mob(i))),
-        None => None,
-    };
-    Dmg { ty: ty.to_owned(), source: direct, direct, pos: Some(pos) }
-}
-
 /// "Interaction" statistic of an opened block (blocks with a menu).
 fn interact_stat(block: &str) -> Option<&'static str> {
     let b = block.trim_start_matches("minecraft:");
@@ -214,9 +203,27 @@ impl Server {
                 self.criteria_update(&format!("killedByTeam.{c}"), victim, |v| v.wrapping_add(1));
             }
         }
-        let dmg =
-            Dmg { ty: ty.into(), source: Some(Who::E(E::Player)), direct: Some(Who::E(E::Player)), pos: Some(self.pos) };
-        self.trig_killed(None, &dmg);
+        self.with_killing_blow(ty, Some(Ent::Player), self.pos, |s, dmg| s.trig_killed(None, dmg));
+    }
+
+    /// Runs `award` with the damage that killed, as the kill criteria read it: its type, its author
+    /// `by` and its direct entity (the projectile or the exploding entity of the blow, the author for
+    /// a hit of its own), the victim at `pos`. An arrow, a trident or a fireball without an owner is
+    /// its own author.
+    fn with_killing_blow(
+        &mut self,
+        ty: &str,
+        by: Option<Ent>,
+        pos: [f64; 3],
+        award: impl FnOnce(&mut Server, &Dmg<'_>),
+    ) {
+        let hit = self.proj.direct_hit.take();
+        let author = by.map(|e| self.s8_who(e));
+        let direct = self.direct_entity_of(ty, by, hit.as_deref()).or(author);
+        let itself = matches!(ty, "minecraft:arrow" | "minecraft:trident" | "minecraft:unattributed_fireball");
+        let source = author.or_else(|| direct.filter(|_| itself));
+        award(self, &Dmg { ty: ty.to_owned(), source, direct, pos: Some(pos) });
+        self.proj.direct_hit = hit;
     }
 
     /// Death of a mob: credit to the player (the reaction to a kill).
@@ -261,15 +268,13 @@ impl Server {
                 self.criteria_update_shown(&format!("killedByTeam.{c}"), &name, Some(&shown), |v| v.wrapping_add(1));
             }
         }
-        let dmg = kill_damage(ty, by, pos);
-        self.trig_killed(Some(victim), &dmg);
+        self.with_killing_blow(ty, by, pos, |s, dmg| s.trig_killed(Some(victim), dmg));
     }
 
     /// A sculk catalyst took as charges the experience of `m`, which the player hurt last:
     /// `kill_mob_near_sculk_catalyst` with the killing blow.
     pub(crate) fn award_kill_near_catalyst(&mut self, m: &Mob, ty: &str, by: Option<Ent>) {
-        let dmg = kill_damage(ty, by, m.pos());
-        self.trig_killed_near_catalyst(Some(Who::Mob(m)), &dmg);
+        self.with_killing_blow(ty, by, m.pos(), |s, dmg| s.trig_killed_near_catalyst(Some(Who::Mob(m)), dmg));
     }
 
     /// Damage received by the player: statistics in tenths (`taken`: the health lost), then

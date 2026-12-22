@@ -9,7 +9,9 @@ use crate::commands::ents::E;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::projectiles::Proj;
+use crate::randsrc::Rand as _;
 use crate::resource_id::{full_id, id_eq};
+use crate::rng::Rng;
 use crate::server::Server;
 
 /// Entity targeted by a predicate: designated (commands) or held outside the list (mob
@@ -201,32 +203,40 @@ impl crate::loot::LootWorld for LootView<'_> {
     }
 }
 
-/// Random source of the conditions outside loot (the generator of `random_chance` here).
+/// Random source of the conditions read outside loot tables (criteria, `execute if predicate`), one
+/// per thread. The game draws them on the level's source, seeded from the clock too: no player or
+/// server can tell the two apart.
 struct LocalRand;
+
+impl LocalRand {
+    /// One draw at a time: a provider being drawn may read another condition.
+    fn draw<T>(&self, draw: impl FnOnce(&mut Rng) -> T) -> T {
+        thread_local!(static SOURCE: std::cell::RefCell<Rng> = std::cell::RefCell::new(Rng::from_time()));
+        SOURCE.with_borrow_mut(draw)
+    }
+}
 
 impl crate::randsrc::Rand for LocalRand {
     fn next_int(&mut self) -> i32 {
-        (rand_bits() >> 32) as i32
+        self.draw(Rng::next_int)
     }
     fn next_int_bound(&mut self, bound: i32) -> i32 {
-        if bound <= 0 { 0 } else { ((rand_bits() >> 33) % bound as u64) as i32 }
+        self.draw(|r| r.next_int_bound(bound))
     }
     fn next_long(&mut self) -> i64 {
-        rand_bits() as i64
+        self.draw(Rng::next_long)
     }
     fn next_float(&mut self) -> f32 {
-        rand_float()
+        self.draw(Rng::next_float)
     }
     fn next_double(&mut self) -> f64 {
-        (rand_bits() >> 11) as f64 / (1u64 << 53) as f64
+        self.draw(Rng::next_double)
     }
     fn next_bool(&mut self) -> bool {
-        rand_bits() >> 63 != 0
+        self.draw(Rng::next_bool)
     }
     fn next_gaussian(&mut self) -> f64 {
-        // Box-Muller on two uniform draws (no condition reads it; kept for completeness).
-        let (a, b) = (self.next_double().max(f64::MIN_POSITIVE), self.next_double());
-        (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+        self.draw(Rng::next_gaussian)
     }
 }
 
@@ -1472,7 +1482,7 @@ impl Server {
     /// Loot condition in a context.
     pub(crate) fn p_condition(&self, v: &Value, ctx: &Ctx<'_>) -> bool {
         if let Value::String(id) = v {
-            return match self.life.pack.get("predicate", &full_id(id)) {
+            return match self.life.pack.enter("predicate", &full_id(id)) {
                 Some(p) => self.p_condition(&p, ctx),
                 None => false,
             };
@@ -1493,7 +1503,7 @@ impl Server {
             "minecraft:all_of" => v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.p_condition(c, ctx))),
             "minecraft:reference" => {
                 let id = full_id(v["name"].as_str().unwrap_or(""));
-                self.life.pack.get("predicate", &id).is_some_and(|p| self.p_condition(&p, ctx))
+                self.life.pack.enter("predicate", &id).is_some_and(|p| self.p_condition(&p, ctx))
             }
             "minecraft:entity_properties" => {
                 let who = target(v["entity"].as_str());
@@ -1563,20 +1573,24 @@ impl Server {
                 }
                 self.p_int_range(&v["value"], t as i32)
             }
-            "minecraft:random_chance" => {
-                let c = v["chance"].as_f64().unwrap_or(0.0) as f32;
-                rand_float() < c
-            }
-            "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| rand_float() <= 1.0 / r),
+            "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
             "minecraft:enchantment_active_check" => false,
-            // Value and bounds are number providers: the loot engine's evaluator, this
-            // context lent as its world, drawn on the source of `random_chance` here.
-            "minecraft:int_value_check" | "minecraft:float_value_check" => {
+            // Chance, value and bounds are number providers: the loot engine's evaluator, this
+            // context lent as its world, drawn on the local source.
+            kind @ ("minecraft:random_chance" | "minecraft:int_value_check" | "minecraft:float_value_check") => {
                 let bt = |tag: &str, name: &str| self.block_name_tagged(tag, name);
                 let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &bt };
                 let view = LootView { sv: self, ctx: ctx.clone(), all: true };
                 let lctx = crate::loot::Ctx { world: Some(&view), ..Default::default() };
-                loot.cond(v, &lctx, &mut LocalRand)
+                let rng = &mut LocalRand;
+                match kind {
+                    "minecraft:random_chance" => {
+                        let chance = loot.float(&v["chance"], &lctx, rng);
+                        rng.next_float() < chance
+                    }
+                    "minecraft:int_value_check" => loot.int_test(&v["test"], &v["value"], &lctx, rng),
+                    _ => loot.float_test(&v["test"], &v["value"], &lctx, rng),
+                }
             }
             "minecraft:table_bonus" | "minecraft:random_chance_with_enchanted_bonus" => false,
             _ => false,
@@ -1592,19 +1606,15 @@ impl Server {
     /// keeps its own).
     pub(crate) fn answers_about_this(&self, v: &Value, ctx: &Ctx<'_>) -> Vec<AnswerAboutThis> {
         let mut out = Vec::new();
-        self.collect_answers_about_this(v, ctx, 0, &mut out);
+        self.collect_answers_about_this(v, ctx, &mut out);
         out
     }
 
-    fn collect_answers_about_this(&self, v: &Value, ctx: &Ctx<'_>, depth: u32, out: &mut Vec<AnswerAboutThis>) {
-        // A predicate naming itself never ends its own evaluation either; the walk stops.
-        if depth > 64 {
-            return;
-        }
-        let named = |id: &str| self.life.pack.get("predicate", &full_id(id));
-        let mut walk = |c: &Value| self.collect_answers_about_this(c, ctx, depth + 1, out);
+    fn collect_answers_about_this(&self, v: &Value, ctx: &Ctx<'_>, out: &mut Vec<AnswerAboutThis>) {
+        let named = |id: &str| self.life.pack.enter("predicate", &full_id(id));
+        let mut walk = |c: &Value| self.collect_answers_about_this(c, ctx, out);
         match v {
-            Value::String(id) => named(id).iter().for_each(|p| walk(p.as_ref())),
+            Value::String(id) => named(id).iter().for_each(|p| walk(p)),
             Value::Array(terms) => terms.iter().for_each(walk),
             _ => {
                 let ty = v.get("type").or_else(|| v.get("condition")).and_then(Value::as_str).unwrap_or("");
@@ -1612,7 +1622,7 @@ impl Server {
                 match full_id(ty).as_ref() {
                     "minecraft:inverted" => walk(&v["term"]),
                     "minecraft:any_of" | "minecraft:all_of" => terms().for_each(walk),
-                    "minecraft:reference" => named(v["name"].as_str().unwrap_or("")).iter().for_each(|p| walk(p.as_ref())),
+                    "minecraft:reference" => named(v["name"].as_str().unwrap_or("")).iter().for_each(|p| walk(p)),
                     "minecraft:entity_properties"
                     | "minecraft:entity_scores"
                     | "minecraft:int_value_check"
@@ -1789,22 +1799,3 @@ const DYES: [&str; 16] = [
 #[cfg(test)]
 #[path = "tests_pred.rs"]
 mod tests;
-
-/// Draw of a random condition outside loot (criteria, `execute if predicate`).
-fn rand_float() -> f32 {
-    (rand_bits() >> 40) as f32 / (1u64 << 24) as f32
-}
-
-/// Next 64 bits of the thread's xorshift source of the conditions outside loot.
-fn rand_bits() -> u64 {
-    use std::cell::Cell;
-    thread_local!(static S: Cell<u64> = Cell::new(0x2545_F491_4F6C_DD1D ^ std::process::id() as u64));
-    S.with(|s| {
-        let mut x = s.get();
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        s.set(x);
-        x
-    })
-}

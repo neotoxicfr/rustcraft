@@ -8735,9 +8735,10 @@ change, `id_eq` written with the mission's formula, recipe key not completed, re
 keeping its first value, started flag not set at load, block tag read for the next block, the
 several-item bits testing the first item only, biome read 64 blocks away.
 
-Difference faithful to the game (A3): a key written with a space before its colon (or any form the
-game does not write) was not found by the former search and placed by its earliest date; the one
-pass keeps the written order, as the game's ordered table does (`one_pass_reading_keeps_the_written_order`).
+Difference faithful to the game (A3): the game takes the advancements of the file up again by their
+earliest date (a criterion it no longer knows counts, equal dates stay as written, those without a
+date go last) and writes them back in that order. Both readings do it, whatever white space the file
+has around a key's colon, so the switch changes no order (`both_readings_take_the_advancements_by_date`).
 Checked against the game (read outside the repository): a structure start without pieces is
 skipped by the structure lookup of the location predicate; ours finds no piece in an `INVALID`
 start: same answer, no difference.
