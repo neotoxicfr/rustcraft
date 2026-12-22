@@ -294,3 +294,41 @@ fn the_swap_key_sounds_a_shield_reaching_the_off_hand() {
     assert_eq!((&p.s.slots[9], &p.s.slots[45]), (&None, &shield()), "swapped from the inventory");
     assert_eq!(equip_sounds(&p), 0, "swapped over a slot");
 }
+
+/// Sizes of the player in single precision, multiplied by the scale before being widened: standing
+/// 0.6000000238418579 wide and 1.7999999523162842 high. Before: 0.6 and 1.8 exactly.
+#[test]
+fn player_boxes_use_single_precision_sizes() {
+    let (mut p, _dir) = new_world("m11-sizes");
+    let wide = |s: f32| (f64::from(0.6f32 * s), f64::from(1.8f32 * s), f64::from(1.62f32 * s));
+    assert_eq!(p.s.player_dims(), wide(1.0));
+    assert_eq!(PlayerPose::Swimming.scaled_dims(1.0), (f64::from(0.6f32), f64::from(0.6f32), f64::from(0.4f32)));
+    let _ = run(&mut p, "attribute @p minecraft:scale base set 0.7");
+    assert_eq!(p.s.player_dims(), wide(0.7));
+    let b = p.s.player_aabb();
+    assert_eq!(b.max[1] - p.s.pos[1], (p.s.pos[1] + f64::from(1.8f32 * 0.7)) - p.s.pos[1]);
+}
+
+/// A player half as tall again touches a portal and comes out of the other with its own box: 0.45
+/// from the frame, not 0.3. Before: every player crossed as one of the ordinary size.
+#[test]
+fn a_scaled_player_crosses_a_portal_with_its_own_box() {
+    let (mut p, _dir) = new_world("m11-portal");
+    let _ = run(&mut p, "fill 4 -60 0 7 -56 0 minecraft:obsidian");
+    let _ = run(&mut p, "fill 5 -59 0 6 -57 0 minecraft:nether_portal[axis=x]");
+    p.s.pos = [5.1, -59.0, -0.4];
+    p.s.player_portal_tick();
+    assert!(p.s.dims.player.proc.is_none(), "an ordinary player does not reach it");
+    let _ = run(&mut p, "attribute @p minecraft:scale base set 1.5");
+    p.s.player_portal_tick();
+    assert!(p.s.dims.player.proc.is_some(), "a larger one does");
+
+    p.s.game_mode = 1; // no delay
+    p.s.pos = [5.1, -59.0, 0.5];
+    for _ in 0..3 {
+        p.s.player_portal_tick();
+    }
+    assert_eq!(p.s.dim.name, NETHER, "setup: crossed");
+    let from_frame = p.s.pos[0] - p.s.pos[0].floor();
+    assert!((from_frame - 0.45).abs() < 1.0e-6, "{from_frame} from the frame");
+}

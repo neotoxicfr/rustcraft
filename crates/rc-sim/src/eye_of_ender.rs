@@ -65,8 +65,8 @@ impl Server {
             return true;
         };
         self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::ServerOnly;
-        let h = if self.sneaking { 1.5 } else { 1.8 };
-        let at = [self.pos[0], self.pos[1] + h * 0.5, self.pos[2]];
+        // Half the height of the player's box, in its pose and scale.
+        let at = [self.pos[0], self.pos[1] + self.player_dims().1 * 0.5, self.pos[2]];
         let id = self.proj_new_id();
         let mut one = s.clone();
         one.count = 1;

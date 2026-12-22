@@ -288,9 +288,11 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M14: a mob whose arm is still in the first half of a swing starts no other, like the
 /// game's: three swings fewer, the value below; with the swings of a busy arm shown again
 /// 2cdc5ac7…d6bc, 335,293 comes back (measured).
+/// Then ECART-M11: player boxes in single precision, like the game's; with the former double sizes
+/// alone c04463ec…0aee, 335,290 comes back, the value of the code before (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("834d2be1ec51a8e36beb0ddae6078b77f6b0cb5bf02cf1ee7b8ad5ecbd9b91f7", 335_290);
+    ("25b2b3c17fbdaa5a1288136793a803b5d034d2aaa7849503634c6e10a7f15dac", 335_290);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

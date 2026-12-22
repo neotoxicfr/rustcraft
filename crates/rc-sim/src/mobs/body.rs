@@ -265,28 +265,23 @@ impl PlayerPose {
         }
     }
 
-    /// Box of the pose: width, height, eye height.
-    pub(crate) fn dims(self) -> (f64, f64, f64) {
+    /// Box of the pose: width, height, eye height, in single precision like the game's (a standing
+    /// player is 1.7999999523162842 high).
+    pub(crate) fn dims(self) -> (f32, f32, f32) {
         match self {
-            PlayerPose::Asleep => {
-                let s = f64::from(0.2f32);
-                (s, s, s)
-            }
-            PlayerPose::FallFlying | PlayerPose::Swimming | PlayerPose::SpinAttack => (0.6, 0.6, f64::from(0.4f32)),
+            PlayerPose::Asleep => (0.2, 0.2, 0.2),
+            PlayerPose::FallFlying | PlayerPose::Swimming | PlayerPose::SpinAttack => (0.6, 0.6, 0.4),
             PlayerPose::Crouching => (0.6, 1.5, 1.27),
             PlayerPose::Standing => (0.6, 1.8, 1.62),
         }
     }
 
     /// Box of the pose for a player of scale `scale` (its scale attribute): every box but the
-    /// sleeping one grows with it, like the game's.
+    /// sleeping one grows with it, like the game's: multiplied in single precision, then widened.
     pub(crate) fn scaled_dims(self, scale: f32) -> (f64, f64, f64) {
         let (w, h, eye) = self.dims();
-        if self == PlayerPose::Asleep || scale == 1.0 {
-            return (w, h, eye);
-        }
-        let s = f64::from(scale);
-        (w * s, h * s, eye * s)
+        let s = if self == PlayerPose::Asleep { 1.0 } else { scale };
+        (f64::from(w * s), f64::from(h * s), f64::from(eye * s))
     }
 
     /// Box of the pose for feet at `pos`, for a player of scale `scale`.

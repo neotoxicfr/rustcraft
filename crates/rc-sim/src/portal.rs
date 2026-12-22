@@ -878,8 +878,7 @@ impl Server {
         let alive = !self.life.vit.dead;
         // Spectator: no block effects (no portal).
         if alive && self.game_mode != 3 {
-            let h = if self.sneaking { 1.5 } else { 1.8 };
-            let b = ent_box(self.pos, 0.6, h);
+            let b = self.player_aabb();
             for t in self.portals_touched(&b) {
                 match t.kind {
                     PortalKind::End if self.dim.name == END && !self.dims.seen_credits => {
@@ -916,9 +915,9 @@ impl Server {
         }
         self.dims.player = ep;
         let Some(pr) = go else { return };
-        let h = if self.sneaking { 1.5 } else { 1.8 };
+        let (w, h, _) = self.player_dims();
         let t = match pr.kind {
-            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, 0.6, h, self.game_mode == 3),
+            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, w, h, self.game_mode == 3),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(pr.entry, false),
         };
@@ -949,8 +948,9 @@ impl Server {
         } else {
             return false;
         };
+        let (w, h, _) = self.player_dims();
         let t = match kind {
-            PortalKind::Nether => self.nether_destination(p, self.pos, 0.6, 1.8, true),
+            PortalKind::Nether => self.nether_destination(p, self.pos, w, h, true),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(p, false),
         };

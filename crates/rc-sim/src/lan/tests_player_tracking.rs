@@ -266,7 +266,7 @@ fn a_low_ceiling_forces_a_crouch_then_a_crawl() {
     assert!(run(&mut t, &format!("setblock 0 {} 0 minecraft:stone", FLOOR + 2)));
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Swimming);
-    assert_eq!(t.s.player_dims().1, 0.6);
+    assert_eq!(t.s.player_dims().1, f64::from(0.6f32));
     t.s.lan_tick();
     assert_eq!(last_value(&guest_told(&t, &g, host), 6), Some(Meta::Pose(3)));
     // A spectator is never forced.
@@ -552,7 +552,8 @@ fn the_pose_boxes_follow_the_players_scale() {
     t.s.update_player_pose();
     assert_eq!(t.s.player_pose(), PlayerPose::Standing, "half size: room to stand under one block");
     let b = t.s.player_aabb();
-    assert!((b.max[1] - b.min[1] - 0.9).abs() < 1e-9 && (b.max[0] - b.min[0] - 0.3).abs() < 1e-9, "{b:?}");
+    let (w, h) = (f64::from(0.6f32 * 0.5), f64::from(1.8f32 * 0.5));
+    assert!((b.max[1] - b.min[1] - h).abs() < 1e-9 && (b.max[0] - b.min[0] - w).abs() < 1e-9, "{b:?}");
 
     assert!(run(&mut t, &format!("fill -1 {0} -1 1 {0} 1 minecraft:air", FLOOR + 2)));
     assert!(run(&mut t, &format!("fill -1 {0} -1 1 {0} 1 minecraft:stone", FLOOR + 4)));
