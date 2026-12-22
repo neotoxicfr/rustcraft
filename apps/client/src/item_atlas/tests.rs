@@ -345,6 +345,29 @@ fn glint_clock_counts_passes() {
     assert!(anim_dirty <= 14 + 20, "animated sprites: {anim_dirty} passes (at ticks only expected)");
 }
 
+/// More objects in one frame than the atlas holds (interface scale 3: 100 cells): the overflow
+/// is left out of that frame, whose cells and UV rectangles stay the ones handed out, and the
+/// atlas twice as big at the next frame holds them all.
+#[test]
+fn overflow_grows_the_atlas_at_the_next_frame() {
+    let Some(e) = env() else { return };
+    let (mut a, items) = atlas(&e, AtlasOpts::ALL);
+    let stone = &items[5].1;
+    a.begin(&e.device, 3);
+    let (size, cells) = (a.size, u64::from(a.capacity()));
+    let uvs: Vec<[f32; 4]> = (0..cells).map(|k| a.cell_for(&e.device, 100 + k, stone).expect("room")).collect();
+    assert_eq!(a.cell_for(&e.device, 100 + cells, stone), None, "no room left in this frame");
+    assert_eq!((a.size, pending_cells(&a)), (size, cells as usize), "atlas grown during the frame");
+    assert_eq!(a.cell_for(&e.device, 100, stone), Some(uvs[0]));
+    let mut up = crate::render::upload::Uploader::new(&e.device, true);
+    let mut enc = e.device.create_command_encoder(&Default::default());
+    a.encode(&e.device, &e.queue, &mut up, &mut enc, None);
+    up.submit(&e.queue, enc.finish());
+    a.begin(&e.device, 3);
+    assert_eq!(a.size, size * 2);
+    assert!((0..=cells).all(|k| a.cell_for(&e.device, 100 + k, stone).is_some()));
+}
+
 /// Micro-bench (ignored by default): CPU time of the atlas redraws, old path against
 /// each switch, 2000 frames of 8 cells each redrawn (`--ignored --nocapture`).
 #[test]

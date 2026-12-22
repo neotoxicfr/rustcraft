@@ -15,7 +15,14 @@ struct BossBar {
     color: usize,
     style: usize,
     flags: u8,
+    /// Name as drawn, kept while the text context stays; a new name or a new bar starts
+    /// without it.
+    name_text: Option<NameText>,
 }
+
+/// A boss bar's name as drawn: the text context it was made for, then its styled characters
+/// and width (`None`: no readable name).
+type NameText = (crate::gui::TextContext, Option<(Vec<rc_text::StyledChar>, i32)>);
 
 impl BossBar {
     fn progress(&self) -> f32 {
@@ -53,6 +60,10 @@ pub struct HudExtra {
     pub effect_names: Vec<String>,
     /// Effect colors (tie-break of the icon order).
     pub effect_colors: Vec<u32>,
+    /// Kept buffers of the effect icons: their drawing order (places in `effects`) and the
+    /// name of the sprite being drawn.
+    effect_order: Vec<usize>,
+    effect_sprite: String,
 }
 
 impl HudExtra {
@@ -75,6 +86,7 @@ impl HudExtra {
                     color: color.clamp(0, 6) as usize,
                     style: style.clamp(0, 4) as usize,
                     flags,
+                    name_text: None,
                 };
                 match p {
                     Some(i) => self.bars[i] = bar,
@@ -90,7 +102,10 @@ impl HudExtra {
                 b.to = v;
                 b.since = Instant::now();
             }
-            (BossOp::Name(n), Some(i)) => self.bars[i].name = n,
+            (BossOp::Name(n), Some(i)) => {
+                self.bars[i].name = n;
+                self.bars[i].name_text = None;
+            }
             (BossOp::Style { color, style }, Some(i)) => {
                 self.bars[i].color = color.clamp(0, 6) as usize;
                 self.bars[i].style = style.clamp(0, 4) as usize;
@@ -180,13 +195,19 @@ impl HudExtra {
     }
 
     /// Effects at the top right (`hud.md` § 5.4), in the hotbar's stratum.
-    pub fn draw_effects(&self, gui: &mut Gui) {
-        let mut list: Vec<&Effect> = self.effects.iter().filter(|e| e.flags & 4 != 0).collect();
+    pub fn draw_effects(&mut self, gui: &mut Gui) {
+        let (mut list, mut path) = (std::mem::take(&mut self.effect_order), std::mem::take(&mut self.effect_sprite));
+        let effects = &self.effects;
+        list.clear();
+        list.extend((0..effects.len()).filter(|&i| effects[i].flags & 4 != 0));
         // Natural order reversed: ambient, infinite, decreasing durations, then color.
         let color = |e: &Effect| usize::try_from(e.id).ok().and_then(|i| self.effect_colors.get(i)).copied();
-        list.sort_by(|a, b| effect_order(b, a, color(b), color(a)));
+        list.sort_by(|&a, &b| {
+            let (a, b) = (&effects[a], &effects[b]);
+            effect_order(b, a, color(b), color(a))
+        });
         let (mut good, mut bad) = (0, 0);
-        for e in list {
+        for e in list.iter().map(|&i| &effects[i]) {
             let beneficial = usize::try_from(e.id).ok().and_then(|i| BENEFICIAL.get(i)).copied().unwrap_or(false);
             let (n, y) = if beneficial {
                 good += 1;
@@ -215,21 +236,25 @@ impl HudExtra {
             }
             if let Some(name) = usize::try_from(e.id).ok().and_then(|i| self.effect_names.get(i)) {
                 let alpha = (a * 255.0) as u32;
-                let path = format!("mob_effect/{}", name.strip_prefix("minecraft:").unwrap_or(name));
+                path.clear();
+                path.push_str("mob_effect/");
+                path.push_str(name.strip_prefix("minecraft:").unwrap_or(name));
                 gui.sprite(&path, x + 3.0, y + 3.0, 18.0, 18.0, alpha << 24 | 0xff_ffff);
             }
         }
+        (self.effect_order, self.effect_sprite) = (list, path);
     }
 
     /// Boss bars (§ 1.4), new stratum.
-    pub fn draw_bosses(&self, gui: &mut Gui, queue: &wgpu::Queue) {
+    pub fn draw_bosses(&mut self, gui: &mut Gui, queue: &wgpu::Queue) {
         if self.bars.is_empty() {
             return;
         }
         gui.next_layer();
         let (l, h) = (gui.width.floor() as i32, gui.height.floor() as i32);
+        let context = gui.text_context();
         let mut y = 12;
-        for b in &self.bars {
+        for b in &mut self.bars {
             let x = (l / 2 - 91) as f32;
             // Sprites `boss_bar/<color>_background` / `_progress` and those of the notches, resolved once.
             let c = b.color.min(BOSS_COLORS.len() - 1);
@@ -247,10 +272,17 @@ impl HudExtra {
                     gui.sprite_region_pre(Pre::boss_notches(b.style, true), 182.0, 5.0, 0.0, 0.0, x, y as f32, wf, 5.0);
                 }
             }
-            if let Some(c) = b.name.as_ref().and_then(rc_text::from_nbt) {
-                let chars = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
-                let width = rc_text::width(gui, &chars);
-                gui.text(queue, &chars, (l / 2 - width / 2) as f32, (y - 9) as f32, 0xffff_ffff, true, 0);
+            // The name made again only for a new name, bar, language, fonts or bound keys.
+            if b.name_text.as_ref().is_none_or(|(made_for, _)| *made_for != context) {
+                let text = b.name.as_ref().and_then(rc_text::from_nbt).map(|c| {
+                    let chars = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
+                    let width = rc_text::width(gui, &chars);
+                    (chars, width)
+                });
+                b.name_text = Some((context, text));
+            }
+            if let Some((_, Some((chars, width)))) = &b.name_text {
+                gui.text(queue, chars, (l / 2 - width / 2) as f32, (y - 9) as f32, 0xffff_ffff, true, 0);
             }
             y += 19;
             if y >= h / 3 {

@@ -252,6 +252,8 @@ pub struct ItemAtlas {
     uploaded_sprite_bytes: u64,
     /// The target was recreated: the GUI binding must be redone.
     pub recreated: bool,
+    /// A frame asked for more cells than the atlas holds: it grows at the next frame's start.
+    grow: bool,
     /// Number of the current target (changes on every recreation).
     pub generation: u32,
     opts: AtlasOpts,
@@ -606,6 +608,7 @@ impl ItemAtlas {
             #[cfg(test)]
             uploaded_sprite_bytes: 0,
             recreated: false,
+            grow: false,
             generation: 0,
             opts: AtlasOpts::from_env(),
             last_clock: started,
@@ -644,6 +647,9 @@ impl ItemAtlas {
         let cell = 16 * gui_scale.max(1);
         if cell != self.cell || self.target.is_none() {
             self.resize(device, cell, 512.max(cell * 8));
+        } else if self.grow {
+            // Twice as big (all the cells are redone), before any cell of the frame is handed out.
+            self.resize(device, cell, self.size * 2);
         }
         if self.opts.glint_clock {
             let now = self.now();
@@ -710,6 +716,7 @@ impl ItemAtlas {
         self.free.clear();
         self.next = 0;
         self.recreated = true;
+        self.grow = false;
         self.generation += 1;
     }
 
@@ -754,14 +761,10 @@ impl ItemAtlas {
                 self.next - 1
             }
             None => {
-                // Full: atlas twice as big (all the cells are redone).
-                let (c, s) = (self.cell, self.size * 2);
-                if s > device.limits().max_texture_dimension_2d {
-                    return None;
-                }
-                self.resize(device, c, s);
-                self.next = 1;
-                0
+                // Full: not drawn this frame, the atlas grows at the next one. Growing now would
+                // move the cells whose quads and UV rectangles this frame already holds.
+                self.grow = self.size * 2 <= device.limits().max_texture_dimension_2d;
+                return None;
             }
         };
         let glint = layers.iter().any(|l| l.glint != 0);

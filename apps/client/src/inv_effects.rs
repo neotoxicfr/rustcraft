@@ -142,6 +142,8 @@ struct KeptTiles {
     /// Labels and duration texts built so far. Nothing in the tiles reads it: the proofs do, to
     /// check that a kept text is built once.
     texts_built: usize,
+    /// Kept buffer of the drawing order (places in the effect list).
+    order: Vec<usize>,
 }
 
 impl KeptTiles {
@@ -208,12 +210,14 @@ fn draw_tiles(
     kept.forget_stale(gui, names, keep);
     let max_w = if avail >= 120 { avail - 7 } else { 32 };
     let step = if effects.len() > 5 { 132 / (effects.len() as i32 - 1) } else { 33 };
-    let mut list: Vec<&Effect> = effects.iter().collect();
-    list.sort_by(|a, b| natural(a, b));
+    let mut order = std::mem::take(&mut kept.order);
+    order.clear();
+    order.extend(0..effects.len());
+    order.sort_by(|&a, &b| natural(&effects[a], &effects[b]));
     gui.next_layer();
     let mut tooltip = None;
     let mut y0 = top;
-    for e in list {
+    for e in order.iter().map(|&i| &effects[i]) {
         let ambient = e.flags & 1 != 0;
         let index = kept.tile_index(gui, e, names);
         kept.texts_built += usize::from(kept.tiles[index].update_time(gui, e, tickrate));
@@ -250,6 +254,7 @@ fn draw_tiles(
         }
         y0 += step;
     }
+    kept.order = order;
     if let (Some(lines), Some((mx, my))) = (tooltip, mouse) {
         gui.next_layer();
         crate::special::text_tooltip(gui, queue, &lines, (mx, my));
