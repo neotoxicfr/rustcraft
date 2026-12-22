@@ -3,7 +3,8 @@
 //! tracked tick after tick like the game: each slot (main hand → saddle) is compared with the
 //! stack seen on the previous tick; for each changed slot the old stack's modifiers are removed,
 //! then those of the new stack (if it is not broken) replace any modifier with the same
-//! identifier. Transient modifiers: never saved. Only modeled attributes receive them.
+//! identifier. Transient modifiers: never saved. Those of an attribute the simulation does not
+//! read (scale…) are kept apart and told to the clients (`attrs::wear_on_kept`).
 
 use super::mob::{Mob, SLOT_NAMES, intern};
 use super::species::Kind;
@@ -102,6 +103,8 @@ impl Server {
                         let id = intern(&md.id);
                         a.remove_mod(id);
                         a.set_mod(id, md.amount, md.op);
+                    } else {
+                        crate::attrs::wear_on_kept(m, md);
                     }
                 }
             }
@@ -117,6 +120,8 @@ impl Server {
         for md in self.stack_mods(s, SLOT_NAMES[k]) {
             if let Some(a) = m.attrs.by_name_mut(&md.attr) {
                 a.remove_mod(intern(&md.id));
+            } else {
+                crate::attrs::take_off_kept(m, &md.attr, &md.id);
             }
         }
     }

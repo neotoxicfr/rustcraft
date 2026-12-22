@@ -1177,11 +1177,13 @@ impl Server {
                         }
                     }
                 } else {
-                    // Not simulated (scale…): kept with the others, and sent when they change.
+                    // Not simulated (scale…): kept with the others, and sent when they change. The
+                    // modifiers of the equipment are not saved.
+                    let own = crate::attrs::share_kept_mods(m, attr, mods);
                     let short = attr.trim_start_matches("minecraft:");
                     let kept = &mut m.attrs.extra;
                     kept.retain(|a| a.get("id").and_then(Nbt::as_str).is_none_or(|id| id != attr && id != short));
-                    kept.push(attribute_entry(attr, base, mods));
+                    kept.push(attribute_entry(attr, base, &own));
                 }
                 m.needs_sync = true;
             }
@@ -1317,15 +1319,19 @@ impl Server {
                 Ok(0.0)
             }
             AttrOp::Remove(id) => {
+                if !self.attr_all_mods(e, attr).iter().any(|m| m.0 == id) {
+                    return Err(AttrFail::NoModifier);
+                }
                 if mods.iter().any(|m| m.0 == id) {
                     mods.retain(|m| m.0 != id);
                     self.set_attr_mods(e, attr, base, &mods);
-                    Ok(0.0)
-                } else if e == E::Player && self.remove_unsaved_modifier(attr, id) {
-                    Ok(0.0)
-                } else {
-                    Err(AttrFail::NoModifier)
                 }
+                match e {
+                    E::Player => self.remove_unsaved_modifier(attr, id),
+                    E::Other(i) => self.remove_deco_equipment_modifier(i, attr, id),
+                    _ => {}
+                }
+                Ok(0.0)
             }
             AttrOp::ModifierValue(id) => {
                 let all = self.attr_all_mods(e, attr);

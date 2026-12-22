@@ -384,6 +384,7 @@ impl Server {
         });
         let net = self.net(new.as_ref());
         let _ = self.send(Event::Entity(EntityEvent::Equipment { id, slots: vec![(SLOTS[i].1, net)] }));
+        self.tell_deco_equipment_attributes(id, SLOTS[i].0, old, new.as_ref());
         self.living_decoration_equip_reaction(id, e, SLOTS[i].0, old, new.as_ref());
     }
 

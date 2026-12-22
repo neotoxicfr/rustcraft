@@ -519,6 +519,249 @@ fn a_modifier_given_by_equipment_effect_or_mode_is_removed() {
     assert_eq!(result(&mut p, &range("get 10")), 50, "the mode puts it on again every tick");
 }
 
+/// A command that must succeed, whose events are left to [`told`].
+#[track_caller]
+fn run(p: &mut Probe, text: &str) {
+    let mut src = p.s.player_source();
+    src.level = 4;
+    assert!(p.s.perform(src, text).0, "{text}");
+}
+
+/// Network identifier of the entity `selector` finds.
+#[track_caller]
+fn id_of(p: &mut Probe, selector: &str) -> i32 {
+    let mut src = p.s.player_source();
+    src.level = 4;
+    let found = p.s.arg_entities(&src, selector, false).unwrap_or_else(|_| panic!("{selector}: nothing"));
+    p.s.ent_id(found[0])
+}
+
+/// What the clients are told of attribute `name` of entity `id` while `act` runs: base and
+/// modifier identifiers, each time.
+fn told(p: &mut Probe, id: i32, name: &str, act: impl FnOnce(&mut Probe)) -> Vec<(f64, Vec<String>)> {
+    let _ = p.take_events();
+    act(p);
+    let names = &p.s.data.registry("minecraft:attribute").expect("attributes").entries;
+    let index = names.iter().position(|n| n == name).expect("attribute") as i32;
+    let sent = p.take_events().into_iter().filter_map(|e| match e {
+        Event::Attributes { entity, attributes } if entity == id => Some(attributes),
+        _ => None,
+    });
+    let of_name = sent.flatten().filter(|a| a.id == index);
+    of_name.map(|a| (a.base, a.modifiers.into_iter().map(|m| m.id).collect())).collect()
+}
+
+/// A stick whose modifier doubles the scale of who wears it on its head.
+const TALL_HAT: &str = "minecraft:stick[attribute_modifiers=[{type:\"minecraft:scale\",id:\"t:tall\",amount:1,\
+    operation:\"add_value\",slot:\"head\"}]]";
+
+/// The equipment of a mob also works on the attributes the simulation does not read (its scale is
+/// what the clients draw): told to them, never saved, removed by the command until the slot
+/// changes. Before: such a modifier was ignored.
+#[test]
+fn a_worn_item_changes_the_scale_of_a_mob() {
+    let (mut p, _dir) = new_world("m20-mob-worn-scale");
+    let id = put(&mut p, Kind::Zombie, 4.5, 0.5);
+    p.s.view = 8;
+    p.s.sent.insert((0, 0));
+    ticks(&mut p, 2);
+    let zombie = "@e[type=minecraft:zombie,limit=1]";
+    let scale = |op: &str| format!("attribute {zombie} minecraft:scale {op}");
+    let wear = |item: &str| format!("item replace entity {zombie} armor.head with {item}");
+    let one = |mods: &[&str]| (1.0, mods.iter().map(|m| (*m).to_owned()).collect::<Vec<_>>());
+    let sent = told(&mut p, id, "minecraft:scale", |p| {
+        result(p, &wear(TALL_HAT));
+        ticks(p, 1);
+    });
+    assert_eq!(sent, [one(&["t:tall"])]);
+    assert_eq!(result(&mut p, &scale("get 10")), 20);
+    assert_eq!(result(&mut p, &scale("modifier value get t:tall 10")), 10);
+    result(&mut p, &scale("modifier add t:b 1 add_value"));
+    let saved = p.s.mob_ref(id).expect("zombie").attrs.save();
+    let entry = crate::attrs::saved_entry(&saved, "minecraft:scale");
+    assert_eq!(entry, Some((Some(1.0), vec![("t:b".to_owned(), 1.0, 0)])), "the hat's modifier was saved");
+    result(&mut p, &scale("modifier remove t:b"));
+    result(&mut p, &scale("modifier remove t:tall"));
+    ticks(&mut p, 2);
+    assert_eq!(result(&mut p, &scale("get 10")), 10, "taken away while the hat stays");
+    result(&mut p, &wear("minecraft:air"));
+    ticks(&mut p, 1);
+    result(&mut p, &wear(TALL_HAT));
+    ticks(&mut p, 1);
+    assert_eq!(result(&mut p, &scale("get 10")), 20, "worn again");
+    let sent = told(&mut p, id, "minecraft:scale", |p| {
+        result(p, &wear("minecraft:air"));
+        ticks(p, 1);
+    });
+    assert_eq!(sent, [one(&[])], "back to its size");
+}
+
+/// `modifier remove` on what an armor stand or a mannequin wears: gone until the slot changes; and
+/// the clients are told the attributes a worn item or `/data` changes. Before: the command did not
+/// find the modifier, and the clients were told at the next pairing only.
+#[test]
+fn equipment_modifiers_of_a_living_decoration() {
+    let (mut p, _dir) = new_world("m20-deco-modifiers");
+    for kind in ["armor_stand", "mannequin"] {
+        let one = format!("@e[type=minecraft:{kind},limit=1]");
+        let chest = |item: &str| format!("item replace entity {one} armor.chest with minecraft:{item}");
+        let armor = |op: &str| format!("attribute {one} minecraft:armor {op}");
+        result(&mut p, &format!("summon minecraft:{kind} 4.5 -60 4.5"));
+        ticks(&mut p, 2);
+        let id = id_of(&mut p, &one);
+        let plate = "minecraft:armor.chestplate";
+        let sent = told(&mut p, id, "minecraft:armor", |p| run(p, &chest("iron_chestplate")));
+        assert_eq!(sent, [(0.0, vec![plate.to_owned()])], "{kind}");
+        assert_eq!(result(&mut p, &armor("get")), 6);
+        let remove = armor(&format!("modifier remove {plate}"));
+        let sent = told(&mut p, id, "minecraft:armor", |p| run(p, &remove));
+        assert_eq!(sent, [(0.0, vec![])], "{kind}");
+        refused(&mut p, &remove, "commands.attribute.failed.no_modifier");
+        ticks(&mut p, 2);
+        assert_eq!(result(&mut p, &armor("get")), 0, "{kind}: removed as long as the slot does not change");
+        result(&mut p, &chest("air"));
+        result(&mut p, &chest("iron_chestplate"));
+        ticks(&mut p, 1);
+        assert_eq!(result(&mut p, &armor("get")), 0, "{kind}: the same stack at the tick that looks");
+        result(&mut p, &chest("air"));
+        ticks(&mut p, 1);
+        result(&mut p, &chest("iron_chestplate"));
+        ticks(&mut p, 1);
+        assert_eq!(result(&mut p, &armor("get")), 6, "{kind}: worn again");
+        // A stack changed in place gives it back too, and the clients know.
+        run(&mut p, &remove);
+        let sent = told(&mut p, id, "minecraft:armor", |p| {
+            run(p, &chest("iron_chestplate[damage=3]"));
+            ticks(p, 1);
+        });
+        assert_eq!(sent.last(), Some(&(0.0, vec![plate.to_owned()])), "{kind}: a damaged one");
+        let data = format!("data merge entity {one} {{attributes:[{{id:\"minecraft:scale\",base:2.0d}}]}}");
+        let sent = told(&mut p, id, "minecraft:scale", |p| run(p, &data));
+        assert_eq!(sent, [(2.0, vec![])], "{kind}: the clients keep its old size");
+    }
+}
+
+/// A chestplate put on an armor stand by hand changes its armor for the clients at once. Before:
+/// at the next pairing only.
+#[test]
+fn an_armor_stand_dressed_by_hand_tells_its_attributes() {
+    let (mut p, _dir) = new_world("m20-dressed-stand");
+    let [x, y, z] = p.s.pos;
+    result(&mut p, &format!("summon minecraft:armor_stand {} {y} {z}", x + 1.0));
+    let id = id_of(&mut p, "@e[type=minecraft:armor_stand,limit=1]");
+    let hand = 36 + p.s.held as usize;
+    p.s.slots[hand] = Some(stack("iron_chestplate", 1));
+    let sent = told(&mut p, id, "minecraft:armor", |p| assert!(p.s.deco_interact(id, 0, [0.0; 3], false)));
+    assert_eq!(sent, [(0.0, vec!["minecraft:armor.chestplate".to_owned()])]);
+}
+
+/// The player's speed holds the modifier of its sprint: told with any other change (a speed effect
+/// received while sprinting replaces every modifier the client has), removed by the command until
+/// the next sprint. Before: the client lost its sprint bonus with the first effect.
+#[test]
+fn the_sprint_is_part_of_the_players_speed() {
+    let (mut p, _dir) = new_world("m20-sprint");
+    let speed = |op: &str| format!("attribute @s minecraft:movement_speed {op}");
+    let start_sprint = |p: &mut Probe| {
+        let mut packet = Vec::new();
+        for v in [p.s.peer.ids().player_command, p.s.player_id, 1, 0] {
+            rc_proto::varint::write_varint(&mut packet, v);
+        }
+        assert!(p.s.life_packet(&packet), "command of the player ignored");
+    };
+    p.s.sync_attributes();
+    let me = p.s.player_id;
+    let sent = told(&mut p, me, "minecraft:movement_speed", |p| {
+        start_sprint(p);
+        ticks(p, 1);
+        p.s.add_effect(crate::effects::Inst::new("minecraft:speed", 600, 0));
+        ticks(p, 1);
+    });
+    let (sprint, effect) = ("minecraft:sprinting".to_owned(), "minecraft:effect.speed".to_owned());
+    let base = f64::from(0.1f32);
+    assert_eq!(sent, [(base, vec![sprint.clone()]), (base, vec![sprint.clone(), effect.clone()])]);
+    assert!(p.s.remove_effect("minecraft:speed"));
+    assert_eq!(result(&mut p, &speed("get 1000")), 130);
+    assert_eq!(result(&mut p, &speed("modifier value get minecraft:sprinting 10")), 3);
+    result(&mut p, &speed("modifier remove minecraft:sprinting"));
+    ticks(&mut p, 2);
+    assert_eq!(result(&mut p, &speed("get 1000")), 100, "removed until the next sprint");
+    start_sprint(&mut p);
+    assert_eq!(result(&mut p, &speed("get 1000")), 130);
+}
+
+/// A sprinting hit ends the sprint on the server: the player's client is told by the sprint flag of
+/// its own entity (its key starts the sprint again) along with its speed. Before: the flag never
+/// left, and the client would have run on at the walking speed.
+#[test]
+fn the_client_is_told_the_end_of_its_sprint() {
+    let (mut p, _dir) = new_world("m20-sprint-flag");
+    let me = p.s.player_id;
+    ticks(&mut p, 1);
+    let mut flags = Vec::new();
+    for sprinting in [true, false] {
+        let _ = p.take_events();
+        p.s.life.vit.sprinting = sprinting;
+        ticks(&mut p, 2);
+        let sent = p.take_events().into_iter().filter_map(|e| match e {
+            Event::Entity(rc_client::EntityEvent::Data { id, values }) if id == me => Some(values),
+            _ => None,
+        });
+        flags.extend(sent.flatten().filter(|v| v.0 == 0).map(|v| v.1));
+    }
+    assert_eq!(flags, [Meta::Byte(8), Meta::Byte(0)]);
+}
+
+/// A freezing player is slowed down in proportion while there is a block under its feet, like the
+/// mobs. Before: the powder snow never slowed the player that had left it.
+#[test]
+fn freezing_slows_the_player_down() {
+    let (mut p, _dir) = new_world("m20-freezing");
+    p.s.game_mode = 0;
+    let speed = "attribute @s minecraft:movement_speed get 100000";
+    let me = p.s.player_id;
+    p.s.sync_attributes();
+    p.s.life.vit.ticks_frozen = 142;
+    let sent = told(&mut p, me, "minecraft:movement_speed", |p| ticks(p, 1));
+    assert_eq!(sent, [(f64::from(0.1f32), vec!["minecraft:powder_snow".to_owned()])]);
+    assert_eq!(result(&mut p, speed), 5000, "frozen: 0.1 - 0.05");
+    p.s.life.vit.ticks_frozen = 72;
+    ticks(&mut p, 1);
+    assert_eq!(result(&mut p, speed), 7500, "half frozen");
+    p.s.pos[1] += 10.0;
+    p.s.life.vit.ticks_frozen = 72;
+    ticks(&mut p, 1);
+    assert_eq!(result(&mut p, speed), 10000, "above the air");
+    p.s.pos[1] -= 10.0;
+    p.s.life.vit.ticks_frozen = 1;
+    ticks(&mut p, 1);
+    assert_eq!(result(&mut p, speed), 10000, "thawed");
+    // A spectator thaws too, instead of keeping its frost until it leaves the mode.
+    p.s.life.vit.ticks_frozen = 4;
+    p.s.game_mode = 3;
+    ticks(&mut p, 2);
+    assert_eq!((p.s.life.vit.ticks_frozen, result(&mut p, speed)), (0, 10000), "spectator");
+}
+
+/// Back from death: the attributes keep their base, lose the modifiers a command gave them, the
+/// health is the maximum they leave, and the new entity does not sprint. Before: the modifiers
+/// stayed and the health was always 20.
+#[test]
+fn death_takes_the_modifiers_of_the_attributes() {
+    let (mut p, _dir) = new_world("m20-respawn");
+    let health = |op: &str| format!("attribute @s minecraft:max_health {op}");
+    result(&mut p, &health("base set 30"));
+    result(&mut p, &health("modifier add t:a 8 add_value"));
+    assert_eq!(result(&mut p, &health("get")), 38);
+    p.s.life.vit.sprinting = true;
+    p.s.life.vit.dead = true;
+    p.s.life.vit.health = 0.0;
+    p.s.perform_respawn();
+    assert_eq!((p.s.life.vit.health, p.s.life.vit.sprinting), (30.0, false));
+    assert_eq!(result(&mut p, &health("get")), 30);
+    refused(&mut p, &health("modifier remove t:a"), "commands.attribute.failed.no_modifier");
+}
+
 // ---- enchant ----------------------------------------------------------------------------------
 
 /// `/enchant` reaches another player's hand, not the host's.

@@ -904,9 +904,13 @@ impl Server {
         })
     }
 
-    /// Shared flags of the player entity (fire, sneaking, invisible, glowing).
+    /// Shared flags of the player entity (fire, sneaking, sprint, invisible, glowing).
     pub(crate) fn send_shared_flags(&mut self, burning: bool) {
         let mut flags = i8::from(burning) | if self.sneaking { 2 } else { 0 };
+        // The client reads it too: a sprinting hit ends the sprint on this side only.
+        if self.life.vit.sprinting {
+            flags |= 8;
+        }
         // A spectator is invisible whatever its effects, like the game: other spectators see it
         // translucent.
         if self.game_mode == 3 || self.life.fx.has("minecraft:invisibility") {

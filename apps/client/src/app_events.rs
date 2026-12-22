@@ -116,10 +116,8 @@ impl App {
                 // New player: no effect until the server sends some back.
                 self.player.effects = Default::default();
                 // New player: player-specific states reset to zero except retention of the entity
-                // data (flag 2).
-                if keep & 2 == 0 {
-                    self.player.reset_entity_state();
-                }
+                // data (flag 2), attribute modifiers dropped except their retention (flag 1).
+                self.player.respawn(keep);
                 self.entities.clear();
                 self.reset_riding_world();
                 self.entities.respawn_me(keep & 2 != 0, self.player.pos, self.yaw);

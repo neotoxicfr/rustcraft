@@ -349,6 +349,9 @@ pub struct Attrs {
     /// Registered attributes that the simulation does not model (scale, sturdiness…): read back
     /// and rewritten as they are.
     pub extra: Vec<Nbt>,
+    /// Modifiers of the worn equipment on those attributes. Boxed: almost no mob has any and every
+    /// mob pays for the field.
+    pub(crate) worn: Option<Box<crate::attrs::WornOnKept>>,
 }
 
 /// `waypoint_transmit_range` of a mob that never had one: base 0, registry bounds.
@@ -897,6 +900,7 @@ impl Mob {
             oxygen: None,
             waypoint_transmit: None,
             extra: Vec::new(),
+            worn: None,
         };
         let follow = i.follow;
         let mut m = Mob {
@@ -2100,6 +2104,12 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
         mix(h, e.get("id").and_then(Nbt::as_str).map_or(0, |s| s.len() as u64));
     }
     mix(h, a.extra.len() as u64);
+    for w in a.worn.iter().flat_map(|w| w.iter()) {
+        for b in w.attr.bytes().chain(w.id.bytes()) {
+            mix(h, u64::from(b));
+        }
+        mix(h, w.amount.to_bits() ^ w.op as u64);
+    }
     out
 }
 

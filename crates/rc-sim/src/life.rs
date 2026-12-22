@@ -434,7 +434,10 @@ impl Server {
             let data = read_varint(r).unwrap_or(0);
             match action {
                 Ok(0) => self.wake_up(),
-                Ok(1) => self.life.vit.sprinting = true,
+                Ok(1) => {
+                    self.life.vit.sprinting = true;
+                    self.life.attrs.sprint_started();
+                }
                 Ok(2) => self.life.vit.sprinting = false,
                 Ok(6) => self.start_fall_flying(),    // S8: elytra
                 Ok(a) => self.mount_command(a, data), // F04: mount jump, inventory

@@ -406,6 +406,11 @@ impl Server {
                     self.display_resolve_text(i, at, o.get("text").cloned());
                     new = self.other(i).cloned().unwrap_or(new);
                 }
+                if let Some(o) = &old
+                    && crate::decoration::tracked_position(o).is_some()
+                {
+                    self.tell_deco_attributes_changed(i, o);
+                }
                 // The game's reading sets the position: a new `Pos` files it under its new chunk.
                 // After the text resolution, so that an entity entering the view is announced
                 // with the resolved text, as the game reads the whole compound before showing it.

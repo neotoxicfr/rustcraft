@@ -204,12 +204,15 @@ impl crate::App {
     }
 }
 
-/// Flags of the local player's entity received from the server: gliding (index 0, bit 0x80) and
-/// spin attack (index 8, bit 4).
+/// Flags of the local player's entity received from the server: sprint (index 0, bit 8: the server
+/// ends it on a sprinting hit), gliding (bit 0x80) and spin attack (index 8, bit 4).
 pub(crate) fn local_flags(values: &[(u8, Meta)], player: &mut rc_physics::Player) {
     for (i, v) in values {
         match (i, v) {
-            (0, Meta::Byte(b)) => player.fall_flying = *b as u8 & 0x80 != 0,
+            (0, Meta::Byte(b)) => {
+                player.sprinting = *b & 8 != 0;
+                player.fall_flying = *b as u8 & 0x80 != 0;
+            }
             (8, Meta::Byte(b)) => player.spin_attack = *b & 4 != 0,
             _ => {}
         }
@@ -224,6 +227,18 @@ mod kind_tests {
 
     fn data() -> rc_data::VersionData {
         rc_testdata::version_data().expect("version data missing (extraction)")
+    }
+
+    /// The shared flags of the player's own entity end its sprint and its gliding. Before: the
+    /// sprint bit was not read, and a sprinting hit left the client running.
+    #[test]
+    fn own_flags_carry_the_sprint_and_the_gliding() {
+        let mut p = rc_physics::Player::new([0.0; 3], 0.0, 0.0);
+        let mut read = |b: i8| {
+            local_flags(&[(0, Meta::Byte(b))], &mut p);
+            (p.sprinting, p.fall_flying)
+        };
+        assert_eq!([read(8), read(0), read(i8::MIN), read(2)], [(true, false), (false, false), (false, true), (false, false)]);
     }
 
     /// Push rule of every type of the 26.3 registry: facts and names agree.
