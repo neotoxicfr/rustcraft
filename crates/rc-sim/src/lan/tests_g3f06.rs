@@ -54,6 +54,67 @@ fn has(packets: &[Vec<u8>], needle: &[u8]) -> bool {
     packets.iter().any(|p| p.windows(needle.len()).any(|w| w == needle))
 }
 
+/// `execute as <guest>` typed by the host: the tests are laid around the guest (the executing
+/// player), not around the source, still where the host is. The reports go to the host, those about
+/// the player's place read the guest's, and a run goes by the guest's last place once it left.
+#[test]
+fn tests_run_as_a_guest_are_laid_around_the_guest() {
+    const OVERWORLD: &str = "minecraft:overworld";
+    const COORDINATES: [&str; 2] = ["test.player.coordinates", "test.run.coordinates"];
+    let mut t = open("gtas");
+    t.s.level.allow_commands = true;
+    t.s.cmd.op = 4;
+    publish(&mut t, true);
+    let _g = join(&mut t, "Guest", 2);
+    let host = t.s.pos;
+    let place_guest = |t: &mut super::tests_g3f05::T, pos: [f64; 3], world: &str| {
+        let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+        c.pos = pos;
+        world.clone_into(&mut c.client_world);
+    };
+    let run = |t: &mut super::tests_g3f05::T, c: &str| {
+        let _ = drain(t);
+        let src = t.s.player_source();
+        assert!(t.s.perform(src, c).0, "refused: {c}");
+    };
+    // Text of the reports about places the host received.
+    let places = |events: &[Event]| -> Vec<String> {
+        events.iter().map(|e| format!("{e:?}")).filter(|e| COORDINATES.iter().any(|k| e.contains(k))).collect()
+    };
+    let laid = |t: &super::tests_g3f05::T, x: i32, z: i32| (-64..320).any(|y| t.s.ti_data([x, y, z]).is_some());
+
+    place_guest(&mut t, [100.5, 200.0, 40.5], OVERWORLD);
+    run(&mut t, "execute as Guest run test create gt:made 2 2 2");
+    assert!(laid(&t, 100, 43), "three blocks south of the guest");
+    assert!(!laid(&t, host[0].floor() as i32, host[2].floor() as i32 + 3), "around the host");
+
+    // A run started as the guest, who leaves before its end from the tests' own world: the host is
+    // told the summary, and no place to go back to.
+    place_guest(&mut t, [3.5, host[1], 2.5], OVERWORLD);
+    run(&mut t, "execute as Guest run test run always_pass");
+    assert!(laid(&t, 3, 5), "run laid around the guest");
+    t.s.lan_leave(0);
+    let mut told = drain(&t);
+    for _ in 0..8 {
+        t.s.game_tick();
+        t.s.tick += 1;
+    }
+    told.extend(drain(&t));
+    assert!(told.iter().any(|e| format!("{e:?}").contains("commands.test.summary")), "the host has the summary");
+    assert_eq!(places(&told), Vec::<String>::new());
+
+    // The guest is back, in another world than the tests: the host is told the guest's place.
+    let _g = join(&mut t, "Guest", 2);
+    place_guest(&mut t, [-20.5, 70.0, 9.5], crate::dims::NETHER);
+    run(&mut t, "execute as Guest run test locate always_pass");
+    let told = places(&drain(&t));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("/execute in minecraft:the_nether run tp @s -21 70 9 "), "{}", told[0]);
+    // The host stands in the tests' world, wherever its command runs.
+    run(&mut t, "execute in minecraft:the_nether run test locate always_pass");
+    assert_eq!(places(&drain(&t)), Vec::<String>::new());
+}
+
 /// A guest who started a test run leaves before its summary: seats move, but the reports never
 /// reach the guest now in their seat; the summary is lost for the one who left, and its relay
 /// still reaches the host (the game's player object stays the source).

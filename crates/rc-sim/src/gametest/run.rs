@@ -19,7 +19,7 @@ use super::{Data, EnvDef, EnvRef, Kind, TestDef, Weather};
 use crate::blocks::{Kind as BKind, P, flag};
 use crate::commands::Src;
 use crate::commands::ents::E;
-use crate::commands::src::KeptSource;
+use crate::commands::src::{ExecutingPlayer, KeptSource};
 use crate::commands::text::{GOLD, GREEN, RED, YELLOW, brackets, colored, hover_text, lit, suggest_click};
 use crate::server::Server;
 use crate::tr;
@@ -1344,8 +1344,9 @@ impl Server {
             if failed_optional > 0 {
                 sv.tell_source(s, tr!("commands.test.summary.optional_failed", failed_optional));
             }
-            sv.output_player_coordinates(s, &dims);
-            sv.output_test_coordinates(s, &dims);
+            let mut rs = src.clone();
+            sv.output_player_coordinates(s, &mut rs, &dims);
+            sv.output_test_coordinates(s, &mut rs, &dims);
         });
     }
 
@@ -1425,14 +1426,10 @@ impl Server {
     /// command: `execute as @p` from a command block included; their last known position once
     /// they left), otherwise of the source; the surface of its column in `dim`.
     fn player_and_surface(&mut self, rs: &mut RunSource, dim: &str) -> (P, i32) {
-        let pos = if rs.src.entity == Some(E::Player) {
-            if let Some(seat) = rs.player.and_then(|u| self.seat_of_uuid(u)) {
-                rs.last = self.as_player(seat, |sv| sv.pos);
-            }
-            rs.last
-        } else {
-            rs.src.pos
-        };
+        if let Some(now) = rs.executor.as_ref().and_then(|x| self.executing_player(x.uuid)) {
+            rs.executor = Some(now);
+        }
+        let pos = rs.executor.as_ref().map_or(rs.src.pos, |x| x.pos);
         let p = pos.map(|v| v.floor() as i32);
         let y = self.in_dimension(dim, |sv| {
             sv.load_now(&[(p[0] >> 4, p[2] >> 4)]);
@@ -1441,10 +1438,13 @@ impl Server {
         (p, y)
     }
 
-    /// A player of the run left: their last position is kept for the grid.
+    /// A player leaves (their seat still holds their state): the run they execute keeps their last
+    /// place, `pos` in their world, for the grid and the reports.
     pub(crate) fn tests_player_left(&mut self, uuid: u128, pos: [f64; 3]) {
-        if let Some(rs) = self.cmd.tests.runner.as_mut().map(|r| &mut r.source).filter(|s| s.player == Some(uuid)) {
-            rs.last = pos;
+        let left = self.executing_player(uuid);
+        let executor = self.cmd.tests.runner.as_mut().and_then(|r| r.source.executor.as_mut());
+        if let (Some(x), Some(left)) = (executor.filter(|x| x.uuid == uuid), left) {
+            *x = ExecutingPlayer { pos, ..left };
         }
     }
 
@@ -1581,12 +1581,10 @@ impl Server {
 
     // ---------- Coordinates of the summary ----------
 
-    /// The player's own world counts as the tests' world only when it is the overworld and the
-    /// only one of the run.
-    fn player_in_test_dimension(&self, src: &Src, dims: &[String]) -> bool {
-        src.entity == Some(E::Player)
-            && dims.len() <= 1
-            && dims.contains(&src.dim)
+    /// The executing player's own world counts as the tests' world only when it is the overworld
+    /// and the only one of the run.
+    fn player_in_test_dimension(rs: &RunSource, dims: &[String]) -> bool {
+        rs.executor.as_ref().is_some_and(|x| dims.len() <= 1 && dims.contains(&x.world))
             && dims.iter().any(|d| d == "minecraft:overworld")
     }
 
@@ -1598,26 +1596,23 @@ impl Server {
         c
     }
 
-    pub(crate) fn output_player_coordinates(&mut self, s: &Src, dims: &[String]) {
-        let mut rs = self.keep_source(s);
-        let (p, _) = self.player_and_surface(&mut rs, &s.dim.clone());
-        if self.player_in_test_dimension(s, dims) || s.entity != Some(E::Player) {
-            return;
-        }
-        let dim = self.dim.name.clone();
+    /// Place of the player executing `rs`, to its source `s`.
+    pub(crate) fn output_player_coordinates(&mut self, s: &Src, rs: &mut RunSource, dims: &[String]) {
+        let (p, _) = self.player_and_surface(rs, &s.dim);
+        let Some(player) = rs.executor.as_ref().filter(|_| !Self::player_in_test_dimension(rs, dims)) else { return };
+        let dim = &player.world;
         let path = dim.split_once(':').map_or(dim.as_str(), |x| x.1).to_owned();
-        let (yaw, pitch) = (self.yaw.floor() as i32, self.pitch.floor() as i32);
+        let [yaw, pitch] = player.rot.map(|a| a.floor() as i32);
         let cmd = format!("/execute in {dim} run tp @s {} {} {} {yaw} {pitch}", p[0], p[1], p[2]);
         let c = self.coordinates_click(tr!("test.player.coordinates", p[0], p[1], p[2], path), GOLD, cmd);
         self.ok_quiet(s, c);
     }
 
-    fn output_test_coordinates(&mut self, s: &Src, dims: &[String]) {
-        let mut rs = self.keep_source(s);
+    fn output_test_coordinates(&mut self, s: &Src, rs: &mut RunSource, dims: &[String]) {
         for d in dims {
-            let (p, y) = self.player_and_surface(&mut rs, d);
-            let _ = self.player_and_surface(&mut rs, &s.dim.clone());
-            if self.player_in_test_dimension(s, dims) {
+            let (p, y) = self.player_and_surface(rs, d);
+            let _ = self.player_and_surface(rs, &s.dim);
+            if Self::player_in_test_dimension(rs, dims) {
                 return;
             }
             let path = d.split_once(':').map_or(d.as_str(), |x| x.1).to_owned();

@@ -295,8 +295,8 @@ These options only take effect on the server; the client only checks the syntax,
 
 - `command_suggestion` (sent): VarInt transaction identifier, String(32500) = the input **truncated at the cursor**, `/` included (verified: the suggestion context is built on the truncated input).
 - Identifier: client counter initialised to −1, **pre-incremented** on each request; a new request cancels the previous one (its answer will be ignored); an accepted answer resets the counter to −1 (the next request therefore starts again at 0).
-- `command_suggestions` (received): VarInt identifier, VarInt start, VarInt length (range in the sent string, `/` included), VarInt n, n × (String text, Optional(Component) tooltip). Accepted only if the identifier is the pending one.
-- Server: handles at most one request per tick (the most recent); 1000 suggestions at most; if the player does not have command-block rights, a request of more than **256** characters is silently ignored (no kick), otherwise the limit is 32500.
+- `command_suggestions` (received): VarInt identifier, VarInt start, VarInt length (range in the sent string, `/` included, in UTF-16 units), VarInt n, n × (String text, Optional(Component) tooltip). Accepted only if the identifier is the pending one.
+- Server: handles at most one request per tick (the most recent); 1000 suggestions at most; if the player does not have command-block rights, a request of more than **256** UTF-16 units is silently ignored (no kick), otherwise the limit is 32500.
 
 ### 3.3 Built-in suggestions per type (computed by the client)
 
