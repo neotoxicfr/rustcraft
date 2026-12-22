@@ -147,27 +147,28 @@ pub(crate) struct Layouts<'a> {
     step: Schema,
     before: Schema,
     pending: &'a [Kind],
+    converted: Option<Kind>,
 }
 
 impl<'a> Layouts<'a> {
     /// Every kind in the same map.
     pub(crate) fn of(schema: Schema) -> Layouts<'static> {
-        Layouts { step: schema, before: schema, pending: &[] }
+        Layouts { step: schema, before: schema, pending: &[], converted: None }
     }
 
     /// Within the step of version key `key`, while the `pending` kinds have not changed yet.
     pub(crate) fn within(key: i32, pending: &'a [Kind]) -> Layouts<'a> {
-        Layouts { step: Schema(key), before: Schema(key - 1), pending }
+        Layouts { step: Schema(key), before: Schema(key - 1), pending, converted: None }
     }
 
-    /// The map of the step itself.
-    pub(crate) fn step(self) -> Schema {
-        self.step
+    /// What a value holds while a rule on data of `kind` changes it: those are converted already.
+    pub(crate) fn once_converted(self, kind: Kind) -> Layouts<'a> {
+        Layouts { converted: Some(kind), ..self }
     }
 
     /// The map data of `kind` are in.
     pub(crate) fn schema(self, kind: Kind) -> Schema {
-        if self.pending.contains(&kind) { self.before } else { self.step }
+        if self.pending.contains(&kind) && self.converted != Some(kind) { self.before } else { self.step }
     }
 }
 

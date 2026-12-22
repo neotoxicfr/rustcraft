@@ -142,6 +142,11 @@ Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules a
   completed below zero), so it must be given before `OLDEST_CONVERTIBLE` goes below that.
 - The game draws at random the profession of a zombie villager from before 1.10 that has none (502).
   Here it comes from the entity's identifier and place, so that a file converted twice gives the same.
+- At 2967, two dimensions of a world that fall in the same place of the game's hash table come in an
+  order that changes from one run of the game to the next. It only shows when one of them does not
+  read: the one that comes after it is lost, or not. Here the order is always the same.
+- A text nested in itself some 250 times (a sign of before 1.9) overflows the game's stack, and the
+  chunk is lost; here it is converted.
 - A converted chunk is written back at the next save even when nothing else changes in it (the
   game keeps the old version on the disk until something does); the data read are the same.
 

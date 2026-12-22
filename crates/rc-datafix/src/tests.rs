@@ -262,7 +262,7 @@ fn a_list_reads_whole_or_not_at_all() {
     assert_eq!(player.get("Inventory"), None);
     assert_eq!(walk::unread(&player, "Inventory"), Some(&nbt(r#"[{id: "stick"}, 5]"#)));
     assert_eq!(player.get("EnderItems"), Some(&nbt(r#"[{id: "minecraft:stick"}]"#)));
-    assert!(walk::write_out(Kind::Player, &mut player, &[], at(4950)));
+    assert!(walk::write_out(Kind::Player, &mut player, &[], at(4950), at(4950)));
     assert_eq!(player.get("Inventory"), Some(&nbt(r#"[{id: "stick"}, 5]"#)));
 }
 
@@ -319,7 +319,7 @@ fn criteria_are_taken_apart_and_joined() {
 fn a_part_is_read_again_alone() {
     let saved = r#"{id: 5, components: {"minecraft:container": 5, "minecraft:bundle_contents": 5}}"#;
     let mut stack = read(Kind::ItemStack, 4950, saved);
-    assert!(walk::write_out(Kind::ItemStack, &mut stack, &["components"], at(4950)));
+    assert!(walk::write_out(Kind::ItemStack, &mut stack, &["components"], at(4950), at(4950)));
     let components = crate::ranges::field_mut(&mut stack, "components").expect("a compound");
     crate::ranges::set(components, "minecraft:container", nbt("[]"));
     assert!(walk::read_again(Kind::ItemStack, &mut stack, &["components"], at(4950)));
@@ -358,7 +358,7 @@ fn an_identifier_that_left_the_map_cannot_be_written() {
     let block_entities = crate::ranges::list_mut(&mut chunk, "block_entities").expect("a list");
     block_entities.push(nbt(r#"{id: "minecraft:gone"}"#));
     assert!(!walk::writes(Kind::Chunk, &chunk, at(4950)));
-    assert!(!walk::write_out(Kind::Chunk, &mut chunk, &[], at(4950)));
+    assert!(!walk::write_out(Kind::Chunk, &mut chunk, &[], at(4950), at(4950)));
 }
 
 /// An entity shares its compound with the list of its passengers: written out and read again, it
@@ -368,7 +368,7 @@ fn an_entity_is_read_again_without_its_passengers() {
     let saved = r#"{id: "minecraft:pig", CustomName: 5, Passengers: [{id: "othermod:x"}],
         equipment: {head: {id: "stick"}, body: 5}}"#;
     let mut pig = read(Kind::EntityTree, 4950, saved);
-    assert!(walk::write_out(Kind::Entity, &mut pig, &[], at(4950)));
+    assert!(walk::write_out(Kind::Entity, &mut pig, &[], at(4950), at(4950)));
     assert_eq!(pig.get("CustomName"), Some(&Nbt::Int(5)));
     assert_eq!(pig.get("equipment").and_then(|worn| worn.get("body")), Some(&Nbt::Int(5)));
     assert_eq!((pig.get("Passengers"), walk::unread(&pig, "Passengers").is_some()), (None, true));
@@ -376,7 +376,7 @@ fn an_entity_is_read_again_without_its_passengers() {
     let saved = r#"{id: "minecraft:pig", Passengers: [{id: "minecraft:cow", CustomName: 5}]}"#;
     let mut pig = read(Kind::EntityTree, 4950, saved);
     let before = pig.clone();
-    assert!(walk::write_out(Kind::Entity, &mut pig, &[], at(4950)));
+    assert!(walk::write_out(Kind::Entity, &mut pig, &[], at(4950), at(4950)));
     assert!(walk::read_again(Kind::Entity, &mut pig, &[], at(4950)));
     assert_eq!(pig, before);
 }
@@ -409,7 +409,7 @@ fn dimensions_after_an_unreadable_one_are_lost() {
     };
     let mut settings = read(Kind::WorldGenSettings, 4950, saved);
     let path = &["dimensions"];
-    assert!(walk::write_out(Kind::WorldGenSettings, &mut settings, path, at(4950)));
+    assert!(walk::write_out(Kind::WorldGenSettings, &mut settings, path, at(4950), at(4950)));
     assert_eq!(names(&settings), ["minecraft:the_nether", "minecraft:overworld"], "the end was walked last");
     assert!(walk::read_again(Kind::WorldGenSettings, &mut settings, path, at(4950)));
     walk::restore(&mut settings);

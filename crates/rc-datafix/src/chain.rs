@@ -142,6 +142,8 @@ pub(crate) struct Step<'a> {
     pub(crate) generator: Option<&'a str>,
     /// The map the data are in until the rule has run, then once it has.
     now: Layouts<'a>,
+    /// The map of what a value holds when the rule changes it.
+    inside: Layouts<'a>,
     after: Layouts<'a>,
 }
 
@@ -151,7 +153,11 @@ impl Step<'_> {
     /// the outermost one (`&[]`: the whole of it); nothing happens when it is not there. `Err` when
     /// it holds an identifier the map no longer knows.
     pub(crate) fn write_out(&self, kind: Kind, holder: &mut Nbt, path: &[&str]) -> Fixed {
-        if walk::write_out(kind, holder, path, self.now) { Ok(()) } else { Err("an identifier unknown by now") }
+        if walk::write_out(kind, holder, path, self.now, self.inside) {
+            Ok(())
+        } else {
+            Err("an identifier unknown by now")
+        }
     }
 
     /// Reads that part again: what does not read is put aside. `Err` when nothing reads.
@@ -205,7 +211,8 @@ pub(crate) fn apply_with(
             let now = Layouts::within(rule.key(), pending);
             pending = &pending[rule.layouts.len()..];
             let after = Layouts::within(rule.key(), pending);
-            let step = Step { dimension: context.dimension, generator: context.generator, now, after };
+            let inside = now.once_converted(rule.target);
+            let step = Step { dimension: context.dimension, generator: context.generator, now, inside, after };
             ready.push((rule, step, map::can_hold(kind, rule.target, now)));
         }
     }

@@ -287,10 +287,7 @@ impl<'a> Place<'a> {
             Node::All(parts) => parts.iter().all(|part| self.to(*part).writes(value)),
             Node::Choice { key, namespaced, cases, plain } => {
                 let Some(id) = value.get(key).and_then(Nbt::as_str) else { return false };
-                // While a rule runs, the nested values it has changed are in the step's map.
-                let case = map::choice(id, namespaced, cases, plain, self.schema)
-                    .or_else(|| map::choice(id, namespaced, cases, plain, self.layouts.step()));
-                case.is_some_and(|case| self.to(case).writes(value))
+                map::choice(id, namespaced, cases, plain, self.schema).is_some_and(|case| self.to(case).writes(value))
             }
             Node::Namespaced | Node::Number | Node::Text | Node::Plain => true,
         }
@@ -392,11 +389,18 @@ pub(crate) fn writes(kind: Kind, value: &Nbt, layouts: Layouts<'_>) -> bool {
 /// Gives every field put aside in the part of `holder` (of `kind`) at `path` its name back, as
 /// when the game writes a value before a rule changes it and reads it again. A field of the same
 /// name set since wins. The entries given back come first, like in the game. `false` when the game
-/// cannot write it; nothing happens when it is not there.
-pub(crate) fn write_out(kind: Kind, holder: &mut Nbt, path: &[&str], layouts: Layouts<'_>) -> bool {
+/// cannot write it; nothing happens when it is not there. `inside`: the map of what it holds.
+pub(crate) fn write_out(
+    kind: Kind,
+    holder: &mut Nbt,
+    path: &[&str],
+    layouts: Layouts<'_>,
+    inside: Layouts<'_>,
+) -> bool {
     let Some((place, part)) = Place::of(kind, layouts).part(holder, path) else { return true };
-    let writes = place.writes(part);
     let only = if let Node::Of(kind) = place.node { Some(kind) } else { None };
+    let outermost = only.map_or(place, |kind| place.shape_of(kind));
+    let writes = Place { layouts: inside, ..outermost }.writes(part);
     give_back(part, only, false);
     writes
 }

@@ -433,7 +433,7 @@ fn check(input: &Path) -> Result<Option<String>, ()> {
 }
 
 /// How many cases there are at least: fewer read would mean that some were not looked at.
-const CASES: usize = 1254;
+const CASES: usize = 1255;
 
 /// Every case of `tests/oracle/<step>/` converts as the game converts it. `RUSTCRAFT_DATAFIX_CASES`:
 /// another folder to compare instead, of cases that stay out of the repository.

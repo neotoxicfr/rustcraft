@@ -92,6 +92,9 @@ From the root of the repository, with the official game 26.3 installed:
 python -I tools/extractor/datafix_oracle/oracle.py cases crates/rc-datafix/tests/oracle/<step>
 ```
 
+Cases to look at without adding them here go in another folder: give it to the tool, then to the test
+(`RUSTCRAFT_DATAFIX_CASES=<folder> cargo test -p rc-datafix files_convert_like_the_games`).
+
 One start of Java converts every `*.in.snbt` of the folder and of its subfolders and rewrites every
 `*.out.snbt`. An output that changes for an input that did not is a mistake in the tool or another
 version of the game: do not commit it.
