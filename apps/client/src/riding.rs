@@ -10,6 +10,7 @@ use hashbrown::HashMap;
 
 use rc_client::link::Move;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
+use rc_physics::{FallRule, World as _};
 use rc_proto_v777::entity::Meta;
 
 use crate::App;
@@ -149,6 +150,9 @@ fn default_attrs(kind: &str) -> rc_physics::mounts::Attrs {
         _ => (a.movement_speed, a.jump_strength, a.step_height),
     };
     (a.movement_speed, a.jump_strength, a.step_height) = (speed, jump, step);
+    if is_equine(kind) {
+        (a.safe_fall_distance, a.fall_damage_multiplier) = (6.0, 0.5);
+    }
     a
 }
 
@@ -643,6 +647,18 @@ impl App {
         let out = m.tick(&pilot, &world, &self.phys);
         if let Some((l, r)) = out.paddles {
             let _ = self.session.link.send_paddle_boat(l, r);
+        }
+        // The piloted mount landed: what its fall does to its rider sounds from this client, the
+        // server leaving that player out.
+        if let Some((block, fall)) = m.landed_on.take()
+            && let Some(a) = self.audio.get()
+        {
+            let state = world.state(block[0], block[1], block[2]).unwrap_or(0);
+            if let FallRule::Damage(dist, mult, _) = self.phys.fall_rule(state, fall, false)
+                && m.passes_fall(dist, mult)
+            {
+                self.world_sounds.rider_falls(a, &self.data, &world, &self.player, dist, mult);
+            }
         }
         // Block under the piloted vehicle: its step effect runs on this client too.
         if let Some(under) = out.stepped_on {

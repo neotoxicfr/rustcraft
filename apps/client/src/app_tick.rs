@@ -427,8 +427,11 @@ impl App {
             let moved = std::array::from_fn(|i| self.player.pos[i] - self.prev_pos[i]);
             self.world_sounds.steps(a, &self.data, &self.phys, &world, &self.player, moved);
             self.world_sounds.tick_elytra(a, &self.player);
-            let landed = sig.landed_on.map(|(q, fall)| (world.state(q[0], q[1], q[2]).unwrap_or(0), fall));
-            self.world_sounds.landing_and_slides(a, &self.phys, landed, sig.honey_slides, self.player.pos);
+            if let Some((q, fall)) = sig.landed_on {
+                let landed = (world.state(q[0], q[1], q[2]).unwrap_or(0), fall);
+                self.world_sounds.landing(a, (&self.data, &self.phys), &world, &self.player, landed, input.shift);
+            }
+            self.world_sounds.slides(a, sig.honey_slides, self.player.pos);
         }
         // Block walked on without sneaking: its step effect runs on this client too.
         if let Some(under) = sig.stepped_on {
