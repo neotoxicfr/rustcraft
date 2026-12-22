@@ -439,7 +439,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // A2-W1: +16, the boxed locator bar range (absent on almost every mob) and the padding
         // to the mob's 16-byte alignment. L18-P2-10: +16, the anger reference moved from the golem
         // state (same bytes) and two flags more (sit order, visual fire), padded to the alignment.
-        ("Mob", size_of::<Mob>(), 7008),
+        // AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`), which leaves
+        // room for the boxed profile of a fox's feeder.
+        ("Mob", size_of::<Mob>(), 6960),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1632),
@@ -457,7 +459,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("aquatic::Aqua", size_of::<super::aquatic::Aqua>(), 36),
         ("sealife::Aqua", size_of::<super::sealife::Aqua>(), 176),
         ("brainy::Bm", size_of::<super::brainy::Bm>(), 168),
-        ("wild::Wild", size_of::<super::wild::Wild>(), 304),
+        ("wild::Wild", size_of::<super::wild::Wild>(), 256),
         ("nether::Neth", size_of::<super::nether::Neth>(), 32),
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
         ("recent::Rec", size_of::<super::recent::Rec>(), 432),

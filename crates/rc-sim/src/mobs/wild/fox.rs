@@ -46,6 +46,21 @@ pub fn trusts_player(s: &Server, m: &Mob) -> bool {
     trusts(m, s.uuid)
 }
 
+/// The player who fed fox `m` for breeding, when still in the game (whatever their world).
+fn feeder(s: &Server, m: &Mob) -> Option<u128> {
+    m.wild.fed_by.as_deref().copied().filter(|&u| m.love_cause && s.seat_of_uuid(u).is_some())
+}
+
+/// A newborn trusts the player who fed its first parent, then the one who fed the other when it
+/// is someone else.
+pub fn trust_the_feeders(s: &Server, baby: &mut Mob, parent: &Mob, partner: &Mob) {
+    for player in [feeder(s, parent), feeder(s, partner)].into_iter().flatten() {
+        if !trusts(baby, player) {
+            add_trusted(baby, player);
+        }
+    }
+}
+
 /// Neither asleep, nor sitting, nor face-planted.
 pub fn can_move(m: &Mob) -> bool {
     !flag(m, SLEEPING) && !flag(m, SITTING) && !flag(m, FACEPLANTED)
@@ -449,24 +464,25 @@ fn alertable_mob(o: &Mob) -> bool {
 }
 
 /// `alertable`: worrying living being at ±12/±6/±12 (sight ignored, visibility counted).
-pub fn alertable(s: &Server, m: &mut Mob) -> bool {
+pub fn alertable(s: &mut Server, m: &mut Mob) -> bool {
     let b = m.bbox();
     let area = rc_physics::Aabb {
         min: [b.min[0] - 12.0, b.min[1] - 6.0, b.min[2] - 12.0],
         max: [b.max[0] + 12.0, b.max[1] + 6.0, b.max[2] + 12.0],
     };
-    // Player: neither spectator nor creative, no trust, neither asleep nor crouching.
-    if s.player_aabb().intersects(&area)
-        && s.game_mode != 1
-        && s.game_mode != 3
-        && !trusts_player(s, m)
-        && !s.sneaking
-        && s.life.vit.sleeping.is_none()
-        && s.targeting_ok(m, Ent::Player, true, 12.0, false, true)
-    {
-        return true;
-    }
-    alertable_mob_near(s, m, &area, super::super::index::one_pass_scans())
+    // Any player of the world: neither spectator nor creative, no trust, neither asleep nor
+    // crouching. Each is installed for the test only: a worried fox does not deal with them.
+    let installed = s.installed_seat();
+    let worried = s.seats_of_players_touching(&area).into_iter().any(|seat| {
+        s.install_player_for_mob(m, seat);
+        s.game_mode != 1
+            && !trusts_player(s, m)
+            && !s.sneaking
+            && s.life.vit.sleeping.is_none()
+            && s.targeting_ok(m, Ent::Player, true, 12.0, false, true)
+    });
+    s.install_player_for_mob(m, installed);
+    worried || alertable_mob_near(s, m, &area, super::super::index::one_pass_scans())
 }
 
 /// A worrying mob in `area` that the fox may target (list order, first one seen wins).

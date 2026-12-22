@@ -117,6 +117,9 @@ pub struct Wild {
     pub angry_at: Option<u128>,
     // Fox.
     pub trusted: [Option<u128>; 2],
+    /// Profile of the player who last fed it for breeding, meaningful while `love_cause` is set
+    /// (boxed: few mobs have one).
+    pub fed_by: Option<Box<u128>>,
     pub since_eaten: i32,
     pub crouch: f32,
     // Panda.
@@ -133,8 +136,8 @@ pub struct Wild {
     /// pending, player found or not.
     pub look_set: bool,
     pub look_at_player: bool,
-    /// Item in hand already announced to the client.
-    pub sent_main: Option<crate::player::Stack>,
+    /// Item in hand already announced to the client (boxed: few mobs hold one).
+    pub sent_main: Option<Box<crate::player::Stack>>,
 }
 
 impl Wild {
@@ -523,18 +526,15 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
     let Some(p) = s.mobs.list.take(pi) else { return true };
     let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
     match m.kind {
-        Kind::Fox => baby.variant = if m.rng.next_bool() { m.variant } else { p.variant },
+        Kind::Fox => {
+            baby.variant = if m.rng.next_bool() { m.variant } else { p.variant };
+            fox::trust_the_feeders(s, &mut baby, m, &p);
+        }
         Kind::Panda => {
             panda::genes_from_parents(&mut baby, m, Some(&p));
             panda::set_attributes(&mut baby);
         }
         _ => {}
-    }
-    if m.kind == Kind::Fox {
-        // Fox mating: trust for the players who fed the parents.
-        if m.love_cause || p.love_cause {
-            fox::add_trusted(&mut baby, s.uuid);
-        }
     }
     baby.age = -24000;
     baby.yaw = 0.0;
@@ -575,11 +575,11 @@ impl Server {
             _ => {}
         }
         // Item in mouth (fox) or paw (panda) sent back when it changes.
-        if m.equipment[0] != m.wild.sent_main {
+        if m.equipment[0].as_ref() != m.wild.sent_main.as_deref() {
             if m.track.paired() {
                 self.send_mob_equipment(m, &[0]);
             }
-            m.wild.sent_main = m.equipment[0].clone();
+            m.wild.sent_main = m.equipment[0].clone().map(Box::new);
         }
     }
 

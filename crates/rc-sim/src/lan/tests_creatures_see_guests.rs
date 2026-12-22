@@ -5,6 +5,7 @@
 use super::tests_g3f05::{FLOOR, G, T, feet, guest_ready, host_ready, join, open, publish, server_tick};
 use crate::mobs::mob::{Ent, Mob};
 use crate::mobs::species::Kind;
+use crate::mobs::wild::fox::{add_trusted, alertable};
 
 /// A world open to one guest, at night: the host at `host`, the guest at `guest_at`, both ready.
 fn host_and_guest(tag: &str, host: [f64; 3], guest_at: [f64; 3]) -> (T, G) {
@@ -275,4 +276,70 @@ fn a_slime_touching_the_guest_hurts_it() {
     let hurt = ticks_until(&mut t, 100, |_| {}, |t| guest(t).vit.health < 20.0);
     assert!(hurt.is_some(), "the slime never hurt the guest it touches");
     assert_eq!(t.s.life.vit.health, 20.0, "the host far away was untouched");
+}
+
+/// A fox neither naps nor sits down near a guest it has no reason to trust, the host far away,
+/// under the same conditions as near the host; it does not deal with that guest for all that.
+/// Fails on the code before (only the installed player, the host, was looked at).
+#[test]
+fn a_guest_alarms_a_fox_like_the_host() {
+    let (mut t, _g) = host_and_guest("fox-alarm", feet([40, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let mut fox = t.s.new_mob(Kind::Fox, feet([0, FLOOR + 1, 0]), 0.0);
+    assert!(alertable(&mut t.s, &mut fox), "guest three blocks away");
+    assert_eq!((t.s.installed_seat(), fox.bound_player()), (None, None), "host back, fox bound to nobody");
+
+    guest_mut(&mut t).sneaking = true;
+    assert!(!alertable(&mut t.s, &mut fox), "crouching guest");
+    guest_mut(&mut t).sneaking = false;
+    guest_mut(&mut t).game_mode = 1;
+    assert!(!alertable(&mut t.s, &mut fox), "guest in creative");
+    guest_mut(&mut t).game_mode = 0;
+    guest_mut(&mut t).pos = feet([20, FLOOR + 1, 0]);
+    assert!(!alertable(&mut t.s, &mut fox), "guest out of range");
+    guest_mut(&mut t).pos = feet([3, FLOOR + 1, 0]);
+    add_trusted(&mut fox, guest(&t).uuid);
+    assert!(!alertable(&mut t.s, &mut fox), "trusted guest");
+    host_ready(&mut t, feet([-3, FLOOR + 1, 0]));
+    assert!(alertable(&mut t.s, &mut fox), "host nearby, whom it does not trust");
+}
+
+/// The installed player feeds fox `m` for breeding.
+fn feed(sv: &mut crate::server::Server, m: &mut Mob) {
+    let slot = 36 + sv.held as usize;
+    sv.slots[slot] = Some(crate::player::Stack { id: "minecraft:sweet_berries".into(), count: 1, components: None });
+    assert!(sv.animal_food_interact(m, slot, "minecraft:sweet_berries"), "fox fed");
+}
+
+/// The two trusted profiles of the baby of two foxes, the first parent fed by the guest or the
+/// host, the second by the guest; `before_birth` runs between the meals and the birth.
+fn trusted_by_the_baby(t: &mut T, guest_feeds_first: bool, before_birth: impl FnOnce(&mut T)) -> [Option<u128>; 2] {
+    let mut first = t.s.new_mob(Kind::Fox, feet([0, FLOOR + 1, 0]), 0.0);
+    let mut second = t.s.new_mob(Kind::Fox, feet([1, FLOOR + 1, 0]), 0.0);
+    if guest_feeds_first {
+        t.s.as_guest(0, |sv| feed(sv, &mut first));
+    } else {
+        feed(&mut t.s, &mut first);
+    }
+    t.s.as_guest(0, |sv| feed(sv, &mut second));
+    let partner = second.id;
+    t.s.add_mob(second);
+    before_birth(t);
+    t.s.breed(&mut first, partner);
+    let baby = t.s.mobs.list.iter().find(|m| m.kind == Kind::Fox && m.age < 0).expect("baby fox");
+    let (id, trusted) = (baby.id, baby.wild.trusted);
+    mob_mut(t, id).removed = true;
+    mob_mut(t, id).age = 0;
+    trusted
+}
+
+/// A baby fox trusts the players who fed its parents: the guest alone when it fed both, the host
+/// then the guest when each fed one, nobody who has left the game since. Fails on the code before
+/// (it trusted the installed player, the host, whoever had fed them).
+#[test]
+fn a_baby_fox_trusts_who_fed_its_parents() {
+    let (mut t, _g) = host_and_guest("fox-birth", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let (host, guest) = (t.s.uuid, guest(&t).uuid);
+    assert_eq!(trusted_by_the_baby(&mut t, true, |_| {}), [Some(guest), None], "the guest fed both");
+    assert_eq!(trusted_by_the_baby(&mut t, false, |_| {}), [Some(host), Some(guest)], "one parent each");
+    assert_eq!(trusted_by_the_baby(&mut t, false, |t| t.s.lan_leave(0)), [Some(host), None], "the guest left");
 }
