@@ -169,6 +169,31 @@ impl Server {
         })
     }
 
+    /// Nearest mob to the guardian's eyes, with its squared distance, among the species `kinds`
+    /// touching its box inflated by `inflate` and passing `test` (at equal distance, the first of
+    /// the list).
+    fn nearest_to_guardian<const N: usize>(
+        &self,
+        m: &mut Mob,
+        kinds: [Kind; N],
+        inflate: [f64; 3],
+        mut test: impl FnMut(&mut Mob, &Mob) -> bool,
+    ) -> Option<(f64, i32)> {
+        let area = m.bbox().inflate(inflate);
+        let eyes = [m.pos()[0], m.eye_y(), m.pos()[2]];
+        let mut best: Option<(f64, i32)> = None;
+        for o in self.mobs.of_kinds(kinds).filter(|o| o.alive() && o.touches(&area)) {
+            if !test(m, o) {
+                continue;
+            }
+            let d = dist2(eyes, o.pos());
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, o.id));
+            }
+        }
+        best
+    }
+
     pub(crate) fn guardian_can_use(&mut self, g: &mut AquaGoal, m: &mut Mob) -> bool {
         match g {
             AquaGoal::Beam { .. } => m.target.is_some_and(|t| self.ent_alive(t)),
@@ -209,30 +234,11 @@ impl Server {
                     return false;
                 }
                 // Closest guardian (or elder guardian) in the 12 × 3 × 12 inflated box.
-                let bb = m.bbox();
-                let area = rc_physics::Aabb {
-                    min: [bb.min[0] - 12.0, bb.min[1] - 3.0, bb.min[2] - 12.0],
-                    max: [bb.max[0] + 12.0, bb.max[1] + 3.0, bb.max[2] + 12.0],
-                };
-                let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-                let cands: Vec<(i32, [f64; 3])> = self
-                    .mobs
-                    .list
-                    .iter()
-                    .filter(|o| super::is_guardian(o.kind) && o.alive() && o.touches(&area))
-                    .map(|o| (o.id, o.pos()))
-                    .collect();
-                let mut best: Option<(f64, i32)> = None;
-                for (id, p) in cands {
-                    if !self.targeting_ok(m, Ent::Mob(id), false, 12.0, true, true) {
-                        continue;
-                    }
-                    let d = dist2(eye, p);
-                    if best.is_none_or(|b| d < b.0) {
-                        best = Some((d, id));
-                    }
-                }
-                *at = best.map(|b| b.1);
+                let guardians = [Kind::Guardian, Kind::ElderGuardian];
+                let best = self.nearest_to_guardian(m, guardians, [12.0, 3.0, 12.0], |m, o| {
+                    self.targeting_ok(m, Ent::Mob(o.id), false, 12.0, true, true)
+                });
+                *at = best.map(|(_, id)| id);
                 at.is_some()
             }
             _ => false,
