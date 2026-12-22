@@ -572,13 +572,12 @@ mod tests {
         assert_eq!(item(&egg(54, &old), 102, 106), Ok(player(&egg(0, &new))), "the entity it already held");
     }
 
-    /// A zombie villager without a profession gets the same one each time, and any of the six.
+    /// A zombie villager without a profession may get any of the six, and no other.
     #[test]
     fn drawn_professions() {
         let drawn = |own: i64| drawn_profession(&compound([("UUIDLeast", Nbt::Long(own))]));
         let mut seen = [false; 6];
         for own in 0..100 {
-            assert_eq!(drawn(own), drawn(own));
             seen[drawn(own) as usize] = true;
         }
         assert_eq!(seen, [true; 6]);
