@@ -338,6 +338,10 @@ pub struct Attrs {
     /// fed by the equipment modifiers.
     pub toughness: Attr,
     pub burning: Attr,
+    /// Oxygen bonus (Respiration of the helmet, a command): the chance that a tick spent
+    /// underwater does not cost a point of air is `1 - 1 / (bonus + 1)`. Boxed: almost no mob
+    /// carries it and every mob pays for the field; absent reads as the default.
+    pub oxygen: Option<Box<Attr>>,
     /// Range at which the mob shows on the players' locator bar (0, never, unless a command,
     /// its data or its equipment says otherwise). Boxed: almost no mob carries it and every mob
     /// pays for the field; absent reads as the default.
@@ -350,6 +354,9 @@ pub struct Attrs {
 /// `waypoint_transmit_range` of a mob that never had one: base 0, registry bounds.
 static NO_WAYPOINT_TRANSMIT: Attr =
     Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 6.0e7 };
+
+/// `oxygen_bonus` of a mob that never had one: base 0, registry bounds.
+static NO_OXYGEN: Attr = Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 1024.0 };
 
 /// Live [`WaypointRange`]s of the process (every world, parked ones included).
 static WAYPOINT_RANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -397,13 +404,18 @@ pub fn mobs_with_waypoint_range() -> usize {
 }
 
 impl Attrs {
+    /// The oxygen bonus, the default one while the mob never had any.
+    pub fn oxygen_attr(&self) -> &Attr {
+        self.oxygen.as_deref().unwrap_or(&NO_OXYGEN)
+    }
+
     /// Value of the locator bar transmit range (0 for almost every mob, without any work).
     pub fn waypoint_transmit_range(&self) -> f64 {
         self.waypoint_transmit.as_deref().map_or(0.0, Attr::value)
     }
 
     /// Modeled attributes, by id.
-    pub const NAMES: [&'static str; 21] = [
+    pub const NAMES: [&'static str; 22] = [
         "minecraft:max_health",
         "minecraft:movement_speed",
         "minecraft:attack_damage",
@@ -425,6 +437,7 @@ impl Attrs {
         "minecraft:armor_toughness",
         "minecraft:burning_time",
         "minecraft:waypoint_transmit_range",
+        "minecraft:oxygen_bonus",
     ];
 
     pub fn by_name(&self, n: &str) -> Option<&Attr> {
@@ -449,6 +462,7 @@ impl Attrs {
             "minecraft:spawn_reinforcements" => self.reinforcements.as_ref()?,
             "minecraft:armor_toughness" => &self.toughness,
             "minecraft:burning_time" => &self.burning,
+            "minecraft:oxygen_bonus" => self.oxygen_attr(),
             "minecraft:waypoint_transmit_range" => self.waypoint_transmit.as_deref().unwrap_or(&NO_WAYPOINT_TRANSMIT),
             _ => return None,
         })
@@ -476,6 +490,9 @@ impl Attrs {
             "minecraft:spawn_reinforcements" => self.reinforcements.as_mut()?,
             "minecraft:armor_toughness" => &mut self.toughness,
             "minecraft:burning_time" => &mut self.burning,
+            "minecraft:oxygen_bonus" => {
+                &mut **self.oxygen.get_or_insert_with(|| Box::new(Attr::ranged(0.0, 0.0, 1024.0)))
+            }
             "minecraft:waypoint_transmit_range" => {
                 &mut **self.waypoint_transmit.get_or_insert_with(|| WaypointRange::new(NO_WAYPOINT_TRANSMIT.clone()))
             }
@@ -877,6 +894,7 @@ impl Mob {
             reinforcements: kind.zombie_like().then(|| Attr::ranged(0.0, 0.0, 1.0)),
             toughness: Attr::ranged(0.0, 0.0, 20.0),
             burning: Attr::ranged(1.0, 0.0, 1024.0),
+            oxygen: None,
             waypoint_transmit: None,
             extra: Vec::new(),
         };
@@ -1991,17 +2009,18 @@ pub(crate) const SYNCABLE_MODELED: [&str; 12] = [
 
 /// G5-F04: modeled synced attributes that only exist once used (equipment modifier, command,
 /// save): sent at pairing only when they differ from their default state, then on change.
-pub(crate) const SYNCABLE_LAZY: [&str; 2] = ["minecraft:armor_toughness", "minecraft:burning_time"];
+pub(crate) const SYNCABLE_LAZY: [&str; 3] =
+    ["minecraft:armor_toughness", "minecraft:burning_time", "minecraft:oxygen_bonus"];
 
 impl Attrs {
     /// Fields of `SYNCABLE_LAZY`, same order, with their default base.
-    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 2] {
-        [(&self.toughness, 0.0), (&self.burning, 1.0)]
+    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 3] {
+        [(&self.toughness, 0.0), (&self.burning, 1.0), (self.oxygen_attr(), 0.0)]
     }
 }
 
 /// Synced attributes that the simulation keeps as they are (`extra` list).
-pub(crate) const SYNCABLE_EXTRA: [&str; 18] = [
+pub(crate) const SYNCABLE_EXTRA: [&str; 17] = [
     "minecraft:attack_speed",
     "minecraft:below_name_distance",
     "minecraft:block_break_speed",
@@ -2014,7 +2033,6 @@ pub(crate) const SYNCABLE_EXTRA: [&str; 18] = [
     "minecraft:mining_efficiency",
     "minecraft:movement_efficiency",
     "minecraft:name_tag_distance",
-    "minecraft:oxygen_bonus",
     "minecraft:scale",
     "minecraft:sneaking_speed",
     "minecraft:submerged_mining_speed",
@@ -2052,6 +2070,7 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
         &a.explosion_kb_resistance,
         &a.toughness,
         &a.burning,
+        a.oxygen_attr(),
     ];
     for (attr, h) in fields.into_iter().zip(&mut out) {
         *h = 0xcbf2_9ce4_8422_2325;

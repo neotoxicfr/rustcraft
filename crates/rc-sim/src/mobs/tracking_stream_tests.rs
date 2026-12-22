@@ -458,12 +458,14 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // A2-W1: +16, the boxed locator bar range (absent on almost every mob) and the padding
         // to the mob's 16-byte alignment. L18-P2-10: +16, the anger reference moved from the golem
         // state (same bytes) and two flags more (sit order, visual fire), padded to the alignment.
-        ("Mob", size_of::<Mob>(), 7008),
+        // The mob's oxygen bonus: +16, a boxed slot in the attributes (+8) and one more
+        // fingerprint in the tracker (+8).
+        ("Mob", size_of::<Mob>(), 7024),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
-        ("Attrs", size_of::<super::mob::Attrs>(), 1632),
+        ("Attrs", size_of::<super::mob::Attrs>(), 1640),
         ("Attr", size_of::<Attr>(), 80),
-        ("Tracker", size_of::<super::track::Tracker>(), 184),
+        ("Tracker", size_of::<super::track::Tracker>(), 192),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
         ("variants::Extra", size_of::<super::variants::Extra>(), 208),
