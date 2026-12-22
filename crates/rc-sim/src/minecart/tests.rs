@@ -1091,3 +1091,74 @@ fn a_duplicate_vehicle_leaves_no_passenger_behind() {
     s.adopt_carts(&[(0, 0)]);
     assert_eq!((s.carts.list.len(), pigs(s)), (1, 0), "vehicles, pigs");
 }
+
+/// The tick of a minecart asks nothing of the allocator once its buffers have grown: along a rail,
+/// pushing the mobs it rolls against, held in fire or in a cauldron.
+#[test]
+fn steady_ticks_do_not_allocate() {
+    let mut p = flat("cart-ticks-alloc");
+    let s = &mut p.s;
+    cmd(s, "setblock 2 -60 2 minecraft:rail[shape=east_west]");
+    cmd(s, "setblock 6 -60 2 minecraft:rail[shape=east_west]");
+    cmd(s, "setblock 2 -61 8 minecraft:netherrack");
+    cmd(s, "setblock 2 -60 8 minecraft:fire");
+    cmd(s, "setblock 6 -60 8 minecraft:water_cauldron[level=3]");
+    cmd(s, "summon minecraft:pig 6.6 -60 3.2 {NoAI:1b}");
+    cmd(s, "summon minecraft:pig 6.4 -60 3.2 {NoAI:1b}");
+    // Occupied: it pushes the pigs instead of taking one on board.
+    let rolling = "{Motion:[0.2d,0d,0d],Passengers:[{id:\"minecraft:armor_stand\"}]}";
+    let held = "{NoGravity:1b,Invulnerable:1b}";
+    let mut least_asked = Vec::new();
+    for (place, at, nbt) in [
+        ("on a rail", "2.5 -60 2.5", rolling),
+        ("against two pigs", "6.5 -60 2.5", rolling),
+        ("in fire", "2.5 -59.9 8.5", held),
+        ("in a cauldron", "6.5 -59.5 8.5", held),
+    ] {
+        cmd(s, &format!("summon minecraft:minecart {at} {nbt}"));
+        let (i, start) = s.cart_take(last_vehicle(s).id).expect("minecart");
+        let mut pushed = 0;
+        // The same tick several times over, the least counted: the first ones grow what is kept.
+        let least = (0..8)
+            .map(|_| {
+                let mut c = start.clone();
+                s.mobs.list.iter_mut().for_each(|m| m.vel = [0.0; 3]);
+                let before = crate::test_alloc::allocations();
+                s.cart_tick(&mut c);
+                let asked = crate::test_alloc::allocations() - before;
+                pushed = s.mobs.list.iter().filter(|m| m.vel != [0.0; 3]).count();
+                asked
+            })
+            .min();
+        assert_eq!(pushed, if place == "against two pigs" { 2 } else { 0 }, "pigs pushed {place}");
+        least_asked.push((place, least));
+        s.cart_put(i, start);
+        cmd(s, "kill @e[type=minecraft:minecart]");
+        s.carts_post(false);
+    }
+    assert!(least_asked.iter().all(|a| a.1 == Some(0)), "allocations of a tick: {least_asked:?}");
+}
+
+/// A vehicle whose player stays seated is tracked without building the list of its riders again.
+#[test]
+fn tracking_a_seated_player_builds_no_list() {
+    let mut p = flat("cart-track-alloc");
+    let s = &mut p.s;
+    cmd(s, "summon minecraft:minecart 3.5 -60 3.5");
+    let id = last_vehicle(s).id;
+    assert!(s.cart_ride_forced(id, E::Player));
+    let (i, mut c) = s.cart_take(id).expect("minecart");
+    // Out of the network interval (one tick in three), the range test is all that is left.
+    let least = (0..6)
+        .map(|_| {
+            let start = crate::test_alloc::allocations();
+            assert!(s.cart_visible(&c));
+            let range_test = crate::test_alloc::allocations();
+            s.cart_send_changes(&mut c);
+            (crate::test_alloc::allocations() - range_test).saturating_sub(range_test - start)
+        })
+        .min();
+    assert_eq!(c.track.sent_passengers, [s.player_id], "the player was announced on it");
+    assert_eq!(least, Some(0), "allocations beside the range test");
+    s.cart_put(i, c);
+}

@@ -71,6 +71,9 @@ impl Shape {
     }
 }
 
+/// One entry per cell a vehicle touches, kept in place: 18 at most (a boat, 3 × 2 × 3).
+type PerCell<T> = smallvec::SmallVec<[T; 18]>;
+
 fn l2(v: [f64; 3]) -> f64 {
     v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
@@ -229,9 +232,8 @@ impl Server {
         let (mut x, _, mut z) = (c.pos[0], c.pos[1], c.pos[2]);
         let old = self.cart_track_pos(c.pos[0], c.pos[1], c.pos[2]);
         let mut y = f64::from(p[1]);
-        let name = self.bname(p).to_owned();
         let (mut power, mut halt) = (false, false);
-        if name == "minecraft:powered_rail" {
+        if self.bname(p) == "minecraft:powered_rail" {
             power = self.view().get(self.st(p), PropKey::Powered) == Some("true");
             halt = !power;
         }
@@ -680,9 +682,9 @@ impl Server {
         let hi = b.max.map(|v| v.floor() as i32);
         // Deferred effects: freezing, fire damage, lava cauldrons, extinguishing (block, state).
         let mut freeze = false;
-        let mut fires: Vec<f32> = Vec::new();
+        let mut fires: PerCell<f32> = PerCell::new();
         let mut lava = 0;
-        let mut quench: Vec<([i32; 3], bool)> = Vec::new();
+        let mut quench: PerCell<([i32; 3], bool)> = PerCell::new();
         self.carts.ticking = Some((c.pos, c.kind));
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
@@ -927,16 +929,18 @@ impl Server {
         };
         let rolling = c.kind == CKind::Rideable && c.vel[0] * c.vel[0] + c.vel[2] * c.vel[2] >= 0.01;
         if rolling {
-            // Pushable mobs touched, in list order.
-            let ids: Vec<i32> = self
-                .mobs
-                .list
-                .iter()
-                .filter(|m| m.alive() && m.touches(&hit) && !c.passengers.contains(&Passenger::Mob(m.id)))
-                .filter(|m| self.mob_pushable(m))
-                .map(|m| m.id)
-                .collect();
-            for id in ids {
+            // Pushable mobs touched, in list order (buffer kept from one tick to the next).
+            let mut touched = std::mem::take(&mut self.carts.touched);
+            touched.clear();
+            touched.extend(
+                self.mobs
+                    .list
+                    .iter()
+                    .filter(|m| m.alive() && m.touches(&hit) && !c.passengers.contains(&Passenger::Mob(m.id)))
+                    .filter(|m| self.mob_pushable(m))
+                    .map(|m| m.id),
+            );
+            for &id in &touched {
                 let Some(i) = self.mob_index(id) else { continue };
                 let Some(mut m) = self.mobs.list.take(i) else { continue };
                 let golem = m.kind == crate::mobs::species::Kind::IronGolem;
@@ -947,6 +951,7 @@ impl Server {
                 }
                 self.mobs.list.put(i, m);
             }
+            self.carts.touched = touched;
             // The player is pushed (never boarded).
             if self.cart_player_pushable(c) && self.player_aabb().intersects(&hit) {
                 self.cart_push_player(c);

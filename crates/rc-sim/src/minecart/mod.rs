@@ -249,6 +249,8 @@ pub struct Carts {
     /// A boat may be in the list: set when one enters it, recomputed before each tick. The solid
     /// entity searches (every entity's move) skip the list when it holds no boat.
     pub any_boat: bool,
+    /// Mobs touched by the rolling minecart being ticked (buffer kept from one tick to the next).
+    touched: Vec<i32>,
 }
 
 /// `RUSTCRAFT_OPT_SKIP_VEHICLES_WITHOUT_BOATS` (default on): the solid entity searches skip the

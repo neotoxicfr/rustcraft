@@ -149,8 +149,9 @@ impl Server {
             c.track.sync_velocity = false;
             return;
         }
-        let ids = self.cart_passenger_ids(c);
-        if ids != c.track.sent_passengers {
+        // Compared in place: a vehicle whose riders stay builds no list.
+        if !c.passengers.iter().map(|p| p.id()).eq(c.track.sent_passengers.iter().copied()) {
+            let ids = self.cart_passenger_ids(c);
             let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: c.id, passengers: ids.clone() }));
             c.track.sent_passengers = ids;
         }
