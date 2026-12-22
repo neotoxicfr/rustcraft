@@ -744,3 +744,31 @@ fn the_framed_maps_of_a_guests_world_reach_it_while_the_host_is_elsewhere() {
     assert!(received(&guest, map_data), "the map framed in the guest's world never reached it");
     p.s.lan_close();
 }
+/// An explosion's packet goes to the players of the explosion's world only: a guest standing in
+/// the Nether at the very coordinates of an overworld explosion gets neither its sound nor its
+/// particles, and the same guest back in the overworld does. Before, the range test ran after
+/// `as_player` had carried the server into the guest's own world, where the coordinates are in
+/// range as well.
+#[test]
+fn an_explosion_packet_reaches_only_the_players_of_its_world() {
+    let (mut p, _dir) = new_world("explosion-packet-worlds");
+    let (guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    load_around(&mut p, NETHER, (0, 0));
+    let ctx = guest_ctx_mut(&mut p.s);
+    ctx.client_world = NETHER.to_owned();
+    ctx.pos = [0.5, 100.0, 0.5];
+    let packet = p.s.peer.ids().explode;
+    let center = [0.5, 100.0, 0.5];
+    let blast = |p: &mut Probe| {
+        let blast = crate::mobs::explode::Blast::None(false);
+        p.s.explode_with(None, None, None, center, 2.0, false, "minecraft:explosion", blast);
+    };
+    let _ = guest.try_iter().count();
+    blast(&mut p);
+    assert!(!received(&guest, packet), "the guest in the Nether got the explosion of the overworld");
+    let ctx = guest_ctx_mut(&mut p.s);
+    ctx.client_world = OVERWORLD.to_owned();
+    blast(&mut p);
+    assert!(received(&guest, packet), "the guest in the overworld got no explosion packet");
+    p.s.lan_close();
+}
