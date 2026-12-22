@@ -298,6 +298,12 @@ impl PortalTickets {
         lvl
     }
 
+    /// A ticket keeps chunk `c` loaded, one placed this very tick (not applied yet) included.
+    pub(crate) fn keeps_loaded(&self, c: (i32, i32)) -> bool {
+        let r = PORTAL_TICKET_LOADED_RADIUS;
+        self.list.iter().any(|t| (c.0 - t.chunk.0).abs() <= r && (c.1 - t.chunk.1).abs() <= r)
+    }
+
     /// Chunks of the applied tickets.
     pub(crate) fn live_chunks(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
         self.list.iter().filter(|t| t.live).map(|t| t.chunk)
@@ -1313,6 +1319,9 @@ impl Server {
         self.update_sleeping_list();
         if others_stay {
             self.in_world(&from, Server::update_sleeping_list);
+        }
+        if from != to {
+            self.generation_follows_players_left_in(&from);
         }
     }
 

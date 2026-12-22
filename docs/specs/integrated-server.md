@@ -154,6 +154,9 @@ rule after a respawn).
 - When the player's chunk changes (or the distance): `set_chunk_cache_center` if the center has
   changed, then difference between old and new area: entering ⇒ "to send", leaving ⇒
   removed from the queue if they were in it, otherwise `forget_level_chunk`.
+- Missing chunks are generated from the nearest to a player to the farthest. One whose generation
+  has not started is given up as soon as no player's view and no ticket (forced, portal, pearl, dragon
+  fight) holds it; one the server's thread needs at once is generated before all the others.
 - A chunk is only sent once **loaded and complete**; in milestone 1, a missing or non-`full`
   chunk is sent **empty** (air sections, default biome, sky light 15 above the ground…)
   so that the client does not end up with a hole: to be decided (uncertain points).
@@ -348,7 +351,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   `data/` files. To be done off the tick thread (snapshot of the modified data, write on
   a worker thread), without blocking the game.
 - **Entering pause**: full save (§ 9).
-- **Closing** (leaving the world): save and remove the player, unload the chunks,
+- **Closing** (leaving the world): save and remove the player, unload the chunks (only the
+  generation already started is waited for, the chunks still waiting for theirs are given up),
   full save **waiting** for the writes to finish, close the regions (padding), data,
   then release the lock. The client waits for the end before going back to the menu.
 - Chunks unloaded during play (the player moves away): written if modified.

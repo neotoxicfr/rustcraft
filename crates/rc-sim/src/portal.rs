@@ -356,7 +356,8 @@ impl Server {
     /// chunk that can be neither read nor generated stays missing. Tests: 300 s, an anti-hang
     /// guard only (a loaded machine, 2 cores for 32 test threads, generates far slower).
     pub(crate) fn load_now(&mut self, list: &[(i32, i32)]) {
-        self.ensure_loaded(list);
+        // Ahead of the view's requests: the whole server waits for these.
+        self.request_ahead(list);
         let t = std::time::Instant::now();
         let budget = std::time::Duration::from_secs(if cfg!(test) { 300 } else { 60 });
         loop {

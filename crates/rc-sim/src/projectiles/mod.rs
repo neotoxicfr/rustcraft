@@ -1056,6 +1056,7 @@ impl Server {
                 }
             }
         }
+        let ring = self.chunks_to_read(&ring);
         if ring.is_empty() {
             return;
         }

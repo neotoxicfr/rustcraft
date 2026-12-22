@@ -218,7 +218,8 @@ pub struct Server {
     pub(crate) regs: Registries,
     pub(crate) dim: Dimension,
     pub(crate) chunks: HashMap<(i32, i32), Slot>,
-    /// Bumped by every swap of the whole map, the only way a chunk leaves it: a memo saying every
+    /// Bumped by every swap of the whole map and when requested chunks are given up before their
+    /// generation (`generation_follows_players`), the only ways a chunk leaves it: a memo saying every
     /// chunk of a set is present (the End arena ticket) stays true while it does not move, since
     /// insertions only add keys.
     pub(crate) chunk_map_swaps: u64,
@@ -956,6 +957,7 @@ impl Server {
         for (x, z) in gone {
             self.forget_chunk(x, z);
         }
+        self.generation_follows_players();
     }
 
     /// Chunk (x, z) leaves the current player's view: its client is told to forget it, and the
@@ -999,12 +1001,13 @@ impl Server {
         self.queue.clear();
         if self.host_view_serves_guests() {
             self.client_forgets_tracked_entities();
-            return;
+        } else {
+            // The mobs, minecarts, projectiles and crystals leave it at their next tracking pass,
+            // through the empty view; no block or light change reaches it any more.
+            self.sent.clear();
+            self.center = None;
         }
-        // The mobs, minecarts, projectiles and crystals leave it at their next tracking pass,
-        // through the empty view; no block or light change reaches it any more.
-        self.sent.clear();
-        self.center = None;
+        self.generation_follows_players();
     }
 
     /// The host of a world open to guests: its view is also the area whose world events (blocks,
@@ -1040,7 +1043,7 @@ impl Server {
 
     /// [`Server::ensure_loaded`], reads in tasks of at most `per_task` chunks per region.
     fn ensure_loaded_split(&mut self, wanted: &[(i32, i32)], per_task: usize) {
-        let missing: Vec<(i32, i32)> = wanted.iter().copied().filter(|p| !self.chunks.contains_key(p)).collect();
+        let missing = self.chunks_to_read(wanted);
         if missing.is_empty() {
             return;
         }
@@ -1082,6 +1085,12 @@ impl Server {
             self.send_block_changes_to_generator();
         }
         if let Some(g) = &mut self.generator {
+            if g.paths.follow_players && generate.len() > 1 {
+                // The read groups the chunks by region: back to the order asked, from the nearest to
+                // the farthest (the player's own region is not always the first read).
+                let absent: HashSet<(i32, i32)> = generate.drain(..).collect();
+                generate.extend(missing.iter().copied().filter(|p| absent.contains(p)));
+            }
             g.want(generate);
         }
         for &p in &read.too_old_entities {
@@ -1162,11 +1171,13 @@ impl Server {
             let skip_filter = crate::loader::sabotage() == 4;
             #[cfg(not(test))]
             let skip_filter = false;
+            // Read by another caller too, then given up by the generator: its entities live already.
+            let given_up = |p: (i32, i32)| self.generator.as_ref().is_some_and(|g| g.gave_up(p));
             let keep: Vec<(i32, i32)> = b
                 .list
                 .iter()
                 .copied()
-                .filter(|p| l.pending.remove(p) && (skip_filter || !self.chunks.contains_key(p)))
+                .filter(|&p| l.pending.remove(&p) && (skip_filter || !self.chunks.contains_key(&p)) && !given_up(p))
                 .collect();
             if keep.len() != b.list.len() {
                 let set: HashSet<(i32, i32)> = keep.iter().copied().collect();
@@ -1222,7 +1233,7 @@ impl Server {
             // Spawn square read right away, the rest on the thread (`RUSTCRAFT_OPT_ASYNC_NEARSYNC`).
             let near_now = read_apart && stream && done == 0 && first > 0 && crate::loader::near_sync();
             if read_apart && !near_now {
-                let missing: Vec<(i32, i32)> = slice.iter().copied().filter(|p| !self.chunks.contains_key(p)).collect();
+                let missing = self.chunks_to_read(slice);
                 if self.loader.is_none() && !missing.is_empty() {
                     self.loader = crate::loader::Loader::start(self.data.clone(), self.states.clone());
                 }
@@ -1245,10 +1256,12 @@ impl Server {
         if read_apart && done < q.len() && self.loader.is_none() {
             self.loader = crate::loader::Loader::start(self.data.clone(), self.states.clone());
         }
-        if read_apart && let Some(l) = &mut self.loader {
+        if read_apart {
             for slice in q[done..].chunks(crate::loader::SLICE) {
-                let missing: Vec<(i32, i32)> = slice.iter().copied().filter(|p| !self.chunks.contains_key(p)).collect();
-                l.want(&self.dim, &missing);
+                let missing = self.chunks_to_read(slice);
+                if let Some(l) = &mut self.loader {
+                    l.want(&self.dim, &missing);
+                }
             }
         }
         // Rest of the queue: for the next tick (neither loaded nor marked sent).
@@ -1677,8 +1690,14 @@ impl Server {
     fn close(&mut self) {
         self.join_light(crate::light_async::Site::Close);
         self.lan_close(); // S9
+        let stopping = Instant::now();
+        let left = self.abandon_generation();
         self.stop_gen();
         self.stop_parked(); // S6
+        eprintln!(
+            "singleplayer: generation stopped in {:.0} ms, {left} chunks left in the queue",
+            stopping.elapsed().as_secs_f64() * 1e3
+        );
         self.mount_unload_with_player(); // F04: the vehicle leaves with the player
         self.award_custom("leave_game", 1); // S9: leaving statistic (like removing a player from the list)
         self.save(true);

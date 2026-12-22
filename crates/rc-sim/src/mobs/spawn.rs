@@ -1747,7 +1747,7 @@ impl Server {
     }
 
     /// A forced chunk lies within `r` chunks (Chebyshev) of `c`.
-    fn forced_near(&self, c: (i32, i32), r: i32) -> bool {
+    pub(crate) fn forced_near(&self, c: (i32, i32), r: i32) -> bool {
         let forced = &self.cmd.forced;
         // Up to a few forced chunks, comparing them all costs less than searching the set.
         if forced.len() <= 8 || !crate::blocks::ticks::BlockTickPaths::current().simulated_candidates {
