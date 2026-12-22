@@ -218,13 +218,18 @@ fn saddle_bit(e: &Entity) -> u32 {
     if e.equipment[7].is_some() { SADDLE } else { 0 }
 }
 
-/// Custom name exactly `name` (index 2).
+/// Custom name whose displayed text is exactly `name` (index 2). A plain string, or a compound with
+/// no siblings, is compared without allocating; a name with siblings (`extra`) or a list of
+/// components shows the text of all its parts, so it is flattened first.
 fn named(e: &Entity, name: &str) -> bool {
-    match e.meta.get(&2) {
-        Some(rc_proto_v777::entity::Meta::Text(Some(n))) => {
-            n.as_str().or_else(|| n.get("text").and_then(rc_proto::nbt::Nbt::as_str)) == Some(name)
+    use rc_proto::nbt::Nbt;
+    let Some(rc_proto_v777::entity::Meta::Text(Some(n))) = e.meta.get(&2) else { return false };
+    match n {
+        Nbt::String(s) => s == name,
+        Nbt::Compound(_) if !matches!(n.get("extra"), Some(Nbt::List(l)) if !l.is_empty()) => {
+            n.get("text").and_then(Nbt::as_str) == Some(name)
         }
-        _ => false,
+        _ => rc_text::from_nbt(n).is_some_and(|c| rc_text::plain_string(&c, &rc_text::Lang::default()) == name),
     }
 }
 
@@ -490,6 +495,8 @@ fn horse(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) {
             x[1] = lerp(stand, x[1], -0.3);
             y = x[1];
         });
+        // As in the game: the right leg starts from the left leg's height, already moved by
+        // `stand`, so it is lowered twice at a half-way rearing (-0.225, not -0.15, at 0.5).
         p.set("right_hind_leg", |x| x[1] = lerp(stand, y, -0.3));
     }
     let tail_moving = x[6] > 0.0;
@@ -740,9 +747,15 @@ pub(super) fn set_game_time(t: i64) {
 /// (0.2 × 0.2 lying) touches the cat's block widened by 2 → extra 6 = 1, otherwise 0. After the tick
 /// of the entities; without a sleeping player, no cat walk.
 pub(super) fn cat_track(ents: &mut crate::entities::Entities) {
+    thread_local! {
+        /// Positions of the sleeping players, kept from one tick to the next (no allocation in
+        /// steady state while someone sleeps).
+        static BEDS: std::cell::Cell<Vec<[f64; 3]>> = const { std::cell::Cell::new(Vec::new()) };
+    }
     let sleeping = |e: &Entity| e.kind == "player" && matches!(e.meta.get(&14), Some(Meta::BlockPos(Some(_))));
-    let beds: Vec<[f64; 3]> =
-        ents.map.values().chain(ents.me.as_ref()).filter(|e| sleeping(e)).map(|e| e.pos).collect();
+    let mut beds = BEDS.take();
+    beds.clear();
+    beds.extend(ents.map.values().chain(ents.me.as_ref()).filter(|e| sleeping(e)).map(|e| e.pos));
     for e in ents.map.values_mut() {
         if e.kind != "cat" {
             continue;
@@ -750,6 +763,7 @@ pub(super) fn cat_track(ents: &mut crate::entities::Entities) {
         let on = e.meta_bool(21) && beds.iter().any(|p| cat_over_sleeper(e.pos, *p));
         e.extra[6] = f32::from(u8::from(on));
     }
+    BEDS.set(beds);
 }
 
 /// Jukebox `p` that starts (1010) or stops (1011) playing: living entities whose box touches
@@ -2279,6 +2293,52 @@ mod tests {
         e.in_water = true;
         let wet = part(&posed(&l, e, 1.0), "left_hind_leg")[3];
         assert!((wet + table_cos(0.2 * 3.0f32 * 0.6662 + PI) * 0.5 * 0.5).abs() < 1e-6, "{wet}");
+    }
+
+    /// Half-way rearing of a donkey foal: the left hind leg is lowered by `stand` of the way to
+    /// -0.3, the right one starts from that already lowered height (game quirk, not symmetric).
+    #[test]
+    fn donkey_foal_hind_legs_follow_the_game_at_half_rearing() {
+        let l = test_layer(&[("head_parts", None), ("body", None), ("left_hind_leg", None), ("right_hind_leg", None)]);
+        let mut all = spawn("donkey");
+        let e = all.map.get_mut(&7).unwrap();
+        e.meta.insert(16, Meta::Bool(true));
+        e.extra[2] = 0.5;
+        e.extra[3] = 0.5;
+        let p = posed(&l, e, 1.0);
+        assert!((part(&p, "left_hind_leg")[1] + 0.15).abs() < 1e-6, "{}", part(&p, "left_hind_leg")[1]);
+        assert!((part(&p, "right_hind_leg")[1] + 0.225).abs() < 1e-6, "{}", part(&p, "right_hind_leg")[1]);
+    }
+
+    /// The rabbit named "Toast" is picked by the text a name displays, not by its first part.
+    #[test]
+    fn toast_rabbit_is_picked_by_the_whole_displayed_name() {
+        use rc_proto::nbt::Nbt;
+        let text = |s: &str| Nbt::Compound(vec![("text".into(), Nbt::String(s.into()))]);
+        let with_extra = |main: &str, extra: &[&str]| {
+            Nbt::Compound(vec![
+                ("text".into(), Nbt::String(main.into())),
+                ("extra".into(), Nbt::List(extra.iter().map(|s| text(s)).collect())),
+            ])
+        };
+        let mut all = spawn("rabbit");
+        let e = all.map.get_mut(&7).unwrap();
+        for (name, toast) in [
+            (Nbt::String("Toast".into()), true),
+            (text("Toast"), true),
+            (with_extra("Toast", &[]), true),
+            (with_extra("Toast", &[""]), true),
+            (with_extra("To", &["ast"]), true),
+            (Nbt::List(vec![text("To"), text("ast")]), true),
+            (with_extra("Toast", &["!"]), false),
+            (text("Toast!"), false),
+            (Nbt::String("toast".into()), false),
+        ] {
+            e.meta.insert(2, Meta::Text(Some(name.clone())));
+            assert_eq!(named(e, "Toast"), toast, "{name:?}");
+        }
+        e.meta.insert(2, Meta::Text(None));
+        assert!(!named(e, "Toast"));
     }
 
     /// Turtle placed on the bottom of the water: swims (front legs in z), not the land walk (y).
