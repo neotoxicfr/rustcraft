@@ -1220,6 +1220,7 @@ impl Screen {
         list.background = false;
         list.separators = false;
         list.custom_rows = true;
+        list.row_margin = None;
         list.content = ch;
         let mut panel = Panel::new(widgets);
         panel.list = Some(list);
