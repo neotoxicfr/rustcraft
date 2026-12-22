@@ -11,7 +11,7 @@ use rc_proto::nbt::Nbt;
 
 use crate::kind::Kind;
 use crate::map::{self, Layouts, Schema};
-use crate::walk::{self, Place};
+use crate::walk;
 use crate::{Context, Failure, ranges};
 
 /// `RUSTCRAFT_OPT_DATAFIX_SKIP_WALKS_WITHOUT_TARGET` (default on; `0`: every rule walks the
@@ -86,8 +86,9 @@ impl Rule {
         self
     }
 
-    /// The game applies this rule in one pass with the one before it in the chain: both to a value,
-    /// then both to its holder. What the first one uncovers, the second one does not visit.
+    /// The game applies this rule in one pass with the one before it in the chain, of those whose
+    /// kind the file can hold: both to a value, then both to its holder. What the first one
+    /// uncovers, the second one does not visit.
     pub(crate) const fn same_pass(mut self) -> Rule {
         self.same_pass = true;
         self
@@ -113,7 +114,6 @@ impl Rule {
 /// What a rule is given besides the value it changes: what the reader of a chunk knows of it, and
 /// how to have a value read again.
 #[derive(Clone, Copy)]
-#[allow(dead_code, reason = "for the rules of older versions, still being written")]
 pub(crate) struct Step<'a> {
     /// The dimension of the chunk.
     pub(crate) dimension: Option<&'a str>,
@@ -124,8 +124,7 @@ pub(crate) struct Step<'a> {
     after: Layouts<'a>,
 }
 
-#[allow(dead_code, reason = "for the rules of older versions, still being written")]
-impl<'a> Step<'a> {
+impl Step<'_> {
     /// Writes out a part of `holder` (of `kind`), before a change and [`Step::read_again`]: what
     /// was put aside in it has its name back. The part is the one at `path`, names of fields from
     /// the outermost one (`&[]`: the whole of it); nothing happens when it is not there. `Err` when
@@ -137,16 +136,6 @@ impl<'a> Step<'a> {
     /// Reads that part again: what does not read is put aside. `Err` when nothing reads.
     pub(crate) fn read_again(&self, kind: Kind, holder: &mut Nbt, path: &[&str]) -> Fixed {
         if walk::read_again(kind, holder, path, self.after) { Ok(()) } else { Err("a value that does not read again") }
-    }
-
-    /// `value` reads whole as data of `kind` in the map the rule gives.
-    pub(crate) fn reads(&self, kind: Kind, value: &Nbt) -> bool {
-        Place::of(kind, self.after).reads(value)
-    }
-
-    /// The same step, but its values are read with the map before it.
-    pub(crate) fn before(&self) -> Step<'a> {
-        Step { after: self.after.before_step(), ..*self }
     }
 }
 
@@ -195,17 +184,20 @@ pub(crate) fn apply_with(
             let now = Layouts::within(rule.key(), pending);
             pending = &pending[rule.layouts.len()..];
             let after = Layouts::within(rule.key(), pending);
-            ready.push((rule, Step { dimension: context.dimension, generator: context.generator, now, after }));
+            let step = Step { dimension: context.dimension, generator: context.generator, now, after };
+            ready.push((rule, step, map::can_hold(kind, rule.target, now)));
         }
     }
 
-    // Data no rule can reach are not even read: nothing in them changes.
+    // Data no rule can reach are not even read: nothing in them changes. Nor does such a rule part
+    // two others that the game applies together (1961, of chunks, 1955 from 1963 in a player).
     let mut read = false;
-    for pass in ready.chunk_by(|_, (rule, _)| rule.same_pass) {
-        let now = pass[0].1.now;
-        let nested = pass.iter().any(|(rule, _)| map::can_hold(kind, rule.target, now));
-        let reached = nested || pass.iter().any(|(rule, _)| rule.target == kind);
-        if reached && !read {
+    let reaches = |&(rule, _, nested): &(&Rule, Step<'_>, bool)| nested || rule.target == kind;
+    for pass in ready.chunk_by(|_, next| next.0.same_pass || !reaches(next)) {
+        let first = pass.iter().find(|rule| reaches(rule));
+        let now = first.unwrap_or(&pass[0]).1.now;
+        let nested = pass.iter().any(|&(_, _, nested)| nested);
+        if first.is_some() && !read {
             if !walk::read(kind, root, Layouts::of(Schema::of_version(from))) {
                 return Ok(false);
             }
@@ -213,7 +205,7 @@ pub(crate) fn apply_with(
         }
         let mut stopped_at = (0, 0);
         let mut apply = |kind: Kind, value: &mut Nbt| {
-            pass.iter().filter(|(rule, _)| rule.target == kind).try_for_each(|(rule, step)| {
+            pass.iter().filter(|(rule, ..)| rule.target == kind).try_for_each(|(rule, step, _)| {
                 stopped_at = (rule.version, rule.step);
                 rule.run(value, step)
             })
@@ -369,6 +361,12 @@ mod tests {
         assert_eq!(run(&[uncover, mark], 5000), all);
         assert_eq!(run(&[uncover, mark.same_pass()], 5000), holder);
         assert_eq!(run(&[uncover, mark.same_pass()], 5001), all, "the first rule does not run");
+        // A rule between them on what a text cannot hold does not part them; one on texts does.
+        let of_chunks = rule(5002, 0, Kind::Chunk, |_, _| ());
+        assert_eq!(run(&[uncover, of_chunks, mark.same_pass()], 5000), holder);
+        assert_eq!(run(&[uncover, of_chunks, mark.same_pass()], 5001), all);
+        let of_texts = rule(5002, 0, Kind::TextComponent, |_, _| ());
+        assert_eq!(run(&[uncover, of_texts, mark.same_pass()], 5000), all);
     }
 
     /// A failed rule stops everything and says where; a file no rule reaches is not even read.

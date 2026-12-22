@@ -12,9 +12,7 @@
 mod chain;
 mod kind;
 mod map;
-#[allow(dead_code, unused_imports, reason = "helpers of the rules of older versions, still being written")]
 mod ranges;
-#[allow(dead_code, reason = "read by the rules of the versions before 1.13, still being written")]
 mod tables;
 mod walk;
 

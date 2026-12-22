@@ -12,7 +12,6 @@ pub(crate) const RULES: &[Rule] = &[
     fallible_rule(4291, 0, Kind::TextComponent, legacy_hover_event),
     rule(4291, 0, Kind::TextComponent, flags_in_texts).nth(1).same_pass(),
     fallible_rule(4292, 0, Kind::TextComponent, hover_and_click_events).layouts(&[Kind::TextComponent]).same_pass(),
-    rule(4307, 0, Kind::DataComponents, free_lone_pages).nth(1),
 ];
 
 /// 4290: a text holds structured data, no longer JSON. One that is not JSON is taken as it is.
@@ -28,7 +27,7 @@ const LONE: &str = "\u{1}lone page";
 
 /// Before 4290: a page of a book is a text, or a compound that holds it in `raw`. Once it is data,
 /// a text alone would be taken for the second form, which the game does not do before it reads the
-/// book again. It has the second form for the time of the rules on what texts hold.
+/// book again. It has the second form until then.
 fn hold_lone_pages(components: &mut Nbt, _: &Step<'_>) {
     for page in pages(components).filter(|page| matches!(page, Nbt::String(_))) {
         let lone = std::mem::replace(page, compound([(LONE, Nbt::Byte(1))]));
@@ -36,12 +35,8 @@ fn hold_lone_pages(components: &mut Nbt, _: &Step<'_>) {
     }
 }
 
-/// After 4307: the end of [`hold_lone_pages`].
-fn free_lone_pages(components: &mut Nbt, _: &Step<'_>) {
-    pages(components).for_each(free_lone_page);
-}
-
-/// The text alone again, if `page` is one that [`hold_lone_pages`] has changed.
+/// The end of [`hold_lone_pages`], when the book is written out: the text alone again, if `page` is
+/// one that it has changed.
 pub(crate) fn free_lone_page(page: &mut Nbt) {
     if page.get(LONE).is_some()
         && let Some(lone) = remove(page, "raw")

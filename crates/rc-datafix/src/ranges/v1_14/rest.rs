@@ -8,11 +8,12 @@ use crate::ranges::v1_14::uuids::from_longs;
 use crate::ranges::*;
 
 pub(crate) const RULES: &[Rule] = &[
-    // These three run in one pass with 1948, in `v1_13::rest`.
+    // These four run in one pass with 1948, in `v1_13::rest`: the last one not in a chunk, where
+    // 1961 comes in between.
     rule(1953, 0, Kind::BlockEntity, rename_ominous_banner).same_pass(),
     rule(1955, 0, Kind::Entity, rebuild_villager_level).same_pass(),
     rule(1955, 0, Kind::Entity, give_zombie_villager_xp).nth(1).same_pass(),
-    rule(1963, 0, Kind::Entity, forget_golem_gossips),
+    rule(1963, 0, Kind::Entity, forget_golem_gossips).same_pass(),
     rule(2100, 0, Kind::Recipe, |name, _| rename_id(name, SUGAR_RECIPE)).nth(2),
     fallible_rule(2100, 0, Kind::Advancements, |file, _| rename_advancements(file, SUGAR_ADVANCEMENT)).nth(3),
     rule(2209, 0, Kind::ItemName, |name, _| rename_id(name, BEEHIVE)),

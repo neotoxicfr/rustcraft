@@ -17,6 +17,7 @@ use rc_proto::nbt::Nbt;
 use crate::chain::Fixed;
 use crate::kind::Kind;
 use crate::map::{self, Layouts, Node, Schema};
+use crate::ranges::v1_21_2::text::free_lone_page;
 use crate::ranges::{as_i32, compound, field_mut, remove, set};
 
 /// First char of the keys the conversion adds. A saved key that already starts with it gets one
@@ -275,15 +276,13 @@ impl<'a> Place<'a> {
             },
             Node::Either(options) => {
                 let known = || options.iter().filter(|o| **o != Node::Plain).map(move |o| self.to(*o));
-                match known().find(|option| option.reads(value)) {
-                    Some(option) => option.writes(value),
-                    // It read as one of them once, unless it was left alone.
-                    None => {
-                        left_alone(value)
-                            || !matches!(value, Nbt::Compound(_))
-                            || known().any(|option| option.writes(value))
+                // Left alone: written as it was, whatever the map has come to know since.
+                left_alone(value)
+                    || match known().find(|option| option.reads(value)) {
+                        Some(option) => option.writes(value),
+                        // It read as one of them once.
+                        None => !matches!(value, Nbt::Compound(_)) || known().any(|option| option.writes(value)),
                     }
-                }
             }
             Node::All(parts) => parts.iter().all(|part| self.to(*part).writes(value)),
             Node::Choice { key, namespaced, cases, plain } => {
@@ -421,6 +420,7 @@ pub(crate) fn restore(value: &mut Nbt) {
 
 /// `only`: just the fields of this kind, in a compound that may be data of other kinds as well.
 fn give_back(value: &mut Nbt, only: Option<Kind>, last: bool) {
+    free_lone_page(value);
     let owned = |name: &str| only.is_none_or(|kind| map::owns(kind, name));
     match value {
         Nbt::List(items) => items.iter_mut().for_each(|item| give_back(item, None, last)),
@@ -486,7 +486,6 @@ pub(crate) fn remove_unread(value: &mut Nbt, name: &str) -> Option<Nbt> {
 
 /// Puts the field `name` of `value` aside: for a field the map lists from this step on, which old
 /// data may already hold, when the rule neither writes it nor has its holder read again.
-#[allow(dead_code, reason = "for the rules of older versions, still being written")]
 pub(crate) fn set_aside(value: &mut Nbt, name: &str) {
     if let Some(field) = remove(value, name) {
         set(value, &hidden(name), field);

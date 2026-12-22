@@ -160,11 +160,6 @@ impl<'a> Layouts<'a> {
         Layouts { step: Schema(key), before: Schema(key - 1), pending }
     }
 
-    /// Every kind still in the map before the step.
-    pub(crate) fn before_step(self) -> Layouts<'static> {
-        Layouts::of(self.before)
-    }
-
     /// The map of the step itself.
     pub(crate) fn step(self) -> Schema {
         self.step
@@ -233,6 +228,7 @@ const MOVED_FIELDS: &[(&str, i32, i32)] = &[
     ("Potion", 2511, 1),
     ("shards", 3448, 0),
     ("Trident", 3685, 0),
+    ("hoverEvent", 4292, 0),
     ("ArmorItems", 4301, 0),
     ("HandItems", 4301, 0),
     ("body_armor_item", 4301, 0),
