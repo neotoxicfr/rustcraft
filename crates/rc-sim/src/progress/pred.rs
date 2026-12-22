@@ -198,12 +198,7 @@ impl crate::loot::LootWorld for LootView<'_> {
     }
 
     fn slots(&self, target: &str, range: &str) -> Option<Vec<Option<Stack>>> {
-        let e = match self.ctx.target_of(target)? {
-            Who::E(e) => e,
-            Who::Mob(m) => E::Mob(m.id),
-            who @ Who::Proj(_) => return Some(self.sv.w_slots(who, range)),
-        };
-        Some(self.sv.entity_slot_range(e, range).into_iter().map(|s| self.sv.slot_get_of(Some(e), s)).collect())
+        Some(self.sv.w_slots(self.ctx.target_of(target)?, range))
     }
 }
 
@@ -931,16 +926,7 @@ impl Server {
     fn w_equipment(&self, w: Who<'_>, slot: &str) -> Option<Stack> {
         match w {
             Who::E(E::Player) => {
-                let i = match slot {
-                    "head" => 5,
-                    "chest" => 6,
-                    "legs" => 7,
-                    "feet" => 8,
-                    "mainhand" => 36 + self.held as usize,
-                    "offhand" => 45,
-                    _ => return None,
-                };
-                self.slots.get(i).cloned().flatten()
+                crate::mobs::mob::slot_index(slot).and_then(|k| self.equip_stack(k)).cloned()
             }
             _ => match self.w_mob(w) {
                 Some(m) => crate::mobs::mob::slot_index(slot).and_then(|i| m.equipment[i].clone()),
@@ -1245,39 +1231,16 @@ impl Server {
         }
     }
 
-    /// Slots of a named range (`container.*`, `hotbar.*`, `armor.*`, `weapon.*`…).
+    /// Stacks in the slots of `w` a slot name designates (the slots `w` does not have left out).
     fn w_slots(&self, w: Who<'_>, range: &str) -> Vec<Option<Stack>> {
-        // Read on the projectile itself: it is out of the list while it is resolved.
-        if let Who::Proj(p) = w {
-            let slot_0 = crate::commands::cmds_data::slot_ids(range).into_iter().filter(|&id| id == 0);
-            return slot_0.filter_map(|_| p.slot_item().cloned().map(Some)).collect();
-        }
-        let (base, idx) = match range.split_once('.') {
-            Some((b, i)) => (b, i),
-            None => (range, "*"),
-        };
-        let pick = |all: Vec<Option<Stack>>| -> Vec<Option<Stack>> {
-            if idx == "*" {
-                all
-            } else {
-                idx.parse::<usize>().ok().and_then(|i| all.get(i).cloned()).into_iter().collect()
-            }
-        };
-        match (w, base) {
-            (Who::E(E::Player), "container") => pick((0..36).map(|i| self.slots[inv_to_menu(i)].clone()).collect()),
-            (Who::E(E::Player), "hotbar") => pick((0..9).map(|i| self.slots[36 + i].clone()).collect()),
-            (Who::E(E::Player), "inventory") => pick((9..36).map(|i| self.slots[i].clone()).collect()),
-            (Who::E(E::Player), "enderchest") => pick(self.life.vit.ender.clone()),
-            (_, "weapon") => match idx {
-                "mainhand" | "*" => vec![self.w_equipment(w, "mainhand")],
-                "offhand" => vec![self.w_equipment(w, "offhand")],
-                _ => Vec::new(),
-            },
-            (_, "armor") => match idx {
-                "*" => ["feet", "legs", "chest", "head", "body"].iter().map(|s| self.w_equipment(w, s)).collect(),
-                s => vec![self.w_equipment(w, s)],
-            },
-            _ => Vec::new(),
+        use crate::commands::cmds_s9b::{mob_slot, mob_slot_get};
+        let ids = crate::commands::cmds_data::slot_ids(range).into_iter();
+        match w {
+            // A projectile and a mob are read on themselves: they are out of their list while they
+            // are resolved.
+            Who::Proj(p) => ids.filter(|&id| id == 0).filter_map(|_| p.slot_item().cloned().map(Some)).collect(),
+            Who::Mob(m) => ids.filter_map(|id| mob_slot(m, id)).map(|s| mob_slot_get(m, s)).collect(),
+            Who::E(e) => self.entity_slots(e, ids).into_iter().map(|s| self.slot_get_of(Some(e), s)).collect(),
         }
     }
 
@@ -1761,7 +1724,7 @@ pub fn p_distance(v: &Value, a: [f64; 3], b: [f64; 3]) -> bool {
 }
 
 /// Inventory menu slot index for an inventory index (0–8 hotbar, 9–35 main inventory,
-/// 36–39 feet→head, 40 offhand).
+/// 36–39 feet→head, 40 offhand, 41 body, 42 saddle: the last two are after the menu's slots).
 pub fn inv_to_menu(i: usize) -> usize {
     match i {
         0..=8 => 36 + i,
@@ -1771,6 +1734,8 @@ pub fn inv_to_menu(i: usize) -> usize {
         38 => 6,
         39 => 5,
         40 => 45,
+        41 => crate::player::BODY_SLOT,
+        42 => crate::player::SADDLE_SLOT,
         _ => usize::MAX,
     }
 }

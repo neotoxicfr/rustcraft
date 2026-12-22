@@ -80,8 +80,40 @@ pub const MENU_SLOTS: usize = 46;
 /// The off hand's slot of menu 0.
 pub const OFF_HAND_SLOT: usize = 45;
 
-/// Disk equipment → slot of menu 0.
-const EQUIPMENT: [(&str, usize); 5] = [("head", 5), ("chest", 6), ("legs", 7), ("feet", 8), ("offhand", 45)];
+/// Body armor and saddle of a player, after the slots of menu 0: no menu shows them, a command or
+/// an item equipped there fills them.
+pub const BODY_SLOT: usize = 46;
+pub const SADDLE_SLOT: usize = 47;
+
+/// Slots a player holds (`Server::slots`): those of menu 0, then the two above.
+pub const PLAYER_SLOTS: usize = 48;
+
+/// Player slot of equipment slot `k` (order of `SLOT_NAMES`), with the hotbar slot `held` selected.
+pub fn equipment_slot(held: i32, k: usize) -> usize {
+    match k {
+        0 => 36 + held as usize,
+        1 => OFF_HAND_SLOT,
+        2..=5 => 10 - k,
+        6 => BODY_SLOT,
+        _ => SADDLE_SLOT,
+    }
+}
+
+/// Player slot of the equipment slot called `name`.
+pub fn equipment_slot_named(held: i32, name: &str) -> Option<usize> {
+    crate::mobs::mob::slot_index(name).map(|k| equipment_slot(held, k))
+}
+
+/// Disk equipment → player slot.
+pub(crate) const EQUIPMENT: [(&str, usize); 7] = [
+    ("head", 5),
+    ("chest", 6),
+    ("legs", 7),
+    ("feet", 8),
+    ("offhand", OFF_HAND_SLOT),
+    ("body", BODY_SLOT),
+    ("saddle", SADDLE_SLOT),
+];
 
 /// Disk bag slot (0–35) → slot of menu 0.
 pub fn menu_slot(disk: i32) -> Option<usize> {
@@ -133,7 +165,7 @@ impl PlayerData {
             rc_datafix::upgrade(rc_datafix::FileKind::Player, &mut root, &rc_datafix::Context::default());
         }
         crate::effects::take_saved_modifiers(&mut root);
-        let mut slots = vec![None; MENU_SLOTS];
+        let mut slots = vec![None; PLAYER_SLOTS];
         for s in list(root.get("Inventory")) {
             if let (Some(i), Some(st)) = (int(s, "Slot").and_then(|i| menu_slot(i as i32)), Stack::from_nbt(s)) {
                 slots[i] = Some(st);

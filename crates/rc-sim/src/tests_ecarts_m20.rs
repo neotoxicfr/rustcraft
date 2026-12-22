@@ -1074,3 +1074,169 @@ fn stacks_are_read_before_their_item() {
         "repair by stick or diamond, nutrition for a villager, hits counted, health 2 + 2 x 4"
     );
 }
+
+// ---- body armor and saddle of a player --------------------------------------------------------
+
+/// A saddle whose modifier counts while it is worn as a saddle.
+const TOUGH_SADDLE: &str = "minecraft:saddle[attribute_modifiers=[{type:\"minecraft:armor_toughness\",id:\"t:s\",\
+    amount:3,operation:\"add_value\",slot:\"saddle\"}]]";
+
+/// A player has the body and saddle slots of every living entity: only what goes there is taken, it
+/// is read back, it counts in the attributes, the observers see it, the player's file keeps it,
+/// `/clear` and a death take it. Before: "the target does not have that slot".
+#[test]
+fn a_player_wears_body_armor_and_a_saddle() {
+    let (mut p, _dir) = new_world("m20-player-body");
+    let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [3.5, -60.0, 0.5]);
+    p.s.view = 8;
+    p.s.sent.insert((0, 0));
+    p.s.lan_broadcast_players(); // paired: the changes follow
+    let _ = p.take_events();
+    let (body, saddle) = (crate::player::BODY_SLOT, crate::player::SADDLE_SLOT);
+    for (who, name) in [(None, "@s"), (Some(0), "Guest")] {
+        result(&mut p, &format!("item replace entity {name} armor.body with minecraft:wolf_armor"));
+        result(&mut p, &format!("item replace entity {name} saddle with {TOUGH_SADDLE}"));
+        for (slot, item) in [("armor.body", "stone"), ("armor.body", "saddle"), ("saddle", "wolf_armor")] {
+            let wrong = operator(&mut p, &format!("item replace entity {name} {slot} with minecraft:{item}"));
+            assert!(!wrong.0, "{name}: {item} taken in {slot}");
+        }
+        for (slot, item) in [("armor.body", "wolf_armor"), ("armor.*", "wolf_armor"), ("saddle", "saddle")] {
+            let read = format!("execute if items entity {name} {slot} minecraft:{item}");
+            assert_eq!(result(&mut p, &read), 1, "{name}: {item} in {slot}");
+        }
+        let (values, file, path) = p.s.as_player(who, |s| {
+            s.equipment_tick();
+            let values = ["armor", "armor_toughness"].map(|a| s.player_attribute(&format!("minecraft:{a}")));
+            (values, s.player_nbt(), s.pdata.path.clone())
+        });
+        assert_eq!(values, [11.0, 3.0], "{name}: armor of the wolf armor, toughness of the saddle");
+
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("player folder");
+        std::fs::write(&path, crate::nbtio::encode_root(&file)).expect("player file");
+        let world = path.ancestors().nth(3).expect("world");
+        let uuid = p.s.as_player(who, |s| s.uuid);
+        let read = crate::player::PlayerData::read(world, uuid);
+        let worn = [body, saddle].map(|i| read.slots[i].as_ref().map(|s| s.id.clone()));
+        assert_eq!(worn, ["minecraft:wolf_armor", "minecraft:saddle"].map(|id| Some(id.to_owned())), "{name}: file");
+    }
+    result(&mut p, "item replace entity @s hotbar.0 from entity Guest armor.body");
+    assert_eq!(p.s.slots[36], Some(stack("wolf_armor", 1)));
+
+    p.s.lan_broadcast_players();
+    let guest = p.s.as_player(Some(0), |s| s.player_id);
+    let shown = p.take_events().into_iter().find_map(|e| match e {
+        Event::Entity(rc_client::EntityEvent::Equipment { id, slots }) if id == guest => Some(slots),
+        _ => None,
+    });
+    let shown: Vec<_> = shown.expect("told to the host").into_iter().map(|(k, s)| (k, s.is_some())).collect();
+    assert_eq!(shown, [(6, true), (7, true)]);
+
+    assert_eq!(result(&mut p, "clear @s minecraft:saddle"), 1);
+    assert!(p.s.slots[saddle].is_none() && p.s.slots[body].is_some());
+    p.s.as_player(Some(0), |s| s.ent_kill(E::Player));
+    let left = p.s.as_player(Some(0), |s| s.slots.iter().flatten().count());
+    let dropped = |id: &str| p.s.life.drops.iter().filter(|d| d.stack.id == id).count();
+    assert_eq!((left, dropped("minecraft:wolf_armor"), dropped("minecraft:saddle")), (0, 1, 1), "a death");
+    p.s.lan_close();
+}
+
+/// An item equippable on the body is put there by a right click, and a glider worn there keeps the
+/// player in flight; one on the head, where it does not go, does not. Before: the click did
+/// nothing, the glider counted on the head and not on the body.
+#[test]
+fn a_glider_counts_where_it_goes() {
+    let (mut p, _dir) = new_world("m20-body-glider");
+    let goes_on = |slot: &str| compound(&[("slot", Nbt::String(slot.into()))]);
+    let cape = with(stack("elytra", 1), "equippable", goes_on("body"));
+    let hand = 36 + p.s.held as usize;
+    p.s.slots[hand] = Some(cape.clone());
+    assert!(p.s.w8c_use_item(0), "the click did nothing");
+    assert_eq!((&p.s.slots[hand], &p.s.slots[crate::player::BODY_SLOT]), (&None, &Some(cape)));
+    let flies = |p: &mut Probe| {
+        (p.s.on_ground, p.s.flying, p.s.proj_player.fall_flying) = (false, false, true);
+        p.s.fall_flying_tick();
+        p.s.proj_player.fall_flying
+    };
+    assert!(flies(&mut p), "worn on the body");
+    p.s.slots[crate::player::BODY_SLOT] = None;
+    p.s.slots[5] = Some(stack("elytra", 1));
+    assert!(!flies(&mut p), "worn on the head");
+}
+
+/// The Ender chest cuts a stack written by a command to the maximum of its item. Before: five
+/// swords in one slot.
+#[test]
+fn the_ender_chest_cuts_the_stack() {
+    let (mut p, _dir) = new_world("m20-ender-cap");
+    let [slot] = p.s.entity_slot_range(E::Player, "enderchest.0")[..] else { panic!("one slot") };
+    assert!(p.s.slot_set(slot, Some(stack("diamond_sword", 5))));
+    assert_eq!(p.s.slot_get(slot), Some(stack("diamond_sword", 1)));
+}
+
+/// The entity predicate on slots reads every slot the commands know. Before: the other hand was
+/// missing from `weapon.*`, and the bags, the mounts' chests, the saddle and the cursor from all.
+#[test]
+fn the_slots_predicate_reads_every_slot() {
+    let (mut p, _dir) = new_world("m20-slots-predicate");
+    put(&mut p, Kind::Villager, 4.5, 4.5);
+    put(&mut p, Kind::Donkey, 7.5, 4.5);
+    result(&mut p, "item replace entity @s weapon.offhand with minecraft:shield");
+    result(&mut p, "item replace entity @s saddle with minecraft:saddle");
+    result(&mut p, "item replace entity @s player.cursor with minecraft:apple");
+    result(&mut p, "item replace entity @e[type=minecraft:villager] mob.inventory.3 with minecraft:bread");
+    result(&mut p, "item replace entity @e[type=minecraft:donkey] horse.chest with minecraft:chest");
+    result(&mut p, "item replace entity @e[type=minecraft:donkey] horse.4 with minecraft:stone");
+    let cases = [
+        ("@s", "weapon.*", "shield"),
+        ("@s", "saddle", "saddle"),
+        ("@s", "player.cursor", "apple"),
+        ("@e[type=minecraft:villager]", "mob.inventory.*", "bread"),
+        ("@e[type=minecraft:donkey]", "horse.*", "stone"),
+        ("@e[type=minecraft:donkey]", "horse.chest", "chest"),
+    ];
+    for (who, slots, item) in cases {
+        let mut holds = |item: &str| {
+            let test = format!("\"minecraft:slots\":{{\"{slots}\":{{items:\"minecraft:{item}\"}}}}");
+            let predicate = format!("{{type:\"minecraft:entity_properties\",entity:\"this\",predicate:{{{test}}}}}");
+            operator(&mut p, &format!("execute as {who} if predicate {predicate}")).0
+        };
+        assert!(holds(item), "{who} {slots}");
+        assert!(!holds("dirt"), "{who} {slots}: dirt");
+    }
+}
+
+/// A bag whose data lists more stacks than it has slots gathers them before it loses what does not
+/// fit. Before: the list was cut first.
+#[test]
+fn an_overfull_bag_gathers_before_it_cuts() {
+    let (mut p, _dir) = new_world("m20-overfull-bag");
+    for (kind, name, size) in [(Kind::Pillager, "pillager", 5), (Kind::Piglin, "piglin", 8), (Kind::Villager, "villager", 8)] {
+        let others = ["stone", "dirt", "apple", "stick", "sand", "clay", "flint"];
+        let entry = |id: &str, count: i32| format!("{{id:\"minecraft:{id}\",count:{count}}}");
+        let mut bag = vec![entry("bread", 40)];
+        bag.extend(others[..size - 1].iter().map(|id| entry(id, 1)));
+        bag.extend([entry("bread", 20), entry("gravel", 1)]);
+        let inventory = bag.join(",");
+        result(&mut p, &format!("summon minecraft:{name} 4.5 -60 4.5 {{NoAI:1b,Inventory:[{inventory}]}}"));
+        let m = p.s.mobs.list.iter().find(|m| m.kind == kind).expect("summoned");
+        let held: Vec<_> = (0..size + 3).map(|i| crate::mobs::gear::bag_get(m, i).cloned()).collect();
+        assert_eq!((&held[0], &held[size - 1]), (&Some(stack("bread", 60)), &Some(stack(others[size - 2], 1))), "{name}");
+        assert_eq!(held[size..], [None, None, None], "{name}: beyond its slots");
+    }
+}
+
+/// The modifiers of the effects are found in a player's file whatever the form of their names.
+/// Before: written without their namespace, they counted twice.
+#[test]
+fn saved_effect_modifiers_without_a_namespace() {
+    let modifier = |id: &str| compound(&[("id", Nbt::String(id.into())), ("amount", Nbt::Double(0.2))]);
+    let speed = compound(&[
+        ("id", Nbt::String("movement_speed".into())),
+        ("modifiers", Nbt::List(vec![modifier("effect.speed"), modifier("t:a")])),
+    ]);
+    let effect = compound(&[("id", Nbt::String("minecraft:speed".into())), ("duration", Nbt::Int(600))]);
+    let mut file = compound(&[("attributes", Nbt::List(vec![speed])), ("active_effects", Nbt::List(vec![effect]))]);
+    crate::effects::take_saved_modifiers(&mut file);
+    let left = crate::nbtio::list(crate::nbtio::list(file.get("attributes"))[0].get("modifiers")).to_vec();
+    assert_eq!(left, [modifier("t:a")]);
+}

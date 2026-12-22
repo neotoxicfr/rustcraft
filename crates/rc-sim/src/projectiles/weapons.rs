@@ -922,7 +922,7 @@ impl Server {
         self.glider_slot()
     }
 
-    /// Slot carrying a usable glider (not about to break).
+    /// Slot carrying a usable glider: an item that goes there, not about to break.
     fn glider_slot(&self) -> Option<usize> {
         // Presence only, nothing built: read at every tick of a flight.
         let glider = |s: &Stack| {
@@ -930,7 +930,11 @@ impl Server {
                 || component(s, "!minecraft:glider").is_none()
                     && !self.life.items.defaults(&s.id)["minecraft:glider"].is_null()
         };
-        (5..9).find(|&i| self.slots[i].as_ref().is_some_and(|s| glider(s) && !self.next_damage_breaks(s)))
+        let worn = crate::attrs::SLOTS.iter().enumerate().find(|&(k, slot)| {
+            self.equip_stack(k)
+                .is_some_and(|s| glider(s) && self.stack_equips_to(s, slot) && !self.next_damage_breaks(s))
+        });
+        worn.map(|(k, _)| crate::player::equipment_slot(self.held, k))
     }
 
     /// Gliding: fall bounded, vibration at the 10th tick of the flight and every 10 ticks, glider

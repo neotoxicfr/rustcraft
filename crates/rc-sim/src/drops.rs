@@ -976,10 +976,10 @@ impl Server {
     pub(crate) fn repair_with_xp(&mut self, mut amount: i32) -> i32 {
         const KEY: &str = "minecraft:repair_with_xp";
         loop {
-            // Equipment slots in the game's order: main hand, off hand, feet, legs, chest, head.
-            let order = [(36 + self.held as usize, "mainhand"), (45, "offhand"), (8, "feet"), (7, "legs"), (6, "chest"), (5, "head")];
             let mut found: Vec<usize> = Vec::new();
-            for (slot, name) in order {
+            // Equipment slots in the game's order.
+            for (k, name) in crate::attrs::SLOTS.into_iter().enumerate() {
+                let slot = crate::player::equipment_slot(self.held, k);
                 let Some(s) = self.slots[slot].as_ref() else { continue };
                 if !self.life.items.damageable(s) || self.life.items.damage(s) <= 0 {
                     continue;

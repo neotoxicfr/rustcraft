@@ -84,19 +84,6 @@ impl<'a> Hit<'a> {
     }
 }
 
-/// Equipment slot of the player for a slot index (`SLOT_NAMES`): none for body and saddle.
-fn player_slot(held: i32, k: usize) -> Option<usize> {
-    Some(match k {
-        0 => 36 + held as usize,
-        1 => 45,
-        2 => 8,
-        3 => 7,
-        4 => 6,
-        5 => 5,
-        _ => return None,
-    })
-}
-
 /// Number provider of a `random_chance` condition (number, `enchantment_level`, constant).
 fn chance_of(v: &Value, lvl: i32) -> f32 {
     if let Some(n) = v.as_f64() {
@@ -146,9 +133,9 @@ impl Server {
         tool.is_some_and(|t| crate::enchanting::has_enchantment_in_tag(&self.life.items, &self.life.pack, t, tag))
     }
 
-    /// The player's six equipment pieces (hands, feet to head) by slot index (`SLOT_NAMES`).
-    pub(crate) fn player_gear(&self) -> [(usize, Option<&Stack>); 6] {
-        std::array::from_fn(|k| (k, player_slot(self.held, k).and_then(|i| self.slots[i].as_ref())))
+    /// The player's equipment by slot index (`SLOT_NAMES`).
+    pub(crate) fn player_gear(&self) -> [(usize, Option<&Stack>); 8] {
+        std::array::from_fn(|k| (k, self.equip_stack(k)))
     }
 
     /// Is a hit of `ctx` refused by the `damage_immunity` effects of the equipment `gear` (the
@@ -298,7 +285,7 @@ impl Server {
     pub(crate) fn post_attack(&mut self, hit: &mut Hit<'_>, weapon: Option<&Stack>) {
         for k in 0..8 {
             let s = match &hit.victim {
-                Side::Player => player_slot(self.held, k).and_then(|i| self.slots[i].as_ref()),
+                Side::Player => self.equip_stack(k),
                 Side::Mob(m) => m.equipment[k].as_ref(),
                 Side::Other(..) | Side::Itself => None,
             };
@@ -381,7 +368,7 @@ impl Server {
     /// vehicle, flight, water, mode, food), effects applied to it (wear of the weapon, exhaustion,
     /// impulse, sound).
     pub(crate) fn player_post_piercing_attack(&mut self) {
-        let main = player_slot(self.held, 0).and_then(|i| self.slots[i].clone());
+        let main = self.equip_stack(0).cloned();
         let Some(w) = main.filter(|s| enchanted(&self.life.items, s)) else { return };
         for (ench, lvl) in crate::enchanting::read_comp(&self.life.items, &w, "minecraft:enchantments") {
             let Some(def) = self.life.pack.get("enchantment", &ench) else { continue };
@@ -486,10 +473,8 @@ impl Server {
                 let n = level_value(&e["amount"], lvl) as i32;
                 match hit.split(owner).0 {
                     Some(Side::Player) => {
-                        if let Some(i) = player_slot(self.held, k)
-                            && self.slots[i].as_ref().is_some_and(|s| self.life.items.damageable(s))
-                        {
-                            self.hurt_item(i, n);
+                        if self.equip_stack(k).is_some_and(|s| self.life.items.damageable(s)) {
+                            self.hurt_item(crate::player::equipment_slot(self.held, k), n);
                         }
                     }
                     Some(Side::Mob(m)) => self.mob_hurt_slot(m, k, n),

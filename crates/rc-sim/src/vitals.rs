@@ -1101,7 +1101,7 @@ impl Server {
         }
         if self.game_mode != 3 && !self.rule("minecraft:keep_inventory", false) {
             // Vanishing curse: deleted; the rest scattered.
-            for i in 0..crate::player::MENU_SLOTS {
+            for i in 0..self.slots.len() {
                 if i < 5 && i != 0 {
                     // 2×2 grid: returned by closing the inventory.
                 }
@@ -1476,7 +1476,9 @@ impl Server {
     /// Can freeze: neither a spectator nor wearing an armor piece in `#freeze_immune_wearables`.
     pub(crate) fn player_can_freeze(&self) -> bool {
         self.game_mode != 3
-            && !self.slots[5..=8].iter().flatten().any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
+            && !(2..=6)
+                .filter_map(|k| self.equip_stack(k))
+                .any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
     }
 
     /// Player freezing (like the mobs), after the crossed-block pass, which adds 1 per tick in

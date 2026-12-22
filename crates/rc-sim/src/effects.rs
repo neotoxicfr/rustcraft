@@ -8,6 +8,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{Meta, Particle};
 
 use crate::nbtio::{int, list};
+use crate::resource_id::id_eq;
 use crate::server::Server;
 
 /// Category: beneficial, neutral, harmful.
@@ -327,7 +328,10 @@ pub(crate) fn take_saved_modifiers(root: &mut Nbt) {
     for a in attributes {
         let Some(name) = a.get("id").and_then(Nbt::as_str).map(str::to_owned) else { continue };
         if let Some(Nbt::List(mods)) = crate::nbtio::get_mut(a, "modifiers") {
-            mods.retain(|m| !given.iter().any(|g| g.0 == name && m.get("id").and_then(Nbt::as_str) == Some(g.1)));
+            mods.retain(|m| {
+                let id = m.get("id").and_then(Nbt::as_str).unwrap_or("");
+                !given.iter().any(|g| id_eq(&name, g.0) && id_eq(id, g.1))
+            });
         }
     }
 }
@@ -1005,22 +1009,23 @@ impl Server {
     /// the water: water breathing of 10 s without particles, with icon, re-applied at each tick
     /// (the client thus receives the update at each tick, as with the game).
     pub(crate) fn turtle_helmet_tick(&mut self) {
-        // Slot of the component read without copy: component of the stack, otherwise default of the item
-        // (unless the component is removed).
-        let equips_to = |s: &crate::player::Stack, slot: &str| -> bool {
-            if let Some(n) = crate::items::component(s, "minecraft:equippable") {
-                return n.get("slot").and_then(Nbt::as_str) == Some(slot);
-            }
-            crate::items::component(s, "!minecraft:equippable").is_none()
-                && self.life.items.defaults(&s.id)["minecraft:equippable"]["slot"].as_str() == Some(slot)
-        };
         let worn = crate::attrs::SLOTS.iter().enumerate().any(|(k, slot)| {
-            self.equip_stack(k).is_some_and(|s| s.id == "minecraft:turtle_helmet" && equips_to(s, slot))
+            self.equip_stack(k).is_some_and(|s| s.id == "minecraft:turtle_helmet" && self.stack_equips_to(s, slot))
         });
         if worn && !self.eye_in_water() {
             let e = Inst { visible: false, ..Inst::new("minecraft:water_breathing", 200, 0) };
             self.add_effect(e);
         }
+    }
+
+    /// Does the `equippable` component of `s` name the slot `slot`? Read without a copy: that of the
+    /// stack, otherwise the default of the item (unless the component is removed).
+    pub(crate) fn stack_equips_to(&self, s: &crate::player::Stack, slot: &str) -> bool {
+        if let Some(n) = crate::items::component(s, "minecraft:equippable") {
+            return n.get("slot").and_then(Nbt::as_str) == Some(slot);
+        }
+        crate::items::component(s, "!minecraft:equippable").is_none()
+            && self.life.items.defaults(&s.id)["minecraft:equippable"]["slot"].as_str() == Some(slot)
     }
 
     /// Underwater without drowning: air rises except with the nautilus shell breath alone.

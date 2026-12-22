@@ -129,9 +129,9 @@ impl Server {
         held.iter().any(|s| s.as_ref().is_some_and(|st| super::items::is_loved(self, st)))
     }
 
-    /// Player's armor in `#piglin_safe_armor`.
+    /// Player's armor (feet to head, body) in `#piglin_safe_armor`.
     pub(crate) fn player_wears_gold(&self) -> bool {
-        (5..9).any(|i| self.slots[i].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:piglin_safe_armor")))
+        (2..=6).filter_map(|k| self.equip_stack(k)).any(|s| self.item_tag(&s.id, "minecraft:piglin_safe_armor"))
     }
 
     /// Mob (out of the list during its tick) and its brain.

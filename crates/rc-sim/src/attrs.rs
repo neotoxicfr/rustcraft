@@ -4,7 +4,7 @@
 //! the attributes that changed (`update_attributes`).
 //!
 //! Equipment tracking: on every player tick, each slot (main hand, off hand, feet, legs, chest,
-//! head, in that order) is compared with the stack seen on the previous tick; for each changed
+//! head, body, saddle, in that order) is compared with the stack seen on the previous tick; for each changed
 //! slot, the modifiers of the old stack are removed (by identifier), then those of the new stack
 //! (if it is not broken) are applied, replacing the identifier. As in the game, two slots that
 //! apply the same identifier get in each other's way: removing one also removes the other until
@@ -318,7 +318,7 @@ pub(crate) fn sanitize(name: &str, v: f64) -> f64 {
 }
 
 /// Player equipment slots in the game's order and their group name.
-pub(crate) const SLOTS: [&str; 6] = ["mainhand", "offhand", "feet", "legs", "chest", "head"];
+pub(crate) const SLOTS: [&str; 8] = ENTITY_SLOTS;
 
 /// Does the slot group `group` (the `slot` field of a modifier, the `slots` of an
 /// enchantment) contain the slot `slot`?
@@ -382,7 +382,7 @@ type Sent = (f64, Vec<(String, f64, i32)>);
 #[derive(Default)]
 pub struct EquipAttrs {
     /// Stack seen on the previous tick, per slot (`SLOTS`).
-    last: [Option<Stack>; 6],
+    last: [Option<Stack>; 8],
     /// Modifiers applied by the equipment (one per attribute/identifier pair).
     pub(crate) mods: Vec<EquipMod>,
     /// Attributes sent to the client: base and modifiers.
@@ -436,15 +436,7 @@ impl EquipAttrs {
 impl Server {
     /// Stack worn in an equipment slot (`SLOTS`).
     pub(crate) fn equip_stack(&self, k: usize) -> Option<&Stack> {
-        let i = match k {
-            0 => 36 + self.held as usize,
-            1 => 45,
-            2 => 8,
-            3 => 7,
-            4 => 6,
-            _ => 5,
-        };
-        self.slots.get(i).and_then(Option::as_ref)
+        self.slots.get(crate::player::equipment_slot(self.held, k)).and_then(Option::as_ref)
     }
 
     /// Modifiers of a stack for a slot: the `attribute_modifiers` component (the stack's or the

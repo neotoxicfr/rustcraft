@@ -519,15 +519,8 @@ impl Server {
         if eq.get("dispensable").and_then(Value::as_bool) == Some(false) {
             return false;
         }
-        let target = match eq["slot"].as_str().unwrap_or("") {
-            "head" => 5,
-            "chest" => 6,
-            "legs" => 7,
-            "feet" => 8,
-            "offhand" => 45,
-            "mainhand" => 36 + self.held as usize,
-            _ => return false,
-        };
+        let target = eq["slot"].as_str().and_then(|name| crate::player::equipment_slot_named(self.held, name));
+        let Some(target) = target else { return false };
         if let Some(allowed) = eq.get("allowed_entities")
             && !self.entity_set_has(allowed, "minecraft:player")
         {

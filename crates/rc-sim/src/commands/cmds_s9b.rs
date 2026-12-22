@@ -14,6 +14,7 @@ use super::src::{Fail, Src};
 use super::text;
 use super::{Parsed, R, Seg, args};
 use crate::mobs::gear::{bag_get, bag_mut, bag_size};
+use crate::player::equipment_slot;
 use crate::mobs::mob::Mob;
 use crate::mobs::mounts::chested;
 use crate::player::Stack;
@@ -271,15 +272,10 @@ impl Server {
             Slot::Player(i) | Slot::PlayerEquipment(i) => self.slots.get(i).cloned().flatten(),
             Slot::Ender(i) => self.life.vit.ender.get(i).cloned().flatten(),
             Slot::Cursor => self.life.menu.as_ref().unwrap_or(&self.life.inv_menu).carried.clone(),
-            Slot::MobBag(id, i) => self.mobs.mob_ref_any(id).and_then(|m| bag_get(m, i).cloned()),
-            Slot::MountChest(id) => self.mobs.mob_ref_any(id).filter(|m| m.mount.chest).map(|_| Stack {
-                id: "minecraft:chest".into(),
-                count: 1,
-                components: None,
-            }),
-            Slot::Mount(id, i) => self.mobs.mob_ref_any(id).and_then(|m| m.mount.inventory.get(i).cloned().flatten()),
+            Slot::MobBag(id, _) | Slot::MountChest(id) | Slot::Mount(id, _) | Slot::Mob(id, _) => {
+                self.mobs.mob_ref_any(id).and_then(|m| mob_slot_get(m, s))
+            }
             Slot::Cart(id, i) => self.cart_ref(id).and_then(|c| c.items.get(i).cloned().flatten()),
-            Slot::Mob(id, i) => self.mobs.mob_ref_any(id).and_then(|m| m.equipment[i].clone()),
             Slot::Block(p, i) => self.container_item(p, i, self.command_container_size(p)),
             Slot::Drop(i) => self.life.drops.iter().find(|d| d.id == i).map(|d| d.stack.clone()),
             Slot::Proj(i) => self.proj_item(i).cloned(),
@@ -297,8 +293,14 @@ impl Server {
     pub(crate) fn slot_set(&mut self, s: Slot, v: Option<Stack>) -> bool {
         let v = v.filter(|x| x.count > 0 && x.id != "minecraft:air");
         match s {
-            // Player armor (menu 6 chest, 7 legs, 8 feet): same equipment rule as the mobs.
-            Slot::PlayerEquipment(i @ 6..=8) if !self.equipment_accepts(E::Player, 10 - i, v.as_ref()) => false,
+            // Player armor: same equipment rule as the mobs.
+            Slot::PlayerEquipment(i)
+                if (2..8)
+                    .find(|&k| equipment_slot(self.held, k) == i)
+                    .is_some_and(|k| !self.equipment_accepts(E::Player, k, v.as_ref())) =>
+            {
+                false
+            }
             Slot::PlayerEquipment(i) if i < self.slots.len() => {
                 let old = std::mem::replace(&mut self.slots[i], v.clone());
                 // Written through the equipment, like the game: the equip sound and game event,
@@ -323,6 +325,7 @@ impl Server {
                 }
             }
             Slot::Ender(i) => {
+                let v = self.capped(v);
                 if i < self.life.vit.ender.len() {
                     self.life.vit.ender[i] = v;
                     true
@@ -1454,24 +1457,22 @@ const NO_LOOT_TABLE: [&str; 68] = [
 ];
 
 /// Player slot for an identifier: inventory 0-35, held hand (`held`) 98, other hand 99, armor
-/// 100-103 (feet to head), Ender chest 200-226, cursor 499 (also `horse.chest`), crafting
-/// 500-503 (also `horse.0`-`horse.3`): the game gives them the same identifiers.
+/// 100-103 (feet to head), body 105, saddle 106, Ender chest 200-226, cursor 499 (also
+/// `horse.chest`), crafting 500-503 (also `horse.0`-`horse.3`): the game gives them the same
+/// identifiers.
 fn player_slot(held: i32, id: i32) -> Option<Slot> {
     Some(match id {
         0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
-        98 => Slot::PlayerEquipment(36 + held as usize),
-        99 => Slot::PlayerEquipment(45),
-        100..=103 => Slot::PlayerEquipment((108 - id) as usize),
         200..=226 => Slot::Ender((id - 200) as usize),
         499 => Slot::Cursor,
         500..=503 => Slot::Player((id - 499) as usize),
-        _ => return None,
+        _ => Slot::PlayerEquipment(equipment_slot(held, equipment_index(id)?)),
     })
 }
 
 /// Slot of a mob for an identifier: its bag from 300, the chest it can carry 499, that chest's
 /// slots from 500 (none without a chest), otherwise its equipment.
-fn mob_slot(m: &Mob, id: i32) -> Option<Slot> {
+pub(crate) fn mob_slot(m: &Mob, id: i32) -> Option<Slot> {
     let below = |first: i32, size: usize| usize::try_from(id - first).ok().filter(|&i| i < size);
     if let Some(i) = below(300, bag_size(m.kind)) {
         Some(Slot::MobBag(m.id, i))
@@ -1481,6 +1482,19 @@ fn mob_slot(m: &Mob, id: i32) -> Option<Slot> {
         Some(Slot::Mount(m.id, i))
     } else {
         equipment_index(id).map(|k| Slot::Mob(m.id, k))
+    }
+}
+
+/// Stack in slot `s` of mob `m`, one [`mob_slot`] gave for it.
+pub(crate) fn mob_slot_get(m: &Mob, s: Slot) -> Option<Stack> {
+    match s {
+        Slot::MobBag(_, i) => bag_get(m, i).cloned(),
+        Slot::MountChest(_) => {
+            m.mount.chest.then(|| Stack { id: "minecraft:chest".into(), count: 1, components: None })
+        }
+        Slot::Mount(_, i) => m.mount.inventory.get(i).cloned().flatten(),
+        Slot::Mob(_, k) => m.equipment[k].clone(),
+        _ => None,
     }
 }
 

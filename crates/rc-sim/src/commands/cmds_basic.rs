@@ -11,7 +11,7 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
 use super::{Parsed, R, Seg, args};
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 use crate::tr;
 
@@ -920,10 +920,10 @@ impl Server {
     /// `clear` on the installed player: the items removed (or counted when `counting`).
     fn clear_installed_player(&mut self, pred: Option<&super::itempred::ItemPred>, max: i32, counting: bool) -> i32 {
         // Game order: inventory in its internal order (hotbar, storage, armor from the feet
-        // to the head, offhand), then crafting grid, then the item on the cursor.
+        // to the head, offhand, body, saddle), then crafting grid, then the item on the cursor.
         // The remainder to remove is `maxCount − already removed` (−1 − n stays unlimited).
         let mut n = 0;
-        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45]).chain(1..5);
+        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]).chain(1..5);
         for i in order {
             let Some(st) = self.slots[i].clone() else { continue };
             let r = self.clear_stack(&st, pred, max - n, counting);

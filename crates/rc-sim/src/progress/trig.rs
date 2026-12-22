@@ -749,7 +749,7 @@ struct SlotCounts {
 }
 
 /// The 43 slots `inventory_changed` counts, in inventory order (hotbar, main, armor feet to head,
-/// offhand, then two indices with no menu slot: always empty, like the old count).
+/// offhand, body, saddle).
 fn inventory_slots(slots: &[Option<Stack>]) -> impl Iterator<Item = Option<&Stack>> {
     (0..43).map(|i| slots.get(super::pred::inv_to_menu(i)).and_then(Option::as_ref))
 }

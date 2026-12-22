@@ -535,8 +535,8 @@ impl Server {
             return;
         }
         self.map_post_process();
-        // Game inventory: hotbar (0-8), main storage (9-35), armour, off hand.
-        let order: Vec<usize> = (36..45).chain(9..36).chain([8, 7, 6, 5, 45]).collect();
+        // Game inventory: hotbar (0-8), main storage (9-35), armour, off hand, body, saddle.
+        let order: Vec<usize> = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, 46, 47]).collect();
         let main = 36 + self.held as usize;
         let mut seen = Vec::new();
         for &slot in &order {
