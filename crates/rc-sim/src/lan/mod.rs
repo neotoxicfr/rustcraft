@@ -43,6 +43,8 @@ mod tests_leads_of_players; // a guest's lead stays the guest's; a guest's mount
 #[cfg(test)]
 mod tests_aquatic_mobs; // drowned and guardians: whom they aim at, whom the elder guardian curses
 #[cfg(test)]
+mod tests_allays_and_axolotls; // the allay serves the guest it likes, the axolotl rewards the killer
+#[cfg(test)]
 mod tests_projectiles_reach_guests; // a guest's projectiles are its own; projectiles hit guests
 #[cfg(test)]
 mod tests_player_tracking;
