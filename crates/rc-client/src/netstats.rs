@@ -147,7 +147,7 @@ impl NetStats {
         let n = usize::try_from(len)
             .ok()
             .filter(|&n| n <= max)
-            .ok_or(rc_proto::Error::LengthOutOfRange { len: len.into(), max })?;
+            .ok_or_else(|| rc_proto::Error::LengthOutOfRange { len: len.into(), max })?;
         let mut first = [0i64; 4];
         for i in 0..n {
             let v = i64::decode(r)?;
