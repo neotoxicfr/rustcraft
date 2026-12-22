@@ -8,6 +8,30 @@ use crate::{
     projectile_sim, stack, ticking, weather, world_list, world_sounds,
 };
 
+/// Feet positions of the players, and the same with their UUID, for the tick of the block entities.
+type PlayerLists = (Vec<[f64; 3]>, Vec<(u128, [f64; 3])>);
+
+thread_local! {
+    /// The two lists of [`App::tick_block_entities`], kept from one tick to the next: refilled on
+    /// every tick, they would otherwise be allocated again each time, even for the local player alone.
+    static PLAYER_LISTS: std::cell::Cell<PlayerLists> = const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+}
+
+/// Empties both lists (keeping their room) and fills them with `others` then `local`, in the same
+/// order in both.
+fn fill_player_lists(
+    (players, named): &mut PlayerLists,
+    others: impl Iterator<Item = (u128, [f64; 3])>,
+    local: Option<(u128, [f64; 3])>,
+) {
+    players.clear();
+    named.clear();
+    for (uuid, pos) in others.chain(local) {
+        players.push(pos);
+        named.push((uuid, pos));
+    }
+}
+
 impl App {
     /// Client tick of the block entities (`block-entities.md` § 1.5).
     fn tick_block_entities(&mut self) {
@@ -23,17 +47,18 @@ impl App {
         // Both lists from one walk, in the same order.
         let by_facts = crate::entities::kind_id_filters_on();
         let is_player = |e: &&crate::entities::Entity| if by_facts { e.facts.player } else { e.kind == "player" };
-        let (mut players, mut named): (Vec<_>, Vec<_>) =
-            self.entities.map.values().filter(is_player).map(|e| (e.pos, (e.uuid, e.pos))).unzip();
-        if self.positioned && self.env.game_mode != 3 {
-            players.push(self.player.pos);
-            named.push((self.local_uuid, self.player.pos));
-        }
+        let mut lists = PLAYER_LISTS.take();
+        let local = (self.positioned && self.env.game_mode != 3).then_some((self.local_uuid, self.player.pos));
+        fill_player_lists(
+            &mut lists,
+            self.entities.map.values().filter(is_player).map(|e| (e.uuid, e.pos)),
+            local,
+        );
         let w = block_entities::TickWorld {
             state: &|x, y, z| view.state(x, y, z),
             surface: &surface,
-            players: &players,
-            named: &named,
+            players: &lists.0,
+            named: &lists.1,
             game_time: self.env.env.clocks.game_time,
             min_y: self.world.min_y,
         };
@@ -53,6 +78,7 @@ impl App {
                 a.play(name, rc_audio::Category::Block, Some(pos), volume, pitch, None);
             }
         }
+        PLAYER_LISTS.set(lists);
         self.pistons_due = true;
     }
 
@@ -450,5 +476,26 @@ impl App {
             let _ = link.send_move(m, p.on_ground, p.horizontal_collision);
         }
         let _ = link.send_tick_end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fill_player_lists;
+
+    /// The lists are refilled in the same order, others then the local player, and keep the room they
+    /// had: stale content never leaks into the next tick.
+    #[test]
+    fn player_lists_are_refilled_in_order_and_keep_their_room() {
+        let mut lists = (vec![[9.0; 3]; 8], vec![(9, [9.0; 3]); 8]);
+        let room = (lists.0.capacity(), lists.1.capacity());
+        let others = [(1, [1.0, 2.0, 3.0]), (2, [4.0, 5.0, 6.0])];
+        fill_player_lists(&mut lists, others.into_iter(), Some((3, [7.0, 8.0, 9.0])));
+        assert_eq!(lists.0, vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]);
+        assert_eq!(lists.1, vec![(1, [1.0, 2.0, 3.0]), (2, [4.0, 5.0, 6.0]), (3, [7.0, 8.0, 9.0])]);
+        assert_eq!((lists.0.capacity(), lists.1.capacity()), room);
+        fill_player_lists(&mut lists, std::iter::empty(), None);
+        assert!(lists.0.is_empty() && lists.1.is_empty());
+        assert_eq!((lists.0.capacity(), lists.1.capacity()), room);
     }
 }
