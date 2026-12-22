@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 /// Folders kept (the rest of the pack serves the registries and is not kept).
-const KEPT: [&str; 43] = [
+const KEPT: [&str; 44] = [
     // Dimensions declared by data packs, merged into the world's own at opening.
     "dimension/",
     // G6-F01: jukebox songs (duration, comparator output).
@@ -47,6 +47,8 @@ const KEPT: [&str; 43] = [
     "item_modifier/",
     // G6-F17: nested sets of loot tables (`#tag`), slot sources of the `slots` entries.
     "tags/loot_table/",
+    // Recipe tags named by the advancement criteria (`recipe_unlocked`, `recipe_crafted`).
+    "tags/recipe/",
     "slot_source/",
     "tags/slot_source/",
     // S4: spawn lists of biomes, mob variants.

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::id_in;
+use super::in_set;
 use crate::blocks::probe::Probe;
 use crate::mobs::species::Kind;
 use crate::player::Stack;
@@ -52,8 +52,8 @@ fn trigger_fields_recipes_and_loot_tables() {
     p.s.trig_container_loot("minecraft:chests/bastion_treasure");
     assert!(adv(&p, "minecraft:nether/loot_bastion"), "container_loot: loot_tables field ignored");
     // List of identifiers.
-    assert!(id_in(Some(&json!(["minecraft:a", "b"])), "minecraft:b"));
-    assert!(!id_in(Some(&json!("minecraft:a")), "minecraft:b"));
+    assert!(in_set(&json!(["minecraft:a", "b"]), "minecraft:b", &|_, _| false));
+    assert!(!in_set(&json!("minecraft:a"), "minecraft:b", &|_, _| false));
     done(p, dir);
 }
 

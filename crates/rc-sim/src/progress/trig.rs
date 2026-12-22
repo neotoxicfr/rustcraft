@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::Tree;
 use super::criteria_index::INVENTORY_CHANGED;
-use super::pred::{Ctx, Dmg, Who, doubles, ints, p_distance};
+use super::pred::{Ctx, Dmg, Who, doubles, in_set, ints, p_distance};
 use crate::commands::ents::E;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
@@ -42,14 +42,22 @@ impl Server {
 
     /// [`Self::trigger`] on the criteria the trigger's index keeps for an event about `id`
     /// (`None`: an emptied slot), when `indexed`; the whole list otherwise. Same hits in the same
-    /// order: a criterion left out names another identifier, so its test could not pass.
-    fn trigger_for_id(&mut self, name: &str, id: Option<&str>, indexed: bool, test: &dyn Fn(&Server, &Value) -> bool) {
+    /// order: a criterion left out names another identifier, or a tag that `in_tag(server, tag, id)`
+    /// says does not hold it, so its test could not pass.
+    fn trigger_for_id(
+        &mut self,
+        name: &str,
+        id: Option<&str>,
+        indexed: bool,
+        in_tag: &dyn Fn(&Server, &str, &str) -> bool,
+        test: &dyn Fn(&Server, &Value) -> bool,
+    ) {
         let tree = self.prog.tree.clone();
         let (Some(list), Some(index), true) = (tree.by_trigger.get(name), tree.indexed.get(name), indexed) else {
             return self.trigger(name, test);
         };
         let mut positions = std::mem::take(&mut self.prog.candidates);
-        index.candidates(id, |tag, item| self.p_tag("minecraft:item", tag, item), &mut positions);
+        index.candidates(id, |tag, id| in_tag(self, tag, id), &mut positions);
         let hits = self.passing_criteria(&tree, positions.iter().map(|&p| list[p as usize]), test);
         if super::paths::check_against_full_scan() {
             let full = self.passing_criteria(&tree, list.iter().copied(), test);
@@ -57,6 +65,22 @@ impl Server {
         }
         self.prog.candidates = positions;
         self.award_all(&tree, hits);
+    }
+
+    /// [`Self::trigger_for_id`] on the criteria whose `field` (identifier, `#tag` or list) holds
+    /// `id`, a file of the pack folder `folder` (a recipe, a loot table), and that pass `test`.
+    fn trigger_for_pack_file(
+        &mut self,
+        name: &str,
+        (folder, field): (&str, &str),
+        id: &str,
+        test: &dyn Fn(&Server, &Value) -> bool,
+    ) {
+        let in_tag = |sv: &Server, tag: &str, id: &str| sv.life.pack.tag(folder, tag).iter().any(|member| member == id);
+        let indexed = self.prog.paths.recipe_index;
+        self.trigger_for_id(name, Some(id), indexed, &in_tag, &|sv, c| {
+            c.get(field).is_some_and(|set| in_set(set, id, &|tag, id| in_tag(sv, tag, id))) && test(sv, c)
+        });
     }
 
     /// Active criteria among `criteria` that pass their `player` condition then `test`, in order.
@@ -257,7 +281,8 @@ impl Server {
             None => inventory_criterion_ok(sv, c, changed, counts, inventory_slots(&sv.slots).flatten()),
         };
         let indexed = self.prog.paths.item_index;
-        self.trigger_for_id(INVENTORY_CHANGED, changed.map(|s| s.id.as_str()), indexed, &test);
+        let in_tag = |sv: &Server, tag: &str, item: &str| sv.p_tag("minecraft:item", tag, item);
+        self.trigger_for_id(INVENTORY_CHANGED, changed.map(|s| s.id.as_str()), indexed, &in_tag, &test);
     }
 
     /// Full, empty and occupied slots of the inventory, counted again for each change (a reward
@@ -283,9 +308,8 @@ impl Server {
         if !self.trig_active("minecraft:recipe_unlocked") {
             return;
         }
-        let indexed = self.prog.paths.recipe_index;
         for id in ids {
-            self.trigger_for_id("minecraft:recipe_unlocked", Some(id), indexed, &|_, c| id_in(c.get("recipes"), id));
+            self.trigger_for_pack_file("minecraft:recipe_unlocked", ("recipe", "recipes"), id, &|_, _| true);
         }
     }
 
@@ -390,11 +414,7 @@ impl Server {
         if !self.trig_active(kind) {
             return;
         }
-        let indexed = self.prog.paths.recipe_index;
-        self.trigger_for_id(kind, Some(id), indexed, &|sv, c| {
-            if !id_in(c.get("recipes"), id) {
-                return false;
-            }
+        self.trigger_for_pack_file(kind, ("recipe", "recipes"), id, &|sv, c| {
             let mut left: Vec<&Stack> = used.iter().collect();
             for p in c.get("ingredients").and_then(Value::as_array).into_iter().flatten() {
                 match left.iter().position(|s| sv.p_item(p, Some(s))) {
@@ -465,10 +485,8 @@ impl Server {
     /// `player_generates_container_loot`: loot table of an opened chest.
     pub(crate) fn trig_container_loot(&mut self, table: &str) {
         if self.trig_active("minecraft:player_generates_container_loot") {
-            let indexed = self.prog.paths.recipe_index;
-            self.trigger_for_id("minecraft:player_generates_container_loot", Some(table), indexed, &|_, c| {
-                id_in(c.get("loot_tables"), table)
-            });
+            let field = ("loot_table", "loot_tables");
+            self.trigger_for_pack_file("minecraft:player_generates_container_loot", field, table, &|_, _| true);
         }
     }
 
@@ -784,16 +802,6 @@ pub(super) fn all_items_found<'a>(
         left.retain(|p| !sv.p_item(p, Some(s)));
     }
     left.is_empty()
-}
-
-/// Set of identifiers of a criterion (`recipes`, `loot_tables`): identifier or list
-/// (a tag of recipes or tables does not exist in the base game: never true).
-fn id_in(v: Option<&Value>, id: &str) -> bool {
-    match v {
-        Some(Value::String(s)) => id_eq(s, id),
-        Some(Value::Array(a)) => a.iter().any(|x| x.as_str().is_some_and(|s| id_eq(s, id))),
-        _ => false,
-    }
 }
 
 /// `block` / `state` conditions (block triggers).

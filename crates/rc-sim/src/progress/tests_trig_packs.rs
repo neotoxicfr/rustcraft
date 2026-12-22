@@ -133,3 +133,45 @@ fn awards_follow_their_advancement_through_a_reload() {
     assert_eq!(p.s.life.vit.xp_total - before, 103, "rewards of the advancements that were hit");
     finish(p, dir);
 }
+
+/// A tag of recipes or of loot tables of the pack selects its members, and them alone. Old code:
+/// the tag compared as an identifier, never met.
+#[test]
+fn recipe_and_loot_table_tags_select_their_members() {
+    let (mut p, dir) = open("criteria-tags");
+    let one = |trigger: &str, conditions: Value| json!({ "criteria": { "c": criterion(trigger, conditions) } });
+    let pack = [
+        ("data/a/tags/recipe/wood.json", json!({ "values": ["minecraft:stick", "#a:more"] })),
+        ("data/a/tags/recipe/more.json", json!({ "values": ["minecraft:ladder"] })),
+        ("data/a/tags/loot_table/chests.json", json!({ "values": ["minecraft:chests/igloo_chest"] })),
+        ("data/a/advancement/known.json", one("minecraft:recipe_unlocked", json!({ "recipes": "#a:wood" }))),
+        (
+            "data/a/advancement/made.json",
+            one(
+                "minecraft:recipe_crafted",
+                json!({ "recipes": "#a:wood", "ingredients": [{ "items": "minecraft:bamboo" }] }),
+            ),
+        ),
+        (
+            "data/a/advancement/found.json",
+            one("minecraft:player_generates_container_loot", json!({ "loot_tables": "#a:chests" })),
+        ),
+    ];
+    add_pack(&mut p, &dir, &pack);
+    let is_done = |p: &Probe, id: &str| p.s.prog.done(p.s.prog.tree.get(id).expect("advancement"));
+    let bamboo = [stack("minecraft:bamboo", &[])];
+    p.s.trig_recipes_unlocked(&["minecraft:beacon".to_owned()]);
+    p.s.trig_recipe_crafted("minecraft:recipe_crafted", "minecraft:beacon", &bamboo);
+    p.s.trig_recipe_crafted("minecraft:recipe_crafted", "minecraft:stick", &[]);
+    p.s.trig_container_loot("minecraft:chests/bastion_treasure");
+    for id in ["a:known", "a:made", "a:found"] {
+        assert!(!is_done(&p, id), "{id} met by a stranger to its tag or without its ingredient");
+    }
+    p.s.trig_recipes_unlocked(&["minecraft:ladder".to_owned()]);
+    p.s.trig_recipe_crafted("minecraft:recipe_crafted", "minecraft:stick", &bamboo);
+    p.s.trig_container_loot("minecraft:chests/igloo_chest");
+    for id in ["a:known", "a:made", "a:found"] {
+        assert!(is_done(&p, id), "{id} not met by a member of its tag");
+    }
+    finish(p, dir);
+}
