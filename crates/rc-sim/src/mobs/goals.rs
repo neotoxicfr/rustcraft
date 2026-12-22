@@ -16,6 +16,12 @@ pub const JUMP: u8 = 4;
 pub const TARGET: u8 = 8;
 const FLAGS: [u8; 4] = [MOVE, LOOK, JUMP, TARGET];
 
+thread_local! {
+    /// Ground items in reach of a wanted-item search with their distance, kept between searches
+    /// (`Server::nearest_wanted_item`).
+    static ITEM_ORDER: std::cell::Cell<Vec<(f64, usize)>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 /// Species a zombie calls for help: its own and its subspecies (the zombie tag without the
 /// zombified piglin). A test checks it against `Kind::zombie_like`.
 pub(crate) const ZOMBIE_CLASS: [Kind; 4] = [Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned];
@@ -990,29 +996,38 @@ impl Server {
             min: [bb.min[0] - 32.0, bb.min[1] - 16.0, bb.min[2] - 32.0],
             max: [bb.max[0] + 32.0, bb.max[1] + 16.0, bb.max[2] + 32.0],
         };
-        let mut list: Vec<(f64, usize)> = self
-            .life
-            .drops
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| {
-                let ib = rc_physics::Aabb {
-                    min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
-                    max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
-                };
-                !d.is_removed() && ib.intersects(&area)
-            })
-            .map(|(i, d)| (dist2(m.pos(), d.pos), i))
-            .collect();
+        // The order list of the previous search, refilled in place: an item the mob keeps refusing
+        // nearby no longer costs a new list at every sensor pass (taken out of its cell, so a
+        // nested search would only start an empty one).
+        let mut list = ITEM_ORDER.take();
+        list.clear();
+        list.extend(
+            self.life
+                .drops
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| {
+                    let ib = rc_physics::Aabb {
+                        min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
+                        max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
+                    };
+                    !d.is_removed() && ib.intersects(&area)
+                })
+                .map(|(i, d)| (dist2(m.pos(), d.pos), i)),
+        );
+        // Stable: items at the same distance keep the order of the ground items.
         list.sort_by(|a, b| a.0.total_cmp(&b.0));
         let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-        list.into_iter()
-            .map(|(d, i)| (d, &self.life.drops[i]))
+        let found = list
+            .iter()
+            .map(|&(d, i)| (d, &self.life.drops[i]))
             .find(|(d, it)| {
                 let p = it.pos;
                 wants(&it.stack) && *d < 32.0 * 32.0 && !self.clip_blocks(eye, [p[0], p[1] + f64::from(0.2125f32), p[2]])
             })
-            .map(|(_, it)| it.id)
+            .map(|(_, it)| it.id);
+        ITEM_ORDER.set(list);
+        found
     }
 
     fn holding(&self, f: Food) -> bool {
