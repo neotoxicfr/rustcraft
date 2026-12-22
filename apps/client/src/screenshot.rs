@@ -41,7 +41,8 @@ pub(crate) fn local_now() -> (u16, u16, u16, u16, u16, u16) {
     }
     #[cfg(not(windows))]
     {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let secs = now + rc_sim::storage::local_offset_secs();
         let (y, m, d) = crate::stack::civil(secs.div_euclid(86_400));
         let r = secs.rem_euclid(86_400);
         (y as u16, m as u16, d as u16, (r / 3600) as u16, (r / 60 % 60) as u16, (r % 60) as u16)
