@@ -716,9 +716,6 @@ impl Server {
         }
     }
 
-    pub(crate) fn drop_from_player(&mut self, stack: Stack, _thrown: bool) {
-        self.drop_from_player_with(stack, false);
-    }
 
     /// Experience orbs.
     pub(crate) fn spawn_orbs(&mut self, pos: [f64; 3], mut amount: i32) {

@@ -8,6 +8,7 @@
 
 mod blocks;
 mod fluid_use;
+mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader

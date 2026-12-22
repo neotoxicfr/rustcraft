@@ -11,6 +11,7 @@ use rc_proto::nbt::Nbt;
 use super::use_block::ItemOn;
 use super::{Dir, Kind, P, below};
 use crate::menus::{Kind as MenuKind, Menu, Role, SlotDef, Src};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -80,6 +81,7 @@ impl Server {
     /// Reading screen with a book (statistic), otherwise action kept.
     pub(crate) fn lectern_use_without_item(&mut self, p: P, s: u32) -> bool {
         if !self.view().get_bool(s, PropKey::HasBook) {
+            self.mobs.interaction_swing = InteractSwing::None;
             return true;
         }
         if self.be_get(p).is_none() {
@@ -139,7 +141,7 @@ impl Server {
                 let selected = self.held as usize;
                 let creative = self.game_mode == 1;
                 if let Some(rest) = self.pickup_into_inventory(book, creative, selected) {
-                    self.drop_from_player(rest, false);
+                    self.drop_from_player(rest, true);
                 }
             }
             b if b >= 100 => self.lectern_set_page(p, b - 100),

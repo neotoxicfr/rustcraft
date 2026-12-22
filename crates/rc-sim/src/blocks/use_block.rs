@@ -9,6 +9,7 @@ use rc_data::PropKey;
 
 use super::{Dir, Kind, P, below, flag};
 use crate::blocks::rules::*;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -116,7 +117,10 @@ impl Server {
             "composter" => self.composter_use_item(p, s, held.as_ref(), slot),
             // W9: key inserted into an active vault.
             "vault" => match self.vault_use_item(p, slot) {
-                Some(()) => ItemOn::Done,
+                Some(()) => {
+                    self.mobs.interaction_swing = InteractSwing::ServerOnly;
+                    ItemOn::Done
+                }
                 None => ItemOn::TryEmptyHand,
             },
             "cauldron" | "water_cauldron" | "lava_cauldron" | "powder_snow_cauldron" => match held {
@@ -176,7 +180,7 @@ impl Server {
                 let selected = self.held as usize;
                 let creative = self.game_mode == 1;
                 if let Some(rest) = self.pickup_into_inventory(stack(&plant), creative, selected) {
-                    self.drop_from_player(rest, false);
+                    self.drop_from_player(rest, true);
                 }
                 let pot = self.default_state("minecraft:flower_pot");
                 self.set_update(p, pot);
@@ -184,7 +188,10 @@ impl Server {
                 self.broadcast_menus();
                 true
             }
-            "flower_pot" => true,
+            "flower_pot" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                true
+            }
             "composter" => {
                 if self.view().get_int(s, PropKey::Level) != 8 {
                     return false;
@@ -203,10 +210,12 @@ impl Server {
             }
             // Light block: next level for a creative player who has the commands.
             "light" => {
-                if self.gamemaster_blocks() {
+                let allowed = self.gamemaster_blocks();
+                if allowed {
                     let ns = self.view().cycle(s, PropKey::Level);
                     self.set_block(p, ns, flag::CLIENTS);
                 }
+                self.mobs.interaction_swing = if allowed { InteractSwing::ServerOnly } else { InteractSwing::None };
                 true
             }
             _ => false,
@@ -373,6 +382,7 @@ impl Server {
             return ItemOn::TryEmptyHand;
         }
         if !empty {
+            self.mobs.interaction_swing = InteractSwing::None;
             return ItemOn::Done;
         }
         let ns = self.default_state(&potted);
@@ -435,7 +445,7 @@ impl Server {
         } else {
             self.slots[slot] = Some(cur);
             if let Some(rest) = self.pickup_into_inventory(new, false, selected) {
-                self.drop_from_player(rest, false);
+                self.drop_from_player(rest, true);
             }
         }
         self.broadcast_menus();
@@ -475,7 +485,10 @@ impl Server {
             "minecraft:powder_snow_bucket" if !under_water => {
                 Some(empty_bucket("minecraft:powder_snow_cauldron", Some(3), "minecraft:item.bucket.empty_powder_snow"))
             }
-            "minecraft:lava_bucket" | "minecraft:powder_snow_bucket" => return ItemOn::Done,
+            "minecraft:lava_bucket" | "minecraft:powder_snow_bucket" => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                return ItemOn::Done;
+            }
             _ => None,
         };
         if let Some((to, lvl, sound)) = pour {

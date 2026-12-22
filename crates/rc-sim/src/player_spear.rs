@@ -199,7 +199,7 @@ impl Server {
 
     /// Attack animation of the stack (kind 0 none, 1 whack, 2 stab; duration in ticks); a whack
     /// of 6 ticks without one.
-    fn attack_animation(&self, s: Option<&Stack>) -> [u8; 2] {
+    pub(crate) fn attack_animation(&self, s: Option<&Stack>) -> [u8; 2] {
         self.swing_animation(s, "minecraft:attack_animation", |i| i.attack_anim)
     }
 
@@ -480,9 +480,9 @@ impl Server {
 
     /// Stab of a left click (`player_action` 8): nothing for a spectator, nor with an item that
     /// cannot attack yet or carries no piercing weapon. Otherwise every target along the weapon's
-    /// reach is stabbed with the player's attack damage; then the attack charge restarts, the
-    /// weapon's after-stab enchantment effects run (Lunge), the hit sound plays for everyone when
-    /// something was hit and the weapon's sound for the others, who also see the arm swing.
+    /// reach is stabbed with the player's attack damage; then the weapon's after-stab enchantment
+    /// effects run (Lunge), the hit sound plays for everyone when something was hit and the
+    /// weapon's sound for the others, who also see the arm swing; the charge restarts with it.
     pub(crate) fn player_stab(&mut self) {
         if self.game_mode == 3 {
             return;
@@ -502,7 +502,6 @@ impl Server {
         for target in self.player_spear_targets(weapon.as_ref()) {
             hit_something |= self.player_stab_target(target, MAIN_HAND, fx);
         }
-        self.mobs.attack_ticker = 0;
         self.player_post_piercing_attack();
         let pos = self.pos;
         if hit_something && let Some(s) = &piercing.hit_sound {
@@ -511,7 +510,7 @@ impl Server {
         if let Some(s) = &piercing.sound {
             self.play_sound_for_others(s, PLAYERS, pos, 1.0, 1.0);
         }
-        self.swing_main_hand_for_observers(weapon.as_ref());
+        self.swing_and_restart_charge(0, self.attack_animation(weapon.as_ref()), false);
     }
 
     /// One stab of the weapon of `hand` on `target`; true if it touched it.
@@ -668,16 +667,6 @@ impl Server {
         true
     }
 
-    /// The main-hand swing of a stab, shown to the players who see the current player (its own
-    /// client already swung), with the weapon's attack animation.
-    fn swing_main_hand_for_observers(&self, weapon: Option<&Stack>) {
-        if self.lan.is_none() {
-            return;
-        }
-        let [kind, duration] = self.attack_animation(weapon);
-        let swing = EntityEvent::Swing { id: self.player_id, hand: MAIN_HAND, kind: i32::from(kind), duration: i32::from(duration) };
-        self.send_to_observers_of_current_player(Event::Entity(swing));
-    }
 
     // ---------- Charge ----------
 

@@ -10,6 +10,7 @@ use rc_physics::ray::{FACES, Fluids, RayHit, RayWorld, item_clip};
 use crate::blocks::rules::*;
 use crate::blocks::Dir;
 use crate::blocks::level::Fluid;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -104,6 +105,7 @@ impl Server {
         self.game_event_block("minecraft:fluid_pickup", p, Some(Ent::Player), None);
         let taken = stack(taken);
         self.trig_filled_bucket(&taken);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.filled_result(slot, taken, true);
     }
 
@@ -162,6 +164,7 @@ impl Server {
         }
         self.award_stat("minecraft:used", &held.id, 1);
         let result = if self.game_mode == 1 { held.clone() } else { stack("minecraft:bucket") };
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.filled_result(slot, result, true);
     }
 
@@ -272,6 +275,7 @@ impl Server {
                 )]),
             )])),
         };
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.filled_result(slot, water, true);
     }
 
@@ -305,6 +309,7 @@ impl Server {
             }
         }
         self.broadcast_menus();
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.game_event_block("minecraft:entity_place", p, Some(Ent::Player), None);
         self.award_stat("minecraft:used", item, 1);
         true
@@ -316,7 +321,9 @@ impl Server {
     fn on_water_use(&mut self, slot: usize, item: &str) {
         let hit = self.item_ray(Fluids::SourceOnly);
         let clicked = [hit.pos[0], hit.pos[1] + 1, hit.pos[2]];
-        self.place_item_from(slot, item, clicked, Dir::from_index(usize::from(hit.face.min(5))), hit.at, true);
+        if self.place_item_from(slot, item, clicked, Dir::from_index(usize::from(hit.face.min(5))), hit.at, true) {
+            self.mobs.interaction_swing = InteractSwing::Predicted;
+        }
     }
 }
 

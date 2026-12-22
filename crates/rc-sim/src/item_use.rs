@@ -5,6 +5,7 @@
 use rc_client::{EntityEvent, Event};
 use serde_json::Value;
 
+use crate::mobs::brains::InteractSwing;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -191,7 +192,7 @@ impl Server {
     pub(crate) fn store_or_drop(&mut self, s: Stack) {
         let held = self.held as usize;
         if let Some(rest) = self.pickup_into_inventory(s, false, held) {
-            self.drop_from_player_with(rest, false);
+            self.drop_from_player(rest, true);
         }
     }
 
@@ -473,6 +474,7 @@ impl Server {
         // Bundle: prolonged use that empties it stack by stack.
         if crate::menus::bundle::contents(&self.life.items, &s).is_some() {
             self.start_using(hand, BUNDLE_USE_TICKS);
+            self.mobs.interaction_swing = InteractSwing::Predicted;
             return true;
         }
         if self.comp_json(&s, "minecraft:consumable").is_some() {
@@ -510,6 +512,7 @@ impl Server {
             if let Some((p, face)) = self.pov_hit(false)
                 && self.fish_bucket_use(slot, p, face)
             {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 self.broadcast_menus();
             }
             return true;
@@ -551,7 +554,7 @@ impl Server {
             }
             let held = self.held as usize;
             if let Some(left) = crate::menus::inventory_add(&mut self.slots, &self.life.items, held, one, creative) {
-                self.drop_from_player_with(left, false);
+                self.drop_from_player(left, true);
             }
         }
         self.broadcast_menus();
@@ -713,6 +716,7 @@ impl Server {
             return;
         }
         self.award_recipes(&ids);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.award_stat("minecraft:used", &s.id, 1);
     }
 
@@ -785,7 +789,7 @@ impl Server {
         let Some(out) = bag.remove_one(&self.life.items, -1) else { return };
         bag.store(&self.life.items, &mut bag_stack);
         self.slots[slot] = Some(bag_stack);
-        self.drop_from_player_with(out, false); // thrown from the hand (`drop(…, true)`)
+        self.drop_from_player(out, true); // thrown from the hand
         let p = self.pos.map(f64::floor);
         let at = [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5];
         let pitch = 0.8 + self.life.rng.next_float() * 0.4;
@@ -816,6 +820,7 @@ impl Server {
         if (locked && !creative) || worn.as_ref().is_some_and(|w| crate::items::same(w, s)) {
             return true;
         }
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.award_stat("minecraft:used", &s.id, 1);
         if s.count <= 1 {
             // Empty hand without a worn piece in survival (the held stack leaves in full).
@@ -834,7 +839,7 @@ impl Server {
             if let Some(w) = worn {
                 let held = self.held as usize;
                 if let Some(rest) = crate::menus::inventory_add(&mut self.slots, &self.life.items, held, w, creative) {
-                    self.drop_from_player_with(rest, false);
+                    self.drop_from_player(rest, true);
                 }
             }
         }

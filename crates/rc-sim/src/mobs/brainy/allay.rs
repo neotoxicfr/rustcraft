@@ -569,11 +569,10 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
             b.mem.liked_player.erase();
         }
         if let Some(h) = hand {
+            // An item without room in the inventory is lost, like in the game.
             let held = s.held as usize;
             let creative = s.game_mode == 1;
-            if let Some(rest) = s.pickup_into_inventory(h, creative, held) {
-                s.drop_from_player(rest, false);
-            }
+            let _ = s.pickup_into_inventory(h, creative, held);
         }
         return Some(true);
     }

@@ -541,6 +541,7 @@ impl Server {
         if !ok {
             self.award_stat("minecraft:used", &id, 1);
         } else {
+            self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::ServerOnly;
             let before = self.slots[slot].clone();
             self.hurt_item(slot, wear);
             if self.slots[slot].is_none()

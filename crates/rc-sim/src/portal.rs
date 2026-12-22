@@ -14,6 +14,7 @@ use rc_proto::nbt::Nbt;
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{END, EntPortal, NETHER, OVERWORLD, PortalKind, Proc, TicketSpot, Transition, rel};
+use crate::mobs::brains::InteractSwing;
 use crate::portal_shape::{self as ps, Axis, Cell, Rect, Shape};
 use crate::portal_site::{SitePaths, dist_sqr};
 use crate::server::Server;
@@ -314,6 +315,8 @@ impl Server {
                 }
             }
             self.broadcast_menus();
+        } else {
+            self.mobs.interaction_swing = InteractSwing::None;
         }
         true
     }

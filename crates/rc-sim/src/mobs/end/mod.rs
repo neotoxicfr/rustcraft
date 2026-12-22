@@ -576,6 +576,8 @@ impl Server {
                 }
                 self.broadcast_menus();
             }
+        } else {
+            self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::None;
         }
         true
     }

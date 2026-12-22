@@ -8,6 +8,7 @@ use smallvec::SmallVec;
 
 use super::{CKind, Cart, SEAT};
 use crate::menus::Menu;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::{Ent, Mob, Passenger, add_player_passenger};
 use crate::mobs::recent::vibration::Src;
 use crate::player::Stack;
@@ -69,11 +70,12 @@ impl Server {
         match c.kind {
             CKind::Boat(_) => self.boat_use(c),
             CKind::Rideable => {
-                if !self.sneaking && !c.is_vehicle() {
-                    self.player_start_riding_cart(c);
+                if !self.sneaking && !c.is_vehicle() && self.player_start_riding_cart(c) {
+                    self.mobs.interaction_swing = InteractSwing::ServerOnly;
                 }
             }
             CKind::Chest | CKind::Hopper => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 let opened = self.cart_open_menu(c);
                 if opened && c.kind == CKind::Chest {
                     self.game_event_src("minecraft:container_open", c.pos, Some(Src::Living(Ent::Player)), None);
@@ -81,6 +83,7 @@ impl Server {
                 }
             }
             CKind::Furnace => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
                 let fuel = self.slots[slot].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:furnace_minecart_fuel"));
                 if fuel && c.fuel + 3600 <= 32000 {
@@ -99,6 +102,9 @@ impl Server {
                 }
             }
             // TNT, spawner: nothing; command block: screen on the client side only.
+            CKind::Command if self.can_use_game_master_blocks() => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
+            }
             CKind::Tnt | CKind::Spawner | CKind::Command => {}
         }
     }

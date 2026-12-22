@@ -8,6 +8,7 @@ use rc_proto_v777::entity::Meta;
 
 use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -130,6 +131,7 @@ impl Server {
         // Blank map (S8, `maps.rs`).
         if id == "map" {
             if !self.on_cooldown(&s) && self.empty_map_use(slot) {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 self.s8_used(&s.id); // S9
             }
             return true;
@@ -174,6 +176,7 @@ impl Server {
         // cooldown come with a successful release (`proj_release`), never at the start.
         if used && !matches!(id.as_str(), "bow" | "crossbow" | "trident") {
             // An instant use: the stack's remainder and cooldown, read before the throw.
+            self.mobs.interaction_swing = InteractSwing::Predicted;
             self.apply_after_use_effects(slot, &s);
             self.s8_used(&s.id);
         }

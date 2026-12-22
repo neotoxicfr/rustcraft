@@ -34,6 +34,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::{Dir, P};
+use crate::mobs::brains::InteractSwing;
 use crate::nbtio::{self, int};
 use crate::player::Stack;
 use crate::server::Server;
@@ -1515,6 +1516,9 @@ impl Server {
                 },
             },
         };
+        if r != Use::Success {
+            self.mobs.interaction_swing = InteractSwing::None;
+        }
         // "Used" statistic for a successful or consumed use.
         if r != Use::Fail {
             self.award_stat("minecraft:used", &st.id, 1);
@@ -1609,6 +1613,12 @@ impl Server {
             DKind::Knot if self.game_mode != 3 => self.knot_interact(id, slot),
             _ => false,
         };
+        if used {
+            self.mobs.interaction_swing = match kind {
+                DKind::Stand | DKind::Cushion => InteractSwing::ServerOnly,
+                _ => InteractSwing::Predicted,
+            };
+        }
         // Unconsumed click on a living entity: the held item acts on it
         // (the interaction with a mob); only the name tag concerns stand and mannequin.
         if !used && self.game_mode != 3 && matches!(kind, DKind::Stand | DKind::Mannequin) {
@@ -1638,6 +1648,7 @@ impl Server {
         }
         self.consume_held(slot);
         self.send_slot(slot);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.game_event_at("minecraft:entity_interact", pos, Some(crate::mobs::mob::Ent::Player));
     }
 

@@ -1,0 +1,204 @@
+//! A player's arm swing as the others see it: left clicks, uses on a block or in the air, items
+//! thrown; and when the player's own client is told of it.
+
+use rc_client::{EntityEvent, Event};
+use rc_proto::varint::{read_varint, write_varint};
+use rc_proto::{BlockPos, Encode};
+
+use super::tests_g3f05::{FLOOR, G, T, body, drain, guest_packets, id_of, ids, join, open, publish};
+use crate::effects::Inst;
+use crate::player::Stack;
+
+fn stack(id: &str, count: i32) -> Stack {
+    Stack { id: id.into(), count, components: None }
+}
+
+/// A host in survival and a guest two blocks away who sees them.
+fn watched(tag: &str) -> (T, G) {
+    let mut t = open(tag);
+    publish(&mut t, false);
+    let g = join(&mut t, "Guest", 2);
+    let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+    (c.loaded, c.teleport, c.game_mode) = (true, None, 0);
+    for _ in 0..3 {
+        t.s.lan_tick();
+    }
+    seen(&t, &g);
+    (t, g)
+}
+
+/// The host's swings since the last read: (hand, animation, ticks) shown to the guest, and those
+/// sent to the host's own client.
+fn seen(t: &T, g: &G) -> (Vec<[i32; 3]>, usize) {
+    let host = t.s.player_id;
+    let to_guest = guest_packets(g)
+        .iter()
+        .filter(|p| id_of(p) == ids(t).swing_animation)
+        .filter_map(|p| {
+            let mut r = rc_proto::Reader::new(body(p));
+            let [id, hand, kind, ticks] = [(); 4].map(|()| read_varint(&mut r).unwrap_or(-1));
+            (id == host).then_some([hand, kind, ticks])
+        })
+        .collect();
+    let to_self = drain(t)
+        .iter()
+        .filter(|e| matches!(e, Event::Entity(EntityEvent::Swing { id, .. }) if *id == host))
+        .count();
+    (to_guest, to_self)
+}
+
+fn punch(t: &mut T) {
+    let mut pkt = Vec::new();
+    write_varint(&mut pkt, ids(t).punch);
+    t.s.dispatch_packet(&pkt);
+}
+
+/// The host clicks the top of block `at` with the main hand holding `item`, its arm at rest.
+fn click_block(t: &mut T, at: [i32; 3], item: Option<Stack>) {
+    let slot = t.s.hand_slot(0);
+    t.s.slots[slot] = item;
+    t.s.mobs.arm = None;
+    let mut pkt = Vec::new();
+    write_varint(&mut pkt, ids(t).use_item_on);
+    write_varint(&mut pkt, 0);
+    BlockPos { x: at[0], y: at[1], z: at[2] }.encode(&mut pkt);
+    write_varint(&mut pkt, 1);
+    [0.5f32, 1.0, 0.5].iter().for_each(|v| v.encode(&mut pkt));
+    pkt.extend([0, 0]);
+    write_varint(&mut pkt, 1);
+    t.s.dispatch_packet(&pkt);
+}
+
+/// The host uses `item` of hand `hand` in the air, its arm at rest.
+fn use_in_the_air(t: &mut T, hand: i32, item: Stack) {
+    let slot = t.s.hand_slot(hand);
+    t.s.slots[slot] = Some(item);
+    t.s.mobs.arm = None;
+    let mut pkt = Vec::new();
+    write_varint(&mut pkt, ids(t).use_item);
+    write_varint(&mut pkt, hand);
+    write_varint(&mut pkt, 1);
+    [0.0f32, 0.0].iter().for_each(|v| v.encode(&mut pkt));
+    t.s.dispatch_packet(&pkt);
+}
+
+/// Mining sends one left click per tick: the others see a swing only when the arm is free again,
+/// past half of its 6 ticks; Haste shortens the wait, Mining Fatigue lengthens it. The player's own
+/// client is never told, and each click restarts the attack charge. Fails on the code before (no
+/// swing at all).
+#[test]
+fn others_see_the_arm_of_a_left_click() {
+    let (mut t, g) = watched("arm-punch");
+    let slot = t.s.hand_slot(0);
+    t.s.slots[slot] = None;
+    // Ticks on which a click per tick shows a swing, over ten ticks.
+    let shown = |t: &mut T| -> Vec<usize> {
+        t.s.mobs.arm = None;
+        let mut on = Vec::new();
+        for tick in 0..10 {
+            t.s.mobs.attack_ticker = 50;
+            punch(t);
+            assert_eq!(t.s.mobs.attack_ticker, 0, "charge kept by the click of tick {tick}");
+            let (to_guest, to_self) = seen(t, &g);
+            assert_eq!(to_self, 0, "own swing sent back at tick {tick}");
+            assert!(to_guest.iter().all(|s| *s == [0, 1, 6]), "{to_guest:?}");
+            on.extend(std::iter::repeat_n(tick, to_guest.len()));
+            t.s.arm_swing_tick();
+        }
+        on
+    };
+    assert_eq!(shown(&mut t), [0, 4, 8], "bare arm");
+    t.s.add_effect(Inst::new("minecraft:mining_fatigue", 600, 0));
+    assert_eq!(shown(&mut t), [0, 5], "mining fatigue");
+    t.s.add_effect(Inst::new("minecraft:haste", 600, 1));
+    assert_eq!(shown(&mut t), [0, 3, 6, 9], "haste");
+}
+
+/// A right click that worked on a block shows its swing twice (the game tries it twice over), only
+/// to the others when the player's client foresaw it, to the player too when it could not; a click
+/// that failed or changed nothing shows none. Fails on the code before (no swing at all).
+#[test]
+fn others_see_the_arm_of_a_use_on_a_block() {
+    let (mut t, g) = watched("arm-block");
+    let at = [2, FLOOR + 1, 0];
+    let below = [2, FLOOR, 0];
+    let twice = vec![[0, 1, 6]; 2];
+    let nothing: Vec<[i32; 3]> = Vec::new();
+    // Block clicked, item in hand, swings shown to the guest, swings sent to the host.
+    let cases: [(Option<&str>, Option<&str>, &Vec<[i32; 3]>, usize); 13] = [
+        (None, Some("minecraft:stone"), &twice, 0),
+        (None, None, &nothing, 0),
+        (None, Some("minecraft:stick"), &nothing, 0),
+        (Some("minecraft:lever[face=floor]"), None, &twice, 0),
+        (Some("minecraft:stone_button[face=floor]"), None, &twice, 0),
+        (Some("minecraft:stone_button[face=floor,powered=true]"), None, &nothing, 0),
+        (Some("minecraft:crafting_table"), Some("minecraft:stick"), &twice, 0),
+        (Some("minecraft:campfire"), Some("minecraft:beef"), &twice, 2),
+        (Some("minecraft:sweet_berry_bush[age=0]"), Some("minecraft:bone_meal"), &twice, 2),
+        (Some("minecraft:flower_pot"), None, &nothing, 0),
+        (Some("minecraft:flower_pot"), Some("minecraft:poppy"), &twice, 0),
+        (Some("minecraft:respawn_anchor[charges=1]"), None, &twice, 2),
+        (None, Some("minecraft:pig_spawn_egg"), &twice, 0),
+    ];
+    for (block, item, to_guest, to_self) in cases {
+        let (x, y, z) = (at[0], at[1], at[2]);
+        let src = t.s.server_source();
+        let _ = t.s.perform(src.clone(), &format!("setblock {x} {y} {z} minecraft:air"));
+        if let Some(block) = block {
+            assert!(t.s.perform(src, &format!("setblock {x} {y} {z} {block}")).0, "{block}");
+        }
+        seen(&t, &g);
+        click_block(&mut t, if block.is_some() { at } else { below }, item.map(|i| stack(i, 4)));
+        assert_eq!(seen(&t, &g), (to_guest.clone(), to_self), "{item:?} on {block:?}");
+        t.s.close_menu(true);
+    }
+}
+
+/// Uses in the air: one that works at once shows one swing of the hand used; one that lasts (food,
+/// a bow drawn) or does nothing shows none. Fails on the code before (no swing at all).
+#[test]
+fn others_see_the_arm_of_a_use_in_the_air() {
+    let (mut t, g) = watched("arm-air");
+    t.s.life.vit.food = 5;
+    let slot = t.s.hand_slot(1);
+    t.s.slots[slot] = Some(stack("minecraft:arrow", 4));
+    for (item, hand, shown) in [
+        ("minecraft:snowball", 0, 1),
+        ("minecraft:bow", 0, 0),
+        ("minecraft:bread", 0, 0),
+        ("minecraft:stick", 0, 0),
+        ("minecraft:iron_helmet", 0, 1),
+        ("minecraft:written_book", 0, 1),
+        ("minecraft:egg", 1, 1),
+    ] {
+        t.s.life.vit.using = None;
+        use_in_the_air(&mut t, hand, stack(item, 1));
+        assert_eq!(seen(&t, &g), (vec![[hand, 1, 6]; shown], 0), "{item}");
+    }
+}
+
+/// An item thrown (drop key) swings the main arm for the others and restarts the attack charge;
+/// what a closing menu throws back at the player's feet swings it for the player too. `/give` with
+/// a full inventory swings nothing. Fails on the code before (no swing at all).
+#[test]
+fn others_see_the_arm_that_throws_an_item() {
+    let (mut t, g) = watched("arm-throw");
+    let slot = t.s.hand_slot(0);
+    t.s.slots[slot] = Some(stack("minecraft:iron_sword", 1));
+    t.s.mobs.attack_ticker = 50;
+    t.s.on_hand_action(4);
+    assert_eq!(t.s.mobs.attack_ticker, 0, "charge kept");
+    assert_eq!(seen(&t, &g), (vec![[0, 1, 6]], 0), "drop key");
+    for s in 5..46 {
+        t.s.slots[s] = Some(stack("minecraft:iron_sword", 1));
+    }
+    t.s.mobs.arm = None;
+    t.s.life.inv_menu.carried = Some(stack("minecraft:dirt", 3));
+    t.s.close_menu(false);
+    assert_eq!(seen(&t, &g), (vec![[0, 1, 6]], 1), "menu closed with an item on the cursor");
+    t.s.mobs.arm = None;
+    let mut src = t.s.player_source();
+    src.level = 4;
+    assert!(t.s.perform(src, "give @s minecraft:dirt").0);
+    assert_eq!(seen(&t, &g), (vec![], 0), "give");
+}

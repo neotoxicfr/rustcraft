@@ -2613,6 +2613,7 @@ impl Server {
             self.mobs.player_hurt_by_player = None;
         }
         self.mobs.attack_ticker += 1;
+        self.arm_swing_tick();
         // Server-known speed for the player (damped as outside the simulation).
         let v = &mut self.mobs.player_vel;
         *v = v.map(|x| x * 0.98);

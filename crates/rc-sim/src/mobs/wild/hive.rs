@@ -463,7 +463,7 @@ impl Server {
                         creative,
                     );
                     if let Some(r) = rest {
-                        self.drop_from_player(r, false);
+                        self.drop_from_player(r, true);
                     }
                 }
                 self.game_event_block("minecraft:fluid_pickup", p, Some(super::super::mob::Ent::Player), None);

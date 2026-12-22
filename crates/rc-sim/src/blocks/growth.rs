@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::{Dir, P, above, flag, rel};
 use crate::blocks::rules::*;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -124,7 +125,10 @@ impl Server {
             // `item_used_on_block` (stack from before the use) when the use succeeds.
             "minecraft:compass" | "minecraft:brush" | "minecraft:debug_stick" | "minecraft:shears" => {
                 let ok = match stack.id.as_str() {
-                    "minecraft:brush" => self.brush_use_on(slot),
+                    "minecraft:brush" => {
+                        self.mobs.interaction_swing = InteractSwing::None;
+                        self.brush_use_on(slot)
+                    }
                     "minecraft:debug_stick" => self.debug_stick_use(slot, clicked, true),
                     // Compass off lodestone, shears off plant head: common use
                     // (transformer carried by the stack, if any).
@@ -195,6 +199,7 @@ impl Server {
     /// received the bone meal).
     fn bone_meal_use(&mut self, slot: usize, p: P, face: Dir) -> bool {
         let p = if self.grow_with_bone_meal(p) {
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
             p
         } else if self.view().sturdy(self.get(p), face) && self.grow_water_plant(rel(p, face), Some(face)) {
             rel(p, face)

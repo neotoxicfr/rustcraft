@@ -1097,7 +1097,7 @@ impl Server {
             } else if let Some(i) = (36..45).chain(9..36).find(|&i| self.slots[i].is_none()) {
                 self.slots[i] = Some(water);
             } else {
-                self.drop_from_player(water, false);
+                self.drop_from_player(water, true);
             }
             return;
         }

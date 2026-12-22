@@ -850,6 +850,7 @@ impl Server {
                 self.knot_sound(&e, TIED);
             }
             self.game_event_block("minecraft:block_attach", p, Some(Ent::Player), None);
+            self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return true;
         }
         if existing.is_none() {

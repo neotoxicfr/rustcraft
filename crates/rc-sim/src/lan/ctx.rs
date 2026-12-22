@@ -71,6 +71,7 @@ pub struct PlayerCtx {
     pub player_hit: Option<(crate::mobs::mob::Ent, i32)>,
     pub player_ticks: i32,
     pub attack_ticker: i32,
+    pub arm: Option<crate::arm_swing::ArmSwing>,
     pub last_main_hand: Option<String>,
     pub player_vel: [f64; 3],
     // Player body as seen by mobs: parrots, swimming, stingers, mount, cube contact.
@@ -174,6 +175,7 @@ impl Server {
         swap(&mut m.player_hit, &mut c.player_hit);
         swap(&mut m.player_ticks, &mut c.player_ticks);
         swap(&mut m.attack_ticker, &mut c.attack_ticker);
+        swap(&mut m.arm, &mut c.arm);
         swap(&mut m.last_main_hand, &mut c.last_main_hand);
         swap(&mut m.player_vel, &mut c.player_vel);
         swap(&mut m.shoulder, &mut c.shoulder);
@@ -283,6 +285,7 @@ impl Server {
             player_hit: None,
             player_ticks: 0,
             attack_ticker: 0,
+            arm: None,
             last_main_hand: None,
             player_vel: [0.0; 3],
             shoulder: [None, None],

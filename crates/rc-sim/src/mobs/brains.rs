@@ -14,9 +14,8 @@ use super::species::Kind;
 use crate::blocks::rules::*;
 use crate::player::Stack;
 use crate::server::Server;
-use rc_client::{EntityEvent, Event};
 
-/// Who swings the arm after a successful right click on a mob (the game's three sources).
+/// Who swings the arm after a successful right click (the game's three sources).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InteractSwing {
     /// The player's client foresaw the success and swung: the server shows it to the others.
@@ -905,30 +904,13 @@ impl Server {
         if r {
             // S9; an action without an item (lead detached, animals handed over) triggers without a stack.
             self.s9_entity_interact(held_s9.as_ref().filter(|_| with_item), &m);
-            self.swing_after_interaction(hand, held_s9.as_ref());
+            self.swing_after_use(hand, held_s9.as_ref());
         }
         self.mobs.list.put(i, m);
         if r {
             self.broadcast_menus();
         }
         r
-    }
-
-    /// The arm swing after a successful right click on a mob, with the interact animation of the
-    /// stack used: shown to the players who see the current player, and to that player too when
-    /// their client could not foresee the success. The swing resets the attack charge.
-    fn swing_after_interaction(&mut self, hand: i32, used: Option<&Stack>) {
-        let source = std::mem::replace(&mut self.mobs.interaction_swing, InteractSwing::Predicted);
-        if source == InteractSwing::None {
-            return;
-        }
-        let [kind, duration] = self.interact_animation(used);
-        let swing = EntityEvent::Swing { id: self.player_id, hand, kind: i32::from(kind), duration: i32::from(duration) };
-        if source == InteractSwing::ServerOnly {
-            self.send_to_current(Event::Entity(swing.clone()));
-        }
-        self.send_to_observers_of_current_player(Event::Entity(swing));
-        self.mobs.attack_ticker = 0;
     }
 
     /// (consumed, with the held item).

@@ -170,6 +170,11 @@ pub trait Env {
     fn selected(&self) -> usize;
     /// Item thrown by the player (`thrown`: thrown in front of them).
     fn drop_item(&mut self, s: Stack, thrown: bool);
+    /// What a click leaves without a slot, dropped by the client too (unlike what a closing menu
+    /// gives back).
+    fn drop_rest(&mut self, s: Stack) {
+        self.drop_item(s, false);
+    }
     /// Result of the square grid (`w`×`w`), `None` without a recipe.
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack>;
     /// Leftovers of the recipe per grid slot.
@@ -725,7 +730,7 @@ impl Menu {
                             let creative = env.creative();
                             let selected = env.selected();
                             if let Some(rest) = inventory_add(inv, env.items(), selected, rem, creative) {
-                                env.drop_item(rest, false);
+                                env.drop_rest(rest);
                             }
                         }
                     }
@@ -1493,10 +1498,10 @@ impl Menu {
         let moved = Stack { count: clicked.count - stack.count, ..clicked.clone() };
         self.on_take(env, inv, i, &moved);
         if role == Role::CraftResult && stack.count > 0 {
-            env.drop_item(stack, false);
+            env.drop_rest(stack);
         } else if role == Role::StationResult && stack.count > 0 && crate::stations::drops_rest(self) {
             // S7: stonecutter, rest of the quick move thrown.
-            env.drop_item(stack, false);
+            env.drop_rest(stack);
         }
         Some(clicked)
     }

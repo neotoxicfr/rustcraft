@@ -1977,6 +1977,7 @@ impl Server {
         }
         match action {
             3 | 4 => {
+                self.mobs.attack_ticker = 0;
                 let slot = 36 + self.held as usize;
                 let Some(mut s) = self.slots[slot].take() else { return };
                 let out = if action == 3 || s.count <= 1 {
@@ -1988,7 +1989,7 @@ impl Server {
                     one
                 };
                 self.s9_dropped(&out); // S9
-                self.drop_from_player_with(out, false);
+                self.drop_from_player(out, true);
                 // The use only stops if the stack held in the main hand is emptied by the
                 // throw, and without vibration (the item in use is then empty); dropping an item
                 // from a stack that keeps some lets the use continue.
@@ -2026,7 +2027,7 @@ impl Server {
         {
             // Throw from the hand: "dropped" and "items dropped" statistics.
             self.s9_dropped(&s);
-            self.drop_from_player_with(s, false);
+            self.drop_from_player(s, true);
         }
     }
 
