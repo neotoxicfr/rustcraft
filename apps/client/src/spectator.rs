@@ -436,6 +436,11 @@ impl SpectatorUi {
         ((FADE_DELAY_MS - since) / FADE_TIME_MS).clamp(0.0, 1.0)
     }
 
+    /// Face of the skin received for a player.
+    pub(crate) fn face(&self, uuid: u128) -> Option<&Vec<u8>> {
+        self.faces.get(&uuid)
+    }
+
     /// Skin received: face (8, 8) then hat (40, 8) blended on top.
     pub fn skin(&mut self, uuid: u128, image: &rc_assets::texture::Image) {
         if let Some(f) = face_of(image) {

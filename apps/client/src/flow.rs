@@ -128,7 +128,9 @@ impl App {
         // draws its own menu background over the panorama.
         let dialog_open = self.exact.dialog.is_some();
         match self.packs.screen_outside_world(self.menus.is_open()) {
-            crate::reload::ScreenOutsideWorld::Menus => self.menus.draw(&mut r.gui, &q, &self.options, mouse, time),
+            crate::reload::ScreenOutsideWorld::Menus => {
+                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut |_, _, _, _| {});
+            }
             crate::reload::ScreenOutsideWorld::Front if dialog_open => {}
             crate::reload::ScreenOutsideWorld::Front => self.front.draw(&mut r.gui, &q, &self.options, mouse, time),
             // Packs screen: drawn with the overlays (`Packs::draw`). Hidden: under the loading screen.

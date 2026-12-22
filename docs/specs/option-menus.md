@@ -706,9 +706,14 @@ Title `gui.socialInteractions.title`; window `social_interactions/background` (2
 x = (W − 238)/2 + 3, y = 64, height max(52, H − 144) + 16); tabs All / Hidden / Blocked
 (width 220/3, y 45, current tab underlined); search 200 × 15 at (margin + 28, 74), icon
 `icon/search`; server and player count at (margin + 8, 35); list of 220, rows of 36
-(background 0xFF4A4A4A, 0xFF303030 offline or hidden; name in white; status in italics). Buttons
-20 × 20: hide / show (`social_interactions/mute_button` / `unmute_button`) at right − 48,
-report (inactive offline, `…tooltip.report.disabled`) at right − 24. Hide: the chat messages
+(background 216 × 32 at (+2, +2), 0xFF4A4A4A, 0xFF303030 with a status; head of 24 at (+6, +6), under
+a veil 0xBE000000 offline; name in white at (+34, +13); with a status, name at +9 and status in
+italics at +21). The first 4 pixels of the list are clipped. Buttons 20 × 20 at +8, tooltip after
+500 ms: hide / show (`social_interactions/mute_button` / `unmute_button`) at right − 50,
+report (inactive offline, `…tooltip.report.disabled`) at right − 26. The rows are chosen and sorted
+when a tab or a search is asked for; until then they stay in place: who leaves is greyed, who comes
+back is online again, who arrives is added at the end ("All", or a hidden or blocked player, if the
+search accepts the name). Hide: the chat messages
 of that player are no longer displayed for the rest of this launch; message
 `gui.socialInteractions.hidden_in_chat` / `shown_in_chat`. Opened by the icon
 `pause_menu/player_reporting` of the pause menu.

@@ -516,7 +516,13 @@ impl App {
                 d.draw(&mut r.gui, &q, mouse, Some(&items), &self.screens.hasher.enchantments, backdrop);
             }
             if self.menus.is_open() && self.packs.screen.is_none() && self.progress.screen.is_none() {
-                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, self.started.elapsed().as_secs_f64());
+                let (faces, tab_list) = (&self.spectator, &mut self.tab_list);
+                let mut heads = |gui: &mut gui::Gui, q: &wgpu::Queue, row: (usize, u128), (x, y): (i32, i32)| {
+                    let default = |u| spectator::default_face(&assets, u);
+                    tab_list.social_head(gui, q, row, faces.face(row.1), &default, (x, y, 24));
+                };
+                let time = self.started.elapsed().as_secs_f64();
+                self.menus.draw(&mut r.gui, &q, &self.options, screen_mouse, time, &mut heads);
                 let audible = self.options.f("soundCategory_master") * self.options.f("soundCategory_music") > 0.0;
                 if self.menus.top() == Some(menus::Id::Pause) && self.options.s("musicToast") != "never" && audible {
                     self.fx.music.draw_pause(&mut r.gui, &q, self.started.elapsed().as_secs_f64() * 1000.0);

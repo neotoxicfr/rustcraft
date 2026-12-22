@@ -898,6 +898,13 @@ impl Menus {
         }
     }
 
+    /// The top screen is built again from what it shows.
+    pub(crate) fn rebuild(&mut self) {
+        if let Some(top) = self.stack.last_mut() {
+            top.size = (-2, -2);
+        }
+    }
+
     /// Values of the game rules received (first answer only, like the game).
     pub fn game_rules(&mut self, values: Vec<(String, String)>) {
         if self.world.rules.is_none() && self.stack.iter().any(|s| s.id == Id::GameRules) {
@@ -933,6 +940,9 @@ impl Menus {
 
     /// Opens a screen over the others; `keyboard`: opened by keyboard (initial focus).
     pub fn open(&mut self, id: Id, keyboard: bool) {
+        if id == Id::Social {
+            self.world.social_opened();
+        }
         let mut panel = Panel::default();
         panel.keyboard = keyboard;
         self.stack.push(Screen {
@@ -959,7 +969,8 @@ impl Menus {
         if s.size == size {
             return;
         }
-        let first = s.size.0 < 0;
+        // Built again, a screen keeps its focus; only a new one gets its initial focus.
+        let first = s.panel.widgets.is_empty();
         let focus_id = s.panel.focus.and_then(|i| s.panel.widgets.get(i)).map(|w| w.id);
         let scroll = s.panel.list.as_ref().map(|l| l.scroll);
         let keyboard = s.panel.keyboard;
@@ -1313,7 +1324,15 @@ impl Menus {
     }
 
     /// Drawing of the top screen (§ 1.12): menu background, title, components, tooltip.
-    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        o: &Options,
+        mouse: Option<(f32, f32)>,
+        time: f64,
+        heads: crate::world_options::Heads<'_>,
+    ) {
         if let Some(r) = &mut self.roll {
             r.draw(gui, q, o.i("menuBackgroundBlurriness"));
             if r.finished(gui.height) {
@@ -1380,8 +1399,9 @@ impl Menus {
         crate::world_options::draw(s.id, gui, q, &self.world, &s.panel, time);
         if s.id == Id::Social {
             let world = &self.world;
-            s.panel
-                .draw_with(gui, q, mouse, time, &mut |g, q, l| crate::world_options::draw_social_rows(g, q, world, l));
+            s.panel.draw_with(gui, q, mouse, time, &mut |g, q, l| {
+                crate::world_options::draw_social_rows(g, q, world, l, heads);
+            });
         } else {
             s.panel.draw(gui, q, mouse, time);
         }
