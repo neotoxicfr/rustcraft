@@ -9,6 +9,7 @@
 //                                                  for a chunk, dimension and generator,
 //                                                  separated by tabs (paths may have spaces)
 //   dump <version[.sub]> <out.txt>                 every data type's shape at that version
+//   rules <out.txt>                                every rule in order, and the data types it reaches
 //   cases <list.txt> <results.txt>                 used by `oracle.py cases`: one line per case
 //                                                  (type, versions, in, out); a failure is a result
 //
@@ -18,9 +19,11 @@
 
 import com.google.gson.JsonElement;
 import com.mojang.datafixers.DSL;
+import com.mojang.datafixers.DataFix;
 import com.mojang.datafixers.DataFixUtils;
 import com.mojang.datafixers.DataFixer;
 import com.mojang.datafixers.schemas.Schema;
+import com.mojang.datafixers.types.Type;
 import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.JsonOps;
 import java.io.BufferedWriter;
@@ -31,10 +34,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.minecraft.SharedConstants;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
@@ -74,6 +80,7 @@ public class DatafixOracle {
                 }
             }
             case "dump" -> dump(fixer, args[1], Path.of(args[2]));
+            case "rules" -> rules(fixer, Path.of(args[1]));
             case "cases" -> cases(fixer, Path.of(args[1]), Path.of(args[2]));
             default -> throw new IllegalArgumentException("unknown mode " + args[0]);
         }
@@ -87,13 +94,20 @@ public class DatafixOracle {
         int to = parts.length > 1
                 ? Integer.parseInt(parts[1])
                 : SharedConstants.getCurrentVersion().dataVersion().version();
+        return kind(type) instanceof DataFixTypes file
+                ? file.update(fixer, data, from, to)
+                : fixer.update((DSL.TypeReference) kind(type), data, from, to);
+    }
+
+    /** A kind of file (`player`, `chunk`, `stats`...), else a nested kind (`item_stack`, `entity`...). */
+    private static Object kind(String type) throws ReflectiveOperationException {
         String name = type.toUpperCase(Locale.ROOT);
-        for (DataFixTypes kind : DataFixTypes.values()) {
-            if (kind.name().equals(name)) {
-                return kind.update(fixer, data, from, to);
+        for (DataFixTypes file : DataFixTypes.values()) {
+            if (file.name().equals(name)) {
+                return file;
             }
         }
-        return fixer.update((DSL.TypeReference) References.class.getField(name).get(null), data, from, to);
+        return References.class.getField(name).get(null);
     }
 
     /** args: convert type versions in out [dimension [generator]] (a chunk's conversion context). */
@@ -137,9 +151,12 @@ public class DatafixOracle {
         AbstractAppender listener = new AbstractAppender("oracle", null, null, true, Property.EMPTY_ARRAY) {
             @Override
             public void append(LogEvent event) {
-                if (event.getLevel().isMoreSpecificThan(Level.WARN)) {
+                boolean library = event.getLoggerName().startsWith("com.mojang.datafixers.");
+                // Other loggers speak of the machine, when the game describes it in a crash report.
+                if ((library || event.getLoggerName().startsWith("net.minecraft."))
+                        && event.getLevel().isMoreSpecificThan(Level.WARN)) {
                     notes.add(event.getMessage().getFormattedMessage());
-                    unread[0] |= event.getLoggerName().startsWith("com.mojang.datafixers.");
+                    unread[0] |= library;
                 }
             }
         };
@@ -150,9 +167,10 @@ public class DatafixOracle {
                 String[] f = line.split("\t");
                 notes.clear();
                 unread[0] = false;
+                kind(f[0]); // a wrong name is a mistake in the case, not a failure of the conversion
                 String status;
                 try {
-                    convertCase(fixer, f[0], f[1], Path.of(f[2]), Path.of(f[3]));
+                    convertCase(fixer, f[0], f[1], Path.of(f[2]), Path.of(f[3]), notes);
                     status = unread[0] ? "unread" : "ok";
                 } catch (Exception | StackOverflowError e) {
                     status = "failure";
@@ -164,8 +182,8 @@ public class DatafixOracle {
         }
     }
 
-    private static void convertCase(DataFixer fixer, String type, String versions, Path in, Path out)
-            throws Exception {
+    private static void convertCase(
+            DataFixer fixer, String type, String versions, Path in, Path out, List<String> notes) throws Exception {
         if (in.toString().endsWith(".json")) {
             JsonElement json = StrictJsonParser.parse(Files.readString(in));
             Dynamic<JsonElement> fixed = update(fixer, type, versions, new Dynamic<>(JsonOps.INSTANCE, json));
@@ -181,8 +199,28 @@ public class DatafixOracle {
         if (type.equals("chunk") && fixed instanceof CompoundTag chunk) {
             chunk.remove("__context");
         }
+        dropUntyped(fixed, notes);
         try (DataOutputStream s = new DataOutputStream(Files.newOutputStream(out))) {
             NbtIo.writeAnyTag(fixed, s);
+        }
+    }
+
+    /**
+     * A JSON null kept in a text can leave a field holding the end tag. The game carries it in memory;
+     * written to a file it would close the compound there and lose the fields that follow.
+     */
+    private static void dropUntyped(Tag tag, List<String> notes) {
+        if (tag instanceof CompoundTag compound) {
+            for (String key : List.copyOf(compound.keySet())) {
+                if (compound.get(key).getId() == Tag.TAG_END) {
+                    compound.remove(key);
+                    notes.add("field without a value left out: " + key);
+                } else {
+                    dropUntyped(compound.get(key), notes);
+                }
+            }
+        } else if (tag instanceof ListTag list) {
+            list.forEach(element -> dropUntyped(element, notes));
         }
     }
 
@@ -219,6 +257,73 @@ public class DatafixOracle {
                         w.write("(absent: " + e.getMessage() + ")");
                     }
                     w.newLine();
+                }
+            }
+        }
+    }
+
+    /**
+     * One line per rule, in the order they apply: step, class, and the data types (files and nested
+     * kinds) in which it finds something to change. The game compares the shape a rule expects with
+     * the one the data has at that moment, and silently skips the rule where they differ.
+     */
+    private static void rules(DataFixer fixer, Path out) throws Exception {
+        var listField = com.mojang.datafixers.DataFixerUpper.class.getDeclaredField("globalList");
+        listField.setAccessible(true);
+        List<DataFix> fixes = new ArrayList<>();
+        for (Object fix : (List<?>) listField.get(fixer)) {
+            fixes.add((DataFix) fix);
+        }
+        Map<DSL.TypeReference, Type<?>> shapes = new LinkedHashMap<>();
+        List<DSL.TypeReference> refs = new ArrayList<>();
+        for (var field : References.class.getFields()) {
+            if (field.get(null) instanceof DSL.TypeReference ref) {
+                refs.add(ref);
+            }
+        }
+        try (BufferedWriter w = Files.newBufferedWriter(out, StandardCharsets.UTF_8)) {
+            int before = DataFixUtils.makeKey(99, 0);
+            for (DataFix fix : fixes) {
+                int key = fix.getVersionKey();
+                if (key != before || shapes.isEmpty()) {
+                    // A kind joins at the end of the first step that knows it.
+                    addNewShapes(fixer, before, refs, shapes);
+                    before = key;
+                }
+                List<String> reached = new ArrayList<>();
+                for (var shape : shapes.entrySet()) {
+                    var rewritten = fix.getRule().rewrite(shape.getValue());
+                    if (rewritten.isEmpty()) {
+                        reached.add("!" + shape.getKey().typeName());
+                    } else if (!rewritten.get().view().isNop()) {
+                        reached.add(shape.getKey().typeName());
+                        shape.setValue(rewritten.get().view().newType());
+                    }
+                }
+                int sub = DataFixUtils.getSubVersion(key);
+                w.write(DataFixUtils.getVersion(key) + (sub == 0 ? "" : "." + sub) + "\t"
+                        + fix.getClass().getSimpleName() + "\t" + String.join(" ", reached));
+                w.newLine();
+            }
+            for (var shape : shapes.entrySet()) {
+                Type<?> last = ((com.mojang.datafixers.DataFixerUpper) fixer).getSchema(before).getType(shape.getKey());
+                if (!last.equals(shape.getValue(), true, false)) {
+                    w.write("# shape at the end differs: " + shape.getKey().typeName());
+                    w.newLine();
+                }
+            }
+        }
+    }
+
+    private static void addNewShapes(
+            DataFixer fixer, int key, List<DSL.TypeReference> refs, Map<DSL.TypeReference, Type<?>> shapes) {
+        Schema schema = ((com.mojang.datafixers.DataFixerUpper) fixer).getSchema(key);
+        for (DSL.TypeReference ref : refs) {
+            if (!shapes.containsKey(ref)) {
+                try {
+                    shapes.put(ref, schema.getType(ref));
+                } catch (RuntimeException e) {
+                    // Not known yet at this step.
                 }
             }
         }

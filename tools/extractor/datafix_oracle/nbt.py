@@ -5,6 +5,7 @@ their type in `Num` and `Array`.
 """
 
 import json
+import math
 import re
 import struct
 from typing import NamedTuple
@@ -89,9 +90,9 @@ def payload(value, out: bytearray) -> None:
             out.append(0)
 
 
-def to_bytes(value) -> bytes:
-    """One unnamed value."""
-    out = bytearray([tag_of(value)])
+def to_bytes(value, named: bool = False) -> bytes:
+    """One unnamed value, or a file's root, whose name is empty."""
+    out = bytearray([tag_of(value)]) + (b"\0\0" if named else b"")
     payload(value, out)
     return bytes(out)
 
@@ -263,7 +264,11 @@ def quote(text: str) -> str:
     return '"' + odd.sub(lambda c: named.get(c[0]) or f"\\u{ord(c[0]):04x}", text) + '"'
 
 
-def number_text(value: Num) -> str:
+def number_text(value: Num, strict: bool = True) -> str:
+    if not math.isfinite(value.value):
+        if strict:
+            raise ValueError("an infinite number, or one that is no number, has no text form")
+        return str(value.value)
     match value:
         case Num("?", v):
             return "true" if v else "false"
@@ -285,18 +290,19 @@ def number_text(value: Num) -> str:
     raise ValueError(f"not a number: {value!r}")
 
 
-def one_line(value) -> str:
+def one_line(value, strict: bool = True) -> str:
+    """`strict` refuses a number the text notation cannot hold."""
     match value:
         case Num():
-            return number_text(value)
+            return number_text(value, strict)
         case Array(kind, values):
             return f"[{kind};" + ", ".join(f" {v}" if i == 0 else str(v) for i, v in enumerate(values)) + "]"
         case str():
             return quote(value)
         case list():
-            return "[" + ", ".join(map(one_line, value)) + "]"
+            return "[" + ", ".join(one_line(v, strict) for v in value) + "]"
         case dict():
-            return "{" + ", ".join(f"{key_text(k)}: {one_line(v)}" for k, v in value.items()) + "}"
+            return "{" + ", ".join(f"{key_text(k)}: {one_line(v, strict)}" for k, v in value.items()) + "}"
     raise ValueError(f"not an NBT value: {value!r}")
 
 
