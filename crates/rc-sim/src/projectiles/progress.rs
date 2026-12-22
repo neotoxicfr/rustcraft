@@ -75,14 +75,13 @@ impl Server {
     }
 
     /// `channeled_lightning`: each victim condition must target one of the victims.
-    pub(crate) fn s8_channeled(&mut self, victims: &[Ent]) {
+    pub(crate) fn s8_channeled(&mut self, victims: &[E]) {
         if !self.trig_active("minecraft:channeled_lightning") {
             return;
         }
-        let v = victims.to_vec();
         self.trigger("minecraft:channeled_lightning", &|sv, c| {
             c.get("victims").and_then(Value::as_array).is_none_or(|conds| {
-                conds.iter().all(|p| v.iter().any(|&e| sv.s8_entity_ok(Some(p), Some(sv.s8_who(e)))))
+                conds.iter().all(|p| victims.iter().any(|&e| sv.s8_entity_ok(Some(p), Some(Who::E(e)))))
             })
         });
     }
