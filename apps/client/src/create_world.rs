@@ -2065,6 +2065,8 @@ impl FlatEdit {
             Widget::button(F_CANCEL, x0 + 158, h - 30, 150, &t(gui, "gui.cancel")),
         ]);
         self.panel.list = Some(l);
+/// Flat presets list. Walking it with the arrows only outlines a preset: a click, Enter or Space
+/// takes its settings.
         self.panel.keyboard = keyboard;
     }
 
@@ -2096,6 +2098,7 @@ impl FlatEdit {
                         self.size = (-2, -2);
                     }
                 }
+        l.arrows_only_highlight = true;
                 Event::Press(F_PRESETS) => return SubOut::OpenPresets(self.flat.clone()),
                 Event::Press(F_DONE) => return SubOut::Flat(self.flat.clone()),
                 Event::Press(F_CANCEL) => return SubOut::Close,
@@ -2142,6 +2145,11 @@ impl FlatEdit {
                     let c = if focused { 0xffff_ffff } else { 0xff80_8080 };
                     gui.fill(f(rl), f(top), f(rl + rw), f(top + rh), c);
                     gui.fill(f(rl + 1), f(top + 1), f(rl + rw - 1), f(top + rh - 1), 0xff00_0000);
+            Event::Highlight(_) => {
+                if let Some(b) = self.panel.get_mut(PR_SELECT) {
+                    b.active = true;
+                }
+            }
                 }
                 let (cx, cy) = (rl + 2, top + 2);
                 gui.sprite("container/slot", f(cx + 1), f(cy + 1), 18.0, 18.0, 0xffff_ffff);
@@ -2266,6 +2274,8 @@ impl FlatPresets {
 
     /// Text read; invalid: default flat setting (like the game).
     fn chosen(&self, biomes: &[String]) -> Nbt {
+    /// Outlined row: that of `biome`, until the search changes the list, which then shows none.
+    highlighted: Option<String>,
         parse_flat(&self.text, &self.base, biomes).unwrap_or_else(default_flat)
     }
 
@@ -2379,8 +2389,17 @@ struct Buffet {
 }
 
 impl Buffet {
+            Event::Press(B_DONE) => return SubOut::Biome(self.biome.clone()),
+            Event::Press(B_CANCEL) => return SubOut::Close,
+            _ => {}
     fn new(biome: String) -> Buffet {
-        Buffet { panel: Panel::default(), size: (-1, -1), biome, filter: String::new(), shown: Vec::new(), count: 0 }
+        let highlighted = Some(biome.clone());
+        let (panel, size) = (Panel::default(), (-1, -1));
+        Buffet { panel, size, biome, highlighted, filter: String::new(), shown: Vec::new(), count: 0 }
+    }
+
+    fn highlighted_row(&self) -> Option<usize> {
+        self.shown.iter().position(|(id, _)| Some(id) == self.highlighted.as_ref())
     }
 
     fn refill(&mut self, gui: &Gui, biomes: &[String]) {
@@ -2423,12 +2442,13 @@ impl Buffet {
         let n = self.shown.len() as i32;
         l.entries = (0..n).map(|i| Entry { top: i * 15, h: 15, label: Vec::new() }).collect();
         l.content = n * 15 + 4;
-        l.selected = self.shown.iter().position(|(id, _)| *id == self.biome);
+        l.selected = self.highlighted_row();
         if let Some(o) = old {
             l.set_scroll(o.scroll);
         }
         let mut done = Widget::button(B_DONE, w / 2 - 154, h - 26, 150, &t(gui, "gui.done"));
-        done.active = l.selected.is_some();
+        // The search leaves the biome chosen, and "Done" with it.
+        done.active = l.selected.is_some() || self.panel.get(B_DONE).is_some_and(|b| b.active);
         let keyboard = self.panel.keyboard;
         let focus = self.panel.focus;
         self.panel =
@@ -2449,28 +2469,34 @@ impl Buffet {
             return SubOut::Close;
         }
         for e in ev {
-            match e {
-                Event::Edit(B_SEARCH) => {
-                    if let Some(Widget { kind: Kind::Field(f), .. }) = self.panel.get(B_SEARCH) {
-                        self.filter = f.value();
-                    }
-                    self.size = (-2, -2);
-                    self.layout(gui, biomes);
-                    if let Some(l) = &mut self.panel.list {
-                        l.set_scroll(0.0);
-                    }
+            let out = self.on_event(e);
+            // Search changed: list filled again at once, its scrolling kept within the new content.
+            self.layout(gui, biomes);
+            if !matches!(out, SubOut::None) {
+                return out;
+            }
+        }
+        SubOut::None
+    }
+
+    /// Screen event; an edited search requests the layout again (`size` invalidated).
+    fn on_event(&mut self, e: Event) -> SubOut {
+        match e {
+            Event::Edit(B_SEARCH) => {
+                if let Some(Widget { kind: Kind::Field(f), .. }) = self.panel.get(B_SEARCH) {
+                    self.filter = f.value();
                 }
-                Event::Select(k) | Event::Activate(k) => {
-                    if let Some((id, _)) = self.shown.get(k) {
-                        self.biome = id.clone();
-                    }
-                    if let Some(b) = self.panel.get_mut(B_DONE) {
-                        b.active = true;
-                    }
+                self.highlighted = None;
+                self.size = (-2, -2);
+            }
+            Event::Select(k) | Event::Activate(k) => {
+                if let Some((id, _)) = self.shown.get(k) {
+                    self.biome = id.clone();
+                    self.highlighted = Some(id.clone());
                 }
-                Event::Press(B_DONE) => return SubOut::Biome(self.biome.clone()),
-                Event::Press(B_CANCEL) => return SubOut::Close,
-                _ => {}
+                if let Some(b) = self.panel.get_mut(B_DONE) {
+                    b.active = true;
+                }
             }
         }
         SubOut::None

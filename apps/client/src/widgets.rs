@@ -656,6 +656,8 @@ pub struct List {
     pub inworld: bool,
     /// Entries drawn by the screen (`Panel::draw_with`): neither label nor selection here.
     pub custom_rows: bool,
+    /// The arrows outline an entry without choosing it (`Event::Highlight`).
+    pub arrows_only_highlight: bool,
     /// The list has focus (entry clicked or chosen with the arrows, no component focused):
     /// outline of the chosen entry white instead of grey.
     pub focused: bool,
@@ -682,6 +684,7 @@ impl List {
             selected: None,
             inworld: true,
             custom_rows: false,
+            arrows_only_highlight: false,
             focused: false,
             background: true,
             separators: true,
@@ -772,6 +775,8 @@ pub enum Event {
     /// List entry chosen (click), and validated (double click or validation).
     Select(usize),
     Activate(usize),
+    /// List entry reached with the arrows, in a list where they do not choose it.
+    Highlight(usize),
 }
 
 /// Components of a screen, focus, list and tooltip.
@@ -1235,7 +1240,7 @@ impl Panel {
                     let e = &l.entries[s];
                     let (top, bottom) = (2 + e.top, 2 + e.top + e.h);
                     l.reveal(top, bottom);
-                    out.push(Event::Select(s));
+                    out.push(if l.arrows_only_highlight { Event::Highlight(s) } else { Event::Select(s) });
                 } else {
                     self.arrow((0, dir));
                 }
