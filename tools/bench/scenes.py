@@ -845,8 +845,9 @@ SCENES.update({
                     "from": 25, "cmd": cmd_of(
                         (100, "setblock ~ ~ ~3 minecraft:end_gateway"), (400, "tp @s ~ ~ ~3"),
                         (200, "tp @s 0.5 75 400.5"), (100, "setblock ~ ~ ~3 minecraft:end_gateway"), (40, "tp @s ~ ~ ~3"))},
-    # F3 open at the first arrival in a dimension: its generator is still being built.
-    "f3-first-nether": {"at": "plains", **STANDARD, "env": {"RUSTCRAFT_DEBUGTEST": "f3"},
+    # F3 open at the first arrival in a dimension: its generator is still being built. The lines
+    # read from it are left out of F3 until the player asks for them: `f3_entries`.
+    "f3-first-nether": {"at": "plains", **STANDARD, "env": {"RUSTCRAFT_DEBUGTEST": "f3"}, "f3_entries": ["chunk_generation_stats"],
                         "cmd": cmd_of((600, "execute in minecraft:the_nether run tp @s {view:nether}"))},
     # From a block placed to the block shown: pool idle, then busy. The forest is generated up to 16
     # chunks only (`pregen_zones`): the world shows at once, the rest up to 32 is generated behind it,
@@ -1578,6 +1579,12 @@ def guest_stats(out, n):
 WARMUP = {"at": "plains", "rd": 12, "secs": 15, "from": 5}
 
 
+def write_f3_entries(game, entries):
+    """`debug-profile.json`: these entries alone in the F3 screen, whatever its default ones."""
+    with open(os.path.join(game, "debug-profile.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"custom": {f"minecraft:{e}": "inOverlay" for e in entries}}, f)
+
+
 def stage_scene(a, sc, info, game):
     """Game folder of a launch: model copy, player, options, then the off-world fixtures."""
     opts = dict(sc.get("opts", {}))
@@ -1587,6 +1594,8 @@ def stage_scene(a, sc, info, game):
         opts["fullscreen"] = "true"
     model = os.path.join(PERF, sc.get("model", "model"))
     stage(game, view_of(sc, info), sc["rd"], opts, sc.get("world") == "fresh", model, sc.get("survival", False))
+    if sc.get("f3_entries"):
+        write_f3_entries(game, sc["f3_entries"])
     if sc.get("servers"):
         fixtures.write_servers(game, sc["servers"])
     if sc.get("worlds"):

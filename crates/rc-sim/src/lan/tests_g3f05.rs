@@ -1198,6 +1198,7 @@ fn generator_biome_builder_line() {
     let mut t = open("gendbg");
     let gd = t.s.gen_debug.clone();
     assert!(gd.request([0, 64, 0]).is_empty());
+    t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     assert_eq!(gd.request([0, 64, 0]), ["Biome builder PV: Mid C: Ocean E: 3 T: 2 H: 0".to_owned()]);
 }
@@ -1210,6 +1211,7 @@ fn generator_lines_tell_an_old_generation_chunk() {
     let mut t = open("gendbg-old");
     let gd = t.s.gen_debug.clone();
     gd.request([0, 64, 0]);
+    t.s.locate_gen(); // generator built: F3 does not wait for it
     t.s.gen_debug_tick();
     let current = gd.request([0, 64, 0]);
     assert!(!current.is_empty() && !current.iter().any(|l| l.starts_with("Blending")), "{current:?}");

@@ -28,7 +28,7 @@ const NEW_PATHS: [&str; 6] = [
 /// World created with these structure setting and seed, then opened (`None`: no game data); every
 /// switch of this file on for the calling thread (the tests turn some off afterwards), whatever
 /// the environment says.
-fn world(tag: &str, seed: i64, structures: bool) -> Option<(Server, std::path::PathBuf)> {
+pub(super) fn world(tag: &str, seed: i64, structures: bool) -> Option<(Server, std::path::PathBuf)> {
     force(&NEW_PATHS, Some(true));
     let data = Arc::new(rc_testdata::version_data()?);
     crate::registries::client_jar(&data)?;
