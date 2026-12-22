@@ -117,7 +117,8 @@ def converted(jobs):
             code = run("cases", tmp / "list.txt", tmp / "results.txt", cwd=tmp, stdout=log, stderr=log)
         if code:
             raise SystemExit((tmp / "java.txt").read_text(encoding="utf-8", errors="replace"))
-        results = (tmp / "results.txt").read_text(encoding="utf-8").splitlines()
+        # Not splitlines(): a note may quote a text with another line separator (U+2028...).
+        results = (tmp / "results.txt").read_text(encoding="utf-8").removesuffix("\n").split("\n")
         for out, result in zip(outs, results, strict=True):
             status, _, notes = result.partition("\t")
             if status == "failure":
