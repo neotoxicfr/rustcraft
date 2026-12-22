@@ -41,9 +41,13 @@ fn anchor_blast_hurts_mobs() {
     s.link.send_use_item_on([x + 3, y, z], 1, [0.5, 1.0, 0.5], false, 9).unwrap();
     // Horizontal knockback toward +x (the mob is east of the anchor): only the common explosion
     // pushes mobs; the fire placed around can also hurt them, hence this criterion.
-    let (mut boom, mut pushed) = (false, false);
+    // Damage is checked apart from the push: the explosion hurts mobs before its packet is sent,
+    // so a hurt report ahead of `Explode` comes from the blast itself, not from the fire it lights
+    // (which can only act on a later tick).
+    let (mut boom, mut pushed, mut hurt_by_blast) = (false, false, false);
     drain_until(&s, 4, |e| {
         match e {
+            Event::Entity(EntityEvent::Hurt { id, .. }) if *id == zombie && !boom => hurt_by_blast = true,
             Event::Explode(_) => boom = true,
             Event::Entity(EntityEvent::Motion { id, velocity }) if *id == zombie && boom && velocity[0] > 0.05 => {
                 pushed = true
@@ -53,6 +57,7 @@ fn anchor_blast_hurts_mobs() {
         boom && pushed
     });
     assert!(boom, "the anchor did not explode");
+    assert!(hurt_by_blast, "the mob was not hurt by the anchor's explosion");
     assert!(pushed, "the mob was not pushed back by the anchor's explosion");
     s.link.disconnect();
     handle.wait();
