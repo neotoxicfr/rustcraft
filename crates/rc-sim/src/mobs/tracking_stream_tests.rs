@@ -288,9 +288,11 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// Then ECART-M14: a mob whose arm is still in the first half of a swing starts no other, like the
 /// game's: three swings fewer, the value below; with the swings of a busy arm shown again
 /// 2cdc5ac7…d6bc, 335,293 comes back (measured).
+/// Then ECART-M38: a particle now carries a whole stack, which the trace writes differently; the
+/// packets are the same: with its item written as a number again 834d2be1…91f7 comes back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("834d2be1ec51a8e36beb0ddae6078b77f6b0cb5bf02cf1ee7b8ad5ecbd9b91f7", 335_290);
+    ("c04463ec093b2898b00cf1ee96541a439b2a5fa6db8e8e19af5b510f8c150aee", 335_290);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

@@ -305,9 +305,11 @@ fn shoot_at_player(p: &mut Probe, id: i32) {
 /// two ticks, where it waited for the end of the tick; the archers under it react from the first
 /// tick, which gives 0xb612_1d2c_3957_6381. L18-P2-08: the player's resistance given with hidden
 /// particles also hides its icon, like the game (that value comes back with the icon shown).
+/// ECART-M38: a particle now carries a whole stack, which the trace writes differently; with its
+/// item written as a number again 0xa1af_8455_fc60_9c95 comes back (measured).
 #[test]
 fn archers_trace_is_the_same_on_every_path() {
-    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xa1af_8455_fc60_9c95);
+    assert_paths_agree("proj-archers", &[], archers, &one_by_one(), &[], 0xb010_e274_4262_70a5);
 }
 
 // ---------- Dimension change during a projectile's tick ----------
@@ -713,10 +715,12 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
     }
 }
 
+/// ECART-M38: with the particles' item written as a number again in the trace, the value stored before
+/// comes back, 0x87e4_fc29_7704_5ace (measured).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x87e4_fc29_7704_5ace);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0xb47d_6464_d92f_c9ea);
 }
 
 // ---------- Mace smash of a mob ----------
