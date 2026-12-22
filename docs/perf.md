@@ -10127,7 +10127,9 @@ What a long frame or tick was made of: one more run with `--env RUSTCRAFT_PERFLO
 
 Limits. A save's line carries no date: the frames counted around it start up to a second early.
 `forceload add` waits for its chunks inside the tick, like the game, so it cannot serve as
-background generation: `place-blocks-generating` uses a new world at distance 32 on 4 threads. The
+background generation: `place-blocks-generating` stands in the forest, generated up to 16 chunks,
+at distance 32 on 2 threads (on a loaded machine: world shown at 2.7 s, 65
+of its 116 batches generated at 14 s). The
 hosted world shares the processor with the client that joins it: compare two executables, not two
 scenes. Its link is encrypted, account checked or not. The skins of 30 players need the real
 services and more seats than the integrated server has: they cannot be staged on one machine.

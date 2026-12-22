@@ -204,7 +204,13 @@ class Staging(unittest.TestCase):
             self.assertGreater(places[0], command_ticks(sc["cmd"])[-1][0] + 20, name)
             self.assertLessEqual(seconds(places[0]), sc["from"], name)
             self.assertGreaterEqual(seconds(breaks[-1]) + 1, sc["secs"] - 1, name)
-        self.assertEqual(scenes.SCENES["place-blocks-generating"]["world"], "fresh")
+        # Around the player the model is generated, so the world shows before the clicks; up to the
+        # render distance it is not, so chunks are generated during them.
+        sc = scenes.SCENES["place-blocks-generating"]
+        found = {n: (0, 0, 0) for n in ("plains", "forest")}
+        radius = {r for *_, r in scenes.pregen_zones(found, {})[1:]}
+        self.assertEqual((sc["at"], sc.get("world")), ("forest", None))
+        self.assertEqual((radius, sc["rd"]), ({16}, 32))
 
     def test_screenshots_in_the_window(self):
         presses = [s.split(":") for s in scenes.SCENES["screenshot-f2"]["keys"].split(",")]

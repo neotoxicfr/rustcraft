@@ -843,11 +843,12 @@ SCENES.update({
     # F3 open at the first arrival in a dimension: its generator is still being built.
     "f3-first-nether": {"at": "plains", **STANDARD, "env": {"RUSTCRAFT_DEBUGTEST": "f3"},
                         "cmd": cmd_of((600, "execute in minecraft:the_nether run tp @s {view:nether}"))},
-    # From a block placed to the block shown: pool idle, then busy with a new world at distance 32.
-    # Four threads make the generation outlast the window (`--env RUSTCRAFT_THREADS=32` for all).
+    # From a block placed to the block shown: pool idle, then busy. The forest is generated up to 16
+    # chunks only (`pregen_zones`): the world shows at once, the rest up to 32 is generated behind it,
+    # on two threads to outlast the window (`--env RUSTCRAFT_THREADS=32` for all).
     "place-blocks": {"at": "plains", "rot": [0.0, 90.0], **STANDARD, "keys": place_and_break(480, 40), "cmd": cmd_of(*STONE_BELOW)},
-    "place-blocks-generating": {"at": "plains", "rot": [0.0, 90.0], "rd": 32, "world": "fresh", "secs": 15, "from": 6,
-                                "env": {"RUSTCRAFT_THREADS": "4"}, "keys": place_and_break(80, 20), "cmd": cmd_of(*STONE_BELOW)},
+    "place-blocks-generating": {"at": "forest", "rot": [0.0, 90.0], "rd": 32, "secs": 15, "from": 6,
+                                "env": {"RUSTCRAFT_THREADS": "2"}, "keys": place_and_break(80, 20), "cmd": cmd_of(*STONE_BELOW)},
     "screenshot-f2": {"at": "plains", **STANDARD, "keys": key_presses("key.keyboard.f2", 520, 8, 40)},
     # Pack screens left open for the whole window, without then with 30 zipped packs.
     **{f"pack-screen-{n}": {"at": "plains", **STANDARD, "packs": n, "menu": "options",
