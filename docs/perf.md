@@ -2563,6 +2563,42 @@ entry chunk ÷ 4, teleportation slower at the first chunk. With NEARSYNC: telepo
 close to the old path at the first chunk, but a synchronous read tick comes back. Decision:
 quiet-machine scene bench (plains32 entry, teleportation, dimension change, flight p99,
 new world). GPU not applicable (file reading and NBT decoding).
+
+Still to be decided on the quiet bench (22/12): the figures above predate the faster reads of
+C5-M08 (03/11) and `RUSTCRAFT_OPT_READS_OFF_POOL` below. What closing the world still waited for (the
+whole queue of the read thread) is gone: only the read under way is waited for. Four launches, scenes
+`@disk-reads` (entry at 32, flights in explored and new terrain, teleports into explored forest and
+village, change of dimension), first with the default of everything:
+
+    scenes.py run --scenes @disk-reads --env RUSTCRAFT_PERFLOG_STAGES=1 --exe X
+        --exe "X|RUSTCRAFT_OPT_ASYNC_LOAD=1"
+        --exe "X|RUSTCRAFT_OPT_ASYNC_LOAD=1|RUSTCRAFT_OPT_CHUNKSTREAM=1"
+        --exe "X|RUSTCRAFT_OPT_ASYNC_LOAD=1|RUSTCRAFT_OPT_CHUNKSTREAM=1|RUSTCRAFT_OPT_ASYNC_NEARSYNC=0"
+
+Turn a path on only if the longest tick drops AND the first chunk after a teleport comes no later.
+### Reads of saved chunks off the shared pool (FL-M4, 22/12/2026)
+
+`RUSTCRAFT_OPT_READS_OFF_POOL` (default 1; `=0`: the old path). A list of chunks that touched two regions
+or more made the tick hand work to the shared pool up to six times in a row (open, then read, for each
+of the three folders) and sleep until it came back, behind the generation that fills that pool: even
+over new terrain, where no file exists. Now:
+
+- the region files are opened by the calling thread, and when none exists nothing is handed to anyone;
+- a list of 160 chunks or fewer (a step in any direction up to view 32), or touching no more
+  regions than we have threads (a whole view up to 15, a portal search, the End's arena: the pool
+  gave them one thread per region at most), is read by the calling thread and the helpers of
+  `helper_pool.rs`, in jobs of 4 chunks: half the logical cores, four threads at most, the calling
+  one included. Not one thread per core: `RUSTCRAFT_OPT_BIOME_SEARCH_OWN_POOL` lost 9 to 12 % that way;
+- the three folders are read in one pass, longer lists included (those stay on the pool: one wait
+  instead of three).
+
+Same content for every list (`disk_read_threads_tests`, `world::tests`); the reads of the generation
+thread stay on the pool. To be measured on the quiet bench, nothing timed yet: `@disk-reads` with
+`RUSTCRAFT_PERFLOG_STAGES=1`, stage `chunk_send`, longest tick, tick p99 and frame p99, `X` against
+`X|RUSTCRAFT_OPT_READS_OFF_POOL=0`, with `RUSTCRAFT_THREADS` 32 then 4; and
+`disk_read_threads_tests::bench_row_read_with_a_busy_pool` (a row of 33 chunks, pool idle then busy).
+Possible loss to look for: entering at view 32 opens about 30 files one after the other (some
+2 ms computed, behind the loading screen).
 ### Proto-chunks written at forgetting or at save (I-03, 24/10/2026, loaded-machine micro-bench)
 
 Before: at every batch, all the modified proto-chunks were encoded (uncompressed NBT) then

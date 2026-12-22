@@ -240,6 +240,8 @@ mod newworld_tests;
 #[cfg(test)]
 mod chunk_disk_tests;
 #[cfg(test)]
+mod disk_read_threads_tests; // which threads read the saved chunks: never the shared pool in the tick
+#[cfg(test)]
 mod portal_tests;
 #[cfg(test)]
 mod portal_site_tests;

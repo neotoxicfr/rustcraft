@@ -33,7 +33,7 @@ use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 
 use crate::states::States;
-use crate::world::{Dimension, Load};
+use crate::world::{Dimension, Load, LoadPlan};
 
 /// Half-side of the square always processed in the first slice of a send (17 × 17).
 pub(crate) const SPAWN_RADIUS: i32 = 8;
@@ -161,12 +161,35 @@ impl Read {
         states: &States,
         per_task: usize,
     ) -> Read {
-        let (entities, too_old_entities) =
-            upgraded(dim.load_raw_split("entities", list, per_task), rc_datafix::FileKind::EntityChunk);
+        Read::with(dim, list, data, states, per_task, LoadPlan::from_switches())
+    }
+
+    pub(crate) fn with(
+        dim: &Dimension,
+        list: &[(i32, i32)],
+        data: &VersionData,
+        states: &States,
+        per_task: usize,
+        plan: LoadPlan,
+    ) -> Read {
+        let (chunks, entities, poi) = if plan.shared_handle && plan.off_pool {
+            let mut parts = (Vec::new(), RawChunks::new(), RawChunks::new());
+            for (p, saved) in dim.load_saved(list, data, states, per_task, plan) {
+                parts.0.push((p, saved.chunk));
+                parts.1.push((p, saved.entities));
+                parts.2.push((p, saved.poi));
+            }
+            parts
+        } else {
+            let raw = |sub| dim.load_raw_split_with(sub, list, per_task, plan);
+            let (entities, poi) = (raw("entities"), raw("poi"));
+            (dim.load_split_with(list, data, states, per_task, plan), entities, poi)
+        };
+        let (entities, too_old_entities) = upgraded(entities, rc_datafix::FileKind::EntityChunk);
         // Points of interest too old to convert are read as absent: the loaded chunk's blocks
         // give them again (only the claims are lost).
-        let (poi, _) = upgraded(dim.load_raw_split("poi", list, per_task), rc_datafix::FileKind::PoiChunk);
-        Read { chunks: dim.load_split(list, data, states, per_task), entities, poi, too_old_entities }
+        let (poi, _) = upgraded(poi, rc_datafix::FileKind::PoiChunk);
+        Read { chunks, entities, poi, too_old_entities }
     }
 
     /// Keeps only the positions of `keep`.
