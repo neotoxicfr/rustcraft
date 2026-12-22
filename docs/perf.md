@@ -17350,3 +17350,27 @@ geode and draws nothing, so its noise is not evaluated. With the three geode swi
 (`GEODE_REUSE`, `GEODE_ROWSKIP`, `GEODE_CELLSKIP`) the cube is walked as the game walks it, for
 comparison. No figure yet: to be measured on the quiet bench (`decor_ref decoration_profile`,
 geode column, against the three at 0).
+### Light relight: planning and parallel-read buffers kept between calls
+
+The relight (`rc-light`, `fast.rs`) allocated again at every call, even with `ZONEBUF`: the
+resolutions and their lists of changes, the grouping boxes, the incremental relight's per-group
+vectors, the groups' schedule and results, the source heights of a large sky zone, the caches and
+the row buffer of each task of the parallel read and of the parallel source heights, and the sky
+columns of a zone. They now live in a plan the thread keeps (bounded by the same 8 MiB as the zone
+buffers), in pools the parallel tasks lease buffers from, in the lane and the work buffers, or, for
+the sky columns, on the stack up to 4 × 4 chunk columns. Results unchanged (the equivalence proofs
+of `fast::` and `full::` pass as before); no switch, nothing observable changes.
+
+Measured with a throw-away probe (not kept: a counting allocator in the test binary), steady state,
+one light-changing block toggled in a 96-high test world, machine loaded, release profile:
+
+| Relight | Allocations before → after | Bytes before → after | Time per relight before / after |
+|---|---|---|---|
+| lamp, 1 group | 39.1 → 1.1 | 72 250 → 179 | 210 / 219 µs |
+| stone, 1 group | 38.4 → 1.1 | 72 215 → 160 | 184 / 183 µs |
+| stone, 2 groups | 66.8 → 2.1 | 144 488 → 380 | 580 / 580 µs |
+| stone, 3 groups | 74.1 → 3.1 | 146 348 → 619 | 609 / 590 µs |
+
+The one allocation per group that remains was not looked into. Time within the noise of a loaded
+machine: the point is the allocation removed (mostly the 16 KB row buffer of each parallel read
+task), to be confirmed on the quiet bench of the release with the other figures.

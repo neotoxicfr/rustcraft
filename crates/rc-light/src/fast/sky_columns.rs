@@ -30,12 +30,20 @@ pub(super) struct SkyColumn<'a> {
     pub(super) descent_start: Option<i32>,
 }
 
-/// The chunk columns of a zone, fetched once per resolution (absent ones kept as `None`).
+/// Chunk columns of a zone kept in place: the zone of one change spans up to 4 × 4 of them.
+const INLINE_COLUMNS: usize = 16;
+
+/// The chunk columns of a zone, fetched once per resolution (absent ones kept as `None`). They
+/// borrow the sections of the grid for this resolution only, so they cannot live in a buffer kept
+/// between resolutions: they sit in the cache itself, on the stack, and only a zone wider than
+/// [`INLINE_COLUMNS`] columns (a large group of changes) goes to the heap.
 pub(super) struct SkyColumns<'a> {
     first_cx: i32,
     first_cz: i32,
     columns_x: i32,
-    columns: Vec<Option<SkyColumn<'a>>>,
+    inline: [Option<SkyColumn<'a>>; INLINE_COLUMNS],
+    /// Every column, when they do not all fit in `inline` (empty otherwise).
+    wide: Vec<Option<SkyColumn<'a>>>,
 }
 
 impl<'a> SkyColumns<'a> {
@@ -52,22 +60,37 @@ impl<'a> SkyColumns<'a> {
         // The first clear section skipped from the top tests the air above the world against a
         // shapeless cell: only when that edge is open can the clear sections be passed at once.
         let can_start_lower = !c.t.occluded_faces(c.t.face(0), 0, 0, c.o.occ_tab);
-        let mut columns = Vec::with_capacity(((last_cx - first_cx + 1) * (last_cz - first_cz + 1)) as usize);
+        let count = ((last_cx - first_cx + 1) * (last_cz - first_cz + 1)) as usize;
+        let mut columns = SkyColumns {
+            first_cx,
+            first_cz,
+            columns_x: last_cx - first_cx + 1,
+            inline: [None; INLINE_COLUMNS],
+            wide: if count > INLINE_COLUMNS { Vec::with_capacity(count) } else { Vec::new() },
+        };
+        let mut k = 0;
         for cz in first_cz..=last_cz {
             for cx in first_cx..=last_cx {
-                columns.push(grid.column(cx, cz).map(|(sections, _, _)| SkyColumn {
+                let column = grid.column(cx, cz).map(|(sections, _, _)| SkyColumn {
                     sections,
                     descent_start: if can_start_lower { descent_start(c, aux, cx, cz, sections) } else { None },
-                }));
+                });
+                if count > INLINE_COLUMNS {
+                    columns.wide.push(column);
+                } else {
+                    columns.inline[k] = column;
+                    k += 1;
+                }
             }
         }
-        SkyColumns { first_cx, first_cz, columns_x: last_cx - first_cx + 1, columns }
+        columns
     }
 
     /// The chunk column `(cx, cz)` of the zone, `None` when it is not loaded.
     #[inline]
     pub(super) fn get(&self, cx: i32, cz: i32) -> Option<SkyColumn<'a>> {
-        self.columns[((cz - self.first_cz) * self.columns_x + cx - self.first_cx) as usize]
+        let k = ((cz - self.first_cz) * self.columns_x + cx - self.first_cx) as usize;
+        if self.wide.is_empty() { self.inline[k] } else { self.wide[k] }
     }
 }
 

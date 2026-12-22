@@ -140,37 +140,88 @@ fn cross(a: Geo, b: Geo) -> bool {
     (0..3).all(|k| alo[k] <= bhi[k] && blo[k] <= ahi[k])
 }
 
-/// Zones disjoint from all the others: incremental resolution allowed.
-fn alone(zones: &[Option<Geo>]) -> Vec<bool> {
+/// Zones disjoint from all the others: incremental resolution allowed, into `out`.
+fn alone(zones: &[Option<Geo>], out: &mut Vec<bool>) {
+    out.clear();
     if sabotage(SABOTAGE_OVERLAPPING_GROUPS_TAKEN_AS_ISOLATED) {
-        return zones.iter().map(Option::is_some).collect();
+        out.extend(zones.iter().map(Option::is_some));
+        return;
     }
-    zones
-        .iter()
-        .enumerate()
-        .map(|(k, z)| {
-            z.is_some_and(|a| zones.iter().enumerate().all(|(j, o)| j == k || !o.is_some_and(|b| cross(a, b))))
-        })
-        .collect()
+    out.extend(zones.iter().enumerate().map(|(k, z)| {
+        z.is_some_and(|a| zones.iter().enumerate().all(|(j, o)| j == k || !o.is_some_and(|b| cross(a, b))))
+    }));
+}
+
+/// The block zone of each resolution `want` keeps, `None` for the others, into `zones`.
+fn fill_zones(zones: &mut Vec<Option<Geo>>, units: &[Unit], bz: &[Geo], want: fn(&Unit) -> bool) {
+    zones.clear();
+    zones.extend(units.iter().zip(bz).map(|(u, z)| want(u).then_some(*z)));
+}
+
+/// What [`run`] plans for the resolutions of a call, kept between relights (in the plan of the
+/// call, not in `Work`: the resolutions come before the buffers they run in).
+#[derive(Default)]
+pub(super) struct Scratch {
+    /// Block zone of each resolution.
+    bz: Vec<Geo>,
+    /// The zones of the resolutions that take part in the isolation being tested.
+    zones: Vec<Option<Geo>>,
+    /// Which of those cross no other.
+    isolated: Vec<bool>,
+    /// Block resolutions to solve incrementally.
+    ib: Vec<bool>,
+    /// Resolutions of the sky that can be solved incrementally, before their sky zone is known.
+    cand: Vec<bool>,
+    /// Sky resolutions to solve incrementally.
+    is: Vec<bool>,
+    /// Sky zone of the candidates (and its first row).
+    sz: Vec<Option<(Geo, i32)>>,
+    /// Sky zone of every resolution of the sky.
+    sky: Vec<Option<Geo>>,
+}
+
+impl Scratch {
+    pub(super) fn bytes(&self) -> usize {
+        self.bz.capacity() * size_of::<Geo>()
+            + self.zones.capacity() * size_of::<Option<Geo>>()
+            + (self.isolated.capacity() + self.ib.capacity() + self.cand.capacity() + self.is.capacity())
+            + self.sz.capacity() * size_of::<Option<(Geo, i32)>>()
+            + self.sky.capacity() * size_of::<Option<Geo>>()
+    }
 }
 
 /// Resolves incrementally the sheets of the isolated groups and removes them from `units`: only
 /// what goes through the zone remains there, which the caller resolves by its own path (parallel groups
 /// included). An isolated sheet crosses, margin included, no zone of the same sheet: resolving
 /// it before the others changes nothing.
-pub(super) fn run(grid: &mut impl LightGrid, c: &Ctx, units: &mut Vec<Unit>, out: &mut [Touched]) {
+///
+/// The lists of the resolutions it removes go to `spare`; `scratch` is what it plans with, kept by the caller.
+pub(super) fn run(
+    grid: &mut impl LightGrid,
+    c: &Ctx,
+    units: &mut Vec<Unit>,
+    spare: &mut Vec<Vec<[i32; 3]>>,
+    scratch: &mut Scratch,
+    out: &mut [Touched],
+) {
     let n = units.len();
     let small = |cs: &[[i32; 3]]| cs.len() <= c.o.inc_max;
+    let Scratch { bz, zones, isolated, ib, cand, is, sz, sky } = scratch;
     // Block zones of all the groups (a min and a max each): those of groups that are too large
     // count too, they may cross a small group.
-    let bz: Vec<Geo> = units.iter().map(|(cs, _, _)| block_zone(c, cs)).collect();
-    let of = |want: fn(&Unit) -> bool| -> Vec<Option<Geo>> { units.iter().zip(&bz).map(|(u, z)| want(u).then_some(*z)).collect() };
-    let ib: Vec<bool> = alone(&of(|u| u.1)).iter().zip(&*units).map(|(a, (cs, b, _))| *a && *b && small(cs)).collect();
+    bz.clear();
+    bz.extend(units.iter().map(|(cs, _, _)| block_zone(c, cs)));
+    fill_zones(zones, units, bz, |u| u.1);
+    alone(zones, isolated);
+    ib.clear();
+    ib.extend(isolated.iter().zip(units.iter()).map(|(a, (cs, b, _))| *a && *b && small(cs)));
     // The sky zone contains the block one (same x, z and top, lower bottom): a group whose
     // block zone crosses that of another sky group is not isolated, with no further computation.
     let unsorted = sabotage(SABOTAGE_SKY_CANDIDATES_NOT_SORTED_BY_BLOCK_ZONE);
-    let cand: Vec<bool> =
-        alone(&of(|u| u.2)).iter().zip(&*units).map(|(a, (cs, _, s))| (*a || unsorted) && *s && small(cs)).collect();
+    fill_zones(zones, units, bz, |u| u.2);
+    alone(zones, isolated);
+    cand.clear();
+    cand.extend(isolated.iter().zip(units.iter()).map(|(a, (cs, _, s))| (*a || unsorted) && *s && small(cs)));
     // Checked, the isolated groups are resolved on the calling thread before the parallel groups take
     // the rest, where those would take them all at the same time (micro-bench, scattered groups,
     // outside a pool: +22 % for several candidates, +7 % for a single one): with two groups or more,
@@ -188,12 +239,14 @@ pub(super) fn run(grid: &mut impl LightGrid, c: &Ctx, units: &mut Vec<Unit>, out
         w.inc.floors.clear();
         // Sky zone computed once, for the candidates only, then for the other sky groups
         // whose wide box (down to the bottom of the world) crosses that of a candidate.
-        let mut sz: Vec<Option<(Geo, i32)>> = vec![None; n];
+        sz.clear();
+        sz.resize(n, None);
         for k in (0..n).filter(|&k| cand[k]) {
             sz[k] = Some(sky_zone(&*grid, c, &mut w.aux, &units[k].0, bz[k]));
         }
         let wide = |z: Geo| Geo::new([z.lo[0], -1, z.lo[2]], [z.size[0], z.lo[1] + z.size[1] + 1, z.size[2]]);
-        let mut sky: Vec<Option<Geo>> = vec![None; n];
+        sky.clear();
+        sky.resize(n, None);
         for k in (0..n).filter(|&k| units[k].2) {
             sky[k] = Some(match sz[k] {
                 Some((g, _)) => g,
@@ -203,7 +256,9 @@ pub(super) fn run(grid: &mut impl LightGrid, c: &Ctx, units: &mut Vec<Unit>, out
                 None => wide(bz[k]),
             });
         }
-        let is: Vec<bool> = alone(&sky).iter().zip(&cand).map(|(a, k)| *a && *k).collect();
+        alone(sky, isolated);
+        is.clear();
+        is.extend(isolated.iter().zip(cand.iter()).map(|(a, k)| *a && *k));
         // Isolated: no other group's change or write in their zones.
         let no_overlap = checked_inc::Overlap::default();
         for k in 0..n {
@@ -229,11 +284,18 @@ pub(super) fn run(grid: &mut impl LightGrid, c: &Ctx, units: &mut Vec<Unit>, out
             u.1 &= !ib[k];
             u.2 &= !is[k];
             k += 1;
-            u.1 || u.2
+            let remains = u.1 || u.2;
+            if !remains {
+                // Resolved here: its list goes back to be handed out again.
+                let mut list = std::mem::take(&mut u.0);
+                list.clear();
+                spare.push(list);
+            }
+            remains
         });
         // Old scheduling, the rest resolved here in series as soon as a group is isolated (parallel
         // groups lost). Same result; only the count of paths sees it.
-        if sabotage(SABOTAGE_REST_RESOLVED_IN_SERIES) && ib.iter().chain(&is).any(|&x| x) {
+        if sabotage(SABOTAGE_REST_RESOLVED_IN_SERIES) && ib.iter().chain(is.iter()).any(|&x| x) {
             for (cs, b, s) in units.drain(..) {
                 solve_group(grid, c, w, &cs, b, s, out);
             }
