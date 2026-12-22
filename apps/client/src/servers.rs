@@ -2,6 +2,7 @@
 //! § 2.1: reading, safe writing, hidden list and icon updates (screen: `server_list.rs`).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use rc_proto::Reader;
@@ -106,6 +107,16 @@ pub struct IconUpdate<'a> {
     pub icon: Option<&'a [u8]>,
 }
 
+/// Held from the reading of `servers.dat` to its replacement: the icons received in game are written
+/// by a background thread (`misc.rs`) while the menus read and rewrite the same file. A list saved
+/// from an older reading would drop a server added meanwhile, and between its two renames the file
+/// is missing, which reads as an empty list.
+static FILE: Mutex<()> = Mutex::new(());
+
+fn lock_file() -> MutexGuard<'static, ()> {
+    FILE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl ServerList {
     /// Decodes the content of a `servers.dat`; error ⇒ empty list.
     pub fn decode(bytes: &[u8]) -> Self {
@@ -135,12 +146,34 @@ impl ServerList {
     }
 
     pub fn load(dir: &Path) -> Self {
+        let _file = lock_file();
+        Self::read(dir)
+    }
+
+    fn read(dir: &Path) -> Self {
         std::fs::read(dir.join("servers.dat")).map(|b| Self::decode(&b)).unwrap_or_default()
     }
 
     /// Writes to a temporary file in the folder then replaces: the old `servers.dat` becomes
     /// `servers.dat_old`.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let _file = lock_file();
+        self.write(dir)
+    }
+
+    /// Reads the file, applies `change` and rewrites it if `change` returns `true`: no other thread
+    /// reads or writes it in between. Returns what `change` returned.
+    pub fn edit(dir: &Path, change: impl FnOnce(&mut ServerList) -> bool) -> std::io::Result<bool> {
+        let _file = lock_file();
+        let mut list = Self::read(dir);
+        let changed = change(&mut list);
+        if changed {
+            list.write(dir)?;
+        }
+        Ok(changed)
+    }
+
+    fn write(&self, dir: &Path) -> std::io::Result<()> {
         #[cfg(test)]
         tests::count_save();
         std::fs::create_dir_all(dir)?;
@@ -180,29 +213,28 @@ impl ServerList {
         self.hidden.truncate(HIDDEN_MAX);
     }
 
-    /// Icon received by ping: rereads the file, replaces the icon of the entry with the same name and same
-    /// address, rewrites. Returns `true` if an entry was modified.
+    /// One icon alone ([`ServerList::update_icons`]). Returns `true` if an entry was modified.
+    #[cfg(test)]
     pub fn update_icon(dir: &Path, name: &str, ip: &str, icon: Option<Vec<u8>>) -> std::io::Result<bool> {
         Self::update_icons(dir, &[IconUpdate { name, ip, icon: icon.as_deref() }]).map(|changed| changed > 0)
     }
 
     /// Icons received together: the file is reread once, each update replaces the icon of the first
     /// entry with its name and address (visible, then hidden), and the file is rewritten once if
-    /// any entry was found. Leaves the same `servers.dat` as one [`ServerList::update_icon`] per
-    /// update, in the same order. Returns the number of updates that found their entry.
+    /// any entry was found. Leaves the same `servers.dat` as one call per update, in the same order.
+    /// Returns the number of updates that found their entry.
     pub fn update_icons(dir: &Path, updates: &[IconUpdate]) -> std::io::Result<usize> {
-        let mut list = Self::load(dir);
         let mut changed = 0;
-        for update in updates {
-            let mut entries = list.visible.iter_mut().chain(list.hidden.iter_mut());
-            if let Some(entry) = entries.find(|e| e.name == update.name && e.ip == update.ip) {
-                entry.icon = update.icon.map(<[u8]>::to_vec);
-                changed += 1;
+        Self::edit(dir, |list| {
+            for update in updates {
+                let mut entries = list.visible.iter_mut().chain(list.hidden.iter_mut());
+                if let Some(entry) = entries.find(|e| e.name == update.name && e.ip == update.ip) {
+                    entry.icon = update.icon.map(<[u8]>::to_vec);
+                    changed += 1;
+                }
             }
-        }
-        if changed > 0 {
-            list.save(dir)?;
-        }
+            changed > 0
+        })?;
         Ok(changed)
     }
 }
@@ -304,6 +336,34 @@ pub(crate) mod tests {
         let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Icons written by several threads while others read the list: every icon arrives, no server is
+    /// lost, and no reading falls between the two renames of a write (an empty list).
+    #[test]
+    fn icon_writers_and_readers_share_the_file() {
+        const WRITERS: usize = 4;
+        const ROUNDS: u8 = 25;
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-servers-shared-{}", std::process::id())));
+        let names: Vec<String> = (0..WRITERS).map(|k| format!("Server {k}")).collect();
+        let entries = names.iter().map(|name| ServerEntry::new(name.clone(), "shared.example")).collect();
+        ServerList { visible: entries, hidden: Vec::new() }.save(&dir).unwrap();
+        std::thread::scope(|threads| {
+            for name in &names {
+                threads.spawn(|| {
+                    for round in 1..=ROUNDS {
+                        assert!(ServerList::update_icon(&dir, name, "shared.example", Some(vec![round])).unwrap());
+                    }
+                });
+            }
+            threads.spawn(|| {
+                for _ in 0..usize::from(ROUNDS) * WRITERS {
+                    assert_eq!(ServerList::load(&dir).visible.len(), WRITERS, "list read during a write");
+                }
+            });
+        });
+        let list = ServerList::load(&dir);
+        assert!(list.visible.iter().all(|e| e.icon.as_deref() == Some(&[ROUNDS])), "{list:?}");
     }
 
     /// Icons written together leave the same `servers.dat` as one write per icon, in one write:

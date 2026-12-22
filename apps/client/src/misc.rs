@@ -3,6 +3,7 @@
 //! experimental minecarts, disk alert, server data, subtitles.
 
 use hashbrown::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rc_client::misc::{Misc as Packet, MinecartStep};
@@ -11,6 +12,7 @@ use rc_proto_v777::entity::Meta;
 use crate::App;
 use crate::entities::{Entities, Entity, Kind, rot_lerp};
 use crate::post_fx::Effect;
+use crate::servers::{IconUpdate, ServerList};
 
 /// Flying copy of a picked-up entity (§ 2.3).
 struct Pickup {
@@ -69,6 +71,59 @@ pub struct Misc {
     pub unsecure_seen: bool,
 }
 
+/// Icons received in game, on their way to `servers.dat`: the last one of each server list entry
+/// (name, address), and whether a thread is writing them. A server that sends its icon in a burst
+/// costs one waiting icon and one thread, not a thread per packet.
+#[derive(Default)]
+struct WaitingIcons {
+    icons: HashMap<(String, String), Vec<u8>>,
+    writing: bool,
+}
+
+impl WaitingIcons {
+    /// The icon replaces the one waiting for the same entry. True if a writer has to be started.
+    fn put(&mut self, entry: (String, String), icon: Vec<u8>) -> bool {
+        self.icons.insert(entry, icon);
+        !std::mem::replace(&mut self.writing, true)
+    }
+
+    /// Icons for the writer to write now; none left: the writer stops, the next icon starts another.
+    fn take(&mut self) -> HashMap<(String, String), Vec<u8>> {
+        self.writing = !self.icons.is_empty();
+        std::mem::take(&mut self.icons)
+    }
+}
+
+/// The waiting icons, shared by the frame thread and the writer.
+fn waiting_icons() -> MutexGuard<'static, WaitingIcons> {
+    static WAITING: LazyLock<Mutex<WaitingIcons>> = LazyLock::new(Mutex::default);
+    WAITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes a received icon to `servers.dat` in a background task.
+fn store_icon(entry: (String, String), icon: Vec<u8>) {
+    let start_writer = waiting_icons().put(entry, icon);
+    if start_writer && let Err(e) = std::thread::Builder::new().name("servers.dat".into()).spawn(write_waiting_icons) {
+        eprintln!("servers.dat: {e}");
+        waiting_icons().writing = false;
+    }
+}
+
+fn write_waiting_icons() {
+    let dir = crate::servers::game_dir();
+    loop {
+        let icons = waiting_icons().take();
+        if icons.is_empty() {
+            return;
+        }
+        let updates: Vec<IconUpdate<'_>> =
+            icons.iter().map(|((name, ip), icon)| IconUpdate { name, ip, icon: Some(icon) }).collect();
+        if let Err(e) = ServerList::update_icons(&dir, &updates) {
+            eprintln!("servers.dat: {e}");
+        }
+    }
+}
+
 /// Entity by id, local player included.
 pub fn entity(ents: &Entities, id: i32) -> Option<&Entity> {
     if id == ents.local && ents.me.is_some() { ents.me.as_ref() } else { ents.map.get(&id) }
@@ -86,15 +141,23 @@ fn propelled(kind: &str) -> bool {
     )
 }
 
-/// Valid PNG of at most 1024 × 1024 (signature and IHDR header).
+/// Icon the game keeps: a PNG header (signature, `IHDR` of 13 bytes, known bit depth and colour
+/// type) of at most 1024 × 1024. The picture is not decoded here, like the game: one that turns out
+/// unreadable is dropped by the server list when it draws it. Sides are signed, only their upper
+/// bound is checked; 16 bits per channel also asks for a size in bytes that fits an `int`.
 pub fn valid_icon(png: &[u8]) -> bool {
-    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
-    if png.len() < 24 || png[..8] != SIG || &png[12..16] != b"IHDR" {
+    const START: [u8; 16] = *b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR";
+    let Some(&[ref start @ .., w0, w1, w2, w3, h0, h1, h2, h3, depth, color]) = png.first_chunk::<26>() else {
         return false;
-    }
-    let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
-    let h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]);
-    (1..=1024).contains(&w) && (1..=1024).contains(&h)
+    };
+    let (w, h) = (i32::from_be_bytes([w0, w1, w2, w3]), i32::from_be_bytes([h0, h1, h2, h3]));
+    let fits = || i32::try_from((i64::from(w) * i64::from(h)).wrapping_mul(8)).is_ok();
+    *start == START
+        && matches!(depth, 1 | 2 | 4 | 8 | 16)
+        && matches!(color, 0 | 2 | 3 | 4 | 6)
+        && w <= 1024
+        && h <= 1024
+        && (depth != 16 || fits())
 }
 
 fn lerp3(t: f64, a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -242,13 +305,8 @@ impl App {
             Packet::ServerData { motd: _, icon } => {
                 // MOTD kept by the in-memory entry only (nothing in game); valid icon written
                 // to `servers.dat` in a background task.
-                if let (Some((name, ip)), Some(icon)) = (self.misc.server.clone(), icon.filter(|i| valid_icon(i))) {
-                    let _ = std::thread::Builder::new().name("servers.dat".into()).spawn(move || {
-                        let dir = crate::servers::game_dir();
-                        if let Err(e) = crate::servers::ServerList::update_icon(&dir, &name, &ip, Some(icon)) {
-                            eprintln!("servers.dat: {e}");
-                        }
-                    });
+                if let (Some(entry), Some(icon)) = (&self.misc.server, icon.filter(|i| valid_icon(i))) {
+                    store_icon(entry.clone(), icon);
                 }
             }
         }
@@ -441,16 +499,52 @@ pub fn leash_vertices(
 mod tests {
     use super::*;
 
+    /// Header rule of the game: a file cut before its bit depth and colour type, a depth or a colour
+    /// type that does not exist, an `IHDR` of another length and a picture over 1024 are refused.
     #[test]
     fn icon_check() {
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13];
-        png.extend_from_slice(b"IHDR");
-        png.extend_from_slice(&64u32.to_be_bytes());
-        png.extend_from_slice(&64u32.to_be_bytes());
-        assert!(valid_icon(&png));
-        png[16..20].copy_from_slice(&2048u32.to_be_bytes());
-        assert!(!valid_icon(&png));
+        let header = |w: i32, h: i32, depth: u8, color: u8| {
+            let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            png.extend_from_slice(&w.to_be_bytes());
+            png.extend_from_slice(&h.to_be_bytes());
+            png.extend_from_slice(&[depth, color, 0, 0, 0]);
+            png
+        };
+        assert!(valid_icon(&header(64, 64, 8, 6)));
+        assert!(valid_icon(&header(1024, 1024, 16, 2)));
+        assert!(!valid_icon(&header(64, 64, 8, 6)[..24]), "cut after the sides");
+        assert!(!valid_icon(&header(64, 64, 8, 6)[..25]), "cut before the colour type");
+        assert!(!valid_icon(&header(1025, 64, 8, 6)));
+        assert!(!valid_icon(&header(64, 1025, 8, 6)));
+        assert!(!valid_icon(&header(64, 64, 3, 6)), "bit depth");
+        assert!(!valid_icon(&header(64, 64, 8, 5)), "colour type");
+        let mut long = header(64, 64, 8, 6);
+        long[11] = 14;
+        assert!(!valid_icon(&long), "header length");
         assert!(!valid_icon(b"GIF89a"));
+        // Only the upper bound of the signed sides is checked, and the 16-bit size must fit an int.
+        assert!(valid_icon(&header(-1, 64, 8, 6)));
+        assert!(valid_icon(&header(-1, 64, 16, 6)));
+        assert!(!valid_icon(&header(-1_000_000, 1000, 16, 6)));
+    }
+
+    /// A server that sends its icon again and again: one writer thread, and only the last icon of
+    /// each entry waits. Once everything is written the next icon starts a writer again.
+    #[test]
+    fn a_burst_of_icons_waits_as_one_and_starts_one_writer() {
+        let entry = |name: &str| (name.to_owned(), "icons.example".to_owned());
+        let mut waiting = WaitingIcons::default();
+        assert!(waiting.put(entry("a"), vec![0]));
+        assert_eq!((1..200u8).filter(|&k| waiting.put(entry("a"), vec![k])).count(), 0, "threads started");
+        assert!(!waiting.put(entry("b"), vec![7]));
+        let mut icons: Vec<_> = waiting.take().into_iter().collect();
+        icons.sort();
+        assert_eq!(icons, [(entry("a"), vec![199]), (entry("b"), vec![7])]);
+        // Still writing those two: the writer comes back for this one.
+        assert!(!waiting.put(entry("a"), vec![200]));
+        assert_eq!(waiting.take().len(), 1);
+        assert!(waiting.take().is_empty());
+        assert!(waiting.put(entry("a"), vec![201]), "the writer stopped");
     }
 
     #[test]

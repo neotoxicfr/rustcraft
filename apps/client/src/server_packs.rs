@@ -769,15 +769,14 @@ impl App {
         }
         // Preference recorded in `servers.dat` (entry with the same name and address).
         if let Some((name, ip)) = sp.entry.clone() {
-            let dir = crate::servers::game_dir();
-            let mut list = ServerList::load(&dir);
-            if let Some(e) =
-                list.visible.iter_mut().chain(list.hidden.iter_mut()).find(|e| e.name == name && e.ip == ip)
-            {
+            let written = ServerList::edit(&crate::servers::game_dir(), |list| {
+                let mut entries = list.visible.iter_mut().chain(list.hidden.iter_mut());
+                let Some(e) = entries.find(|e| e.name == name && e.ip == ip) else { return false };
                 e.pack_status = sp.pref;
-                if let Err(e) = list.save(&dir) {
-                    eprintln!("servers.dat : {e}");
-                }
+                true
+            });
+            if let Err(e) = written {
+                eprintln!("servers.dat : {e}");
             }
         }
         if self.front.in_world && !self.menus.is_open() {
