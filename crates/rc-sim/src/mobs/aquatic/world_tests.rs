@@ -1,7 +1,8 @@
 //! Drowned and guardians end to end on a copy of the test world (`RUSTCRAFT_SOLO_WORLD`,
 //! area 200..231) driven by the probe: guardian swimming and beam, elder guardian fatigue,
 //! drowned that swims toward the player at night, that reaches the water by day, that throws its trident,
-//! converted drowned zombie, monument spawn list.
+//! converted drowned zombie, monument spawn list. Loyalty return of a thrown trident on
+//! a fresh flat world (no test world needed).
 
 use rc_proto::nbt::Nbt;
 
@@ -21,10 +22,7 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if state_string(&p.s, p.s.get([216, -60, 216])) != "minecraft:stone" {
-        eprintln!("area 200..231 missing from the copy");
-        return None;
-    }
+    assert_eq!(state_string(&p.s, p.s.get([216, -60, 216])), "minecraft:stone", "area 200..231 missing from the copy");
     p.s.game_mode = 0;
     p.s.view = 8;
     // "Loaded" player: can take damage from the first tick.
@@ -279,12 +277,8 @@ fn monument_overrides_monster_list() {
         ("References".into(), Nbt::Compound(vec![("minecraft:monument".into(), Nbt::LongArray(vec![key]))])),
         ("starts".into(), Nbt::Compound(vec![("minecraft:monument".into(), start)])),
     ]);
-    if let Some(Some(c)) = p.s.chunks.get_mut(&(cx, cz)) {
-        crate::nbtio::set(&mut c.root, "structures", structures);
-    } else {
-        eprintln!("chunk (13, 13) missing");
-        return;
-    }
+    let Some(Some(c)) = p.s.chunks.get_mut(&(cx, cz)) else { panic!("chunk (13, 13) missing") };
+    crate::nbtio::set(&mut c.root, "structures", structures);
     // List at the position (F07 `spawn_list_at`): monument in its box, biome elsewhere.
     let guardian = |l: &[serde_json::Value]| l.iter().any(|e| e["type"].as_str() == Some("minecraft:guardian"));
     let inside = p.s.spawn_list_at(Category::Monster, "monster", [208, -50, 208]);
@@ -346,8 +340,9 @@ fn aquatic_saved_and_reloaded() {
 }
 
 /// Demo world (screenshots): pool, guardian, elder guardian and drowned in front of the
-/// player on the bank. `RUSTCRAFT_F08_PREP` = destination, `RUSTCRAFT_F08_SCENE` = `static`
-/// (no AI, creative) or `live` (AI, survival: beam and swimming toward the player in the water).
+/// player on the bank. `RUSTCRAFT_F08_PREP` = destination (a new folder), `RUSTCRAFT_F08_SCENE` =
+/// `static` (no AI, creative) or `live` (AI, survival: beam and swimming toward the player in the
+/// water).
 #[test]
 #[ignore]
 fn prep_aquatic_world() {
@@ -398,9 +393,37 @@ fn prep_aquatic_world() {
         }
     }
     let dest = std::path::PathBuf::from(dest);
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&dir, &dest).unwrap();
+    publish_world(&dir, &dest).unwrap();
     eprintln!("F08 world prepared: {}", dest.display());
+}
+
+/// Copies the world prepared in `from` to `dest`, on any volume. An existing folder (another
+/// world, or the source world named by mistake) is refused and left as it is.
+fn publish_world(from: &std::path::Path, dest: &std::path::Path) -> Result<(), String> {
+    if dest.exists() {
+        return Err(format!("{} already exists: name a new folder", dest.display()));
+    }
+    crate::tests::copy_dir(from, dest);
+    Ok(())
+}
+
+/// The world prepared never takes the place of an existing one. Fails on the code before: the
+/// folder named was erased first (the source world, if it was named by mistake).
+#[test]
+fn prepared_world_never_replaces_an_existing_folder() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-f08publish-{}", std::process::id())));
+    let write = |dir: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("level.dat"), text).unwrap();
+        std::fs::write(dir.join("region").join("r.0.0.mca"), text).unwrap();
+    };
+    let (prepared, taken, free) = (root.join("prepared"), root.join("taken"), root.join("free"));
+    write(&prepared, "prepared");
+    write(&taken, "kept");
+    assert!(publish_world(&prepared, &taken).is_err(), "existing folder accepted");
+    assert_eq!(std::fs::read_to_string(taken.join("level.dat")).unwrap(), "kept");
+    publish_world(&prepared, &free).unwrap();
+    assert_eq!(std::fs::read_to_string(free.join("region").join("r.0.0.mca")).unwrap(), "prepared");
 }
 
 fn enchanted_trident(name: &str, level: i32) -> crate::player::Stack {
@@ -412,12 +435,12 @@ fn enchanted_trident(name: &str, level: i32) -> crate::player::Stack {
     }
 }
 
-/// Loyalty trident: after impact it returns to the drowned and disappears near it.
+/// Loyalty trident: planted in the ground, recalled after 5 ticks, it comes closer to the drowned
+/// on every tick and disappears only within reach of its eyes (its width + 1). Fresh flat world.
 #[test]
 fn loyalty_trident_returns_to_owner() {
-    let Some((mut p, dir)) = probe("f08loyal") else { return };
-    p.run("player 202.5 -59 202.5 0 0\n");
-    let d = spawn(&mut p, Kind::Drowned, [208.5, -59.0, 216.5]);
+    let (mut p, dir) = crate::tests_g3f13::open("f08loyal");
+    let d = spawn(&mut p, Kind::Drowned, [8.5, -60.0, 8.5]);
     if let Some(i) = p.s.mob_index(d)
         && let Some(m) = p.s.mobs.list.get_mut(i)
     {
@@ -425,20 +448,31 @@ fn loyalty_trident_returns_to_owner() {
         m.persistent = true;
     }
     let owner = mob(&p, d).unwrap().clone();
-    p.s.spawn_trident(&owner, [208.5, -58.0, 216.5], [1.0, 0.0, 0.0], 0.0, enchanted_trident("minecraft:loyalty", 2));
+    let eyes = [owner.pos()[0], owner.eye_y(), owner.pos()[2]];
+    p.s.spawn_trident(&owner, [8.5, -59.0, 8.5], [1.0, 0.0, 0.0], 0.0, enchanted_trident("minecraft:loyalty", 2));
+    let id = p.s.proj.list[0].id;
     assert_eq!(p.s.proj.list[0].loyalty, 2);
-    // No target: embedded in the stone floor, then recalled after 5 ticks on the ground.
-    let mut gone_at = None;
-    for t in 0..400 {
+    // Distance to the eyes at the end of each tick of the return.
+    let (mut planted, mut gone, mut back) = (false, false, Vec::new());
+    for _ in 0..400 {
         step(&mut p, 1);
-        if p.s.proj.list.is_empty() {
-            gone_at = Some(t);
+        let Some(t) = p.s.proj.list.iter().find(|t| t.id == id) else {
+            gone = true;
             break;
+        };
+        planted |= t.in_ground && !t.no_physics;
+        if t.no_physics {
+            back.push(super::super::mth::dist2(t.pos, eyes).sqrt());
         }
     }
     drop(p);
     let _ = std::fs::remove_dir_all(&dir);
-    assert!(gone_at.is_some_and(|t| t < 300), "the Loyalty trident did not return: {gone_at:?}");
+    assert!(planted, "the Loyalty trident never stuck in the ground");
+    assert!(back.first().is_some_and(|d| *d > 5.0), "no return from where it was planted: {back:?}");
+    assert!(back.windows(2).all(|w| w[1] < w[0]), "the Loyalty trident does not come closer: {back:?}");
+    assert!(gone, "the Loyalty trident never disappears: {back:?}");
+    let reach = f64::from(owner.width()) + 1.0;
+    assert!(back.last().is_some_and(|d| *d < reach), "disappeared out of reach ({reach}): {back:?}");
 }
 
 /// Trident without Loyalty: stays embedded (removed after 1,200 ticks only).
