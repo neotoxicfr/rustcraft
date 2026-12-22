@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -163,16 +164,32 @@ class Scenes(unittest.TestCase):
     def test_tnt_explodes_in_the_window(self):
         sc = scenes.SCENES["tnt"]
         wait = int(sc["cmd"].split("|")[0][1:])
-        for load in (0.9, 1.5):  # entering the game, measured in game
-            boom = load + wait / 20 + 4  # 80-tick fuse
-            self.assertGreater(boom, sc["from"], load)
-            self.assertLess(boom, sc["from"] + 5, load)  # at least 3 volleys in the window
         f = scenes.pack_functions({"crowd": (740, 64, 200), "redstone": (740, 64, 840)})
-        self.assertIn("schedule function perf:tnt 100t", f["tnt"])
+        # Fuse and period are read from the generated pack, not repeated here.
+        fuses = set(re.findall(r"summon minecraft:tnt .*\{fuse:(\d+)s\}", f["tnt"]))
+        self.assertEqual(len(fuses), 1, fuses)
+        fuse = int(fuses.pop()) / 20
+        period = int(re.search(r"schedule function perf:tnt (\d+)t", f["tnt"]).group(1)) / 20
+        self.assertGreater(fuse, 0)
+        self.assertGreater(period, 0)
+        for load in (0.9, 1.5):  # entering the game, measured in game
+            boom = load + wait / 20 + fuse
+            self.assertGreaterEqual(boom, sc["from"], load)
+            self.assertLess(boom, sc["from"] + period, load)  # the first volley opens the window
+            # The window is `from` to `secs - 1` seconds (see `analyse`).
+            volleys = [boom + k * period for k in range(int(sc["secs"] / period) + 1)]
+            inside = [t for t in volleys if sc["from"] <= t <= sc["secs"] - 1]
+            self.assertGreaterEqual(len(inside), 3, (load, volleys))
 
     def test_rotation_alone_in_the_window(self):
-        self.assertNotIn("perf_walk", scenes.SCENES["plains32-rotation"]["cmd"])
-        self.assertNotIn("remove perf_turn", scenes.SCENES["plains32-rotation"]["cmd"])
+        sc = scenes.SCENES["plains32-rotation"]
+        self.assertNotIn("perf_walk", sc["cmd"])
+        self.assertNotIn("remove perf_turn", sc["cmd"])
+        # The rotation must be switched on before the window, or the scene measures a fixed view.
+        steps, ticks = sc["cmd"].split("|"), 0
+        at = next(i for i, s in enumerate(steps) if s == "ttag @s add perf_turn")
+        ticks = sum(int(s[1:]) for s in steps[:at] if re.fullmatch(r"w\d+", s))
+        self.assertLess(1.5 + ticks / 20, sc["from"])  # 1.5 s: entering the game, measured in game
 
     def test_radius_covers_the_distance(self):
         for n, sc in scenes.SCENES.items():
@@ -184,12 +201,21 @@ class Scenes(unittest.TestCase):
         views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress"}
         steps = {"/", "o", "tab", "stab", "up", "down", "left", "right", "esc", "enter", "bs"}
         located = set(scenes.LOCATED_FRESH_BIOMES) | {"nether"}
+
+        def valid(s):
+            # A key, a wait in ticks (`w17`, digits only) or typed text (`t` + a non-empty text).
+            return s in steps or bool(re.fullmatch(r"w\d+", s) or re.fullmatch(r"t.+", s))
+
+        for bad in ("", "w", "w17x", "wt", "t", "ent", "Enter"):
+            self.assertFalse(valid(bad), bad)
+        for good in ("w17", "enter", "tgive @s ", "t~ ~1 ~"):
+            self.assertTrue(valid(good), good)
         for n, sc in scenes.SCENES.items():
             self.assertTrue(sc.get("at") in views or sc.get("site") in ("crowd", "redstone") or "pos" in sc
                             or sc.get("fresh_path") in located, n)
             self.assertLess(sc["from"], sc["secs"] - 5, n)
             for s in sc.get("cmd", "").split("|") if sc.get("cmd") else []:
-                self.assertTrue(s in steps or s[:1] in "wt", f"{n}: step {s}")
+                self.assertTrue(valid(s), f"{n}: step {s!r}")
                 if s.startswith("tfunction perf:"):
                     self.assertIn(s[len("tfunction perf:"):], funcs, n)
         self.assertEqual(scenes.COLD_SCENES, {"cold-resources", "first-launch", "fresh-install"})
@@ -560,12 +586,23 @@ class Launch(unittest.TestCase):
 
     def test_clicks_inside_the_interface(self):
         # 1600 × 900 at scale 3: 533 × 300 interface units.
-        point = re.compile(r"(?:^|:)(\d+):(\d+)$")
+        point = re.compile(r"(?:^|:)(-?\d+):(-?\d+)$")
+
+        def outside(step):
+            m = point.search(step)
+            if not m or step.split(":")[-3:-2] == ["t"]:
+                return False  # no coordinates (`quit`) or a typing step
+            return not (0 <= int(m.group(1)) < 533 and 0 <= int(m.group(2)) < 300)
+
         for n, sc in scenes.SCENES.items():
             for step in sc.get("env", {}).get("RUSTCRAFT_MENUCLICKS", "").split(","):
-                m = point.search(step)
-                if m and not step.split(":")[-3:-2] == ["t"]:
-                    self.assertTrue(0 <= int(m.group(1)) < 533 and 0 <= int(m.group(2)) < 300, f"{n}: {step}")
+                self.assertFalse(outside(step), f"{n}: {step}")
+        # The check itself: signed coordinates count, a step without any is left alone.
+        self.assertFalse(outside("319:117"))
+        self.assertTrue(outside("-1:117"))
+        self.assertTrue(outside("~560:m:0:-3"))
+        self.assertTrue(outside("533:10"))
+        self.assertFalse(outside("quit"))
 
     def test_folders_of_new_scenes(self):
         self.assertEqual(scenes.parse_run_dir("tab-20-1"), ("tab-20", 1, None))
@@ -593,6 +630,44 @@ class Launch(unittest.TestCase):
                 self.assertEqual(scenes.parse_run_dir(f"{n}-{p}"), (n, p, None), n)
                 for e in range(10):
                     self.assertEqual(scenes.parse_run_dir(f"{n}-{p}-{e}"), (n, p, e), n)
+
+    def test_run_folders_with_a_known_mode(self):
+        # `run --passes 1000` is accepted: with two exes, pass 1000 of `crowd` on exe 1 is `crowd-1000-1`,
+        # the folder name of pass 1 of the scene `crowd-1000` in a single-exe bench.
+        self.assertEqual(scenes.parse_run_dir("crowd-1000-1", False), ("crowd-1000", 1, None))
+        self.assertEqual(scenes.parse_run_dir("crowd-1000-1", True), ("crowd", 1000, 1))
+        self.assertEqual(scenes.parse_run_dir("crowd-1000-2-1", True), ("crowd-1000", 2, 1))
+        self.assertIsNone(scenes.parse_run_dir("crowd-1000-2-1", False))
+        self.assertIsNone(scenes.parse_run_dir("plains12-3", True))
+        self.assertIsNone(scenes.parse_run_dir("plains12-3-0", False))
+        # Every scene named `<scene>-<number>` (the pass of the other one) reads back both ways.
+        pairs = [(m.group(1), int(m.group(2)), n) for n in scenes.SCENES
+                 if (m := re.fullmatch(r"(.+)-(\d+)", n)) and m.group(1) in scenes.SCENES]
+        self.assertIn(("crowd", 1000, "crowd-1000"), pairs)
+        for scene, p, whole in pairs:
+            for e in range(10):
+                self.assertEqual(scenes.parse_run_dir(f"{scene}-{p}-{e}", True), (scene, p, e), whole)
+            self.assertEqual(scenes.parse_run_dir(f"{whole}-1", False), (whole, 1, None), whole)
+
+    def test_reanalyse_uses_the_mode_of_the_bench(self):
+        base = os.path.join(scenes.ROOT, "target", "bench-tests")
+        os.makedirs(base, exist_ok=True)
+        for exes, key in ((["a.exe", "b.exe"], "crowd#1"), (["a.exe"], "crowd-1000")):
+            with tempfile.TemporaryDirectory(dir=base) as t:
+                run = os.path.join(t, "bench", "crowd-1000-1")
+                os.makedirs(run)
+                for src, dst in (("new.log", "client.log"), ("images.txt", "images.txt")):
+                    shutil.copy(data(src), os.path.join(run, dst))
+                with open(os.path.join(t, "bench", "resultats.json"), "w", encoding="utf-8") as f:
+                    json.dump({"exe": exes}, f)
+                saved, scenes.PERF = scenes.PERF, t
+                try:
+                    self.assertEqual(list(scenes.reanalyse("bench")), [key], exes)
+                finally:
+                    scenes.PERF = saved
+        # An interrupted bench has no resultats.json: the mode is unknown.
+        with tempfile.TemporaryDirectory(dir=base) as t:
+            self.assertIsNone(scenes.run_mode(t))
 
 
 class Micro(unittest.TestCase):

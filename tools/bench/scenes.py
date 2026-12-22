@@ -1701,25 +1701,39 @@ def load_report(res, include_cold=False):
     return "\n".join(out)
 
 
-def parse_run_dir(d):
+def parse_run_dir(d, multi=None):
     """`scene-pass[-exe]` -> (scene, pass, exe or None), or None (warm-up, other folder).
-    Single-exe form tried first: `crowd-1000-1` is pass 1 of `crowd-1000`, not
-    pass 1000 of `crowd`."""
-    parts = d.rsplit("-", 1)
-    if len(parts) == 2 and parts[0] in SCENES and parts[1].isdigit():
-        return parts[0], int(parts[1]), None
-    parts = d.rsplit("-", 2)
-    if len(parts) == 3 and parts[0] in SCENES and parts[1].isdigit() and parts[2].isdigit():
-        return parts[0], int(parts[1]), int(parts[2])
+    `multi` is how the bench ran: True (several exes, always `scene-pass-exe`), False (one exe,
+    always `scene-pass`), None (unknown: the single-exe form is tried first, so `crowd-1000-1`
+    reads as pass 1 of `crowd-1000`, not as pass 1000 of `crowd` on exe 1)."""
+    if multi is not True:
+        parts = d.rsplit("-", 1)
+        if len(parts) == 2 and parts[0] in SCENES and parts[1].isdigit():
+            return parts[0], int(parts[1]), None
+    if multi is not False:
+        parts = d.rsplit("-", 2)
+        if len(parts) == 3 and parts[0] in SCENES and parts[1].isdigit() and parts[2].isdigit():
+            return parts[0], int(parts[1]), int(parts[2])
     return None
+
+
+def run_mode(base):
+    """True if the bench of folder `base` ran several exes, False for one, None if its
+    `resultats.json` is missing (interrupted run) or unreadable."""
+    try:
+        with open(os.path.join(base, "resultats.json"), encoding="utf-8") as f:
+            return len(json.load(f)["exe"]) > 1
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def reanalyse(label):
     """Rereads the logs of a bench already run (`target/perf/<label>/<scene>-<pass>[-<exe>]`)
     with the current analysis (cold mark included)."""
     base = os.path.join(PERF, label)
+    mode = run_mode(base)
     runs = [r + (d,) for d in sorted(os.listdir(base))
-            if (r := parse_run_dir(d)) and os.path.exists(os.path.join(base, d, "client.log"))]
+            if (r := parse_run_dir(d, mode)) and os.path.exists(os.path.join(base, d, "client.log"))]
     multi = any(e is not None for _, _, e, _ in runs)
     res = {}
     for n, _, e, d in sorted(runs, key=lambda t: (t[0], t[2] or 0, t[1])):
