@@ -59,6 +59,19 @@ fn the_release_puts_the_item_down() {
     assert_eq!(c.release_at(2, OUTSIDE, true, false), Release::Nothing, "the middle button throws nothing");
 }
 
+/// Shift held, the item comes up on the background: the stack last Shift-clicked is forgotten, a Shift +
+/// double click then gathers nothing. Without Shift, or outside the screen, it is kept.
+#[test]
+fn a_shift_release_on_the_background_forgets_the_last_stack() {
+    let mut c = CreativeScreen { last_quick_moved: Some(stack(5)), ..Default::default() };
+    c.release_at(0, BACKGROUND, true, false);
+    c.release_at(0, OUTSIDE, true, true);
+    c.release_at(0, BACKGROUND, false, true);
+    assert_eq!(c.last_quick_moved, Some(stack(5)));
+    c.release_at(0, BACKGROUND, true, true);
+    assert_eq!(c.last_quick_moved, None);
+}
+
 /// With an empty hand the press clicks, and its release does nothing though the hand is now full.
 /// Another button coming up gives a drag up.
 #[test]

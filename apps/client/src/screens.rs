@@ -375,7 +375,7 @@ impl Screens {
         self.release_at(inv, button, slot, outside, shift)
     }
 
-    fn release_at(
+    pub(crate) fn release_at(
         &mut self,
         inv: &PlayerInventory,
         button: u8,
@@ -384,7 +384,10 @@ impl Screens {
         shift: bool,
     ) -> Vec<Click> {
         let (kind, slots) = (current(inv).0, current(inv).1);
+        // A press since (a side button of the mouse, which does not get to `press_at`) undoes the
+        // double click.
         if self.double
+            && self.clicks.quick
             && button == 0
             && let Some(s) = slot
             && pick_all_allowed(kind, s, slots.len())

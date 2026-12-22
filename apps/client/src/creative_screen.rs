@@ -240,7 +240,7 @@ pub struct CreativeScreen {
     /// Slot under the last press on the slots or around them.
     last_hit: Option<Hit>,
     /// The last press is the second of a double click.
-    double: bool,
+    pub double: bool,
     /// Stack of the slot last Shift-clicked, gathered by a Shift + double click.
     pub last_quick_moved: Option<ItemStack>,
     /// Local limiter of drops (§ 7.1).
@@ -626,6 +626,10 @@ impl CreativeScreen {
             && !slots.is_empty()
         {
             return Release::Drag(slots);
+        }
+        // Shift on the background: a click on no slot, which leaves no stack to gather either.
+        if holds && shift && button != 2 && hit.is_none() && !outside {
+            self.last_quick_moved = None;
         }
         match (hit, button) {
             _ if !holds => Release::Nothing,

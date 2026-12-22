@@ -609,6 +609,8 @@ impl App {
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
         let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
+        // A side button of the mouse pressed since undoes the double click.
+        self.creative_ui.double &= self.screens.clicks.quick;
         match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
             Release::Nothing => {}
             Release::Click(mode) => self.creative_mouse_click(hit, outside, button, mode),

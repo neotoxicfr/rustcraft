@@ -109,6 +109,18 @@ fn every_press_restarts_the_double_click_clock() {
     assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
 }
 
+/// A side button pressed while the second click is still down: nothing is gathered.
+#[test]
+fn a_side_button_undoes_the_double_click() {
+    let mut h = Hand::new();
+    h.inv.carried = Some(stack(1, 10));
+    assert_eq!(h.press(LEFT, Some(9), false), []);
+    assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
+    assert_eq!(h.press(LEFT, Some(9), false), []);
+    h.clock(MouseButton::Back);
+    assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
+}
+
 /// An item held is put down where the button comes up: on a slot after a press on the background,
 /// and on the background with the slot -1. The release that follows the opening click does nothing.
 #[test]
