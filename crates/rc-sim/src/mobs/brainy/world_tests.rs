@@ -363,3 +363,23 @@ fn long_jump_without_gravity_keeps_a_finite_velocity() {
     put_back(&mut p, (slot, m, b));
     finish(p, dir);
 }
+
+/// A ram passes through the other goats and hits the first other mob it touches.
+#[test]
+fn ram_ignores_goats_and_hits_the_next_mob() {
+    let (mut p, dir) = open("goatram");
+    for (kind, x) in [("goat", 130.5), ("goat", 130.6), ("cow", 130.7)] {
+        run(&mut p, &format!("summon minecraft:{kind} {x} -60 0.5 {{NoAI:1b,PersistenceRequired:1b}}"));
+    }
+    let (goats, cow) = (ids(&p, Kind::Goat), ids(&p, Kind::Cow)[0]);
+    let health = |p: &Probe, id: i32| p.s.mob_ref(id).expect("mob").health;
+    let (goat_before, cow_before) = (health(&p, goats[1]), health(&p, cow));
+    let (slot, mut m, mut b) = take_with_brain(&mut p, goats[0]);
+    b.mem.ram_target.set([135.5, -60.0, 0.5]);
+    goat::ram_tick(&mut p.s, &mut m, &mut b, [-1.0, 0.0, 0.0]);
+    assert!(!b.mem.ram_target.has() && b.mem.ram_cd.has(), "ram not ended by the hit");
+    put_back(&mut p, (slot, m, b));
+    assert!(health(&p, cow) < cow_before, "cow not hit");
+    assert_eq!(health(&p, goats[1]), goat_before, "goat hit by a goat");
+    finish(p, dir);
+}

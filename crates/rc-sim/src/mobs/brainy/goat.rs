@@ -489,14 +489,14 @@ pub fn ram_start(_s: &mut Server, m: &mut Mob, b: &mut Brain, dir: &mut [f64; 3]
 pub fn ram_tick(s: &mut Server, m: &mut Mob, b: &mut Brain, dir: [f64; 3]) {
     let bb = m.bbox();
     // Living entities hit (player after the mobs) satisfying the conditions.
-    let mut hit: Option<Ent> = None;
-    let ids: Vec<i32> = s.mobs.list.iter().filter(|o| o.alive() && o.touches(&bb)).map(|o| o.id).collect();
-    for id in ids {
-        if id != m.id && ram_target_ok(s, m, Ent::Mob(id)) {
-            hit = Some(Ent::Mob(id));
-            break;
-        }
-    }
+    let me = m.id;
+    let mut hit = s
+        .mobs
+        .list
+        .iter()
+        .filter(|o| o.id != me && o.alive() && o.touches(&bb))
+        .map(|o| Ent::Mob(o.id))
+        .find(|&e| ram_target_ok(s, m, e));
     if hit.is_none() && s.player_aabb().intersects(&bb) && ram_target_ok(s, m, Ent::Player) {
         hit = Some(Ent::Player);
     }
