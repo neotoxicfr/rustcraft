@@ -121,6 +121,40 @@ impl Server {
         Nbt::Compound(f)
     }
 
+    /// The stack in slot 0 of projectile `id`, for the kinds that have one: what an arrow or a
+    /// trident is picked up as, what a small or large fireball looks like.
+    pub(crate) fn proj_item(&self, id: i32) -> Option<&Stack> {
+        let p = self.proj.list.iter().find(|p| p.id == id && !p.removed)?;
+        (p.kind.arrow_like() || matches!(p.kind, PKind::SmallFireball | PKind::LargeFireball)).then_some(&p.item)
+    }
+
+    /// Writes that slot: nothing puts the default item of the kind back, a fireball takes one item
+    /// of the stack. An arrow follows its potion's colour; a trident keeps its loyalty and its
+    /// glint until it is read again, like the game. False without such a projectile.
+    pub(crate) fn proj_set_item(&mut self, id: i32, v: Option<Stack>) -> bool {
+        if self.proj_item(id).is_none() {
+            return false;
+        }
+        let Some(at) = self.proj.list.iter().position(|p| p.id == id) else { return false };
+        let kind = self.proj.list[at].kind;
+        let mut item =
+            v.unwrap_or_else(|| Stack { id: kind.default_item().into(), count: 1, components: None });
+        let shown = match kind {
+            PKind::Arrow => Some((11, Meta::Int(super::hits::arrow_color(&item)))),
+            PKind::SmallFireball | PKind::LargeFireball => {
+                item.count = 1;
+                Some((8, Meta::Item(self.net(Some(&item)))))
+            }
+            _ => None,
+        };
+        let p = &mut self.proj.list[at];
+        p.item = item;
+        if let Some((i, value)) = shown {
+            p.set_meta(i, value);
+        }
+        true
+    }
+
     /// Projectile re-read (new network identifier).
     pub(crate) fn proj_from_nbt(&mut self, e: &Nbt) -> Option<Proj> {
         let kind = PKind::from_name(e.get("id").and_then(Nbt::as_str)?)?;
@@ -183,12 +217,7 @@ impl Server {
             p.spectral_duration = int(e, "Duration").unwrap_or(200) as i32;
             p.dealt_damage = flag(e, "DealtDamage");
             if kind == PKind::Arrow {
-                let c = if crate::items::component(&p.item, "minecraft:potion_contents").is_some() {
-                    super::hits::potion_color(&p.item)
-                } else {
-                    -1
-                };
-                p.set_meta(11, Meta::Int(c));
+                p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
             }
             if kind == PKind::Trident {
                 let ctx = super::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };

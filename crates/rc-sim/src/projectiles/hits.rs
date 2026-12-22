@@ -22,6 +22,11 @@ pub fn potion_color(s: &Stack) -> i32 {
     potion_color_or(s, -13083194)
 }
 
+/// Colour an arrow shows for the stack it is picked up as: its potion's, -1 without one.
+pub(crate) fn arrow_color(s: &Stack) -> i32 {
+    if crate::items::component(s, "minecraft:potion_contents").is_some() { potion_color(s) } else { -1 }
+}
+
 pub fn potion_color_or(s: &Stack, default: i32) -> i32 {
     if let Some(c) = crate::items::component(s, "minecraft:potion_contents")
         && let Some(v) = c.get("custom_color").and_then(rc_proto::nbt::Nbt::as_i64)

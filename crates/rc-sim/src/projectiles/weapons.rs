@@ -426,12 +426,7 @@ impl Server {
             }
         }
         if kind == PKind::Arrow {
-            let color = if component(&p.item, "minecraft:potion_contents").is_some() {
-                super::hits::potion_color(&p.item)
-            } else {
-                -1
-            };
-            p.set_meta(11, Meta::Int(color));
+            p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
         }
         p
     }

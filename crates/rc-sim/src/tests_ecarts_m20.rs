@@ -9,7 +9,10 @@
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
 
+use rc_proto_v777::entity::Meta;
+
 use crate::blocks::probe::Probe;
+use crate::commands::ents::E;
 use crate::menus::mode;
 use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::new_world;
@@ -187,6 +190,86 @@ fn entity_slots_like_the_game() {
     // A crafting slot written by a command: the result follows at once.
     result(&mut p, "item replace entity @s player.crafting.0 with minecraft:oak_log");
     assert_eq!(p.s.slots[0].as_ref().map(|s| s.id.as_str()), Some("minecraft:oak_planks"));
+}
+
+/// What a projectile is picked up as, or looks like, is its slot 0: whatever is written there for an
+/// arrow or a trident, one item of the stack for a fireball, the kind's own item for nothing. The
+/// other thrown items have no slot. Before: no projectile had one.
+#[test]
+fn the_slot_of_a_projectile() {
+    let (mut p, _dir) = new_world("m20-projectile-slot");
+    let shoot = |p: &mut Probe, kind: &str| {
+        result(p, &format!("summon minecraft:{kind} 4.5 -50 4.5 {{NoGravity:1b}}"));
+        E::Other(p.s.proj.list.last().expect("projectile").id)
+    };
+    let shown = |p: &Probe, i: u8| p.s.proj.list.last().expect("projectile").shown(i);
+    let tipped = with(stack("tipped_arrow", 5), "potion_contents", Nbt::String("minecraft:healing".into()));
+
+    let arrow = shoot(&mut p, "arrow");
+    let [slot] = p.s.entity_slot_range(arrow, "contents")[..] else { panic!("one slot") };
+    assert_eq!(p.s.slot_get(slot), Some(stack("arrow", 1)));
+    assert!(p.s.slot_set(slot, Some(tipped.clone())));
+    assert_eq!(p.s.slot_get(slot), Some(tipped.clone()), "the whole stack");
+    assert_eq!(shown(&p, 11).map(|m| m.0), Some(Meta::Int(crate::projectiles::hits::potion_color(&tipped))));
+    assert!(p.s.slot_set(slot, None));
+    assert_eq!((p.s.slot_get(slot), shown(&p, 11).map(|m| m.0)), (Some(stack("arrow", 1)), Some(Meta::Int(-1))));
+
+    let trident = shoot(&mut p, "trident");
+    let [slot] = p.s.entity_slot_range(trident, "contents")[..] else { panic!("one slot") };
+    assert!(p.s.slot_set(slot, Some(stack("stone", 3))));
+    assert_eq!(p.s.slot_get(slot), Some(stack("stone", 3)));
+
+    for kind in ["small_fireball", "fireball"] {
+        let ball = shoot(&mut p, kind);
+        let [slot] = p.s.entity_slot_range(ball, "contents")[..] else { panic!("one slot") };
+        let before = shown(&p, 8);
+        assert!(p.s.slot_set(slot, Some(stack("apple", 5))));
+        assert_eq!(p.s.slot_get(slot), Some(stack("apple", 1)), "one item");
+        assert!(shown(&p, 8).is_some_and(|m| before.is_none_or(|b| b.0 != m.0) && m.1), "to be sent");
+        assert!(p.s.slot_set(slot, None));
+        assert_eq!(p.s.slot_get(slot), Some(stack("fire_charge", 1)));
+    }
+    for kind in ["snowball", "wither_skull"] {
+        let thrown = shoot(&mut p, kind);
+        assert!(p.s.entity_slot_range(thrown, "contents").is_empty(), "{kind} has a slot");
+    }
+}
+
+/// The bag read from the data of an entity is filled again stack by stack: two stacks of the same
+/// item become one. Before: each kept its slot.
+#[test]
+fn a_bag_read_again_gathers_its_stacks() {
+    let (mut p, _dir) = new_world("m20-bag");
+    let bag = "{id:\"minecraft:bread\",count:40},{id:\"minecraft:stone\",count:1},{id:\"minecraft:bread\",count:30}";
+    for (kind, name) in [(Kind::Villager, "villager"), (Kind::Pillager, "pillager"), (Kind::Piglin, "piglin")] {
+        result(&mut p, &format!("summon minecraft:{name} 4.5 -60 4.5 {{NoAI:1b,Inventory:[{bag}]}}"));
+        let m = p.s.mobs.list.iter().find(|m| m.kind == kind).expect("summoned");
+        let held: Vec<_> = (0..4).map(|i| crate::mobs::gear::bag_get(m, i).cloned()).collect();
+        assert_eq!(held, [Some(stack("bread", 64)), Some(stack("stone", 1)), Some(stack("bread", 6)), None], "{name}");
+    }
+}
+
+/// A shelf swap makes no vibration when the stack taken back says so itself. Before: only its
+/// item's default was read.
+#[test]
+fn a_shelf_gives_a_quiet_stack_back_in_silence() {
+    let (mut p, _dir) = new_world("m20-shelf");
+    result(&mut p, "setblock 5 -60 5 minecraft:oak_shelf[facing=north]");
+    let at = [5, -60, 5];
+    let hand = 36 + p.s.held as usize;
+    let finished = |p: &Probe| p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:item_interact_finish").count();
+    let quiet = compound(&[("interact_vibrations", Nbt::Byte(0))]);
+    let mut heard = Vec::new();
+    for held in [stack("apple", 1), with(stack("apple", 1), "use_effects", quiet)] {
+        p.s.slots[hand] = Some(held);
+        for _ in 0..2 {
+            let state = p.s.st(at);
+            let _ = p.s.shelf_use_item(at, state, crate::blocks::Dir::North, [0.9, 0.5, 0.0], hand);
+        }
+        assert!(p.s.slots[hand].is_some(), "taken back");
+        heard.push(finished(&p));
+    }
+    assert_eq!(heard, [2, 3], "put and taken; then put only");
 }
 
 /// A frame takes one item of the stack a command puts in it, with the sound of an item put in.

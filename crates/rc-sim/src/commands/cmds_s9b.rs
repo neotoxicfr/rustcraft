@@ -67,6 +67,8 @@ pub enum Slot {
     Block([i32; 3], usize),
     /// Item on the ground (its stack).
     Drop(i32),
+    /// What an arrow or a trident is picked up as, what a fireball looks like.
+    Proj(i32),
     /// Stack stored in the NBT of another entity: field, then optional subfield (frame:
     /// `Item`; armor stand: `equipment.<slot>`).
     Nbt(E, &'static str, Option<&'static str>),
@@ -119,6 +121,9 @@ impl Server {
             E::Other(i) if let Some(c) = self.cart_ref(i) => {
                 let size = c.kind.container_size() as i32;
                 ids.filter(|id| (0..size).contains(id)).map(|id| Slot::Cart(i, id as usize)).collect()
+            }
+            E::Other(i) if self.proj_item(i).is_some() => {
+                ids.filter(|&id| id == 0).map(|_| Slot::Proj(i)).collect()
             }
             E::Other(_) => match self.ent_type(e).as_str() {
                 "minecraft:item_frame" | "minecraft:glow_item_frame" => {
@@ -277,6 +282,7 @@ impl Server {
             Slot::Mob(id, i) => self.mobs.mob_ref_any(id).and_then(|m| m.equipment[i].clone()),
             Slot::Block(p, i) => self.container_item(p, i, self.command_container_size(p)),
             Slot::Drop(i) => self.life.drops.iter().find(|d| d.id == i).map(|d| d.stack.clone()),
+            Slot::Proj(i) => self.proj_item(i).cloned(),
             Slot::Nbt(e, k, sub) => {
                 let n = self.ent_nbt(e);
                 let v = n.get(k)?;
@@ -403,6 +409,7 @@ impl Server {
                 }
                 (None, _) => false,
             },
+            Slot::Proj(i) => self.proj_set_item(i, v),
             // An armor stand's or a mannequin's equipment: the living entity's reaction too.
             Slot::Nbt(e, "equipment", Some(slot)) => {
                 let old = self.slot_get(s);

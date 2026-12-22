@@ -40,6 +40,29 @@ pub(crate) fn bag_get(m: &Mob, i: usize) -> Option<&Stack> {
     bag.get(i)?.as_ref()
 }
 
+/// The bag of `m`, just read from its data, filled again stack by stack like the game's: each
+/// first completes those of the same item that have room, then takes the first free slot.
+pub(crate) fn bag_settle(items: &crate::items::Items, m: &mut Mob) {
+    let size = bag_size(m.kind);
+    let Some(bag) = bag_mut(m) else { return };
+    for i in 0..bag.len() {
+        let Some(mut st) = bag[i].take() else { continue };
+        let max = items.max_stack(&st);
+        for held in bag[..i].iter_mut().flatten() {
+            if !crate::items::same(held, &st) {
+                continue;
+            }
+            let moved = st.count.min(max - held.count).max(0);
+            held.count += moved;
+            st.count -= moved;
+        }
+        if st.count > 0 {
+            st.count = st.count.min(max);
+            let _ = bag_put(bag, size, st);
+        }
+    }
+}
+
 /// Puts `st` in the first free slot of a bag of `size` slots; gives it back when there is none.
 pub(crate) fn bag_put(bag: &mut Vec<Option<Stack>>, size: usize, st: Stack) -> Option<Stack> {
     match bag.iter().position(Option::is_none) {
