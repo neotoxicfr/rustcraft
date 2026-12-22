@@ -180,8 +180,6 @@ const SKULLS: [(&str, &str); 7] = [
     ("minecraft:player_head#main", "entity/player/wide/steve"),
 ];
 
-
-
 /// Textures of the copper golem by oxidation level.
 const GOLEMS: [&str; 4] = [
     "entity/copper_golem/copper_golem",
@@ -286,8 +284,8 @@ pub struct SQuad {
 /// Baked face: vertices (model pixels), UV, normal.
 type Face = ([[f32; 3]; 4], [[f32; 2]; 4], [f32; 3]);
 
-/// Faces of a cube (`entities.md` part 2 § 1.4), in model pixels.
-fn cube(c: &EntityCube, tex: [u16; 2], out: &mut Vec<Face>) {
+/// Faces of a cube (`entities.md` part 2 § 1.4), in model pixels, given one by one to `emit`.
+fn cube(c: &EntityCube, tex: [u16; 2], mut emit: impl FnMut(Face)) {
     let [x0, y0, z0] = c.from;
     let [w, h, d] = c.size;
     let [gx, gy, gz] = c.grow;
@@ -326,7 +324,7 @@ fn cube(c: &EntityCube, tex: [u16; 2], out: &mut Vec<Face>) {
                 normal[0] = -n[0];
             }
         }
-        out.push((pos, uv, normal));
+        emit((pos, uv, normal));
     }
 }
 
@@ -341,29 +339,36 @@ fn library_part_matrix(p: &[f32; 9]) -> Mat4 {
         * Mat4::from_scale(Vec3::new(p[6], p[7], p[8]))
 }
 
+thread_local! {
+    /// Matrices of the parts of the layer being built, kept from one layer to the next: an enchanted
+    /// shield or trident on screen is built again at every step of its glint.
+    static PART_MATRICES: std::cell::RefCell<Vec<Mat4>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 impl SpecialAssets {
-    /// Quads of a layer with the image `image` and the tint `tint`; `pose` adjusts a part.
-    fn layer(&self, name: &str, image: &str, tint: u32, pose: &dyn Fn(&str, &mut [f32; 9]), out: &mut Vec<SQuad>) {
-        let (Some(l), Some(&image)) = (self.layers.get(name), self.index.get(image)) else { return };
-        let mut world: Vec<Mat4> = Vec::with_capacity(l.parts.len());
-        let mut faces = Vec::new();
-        for p in &l.parts {
-            let mut q = p.pose;
-            pose(&p.name, &mut q);
-            let parent = if p.parent == u32::MAX { Mat4::IDENTITY } else { world[p.parent as usize] };
-            let m = parent * library_part_matrix(&q);
-            world.push(m);
-            faces.clear();
-            for c in &p.cubes {
-                cube(c, l.texture, &mut faces);
+    /// Quads of a layer with the image named by `image` (its parts put end to end) and the tint
+    /// `tint`; `pose` adjusts a part.
+    fn layer(&self, name: &str, image: &[&str], tint: u32, pose: &dyn Fn(&str, &mut [f32; 9]), out: &mut Vec<SQuad>) {
+        let image = rc_data::ids::with_key(image, |name| self.index.get(name).copied());
+        let (Some(l), Some(image)) = (self.layers.get(name), image) else { return };
+        PART_MATRICES.with_borrow_mut(|world| {
+            world.clear();
+            for p in &l.parts {
+                let mut q = p.pose;
+                pose(&p.name, &mut q);
+                let parent = if p.parent == u32::MAX { Mat4::IDENTITY } else { world[p.parent as usize] };
+                let m = parent * library_part_matrix(&q);
+                world.push(m);
+                let rot = Mat4::from_mat3(glam::Mat3::from_mat4(m));
+                for c in &p.cubes {
+                    cube(c, l.texture, |(pos, uv, n)| {
+                        let pos = pos.map(|v| m.transform_point3(Vec3::from(v) / 16.0).to_array());
+                        let normal = rot.transform_vector3(Vec3::from(n)).normalize_or_zero().to_array();
+                        out.push(SQuad { pos, uv, normal, image, tint });
+                    });
+                }
             }
-            let rot = Mat4::from_mat3(glam::Mat3::from_mat4(m));
-            for (pos, uv, n) in &faces {
-                let pos = pos.map(|v| m.transform_point3(Vec3::from(v) / 16.0).to_array());
-                let normal = rot.transform_vector3(Vec3::from(*n)).normalize_or_zero().to_array();
-                out.push(SQuad { pos, uv: *uv, normal, image, tint });
-            }
-        }
+        });
     }
 
     /// Geometry of the special model `kind` (index + 1 in `SPECIAL_KINDS`) and of its data.
@@ -375,7 +380,7 @@ impl SpecialAssets {
             1 | 2 => {
                 let k = if kind == 2 { 6 } else { data.first().map_or(0, |&k| (k as usize).min(5)) };
                 let (layer, image) = SKULLS[k];
-                self.layer(layer, image, white, &none, out);
+                self.layer(layer, &[image], white, &none, out);
             }
             // Banner: pole and flag (background), base colour, patterns.
             3 => {
@@ -385,53 +390,52 @@ impl SpecialAssets {
                         q[3] = flag_x;
                     }
                 };
-                self.layer("minecraft:standing_banner#main", "entity/banner/banner_base", white, &none, out);
-                self.layer("minecraft:standing_banner#flag", "entity/banner/banner_base", white, &wave, out);
+                self.layer("minecraft:standing_banner#main", &["entity/banner/banner_base"], white, &none, out);
+                self.layer("minecraft:standing_banner#flag", &["entity/banner/banner_base"], white, &wave, out);
                 let base = data.first().copied().unwrap_or(0);
-                self.layer("minecraft:standing_banner#flag", "entity/banner/base", dye(base), &wave, out);
-                for (p, c) in patterns(data.get(1..).unwrap_or(&[])) {
-                    self.layer("minecraft:standing_banner#flag", &format!("entity/banner/{p}"), dye(c), &wave, out);
+                self.layer("minecraft:standing_banner#flag", &["entity/banner/base"], dye(base), &wave, out);
+                let registry = crate::screens_work::PATTERNS.read().unwrap_or_else(|p| p.into_inner());
+                for (p, c) in patterns(data.get(1..).unwrap_or(&[]), &registry) {
+                    self.layer("minecraft:standing_banner#flag", &["entity/banner/", p], dye(c), &wave, out);
                 }
             }
             // Shield: background (without pattern: own texture), base colour, patterns.
             4 => {
                 let base = data.first().copied().unwrap_or(16);
-                let pats = patterns(data.get(1..).unwrap_or(&[]));
-                if base >= 16 && pats.is_empty() {
-                    self.layer("minecraft:shield#main", "entity/shield/shield_base_nopattern", white, &none, out);
+                let registry = crate::screens_work::PATTERNS.read().unwrap_or_else(|p| p.into_inner());
+                let mut pats = patterns(data.get(1..).unwrap_or(&[]), &registry).peekable();
+                if base >= 16 && pats.peek().is_none() {
+                    self.layer("minecraft:shield#main", &["entity/shield/shield_base_nopattern"], white, &none, out);
                     return;
                 }
-                self.layer("minecraft:shield#main", "entity/shield/shield_base", white, &none, out);
+                self.layer("minecraft:shield#main", &["entity/shield/shield_base"], white, &none, out);
                 if base < 16 {
-                    self.layer("minecraft:shield#main", "entity/shield/base", dye(base), &none, out);
+                    self.layer("minecraft:shield#main", &["entity/shield/base"], dye(base), &none, out);
                 }
                 for (p, c) in pats {
-                    self.layer("minecraft:shield#main", &format!("entity/shield/{p}"), dye(c), &none, out);
+                    self.layer("minecraft:shield#main", &["entity/shield/", p], dye(c), &none, out);
                 }
             }
             // Chest: texture fixed by the definition (index of CHEST_TEXTURES).
             5 => {
                 let names = &rc_assets::item::CHEST_TEXTURES;
                 let k = data.first().map_or(0, |&k| (k as usize).min(names.len() - 1));
-                self.layer("minecraft:chest#main", &format!("entity/chest/{}", names[k]), white, &none, out);
+                self.layer("minecraft:chest#main", &["entity/chest/", names[k]], white, &none, out);
             }
             6 => {
                 let c = data.first().copied().unwrap_or(16);
-                let image = if c < 16 {
-                    format!("entity/shulker/shulker_{}", DYES[c as usize])
-                } else {
-                    "entity/shulker/shulker".into()
-                };
+                let dyed = if c < 16 { ["_", DYES[c as usize]] } else { ["", ""] };
+                let image = ["entity/shulker/shulker", dyed[0], dyed[1]];
                 self.layer("minecraft:shulker_box#main", &image, white, &none, out);
             }
-            7 => self.layer("minecraft:conduit#shell", "entity/conduit/base", white, &none, out),
-            8 => self.layer("minecraft:trident#main", "entity/trident/trident", white, &none, out),
+            7 => self.layer("minecraft:conduit#shell", &["entity/conduit/base"], white, &none, out),
+            8 => self.layer("minecraft:trident#main", &["entity/trident/trident"], white, &none, out),
             // Decorated pot: base (neck, top, bottom), then each face (back, left, right, front)
             // with the pattern of its sherd; data = item ids + 1 (0: plain face).
             9 => {
                 self.layer(
                     "minecraft:decorated_pot_base#main",
-                    "entity/decorated_pot/decorated_pot_base",
+                    &["entity/decorated_pot/decorated_pot_base"],
                     white,
                     &none,
                     out,
@@ -444,8 +448,8 @@ impl SpecialAssets {
                         .and_then(|id| self.sherds.get(id as usize))
                         .and_then(Option::as_deref);
                     let image = match sherd {
-                        Some(p) => format!("entity/decorated_pot/{p}_pottery_pattern"),
-                        None => "entity/decorated_pot/decorated_pot_side".to_owned(),
+                        Some(p) => ["entity/decorated_pot/", p, "_pottery_pattern"],
+                        None => ["entity/decorated_pot/", "decorated_pot_side", ""],
                     };
                     let only = move |n: &str, q: &mut [f32; 9]| {
                         if SIDES.contains(&n) && n != side {
@@ -472,7 +476,7 @@ impl SpecialAssets {
                         q[5] = std::f32::consts::PI;
                     }
                 };
-                self.layer(layer, GOLEMS[ox], white, &root, out);
+                self.layer(layer, &[GOLEMS[ox]], white, &root, out);
             }
             _ => {}
         }
@@ -484,17 +488,14 @@ fn dye(d: u32) -> u32 {
     0xff00_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
 }
 
-/// Patterns encoded `n, (id + 1, colour)…` → (texture name, colour), 16 at most.
-fn patterns(d: &[u32]) -> Vec<(String, u32)> {
+/// Patterns encoded `n, (id + 1, colour)…` → (texture name in `registry`, colour), 16 at most.
+fn patterns<'a>(d: &'a [u32], registry: &'a [(String, String, String)]) -> impl Iterator<Item = (&'a str, u32)> {
     let n = d.first().copied().unwrap_or(0) as usize;
-    let list = crate::screens_work::PATTERNS.read().unwrap_or_else(|p| p.into_inner());
-    (0..n.min(16))
-        .filter_map(|i| {
-            let (id, c) = (*d.get(1 + 2 * i)?, *d.get(2 + 2 * i)?);
-            let asset = &list.get(id.checked_sub(1)? as usize)?.1;
-            Some((asset.strip_prefix("minecraft:").unwrap_or(asset).to_owned(), c))
-        })
-        .collect()
+    (0..n.min(16)).filter_map(move |i| {
+        let (id, c) = (*d.get(1 + 2 * i)?, *d.get(2 + 2 * i)?);
+        let asset = &registry.get(id.checked_sub(1)? as usize)?.1;
+        Some((asset.strip_prefix("minecraft:").unwrap_or(asset), c))
+    })
 }
 
 /// Icon data of a stack (see `StackView::special_data`): item name without
@@ -561,6 +562,63 @@ mod tests {
     fn wanted_lock() -> std::sync::MutexGuard<'static, ()> {
         static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
         L.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Banner and shield patterns: texture of each layer in the synchronised registry (its own
+    /// namespace dropped, a pack's kept), unknown layers skipped, 16 at most.
+    #[test]
+    fn pattern_layers_name_their_textures() {
+        let entry = |asset: &str| (String::new(), asset.to_owned(), String::new());
+        let registry = [entry("minecraft:cross"), entry("pack:wave")];
+        let read = |d: &[u32]| patterns(d, &registry).map(|(p, c)| (p.to_owned(), c)).collect::<Vec<_>>();
+        assert_eq!(read(&[3, 2, 5, 9, 1, 1, 0]), [("pack:wave".to_owned(), 5), ("cross".to_owned(), 0)]);
+        assert_eq!((read(&[]), read(&[2, 0, 0])), (Vec::new(), Vec::new()));
+        let many: Vec<u32> = std::iter::once(20).chain([1, 0].repeat(20)).collect();
+        assert_eq!(read(&many).len(), 16);
+    }
+
+    /// Every special model gives the same quads when it is built again after the others (the part
+    /// matrices are kept between layers), with the textures its data name. Without an installed game:
+    /// skipped.
+    #[test]
+    fn special_models_are_built_alike_after_one_another() {
+        let installed = rc_data::locate("26.3").ok();
+        let installed = installed.and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
+        let (assets, data) = (rc_testdata::need(installed, "installed game 26.3"), rc_testdata::version_data());
+        let (Some(assets), Some(data)) = (assets, data) else { return };
+        let special = SpecialAssets::load(&assets, &data);
+        let sherd = |name: &str| {
+            let found = special.sherds.iter().position(|s| s.as_deref() == Some(name));
+            found.expect("sherd") as u32 + 1
+        };
+        let pot = [sherd("angler"), 0, 0, sherd("skull")];
+        let models: [(u16, &[u32], &str); 13] = [
+            (1, &[4], "entity/enderdragon/dragon"),
+            (2, &[], "entity/player/wide/steve"),
+            (3, &[14, 0], "entity/banner/base"),
+            (4, &[16, 0], "entity/shield/shield_base_nopattern"),
+            (4, &[3, 0], "entity/shield/base"),
+            (5, &[0], &format!("entity/chest/{}", rc_assets::item::CHEST_TEXTURES[0])),
+            (6, &[14], "entity/shulker/shulker_red"),
+            (6, &[16], "entity/shulker/shulker"),
+            (7, &[], "entity/conduit/base"),
+            (8, &[], "entity/trident/trident"),
+            (9, &pot, "entity/decorated_pot/angler_pottery_pattern"),
+            (9, &pot, "entity/decorated_pot/decorated_pot_side"),
+            (10, &[2, 3], "entity/copper_golem/copper_golem_oxidized"),
+        ];
+        let build = |(kind, data, texture): (u16, &[u32], &str)| {
+            let mut quads = Vec::new();
+            special.quads(kind, data, &mut quads);
+            assert!(quads.iter().any(|q| special.names[q.image] == texture), "kind {kind} without {texture}");
+            let bits = |q: &SQuad| {
+                let floats = q.pos.iter().flatten().chain(q.uv.iter().flatten()).chain(&q.normal);
+                (floats.map(|f| f.to_bits()).collect::<Vec<_>>(), q.image, q.tint)
+            };
+            quads.iter().map(bits).collect::<Vec<_>>()
+        };
+        let first = models.map(build);
+        assert!(first == models.map(build));
     }
 
     /// "Dynamic profile" tooltip: username alone or id alone, without property.
