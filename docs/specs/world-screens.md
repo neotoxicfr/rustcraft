@@ -80,6 +80,9 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   background under `dataPack.validation.working`; failure → `dataPack.validation.failed`, "Go Back"
   (packs kept so far) or "Reset to Default" (`vanilla` alone, Escape too), both opening the screen
   again. The features of the world are those of the packs kept.
+- That load reads the folder again: a pack gone since is no longer chosen, one added since and not yet
+  listed is. No pack left (even `vanilla` removed; "Done" stays active) → `vanilla` alone, without a
+  question; a list that is not empty but lacks `vanilla` fails.
 - Temporary folder that cannot be made → notification `pack.copyFailure`, creation left.
 - Folder: name sanitized (forbidden characters and `.`, `/`, `"` → `_`, reserved Windows names
   surrounded by `_`), free "(n)" suffix. Empty name → folder "New World", the world's name staying

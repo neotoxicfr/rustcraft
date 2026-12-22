@@ -1127,8 +1127,12 @@ impl CreateWorld {
         }
     }
 
-    /// Loads the chosen packs in the background, under the game's message.
+    /// Loads the chosen packs in the background, under the game's message. The load reads the folder
+    /// again first: a pack gone since is no longer chosen, a new one is, and none at all gives
+    /// `vanilla`.
     fn validate(&mut self, lang: &rc_text::Lang, packs: Packs, from: Chooser) {
+        self.read = read_packs(self.pack_folder.path());
+        let packs = Packs::of(&self.read, &data_packs::new_world_choice(&self.read, &packs.enabled, &packs.disabled));
         let (data, read, enabled) = (self.data.clone(), self.read.clone(), packs.enabled.clone());
         let load = move || data_packs::check(&data, &read, &enabled, true);
         match crate::world_list::spawn("data-pack-validation", load) {

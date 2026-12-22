@@ -266,13 +266,17 @@ impl Selection {
     }
 }
 
-/// Choice of the packs of an existing world, like the game on opening and reloading:
-/// the `enabled` ones present in order, then each available one absent from `disabled` added
+/// Packs of a world being created, from the lists of its screen: those a load of the game keeps, every
+/// feature being allowed and none imposed.
+pub fn new_world_choice(avail: &[Pack], enabled: &[String], disabled: &[String]) -> Vec<String> {
+    kept(avail, enabled, disabled, &FLAGS.map(str::to_owned))
+}
+
+/// The `enabled` packs present in order, then each available one absent from `disabled` added
 /// automatically (automatic source and all flags allowed) or removed (missing flags);
-/// none: `vanilla`. The world's flags (`world_flags`) are both allowed and imposed:
-/// an imposed flag that no chosen pack provides makes the feature pack that carries it be added.
-pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_flags: &[String]) -> Selection {
-    let subset = |f: &[String]| f.iter().all(|x| world_flags.contains(x));
+/// none: `vanilla`.
+fn kept(avail: &[Pack], enabled: &[String], disabled: &[String], allowed: &[String]) -> Vec<String> {
+    let subset = |f: &[String]| f.iter().all(|x| allowed.contains(x));
     let mut sel: Vec<String> = Vec::new();
     for id in enabled {
         if avail.iter().any(|p| p.id == *id) {
@@ -303,6 +307,15 @@ pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_fla
     if sel.is_empty() {
         sel.push(VANILLA.into());
     }
+    sel
+}
+
+/// Choice of the packs of an existing world, like the game on opening and reloading: those
+/// [`kept`]. The world's flags (`world_flags`) are both allowed and imposed:
+/// an imposed flag that no chosen pack provides makes the feature pack that carries it be added.
+pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_flags: &[String]) -> Selection {
+    let subset = |f: &[String]| f.iter().all(|x| world_flags.contains(x));
+    let mut sel = kept(avail, enabled, disabled, world_flags);
     let feats = |sel: &[String]| -> Vec<String> {
         let mut f: Vec<String> = Vec::new();
         for id in sel {
@@ -440,8 +453,10 @@ pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) 
 /// Can the game load a world with the packs `enabled` of `avail`, in this order (`new_world`: the
 /// world creation screen, which needs a world type and a biome besides)? The game stops the whole
 /// load on one unreadable registry, recipe, loot table or advancement file, and on a registry
-/// left empty: a choice without the base pack never loads. Our reading stops at the JSON and at
-/// the files that can only be an object; a value wrong inside a well-formed file is not seen.
+/// left empty: other packs without the base pack never load. No pack at all is not a choice the load
+/// sees: `vanilla` takes its place first ([`new_world_choice`], [`select`]). Our reading stops at the
+/// JSON and at the files that can only be an object; a value wrong inside a well-formed file is not
+/// seen.
 pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], new_world: bool) -> Result<(), String> {
     if world_packs(avail, enabled).next().is_none() {
         let base = enabled.iter().any(|id| id == VANILLA);
@@ -1131,7 +1146,7 @@ fn vanilla_like(key: &str, d: &Nbt) -> bool {
 }
 
 /// Does the pack bring registry data (`data/` folder or an applicable
-/// overlay)? Only the file names are read.
+/// overlay)? Only the file names are read, through the same links as [`dir_files`].
 fn registry_data(p: &Pack) -> bool {
     let is_registry = |rel: &str| {
         let rest = rel.strip_prefix("data/").or_else(|| {
@@ -1154,10 +1169,11 @@ fn registry_data(p: &Pack) -> bool {
             while let Some((d, rel)) = stack.pop() {
                 let Ok(rd) = std::fs::read_dir(&d) else { continue };
                 for e in rd.flatten() {
+                    let Ok(kind) = e.file_type() else { continue };
                     let r = format!("{rel}{}", e.file_name().to_string_lossy());
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    if kind.is_dir() || (kind.is_symlink() && above_listed(&r, &p.overlays) && e.path().is_dir()) {
                         stack.push((e.path(), format!("{r}/")));
-                    } else if is_registry(&r) {
+                    } else if kind.is_file() && is_registry(&r) {
                         return true;
                     }
                 }

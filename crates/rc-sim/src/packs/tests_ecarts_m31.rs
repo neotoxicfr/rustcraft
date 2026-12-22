@@ -189,8 +189,8 @@ fn choices_that_cannot_load_are_refused() {
     let verdict = |enabled: &[&str]| check(&data, &avail(), &s(enabled), true);
     assert_eq!(verdict(&["vanilla"]), Ok(()));
     assert_eq!(verdict(&["vanilla", "file/p", "trade_rebalance"]), Ok(()));
-    assert!(verdict(&[]).is_err());
     assert!(verdict(&["file/p"]).is_err(), "nothing fills the registries");
+    assert!(verdict(&["trade_rebalance"]).is_err(), "nothing fills the registries");
     write(&recipe, "{");
     assert_eq!(verdict(&["vanilla", "file/p"]), Err("data/x/recipe/a.json unreadable".into()));
     assert_eq!(verdict(&["vanilla"]), Ok(()), "pack not chosen");
@@ -201,6 +201,45 @@ fn choices_that_cannot_load_are_refused() {
         r#"{"pack":{"description":"d"},"filter":{"block":[{"path":"painting_variant/.*"}]}}"#,
     );
     assert_eq!(verdict(&["vanilla", "file/p"]), Err("registry painting_variant empty".into()));
+}
+
+/// Lists of a creation as its load takes them: no pack left gives `vanilla`, another choice without
+/// `vanilla` stays as it is; a pack gone since leaves, a new one of the folder joins, the game's
+/// feature packs never do on their own.
+#[test]
+fn a_creation_without_a_pack_takes_vanilla() {
+    let avail = [
+        pack("file/a", Source::World, &[VANILLA_FLAG, "minecraft:trade_rebalance"]),
+        pack("trade_rebalance", Source::Feature, &["minecraft:trade_rebalance"]),
+        pack("vanilla", Source::BuiltIn, &[VANILLA_FLAG]),
+    ];
+    let all = s(&["file/a", "trade_rebalance", "vanilla"]);
+    let choice = |enabled: &[&str], disabled: &[String]| new_world_choice(&avail, &s(enabled), disabled);
+    assert_eq!(choice(&[], &all), ["vanilla"]);
+    assert_eq!(choice(&["file/gone"], &all), ["vanilla"]);
+    assert_eq!(choice(&["file/a"], &all[1..]), ["file/a"]);
+    assert_eq!(choice(&["vanilla", "file/gone"], &all[..2]), ["vanilla"]);
+    assert_eq!(choice(&["vanilla"], &[]), ["vanilla", "file/a"]);
+}
+
+/// A namespace linked into a pack brings its biomes like one written there: the world's settings are
+/// experimental. What the pack does not read (a link below a listed folder) does not count.
+#[test]
+fn registry_data_is_seen_through_a_linked_namespace() {
+    let root = scratch("linked-registries");
+    write(&root.join("outside/worldgen/biome/b.json"), "{}");
+    let made = |name: &str, link: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join(link).parent().expect("parent")).expect("folder");
+        let target = if name == "read" { "outside" } else { "outside/worldgen/biome" };
+        link_dir(&root.join(target), &dir.join(link)).then(|| Pack { loc: Loc::Dir(dir), ..pack("file/p", Source::World, &[]) })
+    };
+    let (Some(read), Some(ignored)) = (made("read", "data/x"), made("ignored", "data/x/worldgen/biome")) else {
+        eprintln!("links not allowed here: test skipped");
+        return;
+    };
+    assert!(unstable_data(&[read], &s(&["file/p"])));
+    assert!(!unstable_data(&[ignored], &s(&["file/p"])));
 }
 
 /// `/reload` with a file that stops it: the data, the chosen packs and the recipes stay.

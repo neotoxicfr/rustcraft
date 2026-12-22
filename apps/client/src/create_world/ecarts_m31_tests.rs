@@ -233,6 +233,42 @@ fn a_broken_pack_is_refused_by_the_loading() {
     }
 }
 
+/// Every pack removed, `vanilla` included, then "Done": the load puts `vanilla` back and succeeds, so no
+/// question comes and the world gets `vanilla`, the other packs being disabled (the choice was
+/// refused). The same from the experiments screen once the only pack chosen has left the folder.
+#[test]
+fn no_pack_at_all_creates_with_vanilla() {
+    let folder = root("test-m31-none");
+    pack(&folder, "alpha", "");
+    pack(&folder, "gone", "");
+    let mut c = creation(&folder);
+    c.data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let lang = rc_text::Lang::default();
+    let wait = |c: &mut CreateWorld| {
+        assert!(matches!(c.sub.last(), Some(Sub::Validating(_))), "loading expected");
+        while matches!(c.sub.last(), Some(Sub::Validating(_))) {
+            std::thread::yield_now();
+            c.tick(&lang);
+        }
+        assert!(c.sub.is_empty(), "no question");
+    };
+    open(&mut c, Chooser::Packs);
+    pack_screen(&mut c).toggle("vanilla");
+    assert!(pack_screen(&mut c).chosen().is_empty());
+    done(&mut c);
+    wait(&mut c);
+    assert_eq!(c.packs.enabled, ["vanilla"]);
+    let others = ["file/alpha", "file/gone", "minecart_improvements", "redstone_experiments", "trade_rebalance"];
+    assert_eq!(c.packs.disabled, others);
+    std::fs::remove_dir_all(folder.join("gone")).unwrap();
+    c.choose_packs(&lang, &ids(&["file/gone"]), Chooser::Experiments);
+    wait(&mut c);
+    let packs = c.packs_to_write();
+    assert_eq!(packs.enabled, ["vanilla"]);
+    assert_eq!(packs.disabled, ["file/alpha", "minecart_improvements", "redstone_experiments", "trade_rebalance"]);
+    assert_eq!(packs.features, ["minecraft:vanilla"]);
+}
+
 /// The folder of the packs cannot be made: the game's notification names the folder of the world to
 /// come, and the creation is left.
 #[test]
