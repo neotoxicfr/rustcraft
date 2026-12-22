@@ -10289,9 +10289,9 @@ items, a fifth of the stacks with copies, one in seven moving). Before (1 core, 
 - `RUSTCRAFT_OPT_ITEM_GROUPS_IN_PLACE`: the tint groups of an item mesh read in place (they were
   copied into a new vector for every layer drawn).
 - `RUSTCRAFT_OPT_DISTANCE_SORT_KEYS`: the frame's far-to-near order sorted on (distance key,
-  rank) pairs, then the 72-byte rows copied once into a new vector (the merge sort moved them at
-  every step and allocated a buffer; the rows borrow the frame's entities, so the vector cannot be
-  kept); the translucent items sorted on a distance computed once per instance (the
+  rank) pairs, then the 72-byte rows copied once into a second vector (the merge sort moved them
+  at every step and allocated a buffer; both vectors keep their storage between frames, emptied of
+  their borrows); the translucent items sorted on a distance computed once per instance (the
   comparator rebuilt two matrices at every comparison). Same order as the stable sort (IEEE
   total order as an integer, NaN and ±0 tested).
 - `RUSTCRAFT_OPT_INSTANCE_BUCKETS`: instances grouped by geometry in one counting pass (a list

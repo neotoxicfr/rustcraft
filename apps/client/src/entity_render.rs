@@ -2386,6 +2386,13 @@ type Sizes = (Size, Size);
 /// Entity of the frame's list: squared distance to the camera, sizes (`SIZEONCE`), kind flags.
 type ListRow<'e> = (&'e Entity, f64, Option<Sizes>, KindInfo);
 
+/// Storage of `rows` once emptied, for the rows of another frame (which borrow other entities):
+/// collecting no row in place keeps the allocation.
+fn emptied(mut rows: Vec<ListRow<'_>>) -> Vec<ListRow<'static>> {
+    rows.clear();
+    rows.into_iter().map(|_| -> ListRow<'static> { unreachable!("no row left") }).collect()
+}
+
 /// Main arm on the right (player and mannequin: hand option; mobs: left-handed flag).
 fn right_handed(e: &Entity) -> bool {
     match e.kind.as_str() {
@@ -2720,6 +2727,8 @@ pub struct EntityRenderer {
     glint_started: Instant,
     /// Animated textures copied into the atlas (name, playback, current frame already written).
     anims: Vec<(String, crate::sprite_anim::SpriteAnim, bool)>,
+    /// Pixels of a cross-faded frame, kept from one advance to the next.
+    blend_buffer: Vec<u8>,
     /// Settings `glintSpeed` and `glintStrength`.
     pub glint: (f32, f32),
     /// Free geometry: beams (cutout) and rays (additive, depth written).
@@ -2745,6 +2754,9 @@ pub struct EntityRenderer {
     /// instances and free geometry flattened for upload.
     sort_keys: Vec<(u64, u32)>,
     entity_order: Vec<u128>,
+    /// Rows of the frame's list, as listed and as sorted, between two frames: empty, only their
+    /// storage is kept.
+    spare_rows: [Vec<ListRow<'static>>; 2],
     translucent_order: draw_order::TranslucentOrder,
     geometry_buckets: draw_order::GeometryBuckets,
     flat_instances: Vec<Instance>,
@@ -3515,6 +3527,7 @@ impl EntityRenderer {
             dissolve: pipeline("dissolving entities", "fs_dissolve", None, true),
             glint_started: Instant::now(),
             anims: tex.anims.into_iter().map(|(n, s)| (n, s, false)).collect(),
+            blend_buffer: Vec::new(),
             glint: (0.5, 0.75),
             glint_pass: pipeline_ex(
                 "enchantment glint",
@@ -3545,6 +3558,7 @@ impl EntityRenderer {
             mats: Vec::new(),
             sort_keys: Vec::new(),
             entity_order: Vec::new(),
+            spare_rows: Default::default(),
             translucent_order: Default::default(),
             geometry_buckets: Default::default(),
             flat_instances: Vec::new(),
@@ -3682,8 +3696,9 @@ impl EntityRenderer {
             if !changed && *written {
                 continue;
             }
-            if let Some(img) = anim.current(r[2] as u32).filter(|img| img.height == r[3] as u32) {
-                self.atlas.write(r[0] as u32, r[1] as u32, img);
+            let [x, y, width, height] = r.map(|v| v as u32);
+            if let Some(frame) = anim.current_pixels(width, &mut self.blend_buffer).filter(|f| f.height == height) {
+                self.atlas.write_frame([x, y, width, height], frame.rgba);
                 *written = true;
             }
         }
@@ -4492,6 +4507,7 @@ impl EntityRenderer {
             }
         }
         self.entity_order = order;
+        self.spare_rows[0] = emptied(list);
         self.set_current(None, None);
         self.collect_glow(glowing.take());
         self.drawn = drawn;
@@ -4534,15 +4550,18 @@ impl EntityRenderer {
         // One thread: the entities hold the crosshair's kept boxes (`Entity::cached_box`, a `Cell`),
         // so they cannot be shared between threads; spreading this list over the cores is left to
         // the multi-core prepare (C3-M25, `docs/perf.md`).
-        let mut list: Vec<ListRow<'e>> = entities.filter_map(row).collect();
+        let [mut list, mut other]: [Vec<ListRow<'e>>; 2] = std::mem::take(&mut self.spare_rows);
+        list.extend(entities.filter_map(row));
         self.entity_order.clear();
         if opt.entity_sort_key {
             draw_order::far_to_near_order(&list, |r| r.1, &mut self.entity_order);
         } else if opt.distance_sort_keys {
-            draw_order::sort_far_to_near(&mut list, |r| r.1, &mut self.sort_keys);
+            draw_order::sort_far_to_near(&mut list, &mut other, |r| r.1, &mut self.sort_keys);
         } else {
             list.sort_by(|a, b| b.1.total_cmp(&a.1));
         }
+        // The list itself comes back at the end of `prepare`, which walks it.
+        self.spare_rows[1] = emptied(other);
         list
     }
 

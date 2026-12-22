@@ -209,6 +209,34 @@ fn an_unknown_entity_type_does_not_grow_the_shadow_cache() {
     }
 }
 
+/// The rows of the frame's list live in the same storage from one frame to the next, sorted
+/// through a second vector (default) or walked in place.
+#[test]
+fn the_entity_list_keeps_its_storage_between_frames() {
+    let Some(mut k) = kit() else { return };
+    let cow = Kit::entity("cow", 7, |_| {});
+    for (entity_sort_key, vectors) in [(false, 2), (true, 1)] {
+        k.r.opt = EntOpt { entity_sort_key, ..EntOpt::NEW };
+        k.r.spare_rows = Default::default();
+        let storage = |k: &mut Kit| {
+            k.draw(&cow);
+            assert!(k.r.spare_rows.iter().all(Vec::is_empty));
+            let mut kept: Vec<_> = k.r.spare_rows.iter().map(|v| (v.as_ptr(), v.capacity())).collect();
+            kept.retain(|&(_, capacity)| capacity > 0);
+            // The two vectors swap roles at each sort.
+            kept.sort_unstable();
+            kept
+        };
+        // Both vectors have served once each from the second frame on.
+        storage(&mut k);
+        let first = storage(&mut k);
+        assert_eq!(first.len(), vectors, "ENTITY_SORT_KEY={entity_sort_key}: storage lost");
+        for _ in 0..3 {
+            assert_eq!(storage(&mut k), first, "ENTITY_SORT_KEY={entity_sort_key}: storage allocated again");
+        }
+    }
+}
+
 /// 64 × 64 image (BGRA) of the world pass of the last prepared frame, over white, seen by the
 /// kit's eye turned towards its entity. The lightmap is black: what is drawn is dark.
 fn world_pass(k: &mut Kit) -> Vec<u8> {

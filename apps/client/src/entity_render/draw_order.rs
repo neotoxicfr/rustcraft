@@ -1,11 +1,11 @@
 //! Orders of the frame without moving big rows around during the sort: the entities from
 //! farthest to nearest (`DISTANCE_SORT_KEYS`) and the instances grouped by geometry
 //! (`INSTANCE_BUCKETS`). Each gives exactly the order of the stable sort it replaces.
-//! Allocations per frame: the geometry buckets and the entity sort keys are kept between
-//! frames. With `DISTANCE_SORT_KEYS` alone the sorted entity list is a second vector (its rows
-//! borrow the frame's entities, so it cannot be kept) and the translucent sort allocates its table
-//! of keys at each call; `ENTITY_SORT_KEY` walks the listed rows through their kept keys instead,
-//! and `FAR_TO_NEAR_SORT_KEY` sorts the translucent instances through kept buffers.
+//! Allocations per frame: the geometry buckets, the entity sort keys and the storage of the entity
+//! list are kept between frames. With `DISTANCE_SORT_KEYS` alone the sorted entity list is a second
+//! vector, kept too, and the translucent sort allocates its table of keys at each call;
+//! `ENTITY_SORT_KEY` walks the listed rows through their kept keys instead, and
+//! `FAR_TO_NEAR_SORT_KEY` sorts the translucent instances through kept buffers.
 
 use glam::{Mat4, Vec3};
 use hashbrown::HashMap;
@@ -33,14 +33,20 @@ fn far_to_near_key_f32(d: f32) -> u32 {
 
 /// Reorders `rows` from farthest to nearest like a stable sort on `distance`: compact
 /// (key, rank) pairs are sorted instead of the rows (the rank breaks ties, so an unstable sort
-/// gives the stable order), then the rows are copied once into a new vector. `keys` is kept
-/// between frames.
-pub(super) fn sort_far_to_near<T: Copy>(rows: &mut Vec<T>, distance: impl Fn(&T) -> f64, keys: &mut Vec<(u64, u32)>) {
+/// gives the stable order), then the rows are copied once into `other`, which becomes `rows` and
+/// takes its storage in exchange. `keys` and both vectors are kept between frames.
+pub(super) fn sort_far_to_near<T: Copy>(
+    rows: &mut Vec<T>,
+    other: &mut Vec<T>,
+    distance: impl Fn(&T) -> f64,
+    keys: &mut Vec<(u64, u32)>,
+) {
     keys.clear();
     keys.extend(rows.iter().enumerate().map(|(rank, r)| (far_to_near_key(distance(r)), rank as u32)));
     keys.sort_unstable();
-    let sorted: Vec<T> = keys.iter().map(|&(_, rank)| rows[rank as usize]).collect();
-    *rows = sorted;
+    other.clear();
+    other.extend(keys.iter().map(|&(_, rank)| rows[rank as usize]));
+    std::mem::swap(rows, other);
 }
 
 /// Drawing order of `rows` from farthest to nearest, the order a stable sort on `distance` gives,
@@ -200,8 +206,10 @@ mod tests {
                 awkward_distances(seed, 300).into_iter().enumerate().map(|(i, d)| (d, i)).collect();
             let mut stable = rows.clone();
             stable.sort_by(|a, b| b.0.total_cmp(&a.0));
+            // The second vector comes with rows of another frame.
+            let mut other = rows[..seed as usize].to_vec();
             let mut keyed = rows;
-            sort_far_to_near(&mut keyed, |r| r.0, &mut Vec::new());
+            sort_far_to_near(&mut keyed, &mut other, |r| r.0, &mut Vec::new());
             let ranks = |v: &[(f64, usize)]| v.iter().map(|r| r.1).collect::<Vec<_>>();
             assert_eq!(ranks(&keyed), ranks(&stable), "seed {seed}");
         }
@@ -255,7 +263,7 @@ mod tests {
                 })
                 .collect();
             let walk = |v: &[Row]| v.iter().fold(0u64, |a, r| a.wrapping_add(r.1[3]));
-            let (mut pairs, mut packed) = (Vec::new(), Vec::new());
+            let (mut other, mut pairs, mut packed) = (Vec::new(), Vec::new(), Vec::new());
             let mut times = [(); 3].map(|()| Vec::new());
             for round in 0..204 {
                 let mut list = rows.clone();
@@ -265,7 +273,7 @@ mod tests {
                 let merge = t.elapsed().as_secs_f64() * 1e6;
                 let mut list = rows.clone();
                 let t = std::time::Instant::now();
-                sort_far_to_near(&mut list, |r| r.0, &mut pairs);
+                sort_far_to_near(&mut list, &mut other, |r| r.0, &mut pairs);
                 std::hint::black_box(walk(&list));
                 let gathered = t.elapsed().as_secs_f64() * 1e6;
                 let list = rows.clone();
