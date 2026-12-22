@@ -1,6 +1,6 @@
-//! Persistent anger of the neutral mobs that keep it as a reference (iron golem, wolf): the
-//! anger target is remembered by UUID, saved as is, found again among the loaded entities, and
-//! updated after each AI step while the mob keeps its target.
+//! Persistent anger of the neutral mobs that keep it as a reference (iron golem, wolf, polar
+//! bear): the anger target is remembered by UUID, saved as is, found again among the loaded
+//! entities, and updated after each AI step while the mob keeps its target.
 
 use rc_proto::nbt::Nbt;
 

@@ -460,8 +460,9 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // state (same bytes) and two flags more (sit order, visual fire), padded to the alignment.
         // The mob's oxygen bonus: +16, a boxed slot in the attributes (+8) and one more
         // fingerprint in the tracker (+8). AUDIT-068: -32, the wither no longer keeps the custom
-        // name last shown by its bar.
-        ("Mob", size_of::<Mob>(), 6992),
+        // name last shown by its bar. Then -32: the polar bear no longer keeps an anger reference
+        // of its own.
+        ("Mob", size_of::<Mob>(), 6960),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
@@ -471,7 +472,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
         ("variants::Extra", size_of::<super::variants::Extra>(), 208),
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
-        ("surface::Surf", size_of::<super::surface::Surf>(), 208),
+        ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),
         // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob.
         ("golems::Golem", size_of::<super::golems::Golem>(), 592),

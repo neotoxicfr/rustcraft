@@ -1099,7 +1099,6 @@ impl Mob {
         self.anger_target = None;
         self.anger_uuid = None;
         self.pig.anger_uuid = None;
-        self.surf.angry_at = None;
         self.wild.angry_at = None;
         self.target = None;
         self.anger_end = -1;
@@ -1113,7 +1112,7 @@ impl Mob {
     /// Persistent anger against the player `uuid` (entity `id`).
     pub fn angry_at_player(&self, uuid: u128, id: i32) -> bool {
         (self.anger_target == Some(Ent::Player) && self.may_mean_player(id))
-            || [self.anger_uuid, self.pig.anger_uuid, self.surf.angry_at, self.wild.angry_at].contains(&Some(uuid))
+            || [self.anger_uuid, self.pig.anger_uuid, self.wild.angry_at].contains(&Some(uuid))
     }
 
     pub fn is_baby(&self) -> bool {

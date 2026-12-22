@@ -688,6 +688,7 @@ impl Server {
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
         self.proj_player.spin_slot = slot;
+        crate::mobs::surface::parrot::remove_from_shoulders(self);
         // From the ground, both sides first lift the player: its next movement packet then tells
         // the impulse alone, and leaves a ground already left (no jump counted).
         if self.on_ground {

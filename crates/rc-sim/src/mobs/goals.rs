@@ -746,12 +746,14 @@ impl Server {
     }
 
     /// The neutral mob's anger names the installed player: its own anger at them, or the
-    /// universal anger (rule on, still angry, at nobody in particular), which takes in every
-    /// player. Its own anger names one player, the one it is bound to: while a target search
-    /// tries another player, the mob is still bound to the one who angered it.
+    /// universal anger (rule on, still angry, at nobody in particular: not at someone away or not
+    /// loaded either), which takes in every player. Its own anger names one player, the one it is
+    /// bound to: while a target search tries another player, the mob is still bound to the one who
+    /// angered it.
     fn angry_at_the_player(&self, m: &Mob) -> bool {
         (m.anger_target == Some(Ent::Player) && m.may_mean_player(self.player_id))
             || (m.anger_target.is_none()
+                && [m.anger_uuid, m.pig.anger_uuid, m.wild.angry_at].iter().all(Option::is_none)
                 && m.anger_end > 0
                 && m.anger_end > self.time
                 && self.rule("minecraft:universal_anger", false))
@@ -1356,6 +1358,8 @@ impl Server {
                             && s.targeting_ok(m, Ent::Player, true, follow, true, true)
                     };
                     self.pick_nearest_player(m, eyes, passes).then_some(Ent::Player)
+                } else if !super::surface::may_hunt(m, w) {
+                    None
                 } else {
                     self.nearest_of(m, w, [follow, follow, follow], true, &mut |s, m, e| {
                         s.targeting_ok(m, e, true, follow, true, true)
