@@ -345,6 +345,11 @@ impl ItemCodec {
         option(r, |r| boolean(r).map(|_| ()))
     }
 
+    /// Block predicate, one entry of the `can_break` and `can_place_on` components.
+    pub fn skip_block_predicate(&self, r: &mut Reader<'_>) -> Result<()> {
+        self.block_predicate(r, 0)
+    }
+
     /// Stack template (item, quantity, patch; never empty), e.g. `item` particle.
     pub fn read_template(&self, r: &mut Reader<'_>) -> Result<ItemStack> {
         let item = vi(r)?;

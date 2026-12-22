@@ -60,7 +60,7 @@ struct Regs {
     enchants: Vec<Option<Value>>,
     overrides: HashMap<String, Vec<Override>>,
     palettes: HashMap<String, Palette>,
-    /// Base palette of the trim textures (`.png.mcmeta`), by texture path.
+    /// Base palette of the trim textures of every namespace (`.png.mcmeta`), by texture path.
     bases: HashMap<String, String>,
     /// Worn textures already resolved: fingerprint → name in the atlas (`None`: not found).
     worn: HashMap<u64, Option<String>>,
@@ -80,15 +80,34 @@ fn json(assets: &Assets, path: &str) -> Option<Value> {
     serde_json::from_slice(&assets.read(path)?).ok()
 }
 
+/// Files `assets/<namespace>/<dir><name><suffix>` of every namespace: (`<namespace>:<name>`, file).
+fn files_of_every_namespace(assets: &Assets, dir: &str, suffix: &str) -> Vec<(String, String)> {
+    let id_of = |file: &str| {
+        let (namespace, rest) = file.strip_prefix("assets/")?.split_once('/')?;
+        let name = rest.strip_prefix(dir)?.strip_suffix(suffix)?;
+        Some(format!("{namespace}:{name}"))
+    };
+    assets.list(&format!("assets/*/{dir}"), suffix).into_iter().filter_map(|f| Some((id_of(&f)?, f))).collect()
+}
+
 /// Equipment definitions of every namespace, as the game lists them: (`<namespace>:<name>`, file)
 /// for each `assets/<namespace>/equipment/<name>.json`.
 pub(crate) fn equipment_files(assets: &Assets) -> Vec<(String, String)> {
-    let id_of = |file: &str| {
-        let (namespace, rest) = file.strip_prefix("assets/")?.split_once('/')?;
-        let name = rest.strip_prefix("equipment/")?.strip_suffix(".json")?;
-        Some(format!("{namespace}:{name}"))
-    };
-    assets.list("assets/*/equipment/", ".json").into_iter().filter_map(|f| Some((id_of(&f)?, f))).collect()
+    files_of_every_namespace(assets, "equipment/", ".json")
+}
+
+/// Palettes by id and base palette of each worn trim texture by path, of every namespace: a
+/// pattern or a material registered by a server may name the resources of any pack.
+fn trim_palettes(assets: &Assets) -> (HashMap<String, Palette>, HashMap<String, String>) {
+    let palettes = files_of_every_namespace(assets, "textures/palettes/", ".png")
+        .into_iter()
+        .filter_map(|(id, _)| palette::load_palette(assets, &id).map(|p| (id, p)))
+        .collect();
+    let bases = files_of_every_namespace(assets, "textures/trims/entity/", ".png")
+        .into_iter()
+        .filter_map(|(_, file)| palette::base_palette(assets, &file).map(|b| (file, b)))
+        .collect();
+    (palettes, bases)
 }
 
 /// Data from the jar and the packs (at startup and on every resource reload).
@@ -135,19 +154,7 @@ pub fn load(assets: &Arc<Assets>) {
             g.overrides.insert(id, list);
         }
     }
-    let dir = "assets/minecraft/textures/palettes/";
-    for f in assets.list(dir, ".png") {
-        let Some(path) = f.strip_prefix(dir).and_then(|n| n.strip_suffix(".png")) else { continue };
-        let id = format!("minecraft:{path}");
-        if let Some(p) = palette::load_palette(assets, &id) {
-            g.palettes.insert(id, p);
-        }
-    }
-    for f in assets.list("assets/minecraft/textures/trims/entity/", ".png") {
-        if let Some(b) = palette::base_palette(assets, &f) {
-            g.bases.insert(f, b);
-        }
-    }
+    (g.palettes, g.bases) = trim_palettes(assets);
     // Received registries stay (reload during play): data recomputed.
     let old = REGS.read().unwrap_or_else(|p| p.into_inner());
     g.materials = old.materials.clone();
@@ -299,21 +306,24 @@ pub fn worn_texture(
         g.worn.insert(key, Some(name.clone()));
         return Some((name, None));
     }
-    // Recoloured whole, like the game's palette permutations.
     let img = g.assets.as_ref().and_then(|a| a.image(&base));
     let Some(img) = img else {
         g.worn.insert(key, None);
         return None;
     };
-    let mapped = match (&pal, g.bases.get(&base)) {
-        (Some(p), Some(b)) => match (g.palettes.get(b), g.palettes.get(p)) {
-            (Some(bp), Some(tp)) => palette::apply(&img, &palette::mapping(bp, tp)),
-            _ => img,
-        },
-        _ => img,
-    };
+    let mapped = recolored(&g, img, &base, pal.as_deref());
     g.worn.insert(key, Some(name.clone()));
     Some((name, Some(mapped)))
+}
+
+/// Trim texture `base` recoloured whole by the palette `pal`, like the game's palette permutations;
+/// as is without a palette, or when either palette is missing.
+fn recolored(g: &Regs, img: Image, base: &str, pal: Option<&str>) -> Image {
+    let base_palette = g.bases.get(base).and_then(|b| g.palettes.get(b));
+    match (base_palette, pal.and_then(|p| g.palettes.get(p))) {
+        (Some(from), Some(to)) => palette::apply(&img, &palette::mapping(from, to)),
+        _ => img,
+    }
 }
 
 /// Id of the material of a `trim` component (model property `trim_material`).
@@ -385,6 +395,40 @@ mod tests {
         let qc = serde_json::json!({"type": "minecraft:add", "value": {"type": "minecraft:linear", "base": -0.25, "per_level_above_first": -0.25}});
         let secs = |lvl| (value_effect(&qc, lvl, 1.25).max(0.0) * 20.0).floor() as i32;
         assert_eq!([secs(1), secs(2), secs(3), secs(5), secs(6)], [20, 15, 10, 0, 0]);
+    }
+
+    /// A pattern of a pack's own namespace, whose texture declares a base palette and whose material
+    /// has a palette of that namespace too, is recoloured like the game's.
+    #[test]
+    fn trim_of_every_namespace_is_recolored() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-trims-{}", std::process::id())));
+        let png = |path: &str, pixels: [[u8; 4]; 2]| {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+            let mut e = png::Encoder::new(std::fs::File::create(file).expect("file"), 2, 1);
+            e.set_color(png::ColorType::Rgba);
+            e.write_header().expect("header").write_image_data(pixels.as_flattened()).expect("pixels");
+        };
+        let (from, to) = ([[1, 2, 3, 255], [4, 5, 6, 255]], [[10, 20, 30, 255], [40, 50, 60, 255]]);
+        let texture = "assets/myserver/textures/trims/entity/humanoid/wave.png";
+        png("assets/minecraft/textures/palettes/trim/base.png", from);
+        png("assets/myserver/textures/palettes/ruby.png", to);
+        png(texture, from);
+        let meta = r#"{"palette": {"base_palette": "trim/base"}}"#;
+        std::fs::write(root.join(format!("{texture}.mcmeta")), meta).expect("metadata");
+
+        let assets = Assets::new(vec![rc_assets::Source::dir(&root)]);
+        let (palettes, bases) = trim_palettes(&assets);
+        let g = Regs { palettes, bases, ..Regs::default() };
+        let trim = Trim {
+            material: TrimMaterial { id: "myserver:ruby".into(), palette: "myserver:ruby".into() },
+            pattern: TrimPattern { id: "myserver:wave".into(), asset: "myserver:wave".into(), decal: false },
+        };
+        let (base, pal) = worn_source(&g, &trim, "minecraft:iron", "humanoid");
+        assert_eq!((base.as_str(), pal.as_deref()), (texture, Some("myserver:ruby")));
+        let img = assets.image(&base).expect("texture of the pattern");
+        assert_eq!(recolored(&g, img.clone(), &base, pal.as_deref()).rgba, to.as_flattened());
+        assert_eq!(recolored(&g, img, &base, None).rgba, from.as_flattened(), "no palette: as is");
     }
 
     #[test]
