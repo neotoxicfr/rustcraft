@@ -203,12 +203,14 @@ fn chicken_jockey_does_not_lay() {
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
-    let eggs: Vec<i32> =
-        ["minecraft:egg", "minecraft:brown_egg", "minecraft:blue_egg"].iter().map(|n| item_id(&data, n)).collect();
-    let near = |z: f64| drops.iter().filter(|d| (d.1[2] - z).abs() < 1.5).count();
-    assert_eq!(near(213.5), 0, "the jockey laid: {drops:?}");
-    assert_eq!(near(207.5), 1, "no egg: {drops:?}");
-    assert!(drops.iter().all(|d| d.3.is_none_or(|i| eggs.contains(&i))), "{drops:?}");
+    let egg = item_id(&data, "minecraft:egg");
+    assert!(egg >= 0, "egg item missing from the registry");
+    let near = |z: f64| drops.iter().filter(|d| (d.1[2] - z).abs() < 1.5).collect::<Vec<_>>();
+    assert!(near(213.5).is_empty(), "the jockey laid: {drops:?}");
+    // Temperate variant: the plain egg (not brown or blue), announced with its item data.
+    let laid = near(207.5);
+    assert_eq!(laid.len(), 1, "expected exactly one egg: {drops:?}");
+    assert_eq!(laid[0].3, Some(egg), "not a plain egg: {drops:?}");
 }
 
 /// Shearing: each unit of wool comes out with the starting velocity of a dropped item (0.2 upwards)
@@ -218,7 +220,12 @@ fn sheared_wool_jumps() {
     if test_world().is_none() || rc_testdata::version_data().is_none() {
         return;
     }
-    let ents = [mob_nbt("sheep", [212.5, -59.0, 210.5], vec![("NoAI".into(), Nbt::Byte(1))])];
+    // Explicit colour (11 = blue), so the expected wool is not the default one.
+    let ents = [mob_nbt(
+        "sheep",
+        [212.5, -59.0, 210.5],
+        vec![("NoAI".into(), Nbt::Byte(1)), ("Color".into(), Nbt::Byte(11))],
+    )];
     let (dir, s, handle, data) = start("lootshear", &[("shears", 1)], &ents);
     let sheep = kind_id(&data, "minecraft:sheep");
     let mut id = None;
@@ -240,7 +247,10 @@ fn sheared_wool_jumps() {
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(!drops.is_empty(), "no wool");
+    let wool = item_id(&data, "minecraft:blue_wool");
+    assert!(wool >= 0, "blue wool missing from the registry");
     for d in &drops {
+        assert_eq!(d.3, Some(wool), "not blue wool: {d:?}");
         assert!(d.2[1] >= 0.19 && d.2[1] <= 0.26, "vertical velocity {:?}", d.2);
         assert!((d.1[1] - -58.0).abs() < 1e-6, "height {:?}", d.1);
     }
