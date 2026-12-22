@@ -60,6 +60,43 @@ fn bitmap_width_reads_alpha_whatever_the_file_kind() {
     }
 }
 
+/// Colours of a sheet written as a palette or with one transparent colour: the alpha comes from
+/// the transparency list of the file, whole cells without it.
+#[test]
+fn bitmap_width_reads_the_transparency_of_palettes_and_colour_keys() {
+    use png::ColorType::{Grayscale, Indexed, Rgb};
+    // Index, gray or colour 1 in the first three columns of "a", 0 elsewhere.
+    let sheet = |color: png::ColorType, transparent: &'static [u8]| {
+        let each = if color == Rgb { 3 } else { 1 };
+        let pixels: Vec<u8> = (0..8 * 16u32).flat_map(|i| vec![u8::from(i % 16 < 3); each]).collect();
+        let mut out = Vec::new();
+        let mut e = png::Encoder::new(&mut out, 16, 8);
+        e.set_color(color);
+        e.set_depth(png::BitDepth::Eight);
+        if color == Indexed {
+            e.set_palette(vec![200, 200, 200, 0, 0, 0]);
+        }
+        if !transparent.is_empty() {
+            e.set_trns(transparent);
+        }
+        e.write_header().expect("header").write_image_data(&pixels).expect("pixels");
+        out
+    };
+    let provider = r#"{"type":"bitmap","file":"minecraft:font/g.png","ascent":7,"chars":["ab"]}"#;
+    let cases = [
+        ("palette", Indexed, &[][..], [9.0, 9.0]),
+        ("palette-clear", Indexed, &[0], [4.0, 1.0]),
+        ("gray-key", Grayscale, &[0, 0], [4.0, 1.0]),
+        ("rgb-key", Rgb, &[0, 0, 0, 0, 0, 0], [4.0, 1.0]),
+    ];
+    for (name, color, transparent, [a, b]) in cases {
+        let file = ("assets/minecraft/textures/font/g.png", &sheet(color, transparent)[..]);
+        let f = font(&format!("m40-sheet-{name}"), provider, file).unwrap_or_else(|| panic!("{name}: font failed"));
+        assert_eq!(f.advance('a' as u32), Some((a, 1.0)), "{name}");
+        assert_eq!(f.advance('b' as u32), Some((b, 1.0)), "{name}");
+    }
+}
+
 /// Character tables of a font: (platform, encoding, subtable).
 type Tables<'a> = &'a [(u16, u16, Vec<u8>)];
 
@@ -402,6 +439,11 @@ fn atlas_definitions_stack_over_the_lower_packs() {
     assert_eq!(gray(&a, "minecraft:block/dirt"), Some(2));
     assert_eq!(gray(&a, "mod:stone"), Some(3));
     assert_eq!(gray(&stack(&[&over, &hiding], &base), "minecraft:block/stone"), Some(4));
+    // `null` counts as absent: here every namespace.
+    let filter = r#"{"type":"filter","pattern":{"namespace":null,"path":"stone"}}"#;
+    let a = stack(&[&pack("filter-null", &[single("mod:art/x", "mod:stone"), filter.to_owned()].join(","))], &base);
+    assert_eq!([gray(&a, "minecraft:block/stone"), gray(&a, "mod:stone")], [None, None]);
+    assert_eq!(gray(&a, "minecraft:block/dirt"), Some(2));
 
     // A non-conforming source loses the file of its pack, not the others.
     for bad in [r#"{"type":"unknown"}"#, r#"{"type":"directory","source":"art"}"#, r#"{"type":"single"}"#] {
@@ -436,4 +478,55 @@ fn interface_sprites_of_every_namespace_are_in_the_atlas() {
     };
     assert_eq!(first("hud/dot"), (4, 1));
     assert_eq!(first("mod:hud/dot"), (6, 2));
+}
+
+/// A pack that declares its own item atlas adds its recoloured textures to the item models
+/// without losing those of the game (armour trims), and may take one over.
+#[test]
+fn item_models_keep_the_recoloured_textures_of_every_pack() {
+    let atlas = "assets/minecraft/atlases/items.json";
+    let recolour = |texture: &str, palette: &str| {
+        format!(
+            r#"{{"sources":[{{"type":"paletted_permutations","textures":["{texture}"],
+            "palette_key":"minecraft:key","permutations":{{"gold":"{palette}"}}}}]}}"#
+        )
+    };
+    let item = |name: &str| format!(r#"{{"model":{{"type":"model","model":"minecraft:item/{name}"}}}}"#);
+    let model = |texture: &str| format!(r#"{{"parent":"builtin/generated","textures":{{"layer0":"{texture}"}}}}"#);
+    let base = dir(
+        "m40-items-base",
+        &[
+            (atlas, recolour("minecraft:trims/tool", "minecraft:gold").as_bytes()),
+            ("assets/minecraft/items/tool.json", item("tool").as_bytes()),
+            ("assets/minecraft/models/item/tool.json", model("minecraft:trims/tool_gold").as_bytes()),
+            ("assets/minecraft/textures/trims/tool.png", &flat(16, 9)),
+            ("assets/minecraft/textures/palettes/key.png", &flat(1, 9)),
+            ("assets/minecraft/textures/palettes/gold.png", &flat(1, 90)),
+        ],
+    );
+    let own = dir(
+        "m40-items-own",
+        &[
+            (atlas, recolour("mod:art", "mod:other").as_bytes()),
+            ("assets/minecraft/items/own.json", item("own").as_bytes()),
+            ("assets/minecraft/models/item/own.json", model("mod:art_gold").as_bytes()),
+            ("assets/mod/textures/art.png", &flat(16, 9)),
+            ("assets/mod/textures/palettes/other.png", &flat(1, 50)),
+        ],
+    );
+    let over = dir(
+        "m40-items-over",
+        &[
+            (atlas, recolour("minecraft:trims/tool", "mod:over").as_bytes()),
+            ("assets/mod/textures/palettes/over.png", &flat(1, 70)),
+        ],
+    );
+    let gray = |assets: &crate::Assets, sprite: &str| {
+        let m = crate::item::ItemModels::load(assets, ["minecraft:tool"]);
+        m.sprite_names.iter().position(|n| n == sprite).map(|i| m.sprites[i].rgba[0])
+    };
+    let a = stack(&[&own], &base);
+    assert_eq!(gray(&a, "minecraft:trims/tool_gold"), Some(90), "of the game");
+    assert_eq!(gray(&a, "mod:art_gold"), Some(50), "of the pack");
+    assert_eq!(gray(&stack(&[&over, &own], &base), "minecraft:trims/tool_gold"), Some(70), "taken over");
 }
