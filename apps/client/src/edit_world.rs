@@ -26,6 +26,8 @@ pub struct EditWorld {
     pub panel: Panel,
     size: (i32, i32),
     dir: PathBuf,
+    /// Folder of the backups, created when its button opens it.
+    backups: PathBuf,
     name: String,
     /// World lock held during editing (released when the screen closes).
     _lock: rc_sim::lock::SessionLock,
@@ -67,6 +69,7 @@ impl EditWorld {
             panel: Panel::default(),
             size: (-1, -1),
             dir: s.dir.clone(),
+            backups: crate::servers::game_dir().join("backups"),
             name,
             _lock: lock,
             top: 0,
@@ -170,12 +173,11 @@ impl EditWorld {
                         b.active = false;
                     }
                 }
-                Event::Press(FOLDER) => crate::links::open_file(&self.dir.to_string_lossy()),
+                Event::Press(FOLDER) => crate::links::open_dir(&self.dir),
                 Event::Press(BACKUP) => out.push(Msg::Job(Job::Backup(self.dir.clone(), After::ToList))),
                 Event::Press(BACKUP_FOLDER) => {
-                    let d = crate::servers::game_dir().join("backups");
-                    let _ = std::fs::create_dir_all(&d);
-                    crate::links::open_file(&d.to_string_lossy());
+                    let _ = std::fs::create_dir_all(&self.backups);
+                    crate::links::open_dir(&self.backups);
                 }
                 Event::Press(OPTIMIZE) => {
                     out.push(Msg::Push(Scr::Backup(Box::new(BackupConfirm::optimize(gui, &self.dir)))));
@@ -355,6 +357,40 @@ mod tests {
             texts: OptimizeTexts::default(),
         };
         assert!(matches!(o.tick()[..], [Msg::ToList]));
+    }
+
+    /// "Open World Folder" and "Open Backups Folder" clicked: each opens its folder, the backups one
+    /// created if missing. Without an installed game or a GPU: skipped (`RUSTCRAFT_OPT_REQUIRE=1`:
+    /// failure).
+    #[test]
+    fn folder_buttons_open_their_folder() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        gui.begin(tests_opt::W, tests_opt::H);
+        let root = rc_testdata::scratch(std::env::temp_dir().join("rc-edit-world-folders"));
+        let (dir, backups) = (root.join("world"), root.join("backups"));
+        std::fs::create_dir_all(&dir).expect("world folder");
+        let mut s = EditWorld {
+            panel: Panel::default(),
+            size: (-1, -1),
+            dir: dir.clone(),
+            backups: backups.clone(),
+            name: "world".into(),
+            _lock: rc_sim::lock::SessionLock::take(&dir).expect("lock"),
+            top: 0,
+            title: Kept::default(),
+            label: Kept::default(),
+        };
+        s.layout(&gui);
+        for (button, folder) in [(FOLDER, dir), (BACKUP_FOLDER, backups)] {
+            let w = s.panel.get(button).expect("button");
+            let middle = ((w.x + w.w / 2) as f32, (w.y + w.h / 2) as f32);
+            s.input(&gui, &In::Press(middle, 0, false));
+            s.input(&gui, &In::Release);
+            assert_eq!(crate::links::tests::take_opened(), [folder.to_string_lossy()]);
+            assert!(folder.is_dir());
+        }
     }
 
     /// A kept text is made again only when its key changes.
