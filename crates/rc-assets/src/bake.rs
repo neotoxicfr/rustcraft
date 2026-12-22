@@ -754,18 +754,12 @@ pub fn build(assets: &Assets, data: &VersionData) -> BlockModels {
         lava_layer: layer_of(&FLUID_TEXTURES[3..5]),
     };
 
-    // 5. Frames in index order. Main size: the largest up to 2 times the most
-    // frequent (32 in the base game: flowing water and lava; the rest, at 16, is enlarged
-    // by pixel duplication, same nearest-neighbour rendering, mipmaps included). Larger
-    // textures (the straw bed, 64) go into a second array at their size, instead of making
-    // every layer grow. Memory guard: at most 4 times the most frequent size.
+    // 5. Frames in index order, in arrays sized by `array_sizes`.
     let mut sizes: HashMap<u32, usize> = HashMap::new();
     for img in images.values().chain(animated.values().flat_map(|(f, _)| f.iter())) {
         *sizes.entry(img.width).or_default() += 1;
     }
-    let common = sizes.iter().max_by_key(|&(&s, &n)| (n, s)).map_or(16, |(&s, _)| s);
-    let size = sizes.keys().copied().filter(|&s| s <= common * 2).max().unwrap_or(common);
-    let big = sizes.keys().copied().filter(|&s| s > size && s <= common * 4).max().unwrap_or(0);
+    let (size, big) = array_sizes(&sizes);
     let placed = |levels: Option<&Vec<Image>>| match levels {
         Some(l) if big > 0 && l[0].width > size => crate::mip::place(l, big),
         Some(l) => crate::mip::place(l, size),
@@ -815,9 +809,57 @@ pub fn build(assets: &Assets, data: &VersionData) -> BlockModels {
     }
 }
 
+/// Sizes of the two texture arrays for the texture widths found (width → count). Main size: the
+/// largest up to 2 times the most frequent (32 in the base game: flowing water and lava; the rest,
+/// at 16, is enlarged by pixel duplication, same nearest-neighbour rendering, mipmaps included).
+/// Larger textures (the straw bed, 64) go into a second array at their size (0: none), instead of
+/// making every layer grow. Memory guard: at most 4 times the most frequent size. Both are rounded
+/// up to a power of two: a 16 px texture cannot fill a 24 px layer by duplication (a pack's odd
+/// size is resized to the layer instead).
+fn array_sizes(sizes: &HashMap<u32, usize>) -> (u32, u32) {
+    let common = sizes.iter().max_by_key(|&(&s, &n)| (n, s)).map_or(16, |(&s, _)| s);
+    let size = sizes.keys().copied().filter(|&s| s <= common * 2).max().unwrap_or(common).next_power_of_two();
+    let big = sizes.keys().copied().filter(|&s| s > size && s <= common * 4).max().map_or(0, u32::next_power_of_two);
+    (size, big)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every texture fills its layer whatever the widths of a pack: placed in the array its width
+    /// picks, its level 0 is the layer size and each level halves it (what the GPU upload writes).
+    #[test]
+    fn every_texture_width_fills_its_array_layer() {
+        let image = |w: u32| Image { width: w, height: w, rgba: vec![200; (w * w * 4) as usize] };
+        let packs: [&[(u32, usize)]; 5] = [
+            &[(16, 50), (24, 1)],
+            &[(24, 50), (16, 3)],
+            &[(16, 50), (48, 1)],
+            &[(16, 50), (32, 9), (64, 1)],
+            &[(16, 1)],
+        ];
+        for widths in packs {
+            let sizes: HashMap<u32, usize> = widths.iter().copied().collect();
+            let (size, big) = array_sizes(&sizes);
+            for &(w, _) in widths {
+                let layer = if big > 0 && w > size { big } else { size };
+                let levels = crate::mip::place(&[image(w)], layer);
+                assert_eq!(levels.len() as u32, layer.ilog2() + 1, "{widths:?}: width {w}, layer {layer}");
+                for (k, l) in levels.iter().enumerate() {
+                    let side = layer >> k;
+                    assert_eq!(
+                        (l.width, l.height, l.rgba.len()),
+                        (side, side, (side * side * 4) as usize),
+                        "{widths:?}: {w}"
+                    );
+                }
+            }
+        }
+        // The base game's widths keep their arrays.
+        let base: HashMap<u32, usize> = [(16, 900), (32, 40), (64, 1)].into_iter().collect();
+        assert_eq!(array_sizes(&base), (32, 64));
+    }
 
     #[test]
     fn position_seed_and_lcg_reference_values() {

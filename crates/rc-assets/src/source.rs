@@ -278,7 +278,7 @@ impl Source {
             Kind::Zip(z) => z.file_names().filter_map(|n| keep(&n.ok()?)).collect(),
             Kind::Dir(root) => {
                 let mut out = Vec::new();
-                walk(root, root, &mut out);
+                walk(root, &mut out);
                 out.iter().filter_map(|n| keep(n)).collect()
             }
             Kind::Index { map, .. } => map.keys().filter_map(|n| keep(n)).collect(),
@@ -295,14 +295,40 @@ fn has_prefix(path: &str, prefix: &str) -> bool {
         .is_some_and(|after_segment| after_segment.starts_with(tail))
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+fn walk(root: &Path, out: &mut Vec<String>) {
+    walk_files(root, &mut |p| {
+        if let Ok(rel) = p.strip_prefix(root) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    });
+}
+
+/// Files under `top`, in directory order. A symbolic link is followed (what is read through it is
+/// found), under each of its names if several lead to the same folder. Only a link back to a
+/// folder being walked, or above one, is left out: the walk cannot loop.
+pub(crate) fn walk_files(top: &Path, f: &mut dyn FnMut(&Path)) {
+    walk_files_in(top, &mut Vec::new(), f);
+}
+
+/// `through`: folders (resolved) that hold the links followed down to `dir`.
+fn walk_files_in(dir: &Path, through: &mut Vec<PathBuf>, f: &mut dyn FnMut(&Path)) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
+        let Ok(kind) = e.file_type() else { continue };
         let p = e.path();
-        if p.is_dir() {
-            walk(root, &p, out);
-        } else if let Ok(rel) = p.strip_prefix(root) {
-            out.push(rel.to_string_lossy().replace('\\', "/"));
+        if kind.is_symlink() && p.is_dir() {
+            let (Ok(target), Ok(here)) = (std::fs::canonicalize(&p), std::fs::canonicalize(dir)) else { continue };
+            // An endless descent would come back to a target already on the way: the link followed
+            // next inside that target is held by a folder under it, on this stack.
+            through.push(here);
+            if !through.iter().any(|held| held.starts_with(&target)) {
+                walk_files_in(&p, through, f);
+            }
+            through.pop();
+        } else if kind.is_dir() {
+            walk_files_in(&p, through, f);
+        } else {
+            f(&p);
         }
     }
 }
@@ -623,6 +649,49 @@ mod tests {
 
     const PNG: &str = "assets/minecraft/textures/block/x.png";
     const META: &str = "assets/minecraft/textures/block/x.png.mcmeta";
+
+    /// Symbolic links in an unpacked pack: two to the same folder outside give its files under
+    /// both names; one back to the pack, one to its own parent folder and two folders that link
+    /// to each other are not looped through (the walk used to descend until the system refused
+    /// the path).
+    #[test]
+    fn walk_follows_links_without_looping() {
+        let root = dir("walk-links", &[("f.txt", b"f"), ("sub/g.txt", b"g")]);
+        let outside = dir("walk-links-outside", &[("h.txt", b"h")]);
+        let pair = dir("walk-links-pair", &[("one/i.txt", b"i"), ("two/j.txt", b"j")]);
+        // Windows without the right to make symbolic links: a junction (a link for the walk too).
+        #[cfg(windows)]
+        let link = |target: &Path, at: &Path| {
+            std::os::windows::fs::symlink_dir(target, at).is_ok()
+                || std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(at)
+                    .arg(target)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+        };
+        #[cfg(unix)]
+        let link = |target: &Path, at: &Path| std::os::unix::fs::symlink(target, at).is_ok();
+        let made = link(&root, &root.join("loop"))
+            && link(&root.join("sub"), &root.join("sub").join("up"))
+            && link(&outside, &root.join("linked"))
+            && link(&outside, &root.join("same"))
+            && link(&pair.join("two"), &pair.join("one").join("to-two"))
+            && link(&pair.join("one"), &pair.join("two").join("to-one"))
+            && link(&pair.join("one"), &root.join("pair"));
+        if !made {
+            eprintln!("walk_follows_links_without_looping: symbolic links cannot be created here, skipped");
+            return;
+        }
+        let mut out = Vec::new();
+        walk(&root, &mut out);
+        out.sort();
+        assert_eq!(out, ["f.txt", "linked/h.txt", "pair/i.txt", "pair/to-two/j.txt", "same/h.txt", "sub/g.txt"]);
+        // The cache key lists the folder through the same walk.
+        let mut key = String::new();
+        crate::cache::identity(&root, &mut key);
+        assert!(key.lines().next().is_some_and(|l| l.ends_with("|folder 6")), "{key}");
+    }
 
     #[test]
     fn metadata_never_comes_from_below_the_resource() {

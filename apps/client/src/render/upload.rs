@@ -514,7 +514,8 @@ impl ChunkSizer {
 /// Check of the rules of use (module header), in debug builds and tests only: a resource written
 /// by the ring is never written by the queue afterwards, and after [`Uploader::frame_encoder`] a
 /// late write or growth copy never touches a resource already written at the head of the frame
-/// encoder. Per resource, not per range: conservative.
+/// encoder, and a late write never touches a resource a growth copy at the head reads (the copy
+/// would read the late value). Per resource, not per range: conservative.
 #[cfg(any(test, debug_assertions))]
 mod rules {
     use std::any::TypeId;
@@ -536,6 +537,10 @@ mod rules {
         this_submission: Vec<u64>,
         /// Resources written at the head of the frame encoder handed out, until the submission.
         at_head: Vec<u64>,
+        /// Sources of the growth copies since the last submission, then at the head of the frame
+        /// encoder handed out.
+        read_this_submission: Vec<u64>,
+        read_at_head: Vec<u64>,
     }
 
     impl RuleCheck {
@@ -549,15 +554,21 @@ mod rules {
                 !self.at_head.contains(&k),
                 "late write to a resource already written at the head of the frame encoder: it would land first"
             );
+            assert!(
+                !self.read_at_head.contains(&k),
+                "late write to a resource copied at the head of the frame encoder: the copy would read it"
+            );
             self.ring_written.insert(k);
             self.this_submission.push(k);
         }
 
         pub(super) fn ring_reads<T: Hash + 'static>(&mut self, resource: &T) {
+            let k = key(resource);
             assert!(
-                !self.at_head.contains(&key(resource)),
+                !self.at_head.contains(&k),
                 "late copy from a resource written at the head of the frame encoder: it would read the old contents"
             );
+            self.read_this_submission.push(k);
         }
 
         pub(super) fn queue_writes<T: Hash + 'static>(&self, resource: &T) {
@@ -570,11 +581,14 @@ mod rules {
         #[cfg_attr(not(test), expect(dead_code, reason = "first caller: the frame encoder once wired"))]
         pub(super) fn frame_encoder_taken(&mut self) {
             self.at_head.append(&mut self.this_submission);
+            self.read_at_head.append(&mut self.read_this_submission);
         }
 
         pub(super) fn submitted(&mut self) {
             self.this_submission.clear();
             self.at_head.clear();
+            self.read_this_submission.clear();
+            self.read_at_head.clear();
         }
     }
 }

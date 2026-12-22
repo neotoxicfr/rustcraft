@@ -163,7 +163,7 @@ fn deliver(screen: &Multiplayer, id: u64, answer: Result<PingOutcome, StatusErro
 
 /// Anti-hang guard of the waits on the machine's sockets and threads: never the normal path of a
 /// test, which waits for its condition.
-const GUARD: Duration = Duration::from_secs(120);
+pub(super) const GUARD: Duration = Duration::from_secs(120);
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let guard = Instant::now() + GUARD;
