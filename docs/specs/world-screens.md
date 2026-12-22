@@ -72,7 +72,9 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
   any noise generator → "Default" reset (quirk: an amplified, large biomes or single biome world
   is re-created as a normal world). Generation settings that cannot be read refuse the re-creation
   with the "cannot re-create" alert, like the game: file missing, no seed, no Overworld, or any
-  dimension without its type, with an unknown generator (a mod's) or a generator without its settings.
+  dimension without its type, with an unknown generator (a mod's), a generator without its settings,
+  or a noise generator whose biome source is missing, has no type or an unknown one (only `fixed`,
+  `multi_noise`, `checkerboard` and `the_end` exist: no pack can add any).
 - Changing the type resets the setting of the chosen type to its default (flat layers, single biome
   "Plains"): a customized setting is lost when cycling through the types.
 - Enter creates the world when no component uses it (name field focus included).
