@@ -260,6 +260,8 @@ pub struct Mobs {
     pub(crate) push_slots: Vec<usize>,
     /// Kept answers of "does the player hold this food?" for the current tick (tempted animals).
     pub(crate) held_food: std::cell::RefCell<goals::HeldFoodMemo>,
+    /// Structure starts read from disk (every dimension).
+    pub(crate) starts_on_disk: structure_spawn::StartsOnDisk,
 }
 
 impl Default for Mobs {
@@ -309,6 +311,7 @@ impl Default for Mobs {
             push_contacts: Vec::new(),
             push_slots: Vec::new(),
             held_food: Default::default(),
+            starts_on_disk: Default::default(),
         }
     }
 }

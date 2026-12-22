@@ -20,10 +20,6 @@ fn approach_degrees(cur: f32, target: f32, inc: f32) -> f32 {
 }
 
 impl Server {
-    fn sea_level(&self) -> i32 {
-        if self.flat() { -63 } else { 63 }
-    }
-
     /// Attackable target (combat, line of sight).
     pub(crate) fn phantom_can_attack(&self, m: &mut Mob) -> bool {
         match m.target {
@@ -66,8 +62,9 @@ impl Server {
         let Some(tp) = m.target.and_then(|t| self.ent_pos(t)) else { return };
         let b = super::mth::block_of(tp);
         let mut a = [b[0], b[1] + 20 + m.rng.next_int_bound(20), b[2]];
-        if a[1] < self.sea_level() {
-            a[1] = self.sea_level() + 1;
+        let sea = super::surface::sea_level(self);
+        if a[1] < sea {
+            a[1] = sea + 1;
         }
         m.x.anchor = Some(a);
     }
@@ -298,7 +295,7 @@ impl Server {
         }
         let rest = self.stat_value("minecraft:custom", "minecraft:time_since_rest");
         let pp = super::mth::block_of(self.pos);
-        if pp[1] < self.sea_level() || !self.can_see_sky(pp) {
+        if pp[1] < super::surface::sea_level(self) || !self.can_see_sky(pp) {
             return;
         }
         let (eff, _) = self.local_difficulty(pp);

@@ -87,6 +87,8 @@ pub struct Dimension {
     /// Flags of the dimension type (data extracted from the game, immutable), read at first
     /// use instead of a name lookup at each call (`RUSTCRAFT_OPT_SIMLIGHTMISC`).
     pub(crate) kind: std::sync::OnceLock<DimKind>,
+    /// Sea level of its generator, read at first use (`mobs::surface::sea_level`).
+    pub(crate) sea_level: std::sync::OnceLock<i32>,
     /// Region files kept open for reading between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`),
     /// shared by the clones; closed with the last clone or by [`Dimension::close_region_files`].
     pub(crate) region_files: std::sync::Arc<SharedRegions>,
@@ -141,6 +143,7 @@ impl Dimension {
             dir: dimension_dir(world, name),
             height,
             kind: std::sync::OnceLock::new(),
+            sea_level: std::sync::OnceLock::new(),
             region_files: Default::default(),
             overworld: name == crate::dims::OVERWORLD,
         }
@@ -161,6 +164,7 @@ impl Dimension {
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.to_owned();
         self.overworld = name == crate::dims::OVERWORLD;
+        self.sea_level = std::sync::OnceLock::new();
     }
 
     /// Closes the region files kept for reading (world closed: its folder may be deleted, renamed

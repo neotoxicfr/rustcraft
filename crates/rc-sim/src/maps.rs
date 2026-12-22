@@ -876,7 +876,7 @@ impl Server {
         let Some(m) = self.maps.maps.get(&id) else { return };
         let scale = 1i32 << m.scale;
         let (sx, sz) = (m.cx / scale - 64, m.cz / scale - 64);
-        let sea = self.map_sea_level();
+        let sea = crate::mobs::surface::sea_level(self);
         let biomes = self.regs.entries("minecraft:worldgen/biome").to_vec();
         let watery_tag: Vec<String> = self.biome_tag_members("minecraft:water_on_map_outlines");
         let points: Vec<[i32; 3]> =
@@ -931,10 +931,6 @@ impl Server {
         }
     }
 
-    /// Sea level of the dimension (generator settings; 63 by default).
-    fn map_sea_level(&self) -> i32 {
-        63
-    }
 
     fn biome_tag_members(&self, tag: &str) -> Vec<String> {
         let names = self.regs.entries("minecraft:worldgen/biome");
