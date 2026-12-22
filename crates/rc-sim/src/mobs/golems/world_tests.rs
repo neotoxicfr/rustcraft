@@ -17,10 +17,8 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if name_at(&p, [216, -60, 216]) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    // Only a missing world or missing data skips a test: a floor that did not take fails it.
+    assert_eq!(name_at(&p, [216, -60, 216]), "minecraft:stone", "floor at 216 -60 216: zone 200..231 missing");
     p.s.game_mode = 0;
     // The whole simulated zone (mobs within `view − 2` chunks of the player).
     p.s.view = 8;
@@ -242,9 +240,10 @@ fn sort_one_trip(p: &mut Probe, cobblestone_there: i32) -> SortTrip {
     sorted
 }
 
-/// Demo world (`RUSTCRAFT_F06_PREP=<folder>`, `RUSTCRAFT_F06_SCENE=static|live`): player at
-/// (210.5, −59, 210.5) facing east; iron and snow golems, four copper golems (intact to
-/// oxidized), an iron golem built from blocks; `static`: no AI.
+/// Demo world (`RUSTCRAFT_F06_PREP=<folder>`, not existing yet and on the volume of the temporary
+/// folder; `RUSTCRAFT_F06_SCENE=static|live`): player at (210.5, −59, 210.5) facing east; iron
+/// and snow golems, four copper golems (intact to oxidized), an iron golem built from blocks;
+/// `static`: no AI.
 #[test]
 #[ignore]
 fn prep_golems_world() {
@@ -253,6 +252,10 @@ fn prep_golems_world() {
     else {
         return;
     };
+    // Never replaced: the final rename may fail (another volume), and an earlier export would be
+    // lost for nothing.
+    let dest = std::path::PathBuf::from(dest);
+    assert!(!dest.exists(), "{} exists already: remove it or name another folder", dest.display());
     let live = std::env::var("RUSTCRAFT_F06_SCENE").is_ok_and(|s| s == "live");
     let dir = super::super::tests::prep(
         &world,
@@ -305,8 +308,6 @@ fn prep_golems_world() {
             std::fs::write(&path, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).unwrap();
         }
     }
-    let dest = std::path::PathBuf::from(dest);
-    let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&dir, &dest).unwrap();
     eprintln!("F06 world prepared: {}", dest.display());
 }
