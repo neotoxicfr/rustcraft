@@ -1754,7 +1754,7 @@ Brain reminder: CORE activity always active; a single "main" activity chosen eve
 - Transport:
   - Empty hand → looks for a non-empty copper chest (tag `copper_chests`); full hand → looks for an empty chest or trapped chest or one already containing the same item. Search within 32 horizontal / 8 vertical (by chunks), the nearest not visited and not unreachable.
   - Queue if another golem interacts with the target within ≤ 3 blocks; interaction when its box touches the target's shape enlarged by 0.5 (1.0 if end of path); continues as long as ≤ 2. Interaction duration 60 ticks (chest opening at 1 tick, sound at 9).
-  - Take: up to 16 items from a stack; deposit: fills identical stacks (same components) then empty slots; stays in hand if full.
+  - Take: up to 16 items from a stack; deposit: slots in order, an identical stack (same components) with room takes what it can, the first empty slot takes the whole rest, even before a later identical stack; stays in hand if full.
   - Visited position memorised; when a valid target is found, visit memories cleared; if no target: timer 140 ticks.
 - Particularities:
   - Oxidation: states unaffected → exposed → weathered → oxidized; next stage at U[504000, 552000] game ticks; waxed (honeycomb, marker −2) no longer oxidises; axe: removes the wax, otherwise goes back one stage; lightning: goes back one stage (once per lightning bolt).
