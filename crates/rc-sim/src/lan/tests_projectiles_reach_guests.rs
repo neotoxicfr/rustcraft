@@ -257,6 +257,41 @@ fn a_host_arrow_kill_is_credited_once() {
     assert_eq!(t.s.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "player kills of the host");
 }
 
+/// A snowball of the host hits the guest: a player refuses a hit of nothing, as in the game: it
+/// keeps the mob that hurt it as its last attacker, is not pushed and gets no invulnerability
+/// window. Fails on the code before (the snowball counted as a hit: a death of the guest by
+/// something else within 100 ticks was the kill of the host).
+#[test]
+fn a_host_snowball_is_no_hit_for_the_guest() {
+    let (mut t, _g) = host_and_guest("host-snowball-guest", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+    let by_mob = Some((crate::mobs::mob::Ent::Mob(-1), c.player_ticks));
+    c.player_hurt_by = by_mob;
+    let vel = c.player_vel;
+    let (host, id) = (t.s.uuid, t.s.proj_new_id());
+    let mut ball = Proj::new(PKind::Snowball, id, [-2.0, f64::from(FLOOR) + 2.0, 0.5], stack("minecraft:snowball"));
+    ball.owner = Some(host);
+    ball.vel = [2.0, 0.0, 0.0];
+    ball.left_owner = true;
+    t.s.proj_add(ball);
+    let mut last = [0.0; 3];
+    let gone = ticks_until(&mut t, 10, |t| match t.s.proj.list.iter().find(|p| p.id == id && !p.removed) {
+        Some(p) => {
+            last = p.pos;
+            false
+        }
+        None => true,
+    });
+    // Two blocks a tick: last seen in the air just short of the guest, it broke on the guest.
+    let reached = last[0] > 1.5 && last[0] < 3.2 && last[1] > f64::from(FLOOR) + 1.5;
+    assert!(gone && reached, "the snowball did not break on the guest (last seen at {last:?})");
+    let c = guest(&t);
+    assert_eq!(c.player_hurt_by_player, None, "the thrower is the last attacker of the guest");
+    assert_eq!(c.player_hurt_by, by_mob, "the guest forgot the mob that hurt it");
+    assert_eq!(c.vit.cooldown, 0, "the snowball opened an invulnerability window");
+    assert_eq!([c.player_vel[0], c.player_vel[2]], [vel[0], vel[2]], "the snowball pushed the guest");
+}
+
 /// A pearl in flight of `owner` above the floor.
 fn pearl_in_flight(t: &mut T, owner: u128, x: f64) {
     let id = t.s.proj_new_id();

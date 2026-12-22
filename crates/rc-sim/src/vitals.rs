@@ -651,9 +651,10 @@ impl Server {
                 3 => d * 1.5,
                 _ => d,
             };
-            if d == 0.0 {
-                return false;
-            }
+        }
+        // Exactly zero (snowball, egg, pearl, peaceful difficulty) is no hit for a player.
+        if d == 0.0 {
+            return false;
         }
         // A negative amount (instant damage of level 31: 6 << 30 wraps around) is brought back to
         // zero, like the game: a hit of nothing, never a gift to the absorption reserve.
