@@ -312,7 +312,7 @@ impl Generator {
             _ => None,
         };
         if let Some(o) = legacy_offset {
-            let stack = params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o)));
+            let stack = params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o)))?;
             self.program.noises.push(stack);
             return Ok((self.program.noises.len() - 1) as u32);
         }
@@ -343,7 +343,7 @@ impl Generator {
         let defs = self.defs.clone();
         let params = defs.noises.get(id).ok_or_else(|| Error::Missing(format!("noise {id}")))?;
         let stack = match legacy_offset {
-            Some(o) => params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o))),
+            Some(o) => params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o)))?,
             None => params.create(&mut self.positional.from_hash_of(id)),
         };
         self.program.noises.push(stack);
