@@ -292,13 +292,12 @@ fn listed_players(players: &PlayerList, only: Option<&[String]>) -> Vec<PlayerIt
     v.into_iter().map(|(uuid, name)| PlayerItem { uuid, name }).collect()
 }
 
-/// Teams with at least one known member excluding spectators (order of the team names).
+/// Teams with at least one known member excluding spectators (order of the scoreboard's table).
 fn team_items(players: &PlayerList, scores: &Scoreboard) -> Vec<TeamItem> {
-    let mut names: Vec<&String> = scores.teams.keys().collect();
-    names.sort();
     let mut rng = rc_audio::JavaRandom::from_entropy();
-    names
-        .into_iter()
+    scores
+        .team_order
+        .iter_stream()
         .filter_map(|team| {
             let members: Vec<String> =
                 scores.members.iter().filter(|(_, t)| *t == team).map(|(h, _)| h.clone()).collect();
@@ -379,9 +378,11 @@ impl SpectatorUi {
                 };
                 *m = Menu::new(category);
             }
-            // Members of the team in UUID order, like the player category.
+            // Members of the team in UUID order, like the player category; those who became
+            // spectators since the menu was opened are left out.
             Item::Team(t) => {
                 let mut players = t.players;
+                players.retain(|p| !self.spectators.contains(&p.uuid));
                 players.sort_by_key(|p| uuid_key(p.uuid));
                 *m = Menu::new(Category::Players(players));
             }
@@ -663,6 +664,10 @@ pub fn face_of(img: &rc_assets::texture::Image) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[path = "tests_ecarts_m36_spectator.rs"]
+mod tests_ecarts_m36_spectator;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -854,6 +859,7 @@ mod tests {
                 color,
                 options: 0,
             };
+            scores.team_order.insert("team");
             scores.teams.insert("team".into(), crate::scoreboard::Team { params });
             scores.members.insert("Member".into(), "team".into());
             let teams = team_items(&players, &scores);

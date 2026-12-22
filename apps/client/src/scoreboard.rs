@@ -56,6 +56,8 @@ pub struct Scoreboard {
     /// 19 slots: 0 list, 1 sidebar, 2 below name, 3 + color.
     pub slots: [Option<String>; 19],
     pub teams: HashMap<String, Team>,
+    /// Names of `teams` in the order the game lists them.
+    pub(crate) team_order: rc_sim::commands::hash_order::HashOrder,
     /// Holder → team.
     pub members: HashMap<String, String>,
     /// Changes on every modification of the teams (formatted names to redo).
@@ -261,6 +263,7 @@ impl Scoreboard {
             ScoreEvent::Team { name, mode, params, members } => {
                 self.version += 1;
                 if mode == 0 {
+                    self.team_order.insert(&name);
                     self.teams.entry(name.clone()).or_insert_with(|| Team {
                         params: TeamParams {
                             display: Some(Nbt::String(name.clone())),
@@ -294,6 +297,7 @@ impl Scoreboard {
                         }
                     }
                     1 => {
+                        self.team_order.remove(&name);
                         self.teams.remove(&name);
                         self.members.retain(|_, t| *t != name);
                     }
