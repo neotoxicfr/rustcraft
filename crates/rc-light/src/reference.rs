@@ -371,6 +371,19 @@ pub fn light_chunk(t: &LightTables, cols: Columns, height: i32, has_sky: bool) -
             for y in from..height {
                 level[g.index(x, y, z)] = 15;
             }
+            if from == height {
+                // Intended change: the open sky above the world lights the top cell of a
+                // stack none of whose cells is a source, through the cell's opacity and faces.
+                let state = g.state(x, height - 1, z).unwrap_or(0);
+                if !occluded(t, 0, state, 0) {
+                    let v = 15u8.saturating_sub(opacity(t, state));
+                    let i = g.index(x, height - 1, z);
+                    level[i] = v;
+                    if v > 1 {
+                        buckets[v as usize].push(i as u32);
+                    }
+                }
+            }
             let mut top = from;
             for (dx, dz) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let (nx, nz) = (x + dx, z + dz);

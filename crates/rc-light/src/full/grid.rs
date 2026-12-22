@@ -416,6 +416,28 @@ impl<'a> ZoneView<'a> {
                     }
                     buckets[15].push(zone.index(x, y, z) as u32 | ALL_DIRECTIONS);
                 }
+                if from == zone.top {
+                    // No cell of the stack is a source (`top` only reaches the top of the world when
+                    // the stack's top cell is non-neutral): the open sky above the world lights its
+                    // top cell, the one place where it meets the stack.
+                    self.seed_sky_from_above(zone.index(x, zone.top - 1, z), level, buckets);
+                }
+            }
+        }
+    }
+
+    /// Lights the top cell `i` of the world from the full sky above it: the level 15 minus the cell's
+    /// opacity, unless the faces close the passage; queued when it can light a neighbour.
+    fn seed_sky_from_above(&self, i: usize, level: &mut [u8], buckets: &mut [Vec<u32>; 16]) {
+        let p = self.props[i];
+        if !self.faces_open(0, p, 0) {
+            return;
+        }
+        let new_level = 15u8.saturating_sub((p & 15) as u8);
+        if new_level > level[i] {
+            level[i] = new_level;
+            if new_level > 1 {
+                buckets[usize::from(new_level)].push(i as u32 | ALL_DIRECTIONS);
             }
         }
     }
