@@ -503,7 +503,7 @@ fn bench_light_async() {
         // The server thread, then the light thread with the copy as before and with its reuse.
         for (threaded, reuse) in [(false, true), (true, false), (true, true)] {
             let tag = format!("lightasync-{name}-{}{}", u8::from(threaded), u8::from(reuse));
-            let dir = crate::tests::fresh_copy(&model, &tag);
+            let dir = crate::tests::plain_copy(&model, &tag);
             let (mut s, session) = crate::portal_tests::open_world_session(&dir, data.clone());
             crate::tests_opt::setup(&mut s);
             s.sim_dist = 6;
