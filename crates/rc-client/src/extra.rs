@@ -110,21 +110,21 @@ pub(crate) fn common(
         }
         CommonPacket::PackPush => {
             let uuid = u128::decode(r)?;
-            let url = str_owned(r, 32767)?;
+            let received = rc_proto::read_str(r, 32767)?;
             let hash = str_owned(r, 40)?;
             let required = bool::decode(r)?;
             let prompt = if bool::decode(r)? { Some(Box::new(read_text(r)?)) } else { None };
             // Invalid URL: 5 right away, nothing else; otherwise the game decides (prompt, preference).
-            if !valid_url(&url) {
-                detail(&|| format!("pack {url}: invalid URL → 5"));
+            let Some(url) = pack_url(received) else {
+                detail(&|| format!("pack {received}: invalid URL → 5"));
                 link.send(replies.pack_out, |w| {
                     uuid.encode(w);
                     write_varint(w, 5);
                 })?;
                 return Ok(Handled::Done);
-            }
+            };
             detail(&|| format!("pack {url}, required {required}"));
-            Ok(Handled::Event(Event::PackPush { id: uuid, url, hash, required, prompt }))
+            Ok(Handled::Event(Event::PackPush { id: uuid, url: url.to_owned(), hash, required, prompt }))
         }
         CommonPacket::PackPop => {
             // No reply for a requested removal.
@@ -134,33 +134,35 @@ pub(crate) fn common(
     }
 }
 
-/// Pack URL the game accepts (`protocol-supplements.md` § 9). Its parse is lenient: blanks and
-/// control characters around the text and a `url:` prefix are ignored, the scheme (`http` or
-/// `https`, any case) is the text before the first `:` met before any `/`, and only the authority
-/// (after `//`) is checked. An empty host passes: `http://` or `http://?pack.zip` then fails at
-/// the download, not with an immediate "invalid URL".
-fn valid_url(url: &str) -> bool {
+/// Pack URL to download, `None` if the game refuses it (`protocol-supplements.md` § 9). Its parse
+/// is lenient: blanks and control characters around the text and a `url:` prefix are dropped, and
+/// the download gets the URL without them. The scheme (`http` or `https`, any case) is the text
+/// before the first `:` met before any `/`, and only the authority (after `//`) is checked. An
+/// empty host or a missing `//` passes: `http://` or `http:x` then fails at the download, not with
+/// an immediate "invalid URL".
+fn pack_url(url: &str) -> Option<&str> {
     let s = url.trim_matches(|c: char| c <= ' ');
     let s = match s.get(..4) {
         Some(prefix) if prefix.eq_ignore_ascii_case("url:") => &s[4..],
         _ => s,
     };
     if s.starts_with('#') {
-        return false;
+        return None;
     }
-    let Some(colon) = s.find([':', '/']).filter(|&i| s.as_bytes()[i] == b':') else { return false };
+    let colon = s.find([':', '/']).filter(|&i| s.as_bytes()[i] == b':')?;
     let scheme = &s[..colon];
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
-        return false;
+        return None;
     }
     // Fragment, then query: never checked.
     let rest = s[colon + 1..].split('#').next().unwrap_or_default();
     let rest = rest.split('?').next().unwrap_or_default();
-    match rest.strip_prefix("//") {
+    let valid = match rest.strip_prefix("//") {
         // Four slashes start a path, with no authority.
         Some(after) if !after.starts_with("//") => valid_authority(after.split('/').next().unwrap_or_default()),
         _ => true,
-    }
+    };
+    valid.then_some(s)
 }
 
 /// Authority of a pack URL as the game checks it: no control character, backslash or DEL
@@ -508,8 +510,9 @@ mod tests {
     use super::*;
 
     /// Verdicts of the game's own parse (its Java runtime, measured), including the lenient ones:
-    /// an empty host, no `//`, a `url:` prefix or blanks around are accepted, the download then
-    /// failing on its own; only a bad scheme or a broken authority gives an immediate "invalid URL".
+    /// an empty host or no `//` is accepted, the download then failing on its own; blanks around and
+    /// a `url:` prefix are dropped from the URL to download, the rest stays as received. Only a bad
+    /// scheme or a broken authority gives an immediate "invalid URL".
     #[test]
     fn pack_urls() {
         let accepted = [
@@ -521,14 +524,11 @@ mod tests {
             "http://?pack.zip",
             "http:///p.zip",
             "http:////a b",
-            " http://x ",
-            "\0http://x\0",
             "HTTP://x",
             "http:x",
             "http:/x",
             "http://#f",
-            "url:http://x",
-            "URL:http://x",
+            "https://h/p.zip?a=1&b=2#f",
             "http://h?a b",
             "http://a b@h/",
             "http://a@b@c/",
@@ -544,7 +544,18 @@ mod tests {
             "http://\u{e9}\u{e9}/",
         ];
         for url in accepted {
-            assert!(valid_url(url), "{url:?} refused");
+            assert_eq!(pack_url(url), Some(url), "{url:?}");
+        }
+        let cleaned = [
+            ("https://h/p.zip ", "https://h/p.zip"),
+            (" http://x ", "http://x"),
+            ("\0http://x\0", "http://x"),
+            ("url:http://x", "http://x"),
+            ("URL:http://x", "http://x"),
+            ("\t url:https://h/p.zip?a#f\r\n", "https://h/p.zip?a#f"),
+        ];
+        for (url, downloaded) in cleaned {
+            assert_eq!(pack_url(url), Some(downloaded), "{url:?}");
         }
         let refused = [
             "ftp://x",
@@ -572,8 +583,27 @@ mod tests {
             "http://[1.2.3.4]/",
         ];
         for url in refused {
-            assert!(!valid_url(url), "{url:?} accepted");
+            assert_eq!(pack_url(url), None, "{url:?} accepted");
         }
+    }
+
+    /// A blank left at the end of the server's `resource-pack` setting reaches the client: the
+    /// event carries the URL without it, the HTTP client refusing the text as received.
+    #[test]
+    fn a_pack_push_carries_the_url_to_download() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let ids = crate::ids::Ids::resolve(&data).expect("packet identifiers");
+        let link = Link::new(None, ids, crate::protolog::Names::new(&data), Default::default());
+        let mut body = Vec::new();
+        7u128.encode(&mut body);
+        rc_proto::write_str(&mut body, "url:https://h/p.zip ");
+        rc_proto::write_str(&mut body, "");
+        true.encode(&mut body);
+        false.encode(&mut body);
+        let replies = CommonReplies { cookie_response: -1, pack_out: -1 };
+        let handled = common(&link, &replies, CommonPacket::PackPush, 0, &mut Reader::new(&body)).expect("pack push");
+        let Handled::Event(Event::PackPush { id, url, required, .. }) = handled else { panic!("no pack push event") };
+        assert_eq!((id, url.as_str(), required), (7, "https://h/p.zip", true));
     }
 
     /// Server links are checked strictly, unlike pack URLs: verdicts of the game's own check,
