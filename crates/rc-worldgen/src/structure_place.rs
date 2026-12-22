@@ -483,6 +483,7 @@ fn process(
     pt: Option<&ProcTables>,
 ) -> Vec<BInfo> {
     let whole = s.procs.iter().any(|p| matches!(p, Proc::Capped { .. }));
+    // Template position of each block of `out`: read by `Capped` only.
     let mut originals: Vec<[i32; 3]> = Vec::new();
     let mut out: Vec<BInfo> = Vec::new();
     let mut visit = |tb: &crate::template::TBlock| {
@@ -501,7 +502,9 @@ fn process(
         }
         if let Some(c) = cur {
             out.push(c);
-            originals.push(tb.pos);
+            if whole {
+                originals.push(tb.pos);
+            }
         }
     };
     match &s.bbox {
