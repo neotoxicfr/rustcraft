@@ -23,7 +23,7 @@ pub(super) fn prep(
 }
 
 /// `prep` on the world folder `dir` itself.
-fn prep_in(dir: &std::path::Path, game_type: i32, difficulty: &str, items: &[(&str, i32)]) {
+pub(super) fn prep_in(dir: &std::path::Path, game_type: i32, difficulty: &str, items: &[(&str, i32)]) {
     let lp = dir.join("level.dat");
     let mut root = crate::nbtio::read_dat(&lp).unwrap();
     if let Some(d) = crate::nbtio::get_mut(&mut root, "Data") {
@@ -98,6 +98,17 @@ pub(super) fn replace_world(dir: &std::path::Path, staged: &std::path::Path) -> 
     std::fs::remove_dir_all(&aside)
 }
 
+/// Copy of the world folder `dir` made next to it (`<dir>.prep`), to prepare and hand to
+/// `replace_world`; erased at the end of the test if anything fails before. A folder already at
+/// that name is never touched: refused.
+pub(super) fn staged_copy(dir: &std::path::Path) -> std::path::PathBuf {
+    let staged = sibling(dir, ".prep");
+    assert!(!staged.exists(), "{} already exists: move it away first", staged.display());
+    let staged = rc_testdata::scratch(staged);
+    crate::tests::copy_dir(dir, &staged);
+    staged
+}
+
 /// Preparation of a demonstration world (`RUSTCRAFT_S4_PREP=<world folder>`,
 /// `RUSTCRAFT_S4_SCENARIO=eggs|fight`): eggs in the hotbar, mode and difficulty. The world is
 /// prepared in a copy next to it (`<dir>.prep`, erased if anything fails), then takes its place.
@@ -108,10 +119,7 @@ fn prep_mobs_world() {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
-    let staged = sibling(&dir, ".prep");
-    assert!(!staged.exists(), "{} already exists: move it away first", staged.display());
-    let staged = rc_testdata::scratch(staged);
-    crate::tests::copy_dir(&dir, &staged);
+    let staged = staged_copy(&dir);
     let (mode, items): (i32, Vec<(&str, i32)>) = match sc.as_str() {
         "mine" => (0, vec![("iron_pickaxe", 1), ("stone", 16)]),
         // F03: cubes placed in front of the player (screenshots).
