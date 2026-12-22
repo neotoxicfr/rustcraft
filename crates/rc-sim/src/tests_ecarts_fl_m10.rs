@@ -7,6 +7,8 @@ use std::time::Duration;
 use rc_proto::nbt::Nbt;
 
 use super::{BuiltGenerator, ThreadGenerator, force};
+use crate::dims::{NETHER, PortalTickets};
+use crate::other_dimension_send_tests::{new_world, open_world, run};
 
 /// F3 open on reaching a dimension whose generation thread still builds its generator: the tick
 /// goes on, the lines before stay on screen, and the ones asked for come once it is built.
@@ -90,4 +92,57 @@ fn rewritten_data_files_hold_what_the_game_writes_only() {
     assert_eq!(fields(Some(&root)), ["DataVersion", "data"]);
     assert_eq!(fields(root.get("data")), ["include_sequence_id", "include_world_seed", "salt", "sequences"]);
     assert_eq!(root.get("data").and_then(|d| crate::nbtio::int(d, "salt")), Some(3));
+}
+
+/// A portal ticket is saved with its world, like the game's: reopened, the world it holds is open
+/// with its chunks around, the ticket goes on with the time it had left, and once over it leaves
+/// the file, the forced chunk beside it staying. Before: never saved, and one found in the file
+/// (left by the game) stayed there for good.
+#[test]
+fn portal_tickets_go_on_after_reopening() {
+    const AT: (i32, i32) = (50, -1);
+    let (mut p, dir) = new_world("saved-portal-ticket");
+    run(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
+    p.s.place_portal_ticket(NETHER, [808.5, 64.0, -7.5]);
+    for _ in 0..5 {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+    let held =
+        |p: &mut crate::blocks::probe::Probe| p.s.in_world(NETHER, |s| s.portal_tickets.to_save().collect::<Vec<_>>());
+    let left = held(&mut p);
+    assert!(matches!(left[..], [(AT, 1..=300)]), "setup: {left:?}");
+    p.s.save(true);
+    let nether = crate::world::dimension_dir(&p.s.world, NETHER);
+    let file = nether.join("data").join("minecraft").join("chunk_tickets.dat");
+    let saved = |kind: &str| -> Vec<Nbt> {
+        let root = crate::nbtio::read_dat(&file).expect("chunk_tickets.dat");
+        let tickets = crate::nbtio::list(root.get("data").and_then(|d| d.get("tickets"))).to_vec();
+        tickets.into_iter().filter(|t| t.get("type").and_then(Nbt::as_str) == Some(kind)).collect()
+    };
+    let portal = saved("minecraft:portal");
+    assert_eq!(portal.len(), 1, "saved tickets");
+    assert_eq!(fields(Some(&portal[0])), ["chunk_pos", "level", "ticks_left", "type"]);
+    assert_eq!(portal[0].get("level"), Some(&Nbt::Int(30)));
+    assert_eq!(portal[0].get("ticks_left"), Some(&Nbt::Long(i64::from(left[0].1))));
+    drop(p);
+
+    let mut p = open_world(&dir);
+    assert!(p.s.dims.parked.iter().any(|w| w.dim.name == NETHER), "the world of the ticket stays closed");
+    assert_eq!(held(&mut p), left, "tickets read back");
+    let around: Vec<(i32, i32)> = (-3..=3).flat_map(|x| (-3..=3).map(move |z| (AT.0 + x, AT.1 + z))).collect();
+    p.s.in_world(NETHER, |s| {
+        s.load_now(&around);
+        assert!(s.chunk_entity_ticking(AT, &[]), "the ticket read back keeps nothing alive");
+        // The end of the ticket: nothing left to generate around it, one tick to go.
+        s.portal_tickets = PortalTickets::from_saved(vec![(AT, 1)]);
+    });
+    for _ in 0..10 {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+    assert_eq!(held(&mut p), [], "the ticket never ends");
+    p.s.save(true);
+    assert_eq!(saved("minecraft:portal"), [], "an ended ticket stays in the file");
+    assert_eq!(saved("minecraft:forced").len(), 1, "the forced chunk left the file");
 }
