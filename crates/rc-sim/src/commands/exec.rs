@@ -1249,9 +1249,11 @@ impl Server {
             }
         }
         if ret {
-            // No function returned a result: the caller returns a failure.
+            // No function returned a result: only the caller returns a failure, the source's own
+            // `store` gets nothing.
             self.cmd.returned = Some((false, 0));
-            return Err(Fail(rc_text::Component::text("")));
+            self.cmd.flow.no_callback = true;
+            return Ok(0);
         }
         match got {
             Some((true, v)) => Ok(v),
@@ -1529,8 +1531,8 @@ mod dimension_and_return_tests {
         assert_eq!(p.s.perform(src, at), (true, 1), "marker not at the scaled position");
     }
 
-    /// Flat world with pack `rr`: two functions give their frame up with `return run`, then stop
-    /// on an error (a tag holding no function, an unknown dimension) before `return 7`.
+    /// Flat world with pack `rr`: functions that give their frame up with `return run`, then stop
+    /// on an error (a tag holding no function, an unknown dimension) or call one another.
     fn world_with_pack(tag: &str) -> Probe {
         let data = Arc::new(rc_testdata::version_data().expect("return run tests: 26.3 data cache missing"));
         assert!(crate::registries::client_jar(&data).is_some(), "return run tests: 26.3 client jar missing");
@@ -1558,10 +1560,12 @@ mod dimension_and_return_tests {
         write("data/rr/function/sources.mcfunction", "return run execute as @e[tag=rr] run function rr:each\nreturn 7\n");
         write("data/rr/function/each.mcfunction", "function rr:count\nreturn run function #rr:empty\n");
         write("data/rr/function/loop.mcfunction", "return run function rr:loop\n");
+        write("data/rr/function/plain.mcfunction", "return run function rr:count\nreturn 7\n");
+        write("data/rr/function/fail.mcfunction", "return fail\n");
         let mut p = Probe::open(&dir, data);
         p.s.loaded = true;
         p.s.teleport = None;
-        for f in ["notag", "badstep", "count", "chain", "tagged", "iftag", "sources", "each", "loop"] {
+        for f in ["notag", "badstep", "count", "chain", "tagged", "iftag", "sources", "each", "loop", "plain", "fail"] {
             assert!(p.s.cmd.functions.contains_key(&format!("rr:{f}")), "{f} not loaded: {:?}", p.s.cmd.functions.keys());
         }
         cmd(&mut p, "scoreboard objectives add rr dummy");
@@ -1620,6 +1624,27 @@ mod dimension_and_return_tests {
             assert_eq!(p.s.cmd.scores.get("#s", "rr"), Some(want), "{called}");
         }
         assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(0), "the function after the one given up ran");
+    }
+
+    /// `return run function` on a function without `return`: only the calling function fails (its
+    /// next line does not run, its caller stores 0). The store of the source that called gets
+    /// nothing; it does when the function returns a failure itself. Before: 0 in both cases.
+    #[test]
+    fn a_store_before_return_run_is_left_alone_when_the_function_returns_nothing() {
+        let mut p = world_with_pack("no-return");
+        for (called, want) in [("rr:count", 5), ("rr:fail", 0)] {
+            for chain in
+                ["execute store result score #s rr run return run", "return run execute store result score #s rr run"]
+            {
+                cmd(&mut p, "scoreboard players set #s rr 5");
+                let src = p.s.server_source();
+                let done = p.s.perform(src, &format!("{chain} function {called}"));
+                assert_eq!(done, (false, 0), "{chain} function {called}: result");
+                assert_eq!(p.s.cmd.scores.get("#s", "rr"), Some(want), "{chain} function {called}: stored");
+            }
+        }
+        assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(2), "the function called did not run");
+        assert_eq!(stored(&mut p, "function rr:plain"), Some(0), "the calling function returns a failure");
     }
 
     /// `execute if|unless function` on a function given up keeps the source for neither, and the
