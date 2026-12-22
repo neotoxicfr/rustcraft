@@ -29,6 +29,10 @@ pub fn need<T>(v: Option<T>, what: &str) -> Option<T> {
 /// if the test fails (a failed assertion skips the erasing at the end of the test: these folders,
 /// worlds often, piled up by the hundreds in the temporary folder). Each test runs on its own
 /// thread, whose locals (server, open files) are gone by then.
+///
+/// The folder belongs to this process: a name that does not end with the process id gets it, two
+/// runs of the same test at once would otherwise erase each other's files. Use the returned path.
+/// Panics if older content cannot be erased, the test would read it as its own.
 pub fn scratch(dir: PathBuf) -> PathBuf {
     use std::cell::RefCell;
     struct Folders(Vec<PathBuf>);
@@ -42,7 +46,14 @@ pub fn scratch(dir: PathBuf) -> PathBuf {
     thread_local! {
         static FOLDERS: RefCell<Folders> = const { RefCell::new(Folders(Vec::new())) };
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    let pid = format!("-{}", std::process::id());
+    let name = dir.file_name().expect("scratch folder name").to_string_lossy();
+    let dir = if name.ends_with(&pid) { dir } else { dir.with_file_name(format!("{name}{pid}")) };
+    if let Err(e) = std::fs::remove_dir_all(&dir)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        panic!("scratch folder {} not emptied: {e}", dir.display());
+    }
     FOLDERS.with(|f| f.borrow_mut().0.push(dir.clone()));
     dir
 }
@@ -101,4 +112,42 @@ pub fn play_packets(cap: &[u8], data: &VersionData, name: &str) -> Vec<Vec<u8>> 
             (read_varint(&mut rd).ok()? == id).then(|| rd.rest().to_vec())
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = scratch(std::env::temp_dir().join(format!("rc-testdata-{name}")));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn panic_message(f: impl FnOnce() + std::panic::UnwindSafe) -> String {
+        *std::panic::catch_unwind(f).expect_err("panic expected").downcast::<String>().expect("message")
+    }
+
+    /// Two runs of a test naming a fixed folder: the second must not erase the files of the first.
+    #[test]
+    fn scratch_folder_belongs_to_the_process() {
+        let shared = folder("shared").join("packs");
+        std::fs::create_dir_all(&shared).unwrap();
+        let other_run = shared.join("pack.mcmeta");
+        std::fs::write(&other_run, b"{}").unwrap();
+        let mine = scratch(shared);
+        assert!(other_run.is_file(), "files of the other run erased");
+        std::fs::create_dir_all(mine.join("old")).unwrap();
+        assert_eq!(scratch(mine.clone()), mine, "a name with the process id is kept");
+        assert!(!mine.exists(), "emptied");
+    }
+
+    /// What cannot be erased (here a file where the folder goes) is reported, never handed back.
+    #[test]
+    fn scratch_reports_a_folder_it_cannot_empty() {
+        let busy = folder("busy").join(format!("world-{}", std::process::id()));
+        std::fs::write(&busy, b"old").unwrap();
+        let message = panic_message(|| drop(scratch(busy.clone())));
+        assert!(message.contains(&busy.display().to_string()), "{message}");
+    }
 }
