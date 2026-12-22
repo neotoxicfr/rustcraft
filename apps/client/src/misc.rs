@@ -9,14 +9,17 @@ use std::time::{Duration, Instant};
 use rc_client::misc::{Misc as Packet, MinecartStep};
 use rc_mesh::wire::Sections;
 use rc_proto_v777::entity::Meta;
+use rc_text::StyledChar;
 
 use crate::App;
 use crate::entities::{Entities, Entity, Kind, rot_lerp};
+use crate::kept_text::Kept;
 use crate::post_fx::Effect;
 use crate::servers::{IconUpdate, ServerList};
 
 /// Flying copy of a picked-up entity (§ 2.3).
 struct Pickup {
+    /// Drawn like its entity; its position is the one of the last frame drawn.
     copy: Entity,
     from: [f64; 3],
     collector: i32,
@@ -66,6 +69,7 @@ pub struct Misc {
     carts: HashMap<i32, Cart>,
     /// "Low disk space" notification: last (re)launch.
     disk_toast: Option<Instant>,
+    disk_toast_text: Kept<ToastText>,
     pub subtitles: crate::subtitles::Subtitles,
     /// Server list entry of the current connection: (name, address).
     pub server: Option<(String, String)>,
@@ -73,6 +77,26 @@ pub struct Misc {
     /// reconfiguration, reset to false on every new connection, transfer included (the game
     /// restarts from the connection cookie at false).
     pub unsecure_seen: bool,
+}
+
+/// Lines of the "low disk space" notification, wrapped at 200.
+struct ToastText {
+    titles: Vec<Vec<StyledChar>>,
+    lines: Vec<Vec<StyledChar>>,
+    widest: i32,
+}
+
+impl ToastText {
+    fn new(gui: &crate::gui::Gui) -> ToastText {
+        let wrapped = |key: &str| {
+            let c = rc_text::Component::translate(key, vec![]);
+            rc_text::wrap(gui, &rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang)), 200.0)
+        };
+        let titles = wrapped("chunk.toast.lowDiskSpace");
+        let lines = wrapped("chunk.toast.lowDiskSpace.description");
+        let widest = titles.iter().chain(&lines).map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
+        ToastText { titles, lines, widest }
+    }
 }
 
 /// Icons received in game, on their way to `servers.dat`: the last one of each server list entry
@@ -202,34 +226,28 @@ impl Misc {
         }
     }
 
-    /// Screen effects (§ 6.2): server list, then active entity effect. `camera`: observed
-    /// entity (other than the player), `kind`: its kind, `detached`: 3rd-person view.
-    pub fn effects(&mut self, camera: Option<i32>, kind: Option<&str>, detached: bool) -> Vec<Effect> {
+    /// Screen effects (§ 6.2) written over `out`: server list, then active entity effect. `camera`:
+    /// observed entity (other than the player), `kind`: its kind, `detached`: 3rd-person view.
+    pub fn effects(&mut self, camera: Option<i32>, kind: Option<&str>, detached: bool, out: &mut Vec<Effect>) {
         if self.camera_seen != Some((camera, detached)) {
             self.camera_seen = Some((camera, detached));
             self.entity_effect = if detached { None } else { kind.and_then(Effect::for_camera) };
             self.effect_on = true;
         }
-        let mut out: Vec<Effect> = self.server_effects.iter().filter_map(|id| Effect::from_id(id)).collect();
-        if let Some(e) = self.entity_effect.filter(|_| self.effect_on) {
-            out.push(e);
-        }
-        out
+        out.clear();
+        out.extend(self.server_effects.iter().filter_map(|id| Effect::from_id(id)));
+        out.extend(self.entity_effect.filter(|_| self.effect_on));
     }
 
-    /// Flying copies of the frame, at their interpolated position.
-    pub fn pickup_copies(&self, pt: f32) -> Vec<Entity> {
-        self.pickups
-            .iter()
-            .map(|p| {
-                let t = ((f64::from(p.age) + f64::from(pt)) / f64::from(pickup_life())).powi(2);
-                let target = lerp3(f64::from(pt), p.target_o, p.target);
-                let pos = lerp3(t, p.from, target);
-                let mut e = p.copy.clone();
-                (e.pos, e.pos_o) = (pos, pos);
-                e
-            })
-            .collect()
+    /// Flying copies of the frame, moved to their interpolated position.
+    pub fn pickup_copies(&mut self, pt: f32) -> impl Iterator<Item = &Entity> {
+        for p in &mut self.pickups {
+            let t = ((f64::from(p.age) + f64::from(pt)) / f64::from(pickup_life())).powi(2);
+            let target = lerp3(f64::from(pt), p.target_o, p.target);
+            let pos = lerp3(t, p.from, target);
+            (p.copy.pos, p.copy.pos_o) = (pos, pos);
+        }
+        self.pickups.iter().map(|p| &p.copy)
     }
 
     /// Mesh accepted for `column`, launched at `version` of the column with the sections `remeshed`
@@ -254,25 +272,17 @@ impl Misc {
             return;
         }
         gui.next_layer();
-        let flat = |key: &str, gui: &crate::gui::Gui| {
-            let c = rc_text::Component::translate(key, vec![]);
-            rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang))
-        };
-        let title = flat("chunk.toast.lowDiskSpace", gui);
-        let message = flat("chunk.toast.lowDiskSpace.description", gui);
-        let titles = rc_text::wrap(gui, &title, 200.0);
-        let lines = rc_text::wrap(gui, &message, 200.0);
-        let widest = titles.iter().chain(&lines).map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
-        let w = (widest.max(160) + 30) as f32;
+        let ToastText { titles, lines, widest } = self.disk_toast_text.get(gui, true, ToastText::new);
+        let w = ((*widest).max(160) + 30) as f32;
         let h = (20 + 12 * (titles.len().max(1) as i32 - 1) + 12 * lines.len().max(1) as i32) as f32;
         let x = gui.width.floor() - w;
         gui.sprite("toast/system", x, 0.0, w, h, 0xffff_ffff);
         let mut y = if lines.is_empty() { 12.0 } else { 7.0 };
-        for t in &titles {
+        for t in titles {
             gui.text(queue, t, x + 18.0, y, 0xffff_ff00, false, 0);
             y += 12.0;
         }
-        for l in &lines {
+        for l in lines {
             gui.text(queue, l, x + 18.0, y, 0xffff_ffff, false, 0);
             y += 12.0;
         }
@@ -464,8 +474,8 @@ fn eye_light(e: &Entity, pt: f32, table: &[[f32; 4]], light: &dyn Fn(i32, i32, i
     (crate::entity_render::block_light(e, b), s)
 }
 
-/// Vertices of the leash ropes of the frame (visible held entities: their box, that of the holder or
-/// their union in the field of view — the union contains both).
+/// Vertices of the leash ropes of the frame, added to `out` (visible held entities: their box, that of
+/// the holder or their union in the field of view — the union contains both).
 #[allow(clippy::too_many_arguments)]
 pub fn leash_vertices(
     d: &Misc,
@@ -475,8 +485,8 @@ pub fn leash_vertices(
     cam: [f64; 3],
     light: &dyn Fn(i32, i32, i32) -> (u8, u8),
     visible: &crate::render::FrameVisibility,
-) -> Vec<crate::leash::Vertex> {
-    let mut out = Vec::new();
+    out: &mut Vec<crate::leash::Vertex>,
+) {
     for (&held, &holder) in &d.leashes {
         let (Some(e), Some(h)) = (ents.map.get(&held), entity(ents, holder)) else { continue };
         let (p, q) = (e.render_pos(ctx.pt), h.render_pos(ctx.pt));
@@ -504,10 +514,9 @@ pub fn leash_vertices(
         }
         let lights = [eye_light(e, ctx.pt, ctx.table, light), eye_light(h, ctx.pt, ctx.table, light)];
         for rope in crate::leash::ropes(e, h, holder, ctx) {
-            crate::leash::geometry(&rope, lights, origin, &mut out);
+            crate::leash::geometry(&rope, lights, origin, out);
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -584,6 +593,45 @@ mod tests {
         assert_eq!(d.transient.len(), 1, "another column");
         d.column_meshed(column, 10, only(4), -64);
         assert!(d.transient.is_empty(), "the mesh holds the block");
+    }
+
+    /// Flying copies: the position of the frame without copying the entity again (the same `Entity`
+    /// is handed out on every frame).
+    #[test]
+    fn pickup_copies_move_without_being_cloned() {
+        let copy = crate::debug_render::tests::test_entity("item");
+        let (from, target_o, target) = ([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [4.5, 5.5, 6.5]);
+        let pickup = Pickup { copy, from, collector: 7, target, target_o, age: 1 };
+        let mut d = Misc { pickups: vec![pickup], ..Misc::default() };
+        let mut places = Vec::new();
+        for pt in [0.25f32, 0.75] {
+            let t = ((1.0 + f64::from(pt)) / f64::from(pickup_life())).powi(2);
+            let want = lerp3(t, from, lerp3(f64::from(pt), target_o, target));
+            for e in d.pickup_copies(pt) {
+                assert_eq!((e.pos, e.render_pos(pt)), (want, want));
+                places.push((std::ptr::from_ref(e), e.kind.as_ptr()));
+            }
+        }
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[0], places[1]);
+    }
+
+    /// Screen effects: server list in its order then the observed entity's, in the list handed in,
+    /// whose storage is kept from one frame to the next.
+    #[test]
+    fn effects_fill_the_same_list_every_frame() {
+        let server = ["minecraft:spider", "unknown:effect", "invert"].map(str::to_owned).to_vec();
+        let mut d = Misc { server_effects: server, ..Misc::default() };
+        let mut out = Vec::new();
+        d.effects(Some(3), Some("creeper"), false, &mut out);
+        let want = [Effect::Spider, Effect::Invert, Effect::Creeper];
+        assert_eq!(out, want);
+        let storage = out.as_ptr();
+        d.effects(Some(3), Some("creeper"), false, &mut out);
+        assert_eq!((out.as_slice(), out.as_ptr()), (&want[..], storage));
+        d.toggle_effect();
+        d.effects(Some(3), Some("creeper"), false, &mut out);
+        assert_eq!(out, want[..2]);
     }
 
     /// Each end of a rope takes the block light its entity is drawn with: the kinds that light
