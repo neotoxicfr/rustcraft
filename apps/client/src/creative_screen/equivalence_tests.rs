@@ -172,7 +172,7 @@ const QUERIES: [&str; 50] = [
 /// A screen on the game's lists, the search tab selected and its index built.
 fn search_screen(world: &TooltipWorld, rec: &Received, opts: CreativeOpts) -> CreativeScreen {
     let mut screen = CreativeScreen::with_opts(opts);
-    screen.update_lists(&world.data, rec, params(true), &[]);
+    screen.update_lists(&world.data, rec, params(true), &[], None);
     let search = world.data.creative.tabs.iter().position(|t| t.kind == CreativeKind::Search).expect("search tab");
     screen.select(&world.data, search, &[]);
     screen.ensure_index(&world.english, &world.items(), &world.enchantments, rec);
@@ -290,6 +290,67 @@ fn search_finds_the_same_stacks_on_every_path() {
     }
 }
 
+/// Lists rebuilt under a typed search (the operator items come in while the search tab is open): the
+/// grid shows what the query finds in the new lists, not the whole of them, from the same row.
+#[test]
+fn a_rebuild_keeps_the_typed_search_and_the_row() {
+    let world = TooltipWorld::new();
+    let rec = received(&world);
+    let names = SearchNames { lang: &world.english, items: world.items(), enchantments: &world.enchantments };
+    let search = world.data.creative.tabs.iter().position(|t| t.kind == CreativeKind::Search).expect("search tab");
+    let ways = each_switch_alone().into_iter().chain([("old", CreativeOpts::OLD), ("all", CreativeOpts::NEW)]);
+    for (label, opts) in ways {
+        for query in ["", "stone", "#minecraft:"] {
+            let mut screen = CreativeScreen::with_opts(opts);
+            screen.update_lists(&world.data, &rec, params(false), &[], None);
+            screen.select(&world.data, search, &[]);
+            screen.ensure_index(names.lang, &names.items, names.enchantments, &rec);
+            screen.search.text = query.chars().collect();
+            screen.search_changed(&world.data);
+            let row = screen.rows_over() * 3 / 5;
+            assert!(row > 2, "{label}, query {query:?}: {} stacks", screen.grid_len());
+            screen.scroll = row as f32 / screen.rows_over() as f32;
+            let listed = screen.lists.search.len();
+
+            screen.update_lists(&world.data, &rec, params(true), &[], Some(&names));
+            assert!(screen.lists.search.len() > listed + 18, "the operator items add rows");
+            let mut fresh = search_screen(&world, &rec, opts);
+            fresh.search.text = query.chars().collect();
+            fresh.search_changed(&world.data);
+            assert!(grid_stacks(&screen) == grid_stacks(&fresh), "{label}, query {query:?}: other stacks");
+            assert_eq!(screen.visible_tags, fresh.visible_tags, "{label}, query {query:?}");
+            assert_eq!(screen.first_row(), row, "{label}, query {query:?}");
+        }
+    }
+}
+
+/// Reopened on the search tab: empty field, the whole list from the top (the game makes a new screen
+/// at each opening, only the tab is remembered). A remembered tab no longer shown gives way to the
+/// default one.
+#[test]
+fn reopening_starts_with_an_empty_search() {
+    let world = TooltipWorld::new();
+    let rec = received(&world);
+    for opts in [CreativeOpts::OLD, CreativeOpts::NEW] {
+        let mut screen = search_screen(&world, &rec, opts);
+        let search = screen.tab;
+        screen.search.insert("stone");
+        screen.search_changed(&world.data);
+        screen.scroll = 1.0;
+        let found = screen.grid_len();
+        screen.open_remembered_tab(&world.data, &rec, params(true), &[]);
+        assert!(screen.open && screen.tab == search);
+        assert!(screen.search.text.is_empty() && (screen.search.cursor, screen.search.anchor) == (0, 0));
+        assert!(found > 45 && screen.grid_len() == screen.lists.search.len(), "{} stacks", screen.grid_len());
+        assert_eq!(screen.first_row(), 0);
+
+        let tab = |name: &str| world.data.creative.tabs.iter().position(|t| t.name == name).expect(name);
+        screen.tab = tab("minecraft:op_blocks");
+        screen.open_remembered_tab(&world.data, &rec, params(false), &[]);
+        assert_eq!(screen.tab, tab("minecraft:building_blocks"));
+    }
+}
+
 /// The game's English with every tab title and the trash tooltip translated otherwise: the same
 /// number of keys, another table.
 fn other_language(e: &tests_opt::Env, data: &rc_data::VersionData) -> rc_text::Lang {
@@ -354,7 +415,7 @@ fn drawing_in_place_places_what_the_copies_place() {
     let screens = |opts| {
         let mut screen = CreativeScreen::with_opts(opts);
         screen.open = true;
-        screen.update_lists(&world.data, &rec, params(true), &[]);
+        screen.update_lists(&world.data, &rec, params(true), &[], None);
         screen
     };
     let (gx, gy) = origin(&gui);
@@ -465,7 +526,7 @@ fn bench_creative_search_index() {
         let world = TooltipWorld::with_lookup(lookup);
         let (it, received) = (world.items(), received(&world));
         let mut screen = CreativeScreen::default();
-        screen.update_lists(&world.data, &received, params(true), &[]);
+        screen.update_lists(&world.data, &received, params(true), &[], None);
         let build = (0..5)
             .map(|_| {
                 screen.index = None;
@@ -562,7 +623,7 @@ fn bench_creative_draw() {
             for (label, opts) in ways {
                 let mut screen = CreativeScreen::with_opts(opts);
                 screen.open = true;
-                screen.update_lists(&world.data, &rec, params(true), &[]);
+                screen.update_lists(&world.data, &rec, params(true), &[], None);
                 screen.select(&world.data, k, &[]);
                 let n = 10_000;
                 let start = std::time::Instant::now();
