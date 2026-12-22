@@ -249,12 +249,22 @@ pub struct TradeData<'a> {
     pub effect_instant: &'a dyn Fn(&str) -> bool,
 }
 
+/// The item functions the trades run themselves (`TradeData::modify` and
+/// `TradeData::apply_item_function`); the loot functions run the others.
+const OWN_FUNCTIONS: [&str; 9] = [
+    "filtered",
+    "exploration_map",
+    "discard",
+    "enchant_randomly",
+    "enchant_with_levels",
+    "set_random_dyes",
+    "set_potion",
+    "set_random_potion",
+    "set_stew_effect",
+];
+
 impl TradeData<'_> {
     fn int(&self, v: &Value, rng: &mut Rng) -> i32 {
-        let ty = v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
-        if ty == "add" && v["inputs"].is_array() {
-            return v["inputs"].as_array().into_iter().flatten().map(|x| self.int(x, rng)).sum();
-        }
         self.loot.int(v, &crate::loot::Ctx::default(), rng)
     }
 
@@ -449,6 +459,10 @@ impl TradeData<'_> {
             return s;
         }
         let ty = f["type"].as_str().or_else(|| f["function"].as_str()).unwrap_or("").trim_start_matches("minecraft:");
+        // Every function has a condition; the loot functions test that of the ones they run.
+        if OWN_FUNCTIONS.contains(&ty) && !self.loot.cond(&f["condition"], &crate::loot::Ctx::default(), ctx.rng) {
+            return s;
+        }
         match ty {
             "filtered" => {
                 let next = if self.item_filter(&f["item_filter"], &s) { &f["on_pass"] } else { &f["on_fail"] };
@@ -836,5 +850,80 @@ mod tests {
         let mut d = o;
         d.update_demand();
         assert_eq!(d.demand, 5 + 3 - 13);
+    }
+
+    /// Numbers of a trade read like every other loot number: a sum is made on 64 bits and only
+    /// its result has to fit in 32, an error anywhere inside gives 0 for the whole number.
+    #[test]
+    fn a_sum_in_a_trade_is_checked_as_a_whole() {
+        let (p, _dir) = crate::tests_g3f13::open("trade-sums");
+        let int = |v: Value| p.s.with_trade_data(|td| td.int(&v, &mut Rng::from_parts(1, 2)));
+        let sum = |inputs: Value| serde_json::json!({ "type": "minecraft:add", "inputs": inputs });
+        assert_eq!(int(sum(serde_json::json!([3, 4]))), 7);
+        assert_eq!(int(sum(serde_json::json!([i32::MAX, 1, -i32::MAX]))), 1);
+        assert_eq!(int(sum(serde_json::json!([i32::MAX, 1]))), 0, "the total does not fit");
+        let by_zero = serde_json::json!({ "type": "minecraft:div", "left": 1, "right": 0 });
+        assert_eq!(int(sum(serde_json::json!([5, by_zero]))), 0, "an input fails");
+    }
+
+    /// The condition of an item function holds for every function of a trade, like in any loot
+    /// table: refused, the stack stays as it is and only the condition's number was drawn;
+    /// accepted, the function applies. Drawn once, whoever runs the function.
+    #[test]
+    fn every_item_function_of_a_trade_obeys_its_condition() {
+        let (p, _dir) = crate::tests_g3f13::open("trade-conditions");
+        let functions = [
+            ("minecraft:stone", serde_json::json!({ "type": "minecraft:discard" })),
+            ("minecraft:stone", serde_json::json!({ "type": "minecraft:set_count", "count": 5 })),
+            (
+                "minecraft:stone",
+                serde_json::json!({ "type": "minecraft:filtered", "item_filter": {}, "on_pass": { "type": "minecraft:discard" } }),
+            ),
+            (
+                "minecraft:map",
+                serde_json::json!({ "type": "minecraft:exploration_map", "destination": "minecraft:mansion" }),
+            ),
+            (
+                "minecraft:book",
+                serde_json::json!({ "type": "minecraft:enchant_randomly", "options": ["minecraft:sharpness"] }),
+            ),
+            (
+                "minecraft:book",
+                serde_json::json!({ "type": "minecraft:enchant_with_levels", "levels": 30, "options": ["minecraft:sharpness"] }),
+            ),
+            (
+                "minecraft:leather_boots",
+                serde_json::json!({ "type": "minecraft:set_random_dyes", "number_of_dyes": 2 }),
+            ),
+            ("minecraft:potion", serde_json::json!({ "type": "minecraft:set_potion", "id": "minecraft:healing" })),
+            (
+                "minecraft:potion",
+                serde_json::json!({ "type": "minecraft:set_random_potion", "options": "minecraft:healing" }),
+            ),
+            (
+                "minecraft:suspicious_stew",
+                serde_json::json!({ "type": "minecraft:set_stew_effect", "effects": [{ "type": "minecraft:speed", "duration": 5 }] }),
+            ),
+        ];
+        // The function applied under a condition met with probability `chance`: the stack, and
+        // the random after it.
+        let apply = |item: &str, function: &Value, chance: f32| {
+            let mut function = function.clone();
+            function["condition"] = serde_json::json!({ "type": "minecraft:random_chance", "chance": chance });
+            let mut rng = Rng::from_parts(1, 2);
+            let mut maps = ExplorationMaps::default();
+            let stack = Stack { id: item.into(), count: 1, components: None };
+            let given = p.s.with_trade_data(|td| {
+                td.modify(&function, stack, &mut TradeCtx { villager_type: "plains", rng: &mut rng, maps: &mut maps })
+            });
+            (given, maps.take_pending().is_some(), rng)
+        };
+        let mut one_draw = Rng::from_parts(1, 2);
+        one_draw.next_float();
+        for (item, function) in functions {
+            let untouched = Stack { id: item.into(), count: 1, components: None };
+            assert_eq!(apply(item, &function, 0.0), (untouched.clone(), false, one_draw), "refused: {function}");
+            assert_ne!(apply(item, &function, 1.0).0, untouched, "accepted: {function}");
+        }
     }
 }
