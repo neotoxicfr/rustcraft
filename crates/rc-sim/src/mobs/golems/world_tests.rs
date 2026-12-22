@@ -1,6 +1,7 @@
 //! Golems end to end on a copy of the test world (`RUSTCRAFT_SOLO_WORLD`, generated zone
 //! 200..231) driven by the probe: construction from blocks (standing, lying), copper golem and
-//! chest, snow trail and snowballs, iron golem against zombie, chest sorting.
+//! chest, snow trail and snowballs, iron golem against zombie, chest sorting. The slime's
+//! contact, the melting and the villager wandered to are tried on a fresh flat world.
 
 use rc_proto::nbt::Nbt;
 
@@ -364,6 +365,36 @@ fn iron_golem_anger_reloaded_keeps_its_target() {
     assert!(seen, "anger not attached to the cow");
     drop(p);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A slime and an iron golem of one team, which lets its members push each other: without
+/// friendly fire the slime's contact does not hurt the golem, with it (a team's default) it
+/// does; the golem pushes the slime either way. Fails on the code before (hurt in both cases).
+#[test]
+fn a_slime_spares_a_golem_of_its_team_without_friendly_fire() {
+    let (mut p, dir) = crate::tests_g3f13::open("f06-slime-team");
+    let mut slime = p.s.new_mob(Kind::Slime, [4.5, -60.0, 4.5], 0.0);
+    slime.set_size(2, true);
+    let (slime_id, slime_uuid) = (slime.id, slime.uuid);
+    p.s.add_mob(slime);
+    let mut golem = p.s.new_mob(Kind::IronGolem, [5.2, -60.0, 4.5], 0.0);
+    let run = |p: &mut Probe, text: &str| {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, text).0, "command refused: {text}");
+    };
+    run(&mut p, "team add blob");
+    for uuid in [slime_uuid, golem.uuid] {
+        assert!(p.s.cmd.scores.join_team(&crate::nbtio::uuid_text(uuid), "blob"));
+    }
+    for friendly_fire in [false, true] {
+        run(&mut p, &format!("team modify blob friendlyFire {friendly_fire}"));
+        let i = p.s.mob_index(slime_id).expect("slime");
+        p.s.mobs.list.get_mut(i).expect("slime").vel = [0.0; 3];
+        p.s.mob_push_entities(&mut golem);
+        assert!(p.s.mob_ref(slime_id).expect("slime").vel[0] < 0.0, "slime not pushed");
+        assert_eq!(golem.health < 100.0, friendly_fire, "health {}", golem.health);
+    }
+    crate::tests_g3f13::finish(p, dir);
 }
 
 /// The spawn obstruction test of the golem `g`, as the villagers' summoning makes it.
