@@ -722,16 +722,10 @@ impl Server {
                     for &e in &targets {
                         let stored = self.on_player(e, |sv| {
                             let creative = sv.game_mode == 1;
-                            let before: i32 = sv.slots.iter().flatten().map(|x| x.count).sum();
-                            let left = crate::menus::inventory_add(
-                                &mut sv.slots,
-                                &sv.life.items,
-                                sv.held as usize,
-                                d.clone(),
-                                creative,
-                            );
-                            let after: i32 = sv.slots.iter().flatten().map(|x| x.count).sum();
-                            left.is_none() || after > before
+                            let (items, held) = (&sv.life.items, sv.held as usize);
+                            // A stack that fits only in part is not counted, and here nobody throws
+                            // its rest: it is lost, in the game too.
+                            crate::menus::inventory_add(&mut sv.slots, items, held, d.clone(), creative).is_none()
                         });
                         if stored == Some(true) {
                             t.track(d.clone(), 1);

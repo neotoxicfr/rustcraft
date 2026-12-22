@@ -866,19 +866,7 @@ impl Server {
             let mut st = proto.clone();
             st.count = size;
             let creative = self.game_mode == 1;
-            // Remainder not stored (the game drops what found no room, even after a
-            // partial store); in creative everything is absorbed.
-            let like = |sv: &Self| -> i32 {
-                sv.slots.iter().flatten().filter(|t| t.id == st.id && t.components == st.components).map(|t| t.count).sum()
-            };
-            let before = like(self);
-            let _ = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st.clone(), creative);
-            let left = if creative { 0 } else { size - (like(self) - before) };
-            let rest = (left > 0).then(|| {
-                let mut r = st.clone();
-                r.count = left;
-                r
-            });
+            let rest = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st, creative);
             // Item and sound in the player's own world, even under `execute in`.
             match rest {
                 None => self.in_players_world(|sv| {

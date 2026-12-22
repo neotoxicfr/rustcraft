@@ -1549,10 +1549,12 @@ impl Server {
 
     /// Storing a picked-up item: returns what did not fit.
     pub(crate) fn pickup_into_inventory(&mut self, s: Stack, creative: bool, selected: usize) -> Option<Stack> {
-        if DropSwitches::current().pickup_in_place {
-            return self.pickup_in_place(s, creative, selected);
-        }
         let items = &self.life.items;
+        // Without the trial on a copy of the slots: adding to the inventory touches no slot when
+        // nothing fits.
+        if DropSwitches::current().pickup_in_place {
+            return inventory_add(&mut self.slots, items, selected, s, creative);
+        }
         let count = s.count;
         // Adding an item to the inventory completes as best it can; the rest stays on the ground.
         let mut probe = self.slots.clone();
@@ -1564,23 +1566,6 @@ impl Server {
                 let _ = inventory_add(&mut self.slots, items, selected, s.clone(), creative);
                 let after: i32 = self.slots.iter().flatten().filter(|t| same(t, &s)).map(|t| t.count).sum();
                 let placed = if creative { count } else { after - before };
-                (placed < count).then(|| Stack { count: count - placed, ..s })
-            }
-        }
-    }
-
-    /// [`Server::pickup_into_inventory`] without the trial on a copy of the slots: adding to the
-    /// inventory touches no slot when nothing fits (its first step always stores at least one
-    /// item when it finds a slot), so the real slots answer the same question.
-    fn pickup_in_place(&mut self, s: Stack, creative: bool, selected: usize) -> Option<Stack> {
-        let count = s.count;
-        let held =
-            |slots: &[Option<Stack>]| -> i32 { slots.iter().flatten().filter(|t| same(t, &s)).map(|t| t.count).sum() };
-        let before = held(&self.slots);
-        match inventory_add(&mut self.slots, &self.life.items, selected, s.clone(), creative) {
-            Some(rest) if rest.count == count => Some(rest),
-            _ => {
-                let placed = if creative { count } else { held(&self.slots) - before };
                 (placed < count).then(|| Stack { count: count - placed, ..s })
             }
         }
