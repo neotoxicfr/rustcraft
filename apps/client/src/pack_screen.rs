@@ -466,7 +466,7 @@ impl PackScreen {
         field.anchor = field.cursor;
         let keyboard = self.panel.keyboard;
         // The focus survives a change of size.
-        let focus = self.panel.focus.map(|i| self.panel.widgets[i].id).or(first.then_some(SEARCH));
+        let focus = self.panel.focus.map(|i| self.panel.widgets[i].id).or_else(|| first.then_some(SEARCH));
         self.panel = Panel::new(components(size, field, &t("pack.openFolder"), &t("gui.done")));
         self.panel.keyboard = keyboard;
         if let Some(open) = self.panel.get_mut(OPEN_FOLDER) {
