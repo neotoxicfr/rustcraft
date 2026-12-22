@@ -122,6 +122,8 @@ fn a_pack_dimension_has_its_ground_and_its_type() {
     assert_eq!(column, ["minecraft:bedrock", "minecraft:gold_block", "minecraft:gold_block", "minecraft:gold_block", "minecraft:air"]);
     let kind = p.s.dim_kind();
     assert_eq!((kind.sky, kind.ceiling, kind.weather, kind.ambient_light), (false, true, false, 0.25));
+    // Under a ceiling: from the top of the layers of a flat generator.
+    assert_eq!(p.s.level_respawn_pos(8, 8), Some([8, 20, 8]));
     p.s.save(true);
     drop(p);
 
@@ -235,6 +237,24 @@ fn a_generator_written_in_place_is_read() {
     let written = read(&format!(r#"{{"type":"minecraft:noise","settings":{{"sea_level":12}},{climate}}}"#));
     let Some(GenSpec::Noise { settings, .. }) = written else { panic!("settings in place lost: {written:?}") };
     assert!(settings.starts_with('{') && settings.contains("sea_level"), "{settings}");
+}
+
+/// Nether: the spawn point of a column is looked for from y 64 down, whatever its sea level.
+#[test]
+fn a_nether_spawn_is_looked_for_from_64() {
+    let w = World::new("nether-spawn", Preset::Flat, &[]);
+    let mut p = w.open();
+    p.s.enter_world(NETHER);
+    p.s.load_now(&[(40, 40)]);
+    let (x, z) = (648, 648);
+    let nether = |p: &mut Probe, command: &str| assert!(run(p, &format!("execute in {NETHER} run {command}")), "{command}");
+    nether(&mut p, &format!("fill {x} 0 {z} {x} 127 {z} minecraft:barrier"));
+    nether(&mut p, &format!("fill {x} 0 {z} {x} 127 {z} minecraft:air"));
+    nether(&mut p, &format!("setblock {x} 50 {z} minecraft:stone"));
+    assert_eq!(p.s.level_respawn_pos(x, z), Some([x, 51, z]));
+    // Ground above 64 is not looked at.
+    nether(&mut p, &format!("setblock {x} 90 {z} minecraft:stone"));
+    assert_eq!(p.s.level_respawn_pos(x, z), Some([x, 51, z]));
 }
 
 /// The folder of a world whose creation failed under its packs says why.
