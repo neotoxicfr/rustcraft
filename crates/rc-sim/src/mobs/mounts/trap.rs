@@ -784,7 +784,7 @@ mod w9_tests {
         assert_eq!(state_string(&p.s, p.s.get([210, -59, 210])), "minecraft:air", "visual lightning: fire");
         p.s.spawn_lightning([210.5, -59.0, 210.5], false);
         step(&mut p, 3);
-        assert!(p.s.mob_ref(creeper).is_none_or(|m| m.powered), "charged creeper");
+        assert!(p.s.mob_ref(creeper).is_some_and(|m| m.powered && !m.removed), "charged creeper, still there");
         assert!(p.s.mob_ref(pig).is_none_or(|m| m.removed), "pig converted");
         let zp = p.s.mobs.list.iter().filter(|m| m.kind == Kind::ZombifiedPiglin).count();
         assert_eq!(zp, 1, "a zombified piglin");
@@ -1022,12 +1022,16 @@ mod w9_tests {
         let mut p = Probe::open(&dir, data);
         let want: Vec<(i32, i32)> = (-6..=5).flat_map(|x| (-6..=5).map(move |z| (x, z))).collect();
         p.s.ensure_loaded(&want);
+        // A chunk still missing at the anti-hang guard fails the survey: written without it, the
+        // comparison would take its animals for a generation difference.
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(180) {
+        loop {
             p.s.poll_gen();
-            if want.iter().all(|c| p.s.chunks.get(c).is_some_and(Option::is_some)) {
+            let missing: Vec<_> = want.iter().filter(|c| !p.s.chunks.get(*c).is_some_and(Option::is_some)).collect();
+            if missing.is_empty() {
                 break;
             }
+            assert!(t.elapsed() < Duration::from_secs(600), "chunks not generated, no survey written: {missing:?}");
             std::thread::sleep(Duration::from_millis(50));
         }
         let mut lines: Vec<String> =

@@ -18,12 +18,16 @@ fn ranges_match_the_game() {
     assert!((sl - 0.1125).abs() < 1e-6 && (sh - 0.3375).abs() < 1e-6);
 }
 
+/// Two parents at a bound: about half the draws go past it and come back inside by as much
+/// (neither kept beyond it nor stopped on it).
 #[test]
 fn offspring_stays_in_range_and_reflects() {
     let mut r = JRand::new(42);
     for _ in 0..1000 {
         let v = offspring_attribute(30.0, 30.0, 15.0, 30.0, &mut r);
-        assert!((15.0..=30.0 + 1e-9).contains(&v) || v < 30.0 + 4.5, "{v}");
+        assert!((27.75..30.0).contains(&v), "parents at the maximum: {v}");
+        let v = offspring_attribute(15.0, 15.0, 15.0, 30.0, &mut r);
+        assert!(v > 15.0 && v <= 17.25, "parents at the minimum: {v}");
     }
 }
 
