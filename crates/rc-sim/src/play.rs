@@ -1043,7 +1043,8 @@ impl Server {
         seq: i32,
     ) {
         self.acknowledge(seq);
-        if !self.player_ready() || !(0..6).contains(&face) {
+        // A point hit that is not a number is near no block: refused like one too far.
+        if !self.player_ready() || !(0..6).contains(&face) || at.iter().any(|v| v.is_nan()) {
             return;
         }
         let face = face as usize;

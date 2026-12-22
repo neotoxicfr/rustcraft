@@ -30,6 +30,8 @@ mod paths_equivalence_tests;
 mod progress_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weapon_tests;
 
 use paths::{ProjectilePaths, Sabotage};
 

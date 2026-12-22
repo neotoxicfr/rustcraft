@@ -189,15 +189,21 @@ impl Server {
         if self.game_mode == 2 && !self.adventure_can_place_on(Some(&s), pos) {
             return false;
         }
-        if crate::maps::is_map_item(&s.id) {
+        let map = crate::maps::is_map_item(&s.id);
+        if !map && (s.id != "minecraft:firework_rocket" || self.proj_player.fall_flying) {
+            return false;
+        }
+        // On cooldown, the item does nothing on the block either.
+        if self.on_cooldown(&s) {
+            return false;
+        }
+        if map {
             let ok = self.map_use_on_banner(slot, pos);
             if ok {
                 self.award_stat("minecraft:used", &s.id, 1);
+                self.apply_after_use_effects(slot, &s);
             }
             return ok;
-        }
-        if s.id != "minecraft:firework_rocket" || self.proj_player.fall_flying {
-            return false;
         }
         let d = super::physics::FACES[face.min(5)];
         let c = [
@@ -220,6 +226,8 @@ impl Server {
             }
         }
         self.award_stat("minecraft:used", &s.id, 1);
+        // The stack's remainder and cooldown, as it was before the use.
+        self.apply_after_use_effects(slot, &s);
         self.broadcast_menus();
         true
     }
@@ -345,6 +353,11 @@ impl Server {
         let Some((hand, left)) = self.life.vit.using else { return false };
         let slot = self.hand_slot(hand);
         let Some(w) = self.slots[slot].clone() else { return false };
+        // Another item took the place of the one in use since the last tick: its use ends without
+        // a release (the time counted is the other item's).
+        if w.id != self.life.vit.use_item {
+            return false;
+        }
         let held = USE_DURATION - left;
         let released = match w.id.as_str() {
             "minecraft:bow" => self.bow_release(hand, &w, held),
