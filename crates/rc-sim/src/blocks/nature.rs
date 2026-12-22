@@ -287,7 +287,7 @@ impl Server {
             let (dx, dy, dz) = (pos[0] - f64::from(p[0]), pos[1] - f64::from(p[1]), pos[2] - f64::from(p[2]));
             game_mode != 3 && (dx * dx + dy * dy + dz * dz).sqrt() < r
         };
-        (self.player_stands_here() && near(self.pos, self.game_mode))
+        (self.player_present_here() && near(self.pos, self.game_mode))
             || self.lan_others_here().any(|c| near(c.pos, c.game_mode))
     }
 

@@ -30,9 +30,10 @@ impl Server {
             || self.stand_blocks_building(&hit)
     }
 
-    /// The current player or another one standing in this world, not a spectator, even dead.
+    /// The current player or another one standing in this world, not a spectator, even
+    /// dead (until it is removed from the world).
     fn player_blocks_building(&self, hit: &impl Fn(&Aabb) -> bool) -> bool {
-        if self.game_mode != 3 && self.player_stands_here() && hit(&self.player_aabb()) {
+        if self.game_mode != 3 && self.player_present_here() && hit(&self.player_aabb()) {
             return true;
         }
         self.lan_others_here().any(|c| c.game_mode != 3 && hit(&crate::mobs::guest_box(c)))

@@ -89,6 +89,7 @@ fn entities_that_hide_a_block_from_the_brush() {
         ("minecraft:tnt", "", true),
         ("minecraft:falling_block", "{BlockState:{Name:\"minecraft:sand\"},Time:1}", true),
         ("minecraft:leash_knot", "", true),
+        ("minecraft:cushion", "{color:\"red\"}", true),
         ("minecraft:item_frame", "{Facing:1b}", true),
         ("minecraft:shulker_bullet", "", true),
         ("minecraft:fireball", "", true),
@@ -109,6 +110,18 @@ fn entities_that_hide_a_block_from_the_brush() {
         cmd(&mut p, format!("summon {kind} {x}.5 -60 {z} {data}").trim_end());
         assert_eq!(p.s.brush_aim(), if *hides { None } else { ground }, "{kind}{data}");
     }
+}
+
+/// A painting hides the wall behind it.
+#[test]
+fn a_painting_hides_its_wall_from_the_brush() {
+    let (mut p, _dir) = open("m23-brush-painting");
+    cmd(&mut p, "setblock 0 -59 0 minecraft:stone");
+    (p.s.pos, p.s.yaw, p.s.pitch) = ([0.5, -60.0, 3.5], 180.0, 0.0);
+    assert_eq!(p.s.brush_aim(), Some(([0, -59, 0], 3)), "the bare wall");
+    cmd(&mut p, "summon minecraft:painting 0 -59 1 {facing:0b,variant:\"minecraft:kebab\"}");
+    assert_eq!(kept(&p, "minecraft:painting").len(), 1, "painting hung");
+    assert_eq!(p.s.brush_aim(), None);
 }
 
 /// The Ender dragon hides a block by its parts, not by its large box; a dead mob still does.

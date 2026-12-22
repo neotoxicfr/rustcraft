@@ -1270,9 +1270,15 @@ impl Server {
         seat.and_then(|g| g.ctx.as_mut()).is_some_and(|c| std::mem::take(&mut c.world_part_ticked))
     }
 
-    /// The other players standing in the world the server works in: their state.
+    /// The other players standing in the world the server works in: their state. One removed from
+    /// the world after its death stands nowhere until it respawns.
     pub(crate) fn lan_others_here(&self) -> impl Iterator<Item = &ctx::PlayerCtx> {
-        self.lan_others().filter(|c| self.stands_here(&c.client_world))
+        self.lan_others().filter(|c| self.stands_here(&c.client_world) && !c.vit.removed_after_death())
+    }
+
+    /// The same for the current player: it stands in the world the server works in.
+    pub(crate) fn player_present_here(&self) -> bool {
+        self.player_stands_here() && !self.life.vit.removed_after_death()
     }
 
     /// The joined guests standing in the world the server works in, with their seat: only they

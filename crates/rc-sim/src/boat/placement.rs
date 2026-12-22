@@ -81,7 +81,7 @@ impl Server {
     }
 
     /// The player's eyes are inside an entity one can aim at: no boat is placed from there.
-    fn eyes_inside_aimable_entity(&self) -> bool {
+    pub(crate) fn eyes_inside_aimable_entity(&self) -> bool {
         let (eye, ahead) = self.gaze_segment(5.0);
         self.aimable_entity(&self.gaze_search_area(eye, ahead), |b, ease| {
             let b = b.inflate([ease; 3]);
