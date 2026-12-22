@@ -441,10 +441,10 @@ impl Server {
     /// The phase keeps its own target: another player hitting the dragon meanwhile (it then deals
     /// with them) does not change the player strafed, installed for this phase only.
     fn strafe_tick(&mut self, m: &mut Mob, d: &mut Dragon) {
-        let strafed = d.ph.strafe_player.filter(|&id| {
-            d.ph.strafe_attack == Some(Ent::Player) && self.lan.is_some() && id != self.player_id
-        });
-        let Some(id) = strafed else { return self.strafe_target_tick(m, d) };
+        let by_id = d.ph.strafe_attack == Some(Ent::Player) && self.lan.is_some();
+        let Some(id) = d.ph.strafe_player.filter(|&id| by_id && id != self.player_id) else {
+            return self.strafe_target_tick(m, d);
+        };
         // The player strafed is dead or gone from this world: the strafe ends, like for a vanished
         // target, never going on against another player. Approximation: the game keeps aiming at
         // that player's last body (a dead one's spot gets its fireball) or, once in another world,
