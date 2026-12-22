@@ -257,6 +257,7 @@ pub fn sync_data(m: &mut Mob) {
         return;
     }
     m.set(16, Meta::Bool(m.age < 0));
+    m.set(17, Meta::Bool(m.mount.age_locked));
     match m.kind {
         Kind::Rabbit | Kind::Mooshroom => m.set(18, Meta::Int(m.variant)),
         Kind::Ocelot => m.set(18, Meta::Bool(m.surf.trusting)),

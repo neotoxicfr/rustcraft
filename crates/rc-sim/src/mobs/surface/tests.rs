@@ -57,6 +57,20 @@ fn synced_data() {
     assert!((o.movement_speed() - f64::from(0.3f32) * (1.0 + f64::from(0.3f32))).abs() < 1e-9);
 }
 
+/// The age lock (golden dandelion) reaches the clients, index 17, set then cleared. Fails on the
+/// code before (never written for this family).
+#[test]
+fn synced_age_lock() {
+    for kind in [Kind::Rabbit, Kind::Mooshroom, Kind::Ocelot, Kind::PolarBear, Kind::Turtle, Kind::Parrot] {
+        let mut m = mob(kind);
+        for locked in [true, false] {
+            m.mount.age_locked = locked;
+            m.sync_data();
+            assert_eq!(m.get(17), Some(&Meta::Bool(locked)), "{kind:?}");
+        }
+    }
+}
+
 #[test]
 fn nbt_round_trip() {
     let mut r = mob(Kind::Rabbit);
