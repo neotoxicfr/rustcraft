@@ -305,7 +305,13 @@ fn capture(
     for frame in 0..4u32 {
         tags.begin(Vec3::X, Vec3::Y);
         for id in 0..40 {
-            let name = name_of(id * 5 + 3, if frame >= 2 { 23 } else { 0 });
+            // Every fourth tag takes an identifier divisible by 5, the only ones `name_of` renames
+            // (at the third frame): their glyphs are uploaded again.
+            let named = if id % 4 == 0 { id * 5 } else { id * 5 + 3 };
+            let name = name_of(named, if frame >= 2 { 23 } else { 0 });
+            if id % 4 == 0 {
+                assert_ne!(name_of(named, 0), name_of(named, 23), "tag {id} not renamed");
+            }
             let discrete = id % 9 == 0;
             let z = if oit { -4.0 - id as f32 * 0.02 } else { -4.0 - (id % 3) as f32 * 0.3 };
             let anchor = Vec3::new((id % 8) as f32 * 0.9 - 3.2, (id / 8) as f32 * 0.5 - 1.2, z);
