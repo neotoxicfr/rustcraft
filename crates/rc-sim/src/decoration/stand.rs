@@ -168,12 +168,12 @@ impl Server {
     }
 }
 
-/// Angles of a part (`Rotations`: each angle modulo 360, non-finite read as 0).
+/// Angles of a part as the game reads them: the first three numbers of the list, of any numeric
+/// type, each modulo 360 (non-finite read as 0); `d` with fewer than three.
 pub(super) fn rotations(v: Option<&Nbt>, d: [f32; 3]) -> [f32; 3] {
-    match nbtio::f32s::<3>(v) {
-        Some(r) => r.map(|a| if a.is_finite() { a % 360.0 } else { 0.0 }),
-        None => d,
-    }
+    let mut angles = nbtio::list(v).iter().filter_map(super::summoned::num).map(|a| a as f32);
+    let (Some(x), Some(y), Some(z)) = (angles.next(), angles.next(), angles.next()) else { return d };
+    [x, y, z].map(|a| if a.is_finite() { a % 360.0 } else { 0.0 })
 }
 
 /// Network data: flags (small, arms, no base plate, marker), non-default poses.
