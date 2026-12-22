@@ -535,6 +535,47 @@ fn placement_every_path_matches_old() {
     assert!(n >= 20, "too few areas ({n}): pointless test");
 }
 
+/// The identifiers of a junction block may leave out the `minecraft:` namespace: the game reads
+/// the full identifier, so the junction finds its pool and fits the names written in full. One left
+/// out altogether is `minecraft:empty`, and an empty name is a name like any other: only a feature
+/// element has no name, and accepts every target.
+#[test]
+fn junction_identifiers_get_the_default_namespace() {
+    use rc_proto::nbt::Nbt;
+    let Some(w) = world_data() else { return };
+    let text = |s: &str| Nbt::String(s.to_owned());
+    let compound =
+        |fields: &[(&str, Nbt)]| Nbt::Compound(fields.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+    let junction = |x: i32, fields: &[(&str, Nbt)]| {
+        let pos = Nbt::List(vec![Nbt::Int(x), Nbt::Int(0), Nbt::Int(0)]);
+        compound(&[("pos", pos), ("state", Nbt::Int(0)), ("nbt", compound(fields))])
+    };
+    let root = compound(&[
+        ("size", Nbt::List(vec![Nbt::Int(4), Nbt::Int(1), Nbt::Int(1)])),
+        ("palette", Nbt::List(vec![compound(&[("Name", text("minecraft:jigsaw"))])])),
+        (
+            "blocks",
+            Nbt::List(vec![
+                junction(0, &[("name", text("entry")), ("pool", text("audit/room")), ("target", text("exit"))]),
+                junction(1, &[("name", text("minecraft:in")), ("pool", text("pack:room")), ("target", text("pack:out"))]),
+                junction(2, &[]),
+                junction(3, &[("name", text("")), ("target", text(""))]),
+            ]),
+        ),
+    ]);
+    let t = crate::template::Template::parse(&root, &w.blocks).unwrap();
+    let read: Vec<[&str; 3]> = t.jigsaws[0].iter().map(|j| [&*j.name, &*j.pool, &*j.target]).collect();
+    assert_eq!(
+        read,
+        [
+            ["minecraft:entry", "minecraft:audit/room", "minecraft:exit"],
+            ["minecraft:in", "pack:room", "pack:out"],
+            ["minecraft:empty"; 3],
+            ["minecraft:", "minecraft:empty", "minecraft:"],
+        ]
+    );
+}
+
 /// Sources placed by the template: they do not waterlog a neighbour of the same template (the two
 /// forms of the locked sources list), whereas a source already there does.
 #[test]

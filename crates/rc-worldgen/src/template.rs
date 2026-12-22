@@ -281,7 +281,12 @@ impl Template {
                 .map(|t| {
                     let n = t.nbt.as_ref();
                     let s = |k: &str, d: &str| n.and_then(|n| n.get(k)).and_then(Nbt::as_str).unwrap_or(d).to_owned();
-                    let a = |k: &str, d: &str| Arc::<str>::from(n.and_then(|n| n.get(k)).and_then(Nbt::as_str).unwrap_or(d));
+                    // Identifiers: `minecraft:` when the namespace is left out, like the pools and the
+                    // start name they are compared with (an empty name is not a missing one).
+                    let id = |k: &str| {
+                        let given = n.and_then(|n| n.get(k)).and_then(Nbt::as_str).unwrap_or("minecraft:empty");
+                        crate::data::with_full_id(given, |full| Arc::<str>::from(full))
+                    };
                     let i = |k: &str| n.and_then(|n| n.get(k)).and_then(Nbt::as_i64).unwrap_or(0) as i32;
                     let o = orientation.and_then(|p| b.get_str(t.state, p)).unwrap_or("north_up");
                     let (f, u) = o.split_once('_').unwrap_or(("north", "up"));
@@ -296,9 +301,9 @@ impl Template {
                     Jigsaw {
                         pos: t.pos,
                         state: t.state,
-                        name: a("name", "minecraft:empty"),
-                        pool: a("pool", "minecraft:empty"),
-                        target: a("target", "minecraft:empty"),
+                        name: id("name"),
+                        pool: id("pool"),
+                        target: id("target"),
                         front,
                         top,
                         rollable,

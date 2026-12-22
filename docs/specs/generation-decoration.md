@@ -2743,7 +2743,8 @@ by increasing (y, x, z): 1) blocks WITHOUT a block entity whose collision shape 
 cube and without dynamic shape, 2) other blocks without an entity, 3) blocks WITH a block entity. The
 palette's list = 1 then 2 then 3. This is the order of processing and placement. The
 jigsaw blocks (`jigsaw`) of a palette = sub-list of the `jigsaw` blocks in this order, with their
-data (`name`, `pool`, `target`, `joint` (`aligned`/`rollable`, default: `aligned` if the front
+data (`name`, `pool`, `target`: identifiers, `minecraft:` when the namespace is left out, default
+`minecraft:empty`; `joint` (`aligned`/`rollable`, default: `aligned` if the front
 face is horizontal, otherwise `rollable`), `placement_priority` (0), `selection_priority` (0),
 `final_state` (default `minecraft:air`)).
 
