@@ -5,6 +5,7 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
+use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::AddEntity;
 
 use super::super::jrand::JRand;
@@ -26,6 +27,9 @@ pub struct Bolt {
     flashes: i32,
     rng: JRand,
     pub(crate) pos: [f64; 3],
+    /// Yaw, pitch and tags (a list, like a compound's `Tags`): only commands set and read them.
+    pub(crate) rot: [f32; 2],
+    pub(crate) tags: Nbt,
     visual: bool,
     /// Entity id of the player who called it (channeling): `channeled_lightning` progress on every
     /// strike.
@@ -50,8 +54,8 @@ pub(crate) const LIGHTNING_BOLT: &str = "minecraft:lightning_bolt";
 
 /// An entity compound of a lightning bolt. The game never saves one, so a compound read from an
 /// entity file (written by an older Rustcraft) is left out instead of being announced again.
-pub(crate) fn is_lightning_bolt(entity: &rc_proto::nbt::Nbt) -> bool {
-    entity.get("id").and_then(rc_proto::nbt::Nbt::as_str) == Some(LIGHTNING_BOLT)
+pub(crate) fn is_lightning_bolt(entity: &Nbt) -> bool {
+    entity.get("id").and_then(Nbt::as_str) == Some(LIGHTNING_BOLT)
 }
 
 impl Server {
@@ -162,6 +166,23 @@ impl Server {
         self.mobs.mounts.bolts.iter().find(|b| b.id == id && b.lives())
     }
 
+    /// The same for a change (`tp`, `tag`).
+    pub(crate) fn live_bolt_mut(&mut self, id: i32) -> Option<&mut Bolt> {
+        self.mobs.mounts.bolts.iter_mut().find(|b| b.id == id && b.lives())
+    }
+
+    /// `kill` of the lightning bolt `id`: it strikes nothing any more and leaves the world at
+    /// once, or with the walk's removals during the entity walk (the lists keep their slots).
+    /// False if no such bolt lives.
+    pub(crate) fn bolt_kill(&mut self, id: i32) -> bool {
+        let Some(b) = self.live_bolt_mut(id) else { return false };
+        b.removed = true;
+        if !self.walk.on() {
+            self.bolts_post();
+        }
+        true
+    }
+
     /// Visual lightning (skeleton horse trap).
     pub(crate) fn spawn_bolt(&mut self, pos: [f64; 3]) {
         self.add_bolt(pos, true, None);
@@ -200,6 +221,8 @@ impl Server {
             flashes,
             rng,
             pos,
+            rot: [0.0; 2],
+            tags: Nbt::List(Vec::new()),
             visual,
             cause,
             fires: 0,
@@ -266,14 +289,16 @@ impl Server {
         }
     }
 
-    /// Spent lightning bolts, after the entity walk.
+    /// Lightning bolts spent or killed, after the entity walk: their scores go with them.
     pub(crate) fn bolts_post(&mut self) {
-        if !self.mobs.mounts.bolts.iter().any(|b| b.removed) {
+        let gone: Vec<Bolt> = self.mobs.mounts.bolts.extract_if(.., |b| b.removed).collect();
+        if gone.is_empty() {
             return;
         }
-        let gone: Vec<i32> = self.mobs.mounts.bolts.iter().filter(|b| b.removed).map(|b| b.id).collect();
-        self.mobs.mounts.bolts.retain(|b| !b.removed);
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
+        for b in &gone {
+            self.entity_scores_removed(b.uuid);
+        }
+        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|b| b.id).collect())));
     }
 
     /// Fire on the lightning's cell then `extra` neighboring cells drawn (±1), if
