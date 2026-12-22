@@ -199,3 +199,29 @@ fn settle_teleports(p: &mut Probe) {
         c.teleport = None;
     }
 }
+
+/// A cushion takes one player: with the host on it, the guest's click is refused and the guest
+/// stays free; once the host gets up, the guest can sit. Before: both were seated on it, the
+/// clients being told one rider only.
+#[test]
+fn a_cushion_seats_one_player_of_the_lan_at_a_time() {
+    let (mut p, _dir, _packets, _keep) = host_and_guest("lan-cushion-seat");
+    assert!(host_runs(&mut p, "summon minecraft:cushion 3.5 -60 0.5 {color:\"red\"}").0, "setup: cushion");
+    let cushion = p
+        .s
+        .entities
+        .values()
+        .flatten()
+        .find(|(_, n)| n.get("id").and_then(rc_proto::nbt::Nbt::as_str) == Some("minecraft:cushion"))
+        .map(|(id, _)| *id)
+        .expect("cushion kept");
+    assert!(p.s.deco_interact(cushion, 0, [0.0; 3], false));
+    assert_eq!(p.s.deco.seat, Some(cushion), "the host sits");
+    p.s.as_player(Some(0), |sv| sv.deco_interact(cushion, 0, [0.0; 3], false));
+    assert_eq!(guest(&p, 0).seat, None, "the guest sat on the host's cushion");
+    assert_eq!(p.s.deco.seat, Some(cushion), "the host was moved");
+    p.s.cushion_stand_up();
+    p.s.as_player(Some(0), |sv| sv.deco_interact(cushion, 0, [0.0; 3], false));
+    assert_eq!(guest(&p, 0).seat, Some(cushion), "the free cushion refused the guest");
+    p.s.lan_close();
+}

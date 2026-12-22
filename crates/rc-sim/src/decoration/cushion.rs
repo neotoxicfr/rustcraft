@@ -246,8 +246,10 @@ impl Server {
     /// Fire in its box (on placement and at each check); `lava`:
     /// also the lava of its block. Cushion destroyed, item dropped.
     pub(super) fn cushion_fire_check(&mut self, id: i32, lava: bool) {
-        let Some(e) = self.deco_nbt(id).cloned() else { return };
-        if flag(&e, "Invulnerable") {
+        // Read by borrow: the usual check (nothing burns) copies nothing; the compound is copied
+        // only once the cushion is to go, for its sound and its item.
+        let Some(e) = self.deco_nbt(id) else { return };
+        if flag(e, "Invulnerable") {
             return;
         }
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -259,6 +261,11 @@ impl Server {
             let top = f64::from(cell[1]) + if full { 1.0 } else { f64::from(f.own_height()) };
             b.min[1] < top && b.max[1] > f64::from(cell[1])
         };
+        let in_fire = !in_lava && cells(&next_deflated(&b)).any(|q| self.btag_id(q, crate::tag_bits::TagId::Fire));
+        if !in_lava && !in_fire {
+            return;
+        }
+        let e = e.clone();
         if in_lava {
             // Hit of 4, then burn sound (0.4; 2 + random × 0.4).
             self.deco_remove(id);
@@ -268,11 +275,9 @@ impl Server {
             self.deco_sound(&e, "minecraft:entity.generic.burn", 6, 0.4, pitch);
             return;
         }
-        if cells(&next_deflated(&b)).any(|q| self.btag_id(q, crate::tag_bits::TagId::Fire)) {
-            self.deco_remove(id);
-            self.game_event_at("minecraft:entity_die", p, None);
-            self.cushion_dropped(&e, None);
-        }
+        self.deco_remove(id);
+        self.game_event_at("minecraft:entity_die", p, None);
+        self.cushion_dropped(&e, None);
     }
 
     /// Lightning on cushion `id`: destroyed at once, even if invulnerable, then broken like by
@@ -307,9 +312,13 @@ impl Server {
     }
 
     /// Right click on a cushion: the player sits on it, unless sneaking,
-    /// cushion free and remount delay elapsed.
+    /// cushion free (nobody on it, a LAN player either) and remount delay elapsed.
     pub(super) fn cushion_interact(&mut self, id: i32, secondary: bool) -> bool {
-        if secondary || self.deco.seat == Some(id) || self.mobs.mounts.riding.boarding_cooldown > 0 {
+        if secondary
+            || self.deco.seat == Some(id)
+            || self.lan_others().any(|c| c.seat == Some(id))
+            || self.mobs.mounts.riding.boarding_cooldown > 0
+        {
             return false;
         }
         let Some(e) = self.deco_nbt(id).cloned() else { return false };

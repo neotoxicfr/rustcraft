@@ -179,6 +179,9 @@ impl Server {
         if !is_map_item(&item.id) {
             return;
         }
+        // A player of this world not yet shown the maps due this tick (a LAN guest, later in the
+        // tick) must not read the old one and mark the frame again.
+        self.deco.frame_maps_due.retain(|f| f.frame.entity_id != entity_id);
         let Some(id) = component(item, "minecraft:map_id").and_then(Nbt::as_i64) else { return };
         if let Some(m) = self.map_get(id as i32) {
             m.left_frame(frame_pos, entity_id);
