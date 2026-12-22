@@ -197,8 +197,9 @@ pub enum GolemGoal {
     VillageStroll { wanted: [f64; 3] },
     /// Iron: hold out a poppy to a villager or a copper golem (400 ticks).
     OfferFlower { entity: Option<Ent>, tick: i32 },
-    /// Iron: defend the village against a player with a bad reputation.
-    DefendVillage { base: TBase, potential: Option<Ent> },
+    /// Iron: defend the village against a player with a bad reputation (`potential`: that
+    /// player's entity id, the host or a guest).
+    DefendVillage { base: TBase, potential: Option<i32> },
     /// Snow: ranged attack (speed 1.25, interval 20, radius 10).
     Ranged { target: Option<Ent>, attack_time: i32, see_time: i32 },
 }
