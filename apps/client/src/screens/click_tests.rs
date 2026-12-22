@@ -29,8 +29,14 @@ impl Hand {
     }
 
     fn press(&mut self, button: u8, slot: Option<usize>, outside: bool) -> Vec<(i16, i8, i32)> {
+        self.clock(if button == LEFT { MouseButton::Left } else { MouseButton::Right });
+        sent(&self.screens.press_at(&self.inv, button, slot, outside, false, false))
+    }
+
+    /// A press of `button` 60 ms after the previous one, wherever it is.
+    fn clock(&mut self, button: MouseButton) {
         self.now += Duration::from_millis(60);
-        sent(&self.screens.press_at(&self.inv, button, slot, outside, false, false, self.now))
+        self.screens.clicks.press(button, self.now);
     }
 
     fn release(&mut self, button: u8, slot: Option<usize>, outside: bool) -> Vec<(i16, i8, i32)> {
@@ -80,6 +86,25 @@ fn a_press_outside_breaks_the_double_click() {
     assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
     assert_eq!(h.press(LEFT, None, true), []);
     assert_eq!(h.release(LEFT, None, true), [(-999, 0, 0)]);
+    assert_eq!(h.press(LEFT, Some(9), false), []);
+    assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
+}
+
+/// The time runs from the last press of the screen, one taken by a button or the book included: slot,
+/// button of the screen, same slot is a double click even if the slot was pressed 250 ms before. A
+/// side button of the mouse breaks the pair.
+#[test]
+fn every_press_restarts_the_double_click_clock() {
+    let mut h = Hand::new();
+    h.inv.carried = Some(stack(1, 10));
+    assert_eq!(h.press(LEFT, Some(9), false), []);
+    assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
+    h.now += Duration::from_millis(150);
+    h.clock(MouseButton::Left);
+    h.now += Duration::from_millis(150);
+    assert_eq!(h.press(LEFT, Some(9), false), []);
+    assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 6)]);
+    h.clock(MouseButton::Back);
     assert_eq!(h.press(LEFT, Some(9), false), []);
     assert_eq!(h.release(LEFT, Some(9), false), [(9, 0, 0)]);
 }

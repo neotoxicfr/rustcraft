@@ -10,6 +10,7 @@ use hashbrown::HashMap;
 use rc_proto_v777::container::ComponentHasher;
 use rc_proto_v777::item::ItemStack;
 use rc_text::{Component, StyledChar};
+use winit::event::MouseButton;
 
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
@@ -23,6 +24,22 @@ pub struct Click {
     pub slot: i16,
     pub button: i8,
     pub mode: i32,
+}
+
+/// Clock of the double clicks: every press counts, those a button, the recipe book or a tab takes
+/// included, whatever the mouse button.
+#[derive(Default)]
+pub struct ClickClock {
+    last: Option<(Instant, MouseButton)>,
+    /// The last press came less than 250 ms after another one of the same button.
+    pub quick: bool,
+}
+
+impl ClickClock {
+    pub fn press(&mut self, button: MouseButton, now: Instant) {
+        self.quick = self.last.is_some_and(|(t, b)| b == button && now.duration_since(t).as_millis() < 250);
+        self.last = Some((now, button));
+    }
 }
 
 struct Drag {
@@ -53,8 +70,9 @@ pub struct Screens {
     /// Slots and type of the last drag sent (prediction of phase 2).
     pub drag_sent: Vec<usize>,
     skip_release: bool,
-    /// Last press that reached the slots: when, which button, over which slot.
-    last_press: Option<(Instant, u8, Option<usize>)>,
+    pub clicks: ClickClock,
+    /// Slot under the last press that no button nor the recipe book took.
+    last_slot: Option<usize>,
     /// The last press was the second one of a double click.
     double: bool,
     /// Stack of the last slot moved by Shift-click (filter of Shift + double click).
@@ -255,7 +273,8 @@ impl Screens {
         // The release of the button that opened the screen is not a click in it.
         self.skip_release = true;
         self.double = false;
-        self.last_press = None;
+        self.clicks = ClickClock::default();
+        self.last_slot = None;
         self.titles = None;
     }
 
@@ -281,13 +300,11 @@ impl Screens {
         creative: bool,
     ) -> Vec<Click> {
         let (slot, outside) = self.hovered(gui, inv, mouse);
-        self.press_at(inv, button, slot, outside, shift, creative, Instant::now())
+        self.press_at(inv, button, slot, outside, shift, creative)
     }
 
-    /// Press of `button` over `slot` (or `outside` the screen) at `now`. Every press counts for the
-    /// next double click: the same button twice in less than 250 ms over the same slot, with no
-    /// other press between the two.
-    #[allow(clippy::too_many_arguments)]
+    /// Press of `button` over `slot` (or `outside` the screen), already counted by the clock of the
+    /// clicks. Double click: a quick press over the slot of the last press that got here.
     fn press_at(
         &mut self,
         inv: &PlayerInventory,
@@ -296,12 +313,9 @@ impl Screens {
         outside: bool,
         shift: bool,
         creative: bool,
-        now: Instant,
     ) -> Vec<Click> {
-        self.double = self
-            .last_press
-            .is_some_and(|(t, b, s)| b == button && s == slot && now.duration_since(t).as_millis() < 250);
-        self.last_press = Some((now, button, slot));
+        self.double = self.clicks.quick && slot == self.last_slot;
+        self.last_slot = slot;
         self.skip_release = false;
         if self.drag.is_some() {
             return Vec::new();

@@ -9,7 +9,7 @@ use rc_proto_v777::item::ItemStack;
 
 use crate::App;
 use crate::creative::{Params, Received};
-use crate::creative_screen::{CreativeScreen, Hit, SearchNames};
+use crate::creative_screen::{CreativeScreen, Hit, Release, SearchNames};
 use crate::hotbars::HotbarSources;
 
 impl App {
@@ -42,6 +42,7 @@ impl App {
 
     pub(crate) fn open_creative(&mut self) {
         self.screens.hide();
+        self.screens.clicks = Default::default();
         let rows = self.hotbar_rows();
         let params = self.creative_params();
         self.creative_ui.open_remembered_tab(&self.data, &self.creative_rec, params, &rows);
@@ -262,7 +263,6 @@ impl App {
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return true };
                 if *state == ElementState::Pressed {
                     if b == 0 && self.creative_ui.tab_at(&r.gui, &self.data, m).is_some() {
-                        self.creative_ui.tab_pressed = true;
                         return true;
                     }
                     if b == 0 && self.creative_ui.bar_press(&r.gui, &self.data, m) {
@@ -270,16 +270,14 @@ impl App {
                     }
                     self.creative_press(b, m);
                 } else {
-                    if b == 0 && self.creative_ui.bar_drag {
-                        self.creative_ui.bar_drag = false;
-                        return true;
-                    }
-                    if b == 0 && std::mem::take(&mut self.creative_ui.tab_pressed) {
-                        if let Some(k) = self.creative_ui.tab_at(&r.gui, &self.data, m) {
-                            self.creative_ui.select(&self.data, k, &rows);
-                            if self.creative_ui.kind(&self.data) == CreativeKind::Search {
-                                self.creative_search_changed();
-                            }
+                    self.creative_ui.bar_drag &= b != 0;
+                    // The tab under the mouse is chosen, wherever the press was.
+                    if b == 0
+                        && let Some(k) = self.creative_ui.tab_at(&r.gui, &self.data, m)
+                    {
+                        self.creative_ui.select(&self.data, k, &rows);
+                        if self.creative_ui.kind(&self.data) == CreativeKind::Search {
+                            self.creative_search_changed();
                         }
                         return true;
                     }
@@ -566,25 +564,18 @@ impl App {
         let Some(r) = &self.renderer else { return };
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
-        self.creative_ui.note_press(button, hit, std::time::Instant::now());
-        if self.creative_ui.drag.is_some() {
-            return;
+        let (holds, shift, quick) = (self.inventory.carried.is_some(), self.mods.shift_key(), self.screens.clicks.quick);
+        if let Some(mode) = self.creative_ui.press_at(button, (hit, outside), holds, shift, quick) {
+            self.creative_mouse_click(hit, outside, button, mode);
         }
-        if self.inventory.carried.is_some() {
-            if hit.is_some() || outside {
-                self.creative_ui.drag = Some((button, Vec::new()));
-            }
-            return;
-        }
-        let shift = self.mods.shift_key();
-        if shift && button < 2 {
+    }
+
+    /// A click of the mouse; the stack of a Shift-click is kept for a Shift + double click.
+    fn creative_mouse_click(&mut self, hit: Option<Hit>, outside: bool, button: u8, mode: i32) {
+        if mode == 1 {
             self.creative_ui.last_quick_moved = self.creative_stack(hit);
         }
-        match button {
-            2 => self.creative_click(hit, outside, 2, 3),
-            0 | 1 => self.creative_click(hit, outside, button, i32::from(shift)),
-            _ => {}
-        }
+        self.creative_click(hit, outside, button, mode);
     }
 
     /// Stack of a slot under the mouse.
@@ -617,27 +608,12 @@ impl App {
         let Some(r) = &self.renderer else { return };
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
-        if let Some(i) = self.creative_ui.take_double_click(button, hit) {
-            self.creative_ui.drag = None;
-            self.creative_double_click(i);
-            return;
-        }
-        let Some((b, slots)) = self.creative_ui.drag.take() else { return };
-        if b != button {
-            return;
-        }
-        if slots.len() > 1 {
-            self.creative_drag_end(&slots, button.min(2));
-            return;
-        }
-        let shift = self.mods.shift_key();
-        if button == 2 {
-            self.creative_click(hit, outside, 2, 3);
-        } else {
-            if shift && hit.is_some() {
-                self.creative_ui.last_quick_moved = self.creative_stack(hit);
-            }
-            self.creative_click(hit, outside, button, i32::from(shift && hit.is_some()));
+        let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
+        match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
+            Release::Nothing => {}
+            Release::Click(mode) => self.creative_mouse_click(hit, outside, button, mode),
+            Release::Gather(i) => self.creative_double_click(i),
+            Release::Drag(slots) => self.creative_drag_end(&slots, button.min(2)),
         }
     }
 

@@ -747,7 +747,10 @@ impl Menu<'_> {
     /// End of a drag (phase 2) over the retained slots.
     pub fn drag_end(&mut self, cases: &[usize], kind: u8) {
         if cases.len() == 1 {
-            self.pickup(cases[0] as i16, kind as i8);
+            // One slot is a plain click of the button there; the middle one puts nothing down.
+            if kind < 2 {
+                self.pickup(cases[0] as i16, kind as i8);
+            }
             return;
         }
         let Some(p) = self.carried.clone() else { return };
@@ -989,6 +992,26 @@ mod tests {
         assert_eq!(slots[9].as_ref().unwrap().count, 3);
         assert_eq!(slots[11].as_ref().unwrap().count, 3);
         assert_eq!(carried.as_ref().unwrap().count, 1);
+    }
+
+    /// A drag that ends with a single slot is a click of its button there; the middle one does nothing.
+    #[test]
+    fn drag_over_one_slot_is_a_click() {
+        for (kind, put, held) in [(0, st(1, 10), None), (1, st(1, 1), st(1, 9)), (2, None, st(1, 10))] {
+            let (mut slots, mut carried) = (vec![None; 46], st(1, 10));
+            let (menu, rules) = (Kind::Player, &R);
+            let mut m = Menu {
+                kind: menu,
+                slots: &mut slots,
+                carried: &mut carried,
+                rules,
+                creative: true,
+                trade: None,
+                disabled: 0,
+            };
+            m.drag_end(&[9], kind);
+            assert_eq!((slots[9].clone(), carried), (put, held), "button {kind}");
+        }
     }
 
     #[test]

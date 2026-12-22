@@ -52,6 +52,11 @@ impl ApplicationHandler for App {
         if self.progress_window_event(&event) {
             return;
         }
+        if let WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } = &event
+            && (self.screens.open || self.creative_ui.open)
+        {
+            self.screens.clicks.press(*button, Instant::now());
+        }
         if !self.menus.is_open() && self.special_window_event(&event) {
             return;
         }
