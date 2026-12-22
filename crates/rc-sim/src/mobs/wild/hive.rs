@@ -180,7 +180,7 @@ fn set_honey(s: &mut Server, p: [i32; 3], level: i32) {
 // ---------- Entry ----------
 
 /// Bee stored (data without the ignored fields), flower passed on, entry sound
-/// at the corner of the block, bee removed from the world.
+/// at the corner of the block with its event, bee removed from the world.
 pub fn add_occupant(s: &mut Server, p: [i32; 3], m: &mut Mob) {
     let mut bees = occupants(s, p);
     if bees.len() >= MAX_OCCUPANTS {
@@ -206,14 +206,21 @@ pub fn add_occupant(s: &mut Server, p: [i32; 3], m: &mut Mob) {
     store(s, p, bees, flower);
     let at = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
     s.world_sound("minecraft:block.beehive.enter", 4, at, 1.0, 1.0);
+    hive_changed_by(s, p, m.id);
     m.removed = true;
+}
+
+/// Event of the hive at `p` a bee just entered or left (heard by the sculk).
+fn hive_changed_by(s: &mut Server, p: [i32; 3], bee: i32) {
+    let state = s.st(p);
+    s.game_event_block("minecraft:block_change", p, Some(Ent::Mob(bee)), Some(state));
 }
 
 // ---------- Exit ----------
 
 /// Refused at night or in rain and in front of a block (except emergency);
 /// bee recreated without gravity, hive and age updated, flower taken back (9 in 10), nectar
-/// deposited (honey + 1, 1 in 100: + 2), placed in front of the hive; exit sound.
+/// deposited (honey + 1, 1 in 100: + 2), placed in front of the hive; exit sound and event.
 fn release_occupant(s: &mut Server, p: [i32; 3], occ: &Nbt, status: Release, flower: Option<[i32; 3]>) -> Option<i32> {
     if super::bee::stay_in_hive(s) && status != Release::Emergency {
         return None;
@@ -280,6 +287,7 @@ fn release_occupant(s: &mut Server, p: [i32; 3], occ: &Nbt, status: Release, flo
     m.old = m.pos();
     let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
     s.world_sound("minecraft:block.beehive.exit", 4, at, 1.0, 1.0);
+    hive_changed_by(s, p, id);
     s.add_mob(m);
     Some(id)
 }
@@ -529,7 +537,8 @@ impl Server {
     }
 
     /// Hive blown up, before its loot: emergency exit when the direct source of the explosion
-    /// is a TNT, a creeper, a skull or the wither, a TNT minecart.
+    /// is a TNT, a creeper, a skull or the wither, a TNT minecart; same for one the wither breaks
+    /// around it.
     pub(crate) fn hive_blown(&mut self, p: [i32; 3], releases: bool) {
         if releases && is_hive_entity(self, p) {
             empty_all(self, p, false, Release::Emergency);

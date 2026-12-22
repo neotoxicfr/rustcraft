@@ -278,6 +278,7 @@ fn destroy_blocks(s: &mut Server, m: &mut Mob) {
             for x in b[0] - w..=b[0] + w {
                 let p = [x, y, z];
                 if can_destroy(s, p) {
+                    s.hive_blown(p, true); // The bees come out before the loot.
                     destroyed = s.mob_destroy_block(p, true, m.id) || destroyed;
                 }
             }
