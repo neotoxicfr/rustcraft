@@ -217,7 +217,7 @@ impl Decorator {
     ) -> Result<Decorator, Error> {
         let biome_index: HashMap<String, u16> =
             biome_names.iter().enumerate().map(|(i, n)| (crate::data::full_id(n), i as u16)).collect();
-        let mut c = ParseCtx { b: blocks, data, biome_index: &biome_index, providers: HashMap::new() };
+        let mut c = ParseCtx { b: blocks, data, biome_index: &biome_index, providers: HashMap::new(), resolving: Vec::new() };
         let mut reg = Registry::default();
         let mut per_biome: Vec<Vec<Vec<PlacedId>>> = Vec::new();
         let mut climate = Vec::new();
