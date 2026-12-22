@@ -12,6 +12,8 @@ pub mod model;
 pub mod packs;
 pub mod palette;
 pub mod source;
+#[cfg(test)]
+mod tests_ecarts_m40;
 pub mod texture;
 
 pub use bake::{AnimationClock, BakedQuad, BlockModels, FluidTextures, Layer, TextureAnimation, build};

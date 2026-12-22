@@ -53,13 +53,9 @@ impl Image {
         Image { width: size, height: size, rgba }
     }
 
+    /// Four bytes per pixel whatever the kind of the file (palette expanded, grays copied to the
+    /// three colours, opaque without transparency), like every image the game reads.
     pub fn decode_png(bytes: &[u8]) -> Option<Self> {
-        Self::decode_png_typed(bytes).map(|(i, _)| i)
-    }
-
-    /// Like [`Image::decode_png`], with the pixel kind of the file after expansion (palette
-    /// expanded to RGB or RGBA): grays keep their luminance in red.
-    pub fn decode_png_typed(bytes: &[u8]) -> Option<(Self, png::ColorType)> {
         let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = dec.read_info().ok()?;
@@ -76,7 +72,7 @@ impl Image {
             png::ColorType::Grayscale => buf.iter().flat_map(|&g| [g, g, g, 255]).collect(),
             png::ColorType::Indexed => return None,
         };
-        Some((Image { width: w, height: h, rgba }, info.color_type))
+        Some(Image { width: w, height: h, rgba })
     }
 
     /// The top-left `width` × `height` rectangle: the first frame of an animation strip. The

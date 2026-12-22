@@ -17,7 +17,7 @@ flate2.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
 # TrueType fonts from packs: outlines fitted to the grid (like FreeType), and coverage.
-skrifa = "0.50.0"
+skrifa = { version = "0.50.0", features = ["agl"] }
 ab_glyph_rasterizer = "0.1.10"
 
 [dev-dependencies]

@@ -626,6 +626,18 @@ pub fn split_id(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("minecraft", id))
 }
 
+/// Identifier read like the game, as `<namespace>:<path>`; `None` if it is not one.
+pub fn read_id(v: Option<&serde_json::Value>) -> Option<String> {
+    let id = v?.as_str().filter(|id| crate::font::valid_id(id))?;
+    let (ns, path) = split_id(id);
+    Some(format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
+}
+
+/// Integer read like the game: truncated number, never a boolean.
+pub fn read_int(v: &serde_json::Value) -> Option<i32> {
+    v.as_f64().map(|x| x as i32)
+}
+
 /// Test packs written in the temporary folder (the worktree's under the build queue).
 #[cfg(test)]
 pub(crate) mod testkit {
