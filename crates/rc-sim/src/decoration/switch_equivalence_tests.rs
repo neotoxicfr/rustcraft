@@ -191,8 +191,9 @@ fn explosion_scene(p: &mut Probe, trace: &mut Vec<String>) {
     record_events(p, trace);
 }
 
-// L18-P2-29: the far stands lifted by the wind bursts count their fall in single precision.
-const EXPLOSION_FINGERPRINT: u64 = 0xdc84_9ab4_24d3_8f06;
+// L18-P2-29: the far stands lifted by the wind bursts count their fall in single precision. The
+// fixed frames in reach of the two ordinary blasts stay, with their items.
+const EXPLOSION_FINGERPRINT: u64 = 0x7c9e_3a76_34a0_e140;
 
 /// The explosion reads the compounds in place: same events, drops and compounds as the former
 /// copy of every compound, and the wind bursts (sharing its reach reckoning) keep their stored

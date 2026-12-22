@@ -649,3 +649,43 @@ fn a_removed_decoration_leaves_the_index_and_the_scoreboard() {
     assert!(!p.s.cmd.scores.has_entries(), "score of a removed frame kept");
     finish(p, dir);
 }
+
+/// A blast breaks a fixed frame only when a creative player caused it, and nothing drops then; the
+/// ordinary frame beside it breaks with its item whoever caused it. The same author breaks what is
+/// invulnerable, without loot. Before, any blast destroyed fixed frames and their items, and a
+/// creative player's blast spared an invulnerable stand and gave the loot of an invulnerable frame.
+#[test]
+fn a_fixed_frame_yields_only_to_a_creative_players_blast() {
+    use crate::mobs::mob::Ent;
+    for borrow in [false, true] {
+        let (mut p, dir) = open(&format!("deco-fixed-blast-{borrow}"));
+        p.s.deco.switches.explosion_borrow = borrow;
+        let frame = |p: &mut Probe, x: i32, kind: &str, protection: &str| {
+            let own = format!("Facing:1b,{protection}:1b,block_pos:[I;{x},-60,6],Item:{{id:\"minecraft:diamond\",count:1}}");
+            run(p, &format!("summon minecraft:{kind} {x}.5 -59.96875 6.5 {{{own}}}"));
+        };
+        let blast = |p: &mut Probe, by: Option<Ent>| {
+            p.s.deco_explosion([22.5, -59.5, 8.5], 4.0, "minecraft:explosion", by, false, true);
+        };
+        frame(&mut p, 20, "item_frame", "Fixed");
+        frame(&mut p, 21, "glow_item_frame", "Fixed");
+        frame(&mut p, 22, "item_frame", "Silent");
+        blast(&mut p, None);
+        assert_eq!((dropped(&p, "minecraft:item_frame"), dropped(&p, "minecraft:diamond")), (1, 1), "ordinary frame");
+        p.s.game_mode = 0;
+        blast(&mut p, Some(Ent::Player));
+        let fixed: Vec<_> = decos(&p, DKind::Frame).into_iter().chain(decos(&p, DKind::GlowFrame)).collect();
+        assert_eq!(fixed.len(), 2, "fixed frames broken (read in place: {borrow})");
+        assert!(fixed.iter().all(|(_, e)| e.get("Item").is_some()), "a fixed frame lost its item");
+
+        frame(&mut p, 23, "item_frame", "Invulnerable");
+        run(&mut p, "summon minecraft:armor_stand 24.5 -60 6.5 {Invulnerable:1b}");
+        p.s.life.drops.clear();
+        p.s.game_mode = 1;
+        blast(&mut p, Some(Ent::Player));
+        let left = [DKind::Frame, DKind::GlowFrame, DKind::Stand].map(|k| decos(&p, k).len());
+        assert_eq!(left, [0, 0, 0], "left standing by a creative player's blast (read in place: {borrow})");
+        assert!(p.s.life.drops.is_empty(), "loot of a creative player's blast");
+        finish(p, dir);
+    }
+}
