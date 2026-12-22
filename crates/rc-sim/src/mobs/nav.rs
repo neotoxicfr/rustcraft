@@ -2038,29 +2038,6 @@ pub(crate) mod search_tests;
 #[cfg(test)]
 mod walk_rules_tests;
 
-#[cfg(test)]
-mod view_tests {
-    use super::{PathType, set_malus};
-    use crate::mobs::species::Kind;
-    use crate::test_alloc::allocations;
-
-    /// A pet that followed its owner keeps a penalty of its own for water: the view of each of its
-    /// next searches holds it without an allocation. Fails on the code before (the list copied on
-    /// the heap for every search).
-    #[test]
-    fn the_view_of_a_mob_with_its_own_penalties_does_not_allocate() {
-        let (mut p, _dir) = crate::tests_g3f13::open("view-penalties");
-        let mut wolf = p.s.new_mob(Kind::Wolf, [0.5, -60.0, 0.5], 0.0);
-        set_malus(&mut wolf, PathType::Water, 0.0);
-        let _ = p.s.mob_view(&wolf); // switches read once
-        let before = allocations();
-        let view = p.s.mob_view(&wolf);
-        let allocated = allocations() - before;
-        assert_eq!(view.malus_override.first(), Some(&(PathType::Water, 0.0)));
-        assert_eq!(allocated, 0, "allocations of one view");
-    }
-}
-
 impl Server {
     /// Without surface search; current path kept
     /// if it already targets one of the targets.
@@ -2081,5 +2058,28 @@ impl Server {
         m.nav.reach = reach;
         m.nav.reset_stuck_timeout();
         Some(path)
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::{PathType, set_malus};
+    use crate::mobs::species::Kind;
+    use crate::test_alloc::allocations;
+
+    /// A pet that followed its owner keeps a penalty of its own for water: the view of each of its
+    /// next searches holds it without an allocation. Fails on the code before (the list copied on
+    /// the heap for every search).
+    #[test]
+    fn the_view_of_a_mob_with_its_own_penalties_does_not_allocate() {
+        let (mut p, _dir) = crate::tests_g3f13::open("view-penalties");
+        let mut wolf = p.s.new_mob(Kind::Wolf, [0.5, -60.0, 0.5], 0.0);
+        set_malus(&mut wolf, PathType::Water, 0.0);
+        let _ = p.s.mob_view(&wolf); // switches read once
+        let before = allocations();
+        let view = p.s.mob_view(&wolf);
+        let allocated = allocations() - before;
+        assert_eq!(view.malus_override.first(), Some(&(PathType::Water, 0.0)));
+        assert_eq!(allocated, 0, "allocations of one view");
     }
 }
