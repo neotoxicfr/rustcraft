@@ -825,7 +825,8 @@ impl Server {
     /// a boat, a minecart…): facing a random way, never finalised, with the stack's components
     /// (custom name, custom data, the type's own: painting variant, cushion colour…), then its
     /// entity data (only when an operator placed it, for the types that run commands or place
-    /// blocks).
+    /// blocks). Like the game, the entity keeps its own new UUID whatever the data says, and the
+    /// passengers written in the data are not created.
     fn spawn_other_entity_from_stack(
         &mut self,
         type_name: &str,
@@ -847,7 +848,8 @@ impl Server {
         if let Some(Nbt::Compound(fields)) = crate::items::component(stack, "minecraft:entity_data")
             && (!op_only || placed_by_operator)
         {
-            let extra = Nbt::Compound(fields.iter().filter(|(key, _)| key != "id").cloned().collect());
+            let read = |key: &str| !matches!(key, "id" | "UUID" | "Passengers");
+            let extra = Nbt::Compound(fields.iter().filter(|(key, _)| read(key)).cloned().collect());
             crate::commands::cmds_data::merge(&mut entity, &extra);
         }
         let source = self.server_source();

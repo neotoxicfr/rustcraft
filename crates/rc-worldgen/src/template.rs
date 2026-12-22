@@ -428,9 +428,10 @@ pub fn entity_yaw(yaw: f32, m: Mirror, r: Rot) -> f32 {
 }
 
 /// Entity compound of a template made ready for the world: position, look, attached block
-/// and facing of the hanging entities (paintings, item frames) transformed.
+/// and facing of the hanging entities (paintings, item frames) transformed. The game gives it a
+/// new UUID and creates it alone: the passengers written in its compound are not placed.
 pub fn place_entity_nbt(f: &mut Vec<(String, Nbt)>, wp: [f64; 3], bp: [i32; 3], m: Mirror, r: Rot) {
-    f.retain(|(k, _)| k != "UUID" && k != "Pos");
+    f.retain(|(k, _)| k != "UUID" && k != "Pos" && k != "Passengers");
     f.push(("Pos".into(), Nbt::List(wp.iter().map(|v| Nbt::Double(*v)).collect())));
     if let Some(i) = f.iter().position(|(k, _)| k == "block_pos") {
         f[i].1 = Nbt::IntArray(bp.to_vec());

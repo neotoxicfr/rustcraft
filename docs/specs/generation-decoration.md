@@ -2808,7 +2808,7 @@ place(level, position, reference, settings, random, flags) :
            from its neighbours (place with flags & ~1 | 16 if changed) and notify the neighbours
         for each block placed with nbt : block entity marked modified
     template entities (if not ignored) : position transformed ; if in the box : create
-        the entity (UUID removed, `block_pos` rewritten), yaw = rotation(entity) + mirror − yaw,
+        the entity (UUID removed, `block_pos` rewritten, passengers of its compound not created), yaw = rotation(entity) + mirror − yaw,
         and if "finalise" and it is a mob : structure spawn
     true
 ```
