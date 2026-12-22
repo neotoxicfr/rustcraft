@@ -155,8 +155,9 @@ average once every ~68 s.
 - **Ordered queue without duplicates** (same position, same block, same two parameters = a single
   event). Appended at the end.
 - Execution in phase 10: remove from the head until the queue is empty, including the events
-  added during execution (a piston that triggers another in the same phase). If the chunk
-  is not within tick range, the event is put back for the next tick.
+  added during execution (a piston that triggers another in the same phase). An event whose
+  chunk is not within tick range is set aside; the events set aside go back to the end of the
+  queue, in order, only once it has been emptied, so they are tried again at the next tick.
 - An event runs only if the block present is still the event's block; if it
   returns "done", it is broadcast to the players within 64 blocks (block event packet:
   animation of pistons, chests, bells, enchanting table cries…).
