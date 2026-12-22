@@ -766,12 +766,11 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: v.id, passengers: ids }));
     }
 
-    /// End of tick: list changed → `set_passengers`.
+    /// End of tick: list changed → `set_passengers`. Compared in place: a ridden mount whose riders
+    /// stay builds no list.
     pub(crate) fn track_passengers(&self, v: &mut Mob) {
-        let ids = self.passenger_ids(v);
-        if ids != v.mount.sent_passengers {
-            v.mount.sent_passengers = ids.clone();
-            let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: v.id, passengers: ids }));
+        if !v.mount.passengers.iter().map(|p| p.id()).eq(v.mount.sent_passengers.iter().copied()) {
+            self.send_passengers(v);
         }
     }
 
