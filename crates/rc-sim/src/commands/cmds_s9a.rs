@@ -837,7 +837,9 @@ impl Server {
             let y = self.spread_y(q, max_height);
             let rot = self.ent_rot(*e);
             if e.is_player() {
-                // The game's teleport of a spread player brings a spectator's camera back first.
+                // The game's teleport of a spread player gets a sleeper up (it keeps the look it
+                // had lying), then brings a spectator's camera back.
+                let _ = self.on_player(*e, |sv| sv.in_players_world(|sv| sv.stop_sleep_in_bed(true, true)));
                 self.reset_camera_of(*e);
                 let _ = self.on_player(*e, Server::player_remove_vehicle); // No longer a passenger
             }

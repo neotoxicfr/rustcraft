@@ -65,6 +65,8 @@ mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_ecarts_m14; // the arm swing of a player as the others see it
 #[cfg(test)]
+mod tests_ecarts_m11; // a guest saved asleep
+#[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners
 
 use hashbrown::{HashMap, HashSet};
@@ -915,6 +917,11 @@ impl Server {
         self.await_left_save(Some(j.uuid));
         let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, force);
         ctx.model = (j.info.skin_parts, j.info.main_hand);
+        // Saved asleep: the bed is freed in its world, seen by the players already in the game.
+        if let Some(bed) = ctx.vit.sleeping.take() {
+            ctx.vit.sleep_timer = 0;
+            self.in_world(&ctx.client_world, |sv| sv.free_bed_of_saved_sleeper(bed, ctx.pos, ctx.yaw));
+        }
         let id = ctx.player_id;
         let ctx_pos = ctx.pos;
         let Some(l) = &mut self.lan else { return };

@@ -103,6 +103,176 @@ fn a_hardcore_death_makes_a_spectator() {
     assert_eq!(p.s.game_mode, 0, "an ordinary world keeps the mode");
 }
 
+/// A hit gets the sleeper up, even one its invulnerability window absorbs; a hit of nothing or
+/// refused does not. Before: the player was hurt lying down and slept on.
+#[test]
+fn a_hit_wakes_the_sleeper() {
+    let (mut p, _dir) = with_bed("m11-hit");
+    lie(&mut p);
+    assert!(!p.s.hurt("minecraft:magic", 0.0));
+    let _ = run(&mut p, "effect give @p minecraft:fire_resistance 60");
+    assert!(!p.s.hurt("minecraft:in_fire", 1.0));
+    assert_eq!(p.s.life.vit.sleeping, Some(HEAD), "nothing, or a refused hit: asleep");
+    assert!(p.s.hurt("minecraft:magic", 5.0));
+    assert_woken(&p, "a hit");
+    assert_eq!(p.s.life.vit.health, 15.0);
+    assert_eq!(p.s.life.weather.sleep.1, 0, "sleepers counted again");
+    let teleports = p.take_events().iter().filter(|e| matches!(e, Event::Teleport(_))).count();
+    assert_eq!(teleports, 1, "its client is moved beside the bed");
+
+    lie(&mut p);
+    assert!(!p.s.hurt("minecraft:magic", 1.0), "setup: absorbed by the invulnerability window");
+    assert_woken(&p, "an absorbed hit");
+}
+
+/// Killed in bed: out of it, and the new player starts with no sleep behind it.
+#[test]
+fn killed_in_bed_frees_it_and_forgets_the_sleep() {
+    let (mut p, _dir) = with_bed("m11-killed");
+    lie(&mut p);
+    let _ = run(&mut p, "kill @p");
+    assert_woken(&p, "death");
+    p.s.life.vit.sleep_timer = 57;
+    p.s.perform_respawn();
+    assert_eq!((p.s.life.vit.sleeping, p.s.life.vit.sleep_timer), (None, 0));
+}
+
+/// The knockback leaves from where the hit player stands once up, not from its pillow: a blow from
+/// a point between the two pushes it away from the bed. Before: towards the bed, lying.
+#[test]
+fn knockback_starts_beside_the_bed() {
+    let (mut p, _dir) = with_bed("m11-knockback");
+    let stand = standing_place(&mut p);
+    lie(&mut p);
+    let pillow = p.s.pos;
+    let between = [(stand[0] + pillow[0]) / 2.0, -60.0, (stand[2] + pillow[2]) / 2.0];
+    let away = |v: [f64; 3]| v[0] * (stand[0] - pillow[0]) + v[2] * (stand[2] - pillow[2]);
+    p.s.mobs.player_vel = [0.0; 3];
+    let _ = run(&mut p, &format!("damage @p 1 minecraft:mob_attack at {} {} {}", between[0], between[1], between[2]));
+    assert_woken(&p, "/damage");
+    assert_eq!(p.s.pos, stand);
+    assert!(away(p.s.mobs.player_vel) > 0.1, "pushed towards the bed: {:?}", p.s.mobs.player_vel);
+
+    // An arrow pushes along its flight, wherever the player is.
+    lie(&mut p);
+    p.s.life.vit.cooldown = 0;
+    p.s.mobs.player_vel = [0.0; 3];
+    let _ = p.s.proj_damage(crate::mobs::mob::Ent::Player, "minecraft:arrow", 1.0, None, (-1.0, 0.0));
+    assert_woken(&p, "an arrow");
+    let [x, _, z] = p.s.mobs.player_vel;
+    assert!(x > 0.1 && z.abs() < 1.0e-9, "not along the flight: {:?}", p.s.mobs.player_vel);
+}
+
+/// `/tp` and `/spreadplayers` get the sleeper up first, here and to another world; `~` is measured
+/// from the pillow and applied beside the bed. Before: the player was moved asleep and its next
+/// tick laid it back or left the bed occupied for good.
+#[test]
+fn teleport_commands_wake_the_sleeper() {
+    let (mut p, _dir) = with_bed("m11-tp");
+    let stand = standing_place(&mut p);
+    lie(&mut p);
+    let _ = run(&mut p, "tp @p 6.5 -60 6.5");
+    assert_woken(&p, "tp");
+    assert_eq!(p.s.pos, [6.5, -60.0, 6.5]);
+    assert_eq!(p.s.life.weather.sleep.1, 0, "sleepers counted again");
+
+    lie(&mut p);
+    let _ = run(&mut p, "execute as @p at @s run tp @s ~1 ~ ~");
+    assert_woken(&p, "relative tp");
+    assert_eq!(p.s.pos, [stand[0] + 1.0, stand[1], stand[2]]);
+
+    lie(&mut p);
+    let _ = run(&mut p, "spreadplayers 6 6 1 2 false @p");
+    assert_woken(&p, "spreadplayers");
+    assert!(p.s.pos[0] >= 4.0 && p.s.pos[2] >= 4.0, "spread: {:?}", p.s.pos);
+
+    lie(&mut p);
+    let _ = run(&mut p, "execute in minecraft:the_nether run tp @p 0.5 80 0.5");
+    assert_eq!((p.s.dim.name.as_str(), p.s.life.vit.sleeping), (NETHER, None));
+    let bed_free = p.s.in_world(OVERWORLD, |w| w.prop(HEAD, PropKey::Occupied) == Some("false"));
+    assert!(bed_free, "bed still occupied in the world left");
+}
+
+/// A sleeper turned spectator gets up at its next tick; until it is up, its head lies straight.
+#[test]
+fn a_spectator_does_not_sleep_and_a_sleeper_looks_straight() {
+    let (mut p, _dir) = with_bed("m11-spectator");
+    lie(&mut p);
+    p.s.pitch = 40.0;
+    p.s.sleep_tick();
+    assert_eq!((p.s.life.vit.sleeping, p.s.pitch), (Some(HEAD), 0.0));
+    p.s.set_game_mode(3);
+    p.s.sleep_tick();
+    assert_woken(&p, "spectator");
+}
+
+/// Neither the steps nor the look a client sends from its bed count; one that claims to be more
+/// than a block away is put back, with the look it asked for. Before: a client could walk away
+/// asleep.
+#[test]
+fn a_sleeper_ignores_the_moves_of_its_client() {
+    let (mut p, _dir) = with_bed("m11-moves");
+    lie(&mut p);
+    let [x, y, z] = p.s.pos;
+    let look = (p.s.yaw, p.s.pitch);
+    p.s.on_move(Some([x + 0.5, y, z]), Some((90.0, 30.0)), true, false);
+    p.s.on_move(None, Some((90.0, 30.0)), true, false);
+    assert_eq!((p.s.pos, (p.s.yaw, p.s.pitch)), ([x, y, z], look));
+    assert!(p.take_events().is_empty(), "nothing to answer");
+
+    p.s.on_move(Some([x + 2.0, y, z]), Some((90.0, 30.0)), true, false);
+    assert_eq!((p.s.pos, p.s.yaw, p.s.pitch), ([x, y, z], 90.0, 30.0));
+    assert!(p.s.teleport.is_some(), "put back in its bed");
+    assert_eq!(p.s.life.vit.sleeping, Some(HEAD));
+}
+
+/// Leaving the world gets the host up before its file is written: the bed is free and the player
+/// beside it at the next opening. Before: the bed stayed occupied for good.
+#[test]
+fn closing_the_world_frees_the_hosts_bed() {
+    let (mut p, dir) = with_bed("m11-close");
+    let stand = standing_place(&mut p);
+    lie(&mut p);
+    p.s.close();
+    assert_woken(&p, "closing");
+    drop(p);
+    let mut p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("26.3 version data missing")));
+    assert_eq!((p.s.life.vit.sleeping, p.s.pos), (None, stand));
+    p.s.load_now(&[(0, 0)]);
+    assert!(!occupied(&p));
+}
+
+/// A night save followed by a cut: the player file holds the bed and the sleep counter. The bed is
+/// freed as the player enters the game again; the player stays where the file puts it, on the bed,
+/// and hears nothing of it. Before: neither was written, the bed stayed occupied for good.
+#[test]
+fn a_player_saved_asleep_comes_back_up_and_its_bed_free() {
+    let (mut p, dir) = with_bed("m11-saved");
+    lie(&mut p);
+    p.s.life.vit.sleep_timer = 57;
+    let pillow = p.s.pos;
+    p.s.save(true);
+    drop(p);
+    let mut p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("26.3 version data missing")));
+    assert_eq!((p.s.life.vit.sleeping, p.s.life.vit.sleep_timer, p.s.pos), (Some(HEAD), 57, pillow), "as saved");
+    p.s.join();
+    assert_woken(&p, "entering the game");
+    assert_eq!(p.s.pos, pillow);
+    let animated = p.take_events().iter().any(|e| matches!(e, Event::Entity(EntityEvent::Animate { .. })));
+    assert!(!animated, "no waking shown to a client that never saw it asleep");
+}
+
+/// The sleep counter outlives a save also when up (its last ten ticks), like the game's.
+#[test]
+fn the_sleep_counter_is_saved() {
+    let (mut p, dir) = new_world("m11-counter");
+    p.s.life.vit.sleep_timer = 104;
+    p.s.save(true);
+    drop(p);
+    let p = Probe::open(&dir, Arc::new(rc_testdata::version_data().expect("26.3 version data missing")));
+    assert_eq!(p.s.life.vit.sleep_timer, 104);
+}
+
 /// The swap key equips each hand with what it receives: a shield sounds as it reaches the off
 /// hand, not as it comes back. Over a slot of the inventory, the off hand is filled silently.
 /// Before: no sound in the first case, one in the last.

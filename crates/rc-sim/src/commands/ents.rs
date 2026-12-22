@@ -633,21 +633,26 @@ impl Server {
             let _ = self.on_player(e, |sv| sv.command_teleport(E::Player, pos, rel, rot, rot_rel));
             return;
         }
+        // The relative axes are measured from where the target is, in its bed included.
+        let cur = self.e_pos(e);
+        let [cy, cp] = self.ent_rot(e);
         if e == E::Player {
-            // A command teleport brings a spectator's camera back to the player first.
+            // A command teleport gets a sleeper up, then brings a spectator's camera back.
+            self.stop_sleep_in_bed(true, true);
             self.set_camera(None);
             self.player_remove_vehicle(); // No longer a passenger
         }
-        let cur = self.e_pos(e);
-        let [cy, cp] = self.ent_rot(e);
+        // They are applied from where it then stands, beside the bed.
+        let base = self.e_pos(e);
+        let [by, bp] = self.ent_rot(e);
         let [ty, tp] = rot.unwrap_or([cy, cp]);
         // Values sent: difference for a relative axis, absolute otherwise (rotations wrapped).
         let sent: [f64; 3] = std::array::from_fn(|k| if rel[k] { pos[k] - cur[k] } else { pos[k] });
         let ry = wrap(if rot_rel[0] { ty - cy } else { ty });
         let rp = wrap(if rot_rel[1] { tp - cp } else { tp });
-        let abs: [f64; 3] = std::array::from_fn(|k| if rel[k] { cur[k] + sent[k] } else { sent[k] });
-        let fy = if rot_rel[0] { cy + ry } else { ry };
-        let fp = (if rot_rel[1] { cp + rp } else { rp }).clamp(-90.0, 90.0);
+        let abs: [f64; 3] = std::array::from_fn(|k| if rel[k] { base[k] + sent[k] } else { sent[k] });
+        let fy = if rot_rel[0] { by + ry } else { ry };
+        let fp = (if rot_rel[1] { bp + rp } else { rp }).clamp(-90.0, 90.0);
         if e == E::Player {
             let mut flags = 0;
             for (k, (p, d)) in [(r::X, r::DELTA_X), (r::Y, r::DELTA_Y), (r::Z, r::DELTA_Z)].into_iter().enumerate() {

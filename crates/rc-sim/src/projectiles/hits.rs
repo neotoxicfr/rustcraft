@@ -92,6 +92,9 @@ impl Server {
             let pos = [self.pos[0] + kb.0, self.pos[1], self.pos[2] + kb.1];
             self.prog.dmg_src = crate::item_use::DmgSrc { pos: Some(pos), ..Default::default() };
         }
+        if t == Ent::Player {
+            self.prog.dmg_src.along_flight = true;
+        }
         match t {
             Ent::Player => match by {
                 Some(Ent::Mob(id)) if self.mob_ref(id).is_some() => {

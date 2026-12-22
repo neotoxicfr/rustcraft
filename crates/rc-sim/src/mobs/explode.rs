@@ -639,6 +639,8 @@ impl Server {
                     self.hurt_by_player(ty, dmg, a.id);
                     self.prog.attacker_player = None;
                     hit = self.prog.hurt_parts.take();
+                } else {
+                    self.prog.dmg_src = Default::default(); // refused before the hurt that takes it
                 }
             }
             (None, None) => {

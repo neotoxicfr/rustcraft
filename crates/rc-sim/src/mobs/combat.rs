@@ -1272,10 +1272,12 @@ impl Server {
         let full = self.life.vit.cooldown <= 10;
         // W8c: without a source set by the caller (projectile, explosion), the mob hits
         // itself: position, weapon that disables the shield.
+        let along_flight = self.prog.dmg_src.along_flight;
         if self.prog.dmg_src.pos.is_none() {
             self.prog.dmg_src = self.melee_src(&m, ty);
         }
         let id = m.id;
+        let at = self.pos;
         // Direct attacker, named in the death message ("killed by a husk").
         self.mobs.hit_by = Some(m.kind);
         self.prog.attacker = Some(m); // S9: damage source
@@ -1288,10 +1290,20 @@ impl Server {
         self.mobs.player_hurt_by = Some((Ent::Mob(id), self.mobs.player_ticks));
         if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             // Without an origin, the game still pushes, in a randomly drawn direction.
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         true
+    }
+
+    /// Knockback direction `kb` of a hit on the player, computed by the caller before the hit from
+    /// `at`, where the player then was: seen from where it stands now if the hit got it out of bed.
+    /// A projectile pushes along its flight, wherever the player is. No origin: (0, 0).
+    pub(crate) fn knockback_once_up(&self, kb: Option<(f64, f64)>, at: [f64; 3], along_flight: bool) -> (f64, f64) {
+        match kb {
+            Some((xd, zd)) if !along_flight && self.pos != at => (xd + at[0] - self.pos[0], zd + at[2] - self.pos[2]),
+            kb => kb.unwrap_or((0.0, 0.0)),
+        }
     }
 
     /// Damage without a responsible mob on the player, with the game's default knockback: direction
@@ -1299,9 +1311,10 @@ impl Server {
     /// at random without an origin; nothing for `no_knockback` types.
     pub(crate) fn player_hurt_kb(&mut self, ty: &str, amount: f32, kb: Option<(f64, f64)>) -> bool {
         let full = self.life.vit.cooldown <= 10;
+        let (at, along_flight) = (self.pos, self.prog.dmg_src.along_flight);
         let ok = self.hurt(ty, amount);
         if ok && full && !self.dmg_tag(ty, "minecraft:no_knockback") {
-            let (xd, zd) = kb.unwrap_or((0.0, 0.0));
+            let (xd, zd) = self.knockback_once_up(kb, at, along_flight);
             self.player_knockback(0.4, xd, zd);
         }
         ok
@@ -1665,9 +1678,9 @@ impl Server {
         self.prog.dmg_src = crate::item_use::DmgSrc {
             pos: Some(hit.pos),
             direct_living: true,
-            piercing_arrow: false,
             disable_secs: hit.disable_secs,
             attacker_pos: Some(hit.pos),
+            ..Default::default()
         };
         self.prog.attacker_player = Some((hit.display.clone(), hit.named_item.clone()));
         self.prog.attacker_weapon = hit.weapon.clone();

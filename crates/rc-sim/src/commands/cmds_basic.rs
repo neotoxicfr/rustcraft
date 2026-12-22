@@ -1211,8 +1211,13 @@ impl Server {
         // absent from).
         if e == E::Player && s.dim != self.client_world {
             // `execute in … run tp`: change of world (S6), the player arrives in the
-            // dimension of the source.
-            let [yaw, pitch] = rot.unwrap_or([self.yaw, self.pitch]);
+            // dimension of the source. A sleeper gets up first: its turn towards the bed adds to
+            // a relative rotation, resolved while it was lying.
+            let lying = [self.yaw, self.pitch];
+            self.in_players_world(|sv| sv.stop_sleep_in_bed(true, true));
+            let up = [self.yaw, self.pitch];
+            let turned = |k: usize, v: f32| if rot_rel[k] { v + (up[k] - lying[k]) } else { v };
+            let [yaw, pitch] = rot.map_or(up, |[y, p]| [turned(0, y), turned(1, p)]);
             let transition = crate::dims::Transition {
                 dim: s.dim.clone(),
                 pos,
