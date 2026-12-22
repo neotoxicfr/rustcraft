@@ -1394,9 +1394,11 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
     sc = scene_with_positions(sc, info)
     stage_scene(a, sc, info, game)
     os.makedirs(out, exist_ok=True)
-    # Measurement window, reread by `tools/window.py` to bound the samply profile.
-    with open(os.path.join(out, "window.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"from": sc["from"], "to": sc["secs"] - 1}, f)
+    if not a.dry_run:
+        # Measurement window, reread by `tools/window.py` to bound the samply profile. A dry run
+        # records nothing: its window would bound the profile an earlier launch left in the folder.
+        with open(os.path.join(out, "window.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"from": sc["from"], "to": sc["secs"] - 1}, f)
     kind, copy = sc.get("cache"), None
     if kind:
         cache_dir = os.path.join(PERF, "cold-cache")
