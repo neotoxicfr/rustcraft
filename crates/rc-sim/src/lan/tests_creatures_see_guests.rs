@@ -217,6 +217,111 @@ fn anger_at_a_guest_lasts_through_their_absence() {
     assert_eq!(t.s.life.vit.health, 20.0, "the host far away was left alone");
 }
 
+/// Mob `id` read back from a save in which it is angry at the player or mob `uuid` for 30 s.
+fn read_back_angry_at(t: &mut T, id: i32, uuid: u128) {
+    let end = t.s.time + 600;
+    let m = mob_mut(t, id);
+    let mut e = m.save();
+    crate::nbtio::set(&mut e, "angry_at", crate::nbtio::uuid_nbt(uuid));
+    crate::nbtio::set(&mut e, "anger_end_time", rc_proto::nbt::Nbt::Long(end));
+    m.load(&e);
+}
+
+/// The UUID mob `id` would be saved as angry at.
+fn saved_angry_at(t: &T, id: i32) -> Option<u128> {
+    crate::nbtio::uuid(mob(t, id).save().get("angry_at"))
+}
+
+/// A wolf and an iron golem read back angry at the guest, the host nearer: at their first tick
+/// they take the guest up as their target, and the wolf bites the guest. Fails on the code before
+/// (the saved UUID was compared with the host's alone, then looked for among the mobs: nobody
+/// was taken up).
+#[test]
+fn reloaded_mobs_take_up_their_anger_at_the_guest() {
+    let (mut t, _g) = host_and_guest("reloaded-anger", feet([0, FLOOR + 1, -3]), feet([0, FLOOR + 1, 5]));
+    let (guest_id, guest_uuid) = (guest(&t).player_id, guest(&t).uuid);
+    let wolf = spawn(&mut t, Kind::Wolf, feet([0, FLOOR + 1, 0]));
+    let golem = spawn(&mut t, Kind::IronGolem, feet([4, FLOOR + 1, 0]));
+    for id in [wolf, golem] {
+        read_back_angry_at(&mut t, id, guest_uuid);
+    }
+    server_tick(&mut t);
+    for id in [wolf, golem] {
+        let m = mob(&t, id);
+        assert_eq!((m.target, m.anger_target), (Some(Ent::Player), Some(Ent::Player)), "{:?}: target", m.kind);
+        assert_eq!(m.bound_player(), Some(guest_id), "{:?}: the player it means", m.kind);
+    }
+    let hurt = ticks_until(&mut t, 200, |_| {}, |t| guest(t).vit.health < 20.0);
+    assert!(hurt.is_some(), "the guest was never hurt");
+    assert_eq!(t.s.life.vit.health, 20.0, "the host was left alone");
+}
+
+/// While the guest it is angry at stands in another world, a wolf read back means nobody of its
+/// own world (neither the host nor the guest); the guest back, the wolf goes for them. Fails on
+/// the code before (it never found the guest again); sabotage verified (failure): the guest looked
+/// for in every world.
+#[test]
+fn a_reloaded_wolf_waits_for_the_guest_gone_to_another_world() {
+    let (mut t, _g) = host_and_guest("anger-other-world", feet([0, FLOOR + 1, -3]), feet([0, FLOOR + 1, 5]));
+    let (guest_id, guest_uuid) = (guest(&t).player_id, guest(&t).uuid);
+    let wolf = spawn(&mut t, Kind::Wolf, feet([0, FLOOR + 1, 0]));
+    read_back_angry_at(&mut t, wolf, guest_uuid);
+    let here = std::mem::replace(&mut guest_mut(&mut t).client_world, "minecraft:the_nether".into());
+    let i = t.s.mob_index(wolf).expect("wolf");
+    let mut m = t.s.mobs.list.take(i).expect("wolf");
+    crate::mobs::persistent_anger::relink(&mut t.s, &mut m);
+    assert_eq!((m.target, m.anger_target, m.bound_player()), (None, None, None), "the guest is not of its world");
+    t.s.mobs.list.put(i, m);
+    guest_mut(&mut t).client_world = here;
+    let found = ticks_until(&mut t, 200, |_| {}, |t| mob(t, wolf).target.is_some());
+    assert!(found.is_some(), "the wolf let the guest back alone");
+    assert_eq!((mob(&t, wolf).target, mob(&t, wolf).bound_player()), (Some(Ent::Player), Some(guest_id)));
+}
+
+/// A wolf chasing the host who hit it is hit by the guest and turns on them: from then on its
+/// anger names the guest, in its save too. Fails on the code before (both targets being "the
+/// player", the save kept the host's UUID).
+#[test]
+fn a_wolf_turning_on_the_guest_is_saved_angry_at_the_guest() {
+    let (mut t, _g) = host_and_guest("anger-changes-player", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let (host_uuid, guest_uuid, guest_id) = (t.s.uuid, guest(&t).uuid, guest(&t).player_id);
+    let wolf = spawn(&mut t, Kind::Wolf, feet([0, FLOOR + 1, 0]));
+    let_mobs_live(&mut t);
+    t.s.mobs.attack_ticker = 100;
+    t.s.player_attack(wolf);
+    let angry = ticks_until(&mut t, 40, |_| {}, |t| mob(t, wolf).target == Some(Ent::Player));
+    assert!(angry.is_some(), "the wolf hit by the host never fought back");
+    assert_eq!(saved_angry_at(&t, wolf), Some(host_uuid), "angry at the host first");
+    // Past the time a hurt mob takes no second hit.
+    let _ = ticks_until(&mut t, 20, |_| {}, |_| false);
+    guest_hits(&mut t, wolf);
+    assert_eq!(mob(&t, wolf).bound_player(), Some(guest_id), "the hit names the guest");
+    let _ = ticks_until(&mut t, 4, |_| {}, |_| false);
+    let m = mob(&t, wolf);
+    assert_eq!((m.target, m.bound_player()), (Some(Ent::Player), Some(guest_id)), "it turned on the guest");
+    assert_eq!(saved_angry_at(&t, wolf), Some(guest_uuid), "its anger still names the host");
+}
+
+/// A wolf angry at a guest who is away (dead) keeps its anger while the host, installed instead,
+/// plays in creative mode. Fails on the code before (the host's game mode ended the anger at
+/// the guest).
+#[test]
+fn a_wolfs_anger_at_an_absent_guest_outlives_the_hosts_creative_mode() {
+    let (mut t, _g) = host_and_guest("anger-host-creative", feet([-6, FLOOR + 1, 0]), feet([2, FLOOR + 1, 0]));
+    let guest_uuid = guest(&t).uuid;
+    t.s.game_mode = 1;
+    let wolf = spawn(&mut t, Kind::Wolf, feet([0, FLOOR + 1, 0]));
+    let_mobs_live(&mut t);
+    guest_hits(&mut t, wolf);
+    let angry = ticks_until(&mut t, 40, |_| {}, |t| mob(t, wolf).target == Some(Ent::Player));
+    assert!(angry.is_some(), "the wolf hit never fought back");
+    guest_mut(&mut t).vit.dead = true;
+    let _ = ticks_until(&mut t, 20, |_| {}, |_| false);
+    assert_eq!(mob(&t, wolf).target, None, "it stopped chasing the absent guest");
+    assert_eq!(saved_angry_at(&t, wolf), Some(guest_uuid), "its anger at the guest lasts");
+    assert!(mob(&t, wolf).is_angry(t.s.time), "its anger at the guest lasts its time");
+}
+
 /// A hive angers its bees with only the guest in its area, the host far away: a bee goes for
 /// the guest. Fails on the code before (only the host's box was looked at: no bee angered);
 /// sabotage verified (failure): the other players left out of the hive's area.
