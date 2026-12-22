@@ -648,8 +648,7 @@ impl Server {
         }
         if c.kind == CKind::Tnt && dist >= 3.0 {
             let power = dist / 10.0;
-            let by = c.ignition.flatten();
-            self.tnt_cart_explode(c, by, power * power);
+            self.tnt_cart_explode_lit(c, power * power);
         }
         if !c.passengers.is_empty() {
             self.propagate_fall_to(&c.passengers.clone(), dist, mult, ty);

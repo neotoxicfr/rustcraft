@@ -10,7 +10,7 @@ use rc_proto_v777::entity::Meta;
 use super::{CKind, Cart};
 use crate::blocks::entities::HopperReceiver;
 use crate::blocks::{P, flag};
-use crate::mobs::mob::Ent;
+use crate::mobs::mob::{Ent, Passenger};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -84,16 +84,14 @@ impl Server {
                     c.fuse -= 1;
                 } else if c.fuse == 0 {
                     let speed = c.vel[0] * c.vel[0] + c.vel[2] * c.vel[2];
-                    let by = c.ignition.flatten();
-                    self.tnt_cart_explode(c, by, speed);
+                    self.tnt_cart_explode_lit(c, speed);
                 }
                 // No "removed" guard: after an explosion (fuse, fall), a hit against a
                 // wall causes a second one (quirk of game 26.3).
                 if c.horizontal_collision {
                     let speed = c.vel[0] * c.vel[0] + c.vel[2] * c.vel[2];
                     if speed >= f64::from(0.01f32) {
-                        let by = c.ignition.flatten();
-                        self.tnt_cart_explode(c, by, speed);
+                        self.tnt_cart_explode_lit(c, speed);
                     }
                 }
             }
@@ -167,12 +165,37 @@ impl Server {
         if let Some(by) = source
             && c.ignition.is_none()
         {
-            c.ignition = Some(by);
+            c.ignition = Some(by.map(|e| self.as_passenger(e)));
         }
         self.cart_event(c, 70);
         if !c.silent {
             self.world_sound("minecraft:entity.tnt.primed", 4, c.pos, 1.0, 1.0);
         }
+    }
+
+    /// [`Self::tnt_cart_explode`] with the source that lit the minecart as its author. The player
+    /// who lit it is often not the one installed when it blows up (a guest's hit, the minecart
+    /// ticked with the host): the explosion runs with that player installed. A player who left
+    /// the game, or another one standing in another world, is credited with nothing.
+    pub(crate) fn tnt_cart_explode_lit(&mut self, c: &mut Cart, speed_sqr: f64) {
+        let by = match c.ignition.flatten() {
+            Some(Passenger::Mob(id)) => Some(Ent::Mob(id)),
+            Some(Passenger::Player(id)) if id == self.player_id => Some(Ent::Player),
+            Some(Passenger::Player(id)) => {
+                let here = |p: &crate::lan::ctx::PlayerCtx| p.player_id == id && self.stands_here(&p.client_world);
+                let seat = self.kept_players().find(|(_, p)| here(p)).map(|(seat, _)| seat);
+                if let Some(seat) = seat {
+                    let walk_player = self.installed_seat();
+                    self.switch_installed_player(seat);
+                    self.tnt_cart_explode(c, Some(Ent::Player), speed_sqr);
+                    self.switch_installed_player(walk_player);
+                    return;
+                }
+                None
+            }
+            None => None,
+        };
+        self.tnt_cart_explode(c, by, speed_sqr);
     }
 
     /// Power 4 + factor × random × 1.5 × min(√v², 5); removed.
@@ -530,5 +553,73 @@ impl Server {
         let Some(c) = self.cart_mut(id) else { return };
         let Some((pos, rot)) = c.pending_command.take() else { return };
         self.command_cart_perform(id, pos, rot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::mobs::tests_spawn_paths::add_guest;
+    use crate::tests_g3f13::{finish, open};
+
+    /// In the air, beyond the reach of a blast of power 4 around the players.
+    const AT: [f64; 3] = [30.5, -50.0, 0.5];
+
+    fn cmd(p: &mut Probe, c: &str) {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, c).0, "command refused: {c}");
+    }
+
+    fn summon_cart(p: &mut Probe, kind: &str, nbt: &str) -> i32 {
+        cmd(p, &format!("summon minecraft:{kind} {} {} {} {{NoGravity:1b{nbt}}}", AT[0], AT[1], AT[2]));
+        p.s.carts.list.iter().flatten().last().map(|c| c.id).expect("summoned")
+    }
+
+    fn tick(p: &mut Probe) {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+
+    /// The installed player breaks the TNT minecart `id` while it rolls, which lights it.
+    fn hit_while_rolling(s: &mut Server, id: i32) {
+        let (i, mut c) = s.cart_take(id).expect("minecart");
+        c.vel = [0.2, 0.0, 0.0];
+        s.cart_hurt(&mut c, "minecraft:player_attack", 5.0, Some(Ent::Player));
+        c.vel = [0.0; 3];
+        s.cart_put(i, c);
+    }
+
+    fn mob_kills(s: &Server) -> i32 {
+        s.stat_value("minecraft:custom", "minecraft:mob_kills")
+    }
+
+    /// A pig killed by a TNT minecart that a guest lit counts for that guest, though the minecart
+    /// blows up in a tick run with the host installed; for nobody once the guest left. Before: for
+    /// the host, both times.
+    #[test]
+    fn the_blast_of_a_minecart_is_credited_to_the_guest_who_lit_it() {
+        for guest_left in [false, true] {
+            let (mut p, dir) = open(&format!("cart-lit-by-guest-{guest_left}"));
+            let _keep = add_guest(&mut p.s, "Guest", [20.5, -60.0, 20.5]);
+            let id = summon_cart(&mut p, "tnt_minecart", "");
+            cmd(&mut p, "summon minecraft:pig 32.5 -50 0.5 {NoGravity:1b,NoAI:1b,Health:1f}");
+            p.s.as_guest(0, |s| hit_while_rolling(s, id));
+            let c = p.s.cart_mut(id).expect("lit, not broken");
+            assert!(c.fuse >= 0, "lit by the hit");
+            c.fuse = 0;
+            if guest_left {
+                p.s.lan.as_mut().expect("open").guests.clear();
+            }
+            tick(&mut p);
+            assert!(p.s.cart_ref(id).is_none(), "blown up");
+            assert!(p.s.mobs.list.iter().all(|m| m.health <= 0.0), "pig killed");
+            assert_eq!(mob_kills(&p.s), 0, "host not credited (guest left: {guest_left})");
+            if !guest_left {
+                assert_eq!(p.s.as_guest(0, |s| mob_kills(s)), 1, "guest credited");
+            }
+            p.s.lan_close();
+            finish(p, dir);
+        }
     }
 }
