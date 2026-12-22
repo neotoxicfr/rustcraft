@@ -183,6 +183,30 @@ impl GenSettings {
         self.dimension(name).and_then(|d| d.get("type")?.as_str()).unwrap_or(name)
     }
 
+    /// Height of the world `name`: its declared type's, read from the pack stack's file of that
+    /// type (`pack`: a data pack may change a type of the game or declare its own), otherwise from
+    /// the version's types. The world and its generator both take this one.
+    pub fn height(
+        &self,
+        data: &rc_data::VersionData,
+        pack: &crate::datapack::DataPack,
+        name: &str,
+    ) -> crate::chunk::Height {
+        let ty = self.dimension_type(name);
+        let declared = pack.get("dimension_type", ty).and_then(|t| {
+            let field = |key: &str| t.get(key)?.as_i64();
+            let (min_y, blocks) = (field("min_y")?, field("height")?);
+            // The bounds the game puts on a type (it refuses the others).
+            let valid = min_y % 16 == 0
+                && blocks % 16 == 0
+                && (-2032..2032).contains(&min_y)
+                && (16..=4064).contains(&blocks)
+                && min_y + blocks <= 2032;
+            valid.then_some(crate::chunk::Height { min_y: min_y as i32, sections: (blocks / 16) as usize })
+        });
+        declared.unwrap_or_else(|| crate::dimension_height(data, ty))
+    }
+
     /// Tests: a data pack dimension `name` of type `ty` added to the settings.
     #[cfg(test)]
     pub(crate) fn add_dimension_for_test(&mut self, name: &str, ty: &str) {
@@ -613,14 +637,14 @@ impl Server {
     }
 
     fn new_world(&self, name: &str) -> World {
-        // The height is its type's: a data pack dimension may be named apart from its type.
-        let dim = Dimension::new(&self.world, name, crate::dimension_height(&self.data, self.wgs.dimension_type(name)));
+        let height = self.wgs.height(&self.data, &self.life.pack, name);
+        let dim = Dimension::new(&self.world, name, height);
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         World {
             forced,
             forced_dirty: false,
             sleep: (0, 0),
-            generator: crate::generation::start_for(&self.data, &self.world, name, &self.regs),
+            generator: crate::generation::start_for(&self.data, &self.world, name, height, &self.regs),
             chunks: HashMap::new(),
             entities: HashMap::new(),
             kept_index: Default::default(),

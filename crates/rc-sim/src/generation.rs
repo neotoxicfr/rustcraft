@@ -182,17 +182,6 @@ pub fn read_spec(world: &Path, dimension: &str) -> Option<(GenSpec, i64)> {
     read_dimension(world, dimension).map(|(spec, seed, _)| (spec, seed))
 }
 
-/// [`read_spec`] and the height of the dimension's chunks: its declared type's (a data pack
-/// dimension may be named apart from its type), its name's when it declares none.
-fn read_spec_and_height(
-    data: &VersionData,
-    world: &Path,
-    dimension: &str,
-) -> Option<(GenSpec, i64, crate::chunk::Height)> {
-    let (spec, seed, ty) = read_dimension(world, dimension)?;
-    Some((spec, seed, crate::dimension_height(data, &ty)))
-}
-
 /// Generator settings, seed and type (the dimension's name when none is declared) of a
 /// dimension of the world's generation settings.
 fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String)> {
@@ -626,7 +615,8 @@ fn build_generator(s: &Setup, setup: &mut SetupClock) -> Result<(Arc<WorldData>,
     let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &s.data)
         .map_err(|e| format!("generation data: {e}"))?;
     setup.lap("game data");
-    let mut dg = DimGen::new(&wd, &s.spec, &s.dimension, s.seed).map_err(|e| format!("generator: {e}"))?;
+    let mut dg = DimGen::with_height(&wd, &s.spec, &s.dimension, s.height.bottom_and_blocks(), s.seed)
+        .map_err(|e| format!("generator: {e}"))?;
     setup.lap("dimension generator");
     let structures = structures_enabled(&s.world);
     if structures {
@@ -660,7 +650,11 @@ impl Worker {
         let t = std::time::Instant::now();
         let mut setup = SetupClock::start();
         let (wd, built) = match new_world {
-            Some((wd, Some(built))) if built.structures == structures_enabled(&s.world) => {
+            // A data pack added since the creation may have changed the world's height.
+            Some((wd, Some(built)))
+                if built.structures == structures_enabled(&s.world)
+                    && (built.dg.min_y, built.dg.height) == s.height.bottom_and_blocks() =>
+            {
                 setup.lap("generator of the spawn search");
                 (wd, built)
             }
@@ -1598,8 +1592,9 @@ fn placeholder() -> Box<DecoChunk> {
 }
 
 /// Generation without a thread (verification, tools): makes `targets` full in a single batch, in the
-/// world `world` (settings read from its `world_gen_settings.dat`); returns the full chunks and
-/// the proto-chunks (uncompressed NBT) that would be written.
+/// world `world` (settings read from its `world_gen_settings.dat`, height of the dimension's type
+/// among the game's, without data packs); returns the full chunks and the proto-chunks
+/// (uncompressed NBT) that would be written.
 #[allow(clippy::type_complexity)]
 pub fn generate_now(
     data: Arc<VersionData>,
@@ -1609,8 +1604,8 @@ pub fn generate_now(
     targets: &[(i32, i32)],
     order: DecorOrder,
 ) -> Result<(Vec<Chunk>, Vec<((i32, i32), Vec<u8>)>), String> {
-    let (spec, seed, height) =
-        read_spec_and_height(&data, world, dimension).ok_or("world_gen_settings.dat unreadable")?;
+    let (spec, seed, ty) = read_dimension(world, dimension).ok_or("world_gen_settings.dat unreadable")?;
+    let height = crate::dimension_height(&data, &ty);
     let (tx, rx) = crossbeam_channel::unbounded();
     let setup =
         Setup { data, world: world.to_owned(), dimension: dimension.to_owned(), height, biome_registry, spec, seed };
@@ -1660,8 +1655,9 @@ pub(crate) fn start_before_registries(
     data: &Arc<VersionData>,
     world: &Path,
     dimension: &str,
+    height: Height,
 ) -> Option<(Gen, Sender<Vec<String>>)> {
-    let (spec, seed, height) = read_spec_and_height(data, world, dimension)?;
+    let (spec, seed) = read_spec(world, dimension)?;
     let (biomes, late_biomes) = crossbeam_channel::bounded(1);
     let setup = Setup {
         data: data.clone(),
@@ -1675,14 +1671,16 @@ pub(crate) fn start_before_registries(
     Some((Gen::start_with(setup, Some(late_biomes))?, biomes))
 }
 
-/// Generation thread of the open dimension, if the world describes its generator.
+/// Generation thread of the open dimension, if the world describes its generator. `height`: the
+/// world's own (its chunks go into it as they are), [`crate::dims::GenSettings::height`].
 pub(crate) fn start_for(
     data: &Arc<VersionData>,
     world: &Path,
     dimension: &str,
+    height: Height,
     regs: &crate::registries::Registries,
 ) -> Option<Gen> {
-    let (spec, seed, height) = read_spec_and_height(data, world, dimension)?;
+    let (spec, seed) = read_spec(world, dimension)?;
     Gen::start(Setup {
         data: data.clone(),
         world: world.to_owned(),

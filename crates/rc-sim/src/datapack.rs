@@ -141,6 +141,18 @@ impl DataPack {
         DataPack { files: kept_files(jar).collect(), ..DataPack::default() }
     }
 
+    /// The dimensions and dimension types of the pack stack alone: the height of the player's
+    /// world is needed before the rest is loaded.
+    pub(crate) fn dimensions_from_jar(jar: &crate::registries::Jar) -> DataPack {
+        let files = ["dimension", "dimension_type"]
+            .iter()
+            .flat_map(|dir| {
+                jar.resources_in(dir).into_iter().map(move |(id, _, bytes)| (Self::key(dir, &id), bytes.clone()))
+            })
+            .collect();
+        DataPack { files, ..DataPack::default() }
+    }
+
     /// This pack after a data reload on the pack stack `jar`: recipes, loot data and tags come
     /// from the new stack, the frozen registries stay those of the opening (a pack enabled since
     /// does not change an enchantment or a biome). The parsed copies start empty.

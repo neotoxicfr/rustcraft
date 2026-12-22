@@ -179,7 +179,7 @@ impl Jar {
 
     /// The resources of a folder (`worldgen/biome`), sorted by identifier: identifier, then the
     /// file's key and bytes on the stack.
-    fn resources_in(&self, dir: &str) -> Vec<(String, &str, &std::sync::Arc<[u8]>)> {
+    pub(crate) fn resources_in(&self, dir: &str) -> Vec<(String, &str, &std::sync::Arc<[u8]>)> {
         let mut out = Vec::new();
         for (name, bytes) in &self.files {
             let Some(rest) = name.strip_prefix("data/") else { continue };

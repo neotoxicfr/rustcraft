@@ -398,10 +398,20 @@ fn parse_param(j: &Json) -> Option<(i64, i64)> {
 }
 
 impl DimGen {
-    /// `dimension`: `minecraft:overworld`… (world height); `decorate`: decoration active
-    /// (disabled for flat worlds without features).
+    /// Generator of one of the game's dimensions (`minecraft:overworld`…), at its usual height.
     pub fn new(w: &WorldData, spec: &GenSpec, dimension: &str, seed: i64) -> Result<Self, Error> {
-        let (min_y, height) = world_height(dimension);
+        Self::with_height(w, spec, dimension, world_height(dimension), seed)
+    }
+
+    /// Generator of a dimension whose world has the given bottom and height (`min_y`, `height`):
+    /// its dimension type decides them, not its name nor its noise settings.
+    pub fn with_height(
+        w: &WorldData,
+        spec: &GenSpec,
+        dimension: &str,
+        (min_y, height): (i32, i32),
+        seed: i64,
+    ) -> Result<Self, Error> {
         let dimension = full_id(dimension);
         match spec {
             GenSpec::Noise { settings, source } => {

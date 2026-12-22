@@ -354,6 +354,8 @@ mod block_change_order_tests; // block packets of a tick: changed blocks before 
 #[cfg(test)]
 mod light_async_tests; // real loop turns with the relight on its thread: every join, the old outputs
 #[cfg(test)]
+mod dimension_height_tests; // a world and its generator at the height of the declared type, data packs included
+#[cfg(test)]
 mod other_dimension_send_tests; // `execute in`: player and server-wide packets leave, the other world's stay
 #[cfg(test)]
 mod per_dimension_tests; // forced chunks, world-limited selectors, `execute at`, global events per world

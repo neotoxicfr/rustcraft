@@ -880,8 +880,9 @@ fn templates_with_the_same_tag_have_their_own_folders() {
 }
 
 /// A data pack dimension named apart from its type, with the Nether's settings (type
-/// included), is generated at the Nether type's height. Fails on the code before (its name was
-/// looked up among the types: the surface's height for a Nether generator).
+/// included), is generated as the Nether is, at the same heights; the surface's settings under the
+/// Nether's type fill that type's height. Fails on the code before (the name was looked up among
+/// the types, then the terrain made at the surface's height went shifted into the Nether's).
 #[test]
 fn a_data_pack_dimension_is_generated_at_its_types_height() {
     let (data, template, biomes) = template(43).expect("26.3 data missing (rc-data cache and client jar)");
@@ -892,15 +893,24 @@ fn a_data_pack_dimension_is_generated_at_its_types_height() {
         .expect("dimensions");
     let nether = dims.get(crate::dims::NETHER).cloned().expect("Nether settings");
     crate::nbtio::set(dims, "test:alias", nether);
+    let mut short = dims.get(DIM).cloned().expect("surface settings");
+    crate::nbtio::set(&mut short, "type", rc_proto::nbt::Nbt::String(crate::dims::NETHER.into()));
+    crate::nbtio::set(dims, "test:short", short);
     std::fs::write(&settings, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).expect("settings written");
-    let (chunks, _) =
-        super::generate_now(data.clone(), &template, "test:alias", biomes, &[(0, 0)], super::DecorOrder::Classes)
-            .expect("generation");
     let want = crate::dimension_height(&data, crate::dims::NETHER).sections;
-    assert!(!chunks.is_empty(), "chunk made");
-    for c in &chunks {
-        assert_eq!(c.sections.len(), want, "sections of chunk ({}, {})", c.x, c.z);
-    }
+    let blocks = |dimension: &str| {
+        let order = super::DecorOrder::Classes;
+        let (chunks, _) = super::generate_now(data.clone(), &template, dimension, biomes.clone(), &[(0, 0)], order)
+            .expect("generation");
+        let c = chunks.iter().find(|c| (c.x, c.z) == (0, 0)).expect("chunk made");
+        assert_eq!(c.sections.len(), want, "sections of the chunk of {dimension}");
+        c.unpack_blocks()
+    };
+    assert!(blocks("test:alias") == blocks(crate::dims::NETHER), "the alias differs from the Nether");
+    // Ground from the world's bottom, which lies inside the terrain (no block of it is missing).
+    let short = blocks("test:short");
+    let air = short[short.len() - 1];
+    assert!(short[..256].iter().any(|&b| b != air), "nothing at the bottom of the short surface");
 }
 
 /// A finished chunk of 26.2 read as a neighbour (converted on reading, the server's) is not
