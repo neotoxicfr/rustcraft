@@ -1,82 +1,55 @@
-//! The map from the oldest step (99) to step 1451.7, which stays in force until 1456. A step
-//! changes a layout through `schema.at_least` in [`shape`], and the identifiers known by a choice
-//! through the versions of their [`Case`]s. Entities until 704 and block entities until 703 are
-//! named by a text of no namespace, compared as it is written: they have lists of their own.
+//! The map from the oldest step (99) to step 1451.7, which stays in force until 1456. [`shape`]
+//! says what a kind was before each step that changes it, down to its layout of 1456, given by the
+//! next map; the identifiers known by a choice change through the versions of their [`Case`]s.
+//! Entities until 704 and block entities until 703 are named by a text of no namespace, compared
+//! as it is written: they have lists of their own.
 
 use super::*;
-use crate::SavedData;
 
 /// Where `kind` holds other data, in `schema`.
 pub(super) fn shape(kind: Kind, schema: Schema) -> Node {
+    let before = |version: i32, step: i32| !schema.at_least(version, step);
     match kind {
-        Kind::Level => LEVEL,
-        Kind::Player if schema.at_least(1022, 0) => PLAYER,
-        Kind::Player if schema.at_least(135, 0) => PLAYER_BEFORE_1022,
-        Kind::Player => PLAYER_BEFORE_135,
-        Kind::Chunk if schema.at_least(1451, 1) => Node::Required(&[("Level", CHUNK_LEVEL)]),
-        Kind::Chunk => Node::Required(&[("Level", CHUNK_LEVEL_BEFORE_1451_1)]),
-        Kind::SavedData(SavedData::MapData) => {
-            Node::Fields(&[("data", Node::Fields(&[("banners", Node::List(&Node::Fields(&[("Name", TEXT)])))]))])
-        }
-        Kind::EntityTree if schema.at_least(135, 0) => {
-            Node::All(&[Node::Fields(&[("Passengers", ENTITY_TREES)]), Node::Of(Kind::Entity)])
-        }
+        Kind::Player if before(135, 0) => PLAYER_BEFORE_135,
+        Kind::Player if before(1022, 0) => PLAYER_BEFORE_1022,
+        Kind::Chunk if before(1451, 1) => CHUNK_BEFORE_1451_1,
         // The outermost entity is the rider, its vehicle inside.
-        Kind::EntityTree => Node::All(&[Node::Fields(&[("Riding", ENTITY_TREE)]), Node::Of(Kind::Entity)]),
-        Kind::Entity if schema.at_least(705, 0) => ENTITY,
-        Kind::Entity => ENTITY_BEFORE_705,
-        Kind::EntityEquipment if schema.at_least(100, 0) => EQUIPMENT,
-        Kind::EntityEquipment => Node::Fields(&[("Equipment", ITEMS)]),
-        Kind::BlockEntity if schema.at_least(704, 0) => BLOCK_ENTITY_FIELDS,
-        Kind::BlockEntity => BLOCK_ENTITY_FIELDS_BEFORE_704,
-        Kind::ItemStack if schema.at_least(102, 0) => Node::Fields(&[("id", ITEM_NAME), ("tag", ITEM_TAG)]),
-        Kind::ItemStack => Node::Fields(&[("id", NUMBER_OR_ITEM_NAME), ("tag", ITEM_TAG)]),
-        Kind::UntaggedSpawner if schema.at_least(106, 0) => SPAWNER,
-        Kind::BlockName if !schema.at_least(1451, 4) => Node::Either(&[Node::Number, Node::Namespaced]),
-        Kind::Particle | Kind::TextComponent => Node::Text,
-        Kind::Stats | Kind::Objective if !schema.at_least(1451, 6) => Node::Plain,
-        Kind::DataComponents | Kind::UntaggedSpawner | Kind::WorldGenSettings => Node::Plain,
-        // As at 1456, at every step (statistics and objectives: from 1451.6).
+        Kind::EntityTree if before(135, 0) => {
+            Node::All(&[Node::Fields(&[("Riding", ENTITY_TREE)]), Node::Of(Kind::Entity)])
+        }
+        Kind::Entity if before(705, 0) => ENTITY_BEFORE_705,
+        Kind::Entity => ENTITY,
+        Kind::EntityEquipment if before(100, 0) => Node::Fields(&[("Equipment", ITEMS)]),
+        Kind::BlockEntity if before(704, 0) => BLOCK_ENTITY_FIELDS_BEFORE_704,
+        Kind::BlockEntity => BLOCK_ENTITY_FIELDS,
+        Kind::ItemStack if before(102, 0) => Node::Fields(&[("id", NUMBER_OR_ITEM_NAME), ("tag", ITEM_TAG)]),
+        Kind::UntaggedSpawner if before(106, 0) => Node::Plain,
+        Kind::BlockName if before(1451, 4) => Node::Either(&[Node::Number, Node::Namespaced]),
+        Kind::Stats | Kind::Objective if before(1451, 6) => Node::Plain,
+        // As at 1456, kinds the game does not know yet included: nothing holds them.
         _ => from_1456::shape(kind, schema),
     }
 }
-
-const LEVEL: Node = Node::All(&[
-    Node::Fields(&[("CustomBossEvents", Node::Values(&Node::Fields(&[("Name", TEXT)])))]),
-    Node::Of(Kind::LevelSummary),
-]);
 
 const PLAYER_BEFORE_135: Node = Node::Fields(&[("Inventory", ITEMS), ("EnderItems", ITEMS)]);
 const PLAYER_BEFORE_1022: Node = Node::All(&[
     Node::Fields(&[("RootVehicle", Node::Fields(&[("Entity", ENTITY_TREE)])), ("ender_pearls", ENTITY_TREES)]),
     PLAYER_BEFORE_135,
 ]);
-const PLAYER: Node = Node::All(&[
-    PLAYER_BEFORE_1022,
+
+const CHUNK_BEFORE_1451_1: Node = Node::Required(&[(
+    "Level",
     Node::Fields(&[
-        ("ShoulderEntityLeft", ENTITY_TREE),
-        ("ShoulderEntityRight", ENTITY_TREE),
-        ("recipeBook", Node::Fields(&[("recipes", Node::List(&RECIPE)), ("toBeDisplayed", Node::List(&RECIPE))])),
+        ("Entities", ENTITY_TREES),
+        // A block entity the game does not know is kept as it is.
+        ("TileEntities", Node::List(&Node::Either(&[BLOCK_ENTITY, Node::Plain]))),
+        ("TileTicks", Node::List(&Node::Required(&[("i", BLOCK_NAME)]))),
     ]),
-]);
-
-const CHUNK_LEVEL_BEFORE_1451_1: Node = Node::Fields(&[
-    ("Entities", ENTITY_TREES),
-    // A block entity the game does not know is kept as it is.
-    ("TileEntities", Node::List(&Node::Either(&[BLOCK_ENTITY, Node::Plain]))),
-    ("TileTicks", Node::List(&Node::Required(&[("i", BLOCK_NAME)]))),
-]);
-const CHUNK_LEVEL: Node = Node::All(&[
-    CHUNK_LEVEL_BEFORE_1451_1,
-    Node::Fields(&[("Sections", Node::List(&Node::Fields(&[("Palette", Node::List(&STATE))])))]),
-]);
-
-const EQUIPMENT: Node =
-    Node::Fields(&[("ArmorItems", ITEMS), ("HandItems", ITEMS), ("body_armor_item", ITEM), ("saddle", ITEM)]);
+)]);
 
 const NUMBER_OR_ITEM_NAME: Node = Node::Either(&[Node::Number, ITEM_NAME]);
 
-/// The `tag` of an item stack.
+/// The `tag` of an item stack, the same at every step.
 const ITEM_TAG: Node = Node::Fields(&[
     ("EntityTag", ENTITY_TREE),
     ("BlockEntityTag", BLOCK_ENTITY),
@@ -87,11 +60,6 @@ const ITEM_TAG: Node = Node::Fields(&[
     ("pages", TEXTS),
     ("filtered_pages", Node::Values(&TEXT)),
     ("display", Node::Fields(&[("Name", TEXT), ("Lore", TEXTS)])),
-]);
-
-const SPAWNER: Node = Node::Fields(&[
-    ("SpawnPotentials", Node::List(&Node::Required(&[("Entity", ENTITY_TREE)]))),
-    ("SpawnData", ENTITY_TREE),
 ]);
 
 // ---- Entities ----
@@ -349,6 +317,7 @@ const PLAIN_BLOCK_ENTITIES: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SavedData;
 
     /// The layout of `kind` in the map of version key `key`, and the identifiers known there.
     fn layout(kind: Kind, key: i32) -> (Node, Vec<(&'static str, Node)>) {
