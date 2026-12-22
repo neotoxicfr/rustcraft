@@ -1731,8 +1731,8 @@ test world required), trial profile, other agents were compiling: indicative fig
 
 ### Beacon, crafter and recipe book (G5-F11, 23/10/2026, loaded machine)
 
-Micro-benches `tests_g5f11::bench_beacon_tick` and `bench_recipe_book` (ignored, `-- --ignored
-bench_ --nocapture`, new flat world), trial profile, other agents were compiling: indicative.
+Micro-benches `tests_beacon_crafter_recipe_book::bench_beacon_tick` and `bench_recipe_book` (ignored,
+`-- --ignored bench_ --nocapture`, new flat world), trial profile, other agents were compiling: indicative.
 
 | Measurement | Value |
 |---|---|
@@ -1861,7 +1861,7 @@ component, nothing else without a compass), one tick per loaded End gateway (rea
 write of the `Age` field), one tick per eye of ender in flight (movement without collision), the
 recoil of brushed suspicious blocks (only if they have a brushing in progress, table by position).
 End of cooldown: "is a cooldown due?" test without allocation before the list of ends.
-Bench `tests_g5f10::bench_g5f10_ticks` (ignored, `--ignored --nocapture`): figures below.
+Bench `tests_item_use::bench_compass_gateway_eye_ticks` (ignored, `--ignored --nocapture`): figures below.
 
 | Measurement (2 alternating passes) | Value |
 |---|---|
@@ -3975,7 +3975,7 @@ Bench `bench_g6f08_scan_and_grass` (ignored; `--ignored bench_g6f08 --nocapture`
 - Server values of the F3 screen in singleplayer (`rc_sim::debug_report`: server heightmaps,
   forced chunks, sprint, local difficulty, spawn census): the screen posts its request only while
   one of the five entries is shown, the server answers once per loop turn with the values of its
-  last tick. Micro-bench (`tests_g1f16::bench_debug_report`, 2 passes): values 36 ns, loop turn
+  last tick. Micro-bench (`tests_debug_report::bench_debug_report`, 2 passes): values 36 ns, loop turn
   without a request 3 ns, request + answer 47-48 ns; `Copy` report, no allocation per frame or per
   tick (dimension names copied into kept buffers). Leads not taken: per-frame direct reads of the
   server state (impossible without sharing the server's structures across threads, and the

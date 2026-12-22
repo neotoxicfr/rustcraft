@@ -1,8 +1,7 @@
-//! G5-F11: beacon, crafter, recipe book, workbench repair, equipment through
+//! Beacon, crafter, recipe book, workbench repair, equipment through
 //! the inventory, merchant double-click, map extension. Fresh flat world: no external
 //! data other than the 26.3 cache and the client jar, whose absence makes the test FAIL.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use rc_client::Event;
@@ -15,24 +14,17 @@ use crate::player::Stack;
 
 struct W {
     p: Probe,
-    dir: PathBuf,
-}
-
-impl Drop for W {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
 }
 
 /// First layer of air of the flat world (grass at y = −61).
 const Y: i32 = -60;
 
 fn world(tag: &str) -> W {
-    let data = rc_testdata::version_data().expect("G5-F11: 26.3 data cache missing");
+    let data = rc_testdata::version_data().expect("26.3 data cache missing");
     let data = Arc::new(data);
-    assert!(crate::registries::client_jar(&data).is_some(), "G5-F11: 26.3 client jar missing");
-    let dir = std::env::temp_dir().join(format!("rc-g5f11-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+    let name = format!("rc-beacon-crafter-{tag}-{}", std::process::id());
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
     let mut w = crate::newworld::NewWorld::new(tag);
     w.seed = 7;
     w.preset = crate::newworld::Preset::Flat;
@@ -44,7 +36,7 @@ fn world(tag: &str) -> W {
     p.s.ensure_loaded(&want);
     let t = std::time::Instant::now();
     while !want.iter().all(|c| p.s.chunks.get(c).is_some_and(Option::is_some)) {
-        assert!(t.elapsed().as_secs() < 300, "G5-F11: anti-hang guard: flat world generation stuck for 300 s");
+        assert!(t.elapsed().as_secs() < 300, "anti-hang guard: flat world generation stuck for 300 s");
         p.s.poll_gen();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -53,7 +45,7 @@ fn world(tag: &str) -> W {
     p.s.game_mode = 0;
     p.s.loaded = true;
     let _ = p.take_events();
-    W { p, dir }
+    W { p }
 }
 
 fn stack(id: &str, count: i32) -> Option<Stack> {
