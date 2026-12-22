@@ -2,26 +2,26 @@
 //! (`RUSTCRAFT_S8_TRACE`) to compare with the official server (same scenario, `tick freeze` then
 //! `tick step 1`). Absent: tests skipped.
 
-use std::time::Duration;
-
 use rc_proto::nbt::Nbt;
+use rc_proto_v777::item::Inventory;
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
 
 /// Copy of the world: player at `pos`, mode `mode`, inventory `inv` (slot, item, count),
-/// normal difficulty.
+/// normal difficulty. `None` only without a test world: a world that cannot be prepared fails the
+/// test instead of skipping it.
 pub(crate) fn prep_world(tag: &str, mode: i32, pos: [f64; 3], inv: &[(i8, &str, i32)]) -> Option<std::path::PathBuf> {
     let world = test_world()?;
     let dir = fresh_copy(&world, tag);
     let lp = dir.join("level.dat");
-    let mut root = crate::nbtio::read_dat(&lp).ok()?;
+    let mut root = crate::nbtio::read_dat(&lp).expect("level.dat of the test world");
     if let Some(d) = crate::nbtio::get_mut(&mut root, "Data") {
         let mut ds = d.get("difficulty_settings").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         crate::nbtio::set(&mut ds, "difficulty", Nbt::String("normal".into()));
         crate::nbtio::set(d, "difficulty_settings", ds);
         crate::nbtio::set(d, "allowCommands", Nbt::Byte(1));
     }
-    std::fs::write(&lp, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).ok()?;
+    std::fs::write(&lp, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).expect("level.dat written");
     let items: Vec<Nbt> = inv
         .iter()
         .map(|(slot, id, n)| {
@@ -32,12 +32,12 @@ pub(crate) fn prep_world(tag: &str, mode: i32, pos: [f64; 3], inv: &[(i8, &str, 
             ])
         })
         .collect();
-    for e in std::fs::read_dir(dir.join("players").join("data")).ok()?.flatten() {
-        let p = e.path();
+    for e in std::fs::read_dir(dir.join("players").join("data")).expect("players of the test world") {
+        let p = e.expect("player file listed").path();
         if p.extension().and_then(|x| x.to_str()) != Some("dat") {
             continue;
         }
-        let mut pl = crate::nbtio::read_dat(&p).ok()?;
+        let mut pl = crate::nbtio::read_dat(&p).expect("player of the test world");
         crate::nbtio::set(&mut pl, "playerGameType", Nbt::Int(mode));
         crate::nbtio::set(&mut pl, "Pos", dbl(pos));
         crate::nbtio::set(&mut pl, "Inventory", Nbt::List(items.clone()));
@@ -51,7 +51,7 @@ pub(crate) fn prep_world(tag: &str, mode: i32, pos: [f64; 3], inv: &[(i8, &str, 
         crate::nbtio::set(&mut ab, "instabuild", Nbt::Byte(i8::from(mode == 1)));
         crate::nbtio::set(&mut ab, "mayfly", Nbt::Byte(i8::from(mode == 1 || mode == 3)));
         crate::nbtio::set(&mut pl, "abilities", ab);
-        std::fs::write(&p, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).ok()?;
+        std::fs::write(&p, crate::nbtio::gzip(&crate::nbtio::encode_root(&pl))).expect("player written");
     }
     Some(dir)
 }
@@ -182,12 +182,14 @@ fn prep_demo_world() {
     }
     std::fs::write(&lp, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).unwrap();
     let (s, handle, _) = start_test(&dir, std::sync::Arc::new(data));
-    std::thread::sleep(Duration::from_secs(3));
+    // Game ticks, not wall-clock time: a wait ends once the server has run the commands sent before
+    // it, whatever its rate, so the world is never closed before the last one.
+    let _ = wait_ticks(&s, 60);
     for c in cmds.split(';').map(str::trim).filter(|c| !c.is_empty()) {
         s.link.send_command(c).unwrap();
-        std::thread::sleep(Duration::from_millis(300));
+        let _ = wait_ticks(&s, 6);
     }
-    std::thread::sleep(Duration::from_secs(2));
+    let _ = wait_ticks(&s, 40);
     s.link.disconnect();
     handle.wait();
 }
@@ -231,6 +233,12 @@ fn player_weapons_end_to_end() {
     let arrow = kind_of(&data, "minecraft:arrow");
     let trident = kind_of(&data, "minecraft:trident");
     let snowball = kind_of(&data, "minecraft:snowball");
+    let entry =
+        |registry: &str, name: &str| data.registry(registry).unwrap().entries.iter().position(|e| e == name).unwrap();
+    let filled_map = entry("minecraft:item", "minecraft:filled_map") as i32;
+    let map_id = entry("minecraft:data_component_type", "minecraft:map_id") as u16;
+    let maps = dir.join("data").join("minecraft").join("maps");
+    let maps_before: Vec<_> = std::fs::read_dir(&maps).into_iter().flatten().map(|e| e.unwrap().file_name()).collect();
     let (s, handle, _) = start_test(&dir, std::sync::Arc::new(data));
     // Every wait below counts game ticks, not wall-clock time: a loaded server runs fewer ticks
     // per second and a bow drawn for 1.4 s fell short of full power. Packets are handled in their
@@ -270,13 +278,25 @@ fn player_weapons_end_to_end() {
     l.send_command("item replace block 196 -59 196 container.0 with minecraft:arrow 3").unwrap();
     l.send_command("setblock 196 -59 195 minecraft:redstone_block").unwrap();
     assert!(wait_add(&s, arrow, 3).is_some(), "dispenser arrow");
-    // Blank map: filled map number 0.
+    // Blank map: the filled map received carries its number, whose file is written on closing (and
+    // was not there before: the test world may have maps of its own).
     l.send_carried_item(4).unwrap();
     l.send_use_item(0, 6, -90.0, 0.0).unwrap();
-    let _ = wait_ticks(&s, 30);
+    let mut number = None;
+    let _ = crate::tests::wait_game_event(&s, 3, |e| {
+        if let rc_client::Event::Inventory(Inventory::Slot { stack: Some(st), .. }) = e
+            && st.item == filled_map
+        {
+            let bytes = st.component(map_id).expect("filled map without a number");
+            number = Some(rc_proto::varint::read_varint(&mut rc_proto::Reader::new(bytes)).unwrap());
+        }
+        number.is_some()
+    });
+    let file = format!("{}.dat", number.expect("no filled map received"));
+    assert!(!maps_before.iter().any(|f| *f == *file), "{file} was there before this use: {maps_before:?}");
     s.link.disconnect();
     handle.wait();
-    assert!(dir.join("data").join("minecraft").join("maps").join("0.dat").is_file(), "map 0 written");
+    assert!(maps.join(&file).is_file(), "{file} not written");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -331,6 +351,14 @@ fn named_sequence_matches_official() {
     assert_eq!(got, vec![7, 59, 47]);
 }
 
+/// Items of the official reading `RUSTCRAFT_S8_FISH`, `None` when none is supplied; a reading that
+/// is supplied but cannot be read fails the test.
+fn official_fishing() -> Option<Vec<String>> {
+    let path = std::env::var_os("RUSTCRAFT_S8_FISH")?;
+    let text = std::fs::read_to_string(path).expect("RUSTCRAFT_S8_FISH reading");
+    Some(text.lines().filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned)).collect())
+}
+
 /// Fishing loot off the server (jar table, new named sequence): same sequence as the official server
 /// when the `RUSTCRAFT_S8_FISH` reading is supplied.
 #[test]
@@ -338,7 +366,7 @@ fn fishing_loot_offline() {
     let Some(data) = rc_testdata::version_data() else { return };
     let data = std::sync::Arc::new(data);
     let Some(jar) = crate::registries::client_jar(&data) else { return };
-    let Ok(jar) = crate::registries::Jar::read(&jar) else { return };
+    let jar = crate::registries::Jar::read(&jar).expect("client jar");
     let regs = crate::registries::load_jar(&jar, &data);
     let pack = crate::datapack::DataPack::from_jar(&jar);
     let items = crate::items::Items::new(data.clone(), &regs.tags);
@@ -353,10 +381,7 @@ fn fishing_loot_offline() {
         .map(|d| d.first().map_or_else(|| "?".to_owned(), |s| s.id.clone()))
         .collect();
     eprintln!("fishing off the server: {got:?}");
-    if let Some(path) = std::env::var_os("RUSTCRAFT_S8_FISH")
-        && let Ok(text) = std::fs::read_to_string(path)
-    {
-        let want: Vec<String> = text.lines().filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned)).collect();
+    if let Some(want) = official_fishing() {
         assert_eq!(got, want);
     }
 }
@@ -395,10 +420,7 @@ fn fishing_loot_sequence() {
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
     eprintln!("fishing: {got:?}");
-    if let Some(path) = std::env::var_os("RUSTCRAFT_S8_FISH")
-        && let Ok(text) = std::fs::read_to_string(path)
-    {
-        let want: Vec<String> = text.lines().filter_map(|l| l.split_whitespace().nth(1).map(str::to_owned)).collect();
+    if let Some(want) = official_fishing() {
         assert_eq!(got, want);
     }
 }
