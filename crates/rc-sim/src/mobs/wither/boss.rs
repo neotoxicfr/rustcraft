@@ -359,14 +359,13 @@ fn set_progress(s: &Server, m: &mut Mob, p: f32) {
     }
 }
 
-/// Name of the bar: the wither's displayed name (type or custom name, team), taken when the wither
-/// is created or read and when its custom name changes; the players holding the bar are told.
+/// Name of the bar: the wither's displayed name (type or custom name, team) as it is now. Called
+/// right when the wither is built, read or given a custom name, and at no other time: a team joined
+/// or left afterwards, even in the same tick, does not show. The players holding the bar are told.
 pub fn refresh_bar_name(s: &Server, m: &mut Mob) {
-    if m.kind != Kind::Wither || !(m.wither.bar_name_due || m.custom_name != m.wither.bar_custom) {
+    if m.kind != Kind::Wither {
         return;
     }
-    m.wither.bar_name_due = false;
-    m.wither.bar_custom = m.custom_name.clone();
     let name = crate::commands::text::to_nbt(&s.mob_display(m));
     if name != m.wither.bar_name {
         m.wither.bar_name = name.clone();
@@ -375,11 +374,10 @@ pub fn refresh_bar_name(s: &Server, m: &mut Mob) {
 }
 
 /// The wither was just paired with the players being sent to: they get its bar.
-pub fn bar_shown(s: &Server, m: &mut Mob) {
+pub fn bar_shown(s: &Server, m: &Mob) {
     if m.kind != Kind::Wither {
         return;
     }
-    refresh_bar_name(s, m);
     let op = BossOp::Add {
         name: Some(m.wither.bar_name.clone()),
         progress: m.wither.bar_progress,

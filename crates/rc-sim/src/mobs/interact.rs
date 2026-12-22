@@ -150,6 +150,7 @@ impl Server {
             && let Some(name) = crate::items::component(&held, "minecraft:custom_name")
         {
             m.custom_name = Some(name.clone());
+            super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
             m.persistent = true;
             self.consume_held(slot);
             return true;

@@ -522,7 +522,6 @@ impl Server {
     /// of the tracking already did this tick (`refreshed_ahead`).
     fn send_changes_refreshing_unless(&self, m: &mut Mob, refreshed_ahead: bool) {
         self.update_mob_observers(m);
-        super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         if !refreshed_ahead {
             m.sync_data();
         }

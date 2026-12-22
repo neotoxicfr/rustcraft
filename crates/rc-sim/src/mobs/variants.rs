@@ -427,10 +427,12 @@ impl Server {
     }
 
     /// Re-reading of the NBT of an already built mob (complete):
-    /// `Mob::load` then the variants, which need the registries. Single re-read point
+    /// `Mob::load` then the variants, which need the registries, and the wither's bar name, which
+    /// needs the teams. Single re-read point
     /// on the server side (generators, summoning, `data`).
     pub(crate) fn load_mob(&self, m: &mut Mob, e: &Nbt) {
         m.load(e);
+        super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         self.resolve_variants(m);
     }
 

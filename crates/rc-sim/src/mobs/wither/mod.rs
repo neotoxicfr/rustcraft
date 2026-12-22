@@ -73,13 +73,10 @@ pub struct Wither {
     /// Rotations of the side heads (computed by the server, never sent).
     pub x_rot_heads: [f32; 2],
     pub y_rot_heads: [f32; 2],
-    /// Boss bar: UUID (drawn at construction), name, progress, custom name already applied, name to
-    /// take again whatever the custom name (wither just created or read).
+    /// Boss bar: UUID (drawn at construction), name (`boss::refresh_bar_name`), progress.
     pub bar: u128,
     pub bar_name: Nbt,
     pub bar_progress: f32,
-    pub bar_custom: Option<Nbt>,
-    pub bar_name_due: bool,
 }
 
 impl Default for Wither {
@@ -95,8 +92,6 @@ impl Default for Wither {
             bar: 0,
             bar_name: Nbt::Compound(Vec::new()),
             bar_progress: 1.0,
-            bar_custom: None,
-            bar_name_due: true,
         }
     }
 }
@@ -153,7 +148,6 @@ pub fn sync_data(m: &mut Mob) {
 pub fn load(m: &mut Mob, e: &Nbt) {
     m.wither.inv = int(e, "Invul").unwrap_or(0) as i32;
     m.surf.no_gravity = int(e, "NoGravity").is_some_and(|v| v != 0);
-    m.wither.bar_name_due = true;
 }
 
 pub fn save(m: &Mob, e: &mut Nbt) {

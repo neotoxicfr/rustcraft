@@ -439,7 +439,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // A2-W1: +16, the boxed locator bar range (absent on almost every mob) and the padding
         // to the mob's 16-byte alignment. L18-P2-10: +16, the anger reference moved from the golem
         // state (same bytes) and two flags more (sit order, visual fire), padded to the alignment.
-        ("Mob", size_of::<Mob>(), 7008),
+        // AUDIT-068: -32, the wither no longer keeps the custom name last shown by its bar.
+        ("Mob", size_of::<Mob>(), 6976),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1632),
@@ -462,7 +463,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("piglins::Pig", size_of::<super::piglins::Pig>(), 192),
         ("recent::Rec", size_of::<super::recent::Rec>(), 432),
         ("end::EndMob", size_of::<super::end::EndMob>(), 32),
-        ("wither::Wither", size_of::<super::wither::Wither>(), 144),
+        ("wither::Wither", size_of::<super::wither::Wither>(), 112),
         ("villager::Npc (boxed)", size_of::<super::villager::Npc>(), 192),
         ("leash::Leash (boxed)", size_of::<super::leash::Leash>(), 80),
     ]
