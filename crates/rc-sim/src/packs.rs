@@ -579,7 +579,8 @@ fn put(out: &mut BTreeMap<String, Arc<[u8]>>, key: String, bytes: Arc<[u8]>) {
 }
 
 /// Files of a folder pack, paths relative to its root (`/` everywhere). Like the game's listing,
-/// links are not followed: only real folders are entered and only regular files are read.
+/// links are not followed: only real folders are entered and only regular files are read. A
+/// Windows junction counts as a link here too (known difference, see `rc_data::symlinks`).
 fn dir_files(root: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
