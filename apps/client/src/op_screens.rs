@@ -1513,8 +1513,8 @@ impl crate::App {
     }
 
     pub(crate) fn op_press(&mut self, op: &mut OpScreen, m: (f32, f32), b: u8) -> Vec<OpAction> {
-        if b == 0
-            && let Some(chat) = &mut op.chat
+        // The suggestion list takes any button.
+        if let Some(chat) = &mut op.chat
             && self.cmd.click(chat, m)
         {
             op.pull_text();

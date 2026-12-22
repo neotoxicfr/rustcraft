@@ -647,11 +647,7 @@ impl crate::App {
                 true
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return true,
-                };
+                let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 if let Some(m) = self.gui_mouse() {
                     self.overlay_press(m, b);
                 }
