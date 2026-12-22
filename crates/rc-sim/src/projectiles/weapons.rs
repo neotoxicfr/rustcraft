@@ -668,6 +668,7 @@ impl Server {
         self.proj_player.spin = 20;
         self.proj_player.spin_damage = 8.0;
         self.proj_player.spin_item = self.slots[slot].clone();
+        crate::mobs::surface::parrot::remove_from_shoulders(self);
         self.send_living_flags();
         self.play_sound(&sound, 7, self.pos, 1.0, 1.0);
         true
