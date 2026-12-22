@@ -58,8 +58,8 @@ pub fn brain(rng: &mut JRand) -> Brain {
 
 /// Same item, same potion effects.
 fn same_item(a: &Stack, b: &Stack) -> bool {
-    let potion = |s: &Stack| crate::items::component(s, "minecraft:potion_contents").cloned();
-    a.id == b.id && potion(a) == potion(b)
+    const POTION: &str = "minecraft:potion_contents";
+    a.id == b.id && crate::items::component(a, POTION) == crate::items::component(b, POTION)
 }
 
 fn can_add(s: &Server, m: &Mob, st: &Stack) -> bool {
@@ -405,6 +405,9 @@ fn pick_up(s: &mut Server, m: &mut Mob) {
                 && d.pos[1] < bb.max[1] + 1.0
                 && d.pos[2] + 0.125 > bb.min[2] - 1.0
                 && d.pos[2] - 0.125 < bb.max[2] + 1.0
+                // Tested here too: the unwanted items an allay hovers over leave the list empty,
+                // hence not allocated.
+                && wants(s, m, &d.stack)
         })
         .map(|d| d.id)
         .collect();

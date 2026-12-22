@@ -1,5 +1,8 @@
 //! Friendly mobs and the players of a game open to the local network: the allay serves the player
 //! it likes, guest or host, and an axolotl's support goes to the player who killed its target.
+//! Also the allay's pickup test, which copies nothing while it hovers over unwanted items.
+
+use rc_proto::nbt::Nbt;
 
 use super::tests_g3f05::{FLOOR, G, T, feet, guest_ready, host_ready, join, open, publish, server_tick};
 use crate::effects::{Effects, Inst};
@@ -132,6 +135,40 @@ fn an_allay_does_not_follow_the_host_once_its_guest_is_gone() {
     server_tick(&mut t);
     let walk = mob(&t, a).bm.brain.as_ref().expect("brain").mem.walk.get();
     assert_ne!(walk, Some(to_the_player), "the allay went on to the host");
+}
+
+fn potion(effect: &str) -> Stack {
+    let mut st = stack("minecraft:potion", 1);
+    let contents = Nbt::Compound(vec![("potion".into(), Nbt::String(effect.into()))]);
+    crate::items::set_component(&mut st, "minecraft:potion_contents", contents);
+    st
+}
+
+/// An allay holding a potion hovers over a stone and a potion of another effect: its pickup test,
+/// run every tick, allocates nothing. Fails on the code before (a list of the items in reach, a
+/// copy of each stack, a copy of both potions' contents). The potion of its own effect, last of
+/// the three, is still picked up.
+#[test]
+fn an_allay_over_unwanted_items_allocates_nothing() {
+    let mut t = open("allay-pickup");
+    let at = feet([3, FLOOR + 1, 3]);
+    let mut m = t.s.new_mob(Kind::Allay, at, 0.0);
+    m.tick_count = 1;
+    m.equipment[0] = Some(potion("minecraft:swiftness"));
+    t.s.life.drops.clear();
+    t.s.spawn_item(at, [0.0; 3], stack("minecraft:stone", 1), 0);
+    t.s.spawn_item(at, [0.0; 3], potion("minecraft:healing"), 0);
+    allay::post_ai_step(&mut t.s, &mut m); // what is read once and kept is read here
+    let before = crate::test_alloc::allocations();
+    allay::post_ai_step(&mut t.s, &mut m);
+    let allocated = crate::test_alloc::allocations() - before;
+    assert!(m.bm.inventory.is_none(), "an unwanted item was picked up");
+    assert_eq!(allocated, 0, "allocations of a pickup test that takes nothing");
+    t.s.spawn_item(at, [0.0; 3], potion("minecraft:swiftness"), 0);
+    allay::post_ai_step(&mut t.s, &mut m);
+    assert_eq!(m.bm.inventory, Some(potion("minecraft:swiftness")), "its own potion is wanted");
+    let left: Vec<bool> = t.s.life.drops.iter().map(|d| d.is_removed()).collect();
+    assert_eq!(left, [false, false, true], "only the wanted potion left the ground");
 }
 
 /// Regeneration held, mining fatigue held.
