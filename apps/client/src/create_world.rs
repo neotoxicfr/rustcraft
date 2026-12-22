@@ -720,7 +720,7 @@ impl CreateWorld {
     }
 
     fn update_target(&mut self, gui: &Gui) {
-        let trimmed = self.name.trim();
+        let trimmed = rc_text::java_trim(&self.name);
         let base = if trimmed.is_empty() { t(gui, "selectWorld.newWorld") } else { trimmed.to_owned() };
         let saves = saves_dir();
         let _ = std::fs::create_dir_all(&saves);
@@ -909,8 +909,8 @@ impl CreateWorld {
     }
 
     fn new_world(&self) -> NewWorld {
-        let name = self.name.trim();
-        let mut w = NewWorld::new(if name.is_empty() { &self.target } else { name });
+        // A name left empty stays empty in the world: only its folder takes the default name.
+        let mut w = NewWorld::new(rc_text::java_trim(&self.name));
         w.seed = rc_sim::newworld::seed_from_text(&self.seed);
         w.preset = match self.preset {
             1 => Preset::Flat,

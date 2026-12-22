@@ -175,10 +175,6 @@ impl Function {
     }
 }
 
-/// Spaces removed like Java's `String.trim` (characters ≤ U+0020).
-fn jtrim(s: &str) -> &str {
-    s.trim_matches(|c: char| c <= ' ')
-}
 
 /// Compilation of a function at load time, like the game: `\` continuations joined, comments
 /// and empty lines removed, macro lines (`$`) kept as templates; any invalid line (command that
@@ -221,14 +217,14 @@ pub(crate) fn compile_with(
     let mut i = 0;
     while i < raw.len() {
         let number = i + 1;
-        let mut line = jtrim(raw[i]).to_owned();
+        let mut line = rc_text::java_trim(raw[i]).to_owned();
         while line.ends_with('\\') {
             i += 1;
             if i == raw.len() {
                 return Err("Line continuation at end of file".into());
             }
             line.pop();
-            line.push_str(jtrim(raw[i]));
+            line.push_str(rc_text::java_trim(raw[i]));
         }
         i += 1;
         if line.is_empty() || line.starts_with('#') {
