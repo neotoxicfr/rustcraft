@@ -395,7 +395,7 @@ fn structure_spawn_lists() {
     finish(p, dir);
 }
 
-/// Demo world (`RUSTCRAFT_F07_PREP=<folder>`, `RUSTCRAFT_F07_SCENE=static|live`):
+/// Demo world (`RUSTCRAFT_F07_PREP=<new folder>`, `RUSTCRAFT_F07_SCENE=static|live`):
 /// player at (210.5, −59, 210.5) facing east; the 7 species in a row; `static`: no AI.
 #[test]
 #[ignore]
@@ -446,9 +446,43 @@ fn prep_illagers_world() {
         }
     }
     let dest = std::path::PathBuf::from(dest);
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&dir, &dest).unwrap();
+    publish(&dir, &dest).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
     eprintln!("F07 world prepared: {}", dest.display());
+}
+
+/// Puts the prepared world `made` at `dest`, which must not exist yet: a world already there is
+/// refused untouched. Copied beside `dest` first (the temporary folder may stand on another
+/// volume), then renamed in one step.
+fn publish(made: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    if dest.exists() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let mut name = dest.file_name().ok_or(std::io::ErrorKind::InvalidInput)?.to_owned();
+    name.push(format!(".part-{}", std::process::id()));
+    let part = rc_testdata::scratch(dest.with_file_name(name));
+    crate::tests::copy_dir(made, &part);
+    std::fs::rename(&part, dest)
+}
+
+/// A world already at the destination is refused and keeps its files; a free destination receives
+/// the whole prepared world, with nothing left beside it.
+#[test]
+fn publish_never_replaces_a_world() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-f07publish-{}", std::process::id())));
+    let world = |name: &str, content: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("region").join("file"), content).unwrap();
+        dir
+    };
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("region").join("file")).unwrap();
+    let (made, taken, free) = (world("made", "prepared"), world("taken", "kept"), root.join("free"));
+    let refused = publish(&made, &taken).expect_err("existing destination");
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(read(&taken), "kept");
+    publish(&made, &free).unwrap();
+    assert_eq!(read(&free), "prepared");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3, "made, taken and free only");
 }
 
 /// Hut witch, elder guardian and mansion allay read back with the generation marker:
