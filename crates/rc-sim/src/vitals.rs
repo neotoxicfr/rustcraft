@@ -1711,11 +1711,7 @@ impl Server {
         self.mobs.player_hurt_by_player = None;
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
-        let height = rc_proto_v777::config::DimensionHeight {
-            min_y: self.dim.height.min_y,
-            height: self.dim.height.sections as i32 * 16,
-            nether_light: self.data.dimension_types.iter().any(|t| t.name == self.dim.name && t.nether_light),
-        };
+        let height = self.current_height();
         let flat = self.is_flat();
         let last_death = self.life.vit.last_death.clone();
         self.renew_player_entity();

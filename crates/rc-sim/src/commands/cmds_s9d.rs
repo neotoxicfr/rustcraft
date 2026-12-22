@@ -66,7 +66,8 @@ impl Server {
         let jar = crate::registries::client_jar(&self.data)?;
         let reports = crate::generation::reports_dir(&self.data);
         let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
-        let dg = Arc::new(DimGen::new(&wd, &spec, &self.dim.name, seed).ok()?);
+        let height = self.dim.height.bottom_and_blocks();
+        let dg = Arc::new(DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?);
         self.prog.place =
             Some(Box::new(PlaceData { dim: self.dim.name.clone(), wd: wd.clone(), dg: dg.clone(), structured: None }));
         Some((wd, dg))
@@ -83,7 +84,8 @@ impl Server {
             return Some((wd, g));
         }
         let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
-        let mut dg = DimGen::new(&wd, &spec, &self.dim.name, seed).ok()?;
+        let height = self.dim.height.bottom_and_blocks();
+        let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?;
         dg.enable_structures(&wd).ok()?;
         let dg = Arc::new(dg);
         if let Some(p) = self.prog.place.as_mut() {

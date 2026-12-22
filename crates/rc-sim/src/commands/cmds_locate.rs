@@ -206,7 +206,7 @@ impl Server {
         let jar = crate::registries::client_jar(&self.data)?;
         let reports = crate::generation::reports_dir(&self.data);
         let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
-        let mut dg = DimGen::new(&wd, &spec, &self.dim.name, seed).ok()?;
+        let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, self.dim.height.bottom_and_blocks(), seed).ok()?;
         if crate::generation::structures_enabled(&self.world) {
             dg.enable_structures(&wd).ok()?;
         }

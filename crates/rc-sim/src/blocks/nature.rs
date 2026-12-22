@@ -618,10 +618,10 @@ impl Server {
         self.ice_melt(p, s);
     }
 
-    /// Melting of ice (frosted too): evaporated in the Nether, otherwise water, neighbour notified and
+    /// Melting of ice (frosted too): evaporated where water does, otherwise water, neighbour notified and
     /// "block destroyed" game event (ice state).
     fn ice_melt(&mut self, p: P, s: u32) {
-        if self.dim.name == "minecraft:the_nether" {
+        if self.water_evaporates_at(p) {
             self.remove_block(p, false);
         } else {
             let water = self.view().default_state(self.bs.t.id.water);

@@ -601,7 +601,7 @@ impl Server {
             return retry.is_some_and(|q| self.empty_water(q, None, sound));
         }
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-        if self.dim.name == "minecraft:the_nether" {
+        if self.water_evaporates_at(p) {
             // The water evaporates: hissing, smoke; the fish will spawn anyway.
             let r = &mut self.mobs.rng;
             let pitch = 2.6 + (r.next_float() - r.next_float()) * 0.8;

@@ -18,7 +18,7 @@ use rc_proto::nbt::Nbt;
 /// limit (W11, `commands::exec::MAX_NESTING`).
 pub const SOLO_STACK: usize = 1 << 30;
 use rc_proto_v777::chunk::{BlockEntity, ChunkPacket, LightData};
-use rc_proto_v777::config::{DimensionHeight, Login, SpawnInfo};
+use rc_proto_v777::config::{Login, SpawnInfo};
 use rc_world::LightLayer;
 
 use crate::Error;
@@ -495,8 +495,12 @@ impl Server {
             .clone()
             .filter(|d| DIMENSIONS.contains(&d.as_str()))
             .unwrap_or_else(|| level.spawn_dimension.clone());
+        // Its height, decided once for the world and its generator (data packs included).
+        let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
+        let wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
+        let height = wgs.height(&data, &dimension_pack, &dim_name);
         let early_generator = crate::generation::command_generators::early_generator_start()
-            .then(|| crate::generation::start_before_registries(&data, &world, &dim_name));
+            .then(|| crate::generation::start_before_registries(&data, &world, &dim_name, height));
         let mut regs = crate::registries::load_jar(&jar, &data);
         regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
         let block_tags = block_tag_map(&regs.tags);
@@ -516,7 +520,7 @@ impl Server {
                 generator
             })
         });
-        let dim = Dimension::new(&world, &dim_name, crate::dimension_height(&data, &dim_name));
+        let dim = Dimension::new(&world, &dim_name, height);
         let read = |f: &str| nbtio::read_dat(&world.join("data").join("minecraft").join(f)).ok();
         let rules = read("game_rules.dat").and_then(|v| v.get("data").cloned()).unwrap_or(Nbt::Compound(Vec::new()));
         let clocks_loaded = crate::world_clocks::read(&world, regs.entries("minecraft:world_clock"));
@@ -533,7 +537,7 @@ impl Server {
         step("player, survival and language");
         let generator = match early_generator {
             Some(started) => started,
-            None => crate::generation::start_for(&data, &world, &dim_name, &regs),
+            None => crate::generation::start_for(&data, &world, &dim_name, height, &regs),
         };
         step("generator started");
         let mut cmd = Box::new(crate::commands::Cmds::new(
@@ -547,7 +551,6 @@ impl Server {
         )); // S5
         cmd.builtin_packs = builtin_packs;
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
-        let wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&life.pack);
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
         let prog = Box::new(crate::progress::Progress::new(tree, &world, uuid)); // S9
@@ -762,11 +765,7 @@ impl Server {
         self.send_registries_to_host_client();
         let _ = self.send(Event::Tags(self.regs.tags.clone()));
         let flat = self.flat();
-        let height = DimensionHeight {
-            min_y: self.dim.height.min_y,
-            height: self.dim.height.sections as i32 * 16,
-            nether_light: self.data.dimension_types.iter().any(|t| t.name == self.dim.name && t.nether_light),
-        };
+        let height = self.current_height();
         let login = Login {
             player_id: self.player_id,
             hardcore: self.level.hardcore,

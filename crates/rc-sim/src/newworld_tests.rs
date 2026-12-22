@@ -100,8 +100,8 @@ fn new_world_regions_survive_generation_and_saves() {
 
     // Generation concurrent with writes (like `poll_gen` + saves).
     let regs = crate::registries::load(&jar, &data).expect("registries");
-    let mut g = crate::generation::start_for(&data, &dir, "minecraft:overworld", &regs).expect("generator");
     let height = crate::dimension_height(&data, "minecraft:overworld");
+    let mut g = crate::generation::start_for(&data, &dir, "minecraft:overworld", height, &regs).expect("generator");
     let states = crate::states::States::new(&data, regs.entries("minecraft:worldgen/biome").to_vec());
     let writer = Writer::new();
     let mut want: Vec<(i32, i32)> = Vec::new();

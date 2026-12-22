@@ -183,6 +183,30 @@ impl GenSettings {
         self.dimension(name).and_then(|d| d.get("type")?.as_str()).unwrap_or(name)
     }
 
+    /// Height of the world `name`: its declared type's, read from the pack stack's file of that
+    /// type (`pack`: a data pack may change a type of the game or declare its own), otherwise from
+    /// the version's types. The world and its generator both take this one.
+    pub fn height(
+        &self,
+        data: &rc_data::VersionData,
+        pack: &crate::datapack::DataPack,
+        name: &str,
+    ) -> crate::chunk::Height {
+        let ty = self.dimension_type(name);
+        let declared = pack.get("dimension_type", ty).and_then(|t| {
+            let field = |key: &str| t.get(key)?.as_i64();
+            let (min_y, blocks) = (field("min_y")?, field("height")?);
+            // The bounds the game puts on a type (it refuses the others).
+            let valid = min_y % 16 == 0
+                && blocks % 16 == 0
+                && (-2032..2032).contains(&min_y)
+                && (16..=4064).contains(&blocks)
+                && min_y + blocks <= 2032;
+            valid.then_some(crate::chunk::Height { min_y: min_y as i32, sections: (blocks / 16) as usize })
+        });
+        declared.unwrap_or_else(|| crate::dimension_height(data, ty))
+    }
+
     /// Tests: a data pack dimension `name` of type `ty` added to the settings.
     #[cfg(test)]
     pub(crate) fn add_dimension_for_test(&mut self, name: &str, ty: &str) {
@@ -488,6 +512,10 @@ pub(crate) struct Dims {
     /// During the tick of a parked dimension: real dimension and position of the player.
     pub home: Option<String>,
     pub home_pos: [f64; 3],
+    /// Buffers of [`Server::parked_tick`], reused from tick to tick: the parked worlds of the tick
+    /// (name, portal ticket held, families swept) and the name lent to `home`.
+    parked_names: Vec<(String, bool, u16)>,
+    home_name: String,
     /// While a command run in another world hurts the player ([`Server::hurt_player_from_command`]):
     /// that world, which the game hands to the hit.
     pub hit_from_world: Option<String>,
@@ -609,13 +637,14 @@ impl Server {
     }
 
     fn new_world(&self, name: &str) -> World {
-        let dim = Dimension::new(&self.world, name, crate::dimension_height(&self.data, name));
+        let height = self.wgs.height(&self.data, &self.life.pack, name);
+        let dim = Dimension::new(&self.world, name, height);
         let forced = crate::commands::cmds_world::read_forced(&dim.dir);
         World {
             forced,
             forced_dirty: false,
             sleep: (0, 0),
-            generator: crate::generation::start_for(&self.data, &self.world, name, &self.regs),
+            generator: crate::generation::start_for(&self.data, &self.world, name, height, &self.regs),
             chunks: HashMap::new(),
             entities: HashMap::new(),
             kept_index: Default::default(),
@@ -662,10 +691,10 @@ impl Server {
     /// player stands (a LAN guest's, or a nested `execute in overworld` coming back to the host's)
     /// sends open, like a command run there.
     pub(crate) fn in_world<R>(&mut self, name: &str, f: impl FnOnce(&mut Server) -> R) -> R {
-        let home = self.dim.name.clone();
-        if home == name {
+        if self.dim.name == name {
             return f(self);
         }
+        let home = self.dim.name.clone();
         let muted = self.muted;
         // Muted during both exchanges: they must not take the players out of their world's boss
         // bars (`end_on_park`, `raids_on_park`).
@@ -1112,26 +1141,33 @@ impl Server {
         // L9-TICK: a pearl ticket (of the host or of a guest, still flying or expiring) keeps
         // the world active like the game's.
         // A world under a portal ticket ticks in full (`worlds_simulated_away_from_host`).
-        let names: Vec<(String, bool, u16)> =
-            self.dims.parked.iter().map(|w| (w.dim.name.clone(), !w.proj.tickets.is_empty(), w.swept)).collect();
-        let home = self.dim.name.clone();
-        for (name, pearl, swept) in names {
-            if away.iter().any(|w| w.name == name) {
+        let mut names = std::mem::take(&mut self.dims.parked_names);
+        names.resize_with(self.dims.parked.len(), Default::default);
+        for ((name, pearl, swept), w) in names.iter_mut().zip(&self.dims.parked) {
+            name.clone_from(&w.dim.name);
+            (*pearl, *swept) = (!w.proj.tickets.is_empty(), w.swept);
+        }
+        for &(ref name, pearl, swept) in &names {
+            if away.iter().any(|w| w.name == *name) {
                 continue;
             }
-            let has_gen = self.dims.parked.iter().any(|w| w.dim.name == name && w.generator.is_some());
+            let has_gen = self.dims.parked.iter().any(|w| w.dim.name == *name && w.generator.is_some());
             // L10-ORDER: the families its own walk does not visit leave the list where their
             // chunk no longer ticks, once until that walk visits them again. The world the host
             // left during this tick already ticked in full (`game_tick`).
-            let active = pearl && runs && !self.ticked_by_game_tick(&name);
+            let active = pearl && runs && !self.ticked_by_game_tick(name);
             let walked = if active { crate::walk::PARKED_WALK } else { 0 };
             let sweep = crate::walk::SWEPT & !walked & !swept;
             if !has_gen && !pearl && sweep == 0 {
                 continue;
             }
-            self.dims.home = Some(home.clone());
+            // The server comes back to this world after each visit: its name is copied only for
+            // a visit (none parked: no copy at every tick).
+            let mut home = std::mem::take(&mut self.dims.home_name);
+            home.clone_from(&self.dim.name);
+            self.dims.home = Some(home);
             self.dims.home_pos = self.pos;
-            self.in_world(&name, |s| {
+            self.in_world(name, |s| {
                 s.poll_gen();
                 if !active && sweep == 0 {
                     return;
@@ -1152,8 +1188,9 @@ impl Server {
                     }
                 });
             });
-            self.dims.home = None;
+            self.dims.home_name = self.dims.home.take().unwrap_or_default();
         }
+        self.dims.parked_names = names;
         self.pearl_jumps();
     }
 
@@ -1409,5 +1446,23 @@ impl Server {
         let _ = self.send(Event::GameEvent { kind: 13, param: 0.0 });
         self.send_ticking_state(); // current rate (`tick`)
         self.send_ticking_step();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A data pack dimension named apart from its type (the Nether's) takes that type's height,
+    /// sent to the client too. Fails on the code before (its name was looked up among the types:
+    /// the surface's -64 and 384 blocks). Fresh flat world: the 26.3 data cache and the client
+    /// jar are required.
+    #[test]
+    fn a_data_pack_dimension_takes_its_types_height() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("dimension-type-height");
+        p.s.wgs.add_dimension_for_test("test:alias", super::NETHER);
+        p.s.enter_world("test:alias");
+        let (height, sent) = (p.s.dim.height, p.s.current_height());
+        p.s.enter_world(super::OVERWORLD);
+        assert_eq!(height, crate::dimension_height(&p.s.data, super::NETHER), "the Nether type's height");
+        assert_eq!((sent.min_y, sent.height), (0, 256), "height sent to the client");
     }
 }
