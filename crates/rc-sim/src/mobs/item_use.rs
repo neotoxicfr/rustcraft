@@ -54,17 +54,20 @@ impl Server {
             self.mob_stop_using(m);
             return;
         }
-        let consumable = held.and_then(|s| self.stack_consumable(s)).map(|c| (c.seconds, (c.seconds * 20.0) as i32));
+        // A drawn weapon keeps its own duration, whatever component a command gave it.
+        let drawn = |id: &str| matches!(id, "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident");
+        let food = held.filter(|s| !drawn(&s.id));
+        let consumable = food.and_then(|s| self.stack_consumable(s)).map(|c| (c.seconds, (c.seconds * 20.0) as i32));
         if let Some((seconds, duration)) = consumable
             && crate::vitals::consume_sound_due(seconds, duration - m.use_ticks)
         {
             self.mob_consume_sound(m, hand, 5);
         }
-        if m.equipment[hand].as_ref().is_some_and(|s| s.id == "minecraft:crossbow") {
+        if self.mob_kinetic(m, hand).is_some() {
+            self.spear_use_tick(m);
+        } else if m.equipment[hand].as_ref().is_some_and(|s| s.id == "minecraft:crossbow") {
             // Crossbow sounds and loading.
             self.crossbow_use_tick(m);
-        } else {
-            self.spear_use_tick(m);
         }
         // A contact may have ended the use (thorns that kill the attacker).
         if m.use_ticks < 0 {
@@ -117,10 +120,14 @@ impl Server {
             self.world_sound(&sound, NEUTRAL, m.pos(), 1.0, pitch);
         }
         for e in self.drunk_potion_effects(&stack) {
-            if crate::lootfn::instantaneous(&e.id) {
-                self.mob_instant(m, e.id == "minecraft:instant_damage", e.amp, 1.0);
-            } else {
-                self.add_mob_effect(m, e);
+            match e.id.as_str() {
+                "minecraft:instant_health" => self.mob_instant(m, false, e.amp, 1.0),
+                "minecraft:instant_damage" => self.mob_instant(m, true, e.amp, 1.0),
+                // Saturation does nothing to a creature.
+                id if crate::lootfn::instantaneous(id) => {}
+                _ => {
+                    self.add_mob_effect(m, e);
+                }
             }
         }
         for e in self.stew_and_omen_effects(&stack) {

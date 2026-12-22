@@ -38,10 +38,11 @@ impl Server {
 
     /// Crossbow use tick, called before the use counter advances:
     /// start and middle sounds (flags shared by all crossbows, like the game's single
-    /// item), loading and end sound at 100%.
+    /// item), loading and end sound at 100%. A crossbow given the spear's component is used as a
+    /// spear: it never loads.
     pub(crate) fn crossbow_use_tick(&mut self, m: &mut Mob) {
         let h = Self::crossbow_hand(m);
-        if m.equipment[h].as_ref().is_none_or(|s| s.id != "minecraft:crossbow") {
+        if m.equipment[h].as_ref().is_none_or(|s| s.id != "minecraft:crossbow") || self.mob_kinetic(m, h).is_some() {
             return;
         }
         let pct = m.use_ticks as f32 / self.crossbow_charge_duration(m) as f32;

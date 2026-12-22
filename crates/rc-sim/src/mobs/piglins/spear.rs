@@ -4,7 +4,8 @@
 //!
 //! Known differences: the charge reaches mobs, the Ender dragon's parts and players, not the
 //! entities that are not living (boats, minecarts, end crystals, hanging decorations) nor the
-//! armor stands and mannequins.
+//! armor stands and mannequins, nor the projectiles a hit reaches (fireballs, wind charges, shulker
+//! bullets), which the player's spear does touch.
 
 use rc_data::KineticParams;
 

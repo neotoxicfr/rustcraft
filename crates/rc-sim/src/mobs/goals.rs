@@ -2062,6 +2062,10 @@ impl Server {
             m.move_ctl.strafe_fwd = if *back { -0.5 } else { 0.5 };
             m.move_ctl.strafe_right = if *cw { 0.5 } else { -0.5 };
             m.move_ctl.speed_mod = 0.25;
+            // The mount it steers turns toward the target too.
+            if let Some(v) = self.steered_mount_index(m).and_then(|i| self.mobs.list.get_mut(i)) {
+                mob_look_at_direct(v, tp, eye, 30.0, 30.0);
+            }
             mob_look_at_direct(m, tp, eye, 30.0, 30.0);
         } else {
             self.look_at(m, [tp[0], eye, tp[2]], 30.0, 30.0);

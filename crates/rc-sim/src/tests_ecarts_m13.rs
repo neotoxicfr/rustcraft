@@ -10,6 +10,7 @@ use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::probe::Probe;
 use crate::minecart::{CKind, Cart};
+use crate::mobs::goals::Goal;
 use crate::mobs::mob::{Ent, Mob, Passenger};
 use crate::mobs::recent::vibration::Src;
 use crate::mobs::species::Kind;
@@ -548,6 +549,33 @@ fn a_teleporting_shulker_leaves_its_boat() {
     assert!(p.s.cart_ref(900_950).expect("boat").passengers.is_empty() && shulker.mount.vehicle.is_none());
 }
 
+/// A skeleton that shoots while it steers a spider turns the spider toward its target too, by 30
+/// degrees at most a tick. Fails on the code before (the spider kept its own rotation).
+#[test]
+fn an_archer_turns_its_mount_toward_the_target() {
+    let mut p = world("m13-jockey");
+    run(&mut p, "time set midnight");
+    let target = spawn(&mut p, Kind::Villager, [8.5, G, 0.5]);
+    let spider = spawn(&mut p, Kind::Spider, CARRIER);
+    let mut archer = mob(&mut p, Kind::Skeleton, CARRIER);
+    archer.equipment[0] = stack("minecraft:bow");
+    with_mob(&mut p, spider, |s, v| assert!(s.mob_start_riding(&mut archer, v, true), "setup: mounted"));
+    archer.target = Some(Ent::Mob(target));
+    let mut goal = Goal::Bow {
+        speed: 1.0,
+        min_interval: 20,
+        radius2: 225.0,
+        attack_time: -1,
+        see: 30,
+        cw: false,
+        back: false,
+        strafe: 0,
+    };
+    p.s.mobs.get_mut(spider).expect("spider").yaw = 0.0;
+    p.s.goal_tick(&mut goal, &mut archer);
+    assert_eq!(p.s.mob_ref(spider).expect("spider").yaw, -30.0, "the target is to the east");
+}
+
 /// The spear of a mob takes the player off a cushion, and a guest out of a boat, each in its own
 /// state.
 #[test]
@@ -743,4 +771,46 @@ fn a_mob_spear_touches_the_dragon_by_its_parts() {
         assert_eq!(m.pig.stabbed.iter().any(|&(o, _)| o == id), touched, "head at {part_at:?}");
         p.s.mobs.get_mut(id).expect("dragon").removed = true;
     }
+}
+
+/// Items a command changed: a potion of saturation does nothing to the creature that drinks it, a
+/// drawn bow is never eaten, a crossbow with the spear's component is used as a spear and never
+/// loads. Fails on the code before (healed, eaten, loaded).
+#[test]
+fn items_changed_by_a_command_keep_their_rules() {
+    let mut p = world("m13-odd-items");
+    let mut m = mob(&mut p, Kind::WanderingTrader, CARRIER);
+    let mut potion = stack("minecraft:potion").expect("potion");
+    let effects = Nbt::List(vec![compound(vec![("id", Nbt::String("minecraft:saturation".into()))])]);
+    let contents = compound(vec![("custom_effects", effects)]);
+    crate::items::set_component(&mut potion, "minecraft:potion_contents", contents);
+    m.equipment[0] = Some(potion);
+    m.health = 5.0;
+    p.s.mob_consume(&mut m, 0);
+    assert_eq!((m.health, m.x.effects.len()), (5.0, 0), "saturation");
+    assert_eq!(m.equipment[0].as_ref().map(|s| s.id.as_str()), Some("minecraft:glass_bottle"), "drunk");
+
+    let mut z = mob(&mut p, Kind::Zombie, CARRIER);
+    let mut bow = stack("minecraft:bow").expect("bow");
+    let quick = compound(vec![("consume_seconds", Nbt::Float(0.1))]);
+    crate::items::set_component(&mut bow, "minecraft:consumable", quick);
+    z.equipment[0] = Some(bow);
+    p.s.mob_start_using(&mut z, 0);
+    for _ in 0..5 {
+        p.s.mob_use_tick(&mut z);
+    }
+    assert_eq!((z.use_ticks, z.equipment[0].is_some()), (5, true), "the bow still drawn");
+
+    let mut m = mob(&mut p, Kind::Pillager, CARRIER);
+    let mut crossbow = stack("minecraft:crossbow").expect("crossbow");
+    crate::items::set_component(&mut crossbow, "minecraft:kinetic_weapon", compound(Vec::new()));
+    m.equipment[0] = Some(crossbow);
+    let target = spawn(&mut p, Kind::Villager, [0.5, G, 2.0]);
+    p.s.mob_start_using(&mut m, 0);
+    for _ in 0..40 {
+        p.s.mob_use_tick(&mut m);
+    }
+    assert!(m.pig.stabbed.iter().any(|&(id, _)| id == target), "its tip touches");
+    let held = m.equipment[0].as_ref().expect("crossbow");
+    assert!(crate::items::component(held, "minecraft:charged_projectiles").is_none(), "never loaded");
 }
