@@ -237,7 +237,7 @@ impl Special {
     ) {
         match &mut self.overlay {
             Some(Overlay::Book(b)) => b.draw(gui, queue, it, mouse, time),
-            Some(Overlay::Sign(s)) => s.draw(gui, queue, time),
+            Some(Overlay::Sign(s)) => s.draw(gui, queue, mouse),
             Some(Overlay::Op(o)) => o.draw(gui, queue, mouse, time),
             None => {}
         }
@@ -695,6 +695,7 @@ impl crate::App {
                 let done = sg.press(gui, m, b);
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                     self.close_overlay();
                 }
             }
@@ -717,12 +718,16 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
+                let pressed = sg.key_presses_done(k);
                 let done = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if edited {
                     self.sign_live(pos, front, &lines);
+                }
+                if pressed {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                 }
                 if done {
                     self.close_overlay();
