@@ -143,8 +143,9 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - Text wrapped to **170** wide. Box height = `10 × lines − 2` (no extra space
   after the 1st line, unlike items); box and text: `inventories.md`
   § 4.7. Drawn last, in a separate layer.
-- Shown if hovered, or if focused and the last input was the keyboard; each component decides for
-  itself, and the focused one wins if two are to be shown. A hidden component, or one whose list
+- Shown if hovered, or if focused and the last input was the keyboard, that is Tab or an arrow: any
+  other key (a letter typed in a field, Enter, Shift) leaves the last input as it was. Each component
+  decides for itself, and the focused one wins if two are to be shown. A hidden component, or one whose list
   row is entirely out of the list area (§ 1.9), is not drawn and shows none; the scrolling pane of a
   dialog has no rows and draws all its components. Appearance delay: 0 by default.
 - Position (mouse `(sx, sy)`, component rectangle `R`, box `w × h`):

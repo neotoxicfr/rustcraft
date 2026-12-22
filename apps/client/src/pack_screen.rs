@@ -234,7 +234,7 @@ fn keyboard(
     mods: ModifiersState,
     ev: &mut Vec<Event>,
 ) -> Option<PackKey> {
-    panel.keyboard = true;
+    panel.note_key(k);
     let row = |list: usize, n: usize| if n == 0 { Row::Title } else { Row::Pack(packs[list][n - 1].clone()) };
     let backwards = k == KeyCode::ArrowUp || k == KeyCode::Tab && mods.shift_key();
     let entrance = |list: usize| Some(row(list, if backwards { packs[list].len() } else { 0 }));
@@ -428,7 +428,8 @@ impl PackScreen {
         self.focus_list(side);
     }
 
-    /// Scrolls the focused list to its chosen row: always after a key, only if it is cut after a click.
+    /// Scrolls the focused list to its chosen row: always if the last input is Tab or an arrow,
+    /// otherwise only if it is cut.
     fn reveal(&mut self, lang: &rc_text::Lang) {
         let Some(side) = list_focus(&self.panel) else { return };
         let k = side as usize;
@@ -1312,6 +1313,24 @@ mod tests {
         assert_eq!((focused(&p), &rows), (AVAILABLE, &[pack("a"), pack("c")]));
         key(&mut p, &mut rows, KeyCode::Tab, SHIFT);
         assert_eq!(focused(&p), SEARCH);
+    }
+
+    /// Search typed, or a clicked pack switched by Enter: the mouse is still the last input. Tab and
+    /// the arrows change that, those that only walk the rows of a list included.
+    #[test]
+    fn only_tab_and_the_arrows_make_the_keyboard_the_last_input() {
+        let (mut p, mut rows, packs) = opened();
+        let mut ev = Vec::new();
+        keyboard(&mut p, &mut rows, &packs, KeyCode::KeyA, PLAIN, &mut ev);
+        assert!(!p.keyboard, "letter in the search");
+        rows[0] = pack("a");
+        p.focus_widget(AVAILABLE);
+        let toggle = keyboard(&mut p, &mut rows, &packs, KeyCode::Enter, PLAIN, &mut ev);
+        assert_eq!(toggle, Some(PackKey::Toggle("a".into())));
+        assert!(!p.keyboard, "Enter on a pack");
+        keyboard(&mut p, &mut rows, &packs, KeyCode::ArrowDown, PLAIN, &mut ev);
+        assert_eq!(rows[0], pack("b"));
+        assert!(p.keyboard, "arrow inside the list");
     }
 
     /// Shift+Tab enters a list by its last row; an arrow past an end drops the choice and leaves.

@@ -784,7 +784,7 @@ pub struct Panel {
     /// Slider held by the mouse.
     dragging: Option<usize>,
     bar_drag: bool,
-    /// Last input = keyboard (tooltip on focus, initial focus).
+    /// Last input = Tab or an arrow (tooltip on focus, initial focus); see [`Panel::note_key`].
     pub keyboard: bool,
     /// Clicks to sound.
     pub clicks: u32,
@@ -1131,9 +1131,16 @@ impl Panel {
         }
     }
 
+    /// Only Tab and the arrows make the keyboard the last input: after any other key (a letter typed
+    /// in a field, Enter, Shift), it is still what it was.
+    pub(crate) fn note_key(&mut self, k: KeyCode) {
+        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
+        self.keyboard |= matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight);
+    }
+
     /// Key pressed; returns false if it was not used (Escape, screen shortcuts).
     pub fn key(&mut self, k: KeyCode, mods: ModifiersState, out: &mut Vec<Event>) -> bool {
-        self.keyboard = true;
+        self.note_key(k);
         // Text field with focus: editing first (not once it is inactive or hidden).
         if let Some(i) = self.focus
             && self.widgets[i].usable()
@@ -2331,6 +2338,36 @@ mod tests {
         assert_eq!(p.tooltip_target(Some((50.0, 130.0))), Some((1, true)), "focused and hovered");
         p.widgets[1].visible = false;
         assert_eq!(p.tooltip_target(on_done), Some((2, true)), "focused but hidden");
+    }
+
+    /// World name typed (its field has the focus) while the mouse rests on the game mode: the tooltip
+    /// of the game mode stays at the mouse. Only Tab and the arrows show the one of the focus, and a
+    /// key typed after them does not take it away.
+    #[test]
+    fn typing_keeps_the_hovered_tooltip_until_tab_or_an_arrow() {
+        let none = ModifiersState::empty();
+        for nav in [KeyCode::Tab, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            let name = Widget::new(1, Kind::Field(Box::new(TextField::new(Vec::new()))), 0, 0, 200, 20, Vec::new());
+            let mode = Widget::button(2, 0, 40, 200, "mode");
+            let other = Widget::button(3, 0, 80, 200, "other");
+            let mut p = Panel::new(vec![name, mode, other]);
+            for w in &mut p.widgets {
+                w.tooltip = vec![chars("tip")];
+            }
+            p.focus_widget(1);
+            let (mouse, mut ev) = ((50.0, 50.0), Vec::new());
+            p.motion(mouse, &mut ev);
+            for k in [KeyCode::KeyA, KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Home, KeyCode::Enter] {
+                p.key(k, none, &mut ev);
+                p.typed("a", &mut ev);
+                assert_eq!(p.tooltip_target(Some(mouse)), Some((1, true)), "{k:?}");
+            }
+            p.key(nav, none, &mut ev);
+            p.focus_widget(1);
+            assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)), "{nav:?}");
+            p.key(KeyCode::KeyA, none, &mut ev);
+            assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)), "letter after {nav:?}");
+        }
     }
 
     /// Option reached by the keyboard, then scrolled out of its list by the wheel, the mouse at rest:
