@@ -279,8 +279,9 @@ the cause is a mob and `mob_griefing` is false, or if the stack resists the type
 ### 2.3 Full computation (living mob hit)
 
 Input: source, amount `d`.
-1. Immunities (§ 2.2); dead or dying → fail. Player: `invulnerable` → fail;
-   shoulders emptied; difficulty scaling (§ 2.1), 0 → fail.
+1. Immunities (§ 2.2); dead or dying → fail. Player: `invulnerable` → fail, except
+   `bypasses_invulnerability` (`/kill` of a creative player goes through); shoulders emptied;
+   difficulty scaling (§ 2.1), 0 → fail.
 2. `is_fire` and effect `fire_resistance` → fail. Wake up if asleep. `d < 0` → 0.
 3. **Blocking** (§ 2.6): `blocked = result`; `d −= blocked`.
 4. `is_freezing` on `freeze_hurts_extra_types` → `d × 5`.

@@ -182,8 +182,10 @@ The gathering double-click never takes from a slot of the merchant menu.
   (horses and the like, nautiluses; also chest minecarts and boats) → `player_command`
   action "open inventory"; nothing is opened locally. Otherwise normal inventory.
 - **`mount_screen_open`** (client-bound): window (`varint`), columns of the mount's
-  inventory (`varint`), entity identifier (`i32`). The client creates a menu of `3 × columns`
-  mount slots, makes it the current menu (identifier = window) and opens the screen **if**
+  inventory (`varint`), entity identifier (`i32`). The client creates a menu with the 2
+  equipment slots of the entity (saddle, body) plus a chest container of `3 × columns` slots
+  (`columns` = 0: equipment only), then the player inventory (§ 2.2), makes it the current
+  menu (identifier = window) and opens the screen **if**
   the entity is known and is an equine (horse, donkey, mule, llama, trader llama, skeleton/zombie
   horses, camel, camel husk) or a nautilus (nautilus, zombie nautilus); otherwise
   nothing. Title = display name of the entity.

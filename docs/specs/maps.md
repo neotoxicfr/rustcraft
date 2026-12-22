@@ -62,21 +62,11 @@ Color rectangle:
 
 A pixel byte `p` (unsigned) = `base = p >> 2`, `shade = p & 3`.
 
-The base colors are a **fixed table in the code** (64 slots, 62 defined). The mapping
-block → base color is only used by the server, which computes the pixels; the client does not need it.
-
-Base (id = hexadecimal RGB):
-
-```
- 0 transparent  1 7FB238  2 F7E9A3  3 C7C7C7  4 FF0000  5 A0A0FF  6 A7A7A7  7 007C00
- 8 FFFFFF       9 A4A8B8 10 976D4D 11 707070 12 4040FF 13 8F7748 14 FFFCF5 15 D87F33
-16 B24CD8      17 6699D8 18 E5E533 19 7FCC19 20 F27FA5 21 4C4C4C 22 999999 23 4C7F99
-24 7F3FB2      25 334CB2 26 664C33 27 667F33 28 993333 29 191919 30 FAEE4D 31 5CDBD5
-32 4A80FF      33 00D93A 34 815631 35 700200 36 D1B1A1 37 9F5224 38 95576C 39 706C8A
-40 BA8524      41 677535 42 A04D4E 43 392923 44 876B62 45 575C5C 46 7A4958 47 4C3E5C
-48 4C3223      49 4C522A 50 8E3C2E 51 251610 52 BD3031 53 943F61 54 5C191D 55 167E86
-56 3A8E8C      57 562C3E 58 14B485 59 646464 60 D8AF93 61 7FA796
-```
+The base colors are a **fixed table in the game code** (64 slots, 62 defined: id 0 is
+transparent, ids 1..61 each hold one opaque RGB color). The values are not reproduced in this
+spec (no extracted data in the repository); Rustcraft's table is `BASE` in
+`apps/client/src/maps.rs`. The mapping block → base color is only used by the server, which
+computes the pixels; the client does not need it.
 
 Bases 62 and 63 are undefined → treated as 0.
 

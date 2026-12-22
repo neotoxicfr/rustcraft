@@ -9,10 +9,12 @@ Complements `protocol-supplements.md` § 9 (packets, states, network-side state 
 
 Priority order, from strongest to weakest (the first one that has a path wins):
 
-1. active server packs, the **last one pushed** first;
-2. packs chosen by the player, in the order of the "Selected" list (top = priority);
-3. `vanilla` pack (the launcher's jar and asset index). It is **required** (never removed)
-   but not fixed: the player can drag a pack below it.
+1. active server packs, the **last one pushed** first (always above the player's list, position
+   fixed);
+2. the "Selected" list, in its order (top = priority), **`vanilla` included at its position**.
+   `vanilla` (the launcher's jar and asset index) is **required** (never removed) and starts at
+   the bottom, but it is not fixed: the player can drag a pack below it, and that pack then
+   only supplies what the packs above it (`vanilla` included) do not have.
 
 Ids: `vanilla`; optional built-in packs `programmer_art` and `high_contrast` (zips of the
 asset index, `minecraft/resourcepacks/<name>.zip`, absent if the index does not have them); packs from the
