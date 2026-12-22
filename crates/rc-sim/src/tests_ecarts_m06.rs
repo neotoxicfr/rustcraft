@@ -395,3 +395,409 @@ fn boss_bars_follow_the_order_of_the_games_table() {
     assert_eq!(order(&p), want, "read back");
     finish(p, dir);
 }
+
+/// Ticks until no entity matches `selector` any more.
+fn until_gone(p: &mut Probe, selector: &str) {
+    for _ in 0..400 {
+        if count(p, selector) == 0 {
+            return;
+        }
+        ticks(p, 1);
+    }
+    panic!("{selector}: still there after 400 ticks");
+}
+
+/// Entity `@e[tag=z]` put on the scoreboard and in the team `red`.
+fn enroll(p: &mut Probe, what: &str) {
+    run(p, "scoreboard players set @e[tag=z] o 1");
+    run(p, "team join red @e[tag=z]");
+    assert!(p.s.cmd.scores.has_entries() && !red(p).is_empty(), "{what}: not on the scoreboard");
+}
+
+/// Members of the team `red`.
+fn red(p: &Probe) -> &[String] {
+    &p.s.cmd.scores.team("red").expect("team").players
+}
+
+fn off_the_scoreboard(p: &Probe, what: &str) {
+    assert!(!p.s.cmd.scores.has_entries(), "{what}: still on the scoreboard");
+    assert!(red(p).is_empty(), "{what}: still in its team: {:?}", red(p));
+}
+
+/// World with the objective `o` and the team `red`, the client holding the chunk of the entities.
+fn scored_world(tag: &str) -> (Probe, std::path::PathBuf) {
+    let (mut p, dir) = new_world(tag);
+    p.s.sent.insert((0, 0));
+    run(&mut p, "scoreboard objectives add o dummy");
+    run(&mut p, "team add red");
+    (p, dir)
+}
+
+/// The families no compound makes (or not a live one), as the game makes them.
+const MADE: [&str; 4] = ["fishing_bobber", "llama_spit", "evoker_fangs", "ominous_item_spawner"];
+
+fn make(p: &mut Probe, ty: &str) {
+    let pos = [8.5, -50.0, 8.5];
+    p.s.next_entity += 1;
+    let id = p.s.next_entity;
+    match ty {
+        "fishing_bobber" => {
+            let slot = 36 + p.s.held as usize;
+            p.s.slots[slot] = Some(Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None });
+            assert!(p.s.fishing_rod_use(0), "bobber not cast");
+        }
+        "llama_spit" => p.s.mobs.mounts.spits.push(crate::mobs::mounts::llama::Spit {
+            id,
+            owner: -1,
+            pos,
+            vel: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            rng: crate::mobs::jrand::JRand::new(1),
+            removed: false,
+            left_owner: true,
+            tick: 0,
+            rank: crate::walk::next_rank(),
+            kept: Default::default(),
+        }),
+        "evoker_fangs" => p.s.mobs.ill.fangs.push(crate::mobs::illagers::spells::Fangs {
+            id,
+            pos,
+            yaw: 0.0,
+            warmup: 4,
+            life: 22,
+            sent_spike: false,
+            owner: None,
+            removed: false,
+            rank: crate::walk::next_rank(),
+            seen: true,
+            kept: Default::default(),
+        }),
+        "ominous_item_spawner" => p.s.ominous_item_add(pos, stone(1)),
+        _ => {
+            run(p, &format!("summon {ty} 8.5 -50 8.5"));
+        }
+    }
+    assert_eq!(count(p, &format!("@e[type={ty}]")), 1, "{ty}: not found by its type");
+    run(p, &format!("tag @e[type={ty}] add z"));
+}
+
+/// A minecart and a boat changed by `/data`: what every entity has (name, its display, glow,
+/// silence, weightlessness, air) reaches the clients that already see the vehicle, and goes back to
+/// its default for them when the key is taken out.
+#[test]
+fn data_on_a_vehicle_reaches_the_clients_that_see_it() {
+    let (mut p, dir) = scored_world("m06-vehicle-data");
+    for ty in ["minecart", "oak_boat"] {
+        run(&mut p, &format!("summon {ty} 8.5 -60 8.5 {{Tags:[\"v\"]}}"));
+        ticks(&mut p, 2);
+        let _ = p.take_events();
+        let id = p.s.carts.list.iter().flatten().last().expect("vehicle").id;
+        // Sent at once, or with the vehicle's tracking on its next tick.
+        let sent = |p: &mut Probe, text: &str| -> Vec<(u8, Meta)> {
+            let mut evs = run(p, text);
+            ticks(p, 1);
+            evs.extend(p.take_events());
+            let mut values: Vec<(u8, Meta)> = entity_events(evs)
+                .into_iter()
+                .filter_map(|e| match e {
+                    EntityEvent::Data { id: i, values } if i == id => Some(values),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|v| v.0 < 8)
+                .collect();
+            values.sort_by_key(|v| v.0);
+            values
+        };
+        let all = "{CustomName:\"x\",CustomNameVisible:1b,Glowing:1b,Silent:1b,NoGravity:1b,Air:20s}";
+        assert_eq!(
+            sent(&mut p, &format!("data merge entity @e[tag=v,limit=1] {all}")),
+            [
+                (0, Meta::Byte(0x40)),
+                (1, Meta::Int(20)),
+                (2, Meta::Text(Some(Nbt::String("x".into())))),
+                (3, Meta::Bool(true)),
+                (4, Meta::Bool(true)),
+                (5, Meta::Bool(true)),
+            ],
+            "{ty}: set"
+        );
+        assert_eq!(sent(&mut p, "data merge entity @e[tag=v,limit=1] {Invulnerable:1b}"), [], "{ty}: sent for nothing");
+        for (key, default) in [
+            ("Glowing", (0, Meta::Byte(0))),
+            ("Air", (1, Meta::Int(300))),
+            ("CustomName", (2, Meta::Text(None))),
+            ("CustomNameVisible", (3, Meta::Bool(false))),
+            ("Silent", (4, Meta::Bool(false))),
+            ("NoGravity", (5, Meta::Bool(false))),
+        ] {
+            let got = sent(&mut p, &format!("data remove entity @e[tag=v,limit=1] {key}"));
+            assert_eq!(got, [default], "{ty}: {key} removed");
+        }
+        run(&mut p, "kill @e[tag=v]");
+        ticks(&mut p, 2);
+    }
+    finish(p, dir);
+}
+
+/// A lightning bolt reads what every entity does of its compound, tells it to the clients, and its
+/// team holds nobody once it is over.
+#[test]
+fn a_summoned_lightning_bolt_reads_its_compound() {
+    let (mut p, dir) = scored_world("m06-bolt");
+    let evs = entity_events(run(
+        &mut p,
+        "summon lightning_bolt 8.5 -60 8.5 {Tags:[\"z\"],Silent:1b,CustomName:\"y\",Team:\"red\",Rotation:[90f,0f],UUID:[I;1,2,3,4]}",
+    ));
+    let add = evs.iter().find_map(|e| match e {
+        EntityEvent::Add(a) => Some((a.uuid, a.yaw)),
+        _ => None,
+    });
+    assert_eq!(add, Some((UUID, 90.0)));
+    let told = |v: &(u8, Meta)| evs.iter().any(|e| matches!(e, EntityEvent::Data { values, .. } if values.contains(v)));
+    assert!(told(&(4, Meta::Bool(true))) && told(&(2, Meta::Text(Some(Nbt::String("y".into()))))), "{evs:?}");
+    assert_eq!(count(&mut p, "@e[type=lightning_bolt,tag=z,name=y,team=red,nbt={Silent:1b,UUID:[I;1,2,3,4]}]"), 1);
+    assert_eq!(red(&p), [nbtio::uuid_text(UUID)]);
+    enroll(&mut p, "lightning bolt");
+    until_gone(&mut p, "@e[type=lightning_bolt]");
+    off_the_scoreboard(&p, "lightning bolt");
+    finish(p, dir);
+}
+
+/// The families without a compound of their own are found, tagged, named, moved and killed by the
+/// commands, and leave the scoreboard. The game never sends the move of a lightning bolt or of an
+/// ominous item spawner.
+#[test]
+fn commands_reach_every_family_without_a_compound() {
+    let (mut p, dir) = scored_world("m06-families");
+    for ty in MADE.into_iter().chain(["lightning_bolt"]) {
+        make(&mut p, ty);
+        enroll(&mut p, ty);
+        run(&mut p, "data merge entity @e[tag=z,limit=1] {CustomName:\"Bob\"}");
+        assert_eq!(count(&mut p, &format!("@e[type={ty},tag=z,name=Bob,scores={{o=1}},team=red]")), 1, "{ty}: /data");
+        let evs = entity_events(run(&mut p, "tp @e[tag=z] 10.5 -50 8.5"));
+        assert_eq!(count(&mut p, "@e[tag=z,x=10.5,y=-50,z=8.5,distance=..0.01]"), 1, "{ty}: /tp");
+        if matches!(ty, "lightning_bolt" | "ominous_item_spawner") {
+            assert!(evs.iter().all(|e| !matches!(e, EntityEvent::Teleport(_))), "{ty}: its move was sent");
+        }
+        let src = p.s.server_source();
+        assert_eq!(p.s.perform(src, "kill @e[tag=z]"), (true, 1), "{ty}: /kill");
+        ticks(&mut p, 1);
+        assert_eq!(count(&mut p, &format!("@e[type={ty}]")), 0, "{ty}: still there");
+        off_the_scoreboard(&p, ty);
+    }
+    finish(p, dir);
+}
+
+/// An entity that ends by itself (spent, landed, exploded, picked by age, let go) leaves the
+/// scoreboard and its team like a killed one.
+#[test]
+fn entities_that_end_by_themselves_leave_the_scoreboard() {
+    let (mut p, dir) = scored_world("m06-ends");
+    for (ty, own) in [
+        ("area_effect_cloud", "Duration:3,WaitTime:0,Radius:1f"),
+        ("tnt", "fuse:3"),
+        ("falling_block", "Time:1,BlockState:{Name:\"minecraft:sand\"}"),
+        ("snowball", "Motion:[0,-1,0]"),
+        ("shulker_bullet", "Motion:[0,-1,0]"),
+        ("item", "Age:5998s,Item:{id:\"minecraft:stone\",count:1}"),
+        ("experience_orb", "Age:5998s,Value:1s"),
+        ("lightning_bolt", "Fire:0s"),
+    ] {
+        run(&mut p, &format!("summon {ty} 8.5 -55 8.5 {{Tags:[\"z\"],{own}}}"));
+        enroll(&mut p, ty);
+        until_gone(&mut p, "@e[tag=z]");
+        off_the_scoreboard(&p, ty);
+    }
+    for ty in MADE {
+        make(&mut p, ty);
+        enroll(&mut p, ty);
+        if ty == "fishing_bobber" {
+            // Its owner puts the rod away.
+            let slot = 36 + p.s.held as usize;
+            p.s.slots[slot] = None;
+        }
+        until_gone(&mut p, "@e[tag=z]");
+        off_the_scoreboard(&p, ty);
+    }
+    finish(p, dir);
+}
+
+/// A vehicle broken by damage, a crystal struck by the player and the crystals the dragon's return
+/// uses up leave the scoreboard.
+#[test]
+fn broken_vehicles_and_crystals_leave_the_scoreboard() {
+    let (mut p, dir) = scored_world("m06-broken");
+    p.s.game_mode = 1;
+    for ty in ["minecart", "chest_minecart", "oak_boat", "oak_chest_boat"] {
+        run(&mut p, &format!("summon {ty} 8.5 -60 8.5 {{Tags:[\"z\"]}}"));
+        enroll(&mut p, ty);
+        run(&mut p, "damage @e[tag=z,limit=1] 100 minecraft:generic");
+        until_gone(&mut p, "@e[tag=z]");
+        ticks(&mut p, 1);
+        off_the_scoreboard(&p, ty);
+    }
+    let crystal = |p: &mut Probe| {
+        run(p, "summon end_crystal 2.5 -60 0.5 {Tags:[\"z\"]}");
+        enroll(p, "crystal");
+        p.s.mobs.end.crystals.last().expect("crystal").id
+    };
+    let id = crystal(&mut p);
+    assert!(p.s.crystal_attacked(id), "not a crystal");
+    assert!(p.s.mobs.end.crystals.iter().all(|c| c.removed), "the crystal withstood the blow");
+    off_the_scoreboard(&p, "struck crystal");
+    ticks(&mut p, 1);
+    let id = crystal(&mut p);
+    p.s.respawn_stage_tick(crate::mobs::end::fight::Stage::SummoningDragon, &[id], 100);
+    assert!(p.s.mobs.end.crystals.iter().all(|c| c.removed), "crystal not used up");
+    off_the_scoreboard(&p, "crystal of the dragon's return");
+    finish(p, dir);
+}
+
+/// A tagged TNT or falling block that goes through a Nether portal is the same entity on the other
+/// side: tags, UUID, score and team kept, nothing left behind.
+#[test]
+fn a_portal_keeps_the_tags_the_uuid_and_the_scores() {
+    for (ty, own) in [("tnt", "fuse:200"), ("falling_block", "Time:1,BlockState:{Name:\"minecraft:stone\"}")] {
+        let (mut p, dir) = scored_world(&format!("m06-portal-{ty}"));
+        let base = crate::portal_tests::build_lit_frame(&mut p.s, [8, 0, 8]);
+        let (x, y, z) = (base[0], base[1], f64::from(base[2]) + 0.5);
+        run(&mut p, &format!("summon {ty} {x} {y} {z} {{Tags:[\"z\"],NoGravity:1b,UUID:[I;1,2,3,4],{own}}}"));
+        enroll(&mut p, ty);
+        let mut there = None;
+        for _ in 0..20 {
+            ticks(&mut p, 1);
+            let nether = p.s.dims.parked.iter().find(|w| w.dim.name == crate::dims::NETHER);
+            there = nether.and_then(|w| w.bs.entities.list.iter().find(|e| !e.removed)).map(|e| (e.uuid, e.kept.clone()));
+            if there.is_some() {
+                break;
+            }
+        }
+        let (uuid, kept) = there.unwrap_or_else(|| panic!("{ty}: did not go through"));
+        assert_eq!(uuid, UUID, "{ty}: UUID");
+        assert_eq!(kept.tags, Some(Nbt::List(vec![Nbt::String("z".into())])), "{ty}: tags");
+        assert!(p.s.bs.entities.list.iter().all(|e| e.removed), "{ty}: still on this side");
+        ticks(&mut p, 1);
+        assert_eq!(count(&mut p, "@e[tag=z,scores={o=1},team=red]"), 1, "{ty}: score or team lost on the way");
+        finish(p, dir);
+    }
+}
+
+/// Who threw an item is kept as it is: a guest stays its thrower while the host is the player
+/// installed, once the world was closed and opened without that guest, and after `/data`; the same
+/// for a UUID nobody has, and for the owner of a primed TNT.
+#[test]
+fn a_thrower_is_kept_whoever_is_in_the_world() {
+    let (mut p, dir) = new_world("m06-thrower");
+    let guest = rc_client::offline_uuid("Guest");
+    let link = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [8.5, -60.0, 8.5]);
+    p.s.as_guest(0, |s| s.drop_from_player(stone(1), true));
+    p.s.as_guest(0, |s| s.tnt_prime_by([12, -60, 12], Some(Ent::Player)));
+    run(&mut p, "data merge entity @e[type=tnt,limit=1] {fuse:3000s}");
+    let thrown = |p: &Probe| p.s.life.drops.iter().map(|d| nbtio::uuid(p.s.item_ent_nbt(d).get("Thrower"))).collect::<Vec<_>>();
+    let primed = |p: &Probe| {
+        p.s.bs.entities.list.iter().map(|e| nbtio::uuid(p.s.sim_entity_nbt(e).get("owner"))).collect::<Vec<_>>()
+    };
+    assert_eq!((thrown(&p), primed(&p)), (vec![Some(guest)], vec![Some(guest)]), "the host installed");
+    let from_guest = "execute as @e[type=item] on origin if entity @s[name=Guest]";
+    assert_eq!(result(&mut p, from_guest), 1, "execute on origin");
+    p.s.save(true);
+    drop(link);
+    drop(p);
+    let mut p = open_world(&dir);
+    assert_eq!((thrown(&p), primed(&p)), (vec![Some(guest)], vec![Some(guest)]), "opened without the guest");
+    run(&mut p, "data merge entity @e[type=item,limit=1] {Age:5s}");
+    run(&mut p, "data merge entity @e[type=tnt,limit=1] {fuse:2000s}");
+    assert_eq!((thrown(&p), primed(&p)), (vec![Some(guest)], vec![Some(guest)]), "/data");
+    run(&mut p, "kill @e[type=item]");
+    run(&mut p, "summon item 12.5 -60 4.5 {Item:{id:\"minecraft:dirt\",count:1},Thrower:[I;1,2,3,4]}");
+    run(&mut p, "data merge entity @e[type=item,limit=1] {Age:5s}");
+    assert_eq!(thrown(&p), [Some(UUID)], "a thrower nobody knows");
+    finish(p, dir);
+}
+
+/// An item a guest threw and the host picks up: the guest's advancement (its item taken by an
+/// entity) and the host's (an item thrown by someone), neither the other way round. A TNT the guest
+/// primed kills for the guest.
+#[test]
+fn a_guest_gets_the_credit_of_what_it_threw_and_primed() {
+    let (mut p, dir) = new_world("m06-guest-credit");
+    let names = ["thrown_item_picked_up_by_entity", "thrown_item_picked_up_by_player", "player_killed_entity"];
+    let raw: BTreeMap<_, _> = names
+        .iter()
+        .map(|t| (format!("test:{t}"), json!({ "criteria": { "c": { "trigger": format!("minecraft:{t}") } } })))
+        .collect();
+    p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
+    let at = [30.5, -60.0, 0.5];
+    p.s.load_now(&[(1, 0), (2, 0)]);
+    let _link = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", at);
+    let done = |s: &crate::server::Server| -> Vec<&str> {
+        names.into_iter().filter(|t| s.prog.done(s.prog.tree.index[&format!("test:{t}")])).collect()
+    };
+    p.s.as_guest(0, |s| s.drop_from_player(stone(1), true));
+    let feet = p.s.pos;
+    let item = p.s.life.drops.last_mut().expect("item thrown");
+    (item.pos, item.pickup_delay) = (feet, 0);
+    p.s.pick_up_touched_drops();
+    assert!(p.s.life.drops.iter().all(|d| d.is_removed()), "not picked up");
+    assert_eq!(done(&p.s), ["thrown_item_picked_up_by_player"], "host");
+    assert_eq!(p.s.as_guest(0, |s| done(s)), ["thrown_item_picked_up_by_entity"], "guest");
+    run(&mut p, "summon pig 10.5 -60 12.5 {NoAI:1b,Health:1f}");
+    p.s.as_guest(0, |s| s.tnt_prime_by([10, -60, 10], Some(Ent::Player)));
+    run(&mut p, "data merge entity @e[type=tnt,limit=1] {fuse:2s}");
+    ticks(&mut p, 4);
+    assert_eq!(done(&p.s), ["thrown_item_picked_up_by_player"], "host credited with the guest's TNT");
+    let guest = p.s.as_guest(0, |s| done(s));
+    assert_eq!(guest, ["thrown_item_picked_up_by_entity", "player_killed_entity"], "guest");
+    finish(p, dir);
+}
+
+/// An experience orb keeps its tags, its name and its UUID once the world was closed.
+#[test]
+fn experience_orbs_keep_what_every_entity_has() {
+    let (mut p, dir) = new_world("m06-orb-kept");
+    run(&mut p, "summon experience_orb 8.5 -55 8.5 {Value:3s,Tags:[\"a\"],CustomName:\"Bob\",NoGravity:1b,UUID:[I;1,2,3,4]}");
+    p.s.save(true);
+    drop(p);
+    let mut p = open_world(&dir);
+    assert_eq!(count(&mut p, "@e[type=experience_orb,tag=a,name=Bob,nbt={Value:3s,NoGravity:1b,UUID:[I;1,2,3,4]}]"), 1);
+    finish(p, dir);
+}
+
+/// Damage to an item on the ground is heard (sculk), with the living entity behind it.
+#[test]
+fn a_damaged_item_is_heard() {
+    let (mut p, dir) = new_world("m06-item-heard");
+    run(&mut p, "summon item 8.5 -60 8.5 {Item:{id:\"minecraft:stone\",count:1}}");
+    let id = p.s.life.drops[0].id;
+    p.s.mobs.rec.vib.log.clear();
+    assert!(p.s.item_hurt(id, "minecraft:player_attack", 1.0, Some(Ent::Player)));
+    let heard: Vec<_> = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:entity_damage").map(|e| e.2).collect();
+    assert_eq!(heard, [Some(crate::mobs::recent::vibration::Src::Living(Ent::Player))]);
+    finish(p, dir);
+}
+
+/// A trial spawner that turns ominous takes away whatever it follows, a mob or not, with its
+/// flames.
+#[test]
+fn an_ominous_trial_spawner_removes_what_it_follows() {
+    let (mut p, dir) = new_world("m06-trial");
+    p.s.set_difficulty(2, true);
+    let config = "{spawn_potentials:[{data:{entity:{id:\"minecraft:armor_stand\"}},weight:1}],total_mobs:2f,simultaneous_mobs:1f,ticks_between_spawn:20}";
+    run(&mut p, &format!("setblock 5 -60 0 minecraft:trial_spawner{{normal_config:{config},ominous_config:{config}}}"));
+    let stand = "@e[type=armor_stand,tag=!seen]";
+    for _ in 0..200 {
+        ticks(&mut p, 1);
+        if count(&mut p, stand) == 1 {
+            break;
+        }
+    }
+    run(&mut p, &format!("tag {stand} add seen"));
+    p.s.add_effect(crate::effects::Inst::new("minecraft:bad_omen", 2000, 1));
+    let _ = p.take_events();
+    until_gone(&mut p, "@e[tag=seen]");
+    let flames = p.take_events().iter().filter(|e| matches!(e, Event::LevelEvent { kind: 3012, .. })).count();
+    assert!(flames >= 1, "gone without its flames");
+    finish(p, dir);
+}
