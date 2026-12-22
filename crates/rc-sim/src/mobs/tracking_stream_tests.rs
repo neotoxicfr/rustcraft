@@ -283,11 +283,14 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// 85add582…, 330,528; the four together 6ae16d2b…f0c3, 327,782; none of them e7dbac0b…8366 again
 /// (measured).
 /// Then ECART-M01: a mob with its feet in the course's powder snow is slowed and forgets its fall,
-/// like the game's: the value below; with that slowing alone taken out 6ae16d2b…f0c3, 327,782 comes
-/// back (measured); without the four rules M01 gave 7824fe4a…df68, 340,397.
+/// like the game's: 2cdc5ac7…d6bc, 335,293; with that slowing alone taken out 6ae16d2b…f0c3,
+/// 327,782 comes back (measured); without the four rules M01 gave 7824fe4a…df68, 340,397.
+/// Then ECART-M14: a mob whose arm is still in the first half of a swing starts no other, like the
+/// game's: three swings fewer, the value below; with the swings of a busy arm shown again
+/// 2cdc5ac7…d6bc, 335,293 comes back (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("2cdc5ac7cfc01b735746f3d0fc51a703cfd89dec2b27083f36039e7d74f2d6bc", 335_293);
+    ("834d2be1ec51a8e36beb0ddae6078b77f6b0cb5bf02cf1ee7b8ad5ecbd9b91f7", 335_290);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
@@ -474,8 +477,10 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // fingerprint in the tracker (+8). AUDIT-068: -32, the wither no longer keeps the custom
         // name last shown by its bar. Then -32: the polar bear no longer keeps an anger reference
         // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
-        // which leaves room for the boxed profile of a fox's feeder.
-        ("Mob", size_of::<Mob>(), 6912),
+        // which leaves room for the boxed profile of a fox's feeder. ECART-M13 and ECART-M14: +16,
+        // the item in use (number, hand, vibrations) beside the boxed swing of the arm and the boxed
+        // profile of the feeder; each set alone fitted in the padding.
+        ("Mob", size_of::<Mob>(), 6928),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1640),
