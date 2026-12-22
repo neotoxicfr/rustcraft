@@ -340,9 +340,20 @@ section); English is not. Component drawn (always, whatever the language):
    "letters" option: each Arabic letter takes its presentation form (isolated, final,
    initial, medial) according to its neighbours, lam + alef become a ligature (the text gets shorter);
 2. Unicode bidirectional algorithm, paragraph direction = first strong letter, otherwise right
-   to left in a bidirectional language, left to right elsewhere;
-3. runs laid out in visual order; a right-to-left run is read backwards, each
-   character replaced by its mirror (`(` ↔ `)`, `[` ↔ `]`…).
+   to left in a bidirectional language, left to right elsewhere. A separator inside the line (U+0085,
+   U+2029, U+001C…) starts another paragraph, with its own direction, but a number met there before
+   any letter follows the direction of the paragraph before (quirk reproduced: `A`, U+0085, `12 / 34`
+   is not turned round in a bidirectional language);
+3. runs laid out in visual order, over the whole line (of two right-to-left paragraphs, the first is
+   on the right); a right-to-left run is read backwards, each
+   character replaced by its mirror (`(` ↔ `)`, `[` ↔ `]`…). Characters the algorithm leaves out
+   (embedding controls, joiners, soft hyphen) are placed with the character that follows them.
+
+Known gaps, only in a line of several paragraphs: a pair of brackets in a paragraph after one of the
+other direction (the game's library resolves it with the direction of the former), and explicit
+direction controls (U+202A–U+202E, U+2066–U+2069) beside a separator (the library may then see the
+whole line as one direction).
+
 Style of an output character = style of the input character of the same UTF-16 rank: after a
 ligature, the following styles are shifted by one rank (quirk reproduced).
 Plain string (not a component): same processing, but only in a bidirectional
