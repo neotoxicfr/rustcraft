@@ -300,7 +300,7 @@ impl Server {
                 if m.kind == Kind::IronGolem {
                 } else if !m.can_breathe_underwater() && !(wb || cp || bn) {
                     // Respiration (oxygen bonus): a chance to keep the point; no draw without it.
-                    let bonus = m.attrs.oxygen.value();
+                    let bonus = m.attrs.oxygen_attr().value();
                     if !(bonus > 0.0 && m.rng.next_double() >= 1.0 / (bonus + 1.0)) {
                         m.air -= 1;
                     }

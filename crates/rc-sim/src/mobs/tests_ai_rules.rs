@@ -397,13 +397,15 @@ fn respiration_keeps_a_mobs_air() {
 #[test]
 fn oxygen_bonus_is_kept_by_a_mob() {
     let mut m = Mob::new(Kind::Zombie, 1, 7, [0.0; 3], 0.0, JRand::new(1));
-    assert_eq!(m.attrs.oxygen.value(), 0.0);
-    m.attrs.by_name_mut("minecraft:oxygen_bonus").expect("modeled").base = 2.0;
-    m.attrs.oxygen.saved = true;
+    assert_eq!(m.attrs.oxygen_attr().value(), 0.0);
+    assert!(m.attrs.oxygen.is_none(), "a mob without the bonus pays for the default one");
+    let oxygen = m.attrs.by_name_mut("minecraft:oxygen_bonus").expect("modeled");
+    oxygen.base = 2.0;
+    oxygen.saved = true;
     let saved = m.save();
     let mut n = Mob::new(Kind::Zombie, 2, 8, [0.0; 3], 0.0, JRand::new(1));
     n.load(&saved);
-    assert_eq!(n.attrs.oxygen.value(), 2.0);
+    assert_eq!(n.attrs.oxygen_attr().value(), 2.0);
     assert!(n.attrs.extra.is_empty(), "the oxygen bonus was kept as an unmodeled attribute");
 }
 
