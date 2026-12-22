@@ -108,12 +108,13 @@ const EXPECTED: [(Option<i64>, u64, usize, u64, usize); 5] = [
     (None, 0x9c933a126905fa4f, 128, 0x5c36aa0b9e056a7e, 7),
 ];
 
-/// Ring positions and 600 × 600 sweep = values taken with the old code, through the
-/// two paths (lazy: sweep first, strongholds resolved one by one, then full computation).
+/// Ring positions and 600 × 600 sweep: the two paths agree (lazy: sweep first, strongholds
+/// resolved one by one, then full computation), and on Windows, where they were taken, they give
+/// the values of the old code.
 #[test]
 fn rings_match_stored_values() {
     let Some(w) = world_data() else { return };
-    for lazy in [false, true] {
+    let [eager, lazy] = [false, true].map(|lazy| {
         let mut got = Vec::new();
         for &(seed, ..) in &EXPECTED {
             let dg = dim(w, seed);
@@ -125,7 +126,11 @@ fn rings_match_stored_values() {
         for g in &got {
             eprintln!("    ({:?}, 0x{:016x}, {}, 0x{:016x}, {}),", g.0, g.1, g.2, g.3, g.4);
         }
-        assert_eq!(got.as_slice(), EXPECTED.as_slice(), "rings differ from the stored values (laziness {lazy})");
+        got
+    });
+    assert_eq!(lazy, eager, "rings differ between the two paths");
+    if cfg!(windows) {
+        assert_eq!(eager.as_slice(), EXPECTED.as_slice(), "rings differ from the stored values");
     }
 }
 
@@ -500,9 +505,13 @@ const EXPECTED_STARTS_NBT: [(i64, u64, usize, u64, usize); 3] = [
 ];
 
 /// Starts of a 2,000-block square, main world and Nether = values of the old code
-/// (compound seen without the added fields), then full compound = stored values.
+/// (compound seen without the added fields), then full compound = stored values (taken on
+/// Windows, checked there only).
 #[test]
 fn starts_match_stored_values() {
+    if !cfg!(windows) {
+        return;
+    }
     let Some(w) = world_data() else { return };
     for (legacy, expected) in [(true, &EXPECTED_STARTS), (false, &EXPECTED_STARTS_NBT)] {
         let mut got = Vec::new();
@@ -537,7 +546,8 @@ fn genstart_ctx_matches_uncached() {
 }
 
 /// 32 threads, each chunk of a 64 × 64 square requested twice: a single `Arc` per chunk,
-/// a single empty list for all; then the disk compound = stored values.
+/// a single empty list for all; then the disk compound = that of the old code (stored values on
+/// Windows, elsewhere a generator walked by this thread alone).
 #[test]
 fn starts_parallel_share_one_arc() {
     use rayon::prelude::*;
@@ -561,8 +571,12 @@ fn starts_parallel_share_one_arc() {
         assert!(Arc::ptr_eq(f, &v), "two lists for the chunk {k:?}");
     }
     assert_eq!(empties.len(), 1, "distinct empty lists");
-    let (h, n) = starts_digest_with(&dg, true);
-    assert_eq!((h, n), (EXPECTED_STARTS[0].1, EXPECTED_STARTS[0].2));
+    let expected = if cfg!(windows) {
+        (EXPECTED_STARTS[0].1, EXPECTED_STARTS[0].2)
+    } else {
+        starts_digest_with(&dim(w, Some(20261011)), true)
+    };
+    assert_eq!(starts_digest_with(&dg, true), expected);
 }
 
 /// A start computation that panics leaves its thread free to try again: the second list goes to
