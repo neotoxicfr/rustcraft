@@ -38,7 +38,7 @@ pub fn firework_has_explosion(s: &Stack) -> bool {
 /// component leaves the field out (its default value).
 fn flight_duration(s: &Stack) -> i32 {
     match component(s, "minecraft:fireworks") {
-        Some(f) => f.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0) as i32,
+        Some(f) => i32::from(crate::items::flight_duration(f)),
         None => 1,
     }
 }

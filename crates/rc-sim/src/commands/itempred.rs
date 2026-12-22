@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::cmds_s9b::nbt_to_json;
 use super::snbt;
-use crate::items::canonical;
+use crate::items::{canonical, effective_canonical, nbt_eq};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -211,9 +211,7 @@ impl Server {
             Test::Count(None) | Test::Data(None) => t.neg,
             Test::Count(v) => crate::progress::pred::ints(v.as_ref(), i64::from(s.count)),
             Test::Has(id) => self.p_component(s, id).is_some(),
-            Test::Eq(id, want) => self
-                .p_component(s, id)
-                .is_some_and(|have| crate::items::nbt_eq(want, canonical(id, &have).as_ref().unwrap_or(&have))),
+            Test::Eq(id, want) => effective_canonical(s, id).is_some_and(|have| nbt_eq(want, &have)),
             Test::Pred(id, v) => self.p_partial(id, v, s),
             // A stack without custom data is compared as an empty compound, like the game's.
             Test::Data(Some(want)) => {

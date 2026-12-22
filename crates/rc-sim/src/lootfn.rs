@@ -155,7 +155,7 @@ impl Loot<'_> {
             "set_custom_data" => {
                 let tag = match &f["tag"] {
                     Value::String(t) => crate::commands::snbt::parse(t).ok(),
-                    o @ Value::Object(_) => Some(crate::recipes::json_to_nbt(o)),
+                    o @ Value::Object(_) => Some(crate::items::json_data(o)),
                     _ => None,
                 };
                 if let Some(tag @ Nbt::Compound(_)) = tag {
@@ -317,7 +317,7 @@ impl Loot<'_> {
                 let flight = match f["flight_duration"].as_i64() {
                     Some(x) if (0..=255).contains(&x) => x as i32,
                     Some(_) => return s,
-                    None => old.get("flight_duration").and_then(Nbt::as_i64).map_or(0, |x| i32::from(x as u8)),
+                    None => i32::from(crate::items::flight_duration(&old)),
                 };
                 let mut ex = crate::nbtio::list(old.get("explosions")).to_vec();
                 if let Some(op) = f.get("explosions") {

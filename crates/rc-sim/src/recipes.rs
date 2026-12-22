@@ -16,12 +16,21 @@ pub type Ingredient = Vec<i32>;
 pub struct Template {
     pub id: String,
     pub count: i32,
+    /// In the game's form (`items::components_of_json`), like those of every stack.
     pub components: Option<Nbt>,
 }
 
 impl Template {
     pub fn stack(&self) -> Stack {
-        Stack { id: self.id.clone(), count: self.count, components: self.components.clone() }
+        let mut s = Stack { id: self.id.clone(), count: self.count, components: self.components.clone() };
+        crate::items::normalize_patch(&mut s);
+        s
+    }
+
+    /// Without the components the item has by default: what a stack made from it holds.
+    fn normalized(self) -> Template {
+        let Stack { id, count, components } = self.stack();
+        Template { id, count, components }
     }
 }
 
@@ -139,9 +148,9 @@ pub fn ingredient(items: &Items, v: &Value) -> Option<Ingredient> {
     (!out.is_empty()).then_some(out)
 }
 
-fn template(v: &Value) -> Option<Template> {
+pub(crate) fn template(v: &Value) -> Option<Template> {
     let id = v["id"].as_str()?.to_owned();
-    let components = v.get("components").filter(|c| c.is_object()).map(json_to_nbt);
+    let components = crate::items::components_of_json(&v["components"]);
     Some(Template { id, count: v["count"].as_i64().unwrap_or(1) as i32, components })
 }
 
@@ -258,7 +267,7 @@ impl Recipes {
                     let result = Template {
                         id: v["result"]["id"].as_str().unwrap_or("").to_owned(),
                         count: v["result"]["count"].as_i64().unwrap_or(1) as i32,
-                        components: v["result"].get("components").filter(|c| c.is_object()).map(json_to_nbt),
+                        components: crate::items::components_of_json(&v["result"]["components"]),
                     };
                     Some(Body::Craft(Craft::Transmute {
                         input: ing("input")?,
@@ -295,7 +304,7 @@ impl Recipes {
                     Some(Body::Cook(Cooking {
                         kind,
                         ingredient: ing("ingredient")?,
-                        result: res()?,
+                        result: res()?.normalized(),
                         xp: v["experience"].as_f64().unwrap_or(0.0) as f32,
                         time: v["cookingtime"].as_i64().unwrap_or(default_time) as i32,
                     }))
@@ -465,10 +474,8 @@ impl Recipes {
                 let count = if *add_count { mats + result.count } else { result.count };
                 let id = if result.id.is_empty() { found.id.clone() } else { result.id.clone() };
                 let mut out = Stack { id, count, components: found.components.clone() };
-                if let Some(Nbt::Compound(f)) = &result.components {
-                    for (k, v) in f {
-                        crate::items::set_component(&mut out, k, v.clone());
-                    }
+                if let Some(patch) = &result.components {
+                    crate::items::apply_patch(&mut out, patch);
                 }
                 if count == 1 && same(&out, found) {
                     return None;

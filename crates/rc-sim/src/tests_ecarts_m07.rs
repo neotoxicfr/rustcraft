@@ -338,3 +338,299 @@ fn sign_written_in_a_loaded_world_is_resolved() {
     assert_eq!(line(&p, [4, -60, 2], "front_text", "messages", 0), Nbt::String("c".into()));
     assert_eq!(p.s.be_get([4, -60, 2]).and_then(|b| b.get("back_text")), None);
 }
+
+/// Components of a data file written in every way a pack may: styled text for a plain one, a whole
+/// number for a real, a field equal to its default, an identifier without its namespace.
+const LOOSE: &str = r#"{"minecraft:custom_name":{"text":"A"},"food":{"nutrition":1,"saturation":2,"can_always_eat":false},
+    "minecraft:attribute_modifiers":[{"type":"armor","id":"x","amount":0.1,"operation":"add_value"}],
+    "minecraft:custom_data":{"a":1,"b":2.0,"c":0.1,"d":300}}"#;
+
+/// The same in the game's form.
+fn exact() -> Nbt {
+    written(
+        "{\"minecraft:custom_name\":\"A\",\"minecraft:food\":{nutrition:1,saturation:2.0f},\
+         \"minecraft:attribute_modifiers\":[{type:\"minecraft:armor\",id:\"minecraft:x\",amount:0.1d,operation:\"add_value\"}],\
+         \"minecraft:custom_data\":{a:1b,b:2b,c:0.1d,d:300s}}",
+    )
+}
+
+/// The stack as the world gives it back once saved and loaded again.
+fn reloaded(s: &Stack) -> Stack {
+    Stack::from_nbt(&s.to_nbt(None)).expect("stack")
+}
+
+/// What a recipe of a pack makes is the same item once the world is loaded again: a furnace whose
+/// output came back from the disk used to stop for good, its result no longer equal to the recipe.
+#[test]
+fn recipe_results_take_the_game_form() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-recipes");
+    let result = format!(r#""result":{{"id":"minecraft:paper","count":1,"components":{LOOSE}}}"#);
+    let output = format!(r#""output":{{"id":"minecraft:paper","components":{LOOSE}}}"#);
+    let files = [
+        (
+            "recipe/cook",
+            format!(r#"{{"type":"minecraft:smelting","ingredient":"minecraft:stick","cookingtime":1,{result}}}"#),
+        ),
+        (
+            "recipe/plain",
+            format!(r#"{{"type":"minecraft:crafting_shapeless","ingredients":["minecraft:stick"],{result}}}"#),
+        ),
+        (
+            "recipe/over",
+            r#"{"type":"minecraft:crafting_transmute","input":"minecraft:apple","material":"minecraft:stick",
+                "result":{"id":"minecraft:apple","components":{"minecraft:max_stack_size":64,"!minecraft:lore":{}}}}"#
+                .to_owned(),
+        ),
+        (
+            "recipe/brew",
+            format!(
+                r#"{{"type":"minecraft:brewing","input":{{"item":"minecraft:potion"}},"reagent":{{"item":"minecraft:stick"}},{output}}}"#
+            ),
+        ),
+        (
+            "recipe/smith",
+            format!(
+                r#"{{"type":"minecraft:smithing_transform","template":"minecraft:stick","base":"minecraft:stone",
+                    "addition":"minecraft:apple",{result}}}"#
+            ),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let pack = crate::datapack::DataPack::from_files(&files);
+    let recipes = crate::recipes::Recipes::load(&pack, &p.s.life.items);
+    let want = Stack { id: "minecraft:paper".into(), count: 1, components: Some(exact()) };
+    let made = |grid: &[Option<Stack>]| recipes.craft(&p.s.life.items, grid, 2, &|_| None).expect("recipe").1;
+
+    let crafted = made(&[Some(stack("stick", vec![])), None, None, None]);
+    assert!(crate::items::same(&crafted, &want), "{crafted:?}");
+    assert!(crate::items::same(&crafted, &reloaded(&crafted)));
+    // Laid over another stack, a value equal to the item's default resets the stack's own, and a
+    // removal removes.
+    let apple = stack("apple", vec![("max_stack_size", Nbt::Int(5)), ("lore", written("[\"l\"]"))]);
+    let bare = stack("apple", vec![("!lore", written("{}"))]);
+    let bare = Stack { components: bare.components.map(|_| written("{\"!minecraft:lore\":{}}")), ..bare };
+    let over = made(&[Some(apple), Some(stack("stick", vec![])), None, None]);
+    assert!(crate::items::same(&over, &bare), "{over:?}");
+
+    let stations = crate::stations::Data::load(&pack, &p.s.life.items, &recipes, &[]);
+    let brewed = crate::stations::brew_output(&stations.brewing[0]);
+    assert!(crate::items::same(&brewed, &want), "{brewed:?}");
+    let crate::stations::SmithKind::Transform { components, .. } = &stations.smithing[0].kind else { panic!("kind") };
+    let forged = Stack { components: components.clone(), ..want.clone() };
+    assert!(crate::items::same(&forged, &want), "{forged:?}");
+    assert!(crate::items::same(
+        &crate::items::stack_of_json(&want.id, 1, &serde_json::from_str(LOOSE).unwrap()),
+        &want
+    ));
+
+    p.s.life.recipes = recipes;
+    let at = [2, -60, 2];
+    assert!(run(&mut p, "setblock 2 -60 2 minecraft:furnace"));
+    p.s.ensure_furnace_at(at);
+    let sticks = Stack { count: 2, ..stack("stick", vec![]) };
+    p.s.life.furnaces.get_mut(&at).expect("furnace").items = [Some(sticks), Some(stack("coal", vec![])), None];
+    for done in 1..=2 {
+        for _ in 0..10 {
+            p.s.furnace_tick(at);
+            if p.s.life.furnaces[&at].items[2].as_ref().is_some_and(|s| s.count == done) {
+                break;
+            }
+        }
+        let out = &mut p.s.life.furnaces.get_mut(&at).expect("furnace").items[2];
+        assert_eq!(out.as_ref().map(|s| s.count), Some(done), "stopped before item {done}");
+        *out = out.as_ref().map(reloaded);
+    }
+}
+
+/// A price written by hand or by a pack is paid with the item a command or the disk gives.
+#[test]
+fn prices_take_the_game_form() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-trades");
+    let offer = written(
+        "{buy:{id:\"minecraft:emerald\",components:{\"minecraft:custom_name\":{text:\"A\"}}},\
+          buyB:{id:\"minecraft:diamond_sword\",components:{damage:5b,max_stack_size:1b}},\
+          sell:{id:\"minecraft:stick\",count:1,components:{\"minecraft:custom_name\":{text:\"B\"}}}}",
+    );
+    let offer = crate::mobs::trades::Offer::from_nbt(&offer).expect("offer");
+    let given = |text: &str| p.s.item_input(text, 1);
+    let paid = |a: &str, b: &str| offer.satisfied_by(&p.s.life.items, given(a).as_ref(), given(b).as_ref());
+    // The sword's own stack size is its default: asked for, and held.
+    assert!(paid("emerald[custom_name={text:\"A\"}]", "diamond_sword[damage=5]"));
+    assert!(!paid("emerald", "diamond_sword[damage=5]"));
+    assert!(!paid("emerald[custom_name=\"A\"]", "diamond_sword"));
+
+    let trade = format!(
+        r#"{{"wants":{{"id":"minecraft:emerald","components":{LOOSE}}},"gives":{{"id":"minecraft:paper","components":{LOOSE}}}}}"#
+    );
+    p.s.life.pack.insert_test_file("villager_trade/m07", &trade);
+    let mut rng = crate::rng::Rng::from_parts(1, 2);
+    let drawn = p.s.draw_trade_offer("minecraft:m07", "plains", [0; 3], &mut rng).expect("offer");
+    let paper = Stack { id: "minecraft:paper".into(), count: 1, components: Some(exact()) };
+    assert!(crate::items::same(&drawn.result, &paper), "{:?}", drawn.result);
+    assert!(drawn.cost_a.test(Some(&Stack { id: "minecraft:emerald".into(), ..paper })), "{:?}", drawn.cost_a);
+}
+
+/// The exact components a predicate of a pack asks for are read like those of an item.
+#[test]
+fn json_predicates_read_components_like_an_item() {
+    let (p, _dir) = crate::tests_g3f13::open("m07-json");
+    let test = |components: &str, s: &Stack| {
+        let asked: serde_json::Value = serde_json::from_str(&format!(r#"{{"components":{components}}}"#)).unwrap();
+        p.s.p_item(&asked, Some(s))
+    };
+    let loose = Stack { id: "minecraft:paper".into(), count: 1, components: Some(exact()) };
+    assert!(test(LOOSE, &loose));
+    let apple = r#"{"minecraft:food":{"nutrition":4,"saturation":2.4,"can_always_eat":false}}"#;
+    assert!(test(apple, &stack("apple", vec![])), "the item's own value");
+    let boots = r#"{"minecraft:max_damage":429,"minecraft:max_stack_size":1}"#;
+    assert!(test(boots, &stack("diamond_boots", vec![])));
+    // A name is a text, not an identifier.
+    let stone = stack("stick", vec![("custom_name", Nbt::String("minecraft:stone".into()))]);
+    assert!(!test(r#"{"minecraft:custom_name":"stone"}"#, &stone));
+    assert!(test(r#"{"minecraft:custom_name":"minecraft:stone"}"#, &stone));
+}
+
+/// Free data typed in a command keeps its number types where the command holds a whole predicate
+/// or function; the numbers of a data file take the smallest type.
+#[test]
+fn free_data_keeps_its_number_types() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-free");
+    let held = |p: &crate::blocks::probe::Probe| p.s.slots[36 + p.s.held as usize].clone().expect("stick").components;
+    for function in [
+        "{type:\"minecraft:set_components\",components:{custom_data:{a:1,b:2s}}}",
+        "{type:\"minecraft:set_custom_data\",tag:{a:1,b:2s}}",
+    ] {
+        assert!(run(&mut p, "item replace entity @a weapon.mainhand with stick"));
+        assert!(run(&mut p, &format!("item modify entity @a weapon.mainhand {function}")), "{function}");
+        assert_eq!(held(&p), Some(written("{\"minecraft:custom_data\":{a:1,b:2s}}")), "{function}");
+    }
+    let bag = stack(
+        "chest",
+        vec![(
+            "container",
+            written("[{slot:0,item:{id:\"minecraft:stick\",components:{\"minecraft:custom_data\":{a:1}}}}]"),
+        )],
+    );
+    let test = |pred: &str| p.s.item_pred_test(&ItemPred::parse(pred), &bag);
+    assert!(test("*[container~{items:{contains:[{predicates:{custom_data:{a:1}}}]}}]"));
+    assert!(!test("*[container~{items:{contains:[{predicates:{custom_data:{a:1b}}}]}}]"));
+}
+
+/// A rocket's flight duration is a byte without sign: 200, kept as -56, flies for ten seconds.
+#[test]
+fn long_flights_stay_long() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-rocket");
+    let rocket = p.s.item_input("firework_rocket[fireworks={flight_duration:200}]", 1).expect("rocket");
+    let asks = |range: &str| -> serde_json::Value {
+        serde_json::from_str(&format!(r#"{{"predicates":{{"minecraft:fireworks":{{"flight_duration":{range}}}}}}}"#))
+            .unwrap()
+    };
+    assert!(p.s.p_item(&asks(r#"{"min":200}"#), Some(&rocket)));
+    assert!(!p.s.p_item(&asks(r#"{"max":199}"#), Some(&rocket)));
+    let life = p.s.new_firework([0.5, -50.0, 0.5], rocket, None, false).fw_lifetime;
+    assert!((2010..=2021).contains(&life), "{life} ticks");
+}
+
+/// The item picked from a block written by hand is the one the disk gives back.
+#[test]
+fn picked_block_takes_the_game_form() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-pick");
+    assert!(run(&mut p, "setblock 2 -60 2 minecraft:chest{CustomName:{text:\"A\"}}"));
+    p.s.be_get_mut([2, -60, 2]).expect("chest").clone_from(&written(
+        "{id:\"minecraft:chest\",x:2,y:-60,z:2,CustomName:{text:\"A\"},Items:[{Slot:0b,id:\"minecraft:stick\",count:1b}]}",
+    ));
+    p.s.game_mode = 1;
+    p.s.pick_block([2, -60, 2], true);
+    let picked = p.s.slots.iter().flatten().find(|s| s.id == "minecraft:chest").expect("picked").clone();
+    let name = picked.components.as_ref().and_then(|c| c.get("minecraft:custom_name")).cloned();
+    assert_eq!(name, Some(Nbt::String("A".into())), "{picked:?}");
+    assert!(crate::items::same(&picked, &reloaded(&picked)), "{picked:?}");
+}
+
+/// A block placed from an item takes its contents, name, lock… from the item's components: the same
+/// fields written in its block data do not stay, while the others and sealed loot do.
+#[test]
+fn placed_block_keeps_only_its_own_data() {
+    let (mut p, _dir) = crate::tests_g3f13::open("m07-placed");
+    p.s.game_mode = 1;
+    p.s.cmd.op = 4;
+    let place = |p: &mut crate::blocks::probe::Probe, block: &str, data: &str, more: Vec<(&str, Nbt)>| {
+        assert!(run(p, &format!("setblock 2 -60 2 {block}")));
+        let data = vec![("block_entity_data", written(data))];
+        p.s.placed_components([2, -60, 2], &stack(block, data.into_iter().chain(more).collect()));
+        p.s.be_get([2, -60, 2]).expect("block data").clone()
+    };
+    let stick = "[{Slot:0b,id:\"minecraft:stick\",count:1}]";
+    let chest =
+        format!("{{id:\"minecraft:chest\",Items:{stick},CustomName:\"data\",lock:{{}},LootTable:\"minecraft:empty\"}}");
+    let placed = place(&mut p, "chest", &chest, vec![("custom_name", Nbt::String("own".into()))]);
+    assert!(crate::nbtio::list(placed.get("Items")).is_empty(), "{placed:?}");
+    assert_eq!(placed.get("CustomName"), Some(&Nbt::String("own".into())));
+    assert_eq!(placed.get("lock"), None);
+    assert_eq!(placed.get("LootTable"), Some(&Nbt::String("minecraft:empty".into())));
+    let hive = "{id:\"minecraft:beehive\",bees:[{entity_data:{id:\"minecraft:bee\"},ticks_in_hive:1,min_ticks_in_hive:2}],flower_pos:[I;1,2,3]}";
+    let placed = place(&mut p, "beehive", hive, vec![]);
+    assert!(crate::nbtio::list(placed.get("bees")).is_empty(), "{placed:?}");
+    assert_eq!(placed.get("flower_pos"), Some(&Nbt::IntArray(vec![1, 2, 3])));
+}
+
+/// The client's own reader finds the end of every component the game sends: a stack that carries
+/// one is framed as the game frames it, with nothing left after it.
+#[test]
+fn client_reader_frames_every_component() {
+    use rc_proto::varint::write_varint;
+    let (p, _dir) = crate::tests_g3f13::open("m07-client");
+    let names = |registry: &str| p.s.life.items.data.registry(registry).unwrap().entries.clone();
+    let components = names("minecraft:data_component_type");
+    let reader = rc_proto_v777::item::ItemCodec::new(&components, &names("minecraft:consume_effect_type"));
+    let mut wrong = Vec::new();
+    for c in answers().filter(|c| c[0] == "component" && c[3] == "ok") {
+        let ty = components.iter().position(|n| n.strip_prefix("minecraft:") == Some(c[1])).expect("component");
+        let value = unhex(c[5]);
+        let mut sent = Vec::new();
+        [1, 1, 1, 0, ty as i32].into_iter().for_each(|v| write_varint(&mut sent, v));
+        sent.extend_from_slice(&value);
+        let mut r = rc_proto::Reader::new(&sent);
+        let read = reader.read_stack(&mut r);
+        let held = read.as_ref().ok().and_then(|s| s.as_ref()?.component(ty as u16));
+        if held != Some(&value[..]) || !r.is_empty() {
+            wrong.push(format!("{} {}: {read:?}", c[1], c[4]));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Values nested in one another: as deep as the client reads, both ways, and refused past it
+/// instead of exhausting the stack of the server that reads a hostile packet.
+#[test]
+fn nested_values_are_bounded() {
+    let (p, _dir) = crate::tests_g3f13::open("m07-nested");
+    let ids = p.s.life.codec.numbers(&p.s.life.items);
+    let bundles = |levels: usize| {
+        (0..levels).fold(Nbt::List(Vec::new()), |inner, _| {
+            let bag = vec![
+                ("id".to_owned(), Nbt::String("minecraft:bundle".into())),
+                ("components".to_owned(), Nbt::Compound(vec![("minecraft:bundle_contents".to_owned(), inner)])),
+            ];
+            Nbt::List(vec![Nbt::Compound(bag)])
+        })
+    };
+    let bytes = component_net::encode("bundle_contents", &bundles(16), &ids).expect("sent");
+    let back = component_net::decode("bundle_contents", &bytes, &ids).expect("read");
+    assert_eq!(tag_text(&back).matches("bundle_contents").count(), 16);
+
+    let can_break =
+        rc_commands::component_net::RegistryIds::id(&ids, "minecraft:data_component_type", "minecraft:can_break")
+            .unwrap();
+    let nested = |levels: usize| {
+        // One test: no block, no state, no data, one exact component (itself), then the endings.
+        let mut level = vec![1, 0, 0, 0, 1];
+        rc_proto::varint::write_varint(&mut level, can_break);
+        let mut b = level.repeat(levels);
+        b.extend([1, 0, 0, 0, 0, 0]);
+        b.resize(b.len() + levels, 0);
+        b
+    };
+    assert!(component_net::decode("can_break", &nested(3), &ids).is_some());
+    assert!(component_net::decode("can_break", &nested(100_000), &ids).is_none());
+}

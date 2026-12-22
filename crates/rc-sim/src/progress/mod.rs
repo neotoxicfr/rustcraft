@@ -816,11 +816,11 @@ impl Server {
     }
 
     fn adv_display(&self, d: &Display) -> adv::Display {
-        let icon_stack = Stack {
-            id: crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
-            count: d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
-            components: d.icon.get("components").filter(|c| c.is_object()).map(crate::recipes::json_to_nbt),
-        };
+        let icon_stack = crate::items::stack_of_json(
+            &crate::commands::args::id(d.icon.get("id").and_then(Value::as_str).unwrap_or("minecraft:air")),
+            d.icon.get("count").and_then(Value::as_i64).unwrap_or(1) as i32,
+            &d.icon["components"],
+        );
         let icon = self.net(Some(&icon_stack)).unwrap_or(rc_proto_v777::item::ItemStack {
             item: 0,
             count: 1,

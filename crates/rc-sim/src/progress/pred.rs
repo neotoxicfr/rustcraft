@@ -374,7 +374,7 @@ pub fn json_eq_nbt(j: &Value, n: &Nbt) -> bool {
 fn nbt_of_json(v: &Value) -> Option<Nbt> {
     match v {
         Value::String(s) => crate::commands::snbt::parse(s).ok(),
-        o => Some(crate::recipes::json_to_nbt(o)),
+        o => Some(crate::items::json_data(o)),
     }
 }
 
@@ -421,7 +421,7 @@ impl Server {
                 return Some(v.clone());
             }
         }
-        self.life.items.default_component(s, name).map(|v| crate::recipes::json_to_nbt(&v))
+        self.life.items.default_component(s, name).map(|v| crate::items::json_data(&v))
     }
 
     /// Item predicate (`items`, `count`, exact `components`, partial `predicates`).
@@ -468,10 +468,13 @@ impl Server {
     /// `components` (exact equality) and `predicates` (partial predicates) of a stack.
     fn p_components(&self, p: &Value, s: &Stack) -> bool {
         if let Some(Value::Object(exact)) = p.get("components") {
+            // Both sides in the game's form, as it reads them (`{text:"A"}` is "A").
             for (k, want) in exact {
-                match self.p_component(s, &full_id(k.trim_start_matches('!'))) {
-                    Some(have) if json_eq_nbt(want, &have) => {}
-                    _ => return false,
+                let id = full_id(k.trim_start_matches('!'));
+                let Some(have) = crate::items::effective_canonical(s, &id) else { return false };
+                let Some(want) = crate::items::canonical(&id, &crate::items::json_data(want)) else { return false };
+                if !crate::items::nbt_eq(&want, &have) {
+                    return false;
                 }
             }
         }
@@ -608,7 +611,7 @@ impl Server {
                 let Some(c) = comp(kind) else { return false };
                 let explosions: Vec<&Nbt> = crate::nbtio::list(c.get("explosions")).iter().collect();
                 self.p_coll(p.get("explosions"), &explosions, |w, e| firework_test(w, e))
-                    && ints(p.get("flight_duration"), c.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0))
+                    && ints(p.get("flight_duration"), i64::from(crate::items::flight_duration(&c)))
             }
             "minecraft:attribute_modifiers" => {
                 // List `{type, id, amount, operation, slot}` (old form `{modifiers: […]}` also read).

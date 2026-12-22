@@ -207,17 +207,16 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
         let ty = data.iter().find(|(k, _)| k == "id").and_then(|(_, v)| v.as_str()).unwrap_or("");
         let same = if ty.contains(':') { ty == id } else { id.strip_prefix("minecraft:") == Some(ty) };
         if same && (op || !OP_ONLY.contains(&id.as_str())) {
+            // What a component stands for (contents, name, lock, texts of a sign…) is the stack's own
+            // component or its default, never its data; sealed loot alone waits for one to change it.
+            let own = |k: &str| {
+                carried(&id).contains(&k) && !matches!(k, "LootTable" | "LootTableSeed" | "conditionMet" | "powered")
+            };
             for (k, v) in data {
-                if k != "id" && k != "x" && k != "y" && k != "z" {
+                if !matches!(k.as_str(), "id" | "x" | "y" | "z") && !own(k) {
                     set(be, k, v.clone());
                 }
             }
-        }
-    }
-    // The texts of a sign are the stack's own components: those of its data do not stay.
-    if is_sign(&id) {
-        for key in ["front_text", "back_text", "is_waxed"] {
-            crate::nbtio::remove(be, key);
         }
     }
     let mut kept = Vec::new();

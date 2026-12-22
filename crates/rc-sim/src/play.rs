@@ -1123,6 +1123,7 @@ impl Server {
         let Some(mut stack) = self.clone_item(pos, state, with_data) else { return };
         if with_data && let Some(be) = self.be_get(pos) {
             block_data_on_item(&mut stack, be);
+            crate::items::canonicalize(&mut stack);
         }
         // W8a: choice shared with the entities: in survival, the item already carried
         // is selected or brought back to the hotbar; in creative, it is added if missing.
@@ -1214,7 +1215,7 @@ impl Server {
             _ => {}
         }
         let mut st = crate::player::Stack { id, count: 1, components };
-        crate::items::normalize_patch(&mut st);
+        crate::items::canonicalize(&mut st);
         Some(st)
     }
 

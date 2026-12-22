@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::items::{Items, component, set_component};
 use crate::player::Stack;
-use crate::recipes::{Ingredient, Template, ingredient, json_to_nbt};
+use crate::recipes::{Ingredient, Template, ingredient, template};
 
 #[derive(Debug, Clone)]
 pub enum Spec {
@@ -75,14 +75,6 @@ const FIREWORK: [(&str, i32); 16] = [
     ("red", 11743532),
     ("black", 1973019),
 ];
-
-fn template(v: &Value) -> Option<Template> {
-    Some(Template {
-        id: v["id"].as_str()?.to_owned(),
-        count: v["count"].as_i64().unwrap_or(1) as i32,
-        components: v.get("components").filter(|c| c.is_object()).map(json_to_nbt),
-    })
-}
 
 pub fn parse(items: &Items, ty: &str, v: &Value) -> Option<Spec> {
     let ing = |k: &str| ingredient(items, &v[k]);
@@ -196,10 +188,8 @@ fn generation(s: &Stack) -> i64 {
 /// Result with the original components of a stack.
 fn with_original(result: &Template, from: &Stack, extra: i32) -> Stack {
     let mut out = Stack { id: result.id.clone(), count: result.count + extra, components: from.components.clone() };
-    if let Some(Nbt::Compound(f)) = &result.components {
-        for (k, v) in f {
-            set_component(&mut out, k, v.clone());
-        }
+    if let Some(patch) = &result.components {
+        crate::items::apply_patch(&mut out, patch);
     }
     out
 }

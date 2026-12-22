@@ -146,7 +146,7 @@ impl Data {
                         out: (
                             o["id"].as_str().unwrap_or("").to_owned(),
                             o["count"].as_i64().unwrap_or(1) as i32,
-                            o.get("components").filter(|c| c.is_object()).map(json_to_nbt),
+                            crate::items::components_of_json(&o["components"]),
                         ),
                     });
                 }
@@ -158,7 +158,7 @@ impl Data {
                         SmithKind::Transform {
                             id: v["result"]["id"].as_str().unwrap_or("").to_owned(),
                             count: v["result"]["count"].as_i64().unwrap_or(1) as i32,
-                            components: v["result"].get("components").filter(|c| c.is_object()).map(json_to_nbt),
+                            components: crate::items::components_of_json(&v["result"]["components"]),
                         }
                     };
                     smithing.push(Smith {
@@ -229,7 +229,9 @@ fn pot_test(items: &Items, p: &(Ingredient, Option<Vec<String>>), s: &Stack) -> 
 
 /// Product of a brewing recipe.
 pub fn brew_output(b: &Brew) -> Stack {
-    Stack { id: b.out.0.clone(), count: b.out.1, components: b.out.2.clone() }
+    let mut out = Stack { id: b.out.0.clone(), count: b.out.1, components: b.out.2.clone() };
+    crate::items::normalize_patch(&mut out);
+    out
 }
 
 pub fn menu_type(st: St) -> i32 {
@@ -1169,10 +1171,8 @@ fn smithing_result(m: &mut Menu, env: &mut dyn Env) {
             let out = match &r.kind {
                 SmithKind::Transform { id, count, components } => m.own[1].as_ref().map(|base| {
                     let mut out = Stack { id: id.clone(), count: *count, components: base.components.clone() };
-                    if let Some(Nbt::Compound(f)) = components {
-                        for (k, v) in f {
-                            set_component(&mut out, k, v.clone());
-                        }
+                    if let Some(patch) = components {
+                        crate::items::apply_patch(&mut out, patch);
                     }
                     out
                 }),

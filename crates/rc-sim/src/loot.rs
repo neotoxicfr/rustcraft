@@ -1236,7 +1236,7 @@ impl Loot<'_> {
                                     None => crate::items::set_component(
                                         &mut s,
                                         &crate::commands::args::id(k),
-                                        crate::recipes::json_to_nbt(v),
+                                        crate::items::json_data(v),
                                     ),
                                 }
                             }

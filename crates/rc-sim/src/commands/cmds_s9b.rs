@@ -18,7 +18,14 @@ use crate::progress::pred::{Ctx as PCtx, Dmg, Who};
 use crate::server::Server;
 use crate::tr;
 
-/// NBT (SNBT of a command) → codec JSON (bytes 0/1 read as booleans).
+/// Fields of free data: the game also reads them from their text, the only JSON that keeps the
+/// number types a command wrote (`{a:1}` is an int, the JSON number 1 a byte).
+fn is_free_data(key: &str) -> bool {
+    let key = key.strip_prefix("minecraft:").unwrap_or(key);
+    matches!(key, "custom_data" | "entity_data" | "block_entity_data" | "bucket_entity_data" | "nbt" | "tag")
+}
+
+/// NBT (SNBT of a command) → codec JSON (bytes 0/1 read as booleans, free data kept as its text).
 pub fn nbt_to_json(n: &Nbt) -> Value {
     match n {
         Nbt::Byte(b) if *b == 0 || *b == 1 => Value::Bool(*b == 1),
@@ -33,7 +40,13 @@ pub fn nbt_to_json(n: &Nbt) -> Value {
         Nbt::ByteArray(a) => Value::Array(a.iter().map(|x| Value::from(*x)).collect()),
         Nbt::IntArray(a) => Value::Array(a.iter().map(|x| Value::from(*x)).collect()),
         Nbt::LongArray(a) => Value::Array(a.iter().map(|x| Value::from(*x)).collect()),
-        Nbt::Compound(f) => Value::Object(f.iter().map(|(k, v)| (k.clone(), nbt_to_json(v))).collect()),
+        Nbt::Compound(f) => {
+            let value = |k: &str, v: &Nbt| match v {
+                Nbt::Compound(_) if is_free_data(k) => Value::String(super::snbt::to_snbt(v)),
+                v => nbt_to_json(v),
+            };
+            Value::Object(f.iter().map(|(k, v)| (k.clone(), value(k, v))).collect())
+        }
         #[allow(unreachable_patterns)]
         _ => Value::Null,
     }

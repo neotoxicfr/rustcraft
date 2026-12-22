@@ -118,6 +118,11 @@ pub fn matches(a: Option<&Stack>, b: Option<&Stack>) -> bool {
     }
 }
 
+/// Flight duration of a `fireworks` component: a byte without sign (200 is kept as -56), 0 left out.
+pub(crate) fn flight_duration(fireworks: &Nbt) -> u8 {
+    fireworks.get("flight_duration").and_then(Nbt::as_i64).unwrap_or(0) as u8
+}
+
 /// Component of a stack (disk NBT), full key `minecraft:…`.
 pub fn component<'a>(s: &'a Stack, name: &str) -> Option<&'a Nbt> {
     s.components.as_ref()?.get(name)
@@ -128,6 +133,70 @@ pub fn component<'a>(s: &'a Stack, name: &str) -> Option<&'a Nbt> {
 /// the same. `None`: the game refuses the whole value, or never saves this component.
 pub(crate) fn canonical(name: &str, v: &Nbt) -> Option<Nbt> {
     rc_commands::component_value::component(name, v, None)?.value
+}
+
+/// JSON of a data file as NBT, like the game converts the one into the other: the smallest integer
+/// type that holds a whole number (`2.0` is one), a float for a real it holds exactly, else a double.
+pub(crate) fn json_data(v: &Value) -> Nbt {
+    match v {
+        Value::Null => Nbt::Compound(Vec::new()),
+        Value::Bool(b) => Nbt::Byte(i8::from(*b)),
+        Value::Number(n) => {
+            let real = n.as_f64().unwrap_or(0.0);
+            let whole = n.as_i64().or_else(|| (real.fract() == 0.0 && real.abs() < 9.2e18).then_some(real as i64));
+            match whole {
+                Some(i) => i8::try_from(i)
+                    .map(Nbt::Byte)
+                    .or_else(|_| i16::try_from(i).map(Nbt::Short))
+                    .or_else(|_| i32::try_from(i).map(Nbt::Int))
+                    .unwrap_or(Nbt::Long(i)),
+                None if f64::from(real as f32) == real => Nbt::Float(real as f32),
+                None => Nbt::Double(real),
+            }
+        }
+        Value::String(s) => Nbt::String(s.clone()),
+        Value::Array(a) => Nbt::List(a.iter().map(json_data).collect()),
+        Value::Object(o) => Nbt::Compound(o.iter().map(|(k, v)| (k.clone(), json_data(v))).collect()),
+    }
+}
+
+/// `components` of a data file (a recipe result, a trade) in the form of [`canonical`], full
+/// identifiers. Values equal to the item's defaults stay: a patch laid over another stack resets
+/// them (`apply_patch`), only a stack of its own drops them (`normalize_patch`).
+pub(crate) fn components_of_json(v: &Value) -> Option<Nbt> {
+    let patch = v.is_object().then(|| rc_commands::component_value::patch(&json_data(v), None).value)?;
+    patch.filter(|c| !matches!(c, Nbt::Compound(f) if f.is_empty()))
+}
+
+/// Stack described by a data file: item, count and `components`.
+pub(crate) fn stack_of_json(id: &str, count: i32, components: &Value) -> Stack {
+    let mut s = Stack { id: id.to_owned(), count, components: components_of_json(components) };
+    normalize_patch(&mut s);
+    s
+}
+
+/// Lays a patch over the stack's own: each value written, each `!name` removed.
+pub(crate) fn apply_patch(s: &mut Stack, patch: &Nbt) {
+    let Nbt::Compound(f) = patch else { return };
+    for (k, v) in f {
+        match k.strip_prefix('!') {
+            Some(removed) => unset_component(s, removed),
+            None => set_component(s, k, v.clone()),
+        }
+    }
+}
+
+/// Effective value of a component in the form of [`canonical`], to compare two of them exactly.
+pub(crate) fn effective_canonical(s: &Stack, name: &str) -> Option<Nbt> {
+    let v = match component(s, name) {
+        Some(v) => v.clone(),
+        None if component(s, &format!("!{name}")).is_some() => return None,
+        None => {
+            let d = &defaults_of(&s.id)[name];
+            (!d.is_null()).then(|| json_data(d))?
+        }
+    };
+    Some(canonical(name, &v).unwrap_or(v))
 }
 
 /// Writes a component into the stack's patch, in the form of [`canonical`]: a value equal to the
@@ -146,6 +215,13 @@ pub fn set_component(s: &mut Stack, name: &str, v: Nbt) {
     if matches!(c, Nbt::Compound(f) if f.is_empty()) {
         s.components = None;
     }
+}
+
+/// Components gathered as they were written (a block's data copied onto an item) brought to the
+/// form every stack keeps.
+pub(crate) fn canonicalize(s: &mut Stack) {
+    s.components = s.components.take().and_then(|c| rc_commands::component_value::patch(&c, None).value);
+    normalize_patch(s);
 }
 
 /// Patch read (command, disk, network, block copy) brought down to only the differences from the
