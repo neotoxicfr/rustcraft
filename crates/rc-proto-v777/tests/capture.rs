@@ -5,7 +5,7 @@ use rc_data::{Bound, Phase, flags};
 use rc_proto::Reader;
 use rc_proto::varint::read_varint;
 use rc_proto_v777::chunk::{ChunkContext, read_chunk};
-use rc_proto_v777::config::{DimensionHeight, read_login, read_registry_data};
+use rc_proto_v777::config::{DimensionHeight, read_login, read_registry_data, read_spawn_info};
 use rc_testdata::{records, reference_capture, version_data as data};
 
 #[test]
@@ -17,6 +17,7 @@ fn every_chunk_of_the_reference_capture_decodes_exactly() {
     let id = |phase, name| d.packet_id(phase, Bound::ToClient, name).unwrap();
     let registry_data = id(Phase::Configuration, "minecraft:registry_data");
     let login = id(Phase::Play, "minecraft:login");
+    let respawn = id(Phase::Play, "minecraft:respawn");
     let chunk = id(Phase::Play, "minecraft:level_chunk_with_light");
     assert_eq!(d.fluids[0], "minecraft:empty");
 
@@ -52,10 +53,17 @@ fn every_chunk_of_the_reference_capture_decodes_exactly() {
                     _ => {}
                 }
             }
-            (4, x) if x == login => {
-                let l = read_login(&mut r).unwrap();
+            // Another dimension may have another height: the next chunks follow the last of the two.
+            (4, x) if x == login || x == respawn => {
+                let spawn = if x == login {
+                    read_login(&mut r).unwrap().spawn
+                } else {
+                    let spawn = read_spawn_info(&mut r).unwrap();
+                    r.u8().unwrap(); // data the client keeps from its old player
+                    spawn
+                };
                 r.finish().unwrap();
-                let h = dims[l.spawn.dimension_type as usize].expect("dimension height");
+                let h = dims[spawn.dimension_type as usize].expect("dimension height");
                 ctx = Some(ChunkContext::new(h.sections(), d.states.len() as u32, biomes));
             }
             (4, x) if x == chunk => {
