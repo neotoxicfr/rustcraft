@@ -140,8 +140,9 @@ fn wrap(x: f64, java: bool) -> f64 {
         x
     } else {
         let q = x / ROUND_OFF + 0.5;
-        // Identical for |q| < 2^63 (exact integer in both cases).
-        let k = if java { rc_data::java_math::floor_to_i64(q) as f64 } else { q.floor() };
+        // Kept as a float on both paths, like the game: past 2^63 an integer quotient saturates and
+        // leaves a coordinate as large as x, which the smoothing turns into NaN.
+        let k = if java { rc_data::java_math::floor(q) } else { q.floor() };
         x - k * ROUND_OFF
     }
 }
@@ -1167,6 +1168,27 @@ mod tests {
     #[test]
     fn wrap_bound_is_next_down_of_2_pow_24() {
         assert_eq!(HALF_ROUND_OFF, f64::from_bits(16_777_216f64.to_bits() - 1));
+    }
+
+    /// Both floors of the wrap give the same coordinate whatever the magnitude, past the range of a
+    /// 64-bit quotient too: the top layer of the format (2^63) with a scale of a few units reaches it.
+    #[test]
+    fn wrap_agrees_beyond_a_64_bit_quotient() {
+        for exponent in 24..1024 {
+            let power = 2f64.powi(exponent);
+            for magnitude in [power, power.next_up(), power.next_down(), power * 1.3] {
+                for x in [magnitude, -magnitude] {
+                    let (library, java) = (wrap(x, false), wrap(x, true));
+                    assert_eq!(java.to_bits(), library.to_bits(), "x = {x:e}: {library:e}, then {java:e}");
+                    assert!(library.abs() <= ROUND_OFF, "x = {x:e} left at {library:e}");
+                }
+            }
+        }
+        let noise = Perlin::new(&mut Rng::legacy(20_261_011));
+        for java in [false, true] {
+            let v = noise.get_with(2f64.powi(89), 0.0, -2f64.powi(90), Paths { floor_java: java, ..Paths::OLD });
+            assert_eq!(v.to_bits(), noise.get_with(0.0, 0.0, 0.0, Paths::OLD).to_bits(), "java floor {java}: {v}");
+        }
     }
 
     fn parsed(text: &str) -> Result<NormalNoise, Error> {
