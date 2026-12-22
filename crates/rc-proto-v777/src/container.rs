@@ -320,12 +320,13 @@ impl ComponentHasher {
         r.is_empty().then_some(h as i32)
     }
 
-    /// Hashed stack; component of unknown form: fingerprint 0 (the server will correct it).
+    /// Hashed stack; component of unknown form: fingerprint of its bytes. Another server than ours
+    /// will correct it; ours computes the same one, and so sees two different values differ.
     pub fn stack(&self, s: &ItemStack) -> FingerprintedStack {
         FingerprintedStack {
             item: s.item,
             count: s.count,
-            added: s.added.iter().map(|(ty, b)| (*ty, self.hash(*ty, b).unwrap_or(0))).collect(),
+            added: s.added.iter().map(|(ty, b)| (*ty, self.hash(*ty, b).unwrap_or_else(|| crc32c(b) as i32))).collect(),
             removed: s.removed.clone(),
         }
     }
@@ -391,6 +392,16 @@ mod tests {
         assert_eq!(h.hash(5, &b), Some(node::string("Bob") as i32));
         // Unknown form: no fingerprint.
         assert_eq!(h.hash(0, &[]), None);
+    }
+
+    /// Two values of a form not known here (a book, a bundle…) do not pass for the same: an old
+    /// copy held by the client is seen and sent again.
+    #[test]
+    fn values_of_an_unknown_form_differ() {
+        let stack = |bytes: &[u8]| ItemStack { item: 1, count: 1, added: vec![(0, bytes.into())], removed: Vec::new() };
+        let h = hasher();
+        assert_ne!(h.stack(&stack(&[1])).added, h.stack(&stack(&[2])).added);
+        assert_eq!(h.stack(&stack(&[1])).added, h.stack(&stack(&[1])).added);
     }
 
     #[test]
