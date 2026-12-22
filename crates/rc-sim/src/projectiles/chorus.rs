@@ -21,12 +21,13 @@ impl Server {
         (f64::from(h.min_y), f64::from(h.min_y + logical - 1))
     }
 
-    /// Directed particles (event 2017): offset bounded to ±127 per axis, 8 bits each.
+    /// Directed particles (event 2017): offset bounded to ±127 per axis, then shifted by 127 so
+    /// that each axis fits 8 bits (the client takes the 127 back off).
     fn chorus_trail(&self, old: [f64; 3], new: [f64; 3]) {
         let o = old.map(|v| v.floor() as i32);
         let t = new.map(|v| v.floor() as i32);
-        let d = |i: usize| (t[i] - o[i]).clamp(-127, 127);
-        let packed = ((d(0) & 255) << 16) | ((d(1) & 255) << 8) | (d(2) & 255);
+        let d = |i: usize| (t[i] - o[i]).clamp(-127, 127) + 127;
+        let packed = d(0) << 16 | d(1) << 8 | d(2);
         self.level_event(2017, o, packed);
     }
 

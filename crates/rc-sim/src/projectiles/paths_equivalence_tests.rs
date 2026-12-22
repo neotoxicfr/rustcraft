@@ -632,7 +632,7 @@ fn chorus(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn chorus_destinations_are_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x9af6_7ca9_3feb_4a03);
+    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x227a_5171_27ff_e49a);
 }
 
 // ---------- Fishing ----------
