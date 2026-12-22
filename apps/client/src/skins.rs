@@ -4,10 +4,12 @@
 
 use hashbrown::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use base64::Engine;
 use crossbeam_channel::{Receiver, Sender};
 use rc_assets::texture::Image;
+use rc_client::chat_verify::{ServicesKeys, parse_services_keys};
 
 use crate::players::PlayerList;
 
@@ -25,6 +27,8 @@ struct Job {
     value: String,
     signature: Option<String>,
     local: bool,
+    /// Request time, for the perf log.
+    asked: std::time::Instant,
 }
 
 pub struct Skins {
@@ -66,6 +70,7 @@ impl Skins {
                 value: t.value.clone(),
                 signature: t.signature.clone(),
                 local: uuid == local,
+                asked: std::time::Instant::now(),
             });
         }
     }
@@ -78,7 +83,8 @@ impl Skins {
             return;
         }
         self.asked.insert(key, value.clone());
-        let _ = self.tx.send(Job { uuid: key, value, signature: None, local: true });
+        let asked = std::time::Instant::now();
+        let _ = self.tx.send(Job { uuid: key, value, signature: None, local: true, asked });
     }
 
     /// Skins arrived since the last call.
@@ -95,7 +101,7 @@ fn skin_agent() -> ureq::Agent {
 
 fn worker(jobs: &Receiver<Job>, done: &Sender<(u128, Skin)>, cache: &std::path::Path) {
     let agent = skin_agent();
-    let mut keys: Option<Vec<Vec<u8>>> = None;
+    let mut keys = PropertyKeys::default();
     for mut job in jobs {
         // Profile reduced to a username or an id (`name:…`, `id:…`): `textures` property
         // requested from the profile service, then processed like that of an ordinary head.
@@ -107,12 +113,7 @@ fn worker(jobs: &Receiver<Job>, done: &Sender<(u128, Skin)>, cache: &std::path::
             job.value = value;
         }
         if !job.local {
-            // Public keys of the profile properties (once, disk cache as a fallback).
-            // Kept only if read: empty list (services not reachable yet) = new attempt.
-            if keys.as_ref().is_none_or(Vec::is_empty) {
-                keys = Some(profile_keys(&agent, cache));
-            }
-            let keys = keys.as_deref().unwrap_or_default();
+            let keys = keys.current(rc_client::chat_verify::services_key_set(), cache);
             let ok = job.signature.as_ref().is_some_and(|s| verify(keys, job.value.as_bytes(), s));
             if !ok {
                 eprintln!("skin {:032x}: signature missing or invalid ({} keys)", job.uuid, keys.len());
@@ -151,6 +152,9 @@ fn worker(jobs: &Receiver<Job>, done: &Sender<(u128, Skin)>, cache: &std::path::
         };
         let (cape, elytra) = (extra(&plan.cape, "cape"), extra(&plan.elytra, "elytra"));
         let _ = done.send((job.uuid, Skin { skin, cape, elytra }));
+        if crate::perf_log::on() {
+            eprintln!("skin {:032x}: ready {} ms after its request", job.uuid, job.asked.elapsed().as_millis());
+        }
     }
 }
 
@@ -284,53 +288,31 @@ fn fetch(agent: &ureq::Agent, url: &str, local: &std::path::Path) -> Option<Vec<
     Some(bytes)
 }
 
-/// RSA keys (PKCS#1, DER) of the profile properties: Minecraft services, otherwise disk cache.
-fn profile_keys(agent: &ureq::Agent, cache: &std::path::Path) -> Vec<Vec<u8>> {
-    let file = cache.join("skins").join("publickeys.json");
-    let body = rc_client::session::endpoint("authentication", "getPublicKeys")
-        .and_then(|url| agent.get(&url).call().ok())
-        .and_then(|mut r| r.body_mut().read_to_string().ok())
-        .inspect(|b| {
-            let _ = std::fs::create_dir_all(file.parent().expect("folder"));
-            let _ = std::fs::write(&file, b);
-        })
-        .or_else(|| std::fs::read_to_string(&file).ok())
-        .unwrap_or_default();
-    let json: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-    json["profilePropertyKeys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|k| B64.decode(k["publicKey"].as_str()?).ok())
-        .filter_map(|spki| rsa_from_spki(&spki).map(<[u8]>::to_vec))
-        .collect()
+/// Keys of the profile properties: those of the services, otherwise the copy of the last ones kept
+/// on disk. The services are asked by the readings shared with the chat, never per player.
+#[derive(Default)]
+struct PropertyKeys {
+    /// Last key set given by the services, already copied to the disk.
+    read: Option<Arc<ServicesKeys>>,
+    /// Copy of the disk (`None`: not looked for yet).
+    kept: Option<Vec<Vec<u8>>>,
 }
 
-/// DER reading: (tag, content, rest).
-fn der(b: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&tag, b) = b.split_first()?;
-    let (&l, mut b) = b.split_first()?;
-    let len = if l < 0x80 {
-        usize::from(l)
-    } else {
-        let n = usize::from(l & 0x7f);
-        if n == 0 || n > 4 || b.len() < n {
-            return None;
+impl PropertyKeys {
+    fn current(&mut self, services: Option<Arc<ServicesKeys>>, cache: &std::path::Path) -> &[Vec<u8>] {
+        let file = cache.join("skins").join("publickeys.json");
+        if let Some(keys) = services {
+            if !self.read.as_ref().is_some_and(|r| Arc::ptr_eq(r, &keys)) {
+                let _ = std::fs::create_dir_all(cache.join("skins"));
+                let _ = std::fs::write(&file, &keys.text);
+            }
+            return &self.read.insert(keys).profile_properties;
         }
-        let v = b[..n].iter().fold(0usize, |a, &x| a << 8 | usize::from(x));
-        b = &b[n..];
-        v
-    };
-    (b.len() >= len).then(|| (tag, &b[..len], &b[len..]))
-}
-
-/// PKCS#1 RSA key contained in a `SubjectPublicKeyInfo`.
-fn rsa_from_spki(spki: &[u8]) -> Option<&[u8]> {
-    let (0x30, body, _) = der(spki)? else { return None };
-    let (0x30, _alg, rest) = der(body)? else { return None };
-    let (0x03, bits, _) = der(rest)? else { return None };
-    // First byte of the bit string: unused bits (0).
-    bits.split_first().filter(|(unused, _)| **unused == 0).map(|(_, k)| k)
+        self.kept.get_or_insert_with(|| {
+            let keys = std::fs::read_to_string(&file).ok().and_then(parse_services_keys);
+            keys.map(|k| k.profile_properties).unwrap_or_default()
+        })
+    }
 }
 
 fn verify(keys: &[Vec<u8>], data: &[u8], signature: &str) -> bool {
@@ -464,6 +446,32 @@ mod tests {
         assert_eq!(texture_key("https://t/texture/"), None);
     }
 
+    /// Services that give no key set: the copy of the last one is used, read from the disk once and
+    /// not once per player. A key set of the services is used at once and copied.
+    #[test]
+    fn property_keys_fall_back_on_the_copy_kept_on_disk() {
+        let cache = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-skin-keys-{}", std::process::id())));
+        let file = cache.join("skins").join("publickeys.json");
+        let document = |last: u8| {
+            let mut spki = vec![0x30, 20, 0x30, 11, 0x06, 9, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 1, 1, 1];
+            spki.extend_from_slice(&[0x03, 5, 0, 0x30, 2, 7, last]);
+            format!(r#"{{"profilePropertyKeys":[{{"publicKey":"{}"}}]}}"#, B64.encode(spki))
+        };
+        let services = |last: u8| parse_services_keys(document(last)).map(Arc::new);
+        let mut keys = PropertyKeys::default();
+        assert!(keys.current(None, &cache).is_empty(), "no copy yet");
+        assert_eq!(keys.current(services(1), &cache), [[0x30, 2, 7, 1]]);
+        assert_eq!(std::fs::read_to_string(&file).expect("copy"), document(1));
+        let mut offline = PropertyKeys::default();
+        for _ in 0..2 {
+            assert_eq!(offline.current(None, &cache), [[0x30, 2, 7, 1]]);
+            // Gone after the first player: the second one does not read it again.
+            let _ = std::fs::remove_file(&file);
+        }
+        assert_eq!(offline.current(services(2), &cache), [[0x30, 2, 7, 2]], "keys of the services, once back");
+        assert_eq!(std::fs::read_to_string(&file).expect("copy"), document(2));
+    }
+
     #[test]
     fn legacy_skin_mirrors_right_leg_to_left() {
         let mut rgba = vec![0u8; 64 * 32 * 4];
@@ -475,12 +483,5 @@ mod tests {
         // Flipped copy: (4, 20) → x = 4 + 16 + 4 − 1 − 0 = 23, y = 52.
         let j = (52 * 64 + 23) * 4;
         assert_eq!(&img.rgba[j..j + 4], &[10, 20, 30, 255]);
-    }
-
-    #[test]
-    fn spki_unwraps_rsa_key() {
-        // SEQUENCE { SEQUENCE {}, BIT STRING { 00, 30 00 } }
-        let spki = [0x30, 0x07, 0x30, 0x00, 0x03, 0x03, 0x00, 0x30, 0x00];
-        assert_eq!(rsa_from_spki(&spki), Some(&[0x30, 0x00][..]));
     }
 }

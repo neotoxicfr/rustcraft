@@ -234,75 +234,95 @@ pub fn trusted_service(uri: &str) -> bool {
     ["minecraftservices.com", "mojang.com"].iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
-/// Services discovery document (`docs/specs/authentication.md` § 1.7), like the
-/// game: read at startup on a separate thread; failure → new attempt after 1, 2, 4… 64 min;
-/// success → re-read every 24 h (a failure keeps the previous document). Without a document, the
-/// services are unavailable: no fallback address.
-struct Discovery {
-    state: std::sync::Mutex<DiscoveryState>,
+/// Document of the services kept by a thread of its own, like the game: read when started; failure →
+/// new attempt after `retry_minutes`, doubled each time up to × 64; success → re-read every 24 h
+/// (a failure keeps the previous document). Readers only ever wait for the end of the first
+/// attempt: a service that does not answer is not asked again by each of them.
+pub(crate) struct Refetched<T: 'static> {
+    state: std::sync::Mutex<RefetchedState<T>>,
     ready: std::sync::Condvar,
+    retry_minutes: u64,
 }
 
-struct DiscoveryState {
+struct RefetchedState<T> {
     started: bool,
     ready: bool,
-    doc: Option<std::sync::Arc<serde_json::Value>>,
+    doc: Option<std::sync::Arc<T>>,
 }
 
-static DISCOVERY_STATE: Discovery = Discovery {
-    state: std::sync::Mutex::new(DiscoveryState { started: false, ready: false, doc: None }),
-    ready: std::sync::Condvar::new(),
-};
+/// Services discovery document (`docs/specs/authentication.md` § 1.7), read at startup. Without
+/// it, the services are unavailable: no fallback address.
+static DISCOVERY_STATE: Refetched<serde_json::Value> = Refetched::new(1);
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Delay before the next attempt: `failures` consecutive failures (document absent) or 24 h.
-fn discovery_delay(have_doc: bool, failures: u32) -> Duration {
-    if have_doc { Duration::from_secs(24 * 3600) } else { Duration::from_secs(60 << failures.min(6)) }
+impl<T: Send + Sync> Refetched<T> {
+    pub(crate) const fn new(retry_minutes: u64) -> Self {
+        let state = RefetchedState { started: false, ready: false, doc: None };
+        Refetched { state: std::sync::Mutex::new(state), ready: std::sync::Condvar::new(), retry_minutes }
+    }
+
+    /// Delay before the next attempt: `failures` consecutive failures (document absent) or 24 h.
+    fn delay(&self, have_doc: bool, failures: u32) -> Duration {
+        if have_doc {
+            Duration::from_secs(24 * 3600)
+        } else {
+            Duration::from_secs((60 * self.retry_minutes) << failures.min(6))
+        }
+    }
+
+    /// Starts the readings (once), on the thread `name`.
+    pub(crate) fn start(&'static self, name: &str, fetch: fn() -> Option<T>) {
+        if std::mem::replace(&mut lock(&self.state).started, true) {
+            return;
+        }
+        let r = std::thread::Builder::new().name(name.into()).spawn(move || {
+            let mut failures = 0u32;
+            loop {
+                let have_doc = self.publish(fetch());
+                let wait = self.delay(have_doc, failures);
+                failures = if have_doc { 0 } else { failures + 1 };
+                std::thread::sleep(wait);
+            }
+        });
+        if r.is_err() {
+            self.publish(None);
+        }
+    }
+
+    /// End of an attempt; a failure keeps the previous document. Returns whether there is one.
+    fn publish(&self, fetched: Option<T>) -> bool {
+        let mut s = lock(&self.state);
+        if let Some(doc) = fetched {
+            s.doc = Some(std::sync::Arc::new(doc));
+        }
+        s.ready = true;
+        self.ready.notify_all();
+        s.doc.is_some()
+    }
+
+    /// Current document of started readings; waits for the end of the first attempt.
+    pub(crate) fn read(&self) -> Option<std::sync::Arc<T>> {
+        let mut s = lock(&self.state);
+        while !s.ready {
+            s = self.ready.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        s.doc.clone()
+    }
 }
 
 /// Starts the discovery (once; at startup, like the game).
 pub fn start_discovery() {
-    {
-        let mut s = lock(&DISCOVERY_STATE.state);
-        if s.started {
-            return;
+    DISCOVERY_STATE.start("services discovery", || {
+        let fetched = fetch_discovery();
+        match &fetched {
+            Ok(_) => authlog("services discovery: read"),
+            Err(e) => authlog(format!("services discovery: failure ({e})")),
         }
-        s.started = true;
-    }
-    let r = std::thread::Builder::new().name("services discovery".into()).spawn(|| {
-        let mut failures = 0u32;
-        loop {
-            let fetched = fetch_discovery();
-            let have_doc = {
-                let mut s = lock(&DISCOVERY_STATE.state);
-                match fetched {
-                    Ok(doc) => {
-                        authlog("services discovery: read");
-                        s.doc = Some(std::sync::Arc::new(doc));
-                    }
-                    Err(e) => authlog(format!("services discovery: failure ({e})")),
-                }
-                s.ready = true;
-                DISCOVERY_STATE.ready.notify_all();
-                s.doc.is_some()
-            };
-            let wait = discovery_delay(have_doc, failures);
-            if have_doc {
-                failures = 0;
-            } else {
-                failures += 1;
-            }
-            std::thread::sleep(wait);
-        }
+        fetched.ok()
     });
-    if r.is_err() {
-        let mut s = lock(&DISCOVERY_STATE.state);
-        s.ready = true;
-        DISCOVERY_STATE.ready.notify_all();
-    }
 }
 
 fn fetch_discovery() -> Result<serde_json::Value, String> {
@@ -322,11 +342,7 @@ fn fetch_discovery() -> Result<serde_json::Value, String> {
 /// Current document; waits for the end of the first attempt. `None`: services unavailable.
 pub fn discovery() -> Option<std::sync::Arc<serde_json::Value>> {
     start_discovery();
-    let mut s = lock(&DISCOVERY_STATE.state);
-    while !s.ready {
-        s = DISCOVERY_STATE.ready.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
-    }
-    s.doc.clone()
+    DISCOVERY_STATE.read()
 }
 
 /// `uri` address of a service in the document (`session`/`join`, `player`/`getCertificates`…).
@@ -1158,11 +1174,39 @@ mod tests {
     #[test]
     fn discovery_retry_schedule() {
         let m = |s: u64| Duration::from_secs(60 * s);
-        assert_eq!(discovery_delay(false, 0), m(1));
-        assert_eq!(discovery_delay(false, 1), m(2));
-        assert_eq!(discovery_delay(false, 6), m(64));
-        assert_eq!(discovery_delay(false, 30), m(64));
-        assert_eq!(discovery_delay(true, 3), Duration::from_secs(86_400));
+        for (doc, base) in [(&DISCOVERY_STATE, 1), (&Refetched::new(5), 5)] {
+            assert_eq!(doc.delay(false, 0), m(base));
+            assert_eq!(doc.delay(false, 1), m(2 * base));
+            assert_eq!(doc.delay(false, 6), m(64 * base));
+            assert_eq!(doc.delay(false, 30), m(64 * base));
+            assert_eq!(doc.delay(true, 3), Duration::from_secs(86_400));
+        }
+    }
+
+    /// Thirty players whose skins need a key set the services do not give: the services are asked
+    /// once, not thirty times. The first reader waits for the end of that attempt.
+    #[test]
+    fn a_failed_document_is_not_asked_again_by_each_reader() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        static DOC: Refetched<u8> = Refetched::new(5);
+        for _ in 0..30 {
+            DOC.start("test document", || {
+                ASKED.fetch_add(1, Ordering::SeqCst);
+                None
+            });
+            assert!(DOC.read().is_none());
+            assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    /// A document read once survives a later failure.
+    #[test]
+    fn a_failed_reading_keeps_the_previous_document() {
+        let doc = Refetched::new(5);
+        assert!(doc.publish(Some(7u8)));
+        assert!(doc.publish(None));
+        assert_eq!(doc.read().as_deref(), Some(&7));
     }
 
     #[test]

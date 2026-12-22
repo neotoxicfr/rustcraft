@@ -45,8 +45,8 @@ enum Phase {
 /// announces the **resolved** host and port (`docs/specs/title-screen-servers.md` § 4.1).
 pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error> {
     let ids = Ids::resolve(&data)?;
-    // Services keys (player chat sessions), ready before entering the game.
-    crate::chat_verify::prefetch_services_keys();
+    // Services keys (player chat sessions), asked for at startup; at the latest here.
+    crate::chat_verify::start_services_keys();
     let typed = crate::status::ServerAddress::new(cfg.host.clone(), cfg.port);
     let resolved =
         crate::status::resolve(&typed).ok_or_else(|| Error::Invalid(format!("unknown host: {}", cfg.host)))?;
