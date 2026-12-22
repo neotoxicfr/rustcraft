@@ -591,6 +591,33 @@ impl Server {
         }
     }
 
+    /// Texts of a sign whose data `n` has just been written in the loaded world, resolved when it
+    /// allows operator features: both faces, their filtered version included, from the centre of
+    /// the block, with game master rights and no entity. A line that fails stays as written.
+    /// Nothing at the reading of a chunk: the data then is resolved already.
+    pub(crate) fn resolve_sign(&mut self, p: [i32; 3], n: &mut Nbt) {
+        let sign = matches!(n.get("id").and_then(Nbt::as_str), Some("minecraft:sign" | "minecraft:hanging_sign"));
+        if !sign || n.get("allow_op_features").and_then(Nbt::as_i64).unwrap_or(0) == 0 {
+            return;
+        }
+        let src = crate::commands::src::Src {
+            entity: None,
+            name: "Sign".to_owned(),
+            display: rc_text::Component::text("Sign"),
+            ..self.sign_command_source(p)
+        };
+        for front in [true, false] {
+            let Some(mut face) = n.get(face_key(front)).cloned() else { continue };
+            for key in ["messages", "filtered_messages"] {
+                let Some(Nbt::List(lines)) = face.get(key).cloned() else { continue };
+                let resolved =
+                    lines.into_iter().map(|line| self.resolve_component(&src, &line, None, 0).unwrap_or(line)).collect();
+                crate::nbtio::set(&mut face, key, Nbt::List(resolved));
+            }
+            crate::nbtio::set(n, face_key(front), face);
+        }
+    }
+
     fn sign_applicator(&self, s: &Stack) -> Option<Applicator> {
         match s.id.as_str() {
             "minecraft:honeycomb" => Some(Applicator::Wax),

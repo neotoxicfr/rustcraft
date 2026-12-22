@@ -405,6 +405,7 @@ impl Server {
                 } else if chars.get(i) == Some(&'=') {
                     i += 1;
                     let v = snbt::parse_at(&chars, &mut i).ok()?;
+                    let v = crate::items::canonical(&key, &v).unwrap_or(v);
                     comps.push((key, v));
                 }
                 while i < chars.len() && chars[i].is_whitespace() {
@@ -566,13 +567,21 @@ impl Server {
     /// Text component (`component`): SNBT → component, server contents resolved.
     pub fn arg_component(&mut self, src: &Src, text: &str, target: Option<E>) -> Result<Component, Fail> {
         let n = snbt::parse(text).map_err(|_| Fail(tr!("argument.component.invalid", "")))?;
-        let n = self.resolve_component(src, &n, target, 0)?;
+        let read = rc_commands::text_schema::read(&n, Some(&self.cmd.data));
+        if let Some(why) = read.error {
+            return Err(Fail(tr!("argument.component.invalid", why)));
+        }
+        let n = self.resolve_component(src, &read.value.unwrap_or(n), target, 0)?;
         rc_text::from_nbt(&n).ok_or_else(|| Fail(tr!("argument.component.invalid", "")))
     }
 
     /// Resolution of the `selector`, `score`, `nbt` contents (the resolution of text components):
-    /// resolved content, then children added, then the component's style applied on top.
+    /// resolved content, then children added, then the component's style applied on top. The text
+    /// shown on hover is resolved too, at every level.
     pub fn resolve_component(&mut self, src: &Src, n: &Nbt, target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        if depth == 0 {
+            self.cmd.nbt_texts = 0;
+        }
         if depth > 100 {
             return Ok(n.clone());
         }
@@ -591,6 +600,19 @@ impl Server {
                         let v = self.resolve_component(src, &f[i].1, target, depth + 1)?;
                         f[i].1 = v;
                     }
+                }
+                if let Some(i) = f.iter().position(|(k, _)| k == "hover_event")
+                    && f[i].1.get("action").and_then(Nbt::as_str) == Some("show_text")
+                    && let Some(text) = f[i].1.get("value").cloned()
+                {
+                    let text = self.resolve_component(src, &text, target, depth + 1)?;
+                    crate::nbtio::set(&mut f[i].1, "value", text);
+                }
+                // The fallback of a sprite or a head is a text; that of a translation a plain string.
+                if f.iter().any(|(k, _)| k == "sprite" || k == "player")
+                    && let Some(i) = f.iter().position(|(k, _)| k == "fallback")
+                {
+                    f[i].1 = self.resolve_component(src, &f[i].1.clone(), target, depth + 1)?;
                 }
                 let get = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
                 // Explicit type, otherwise the first content present in the game's reading order.
@@ -757,6 +779,11 @@ impl Server {
     /// storage), written as SNBT (coloured, or raw with `plain`) or read as components
     /// (`interpret`), joined by the separator (`, ` without style by default).
     fn nbt_text(&mut self, src: &Src, f: &[(String, Nbt)], target: Option<E>, depth: u32) -> Result<Nbt, Fail> {
+        // Past this many such contents in one text (data that quotes itself), the rest is empty.
+        if self.cmd.nbt_texts > 65_536 {
+            return Ok(Nbt::String(String::new()));
+        }
+        self.cmd.nbt_texts += 1;
         let get = |k: &str| f.iter().find(|(x, _)| x == k).map(|(_, v)| v);
         let flag = |k: &str| get(k).and_then(Nbt::as_i64).is_some_and(|v| v != 0);
         let (interpret, plain) = (flag("interpret"), flag("plain"));
@@ -777,8 +804,10 @@ impl Server {
         for tag in &elements {
             if interpret {
                 // Tag unreadable as a component: ignored.
-                if rc_text::from_nbt(tag).is_some()
-                    && let Ok(r) = self.resolve_component(src, tag, target, depth + 1)
+                let read = rc_commands::text_schema::read(tag, Some(&self.cmd.data));
+                if read.error.is_none()
+                    && let Some(text) = read.value
+                    && let Ok(r) = self.resolve_component(src, &text, target, depth + 1)
                 {
                     parts.push(r);
                 }

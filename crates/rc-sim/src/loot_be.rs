@@ -214,6 +214,12 @@ pub fn apply(be: &mut Nbt, comps: &Nbt, op: bool) {
             }
         }
     }
+    // The texts of a sign are the stack's own components: those of its data do not stay.
+    if is_sign(&id) {
+        for key in ["front_text", "back_text", "is_waxed"] {
+            crate::nbtio::remove(be, key);
+        }
+    }
     let mut kept = Vec::new();
     for (k, v) in fields {
         if k.starts_with('!') || k == "minecraft:block_entity_data" {
