@@ -150,19 +150,18 @@ fn own_maluses_turtle_parrot() {
 
 #[test]
 fn bear_anger_saved() {
-    use super::super::mob::Ent;
     let mut b = mob(Kind::PolarBear);
-    b.anger_target = Some(Ent::Player);
-    b.surf.angry_at = Some(0x1234);
+    b.anger_uuid = Some(0x1234);
     b.anger_end = 500;
     let e = b.save();
     assert_eq!(crate::nbtio::uuid(e.get("angry_at")), Some(0x1234));
     let mut b2 = mob(Kind::PolarBear);
     b2.load(&e);
-    assert_eq!((b2.anger_target, b2.surf.angry_at), (Some(Ent::Player), Some(0x1234)));
+    // Whom it names is looked for in the world at the first tick, never assumed to be the player.
+    assert_eq!((b2.anger_target, b2.anger_uuid, b2.anger_end), (None, Some(0x1234), 500));
+    assert_eq!(crate::nbtio::uuid(b2.save().get("angry_at")), Some(0x1234), "nobody of that name loaded yet");
     // Anger over: the field read does not survive the next save.
-    b2.anger_target = None;
-    b2.anger_end = -1;
+    b2.stop_being_angry();
     assert!(b2.save().get("angry_at").is_none());
 }
 

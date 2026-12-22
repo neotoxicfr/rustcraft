@@ -58,7 +58,7 @@ pub(crate) mod mounts;
 pub(crate) mod mth;
 pub(crate) mod nav;
 mod pests;
-pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf
+pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar bear
 pub(crate) mod piglins; // F13: piglins and hoglins
 mod phantom;
 pub(crate) mod sealife;

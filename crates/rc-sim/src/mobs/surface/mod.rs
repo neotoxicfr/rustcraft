@@ -20,6 +20,7 @@ use rc_proto_v777::entity::Meta;
 
 use super::goals::{Food, Goal, Melee, TBase, Who};
 use super::mob::Mob;
+use super::persistent_anger;
 use super::species::{Category, Info, Kind, animal, info as base_info};
 use crate::nbtio::{self, int};
 use crate::server::Server;
@@ -187,8 +188,6 @@ pub struct Surf {
     // Polar bear.
     pub standing: bool,
     pub warning: i32,
-    /// UUID of the persistent anger target (written as is on save).
-    pub angry_at: Option<u128>,
     // Turtle.
     pub home: [i32; 3],
     pub travel: Option<[i32; 3]>,
@@ -293,11 +292,7 @@ pub fn load(m: &mut Mob, e: &Nbt) {
         }
         Kind::Bat => m.surf.bat_flags = int(e, "BatFlags").unwrap_or(0) as i8,
         Kind::Ocelot => m.surf.trusting = flag("Trusting"),
-        Kind::PolarBear => {
-            m.anger_end = e.get("anger_end_time").and_then(super::mob::f64_of).map_or(-1, |t| t as i64);
-            m.surf.angry_at = nbtio::uuid(e.get("angry_at"));
-            m.anger_target = m.surf.angry_at.map(|_| super::mob::Ent::Player);
-        }
+        Kind::PolarBear => persistent_anger::load(m, e),
         Kind::Turtle => {
             let p = m.block_pos();
             m.surf.home = match e.get("home_pos") {
@@ -333,14 +328,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         }
         Kind::Bat => set(e, "BatFlags", Nbt::Byte(m.surf.bat_flags)),
         Kind::Ocelot => set(e, "Trusting", Nbt::Byte(i8::from(m.surf.trusting))),
-        Kind::PolarBear => {
-            set(e, "anger_end_time", Nbt::Long(m.anger_end));
-            // Absent when there is no target (the starting compound is the copy of the NBT read).
-            match m.surf.angry_at.filter(|_| m.anger_target.is_some()) {
-                Some(u) => set(e, "angry_at", nbtio::uuid_nbt(u)),
-                None => nbtio::remove(e, "angry_at"),
-            }
-        }
+        Kind::PolarBear => persistent_anger::save(m, e),
         Kind::Turtle => {
             let h = m.surf.home;
             set(e, "home_pos", Nbt::IntArray(vec![h[0], h[1], h[2]]));
@@ -518,8 +506,10 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
 
 /// Start of the AI step.
 pub fn pre_ai_step(s: &mut Server, m: &mut Mob) {
-    if m.kind == Kind::Parrot {
-        parrot::pre_ai_step(s, m);
+    match m.kind {
+        Kind::Parrot => parrot::pre_ai_step(s, m),
+        Kind::PolarBear => persistent_anger::relink(s, m),
+        _ => {}
     }
 }
 
@@ -841,6 +831,11 @@ pub fn avoid_allowed(m: &Mob) -> bool {
         Kind::Ocelot => !m.surf.trusting,
         _ => true,
     }
+}
+
+/// Targeting objective allowed to look for `prey` (polar bear: a cub does not hunt foxes).
+pub fn may_hunt(m: &Mob, prey: Who) -> bool {
+    !(m.kind == Kind::PolarBear && prey == Who::Fox && m.is_baby())
 }
 
 /// Can tempting scare?
