@@ -84,7 +84,7 @@ fn read_holders(r: &mut Reader<'_>) -> Result<Holders> {
         .checked_sub(1)
         .and_then(|n| usize::try_from(n).ok())
         .filter(|&n| n <= r.remaining())
-        .ok_or(rc_proto::Error::InvalidValue { what: "set", value: n.into() })?;
+        .ok_or_else(|| rc_proto::Error::InvalidValue { what: "set", value: n.into() })?;
     (0..n).map(|_| read_varint(r)).collect::<Result<_>>().map(Holders::Items)
 }
 
