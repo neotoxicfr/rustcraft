@@ -13,7 +13,8 @@ wgpu-core, wgpu-hal, and the GPU driver modules, whose functions keep samply's `
 grouped under their module): self and inclusive time (in % of the whole process's CPU) per scene,
 the thread that runs it, file:line of its definition, main callers and callees weighted by time.
 Output: `INDEX.md` (crates and threads per scene) and one `<crate>.md` sheet per crate, functions
-ranked by their worst inclusive share. Each `--breakdown <function>` (full cleaned name, as the
+ranked by their worst inclusive share; the sheets of a previous run in the output folder are
+removed first. Each `--breakdown <function>` (full cleaned name, as the
 sheets print it) adds to `BREAKDOWN.md` the call paths under that function, three levels deep, in %
 of the process per scene: where the time of a wgpu entry point goes (submission, encoder finish).
 
@@ -381,6 +382,20 @@ def breakdown_lines(scenes, names, roots, rows=30):
     return lines
 
 
+def remove_sheets(out):
+    """Removes the sheets a previous run left in `out`, recognized by their title line; any other
+    file stays."""
+    for name in os.listdir(out):
+        stem, ext = os.path.splitext(name)
+        path = os.path.join(out, name)
+        if ext != '.md' or not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8', errors='replace') as f:
+            title = f.readline().rstrip('\n')
+        if title == {'INDEX': '# Hot map', 'BREAKDOWN': '# Breakdown'}.get(stem, f'# {stem}: hot functions'):
+            os.remove(path)
+
+
 def parse_args(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument('profiles', help='folder of the profiles, one subfolder per scene')
@@ -396,7 +411,6 @@ def main():
     args = parse_args(sys.argv[1:])
     src, out, names, roots = args.profiles, args.out, args.names, args.breakdown
     mapped = (load_pdb if names.lower().endswith('.pdb') else load_map)(names) if names else None
-    os.makedirs(out, exist_ok=True)
     scenes = {}
     for d in sorted(os.listdir(src)):
         p = os.path.join(src, d, 'profile.json.gz')
@@ -404,6 +418,8 @@ def main():
             print('profile', d, file=sys.stderr)
             scenes[d] = scene_stats(p, mapped, args.whole_profile, roots)
     names = list(scenes)
+    os.makedirs(out, exist_ok=True)
+    remove_sheets(out)
     if roots:
         open(os.path.join(out, 'BREAKDOWN.md'), 'w', encoding='utf-8').write(
             '\n'.join(breakdown_lines(scenes, names, roots)) + '\n')
