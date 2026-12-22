@@ -6,7 +6,6 @@ use rc_proto_v777::entity::Meta;
 
 use crate::commands::ents::E;
 use crate::minecart::CKind;
-use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -339,19 +338,15 @@ fn bubble_column_pulling_down_sinks_a_boat_after_sixty_ticks() {
     let c = s.cart_ref(id).expect("boat");
     assert_eq!((c.bubble_time(), c.passengers.len()), (0, 0), "passengers thrown out");
     assert!(c.vel[1] < vy - 0.6, "dragged down: {} after {vy}", c.vel[1]);
-    let dismounted: Vec<Ent> = s.mobs.rec.vib.log[events..]
+    let dismounted: Vec<_> = s.mobs.rec.vib.log[events..]
         .iter()
         .filter(|e| e.0 == "minecraft:entity_dismount")
         .filter_map(|e| match e.2 {
-            Some(crate::mobs::recent::vibration::Src::Living(who)) => Some(who),
+            Some(crate::mobs::recent::vibration::Src::Living(who)) => Some(s.as_passenger(who)),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        dismounted,
-        [riders[1], riders[0]].map(|r| s.passenger_ent(r).expect("mob rider")),
-        "the last passenger gets off first"
-    );
+    assert_eq!(dismounted, [riders[1], riders[0]], "the last passenger gets off first");
 }
 
 /// A minecart at rest, or one that is not a simple minecart, ignores the boats it touches: a chest

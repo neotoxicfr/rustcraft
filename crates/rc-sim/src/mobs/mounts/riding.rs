@@ -203,15 +203,6 @@ impl Server {
         }
     }
 
-    /// Passenger `p` as a living-entity reference; `None` for a player other than the installed
-    /// one, which the mob code cannot name.
-    pub(crate) fn passenger_ent(&self, p: Passenger) -> Option<Ent> {
-        match p {
-            Passenger::Player(id) => (id == self.player_id).then_some(Ent::Player),
-            Passenger::Mob(id) => Some(Ent::Mob(id)),
-        }
-    }
-
     /// Does a player pilot this vehicle (saddled, player first)?
     pub(crate) fn player_controls(v: &Mob) -> bool {
         ((handles(v.kind) || super::super::sealife::is_nautilus(v.kind))

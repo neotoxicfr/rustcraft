@@ -387,8 +387,10 @@ fn run_pen(tag: &str) -> PenRun {
 /// creatures' targeting and anger rules of the game (the fox is wolf prey, the prey chase keeps
 /// its sight and filter, allies spared, the wolf angered by its target, the sit order apart from
 /// the pose…); with those fixes sabotaged the former values 0xff9f_776c_d40a_63bd …
-/// 0x0978_7455_1732_b3e9 come back (checked). The old and the new search paths give the values
-/// below alike.
+/// 0x0978_7455_1732_b3e9 come back (checked). Then the trader's llama leaves the zombified piglin
+/// alone: only the last value changes, and the former one, 0xbad6_f2e4_5d94_8398, comes back with
+/// that species among its targets again (checked). The old and the new search paths give the
+/// values below alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
     0xd004_b600_134a_23d1,
     0x36a5_65e9_8559_3243,
@@ -397,7 +399,7 @@ const PEN_CHECKPOINTS: [u64; 8] = [
     0xd3b9_3a2f_8f62_2332,
     0x93e7_b5d4_ebac_0de8,
     0xf4cc_6306_2cf4_db32,
-    0xbad6_f2e4_5d94_8398,
+    0x14ec_48f4_3c78_4924,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {
