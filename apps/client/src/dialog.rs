@@ -1795,6 +1795,8 @@ impl App {
         }
         self.exact.dialog = Some(next);
         self.exact.dialog_ticks = 0;
+        // Over the loading screen, a dialog that pauses would keep it from ever closing.
+        self.front.leave_loading();
         self.keys.clear();
         self.grab(false);
     }
@@ -1853,7 +1855,9 @@ impl App {
 
     /// Escape or "close" action: back to the previous screen.
     pub(crate) fn close_dialog(&mut self) {
-        if self.exact.dialog.take().is_some() && self.front.in_world && !self.menus.is_open() && !self.screens.open {
+        let closed = self.exact.dialog.take().is_some();
+        if closed && !self.front.back_to_loading() && self.front.in_world && !self.menus.is_open() && !self.screens.open
+        {
             self.grab(true);
         }
     }

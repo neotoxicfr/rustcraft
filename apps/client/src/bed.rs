@@ -381,7 +381,8 @@ impl crate::App {
         }
     }
 
-    /// Welcome of the demo, in place of the open screen: like in the game, the server is not told
+    /// Welcome of the demo, in place of the open screen, the loading one included (left open under a
+    /// welcome that pauses the game, it would never close): like in the game, the server is not told
     /// that this one closed.
     fn open_demo_intro(&mut self) {
         let Some(r) = &self.renderer else { return };
@@ -399,6 +400,7 @@ impl crate::App {
             self.chat.close();
         }
         self.bed.in_bed_chat = false;
+        self.front.leave_loading();
         self.menus.close_all();
         self.menus.open(crate::menus::Id::Confirm(crate::menus::Confirm::DemoIntro), false);
         self.keys.clear();

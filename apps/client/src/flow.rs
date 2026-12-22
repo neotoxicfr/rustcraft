@@ -844,6 +844,7 @@ impl App {
     /// be joined without restarting the client.
     fn leave_world(&mut self) {
         self.session.link.disconnect();
+        self.front.unseen_loading = None;
         self.profiling_cancel();
         // Singleplayer: the integrated server saves and releases the lock; "Saving world…"
         // shown over the screens outside a world until the end.
