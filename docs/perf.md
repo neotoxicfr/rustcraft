@@ -14780,7 +14780,7 @@ machine loaded by the other agents, 7 alternated passes, median:
 | Server pass, 5,000 mobs, none transmitting (usual world) | 8.9 to 10.0 µs (walk of the mob list, about 2 ns per mob) | 0.16 µs | no walk while no mob of the process holds a range: the boxed range counts itself (`RUSTCRAFT_OPT_WAYPOINT_SKIP_IDLE_MOB_SCAN`, default on) |
 | Server pass, 1,000 mobs, none transmitting | 1.13 to 1.48 µs | 0.16 µs | same switch |
 | Server pass, allocations | 2 per pass (snapshot vectors) | 0 | snapshot memory kept from tick to tick (no switch) |
-| Pass with 8 LAN guests walking (`lan::tests_waypoints::bench_waypoint_pass_with_guests`) | 3.86 µs (each guest installed again: 1.78 µs of state swaps) | 1.34 µs | the guest's view taken at the end of its own tick, already installed, used by that tick's pass only (`RUSTCRAFT_OPT_WAYPOINT_GUEST_VIEW_FROM_TICK`, default on); 4 guests 1.85 → 0.59 µs, 1 guest 0.55 → 0.26 µs |
+| Pass with 7 LAN guests walking, the LAN's seats (`lan::tests_waypoints::bench_waypoint_pass_with_guests`; the 8-guest case it once had could not be set up) | 4.99 µs (each guest installed again: 1.78 µs of state swaps) | 2.18 µs | the guest's view taken at the end of its own tick, already installed, used by that tick's pass only (`RUSTCRAFT_OPT_WAYPOINT_GUEST_VIEW_FROM_TICK`, default on); 4 guests 2.67 → 1.06 µs, 1 guest 0.80 → 0.38 µs (both variants now timed pass by pass, mode fixed explicitly; loaded machine, to be measured on the quiet bench) |
 
 - Axes. Server CPU: above; the usual singleplayer world pays 0.16 µs per tick (two attribute
   values of the host, the game rule, no walk). Network: a packet only when what the receiver was
