@@ -363,7 +363,7 @@ impl Server {
             "minecraft:bow" => self.bow_release(hand, &w, held),
             "minecraft:trident" => self.trident_release(hand, &w, held),
             // The crossbow loads while in use; its release only counts once fully charged.
-            "minecraft:crossbow" => held >= self.charge_duration(&w) && !Self::charged(&w).is_empty(),
+            "minecraft:crossbow" => held >= self.charge_duration(&w) && Self::is_charged(&w),
             _ => return false,
         };
         if released {
@@ -514,6 +514,13 @@ impl Server {
             .unwrap_or_default()
     }
 
+    /// Whether `charged` would find a projectile, told without building any.
+    fn is_charged(s: &Stack) -> bool {
+        crate::nbtio::list(component(s, "minecraft:charged_projectiles"))
+            .iter()
+            .any(|v| Stack::decodes_to(v, None) == Some(false))
+    }
+
     fn crossbow_use(&mut self, hand: i32, w: &Stack) -> bool {
         let charged = Self::charged(w);
         if !charged.is_empty() {
@@ -546,12 +553,19 @@ impl Server {
     pub(crate) fn proj_use_tick(&mut self) {
         let Some((hand, left)) = self.life.vit.using else { return };
         let slot = self.hand_slot(hand);
-        let Some(w) = self.slots[slot].clone() else { return };
-        if w.id != "minecraft:crossbow" {
+        // Read in place: a bow, and most ticks of a crossbow, have nothing to start here.
+        let Some(w) = self.slots[slot].as_ref().filter(|w| w.id == "minecraft:crossbow") else { return };
+        let pct = (USE_DURATION - left) as f32 / self.charge_duration(w).max(1) as f32;
+        if pct < 0.2 {
+            self.proj_player.xbow_sounds = (false, false);
+        }
+        let played = self.proj_player.xbow_sounds;
+        let (start, middle) = (pct >= 0.2 && !played.0, pct >= 0.5 && !played.1);
+        let load = pct >= 1.0 && !Self::is_charged(w);
+        if !(start || middle || load) {
             return;
         }
-        let dur = self.charge_duration(&w).max(1);
-        let pct = (USE_DURATION - left) as f32 / dur as f32;
+        let w = w.clone();
         let sounds = self.ench_highest(&w, "minecraft:crossbow_charging_sounds");
         let snd = |k: &str, d: &str| -> Option<String> {
             match &sounds {
@@ -559,23 +573,19 @@ impl Server {
                 None => Some(d.to_owned()),
             }
         };
-        if pct < 0.2 {
-            self.proj_player.xbow_sounds = (false, false);
-        }
-        if pct >= 0.2 && !self.proj_player.xbow_sounds.0 {
+        if start {
             self.proj_player.xbow_sounds.0 = true;
             if let Some(s) = snd("start", "minecraft:item.crossbow.loading_start") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
-        if pct >= 0.5 && !self.proj_player.xbow_sounds.1 {
+        if middle {
             self.proj_player.xbow_sounds.1 = true;
             if let Some(s) = snd("mid", "minecraft:item.crossbow.loading_middle") {
                 self.play_sound(&s, 7, self.pos, 0.5, 1.0);
             }
         }
-        if pct >= 1.0
-            && Self::charged(&w).is_empty()
+        if load
             && let Some((aslot, ammo)) = self.find_ammo(&w)
         {
             let drawn = self.draw(&w, aslot, &ammo);
@@ -886,13 +896,13 @@ impl Server {
 
     /// Slot carrying a usable glider (not about to break).
     fn glider_slot(&self) -> Option<usize> {
-        (5..9).find(|&i| {
-            self.slots[i].as_ref().is_some_and(|s| {
-                (component(s, "minecraft:glider").is_some()
-                    || self.life.items.default_component(s, "minecraft:glider").is_some())
-                    && !self.next_damage_breaks(s)
-            })
-        })
+        // Presence only, nothing built: read at every tick of a flight.
+        let glider = |s: &Stack| {
+            component(s, "minecraft:glider").is_some()
+                || component(s, "!minecraft:glider").is_none()
+                    && !self.life.items.defaults(&s.id)["minecraft:glider"].is_null()
+        };
+        (5..9).find(|&i| self.slots[i].as_ref().is_some_and(|s| glider(s) && !self.next_damage_breaks(s)))
     }
 
     /// Gliding: vibration at the 10th tick of the flight and every 10 ticks, glider wear at the

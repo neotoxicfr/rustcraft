@@ -136,6 +136,37 @@ fn a_bow_taking_the_place_of_the_item_in_use_does_not_shoot() {
 }
 
 /// Charge of a plain crossbow (25 ticks): the start sound at 5, the middle one at 13, the loading
+/// and its sound at 25, each once however long the use lasts.
+#[test]
+fn a_crossbow_charge_sounds_and_loads_once() {
+    let (mut p, _dir) = open("crossbow-charge");
+    let slot = main_hand(&p);
+    p.s.slots[slot] = Some(stack("minecraft:crossbow", 1));
+    p.s.slots[9] = Some(stack("minecraft:arrow", 5));
+    assert!(p.s.proj_use_item(0));
+    let ids = ["start", "middle", "end"].map(|k| {
+        let name = format!("minecraft:item.crossbow.loading_{k}");
+        p.s.sound_id(&name).unwrap_or_else(|| panic!("unknown sound {name}"))
+    });
+    let _ = p.take_events();
+    let mut heard = Vec::new();
+    for held in 1..=40 {
+        p.s.life.vit.using = Some((0, USE_DURATION - held));
+        p.s.proj_use_tick();
+        for e in p.take_events() {
+            if let Event::Sound(s) = e
+                && let Some(k) = ids.iter().position(|id| s.sound == SoundRef::Id(*id))
+            {
+                heard.push((held, k));
+            }
+        }
+    }
+    assert_eq!(heard, [(5, 0), (13, 1), (25, 2)], "(tick, sound)");
+    assert_eq!(p.s.slots[9].as_ref().map(|s| s.count), Some(4), "one arrow loaded");
+    let loaded = p.s.slots[slot].as_ref().map(crate::server::Server::charged).expect("crossbow gone");
+    assert_eq!(loaded.len(), 1);
+}
+
 /// The spin attack hits what its tick sweeps, not only what the player's box touches where it
 /// stands: a mob halfway through a 4-block step is hit and stops the spin. Behind a wall that
 /// Any living entity takes the hit and stops the spin: a mob that is dying (the hit then does
@@ -160,3 +191,20 @@ fn a_glider_wears_at_the_20th_tick_of_the_flight() {
 }
 
 /// The glider component decides: removed from elytra by the stack's patch, no flight; put on
+/// another piece of equipment, a flight.
+#[test]
+fn the_glider_component_decides_the_flight() {
+    let (mut p, _dir) = open("glider-component");
+    p.s.on_ground = false;
+    let mut plain = stack("minecraft:elytra", 1);
+    plain.components = Some(compound(vec![("!minecraft:glider", Nbt::Compound(Vec::new()))]));
+    let mut helmet = stack("minecraft:iron_helmet", 1);
+    set_component(&mut helmet, "minecraft:glider", Nbt::Compound(Vec::new()));
+    for (slot, s, flies) in [(6, plain, false), (5, helmet, true), (5, stack("minecraft:iron_helmet", 1), false)] {
+        p.s.slots.iter_mut().for_each(|s| *s = None);
+        p.s.proj_player.fall_flying = false;
+        p.s.slots[slot] = Some(s);
+        p.s.start_fall_flying();
+        assert_eq!(p.s.proj_player.fall_flying, flies, "slot {slot}");
+    }
+}
