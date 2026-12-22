@@ -1577,24 +1577,40 @@ impl crate::App {
         }
         let w = &mut c.extra.work;
         let Some(t) = &mut w.name else { return false };
-        let (used, mut edited) = t.key(k, mods);
+        let (used, edited) = t.key(k, mods);
+        let mut values = if edited { vec![t.value()] } else { Vec::new() };
         if !used && let Some(s) = text {
-            let before = t.value();
-            t.insert(s);
-            edited |= t.value() != before;
+            values.extend(anvil_typed(t, s));
         }
-        if edited {
-            let v = t.value();
+        if !values.is_empty() {
             let Some(st) = &c.slots[0] else { return true };
             let naming = AnvilNaming::new(&self.data, &self.component_ids, &self.renderer);
             let (display, custom) = naming.name_of(st);
-            if let Some(name) = anvil_rename(&v, &display, custom, &mut w.sent_name) {
-                send_anvil_rename(&self.session.link, &name);
+            for v in values {
+                if let Some(name) = anvil_rename(&v, &display, custom, &mut w.sent_name) {
+                    send_anvil_rename(&self.session.link, &name);
+                }
             }
         }
         // As long as slot 0 is filled, the field keeps all the keys except Escape.
         true
     }
+}
+
+/// Types `text` in the anvil's name field and gives each value the field takes. Text committed at
+/// once by an input method is so many keystrokes for the game: each character renames the item.
+pub(crate) fn anvil_typed(field: &mut crate::widgets::TextField, text: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    let mut before = field.value();
+    for c in text.chars() {
+        field.insert(c.encode_utf8(&mut [0; 4]));
+        let now = field.value();
+        if now != before {
+            values.push(now.clone());
+            before = now;
+        }
+    }
+    values
 }
 
 /// What naming the item of the anvil's slot 0 reads.

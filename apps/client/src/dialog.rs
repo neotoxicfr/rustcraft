@@ -1441,7 +1441,7 @@ impl Screen {
                     mt.area.key(gui, k, mods);
                     // Ctrl + letter types nothing, AltGr types its character (`widgets::typed_text`).
                     if let Some(t) = crate::widgets::typed_text(event, mods).and_then(crate::widgets::chat_typed) {
-                        mt.area.insert(gui, &t);
+                        mt.area.type_text(gui, &t);
                     }
                     mt.reveal(gui);
                     return Outcome::Done;
@@ -1460,7 +1460,7 @@ impl Screen {
                 if let Some(f) = ui.multi_focus {
                     let mt = &mut ui.multis[f];
                     if let Some(t) = crate::widgets::chat_typed(t) {
-                        mt.area.insert(gui, &t);
+                        mt.area.type_text(gui, &t);
                     }
                     mt.reveal(gui);
                     return Outcome::Done;

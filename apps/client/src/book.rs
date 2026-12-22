@@ -259,6 +259,13 @@ impl Area {
         true
     }
 
+    /// Types `s`: text committed at once by an input method is so many keystrokes for the game, each
+    /// character is taken or refused on its own (a pasted text goes in whole or not at all). True if
+    /// the value changed.
+    pub(crate) fn type_text(&mut self, m: &dyn rc_text::Metrics, s: &str) -> bool {
+        s.chars().fold(false, |changed, c| self.insert(m, c.encode_utf8(&mut [0; 4])) | changed)
+    }
+
     fn delete(&mut self, m: &dyn rc_text::Metrics, dir: i64) -> bool {
         if self.cursor == self.anchor {
             self.anchor = (self.cursor as i64 + dir).clamp(0, self.text.len() as i64) as usize;
@@ -872,7 +879,7 @@ impl Book {
         let (Mode::Edit { pages, area, .. }, Some(gui)) = (&mut self.mode, gui) else { return out };
         let mut changed = area.key(gui, k, mods);
         if let Some(s) = text.and_then(crate::widgets::chat_typed) {
-            changed |= area.insert(gui, &s);
+            changed |= area.type_text(gui, &s);
         }
         if changed {
             pages[page] = area.value();
