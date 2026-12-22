@@ -98,7 +98,7 @@ pub(crate) struct PackScreen {
     reload_in: Option<Instant>,
     inworld: bool,
     search_text: String,
-    /// The last input was a dropped file: the files of one drop arrive one event each.
+    /// The last input was an accepted dropped file: the files of one drop arrive one event each.
     dropping: bool,
 }
 
@@ -854,15 +854,14 @@ impl App {
         let gui = &r.gui;
         let Some(s) = &mut self.packs.screen else { return true };
         s.layout(gui);
-        let same_drop = s.dropping;
-        if !matches!(input, In::PassOn) {
-            s.dropping = matches!(input, In::Drop(_));
-        }
         if let In::Drop(path) = input {
-            if let Some(files) = dropped_files(&mut s.confirm, same_drop, path) {
+            if let Some(files) = dropped_files(&mut s.confirm, &mut s.dropping, path) {
                 s.confirm = Some(drop_confirm(gui, files));
             }
             return true;
+        }
+        if !matches!(input, In::PassOn) {
+            s.dropping = false;
         }
         let mut ev = Vec::new();
         let mut done = false;
@@ -1037,19 +1036,22 @@ pub(crate) fn draw(screen: &mut PackScreen, gui: &mut Gui, q: &wgpu::Queue, o: &
 }
 
 /// Files to confirm once `path` is dropped. The window reports each dropped file on its own: while
-/// they keep coming (`same_drop`), they join the confirmation already open, since the game receives
-/// one drop as a single list; a later drop onto an open confirmation is ignored, like in the game
-/// (`None`).
-fn dropped_files(confirm: &mut Option<Confirm>, same_drop: bool, path: &std::path::Path) -> Option<Vec<PathBuf>> {
-    match confirm {
+/// they keep coming (`dropping`: set here, cleared by any other input), they join the confirmation
+/// already open, since the game receives one drop as a single list; a later drop onto an open
+/// confirmation is ignored whole, like in the game (`None`).
+fn dropped_files(confirm: &mut Option<Confirm>, dropping: &mut bool, path: &std::path::Path) -> Option<Vec<PathBuf>> {
+    let files = match confirm {
         None => Some(vec![path.to_path_buf()]),
-        Some(Confirm::Drop(files, _)) if same_drop => {
+        Some(Confirm::Drop(files, _)) if *dropping => {
             let mut files = std::mem::take(files);
             files.push(path.to_path_buf());
             Some(files)
         }
         Some(_) => None,
-    }
+    };
+    // A refused file does not let in the next ones of its drop.
+    *dropping = files.is_some();
+    files
 }
 
 /// Confirmation of the copy of dropped files, listing their names.
@@ -1222,21 +1224,25 @@ mod tests {
     }
 
     /// Two packs dropped together arrive as two events: the second one used to be thrown away by the
-    /// open confirmation. It now joins it; a drop made later onto that confirmation is still ignored.
+    /// open confirmation. It now joins it; a drop made later onto that confirmation is still ignored,
+    /// every file of it (its second file used to join, without the first).
     #[test]
     fn files_of_one_drop_join_the_open_confirmation() {
-        let (a, b) = (PathBuf::from("a.zip"), PathBuf::from("b.zip"));
-        let mut confirm = None;
-        let first = dropped_files(&mut confirm, false, &a).expect("first file opens the confirmation");
+        let [a, b, c, d] = ["a.zip", "b.zip", "c.zip", "d.zip"].map(PathBuf::from);
+        let (mut confirm, mut dropping) = (None, false);
+        let first = dropped_files(&mut confirm, &mut dropping, &a).expect("first file opens the confirmation");
         assert_eq!(first, std::slice::from_ref(&a));
         confirm = Some(Confirm::Drop(first, column()));
-        let both = dropped_files(&mut confirm, true, &b).expect("same drop");
+        let both = dropped_files(&mut confirm, &mut dropping, &b).expect("same drop");
         assert_eq!(both, [a.clone(), b.clone()]);
         confirm = Some(Confirm::Drop(both, column()));
-        assert!(dropped_files(&mut confirm, false, &b).is_none(), "later drop ignored");
-        assert!(matches!(&confirm, Some(Confirm::Drop(f, _)) if f.len() == 2), "open list kept");
+        // Any other input, such as a mouse move, ends the drop.
+        dropping = false;
+        assert!(dropped_files(&mut confirm, &mut dropping, &c).is_none(), "later drop ignored");
+        assert!(dropped_files(&mut confirm, &mut dropping, &d).is_none(), "its second file too");
+        assert!(matches!(&confirm, Some(Confirm::Drop(f, _)) if *f == [a.clone(), b.clone()]), "open list kept");
         let mut notice = Some(Confirm::Notice(column()));
-        assert!(dropped_files(&mut notice, true, &a).is_none());
+        assert!(dropped_files(&mut notice, &mut true, &a).is_none());
     }
 
     /// A pack dropped from the packs folder itself: copying it onto itself must leave it whole (it
