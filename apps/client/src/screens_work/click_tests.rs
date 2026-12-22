@@ -15,6 +15,7 @@ struct Crafter {
     session: rc_client::Session,
     peer: rc_client::memory::Peer,
     inv: PlayerInventory,
+    spectator: bool,
 }
 
 impl Crafter {
@@ -23,14 +24,14 @@ impl Crafter {
         let (session, peer) = rc_client::memory::session(data.clone(), 1).expect("in-memory link");
         let mut inv = PlayerInventory::default();
         inv.open(1, Kind::Special(Sp::Crafter), None);
-        Crafter { data, session, peer, inv }
+        Crafter { data, session, peer, inv, spectator: false }
     }
 
-    /// Sends `click` as the screen does, spectators aside: sound pitch and packets.
+    /// Sends `click` as the screen does: sound pitch and packets.
     fn click(&mut self, slot: i16, button: i8, mode: i32) -> (Option<f32>, Vec<Vec<u8>>) {
         let click = Click { slot, button, mode };
         let link = &self.session.link;
-        let pitch = crafter_switch_cell(&mut self.inv, click, link);
+        let pitch = crafter_switch_cell(&mut self.inv, click, self.spectator, link);
         let names = self.data.registry("minecraft:item").expect("item registry").entries.clone();
         let ids = crate::stack::ComponentIds::new(&self.data);
         let rules = crate::screens::ItemRules { infos: &self.data.items, names: &names, ids: &ids, data: &self.data };
@@ -62,6 +63,15 @@ fn either_button_switches_a_crafter_cell_before_the_click() {
     let (pitch, packets) = c.click(4, 0, 0);
     assert_eq!((pitch, c.off(4)), (Some(1.0), false));
     assert_eq!(packets[0], c.switched(4, true));
+}
+
+/// A spectator clicks on the cell without switching it.
+#[test]
+fn a_spectator_leaves_the_crafter_cell_alone() {
+    let mut c = Crafter::new();
+    c.spectator = true;
+    let (pitch, packets) = c.click(4, 0, 0);
+    assert_eq!((pitch, c.off(4), packets.len()), (None, false, 1));
 }
 
 /// A Shift-click never switches a cell, on or off.

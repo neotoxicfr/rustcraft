@@ -1671,13 +1671,14 @@ fn anvil_rename(value: &str, display: &str, custom_name: bool, last_sent: &mut O
 /// Crafter (§ 3.9): a click about to be sent on an empty cell of the grid switches the cell first
 /// (local state, then `container_slot_state_changed`), and the click follows. Returns the pitch of
 /// the button sound to play. The rule goes with the click SENT, not with the button pressed: an item
-/// put down switches its cell when the button comes up. Never called for a spectator.
+/// put down switches its cell when the button comes up. A `spectator` only clicks.
 pub(crate) fn crafter_switch_cell(
     inv: &mut crate::inventory::PlayerInventory,
     click: crate::screens::Click,
+    spectator: bool,
     link: &rc_client::link::Link,
 ) -> Option<f32> {
-    let i = usize::try_from(click.slot).ok().filter(|i| *i < 9)?;
+    let i = usize::try_from(click.slot).ok().filter(|i| *i < 9 && !spectator)?;
     let key_slot_filled = match click.button {
         40 => inv.offhand().is_some(),
         n => usize::try_from(n).ok().filter(|n| *n < 9).is_some_and(|n| inv.hotbar(n).is_some()),

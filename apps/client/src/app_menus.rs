@@ -40,8 +40,8 @@ impl App {
             crate::screens_work::anvil_watch_first_slot(inv, &naming, link)
         };
         for c in clicks {
-            if self.env.game_mode != 3
-                && let Some(pitch) = crate::screens_work::crafter_switch_cell(&mut self.inventory, c, link)
+            let spectator = self.env.game_mode == 3;
+            if let Some(pitch) = crate::screens_work::crafter_switch_cell(&mut self.inventory, c, spectator, link)
                 && let Some(a) = self.audio.get()
             {
                 a.play(widgets::CLICK_SOUND, rc_audio::Category::Player, Some(self.player.pos), 0.4, pitch, None);
