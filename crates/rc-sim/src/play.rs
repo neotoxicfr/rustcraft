@@ -1280,15 +1280,7 @@ impl Server {
             return;
         }
         let Some(e) = target.and_then(|id| self.e_of_net(id)) else { return };
-        let feet = self.e_pos(e).map(|v| v.floor() as i32);
-        if !Self::block_in_border(self.border_bounds(), feet) {
-            return;
-        }
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let bb = self.e_bbox(e);
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let d2: f64 = (0..3).map(|a| (eye[a] - eye[a].clamp(bb.min[a], bb.max[a])).powi(2)).sum();
-        if d2 >= range * range {
+        if !self.click_in_reach(self.ent_id(e)) {
             return;
         }
         let ty = self.ent_type(e);

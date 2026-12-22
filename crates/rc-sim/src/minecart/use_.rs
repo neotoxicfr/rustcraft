@@ -42,21 +42,10 @@ impl Server {
     /// Player interaction with entity `id`; true if it is a minecart (handled here).
     pub(crate) fn cart_interact(&mut self, id: i32, hand: i32) -> bool {
         let Some((i, mut c)) = self.cart_take(id) else { return false };
-        if self.cart_in_reach(&c) {
-            self.cart_use(&mut c, hand);
-        }
+        self.cart_use(&mut c, hand);
         self.cart_put(i, c);
         self.broadcast_menus();
         true
-    }
-
-    /// Interaction range (range test on the box, margin 3).
-    fn cart_in_reach(&self, c: &Cart) -> bool {
-        let b = c.bbox();
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let p = [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
-        let r = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        crate::mobs::mth::dist2(eye, p) < r * r
     }
 
     /// `interact` of the kind (spectator: only the menu of a container opens).
@@ -115,7 +104,7 @@ impl Server {
     /// non-living entity: no critical hit, no weapon damage, knockback by push).
     pub(crate) fn cart_attacked(&mut self, id: i32) -> bool {
         let Some((i, mut c)) = self.cart_take(id) else { return false };
-        if self.game_mode != 3 && !self.life.vit.dead && self.cart_in_reach(&c) {
+        if self.game_mode != 3 && !self.life.vit.dead {
             self.player_attack_cart(&mut c);
         }
         self.cart_put(i, c);

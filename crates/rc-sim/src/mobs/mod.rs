@@ -520,6 +520,7 @@ impl Server {
             // A piercing weapon stabs instead (`player_action` 8), and an item short of its
             // minimum attack charge does not attack: the packet is then ignored.
             if self.player_ready()
+                && self.hit_in_reach(e)
                 && !self.melee_attack_refused()
                 && !self.fireball_attacked(e)
                 && !self.end_attacked(e)
@@ -535,7 +536,7 @@ impl Server {
             // Point touched (relative to the entity) and sneaking.
             let at = rc_proto_v777::entity::read_lp_vec3(r).unwrap_or_default();
             let secondary = { use rc_proto::Decode; bool::decode(r).unwrap_or(false) };
-            if !self.player_ready() {
+            if !self.player_ready() || !self.click_in_reach(e) {
                 return true;
             }
             // G5-F06: minecart; decorations. G5-F05: interaction entity. They swing only where a

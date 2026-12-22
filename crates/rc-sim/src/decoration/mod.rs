@@ -1579,7 +1579,7 @@ impl Server {
         let Some(kind) = self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.kind) else {
             return false;
         };
-        if self.game_mode == 3 || self.life.vit.dead || !self.deco_in_reach(id) {
+        if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
         match kind {
@@ -1602,7 +1602,7 @@ impl Server {
         let Some(kind) = self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.kind) else {
             return false;
         };
-        if self.life.vit.dead || !self.deco_in_reach(id) {
+        if self.life.vit.dead {
             return true;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
@@ -1650,25 +1650,6 @@ impl Server {
         self.send_slot(slot);
         self.mobs.interaction_swing = InteractSwing::Predicted;
         self.game_event_at("minecraft:entity_interact", pos, Some(crate::mobs::mob::Ent::Player));
-    }
-
-    /// Interaction range (margin of 3) from the eyes.
-    fn deco_in_reach(&self, id: i32) -> bool {
-        let Some(e) = self.deco_nbt(id) else { return false };
-        self.deco_box(e).is_some_and(|b| self.box_in_entity_reach(&b))
-    }
-
-    /// The box of an entity is within the player's entity reach plus 3 blocks, from the eyes.
-    pub(crate) fn box_in_entity_reach(&self, b: &rc_physics::Aabb) -> bool {
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(crate::commands::ents::E::Player), self.pos[2]];
-        let d2: f64 = (0..3)
-            .map(|a| {
-                let c = eye[a].clamp(b.min[a], b.max[a]);
-                (eye[a] - c) * (eye[a] - c)
-            })
-            .sum();
-        d2 < range * range
     }
 
     /// Eye height of a decoration of kind `k` (what an explosion pushes from): 0.85 of the height of

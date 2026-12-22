@@ -5,6 +5,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
+use rc_proto::varint::write_varint;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::probe::Probe;
@@ -311,32 +312,191 @@ fn a_birth_gives_a_single_orb() {
     assert!(values.iter().any(|v| [2, 4, 5, 6].contains(v)), "setup: only values of a single orb {values:?}");
 }
 
+/// The packet of a right click (`hit`: of a left click) on entity `id`, as the client sends it.
+fn send_click(p: &mut Probe, hit: bool, id: i32) {
+    let ids = p.s.peer.ids();
+    let mut pkt = Vec::new();
+    write_varint(&mut pkt, if hit { ids.attack } else { ids.interact });
+    write_varint(&mut pkt, id);
+    if !hit {
+        write_varint(&mut pkt, 0);
+    }
+    assert!(p.s.mobs_packet(&pkt), "packet not handled");
+}
+
+/// Does a bucket milk cow `id`?
+fn milked(p: &mut Probe, id: i32) -> bool {
+    p.s.slots[36] = stack("minecraft:bucket", 1);
+    send_click(p, false, id);
+    p.s.slots[36].take().is_some_and(|s| s.id == "minecraft:milk_bucket")
+}
+
+/// Does a hit with `weapon` hurt mob `id`? The mob is as if never hit before, the charge full.
+fn struck(p: &mut Probe, id: i32, weapon: Option<Stack>) -> bool {
+    let i = p.s.mob_index(id).expect("mob");
+    let m = p.s.mobs.list.get_mut(i).expect("mob");
+    (m.health, m.damage_cooldown) = (10.0, 0);
+    p.s.mobs.attack_ticker = 100;
+    p.s.slots[36] = weapon;
+    send_click(p, true, id);
+    seen(p, id).health < 10.0
+}
+
+fn set_reach(p: &mut Probe, reach: i32) {
+    let mut me = p.s.player_source();
+    me.level = 4;
+    let command = format!("attribute @s minecraft:entity_interaction_range base set {reach}");
+    assert!(p.s.perform(me, &command).0, "{command}");
+}
+
 /// The reach of a click on a mob goes from the eyes to its box, follows the player's reach, and
 /// stops at the world border. Fails on the code before (8 blocks from feet to feet, nothing else).
 #[test]
 fn click_reach_uses_eyes_and_box() {
     let mut p = world("m14-reach");
-    let tag = || {
-        let name = Nbt::String("Up".into());
-        let components = Some(Nbt::Compound(vec![("minecraft:custom_name".into(), name)]));
-        Some(Stack { id: "minecraft:name_tag".into(), count: 1, components })
-    };
     // Eight blocks and a half from the feet, five and a half from the eyes to its back.
     let ghast = mob(&mut p, Kind::HappyGhast, |m| m.set_pos([0.5, -57.5, 4.5]));
     p.s.pos = [0.5, -50.0, 0.5];
-    assert!(click(&mut p, ghast, tag()), "back of a ghast");
+    let name = Nbt::String("Up".into());
+    let components = Some(Nbt::Compound(vec![("minecraft:custom_name".into(), name)]));
+    p.s.slots[36] = Some(Stack { id: "minecraft:name_tag".into(), count: 1, components });
+    send_click(&mut p, false, ghast);
+    assert!(p.s.slots[36].is_none(), "back of a ghast");
     p.s.pos = [0.5, G, 0.5];
     let cow = mob(&mut p, Kind::Cow, |m| m.set_pos([0.5, G, 5.5]));
-    let bucket = || stack("minecraft:bucket", 1);
-    assert!(click(&mut p, cow, bucket()), "cow at five blocks");
+    assert!(milked(&mut p, cow), "cow at five blocks");
     run(&mut p, "worldborder set 9");
-    assert!(!click(&mut p, cow, bucket()), "cow past the border");
+    assert!(!milked(&mut p, cow), "cow past the border");
     run(&mut p, "worldborder set 1000");
-    assert!(click(&mut p, cow, bucket()), "border gone");
-    let mut me = p.s.player_source();
-    me.level = 4;
-    assert!(p.s.perform(me, "attribute @s minecraft:entity_interaction_range base set 1").0, "attribute");
-    assert!(!click(&mut p, cow, bucket()), "cow at five blocks with a reach of one");
+    assert!(milked(&mut p, cow), "border gone");
+    set_reach(&mut p, 1);
+    assert!(!milked(&mut p, cow), "cow at five blocks with a reach of one");
+}
+
+/// A hit reaches as far as a click: the player's reach plus three blocks, in creative too, this
+/// distance itself included, and never past the world border. Fails on the code before (six blocks
+/// whatever the reach, the border forgotten).
+#[test]
+fn hit_reach_follows_the_player_and_the_border() {
+    let mut p = world("m14-hit-reach");
+    let near = mob(&mut p, Kind::Cow, |m| m.set_pos([0.5, G, 5.5]));
+    let far = mob(&mut p, Kind::Cow, |m| m.set_pos([0.5, G, 9.5]));
+    let cows = |p: &mut Probe| [near, far].map(|id| struck(p, id, None));
+    assert_eq!(cows(&mut p), [true, false], "five and nine blocks, usual reach");
+    set_reach(&mut p, 10);
+    assert_eq!(cows(&mut p), [true, true], "reach of ten");
+    run(&mut p, "worldborder set 15");
+    assert_eq!(cows(&mut p), [true, false], "the far cow past the border");
+    run(&mut p, "worldborder set 1000");
+    set_reach(&mut p, 1);
+    assert_eq!(cows(&mut p), [false, false], "reach of one");
+    set_reach(&mut p, 3);
+    // A box that starts exactly six blocks from the eyes: a hit lands, a click does not.
+    let edge = mob(&mut p, Kind::HappyGhast, |m| m.set_pos([0.5, G, 8.5]));
+    assert_eq!(seen(&p, edge).bbox().min[2], 6.5, "setup: six blocks");
+    assert!(struck(&mut p, edge, None), "hit at the very end of the reach");
+    assert!(!p.s.click_in_reach(edge), "click at the very end of the reach");
+    // Creative adds two blocks: seven and a half.
+    let creative = mob(&mut p, Kind::HappyGhast, |m| m.set_pos([0.5, G, 10.0]));
+    assert!(!struck(&mut p, creative, None), "seven and a half blocks in survival");
+    p.s.game_mode = 1;
+    assert!(struck(&mut p, creative, None), "seven and a half blocks in creative");
+}
+
+/// A weapon with a reach of its own hits within it, widened by three blocks and its margin on both
+/// sides, whatever the player's reach. Fails on the code before (six blocks for every weapon).
+#[test]
+fn hit_reach_is_that_of_the_weapon() {
+    let mut p = world("m14-weapon-reach");
+    let at = |p: &mut Probe, z: f64| mob(p, Kind::Cow, |m| m.set_pos([0.5, G, z]));
+    let cows = [2.5, 5.5, 9.5].map(|z| at(&mut p, z));
+    let weapon = || {
+        let floats = [("min_reach", 6.0), ("max_reach", 6.0), ("hitbox_margin", 0.25)];
+        let range = Nbt::Compound(floats.map(|(k, v)| (k.into(), Nbt::Float(v))).to_vec());
+        let components = Some(Nbt::Compound(vec![("minecraft:attack_range".into(), range)]));
+        Some(Stack { id: "minecraft:stick".into(), count: 1, components })
+    };
+    assert_eq!(cows.map(|id| struck(&mut p, id, weapon())), [false, true, true], "two, five and nine blocks");
+}
+
+/// The border and the reach hold for every entity a click names, not for the mobs alone. Fails on
+/// the code before (a boat, a crystal or an armor stand past the border were hit all the same).
+#[test]
+fn hits_past_the_border_leave_every_entity_alone() {
+    let mut p = world("m14-hit-border");
+    p.s.game_mode = 1;
+    for kind in ["oak_boat", "minecart", "armor_stand", "shulker_bullet", "end_crystal"] {
+        p.s.pos = [0.5, G, 0.5];
+        run(&mut p, &format!("summon minecraft:{kind} 0.5 -59 5.5"));
+        let id = p.s.next_entity;
+        assert!(p.s.click_in_reach(id), "setup: {kind} at hand");
+        run(&mut p, "worldborder set 9");
+        let hit = |p: &mut Probe| {
+            p.s.mobs.attack_ticker = 100;
+            send_click(p, true, id);
+            !p.s.click_in_reach(id)
+        };
+        hit(&mut p);
+        run(&mut p, "worldborder set 1000");
+        assert!(p.s.click_in_reach(id), "{kind} hit past the border");
+        assert!(hit(&mut p), "{kind} not hit inside the border");
+    }
+}
+
+/// A sleeper is a small box on its pillow for the server too, up again at its full size where it
+/// wakes; a wandering trader read with a place in a bed sleeps like any other. Fails on the code
+/// before (box of a standing villager, place of a trader forgotten).
+#[test]
+fn a_sleeper_has_a_small_box() {
+    let mut p = world("m14-small-sleeper");
+    place_bed(&mut p);
+    for (kind, walled) in [(Kind::Villager, false), (Kind::WanderingTrader, false), (Kind::Villager, true)] {
+        if walled {
+            // Room for the bed and one block above it: nowhere to stand.
+            run(&mut p, "fill -1 -60 2 1 -58 5 minecraft:stone keep");
+            run(&mut p, "fill 0 -59 3 0 -59 4 minecraft:air strict");
+        }
+        let mut m = p.s.new_mob(kind, [0.5, G, 2.5], 0.0);
+        let standing = (m.dims_wh(), m.eye_height());
+        assert!(p.s.start_sleeping(&mut m, BED), "setup: asleep");
+        let saved = p.s.mob_nbt(&m);
+        let mut m = p.s.new_mob(kind, [0.5, G, 2.5], 0.0);
+        p.s.load_mob(&mut m, &saved);
+        p.s.tick_mob(&mut m);
+        assert_eq!(m.sleeping_in(), Some(BED), "{kind:?}: place read back");
+        let small = f64::from(0.2f32);
+        assert_eq!((m.width(), m.height(), m.dims_wh(), m.eye_height()), (0.2, 0.2, (0.2, 0.2), small), "{kind:?}");
+        p.s.mob_hurt(&mut m, "minecraft:generic", 1.0, None, None);
+        assert_eq!((m.sleeping_in(), (m.dims_wh(), m.eye_height())), (None, standing), "{kind:?}: up");
+        let beside = m.pos();
+        p.s.mob_refit(&mut m);
+        assert_eq!(m.pos(), beside, "{kind:?}: moved by getting up");
+        assert!(!bed_taken(&p), "{kind:?}: bed taken for good");
+    }
+}
+
+/// `/swing` moves the arm of a mob by the arm's own rule, longer with Mining Fatigue. Fails on the
+/// code before (shown every time).
+#[test]
+fn the_swing_command_waits_for_the_arm_of_a_mob() {
+    let mut p = world("m14-mob-swing");
+    let id = mob(&mut p, Kind::Zombie, |_| {});
+    let i = p.s.mob_index(id).expect("zombie");
+    for (fatigue, expected) in [(false, vec![0, 4, 8]), (true, vec![0, 5])] {
+        let m = p.s.mobs.list.get_mut(i).expect("zombie");
+        m.arm = None;
+        if fatigue {
+            crate::mobs::effects::add(&mut m.x.effects, Effect::new("minecraft:mining_fatigue", 200, 0));
+        }
+        let mut shown = Vec::new();
+        for tick in 0..10 {
+            let sent = run(&mut p, "swing @e[type=zombie,limit=1]");
+            let swing = |e: &Event| matches!(e, Event::Entity(EntityEvent::Swing { id: who, .. }) if *who == id);
+            shown.extend(sent.iter().any(swing).then_some(tick));
+            p.s.mobs.list.get_mut(i).expect("zombie").arm_swing_tick();
+        }
+        assert_eq!(shown, expected, "mining fatigue: {fatigue}");
+    }
 }
 
 /// The equipment sheared off a silent mob makes no sound. Fails on the code before.

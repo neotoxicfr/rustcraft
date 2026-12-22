@@ -281,12 +281,7 @@ impl Server {
         if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
-        let (b, pos) = (c.bbox(), c.pos);
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let cl: [f64; 3] = std::array::from_fn(|k| eye[k].clamp(b.min[k], b.max[k]));
-        if super::super::mth::dist2(eye, cl) >= 36.0 {
-            return true;
-        }
+        let pos = c.pos;
         self.mobs.attack_ticker = 0;
         let creative = self.game_mode == 1;
         // Damage source of the weapon (its type, the mace's smash).

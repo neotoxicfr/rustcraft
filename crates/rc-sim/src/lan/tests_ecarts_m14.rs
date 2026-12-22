@@ -247,6 +247,30 @@ fn the_swing_command_waits_for_a_busy_arm() {
     assert_eq!(shown, [one.clone(), none.clone(), none.clone(), none.clone(), none.clone(), none, one]);
 }
 
+/// A hit on another player reaches as far as the player's own reach allows, plus three blocks. Fails
+/// on the code before (six blocks whatever the reach).
+#[test]
+fn a_hit_on_a_player_follows_the_reach() {
+    let (mut t, _guest) = watched("m14-player-reach");
+    let mut host = t.s.player_source();
+    host.level = 4;
+    for (reach, away, lands) in [(3, 5.0, true), (3, 9.0, false), (10, 9.0, true), (1, 5.0, false)] {
+        let command = format!("attribute @s minecraft:entity_interaction_range base set {reach}");
+        assert!(t.s.perform(host.clone(), &command).0, "{command}");
+        let [x, y, z] = t.s.pos;
+        let guest = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+        (guest.pos, guest.vit.health, guest.vit.cooldown) = ([x, y, z + away], 20.0, 0);
+        let guest_id = guest.player_id;
+        t.s.mobs.attack_ticker = 100;
+        let mut pkt = Vec::new();
+        write_varint(&mut pkt, ids(&t).attack);
+        write_varint(&mut pkt, guest_id);
+        t.s.dispatch_packet(&pkt);
+        let health = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().vit.health;
+        assert_eq!(health < 20.0, lands, "reach {reach}, guest {away} blocks away");
+    }
+}
+
 /// A guest feeds two cows: the birth counts for the guest, not for the host whose world it is.
 /// Fails on the code before (counted for the host).
 #[test]

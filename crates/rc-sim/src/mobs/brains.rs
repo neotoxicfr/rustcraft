@@ -916,8 +916,7 @@ impl Server {
     /// (consumed, with the held item).
     fn interact_mob(&mut self, m: &mut Mob, slot: usize) -> (bool, bool) {
         let item = self.slots[slot].as_ref().map(|s| s.id.clone()).unwrap_or_default();
-        let in_border = Self::block_in_border(self.border_bounds(), m.block_pos());
-        if !m.alive() || !in_border || !self.box_in_entity_reach(&m.bbox()) {
+        if !m.alive() {
             return (false, false);
         }
         // Name tag, egg of the same species: before everything else.
@@ -1029,8 +1028,8 @@ impl Server {
                 self.hurt_item(slot, 1);
                 return true;
             }
-            // Zombie villager: golden apple under weakness → cure.
-            // (the server swings); without weakness the click is spent for nothing, without a swing.
+            // Zombie villager: golden apple under weakness → cure (the server swings); without
+            // weakness the click is spent for nothing, without a swing.
             Kind::ZombieVillager if item == "minecraft:golden_apple" => {
                 let weak = m.x.effects.iter().any(|e| e.id == "minecraft:weakness");
                 self.mobs.interaction_swing = if weak { InteractSwing::ServerOnly } else { InteractSwing::None };
