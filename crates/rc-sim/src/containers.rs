@@ -623,6 +623,10 @@ impl Server {
         if m.own.is_empty() || matches!(m.kind, Kind::Crafting | Kind::Inventory) {
             return;
         }
+        // A mount has every click already: this copy may date from before another player's click.
+        if matches!(m.kind, Kind::Mount { .. }) {
+            return;
+        }
         let saved = self.life.menu.replace(Menu::container(m.window, 0, Vec::new(), false));
         if let Some(cur) = &mut self.life.menu {
             cur.kind = m.kind;
@@ -707,6 +711,7 @@ impl Server {
                 .and_then(|p| self.live_items(p))
                 .filter(|live| !in_place || slots_differ(live, &m.own))
                 .map(<[Option<Stack>]>::to_vec),
+            Kind::Mount { entity, .. } => self.mount_menu_source(entity, &m.own),
             _ => None,
         };
         if let Some(v) = fresh

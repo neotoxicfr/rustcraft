@@ -11,15 +11,19 @@ use super::super::leash::{Anchor, Holder, Leash};
 use super::super::mob::{Ent, Mob, Passenger};
 use super::super::species::Kind;
 use super::llama::Spit;
-use super::{BODY, SADDLE};
+use super::{BODY, FLAG_TAME, SADDLE};
 use crate::blocks::probe::Probe;
 use crate::dims::{NETHER, OVERWORLD};
 use crate::lan::ctx::PlayerCtx;
 use crate::other_dimension_send_tests::new_world;
+use crate::player::Stack;
 use crate::server::Server;
 
 /// Feet height of a mob standing on the flat ground.
 const GROUND: f64 = -60.0;
+/// Main hand slot of a mount's window for its saddle.
+const SADDLE_SLOT: i16 = 0;
+const QUICK_MOVE: i32 = 1;
 
 /// Flat world, the chunks within two of the origin complete (its entities tick).
 fn world(tag: &str) -> Probe {
@@ -55,6 +59,116 @@ fn with_mob<T>(s: &mut Server, id: i32, f: impl FnOnce(&mut Server, &mut Mob) ->
     let r = f(s, &mut m);
     s.mobs.list.put(i, m);
     r
+}
+
+fn stack(id: &str) -> Option<Stack> {
+    Some(Stack { id: id.into(), count: 1, components: None })
+}
+
+// ---------- Inventory open for two players ----------
+
+fn saddled_horse(p: &mut Probe, pos: [f64; 3]) -> i32 {
+    put(p, Kind::Horse, pos, |m| {
+        m.mount.set_flag(FLAG_TAME, true);
+        m.equipment[SADDLE] = stack("minecraft:saddle");
+    })
+}
+
+fn open_menu(s: &mut Server, mount: i32) {
+    with_mob(s, mount, |s, m| s.open_mount_menu(m));
+    assert!(s.life.menu.is_some(), "mount inventory not opened");
+}
+
+/// The installed player takes the saddle of the open mount inventory by quick move.
+fn quick_move_the_saddle(s: &mut Server) {
+    let window = s.current_window();
+    s.on_click(window, 0, SADDLE_SLOT, 0, QUICK_MOVE, Vec::new(), None);
+}
+
+fn saddles_held(slots: &[Option<Stack>]) -> usize {
+    slots.iter().flatten().filter(|s| s.id == "minecraft:saddle").count()
+}
+
+fn saddle_of(p: &Probe, mount: i32) -> Option<&Stack> {
+    p.s.mob_ref(mount).expect("mount").equipment[SADDLE].as_ref()
+}
+
+/// The host and a guest have the same saddled horse open, and the guest takes the saddle.
+fn guest_takes_the_saddle_of_an_open_horse(tag: &str) -> (Probe, i32) {
+    let mut p = world(tag);
+    let _link = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [2.5, GROUND, 0.5]);
+    let horse = saddled_horse(&mut p, [0.5, GROUND, 2.5]);
+    open_menu(&mut p.s, horse);
+    p.s.as_player(Some(0), |s| {
+        open_menu(s, horse);
+        quick_move_the_saddle(s);
+    });
+    assert_eq!(saddles_held(&guest(&p.s).slots), 1, "setup: the guest took the saddle");
+    assert!(saddle_of(&p, horse).is_none(), "setup: the horse lost its saddle");
+    (p, horse)
+}
+
+/// The host closes its own window in the same tick, before anything told it: the horse stays
+/// without the saddle the guest took. Before: the window's old copy was written back at closing,
+/// and the saddle existed twice.
+#[test]
+fn closing_a_stale_mount_inventory_does_not_bring_the_saddle_back() {
+    let (mut p, horse) = guest_takes_the_saddle_of_an_open_horse("mount-menu-stale-close");
+    p.s.close_menu(false);
+    assert!(saddle_of(&p, horse).is_none(), "the closed window put the saddle back on the horse");
+    p.s.lan_close();
+}
+
+/// The host's window shows the saddle gone at the next send. Before: it kept its first copy.
+#[test]
+fn an_open_mount_inventory_follows_what_another_player_takes() {
+    let (mut p, _horse) = guest_takes_the_saddle_of_an_open_horse("mount-menu-follow");
+    p.s.broadcast_menus();
+    let shown = p.s.life.menu.as_ref().expect("host's window").own[0].clone();
+    assert!(shown.is_none(), "the host's window still shows {shown:?}");
+    p.s.lan_close();
+}
+
+/// The host quick-moves the slot its window still shows full: nothing is there any more. Before:
+/// it took a second saddle out of its old copy.
+#[test]
+fn a_click_in_a_stale_mount_inventory_takes_what_the_mount_carries() {
+    let (mut p, horse) = guest_takes_the_saddle_of_an_open_horse("mount-menu-stale-click");
+    quick_move_the_saddle(&mut p.s);
+    assert_eq!(saddles_held(&p.s.slots), 0, "the host took a saddle that is no longer there");
+    assert!(saddle_of(&p, horse).is_none(), "the click put the saddle back on the horse");
+    p.s.lan_close();
+}
+
+/// Alone in the inventory, a click still reaches the mount and closing keeps it.
+#[test]
+fn a_saddle_taken_by_its_only_viewer_stays_taken_after_closing() {
+    let mut p = world("mount-menu-alone");
+    let horse = saddled_horse(&mut p, [0.5, GROUND, 2.5]);
+    open_menu(&mut p.s, horse);
+    quick_move_the_saddle(&mut p.s);
+    p.s.close_menu(false);
+    assert_eq!(saddles_held(&p.s.slots), 1, "saddle taken");
+    assert!(saddle_of(&p, horse).is_none(), "saddle still on the horse");
+}
+
+/// The inventory of a mount 8 blocks away: too far for a survival player's reach (3 + 4), within
+/// that of a player whose entity reach was raised to 10. Before: the attribute was not read.
+#[test]
+fn mount_inventory_stays_open_within_the_players_reach() {
+    let mut p = world("mount-menu-reach");
+    let horse = saddled_horse(&mut p, [0.5, GROUND, 9.2]);
+    open_menu(&mut p.s, horse);
+    p.s.mount_menu_tick();
+    assert!(p.s.life.menu.is_none(), "open beyond the default reach");
+
+    let mut me = p.s.player_source();
+    me.level = 4;
+    let raised = p.s.perform(me, "attribute @s minecraft:entity_interaction_range base set 10").0;
+    assert!(raised, "setup: reach raised");
+    open_menu(&mut p.s, horse);
+    p.s.mount_menu_tick();
+    assert!(p.s.life.menu.is_some(), "closed within the raised reach");
 }
 
 // ---------- Llama spit and the other players ----------
