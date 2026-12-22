@@ -194,7 +194,8 @@ The result is a sequence of segments (style, string). An absent font is `minecra
 
 Deliberate gap: translations nested in the arguments of others that repeat them double the text at
 each level, and the game hangs or runs out of memory on such a message. Here a component whose
-flattened form would take more than 256 MB (over a million characters) gives an empty text.
+flattened form would take more than 256 MB (over a million characters in an ordinary font) gives an
+empty text. The font name counts for each character, and a repeated piece counts even when it is empty.
 
 ### 3.4 § codes (legacy)
 

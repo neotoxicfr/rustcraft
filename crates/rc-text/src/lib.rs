@@ -182,7 +182,7 @@ struct Profile<'a> {
     name: Option<&'a str>,
     id: Option<u128>,
     textures: Option<&'a str>,
-    body: Option<String>,
+    body: Option<&'a str>,
 }
 
 impl<'a> Profile<'a> {
@@ -201,7 +201,7 @@ impl<'a> Profile<'a> {
             name: p.get("name").and_then(Nbt::as_str),
             id: p.get("id").and_then(nbt_uuid),
             textures,
-            body: p.get("texture").and_then(Nbt::as_str).map(full_id),
+            body: p.get("texture").and_then(Nbt::as_str),
         }
     }
 }
@@ -253,7 +253,7 @@ impl ObjectInfo {
                     }
                     _ => (0, String::new()),
                 };
-                let body = body.unwrap_or_default();
+                let body = body.map(full_id).unwrap_or_default();
                 let hat = u8::from(*hat);
                 format!("{OBJECT_FONT}player|{hat}{FIELD}{uuid}{FIELD}{key:032x}{FIELD}{body}{FIELD}{spec}")
             }
@@ -1118,10 +1118,11 @@ fn flatten_as(c: &Component, lang: &Lang, mode: Walk) -> Vec<Segment> {
     }
 }
 
-/// Memory one component may take once flattened and styled, in bytes. Translations nested in the
-/// arguments of others that repeat them double the text at each level: a message of a few hundred
+/// Memory one component may take once flattened and styled, in bytes; the text read on the way
+/// counts too, so that a walk that produces nothing ends as well. Translations nested in the
+/// arguments of others that repeat them double the work at each level: a message of a few hundred
 /// bytes would fill the memory (the game hangs on it). No message meant to be read comes near: this
-/// is more than a million characters.
+/// is more than a million characters in an ordinary font.
 const FLATTEN_LIMIT: usize = 256 << 20;
 
 /// Segments gathered so far, and what is left of [`FLATTEN_LIMIT`].
@@ -1131,18 +1132,24 @@ struct Flat {
 }
 
 impl Flat {
-    /// Counts one style (a visited component, a segment) and `chars` bytes of text; `None` once the
-    /// limit is passed, which ends the walk.
-    fn spend(&mut self, style: &Style, chars: usize) -> Option<()> {
-        let font = style.font.as_ref().map_or(0, String::len);
-        let cost = chars.saturating_mul(size_of::<StyledChar>()).saturating_add(size_of::<Segment>() + font);
-        self.left = self.left.checked_sub(cost)?;
+    /// Counts `bytes`; `None` once the limit is passed, which ends the walk.
+    fn take(&mut self, bytes: usize) -> Option<()> {
+        self.left = self.left.checked_sub(bytes)?;
         Some(())
     }
 
+    /// Counts one style (a visited component, a piece of template) and `chars` bytes of text, each
+    /// of which may become a styled character with its own copy of the font name.
+    fn spend(&mut self, style: &Style, chars: usize) -> Option<()> {
+        let font = style.font.as_ref().map_or(0, String::len);
+        let text = chars.saturating_mul(size_of::<StyledChar>() + font);
+        self.take(text.saturating_add(size_of::<Segment>() + font))
+    }
+
+    /// An empty text gives no segment but counts as one: a template may repeat it endlessly.
     fn push(&mut self, text: &str, style: &Style) -> Option<()> {
+        self.spend(style, text.len())?;
         if !text.is_empty() {
-            self.spend(style, text.len())?;
             self.segments.push(Segment { style: style.clone(), text: text.to_owned() });
         }
         Some(())
@@ -1183,7 +1190,9 @@ fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Flat) 
             }
         }
         Content::Translate { key, fallback, with } if mode.parts => {
+            out.take(key.len())?;
             let template: &str = lang.map.get(key).or(fallback.as_ref()).unwrap_or(key);
+            out.take(template.len())?;
             match split_template_ref(template, with.len()) {
                 Some(parts) => {
                     for p in parts {
@@ -1200,7 +1209,9 @@ fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Flat) 
             }
         }
         Content::Translate { key, fallback, with } => {
+            out.take(key.len())?;
             let template = lang.map.get(key).or(fallback.as_ref()).cloned().unwrap_or_else(|| key.clone());
+            out.take(template.len())?;
             match split_template(&template, with.len()) {
                 Some(parts) => {
                     for p in parts {
@@ -2104,6 +2115,68 @@ mod tests {
             }
         }
         assert_eq!(plain_string(&nested(23), &l), "");
+    }
+
+    /// Every styled character owns a copy of its font name: a message of 40 KB, a long text in a font
+    /// with a long name, took 400 MB while only one copy was counted. The limit counts them all.
+    #[test]
+    fn long_font_names_count_for_every_character() {
+        let l = Lang::default();
+        let text = |chars: usize| {
+            let mut c = Component::text("a".repeat(chars));
+            c.style.font = Some("f".repeat(20_000));
+            c
+        };
+        for parts in [false, true] {
+            for plain in [false, true] {
+                let mode = Walk { plain, parts };
+                assert_eq!(plain_text(&flatten_as(&text(1_000), &l, mode)).len(), 1_000);
+                assert!(flatten_as(&text(20_000), &l, mode).is_empty());
+            }
+        }
+        // What was counted covers what the styled characters really hold.
+        let mut out = Flat { segments: Vec::new(), left: FLATTEN_LIMIT };
+        walk(&text(1_000), &Style::default(), &l, Walk { plain: false, parts: true }, &mut out).expect("below the limit");
+        let chars = styled_chars(&out.segments);
+        let held: usize = chars.iter().map(|c| size_of::<StyledChar>() + c.style.font.len()).sum();
+        assert!(FLATTEN_LIMIT - out.left >= held);
+    }
+
+    /// Nested translations that repeat an empty argument, or whose template or key is long but shows
+    /// nothing, produce no segment: the walk went on for as long as the message asked, doubling at
+    /// each level. The text read counts, so it stops at the limit. The depths are small enough for a
+    /// walk without that count to end, with a result instead of `None`.
+    #[test]
+    fn repeated_translations_that_show_nothing_stay_bounded() {
+        let translate = |key: &str, template: &str, arg: Arg| {
+            let mut c = Component::translate(key, vec![arg]);
+            let Content::Translate { fallback, .. } = &mut c.content else { unreachable!() };
+            *fallback = Some(template.to_owned());
+            c
+        };
+        let nested = |leaf: Component, key: &str, template: &str, depth: usize| {
+            (0..depth).fold(leaf, |c, _| translate(key, template, Arg::Component(c)))
+        };
+        let twice = "%1$s%1$s";
+        let empty = || Arg::Text(String::new());
+        let pieces = nested(translate("k", &"%1$s".repeat(2_000), empty()), "k", twice, 12);
+        let marker = nested(Component::text(""), "k", &format!("%{}1$s%1$s", "0".repeat(60_000)), 13);
+        let key = nested(Component::text(""), &"k".repeat(60_000), twice, 13);
+        let short = nested(translate("k", twice, empty()), "k", twice, 4);
+        let l = Lang::default();
+        for parts in [false, true] {
+            for plain in [false, true] {
+                let run = |c: &Component| {
+                    let mut out = Flat { segments: Vec::new(), left: FLATTEN_LIMIT };
+                    let done = walk(c, &Style::default(), &l, Walk { plain, parts }, &mut out);
+                    (done, out.segments.len())
+                };
+                assert_eq!(run(&pieces), (None, 0), "empty pieces");
+                assert_eq!(run(&marker), (None, 0), "long marker");
+                assert_eq!(run(&key), (None, 0), "long key");
+                assert_eq!(run(&short), (Some(()), 0), "ordinary repetition");
+            }
+        }
     }
 
     struct Fixed;
