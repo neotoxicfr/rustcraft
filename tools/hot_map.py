@@ -21,6 +21,7 @@ Names: samply leaves our functions unnamed (`fun_33ec0`) even with the matching 
 exe, so pass the profiled exe's .pdb (the release profile writes one: `debug = "line-tables-only"`;
 keep it with the exe when copying it) or the linker's `/MAP` map (v0 names read roughly).
 """
+import argparse
 import bisect
 import collections
 import gzip
@@ -359,19 +360,6 @@ def pct(x, total):
     return 100.0 * x / total
 
 
-def strip_breakdowns(argv):
-    """Removes the `--breakdown <function>` pairs; returns (remaining arguments, functions)."""
-    rest, roots, i = [], [], 0
-    while i < len(argv):
-        if argv[i] == '--breakdown' and i + 1 < len(argv):
-            roots.append(argv[i + 1])
-            i += 2
-        else:
-            rest.append(argv[i])
-            i += 1
-    return rest, roots
-
-
 def breakdown_lines(scenes, names, roots, rows=30):
     """`BREAKDOWN.md`: for each root, its share of the process then the heaviest call paths under it."""
     lines = ['# Breakdown', '',
@@ -393,11 +381,20 @@ def breakdown_lines(scenes, names, roots, rows=30):
     return lines
 
 
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument('profiles', help='folder of the profiles, one subfolder per scene')
+    ap.add_argument('out', help='folder of the sheets')
+    ap.add_argument('names', nargs='?', help='.pdb or .map file of the profiled exe')
+    ap.add_argument('--whole-profile', action='store_true', help='keep the samples outside the measurement window')
+    ap.add_argument('--breakdown', action='append', default=[], metavar='FUNCTION',
+                    help='call paths under this function, in BREAKDOWN.md (repeatable)')
+    return ap.parse_intermixed_args(argv)  # options accepted before the names file too
+
+
 def main():
-    argv, everything = window.strip_flag(sys.argv)
-    argv, roots = strip_breakdowns(argv)
-    src, out = argv[1], argv[2]
-    names = argv[3] if len(argv) > 3 else None
+    args = parse_args(sys.argv[1:])
+    src, out, names, roots = args.profiles, args.out, args.names, args.breakdown
     mapped = (load_pdb if names.lower().endswith('.pdb') else load_map)(names) if names else None
     os.makedirs(out, exist_ok=True)
     scenes = {}
@@ -405,7 +402,7 @@ def main():
         p = os.path.join(src, d, 'profile.json.gz')
         if os.path.exists(p):
             print('profile', d, file=sys.stderr)
-            scenes[d] = scene_stats(p, mapped, everything, roots)
+            scenes[d] = scene_stats(p, mapped, args.whole_profile, roots)
     names = list(scenes)
     if roots:
         open(os.path.join(out, 'BREAKDOWN.md'), 'w', encoding='utf-8').write(
