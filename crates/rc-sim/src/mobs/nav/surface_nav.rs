@@ -1,6 +1,7 @@
 //! Flying path evaluators (parrot) and amphibious (turtle) grafted onto the land
 //! evaluator (`server-mobs.md` § 3.5), free straight line, stability of destinations.
 
+use super::super::arrows::{CellWalk, clip_boxes};
 use super::super::env::Fluid;
 use super::super::jrand::JRand;
 use super::super::mob::Mob;
@@ -73,11 +74,14 @@ impl NodeEvaluator<'_> {
         if !self.can_start_fly(bx, start_y, bz) {
             let b = m.bbox;
             let size = ((b.max[0] - b.min[0]) + (b.max[1] - b.min[1]) + (b.max[2] - b.min[2])) / 3.0;
-            let cands: Vec<[i32; 3]> = if size >= 1.0 {
-                [(b.min[0], b.min[2]), (b.min[0], b.max[2]), (b.max[0], b.min[2]), (b.max[0], b.max[2])]
-                    .iter()
-                    .map(|&(x, z)| [x.floor() as i32, m.block[1], z.floor() as i32])
-                    .collect()
+            // Tried in turn: the corners of a large body, ten draws around a small one.
+            let mut cands = [[0; 3]; 10];
+            let cands = if size >= 1.0 {
+                let corners = [(b.min[0], b.min[2]), (b.min[0], b.max[2]), (b.max[0], b.min[2]), (b.max[0], b.max[2])];
+                for (c, (x, z)) in cands.iter_mut().zip(corners) {
+                    *c = [x.floor() as i32, m.block[1], z.floor() as i32];
+                }
+                &cands[..corners.len()]
             } else {
                 // Draws on the mob's random in the game; here an own sequence (difference noted).
                 let pad = |len: f64| (f64::from(1.1f32) - len).max(0.0);
@@ -87,19 +91,18 @@ impl NodeEvaluator<'_> {
                 let hi =
                     [(b.max[0] + px).floor() as i32, (b.max[1] + py).floor() as i32, (b.max[2] + pz).floor() as i32];
                 let mut r = JRand::new(m.rng_seed);
-                (0..10)
-                    .map(|_| {
-                        [
-                            lo[0] + r.next_int_bound(hi[0] - lo[0] + 1),
-                            lo[1] + r.next_int_bound(hi[1] - lo[1] + 1),
-                            lo[2] + r.next_int_bound(hi[2] - lo[2] + 1),
-                        ]
-                    })
-                    .collect()
+                for c in &mut cands {
+                    *c = [
+                        lo[0] + r.next_int_bound(hi[0] - lo[0] + 1),
+                        lo[1] + r.next_int_bound(hi[1] - lo[1] + 1),
+                        lo[2] + r.next_int_bound(hi[2] - lo[2] + 1),
+                    ];
+                }
+                &cands[..]
             };
-            for c in cands {
-                if self.can_start_fly(c[0], c[1], c[2]) {
-                    return self.start_node(c[0], c[1], c[2]);
+            for &[x, y, z] in cands {
+                if self.can_start_fly(x, y, z) {
+                    return self.start_node(x, y, z);
                 }
             }
         }
@@ -238,22 +241,29 @@ impl Server {
 
     /// No block (and, if needed, no fluid) on the segment.
     pub(crate) fn clear_between(&self, from: [f64; 3], to: [f64; 3], fluids: bool) -> bool {
-        if self.clip_blocks(from, to) {
+        !self.clip_blocks(from, to) && !(fluids && self.clip_fluids(from, to))
+    }
+
+    /// Does the segment touch the fluid of a cell it crosses? Like the shape of a block, that of
+    /// a fluid is a box: its cell up to the surface, the whole cell under the same fluid.
+    fn clip_fluids(&self, from: [f64; 3], to: [f64; 3]) -> bool {
+        if from == to {
             return false;
         }
-        if fluids {
-            let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let n = (len / 0.25).ceil().max(1.0) as i32;
-            for i in 0..=n {
-                let k = f64::from(i) / f64::from(n);
-                let q = [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k];
-                if self.mob_fluid(super::super::mth::block_of(q)) != Fluid::None {
-                    return false;
+        let mut walk = CellWalk::new(from, to);
+        loop {
+            let cell = walk.cell();
+            let height = self.fluid_height_at(cell);
+            if height > 0.0 {
+                let fluid = rc_physics::Aabb { min: [0.0; 3], max: [1.0, height, 1.0] };
+                if clip_boxes(&[fluid], cell, from, to).is_some() {
+                    return true;
                 }
             }
+            if !walk.advance() {
+                return false;
+            }
         }
-        true
     }
 
     /// The stable destination test according to the mob's navigation.
@@ -280,5 +290,72 @@ impl Server {
             return !self.is_air([p[0], p[1] - 1, p[2]]);
         }
         self.stable_destination(p)
+    }
+}
+
+/// Scenes built by hand in a fresh flat world (first air layer at y = -60, no tick played).
+#[cfg(test)]
+mod tests {
+    use super::super::search_buffers::{keep, take_kept};
+    use super::super::{MobView, SearchOptions};
+    use super::*;
+    use crate::bench_kit::cmd;
+    use crate::mobs::species::Kind;
+
+    /// The shortcut of a flyer is refused when its segment touches the fluid of any cell it
+    /// crosses, however short the crossing, and only the fluid: over the surface it is free.
+    #[test]
+    fn flyer_shortcut_meets_the_fluid_of_every_crossed_cell() {
+        let (mut p, _world_folder) = crate::tests_g3f13::open("flyer-shortcut-fluid");
+        cmd(&mut p, "setblock 8 -50 8 minecraft:water");
+        let segment = |y: f64| ([8.55, y, 9.4], [9.5, y, 8.5]);
+        // The segment cuts the corner of the water cell over 3 % of its length.
+        let (from, to) = segment(-49.7);
+        assert!(!p.s.clear_between(from, to, true), "the corner of the water cell is crossed");
+        assert!(p.s.clear_between(from, to, false), "a swimmer ignores the fluids");
+        // A source fills 8/9 of its cell.
+        let (from, to) = ([8.1, -49.05, 8.5], [8.9, -49.05, 8.5]);
+        assert!(p.s.clear_between(from, to, true), "over the surface, inside the cell of the water");
+        let (from, to) = ([8.1, -49.15, 8.5], [8.9, -49.15, 8.5]);
+        assert!(!p.s.clear_between(from, to, true), "under the surface");
+        // Under more water it fills its whole cell.
+        cmd(&mut p, "setblock 8 -49 8 minecraft:water");
+        let (from, to) = ([8.1, -49.05, 8.5], [8.9, -49.05, 8.5]);
+        assert!(!p.s.clear_between(from, to, true), "water under water has no surface");
+        let (from, to) = segment(-52.5);
+        assert!(p.s.clear_between(from, to, true), "a dry segment");
+    }
+
+    /// Start cell of a flyer's path and allocations of the choice, in the buffers of this thread.
+    fn start_cell(s: &Server, view: &MobView) -> ([i32; 3], u64) {
+        let mut e = NodeEvaluator::new(s, view, SearchOptions::ALL_NEW, take_kept());
+        let before = crate::test_alloc::allocations();
+        let start = e.fly_start();
+        let allocations = crate::test_alloc::allocations() - before;
+        let n = e.buffers.nodes[start];
+        keep(std::mem::take(&mut e.buffers));
+        ([n.x, n.y, n.z], allocations)
+    }
+
+    /// Beside a fire, a flyer starts from the first cell it accepts among its ten draws (small
+    /// body) or the corners of its box (large one), without allocating once the buffers are warm.
+    #[test]
+    fn flyer_beside_a_fire_picks_its_start_without_allocating() {
+        const SEED: i64 = 11;
+        let (mut p, _world_folder) = crate::tests_g3f13::open("flyer-start-fire");
+        cmd(&mut p, "setblock 10 -60 0 minecraft:fire");
+        let parrot = p.s.new_mob(Kind::Parrot, [9.5, -60.0, 0.5], 0.0);
+        let mut view = p.s.mob_view(&parrot);
+        view.rng_seed = SEED;
+        // The box widened to 1.1 covers x 8..=10, y -61..=-59, z -1..=1; the fire forbids x 9..=11.
+        let mut r = JRand::new(SEED);
+        let drawn: Vec<[i32; 3]> =
+            (0..10).map(|_| [8 + r.next_int_bound(3), -61 + r.next_int_bound(3), -1 + r.next_int_bound(3)]).collect();
+        let accepted = drawn.iter().find(|c| c[0] == 8 && c[1] >= -60).copied().expect("a free draw");
+        let _ = start_cell(&p.s, &view);
+        assert_eq!(start_cell(&p.s, &view), (accepted, 0), "draws {drawn:?}");
+        view.bbox = rc_physics::Aabb { min: [8.4, -60.0, -0.6], max: [10.6, -58.0, 1.6] };
+        let _ = start_cell(&p.s, &view);
+        assert_eq!(start_cell(&p.s, &view), ([8, -60, -1], 0), "first corner");
     }
 }
