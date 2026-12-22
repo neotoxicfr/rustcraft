@@ -62,7 +62,8 @@ impl Server {
             return true;
         }
         let item = d.stack.to_nbt(None);
-        let max = self.max_stack(&d.stack.id);
+        // Size limit of the stack itself: its `max_stack_size` component wins over the item's.
+        let max = self.life.items.max_stack(&d.stack);
         let mut left = d.stack.count;
         let mut slots = self.slots(p);
         let mut moved = false;
