@@ -42,6 +42,21 @@ pub fn status_rank(s: &str) -> Option<u8> {
     ORDER.iter().position(|o| *o == s).map(|i| i as u8)
 }
 
+/// Proto-chunk at the "structure starts" status: its `structures`, nothing else generated.
+pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, time: i64, structures: Nbt) -> Nbt {
+    Nbt::Compound(vec![
+        ("DataVersion".into(), Nbt::Int(chunk::DATA_VERSION)),
+        ("xPos".into(), Nbt::Int(cx)),
+        ("yPos".into(), Nbt::Int(min_section)),
+        ("zPos".into(), Nbt::Int(cz)),
+        ("LastUpdate".into(), Nbt::Long(time)),
+        ("InhabitedTime".into(), Nbt::Long(0)),
+        ("Status".into(), Nbt::String("minecraft:structure_starts".into())),
+        ("structures".into(), structures),
+        ("sections".into(), Nbt::List(Vec::new())),
+    ])
+}
+
 pub const RANK_TERRAIN: u8 = 7;
 pub const RANK_FEATURES: u8 = 8;
 pub const RANK_FULL: u8 = 12;

@@ -16322,17 +16322,29 @@ the official game (structure placed as air, starts rejected), so there is no old
   for the chunks of the region, and once more when the chunk leaves as a full chunk. A shipwreck's
   recorded height and a corridor's `hps` are read back after a restart, like a pyramid's height
   (`restore_placement_state`), which closes the restart gap noted in
-  the spawn generator reuse entry above. The rewrite only happens for a piece past its generation
-  state, so a start computed again after a cache clear never overwrites a recorded state. Not done
+  the spawn generator reuse entry above. That reading covers the 3 x 3 chunks of a decoration, enough
+  for a height; a mineshaft reaches about 6 chunks from its starting chunk, so the generation thread
+  also reads back, before a decoration, the starting chunk of a farther spider corridor crossing it
+  (`read_back_far_corridors`: proto-chunk held, else the disk), and records a spawner placed that far
+  in a starting chunk that is not full (`record_far_corridors`: proto-chunk, or a chunk with its
+  structure starts alone when nothing was generated there yet). The rewrite only happens for a
+  piece past its generation state, so a start computed again after a cache clear never overwrites a recorded state. Not done
   at a proto-chunk write: that moment depends on evictions (tried: the saved regions then differ
   between the map variants of `all_regions`).
-  Remaining gaps (A3, file only): a starting chunk already handed to the server as a full chunk
-  keeps the flags it had then (the game writes its live start at each save of that chunk): a chest
-  or a stronghold or fortress spawner sits in one chunk, decorated once, so nothing placed differs,
-  but a spider corridor crossing chunks can receive a second spawner if the world is reopened
-  between two of them; ocean ruins and
+  Remaining gaps: a starting chunk already handed to the server as a full chunk takes its far pieces
+  while the server holds it (`Out::PlacedPieces`, entry below) and writes them at its next save; full
+  on disk and not held, or saved before and unchanged since, it keeps the old flags in its file, so a
+  spider corridor crossing chunks can still receive a second spawner if the world is reopened between
+  two of them (the game has the same gap: placing the spawner does not mark the starting chunk to
+  save). The other flags are file only (each chest or spawner sits in one chunk, decorated once); a
+  proto-chunk far from the piece takes them when it becomes full. Ocean ruins and
   igloos keep their generation `TPY` / `BB` where the game writes the last placed height (its
   reader computes both again at placement).
+  Cost of the far corridors: two scans per batch of the starts referenced by the chunks decorated
+  (already cached), a disk read only when an unmarked spider corridor crosses one of them from
+  farther than its region: to be measured on the quiet bench. `EXPECTED_REGIONS` 27678a26… to
+  e2cf569e…, 1283 (same under the six variants): one starting proto-chunk takes its `hps`; without
+  the recording the previous value comes back (measured). `EXPECTED_NEW` and `EXPECTED_MECH` unchanged.
   Cost: the rewrite reads the start only for a compound holding such a piece (micro-bench
   `scattered_sync_cost`, loaded machine, figures in the commit). Frozen fingerprints changed on
   purpose: `EXPECTED_REGIONS` 1f3d0eb2…, 1292 (same under the six variants), `EXPECTED_NEW`

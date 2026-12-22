@@ -511,6 +511,10 @@ fn placement_changed(p: &Piece) -> bool {
 /// measured again, and a spider corridor whose spawner is placed gets no second one in the next
 /// chunk it crosses (the game reads the same fields back). The other chest and spawner flags are
 /// not read back: each sits in one chunk, decorated once.
+///
+/// It only reads the compound it is given. A decoration gives those of its 3 × 3 chunks; the
+/// starting chunk of a corridor that comes from farther is up to whoever holds the chunks, before
+/// the decoration ([`spider_corridor_over`]).
 pub fn restore_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &Nbt) {
     each_piece_with_placement_state(sg, cx, cz, t, b, structures, |_, _, p, child| {
         let Piece::Coded { data, .. } = p else { return };
@@ -579,15 +583,46 @@ fn restore_scattered(sp: &crate::structure_scattered::ScatPiece, child: &Nbt) {
 /// Rewrites into the `structures` compound of the chunk the pieces whose placement changed them
 /// (height, moved box, chest or spawner placed), as the game writes the current state of its
 /// pieces: the spawns of the hut (witch, black cat) read this box, and the official reader takes
-/// back a shipwreck's adjusted height instead of measuring it again.
-pub fn refresh_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &mut Nbt) {
+/// back a shipwreck's adjusted height instead of measuring it again. Returns whether anything changed.
+pub fn refresh_placement_state(
+    sg: &StructureGen,
+    cx: i32,
+    cz: i32,
+    t: &TerrainGenerator,
+    b: &Blocks,
+    structures: &mut Nbt,
+) -> bool {
     let mut fresh: Vec<PlacedPiece> = Vec::new();
     each_piece_with_placement_state(sg, cx, cz, t, b, structures, |name, i, p, _| {
         if placement_changed(p) {
             fresh.push((name.to_owned(), i, piece_nbt(p)));
         }
     });
-    write_placed_pieces(structures, &fresh);
+    write_placed_pieces(structures, &fresh)
+}
+
+/// A start born in chunk `start` has a spider corridor that crosses chunk `over` and whose spawner
+/// is placed, or not yet (`placed`). The only piece placed over several chunks whose flag counts in
+/// the next one, and a mineshaft reaches about 6 chunks from its starting chunk: well outside the
+/// 3 × 3 chunks of a decoration.
+pub fn spider_corridor_over(
+    sg: &StructureGen,
+    start: (i32, i32),
+    over: (i32, i32),
+    placed: bool,
+    t: &TerrainGenerator,
+    b: &Blocks,
+) -> bool {
+    let crosses = |p: &Piece| {
+        let (bb, (x, z)) = (p.bbox(), (over.0 * 16, over.1 * 16));
+        bb.min[0] <= x + 15 && bb.max[0] >= x && bb.min[2] <= z + 15 && bb.max[2] >= z
+    };
+    sg.starts(start.0, start.1, t, b).iter().flat_map(|s| &s.pieces).any(|p| {
+        let Piece::Coded { data, .. } = p else { return false };
+        matches!(&**data, CodedPiece::MsCorridor { spider: true, spider_placed, .. }
+            if spider_placed.load(std::sync::atomic::Ordering::Relaxed) == placed)
+            && crosses(p)
+    })
 }
 
 /// A piece whose placement changed it: (start name, index among the start's pieces, compound).

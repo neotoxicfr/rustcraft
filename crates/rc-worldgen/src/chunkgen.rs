@@ -655,14 +655,35 @@ impl DimGen {
 
     /// Writes into the chunk's `structures` compound the current state of its starts' pieces that
     /// placement changed (kept height, chest or spawner placed), as the game saves its live start.
-    /// Called after a decoration for the region and before the chunk leaves as a full chunk: a
-    /// stronghold corridor far from the starting chunk is placed outside its region. Not when a
-    /// proto-chunk is written: that moment depends on evictions, and the file would with it.
-    pub fn refresh_placement_state(&self, c: &mut DecoChunk) {
-        let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) else { return };
+    /// Called after a decoration for the region, for the starting chunk of a spider corridor placed
+    /// farther, and before the chunk leaves as a full chunk: a stronghold corridor far from the
+    /// starting chunk is placed outside its region. Not when a proto-chunk is written: that moment
+    /// depends on evictions, and the file would with it. Returns whether anything changed.
+    pub fn refresh_placement_state(&self, c: &mut DecoChunk) -> bool {
         let (cx, cz) = (c.cx, c.cz);
-        if let Some(s) = &mut c.structures {
-            crate::structure_nbt::refresh_placement_state(sg, cx, cz, t, &self.blocks, s);
+        c.structures.as_mut().is_some_and(|s| self.refresh_structures(cx, cz, s))
+    }
+
+    /// [`Self::refresh_placement_state`] on the `structures` compound of chunk (cx, cz) alone.
+    pub fn refresh_structures(&self, cx: i32, cz: i32, structures: &mut rc_proto::nbt::Nbt) -> bool {
+        let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) else { return false };
+        crate::structure_nbt::refresh_placement_state(sg, cx, cz, t, &self.blocks, structures)
+    }
+
+    /// Takes back the placement state recorded in the `structures` compound of chunk (cx, cz)
+    /// (`structure_nbt::restore_placement_state`).
+    pub fn restore_structures(&self, cx: i32, cz: i32, structures: &rc_proto::nbt::Nbt) {
+        if let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) {
+            crate::structure_nbt::restore_placement_state(sg, cx, cz, t, &self.blocks, structures);
+        }
+    }
+
+    /// A spider corridor born in chunk `start` crosses chunk `over`, its spawner placed or not
+    /// (`structure_nbt::spider_corridor_over`); false without structures.
+    pub fn spider_corridor_over(&self, start: (i32, i32), over: (i32, i32), placed: bool) -> bool {
+        match (&self.structures, self.structure_terrain()) {
+            (Some(sg), Some(t)) => crate::structure_nbt::spider_corridor_over(sg, start, over, placed, t, &self.blocks),
+            _ => false,
         }
     }
 
@@ -1010,12 +1031,12 @@ impl DimGen {
         let retro_mask: [bool; 9] = std::array::from_fn(|i| r.chunks[i].retro.is_some());
         // Scattered pieces and shipwrecks only occupy their starting chunk and its neighbours,
         // always in the region of whoever places them: their recorded state (kept height) is
-        // re-read before, the current state rewritten after.
-        if let (Some(sg), Some(t)) = (&self.structures, self.structure_terrain()) {
-            for c in &r.chunks {
-                if let Some(s) = &c.structures {
-                    crate::structure_nbt::restore_placement_state(sg, c.cx, c.cz, t, &self.blocks, s);
-                }
+        // re-read before, the current state rewritten after. The spider corridors of a mineshaft
+        // come from farther: the caller has read back the flag of those born outside the region
+        // (generation thread, `read_back_far_corridors`), and writes it again after.
+        for c in &r.chunks {
+            if let Some(s) = &c.structures {
+                self.restore_structures(c.cx, c.cz, s);
             }
         }
         match (&self.structures, self.structure_terrain()) {

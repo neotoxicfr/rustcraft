@@ -493,8 +493,11 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
 /// Then L18-P2-10: the creatures' rules of the game (their moves and targets, a wolf's anger saved
 /// with `anger_end_time` -1 and its target, the sit order saved apart from the pose); with those
-/// fixes sabotaged f0b21763…2fbb, 1283 comes back (checked).
-const EXPECTED_REGIONS: (&str, usize) = ("27678a26ef7b9c3661317be9a9aebfadd1c76c7d990d12ba150f83cc9457845c", 1283);
+/// fixes sabotaged f0b21763…2fbb, 1283 comes back (checked): 27678a26…845c, 1283.
+/// Then the spawner of a spider corridor placed far from its starting chunk recorded in that
+/// proto-chunk (`record_far_corridors`): the value below, the same under the six variants, one
+/// chunk of the overworld changed; without that recording 27678a26…845c, 1283 comes back (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("e2cf569ef92504689454da6e08df2019e5f894cf7139a52ebec8989482741e9f", 1283);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
