@@ -282,6 +282,34 @@ fn a_spin_attack_wears_the_trident_that_launched_it() {
     }
 }
 
+/// An armor stand hit by the spin attack wears the trident too, never the tool in the main hand;
+/// an ordinary hit on a stand wears the main hand.
+#[test]
+fn a_spin_attack_on_an_armor_stand_wears_its_trident() {
+    let (mut p, _dir) = open("spin-stand-wear");
+    let main = main_hand(&p);
+    for spin in [true, false] {
+        spinning(&mut p, [0.0; 3]);
+        p.s.slots[OFF_HAND_SLOT] = p.s.slots[main].replace(stack("minecraft:diamond_pickaxe", 1));
+        p.s.proj_player.spin_slot = OFF_HAND_SLOT;
+        let [x, y, z] = p.s.pos;
+        let source = p.s.server_source();
+        let summon = format!("summon minecraft:armor_stand {x} {y} {z}");
+        assert!(p.s.perform(source, &summon).0, "command refused: {summon}");
+        if spin {
+            p.s.spin_attack_tick();
+        } else {
+            p.s.proj_player.spin = 0;
+            let id = p.s.deco_touching(&p.s.player_aabb(), false).last().expect("armor stand").0;
+            assert!(p.s.deco_attacked(id), "hit not handled");
+        }
+        assert_eq!(p.s.proj_player.spin, 0, "stand not hit");
+        let worn = [main, OFF_HAND_SLOT].map(|s| wear(p.s.slots[s].as_ref()));
+        // A pickaxe wears by 2 when it hits, a trident by 1.
+        assert_eq!(worn, if spin { [0, 1] } else { [2, 0] }, "[pickaxe, trident], spin {spin}");
+    }
+}
+
 /// Elytra wear at the 20th tick of the flight and every 20 ticks, not one tick early.
 #[test]
 fn a_glider_wears_at_the_20th_tick_of_the_flight() {

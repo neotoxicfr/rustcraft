@@ -478,8 +478,10 @@ impl Server {
         // Weapon wear (the stand is a living entity).
         if let Some(w) = &weapon {
             let per = self.weapon_wear(w);
-            if per > 0 {
-                self.hurt_item(36 + self.held as usize, per);
+            if per > 0
+                && let Some(slot) = self.hit_wear_slot()
+            {
+                self.hurt_item(slot, per);
             }
         }
         let invul = self.abilities().invulnerable;
