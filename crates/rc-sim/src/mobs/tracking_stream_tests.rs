@@ -439,7 +439,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // A2-W1: +16, the boxed locator bar range (absent on almost every mob) and the padding
         // to the mob's 16-byte alignment. L18-P2-10: +16, the anger reference moved from the golem
         // state (same bytes) and two flags more (sit order, visual fire), padded to the alignment.
-        ("Mob", size_of::<Mob>(), 7008),
+        // Then -32: the polar bear no longer keeps an anger reference of its own.
+        ("Mob", size_of::<Mob>(), 6976),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
         ("Attrs", size_of::<super::mob::Attrs>(), 1632),
@@ -449,7 +450,7 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
         ("variants::Extra", size_of::<super::variants::Extra>(), 208),
         ("cubes::CubeState", size_of::<super::cubes::CubeState>(), 248),
-        ("surface::Surf", size_of::<super::surface::Surf>(), 208),
+        ("surface::Surf", size_of::<super::surface::Surf>(), 176),
         ("mounts::Mount", size_of::<super::mounts::Mount>(), 272),
         // L18-P2-10: -32, the anger reference (UUID and relink flag) moved to the mob.
         ("golems::Golem", size_of::<super::golems::Golem>(), 592),

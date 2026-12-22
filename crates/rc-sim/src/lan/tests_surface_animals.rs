@@ -135,7 +135,11 @@ fn a_reloaded_bear_leaves_the_player_alone_when_angry_at_someone_absent() {
             server_tick(&mut t);
             assert_eq!(mob(&t, bear).target, None, "universal anger {universal}: the player is not whom it hates");
         }
-        assert_eq!(saved_angry_at(&t, bear), Some(0x1234), "universal anger {universal}: still angry at the absent one");
+        assert_eq!(
+            saved_angry_at(&t, bear),
+            Some(0x1234),
+            "universal anger {universal}: still angry at the absent one"
+        );
     }
 }
 
@@ -172,7 +176,11 @@ fn a_bear_turning_on_the_guest_is_angry_at_the_guest() {
     t.s.mobs.attack_ticker = 100;
     t.s.player_attack(bear);
     live(&mut t, 4);
-    assert_eq!((mob(&t, bear).target, saved_angry_at(&t, bear)), (Some(Ent::Player), Some(host_uuid)), "the host first");
+    assert_eq!(
+        (mob(&t, bear).target, saved_angry_at(&t, bear)),
+        (Some(Ent::Player), Some(host_uuid)),
+        "the host first"
+    );
     // Past the time a hurt mob takes no second hit.
     live(&mut t, 20);
     guest_hits(&mut t, bear);
@@ -258,7 +266,7 @@ fn shearing_a_mooshroom_gives_the_shears_to_the_loot_table() {
     t.s.life.pack.insert_test_file(
         "loot_table/shearing/mooshroom",
         r#"{"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:diamond"}],
-            "conditions":[{"condition":"minecraft:match_tool","predicate":{"items":"minecraft:shears"}}]}]}"#,
+            "condition":{"type":"minecraft:match_tool","predicate":{"items":"minecraft:shears"}}}]}"#,
     );
     let slot = hold_one(&mut t.s, "minecraft:shears");
     let mut m = t.s.new_mob(Kind::Mooshroom, feet([2, FLOOR + 1, 0]), 0.0);
