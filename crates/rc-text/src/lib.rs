@@ -231,7 +231,9 @@ impl ObjectInfo {
     /// Head: default skin of the identifier (otherwise that of an offline player of that name,
     /// otherwise the null identifier); skin requested only for a `textures` property, or for
     /// a profile reduced to a name or an identifier (resolved by the profile service), like
-    /// a placed head.
+    /// a placed head. The skin is kept under a fingerprint of what it is requested by, never under
+    /// the identifier: anyone may write a head with a player's identifier and an unsigned skin,
+    /// which must not become the skin that player wears.
     pub fn font(&self) -> String {
         match self {
             ObjectInfo::Atlas { atlas, sprite } => format!("{OBJECT_FONT}{atlas}|{sprite}"),
@@ -243,9 +245,12 @@ impl ObjectInfo {
                     (None, None) => format!("{:032x}", 0),
                 };
                 let (key, spec) = match (textures, name, id) {
-                    (Some(t), _, _) => (id.unwrap_or_else(|| head_hash(t)), t.to_owned()),
+                    (Some(t), _, _) => (head_hash(t), t.to_owned()),
                     (None, Some(n), None) => (head_hash(&format!("name:{}", n.to_lowercase())), format!("name:{n}")),
-                    (None, None, Some(u)) => (u, format!("id:{u:032x}")),
+                    (None, None, Some(u)) => {
+                        let spec = format!("id:{u:032x}");
+                        (head_hash(&spec), spec)
+                    }
                     _ => (0, String::new()),
                 };
                 let body = body.unwrap_or_default();
@@ -1934,7 +1939,9 @@ mod tests {
             Some(ObjectFont::Player {
                 hat: false,
                 uuid: Ok(id),
-                request: Some((id, "e30=")),
+                // Never requested under the player's identifier: the skin of this head would then
+                // replace, on the player, the one the server gave.
+                request: Some((head_hash("e30="), "e30=")),
                 body: "minecraft:entity/player/wide/alex"
             })
         );
@@ -1943,7 +1950,8 @@ mod tests {
         let c = from_nbt(&obj(&[("player", obj(&[("id", list)]))])).unwrap();
         let seg = flatten(&c, &Lang::default());
         let Some(ObjectFont::Player { request, .. }) = object_font(seg[0].style.font.as_deref().unwrap()) else { panic!() };
-        assert_eq!(request, Some((id, "id:0102030405060708090a0b0c0d0e0f10")));
+        let spec = "id:0102030405060708090a0b0c0d0e0f10";
+        assert_eq!(request, Some((head_hash(spec), spec)));
     }
 
     #[test]

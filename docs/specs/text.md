@@ -364,7 +364,9 @@ shulker boxes, celestial bodies), sprite looked up in the sources of `atlases/<a
 absent: missing texture; unknown atlas: missing glyph (advance of that glyph). Whole image
 stretched over 8 × 8 (no nine-slice). Head: face (8, 8, 8 × 8) of the profile's skin, then
 hat (40, 8) on top if `hat`; default skin of the identifier (otherwise of the offline
-identifier of the name) while waiting for the profile's skin. Top at `y − 1`, shadow offset by 1, advance 8
+identifier of the name) while waiting for the profile's skin. That skin belongs to the property
+asked for, never to the player of that identifier: a head may carry any identifier and an unsigned
+skin. Top at `y − 1`, shadow offset by 1, advance 8
 (+1 if bold, a single draw).
 Head profile, read and rewritten like the game: bare username (16 UTF-16 units at most, characters
 33 to 126), or compound `name`, `id` (4 integers; a string is refused), `properties` (list
