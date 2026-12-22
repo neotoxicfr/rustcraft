@@ -53,11 +53,10 @@ impl Json {
         }
     }
 
+    /// Integer as the game reads it ([`int_of_number`]): `2.9` is 2, `4294967297` is 1.
     pub fn as_i32(&self) -> Option<i32> {
         match self {
-            Json::Num(n) => {
-                n.parse().ok().or_else(|| n.parse::<f64>().ok().filter(|v| v.fract() == 0.0).map(|v| v as i32))
-            }
+            Json::Num(n) => int_of_number(n),
             _ => None,
         }
     }
@@ -79,6 +78,31 @@ impl Json {
     pub fn is_num(&self) -> bool {
         matches!(self, Json::Num(_))
     }
+}
+
+/// Integer the game takes from the text of a JSON number: the fraction is dropped, then only the
+/// low 32 bits of the whole part are kept (no range check, no saturation). `None` for a number too
+/// long to write out, which the game refuses too.
+fn int_of_number(text: &str) -> Option<i32> {
+    const MAX_DIGITS: u64 = 10_000;
+    if let Ok(v) = text.parse::<i64>() {
+        return Some(v as i32);
+    }
+    let (mantissa, exponent) = match text.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().ok()?),
+        None => (text, 0),
+    };
+    let (negative, mantissa) = mantissa.strip_prefix('-').map_or((false, mantissa), |m| (true, m));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let scale = (fraction.len() as i64).saturating_sub(exponent);
+    if text.len() as u64 > MAX_DIGITS || scale.unsigned_abs() >= MAX_DIGITS {
+        return None;
+    }
+    // Digits left of the point once the exponent has moved it, zeros past the written ones.
+    let places = usize::try_from(whole.len() as i64 + exponent).unwrap_or(0);
+    let digits = whole.bytes().chain(fraction.bytes()).chain(std::iter::repeat(b'0')).take(places);
+    let low = digits.fold(0u32, |v, d| v.wrapping_mul(10).wrapping_add(u32::from(d.wrapping_sub(b'0'))));
+    Some(if negative { low.wrapping_neg() } else { low } as i32)
 }
 
 /// Members of a JSON object, sorted by key, one per key: a key written twice keeps its last value,
@@ -185,7 +209,7 @@ pub fn parse(text: &str) -> Result<Json, String> {
 
 /// [`parse`] with the chosen reader: compact (new) or allocating (old). Same tree and same errors.
 pub fn parse_mode(text: &str, compact: bool) -> Result<Json, String> {
-    let mut c = Cursor { text, i: 0 };
+    let mut c = Cursor { text, i: 0, depth: 0 };
     let v = if compact { CompactReader::new(&mut c).value()? } else { AllocatingReader { c: &mut c }.value()? };
     c.ws();
     if c.i != text.len() {
@@ -194,10 +218,16 @@ pub fn parse_mode(text: &str, compact: bool) -> Result<Json, String> {
     Ok(v)
 }
 
+/// Arrays and objects open at once at most, the limit of the game's reader: a deeper file is an
+/// error to report, never a stack overflow of the recursive readers.
+const MAX_NESTING: usize = 255;
+
 /// Reading position in the text, with what both readers share.
 struct Cursor<'a> {
     text: &'a str,
     i: usize,
+    /// Arrays and objects open at the cursor.
+    depth: usize,
 }
 
 impl<'a> Cursor<'a> {
@@ -229,6 +259,22 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    /// Steps over the bracket that opens an array or an object.
+    fn open(&mut self) -> Result<(), String> {
+        if self.depth == MAX_NESTING {
+            return self.err("arrays and objects nested too deep");
+        }
+        self.depth += 1;
+        self.i += 1;
+        Ok(())
+    }
+
+    /// Steps over the bracket that closes the innermost array or object.
+    fn close(&mut self) {
+        self.depth -= 1;
+        self.i += 1;
+    }
+
     /// `true`, `false` or `null` at the cursor.
     fn keyword(&mut self) -> Option<Json> {
         let rest = &self.text.as_bytes()[self.i..];
@@ -245,12 +291,67 @@ impl<'a> Cursor<'a> {
         Some(v)
     }
 
-    /// Text of the number at the cursor, as written. Its bytes are ASCII, so the slice always
-    /// falls on character boundaries.
-    fn number_text(&mut self) -> &'a str {
+    /// Steps over a run of digits and gives its length.
+    fn digits(&mut self) -> usize {
+        let n = self.run_length(|b| b.is_ascii_digit());
+        self.i += n;
+        n
+    }
+
+    /// Steps over the byte at the cursor if `keep` accepts it.
+    fn skip(&mut self, keep: impl Fn(u8) -> bool) -> bool {
+        let found = self.peek().is_some_and(keep);
+        self.i += usize::from(found);
+        found
+    }
+
+    /// Text of the number at the cursor, as written, once its form is checked: digits without a
+    /// useless leading zero, then a fraction and an exponent holding at least one digit each. Its
+    /// bytes are ASCII, so the slice always falls on character boundaries.
+    fn number_text(&mut self) -> Result<&'a str, String> {
         let start = self.i;
-        self.i += self.run_length(|b| matches!(b, b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'));
-        &self.text[start..self.i]
+        self.skip(|b| b == b'-');
+        let leading_zero = self.peek() == Some(b'0');
+        let whole = self.digits();
+        let mut valid = whole == 1 || whole > 1 && !leading_zero;
+        if self.skip(|b| b == b'.') {
+            valid &= self.digits() > 0;
+        }
+        if self.skip(|b| matches!(b, b'e' | b'E')) {
+            self.skip(|b| matches!(b, b'+' | b'-'));
+            valid &= self.digits() > 0;
+        }
+        if !valid {
+            self.i = start;
+            return self.err("malformed number");
+        }
+        Ok(&self.text[start..self.i])
+    }
+
+    /// The four hexadecimal digits of a `\u` escape: one UTF-16 unit.
+    fn utf16_unit(&mut self) -> Result<u32, String> {
+        let hex = self.text.as_bytes().get(self.i..self.i + 4).ok_or("truncated escape")?;
+        let mut unit = 0;
+        for &b in hex {
+            unit = unit << 4 | char::from(b).to_digit(16).ok_or("malformed unicode escape")?;
+        }
+        self.i += 4;
+        Ok(unit)
+    }
+
+    /// Character of a `\u` escape, its introducer already read: the two halves of a surrogate pair,
+    /// written as two escapes, give one character; a half alone gives U+FFFD.
+    fn unicode_escape(&mut self) -> Result<char, String> {
+        let mut code = self.utf16_unit()?;
+        if (0xD800..0xDC00).contains(&code) && self.text.as_bytes()[self.i..].starts_with(b"\\u") {
+            let second_escape = self.i;
+            self.i += 2;
+            match self.utf16_unit()? {
+                low @ 0xDC00..0xE000 => code = 0x1_0000 + ((code - 0xD800) << 10) + (low - 0xDC00),
+                _ => self.i = second_escape,
+            }
+        }
+        Ok(char::from_u32(code).unwrap_or(char::REPLACEMENT_CHARACTER))
     }
 
     /// String at the cursor (opening quote), escapes decoded byte by byte.
@@ -279,13 +380,8 @@ impl<'a> Cursor<'a> {
                         b'b' => out.push(8),
                         b'f' => out.push(12),
                         b'u' => {
-                            let hex = s.get(self.i..self.i + 4).ok_or("truncated escape")?;
-                            let code = u32::from_str_radix(std::str::from_utf8(hex).map_err(|e| e.to_string())?, 16)
-                                .map_err(|e| e.to_string())?;
-                            self.i += 4;
-                            let ch = char::from_u32(code).unwrap_or('\u{FFFD}');
-                            let mut buf = [0; 4];
-                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                            let ch = self.unicode_escape()?;
+                            out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
                         }
                         other => out.push(other),
                     }
@@ -326,16 +422,16 @@ impl<'c, 'a> CompactReader<'c, 'a> {
                 Some(v) => Ok(v),
                 None => self.c.err("value expected"),
             },
-            Some(c) if c == b'-' || c.is_ascii_digit() => Ok(Json::Num(SmolStr::new(self.c.number_text()))),
+            Some(c) if c == b'-' || c.is_ascii_digit() => Ok(Json::Num(SmolStr::new(self.c.number_text()?))),
             Some(_) => self.c.err("value expected"),
         }
     }
 
     fn array(&mut self) -> Result<Json, String> {
-        self.c.i += 1;
+        self.c.open()?;
         self.c.ws();
         if self.c.peek() == Some(b']') {
-            self.c.i += 1;
+            self.c.close();
             return Ok(Json::Arr(Vec::new()));
         }
         let first = self.items.len();
@@ -346,7 +442,7 @@ impl<'c, 'a> CompactReader<'c, 'a> {
             match self.c.peek() {
                 Some(b',') => self.c.i += 1,
                 Some(b']') => {
-                    self.c.i += 1;
+                    self.c.close();
                     return Ok(Json::Arr(self.items.drain(first..).collect()));
                 }
                 _ => return self.c.err("',' or ']' expected"),
@@ -355,10 +451,10 @@ impl<'c, 'a> CompactReader<'c, 'a> {
     }
 
     fn object(&mut self) -> Result<Json, String> {
-        self.c.i += 1;
+        self.c.open()?;
         self.c.ws();
         if self.c.peek() == Some(b'}') {
-            self.c.i += 1;
+            self.c.close();
             return Ok(Json::Obj(JsonObject::default()));
         }
         let first = self.members.len();
@@ -372,7 +468,7 @@ impl<'c, 'a> CompactReader<'c, 'a> {
             match self.c.peek() {
                 Some(b',') => self.c.i += 1,
                 Some(b'}') => {
-                    self.c.i += 1;
+                    self.c.close();
                     return Ok(Json::Obj(JsonObject::take_members(&mut self.members, first)));
                 }
                 _ => return self.c.err("',' or '}' expected"),
@@ -415,11 +511,11 @@ impl AllocatingReader<'_, '_> {
         match self.c.peek() {
             None => self.c.err("unexpected end"),
             Some(b'{') => {
-                self.c.i += 1;
+                self.c.open()?;
                 let mut m = BTreeMap::new();
                 self.c.ws();
                 if self.c.peek() == Some(b'}') {
-                    self.c.i += 1;
+                    self.c.close();
                     return Ok(Json::Obj(JsonObject::default()));
                 }
                 loop {
@@ -432,7 +528,7 @@ impl AllocatingReader<'_, '_> {
                     match self.c.peek() {
                         Some(b',') => self.c.i += 1,
                         Some(b'}') => {
-                            self.c.i += 1;
+                            self.c.close();
                             let members = m.into_iter().map(|(k, v)| (SmolStr::from(k), v)).collect();
                             return Ok(Json::Obj(JsonObject::from_sorted(members)));
                         }
@@ -441,11 +537,11 @@ impl AllocatingReader<'_, '_> {
                 }
             }
             Some(b'[') => {
-                self.c.i += 1;
+                self.c.open()?;
                 let mut a = Vec::new();
                 self.c.ws();
                 if self.c.peek() == Some(b']') {
-                    self.c.i += 1;
+                    self.c.close();
                     return Ok(Json::Arr(a));
                 }
                 loop {
@@ -454,7 +550,7 @@ impl AllocatingReader<'_, '_> {
                     match self.c.peek() {
                         Some(b',') => self.c.i += 1,
                         Some(b']') => {
-                            self.c.i += 1;
+                            self.c.close();
                             return Ok(Json::Arr(a));
                         }
                         _ => return self.c.err("',' or ']' expected"),
@@ -466,7 +562,9 @@ impl AllocatingReader<'_, '_> {
                 Some(v) => Ok(v),
                 None => self.c.err("value expected"),
             },
-            Some(c) if c == b'-' || c.is_ascii_digit() => Ok(Json::Num(SmolStr::from(self.c.number_text().to_owned()))),
+            Some(c) if c == b'-' || c.is_ascii_digit() => {
+                Ok(Json::Num(SmolStr::from(self.c.number_text()?.to_owned())))
+            }
             Some(_) => self.c.err("value expected"),
         }
     }
