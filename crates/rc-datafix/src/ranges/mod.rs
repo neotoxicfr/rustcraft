@@ -73,10 +73,8 @@
 //!   ```
 //!
 //!   The conversion fails, like the game's, when the value holds an identifier that has left the
-//!   map (a bed block entity after 4885), or does not read any more. `step.before().read_again`
-//!   reads with the map before the whole step. For most rules `step.read_again` is enough: a kind that
-//!   a later rule of the step changes (the block entities at 4885) is still in its old map there.
-//!   [`Step::reads`] tells whether a value reads whole, for the rules that demand it. Reading again
+//!   map (a bed block entity after 4885), or does not read any more. A kind that a later rule of
+//!   the step changes (the block entities at 4885) is still read in its old map. Reading again
 //!   where the game does not is a mistake too: it uncovers what the game leaves.
 //!
 //!   Entries are read again in the order they are in. It only matters for the `dimensions` of the
@@ -106,7 +104,8 @@
 //! - A list the map lists is always `Nbt::List`, never a number array; elsewhere it can be either,
 //!   and [`list_mut`] does not find an array. A rule of the game that goes through such a list
 //!   leaves a list, even when nothing in it changes (4888: an entity's `attributes: [I; 1, 2]`
-//!   becomes `[1, 2]`): call [`array_to_list`] on the field first.
+//!   becomes `[1, 2]`): call [`array_to_list`] on the field first, or [`made_a_list`] when the
+//!   game leaves a list whatever the field was. [`elements`] and [`longs`] only look.
 //! - An objective has its criterion as `CriteriaType: {type, id}` from 1451.6 on.
 //! - Words of packed bits: [`packed`]. JSON in texts: [`v1_21_2::json`]. Tables of the versions
 //!   before 1.13: [`crate::tables`].
@@ -124,6 +123,8 @@ pub(crate) mod v1_21_2;
 pub(crate) mod v1_21_5;
 pub(crate) mod v26_1;
 pub(crate) mod v26_3;
+
+use std::borrow::Cow;
 
 use rc_proto::nbt::Nbt;
 
@@ -230,6 +231,49 @@ pub(crate) fn rename(value: &mut Nbt, from: &str, to: &str) {
     }
 }
 
+// ---- Lists, which the game also reads in an array of numbers ----
+
+/// The elements of a list, or of a number array; none for anything else.
+pub(crate) fn elements(value: Option<&Nbt>) -> Cow<'_, [Nbt]> {
+    match value {
+        Some(Nbt::List(items)) => Cow::Borrowed(items),
+        Some(array @ (Nbt::ByteArray(_) | Nbt::IntArray(_) | Nbt::LongArray(_))) => {
+            Cow::Owned(into_elements(Some(array.clone())))
+        }
+        _ => Cow::Borrowed(&[]),
+    }
+}
+
+/// [`elements`] of a value taken out of the data.
+pub(crate) fn into_elements(value: Option<Nbt>) -> Vec<Nbt> {
+    let Some(mut list) = value else { return Vec::new() };
+    array_to_list(&mut list);
+    if let Nbt::List(items) = list { items } else { Vec::new() }
+}
+
+/// The numbers of an array, or of a list of nothing else; `None` for anything else.
+pub(crate) fn longs(value: &Nbt) -> Option<Cow<'_, [i64]>> {
+    let items = match value {
+        Nbt::LongArray(words) => return Some(Cow::Borrowed(words)),
+        Nbt::List(_) | Nbt::ByteArray(_) | Nbt::IntArray(_) => elements(Some(value)),
+        _ => return None,
+    };
+    items.iter().map(as_i64).collect::<Option<Vec<i64>>>().map(Cow::Owned)
+}
+
+/// The field `name` of `holder` as a list, for the rules that leave a list whatever they find: the
+/// numbers of an array, nothing for what is no list. `None` when there is no such field.
+pub(crate) fn made_a_list<'a>(holder: &'a mut Nbt, name: &str) -> Option<&'a mut Vec<Nbt>> {
+    let field = field_mut(holder, name)?;
+    array_to_list(field);
+    if !matches!(field, Nbt::List(_)) {
+        *field = Nbt::List(Vec::new());
+    }
+    list_mut(holder, name)
+}
+
+// ---- New values ----
+
 /// A compound of the given fields, in order.
 pub(crate) fn compound(fields: impl IntoIterator<Item = (&'static str, Nbt)>) -> Nbt {
     Nbt::Compound(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
@@ -308,6 +352,30 @@ pub(crate) fn text_or<'a>(value: &'a Nbt, name: &str, default: &'a str) -> &'a s
     value.get(name).and_then(Nbt::as_str).unwrap_or(default)
 }
 
+/// A text as the game reads an int: the decimal digits of every script are digits.
+pub(crate) fn parse_int(text: &str) -> Option<i32> {
+    let ascii = |c: char| {
+        let digit = DIGIT_ZEROS.iter().map(|&zero| u32::from(c).wrapping_sub(zero)).find(|&digit| digit < 10);
+        digit.and_then(|digit| char::from_digit(digit, 10)).unwrap_or(c)
+    };
+    text.chars().map(ascii).collect::<String>().parse().ok()
+}
+
+/// The digit zero of each script, which the nine others follow. To the game, a character of two
+/// UTF-16 units is no digit: those are left out.
+const DIGIT_ZEROS: [u32; 36] = [
+    0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0DE6, 0x0E50,
+    0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50,
+    0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+];
+
+/// The sixteen colors, by their number.
+#[rustfmt::skip]
+pub(crate) const COLORS: &[&str] = &[
+    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple",
+    "blue", "brown", "green", "red", "black",
+];
+
 /// The `translate` key of a text that is only `{translate: ...}`.
 pub(crate) fn plain_translation_key(text: &Nbt) -> Option<&str> {
     match text {
@@ -369,6 +437,36 @@ pub(crate) fn rename_keys(value: &mut Nbt, table: Renames) -> Fixed {
     if new_keys.into_iter().any(taken_twice) { Err("two keys with the same new name") } else { Ok(()) }
 }
 
+/// Renames the advancements of a player's file, one written without its namespace too. Fails when
+/// one is there twice, under both names or written in two ways.
+pub(crate) fn rename_advancements(file: &mut Nbt, table: Renames) -> Fixed {
+    if let Nbt::Compound(entries) = file {
+        // `rename_keys` compares the keys as they are written.
+        for (key, _) in entries.iter_mut().filter(|(key, _)| renamed(key, table).is_some()) {
+            *key = namespaced_id(key).into_owned();
+        }
+    }
+    rename_keys(file, table)
+}
+
+// ---- The features of a world ----
+
+/// Moves the feature flags `flags` of a world from its enabled features to its removed ones, once
+/// per entry: they are no longer experimental. Removed features that are no list are only replaced
+/// when there is one to add.
+pub(crate) fn remove_feature_flags(level: &mut Nbt, flags: &[&str]) {
+    let mut removed = into_elements(level.get("removed_features").cloned());
+    if let Some(enabled) = field_mut(level, "enabled_features") {
+        array_to_list(enabled);
+        if let Nbt::List(enabled) = enabled {
+            removed.extend(enabled.extract_if(.., |flag| flag.as_str().is_some_and(|flag| flags.contains(&flag))));
+        }
+    }
+    if !removed.is_empty() {
+        set(level, "removed_features", Nbt::List(removed));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +512,39 @@ mod tests {
         let mut both = compound([("minecraft:b", one()), ("minecraft:a", one())]);
         assert!(rename_keys(&mut both, TABLE).is_err());
         assert_eq!(rename_keys(&mut Nbt::Int(1), TABLE), Ok(()));
+    }
+
+    #[test]
+    fn arrays_of_numbers_read_as_lists() {
+        let array = Nbt::ByteArray(vec![1, 255]);
+        let list = Nbt::List(vec![Nbt::Byte(1), Nbt::Byte(-1)]);
+        for value in [&array, &list] {
+            assert_eq!(elements(Some(value)).to_vec(), vec![Nbt::Byte(1), Nbt::Byte(-1)]);
+            assert_eq!(longs(value).map(Cow::into_owned), Some(vec![1, -1]));
+        }
+        assert_eq!((elements(None).len(), elements(Some(&text("x"))).len()), (0, 0));
+        assert_eq!((longs(&text("x")), longs(&Nbt::List(vec![text("1")]))), (None, None));
+        let mut node = compound([("array", array), ("text", text("x"))]);
+        assert_eq!(made_a_list(&mut node, "array").map(|items| items.len()), Some(2));
+        assert_eq!(made_a_list(&mut node, "text").map(|items| items.len()), Some(0));
+        assert_eq!(made_a_list(&mut node, "none"), None);
+        assert_eq!(node, compound([("array", list), ("text", Nbt::List(Vec::new()))]));
+    }
+
+    #[test]
+    fn ints_are_written_with_the_digits_of_any_script() {
+        assert_eq!(["12", "-3", "+4", "\u{661}\u{662}"].map(parse_int), [Some(12), Some(-3), Some(4), Some(12)]);
+        assert_eq!(["", " 1", "1.0", "2147483648", "\u{1D7CF}"].map(parse_int), [None; 5]);
+    }
+
+    #[test]
+    fn advancements_are_renamed_without_their_namespace_too() {
+        let one = || Nbt::Int(1);
+        let mut file = compound([("a", one()), ("c-", one())]);
+        assert_eq!(rename_advancements(&mut file, TABLE), Ok(()));
+        assert_eq!(file, compound([("minecraft:b", one()), ("c-", one())]));
+        let mut twice = compound([("a", one()), ("minecraft:a", one())]);
+        assert!(rename_advancements(&mut twice, TABLE).is_err());
     }
 
     #[test]

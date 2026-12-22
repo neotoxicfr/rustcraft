@@ -154,13 +154,13 @@ fn full_structure_names(chunk: &mut Nbt, _: &Step<'_>) {
     }
     if let Some(references) = field_mut(&mut structures, "References") {
         for (old_name, list) in take_entries(references) {
-            let chunks = longs(&list);
+            let chunks = longs(&list).unwrap_or_default().into_owned();
             if chunks.is_empty() {
                 continue;
             }
             if let Some(name) = structure_name(&old_name, chunk) {
-                let joined = references.get(name).map(|first| Nbt::LongArray([longs(first), chunks].concat()));
-                set(references, name, joined.unwrap_or(list));
+                let first = references.get(name).map(|first| longs(first).unwrap_or_default().into_owned());
+                set(references, name, first.map_or(list, |first| Nbt::LongArray([first, chunks].concat())));
             }
         }
     }
@@ -175,22 +175,14 @@ fn take_entries(value: &mut Nbt) -> Vec<(String, Nbt)> {
     entries
 }
 
-/// A list or an array of numbers, as longs; nothing when it is anything else.
-fn longs(value: &Nbt) -> Vec<i64> {
-    let mut list = value.clone();
-    array_to_list(&mut list);
-    let Nbt::List(items) = list else { return Vec::new() };
-    items.iter().map(as_i64).collect::<Option<Vec<i64>>>().unwrap_or_default()
-}
-
 /// The new name of a structure in `chunk`: of the names its biomes give, the one with the most
 /// entries in the palettes of the sections, the first one met when several have as many.
 fn structure_name(old: &str, chunk: &Nbt) -> Option<&'static str> {
     let old = old.to_lowercase();
     let &(_, name, by_biome) = STRUCTURES.iter().find(|(key, ..)| *key == old)?;
     let mut counts: Vec<(&'static str, u32)> = Vec::new();
-    for section in elements(chunk.get("sections")) {
-        for biome in elements(section.get("biomes").and_then(|biomes| biomes.get("palette"))) {
+    for section in elements(chunk.get("sections")).iter() {
+        for biome in elements(section.get("biomes").and_then(|biomes| biomes.get("palette"))).iter() {
             let Some(biome) = biome.as_str().and_then(|biome| biome.strip_prefix("minecraft:")) else { continue };
             let Some(&(name, _)) = by_biome.iter().find(|(_, biomes)| biomes.contains(&biome)) else { continue };
             match counts.iter_mut().find(|(counted, _)| *counted == name) {
@@ -201,11 +193,6 @@ fn structure_name(old: &str, chunk: &Nbt) -> Option<&'static str> {
     }
     let most = counts.into_iter().reduce(|best, next| if next.1 > best.1 { next } else { best });
     Some(most.map_or(name, |(name, _)| name))
-}
-
-/// The elements of a list; none when there is none.
-fn elements(list: Option<&Nbt>) -> &[Nbt] {
-    if let Some(Nbt::List(items)) = list { items } else { &[] }
 }
 
 // ---- Light, blending, steps of a chunk ----

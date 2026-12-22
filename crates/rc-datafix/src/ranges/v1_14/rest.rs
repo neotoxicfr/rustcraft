@@ -3,6 +3,7 @@
 //! Not here: 2556, on the official client's options, which nothing imports; 2502, 2519 and 2522,
 //! which only add identifiers to the map.
 
+use crate::ranges::v1_13::rest::rename_illager_banner;
 use crate::ranges::v1_14::uuids::from_longs;
 use crate::ranges::*;
 
@@ -47,17 +48,6 @@ fn is(entity: &Nbt, id: &str) -> bool {
     text_or(entity, "id", "") == id
 }
 
-/// The field `name` of `holder` as a list, for the rules that leave a list whatever they find: the
-/// numbers of an array, nothing for what is no list. `None` when there is no such field.
-fn made_a_list<'a>(holder: &'a mut Nbt, name: &str) -> Option<&'a mut Vec<Nbt>> {
-    let field = field_mut(holder, name)?;
-    array_to_list(field);
-    if !matches!(field, Nbt::List(_)) {
-        *field = Nbt::List(Vec::new());
-    }
-    list_mut(holder, name)
-}
-
 // ---- Names ----
 
 const SUGAR_RECIPE: Renames = &[("minecraft:sugar", "minecraft:sugar_from_sugar_cane")];
@@ -81,27 +71,12 @@ const SOUL_FIRE_BLOCKS: Renames = &[
     ("minecraft:soul_fire_lantern", "minecraft:soul_lantern"),
 ];
 
-/// Renames a player's advancements, those written without their namespace too, which
-/// [`rename_keys`] alone leaves. Fails when one is there under both names.
-pub(crate) fn rename_advancements(file: &mut Nbt, table: Renames) -> Fixed {
-    if let Nbt::Compound(entries) = file {
-        for (name, _) in entries.iter_mut().filter(|(name, _)| renamed(name, table).is_some()) {
-            *name = namespaced_id(name).into_owned();
-        }
-    }
-    rename_keys(file, table)
-}
-
 /// 1953: the banner of the illagers, placed, has another name. Its item: 1948.
 fn rename_ominous_banner(banner: &mut Nbt, _: &Step<'_>) {
     if is(banner, "minecraft:banner")
-        && let Some(Nbt::String(name)) = field_mut(banner, "CustomName")
+        && let Some(name) = field_mut(banner, "CustomName")
     {
-        // In the JSON text, without reading it: one with a space after the colon stays.
-        *name = name.replace(
-            r#""translate":"block.minecraft.illager_banner""#,
-            r#""translate":"block.minecraft.ominous_banner""#,
-        );
+        rename_illager_banner(name);
     }
 }
 

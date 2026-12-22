@@ -26,7 +26,7 @@ pub(crate) const RULES: &[Rule] = &[
     rule(3438, 0, Kind::BlockEntity, rename_brushable_block_fields).nth(1),
     rule(3438, 0, Kind::ItemName, |name, _| rename_id(name, FIRST_POTTERY_SHARDS)).nth(2),
     rule(3440, 0, Kind::MultiNoiseParameterList, |name, _| rename_id(name, EXPERIMENTAL_OVERWORLD)),
-    rule(3440, 0, Kind::LevelSummary, end_the_1_20_experiment).nth(1),
+    rule(3440, 0, Kind::LevelSummary, |level, _| remove_feature_flags(level, &["minecraft:update_1_20"])).nth(1),
     rule(3447, 0, Kind::ItemName, shard_to_sherd),
     rule(3448, 0, Kind::BlockEntity, pot_shards_to_sherds).layouts(&[Kind::BlockEntity]),
 ];
@@ -314,28 +314,6 @@ fn drop_places_of_the_jobless(poi: &mut Nbt, _: &Step<'_>) {
 
 /// 3440: the biomes of the experiment of 1.20 are the ones of every world.
 const EXPERIMENTAL_OVERWORLD: Renames = &[("minecraft:overworld_update_1_20", "minecraft:overworld")];
-
-/// 3440: the experiment of 1.20 is over: it goes from the features a world has turned on to the
-/// ones it had once.
-fn end_the_1_20_experiment(level: &mut Nbt, _: &Step<'_>) {
-    const EXPERIMENT: &str = "minecraft:update_1_20";
-    let mut taken = 0;
-    if let Some(enabled) = field_mut(level, "enabled_features") {
-        array_to_list(enabled);
-        if let Nbt::List(enabled) = enabled {
-            let before = enabled.len();
-            enabled.retain(|feature| feature.as_str() != Some(EXPERIMENT));
-            taken = before - enabled.len();
-        }
-    }
-    let mut removed = level.get("removed_features").cloned().unwrap_or(Nbt::List(Vec::new()));
-    array_to_list(&mut removed);
-    let mut removed = if let Nbt::List(removed) = removed { removed } else { Vec::new() };
-    removed.resize(removed.len() + taken, text(EXPERIMENT));
-    if !removed.is_empty() {
-        set(level, "removed_features", Nbt::List(removed));
-    }
-}
 
 #[cfg(test)]
 mod tests {

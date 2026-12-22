@@ -60,7 +60,7 @@ fn name_trapped_chests(chunk: &mut Nbt, _: &Step<'_>) -> Fixed {
                 continue;
             }
             let bits = bits_for(palette.len(), 4);
-            let words = section.get("BlockStates").map(longs).unwrap_or_default();
+            let words = section.get("BlockStates").and_then(longs).unwrap_or_default();
             if words.len() != 64 * bits as usize {
                 return Err("block data of the wrong length");
             }
@@ -95,14 +95,6 @@ fn name_trapped_chests(chunk: &mut Nbt, _: &Step<'_>) -> Fixed {
         set(block_entity, "id", text("minecraft:trapped_chest"));
     }
     Ok(())
-}
-
-/// A list or an array of numbers, as longs; nothing when it is anything else.
-fn longs(value: &Nbt) -> Vec<i64> {
-    let mut list = value.clone();
-    array_to_list(&mut list);
-    let Nbt::List(items) = list else { return Vec::new() };
-    items.iter().map(as_i64).collect::<Option<Vec<i64>>>().unwrap_or_default()
 }
 
 // ---- Items and blocks ----

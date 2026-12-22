@@ -54,19 +54,14 @@ fn carried_block_entity(stack: &Nbt) -> Option<&Nbt> {
     stack.get("tag")?.get("BlockEntityTag")
 }
 
-/// The elements of a list or of an array, which the game reads as one; `None` for anything else.
-fn elements(value: &Nbt) -> Option<Vec<Nbt>> {
-    let mut list = value.clone();
-    array_to_list(&mut list);
-    if let Nbt::List(items) = list { Some(items) } else { None }
-}
-
 // ---- Entities ----
 
 /// 100, first pass: the five chances to drop what is worn, the hand's first, in two lists. One
 /// already there is kept.
 fn split_drop_chances(entity: &mut Nbt, _: &Step<'_>) {
-    let Some(chances) = remove(entity, "DropChances").as_ref().and_then(elements) else { return };
+    let Some(mut chances) = remove(entity, "DropChances") else { return };
+    array_to_list(&mut chances);
+    let Nbt::List(chances) = chances else { return };
     let chance = |slot: usize| Nbt::Float(chances.get(slot).and_then(as_f32).unwrap_or(0.0));
     let hands = Nbt::List(vec![chance(0), Nbt::Float(0.0)]);
     let armor = Nbt::List([1, 2, 3, 4].map(chance).into());
@@ -170,8 +165,11 @@ fn turn_hanging_entities(entity: &mut Nbt, _: &Step<'_>) -> Fixed {
 /// 113: chances to drop that are all zero, the default, go.
 fn remove_zero_drop_chances(entity: &mut Nbt, _: &Step<'_>) {
     for (name, slots) in [("HandDropChances", 2), ("ArmorDropChances", 4)] {
-        let chances = entity.get(name).and_then(elements).unwrap_or_default();
-        if chances.len() == slots && chances.iter().all(|chance| as_f32(chance) == Some(0.0)) {
+        let all_zero = {
+            let chances = elements(entity.get(name));
+            chances.len() == slots && chances.iter().all(|chance| as_f32(chance) == Some(0.0))
+        };
+        if all_zero {
             remove(entity, name);
         }
     }
@@ -210,7 +208,7 @@ fn number_zombie_villagers(entity: &mut Nbt, _: &Step<'_>) {
 /// A number from 0 to 5 given by what is the entity's own, its identifier and its place, so that a
 /// file converted twice gives the same villagers. The game draws one each time.
 fn drawn_profession(entity: &Nbt) -> i32 {
-    let place = entity.get("Pos").and_then(elements).unwrap_or_default();
+    let place = elements(entity.get("Pos"));
     let own = std::iter::once(long_or(entity, "UUIDLeast", 0) as u64);
     let own = own.chain(place.iter().filter_map(as_f64).map(f64::to_bits));
     let mixed = own.fold(1_u64, |mixed, bits| (mixed ^ bits).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(32));
@@ -506,7 +504,7 @@ fn low_block_numbers(section: &Nbt) -> Vec<u8> {
     match section.get("Blocks") {
         Some(Nbt::ByteArray(blocks)) => blocks.clone(),
         Some(blocks) => {
-            let numbers = elements(blocks).unwrap_or_default();
+            let numbers = elements(Some(blocks));
             let low_bytes: Option<Vec<u8>> = numbers.iter().map(|number| Some(as_i32(number)? as u8)).collect();
             low_bytes.unwrap_or_default()
         }

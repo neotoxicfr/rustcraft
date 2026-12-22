@@ -8,20 +8,12 @@ pub(crate) const RULES: &[Rule] = &[
     rule(2202, 0, Kind::Chunk, biomes_in_three_dimensions),
     rule(2211, 0, Kind::StructureFeature, at_least_one_reference),
     rule(2503, 0, Kind::BlockState, wall_heights),
-    fallible_rule(2503, 0, Kind::Advancements, rename_composter_advancement).nth(1),
+    fallible_rule(2503, 0, Kind::Advancements, |file, _| rename_advancements(file, COMPOSTER_ADVANCEMENT)).nth(1),
     rule(2518, 0, Kind::BlockEntity, jigsaw_names),
     rule(2518, 0, Kind::BlockState, jigsaw_orientation).nth(1),
     rule(2527, 0, Kind::Chunk, align_packed_values),
     rule(2531, 0, Kind::BlockState, redstone_wire_shape),
 ];
-
-/// The numbers of an array, or of a list of nothing else; `None` for anything else.
-fn numbers<T>(value: &Nbt, read: fn(&Nbt) -> Option<T>) -> Option<Vec<T>> {
-    let mut list = value.clone();
-    array_to_list(&mut list);
-    let Nbt::List(items) = list else { return None };
-    items.iter().map(read).collect()
-}
 
 // ---- Chunks ----
 
@@ -36,7 +28,8 @@ fn light_to_compute_again(chunk: &mut Nbt, _: &Step<'_>) {
 /// height: the biome of one column among the cube's sixteen.
 fn biomes_in_three_dimensions(chunk: &mut Nbt, _: &Step<'_>) {
     let Some(biomes) = field_mut(chunk, "Level").and_then(|level| field_mut(level, "Biomes")) else { return };
-    let Some(columns) = numbers(biomes, as_i32).filter(|columns| columns.len() == 256) else { return };
+    let columns: Option<Vec<i32>> = elements(Some(&*biomes)).iter().map(as_i32).collect();
+    let Some(columns) = columns.filter(|columns| columns.len() == 256) else { return };
     let layer: Vec<i32> = (0..16usize).map(|cell| columns[(cell / 4 * 4 + 2) * 16 + cell % 4 * 4 + 2]).collect();
     *biomes = Nbt::IntArray(layer.repeat(64));
 }
@@ -69,8 +62,10 @@ fn align_packed_values(chunk: &mut Nbt, _: &Step<'_>) {
 
 /// Packs `count` values again. What holds no numbers becomes an empty array.
 fn align(words: &mut Nbt, bits: u32, count: usize) {
-    let old = numbers(words, as_i64).unwrap_or_default();
-    let values = if old.is_empty() { Vec::new() } else { unpack_straddling(&old, bits, count) };
+    let values = match longs(words) {
+        Some(old) if !old.is_empty() => unpack_straddling(&old, bits, count),
+        _ => Vec::new(),
+    };
     *words = Nbt::LongArray(pack_aligned(&values, bits));
 }
 
@@ -165,17 +160,6 @@ fn jigsaw_names(block_entity: &mut Nbt, _: &Step<'_>) {
     set(block_entity, "pool", text(pool));
 }
 
+/// 2503: the advancement of the composter's recipe changes folder.
 const COMPOSTER_ADVANCEMENT: Renames =
     &[("minecraft:recipes/misc/composter", "minecraft:recipes/decorations/composter")];
-
-/// 2503: the advancement of the composter's recipe changes folder. Fails when it is there under
-/// both names.
-fn rename_composter_advancement(file: &mut Nbt, _: &Step<'_>) -> Fixed {
-    if let Nbt::Compound(entries) = file {
-        // The game also renames one written without its namespace, which `rename_keys` leaves.
-        for (name, _) in entries.iter_mut().filter(|(name, _)| renamed(name, COMPOSTER_ADVANCEMENT).is_some()) {
-            *name = namespaced_id(name).into_owned();
-        }
-    }
-    rename_keys(file, COMPOSTER_ADVANCEMENT)
-}

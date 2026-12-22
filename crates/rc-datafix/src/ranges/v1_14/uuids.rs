@@ -79,12 +79,7 @@ fn convert_in_place(value: &mut Nbt) {
 /// Applies `fix` to the elements of the list `name` of `holder`. Like the game, leaves an empty
 /// list where there is something else than a list.
 fn convert_list(holder: &mut Nbt, name: &str, fix: fn(&mut Nbt)) {
-    let Some(list) = field_mut(holder, name) else { return };
-    array_to_list(list);
-    match list {
-        Nbt::List(items) => items.iter_mut().for_each(fix),
-        other => *other = Nbt::List(Vec::new()),
-    }
+    made_a_list(holder, name).into_iter().flatten().for_each(fix);
 }
 
 // ---- 2514: entities ----

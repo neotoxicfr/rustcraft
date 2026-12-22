@@ -8,7 +8,7 @@ use crate::ranges::*;
 
 pub(crate) const RULES: &[Rule] = &[
     fallible_rule(3938, 0, Kind::Entity, read_arrow_weapon).layouts(&[Kind::Entity]),
-    rule(3939, 0, Kind::LevelSummary, |level, _| remove_feature_flag(level, "minecraft:update_1_21")),
+    rule(3939, 0, Kind::LevelSummary, |level, _| remove_feature_flags(level, &["minecraft:update_1_21"])),
     rule(3945, 0, Kind::ItemStack, identify_item_modifiers),
     rule(3945, 0, Kind::Entity, identify_attribute_modifiers),
     rule(3945, 0, Kind::Player, identify_attribute_modifiers),
@@ -22,7 +22,7 @@ pub(crate) const RULES: &[Rule] = &[
     rule(4061, 0, Kind::BlockEntity, name_trial_spawner_configs),
     rule(4064, 0, Kind::DataComponents, fire_resistance_to_damage_type),
     rule(4067, 0, Kind::Entity, split_boats_by_wood).layouts(&[Kind::Entity]),
-    rule(4067, 0, Kind::LevelSummary, |level, _| remove_feature_flag(level, "minecraft:bundle")).nth(1),
+    rule(4067, 0, Kind::LevelSummary, |level, _| remove_feature_flags(level, &["minecraft:bundle"])).nth(1),
     rule(4068, 0, Kind::DataComponents, |components, _| {
         lock_to_predicate(components, "minecraft:lock", "minecraft:lock")
     }),
@@ -31,34 +31,6 @@ pub(crate) const RULES: &[Rule] = &[
 
 fn id(value: &Nbt) -> Option<&str> {
     value.get("id").and_then(Nbt::as_str)
-}
-
-/// The elements of a list, or of a number array, which the game reads as one; none of anything else.
-fn elements(list: Option<Nbt>) -> Vec<Nbt> {
-    let Some(mut list) = list else { return Vec::new() };
-    array_to_list(&mut list);
-    if let Nbt::List(elements) = list { elements } else { Vec::new() }
-}
-
-// ---- Experimental flags ----
-
-/// 3939 and 4067: a feature that is no longer experimental moves from the enabled flags to the
-/// removed ones, once per time it was there.
-fn remove_feature_flag(level: &mut Nbt, flag: &str) {
-    let mut taken = 0;
-    if let Some(enabled) = field_mut(level, "enabled_features") {
-        array_to_list(enabled);
-        if let Nbt::List(enabled) = enabled {
-            let before = enabled.len();
-            enabled.retain(|feature| feature.as_str() != Some(flag));
-            taken = before - enabled.len();
-        }
-    }
-    let mut removed = elements(level.get("removed_features").cloned());
-    removed.extend((0..taken).map(|_| text(flag)));
-    if !removed.is_empty() {
-        set(level, "removed_features", Nbt::List(removed));
-    }
 }
 
 // ---- Entities ----
@@ -214,7 +186,7 @@ fn identify_modifiers(modifiers: &mut Nbt) {
     let Nbt::List(modifiers) = modifiers else { return };
     let mut identified: Vec<(String, Nbt)> = Vec::with_capacity(modifiers.len());
     for mut modifier in std::mem::take(modifiers) {
-        let uuid = uuid(elements(remove(&mut modifier, "uuid")));
+        let uuid = uuid(into_elements(remove(&mut modifier, "uuid")));
         let name = remove(&mut modifier, "name");
         let by_uuid = MODIFIER_UUIDS.iter().find(|(known, _)| Some(*known) == uuid).map(|&(_, id)| id);
         let name = name.as_ref().and_then(Nbt::as_str);
@@ -454,7 +426,7 @@ fn split_food(components: &mut Nbt, _: &Step<'_>) {
             ("probability", Nbt::Float(float_or(effect, "probability", 1.0))),
         ])
     };
-    let effects = elements(remove(&mut food, "effects")).iter().map(effect).collect();
+    let effects = into_elements(remove(&mut food, "effects")).iter().map(effect).collect();
     if let Some(remainder) = remove(&mut food, "using_converts_to") {
         set(components, "minecraft:use_remainder", remainder);
     }

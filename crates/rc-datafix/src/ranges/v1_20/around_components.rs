@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use rc_proto::nbt::MAX_DEPTH;
 
-use crate::ranges::v1_20::item_components::{DYES, name_of, owner_to_profile};
+use crate::ranges::v1_20::item_components::{name_of, owner_to_profile};
 use crate::ranges::v1_21_2::json::Json;
 use crate::ranges::*;
 
@@ -108,7 +108,7 @@ fn banner_patterns(banner: &mut Nbt, _: &Step<'_>) {
             }
             set(layer, "pattern", pattern);
         }
-        let color = name_of(DYES, int_or(layer, "Color", 0));
+        let color = name_of(COLORS, int_or(layer, "Color", 0));
         remove(layer, "Color");
         set(layer, "color", text(color));
     }

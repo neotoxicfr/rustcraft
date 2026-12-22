@@ -287,13 +287,7 @@ fn rename_heightmaps(chunk: &mut Nbt, _: &Step<'_>) {
 /// 1492: the templates of the pieces of some structures. The pieces always end up as a list.
 fn rename_piece_templates(start: &mut Nbt, _: &Step<'_>) {
     let structure = text_or(start, "id", "").to_owned();
-    if let Some(pieces) = field_mut(start, "Children") {
-        array_to_list(pieces);
-        if !matches!(pieces, Nbt::List(_)) {
-            *pieces = Nbt::List(Vec::new());
-        }
-    }
-    for piece in list_mut(start, "Children").into_iter().flatten() {
+    for piece in made_a_list(start, "Children").into_iter().flatten() {
         if let Some(new) = piece_template(&structure, text_or(piece, "id", ""), text_or(piece, "Template", "")) {
             set(piece, "Template", text(new));
         }

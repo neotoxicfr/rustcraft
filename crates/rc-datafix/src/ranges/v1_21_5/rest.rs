@@ -2,6 +2,7 @@
 //! imports the official client's options.
 
 use crate::map::{self, Node, Schema};
+use crate::ranges::v1_18::chunks::drop_light;
 use crate::ranges::*;
 
 pub(crate) const RULES: &[Rule] = &[
@@ -10,7 +11,7 @@ pub(crate) const RULES: &[Rule] = &[
     rule(4424, 0, Kind::Player, |player, _| icon_replaces_its_holder(player, Kind::Player)).nth(1),
     rule(4424, 0, Kind::Entity, |entity, _| icon_replaces_its_holder(entity, Kind::EntityTree)).nth(2),
     rule(4535, 0, Kind::Entity, weather_state_to_text),
-    rule(4537, 0, Kind::Chunk, drop_saved_light),
+    rule(4537, 0, Kind::Chunk, drop_light),
     rule(4541, 0, Kind::BlockName, |name, _| rename_id(name, CHAIN)),
     rule(4541, 0, Kind::BlockState, |state, _| rename_id_in(state, "Name", CHAIN)),
     rule(4541, 0, Kind::FlatBlockState, |state, _| rename_flat_state(state, CHAIN)),
@@ -20,7 +21,7 @@ pub(crate) const RULES: &[Rule] = &[
     rule(4763, 0, Kind::DebugProfile, rename_looking_at_entries),
     rule(4763, 0, Kind::Entity, villager_data_is_final).nth(1),
     rule(4769, 0, Kind::Recipe, |name, _| rename_id(name, STONECUTTER_RECIPES)),
-    fallible_rule(4769, 0, Kind::Advancements, rename_stonecutter_advancements).nth(1),
+    fallible_rule(4769, 0, Kind::Advancements, |file, _| rename_advancements(file, STONECUTTER_ADVANCEMENTS)).nth(1),
 ];
 
 // ---- Entities and players ----
@@ -100,32 +101,6 @@ fn villager_data_is_final(villager: &mut Nbt, _: &Step<'_>) {
 
 // ---- World, chunks, blocks, items ----
 
-/// Moves the feature flags `flags` of a world from its enabled features to its removed ones, once
-/// per entry. Removed features that are no list are only replaced when there is one to add.
-pub(crate) fn remove_feature_flags(level: &mut Nbt, flags: &[&str]) {
-    let mut removed = level.get("removed_features").cloned().unwrap_or(Nbt::List(Vec::new()));
-    array_to_list(&mut removed);
-    let mut removed = if let Nbt::List(removed) = removed { removed } else { Vec::new() };
-    if let Some(enabled) = field_mut(level, "enabled_features") {
-        array_to_list(enabled);
-        if let Nbt::List(enabled) = enabled {
-            removed.extend(enabled.extract_if(.., |flag| flag.as_str().is_some_and(|flag| flags.contains(&flag))));
-        }
-    }
-    if !removed.is_empty() {
-        set(level, "removed_features", Nbt::List(removed));
-    }
-}
-
-/// 4537: the saved light goes, to be computed again.
-fn drop_saved_light(chunk: &mut Nbt, _: &Step<'_>) {
-    remove(chunk, "isLightOn");
-    for section in list_mut(chunk, "sections").into_iter().flatten() {
-        remove(section, "BlockLight");
-        remove(section, "SkyLight");
-    }
-}
-
 /// 4541: the block and the item.
 const CHAIN: Renames = &[("minecraft:chain", "minecraft:iron_chain")];
 
@@ -198,14 +173,3 @@ const STONECUTTER_ADVANCEMENTS: Renames = &[
     ("minecraft:recipes/building_blocks/quartz_slab_from_stonecutting", "minecraft:recipes/building_blocks/quartz_slab_from_quartz_block_stonecutting"),
     ("minecraft:recipes/decorations/stone_brick_walls_from_stone_stonecutting", "minecraft:recipes/decorations/stone_brick_wall_from_stone_stonecutting"),
 ];
-
-/// 4769: a player's advancements take the names of those recipes. Fails when one is there under both.
-fn rename_stonecutter_advancements(file: &mut Nbt, _: &Step<'_>) -> Fixed {
-    if let Nbt::Compound(entries) = file {
-        // The game also renames one written without its namespace, which `rename_keys` leaves.
-        for (name, _) in entries.iter_mut().filter(|(name, _)| renamed(name, STONECUTTER_ADVANCEMENTS).is_some()) {
-            *name = namespaced_id(name).into_owned();
-        }
-    }
-    rename_keys(file, STONECUTTER_ADVANCEMENTS)
-}

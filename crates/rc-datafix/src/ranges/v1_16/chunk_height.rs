@@ -17,31 +17,6 @@ pub(crate) const RULES: &[Rule] = &[
 
 const AIR: &str = "minecraft:air";
 
-// ---- Lists and numbers ----
-
-/// The elements of a list, or of a number array; none for anything else.
-fn elements(value: Option<&Nbt>) -> Cow<'_, [Nbt]> {
-    match value {
-        Some(Nbt::List(items)) => Cow::Borrowed(items),
-        Some(array @ (Nbt::ByteArray(_) | Nbt::IntArray(_) | Nbt::LongArray(_))) => {
-            let mut list = array.clone();
-            array_to_list(&mut list);
-            if let Nbt::List(items) = list { Cow::Owned(items) } else { Cow::Owned(Vec::new()) }
-        }
-        _ => Cow::Owned(Vec::new()),
-    }
-}
-
-/// The numbers of an array, or of a list of nothing else; `None` for anything else.
-fn longs(value: &Nbt) -> Option<Cow<'_, [i64]>> {
-    let items = match value {
-        Nbt::LongArray(words) => return Some(Cow::Borrowed(words)),
-        Nbt::List(_) | Nbt::ByteArray(_) | Nbt::IntArray(_) => elements(Some(value)),
-        _ => return None,
-    };
-    items.iter().map(as_i64).collect::<Option<Vec<i64>>>().map(Cow::Owned)
-}
-
 // ---- 2832: the height ----
 
 /// 2832: the overworld gets 4 sections under its lowest one and 4 above its highest, and what is
@@ -396,7 +371,7 @@ const BARE_GROUND: &[&str] = &[
 ];
 
 /// The number each biome had in the files, in order. Any other number is `plains`.
-const BIOME_NUMBERS: &[(u8, &str)] = &[
+pub(crate) const BIOME_NUMBERS: &[(u8, &str)] = &[
     (0, "ocean"),
     (1, "plains"),
     (2, "desert"),

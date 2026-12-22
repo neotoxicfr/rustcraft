@@ -183,15 +183,3 @@ const ADVANCEMENTS_OF_1_18: Renames = &[
     ("minecraft:adventure/caves_and_cliff", "minecraft:adventure/fall_from_world_height"),
     ("minecraft:adventure/ride_strider_in_overworld_lava", "minecraft:nether/ride_strider_in_overworld_lava"),
 ];
-
-/// Renames the advancements of a player's file, one written without its namespace too. Fails when
-/// one is there twice, under both names or written in two ways.
-pub(crate) fn rename_advancements(file: &mut Nbt, table: Renames) -> Fixed {
-    if let Nbt::Compound(entries) = file {
-        // `rename_keys` compares the keys as they are written.
-        for (key, _) in entries.iter_mut().filter(|(key, _)| renamed(key, table).is_some()) {
-            *key = namespaced_id(key).into_owned();
-        }
-    }
-    rename_keys(file, table)
-}

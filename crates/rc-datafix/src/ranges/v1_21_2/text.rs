@@ -199,22 +199,10 @@ fn update_click_event(event: &mut Nbt) -> bool {
     true
 }
 
-/// A number, or a text that Java reads as an int: a sign at most, then digits of any writing system.
+/// A number, or a text that reads as one.
 fn page_number(value: &Nbt) -> Option<i32> {
-    let Some(written) = value.as_str() else { return as_i32(value) };
-    let to_ascii = |c: char| {
-        let zero = ZEROS.iter().find(|&&zero| (zero..zero + 10).contains(&u32::from(c)));
-        zero.and_then(|zero| char::from_digit(u32::from(c) - zero, 10)).unwrap_or(c)
-    };
-    written.chars().map(to_ascii).collect::<String>().parse().ok()
+    if let Some(written) = value.as_str() { parse_int(written) } else { as_i32(value) }
 }
-
-/// The digit zero of each writing system but ours, among the characters of one UTF-16 unit.
-const ZEROS: [u32; 36] = [
-    0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20,
-    0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0,
-    0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
-];
 
 // ---- Web addresses ----
 

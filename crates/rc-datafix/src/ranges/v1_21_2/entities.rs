@@ -213,7 +213,8 @@ fn take_position(value: &mut Nbt, fields: [&str; 3]) -> Option<Nbt> {
     Some(Nbt::IntArray(vec![x, y, z]))
 }
 
-fn join_position(value: &mut Nbt, fields: [&str; 3], joined: &str) {
+/// The three fields of a position become the field `joined`, unless one of them is no number.
+pub(crate) fn join_position(value: &mut Nbt, fields: [&str; 3], joined: &str) {
     if let Some(position) = take_position(value, fields) {
         set(value, joined, position);
     }

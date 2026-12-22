@@ -106,26 +106,6 @@ const AIR: &str = "minecraft:air";
 /// What the table names a head, until its block entity says which one it is.
 const UNKNOWN_HEAD: &str = "%%FILTER_ME%%";
 
-/// The colors, by the `color` of a bed.
-const COLORS: &[&str] = &[
-    "white",
-    "orange",
-    "magenta",
-    "light_blue",
-    "yellow",
-    "lime",
-    "pink",
-    "gray",
-    "light_gray",
-    "cyan",
-    "purple",
-    "blue",
-    "brown",
-    "green",
-    "red",
-    "black",
-];
-
 /// The heads, by their `SkullType`: whose, and the word for it.
 const HEADS: &[(&str, &str)] = &[
     ("skeleton", "skull"),

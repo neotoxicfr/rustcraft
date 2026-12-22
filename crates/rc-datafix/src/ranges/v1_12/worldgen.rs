@@ -1,5 +1,6 @@
 //! Rule 1506: a world type's options, a text, become the settings of its generator.
 
+use crate::ranges::v1_16::chunk_height::BIOME_NUMBERS;
 use crate::ranges::v1_21_2::json::Json;
 use crate::ranges::*;
 
@@ -85,87 +86,12 @@ fn flat_structures(structures: &str) -> Nbt {
     read
 }
 
-/// The biome of a number, written the usual way (`01` is none).
+/// The biome of a number, written the usual way (`01` is none), by its name of the time.
 fn biome_of_number(number: &str) -> Option<&'static str> {
-    BIOMES.iter().find(|(known, _)| *known == number).map(|&(_, name)| name)
+    // From 168 on, those of 1.14 and later.
+    let &(_, name) = BIOME_NUMBERS.iter().find(|(known, _)| *known < 168 && known.to_string() == number)?;
+    Some(if name == "nether_wastes" { "nether" } else { name })
 }
-
-/// The biomes a flat world could name, by number.
-const BIOMES: &[(&str, &str)] = &[
-    ("0", "ocean"),
-    ("1", "plains"),
-    ("2", "desert"),
-    ("3", "mountains"),
-    ("4", "forest"),
-    ("5", "taiga"),
-    ("6", "swamp"),
-    ("7", "river"),
-    ("8", "nether"),
-    ("9", "the_end"),
-    ("10", "frozen_ocean"),
-    ("11", "frozen_river"),
-    ("12", "snowy_tundra"),
-    ("13", "snowy_mountains"),
-    ("14", "mushroom_fields"),
-    ("15", "mushroom_field_shore"),
-    ("16", "beach"),
-    ("17", "desert_hills"),
-    ("18", "wooded_hills"),
-    ("19", "taiga_hills"),
-    ("20", "mountain_edge"),
-    ("21", "jungle"),
-    ("22", "jungle_hills"),
-    ("23", "jungle_edge"),
-    ("24", "deep_ocean"),
-    ("25", "stone_shore"),
-    ("26", "snowy_beach"),
-    ("27", "birch_forest"),
-    ("28", "birch_forest_hills"),
-    ("29", "dark_forest"),
-    ("30", "snowy_taiga"),
-    ("31", "snowy_taiga_hills"),
-    ("32", "giant_tree_taiga"),
-    ("33", "giant_tree_taiga_hills"),
-    ("34", "wooded_mountains"),
-    ("35", "savanna"),
-    ("36", "savanna_plateau"),
-    ("37", "badlands"),
-    ("38", "wooded_badlands_plateau"),
-    ("39", "badlands_plateau"),
-    ("40", "small_end_islands"),
-    ("41", "end_midlands"),
-    ("42", "end_highlands"),
-    ("43", "end_barrens"),
-    ("44", "warm_ocean"),
-    ("45", "lukewarm_ocean"),
-    ("46", "cold_ocean"),
-    ("47", "deep_warm_ocean"),
-    ("48", "deep_lukewarm_ocean"),
-    ("49", "deep_cold_ocean"),
-    ("50", "deep_frozen_ocean"),
-    ("127", "the_void"),
-    ("129", "sunflower_plains"),
-    ("130", "desert_lakes"),
-    ("131", "gravelly_mountains"),
-    ("132", "flower_forest"),
-    ("133", "taiga_mountains"),
-    ("134", "swamp_hills"),
-    ("140", "ice_spikes"),
-    ("149", "modified_jungle"),
-    ("151", "modified_jungle_edge"),
-    ("155", "tall_birch_forest"),
-    ("156", "tall_birch_hills"),
-    ("157", "dark_forest_hills"),
-    ("158", "snowy_taiga_mountains"),
-    ("160", "giant_spruce_taiga"),
-    ("161", "giant_spruce_taiga_hills"),
-    ("162", "modified_gravelly_mountains"),
-    ("163", "shattered_savanna"),
-    ("164", "shattered_savanna_plateau"),
-    ("165", "eroded_badlands"),
-    ("166", "modified_wooded_badlands_plateau"),
-    ("167", "modified_badlands_plateau"),
-];
 
 #[cfg(test)]
 mod tests {

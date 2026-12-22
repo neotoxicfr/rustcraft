@@ -1,8 +1,6 @@
 //! Rule 3818.5: an item stack's free `tag` becomes typed `components`.
 
-use std::fmt::{Debug, LowerExp};
-
-use crate::ranges::v1_21_2::json::Json;
+use crate::ranges::v1_21_2::json::{Json, decimal_text};
 use crate::ranges::*;
 
 pub(crate) const RULES: &[Rule] =
@@ -97,7 +95,7 @@ fn components_of_any_item(item: &str, stack: &mut Parts) -> Fixed {
     adventure_mode(stack, "CanDestroy", "minecraft:can_break", hidden(8))?;
     adventure_mode(stack, "CanPlaceOn", "minecraft:can_place_on", hidden(16))?;
     if let Some(modifiers) = stack.take("AttributeModifiers") {
-        let modifiers = elements(Some(modifiers)).into_iter().map(attribute_modifier).collect();
+        let modifiers = into_elements(Some(modifiers)).into_iter().map(attribute_modifier).collect();
         let modifiers = compound([("modifiers", Nbt::List(modifiers))]);
         stack.put("minecraft:attribute_modifiers", in_tooltip(modifiers, hidden(2)));
     }
@@ -143,22 +141,15 @@ fn state_values_to_texts(state: &mut Nbt) {
 /// A number as Java prints it.
 fn number_text(number: &Nbt) -> String {
     match *number {
-        Nbt::Float(v) => decimal_text(v + 0.0, f64::from(v)),
-        Nbt::Double(v) => decimal_text(v + 0.0, v),
+        Nbt::Float(v) => decimal_text(v + 0.0, f64::from(v)).unwrap_or_else(|| not_finite(f64::from(v))),
+        Nbt::Double(v) => decimal_text(v + 0.0, v).unwrap_or_else(|| not_finite(v)),
         ref v => v.as_i64().unwrap_or_default().to_string(),
     }
 }
 
-/// A decimal (`value`: the same as a double) as Java prints it: with an exponent below a thousandth
-/// and from ten million, and always a digit after the point.
-fn decimal_text<T: Debug + LowerExp>(decimal: T, value: f64) -> String {
-    if !value.is_finite() || value == 0.0 || (1e-3..1e7).contains(&value.abs()) {
-        return format!("{decimal:?}").replace("inf", "Infinity");
-    }
-    let shortest = format!("{decimal:e}");
-    // Two digits at least: the closest ones, which only differ for the smallest numbers of all.
-    let text = if shortest.contains('.') { shortest } else { format!("{decimal:.1e}") };
-    text.replace('e', "E")
+/// An infinite decimal, or one that is no number, as Java prints it.
+fn not_finite(value: f64) -> String {
+    format!("{value:?}").replace("inf", "Infinity")
 }
 
 /// The block entities whose `Items` are their content.
@@ -195,12 +186,12 @@ fn block_entity(stack: &mut Parts) {
         "minecraft:banner" => {
             stack.put("minecraft:banner_patterns", remove(&mut data, "patterns"));
             if let Some(base) = number(remove(&mut data, "Base")) {
-                stack.put("minecraft:base_color", text(name_of(DYES, base)));
+                stack.put("minecraft:base_color", text(name_of(COLORS, base)));
             }
         }
         "minecraft:beehive" => stack.put("minecraft:bees", remove(&mut data, "bees")),
         kind if CONTAINERS.contains(&kind) => {
-            let items = elements(remove(&mut data, "Items")).into_iter().map(|mut item| {
+            let items = into_elements(remove(&mut data, "Items")).into_iter().map(|mut item| {
                 let slot = number(remove(&mut item, "Slot")).unwrap_or(0);
                 in_slot(slot as u8, item)
             });
@@ -227,7 +218,7 @@ fn enchantments(stack: &mut Parts, field: &str, component: &str, hidden: bool) {
     let old = stack.take(field);
     let was_there = old.is_some();
     let mut levels = compound([]);
-    for enchantment in elements(old) {
+    for enchantment in into_elements(old) {
         if let Some(id) = enchantment.get("id").and_then(Nbt::as_str)
             && let Some(level) = enchantment.get("lvl").and_then(as_i32)
             && level > 0
@@ -253,7 +244,7 @@ fn display(item: &str, stack: &mut Parts, hidden_dye: bool) {
     let mut display = stack.take("display").unwrap_or_else(|| compound([]));
     stack.put("minecraft:custom_name", remove(&mut display, "Name").filter(strict_json));
     if let Some(lore) = remove(&mut display, "Lore") {
-        let lines = elements(Some(lore)).into_iter().filter(strict_json).collect();
+        let lines = into_elements(Some(lore)).into_iter().filter(strict_json).collect();
         stack.put("minecraft:lore", Nbt::List(lines));
     }
     let color = number(remove(&mut display, "color"));
@@ -274,7 +265,7 @@ fn display(item: &str, stack: &mut Parts, hidden_dye: bool) {
 /// The blocks an item can break, or be placed on, in adventure mode: one predicate each.
 fn adventure_mode(stack: &mut Parts, field: &str, component: &str, hidden: bool) -> Fixed {
     if let Some(blocks) = stack.take(field) {
-        let predicates = elements(Some(blocks)).iter().map(block_predicate).collect::<Result<Vec<_>, _>>()?;
+        let predicates = into_elements(Some(blocks)).iter().map(block_predicate).collect::<Result<Vec<_>, _>>()?;
         stack.put(component, in_tooltip(compound([("predicates", Nbt::List(predicates))]), hidden));
     }
     Ok(())
@@ -382,7 +373,7 @@ const MAP_DECORATIONS: &[&str] = &[
 /// A map's list of marks becomes a compound, by `id`: the first one of each.
 fn map_decorations(stack: &mut Parts) -> Fixed {
     let mut decorations = compound([]);
-    for old in elements(stack.take("Decorations")) {
+    for old in into_elements(stack.take("Decorations")) {
         let id = match old.get("id") {
             None => "",
             Some(Nbt::String(id)) => id.as_str(),
@@ -434,7 +425,7 @@ fn written_book(stack: &mut Parts) {
 /// The pages of a book, each with its filtered text, kept apart until now under the page's number;
 /// `None` when it has no page.
 fn book_pages(stack: &mut Parts) -> Option<Nbt> {
-    let pages = elements(stack.take("pages"));
+    let pages = into_elements(stack.take("pages"));
     let filtered = stack.take("filtered_pages").unwrap_or_else(|| compound([]));
     let page = |(number, page): (usize, &Nbt)| {
         let filtered = filtered.get(&number.to_string()).map(|text| text.as_str().unwrap_or_default());
@@ -495,7 +486,7 @@ fn lodestone(stack: &mut Parts) {
 
 fn firework_rocket(stack: &mut Parts) {
     let Some(mut fireworks) = stack.take("Fireworks") else { return };
-    let explosions = elements(remove(&mut fireworks, "Explosions")).into_iter().map(explosion).collect();
+    let explosions = into_elements(remove(&mut fireworks, "Explosions")).into_iter().map(explosion).collect();
     let flight = number(remove(&mut fireworks, "Flight")).unwrap_or(0) as i8;
     let new = compound([("explosions", Nbt::List(explosions)), ("flight_duration", Nbt::Byte(flight))]);
     stack.put("minecraft:fireworks", new);
@@ -532,7 +523,7 @@ pub(crate) fn owner_to_profile(owner: &Nbt) -> Nbt {
         sort_like_the_game(&mut lists, 16);
         let mut properties = Vec::new();
         for (name, list) in lists {
-            for old in elements(Some(list)) {
+            for old in into_elements(Some(list)) {
                 let mut new = compound([("name", text(name.as_str())), ("value", text(text_or(&old, "Value", "")))]);
                 if let Some(signature) = old.get("Signature").and_then(Nbt::as_str) {
                     set(&mut new, "signature", text(signature));
@@ -547,13 +538,6 @@ pub(crate) fn owner_to_profile(owner: &Nbt) -> Nbt {
 
 // ---- Values ----
 
-/// The sixteen dyes, by their number.
-#[rustfmt::skip]
-pub(crate) const DYES: &[&str] = &[
-    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple",
-    "blue", "brown", "green", "red", "black",
-];
-
 /// The name of a number among `names`: the first one stands for any number they do not have.
 pub(crate) fn name_of(names: &[&'static str], number: i32) -> &'static str {
     let at = usize::try_from(number).ok().filter(|at| *at < names.len()).unwrap_or(0);
@@ -566,13 +550,6 @@ fn is_empty(value: &Nbt) -> bool {
 
 fn number(value: Option<Nbt>) -> Option<i32> {
     value.as_ref().and_then(as_i32)
-}
-
-/// The elements of a list or of a number array, none for any other value.
-fn elements(value: Option<Nbt>) -> Vec<Nbt> {
-    let Some(mut value) = value else { return Vec::new() };
-    array_to_list(&mut value);
-    if let Nbt::List(items) = value { items } else { Vec::new() }
 }
 
 /// Moves the fields of `from` that are there to `to`, under their new names.

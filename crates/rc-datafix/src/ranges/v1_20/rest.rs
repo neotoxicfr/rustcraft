@@ -54,17 +54,6 @@ fn id(value: &Nbt) -> &str {
     text_or(value, "id", "")
 }
 
-/// The list `name` of `holder`, to change, where the game makes a new list of the field: what is
-/// not a list becomes an empty one.
-fn rebuilt_list<'a>(holder: &'a mut Nbt, name: &str) -> Option<&'a mut Vec<Nbt>> {
-    let field = field_mut(holder, name)?;
-    array_to_list(field);
-    if !matches!(field, Nbt::List(_)) {
-        *field = Nbt::List(Vec::new());
-    }
-    list_mut(holder, name)
-}
-
 /// Renames the identifier in the field `field` of every element of the list `list`.
 fn rename_in_list(holder: &mut Nbt, list: &str, field: &str, table: Renames) {
     if let Some(list) = field_mut(holder, list) {
@@ -177,7 +166,7 @@ fn body_armor(entity: &mut Nbt, step: &Step<'_>, animal: &str, old: &str) -> Fix
     if let Some(armor) = remove(entity, old) {
         if animal == "minecraft:horse" {
             for (field, bare) in [("ArmorItems", compound([])), ("ArmorDropChances", Nbt::Float(0.085))] {
-                if let Some(chest) = rebuilt_list(entity, field).and_then(|items| items.get_mut(2)) {
+                if let Some(chest) = made_a_list(entity, field).and_then(|items| items.get_mut(2)) {
                     *chest = bare;
                 }
             }
@@ -206,7 +195,7 @@ fn double_wolf_health(entity: &mut Nbt, _: &Step<'_>) {
         return;
     }
     let mut doubled = false;
-    for attribute in rebuilt_list(entity, "Attributes").into_iter().flatten() {
+    for attribute in made_a_list(entity, "Attributes").into_iter().flatten() {
         if namespaced_id(text_or(attribute, "Name", "")) == "minecraft:generic.max_health"
             && let Some(base) = field_mut(attribute, "Base")
             && as_f64(base) == Some(20.0)
@@ -272,12 +261,12 @@ fn block_entity_positions(block_entity: &mut Nbt, _: &Step<'_>) {
 /// 3813: a map's frames and banners. The positions of the banners are converted since 3807.1.
 fn map_markers(map: &mut Nbt, _: &Step<'_>) {
     let Some(data) = field_mut(map, "data") else { return };
-    for frame in rebuilt_list(data, "frames").into_iter().flatten() {
+    for frame in made_a_list(data, "frames").into_iter().flatten() {
         move_position(frame, "Pos", "pos");
         rename(frame, "Rotation", "rotation");
         rename(frame, "EntityId", "entity_id");
     }
-    for banner in rebuilt_list(data, "banners").into_iter().flatten() {
+    for banner in made_a_list(data, "banners").into_iter().flatten() {
         rename(banner, "Pos", "pos");
         rename(banner, "Color", "color");
         rename(banner, "Name", "name");

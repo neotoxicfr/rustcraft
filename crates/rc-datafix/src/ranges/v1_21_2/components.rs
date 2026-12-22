@@ -89,13 +89,6 @@ fn axolotl_variant(bucket: &mut Nbt) {
     set_component(bucket, "minecraft:axolotl/variant", text(variant));
 }
 
-/// The colors by number.
-#[rustfmt::skip]
-const DYE_COLORS: [&str; 16] = [
-    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
-    "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
-];
-
 /// A tropical fish's number: its pattern in the low 16 bits, then its two colors, a byte each.
 fn tropical_fish_variant(bucket: &mut Nbt) {
     let Some(packed) = creature_number(bucket, "BucketVariantTag") else { return };
@@ -113,7 +106,7 @@ fn tropical_fish_variant(bucket: &mut Nbt) {
         1281 => "clayfish",
         _ => "kob",
     };
-    let color = |shift: i32| text(DYE_COLORS.get(((packed >> shift) & 0xFF) as usize).copied().unwrap_or("white"));
+    let color = |shift: i32| text(COLORS.get(((packed >> shift) & 0xFF) as usize).copied().unwrap_or("white"));
     set_component(bucket, "minecraft:tropical_fish/pattern", text(pattern));
     set_component(bucket, "minecraft:tropical_fish/base_color", color(16));
     set_component(bucket, "minecraft:tropical_fish/pattern_color", color(24));

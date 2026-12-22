@@ -1,7 +1,5 @@
 //! Rule 1496: the distance of every leaf block to the nearest log.
 
-use std::borrow::Cow;
-
 use super::chunk::side_of;
 use crate::ranges::packed::{bits_for, pack_straddling, unpack_straddling};
 use crate::ranges::*;
@@ -109,17 +107,6 @@ impl Section {
 
 fn section_number(section: &Nbt) -> i32 {
     int_or(section, "Y", 0)
-}
-
-/// The numbers of an array, or of a list of nothing else; `None` for anything else.
-fn longs(value: &Nbt) -> Option<Cow<'_, [i64]>> {
-    match value {
-        Nbt::LongArray(longs) => Some(Cow::Borrowed(longs)),
-        Nbt::IntArray(ints) => Some(ints.iter().map(|&number| i64::from(number)).collect()),
-        Nbt::ByteArray(bytes) => Some(bytes.iter().map(|&number| i64::from(number as i8)).collect()),
-        Nbt::List(items) => items.iter().map(as_i64).collect(),
-        _ => None,
-    }
 }
 
 /// The blocks around one: x, y, z.

@@ -226,23 +226,6 @@ fn int_in_text(value: &Nbt, usual: i32, least: i32) -> i32 {
     value.as_str().and_then(parse_int).unwrap_or(usual).max(least)
 }
 
-/// A text as the game reads an int: the decimal digits of every script are digits.
-fn parse_int(text: &str) -> Option<i32> {
-    let ascii = |c: char| {
-        let digit = DIGIT_ZEROS.iter().map(|&zero| u32::from(c).wrapping_sub(zero)).find(|&digit| digit < 10);
-        digit.and_then(|digit| char::from_digit(digit, 10)).unwrap_or(c)
-    };
-    text.chars().map(ascii).collect::<String>().parse().ok()
-}
-
-/// The digit zero of each script, which the nine others follow. To the game, a character of two
-/// UTF-16 units is no digit: those are left out.
-const DIGIT_ZEROS: [u32; 36] = [
-    0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0DE6, 0x0E50,
-    0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50,
-    0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
-];
-
 // ---- Dimensions read one by one ----
 
 /// 2551: the dimensions are read for the first time, each through its generator. They are in the
