@@ -296,6 +296,10 @@ resetting the box loses this offset on the first movement (case of the flame, §
 - Block fragments: "particle" sprite of the state's model (blocks atlas). Item fragments:
   particle material of the item model in "ground" context, drawn at random from
   those of the model (items atlas; failing that the missing sprite of that atlas).
+- Rustcraft copies the item sprites, and the block sprites the block texture array cannot draw, into
+  the particle atlas (one sheet, at most 8192 × 8192). Assumed approximation: when a pack needs more (all
+  the items at 256 pixels), the largest of these copies are halved, without filtering; the particle
+  sprites come first and keep their size.
 
 ### 2.4 Quad, interpolation, colour, light
 
@@ -532,7 +536,7 @@ Template: without velocity, F 0.91; full light; **Tr**; anim; after half the lif
 Static; life 4; grey `0.4 + 0.6r`; T `1 − p_x/2`; full light; anim `sweep_0..7`; O.
 
 #### white_smoke, dragon_breath, sculk_charge(_pop), shriek, trial detection, omens, vault, dripstone drops (noted 13/10)
-- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, passes through), then
+- `white_smoke`: `smoke` template (direction 0.1, max colour 0.3, life 8, G −0.1, collisions), then
   colour set to `(0.729, 0.694, 0.761)`; O; grows; anim `generic_7 → generic_0`.
 - `dragon_breath`: option = power (network float). `v = p`, then power (§ 2.2); F 0.96;
   colour `(0.718..0.875, 0, 0.824..0.976)`; T × 0.75; life `⌊20/(0.8r + 0.2)⌋`; no collision;
