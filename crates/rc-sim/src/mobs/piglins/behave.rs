@@ -403,30 +403,39 @@ impl Server {
 
     /// Local network: the anger names a player by profile, whoever is installed. Angry at
     /// another player of this world (a guest broke a guarded block, a fellow announced its
-    /// attacker), the mob deals with them from now on, this tick included; a dead one is forgiven
-    /// like the installed player.
+    /// attacker), the mob deals with them from now on, this tick included, as long as it may
+    /// attack them: out of its range, they are skipped like any other target, and the player
+    /// installed stays the one it notices. A dead one is forgiven like the installed player.
     fn pig_face_angry_player(&mut self, m: &mut Mob, b: &mut Brain) {
         let Some(p) = b.mem.pig.angry_at.get().and_then(|u| self.pig_other_player(u)) else { return };
-        if !p.dead {
-            self.install_player_for_mob(m, p.seat);
+        if p.dead {
+            if self.rule("minecraft:forgive_dead_players", true) {
+                b.mem.pig.angry_at.erase();
+            }
+            return;
+        }
+        let before = self.installed_seat();
+        self.install_player_for_mob(m, p.seat);
+        // The attack memory names the player installed before: this one, invisible, hides.
+        if self.targeting_ok(m, Ent::Player, true, self.mobs.pig.sensor_range, false, true) {
             m.bind_to_player(p.id);
-        } else if self.rule("minecraft:forgive_dead_players", true) {
-            b.mem.pig.angry_at.erase();
+        } else {
+            self.install_player_for_mob(m, before);
         }
     }
 
-    /// Local network: calm, no player in its senses and nothing naming the one it was bound to, a
-    /// piglin goes back to the walk's player, whom its sensors then notice again.
-    fn pig_let_go_of_player(m: &mut Mob, b: &Brain) {
+    /// Local network: when nothing names the player it was bound to any more (an anger counts
+    /// while it may attack them), a piglin goes back to the walk's player, whom its sensors then
+    /// notice again, even with the other one still around.
+    fn pig_let_go_of_player(&self, m: &mut Mob, b: &Brain) {
         if m.bound_player().is_none() {
             return;
         }
-        let named = b.mem.pig.angry_at.has()
-            || b.mem.players.has()
-            || b.mem.attack.get() == Some(Ent::Player)
+        let named = b.mem.attack.get() == Some(Ent::Player)
             || b.mem.pig.not_gold_player.has()
             || b.mem.pig.avoid_target.get() == Some(Ent::Player)
-            || m.last_hurt_by_player > 0;
+            || m.last_hurt_by_player > 0
+            || (b.mem.pig.angry_at.get() == Some(self.uuid) && self.pig_attackable_no_los(m, b, Ent::Player));
         if !named {
             m.bound_player_id = None;
         }
@@ -777,7 +786,7 @@ impl Server {
             b.mem.pig.dancing.erase();
         }
         m.pig.dancing = b.mem.pig.dancing.has();
-        Self::pig_let_go_of_player(m, b);
+        self.pig_let_go_of_player(m, b);
     }
 
     /// The piglin brute's activity update then the possible activity sound (world random, 1.25%).
@@ -791,7 +800,7 @@ impl Server {
         if f64::from(self.mobs.rng.next_float()) < 0.0125 && b.act == Act::Fight {
             self.make_sound(m, "minecraft:entity.piglin_brute.angry");
         }
-        Self::pig_let_go_of_player(m, b);
+        self.pig_let_go_of_player(m, b);
     }
 
     /// The hoglin's activity update.

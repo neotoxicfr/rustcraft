@@ -155,6 +155,58 @@ fn calm_again_a_piglin_notices_the_host() {
     assert!(ticks_until(&mut t, 300, |t| t.s.life.vit.health < 20.0), "the piglin never hurt the host");
 }
 
+/// Whether the piglin fights the host: its target is a player, and not the guest.
+fn fights_the_host(t: &T, id: i32) -> bool {
+    mob(t, id).target == Some(Ent::Player) && mob(t, id).bound_player() != Some(guest(t).player_id)
+}
+
+/// Angry at a guest who ran out of its range, a piglin turns on the host without gold beside it,
+/// its anger still running, then on the guest again once back. Fails on a piglin that stays bound
+/// to the guest as long as its anger lasts.
+#[test]
+fn angry_at_a_guest_out_of_range_a_piglin_fights_the_host() {
+    let (mut t, _g) = host_and_guest_in_gold("piglin-far", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let p = piglin(&mut t, feet([0, FLOOR + 1, 0]));
+    let (guest_id, guest_uuid) = (guest(&t).player_id, guest(&t).uuid);
+    let _ = ticks_until(&mut t, 2, |_| false);
+    let brain = mob_mut(&mut t, p).bm.brain.as_mut().expect("brain");
+    brain.mem.pig.angry_at.set_exp(guest_uuid, 600);
+    assert!(ticks_until(&mut t, 2, |t| mob(t, p).bound_player() == Some(guest_id)), "never dealt with the guest");
+    guest_mut(&mut t).pos = feet([60, FLOOR + 1, 0]);
+    let _ = ticks_until(&mut t, 30, |_| false);
+    assert_eq!(mob(&t, p).target, None, "the host in gold is not taken for the guest");
+    t.s.slots[CHEST] = None;
+    assert!(ticks_until(&mut t, 60, |t| fights_the_host(t, p)), "the host without gold is ignored");
+    assert!(ticks_until(&mut t, 200, |t| t.s.life.vit.health < 20.0), "the piglin never hurt the host");
+    assert_eq!(angry_at(&t, p), Some(guest_uuid), "still angry at the guest");
+    let at = mob(&t, p).pos();
+    guest_mut(&mut t).pos = [at[0], at[1], at[2] + 3.0];
+    let back = |t: &T| mob(t, p).target == Some(Ent::Player) && mob(t, p).bound_player() == Some(guest_id);
+    assert!(ticks_until(&mut t, 3, back), "the guest back in range is ignored");
+}
+
+/// Its anger at a guest over, a piglin attacks the host without gold although the guest, in gold,
+/// stayed beside it. Fails on a piglin that stays bound to the guest as long as it senses them.
+#[test]
+fn calm_again_a_piglin_fights_the_host_beside_a_guest_in_gold() {
+    let (mut t, _g) = host_and_guest_in_gold("piglin-beside", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let p = piglin(&mut t, feet([0, FLOOR + 1, 0]));
+    let (guest_id, guest_uuid) = (guest(&t).player_id, guest(&t).uuid);
+    let _ = ticks_until(&mut t, 2, |_| false);
+    let brain = mob_mut(&mut t, p).bm.brain.as_mut().expect("brain");
+    // Long enough for its sensors (every 20 ticks) to have noticed the guest beside it.
+    brain.mem.pig.angry_at.set_exp(guest_uuid, 30);
+    assert!(ticks_until(&mut t, 2, |t| mob(t, p).bound_player() == Some(guest_id)), "never dealt with the guest");
+    assert!(ticks_until(&mut t, 40, |t| angry_at(t, p).is_none()), "the anger never ended");
+    let guest_health = guest(&t).vit.health;
+    t.s.slots[CHEST] = None;
+    assert!(ticks_until(&mut t, 60, |t| fights_the_host(t, p)), "the host without gold is ignored");
+    assert!(ticks_until(&mut t, 200, |t| t.s.life.vit.health < 20.0), "the piglin never hurt the host");
+    // Hit while the anger lasted, the guest only heals since.
+    let now = guest(&t).vit.health;
+    assert!(now >= guest_health, "the guest in gold is left alone: {guest_health} then {now}");
+}
+
 /// A guest the piglin is angry at dies: forgiven, as the host would be. Fails on the code before
 /// (the anger waited for the guest's return).
 #[test]
