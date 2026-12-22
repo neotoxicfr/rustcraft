@@ -492,6 +492,9 @@ impl Server {
         if let Some(d) = nbtio::get_mut(&mut level.root, "Data") {
             crate::packs::write_config(d, &packs);
         }
+        if let Err(e) = crate::pack_types::check_files(&jar) {
+            return fail(peer, e);
+        }
         step("lock, level.dat, jar and packs read");
         // The player's dimension is known from here: its generation thread builds its generator
         // while the registries, tables and survival data load.
@@ -552,6 +555,10 @@ impl Server {
             Some(started) => started,
             None => crate::generation::start_for(&data, &world, &wgs, &dim_name, height, &regs),
         };
+        let started = (dim_name.as_str(), generator.as_ref());
+        if let Err(e) = crate::generation::check_dimensions(&data, &world, &wgs, &life.pack, started) {
+            return fail(peer, e);
+        }
         step("generator started");
         let mut cmd = Box::new(crate::commands::Cmds::new(
             &jar,

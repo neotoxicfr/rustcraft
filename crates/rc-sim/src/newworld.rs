@@ -164,6 +164,7 @@ pub fn create_world_with_packs(
     let jar = crate::registries::client_jar(data).ok_or_else(|| Error::Refused("game jar not found".into()))?;
     let mut stacked = crate::registries::Jar::read(&jar)?;
     crate::packs::open_configured(&mut stacked, dir, (packs.enabled, packs.disabled, packs.features));
+    crate::pack_types::check_files(&stacked)?;
     // Held until the server of this world takes them: the spawn search and the server find them again.
     let world_data = kept_world_data(data, &stacked.generation);
     let preset = match &world_data {
@@ -209,6 +210,8 @@ pub fn create_world_with_packs(
     let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&stacked);
     let mut settings = crate::dims::GenSettings::read(dir).with_pack_dimensions(&dimension_pack);
     settings.packs = stacked.generation.clone();
+    // The spawn search builds the main one.
+    crate::generation::check_dimensions(data, dir, &settings, &dimension_pack, (overworld, None))?;
     let spec = settings.spec(overworld).map(|(spec, _)| spec);
     let debug = matches!(spec, Some(GenSpec::Debug));
     let mut game_rules = w.game_rules.clone();

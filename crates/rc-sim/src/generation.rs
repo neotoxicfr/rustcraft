@@ -361,7 +361,62 @@ impl Setup {
     }
 }
 
+/// Refuses a world one of whose dimensions has no generator, like the game, which reads them all
+/// before it opens a world. Asked only of a world its data packs changed or that has more than the
+/// game's three dimensions: the others start as before. `started`: the dimension whose generator a
+/// thread is already building, and that thread (`None`: checked elsewhere).
+pub(crate) fn check_dimensions(
+    data: &Arc<VersionData>,
+    world: &Path,
+    wgs: &crate::dims::GenSettings,
+    pack: &crate::datapack::DataPack,
+    (started, thread): (&str, Option<&Gen>),
+) -> Result<(), crate::Error> {
+    let names = wgs.dimension_names();
+    if wgs.packs.is_empty() && pack.texts("dimension").is_empty() && names.len() == crate::server::DIMENSIONS.len() {
+        return Ok(());
+    }
+    let refused = |name: &str, why: String| crate::Error::Refused(format!("dimension {name}: {why}"));
+    let mut others = Vec::new();
+    for name in &names {
+        let height = wgs.height(data, pack, name);
+        match setup_for(data, world, wgs, name, height, Vec::new()) {
+            Some(setup) if name != started => others.push(setup),
+            Some(_) => {}
+            None if pack.get("dimension", name).is_some() => {
+                let (ns, path) = name.split_once(':').unwrap_or(("minecraft", name));
+                return Err(refused(name, format!("unreadable generator (data/{ns}/dimension/{path}.json)")));
+            }
+            None => {}
+        }
+    }
+    let failures: Vec<Option<String>> = std::thread::scope(|scope| {
+        let build = |setup: &Setup| build_generator(setup, &mut SetupClock::start()).err();
+        let builds: Vec<_> = others.iter().map(|setup| scope.spawn(move || build(setup))).collect();
+        builds.into_iter().map(|b| b.join().unwrap_or_else(|_| Some("generator stopped".into()))).collect()
+    });
+    if let Some(why) = thread.and_then(Gen::failure) {
+        return Err(refused(started, why));
+    }
+    match others.iter().zip(failures).find_map(|(setup, why)| Some((setup, why?))) {
+        Some((setup, why)) => Err(refused(&setup.dimension, why)),
+        None => Ok(()),
+    }
+}
+
 impl Gen {
+    /// Why the thread has no generator (`None`: it has one). Waits until it knows.
+    fn failure(&self) -> Option<String> {
+        if self.thread_generator.wait().is_some() {
+            return None;
+        }
+        // Sent before the wait ends.
+        Some(match self.rx.try_recv() {
+            Ok(Out::Disabled(why)) => why,
+            _ => "generator stopped".into(),
+        })
+    }
+
     pub(crate) fn start(s: Setup) -> Option<Gen> {
         Self::start_with(s, None)
     }

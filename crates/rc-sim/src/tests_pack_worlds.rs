@@ -56,6 +56,23 @@ impl World {
     fn open(&self) -> Probe {
         Probe::open(&self.dir, self.data.clone())
     }
+
+    /// Why the world does not open.
+    fn refusal(&self) -> String {
+        let uuid = rc_client::offline_uuid("S3");
+        let (_session, peer) = rc_client::memory::session(self.data.clone(), uuid).expect("session");
+        let opts = crate::Options {
+            world: self.dir.clone(),
+            name: "S3".into(),
+            uuid,
+            info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+            sim_distance: 12,
+        };
+        match crate::server::Server::open(opts, uuid, self.data.clone(), peer, Arc::default()) {
+            Ok(_) => panic!("world opened"),
+            Err((_, e)) => e.to_string(),
+        }
+    }
 }
 
 fn run(p: &mut Probe, command: &str) -> bool {
@@ -170,20 +187,8 @@ fn pack_biomes_and_timelines_reach_the_client() {
     drop(p);
 
     w.write("data/t/timeline/extra.json", br#"{"clock":"minecraft:overworld","period_ticks":0}"#);
-    let data = w.data.clone();
-    let uuid = rc_client::offline_uuid("S3");
-    let (_session, peer) = rc_client::memory::session(data.clone(), uuid).expect("session");
-    let opts = crate::Options {
-        world: w.dir.clone(),
-        name: "S3".into(),
-        uuid,
-        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
-        sim_distance: 12,
-    };
-    match crate::server::Server::open(opts, uuid, data, peer, Arc::default()) {
-        Ok(_) => panic!("world opened with a broken timeline"),
-        Err((_, e)) => assert!(e.to_string().contains("t:extra"), "{e}"),
-    }
+    let why = w.refusal();
+    assert!(why.contains("t:extra"), "{why}");
 }
 
 /// A structure template of one block.
@@ -388,4 +393,39 @@ fn a_pack_dimension_with_settings_in_place_has_the_exact_ground() {
     let (named, written) = (ground("t:named"), ground("t:written"));
     assert!(named.iter().any(|&s| s != 0), "no ground");
     assert!(named == written, "another ground");
+}
+
+/// A world whose packs no longer give all it needs does not open, as in the game, and the refusal
+/// names the file: a dimension nobody stands in counts too, and the same world opens again once
+/// the file is mended.
+#[test]
+fn a_broken_pack_refuses_the_opening() {
+    let w = World::new("broken", Preset::Flat, &[]);
+    let file = |path: &str| w.dir.join("datapacks").join("t").join(path);
+    for (path, text, named) in [
+        ("data/minecraft/worldgen/noise_settings/nether.json", "{}", "minecraft:the_nether"),
+        ("data/minecraft/worldgen/noise_settings/nether.json", "{", "worldgen/noise_settings/nether.json"),
+        ("data/minecraft/worldgen/biome/plains.json", "{\"temperature\":", "worldgen/biome/plains.json"),
+        ("data/minecraft/dimension_type/overworld.json", "not JSON", "dimension_type/overworld.json"),
+        ("data/t/dimension/odd.json", r#"{"type":"minecraft:overworld","generator":{"type":"t:unknown"}}"#, "data/t/dimension/odd.json"),
+    ] {
+        w.write(path, text.as_bytes());
+        let why = w.refusal();
+        assert!(why.contains(named), "{path}: {why}");
+        std::fs::remove_file(file(path)).expect("pack file removed");
+    }
+    // Files the game only leaves out.
+    w.write("data/minecraft/recipe/stick.json", b"{");
+    w.write("data/minecraft/tags/block/dirt.json", b"{");
+    drop(w.open());
+
+    // The creation refuses the same files.
+    let other = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-biome-{}", std::process::id())));
+    let pack = other.join("datapacks").join("t");
+    std::fs::create_dir_all(pack.join("data/t/worldgen/biome")).expect("folder made");
+    std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("file written");
+    std::fs::write(pack.join("data/t/worldgen/biome/odd.json"), "{").expect("file written");
+    let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
+    let refused = create_world_with_packs(&other, &w.data, &NewWorld::new("refused"), packs).expect_err("created");
+    assert!(refused.to_string().contains("worldgen/biome/odd.json"), "{refused}");
 }
