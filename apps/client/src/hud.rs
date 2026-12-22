@@ -455,6 +455,12 @@ impl Hud {
         }
     }
 
+    /// World left: everything starts over but the HUD hidden by the player (F1), which stays so on the
+    /// title screen and in the next world.
+    pub fn leave_world(&mut self) {
+        *self = Hud { hidden: self.hidden, ..Default::default() };
+    }
+
     /// Food level received (20 before the first health packet).
     /// Experience level (enchantment and anvil costs).
     pub fn experience_level(&self) -> i32 {
@@ -1061,6 +1067,17 @@ mod tests {
         (h.absorption, h.score) = (4.0, 17);
         h.respawn(true);
         assert_eq!((h.health, h.absorption, h.score), (7.0, 4.0, 17));
+    }
+
+    /// Leaving a world forgets its state, not the HUD hidden by the player.
+    #[test]
+    fn leaving_a_world_keeps_the_hud_hidden() {
+        for hidden in [true, false] {
+            let mut h = Hud { hidden, ..Default::default() };
+            h.set_health(3.0, 2, 0.0);
+            h.leave_world();
+            assert_eq!((h.hidden, h.health, h.food_level()), (hidden, 20.0, 20));
+        }
     }
 
     #[test]

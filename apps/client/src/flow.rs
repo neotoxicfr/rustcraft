@@ -893,7 +893,7 @@ impl App {
         // from one server to the next.
         self.debug.logs.reset();
         self.chat.disconnected();
-        self.hud = Default::default();
+        self.hud.leave_world();
         self.inventory = Default::default();
         self.screens.hide();
         self.death = None;
