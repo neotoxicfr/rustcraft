@@ -1728,19 +1728,19 @@ impl Server {
         let t = self.entity_destination(pr, e.pos, 0.98, 0.98, false)?;
         let from = self.dim.name.clone();
         let tnt = matches!(e.kind, EntKind::Tnt(_));
-        // Falling block and TNT: zero yaw.
-        let vel = transition_motion(&t, e.vel, 0.0, 0.0).0;
+        let (vel, yaw, pitch) = transition_motion(&t, e.vel, e.rot[0], e.rot[1]);
         if t.dim == from {
             e.pos = t.pos;
             e.old = t.pos;
             e.vel = vel;
+            e.rot = [yaw, pitch];
             e.used_portal |= tnt;
             let _ = self.send(Event::Entity(EntityEvent::Teleport(rc_proto_v777::entity::TeleportEntity {
                 id: e.id,
                 pos: e.pos,
                 velocity: e.vel,
-                yaw: 0.0,
-                pitch: 0.0,
+                yaw,
+                pitch,
                 relative: 0,
                 on_ground: e.on_ground,
             })));
@@ -1751,6 +1751,7 @@ impl Server {
         copy.pos = t.pos;
         copy.old = t.pos;
         copy.vel = vel;
+        copy.rot = [yaw, pitch];
         copy.used_portal |= tnt;
         copy.track = Default::default();
         e.removed = true;
