@@ -24,8 +24,10 @@ use crate::tests_g3f13::{finish, open};
 /// trace lost exactly those five block entity data lines. Changed again by L18-P2-28: a chest,
 /// barrel or Ender chest recounts its openers every 5 ticks while open and signals the count
 /// again, like the game (0x7933_2e28_7c0e_8e35 before; with the recount taken out it comes back,
-/// checked).
-const SERVER_TRACE_FINGERPRINT: u64 = 0x5707_c6d2_da02_f2bf;
+/// checked). Then the contents written by `/data` take the game's form at once: six lines of
+/// stored contents differ (default, useless removal, empty patch, air and empty count gone, the
+/// stones then joined in the barrel), none of the packets; 0x5707_c6d2_da02_f2bf before.
+const SERVER_TRACE_FINGERPRINT: u64 = 0x8184_9af7_46d0_fca2;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];
