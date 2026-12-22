@@ -1877,6 +1877,7 @@ fn build(
         id => {
             // Generic sub-screen (§ 3.3): list with row width 310, entries of 25.
             let mut l = List::new(0, 33, w, h - 66, 310, 25);
+            l.row_margin = Some((2, 3));
             let mut top = 0;
             let (x0, x1) = (w / 2 - 155, w / 2 + 5);
             let mut first = true;

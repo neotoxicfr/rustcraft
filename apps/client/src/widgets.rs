@@ -662,6 +662,9 @@ pub struct List {
     /// List background and separators drawn (false for the statistics lists).
     pub background: bool,
     pub separators: bool,
+    /// How far a row reaches above and below its components. `None`: scrolling pane without rows
+    /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
+    pub row_margin: Option<(i32, i32)>,
 }
 
 impl List {
@@ -682,6 +685,7 @@ impl List {
             focused: false,
             background: true,
             separators: true,
+            row_margin: Some((0, 0)),
         }
     }
 
@@ -780,7 +784,7 @@ pub struct Panel {
     /// Slider held by the mouse.
     dragging: Option<usize>,
     bar_drag: bool,
-    /// Last input = keyboard (tooltip on focus, initial focus).
+    /// Last input = Tab or an arrow (tooltip on focus, initial focus); see [`Panel::note_key`].
     pub keyboard: bool,
     /// Clicks to sound.
     pub clicks: u32,
@@ -1127,9 +1131,16 @@ impl Panel {
         }
     }
 
+    /// Only Tab and the arrows make the keyboard the last input: after any other key (a letter typed
+    /// in a field, Enter, Shift), it is still what it was.
+    pub(crate) fn note_key(&mut self, k: KeyCode) {
+        use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Tab};
+        self.keyboard |= matches!(k, Tab | ArrowUp | ArrowDown | ArrowLeft | ArrowRight);
+    }
+
     /// Key pressed; returns false if it was not used (Escape, screen shortcuts).
     pub fn key(&mut self, k: KeyCode, mods: ModifiersState, out: &mut Vec<Event>) -> bool {
-        self.keyboard = true;
+        self.note_key(k);
         // Text field with focus: editing first (not once it is inactive or hidden).
         if let Some(i) = self.focus
             && self.widgets[i].usable()
@@ -1287,22 +1298,35 @@ impl Panel {
                 self.draw_widget(gui, q, i, time);
             }
         }
-        // Tooltip: hover, or focus if the last input is the keyboard.
-        let (target, by_mouse) = match (self.hover, self.focus) {
-            (Some(h), _) => (Some(h), true),
-            (None, Some(f)) if self.keyboard => (Some(f), false),
-            _ => (None, false),
-        };
-        if let Some(i) = target {
-            // Tooltip given by the screen only (an icon button without a tooltip has
-            // none: the game shows its message only if the screen asks for it).
+        if let Some((i, by_mouse)) = self.tooltip_target(mouse) {
             let w = &self.widgets[i];
-            if !w.shown_tooltip().is_empty() {
-                let rect = self.rect(w);
-                let m = if by_mouse { mouse } else { None };
-                draw_tooltip(gui, q, w.shown_tooltip(), rect, m);
-            }
+            draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
+    }
+
+    /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the
+    /// last input is the keyboard and it is on screen, otherwise a hovered one. Only the components
+    /// with a tooltip given by the screen count, like in the game: one without (an icon button, a
+    /// list drawn by its screen, the button over a game rule row) does not hide the tooltip of
+    /// another.
+    pub(crate) fn tooltip_target(&self, mouse: Option<(f32, f32)>) -> Option<(usize, bool)> {
+        let has_tooltip = |&i: &usize| !self.widgets[i].shown_tooltip().is_empty();
+        let hovered = |&i: &usize| mouse.is_some_and(|m| self.hit(i, m));
+        let focus = self.focus.filter(|&i| self.keyboard && self.on_screen(i)).filter(has_tooltip);
+        let target = focus.or_else(|| (0..self.widgets.len()).filter(has_tooltip).find(hovered))?;
+        Some((target, hovered(&target)))
+    }
+
+    /// The component is visible and, in a list, its row still touches the list area: the game does
+    /// not draw the other rows, so nothing in them asks for a tooltip.
+    fn on_screen(&self, i: usize) -> bool {
+        let w = &self.widgets[i];
+        let (_, y, _, h) = self.rect(w);
+        w.visible
+            && match self.list.as_ref().filter(|_| w.in_list).and_then(|l| Some((l, l.row_margin?))) {
+                Some((l, (above, below))) => y + h + below >= l.y && y - above <= l.y + l.h,
+                None => true,
+            }
     }
 
     /// Cursor shape wanted by the hovered component (scroll bar included).
@@ -2284,6 +2308,104 @@ mod tests {
         assert_eq!(icon_text_layout((0, 50, 150, 20), (15, 15)).2, (133, 53));
         let w = Widget::new(1, Kind::Icon("icon/language"), 0, 0, 20, 20, chars("Language"));
         assert!(w.shown_tooltip().is_empty());
+    }
+
+    /// Mouse resting on a list drawn by its screen (visible, no tooltip) while the keyboard reaches a
+    /// button: the button's tooltip is displayed, under it; hidden once the mouse is the last input.
+    /// Two tooltips at once: the one of the button reached by the keyboard.
+    #[test]
+    fn a_hovered_component_without_tooltip_does_not_hide_the_focused_one() {
+        let with_tooltip = |mut w: Widget| {
+            w.tooltip = vec![chars("tip")];
+            w
+        };
+        let mut list = Widget::new(1, Kind::Button, 0, 0, 200, 100, Vec::new());
+        list.drawn = false;
+        let open = with_tooltip(Widget::button(2, 0, 120, 100, "open"));
+        let done = with_tooltip(Widget::button(3, 100, 120, 100, "done"));
+        let mut p = Panel::new(vec![list, open, done]);
+        let on_list = Some((50.0, 50.0));
+        assert_eq!(p.at((50.0, 50.0)), Some(0), "list under the mouse");
+        p.focus = Some(1);
+        p.keyboard = true;
+        assert_eq!(p.tooltip_target(on_list), Some((1, false)));
+        p.keyboard = false;
+        assert_eq!(p.tooltip_target(on_list), None);
+        let on_done = Some((150.0, 130.0));
+        assert_eq!(p.tooltip_target(on_done), Some((2, true)));
+        p.keyboard = true;
+        assert_eq!(p.tooltip_target(on_done), Some((1, false)), "both have a tooltip");
+        assert_eq!(p.tooltip_target(Some((50.0, 130.0))), Some((1, true)), "focused and hovered");
+        p.widgets[1].visible = false;
+        assert_eq!(p.tooltip_target(on_done), Some((2, true)), "focused but hidden");
+    }
+
+    /// World name typed (its field has the focus) while the mouse rests on the game mode: the tooltip
+    /// of the game mode stays at the mouse. Only Tab and the arrows show the one of the focus, and a
+    /// key typed after them does not take it away.
+    #[test]
+    fn typing_keeps_the_hovered_tooltip_until_tab_or_an_arrow() {
+        let none = ModifiersState::empty();
+        for nav in [KeyCode::Tab, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+            let name = Widget::new(1, Kind::Field(Box::new(TextField::new(Vec::new()))), 0, 0, 200, 20, Vec::new());
+            let mode = Widget::button(2, 0, 40, 200, "mode");
+            let other = Widget::button(3, 0, 80, 200, "other");
+            let mut p = Panel::new(vec![name, mode, other]);
+            for w in &mut p.widgets {
+                w.tooltip = vec![chars("tip")];
+            }
+            p.focus_widget(1);
+            let (mouse, mut ev) = ((50.0, 50.0), Vec::new());
+            p.motion(mouse, &mut ev);
+            for k in [KeyCode::KeyA, KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Home, KeyCode::Enter] {
+                p.key(k, none, &mut ev);
+                p.typed("a", &mut ev);
+                assert_eq!(p.tooltip_target(Some(mouse)), Some((1, true)), "{k:?}");
+            }
+            p.key(nav, none, &mut ev);
+            p.focus_widget(1);
+            assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)), "{nav:?}");
+            p.key(KeyCode::KeyA, none, &mut ev);
+            assert_eq!(p.tooltip_target(Some(mouse)), Some((0, false)), "letter after {nav:?}");
+        }
+    }
+
+    /// Option reached by the keyboard, then scrolled out of its list by the wheel, the mouse at rest:
+    /// its tooltip goes away with its row and no longer hides the one of the option now under the
+    /// mouse. The pane of a dialog has no rows: the focused component keeps its tooltip.
+    #[test]
+    fn a_focused_component_scrolled_out_of_the_list_has_no_tooltip() {
+        let widgets = (0..20)
+            .map(|k| {
+                let mut w = Widget::button(k, 0, 4 + 25 * k as i32, 150, "option");
+                w.tooltip = vec![chars("tip")];
+                w.in_list = true;
+                w
+            })
+            .collect();
+        let mut p = Panel::new(widgets);
+        let mut l = List::new(0, 33, 310, 100, 310, 25);
+        l.content = 4 + 25 * 20;
+        l.row_margin = Some((2, 3));
+        p.list = Some(l);
+        let mut ev = Vec::new();
+        p.key(KeyCode::Tab, ModifiersState::empty(), &mut ev);
+        let mouse = (20.0, 50.0);
+        assert_eq!(p.tooltip_target(Some(mouse)), Some((0, true)));
+        p.wheel(mouse, -4.0, &mut ev);
+        assert!(p.keyboard && p.focus == Some(0), "the wheel leaves the focus");
+        assert_eq!(p.at(mouse), Some(2));
+        assert_eq!(p.tooltip_target(Some(mouse)), Some((2, true)));
+        assert_eq!(p.tooltip_target(None), None);
+        // The row ends 27 below the top of the content: drawn until then, though the button is not.
+        let mut at_scroll = |s: f64| {
+            p.list.as_mut().unwrap().set_scroll(s);
+            p.tooltip_target(None)
+        };
+        assert_eq!(at_scroll(27.0), Some((0, false)));
+        assert_eq!(at_scroll(28.0), None);
+        p.list.as_mut().unwrap().row_margin = None;
+        assert_eq!(p.tooltip_target(None), Some((0, false)), "pane of a dialog");
     }
 
     #[test]
