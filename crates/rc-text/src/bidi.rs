@@ -537,23 +537,35 @@ mod tests {
                 }
                 let ns = t.elapsed().as_nanos() as f64 / f64::from(n);
                 println!("{name} rtl={rtl}: {ns:.0} ns/line ({k})");
-                // Cost of a hit in the interface cache: text fingerprint then comparison.
-                let map: hashbrown::HashMap<u64, Box<[char]>> = hashbrown::HashMap::new();
-                let kept: Box<[char]> = l.iter().map(|s| s.c).collect();
-                let t = std::time::Instant::now();
-                let mut hits = 0usize;
-                for _ in 0..n {
+                // Cost of a hit in the interface cache (`Gui::visual_order`): text fingerprint,
+                // lookup in a table holding the lines of a full chat, comparison.
+                let mut map: hashbrown::HashMap<u64, Box<[char]>> = hashbrown::HashMap::new();
+                let key_of = |map: &hashbrown::HashMap<u64, Box<[char]>>, l: &[StyledChar]| {
                     use std::hash::{BuildHasher, Hasher};
                     let mut h = map.hasher().build_hasher();
-                    for s in std::hint::black_box(l) {
+                    for s in l {
                         h.write_u32(s.c as u32);
                     }
                     h.write_u8(u8::from(rtl));
-                    let key = h.finish();
-                    hits += usize::from(key != 0 && kept.iter().zip(l.iter()).all(|(a, s)| *a == s.c));
+                    h.finish()
+                };
+                for other in 0..100 {
+                    let other = line(&format!("other line {other}"), "");
+                    let key = key_of(&map, &other);
+                    map.insert(key, other.iter().map(|s| s.c).collect());
+                }
+                let key = key_of(&map, l);
+                map.insert(key, l.iter().map(|s| s.c).collect());
+                let t = std::time::Instant::now();
+                let mut hits = 0u32;
+                for _ in 0..n {
+                    let l: &[StyledChar] = std::hint::black_box(l);
+                    let kept = map.get(&key_of(&map, l));
+                    hits += u32::from(kept.is_some_and(|k| k.len() == l.len() && k.iter().zip(l).all(|(a, s)| *a == s.c)));
                 }
                 let ns = t.elapsed().as_nanos() as f64 / f64::from(n);
-                println!("  cache {name} rtl={rtl}: {ns:.0} ns/line ({hits})");
+                assert_eq!(hits, n, "every lookup is a hit");
+                println!("  cache {name} rtl={rtl}: {ns:.0} ns/line");
             }
         }
     }
