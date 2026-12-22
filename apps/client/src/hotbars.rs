@@ -598,6 +598,9 @@ mod tests {
             );
             assert_eq!(stack_from_nbt(&nbt, &n), Some(p));
             assert_eq!(stack_to_nbt(None, &n), Nbt::Compound(vec![]));
+            // A flight of 200 is saved as the byte -56 and sent as 200.
+            let rocket = Nbt::Compound(vec![("flight_duration".into(), Nbt::Byte(-56))]);
+            assert_eq!(to_network("minecraft:fireworks", &rocket, &n), Some(vec![0xC8, 1, 0]));
         }
     }
 
