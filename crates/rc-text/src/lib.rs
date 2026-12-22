@@ -389,32 +389,37 @@ fn nbt_text(v: &Nbt) -> Option<String> {
         Nbt::Short(b) => b.to_string(),
         Nbt::Int(b) => b.to_string(),
         Nbt::Long(b) => b.to_string(),
-        Nbt::Float(b) => java_number(f64::from(*b), format!("{b:e}"), b.to_string()),
-        Nbt::Double(b) => java_number(*b, format!("{b:e}"), b.to_string()),
+        Nbt::Float(b) => java_real(*b),
+        Nbt::Double(b) => java_real(*b),
         _ => return None,
     })
 }
 
-/// Text conversion of a Java real (`2.0`, `1.0E7`): numeric parameters of translations.
-fn java_number(v: f64, sci: String, plain: String) -> String {
-    if !v.is_finite() {
-        return if v.is_nan() {
-            "NaN".into()
-        } else if v > 0.0 {
-            "Infinity".into()
-        } else {
-            "-Infinity".into()
-        };
+/// Text conversion of a Java real (`2.0`, `1.0E7`): numeric parameters of translations. As few
+/// digits as needed to read `v` back, but at least two, the closest to `v` (`1.4E-45` for the
+/// smallest `f32`, not `1.0E-45`), and an even last digit when two are as close.
+fn java_real<T>(v: T) -> String
+where
+    T: Copy + Into<f64> + PartialEq + std::str::FromStr + std::fmt::Display + std::fmt::LowerExp,
+{
+    let real: f64 = v.into();
+    if real.is_nan() {
+        return "NaN".into();
     }
-    if v == 0.0 {
-        return if v.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+    if real.is_infinite() {
+        return if real > 0.0 { "Infinity".into() } else { "-Infinity".into() };
     }
-    if (1e-3..1e7).contains(&v.abs()) {
-        return if plain.contains('.') { plain } else { format!("{plain}.0") };
-    }
-    let (m, e) = sci.split_once('e').unwrap_or((&sci, "0"));
-    let m = if m.contains('.') { m.to_owned() } else { format!("{m}.0") };
-    format!("{m}E{e}")
+    let plain = real == 0.0 || (1e-3..1e7).contains(&real.abs());
+    let shortest = if plain { format!("{v}") } else { format!("{v:e}") };
+    let mantissa = shortest.split('e').next().unwrap_or_default();
+    let decimals = mantissa.split_once('.').map_or(1, |(_, d)| d.len());
+    // Rust writes the shortest digits, ties upward; a fixed number of decimals is rounded to the
+    // closest, ties to even. Around a power of two that closest number may read back as the real
+    // below: the shortest stands.
+    let closest = if plain { format!("{v:.decimals$}") } else { format!("{v:.decimals$e}") };
+    let text = if closest.parse::<T>().is_ok_and(|read| read == v) { closest } else { shortest };
+    let text = if text.contains('.') { text } else { text.replace('e', ".0e") };
+    text.replace('e', "E")
 }
 
 /// Font of a style as the game reads its identifier: namespace `minecraft` when none is given, so
@@ -1881,6 +1886,32 @@ mod tests {
         assert!(head(obj(&[("model", Nbt::String("large".into()))])).is_none());
         assert!(head(Nbt::String("é".into())).is_none());
         assert!(head(Nbt::String("Steve".into())).is_some());
+    }
+
+    /// Numbers given as arguments of a translation read like Java writes them.
+    #[test]
+    fn real_numbers_are_written_like_java() {
+        for (v, want) in [
+            (Nbt::Float(f32::from_bits(1)), "1.4E-45"),
+            (Nbt::Float(-f32::from_bits(1)), "-1.4E-45"),
+            (Nbt::Float(f32::from_bits(2)), "2.8E-45"),
+            (Nbt::Double(f64::from_bits(1)), "4.9E-324"),
+            (Nbt::Double(f64::from_bits(2)), "9.9E-324"),
+            (Nbt::Double(2e-323), "2.0E-323"),
+            (Nbt::Float(1e7), "1.0E7"),
+            (Nbt::Double(1.25e-4), "1.25E-4"),
+            (Nbt::Double(0.001), "0.001"),
+            (Nbt::Float(2.0), "2.0"),
+            (Nbt::Double(-0.0), "-0.0"),
+            // Halfway between two numbers of the same length: the even digit.
+            (Nbt::Float(2_579_462.0 + 0.25), "2579462.2"),
+            (Nbt::Float(3_850_235.0 + 0.75), "3850235.8"),
+            // Power of two: the closest number of that length reads back as the real below.
+            (Nbt::Float(2f32.powi(90)), "1.2379401E27"),
+            (Nbt::Float(f32::NEG_INFINITY), "-Infinity"),
+        ] {
+            assert_eq!(nbt_text(&v).as_deref(), Some(want));
+        }
     }
 
     struct Fixed;

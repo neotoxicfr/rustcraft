@@ -217,7 +217,8 @@ Always interpreted at render time and in width computations, inside **each segme
   change the counter), `%%` = `%`. Any other `%` (non-`s` format, isolated `%`, trailing `%`),
   or argument index out of bounds → the whole template is displayed as is.
 - Argument: component (displayed with its style inherited from the translation), otherwise number/boolean/string
-  converted to text (`null` → "null"). A purely textual argument component without style is
+  converted to text (`null` → "null"; reals as Java writes them: `2.0`, `1.0E7`, `1.4E-45`, the even
+  digit when two are as close). A purely textual argument component without style is
   reduced to its string. NBT boolean received as a byte → "1"? **[not verified]**
 - The template pieces are text to which the § codes apply.
 
