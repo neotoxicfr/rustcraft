@@ -1800,7 +1800,7 @@ fn vec3_tag(v: &Nbt) -> Result<[f64; 3], String> {
 }
 
 /// Stream of `n` integers (int array, or list or array of numbers).
-fn ints_tag(v: &Nbt, n: usize) -> Result<Vec<i32>, String> {
+pub(crate) fn ints_tag(v: &Nbt, n: usize) -> Result<Vec<i32>, String> {
     let all: Option<Vec<i32>> = match v {
         Nbt::IntArray(a) => Some(a.clone()),
         Nbt::List(l) => l.iter().map(int_of).collect(),

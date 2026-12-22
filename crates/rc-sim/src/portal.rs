@@ -1129,12 +1129,18 @@ impl Server {
         self.dims.gateways = gateways;
     }
 
+    /// Exit recorded in the gateway at `p`, and whether the arrival is exact. An exit outside the
+    /// bounds of the world counts as unknown, as in the game.
     fn be_exit(&self, p: P) -> (Option<P>, bool) {
         let Some(be) = self.be_get(p) else { return (None, false) };
-        let exit = match be.get("exit_portal") {
-            Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-            _ => None,
-        };
+        let exit = be
+            .get("exit_portal")
+            .and_then(|v| crate::commands::cmds_basic::ints_tag(v, 3).ok())
+            .map(|a| [a[0], a[1], a[2]])
+            .filter(|e| {
+                let horizontal = -30_000_000..30_000_000;
+                horizontal.contains(&e[0]) && horizontal.contains(&e[2]) && (-20_000_000..20_000_000).contains(&e[1])
+            });
         let exact = crate::nbtio::int(be, "ExactTeleport").is_some_and(|v| v != 0);
         (exit, exact)
     }

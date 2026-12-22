@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use rc_proto::nbt::Nbt;
+
 use crate::blocks::{P, flag};
 use crate::dims::{END, NETHER, OVERWORLD, TicketSpot, Transition};
 use crate::newworld::{NewWorld, Preset};
@@ -161,13 +163,13 @@ fn write_gateway(s: &mut Server, at: P, exit: Option<P>) {
     s.set_block(at, gateway, flag::ALL);
     if let Some(e) = exit {
         let be = s.be_get_mut(at).expect("gateway block entity");
-        crate::nbtio::set(be, "exit_portal", rc_proto::nbt::Nbt::IntArray(e.to_vec()));
+        crate::nbtio::set(be, "exit_portal", Nbt::IntArray(e.to_vec()));
     }
 }
 
 fn exit_of(s: &Server, at: P) -> P {
     match s.be_get(at).and_then(|be| be.get("exit_portal")) {
-        Some(rc_proto::nbt::Nbt::IntArray(e)) => [e[0], e[1], e[2]],
+        Some(Nbt::IntArray(e)) => [e[0], e[1], e[2]],
         other => panic!("exit of the gateway at {at:?}: {other:?}"),
     }
 }
@@ -208,6 +210,42 @@ fn a_gateway_over_the_void_makes_a_whole_island_in_a_few_batches() {
         assert!((1274..=1276).contains(&exit[0]), "{exit:?}");
         assert_eq!(exit_of(s, exit), GATEWAY, "way back");
         assert_eq!(t.pos[1], 76.0, "on the island: {:?}", t.pos);
+    });
+}
+
+/// An exit written outside the bounds of the world is no exit, as when the game reads the gateway: in
+/// the End another one is looked for, elsewhere the gateway leads nowhere. The last positions inside
+/// are kept, and a list of numbers is read like an array.
+#[test]
+fn an_exit_outside_the_world_is_unknown() {
+    let Some((mut s, _dir)) = flat_end("outside", 11, "") else { return };
+    let here = [100, 75, 0];
+    for out in [
+        [30_000_000, 75, 0],
+        [-30_000_001, 75, 0],
+        [0, 75, 30_000_000],
+        [0, 75, -30_000_001],
+        [0, 20_000_000, 0],
+        [0, -20_000_001, 0],
+    ] {
+        write_gateway(&mut s, here, Some(out));
+        assert!(s.gateway_destination(here, false).is_none(), "exit {out:?}");
+    }
+    // Exact arrival: nothing is loaded around the exit.
+    for inside in [[29_999_999, 19_999_999, 29_999_999], [-30_000_000, -20_000_000, -30_000_000]] {
+        write_gateway(&mut s, here, Some(inside));
+        let be = s.be_get_mut(here).expect("gateway block entity");
+        crate::nbtio::set(be, "ExactTeleport", Nbt::Byte(1));
+        crate::nbtio::set(be, "exit_portal", Nbt::List(inside.map(Nbt::Int).to_vec()));
+        let t = s.gateway_destination(here, false).expect("destination");
+        assert_eq!(t.pos, [f64::from(inside[0]) + 0.5, f64::from(inside[1]), f64::from(inside[2]) + 0.5]);
+    }
+    s.in_world(END, |s| {
+        write_gateway(s, GATEWAY, Some([30_000_000, 75, 0]));
+        let t = s.gateway_destination(GATEWAY, false).expect("destination");
+        let exit = exit_of(s, GATEWAY);
+        assert!((1274..=1276).contains(&exit[0]), "{exit:?}");
+        assert!((1024.0..1300.0).contains(&t.pos[0]), "{:?}", t.pos);
     });
 }
 
