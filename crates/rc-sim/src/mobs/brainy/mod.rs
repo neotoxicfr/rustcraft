@@ -732,7 +732,10 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
         return;
     }
     let Some(mut b) = m.bm.brain.take() else { return };
-    s.bz_brain_tick(m, &mut b);
+    match m.kind {
+        Kind::Allay => allay::tick_brain(s, m, &mut b),
+        _ => s.bz_brain_tick(m, &mut b),
+    }
     match m.kind {
         Kind::Goat => b.first_valid(&[brain::Act::Ram, brain::Act::LongJump, brain::Act::Idle]),
         Kind::Frog => b.first_valid(&[

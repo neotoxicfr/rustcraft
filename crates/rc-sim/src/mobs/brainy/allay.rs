@@ -104,18 +104,45 @@ fn deposit_target(s: &Server, m: &Mob, b: &mut Brain) -> Option<Track> {
     liked_player(s, m, b).map(|e| Track::ent(e, true))
 }
 
+/// An allay serves a player in survival or creative mode.
+fn may_be_served(game_mode: i32) -> bool {
+    game_mode == 0 || game_mode == 1
+}
+
+/// The installed player (see [`tick_brain`]), if they are the one it likes.
 fn liked_player(s: &Server, m: &Mob, b: &Brain) -> Option<Ent> {
     let u = b.mem.liked_player.get()?;
-    let ok = u == s.uuid
-        && (s.game_mode == 0 || s.game_mode == 1)
-        && s.ent_alive(Ent::Player)
-        && dist2(s.pos, m.pos()) < 64.0 * 64.0;
+    let ok =
+        u == s.uuid && may_be_served(s.game_mode) && s.ent_alive(Ent::Player) && dist2(s.pos, m.pos()) < 64.0 * 64.0;
     ok.then_some(Ent::Player)
 }
 
 /// Is the player the one the allay likes?
 pub fn likes_player(s: &Server, m: &Mob) -> bool {
     m.bm.brain.as_ref().and_then(|b| b.mem.liked_player.get()) == Some(s.uuid)
+}
+
+/// Speed of the flight to the drop-off point.
+const DEPOSIT_SPEED: f32 = 2.25;
+
+/// Tick of the allay's brain. The player it follows, looks at and throws items to is "the
+/// player", the one installed (`bound_player.rs`). On the local network that is the player it
+/// likes, when they stand in its world and may be served, whoever the allay is bound to (the
+/// last player who hit it, who keeps the credit of its death and comes back afterwards). The
+/// player it likes gone, it stops flying to them instead of turning to the player installed.
+pub(super) fn tick_brain(s: &mut Server, m: &mut Mob, b: &mut Brain) {
+    let Some(liked) = b.mem.liked_player.get().filter(|_| s.lan.is_some() && !s.carries_player(m)) else {
+        return s.bz_brain_tick(m, b);
+    };
+    let before = s.installed_seat();
+    let served = s.players_standing_here().into_iter().find(|p| p.uuid == liked && may_be_served(p.game_mode));
+    if let Some(p) = served {
+        s.install_player_for_mob(m, p.seat);
+    } else if b.mem.walk.get().is_some_and(|w| w.speed == DEPOSIT_SPEED && w.target == Track::ent(Ent::Player, true)) {
+        b.mem.walk.erase();
+    }
+    s.bz_brain_tick(m, b);
+    s.install_player_for_mob(m, before);
 }
 
 /// `GoToWantedItem` (1.75; interrupts walking; 32 blocks).
@@ -147,7 +174,7 @@ pub fn stay_close(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
         return false;
     }
     b.mem.look.set(t);
-    b.mem.walk.set(Walk { target: t, speed: 2.25, close: 4 });
+    b.mem.walk.set(Walk { target: t, speed: DEPOSIT_SPEED, close: 4 });
     true
 }
 
@@ -159,7 +186,7 @@ pub fn can_throw(s: &Server, m: &Mob, b: &mut Brain) -> bool {
 pub fn give_start(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if let Some(t) = deposit_target(s, m, b) {
         b.mem.look.set(t);
-        b.mem.walk.set(Walk { target: t, speed: 2.25, close: 3 });
+        b.mem.walk.set(Walk { target: t, speed: DEPOSIT_SPEED, close: 3 });
     }
 }
 
