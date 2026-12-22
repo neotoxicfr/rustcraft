@@ -12,7 +12,9 @@
 //! Client state: `history` = ring of 64 [y, yaw, 0]; `extra[0]` = index of the last
 //! sample, `extra[1]` / `extra[2]` = current / previous wing flap, `extra[FLAP]` = flap
 //! crossed this tick, `extra[GROWL]` = ticks before the next growl, `extra[SEEN]` = phase
-//! seen + 1 (0: never), `extra[PHASE_T]` = phase counter (flames, death).
+//! seen + 1 (0: never), `extra[PHASE_T]` = phase counter (flames, death), `extra[EGG]` = squared
+//! distance to the podium while landing or taking off, `extra[CRYSTAL]` = id of the End crystal
+//! healing it (bits, 0: none).
 //! Aim of the breaths: head yaw of the living entity (`head`), which the dragon only changes
 //! through the mobs' body catch-up (`Entity::tick`); its head packets are ignored.
 
@@ -33,6 +35,8 @@ const FLAP: usize = 3;
 const GROWL: usize = 4;
 const SEEN: usize = 5;
 const PHASE_T: usize = 6;
+const EGG: usize = 7;
+const CRYSTAL: usize = 8;
 const FLAP_SOUND: &str = "minecraft:entity.ender_dragon.flap";
 const GROWL_SOUND: &str = "minecraft:entity.ender_dragon.growl";
 
@@ -98,7 +102,7 @@ pub(super) fn tick(e: &mut Entity) {
     let [vx, vy, vz] = e.velocity;
     let f = 0.2 / ((vx * vx + vz * vz).sqrt() * 10.0 + 1.0) * 2f64.powf(vy);
     let sitting = matches!(e.meta_int(16), Some(5 | 6 | 7 | 10));
-    // Slowdown inside a wall (× 0.5): the module does not see the world.
+    // Slowdown inside a wall: only the server knows about walls, the client's wings never slow down.
     e.extra[1] += if sitting { 0.1 } else { f as f32 };
     if no_ai(e) {
         e.extra[1] = 0.5;
@@ -120,11 +124,7 @@ pub(super) fn tick(e: &mut Entity) {
 /// Vertical offset of a neck or head part (in "degrees" before × 7.5).
 fn head_offset(e: &Entity, i: usize, base: (f64, f32), point: (f64, f32)) -> f64 {
     match e.meta_int(16) {
-        Some(3 | 4) => {
-            // Distance to the egg approximated: column (0, 0), height ignored (world not accessible here).
-            let (x, z) = (e.pos[0] - 0.5, e.pos[2] - 0.5);
-            i as f64 / ((x * x + z * z) / 4.0).max(1.0)
-        }
+        Some(3 | 4) => i as f64 / (f64::from(e.extra[EGG]) / 4.0).max(1.0),
         Some(5 | 6 | 7 | 10) => i as f64,
         _ if i == 6 => 0.0,
         _ => point.0 - base.0,
@@ -255,7 +255,7 @@ pub(super) const MASK: &str = "entity/enderdragon/dragon_exploding";
 
 /// Interpolated death time (0..200), `None` if alive.
 fn death(e: &Entity, pt: f32) -> Option<f32> {
-    (e.kind == KIND && e.death_time > 0).then(|| (e.death_time as f32 - 1.0 + pt).max(0.0))
+    (e.kind == KIND && e.death_time > 1).then_some(e.death_time as f32 - 1.0 + pt)
 }
 
 /// Dying: dissolve alpha 1 − death/200 (the body switches to "cutout with dissolve").
@@ -304,9 +304,8 @@ pub(super) fn rays(m: Mat4, tau: f32, out: &mut Vec<FreeVertex>) {
 }
 
 impl EntityRenderer {
-    /// Dragon effects outside the model: death rays (model frame `m`) and beam towards the
-    /// nearest End crystal (within the box inflated by 32; the game looks for it once every
-    /// 10 ticks, here every frame), from position `rel`.
+    /// Dragon effects outside the model: death rays (model frame `m`) and beam towards its End
+    /// crystal (`track_crystal`), itself drawn or not, from position `rel`.
     pub(super) fn dragon_effects(&mut self, e: &Entity, m: Mat4, rel: [f32; 3], pt: f32, light: u32) {
         if e.kind != KIND {
             return;
@@ -316,23 +315,8 @@ impl EntityRenderer {
             self.note_unmeasured_additive_draw();
         }
         let p = e.render_pos(pt);
-        // Dragon box inflated by 32 (half-width, height).
-        let [w, h] = {
-            let s = e.size(&self.dims);
-            [f64::from(s.w) / 2.0 + 32.0, f64::from(s.h) + 32.0]
-        };
-        let nearest = self
-            .crystals
-            .iter()
-            .filter(|(c, _)| {
-                (c[0] - p[0]).abs() <= w && (c[2] - p[2]).abs() <= w && c[1] >= p[1] - 32.0 && c[1] <= p[1] + h
-            })
-            .min_by(|a, b| {
-                let d = |c: &[f64; 3]| (0..3).map(|i| (c[i] - p[i]).powi(2)).sum::<f64>();
-                d(&a.0).total_cmp(&d(&b.0))
-            })
-            .copied();
-        if let Some((c, tc)) = nearest {
+        let healer = crystal(e).and_then(|id| self.crystals.iter().find(|c| c.0 == id)).copied();
+        if let Some((_, c, tc)) = healer {
             let hc = f64::from(objects::crystal_height(tc));
             let d = Vec3::new((c[0] - p[0]) as f32, (c[1] + hc - p[1]) as f32, (c[2] - p[2]) as f32);
             self.push_beam(Mat4::from_translation(Vec3::from(rel)), d, e.age as f32 + pt, light);
@@ -342,6 +326,46 @@ impl EntityRenderer {
 
 pub(super) fn shadow(k: &str) -> Option<(f32, f32)> {
     (k == KIND).then_some((0.5, 1.0))
+}
+
+/// Id of the End crystal healing the dragon.
+pub(super) fn crystal(e: &Entity) -> Option<i32> {
+    Some(e.extra[CRYSTAL].to_bits() as i32).filter(|&id| id != 0)
+}
+
+pub(super) fn set_crystal(e: &mut Entity, id: i32) {
+    e.extra[CRYSTAL] = f32::from_bits(id as u32);
+}
+
+/// Crystal of the dragon after a tick, among those of the world (id, position, size): forgotten
+/// once gone, chosen again on the ticks that `search`: the nearest whose box touches the dragon's
+/// inflated by 32. A dying dragon keeps the one it had.
+pub(super) fn track_crystal(
+    e: &mut Entity,
+    search: bool,
+    dims: &[[f32; 4]],
+    crystals: &[(i32, [f64; 3], crate::entities::Size)],
+) {
+    if dying(e) {
+        return;
+    }
+    if crystal(e).is_some_and(|id| crystals.iter().all(|c| c.0 != id)) {
+        set_crystal(e, 0);
+    }
+    if !search {
+        return;
+    }
+    let (p, own) = (e.pos, e.size(dims));
+    let reaches = |c: &[f64; 3], s: &crate::entities::Size| {
+        let half = f64::from(own.w + s.w) / 2.0 + 32.0;
+        (c[0] - p[0]).abs() < half
+            && (c[2] - p[2]).abs() < half
+            && c[1] + f64::from(s.h) > p[1] - 32.0
+            && c[1] < p[1] + f64::from(own.h) + 32.0
+    };
+    let d2 = |c: &[f64; 3]| (0..3).map(|i| (c[i] - p[i]).powi(2)).sum::<f64>();
+    let near = crystals.iter().filter(|c| reaches(&c.1, &c.2)).min_by(|a, b| d2(&a.1).total_cmp(&d2(&b.1)));
+    set_crystal(e, near.map_or(0, |c| c.0));
 }
 
 /// Effect of the dragon's client tick: particle (kind, position, velocity; default options,
@@ -413,7 +437,7 @@ fn breath(e: &Entity, r: &mut WorldRandom, per: u32, vel: impl Fn(u32) -> [f64; 
 /// Client tick of the dragon (after `tick`): flap and growls, death explosions, phase effects
 /// (landing, flames, sitting attack, death). `egg_y`: first free y of the "blocks motion, leaves
 /// excluded" height map at the podium (0, 0) (fight origin zero on the client), read only when
-/// landing.
+/// landing or taking off.
 pub(super) fn client_fx(e: &mut Entity, r: &mut WorldRandom, egg_y: &mut dyn FnMut() -> i32, emit: &mut dyn FnMut(Fx)) {
     if e.kind != KIND {
         return;
@@ -428,6 +452,12 @@ pub(super) fn client_fx(e: &mut Entity, r: &mut WorldRandom, egg_y: &mut dyn FnM
         e.extra[SEEN] = (phase + 1) as f32;
         e.extra[PHASE_T] = 0.0;
     }
+    // The neck bends down as the podium comes closer, whatever the state of the dragon.
+    let egg = matches!(phase, 3 | 4).then(|| {
+        let ey = f64::from(egg_y()) + 0.5;
+        (0.5 - e.pos[0]).powi(2) + (ey - e.pos[1]).powi(2) + (0.5 - e.pos[2]).powi(2)
+    });
+    e.extra[EGG] = egg.unwrap_or(0.0) as f32;
     let pitch = |r: &mut WorldRandom| 0.8 + r.f() * 0.3;
     let dying = dying(e);
     // The dragon's own death counter (1 on the first dying tick): `death_time` has already advanced.
@@ -455,9 +485,7 @@ pub(super) fn client_fx(e: &mut Entity, r: &mut WorldRandom, egg_y: &mut dyn FnM
     match phase {
         // Landing: head raised according to the distance to the egg, 8 breaths per tick.
         3 => {
-            let ey = f64::from(egg_y()) + 0.5;
-            let d2 = (0.5 - e.pos[0]).powi(2) + (ey - e.pos[1]).powi(2) + (0.5 - e.pos[2]).powi(2);
-            let dist = (d2.sqrt() as f32 / 4.0).max(1.0);
+            let dist = (egg.unwrap_or(0.0).sqrt() as f32 / 4.0).max(1.0);
             let d = look(-(6.0 / dist) * 1.5 * 5.0, e.head_o);
             let v = e.velocity;
             let f03 = f64::from(0.3f32);
@@ -502,10 +530,18 @@ impl crate::App {
         let mut audio = self.audio.get();
         let (ps, r) = (&mut self.particles, &mut self.world_random);
         let opts = crate::particles::Options::default();
-        for e in self.entities.map.values_mut() {
+        let crate::entities::Entities { map, dims, .. } = &mut self.entities;
+        if !map.values().any(|e| e.kind == KIND) {
+            return;
+        }
+        let crystals: Vec<_> =
+            map.values().filter(|e| e.kind == "end_crystal").map(|e| (e.id, e.pos, e.size(dims))).collect();
+        for e in map.values_mut() {
             if e.kind != KIND {
                 continue;
             }
+            // The search is drawn once in ten ticks.
+            track_crystal(e, r.f() < 0.1, dims, &crystals);
             let pos = e.pos;
             client_fx(e, r, &mut || anim.no_leaves_height(&w, data, 0, 0), &mut |fx| match fx {
                 Fx::Particle(k, p, v) => {

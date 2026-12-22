@@ -59,7 +59,7 @@ pub(super) fn digest_all_but_matrices(r: &EntityRenderer, mut h: u64) -> u64 {
     for v in &r.free_verts {
         fnv(&mut h, bytemuck::cast_slice(v));
     }
-    for (p, t) in &r.crystals {
+    for (_, p, t) in &r.crystals {
         for c in p {
             fnv(&mut h, &c.to_le_bytes());
         }

@@ -2783,8 +2783,9 @@ pub struct EntityRenderer {
     free_gbeam: wgpu::RenderPipeline,
     free_verts: [Vec<FreeVertex>; 3],
     free_buf: Option<(wgpu::Buffer, u64)>,
-    /// End crystals of the frame (interpolated position, own time) for the dragon's beam.
-    crystals: Vec<([f64; 3], f32)>,
+    /// End crystals of the frame, beyond their render distance included (id, interpolated position,
+    /// own time) for the dragon's beam.
+    crystals: Vec<(i32, [f64; 3], f32)>,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     bind: Option<wgpu::BindGroup>,
@@ -4385,17 +4386,9 @@ impl EntityRenderer {
         for v in &mut self.free_verts {
             v.clear();
         }
-        self.crystals.clear();
         let use_kind_table = opt.kind_info;
         let has_kind =
             |e: &Entity, ki: KindInfo, f: u32, k: &str| if use_kind_table { ki.has(f) } else { e.kind == k };
-        if list.iter().any(|&(e, _, _, ki)| has_kind(e, ki, K_ENDER_DRAGON, "ender_dragon")) {
-            self.crystals.extend(
-                far_to_near()
-                    .filter(|&(e, _, _, ki)| has_kind(e, ki, K_END_CRYSTAL, "end_crystal"))
-                    .map(|(e, ..)| (e.render_pos(pt), objects::crystal_time(e, pt))),
-            );
-        }
         let mut drawn = 0;
         self.glow_list.clear();
         // Current glowing entity: colour and end of the instances already placed per pass.
@@ -4576,9 +4569,15 @@ impl EntityRenderer {
                 (b, e.size_from(b))
             })
         };
+        self.crystals.clear();
+        let crystals = &mut self.crystals;
         let row = move |e: &'e Entity| -> Option<ListRow<'e>> {
             let p = e.render_pos(pt);
             let info = if opt.kind_info { kind_info_in(kinds, e) } else { KindInfo::default() };
+            let is_crystal = if opt.kind_info { info.has(K_END_CRYSTAL) } else { e.kind == "end_crystal" };
+            if is_crystal {
+                crystals.push((e.id, p, objects::crystal_time(e, pt)));
+            }
             let d = (0..3).map(|i| (p[i] - cam[i]).powi(2)).sum::<f64>();
             // A kind whose distance rule ignores the size is tested first: the sizes of an
             // entity beyond its distance are never computed (the size closure is never called).
