@@ -504,6 +504,30 @@ fn a_young_villager_plays_before_its_core_behaviors() {
     assert!(young[1..].iter().all(|a| *a != Act::Play));
 }
 
+/// A vex that grows with a wall against it stays where it is: the game resizes it inside its
+/// own tick, where it has no physics. A zombie in the same place is moved away from the wall. Before: so
+/// was the vex.
+#[test]
+fn a_vex_growing_into_a_wall_stays_there() {
+    let (mut p, dir) = open("m15-vex-grows");
+    cmd(&mut p, "fill 2 -60 2 6 -56 6 minecraft:stone");
+    cmd(&mut p, "fill 4 -59 4 4 -57 4 minecraft:air");
+    for (kind, name, x, moved) in [(Kind::Vex, "vex", 4.25, false), (Kind::Zombie, "zombie", 4.35, true)] {
+        let at = [x, -58.8, 4.5];
+        cmd(&mut p, &format!("summon minecraft:{name} {x} -58.8 4.5 {{NoAI:1b,NoGravity:1b,PersistenceRequired:1b}}"));
+        let there = with_mob(&mut p, kind, |p, m| {
+            p.s.mob_refit(m);
+            m.attrs.by_name_mut("minecraft:scale").expect("scale").base = 1.4;
+            p.s.mob_refit(m);
+            assert!(m.scale > 1.3, "{name} did not grow");
+            m.pos()
+        });
+        assert_eq!(there != at, moved, "{name} at {there:?}");
+        cmd(&mut p, &format!("kill @e[type=minecraft:{name}]"));
+    }
+    finish(p, dir);
+}
+
 /// Summoned fangs live on their own and the commands still reach them: named by `/summon`, found,
 /// tagged, read, changed, moved and killed. Before: nothing found them once they were live.
 #[test]
