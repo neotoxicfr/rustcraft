@@ -149,8 +149,8 @@ impl XMem {
 /// Own sensors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum XSn {
-    /// Nearby entities, then the first attackable (neither creative nor
-    /// spectator).
+    /// Nearby entities, then the first the breeze may attack (survival or adventure player,
+    /// iron golem) and sees.
     BreezeAttack,
     /// Nearby entities, then the closest targetable player, failing that
     /// another targetable entity.
@@ -400,19 +400,12 @@ impl Server {
         }
         // The two other sensors inherit from the nearby-entities sensor (list recomputed).
         self.bz_sense(m, b, Sn::Living);
-        let list: Vec<Ent> = b.mem.living.v.clone().unwrap_or_default();
+        let list = b.mem.living.v.as_deref().unwrap_or_default();
         match x {
             XSn::BreezeAttack => {
-                let mut found = None;
-                for e in list {
-                    if e == Ent::Player && matches!(self.game_mode, 1 | 3) {
-                        continue;
-                    }
-                    if self.bz_brain_attackable(m, b, e) {
-                        found = Some(e);
-                        break;
-                    }
-                }
+                // The breeze's own rule comes first: a pig nearer than the player must not take
+                // the player's place in the memory.
+                let found = list.iter().copied().find(|&e| can_attack(self, m, e) && self.bz_brain_attackable(m, b, e));
                 b.mem.attackable.set_opt(found);
             }
             XSn::WardenEntity => {
@@ -468,8 +461,10 @@ impl Server {
                             !(target == Ent::Player && b.mem.attackable_player.get() == Some(Ent::Player))
                         }
                         Stop::BreezeForgot => {
-                            // Counter specific to the
-                            // behavior, reset to 100 on each positive test.
+                            // Counter of the behavior itself, reset to 100 on each positive test
+                            // whoever the target is. As in the game it starts at 0 and carries
+                            // over from one target to the next: a first target already out of
+                            // sight at the first test is dropped at once.
                             if self.bz_brain_attackable(m, b, target) {
                                 *positives = 100;
                                 false
@@ -693,5 +688,44 @@ impl Server {
         let Some(mut v) = self.mobs.list.take(i) else { return };
         self.mob_dismount_from(m, &mut v);
         self.mobs.list.put(i, v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// A pig two blocks from a breeze and the player six blocks away: the breeze's sensor keeps the
+    /// player, then the iron golem that comes nearer; in creative, with the pig alone, nobody.
+    /// Fails on the code before (the sensor kept the pig, which the breeze then refuses to attack:
+    /// it left the player alone as long as the pig stood nearer).
+    #[test]
+    fn a_breeze_looks_past_an_animal_nearer_than_the_player() {
+        let (mut p, dir) = open("breeze-target");
+        p.s.pos = [6.5, -60.0, 0.5];
+        let mut breeze = p.s.new_mob(Kind::Breeze, [0.5, -60.0, 0.5], 0.0);
+        let mut brain = breeze.bm.brain.take().expect("the breeze's brain");
+        p.s.mobs.pig.sensor_range = breeze.follow_range();
+        let spawn = |p: &mut crate::blocks::probe::Probe, kind, pos| {
+            let m = p.s.new_mob(kind, pos, 0.0);
+            let id = m.id;
+            p.s.add_mob(m);
+            Ent::Mob(id)
+        };
+        let pig = spawn(&mut p, Kind::Pig, [0.5, -60.0, 2.5]);
+        let mut sensed = |p: &mut crate::blocks::probe::Probe| {
+            breeze.sight.clear();
+            p.s.x_sense(&mut breeze, &mut brain, XSn::BreezeAttack);
+            assert_eq!(brain.mem.living.v.as_ref().map(|l| l[0]), Some(pig), "the pig is the nearest");
+            brain.mem.attackable.get()
+        };
+        assert_eq!(sensed(&mut p), Some(Ent::Player));
+        p.s.game_mode = 1;
+        assert_eq!(sensed(&mut p), None, "a creative player");
+        p.s.game_mode = 0;
+        let golem = spawn(&mut p, Kind::IronGolem, [0.5, -60.0, -3.5]);
+        assert_eq!(sensed(&mut p), Some(golem), "nearer than the player");
+        finish(p, dir);
     }
 }
