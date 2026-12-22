@@ -1511,7 +1511,8 @@ pub(crate) trait PlacementRules: BlockReader {
         let d = ctx.horizontal;
         let ap = above(p);
         let (l, r) = (d.counter_clockwise(), d.clockwise());
-        let full = |q: P| v.full_collision(self.get(q));
+        // A shulker box whose lid is raised is no full block.
+        let full = |q: P| v.full_collision(self.get(q)) && self.lid_progress(q).is_none_or(|o| o == 0.0);
         let bal = -(i32::from(full(rel(p, l))) + i32::from(full(rel(ap, l))))
             + i32::from(full(rel(p, r)))
             + i32::from(full(rel(ap, r)));
