@@ -30,7 +30,7 @@ use crate::{Config, Error, Event, Session};
 /// Decompressed size from which a play packet goes to the pool.
 const DEFER_FROM: usize = 16 * 1024;
 
-/// Connection and read timeouts (30 s, like the game).
+/// Connection and read timeouts (30 s, like the game), and write timeout.
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -67,6 +67,9 @@ pub fn connect(mut cfg: Config, data: Arc<VersionData>) -> Result<Session, Error
     stream.set_nodelay(true)?;
     // Read timeout: the game cuts after 30 s without any data ("disconnect.timeout").
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
+    // Write timeout: a server that stops reading must not hold a send (and the game loop behind
+    // it) for ever; the link closes the connection on that error.
+    stream.set_write_timeout(Some(READ_TIMEOUT))?;
     let (tx, rx) = crossbeam_channel::unbounded();
     let seq = Arc::new(Sequencer::new(tx, |e| matches!(e, Event::Disconnected(_))));
     let d = data.clone();
@@ -159,6 +162,8 @@ fn run(
     // Large blocks: online, an encrypted buffer ≥ 128 KiB is decrypted on the pool.
     let mut buf = vec![0u8; 1024 * 1024];
     let mut packet = Vec::new();
+    // A large packet the pool does not read, inflated here (buffer swapped with `packet`).
+    let mut inflated = Vec::new();
     loop {
         let n = input.read(&mut buf)?;
         if n == 0 {
@@ -176,8 +181,9 @@ fn run(
                 Next::Deferred { size } => Some(size),
             };
             link.stats.received.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if let Some(size) = size {
-                conn.decode_on_pool(std::mem::take(&mut packet), size, out);
+            if let Some(size) = size
+                && conn.large_packet(&mut packet, size, &mut inflated, out)?
+            {
                 continue;
             }
             if let Flow::End(reason) = conn.handle(&packet, out, &mut dec, decoding)? {
@@ -210,6 +216,8 @@ struct Connection<'a> {
     meta: rc_proto_v777::entity::MetaCodec,
     /// Item codec handed to the pool's decodings.
     heavy_items: Arc<rc_proto_v777::item::ItemCodec>,
+    /// Inflates the first bytes of a large packet to learn its kind (`large_packet`).
+    peek: flate2::Decompress,
     ctx: Option<ChunkContext>,
     batch_start: Instant,
     rate: ChunkBatchRate,
@@ -249,6 +257,7 @@ impl<'a> Connection<'a> {
             chat_index: 0,
             remote: crate::chat_verify::Remote::new(false, Arc::new(Vec::new())),
             heavy_items: Arc::new(items.clone()),
+            peek: flate2::Decompress::new(true),
             items,
             meta,
             ctx: None,
@@ -296,8 +305,9 @@ impl<'a> Connection<'a> {
                 Err(e) => Event::Disconnected(crate::reason::from_net(&e)),
                 Ok(()) => decode_heavy(&raw, heavy, &c, &heavy_items),
             };
+            // At the packet's rank: a later tree already read inline is not overwritten.
             if let Event::Commands(t) = &ev {
-                link.set_commands(t);
+                link.set_commands(s, t);
             }
             // Unreadable packet: end of session, like the game (decoding error).
             if matches!(ev, Event::Disconnected(_)) {
@@ -305,6 +315,35 @@ impl<'a> Connection<'a> {
             }
             seq.complete(s, ev);
         });
+    }
+
+    /// Packet left compressed by the frame decoder (`DEFER_FROM` bytes or more). The kinds that
+    /// `decode_heavy` reads go to the pool (`true`: nothing left to do). Any other kind (an
+    /// inventory full of written books, a long chat line…) is inflated into `packet` for the caller
+    /// to read inline, in order, exactly like a smaller packet of the same kind.
+    fn large_packet(
+        &mut self,
+        packet: &mut Vec<u8>,
+        size: usize,
+        inflated: &mut Vec<u8>,
+        out: &mut Emit<'_>,
+    ) -> Result<bool, Error> {
+        // An unreadable start goes to the pool, which reports the error as before.
+        let id = first_packet_id(&mut self.peek, packet);
+        if id.is_none_or(|id| self.read_on_pool(id)) {
+            self.decode_on_pool(std::mem::take(packet), size, out);
+            return Ok(true);
+        }
+        rc_net::inflate(packet, size, inflated)?;
+        std::mem::swap(packet, inflated);
+        Ok(false)
+    }
+
+    /// Kinds `decode_heavy` reads.
+    fn read_on_pool(&self, id: i32) -> bool {
+        let (chunk, light, commands, map, recipes) = self.heavy_ids();
+        [chunk, light, commands, map, recipes].contains(&id)
+            || matches!(self.dispatch.play.get(id), PlayPacket::Progress)
     }
 
     /// One packet (identifier then body, decompressed), read inline.
@@ -580,14 +619,12 @@ impl<'a> Connection<'a> {
         r: &mut Reader<'_>,
         out: &mut Emit<'_>,
     ) -> Result<Flow, Error> {
-        match packet {
-            PlayPacket::Common(c) => return self.common_packet(c, id, r, out),
-            PlayPacket::BundleDelimiter => {
-                self.bundle_delimiter(id, out);
-                return Ok(Flow::Next);
-            }
-            _ => {}
+        if let PlayPacket::BundleDelimiter = packet {
+            self.bundle_delimiter(id, out);
+            return Ok(Flow::Next);
         }
+        // Every packet of an open bundle counts, the common ones (cookies, packs) included: each
+        // one holds an event until the bundle closes.
         if out.bundle.is_some() {
             out.bundled += 1;
             if out.bundled > BUNDLE_MAX {
@@ -598,6 +635,7 @@ impl<'a> Connection<'a> {
             }
         }
         match packet {
+            PlayPacket::Common(c) => self.common_packet(c, id, r, out),
             PlayPacket::Extra(e) => {
                 let handled = crate::extra::play(self.link, e, r, &self.meta, self.ctx.as_ref())?;
                 Ok(self.extra_outcome(handled, out))
@@ -623,7 +661,7 @@ impl<'a> Connection<'a> {
                 out.push(Event::Entity(entity_packet(e, &self.meta, r)?));
                 Ok(Flow::Next)
             }
-            PlayPacket::Common(_) | PlayPacket::BundleDelimiter | PlayPacket::Ignored => Ok(Flow::Next),
+            PlayPacket::BundleDelimiter | PlayPacket::Ignored => Ok(Flow::Next),
         }
     }
 
@@ -686,6 +724,9 @@ impl<'a> Connection<'a> {
             // only on an online server (`authentication.md` § 3.2).
             self.chat_index = 0;
             self.remote = crate::chat_verify::Remote::new(l.enforces_secure_chat, (self.services_keys)());
+            // A tree of the previous session still decoding on the pool must not land in this one:
+            // the barrier goes up before the reset clears the tree.
+            link.drop_commands_before(out.n);
             let generation = link.chat_reset(self.uuid, l.online_mode, l.enforces_secure_chat);
             if l.online_mode
                 && let Some(t) = &self.cfg.token
@@ -857,7 +898,7 @@ impl<'a> Connection<'a> {
                 Event::Disconnected(reason) => return Ok(Flow::End(reason)),
                 ev => {
                     if let Event::Commands(t) = &ev {
-                        self.link.set_commands(t);
+                        self.link.set_commands(out.n, t);
                     }
                     out.push(ev)
                 }
@@ -1189,8 +1230,17 @@ fn commands_event(r: &mut Reader<'_>) -> Event {
     }
 }
 
-/// Heavy play packet already decompressed: chunks and light updates give an
-/// event (identifiers of these two packets in `ids`).
+/// Identifier of a compressed packet, from its first inflated bytes only (a varint takes at most 5).
+fn first_packet_id(z: &mut flate2::Decompress, compressed: &[u8]) -> Option<i32> {
+    z.reset(true);
+    let mut head = [0u8; 5];
+    z.decompress(compressed, &mut head, flate2::FlushDecompress::None).ok()?;
+    let n = usize::try_from(z.total_out()).ok()?.min(head.len());
+    rc_proto::varint::peek_varint(&head[..n]).ok().flatten().map(|(id, _)| id)
+}
+
+/// Heavy play packet already decompressed, of a kind `Connection::read_on_pool` sends here:
+/// chunks, light updates, command tree, maps, recipe book, progress.
 fn decode_heavy(
     raw: &[u8],
     (chunk_id, light_id, commands_id, map_id, recipe_id): (i32, i32, i32, i32, i32),
@@ -1228,7 +1278,7 @@ fn decode_heavy(
         ),
         // Progress (full tree on entering the game, often more than 16 KiB).
         Ok(id) => crate::progress::heavy(id, &mut r, items).unwrap_or(Event::Skipped),
-        // Other heavy packets (recipes, tags, inventories…): not used yet.
+        // Unreadable identifier: nothing to apply.
         _ => Event::Skipped,
     }
 }
@@ -1277,6 +1327,87 @@ mod highlight_tests {
             }
             _ => panic!("wrong event"),
         }
+    }
+}
+
+#[cfg(test)]
+mod network_thread_tests {
+    use super::*;
+    use crate::link::Sink;
+
+    fn no_keys() -> Arc<Vec<Vec<u8>>> {
+        Arc::new(Vec::new())
+    }
+
+    /// Link to an in-memory sink, and the published events.
+    fn memory_link(data: &VersionData) -> (Arc<Link>, Arc<Sequencer<Event>>, crossbeam_channel::Receiver<Event>) {
+        let ids = Ids::resolve(data).expect("packet identifiers");
+        let (sink, _sent) = crossbeam_channel::unbounded();
+        let names = crate::protolog::Names::new(data);
+        let link = Arc::new(Link::with_sink(Some(Sink::Memory(sink)), ids, names, Default::default()));
+        let (tx, events) = crossbeam_channel::unbounded();
+        (link, Arc::new(Sequencer::new(tx, |e| matches!(e, Event::Disconnected(_)))), events)
+    }
+
+    /// Play phase with a world entered: large packets may then be left compressed.
+    fn in_play<'a>(cfg: &'a Config, link: &'a Arc<Link>, data: &'a VersionData) -> Connection<'a> {
+        let mut conn = Connection::new(cfg, link, data, true, no_keys);
+        conn.phase = Phase::Play;
+        conn.ctx = Some(ChunkContext::new(24, data.states.len() as u32, 64));
+        conn
+    }
+
+    /// An inventory of 16 KiB or more, left compressed by the frame decoder, is read like a
+    /// smaller one; the pool only reads chunks, light, maps and the like.
+    #[test]
+    fn a_large_inventory_is_read_like_a_small_one() {
+        use std::io::Write;
+        let Some(data) = rc_testdata::version_data() else { return };
+        let (link, seq, events) = memory_link(&data);
+        let cfg = Config::default();
+        let mut conn = in_play(&cfg, &link, &data);
+        assert!(conn.can_defer());
+        let mut out = Emit::new(&seq);
+        // Window 0, state 0, 20,000 empty slots, empty carried item.
+        let mut packet = Vec::new();
+        write_varint(&mut packet, link.ids.container_set_content);
+        write_varint(&mut packet, 0);
+        write_varint(&mut packet, 0);
+        write_varint(&mut packet, 20_000);
+        packet.resize(packet.len() + 20_001, 0);
+        assert!(packet.len() >= DEFER_FROM);
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&packet).expect("compressed");
+        let mut compressed = z.finish().expect("compressed");
+        let (mut dec, mut decoding, mut inflated) = (FrameDecoder::new(), None, Vec::new());
+        if !conn.large_packet(&mut compressed, packet.len(), &mut inflated, &mut out).expect("routed") {
+            assert_eq!(compressed, packet, "inflated in place of the compressed bytes");
+            conn.handle(&compressed, &mut out, &mut dec, &mut decoding).expect("read inline");
+        }
+        let e = events.recv_timeout(std::time::Duration::from_secs(120)).expect("an event");
+        assert!(matches!(e, Event::Inventory(_)), "the large inventory was not applied");
+    }
+
+    /// Common packets (here pack removals) count in the bundle limit like any other: each one
+    /// holds an event until the bundle closes.
+    #[test]
+    fn common_packets_count_in_the_bundle_limit() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let (link, seq, _events) = memory_link(&data);
+        let cfg = Config::default();
+        let mut conn = in_play(&cfg, &link, &data);
+        let mut out = Emit::new(&seq);
+        let (mut dec, mut decoding) = (FrameDecoder::new(), None);
+        let mut delimiter = Vec::new();
+        write_varint(&mut delimiter, link.ids.bundle_delimiter);
+        let mut pop = Vec::new();
+        write_varint(&mut pop, link.ids.resource_pack_pop);
+        pop.push(0);
+        conn.handle(&delimiter, &mut out, &mut dec, &mut decoding).expect("bundle opened");
+        for _ in 0..BUNDLE_MAX {
+            conn.handle(&pop, &mut out, &mut dec, &mut decoding).expect("within the limit");
+        }
+        assert!(conn.handle(&pop, &mut out, &mut dec, &mut decoding).is_err(), "bundle past the limit accepted");
     }
 }
 

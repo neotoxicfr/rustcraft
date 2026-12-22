@@ -31,7 +31,9 @@ impl Cooldowns {
     pub fn percent(&self, group: &str, partial: f32) -> f32 {
         match self.groups.get(group) {
             Some(&(start, end)) => {
-                let duration = (end - start) as f32;
+                // Wrapping like `apply` (and the game's int arithmetic): a duration near
+                // `i32::MAX` must not panic where overflow checks are on.
+                let duration = end.wrapping_sub(start) as f32;
                 let remaining = end as f32 - (self.ticks as f32 + partial);
                 (remaining / duration).clamp(0.0, 1.0)
             }
@@ -70,5 +72,16 @@ mod tests {
         c.apply("minecraft:shield", 100);
         c.apply("minecraft:shield", 0);
         assert_eq!(c.percent("minecraft:shield", 0.0), 0.0);
+    }
+
+    /// A server may send any duration: `i32::MAX` one tick in wraps the end below the start, as
+    /// in the game (int arithmetic), and reads as no cooldown left instead of panicking.
+    #[test]
+    fn huge_duration_wraps_like_the_game() {
+        let mut c = Cooldowns::default();
+        c.tick();
+        c.apply("x", i32::MAX);
+        assert_eq!(c.percent("x", 0.0), 0.0);
+        assert!(!c.is_on_cooldown("x"));
     }
 }
