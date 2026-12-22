@@ -660,14 +660,12 @@ impl CreativeScreen {
         let names = it.names;
         let mut idx = SearchIndex::default();
         crate::tooltips_more::set_creative(true);
-        let context = crate::tooltips::outside_worlds();
         for s in &self.lists.search {
             let lines = crate::screens::tooltip_search_lines(s, it, enchantments, lang);
             idx.lines.push(lines);
             idx.ids.push(usize::try_from(s.item).ok().and_then(|i| names.get(i)).cloned().unwrap_or_default());
             idx.tags.push(by_item.get(&s.item).cloned().unwrap_or_default());
         }
-        drop(context);
         crate::tooltips_more::set_creative(false);
         self.index_tags = rec.item_tags().to_vec();
         self.tooltip_lists_revision += 1;

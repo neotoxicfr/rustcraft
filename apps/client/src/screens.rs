@@ -15,7 +15,7 @@ use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::menu::{self, Kind, Menu, Rules};
-use crate::tooltips::shared_cache;
+use crate::tooltips::{Audience, shared_cache};
 
 /// Protocol click: slot, button, mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -926,7 +926,7 @@ pub(crate) fn tooltip_lines(
     lang: &rc_text::Lang,
     advanced: bool,
 ) -> Vec<Vec<StyledChar>> {
-    tooltip_components(st, it, enchantments, advanced)
+    tooltip_components(st, it, enchantments, advanced, Audience::current())
         .iter()
         .map(|c| rc_text::styled_chars(&rc_text::flatten(c, lang)))
         .collect()
@@ -947,14 +947,15 @@ pub(crate) struct SearchIndexKey {
 /// Tooltip lines for a search index (creative, recipe book), like the game:
 /// plain text of each line (item in the text → its fallback text), valid § codes
 /// removed, no blanks at the edges, lowercase; empty lines discarded. The game builds its search
-/// trees with the normal tooltip, never the advanced one (F3+H): the index does not depend on it.
+/// trees with the normal tooltip, never the advanced one (F3+H), and for nobody: the index depends on
+/// neither that setting, the player nor the world.
 pub(crate) fn tooltip_search_lines(
     st: &ItemStack,
     it: &HotbarItems<'_>,
     enchantments: &[String],
     lang: &rc_text::Lang,
 ) -> Vec<String> {
-    tooltip_components(st, it, enchantments, false)
+    tooltip_components(st, it, enchantments, false, Audience::NOBODY)
         .iter()
         .map(|c| search_line(c, lang))
         .filter(|l| !l.is_empty())
@@ -980,7 +981,13 @@ fn search_line_indexes_object_fallback() {
     assert_eq!(search_line(&name, &rc_text::Lang::default()), "épée [item/diamond]");
 }
 
-fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[String], advanced: bool) -> Vec<Component> {
+fn tooltip_components(
+    st: &ItemStack,
+    it: &HotbarItems<'_>,
+    enchantments: &[String],
+    advanced: bool,
+    audience: Audience,
+) -> Vec<Component> {
     use crate::stack::DataComponent;
     use rc_proto::Reader;
     use rc_proto::varint::read_varint;
@@ -989,7 +996,7 @@ fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[Stri
     // Tooltip entirely hidden (`tooltip_display.hide_tooltip`): only the operator
     // warning remains.
     if crate::tooltips::hidden(&view) {
-        return crate::tooltips::hidden_lines(&view);
+        return crate::tooltips::hidden_lines(&view, audience);
     }
     let mut out = vec![view.display_name()];
     // Map (`maps.md` § 9): in place of the `map_id` component, before the enchantments.
@@ -999,7 +1006,7 @@ fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[Stri
         out.extend(crate::maps::tooltip(id, post, named, advanced));
     }
     // Potion, enchantments, dye, caption, attributes, unbreakable, advanced lines.
-    crate::tooltips::details(&view, enchantments, &SINGLE_LEVEL, advanced, &mut out);
+    crate::tooltips::details(&view, enchantments, &SINGLE_LEVEL, advanced, audience, &mut out);
     out
 }
 

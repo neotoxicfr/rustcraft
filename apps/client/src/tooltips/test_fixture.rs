@@ -72,7 +72,10 @@ impl TooltipWorld {
             "enchantment.level.5": "V",
             "item.spawn_egg.peaceful": "Disabled in Peaceful",
             "painting.random": "Random variant",
-            "potion.withDuration": "%s (%s)"
+            "potion.withDuration": "%s (%s)",
+            "attribute.name.attack_damage": "Attack Damage",
+            "attribute.modifier.plus.0": "+%s %s",
+            "attribute.modifier.equals.0": "%s %s"
         }"#;
         let french = r#"{"item.minecraft.diamond_sword": "Épée en diamant", "item.minecraft.filled_map": "Carte"}"#;
         TooltipWorld {

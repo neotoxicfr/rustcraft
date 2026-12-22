@@ -904,7 +904,6 @@ pub struct RecipeBook {
     pub unlocked: Vec<(Option<ItemStack>, Option<ItemStack>)>,
     /// Tracked screen (window, type): a change reapplies the settings.
     pub screen: Option<(i32, Kind)>,
-    /// Release to swallow after a click consumed by the book.
     /// The book button of the screen has the focus: clicked last, nothing taken by the book since.
     button_focused: bool,
     /// Corner of the chosen tab's click zone at the last drawing.
@@ -1274,7 +1273,6 @@ impl RecipeBook {
                 false => (id, Cow::Owned(ctx.resolve(e.display.result()))),
             })
             .collect();
-        let _context = crate::tooltips::outside_worlds();
         let index = index_lines(&results, self.opts.index_threads, it, |it, stacks| {
             search_lines(stacks, it, ench, lang, ctx.item_names)
         });
