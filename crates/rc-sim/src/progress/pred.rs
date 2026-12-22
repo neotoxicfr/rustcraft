@@ -65,9 +65,9 @@ pub struct AnswerAboutThis {
 }
 
 /// The location parts of entity predicates (`location`, `stepping_on`, `movement_affected_by`)
-/// met while `this` is read in its own world for a command source of another one: the game reads
-/// them in the SOURCE's world, at the coordinates the entity has in its own
-/// ([`Server::command_predicate`]).
+/// and the location checks (inside a value check) met while `this` is read in its own world for a
+/// command source of another one: the game reads them in the SOURCE's world, the former at the
+/// coordinates the entity has in its own ([`Server::command_predicate`]).
 #[derive(Default)]
 pub struct LocationsInSourceWorld {
     /// Questions already answered in the source's world.
@@ -1037,9 +1037,9 @@ impl Server {
         true
     }
 
-    /// Location part of an entity predicate at `at`: read in this world, unless the entity is read
-    /// in its own world for a command source of another one, whose world answers it
-    /// ([`LocationsInSourceWorld`]).
+    /// Location part of an entity predicate, or location check, at `at`: read in this world, unless
+    /// the entity is read in its own world for a command source of another one, whose world
+    /// answers it ([`LocationsInSourceWorld`]).
     fn p_entity_location(&self, v: &Value, at: [f64; 3]) -> bool {
         if let Some(asked) = self.locations_in_source_world.borrow_mut().as_mut() {
             return asked.answer_or_ask(v, at);
@@ -1504,7 +1504,9 @@ impl Server {
                 // W8c: offsets at the condition's first level (`offsetX/Y/Z`).
                 let off = |k: &str| v[k].as_i64().unwrap_or(0) as f64;
                 match v.get("predicate") {
-                    Some(p) => self.p_location(p, o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")),
+                    Some(p) => {
+                        self.p_entity_location(p, [o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")])
+                    }
                     None => true,
                 }
             }
@@ -1581,9 +1583,10 @@ impl Server {
     /// The conditions of predicate `v` that read `this` (entity properties and scores, value
     /// checks), each answered in the world the server works in: for a command source whose
     /// entity lives in another world, worked out where that entity lives before the rest of the
-    /// predicate is read in the source's world (the location parts of the entity properties
-    /// excepted: [`LocationsInSourceWorld`]). Answering them all up front changes nothing a
-    /// player or a server sees: they draw on no world random (`random_chance` keeps its own).
+    /// predicate is read in the source's world (the location parts of the entity properties and
+    /// the location checks excepted: [`LocationsInSourceWorld`]). Answering them all up front
+    /// changes nothing a player or a server sees: they draw on no world random (`random_chance`
+    /// keeps its own).
     pub(crate) fn answers_about_this(&self, v: &Value, ctx: &Ctx<'_>) -> Vec<AnswerAboutThis> {
         let mut out = Vec::new();
         self.collect_answers_about_this(v, ctx, 0, &mut out);
