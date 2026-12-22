@@ -272,7 +272,10 @@ the whole cave computation, the veins are under `range_choice(y)`, and the choic
 of the y rows where an element reads it (whatever the input), the start brought back to a cell
 boundary of the interpolated nodes of the subtree (otherwise the `val += step` accumulation starts elsewhere:
 the "bound + 1" sabotage gives 3 to 152 differences per chunk); a cache filled for a volume also
-serves its row sub-volumes.
+serves its row sub-volumes. Block by block, a subtree that interpolates also computes one row above the
+last one read: on a cell boundary that row still goes through the corner above it, which shows when the
+corner is infinite (NaN) or changes the sign of a zero. Shown by built functions only, no difference on
+the 26.3 data; the cost of the extra row is to be measured on the quiet bench.
 
 Limit (review): a choice is NOT restricted when a cache of its subtree has an entry
 whose point path differs from the volume (interpolated, noise with a non-power-of-2 scale, § 2.4 of
@@ -444,9 +447,10 @@ multiplies and compares. −0, +0 and NaN can then differ between the two paths,
 so `mul`, `div`, `min`, `max` (and a constant min or max at zero) are no longer counted exact. Found by
 `point_after_volume_on_every_cache` (−0 against 0 on 6 reads when the memo answered before the buffer);
 the memo now keeps the game's order (last point, buffer, then the column). The 26.3 choices restricted in
-y are unchanged (25.4 branches per chunk before and after). Lead noted: the rows read of a restricted
-choice (`rows_of`) keeps the larger volume where the game's cache would hold the smaller one; with the
-tightened rule only exact caches are affected, whose buffer and point give the same bits.
+y are unchanged (25.4 branches per chunk before and after). The rows read of a restricted choice
+(`rows_of`) keeps the larger volume where the game's cache would hold the smaller one for exact caches
+only, whose buffer and point give the same bits; a cache with a non-exact entry, asked for some rows of
+the volume it holds, holds these rows afterwards.
 
 Equivalence: `sampler_opt` (each new variant alone and combined with the old code, 200 chunks, six volume
 shapes; `sublattice_reads_match_old_code`: nested volume pairs over overworld, amplified, nether and end,
