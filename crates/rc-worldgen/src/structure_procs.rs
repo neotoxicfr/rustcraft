@@ -139,8 +139,7 @@ fn blackstone_props(b: &Blocks, s: State, mut out: State) -> State {
             && let Some(v) = b.get_str(s, pr)
             && b.has(out, pr)
         {
-            let v = v.to_owned();
-            out = b.with_str(out, pr, &v);
+            out = b.with_str(out, pr, v);
         }
     }
     out
@@ -186,8 +185,8 @@ fn random_stairs(b: &Blocks, r: &mut DecoRng, n: &str) -> Option<State> {
 
 /// Ageing (`block_age`): new state, or `None` if unchanged.
 pub fn block_age(b: &Blocks, s: State, mossiness: f32, r: &mut DecoRng) -> Option<State> {
-    let name = b.block_name(b.block(s)).to_owned();
-    let n = name.strip_prefix("minecraft:").unwrap_or(&name);
+    let name = b.block_name(b.block(s));
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
     let in_tag = |t: &str| b.tag(t).is_some_and(|t| b.in_tag(s, t));
     let pick = |r: &mut DecoRng, non: [Option<State>; 2], mossy: [Option<State>; 2]| {
         let list = if r.next_float() < mossiness { mossy } else { non };
@@ -231,8 +230,8 @@ pub fn block_age(b: &Blocks, s: State, mossiness: f32, r: &mut DecoRng) -> Optio
 
 /// Replacement by blackstone (`blackstone_replace`), orientation, half and type kept.
 pub fn blackstone(b: &Blocks, s: State) -> State {
-    let name = b.block_name(b.block(s)).to_owned();
-    let n = name.strip_prefix("minecraft:").unwrap_or(&name);
+    let name = b.block_name(b.block(s));
+    let n = name.strip_prefix("minecraft:").unwrap_or(name);
     let Some((_, to)) = BLACKSTONE.iter().find(|(f, _)| *f == n) else { return s };
     let Some(out) = st(b, to) else { return s };
     blackstone_props(b, s, out)

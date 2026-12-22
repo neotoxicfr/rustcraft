@@ -44,7 +44,7 @@ fn find(dg: &DimGen, id: &str, radius: i32) -> Option<Start> {
 
 fn find_with(dg: &DimGen, ok: impl Fn(&str) -> bool, radius: i32) -> Option<Start> {
     let sg = dg.structures.clone()?;
-    for r in 0..radius {
+    for r in 0..=radius {
         for x in -r..=r {
             for z in -r..=r {
                 if x.abs() != r && z.abs() != r {
@@ -715,7 +715,45 @@ fn check_generated_square(dg: &DimGen, radius: i32, seen: &mut HashMap<String, u
             if dg.structure_starts(cx, cz).is_empty() {
                 continue;
             }
-            check_compound(&dg.structures_nbt(cx, cz), seen);
+            check_generated_chunk(dg, cx, cz, seen);
+        }
+    }
+}
+
+/// Whether `official_fields` covers the saved compound of this piece (template pieces of the
+/// ruined portal, ocean ruin and shipwreck, stronghold pieces, the Nether fortress pieces with
+/// a saved flag): its identifier must then be one the check knows.
+fn is_checked(piece: &Piece) -> bool {
+    let Piece::Coded { data, .. } = piece else { return false };
+    match &**data {
+        CodedPiece::Template(tp) => matches!(tp.kind, TKind::Portal { .. } | TKind::Shipwreck { .. } | TKind::OceanRuin { .. }),
+        CodedPiece::Stronghold(_) => true,
+        CodedPiece::Fortress(fp) => {
+            matches!(fp.kind, FKind::LeftTurn | FKind::RightTurn | FKind::Throne | FKind::EndFiller { .. })
+        }
+        _ => false,
+    }
+}
+
+/// The compounds of the starts born in a chunk: every piece the check covers (known from the
+/// start's own pieces) carries an identifier the check recognises, so that a wrong one fails the
+/// test instead of being skipped as a type outside the check.
+fn check_generated_chunk(dg: &DimGen, cx: i32, cz: i32, seen: &mut HashMap<String, usize>) {
+    let structures = dg.structures_nbt(cx, cz);
+    check_compound(&structures, seen);
+    let sg = dg.structures.as_ref().expect("structures");
+    for start in dg.structure_starts(cx, cz).iter() {
+        let id = sg.defs[start.structure].id.as_str();
+        let Some(Nbt::List(children)) =
+            structures.get("starts").and_then(|starts| starts.get(id)).and_then(|saved| saved.get("Children"))
+        else {
+            panic!("start {id} of chunk ({cx}, {cz}) not saved");
+        };
+        assert_eq!(children.len(), start.pieces.len(), "start {id}: saved children and pieces differ");
+        for (piece, child) in start.pieces.iter().zip(children) {
+            if is_checked(piece) {
+                assert_eq!(check_official_fields(child), Ok(true), "start {id}: identifier unknown to the check: {child:?}");
+            }
         }
     }
 }
@@ -746,7 +784,7 @@ fn generated_pieces_hold_the_fields_the_game_reads_back() {
     let (sg, t) = (dg.structures.clone().expect("structures"), dg.structure_terrain().expect("terrain"));
     let rings = sg.sets.iter().position(|s| matches!(s.placement, Placement::Rings { .. })).expect("ring set");
     for &(x, z) in sg.ring_positions(rings, t).iter().take(3) {
-        check_compound(&dg.structures_nbt(x, z), &mut seen);
+        check_generated_chunk(&dg, x, z, &mut seen);
     }
     eprintln!("pieces checked: {seen:?}");
     for id in ["minecraft:rupo", "minecraft:orp", "minecraft:shipwreck", "minecraft:shstart", "minecraft:shpr"] {
