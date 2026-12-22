@@ -2,6 +2,7 @@
 //! the local player pilots (client, [`super::Mount`]) and the boats the integrated server simulates.
 
 use super::Status;
+use crate::collide::{IsFreePath, with_cell};
 use crate::{Aabb, Fluid, Tables, World, is_free};
 
 /// Gravity the buoyancy is scaled by: the boat's default gravity, even when it has none.
@@ -96,7 +97,7 @@ impl BoatFloat {
         if self.check_in_water(b, w, t) {
             return Status::InWater;
         }
-        let friction = ground_friction(b, w, t);
+        let friction = with_cell(IsFreePath::current(), |cell| ground_friction(b, w, t, cell));
         // NaN (no block under the boat) fails the test, like the game's 0 / 0.
         if friction > 0.0 {
             self.land_friction = friction;
@@ -226,13 +227,13 @@ impl BoatFloat {
 }
 
 /// Average friction of the blocks under box `b` (lily pads left out); NaN without a block.
-fn ground_friction(b: &Aabb, w: &dyn World, t: &Tables) -> f32 {
+/// `cell`: buffer of the boxes of a cell.
+fn ground_friction(b: &Aabb, w: &dyn World, t: &Tables, cell: &mut Vec<Aabb>) -> f32 {
     let slab = Aabb { min: [b.min[0], b.min[1] - 0.001, b.min[2]], max: [b.max[0], b.min[1], b.max[2]] };
     let (x0, x1) = (slab.min[0].floor() as i32 - 1, slab.max[0].ceil() as i32 + 1);
     let (y0, y1) = (slab.min[1].floor() as i32 - 1, slab.max[1].ceil() as i32 + 1);
     let (z0, z1) = (slab.min[2].floor() as i32 - 1, slab.max[2].ceil() as i32 + 1);
     let (mut sum, mut n) = (0.0f32, 0i32);
-    let mut cell = Vec::new();
     for x in x0..x1 {
         for z in z0..z1 {
             let edges = i32::from(x == x0 || x == x1 - 1) + i32::from(z == z0 || z == z1 - 1);
@@ -248,7 +249,7 @@ fn ground_friction(b: &Aabb, w: &dyn World, t: &Tables) -> f32 {
                     continue;
                 }
                 cell.clear();
-                w.collision(x, y, z, &mut cell);
+                w.collision(x, y, z, cell);
                 if cell.iter().any(|c| c.offset(f64::from(x), f64::from(y), f64::from(z)).intersects(&slab)) {
                     sum += t.friction.get(s as usize).copied().unwrap_or(0.6);
                     n += 1;
