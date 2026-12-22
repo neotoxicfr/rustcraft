@@ -429,7 +429,21 @@ impl Server {
     /// The player dismounts: teleported to the dismount location.
     pub(crate) fn player_stop_riding(&mut self) {
         let Some(target) = self.player_unmount() else { return };
-        self.teleport_to(target);
+        self.set_down_from_vehicle(target);
+    }
+
+    /// The installed player's own client told at once who is left on `vehicle`, which the player has
+    /// just left: a client that still believes itself seated ignores the position of the teleport
+    /// that follows. The other players learn it at the tracking pass.
+    pub(crate) fn tell_left_vehicle(&self, vehicle: i32, passengers: Vec<i32>) {
+        let _ = self.send_to_current(Event::Entity(EntityEvent::Passengers { vehicle, passengers }));
+    }
+
+    /// The installed player put at `target`, where it gets off: its client keeps its velocity (the
+    /// knockback of the hit that unseated it) and its view.
+    pub(crate) fn set_down_from_vehicle(&mut self, target: [f64; 3]) {
+        use crate::dims::rel;
+        self.send_relative_teleport(target, 0.0, 0.0, rel::DELTA | rel::ROTATION);
         self.last_good = target;
     }
 
@@ -453,6 +467,7 @@ impl Server {
                 let me = self.player_passenger();
                 v.mount.passengers.retain(|p| *p != me);
                 self.remove_mount_effects_from_old_rider(&v);
+                self.tell_left_vehicle(v.id, self.passenger_ids(&v));
                 super::super::recent::happy_ghast::on_passenger_removed(self, &mut v);
                 let t = if v.removed { self.pos } else { self.dismount_location(&v, 0.6, &poses) };
                 // `entity_dismount` event to the former mount, emitted by the player.
@@ -475,12 +490,12 @@ impl Server {
         let me = self.player_passenger();
         v.mount.passengers.retain(|p| *p != me);
         self.remove_mount_effects_from_old_rider(v);
+        self.tell_left_vehicle(v.id, self.passenger_ids(v));
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
         let poses = [(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)];
         let target = if v.removed { self.pos } else { self.dismount_location(v, 0.6, &poses) };
         self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Player));
-        self.teleport_to(target);
-        self.last_good = target;
+        self.set_down_from_vehicle(target);
     }
 
     /// The installed player gets off whatever carries it: a mount, a minecart or boat, a cushion;
@@ -540,7 +555,14 @@ impl Server {
     /// All dismount, the last passenger first (the game's order: it shows in the order of the
     /// dismount game events).
     pub(crate) fn eject_passengers(&mut self, v: &mut Mob) {
-        for p in v.mount.passengers.clone().into_iter().rev() {
+        let list = v.mount.passengers.iter().rev().copied().collect();
+        self.passengers_get_off(v, list);
+    }
+
+    /// The passengers `list` of `v` dismount in that order. Those of a vehicle that goes away do it
+    /// from the first to the last.
+    pub(crate) fn passengers_get_off(&mut self, v: &mut Mob, list: Vec<Passenger>) {
+        for p in list {
             match p {
                 // Each player gets off in its own state; its entry goes even when no player holds
                 // it any more.

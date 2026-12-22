@@ -1285,6 +1285,7 @@ impl Server {
             if self.life.vit.death_time == REMOVED_AFTER_DEATH_TICKS {
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 60 }));
                 self.player_removed_effects();
+                self.player_remove_vehicle(); // while its client still knows the vehicle
                 self.player_leaves_the_world();
                 self.update_sleeping_list(); // no longer one of the world's players
             }
@@ -1726,6 +1727,7 @@ impl Server {
         // ticks); done already if it was at 20 ticks.
         if !self.life.vit.removed_after_death() {
             self.player_removed_effects();
+            self.player_remove_vehicle(); // while its client still knows the vehicle
             self.player_leaves_the_world();
         }
         // The respawned player is new: it no longer rides anything.

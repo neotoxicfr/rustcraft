@@ -3,12 +3,14 @@
 //! its vehicle, speeds of riders, targets left out, any item carrying the component). Fresh flat
 //! world; the 26.3 data cache and the client jar are required (absent: FAILURE).
 
-use rc_client::Event;
+use crossbeam_channel::Receiver;
+use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
-use rc_proto_v777::play::{SoundPacket, SoundRef};
+use rc_proto_v777::play::{PlayerPosition, SoundPacket, SoundRef};
 
 use crate::blocks::probe::Probe;
+use crate::dims::rel;
 use crate::minecart::{CKind, Cart};
 use crate::mobs::goals::Goal;
 use crate::mobs::mob::{Ent, Mob, Passenger};
@@ -509,15 +511,15 @@ fn a_change_of_form_moves_the_riders_like_the_game() {
     assert_eq!(cured.mount.vehicle, Some(900_940));
     assert_eq!(p.s.cart_ref(900_940).expect("boat").passengers, [Passenger::Mob(cured.id)]);
 
-    // Two piglins on a hoglin.
+    // Three piglins on a hoglin.
     let mut hoglin = mob(&mut p, Kind::Hoglin, at);
-    let (first, second) = (spawn(&mut p, Kind::Piglin, at), spawn(&mut p, Kind::Piglin, at));
-    for id in [first, second] {
+    let [first, second, third] = [(); 3].map(|()| spawn(&mut p, Kind::Piglin, at));
+    for id in [first, second, third] {
         with_mob(&mut p, id, |s, r| assert!(s.mob_start_riding(r, &mut hoglin, true), "setup: on the hoglin"));
     }
     p.s.mobs.rec.vib.log.clear();
     let zoglin = p.s.converted(&mut hoglin, Kind::Zoglin, true, false);
-    assert_eq!(ride_events(&mut p), [(false, at, first), (true, at, first), (false, at, second)]);
+    assert_eq!(ride_events(&mut p), [(false, at, first), (true, at, first), (false, at, second), (false, at, third)]);
     assert_eq!(zoglin.mount.passengers, [Passenger::Mob(first)]);
     let vehicle = |id: i32| p.s.mob_ref(id).expect("piglin").mount.vehicle;
     assert_eq!((vehicle(first), vehicle(second)), (Some(zoglin.id), None));
@@ -606,6 +608,235 @@ fn a_mob_spear_unseats_from_a_cushion_and_a_guest_from_a_boat() {
     assert_eq!(seat, None, "the guest out of the boat");
     assert!(p.s.cart_ref(900_960).expect("boat").passengers.is_empty());
     p.s.lan_close();
+}
+
+// ---------- What the client of a player taken off its vehicle is told ----------
+
+/// What moves a client's own player, among the packets it gets.
+#[derive(Debug)]
+enum Told {
+    Riders(i32, Vec<i32>),
+    Put(PlayerPosition),
+    Push([f64; 3]),
+}
+
+/// What `events` told the host's client, `me` being the host.
+fn told_to_host(events: Vec<Event>, me: i32) -> Vec<Told> {
+    let told = |e| match e {
+        Event::Entity(EntityEvent::Passengers { vehicle, passengers }) => Some(Told::Riders(vehicle, passengers)),
+        Event::Entity(EntityEvent::Motion { id, velocity }) if id == me => Some(Told::Push(velocity)),
+        Event::Teleport(t) => Some(Told::Put(t)),
+        _ => None,
+    };
+    events.into_iter().filter_map(told).collect()
+}
+
+/// The same for the guest `me`, from its packets read back by the client's decoders.
+fn told_to_guest(p: &Probe, packets: &Receiver<Vec<u8>>, me: i32) -> Vec<Told> {
+    use rc_proto_v777::{entity, play};
+    let ids = *p.s.peer.ids();
+    let told = |b: Vec<u8>| {
+        let mut r = rc_proto::Reader::new(&b);
+        let id = rc_proto::varint::read_varint(&mut r).expect("packet id");
+        if id == ids.set_passengers {
+            let (vehicle, riders) = entity::read_passengers(&mut r).expect("passengers");
+            Some(Told::Riders(vehicle, riders))
+        } else if id == ids.set_entity_motion {
+            let (id, velocity) = entity::read_motion(&mut r).expect("motion");
+            (id == me).then_some(Told::Push(velocity))
+        } else if id == ids.player_position {
+            Some(Told::Put(play::read_player_position(&mut r).expect("position")))
+        } else {
+            None
+        }
+    };
+    packets.try_iter().filter_map(told).collect()
+}
+
+/// A client seated on `vehicle` that goes through `told`, at the worst pace: it ticks between any
+/// two packets, which stops a seated player, and it ignores where it is put while seated. Returns
+/// where it stands and how fast it goes; `None` still seated or never put anywhere.
+fn seen_by_the_client(told: &[Told], vehicle: i32, me: i32) -> Option<([f64; 3], [f64; 3])> {
+    let (mut seated, mut at, mut velocity) = (true, None, [0.0; 3]);
+    for t in told {
+        match t {
+            Told::Riders(v, riders) if *v == vehicle => seated = riders.contains(&me),
+            Told::Riders(..) => {}
+            Told::Push(v) => velocity = *v,
+            Told::Put(_) if seated => {}
+            Told::Put(t) => {
+                assert_eq!(t.relative, rel::DELTA | rel::ROTATION, "velocity and view kept: {told:?}");
+                assert_eq!((t.delta, t.yaw, t.pitch), ([0.0; 3], 0.0, 0.0));
+                at = Some(t.pos);
+            }
+        }
+        if seated {
+            velocity = [0.0; 3];
+        }
+    }
+    at.filter(|_| !seated).map(|at| (at, velocity))
+}
+
+/// Seats the installed player on a new horse, boat or cushion at `at`; returns the vehicle.
+fn seat_on(p: &mut Probe, who: Option<usize>, what: &str, at: [f64; 3]) -> i32 {
+    match what {
+        "horse" => {
+            let mut horse = mob(p, Kind::Horse, at);
+            assert!(p.s.as_player(who, |s| s.player_start_riding(&mut horse)), "setup: on the horse");
+            add(p, horse)
+        }
+        "boat" => {
+            let mut boat = boat_at(900_970, at);
+            assert!(p.s.as_player(who, |s| s.player_start_riding_cart(&mut boat)), "setup: in the boat");
+            p.s.cart_add(boat);
+            900_970
+        }
+        _ => {
+            run(p, &format!("summon minecraft:cushion {} {} {} {{color:\"red\"}}", at[0], at[1], at[2]));
+            let is_cushion = |n: &Nbt| n.get("id").and_then(Nbt::as_str) == Some("minecraft:cushion");
+            let id = p.s.entities.values().flatten().find(|(_, n)| is_cushion(n)).map(|(id, _)| *id).expect("cushion");
+            let sits = |s: &mut Server| s.deco_interact(id, 0, [0.0; 3], false) && s.deco.seat == Some(id);
+            assert!(p.s.as_player(who, sits), "setup: on the cushion");
+            id
+        }
+    }
+}
+
+/// A player, host or guest, taken off a horse, a boat or a cushion by the spear of a mob: its client
+/// is told first that it is no longer seated, then where it stands, its velocity and its view kept,
+/// so that it flies away from the charge. Fails on the code before: the client, told of the seat at
+/// the end of the tick, ignored the spot, and the cushion's teleport stopped it.
+#[test]
+fn the_client_of_an_unseated_player_lands_beside_and_flies_off() {
+    let ahead = [0.5, G, 2.0];
+    for what in ["horse", "boat", "cushion"] {
+        for who in [None, Some(0)] {
+            let mut p = world(&format!("m13-told-{what}-{}", who.is_some()));
+            let guest = who.map(|_| crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", ahead));
+            if who.is_none() {
+                p.s.pos = ahead;
+            }
+            let vehicle = seat_on(&mut p, who, what, ahead);
+            let me = p.s.as_player(who, |s| {
+                s.teleport = None;
+                s.player_id
+            });
+            let seat = p.s.as_player(who, |s| s.pos);
+            let _ = p.take_events();
+            if let Some((packets, _)) = &guest {
+                while packets.try_recv().is_ok() {}
+            }
+            let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+            m.pitch = if what == "horse" { 0.0 } else { 15.0 }; // seated low
+            p.s.spear_use_tick(&mut m);
+
+            let told = match &guest {
+                Some((packets, _)) => told_to_guest(&p, packets, me),
+                None => told_to_host(p.take_events(), me),
+            };
+            let (pos, velocity) = p.s.as_player(who, |s| (s.pos, s.mobs.player_vel));
+            let quantized = crate::mobs::track::lp_quantize(velocity);
+            let place = format!("{what}, guest {}: {told:?}", who.is_some());
+            assert!(quantized[2] > 0.0, "setup: pushed south, {place}");
+            assert_ne!(pos, seat, "setup: set down elsewhere, {place}");
+            let seen = seen_by_the_client(&told, vehicle, me);
+            let (at, speed) = seen.unwrap_or_else(|| panic!("still seated or never set down, {place}"));
+            assert_eq!(at, pos, "{place}");
+            for i in 0..3 {
+                assert!((speed[i] - quantized[i]).abs() < 1.0e-4, "{speed:?} instead of {quantized:?}, {place}");
+            }
+            if who.is_some() {
+                p.s.lan_close();
+            }
+        }
+    }
+}
+
+/// A teleport off a vehicle (a command, a pearl, a portal) tells the client first that it is no
+/// longer seated. Fails on the code before for a horse and a boat (the client stayed there).
+#[test]
+fn a_teleport_reaches_a_seated_client() {
+    for what in ["horse", "boat", "cushion"] {
+        let mut p = world(&format!("m13-tp-{what}"));
+        let ahead = [0.5, G, 2.0];
+        p.s.pos = ahead;
+        let vehicle = seat_on(&mut p, None, what, ahead);
+        let me = p.s.player_id;
+        let _ = p.take_events();
+        let told = told_to_host(run(&mut p, "tp @p 4.5 -60 4.5"), me);
+        let off = told.iter().position(|t| matches!(t, Told::Riders(v, l) if *v == vehicle && l.is_empty()));
+        let put = told.iter().position(|t| matches!(t, Told::Put(t) if t.pos == [4.5, G, 4.5]));
+        assert!(off.is_some() && put.is_some() && off < put, "{what}: {told:?}");
+    }
+}
+
+/// The riders of a boat that is removed get off from the first to the last, and the one of a cushion
+/// is told off it before the cushion goes, with the event. Fails on the code before (the last one
+/// first; no event).
+#[test]
+fn a_vehicle_that_goes_sets_its_riders_down_in_order() {
+    let mut p = world("m13-gone");
+    let at = [4.5, G, 4.5];
+    let mut boat = boat_at(900_980, at);
+    let [first, second] = [(); 2].map(|()| spawn(&mut p, Kind::Villager, at));
+    for id in [first, second] {
+        with_mob(&mut p, id, |s, r| assert!(s.cart_mob_start_riding(&mut boat, r), "setup: in the boat"));
+    }
+    p.s.mobs.rec.vib.log.clear();
+    p.s.cart_release_passengers(&boat);
+    assert_eq!(ride_events(&mut p), [(false, at, first), (false, at, second)]);
+
+    let me = p.s.player_id;
+    p.s.pos = at;
+    let cushion = seat_on(&mut p, None, "cushion", at);
+    p.s.mobs.rec.vib.log.clear();
+    let _ = p.take_events();
+    p.s.deco_remove(cushion);
+    assert_eq!(ride_events(&mut p), [(false, at, me)]);
+    let order: Vec<&str> = p
+        .take_events()
+        .iter()
+        .filter_map(|e| match e {
+            Event::Entity(EntityEvent::Passengers { vehicle, passengers }) if *vehicle == cushion => {
+                assert!(passengers.is_empty());
+                Some("off")
+            }
+            Event::Teleport(t) => {
+                assert_eq!(t.relative, rel::DELTA | rel::ROTATION);
+                Some("set down")
+            }
+            Event::Entity(EntityEvent::Remove(ids)) if ids.contains(&cushion) => Some("gone"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["off", "set down", "gone"]);
+}
+
+/// A dead player leaves its boat when it is removed from the world, 20 ticks after its death, and
+/// frees the seat; its client is told while it still knows the boat. Fails on the code before (the
+/// seat stayed taken until the respawn).
+#[test]
+fn a_dead_player_frees_its_seat_when_it_is_removed() {
+    let mut p = world("m13-dead");
+    let at = [4.5, G, 4.5];
+    p.s.pos = at;
+    let boat = seat_on(&mut p, None, "boat", at);
+    p.s.life.vit.health = 0.0;
+    p.s.life.vit.dead = true;
+    p.s.life.vit.death_time = 0;
+    let _ = p.take_events();
+    for _ in 0..19 {
+        p.s.vitals_tick();
+    }
+    assert_eq!(p.s.cart_ref(boat).expect("boat").passengers.len(), 1, "dead in the boat");
+    let me = p.s.player_id;
+    assert!(told_to_host(p.take_events(), me).iter().all(|t| !matches!(t, Told::Riders(..))));
+    p.s.vitals_tick();
+    assert_eq!(p.s.life.vit.death_time, 20);
+    assert!(p.s.cart_ref(boat).expect("boat").passengers.is_empty(), "the seat is free");
+    assert_eq!(p.s.pcart.vehicle, None);
+    let told = told_to_host(p.take_events(), me);
+    assert!(told.iter().any(|t| matches!(t, Told::Riders(v, l) if *v == boat && l.is_empty())), "{told:?}");
 }
 
 // ---------- What the spear touches, and how hard ----------

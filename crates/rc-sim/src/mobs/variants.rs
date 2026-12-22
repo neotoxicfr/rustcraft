@@ -747,7 +747,8 @@ impl Server {
         if !from.mount.passengers.is_empty() {
             // A vehicle that is gone sets nobody down beside it.
             let removed = std::mem::replace(&mut from.removed, true);
-            self.eject_passengers(from);
+            let list = from.mount.passengers.clone();
+            self.passengers_get_off(from, list);
             from.removed = removed;
         }
     }

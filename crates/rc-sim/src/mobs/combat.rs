@@ -1851,7 +1851,7 @@ impl Server {
         if velocity_to_send && default_knockback {
             self.send_player_velocity();
         }
-        let dismounted = fx.dismounts && self.player_leave_any_vehicle();
+        let dismounted = fx.dismounts && self.player_dismount_by_item();
         if hurt && hit.fire > 0 && self.life.vit.fire < hit.fire {
             self.life.vit.fire = hit.fire;
         }

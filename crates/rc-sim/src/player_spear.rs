@@ -665,6 +665,12 @@ impl Server {
             && self.mob_leave_vehicle(m)
     }
 
+    /// The same for the installed player.
+    pub(crate) fn player_dismount_by_item(&mut self) -> bool {
+        !self.entity_type_in("minecraft:player", CANNOT_BE_DISMOUNTED.trim_start_matches('#'))
+            && self.player_leave_any_vehicle()
+    }
+
     /// The main-hand swing of a stab, shown to the players who see the current player (its own
     /// client already swung), with the weapon's attack animation.
     fn swing_main_hand_for_observers(&self, weapon: Option<&Stack>) {
