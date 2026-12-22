@@ -10,10 +10,11 @@ use crate::newworld::{NewWorld, create_world};
 use crate::region::RegionFile;
 use crate::save::{Job, Writer};
 
-/// (invalid slots, chunks present, unreadable chunks) of the regions of a folder.
+/// (invalid slots, chunks present, unreadable chunks) of the regions of a folder; a missing
+/// folder fails (nothing saved is not a clean result).
 fn scan(dir: &Path) -> (usize, usize, usize) {
     let (mut bad, mut n, mut unreadable) = (0, 0, 0);
-    let Ok(rd) = std::fs::read_dir(dir) else { return (0, 0, 0) };
+    let rd = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("region folder {}: {e}", dir.display()));
     for e in rd.flatten() {
         let p = e.path();
         if p.extension().is_none_or(|x| x != "mca") {
@@ -61,10 +62,11 @@ fn new_world_regions_survive_two_sessions() {
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");
         // 25 s of GAME time: the same session whatever the load (a loaded server runs fewer
-        // ticks per second).
+        // ticks per second); longer until a first chunk arrives (anti-hang guard: 600 s).
         let mut clock = crate::tests::GameClock::new();
+        let started = std::time::Instant::now();
         let mut chunks = 0;
-        while clock.ticks() < 25 * 20 {
+        while clock.ticks() < 25 * 20 || (chunks == 0 && started.elapsed().as_secs() < 600) {
             let Some(e) = clock.next(&session) else { break };
             match e {
                 rc_client::Event::Teleport(p) => {
@@ -81,6 +83,8 @@ fn new_world_regions_survive_two_sessions() {
         let (bad, n, unreadable) = scan(&region);
         eprintln!("session {round}: {chunks} chunks received; {n} re-read, {bad} invalid, {unreadable} unreadable");
         assert_eq!((bad, unreadable), (0, 0), "session {round}");
+        assert!(chunks > 0, "session {round}: no chunk received");
+        assert!(n > 0, "session {round}: no chunk re-read");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

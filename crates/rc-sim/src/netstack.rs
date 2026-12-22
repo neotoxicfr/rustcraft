@@ -10,7 +10,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto::varint::{read_varint, write_varint};
 use rc_proto::{Decode, Reader};
 use rc_proto_v777::container::{ComponentHasher, HashedStack};
-use rc_proto_v777::item::ItemStack;
+use rc_proto_v777::item::{ItemCodec, ItemStack};
 
 use crate::items::Items;
 use crate::player::Stack;
@@ -47,6 +47,8 @@ pub struct NetCodec {
     /// S7: trim materials and patterns, instruments, banner patterns.
     s7: [Vec<String>; 4],
     pub hasher: ComponentHasher,
+    /// Splits the components of the stacks nested in a received `container`.
+    nested: ItemCodec,
 }
 
 fn index(list: &[String], name: &str) -> Option<i32> {
@@ -87,7 +89,9 @@ impl NetCodec {
         let potions = reg("minecraft:potion");
         let hasher =
             ComponentHasher { components: names.clone(), enchantments: enchantments.clone(), potions: potions.clone() };
+        let nested = ItemCodec::new(&names, &reg("minecraft:consume_effect_type"));
         NetCodec {
+            nested,
             names,
             ids,
             enchantments,
@@ -110,7 +114,10 @@ impl NetCodec {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let mut w = Vec::new();
         match short {
-            "unbreakable" | "creative_slot_lock" | "glider" | "intangible_projectile" => {}
+            "unbreakable" | "creative_slot_lock" | "glider" => {}
+            // Saved only, without a network form of its own: sent as the NBT of its save form,
+            // an empty compound.
+            "intangible_projectile" => rc_proto::nbt::write(&mut w, Some(&Nbt::Compound(Vec::new()))),
             "max_stack_size" | "max_damage" | "damage" | "repair_cost" | "map_id" | "ominous_bottle_amplifier"
             | "map_post_processing" => vi(&mut w, nbt_i32(v)?),
             "enchantable" => vi(&mut w, nbt_i32(v.get("value").unwrap_or(v))?),
@@ -340,8 +347,9 @@ impl NetCodec {
 
     fn effect_details(&self, w: &mut Vec<u8>, e: &Nbt, depth: u32) -> Option<()> {
         let flag = |k: &str, d: bool| e.get(k).and_then(Nbt::as_i64).map_or(d, |v| v != 0);
-        vi(w, e.get("amplifier").and_then(nbt_i32).unwrap_or(0));
-        vi(w, e.get("duration").and_then(nbt_i32).unwrap_or(1));
+        // Saved in one byte, read without its sign (0-255) like the game.
+        vi(w, e.get("amplifier").and_then(nbt_i32).map_or(0, |a| a & 0xFF));
+        vi(w, e.get("duration").and_then(nbt_i32).unwrap_or(0));
         w.push(u8::from(flag("ambient", false)));
         let visible = flag("show_particles", true);
         w.push(u8::from(visible));
@@ -408,6 +416,11 @@ impl NetCodec {
 
     /// Network stack → disk form (translated components only).
     pub fn from_net(&self, items: &Items, s: &ItemStack) -> Option<Stack> {
+        self.disk_stack(items, s, 0)
+    }
+
+    /// `from_net` of a stack nested `depth` levels deep in containers.
+    fn disk_stack(&self, items: &Items, s: &ItemStack, depth: u32) -> Option<Stack> {
         let id = items.name(s.item)?.to_owned();
         if s.count <= 0 || id == "minecraft:air" {
             return None;
@@ -415,7 +428,7 @@ impl NetCodec {
         let mut fields = Vec::new();
         for (ty, bytes) in &s.added {
             let Some(name) = self.names.get(usize::from(*ty)) else { continue };
-            if let Some(v) = self.decode(items, name, bytes) {
+            if let Some(v) = self.decode(items, name, bytes, depth) {
                 fields.push((name.clone(), v));
             }
         }
@@ -429,12 +442,16 @@ impl NetCodec {
         Some(st)
     }
 
-    fn decode(&self, _items: &Items, name: &str, bytes: &[u8]) -> Option<Nbt> {
+    fn decode(&self, items: &Items, name: &str, bytes: &[u8], depth: u32) -> Option<Nbt> {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let mut r = Reader::new(bytes);
         let r = &mut r;
         let v = match short {
-            "unbreakable" | "creative_slot_lock" | "glider" | "intangible_projectile" => Nbt::Compound(Vec::new()),
+            "unbreakable" | "creative_slot_lock" | "glider" => Nbt::Compound(Vec::new()),
+            "intangible_projectile" => match rc_proto::nbt::read(r).ok()?? {
+                Nbt::Compound(_) => Nbt::Compound(Vec::new()),
+                _ => return None,
+            },
             "max_stack_size" | "max_damage" | "damage" | "repair_cost" | "map_id" | "ominous_bottle_amplifier" => {
                 Nbt::Int(read_varint(r).ok()?)
             }
@@ -494,8 +511,16 @@ impl NetCodec {
                 if bool::decode(r).ok()? {
                     f.push(("custom_color".into(), Nbt::Int(i32::decode(r).ok()?)));
                 }
-                if read_varint(r).ok()? != 0 {
-                    return None;
+                let n = read_varint(r).ok()?;
+                let mut effects = Vec::new();
+                for _ in 0..u32::try_from(n).ok()? {
+                    let id = self.effects.get(read_varint(r).ok()? as usize)?.clone();
+                    let mut e = vec![("id".to_owned(), Nbt::String(id))];
+                    e.extend(read_effect_details(r, 0)?);
+                    effects.push(Nbt::Compound(e));
+                }
+                if !effects.is_empty() {
+                    f.push(("custom_effects".into(), Nbt::List(effects)));
                 }
                 if bool::decode(r).ok()? {
                     f.push(("custom_name".into(), Nbt::String(rc_proto::read_str(r, 32767).ok()?.to_owned())));
@@ -520,8 +545,196 @@ impl NetCodec {
                 }
                 Nbt::Compound(f)
             }
+            // Slots in order, each optional (same nesting limit as the encoding).
+            "container" => {
+                if depth > 8 {
+                    return None;
+                }
+                let n = read_varint(r).ok()?;
+                if !(0..=256).contains(&n) {
+                    return None;
+                }
+                let mut slots = Vec::new();
+                for slot in 0..n {
+                    if bool::decode(r).ok()? {
+                        let t = self.nested.read_template(r).ok()?;
+                        let st = self.disk_stack(items, &t, depth + 1)?;
+                        slots.push(Nbt::Compound(vec![
+                            ("slot".into(), Nbt::Int(slot)),
+                            ("item".into(), st.to_nbt(None)),
+                        ]));
+                    }
+                }
+                Nbt::List(slots)
+            }
             _ => return None,
         };
         r.is_empty().then_some(v)
+    }
+}
+
+/// Details of a received effect (the reverse of `effect_details`) in the game's save form:
+/// values equal to their default left out, the icon flag always written, amplifier kept within
+/// 0–255 like the game's effects.
+fn read_effect_details(r: &mut Reader<'_>, depth: u32) -> Option<Vec<(String, Nbt)>> {
+    let amplifier = read_varint(r).ok()?.clamp(0, 255);
+    let duration = read_varint(r).ok()?;
+    let ambient = bool::decode(r).ok()?;
+    let particles = bool::decode(r).ok()?;
+    let icon = bool::decode(r).ok()?;
+    let mut f = Vec::new();
+    if amplifier != 0 {
+        f.push(("amplifier".into(), Nbt::Byte(amplifier as u8 as i8)));
+    }
+    if duration != 0 {
+        f.push(("duration".into(), Nbt::Int(duration)));
+    }
+    if ambient {
+        f.push(("ambient".into(), Nbt::Byte(1)));
+    }
+    if !particles {
+        f.push(("show_particles".into(), Nbt::Byte(0)));
+    }
+    f.push(("show_icon".into(), Nbt::Byte(i8::from(icon))));
+    if bool::decode(r).ok()? {
+        if depth >= 16 {
+            return None;
+        }
+        f.push(("hidden_effect".into(), Nbt::Compound(read_effect_details(r, depth + 1)?)));
+    }
+    Some(f)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+
+    /// Codec and items of the version data and the player's jar (absent: test skipped).
+    fn setup() -> Option<(NetCodec, Items)> {
+        let data = Arc::new(rc_testdata::version_data()?);
+        let jar = rc_testdata::need(crate::registries::client_jar(&data), "player's jar")?;
+        let jar = crate::registries::Jar::read(&jar).expect("jar");
+        let regs = crate::registries::load_jar(&jar, &data);
+        let items = Items::new(data.clone(), &regs.tags);
+        Some((NetCodec::new(&data, &regs), items))
+    }
+
+    fn c(v: Vec<(&str, Nbt)>) -> Nbt {
+        Nbt::Compound(v.into_iter().map(|(k, x)| (k.to_owned(), x)).collect())
+    }
+
+    fn stack(id: &str, count: i32, components: Vec<(&str, Nbt)>) -> Stack {
+        Stack { id: id.into(), count, components: Some(c(components)) }
+    }
+
+    /// The stack goes out as the game frames it (the protocol reader, which splits the
+    /// components by their kind, finds the same stack and nothing after it) and comes back from
+    /// the creative packet with the same components.
+    fn round_trip(codec: &NetCodec, items: &Items, s: &Stack) -> Stack {
+        let net = codec.to_net(items, s).expect("network stack");
+        let mut w = Vec::new();
+        vi(&mut w, net.count);
+        vi(&mut w, net.item);
+        vi(&mut w, net.added.len() as i32);
+        vi(&mut w, net.removed.len() as i32);
+        for (ty, b) in &net.added {
+            vi(&mut w, i32::from(*ty));
+            w.extend_from_slice(b);
+        }
+        for ty in &net.removed {
+            vi(&mut w, i32::from(*ty));
+        }
+        let mut r = Reader::new(&w);
+        let split = codec.nested.read_stack(&mut r).expect("stack framed like the game").expect("stack");
+        assert!(r.is_empty(), "{}: bytes left after the stack", s.id);
+        assert_eq!(split, net, "{}: components split like the game", s.id);
+        codec.from_net(items, &net).expect("stack received")
+    }
+
+    /// The component without a network form of its own goes out as NBT and comes back.
+    #[test]
+    fn intangible_projectile_is_sent_as_nbt() {
+        let Some((codec, items)) = setup() else { return };
+        // A crossbow loaded in creative: its arrow cannot be picked up again.
+        let arrow = stack("minecraft:arrow", 1, vec![("minecraft:intangible_projectile", c(vec![]))]);
+        let crossbow = stack(
+            "minecraft:crossbow",
+            1,
+            vec![("minecraft:charged_projectiles", Nbt::List(vec![arrow.to_nbt(None)]))],
+        );
+        let back = round_trip(&codec, &items, &arrow);
+        assert!(crate::items::same(&back, &arrow), "{back:?}");
+        let ty = codec.ids["minecraft:intangible_projectile"];
+        let net = codec.to_net(&items, &arrow).expect("network stack");
+        let bytes = net.component(ty).expect("component sent");
+        assert!(codec.hasher.hash(ty, bytes).is_some(), "fingerprint of the received bytes");
+        let _ = round_trip(&codec, &items, &crossbow);
+    }
+
+    /// Potion with its own effects (one hidden under another, one without a duration), two of them
+    /// with an amplifier past 127, which its saved byte writes as a negative number.
+    fn brew() -> Stack {
+        let effects = Nbt::List(vec![
+            c(vec![
+                ("id", Nbt::String("minecraft:speed".into())),
+                ("amplifier", Nbt::Byte(1)),
+                ("duration", Nbt::Int(200)),
+                ("show_icon", Nbt::Byte(1)),
+                (
+                    "hidden_effect",
+                    c(vec![
+                        ("amplifier", Nbt::Byte(200u8 as i8)),
+                        ("duration", Nbt::Int(50)),
+                        ("ambient", Nbt::Byte(1)),
+                        ("show_particles", Nbt::Byte(0)),
+                        ("show_icon", Nbt::Byte(0)),
+                    ]),
+                ),
+            ]),
+            c(vec![
+                ("id", Nbt::String("minecraft:luck".into())),
+                ("amplifier", Nbt::Byte(255u8 as i8)),
+                ("show_icon", Nbt::Byte(1)),
+            ]),
+        ]);
+        stack(
+            "minecraft:potion",
+            1,
+            vec![(
+                "minecraft:potion_contents",
+                c(vec![
+                    ("potion", Nbt::String("minecraft:swiftness".into())),
+                    ("custom_color", Nbt::Int(0x12_3456)),
+                    ("custom_effects", effects),
+                    ("custom_name", Nbt::String("brew".into())),
+                ]),
+            )],
+        )
+    }
+
+    #[test]
+    fn received_potion_keeps_its_own_effects() {
+        let Some((codec, items)) = setup() else { return };
+        let potion = brew();
+        let back = round_trip(&codec, &items, &potion);
+        assert!(crate::items::same(&back, &potion), "{back:?}");
+    }
+
+    /// Shulker box holding a stack, a gap, then a potion.
+    #[test]
+    fn received_shulker_box_keeps_its_contents() {
+        let Some((codec, items)) = setup() else { return };
+        let potion = brew();
+        let diamonds = Stack { id: "minecraft:diamond".into(), count: 3, components: None };
+        let slot = |k: i32, s: &Stack| c(vec![("slot", Nbt::Int(k)), ("item", s.to_nbt(None))]);
+        let shulker = stack(
+            "minecraft:shulker_box",
+            1,
+            vec![("minecraft:container", Nbt::List(vec![slot(0, &diamonds), slot(2, &potion)]))],
+        );
+        let back = round_trip(&codec, &items, &shulker);
+        assert!(crate::items::same(&back, &shulker), "{back:?}");
     }
 }
