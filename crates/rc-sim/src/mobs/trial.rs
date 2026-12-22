@@ -2081,7 +2081,10 @@ mod tests {
         assert!(p.s.chunk_entity_ticking(at(5), &centers) && !p.s.chunk_entity_ticking(at(6), &centers));
         assert!(p.s.chunk_simulated(at(6), &centers) && !p.s.chunk_simulated(at(7), &centers));
         p.s.sim_dist = 12;
+        // The view is the shorter one: it holds back the blocks and the random ticks too.
         assert!(p.s.mob_chunk_ticking(at(8)) && !p.s.mob_chunk_ticking(at(9)));
+        assert!(p.s.chunk_entity_ticking(at(9), &centers) && !p.s.chunk_entity_ticking(at(10), &centers));
+        assert!(p.s.chunk_simulated(at(9), &centers) && !p.s.chunk_simulated(at(10), &centers));
         finish(p, dir);
     }
 

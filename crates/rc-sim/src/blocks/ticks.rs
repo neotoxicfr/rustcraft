@@ -871,7 +871,7 @@ impl Server {
         let mut later = Vec::new();
         while let Some(e) = self.bs.events.pop_front() {
             self.bs.event_set.remove(&e);
-            if self.ticking_at(e.pos) {
+            if self.block_event_runs_at(e.pos) {
                 let s = self.get(e.pos);
                 if self.view().block(s) == e.block && self.trigger_event(s, e.pos, e.a, e.b) {
                     let _ = self.send(rc_client::Event::BlockEvent {

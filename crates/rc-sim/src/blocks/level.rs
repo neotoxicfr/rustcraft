@@ -380,9 +380,20 @@ impl Server {
 
     /// The chunk of `p` and its 8 neighbours are loaded ("within block tick range", § 1.4).
     pub(crate) fn ticking_at(&self, p: P) -> bool {
-        let (cx, cz) = (p[0] >> 4, p[2] >> 4);
-        self.chunk_simulated_now((cx, cz))
-            && (-1..=1).all(|dx| (-1..=1).all(|dz| matches!(self.chunks.get(&(cx + dx, cz + dz)), Some(Some(_)))))
+        let c = (p[0] >> 4, p[2] >> 4);
+        self.chunk_simulated_now(c) && self.loaded_with_neighbours(c)
+    }
+
+    /// Does a block event queued at `p` run this tick, instead of waiting? The game asks for the
+    /// simulation distance alone, not for the view; here the neighbours must be loaded too (a
+    /// piston would push its blocks out of the world).
+    pub(crate) fn block_event_runs_at(&self, p: P) -> bool {
+        let c = (p[0] >> 4, p[2] >> 4);
+        self.chunk_in_block_simulation(c) && self.loaded_with_neighbours(c)
+    }
+
+    fn loaded_with_neighbours(&self, (cx, cz): (i32, i32)) -> bool {
+        (-1..=1).all(|dx| (-1..=1).all(|dz| matches!(self.chunks.get(&(cx + dx, cz + dz)), Some(Some(_)))))
     }
 
     /// Does a block entity at `p` tick this tick? Within the world border (column of the block)

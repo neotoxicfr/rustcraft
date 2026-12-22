@@ -116,7 +116,11 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
 /// Then L18-P2-08: the player's resistance given with hidden particles also hides its icon
 /// (`show_icon` saved false, like the game); with the icon shown again it gives back 20184d30…f1e5.
-const EXPECTED_NEW: (&str, usize) = ("243859cf381bad64d15fd621f8993235cdcee4a9024246c7f24ccd6a1242a7a1", 890);
+/// Then ECART-ZS-1: what lives around the player is bounded by its view too (these runs open with
+/// a view of 2 for a simulation distance of 4), so fewer chunks tick, spawn and are written again:
+/// the value below; with the former radii put back d44a5ddd…1d28, 880 comes back (measured), the
+/// value the audit fixes merged before this one give.
+const EXPECTED_NEW: (&str, usize) = ("107d8a9709e4ec46ade39b1d458add735911a09663c6bc2cf438c071ee34ef88", 708);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -303,7 +307,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// attempts (the tag name was wrong); alone on the value before it gave 0536f49d…c7e0, 381;
 /// both together give the value below, measured right after their merge (the same after the
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
-const EXPECTED_MECH: (&str, usize) = ("fe3f94df9b9e77ac31790b1f391223280263711dbd245a7e4ec4bfdd5eec027e", 381);
+/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`), the only cause of the
+/// change (with the former radii put back: fe3f94df…027e, 381 again, measured).
+const EXPECTED_MECH: (&str, usize) = ("dc8003eb1684d1038bcfe919fbd3ab1c0992232af4b1f0dc64405f9dde235729", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -500,7 +506,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then the spawner of a spider corridor placed far from its starting chunk recorded in that
 /// proto-chunk (`record_far_corridors`): the value below, the same under the six variants, one
 /// chunk of the overworld changed; without that recording 27678a26…845c, 1283 comes back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("e2cf569ef92504689454da6e08df2019e5f894cf7139a52ebec8989482741e9f", 1283);
+/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`): the value below, the
+/// same under the six variants; with the former radii put back d7f7123b…0792, 1290 comes back
+/// (measured), the value the audit fixes merged before this one give.
+const EXPECTED_REGIONS: (&str, usize) = ("20bc1c4885bfeb931f05840a25bce0f957492b8e2ab0ed018a7488623f1b8e51", 1237);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
