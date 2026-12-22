@@ -270,23 +270,29 @@ impl Server {
                 && p[2] + h > zone.min[2]
                 && p[2] - h < zone.max[2]
         };
-        let ids: Vec<i32> = self.life.drops.iter().filter(|d| !d.is_removed() && hit(d.pos)).map(|d| d.id).collect();
-        for id in ids {
-            let Some(d) = self.life.drops.iter().find(|d| d.id == id) else { continue };
+        // Nothing below adds to the list or takes from it (a removal is only marked).
+        for i in 0..self.life.drops.len() {
+            let d = &self.life.drops[i];
+            if d.is_removed() || !hit(d.pos) {
+                continue;
+            }
+            self.cart_unpack_loot(c, false);
+            // A full minecart under an item meets it again every tick: nothing copied for it.
+            let d = &self.life.drops[i];
+            if d.stack.count > 0 && !self.cart_has_room(c, &d.stack) {
+                continue;
+            }
+            let (id, count) = (d.id, d.stack.count);
             let stack = d.stack.clone();
-            let rest = self.cart_insert(c, stack.clone());
-            match rest {
+            match self.cart_insert(c, stack) {
                 None => {
-                    if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == id) {
-                        d.stack.count = 0;
-                        d.mark_removed();
-                    }
+                    let d = &mut self.life.drops[i];
+                    d.stack.count = 0;
+                    d.mark_removed();
                     return true;
                 }
-                Some(r) if r.count != stack.count => {
-                    if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == id) {
-                        d.stack.count = r.count;
-                    }
+                Some(r) if r.count != count => {
+                    self.life.drops[i].stack.count = r.count;
                     let net = self.net(Some(&r));
                     let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Data {
                         id,
@@ -299,8 +305,15 @@ impl Server {
         false
     }
 
+    /// Whether [`Self::cart_insert`] would take at least one item of `s` (loot already drawn).
+    fn cart_has_room(&self, c: &Cart, s: &Stack) -> bool {
+        let max = self.life.items.max_stack(s);
+        c.items.iter().any(|slot| slot.as_ref().is_none_or(|cur| cur.count < max && crate::items::same(cur, s)))
+    }
+
     /// Insertion of an item into a container by a hopper towards the minecart: empty slot taken whole, otherwise merge;
-    /// returns what did not fit.
+    /// returns what did not fit. A stack above its maximum size put into an empty slot is cut to
+    /// that size and its excess lost, like the game.
     pub(crate) fn cart_insert(&mut self, c: &mut Cart, mut s: Stack) -> Option<Stack> {
         self.cart_unpack_loot(c, false);
         for i in 0..c.items.len() {
@@ -645,6 +658,63 @@ mod tests {
         p.s.carts_blast_push(AT, 0.0, 1.0);
         let c = p.s.cart_ref(other).expect("minecart at the centre broken");
         assert_eq!((c.pos, c.vel, c.damage, c.hurt_time), (AT, [0.0; 3], 0.0, 0));
+        finish(p, dir);
+    }
+
+    /// The `tnt_explodes` rule off, the hit that breaks a rolling TNT minecart still sets its short
+    /// fuse: it vanishes without a blast when that runs out, like the game.
+    #[test]
+    fn without_tnt_explosions_the_broken_minecart_vanishes_after_its_short_fuse() {
+        let (mut p, dir) = open("cart-no-tnt");
+        cmd(&mut p, "gamerule minecraft:tnt_explodes false");
+        let id = summon_cart(&mut p, "tnt_minecart", "");
+        hit_while_rolling(&mut p.s, id);
+        let fuse = p.s.cart_ref(id).expect("still there").fuse;
+        assert!((0..=38).contains(&fuse), "short fuse: {fuse}");
+        p.s.mobs.rec.vib.log.clear();
+        for _ in 0..=fuse {
+            assert!(p.s.cart_ref(id).is_some(), "gone before the end of its fuse");
+            tick(&mut p);
+        }
+        assert!(p.s.cart_ref(id).is_none(), "vanished");
+        assert!(!p.s.mobs.rec.vib.log.iter().any(|e| e.0 == "minecraft:explode"), "no blast");
+        finish(p, dir);
+    }
+
+    /// A hopper minecart under a dropped stack: full, it leaves the stack alone without allocating
+    /// (it meets it every tick; before: the list of the stacks met and two copies of each); with
+    /// a little room it takes a part and goes on searching; with an empty slot it takes the rest.
+    #[test]
+    fn a_full_hopper_minecart_leaves_the_dropped_stack_without_allocating() {
+        let (mut p, dir) = open("cart-hopper-full");
+        let stone = |count| Stack { id: "minecraft:stone".into(), count, components: None };
+        cmd(&mut p, "summon minecraft:item 30.5 -50 0.5 {NoGravity:1b,Item:{id:\"minecraft:stone\",count:10}}");
+        let mut c = Cart::new(CKind::Hopper, -1, AT);
+        c.items.fill(Some(stone(64)));
+        let zone = c.bbox();
+        let on_ground = |p: &Probe| p.s.life.drops.iter().filter(|d| !d.is_removed()).map(|d| d.stack.count).sum::<i32>();
+        assert!(!p.s.cart_take_items(&mut c, &zone));
+        let before = crate::test_alloc::allocations();
+        assert!(!p.s.cart_take_items(&mut c, &zone), "full");
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations of a full minecart");
+        assert_eq!(on_ground(&p), 10);
+        c.items[2] = Some(stone(60));
+        assert!(!p.s.cart_take_items(&mut c, &zone), "a stack taken in part does not end the search");
+        assert_eq!((on_ground(&p), c.items[2].as_ref().map(|s| s.count)), (6, Some(64)));
+        c.items[4] = None;
+        assert!(p.s.cart_take_items(&mut c, &zone), "taken whole");
+        assert_eq!((on_ground(&p), c.items[4].as_ref().map(|s| s.count)), (0, Some(6)));
+        finish(p, dir);
+    }
+
+    /// A stack above its maximum size put into an empty slot loses its excess, like the game.
+    #[test]
+    fn an_oversized_stack_is_cut_by_the_empty_slot_it_fills() {
+        let (mut p, dir) = open("cart-oversized");
+        let mut c = Cart::new(CKind::Hopper, -1, AT);
+        let rest = p.s.cart_insert(&mut c, Stack { id: "minecraft:stone".into(), count: 65, components: None });
+        assert!(rest.is_none(), "nothing left over: {rest:?}");
+        assert_eq!(c.items.iter().flatten().map(|s| s.count).collect::<Vec<_>>(), [64]);
         finish(p, dir);
     }
 }
