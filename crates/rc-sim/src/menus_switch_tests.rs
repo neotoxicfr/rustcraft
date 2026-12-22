@@ -49,8 +49,8 @@ impl Env for HashingEnv<'_> {
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool {
         self.inner.can_smelt(s, kind)
     }
-    fn hashed(&self, s: Option<&Stack>) -> Option<HashedStack> {
-        s.map(|s| HashedStack {
+    fn hashed(&self, s: Option<&Stack>) -> Option<FingerprintedStack> {
+        s.map(|s| FingerprintedStack {
             item: self.inner.w.items.id(&s.id).unwrap_or(-1),
             count: s.count,
             added: Vec::new(),

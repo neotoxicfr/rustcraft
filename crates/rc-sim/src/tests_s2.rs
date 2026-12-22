@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 use rc_proto_v777::item::{Inventory, ItemStack};
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
@@ -23,8 +23,8 @@ fn stack(data: &rc_data::VersionData, name: &str, count: i32) -> ItemStack {
     ItemStack { item: item_id(data, name), count, added: Vec::new(), removed: Vec::new() }
 }
 
-fn hashed(s: &ItemStack) -> HashedStack {
-    HashedStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() }
+fn hashed(s: &ItemStack) -> FingerprintedStack {
+    FingerprintedStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() }
 }
 
 /// Last window state number seen in the packets received up to `until`.

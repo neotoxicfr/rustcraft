@@ -10,7 +10,7 @@
 //! stored fingerprint. Version data mandatory. Micro-benches in `bench_menus.rs`.
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::blocks::Dir;
 use crate::player::Stack;
@@ -95,7 +95,7 @@ enum Announce {
 }
 
 /// The server's fingerprints of menu slot `k` and of the cursor.
-fn fingerprints(p: &mut Probe, k: i16) -> (Option<HashedStack>, Option<HashedStack>) {
+fn fingerprints(p: &mut Probe, k: i16) -> (Option<FingerprintedStack>, Option<FingerprintedStack>) {
     let open = p.s.life.menu.is_some();
     p.s.with_menu(open, |m, inv, env| (env.hashed(m.get(inv, k as usize)), env.hashed(m.carried.as_ref())))
         .expect("menu")

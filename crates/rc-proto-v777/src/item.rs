@@ -45,7 +45,7 @@ enum Kind {
     Consumable,
     Template,
     UseCooldown,
-    HolderSet,
+    RefSet,
     Tool,
     Weapon,
     AttackRange,
@@ -128,7 +128,7 @@ fn kind_of(name: &str) -> Option<Kind> {
         "consumable" => Consumable,
         "use_remainder" | "sulfur_cube_content" => Template,
         "use_cooldown" => UseCooldown,
-        "damage_resistant" | "repairable" | "provides_banner_patterns" => HolderSet,
+        "damage_resistant" | "repairable" | "provides_banner_patterns" => RefSet,
         "tool" => Tool,
         "weapon" => Weapon,
         "attack_range" => AttackRange,
@@ -239,7 +239,7 @@ fn list(r: &mut Reader<'_>, min: usize, mut f: impl FnMut(&mut Reader<'_>) -> Re
     Ok(())
 }
 
-fn holder_set(r: &mut Reader<'_>) -> Result<()> {
+fn ref_set(r: &mut Reader<'_>) -> Result<()> {
     match vi(r)? {
         0 => ident(r),
         n if n > 0 => {
@@ -438,7 +438,7 @@ impl ItemCodec {
                 list(r, 7, effect_instance)?;
                 skip_n(r, 4)
             }
-            Some(ConsumeEffect::RemoveEffects) => holder_set(r),
+            Some(ConsumeEffect::RemoveEffects) => ref_set(r),
             Some(ConsumeEffect::ClearAllEffects) => Ok(()),
             Some(ConsumeEffect::TeleportRandomly) => skip_n(r, 5),
             Some(ConsumeEffect::PlaySound) => sound(r),
@@ -447,7 +447,7 @@ impl ItemCodec {
     }
 
     fn block_predicate(&self, r: &mut Reader<'_>, depth: u32) -> Result<()> {
-        option(r, holder_set)?;
+        option(r, ref_set)?;
         option(r, |r| {
             list(r, 2, |r| {
                 string(r, 32767)?;
@@ -531,10 +531,10 @@ impl ItemCodec {
                 skip_n(r, 4)?;
                 option(r, ident)
             }
-            HolderSet => holder_set(r),
+            RefSet => ref_set(r),
             Tool => {
                 list(r, 3, |r| {
-                    holder_set(r)?;
+                    ref_set(r)?;
                     option(r, |r| skip_n(r, 4))?;
                     option(r, |r| boolean(r).map(|_| ()))
                 })?;
@@ -552,7 +552,7 @@ impl ItemCodec {
                 sound(r)?;
                 option(r, ident)?;
                 option(r, ident)?;
-                option(r, holder_set)?;
+                option(r, ref_set)?;
                 skip_n(r, 5)?;
                 sound(r)
             }
@@ -561,11 +561,11 @@ impl ItemCodec {
                 skip_n(r, 8)?;
                 list(r, 10, |r| {
                     skip_n(r, 4)?;
-                    option(r, holder_set)?;
+                    option(r, ref_set)?;
                     skip_n(r, 8)
                 })?;
                 skip_n(r, 12)?;
-                option(r, holder_set)?;
+                option(r, ref_set)?;
                 option(r, sound)?;
                 option(r, sound)
             }
@@ -694,7 +694,7 @@ impl ItemCodec {
             ResolvableInt => resolvable(r),
             Fuel => resolvable(r).and_then(|_| resolvable(r)),
             MobVisibility => {
-                holder_set(r)?;
+                ref_set(r)?;
                 skip_n(r, 4)
             }
             Painting => reference(r, |r| {

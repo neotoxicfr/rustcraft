@@ -421,7 +421,7 @@ impl crate::menus::Env for Env<'_> {
     fn can_smelt(&self, _s: &Stack, _kind: u8) -> bool {
         false
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<rc_proto_v777::container::HashedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<rc_proto_v777::container::FingerprintedStack> {
         None
     }
 }

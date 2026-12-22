@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 
 use crate::datapack::DataPack;
 use crate::effects::Inst;
@@ -74,7 +74,7 @@ impl Env for TestEnv<'_> {
     fn can_smelt(&self, _s: &Stack, _kind: u8) -> bool {
         false
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<HashedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<FingerprintedStack> {
         None
     }
     fn st_data(&self) -> Option<&Data> {

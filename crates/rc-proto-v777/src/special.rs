@@ -68,7 +68,7 @@ pub fn read_merchant_offers(items: &ItemCodec, r: &mut Reader<'_>) -> Result<Mer
     })
 }
 
-/// Network item set (`HolderSet`): tag or list of items.
+/// Network item set: tag or list of items.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Holders {
     Tag(String),
