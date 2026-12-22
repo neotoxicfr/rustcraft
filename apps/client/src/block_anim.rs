@@ -405,8 +405,10 @@ pub struct Ctx<'a> {
     pub biome: &'a dyn Fn([i32; 3]) -> u32,
     /// Foliage colour at the position.
     pub foliage: &'a dyn Fn([i32; 3]) -> u32,
-    /// Water evaporates (Nether): dried mud, default lava drips under stalactites.
+    /// Water evaporates in the dimension (Nether): default lava drips under stalactites.
     pub evaporates: bool,
+    /// Water evaporates at that block: its mud feeds no stalactite.
+    pub evaporates_at: &'a dyn Fn([i32; 3]) -> bool,
 }
 
 impl Ctx<'_> {
@@ -1469,7 +1471,8 @@ impl BlockAnim {
 
     /// Drip at the tip of a stalactite: drip type and "the fluid can fill a cauldron".
     pub fn stalactite_drip(&self, c: &Ctx<'_>, p: [i32; 3], s: u32) -> Option<(K, bool)> {
-        stalactite_fluid(c.data, &|q| c.state(q), c.w.phys, c.w.min_y + c.w.height, self.mud, p, s, c.evaporates)
+        let evaporates = (c.evaporates, c.evaporates_at);
+        stalactite_fluid(c.data, &|q| c.state(q), c.w.phys, c.w.min_y + c.w.height, self.mud, p, s, evaporates)
     }
 
     /// Sand sounds (desert): air block above, 1/2100, sand in the four columns 8 blocks away.
@@ -1609,6 +1612,7 @@ impl crate::App {
             biome: &biome,
             foliage: &foliage,
             evaporates,
+            evaporates_at: &|p| env.water_evaporates_at(&view, center(p)),
         };
         self.block_anim.tick(&ctx, &mut self.particles);
         let sounds = self.block_anim.take_sounds();
@@ -1622,8 +1626,9 @@ impl crate::App {
 
 /// Fluid above a stalactite (tip down, at `p`): root = first block above
 /// that is no longer the column (10 steps, stalactite path of the same direction), fluid read at the block
-/// ABOVE the root; wet mud = water outside a dimension where water evaporates; with no fluid,
-/// the dimension's default drip (lava if water evaporates). Returns the drip type and "water
+/// ABOVE the root; wet mud = water unless water evaporates there; with no fluid, the
+/// dimension's default drip (lava if water evaporates in it). `evaporates`: in the dimension, then
+/// at a block. Returns the drip type and "water
 /// or lava" (the only fluids that fill a cauldron).
 #[allow(clippy::too_many_arguments)]
 pub fn stalactite_fluid(
@@ -1634,7 +1639,7 @@ pub fn stalactite_fluid(
     mud: u16,
     p: [i32; 3],
     s: u32,
-    evaporates: bool,
+    (evaporates, evaporates_at): (bool, &dyn Fn([i32; 3]) -> bool),
 ) -> Option<(K, bool)> {
     let dripstone = data.state(s)?.block;
     let down = |st: u32| data.state_properties(st).any(|(k, v)| k == "vertical_direction" && v == "down");
@@ -1657,7 +1662,7 @@ pub fn stalactite_fluid(
     let above = [r[0], r[1] + 1, r[2]];
     let a = state(above);
     let fluid =
-        if data.state(a).map(|x| x.block) == Some(mud) && !evaporates { Fluid::Water } else { phys.fluids.fluid(a) };
+        if data.state(a).map(|x| x.block) == Some(mud) && !evaporates_at(above) { Fluid::Water } else { phys.fluids.fluid(a) };
     Some(match fluid {
         Fluid::Lava => (K::DrippingDripstoneLava, true),
         Fluid::Water => (K::DrippingDripstoneWater, true),
@@ -1752,7 +1757,10 @@ pub(crate) mod tests {
                 _ => 0,
             }
         };
-        let get = |top: u32, nether: bool| stalactite_fluid(&d, &column(top), &phys, 320, mud, [0, 0, 0], tip, nether);
+        let fluid = |top: u32, tip: u32, dimension: bool, at: &dyn Fn([i32; 3]) -> bool| {
+            stalactite_fluid(&d, &column(top), &phys, 320, mud, [0, 0, 0], tip, (dimension, at))
+        };
+        let get = |top: u32, nether: bool| fluid(top, tip, nether, &|_| nether);
         // The fluid counts above the root (the stone), not in the root.
         assert_eq!(get(water, false), Some((K::DrippingDripstoneWater, true)));
         assert_eq!(get(lava, false), Some((K::DrippingDripstoneLava, true)));
@@ -1761,9 +1769,12 @@ pub(crate) mod tests {
         // Mud: water, except where water evaporates.
         assert_eq!(get(mud_state, false), Some((K::DrippingDripstoneWater, true)));
         assert_eq!(get(mud_state, true), Some((K::DrippingDripstoneLava, false)));
+        // By the biome of the mud's own block, whatever the dimension.
+        assert_eq!(fluid(mud_state, tip, false, &|q| q == [0, 3, 0]), Some((K::DrippingDripstoneWater, false)));
+        assert_eq!(fluid(mud_state, tip, true, &|q| q != [0, 3, 0]), Some((K::DrippingDripstoneWater, true)));
         // Tip pointing up: nothing.
         let up = state_of(&d, "minecraft:pointed_dripstone", &[("vertical_direction", "up"), ("thickness", "tip")]);
-        assert_eq!(stalactite_fluid(&d, &column(water), &phys, 320, mud, [0, 0, 0], up, false), None);
+        assert_eq!(fluid(water, up, false, &|_| false), None);
     }
 
     #[test]

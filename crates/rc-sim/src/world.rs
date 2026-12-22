@@ -87,6 +87,8 @@ pub(crate) struct DimKind {
     /// Ambient light (first type of that name; absent: 0): how far the mobs' brightness curve
     /// is raised towards full light.
     pub ambient_light: f32,
+    /// Lava flows and pushes fast (`gameplay/fast_lava` of the type's file; absent: false).
+    pub fast_lava: bool,
 }
 
 impl DimKind {
@@ -97,6 +99,8 @@ impl DimKind {
             ceiling: t.is_some_and(|t| t.has_ceiling),
             weather: t.is_none_or(|t| t.has_skylight && !t.has_ceiling),
             ambient_light: t.map_or(0.0, |t| t.ambient_light),
+            // Read from the pack stack by `Server::dim_kind`.
+            fast_lava: false,
         }
     }
 }
@@ -129,10 +133,11 @@ impl Dimension {
         self.overworld
     }
 
-    /// Renames the dimension in a test (its flag follows).
+    /// Renames the dimension in a test (its flags follow).
     #[cfg(test)]
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.to_owned();
+        self.kind = std::sync::OnceLock::new();
         self.overworld = name == crate::dims::OVERWORLD;
     }
 

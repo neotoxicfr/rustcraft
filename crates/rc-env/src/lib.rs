@@ -809,6 +809,16 @@ impl Env {
         self.eval(a, &[(biome, 1.0)])
     }
 
+    /// Boolean attribute `a` in `biome` from the layers that do not move with time, without the
+    /// clocks [`Env::eval`] may have to create.
+    pub fn rule_in_biome(&self, a: Attr, biome: u32) -> bool {
+        let kind = a.def().kind;
+        let none: &[(EnvOp, V)] = &[];
+        let dimension = self.dim.get(a as usize).map_or(none, |l| l);
+        let own = self.biomes.get(biome as usize).map_or(none, |l| &l[a as usize]);
+        dimension.iter().chain(own).fold(a.def().default, |v, &(op, arg)| apply(kind, op, v, arg))[0] > 0.5
+    }
+
     /// `audio/ambient_sounds` in `biome`: the biome layer replaces the dimension's.
     pub fn ambient_sounds(&self, biome: u32) -> AmbientSounds {
         self.audio_biomes

@@ -121,6 +121,13 @@ pub(crate) struct GenSettings {
     pub packs: std::sync::Arc<rc_worldgen::PackOverlay>,
 }
 
+/// Attribute `key` (`minecraft:<name>`) of a dimension type or biome file, whose namespace the
+/// file may leave out.
+pub(crate) fn attribute<'a>(file: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    let attributes = file.get("attributes")?;
+    attributes.get(key).or_else(|| attributes.get(key.strip_prefix("minecraft:")?))
+}
+
 impl GenSettings {
     pub fn read(world: &std::path::Path) -> GenSettings {
         let mut g = GenSettings {
@@ -637,7 +644,13 @@ impl Server {
 
     /// Game attribute of a dimension (`attributes`), e.g. `minecraft:gameplay/respawn_anchor_works`.
     pub(crate) fn dim_attribute(&self, name: &str, key: &str) -> Option<serde_json::Value> {
-        self.dim_type_json(name).and_then(|v| v.get("attributes")?.get(key).cloned())
+        self.dim_type_json(name).and_then(|v| attribute(&v, key).cloned())
+    }
+
+    /// Boolean game attribute of a dimension: `default`, then what its type makes of it.
+    pub(crate) fn dim_rule(&self, name: &str, key: &str, default: bool) -> bool {
+        let layer = crate::mobs::illagers::patrol::bool_attribute_layer;
+        self.dim_attribute(name, key).map_or(default, |v| layer(&v, default))
     }
 
     /// `coordinate_scale` of the dimension type.

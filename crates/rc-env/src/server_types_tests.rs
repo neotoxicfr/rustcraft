@@ -26,15 +26,21 @@ fn the_types_received_shape_the_world() {
     let pulse = Timeline { name: "t:pulse".into(), clock: "t:clock".into(), period: 0, tracks: vec![track] };
     let types = WorldTypes {
         dimension_types: vec![sky, hot, closed],
-        biomes: vec![Biome { name: "t:dry".into(), has_precipitation: false, ..Biome::unknown() }],
+        biomes: vec![
+            Biome { name: "t:dry".into(), has_precipitation: false, ..Biome::unknown() },
+            Biome { name: "t:hot".into(), attributes: vec![on("gameplay/water_evaporates")], ..Biome::unknown() },
+        ],
         timelines: vec![pulse],
     };
-    let biomes = ["t:dry".to_owned()];
+    let biomes = ["t:dry".to_owned(), "t:hot".to_owned()];
     let env = |dimension_type: &str, world: &str| Env::new(&types, dimension_type, world, &biomes);
 
     let mut open = env("t:type", WORLD);
     assert_eq!((open.eval_global(Attr::FastLava)[0], open.eval_in_biome(Attr::WaterEvaporates, 0)[0]), (0.0, 0.0));
     assert!(open.has_weather() && !open.has_precipitation(0));
+    let evaporates = |env: &Env| [0, 1, 9].map(|biome| env.rule_in_biome(Attr::WaterEvaporates, biome));
+    assert_eq!(evaporates(&open), [false, true, false], "by the biome (absent: the dimension's)");
+    assert_eq!(evaporates(&env("t:hot", WORLD)), [true; 3], "by the type");
     assert!(!env("t:type", "minecraft:the_end").has_weather(), "never in the End");
     assert!(!env("t:closed", WORLD).has_weather(), "closed by a ceiling");
 

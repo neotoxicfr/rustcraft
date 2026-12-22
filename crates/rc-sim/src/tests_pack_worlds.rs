@@ -272,3 +272,69 @@ fn an_unreadable_generator_refuses_the_creation() {
     let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
     assert!(create_world_with_packs(&dir, &data, &NewWorld::new("refused"), packs).is_err());
 }
+
+/// What lava and water do in the active world: ticks between two steps of lava, what ice broken by
+/// a player above a source leaves, what a stalactite makes of the mud above it.
+fn lava_ice_and_mud(p: &mut Probe) -> (i32, String, String) {
+    let world = p.s.dim.name.clone();
+    for placed in [
+        "4 5 4 minecraft:water",
+        "8 8 8 minecraft:mud",
+        "8 7 8 minecraft:stone",
+        "8 6 8 minecraft:pointed_dripstone[vertical_direction=down]",
+    ] {
+        assert!(run(p, &format!("execute in {world} run setblock {placed}")), "{placed}");
+    }
+    let (ice, stalactite) = (p.s.default_state("minecraft:ice"), p.s.get([8, 6, 8]));
+    p.s.player_destroyed([4, 6, 4], ice, None);
+    p.s.dripstone_transfer(stalactite, [8, 6, 8], 0.0);
+    let name = |p: &Probe, at| block(p, at).split('[').next().unwrap_or_default().to_owned();
+    (p.s.fluid_delay(2), name(p, [4, 6, 4]), name(p, [8, 8, 8]))
+}
+
+/// Fast lava of the active world as its players receive it, with its type.
+fn fast_lava_sent(p: &Probe) -> bool {
+    let kind = p.s.dimension_type_of(&p.s.dim.name);
+    let types = &p.s.regs.types.dimension_types;
+    let t = types.iter().find(|t| t.name == kind).expect("type sent");
+    t.attributes.iter().any(|e| e.attr == "gameplay/fast_lava" && e.arg[0] == 1.0)
+}
+
+/// Lava, broken ice and drying mud follow the dimension's type, or the biome of the place, never
+/// the name of the dimension; the server and its players agree on the lava.
+#[test]
+fn lava_and_water_follow_the_type_and_the_place() {
+    let ground = r#""layers":[{"block":"minecraft:bedrock","height":2}]"#;
+    let flat = |biome: &str| format!(r#"{{"type":"minecraft:the_nether","generator":{{"type":"minecraft:flat","settings":{{"biome":"{biome}",{ground}}}}}}}"#);
+    let wet = r##"{"temperature":0.8,"downfall":0.4,"has_precipitation":false,"effects":{"water_color":"#0000ff"},
+        "attributes":{"minecraft:gameplay/water_evaporates":{"modifier":"and","argument":false}},
+        "carvers":[],"features":[],"spawners":{},"spawn_costs":{}}"##;
+    let hot = World::new("hot", Preset::Flat, &[
+        ("data/t/dimension/hot.json", &flat("minecraft:desert")),
+        ("data/t/dimension/wet.json", &flat("t:wet")),
+        ("data/t/worldgen/biome/wet.json", wet),
+    ]);
+    let mut p = hot.open();
+    let rules = |p: &mut Probe, world: &str| {
+        p.s.enter_world(world);
+        p.s.load_now(&[(0, 0)]);
+        assert_eq!(p.s.fast_lava(), fast_lava_sent(p), "{world}: players see another lava");
+        let (delay, ice, mud) = lava_ice_and_mud(p);
+        (delay, ice.replace("minecraft:", ""), mud.replace("minecraft:", ""))
+    };
+    let expect = |delay: i32, ice: &str, mud: &str| (delay, ice.to_owned(), mud.to_owned());
+    assert_eq!(rules(&mut p, "minecraft:overworld"), expect(30, "water", "clay"));
+    assert_eq!(rules(&mut p, "t:hot"), expect(10, "air", "mud"), "the Nether's type");
+    assert_eq!(rules(&mut p, "t:wet"), expect(10, "water", "clay"), "a biome where water stays");
+    drop(p);
+
+    let jar = crate::registries::client_jar(&hot.data).expect("client jar");
+    let jar = crate::registries::Jar::read(&jar).expect("jar read");
+    let mut nether: serde_json::Value = serde_json::from_slice(&jar.files["data/minecraft/dimension_type/the_nether.json"]).expect("JSON");
+    let attributes = nether["attributes"].as_object_mut().expect("attributes");
+    for key in ["fast_lava", "water_evaporates"] {
+        assert!(attributes.remove(&format!("minecraft:gameplay/{key}")).is_some(), "{key} not in the game's type");
+    }
+    let cold = World::new("cold", Preset::Flat, &[("data/minecraft/dimension_type/the_nether.json", &nether.to_string())]);
+    assert_eq!(rules(&mut cold.open(), NETHER), expect(30, "water", "clay"), "a Nether without the rules");
+}

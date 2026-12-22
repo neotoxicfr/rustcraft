@@ -474,9 +474,8 @@ impl EnvState {
     }
 
     /// Whether water evaporates at `pos` (`gameplay/water_evaporates`).
-    pub fn water_evaporates_at(&mut self, w: &WorldView<'_>, pos: [f64; 3]) -> bool {
-        let biome = self.biome_at(w, pos);
-        self.env.eval_in_biome(Attr::WaterEvaporates, biome)[0] > 0.5
+    pub fn water_evaporates_at(&self, w: &WorldView<'_>, pos: [f64; 3]) -> bool {
+        self.env.rule_in_biome(Attr::WaterEvaporates, self.biome_at(w, pos))
     }
 
     /// Whether water evaporates in the dimension, biomes aside.

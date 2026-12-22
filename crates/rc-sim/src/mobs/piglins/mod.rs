@@ -610,13 +610,10 @@ pub fn zombifies_here(s: &Server, p: [f64; 3]) -> bool {
 /// Boolean environment attribute: biome, otherwise dimension type, otherwise default value.
 pub fn env_bool(s: &Server, bp: [i32; 3], key: &str, default: bool) -> bool {
     // Read on the stored biome cell, without the block zoom.
-    let biome = s.stored_biome_str(bp);
-    if let Some(v) = s.life.pack.get("worldgen/biome", biome)
-        && let Some(b) = v["attributes"][key].as_bool()
-    {
-        return b;
-    }
-    s.dim_attribute(&s.dim.name, key).and_then(|v| v.as_bool()).unwrap_or(default)
+    let dimension = s.dim_rule(&s.dim.name, key, default);
+    let Some(biome) = s.life.pack.get("worldgen/biome", s.stored_biome_str(bp)) else { return dimension };
+    let own = crate::dims::attribute(&biome, key);
+    own.map_or(dimension, |v| super::illagers::patrol::bool_attribute_layer(v, dimension))
 }
 
 /// Neither immune nor without AI, "zombified piglins" attribute true (Overworld, End).

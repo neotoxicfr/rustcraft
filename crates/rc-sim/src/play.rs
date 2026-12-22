@@ -1340,7 +1340,11 @@ impl Server {
     }
 
     fn dim_kind_now(&self) -> crate::world::DimKind {
-        crate::world::DimKind::of(&self.data, self.wgs.dimension_type(&self.dim.name))
+        let name = &self.dim.name;
+        crate::world::DimKind {
+            fast_lava: self.dim_rule(name, "minecraft:gameplay/fast_lava", false),
+            ..crate::world::DimKind::of(&self.data, self.wgs.dimension_type(name))
+        }
     }
 
     /// Light recomputation around the tick's changes (`sky`: those that touch the sky)

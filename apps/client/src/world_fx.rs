@@ -569,9 +569,12 @@ impl crate::App {
         let mud = self.data.blocks.iter().position(|b| b.name == "minecraft:mud").map_or(u16::MAX, |i| i as u16);
         let top = self.world.min_y + self.world.height;
         let evaporates = self.env.water_evaporates();
+        let view =
+            crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
+        let at = |q: [i32; 3]| self.env.water_evaporates_at(&view, q.map(|v| f64::from(v) + 0.5));
         let state = |q: [i32; 3]| self.fx_state(q);
         let Some((kind, _)) =
-            crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, evaporates)
+            crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, (evaporates, &at))
         else {
             return;
         };
