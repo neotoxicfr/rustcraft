@@ -464,8 +464,8 @@ fn mannequin_runs_out_of_air() {
 /// `Motion` written into the list a decoration already has: same compound as rebuilding it, the
 /// list's own storage kept; a list absent or of another length is replaced.
 #[test]
-fn set_motion_reuses_a_list_of_three() {
-    use super::living_blocks::set_motion;
+fn set_dbl_reuses_a_list_of_three() {
+    use super::set_dbl;
     let v = [0.25, -0.5, 8.0];
     let compound = |motion: Option<Nbt>| {
         let mut f = vec![("id".to_owned(), Nbt::String("minecraft:mannequin".to_owned()))];
@@ -478,7 +478,7 @@ fn set_motion_reuses_a_list_of_three() {
         Some(Nbt::List(l)) => l.as_ptr(),
         _ => unreachable!(),
     };
-    set_motion(&mut n, v);
+    set_dbl(&mut n, "Motion", v);
     assert_eq!(n, compound(Some(super::dbl(v))), "same compound as a rebuilt list, field order kept");
     let after = match nbtio::get_mut(&mut n, "Motion") {
         Some(Nbt::List(l)) => l.as_ptr(),
@@ -487,7 +487,7 @@ fn set_motion_reuses_a_list_of_three() {
     assert_eq!(before, after, "the list was rebuilt");
     for odd in [None, Some(Nbt::List(vec![Nbt::Double(1.0)])), Some(Nbt::Int(7))] {
         let mut n = compound(odd);
-        set_motion(&mut n, v);
+        set_dbl(&mut n, "Motion", v);
         assert_eq!(nbtio::motion(n.get("Motion")), Some(v), "malformed or absent Motion replaced");
     }
 }

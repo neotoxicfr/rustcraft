@@ -498,6 +498,11 @@ Known differences (not faithful):
   takes hits and explosions, recoils if not immobile and dies. Here the hit is
   absorbed and the explosion ignores it. Cause: the living-entity damage chain only
   covers mobs, the mannequin is an NBT compound; to be wired up with it.
+- Effects of a stand or a mannequin (`/effect`, `active_effects`): kept in its compound, counted
+  down each tick, read by its damage (fire resistance, resistance), its breath and the cobweb
+  rule. Not played yet: the ones that act on their own (poison, regeneration, wither, instant),
+  slow falling and levitation, the attribute modifiers, the particles, invisibility and glow; the
+  clients are told by the effect packets (the game keeps those for riders).
 - Item held on a stand or a mannequin: only the named tag acts (items
   to equip on click are not tried). Mobs do not accept the tag yet.
 - Direct source of an End crystal explosion: never "in water" (crystals without fluid

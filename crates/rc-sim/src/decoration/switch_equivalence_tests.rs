@@ -321,8 +321,9 @@ fn living_blocks_scene(p: &mut Probe, trace: &mut Vec<String>) {
 }
 
 // Landing dust on the fall from before the last move; the lava drag from the lava's height where
-// the stand arrived.
-const LIVING_BLOCKS_FINGERPRINT: u64 = 0xbde3_69b4_d1f4_e13a;
+// the stand arrived; the splash heard where it entered the water, no longer where it left from (that
+// position alone put back gives the former fingerprint).
+const LIVING_BLOCKS_FINGERPRINT: u64 = 0x21ed_0b41_a15e_2594;
 
 /// Skipping the crossed-block pass of a quiet decoration and the supporting-block search under
 /// a step that cannot act change nothing: same packets and entity lists over 200 ticks.

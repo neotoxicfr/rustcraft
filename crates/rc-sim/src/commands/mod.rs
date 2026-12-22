@@ -205,8 +205,6 @@ pub struct Cmds {
     pub s9: cmds_s9a::State,
     /// Game speed and freeze (`tick`).
     pub ticking: crate::tickrate::TickRate,
-    /// Effects of non-player entities (network identifier); the player: `effects.rs` (S7).
-    pub mob_effects: BTreeMap<i32, Vec<ents::Effect>>,
     /// Time markers of the timelines (`time set day`…).
     pub time_markers: Vec<Marker>,
     /// World border of the open dimension.
@@ -571,7 +569,6 @@ impl Cmds {
             successes: 0,
             ticking: crate::tickrate::TickRate::default(),
             s9: cmds_s9a::State::read(world),
-            mob_effects: BTreeMap::new(),
             time_markers: load_markers(jar),
             border: Border::read(dim_dir),
             border_dirty: false,

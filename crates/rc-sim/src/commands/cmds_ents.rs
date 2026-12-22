@@ -7,10 +7,11 @@ use rc_text::Component;
 
 use super::cmds_basic::{Touched, Track};
 use super::cmds_s9b::Slot;
-use super::ents::{E, Effect};
+use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{jf, lit};
 use super::{Parsed, R, Seg, args};
+use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
 use crate::mobs::species::Kind;
 use crate::server::Server;
@@ -343,29 +344,17 @@ impl Server {
         }
     }
 
-    fn effect_net_id(&self, id: &str) -> i32 {
-        self.data.mob_effects().and_then(|r| r.id(id)).map_or(0, |i| i as i32)
-    }
-
-    /// Adding an effect: player through the real effects (S7, `effects.rs`); other living
-    /// entities: kept and sent (not simulated).
-    fn give_effect(&mut self, e: E, ef: Effect) -> bool {
+    /// Adding an effect: the player's (S7, `effects.rs`), a simulated mob's (F01 + S7,
+    /// `mobs/effects.rs`); another living entity (armor stand, mannequin) keeps its effects in its
+    /// compound, where its damage, its breath and its save read them and its tick counts them down.
+    fn give_effect(&mut self, e: E, inst: Inst) -> bool {
         if let E::OtherPlayer(_) = e {
-            return self.on_player(e, |sv| sv.give_effect(E::Player, ef)).unwrap_or(false);
+            return self.on_player(e, |sv| sv.give_effect(E::Player, inst)).unwrap_or(false);
         }
         if e == E::Player {
-            let mut inst = crate::effects::Inst::new(&ef.id, ef.duration, ef.amplifier);
-            inst.ambient = ef.ambient;
-            inst.visible = ef.particles;
-            inst.icon = ef.icon;
             return self.add_effect(inst);
         }
-        // Simulated mobs: real effects (F01 + S7, `mobs/effects.rs`).
         if let E::Mob(i) = e {
-            let mut inst = crate::effects::Inst::new(&ef.id, ef.duration, ef.amplifier);
-            inst.ambient = ef.ambient;
-            inst.visible = ef.particles;
-            inst.icon = ef.icon;
             let Some(k) = self.mob_index(i) else { return false };
             let Some(mut m) = self.mobs.list.take(k) else { return false };
             let r = self.add_mob_effect(&mut m, inst);
@@ -373,37 +362,16 @@ impl Server {
             return r;
         }
         let id = self.ent_id(e);
-        let list = self.cmd.mob_effects.entry(id).or_default();
-        let changed = match list.iter_mut().find(|x| x.id == ef.id) {
-            Some(old) => {
-                let longer = ef.duration == -1 || (old.duration != -1 && ef.duration > old.duration);
-                if ef.amplifier > old.amplifier
-                    || (ef.amplifier == old.amplifier && longer)
-                    || ef.ambient != old.ambient
-                {
-                    *old = ef.clone();
-                    true
-                } else {
-                    false
-                }
-            }
-            None => {
-                list.push(ef.clone());
-                true
-            }
-        };
-        if changed {
-            let flags = i8::from(ef.ambient) | if ef.particles { 2 } else { 0 } | if ef.icon { 4 } else { 0 };
-            let effect = self.effect_net_id(&ef.id);
-            let _ = self.send(Event::Entity(EntityEvent::Effect {
-                id,
-                effect,
-                amplifier: ef.amplifier,
-                duration: ef.duration,
-                flags,
-            }));
+        let Some(n) = self.other_mut(id) else { return false };
+        let mut effects = crate::effects::saved(n);
+        let shown = crate::mobs::effects::add(&mut effects, inst);
+        // Saved even when nothing shows: a longer, weaker one waits behind the current one.
+        crate::effects::save(&effects, n);
+        let Some(shown) = shown else { return false };
+        if let Some(event) = self.effect_event(id, &shown, false) {
+            let _ = self.send(event);
         }
-        changed
+        true
     }
 
     fn take_effect(&mut self, e: E, which: Option<&str>) -> bool {
@@ -427,14 +395,21 @@ impl Server {
             return r;
         }
         let id = self.ent_id(e);
-        let list = self.cmd.mob_effects.entry(id).or_default();
-        let gone: Vec<String> = list.iter().filter(|x| which.is_none_or(|w| x.id == w)).map(|x| x.id.clone()).collect();
-        list.retain(|x| which.is_some_and(|w| x.id != w));
-        for g in &gone {
-            let effect = self.effect_net_id(g);
-            let _ = self.send(Event::Entity(EntityEvent::RemoveEffect { id, effect }));
+        let effects = self.other(id).map(crate::effects::saved).unwrap_or_default();
+        let (gone, kept): (Vec<Inst>, Vec<Inst>) =
+            effects.into_iter().partition(|x| which.is_none_or(|w| x.id == w));
+        if gone.is_empty() {
+            return false;
         }
-        !gone.is_empty()
+        if let Some(n) = self.other_mut(id) {
+            crate::effects::save(&kept, n);
+        }
+        for g in &gone {
+            if let Some(event) = self.effect_removal_event(id, &g.id) {
+                let _ = self.send(event);
+            }
+        }
+        true
     }
 
     fn cmd_effect(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -506,8 +481,8 @@ impl Server {
                     continue;
                 }
                 // The game ties the icon to the particles: hidden particles hide the icon too.
-                let ef = Effect { id: id.clone(), amplifier, duration, ambient: false, particles: !hide, icon: !hide };
-                let r = self.give_effect(e, ef);
+                let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(&id, duration, amplifier) };
+                let r = self.give_effect(e, inst);
                 t.track(self.touched(e), i32::from(r));
             }
             let d = duration / 20;

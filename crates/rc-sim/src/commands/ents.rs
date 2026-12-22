@@ -36,43 +36,6 @@ impl E {
     }
 }
 
-/// Active effect: identifier (`minecraft:speed`), amplifier, duration (−1 infinite), flags.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Effect {
-    pub id: String,
-    pub amplifier: i32,
-    pub duration: i32,
-    pub ambient: bool,
-    pub particles: bool,
-    pub icon: bool,
-}
-
-impl Effect {
-    pub fn to_nbt(&self) -> Nbt {
-        Nbt::Compound(vec![
-            ("id".into(), Nbt::String(self.id.clone())),
-            ("amplifier".into(), Nbt::Byte(self.amplifier as i8)),
-            ("duration".into(), Nbt::Int(self.duration)),
-            ("ambient".into(), Nbt::Byte(i8::from(self.ambient))),
-            ("show_particles".into(), Nbt::Byte(i8::from(self.particles))),
-            ("show_icon".into(), Nbt::Byte(i8::from(self.icon))),
-        ])
-    }
-
-    pub fn from_nbt(v: &Nbt) -> Option<Effect> {
-        let b = |k: &str, d: bool| nbtio::int(v, k).map_or(d, |x| x != 0);
-        Some(Effect {
-            id: v.get("id")?.as_str()?.to_owned(),
-            // Saved as a byte and read back unsigned (0..=255), like the status effects.
-            amplifier: nbtio::int(v, "amplifier").map_or(0, |x| (x as i32) & 0xFF),
-            duration: nbtio::int(v, "duration").unwrap_or(0) as i32,
-            ambient: b("ambient", false),
-            particles: b("show_particles", true),
-            icon: b("show_icon", true),
-        })
-    }
-}
-
 impl Server {
     /// All living entities of the open world, in order of addition (identifiers).
     pub fn all_ents(&self) -> Vec<E> {
@@ -1114,15 +1077,8 @@ mod entity_access_tests {
     /// as -56.
     #[test]
     fn effect_amplifier_above_127_survives_its_compound() {
-        let e = Effect {
-            id: "minecraft:speed".into(),
-            amplifier: 200,
-            duration: 40,
-            ambient: false,
-            particles: true,
-            icon: true,
-        };
-        assert_eq!(Effect::from_nbt(&e.to_nbt()), Some(e));
+        let e = crate::effects::Inst::new("minecraft:speed", 40, 200);
+        assert_eq!(crate::effects::Inst::from_nbt(&e.to_nbt()), Some(e));
     }
 
     /// An item and an orb killed during the entity walk (a command block minecart's command)
