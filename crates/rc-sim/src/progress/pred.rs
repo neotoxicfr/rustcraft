@@ -497,20 +497,11 @@ impl Server {
                 ints(p.get("durability"), i64::from(max.wrapping_sub(dmg))) && ints(p.get("damage"), i64::from(dmg))
             }
             "minecraft:enchantments" | "minecraft:stored_enchantments" => {
-                let list = comp(kind);
-                let levels = |id: &str| -> i32 {
-                    let Some(l) = &list else { return 0 };
-                    let src = l.get("levels").unwrap_or(l);
-                    src.get(id).and_then(Nbt::as_i64).unwrap_or(0) as i32
-                };
-                let all: Vec<(String, i32)> = match &list {
-                    Some(l) => match l.get("levels").unwrap_or(l) {
-                        Nbt::Compound(f) => {
-                            f.iter().map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0) as i32)).collect()
-                        }
-                        _ => Vec::new(),
-                    },
-                    None => Vec::new(),
+                // An item without the component fails, even with nothing asked of the list.
+                let Some(list) = comp(kind) else { return false };
+                let all: Vec<(String, i32)> = match list.get("levels").unwrap_or(&list) {
+                    Nbt::Compound(f) => f.iter().map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0) as i32)).collect(),
+                    _ => Vec::new(),
                 };
                 let arr: Vec<&Value> = match p {
                     Value::Array(a) => a.iter().collect(),
@@ -522,7 +513,7 @@ impl Server {
                     }),
                     None => match e.get("levels") {
                         Some(lv) => all.iter().any(|(_, lvl)| ints(Some(lv), i64::from(*lvl))),
-                        None => !all.is_empty() || levels("") > 0,
+                        None => !all.is_empty(),
                     },
                 })
             }
@@ -544,16 +535,18 @@ impl Server {
                 self.p_coll(Some(eff), &all, effect_test)
             }
             "minecraft:custom_data" => {
-                let Some(have) = comp(kind) else { return false };
+                // Free data: a stack without any is compared as an empty compound.
+                let have = comp(kind).unwrap_or(Nbt::Compound(Vec::new()));
                 nbt_of_json(p).is_some_and(|want| crate::commands::select::nbt_matches(&want, &have))
             }
             "minecraft:container" | "minecraft:bundle_contents" => {
-                let items: Vec<Stack> = match comp(kind) {
-                    Some(Nbt::List(l)) => {
-                        l.iter().filter_map(|e| Stack::from_nbt(e.get("item").unwrap_or(e))).collect()
-                    }
-                    _ => Vec::new(),
-                };
+                // An item without the component fails, even with nothing asked of the contents
+                // (`clear @s *[container~{}]` must not take the whole inventory).
+                let Some(v) = comp(kind) else { return false };
+                let items: Vec<Stack> = crate::nbtio::list(Some(&v))
+                    .iter()
+                    .filter_map(|e| Stack::from_nbt(e.get("item").unwrap_or(e)))
+                    .collect();
                 self.p_collection(p.get("items"), &items)
             }
             "minecraft:jukebox_playable" => {

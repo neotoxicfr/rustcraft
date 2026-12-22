@@ -367,6 +367,8 @@ mod per_dimension_tests; // forced chunks, world-limited selectors, `execute at`
 mod living_entity_rules_tests; // equipment reaction, conversion team, enemy test, ghast invulnerability
 #[cfg(test)]
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
+#[cfg(test)]
+mod tests_ecarts_m07; // item data: predicates on absent components, canonical values, every component sent and read
 
 use std::path::{Path, PathBuf};
 
