@@ -517,6 +517,12 @@ pub(crate) fn click_in_chat(
     ChatClick::Done
 }
 
+/// Opens a confirmation: the chat it comes back to is laid out again, the focus on its field.
+pub(crate) fn ask(chat: &mut crate::chat::Chat, bed: &mut crate::bed::Bed, c: Confirm) {
+    bed.leave_focused = false;
+    chat.confirm = Some(c);
+}
+
 impl crate::App {
     /// Inputs of this module, before the others: confirmation screen (everything goes to it), click
     /// on a link of the death screen, mouse and IME of the open chat. True: consumed.
@@ -633,7 +639,7 @@ impl crate::App {
                     return;
                 }
                 if self.chat.settings.links_prompt {
-                    self.chat.confirm = Some(Confirm::new(Kind::Link(ev.value.clone()), origin));
+                    ask(&mut self.chat, &mut self.bed, Confirm::new(Kind::Link(ev.value.clone()), origin));
                 } else {
                     open_url(&ev.value);
                 }
@@ -712,7 +718,7 @@ impl crate::App {
             }
             Some((key, accept)) => {
                 let kind = Kind::Command { command: command.to_owned(), key, accept };
-                self.chat.confirm = Some(Confirm::new(kind, origin));
+                ask(&mut self.chat, &mut self.bed, Confirm::new(kind, origin));
             }
         }
     }

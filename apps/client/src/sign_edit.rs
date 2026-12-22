@@ -26,9 +26,11 @@ pub struct SignEdit {
     background: String,
     color: u32,
     edited: bool,
-    /// "Done" has the focus (Tab): the space bar presses it. Nothing takes the focus back, being
-    /// the only one that can have it.
+    /// "Done" has the focus (Tab): the space bar presses it. Being the only one that can have the
+    /// focus, it keeps it until the screen is laid out again.
     done_focused: bool,
+    /// The last input is Tab or an arrow, not the mouse.
+    keyboard: bool,
     focus_at: std::time::Instant,
     /// Each line as shown (reordered in a bidirectional language) and its width, kept until
     /// the line is edited.
@@ -68,7 +70,14 @@ impl SignEdit {
 
     /// Click: true if "Done" was pressed.
     pub fn press(&mut self, gui: &Gui, m: (f32, f32), b: u8) -> bool {
+        self.keyboard = false;
         b == 0 && over_done(gui, Some(m))
+    }
+
+    /// Screen laid out again: "Done" is new, and has the focus only after Tab or an arrow.
+    pub(crate) fn resized(&mut self) {
+        self.done_focused = self.keyboard;
+        self.focus_at = std::time::Instant::now();
     }
 
     /// The key `k` presses "Done": space bar, once Tab gave it the focus (Enter changes line).
@@ -162,6 +171,7 @@ impl SignEdit {
         let (ctrl, shift) = (mods.control_key(), mods.shift_key());
         let shortcut = ctrl && !shift && !mods.alt_key();
         let n = self.lines[self.line].len();
+        self.keyboard |= crate::widgets::keyboard_input(k);
         match k {
             KeyCode::Escape => return true,
             _ if self.key_presses_done(k) => return true,
@@ -404,6 +414,7 @@ impl crate::App {
             color,
             edited: false,
             done_focused: false,
+            keyboard: false,
             focus_at: std::time::Instant::now(),
             shown_lines: Default::default(),
             labels: Kept::default(),
@@ -478,6 +489,7 @@ pub(crate) mod tests {
             color: 0xff10_2030,
             edited: false,
             done_focused: false,
+            keyboard: false,
             focus_at: std::time::Instant::now(),
             shown_lines: Default::default(),
             labels: Kept::default(),

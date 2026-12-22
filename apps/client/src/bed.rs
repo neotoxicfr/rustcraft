@@ -304,7 +304,13 @@ impl crate::App {
                     self.close_win_screen();
                 }
             }
-            "bedbutton" if self.bed.in_bed_chat => self.wake_up(),
+            // A click in the middle of "Leave Bed", through the whole chat.
+            "bedbutton" if self.bed.in_bed_chat => {
+                if let Some(r) = &self.renderer {
+                    let [x0, y0, x1, y1] = button_rect(r.gui.width, r.gui.height);
+                    self.chat_click_at(((x0 + x1) / 2.0, (y0 + y1) / 2.0), true, false);
+                }
+            }
             "bedesc" if self.bed.in_bed_chat => self.wake_up(),
             "cmd" => {
                 let _ = self.session.link.send_command(&step[1..].join(":"));

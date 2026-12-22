@@ -67,6 +67,9 @@ impl App {
     /// search text again (cursor at the end, no selection).
     pub(crate) fn screen_resized(&mut self) {
         self.bed.leave_focused = false;
+        if let Some(crate::special::Overlay::Sign(s)) = &mut self.special.overlay {
+            s.resized();
+        }
         if !(self.screens.open || self.creative_ui.open) {
             return;
         }
