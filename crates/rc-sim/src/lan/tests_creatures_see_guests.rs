@@ -102,6 +102,48 @@ fn a_zombie_fights_the_nearest_guest() {
     assert_eq!(t.s.life.vit.health, 20.0, "the host far away was left alone");
 }
 
+/// The guest swims four blocks from a dolphin, the host stands farther away: the dolphin swims with
+/// the guest, who alone gets its grace, without being bound to them; it stops with their swim. The
+/// nearest player decides, as in the game: the host come nearer without swimming, the dolphin joins
+/// nobody. A dolphin after the host still swims with the guest, one after the guest does not.
+/// Fails on the code before (only the host was looked at: the guest got nothing).
+#[test]
+fn a_dolphin_swims_with_the_guest() {
+    use crate::mobs::sealife::goals::AGoal;
+    let (mut t, _g) = host_and_guest("dolphin-guest", feet([-8, FLOOR + 1, 0]), feet([4, FLOOR + 1, 0]));
+    let mut m = t.s.new_mob(Kind::Dolphin, feet([0, FLOOR + 1, 0]), 0.0);
+    let guest_id = guest(&t).player_id;
+    guest_mut(&mut t).swimming = true;
+
+    let mut g = AGoal::SwimWithPlayer { player: None };
+    assert!(t.s.dolphin_can_use(&mut g, &mut m), "the guest swims next to it");
+    assert!(matches!(g, AGoal::SwimWithPlayer { player: Some(id) } if id == guest_id), "{g:?}");
+    t.s.dolphin_start(&mut g, &mut m);
+    let grace = |fx: &crate::effects::Effects| fx.get("minecraft:dolphins_grace").map(|e| e.dur);
+    assert_eq!((grace(&guest(&t).fx), grace(t.s.fx())), (Some(100), None), "the guest alone gets its grace");
+    t.s.dolphin_tick(&mut g, &mut m);
+    assert_eq!(m.look.wanted[0], guest(&t).pos[0], "it looks at the guest");
+    assert_eq!(m.bound_player(), None, "its own target stays its own business");
+    assert!(t.s.dolphin_can_continue(&mut g, &mut m));
+    guest_mut(&mut t).swimming = false;
+    assert!(!t.s.dolphin_can_continue(&mut g, &mut m), "the guest stopped swimming");
+
+    let joins = |t: &mut T, m: &mut Mob| {
+        let mut joined = false;
+        t.s.with_mob_player(m, |s, m| joined = s.dolphin_can_use(&mut AGoal::SwimWithPlayer { player: None }, m));
+        joined
+    };
+    guest_mut(&mut t).swimming = true;
+    m.target = Some(Ent::Player);
+    assert!(joins(&mut t, &mut m), "after the host, it swims with the guest");
+    m.bind_to_player(guest_id);
+    assert!(!joins(&mut t, &mut m), "after the guest");
+    m.target = None;
+    assert!(joins(&mut t, &mut m));
+    host_ready(&mut t, feet([-2, FLOOR + 1, 0]));
+    assert!(!joins(&mut t, &mut m), "the host, nearer, does not swim");
+}
+
 /// A phantom above both players picks the highest one, the guest on a pillar, the host on the
 /// floor. Fails on the code before (the phantom only knew the host); sabotage verified
 /// (failure): the candidates left in seat order instead of by height.

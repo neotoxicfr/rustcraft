@@ -1168,7 +1168,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 #### `minecraft:breeze` (monster; trial chambers, trial spawner)
 - Attributes: HP 30; speed 0.63; damage 3; follow range 24. XP 10.
 - Tags: `deflects_projectiles`, `fall_damage_immune`, `no_anger_from_wind_charge`, `can_turn_in_boats`. Reflects (reverses) any projectile except wind charges ("deflect" sound). Invulnerable to damage coming from another breeze. Fluid jump threshold = eye height. Only attacks players and iron golems. Emits step events.
-- Brain: sensors `nearest_living_entities`, `hurt_by`, `nearest_players`, `breeze_attack_entity_sensor` (attackable non-creative/spectator players → `nearest_attackable`). Default activity FIGHT; update: FIGHT otherwise IDLE.
+- Brain: sensors `nearest_living_entities`, `hurt_by`, `nearest_players`, `breeze_attack_entity_sensor` (the nearest entity it sees among those it attacks — survival or adventure players, iron golems —, any other one in between ignored → `nearest_attackable`). Default activity FIGHT; update: FIGHT otherwise IDLE.
   Own memories: `breeze_shoot`, `breeze_shoot_charging`, `breeze_shoot_recovering`, `breeze_shoot_cooldown`, `breeze_jump_inhaling`, `breeze_jump_target`, `breeze_jump_cooldown`, `breeze_leaving_water`; plus `attack_target`, `walk_target`, `hurt_by`, `nearest_attackable`.
   - CORE: swim 0.8; look at the target (45..90).
   - IDLE: 0 attack `nearest_attackable`; 1 attack the author of `hurt_by` (if alive); 2 "slide towards the walk target" (timeout 20..40; SLIDING pose during; at the end, if attack target: `breeze_shoot` 60 ticks); 3 one of: nothing 20..100 (weight 1), wander ×0.6 (weight 2).
@@ -1849,7 +1849,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 
 ##### `minecraft:tropical_fish` (water_ambient)
 - Attributes: fish base.
-- AI: base + school (max 8); a "rare" fish (see below) does not form a school (is not a candidate).
+- AI: base + school (max 8). A "rare" fish (see below) only ends its spawn group: later, the search for a leader takes it like any other fish of the species, as leader or as follower.
 - Variants: packed integer = pattern (low 16 bits) | base colour << 16 | pattern colour << 24. Pattern = shape (small 0 / large 1) | index << 8. Small: kob 0, sunstreak 1, snooper 2, dasher 3, brinely 4, spotty 5. Large: flopper, stripey, glitter, blockfish, betty, clayfish (index 0..5). Default: white/white kob.
 - Spawn: if the group already has a variant → the same; otherwise 90 % one of the 22 "common" variants (fixed list in the game code, one drawn uniformly, shared by the group), 10 % pattern + 2 colours drawn uniformly (solitary fish, no school). The list itself (pattern, base colour, pattern colour of each entry) is not reproduced here (no extracted data in the repository); Rustcraft's copy: `COMMON` in `crates/rc-sim/src/mobs/sealife/fish.rs`.
 - Spawn rule: water below and above, and (biome tag `allows_tropical_fish_spawns_at_any_height` OR surface rule).
@@ -1872,7 +1872,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Random movement: every tick, if idle for > 100 ticks ("no action" counter) → zero vector; otherwise with probability 1/50 (reduced), or if it was not in water, or without a vector: new vector = uniform angle, horizontal 0.2 (cos, sin), vertical -0.1 + rand×0.2.
 - Propulsion: tentacle phase advances by `tentacle_speed` per tick (speed = 0.2 / (1 + rand), redrawn with probability 1/10 at each 2π cycle, entity event 19 broadcast at each cycle); in the 1st half of the cycle, when phase/π > 0.75, the velocity is forced to the movement vector; in the 2nd half velocity ×0.9 per tick. Out of water: zero horizontal velocity, gravity (or levitation 0.05×(level+1)) × drag.
 - Flee: active if in water and the recent attacker is within < 10 blocks (distance² < 100). Vector = position - attacker; if the target cell is water or air: intensity 3, reduced by (dist-5)/5 beyond 5 blocks; if air, vertical component cancelled; movement vector = flee / 20.
-- Ink: on each damage taken from a mob (non-null attacker) → cloud of ink particles (server-side, particles broadcast) + sound.
+- Ink: on each damage taken while the squid remembers an attacker (the living entity of its last hit, kept 100 ticks) → cloud of ink particles (server-side, particles broadcast) + sound. The source of the damage itself is not looked at: hit by an entity, then hurt by the environment within that time, it inks twice.
 - Babies: 5 % chance of baby at spawn ("age" group 0.05). No breeding food (no player breeding; breeding only through the generic age system). Leashable.
 
 ##### `minecraft:glow_squid` (underground_water_creature)
@@ -1890,7 +1890,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Jump ("breach"): probability 1/interval(10, reduced) per tick; requires, in the movement direction, at steps 0, 1, 4, 5, 6, 7: water without a block of the tag `blocks_dolphin_jump`, and air at heights +1 and +2. Impulse: direction ×0.6 horizontal, +0.7 vertical. Continues as long as not on the ground and not (vertical speed² < 0.03 with almost zero pitch in water).
 - Feeding: fish (item tag `fishes`) on click → if baby: consumed, grows (standard acceleration); otherwise consumed and flag "has had a fish" (`GotFish`).
 - Guide to treasure: condition = has had a fish and air ≥ 100. At the start, searches for the nearest structure of the tag `dolphin_located` (radius 50 chunks, not only unexplored ones: false); if nothing → blocked. Advances in steps: random point towards the target (16 h, 1 v, cone π/8), otherwise (8, 4, π/2), redone if not water (8, 5, π/2); speed ×1.3; restarts when within < 12 blocks of the point or path finished. Ends if within < 4 blocks (horizontally, at its height) of the treasure, or air < 100; flag cleared if reached/blocked/no target. Entity event 38 at the start and randomly (1/80) for the particles.
-- Swim with player: nearest player within ≤ 10 blocks (no sight required) who is swimming and is not its target; continues as long as the player swims and within < 16 blocks; stops within < 2.5 blocks; gives "dolphin's grace" 100 ticks at the start then 1 chance in 6 per tick.
+- Swim with player: the nearest player of the world within ≤ 10 blocks (no sight required; invisibility and sneaking shorten the range as for any target), if that one is swimming and is not its target (a farther swimmer is not looked for); continues as long as the player swims and within < 16 blocks; stops within < 2.5 blocks; gives "dolphin's grace" 100 ticks at the start then 1 chance in 6 per tick.
 - Items: picks up items (main hand only, if empty). Go to item: living items on the ground, without pickup delay, in water, within ±8 blocks, speed ×1.2; on stop, if it was dropping an item → delay rand(0..99) ticks before starting again. Play: if it holds an item, drops it (thrown forward ~0.3 + small spread).
 - Babies: 10 % at spawn ("age" group 0.1), scale 0.65. Full air at spawn. No food breeding. Leashable.
 - NBT: `GotFish`, `Moistness`.
