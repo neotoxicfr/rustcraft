@@ -1359,8 +1359,18 @@ impl Server {
         b.mem.last_woken = Some(self.time);
     }
 
-    /// `stop_sleeping` for a villager whose brain is still in place (bed kicked, death).
+    /// `stop_sleeping` for a villager whose brain is still in place (bed kicked, hit, death), and
+    /// for the mob one became in its sleep.
     pub(crate) fn npc_wake(&mut self, m: &mut Mob) {
+        if let Some(bed) = m.x.bed.take() {
+            m.set(14, Meta::BlockPos(None));
+            if let Some((stand, yaw)) = self.leave_bed(bed, m.yaw, (m.width(), m.height()), false) {
+                m.set_pos(stand);
+                m.yaw = yaw;
+                m.pitch = 0.0;
+            }
+            m.needs_sync = true;
+        }
         if let Some(mut b) = m.npc.as_mut().and_then(|n| n.brain.take()) {
             self.stop_sleeping(m, &mut b);
             if let Some(n) = m.npc.as_mut() {

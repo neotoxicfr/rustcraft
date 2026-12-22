@@ -173,6 +173,12 @@ impl Server {
     /// `use_remainder` when the use took some of it (none in creative; it takes the emptied
     /// slot, otherwise it is stored or thrown), then its `use_cooldown`.
     pub(crate) fn apply_after_use_effects(&mut self, slot: usize, before: &Stack) {
+        self.give_use_remainder(slot, before);
+        self.apply_use_cooldown(before);
+    }
+
+    /// The first half of [`Self::apply_after_use_effects`]: what the used item leaves behind.
+    pub(crate) fn give_use_remainder(&mut self, slot: usize, before: &Stack) {
         let now = self.slots[slot].as_ref().map_or(0, |s| s.count);
         if self.game_mode != 1
             && now < before.count
@@ -184,7 +190,6 @@ impl Server {
                 self.store_or_drop(rest);
             }
         }
-        self.apply_use_cooldown(before);
     }
 
     /// An extra stack a use made: stored in the inventory, what does not fit thrown from the
@@ -1015,8 +1020,7 @@ impl Server {
                 Value::String(t) => t.clone(),
                 o => o["sound_id"].as_str().unwrap_or("minecraft:item.shears.snip").to_owned(),
             };
-            let cat = Self::mob_sound_source(m);
-            self.world_sound(&sound, cat, m.pos(), 1.0, 1.0);
+            self.mob_sound(m, &sound, 1.0, 1.0);
             return true;
         }
         false

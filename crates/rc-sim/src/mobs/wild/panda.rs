@@ -2,6 +2,7 @@
 //! recessive: brown, weak), baby sneezing (slime ball), rolling, on its back, sitting
 //! to eat, unhappy without bamboo, fear of thunderstorms, bite.
 
+use super::super::brains::InteractSwing;
 use super::super::goals::{Goal, TBase};
 use super::super::ground_items;
 use super::super::mob::{Ent, Mob};
@@ -480,19 +481,18 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         m.wild.got_bamboo = true;
     }
     if m.is_baby() && !m.mount.age_locked {
-        s.consume_held(slot);
+        s.feed_from(slot);
         let secs = super::super::mounts::feeding_secs(-m.age);
         super::super::mounts::age_up(m, secs, true);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     if m.is_baby() {
         return Some(false);
     }
     if m.age == 0 && !m.is_in_love() {
-        s.consume_held(slot);
-        m.in_love = 600;
-        m.love_cause = true;
-        s.mob_event(m, 18);
+        s.feed_from(slot);
+        s.fall_in_love(m);
         return Some(true);
     }
     if m.wild.flag(SIT) || m.in_water {
@@ -506,7 +506,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.spawn_at_location(m, old, 0.0);
     }
     s.mob_set_item_slot(m, 0, Some(Stack { id: item.to_owned(), count: 1, components: None }));
-    s.consume_held(slot);
+    s.feed_from(slot);
+    s.mobs.interaction_swing = InteractSwing::ServerOnly;
     Some(true)
 }
 

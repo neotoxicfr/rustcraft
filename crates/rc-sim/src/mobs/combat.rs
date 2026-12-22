@@ -490,6 +490,7 @@ impl Server {
         if let Some(id) = m.ill.raid.filter(|&id| super::illagers::is_raider(m.kind) && self.raid_is_active(id)) {
             self.raid_update_bossbar_counting(id, &[&*m]);
         }
+        self.npc_wake(m); // any hit wakes a sleeper, even one that its cooldown swallows
         m.no_action_time = 0;
         let mut damage = amount.max(0.0);
         // Damage as received, before the extra freeze damage and the helmet (`player_hurt_entity`).

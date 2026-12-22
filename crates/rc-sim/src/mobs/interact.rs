@@ -218,6 +218,7 @@ impl Server {
         }
         self.add_mob(baby);
         self.consume_held(slot);
+        self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
         true
     }
 
@@ -274,26 +275,36 @@ impl Server {
             && self.item_tag(item, tag)
         {
             if m.age == 0 && !m.is_in_love() {
-                self.consume_held(slot);
-                m.in_love = 600;
-                m.love_cause = true; // S9: breeding credited to the player
-                if m.kind == Kind::Fox {
-                    m.wild.fed_by = Some(Box::new(self.uuid)); // trusted by the baby fox
-                }
-                self.mob_event(m, 18);
+                self.feed_from(slot);
+                self.fall_in_love(m);
                 self.eating_sound(m);
-                // Only the server knows the animal fell in love: it swings the player's arm.
-                self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
                 return true;
             }
             if m.is_baby() && !m.mount.age_locked {
-                self.consume_held(slot);
+                self.feed_from(slot);
                 super::mounts::age_up(m, super::mounts::feeding_secs(-m.age), true);
                 self.eating_sound(m);
                 return true;
             }
         }
         self.golden_dandelion(m, slot, item)
+    }
+
+    /// Love an animal falls into for the food of this player, who is credited for its young. Only
+    /// the server knows of it: it swings the player's arm.
+    pub(crate) fn fall_in_love(&mut self, m: &mut Mob) {
+        m.in_love = 600;
+        m.love_cause = Some(Box::new(self.uuid));
+        self.mob_event(m, 18);
+        self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
+    }
+
+    /// One unit of the player's item given to a mob, and what it leaves behind handed back (the
+    /// bowl of a stew fed to a wolf).
+    pub(crate) fn feed_from(&mut self, slot: usize) {
+        let Some(before) = self.slots[slot].clone() else { return };
+        self.consume_held(slot);
+        self.give_use_remainder(slot, &before);
     }
 
     /// Eating sound specific to the species, that of its sound variant: cat (volume and pitch 1),
@@ -312,7 +323,7 @@ impl Server {
     fn tame_feed(&mut self, m: &mut Mob, slot: usize, factor: f32, default: f32) {
         let held = self.slots[slot].clone();
         let heal = held.as_ref().and_then(|h| self.life.items.food(h)).map_or(default, |f| factor * f.0 as f32);
-        self.consume_held(slot);
+        self.feed_from(slot);
         if m.health > 0.0 {
             m.health = (m.health + heal).min(m.max_health());
         }
@@ -365,7 +376,7 @@ impl Server {
                     return true;
                 }
             } else if self.item_tag(&item, "minecraft:cat_food") {
-                self.consume_held(slot);
+                self.feed_from(slot);
                 self.try_tame(m);
                 m.persistent = true;
                 self.eating_sound(m);

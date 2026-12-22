@@ -388,7 +388,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         return None;
     }
     let (id, dur) = flower_effect_for_bees(item)?;
-    s.consume_held(slot);
+    s.feed_from(slot);
     s.give_mob_effect(m, id, dur, 0);
     Some(true)
 }

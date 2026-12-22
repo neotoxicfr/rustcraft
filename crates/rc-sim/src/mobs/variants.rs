@@ -51,6 +51,9 @@ pub struct Extra {
     pub cure_starter: Option<u128>,
     pub vdata_final: bool,
     pub villager_xp: i32,
+    /// Bed still held by a mob converted in its sleep (a villager struck by lightning): it stands
+    /// and walks, the bed stays occupied, and a hit or its death puts it back beside the bed.
+    pub bed: Option<[i32; 3]>,
     /// Endermite: age in ticks (`Lifetime`).
     pub life: i32,
     /// Phantom: size, anchor, aimed point, swoop phase, internal flight speed.
@@ -90,6 +93,7 @@ impl Default for Extra {
             cure_starter: None,
             vdata_final: false,
             villager_xp: 0,
+            bed: None,
             life: 0,
             size: 0,
             anchor: None,
@@ -610,8 +614,12 @@ impl Server {
         n.last_hurt_by_player = from.last_hurt_by_player;
         n.hurt_time = from.hurt_time;
         n.body_yaw = from.body_yaw;
-        n.head_yaw = from.head_yaw;
+        // The head is not handed over: it keeps the small angle a mob is built with (quirk of the
+        // game, a draw in radians read as degrees) until the new mob turns it.
+        n.head_yaw = n.rng.next_float() * std::f32::consts::TAU;
         n.on_ground = from.on_ground;
+        n.x.bed = self.npc_sleeping(from);
+        n.set(14, rc_proto_v777::entity::Meta::BlockPos(n.x.bed));
         Self::copy_conversion_common(from, &mut n, keep_pickup);
         let team = self.team_name_of(from.uuid);
         self.conversion_join_team(team.as_deref(), from, &n);

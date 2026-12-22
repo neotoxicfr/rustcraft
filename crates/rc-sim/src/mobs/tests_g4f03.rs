@@ -506,7 +506,7 @@ fn talked_to_a_villager() {
     p.s.mobs.list.put(i, tm);
 }
 
-/// Breeding: "animals bred" statistic for the fox, the goat and the nautilus; cause forgotten.
+/// Breeding: "animals bred" statistic for the fox, the goat and the nautilus; love over.
 #[test]
 fn breeding_counts_everywhere() {
     let Some(mut p) = probe("g4f03-stat-breeding") else { return };
@@ -518,7 +518,7 @@ fn breeding_counts_everywhere() {
         with(&mut p, b, |o| o.in_love = 600);
         let (i, mut am) = take(&mut p, a);
         am.in_love = 600;
-        am.love_cause = true;
+        am.love_cause = Some(Box::new(p.s.uuid));
         match k {
             Kind::Goat => {
                 let mut brain = am.bm.brain.take().expect("brain");
@@ -530,7 +530,7 @@ fn breeding_counts_everywhere() {
         }
         n += 1;
         assert_eq!(p.s.stat_value("minecraft:custom", key), n, "{k:?} not counted");
-        assert!(!am.love_cause && am.in_love == 0, "{k:?}: love not forgotten");
+        assert_eq!(am.in_love, 0, "{k:?}: still in love");
         p.s.mobs.list.put(i, am);
     }
 }

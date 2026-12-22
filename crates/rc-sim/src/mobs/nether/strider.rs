@@ -342,18 +342,12 @@ pub fn pig_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> boo
 fn animal_interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str, food: bool) -> bool {
     if food {
         if m.age == 0 && m.in_love <= 0 {
-            if s.game_mode != 1 {
-                s.consume_held(slot);
-            }
-            m.in_love = 600;
-            m.love_cause = true;
-            s.mob_event(m, 18);
+            s.feed_from(slot);
+            s.fall_in_love(m);
             return true;
         }
         if m.is_baby() && !m.mount.age_locked {
-            if s.game_mode != 1 {
-                s.consume_held(slot);
-            }
+            s.feed_from(slot);
             let secs = super::super::mounts::feeding_secs(-m.age);
             super::super::mounts::age_up(m, secs, true);
             return true;

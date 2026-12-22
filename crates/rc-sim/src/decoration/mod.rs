@@ -1655,7 +1655,11 @@ impl Server {
     /// Interaction range (margin of 3) from the eyes.
     fn deco_in_reach(&self, id: i32) -> bool {
         let Some(e) = self.deco_nbt(id) else { return false };
-        let Some(b) = self.deco_box(e) else { return false };
+        self.deco_box(e).is_some_and(|b| self.box_in_entity_reach(&b))
+    }
+
+    /// The box of an entity is within the player's entity reach plus 3 blocks, from the eyes.
+    pub(crate) fn box_in_entity_reach(&self, b: &rc_physics::Aabb) -> bool {
         let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
         let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(crate::commands::ents::E::Player), self.pos[2]];
         let d2: f64 = (0..3)

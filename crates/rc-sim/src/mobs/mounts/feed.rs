@@ -4,6 +4,7 @@
 
 use rc_proto::nbt::Nbt;
 
+use super::super::brains::InteractSwing;
 use super::super::mob::Mob;
 use super::super::species::Kind;
 use super::{
@@ -227,12 +228,12 @@ impl Server {
         let Some(h) = self.slots[slot].clone() else { return false };
         if self.item_tag(&h.id, super::food_tag(m.kind)) {
             if m.age == 0 && can_fall_in_love(m) {
-                self.mount_consume(slot);
-                self.set_in_love(m);
+                self.feed_from(slot);
+                self.fall_in_love(m);
                 return true;
             }
             if can_age_up(m) {
-                self.mount_consume(slot);
+                self.feed_from(slot);
                 let secs = super::feeding_secs(-m.age);
                 age_up(m, secs, true);
                 return true;
@@ -264,19 +265,14 @@ impl Server {
         true
     }
 
-    /// 600 ticks, event 18.
-    fn set_in_love(&mut self, m: &mut Mob) {
-        m.in_love = 600;
-        m.love_cause = true;
-        self.mob_event(m, 18);
-    }
-
-    /// Item consumed if it was used.
+    /// Item consumed if it was used, without giving back what it leaves behind. Only the server
+    /// knows the mount ate: it swings the player's arm.
     fn fed_food(&mut self, m: &mut Mob, slot: usize) -> bool {
         let Some(h) = self.slots[slot].clone() else { return false };
         let ate = if is_llama(m.kind) { self.llama_eating(m, &h.id) } else { self.horse_eating(m, &h.id) };
         if ate {
             self.mount_consume(slot);
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
         }
         ate
     }
@@ -294,7 +290,7 @@ impl Server {
             matches!(item, "minecraft:golden_carrot" | "minecraft:golden_apple" | "minecraft:enchanted_golden_apple");
         if love_food && is_tamed(m) && m.age == 0 && m.in_love <= 0 {
             used = true;
-            self.set_in_love(m);
+            self.fall_in_love(m);
         }
         if m.health < m.max_health() && heal > 0.0 {
             m.health = (m.health + heal).min(m.max_health());
@@ -322,7 +318,7 @@ impl Server {
         let MountMeal { heal, grow_ticks: age, temper } = mount_meal(m.kind, item);
         if item == "minecraft:hay_block" && is_tamed(m) && m.age == 0 && can_fall_in_love(m) {
             used = true;
-            self.set_in_love(m);
+            self.fall_in_love(m);
         }
         if m.health < m.max_health() && heal > 0.0 {
             m.health = (m.health + heal).min(m.max_health());
@@ -359,12 +355,14 @@ impl Server {
                 let ate = self.camel_eating(m);
                 if ate {
                     self.mount_consume(slot);
+                    self.mobs.interaction_swing = InteractSwing::ServerOnly;
                 }
                 return ate;
             }
         }
         if m.mount.passengers.len() < 2 && !m.is_baby() {
             self.do_player_ride(m);
+            self.mobs.interaction_swing = InteractSwing::None;
             return true;
         }
         if m.is_baby() && self.holding_item("minecraft:golden_dandelion") {
@@ -382,7 +380,7 @@ impl Server {
         }
         let love = m.age == 0 && can_fall_in_love(m);
         if love {
-            self.set_in_love(m);
+            self.fall_in_love(m);
         }
         let grow = can_age_up(m);
         if grow {
@@ -478,7 +476,7 @@ impl Server {
         self.mob_event(m, 18);
         if self.rule("minecraft:mob_drops", true) {
             let xp = m.rng.next_int_bound(7) + 1;
-            self.spawn_orbs(m.pos(), xp);
+            self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
         true

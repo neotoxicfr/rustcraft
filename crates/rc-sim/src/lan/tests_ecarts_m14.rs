@@ -7,6 +7,7 @@ use rc_proto::{BlockPos, Encode};
 
 use super::tests_g3f05::{FLOOR, G, T, body, drain, guest_packets, id_of, ids, join, open, publish};
 use crate::effects::Inst;
+use crate::mobs::species::Kind;
 use crate::player::Stack;
 
 fn stack(id: &str, count: i32) -> Stack {
@@ -201,4 +202,31 @@ fn others_see_the_arm_that_throws_an_item() {
     src.level = 4;
     assert!(t.s.perform(src, "give @s minecraft:dirt").0);
     assert_eq!(seen(&t, &g), (vec![], 0), "give");
+}
+
+/// A guest feeds two cows: the birth counts for the guest, not for the host whose world it is.
+/// Fails on the code before (counted for the host).
+#[test]
+fn a_birth_counts_for_the_guest_who_fed_the_animals() {
+    let (mut t, _g) = watched("love-cause");
+    let cow = |t: &mut T, x: f64| {
+        let m = t.s.new_mob(Kind::Cow, [x, f64::from(FLOOR + 1), 2.5], 0.0);
+        let id = m.id;
+        t.s.add_mob(m);
+        id
+    };
+    let (first, second) = (cow(&mut t, 1.5), cow(&mut t, 2.5));
+    t.s.as_player(Some(0), |s| {
+        for id in [first, second] {
+            let slot = s.hand_slot(0);
+            s.slots[slot] = Some(stack("minecraft:wheat", 1));
+            assert!(s.player_interact(id, 0), "setup: cow fed");
+        }
+    });
+    let i = t.s.mob_index(first).expect("cow");
+    let mut parent = t.s.mobs.list.take(i).expect("cow");
+    t.s.breed(&mut parent, second);
+    t.s.mobs.list.put(i, parent);
+    let bred = |s: &mut crate::server::Server| s.prog.stats.get("minecraft:custom", "minecraft:animals_bred");
+    assert_eq!((bred(&mut t.s), t.s.as_player(Some(0), bred)), (0, 1), "births of the host and of the guest");
 }

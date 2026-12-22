@@ -736,7 +736,9 @@ pub struct Mob {
     pub age: i32,
     pub baby: bool,
     pub in_love: i32,
-    pub love_cause: bool,
+    /// Profile of the player who last put it in love, credited for its young. Outlives the love
+    /// itself and is saved (boxed: few mobs have one).
+    pub love_cause: Option<Box<u128>>,
     // Particularities.
     pub swell: i32,
     pub old_swell: i32,
@@ -987,7 +989,7 @@ impl Mob {
             age: 0,
             baby: false,
             in_love: 0,
-            love_cause: false,
+            love_cause: None,
             swell: 0,
             old_swell: 0,
             swell_dir: -1,
@@ -1301,10 +1303,9 @@ impl Mob {
         self.x.effects.iter().any(|e| e.id == "minecraft:invisibility")
     }
 
-    /// Love and the player who caused it forgotten.
+    /// Love over; the player who caused it stays known.
     pub fn reset_love(&mut self) {
         self.in_love = 0;
-        self.love_cause = false;
     }
 
     pub fn max_health(&self) -> f32 {
@@ -1777,6 +1778,7 @@ impl Mob {
         self.age = int(e, "Age").unwrap_or(0) as i32;
         self.mount.age_locked = flag("AgeLocked");
         self.in_love = int(e, "InLove").unwrap_or(0) as i32;
+        self.love_cause = nbtio::uuid(e.get("LoveCause")).map(Box::new);
         self.baby = flag("IsBaby");
         if let Some(Nbt::Compound(eq)) = e.get("equipment") {
             for (k, v) in eq {
@@ -1945,6 +1947,9 @@ impl Mob {
             set(&mut e, "ForcedAge", Nbt::Int(self.x.forced_age));
             set(&mut e, "AgeLocked", Nbt::Byte(i8::from(self.mount.age_locked)));
             set(&mut e, "InLove", Nbt::Int(self.in_love));
+            if let Some(player) = self.love_cause.as_deref() {
+                set(&mut e, "LoveCause", nbtio::uuid_nbt(*player));
+            }
         }
         match self.kind {
             Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {

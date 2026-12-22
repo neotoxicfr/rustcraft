@@ -5,6 +5,7 @@
 
 use rc_proto::nbt::Nbt;
 
+use super::super::brains::InteractSwing;
 use super::super::mob::{Ent, Mob, Passenger};
 use super::super::mth::{DEG, block_of, cos, dist2, sin};
 use super::super::nav::Path;
@@ -980,13 +981,9 @@ impl Server {
             p.reset_love();
         }
         self.mob_event(m, 18);
-        if !skips_copies_and_dead_work() {
-            // Old path: a second statistic call, which records nothing since both loves were reset.
-            self.s9_bred(m, partner, Some(&baby));
-        }
         if self.rule("minecraft:mob_drops", true) {
             let xp = m.rng.next_int_bound(7) + 1;
-            self.spawn_orbs(m.pos(), xp);
+            self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
     }
@@ -1024,6 +1021,7 @@ impl Server {
                 }
                 let snd = eat_sound(m);
                 self.make_sound(m, snd);
+                self.mobs.interaction_swing = InteractSwing::ServerOnly;
                 return Some(true);
             }
             if food(self, m, item) && m.health < m.max_health() {
@@ -1062,9 +1060,7 @@ impl Server {
         }
         if m.age == 0 && m.in_love <= 0 {
             self.nautilus_use_item(slot, item);
-            m.in_love = 600;
-            m.love_cause = true;
-            self.mob_event(m, 18);
+            self.fall_in_love(m);
             let snd = eat_sound(m);
             self.make_sound(m, snd);
             return true;
@@ -1101,7 +1097,7 @@ impl Server {
             }
             return;
         }
-        self.consume_held(slot);
+        self.feed_from(slot);
     }
 
     /// Nutritional value of an item (component `food`).

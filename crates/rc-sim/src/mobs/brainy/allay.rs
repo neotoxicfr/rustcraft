@@ -556,7 +556,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         }
         return Some(true);
     }
-    if m.equipment[0].is_some() && s.slots[slot].is_none() {
+    // Only the main hand takes the item back.
+    if slot != 45 && m.equipment[0].is_some() && s.slots[slot].is_none() {
         let hand = s.mob_set_item_slot(m, 0, None);
         s.send_mob_equipment(m, &[0]);
         s.entity_sound_for_others(m.id, "minecraft:entity.allay.item_taken", 6, m.pos(), 2.0, 1.0);

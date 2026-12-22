@@ -117,9 +117,7 @@ pub struct Wild {
     pub angry_at: Option<u128>,
     // Fox.
     pub trusted: [Option<u128>; 2],
-    /// Profile of the player who last fed it for breeding, meaningful while `love_cause` is set
-    /// (boxed: few mobs have one).
-    pub fed_by: Option<Box<u128>>,
+
     pub since_eaten: i32,
     pub crouch: f32,
     // Panda.
@@ -540,7 +538,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
     baby.yaw = 0.0;
     baby.pitch = 0.0;
     s.mobs.list.put(pi, p);
-    // Breeding statistic and trigger (before love is forgotten, which erases its cause).
+    // Breeding statistic and trigger.
     s.s9_bred(m, partner, Some(&baby));
     m.age = 6000;
     m.reset_love();
@@ -551,7 +549,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
     s.mob_event(m, 18);
     if s.rule("minecraft:mob_drops", true) {
         let xp = m.rng.next_int_bound(7) + 1;
-        s.spawn_orbs(m.pos(), xp);
+        s.add_orb(m.pos(), xp);
     }
     s.add_mob(baby);
     true

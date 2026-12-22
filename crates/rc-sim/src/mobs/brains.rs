@@ -455,7 +455,7 @@ impl Server {
         let Some(pi) = self.mob_index(partner) else { return };
         let Some(p) = self.mobs.list.get(pi).map(|p| (p.variant, p.wool, p.collar)) else { return };
         let baby = self.breed_offspring(m, Some(p));
-        self.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
+        self.s9_bred(m, partner, Some(&baby)); // S9
         m.age = 6000;
         m.reset_love();
         if let Some(p) = self.mobs.list.get_mut(pi) {
@@ -465,7 +465,7 @@ impl Server {
         self.mob_event(m, 18);
         if self.rule("minecraft:mob_drops", true) {
             let xp = m.rng.next_int_bound(7) + 1;
-            self.spawn_orbs(m.pos(), xp);
+            self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
     }
@@ -916,11 +916,13 @@ impl Server {
     /// (consumed, with the held item).
     fn interact_mob(&mut self, m: &mut Mob, slot: usize) -> (bool, bool) {
         let item = self.slots[slot].as_ref().map(|s| s.id.clone()).unwrap_or_default();
-        if !m.alive() || dist2(self.pos, m.pos()) > 64.0 {
+        let in_border = Self::block_in_border(self.border_bounds(), m.block_pos());
+        if !m.alive() || !in_border || !self.box_in_entity_reach(&m.bbox()) {
             return (false, false);
         }
         // Name tag, egg of the same species: before everything else.
         if self.important_interact(m, slot) {
+            self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
             return (true, true);
         }
         // G4-F07a: lead and shears, common to every entity, before the own interaction.
@@ -928,7 +930,11 @@ impl Server {
             return (true, with_item);
         }
         // Then the own interaction; if it does nothing, the item acts on the mob.
-        (self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot), true)
+        let used = self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot);
+        if used {
+            self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
+        }
+        (used, true)
     }
 
     fn mob_interact(&mut self, m: &mut Mob, slot: usize, item: &str) -> bool {
@@ -998,7 +1004,12 @@ impl Server {
                 self.filled_result(slot, milk, true);
                 return true;
             }
-            Kind::Sheep if item == "minecraft:shears" && !m.sheared && !m.is_baby() => {
+            // Shears on a lamb or a shorn sheep: the click is spent, without a swing.
+            Kind::Sheep if item == "minecraft:shears" && (m.sheared || m.is_baby()) => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                return true;
+            }
+            Kind::Sheep if item == "minecraft:shears" => {
                 self.sheep_shear(m, 7);
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
@@ -1019,8 +1030,11 @@ impl Server {
                 return true;
             }
             // Zombie villager: golden apple under weakness → cure.
+            // (the server swings); without weakness the click is spent for nothing, without a swing.
             Kind::ZombieVillager if item == "minecraft:golden_apple" => {
-                if m.x.effects.iter().any(|e| e.id == "minecraft:weakness") {
+                let weak = m.x.effects.iter().any(|e| e.id == "minecraft:weakness");
+                self.mobs.interaction_swing = if weak { InteractSwing::ServerOnly } else { InteractSwing::None };
+                if weak {
                     self.consume_held(slot);
                     let t = m.rng.next_int_bound(2401) + 3600;
                     let starter = Some(self.uuid);

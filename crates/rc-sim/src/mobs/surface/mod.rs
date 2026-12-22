@@ -800,7 +800,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
                 _ => {}
             }
             baby.yaw = 0.0;
-            s.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
+            s.s9_bred(m, partner, Some(&baby)); // S9
             m.age = 6000;
             m.reset_love();
             if let Some(p) = s.mobs.list.get_mut(pi) {
@@ -810,7 +810,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
             s.mob_event(m, 18);
             if s.rule("minecraft:mob_drops", true) {
                 let xp = m.rng.next_int_bound(7) + 1;
-                s.spawn_orbs(m.pos(), xp);
+                s.add_orb(m.pos(), xp);
             }
             s.add_mob(baby);
             true
