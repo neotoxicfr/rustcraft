@@ -177,8 +177,8 @@ pub(crate) enum PlayerPose {
     Crouching,
 }
 
-/// What decides the pose a player asks for: read from the installed player
-/// ([`Server::player_pose`]) or from a guest's kept state ([`guest_pose`]).
+/// What decides the pose a player asks for, read at the end of its tick
+/// ([`Server::update_player_pose`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PoseWish {
     pub asleep: bool,
@@ -205,7 +205,10 @@ pub(crate) enum Headroom {
     Standing,
 }
 
-/// The room around a player at its last tick, and the pose it had then.
+/// The room around a player at its last tick, and the pose it has: chosen at the end of that tick,
+/// or set since by lying down, getting up or starting a ride. The keys pressed since then do not
+/// change it: a player who has just pressed shift still has its standing box and eyes until its
+/// own tick, like the game's.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct PoseRoom {
     pub headroom: Headroom,
@@ -302,18 +305,10 @@ impl PlayerPose {
     }
 }
 
-/// Pose of a guest from its kept state (not installed), by the same rule as the host's.
+/// Pose of a guest from its kept state (not installed), like the installed player's
+/// ([`Server::player_pose`]).
 pub(crate) fn guest_pose(c: &crate::lan::ctx::PlayerCtx) -> PlayerPose {
-    let wish = PoseWish {
-        asleep: c.vit.sleeping.is_some(),
-        swimming: c.swimming,
-        fall_flying: c.proj_player.fall_flying,
-        spin_attack: c.proj_player.spin > 0,
-        shift_held: c.sneaking,
-        flying: c.flying,
-        ignores_room: c.game_mode == 3 || c.ride.vehicle.is_some() || c.pcart.vehicle.is_some() || c.seat.is_some(),
-    };
-    PlayerPose::resolve(wish, c.vit.pose_room)
+    c.vit.pose_room.last
 }
 
 /// Box of a guest from its kept state: its pose's, at its scale.
@@ -1802,11 +1797,10 @@ impl Server {
         }
     }
 
-    /// The installed player's pose ([`PlayerPose::resolve`]): the one asked for now, with the room
-    /// measured at its last tick. On the server side, death does not change the pose (the dead
-    /// player keeps theirs).
+    /// The installed player's pose ([`PoseRoom::last`]), the one its boxes and its eyes follow. On
+    /// the server side, death does not change the pose (the dead player keeps theirs).
     pub(crate) fn player_pose(&self) -> PlayerPose {
-        PlayerPose::resolve(self.pose_wish(), self.life.vit.pose_room)
+        self.life.vit.pose_room.last
     }
 
     /// What decides the installed player's pose.

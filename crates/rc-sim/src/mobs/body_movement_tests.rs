@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use crate::blocks::probe::Probe;
 use crate::mobs::species::Kind;
+use crate::mobs::tests_spawn_paths::add_guest;
 use crate::play::SimWorld;
 use crate::tag_bits::TagId;
 
@@ -322,6 +323,46 @@ fn slime_block_holds_back_a_mob_walking_on_it() {
     let m = p.s.mobs.list.iter().next().expect("pig");
     assert_eq!(m.vel[1], -0.0784, "no travel without AI");
     assert_eq!(m.vel[0], 0.3 * (0.4 + 0.0784 * 0.2), "held back by the slime");
+}
+
+/// A player keeps the pose of its last tick until its next one: shift pressed or released in
+/// between changes neither its box nor its eyes, for the host and for a guest. Before: the mobs
+/// that ticked in between saw the new box at once.
+#[test]
+fn a_player_changes_pose_at_its_own_tick_only() {
+    use super::body::guest_box;
+    let (mut p, _dir) = crate::tests_g3f13::open("pose-at-tick");
+    let _guest = add_guest(&mut p.s, "Guest", [4.5, -60.0, 0.5]);
+    let heights = |p: &Probe| {
+        let (host, guest) = (p.s.player_aabb(), guest_box(guest(p)));
+        [host, guest].map(|b| ((b.max[1] - b.min[1]) * 100.0).round() as i32)
+    };
+    let shift = |p: &mut Probe, held: bool| {
+        p.s.sneaking = held;
+        guest_mut(p).sneaking = held;
+    };
+    let own_ticks = |p: &mut Probe| {
+        p.s.update_player_pose();
+        p.s.as_guest(0, |s| s.update_player_pose());
+    };
+    own_ticks(&mut p);
+    assert_eq!(heights(&p), [180, 180], "standing");
+    shift(&mut p, true);
+    assert_eq!(heights(&p), [180, 180], "shift pressed, own tick not run yet");
+    own_ticks(&mut p);
+    assert_eq!(heights(&p), [150, 150], "crouching from its own tick on");
+    shift(&mut p, false);
+    assert_eq!(heights(&p), [150, 150], "shift released, own tick not run yet");
+    own_ticks(&mut p);
+    assert_eq!(heights(&p), [180, 180], "standing again");
+}
+
+fn guest(p: &Probe) -> &crate::lan::ctx::PlayerCtx {
+    p.s.lan.as_ref().expect("LAN open").guests[0].ctx.as_deref().expect("guest in game")
+}
+
+fn guest_mut(p: &mut Probe) -> &mut crate::lan::ctx::PlayerCtx {
+    p.s.lan.as_mut().expect("LAN open").guests[0].ctx.as_deref_mut().expect("guest in game")
 }
 
 /// Freezing of a cow walking in a pit of powder snow, then in the emptied pit, tick by tick:

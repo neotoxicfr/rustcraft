@@ -2139,8 +2139,10 @@ mod tests {
         let Some((mut p, dir)) = probe("trial-player-height") else { return };
         assert_eq!(p.s.seen_players()[0].height, 1.8, "standing");
         p.s.sneaking = true;
+        p.s.update_player_pose();
         assert_eq!(p.s.seen_players()[0].height, 1.5, "sneaking");
         p.s.mobs.sea.player_swimming = true;
+        p.s.update_player_pose();
         assert_eq!(p.s.seen_players()[0].height, 0.6, "swimming");
         // A guest is seen in its own pose too: box height and eye.
         let feet = [218.5, -59.0, 206.5];
@@ -2149,6 +2151,7 @@ mod tests {
             let guest = p.s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest state");
             guest.sneaking = sneaking;
             guest.swimming = swimming;
+            p.s.as_guest(0, |s| s.update_player_pose());
             let seen = p.s.seen_players();
             (seen[1].height, seen[1].eye[1])
         };
