@@ -24,17 +24,17 @@ fn holder_set(w: &mut Vec<u8>, h: &HolderSet) {
     }
 }
 
-fn slot(_sv: &Server, w: &mut Vec<u8>, s: &SlotDisplay, trim_pattern: i32) {
+fn slot(w: &mut Vec<u8>, s: &SlotDisplay) {
     match s {
         SlotDisplay::Empty => write_varint(w, 0),
         SlotDisplay::AnyFuel => write_varint(w, 1),
         SlotDisplay::WithAnyPotion(x) => {
             write_varint(w, 2);
-            slot(_sv, w, x, trim_pattern);
+            slot(w, x);
         }
         SlotDisplay::OnlyWithComponent(x, c) => {
             write_varint(w, 3);
-            slot(_sv, w, x, trim_pattern);
+            slot(w, x);
             write_varint(w, *c);
         }
         SlotDisplay::Item(i) => {
@@ -51,40 +51,40 @@ fn slot(_sv: &Server, w: &mut Vec<u8>, s: &SlotDisplay, trim_pattern: i32) {
         }
         SlotDisplay::Dyed(a, b) => {
             write_varint(w, 7);
-            slot(_sv, w, a, trim_pattern);
-            slot(_sv, w, b, trim_pattern);
+            slot(w, a);
+            slot(w, b);
         }
-        SlotDisplay::SmithingTrim(base, material) => {
+        SlotDisplay::SmithingTrim(base, material, pattern) => {
             write_varint(w, 8);
-            slot(_sv, w, base, trim_pattern);
-            slot(_sv, w, material, trim_pattern);
-            write_varint(w, trim_pattern + 1);
+            slot(w, base);
+            slot(w, material);
+            write_varint(w, *pattern + 1);
         }
         SlotDisplay::WithRemainder(x) => {
             write_varint(w, 9);
-            slot(_sv, w, x, trim_pattern);
+            slot(w, x);
             write_varint(w, 0);
         }
         SlotDisplay::Composite(list) => {
             write_varint(w, 10);
             write_varint(w, list.len() as i32);
             for x in list {
-                slot(_sv, w, x, trim_pattern);
+                slot(w, x);
             }
         }
     }
 }
 
-fn display(sv: &Server, w: &mut Vec<u8>, d: &RecipeDisplay, tp: i32) {
+fn display(w: &mut Vec<u8>, d: &RecipeDisplay) {
     match d {
         RecipeDisplay::Shapeless { ingredients, result, station } => {
             write_varint(w, 0);
             write_varint(w, ingredients.len() as i32);
             for i in ingredients {
-                slot(sv, w, i, tp);
+                slot(w, i);
             }
-            slot(sv, w, result, tp);
-            slot(sv, w, station, tp);
+            slot(w, result);
+            slot(w, station);
         }
         RecipeDisplay::Shaped { width, height, ingredients, result, station } => {
             write_varint(w, 1);
@@ -92,49 +92,40 @@ fn display(sv: &Server, w: &mut Vec<u8>, d: &RecipeDisplay, tp: i32) {
             write_varint(w, *height);
             write_varint(w, ingredients.len() as i32);
             for i in ingredients {
-                slot(sv, w, i, tp);
+                slot(w, i);
             }
-            slot(sv, w, result, tp);
-            slot(sv, w, station, tp);
+            slot(w, result);
+            slot(w, station);
         }
         RecipeDisplay::Furnace { ingredient, fuel, result, station, time, xp } => {
             write_varint(w, 2);
-            slot(sv, w, ingredient, tp);
-            slot(sv, w, fuel, tp);
-            slot(sv, w, result, tp);
-            slot(sv, w, station, tp);
+            slot(w, ingredient);
+            slot(w, fuel);
+            slot(w, result);
+            slot(w, station);
             write_varint(w, *time);
             xp.encode(w);
         }
         RecipeDisplay::Stonecutter { input, result, station } => {
             write_varint(w, 3);
-            slot(sv, w, input, tp);
-            slot(sv, w, result, tp);
-            slot(sv, w, station, tp);
+            slot(w, input);
+            slot(w, result);
+            slot(w, station);
         }
         RecipeDisplay::Smithing { template, base, addition, result, station } => {
             write_varint(w, 4);
-            slot(sv, w, template, tp);
-            slot(sv, w, base, tp);
-            slot(sv, w, addition, tp);
-            slot(sv, w, result, tp);
-            slot(sv, w, station, tp);
+            slot(w, template);
+            slot(w, base);
+            slot(w, addition);
+            slot(w, result);
+            slot(w, station);
         }
     }
 }
 
-/// Trim pattern of the smithing recipe of a book display (registry index), 0 otherwise.
-fn trim_pattern(sv: &Server, display: i32) -> i32 {
-    let Some(r) = sv.life.recipes.of_display(display).map(|(i, _)| &sv.life.recipes.list[i]) else { return 0 };
-    let Some(v) = sv.life.pack.get("recipe", &r.id) else { return 0 };
-    let Some(p) = v["pattern"].as_str() else { return 0 };
-    let p = crate::commands::args::id(p);
-    sv.regs.entries("minecraft:trim_pattern").iter().position(|x| *x == p).map_or(0, |i| i as i32)
-}
-
-fn entry(sv: &Server, w: &mut Vec<u8>, e: &RecipeEntry) {
+fn entry(w: &mut Vec<u8>, e: &RecipeEntry) {
     write_varint(w, e.id);
-    display(sv, w, &e.display, trim_pattern(sv, e.id));
+    display(w, &e.display);
     write_varint(w, e.group.map_or(0, |g| g + 1));
     write_varint(w, e.category);
     e.requirements.is_some().encode(w);
@@ -146,14 +137,14 @@ fn entry(sv: &Server, w: &mut Vec<u8>, e: &RecipeEntry) {
     }
 }
 
-pub(crate) fn recipe_event(sv: &Server, ids: &Ids, r: &RecipeEvent, out: &mut Vec<Vec<u8>>) {
+pub(crate) fn recipe_event(ids: &Ids, r: &RecipeEvent, out: &mut Vec<Vec<u8>>) {
     let mut w = Vec::new();
     match r {
         RecipeEvent::Add(list, replace) => {
             write_varint(&mut w, ids.recipe_book_add);
             write_varint(&mut w, list.len() as i32);
             for (e, flags) in list {
-                entry(sv, &mut w, e);
+                entry(&mut w, e);
                 w.push(*flags);
             }
             replace.encode(&mut w);
@@ -175,7 +166,7 @@ pub(crate) fn recipe_event(sv: &Server, ids: &Ids, r: &RecipeEvent, out: &mut Ve
         RecipeEvent::Ghost { window, display: d } => {
             write_varint(&mut w, ids.place_ghost_recipe);
             write_varint(&mut w, *window);
-            display(sv, &mut w, d, 0);
+            display(&mut w, d);
         }
     }
     out.push(w);

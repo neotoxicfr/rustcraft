@@ -315,6 +315,60 @@ impl Ctx<'_> {
             .collect()
     }
 
+    /// Trim material a stack provides, as its component writes it: the stack's own component, else
+    /// the default one. The client's data say which items have a default, not its value: it is the
+    /// material the item is named after (`iron_ingot`: `iron`), which holds for all of them.
+    fn trim_material_of(&self, s: &ItemStack) -> Option<Vec<u8>> {
+        let c = self.component("minecraft:provides_trim_material")?;
+        if let Some(b) = s.component(c) {
+            return Some(b.to_vec());
+        }
+        if !self.has(s, c) {
+            return None;
+        }
+        let item = self.item_names.get(usize::try_from(s.item).ok()?)?;
+        let named_after = |m: &String| item.strip_prefix(m.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('_'));
+        let mut b = Vec::new();
+        write_varint(&mut b, self.rec.trim_materials.iter().position(named_after)? as i32 + 1);
+        Some(b)
+    }
+
+    /// Trimmed armour demo: up to 16 stacks out of 256 random pairs of a base and a material, a pair
+    /// that changes nothing being skipped. The draw is the same for a recipe during the whole run,
+    /// another one at the next launch.
+    fn trim_demo(&self, base: &SlotDisplay, material: &SlotDisplay, pattern: i32) -> Vec<ItemStack> {
+        static LAUNCH: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
+            let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            t.map_or(0, |t| t.as_nanos() as u64)
+        });
+        let bases = self.resolve(base);
+        let materials = if bases.is_empty() { Vec::new() } else { self.resolve(material) };
+        let Some(trim) = self.component("minecraft:trim") else { return Vec::new() };
+        // A pattern written in full (-1) is not kept: no trim to show.
+        if materials.is_empty() || pattern < 0 {
+            return Vec::new();
+        }
+        let mut rng = crate::block_anim::Rand::new(*LAUNCH ^ (pattern as u64) << 48);
+        let mut draw = |n: usize| rng.int(n as i32) as usize;
+        let pairs = (0..256).map(|_| (&bases[draw(bases.len())], &materials[draw(materials.len())]));
+        pairs
+            .filter_map(|(b, m)| {
+                let mut worn = self.trim_material_of(m)?;
+                write_varint(&mut worn, pattern.wrapping_add(1));
+                if b.component(trim) == Some(&worn[..]) {
+                    return None;
+                }
+                let mut s = b.clone();
+                s.count = 1;
+                s.added.retain(|a| a.0 != trim);
+                s.removed.retain(|r| *r != trim);
+                s.added.push((trim, worn.into()));
+                Some(s)
+            })
+            .take(16)
+            .collect()
+    }
+
     /// Stacks of a slot display, in order (§ 9.4).
     pub fn resolve(&self, d: &SlotDisplay) -> Vec<ItemStack> {
         match d {
@@ -355,7 +409,7 @@ impl Ctx<'_> {
             SlotDisplay::Stack(s) => vec![s.clone()],
             SlotDisplay::Tag(h) => self.holder_set(h).into_iter().map(|i| self.stack(i)).collect(),
             SlotDisplay::Dyed(dye, target) => self.dyed_demo(dye, target),
-            SlotDisplay::SmithingTrim(base, _) => self.resolve(base).into_iter().take(16).collect(),
+            SlotDisplay::SmithingTrim(base, material, pattern) => self.trim_demo(base, material, *pattern),
             SlotDisplay::WithRemainder(x) => self.resolve(x),
             SlotDisplay::Composite(l) => l.iter().flat_map(|x| self.resolve(x)).collect(),
         }
@@ -2139,6 +2193,42 @@ mod tests {
         let rgb = i32::from_be_bytes(mixed[0].component(dc).unwrap().try_into().unwrap());
         assert_eq!(rgb, rc_sim::mobs::apply_dyes(Some(0x1D1D21), &[0xF9FFFE]));
         assert_eq!(mixed[0].added.iter().filter(|a| a.0 == dc).count(), 1);
+    }
+
+    /// The notification of an unlocked trim recipe shows armour wearing the trim: material of the
+    /// drawn ingredient, pattern of the recipe.
+    #[test]
+    fn trim_recipe_shows_trimmed_armour() {
+        let data = rc_testdata::version_data().expect("version data missing (extraction)");
+        let names = data.registry("minecraft:item").expect("item registry").entries.clone();
+        let mut rec = Received::default();
+        let materials = ["amethyst", "copper", "diamond", "emerald", "gold", "iron", "lapis", "netherite", "quartz"];
+        let materials = materials.into_iter().chain(["redstone", "resin"]);
+        let entries: Vec<_> = materials.map(|m| (format!("minecraft:{m}"), None)).collect();
+        rec.registry("minecraft:trim_material", &entries);
+        let ctx = Ctx { data: &data, rec: &rec, item_names: &names };
+        let id = |n: &str| names.iter().position(|x| x == &format!("minecraft:{n}")).expect(n) as i32;
+        let trim = ctx.component("minecraft:trim").expect("trim");
+        let demo = |material: SlotDisplay, base: Vec<SlotDisplay>| {
+            ctx.resolve(&SlotDisplay::SmithingTrim(Box::new(SlotDisplay::Composite(base)), Box::new(material), 3))
+        };
+        let helmets = || vec![SlotDisplay::Item(id("iron_helmet")), SlotDisplay::Item(id("diamond_helmet"))];
+        let shown = demo(SlotDisplay::Item(id("iron_ingot")), helmets());
+        assert_eq!(shown.len(), 16);
+        for s in &shown {
+            assert!([id("iron_helmet"), id("diamond_helmet")].contains(&s.item));
+            assert_eq!((s.count, s.component(trim)), (1, Some(&[6u8, 4][..])), "iron, pattern 3");
+        }
+        assert_eq!(shown, demo(SlotDisplay::Item(id("iron_ingot")), helmets()), "same draw for the same recipe");
+        assert!(demo(SlotDisplay::Item(id("stone")), helmets()).is_empty(), "stone gives no trim");
+        let worn = ItemStack { item: id("iron_helmet"), count: 1, added: vec![(trim, [6u8, 4][..].into())], removed: vec![] };
+        assert!(demo(SlotDisplay::Item(id("iron_ingot")), vec![SlotDisplay::Stack(worn)]).is_empty(), "nothing changes");
+        // Every item that gives a trim by default is named after its material.
+        let gives = ctx.component("minecraft:provides_trim_material").expect("provides_trim_material");
+        let all: Vec<i32> = (0..names.len() as i32).filter(|&i| ctx.has(&ctx.stack(i), gives)).collect();
+        let mut found: Vec<u8> = all.iter().map(|&i| ctx.trim_material_of(&ctx.stack(i)).expect("material")[0]).collect();
+        found.sort_unstable();
+        assert_eq!(found, (1..=11).collect::<Vec<u8>>(), "one item per material");
     }
 
     /// In-memory link and the packet ids it sends.
