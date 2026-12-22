@@ -585,7 +585,9 @@ impl Server {
         h.age = 0;
         self.spawn_bolt(h.pos());
         let mut sk = self.trap_skeleton(h);
-        self.mob_start_riding(&mut sk, h, false);
+        if self.mob_start_riding(&mut sk, h, false) {
+            self.mob_mount_event(sk.id, h);
+        }
         self.add_mob(sk);
         for _ in 0..3 {
             let mut o = self.new_mob(Kind::SkeletonHorse, h.pos(), 0.0);
@@ -597,7 +599,9 @@ impl Server {
             o.mount.set_flag(super::FLAG_TAME, true);
             o.age = 0;
             let mut s2 = self.trap_skeleton(&o);
-            self.mob_start_riding(&mut s2, &mut o, false);
+            if self.mob_start_riding(&mut s2, &mut o, false) {
+                self.mob_mount_event(s2.id, &o);
+            }
             let push = [h.rng.triangle(0.0, 1.1485), 0.0, h.rng.triangle(0.0, 1.1485)];
             o.vel = [o.vel[0] + push[0], o.vel[1], o.vel[2] + push[2]];
             o.needs_sync = true;
@@ -698,7 +702,9 @@ impl Server {
         let mut c = self.new_mob(Kind::CamelHusk, husk.pos(), 0.0);
         let mut g = Group::default();
         self.finalize_spawn(&mut c, Reason::Natural, &mut g);
-        self.mob_start_riding(husk, &mut c, true);
+        if self.mob_start_riding(husk, &mut c, true) {
+            self.mob_mount_event(husk.id, &c);
+        }
         let mut p = self.new_mob(Kind::Parched, husk.pos(), husk.yaw);
         p.pitch = 0.0;
         let mut g = Group::default();

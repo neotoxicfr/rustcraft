@@ -1,6 +1,7 @@
 //! The items creatures use: start and end of the use (vibrations, flag the clients read), what the
-//! wandering trader and the fox eat or drink. Fresh flat world; the 26.3 data cache and the client
-//! jar are required (absent: FAILURE).
+//! wandering trader and the fox eat or drink, and the spears of mobs and players (target taken off
+//! its vehicle, speeds of riders, targets left out, any item carrying the component). Fresh flat
+//! world; the 26.3 data cache and the client jar are required (absent: FAILURE).
 
 use rc_client::Event;
 use rc_proto::nbt::Nbt;
@@ -8,7 +9,9 @@ use rc_proto_v777::entity::Meta;
 use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::probe::Probe;
-use crate::mobs::mob::{Ent, Mob};
+use crate::minecart::{CKind, Cart};
+use crate::mobs::mob::{Ent, Mob, Passenger};
+use crate::mobs::recent::vibration::Src;
 use crate::mobs::species::Kind;
 use crate::mobs::villager::trader::TGoal;
 use crate::other_dimension_send_tests::{new_world, run};
@@ -17,10 +20,12 @@ use crate::server::Server;
 
 /// Height of the feet on the ground of the flat world.
 const G: f64 = -60.0;
-/// Where the creature stands, looking south.
+/// Where the carrier of the spear stands, looking south.
 const CARRIER: [f64; 3] = [0.5, G, 0.5];
 const START: &str = "minecraft:item_interact_start";
 const FINISH: &str = "minecraft:item_interact_finish";
+const MOUNT: &str = "minecraft:entity_mount";
+const DISMOUNT: &str = "minecraft:entity_dismount";
 
 /// A world with monsters, the player far from what happens, no event logged yet.
 fn world(tag: &str) -> Probe {
@@ -43,6 +48,19 @@ fn compound(fields: Vec<(&str, Nbt)>) -> Nbt {
 fn logged(p: &Probe, ev: &str) -> Vec<usize> {
     let log = &p.s.mobs.rec.vib.log;
     log.iter().enumerate().filter(|(_, e)| e.0 == ev).map(|(i, _)| i).collect()
+}
+
+/// Position and mob of each game event named `ev`, in order; the log is emptied.
+fn told_by_mobs(p: &mut Probe, ev: &str) -> Vec<([f64; 3], i32)> {
+    let log = std::mem::take(&mut p.s.mobs.rec.vib.log);
+    log.into_iter()
+        .filter(|e| e.0 == ev)
+        .map(|e| match e.2 {
+            Some(Src::Living(Ent::Mob(id))) => (e.1, id),
+            Some(Src::Living(Ent::Player)) => (e.1, p.s.player_id),
+            _ => panic!("{ev} without a living author"),
+        })
+        .collect()
 }
 
 /// Sounds the host's client got since the last read, with their names.
@@ -94,6 +112,27 @@ fn with_mob<T>(p: &mut Probe, id: i32, f: impl FnOnce(&mut Server, &mut Mob) -> 
     let r = f(&mut p.s, &mut m);
     p.s.mobs.list.put(i, m);
     r
+}
+
+fn health(p: &Probe, id: i32) -> f32 {
+    p.s.mob_ref(id).expect("mob").health
+}
+
+/// `rider` in the list, set on a horse in the list; returns the horse.
+fn on_a_horse(p: &mut Probe, rider: i32, horse_at: [f64; 3]) -> i32 {
+    let horse = spawn(p, Kind::Horse, horse_at);
+    with_mob(p, horse, |s, h| {
+        let i = s.mob_index(rider).expect("rider");
+        let mut r = s.mobs.list.take(i).expect("rider");
+        assert!(s.mob_start_riding(&mut r, h, true), "setup: not mounted");
+        s.mobs.list.put(i, r);
+    });
+    horse
+}
+
+fn boat_at(id: i32, pos: [f64; 3]) -> Cart {
+    let oak = crate::boat::BoatType::from_name("minecraft:oak_boat").expect("a boat type");
+    Cart::new(CKind::Boat(oak), id, pos)
 }
 
 // ---------- Start and end of a use ----------
@@ -263,4 +302,268 @@ fn a_fox_eats_with_both_sounds_and_the_stew_effects() {
     let effects: Vec<_> = fox.x.effects.iter().map(|e| (e.id.as_str(), e.dur)).collect();
     assert_eq!(effects, [("minecraft:night_vision", 100), ("minecraft:weakness", 160)]);
     assert_eq!(fox.equipment[0].as_ref().map(|s| s.id.as_str()), Some("minecraft:bowl"));
+}
+
+// ---------- The spear and the vehicles ----------
+
+/// A zombie at [`CARRIER`] lowering `weapon`, its delay just over, moving south at `speed` blocks
+/// per tick.
+fn charger(p: &mut Probe, weapon: Option<Stack>, speed: f64) -> Mob {
+    let mut m = mob(p, Kind::Zombie, CARRIER);
+    m.age = 0;
+    m.equipment[0] = weapon;
+    lower(p, &mut m);
+    m.pig.known_speed = [0.0, 0.0, speed];
+    m
+}
+
+/// The mob's spear lowered, its delay just over.
+fn lower(p: &mut Probe, m: &mut Mob) {
+    p.s.mob_stop_using(m);
+    p.s.mob_start_using(m, 0);
+    m.use_ticks = p.s.mob_kinetic(m, 0).expect("spear").delay;
+}
+
+/// A mob's fast charge takes its target off what carries it, a mob or a player, a mount or a boat:
+/// the `entity_dismount` event is given at the vehicle. A slow one hurts without dismounting. Fails
+/// on the code before (nobody left its mount).
+#[test]
+fn a_mob_spear_takes_its_target_off_its_vehicle() {
+    let ahead = [0.5, G, 2.5];
+    let mut p = world("m13-unhorse");
+    let rider = spawn(&mut p, Kind::Villager, ahead);
+    let horse = on_a_horse(&mut p, rider, ahead);
+    let mut slow = charger(&mut p, stack("minecraft:iron_spear"), 0.05);
+    let full = health(&p, rider);
+    p.s.spear_use_tick(&mut slow);
+    assert!(health(&p, rider) < full, "setup: out of reach");
+    assert_eq!(p.s.mob_ref(rider).expect("rider").mount.vehicle, Some(horse), "too slow to unhorse");
+
+    let mut fast = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+    p.s.mobs.rec.vib.log.clear();
+    p.s.spear_use_tick(&mut fast);
+    assert_eq!(p.s.mob_ref(rider).expect("rider").mount.vehicle, None, "unhorsed");
+    assert!(p.s.mob_ref(horse).expect("horse").mount.passengers.is_empty());
+    assert_eq!(told_by_mobs(&mut p, DISMOUNT), [(ahead, rider)]);
+
+    // The player, on a horse then in a boat.
+    let mut p = world("m13-unhorse-player");
+    p.s.pos = ahead;
+    let horse = spawn(&mut p, Kind::Horse, ahead);
+    assert!(with_mob(&mut p, horse, |s, h| s.player_start_riding(h)), "setup: the player mounts");
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+    p.s.spear_use_tick(&mut m);
+    assert_eq!(p.s.player_vehicle_id(), None, "the player unhorsed");
+
+    let mut p = world("m13-unboat-player");
+    p.s.pos = ahead;
+    let mut boat = boat_at(900_913, ahead);
+    assert!(p.s.player_start_riding_cart(&mut boat), "setup: the player boards");
+    p.s.cart_add(boat);
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+    m.pitch = 15.0; // seated low
+    p.s.spear_use_tick(&mut m);
+    assert_eq!(p.s.player_vehicle_id(), None, "the player out of the boat");
+}
+
+/// The player's fast charge takes a villager out of a boat. Fails on the code before (only off a
+/// mob).
+#[test]
+fn the_player_spear_takes_a_villager_out_of_a_boat() {
+    let mut p = world("m13-unboat");
+    p.s.pos = CARRIER;
+    (p.s.yaw, p.s.pitch) = (0.0, 0.0);
+    let ahead = [0.5, G, 3.5];
+    let mut boat = boat_at(900_914, ahead);
+    let villager = spawn(&mut p, Kind::Villager, ahead);
+    with_mob(&mut p, villager, |s, m| assert!(s.cart_mob_start_riding(&mut boat, m), "setup: the villager boards"));
+    p.s.cart_add(boat);
+    let spear = stack("minecraft:iron_spear").expect("spear");
+    let kin = p.s.kinetic_weapon(&spear).expect("kinetic weapon");
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] = Some(spear);
+    p.s.proj_player.known_move = [0.0, 0.0, 0.8];
+    let full = health(&p, villager);
+    p.s.player_kinetic_tick(0, crate::player_spear::KINETIC_USE_TICKS - kin.delay, &kin);
+    assert!(health(&p, villager) < full, "setup: out of reach");
+    assert_eq!(p.s.mob_ref(villager).expect("villager").mount.vehicle, None, "out of the boat");
+}
+
+/// The riders of a skeleton trap and those of `/ride` give off `entity_mount` at their vehicle, a
+/// rider that gets off `entity_dismount`, and a vehicle that ejects its riders starts with the last.
+/// Fails on the code before (no event for a mob, riders ejected from the first).
+#[test]
+fn riders_tell_when_they_mount_and_dismount() {
+    let mut p = world("m13-ride");
+    let (zombie, horse) = (spawn(&mut p, Kind::Zombie, CARRIER), spawn(&mut p, Kind::Horse, [4.5, G, 4.5]));
+    p.s.mobs.rec.vib.log.clear();
+    let one = |kind: &str| format!("@e[type=minecraft:{kind},limit=1]");
+    run(&mut p, &format!("ride {} mount {}", one("zombie"), one("horse")));
+    assert_eq!(told_by_mobs(&mut p, MOUNT), [([4.5, G, 4.5], zombie)]);
+    run(&mut p, &format!("ride {} dismount", one("zombie")));
+    assert_eq!(told_by_mobs(&mut p, DISMOUNT), [([4.5, G, 4.5], zombie)]);
+
+    // The first zombie gets on a camel with another: the second one leaves first.
+    let (camel, second) = (spawn(&mut p, Kind::Camel, [8.5, G, 8.5]), spawn(&mut p, Kind::Husk, CARRIER));
+    with_mob(&mut p, camel, |s, c| {
+        for id in [zombie, second] {
+            let i = s.mob_index(id).expect("rider");
+            let mut r = s.mobs.list.take(i).expect("rider");
+            assert!(s.mob_start_riding(&mut r, c, true), "setup: not mounted");
+            s.mobs.list.put(i, r);
+        }
+        s.eject_passengers(c);
+        assert!(c.mount.passengers.is_empty());
+    });
+    let left: Vec<i32> = told_by_mobs(&mut p, DISMOUNT).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(left, [second, zombie]);
+
+    let mut trap = p.s.mobs.list.take(p.s.mob_index(horse).expect("horse")).expect("horse");
+    p.s.trap_trigger(&mut trap);
+    assert_eq!(told_by_mobs(&mut p, MOUNT).len(), 4, "the four riders of the trap");
+}
+
+// ---------- What the spear touches, and how hard ----------
+
+/// The carrier of a spear goal turns its body toward the target at once, by 30 degrees at most a
+/// tick. Fails on the code before (only its head followed).
+#[test]
+fn the_spear_goal_turns_the_body_at_once() {
+    let mut p = world("m13-turn");
+    let target = spawn(&mut p, Kind::Villager, [8.5, G, 0.5]);
+    let mut m = mob(&mut p, Kind::Zombie, CARRIER);
+    m.equipment[0] = stack("minecraft:iron_spear");
+    m.target = Some(Ent::Mob(target));
+    let mut goal = crate::mobs::piglins::spear::SpearGoal::new();
+    p.s.spear_goal_start(&mut goal, &mut m);
+    (m.yaw, m.pitch) = (0.0, 0.0);
+    p.s.spear_goal_tick(&mut goal, &mut m);
+    assert_eq!(m.yaw, -30.0, "the target is to the east");
+}
+
+/// A rider moves at the speed of its root vehicle, and a mount steered by a player at the speed that
+/// player's client sent: a target fleeing as fast as the charge takes no damage. Fails on the code
+/// before (the rider's own speed was read, that of a passenger set in its seat).
+#[test]
+fn a_rider_moves_at_the_speed_of_its_mount() {
+    let mut p = world("m13-speeds");
+    let ahead = [0.5, G, 2.5];
+    let rider = spawn(&mut p, Kind::Villager, ahead);
+    let horse = on_a_horse(&mut p, rider, ahead);
+    p.s.mobs.get_mut(horse).expect("horse").pig.known_speed = [0.0, 0.0, 0.2];
+    p.s.mobs.get_mut(rider).expect("rider").pig.known_speed = [0.0, 0.0, -0.4];
+    assert_eq!(p.s.mob_known_speed(p.s.mob_ref(rider).expect("rider")), [0.0, 0.0, 0.2]);
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.2);
+    let full = health(&p, rider);
+    p.s.spear_use_tick(&mut m);
+    assert!(m.pig.stabbed.iter().any(|&(id, _)| id == rider), "setup: out of reach");
+    assert_eq!(health(&p, rider), full, "no faster than its target");
+
+    // The carrier on a mount: the mount's speed.
+    let camel = spawn(&mut p, Kind::CamelHusk, [8.5, G, 8.5]);
+    with_mob(&mut p, camel, |s, c| assert!(s.mob_start_riding(&mut m, c, true), "setup: not mounted"));
+    p.s.mobs.get_mut(camel).expect("camel").pig.known_speed = [0.0, 0.0, 0.5];
+    assert_eq!(p.s.mob_known_speed(&m), [0.0, 0.0, 0.5]);
+
+    // A mount the player steers.
+    let mut steered = mob(&mut p, Kind::Horse, [4.5, G, 4.5]);
+    steered.mount.set_flag(crate::mobs::mounts::FLAG_TAME, true);
+    steered.equipment[crate::mobs::mounts::SADDLE] = stack("minecraft:saddle");
+    steered.pig.known_speed = [0.1; 3];
+    assert_eq!(p.s.mob_known_speed(&steered), [0.1; 3], "nobody on it");
+    steered.mount.passengers.push(Passenger::Player(p.s.player_id));
+    p.s.proj_player.known_move = [0.0, 0.0, 0.7];
+    assert_eq!(p.s.mob_known_speed(&steered), [0.0, 0.0, 0.7]);
+}
+
+/// The tip passes through an invulnerable mob, hits a sulfur cube about to blow up all the same, and
+/// stops at the world border. Fails on the code before (both ways around).
+#[test]
+fn what_the_spear_of_a_mob_touches() {
+    let mut p = world("m13-targets");
+    let ahead = [0.5, G, 2.0];
+    let target = spawn(&mut p, Kind::Villager, ahead);
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.1);
+    let mut touched = |p: &mut Probe, pitch: f32| {
+        lower(p, &mut m);
+        m.pitch = pitch;
+        p.s.spear_use_tick(&mut m);
+        m.pig.stabbed.iter().map(|&(id, _)| id).collect::<Vec<_>>()
+    };
+    assert_eq!(touched(&mut p, 0.0), [target]);
+    p.s.mobs.get_mut(target).expect("villager").invulnerable = true;
+    assert_eq!(touched(&mut p, 0.0), [0i32; 0], "an invulnerable target");
+    p.s.mobs.get_mut(target).expect("villager").invulnerable = false;
+
+    // The border at z = 1.2, between the zombie and its target.
+    run(&mut p, "worldborder center 0 -3.8");
+    run(&mut p, "worldborder set 10");
+    assert_eq!(touched(&mut p, 0.0), [0i32; 0], "a target past the world border");
+    run(&mut p, "worldborder set 1000");
+    assert_eq!(touched(&mut p, 0.0), [target]);
+
+    run(&mut p, "kill @e[type=minecraft:villager]");
+    let mut cube = mob(&mut p, Kind::SulfurCube, ahead);
+    cube.invulnerable = true;
+    cube.cube.fuse = 40;
+    let cube = add(&mut p, cube);
+    assert!(p.s.mob_ref(cube).expect("cube").is_primed());
+    assert_eq!(touched(&mut p, 40.0), [cube], "a primed sulfur cube");
+}
+
+/// Any item with a `kinetic_weapon` component is a spear, with its own settings: no condition for
+/// what it leaves out, its contact cooldown, a damage type of its own or the mob's. The same
+/// component taken off an iron spear leaves a stick. Fails on the code before (a list of the seven
+/// spears).
+#[test]
+fn any_item_with_the_component_is_a_spear() {
+    let mut p = world("m13-component");
+    let ahead = [0.5, G, 2.0];
+    let target = spawn(&mut p, Kind::Villager, ahead);
+    let horse = on_a_horse(&mut p, target, ahead);
+    let mut stick = stack("minecraft:stick").expect("stick");
+    let damage = compound(vec![("max_duration_ticks", Nbt::Int(300))]);
+    let weapon = compound(vec![
+        ("contact_cooldown_ticks", Nbt::Int(3)),
+        ("damage_multiplier", Nbt::Float(0.15)),
+        ("damage_conditions", damage),
+    ]);
+    crate::items::set_component(&mut stick, "minecraft:kinetic_weapon", weapon);
+    let mut m = charger(&mut p, Some(stick), 0.5);
+    // Within reach of the horse as of its rider: a stick has the mob's own reach.
+    let (full, now) = (health(&p, target), p.s.time);
+    p.s.spear_use_tick(&mut m);
+    // The base attack damage of a zombie (3) and 10 blocks per second × 0.15, rounded down.
+    assert_eq!(full - health(&p, target), 4.0);
+    assert_eq!(p.s.mob_ref(target).expect("villager").mount.vehicle, Some(horse), "it does not dismount");
+    let last = |m: &Mob| m.pig.stabbed.iter().find(|&&(id, _)| id == target).map(|&(_, t)| t - now);
+    p.s.time = now + 2;
+    p.s.spear_use_tick(&mut m);
+    assert_eq!(last(&m), Some(0), "within the cooldown");
+    p.s.time = now + 3;
+    p.s.spear_use_tick(&mut m);
+    assert_eq!(last(&m), Some(3), "after it");
+
+    let mut spear = stack("minecraft:iron_spear").expect("spear");
+    crate::items::set_component(&mut spear, "!minecraft:kinetic_weapon", compound(Vec::new()));
+    m.equipment[0] = Some(spear);
+    assert!(p.s.mob_kinetic(&m, 0).is_none() && !p.s.mob_holds_kinetic(&m), "the component taken off");
+}
+
+/// The spear of a mob hits every player it touches, not only the one the server deals with. Fails on
+/// the code before (the others untouched).
+#[test]
+fn a_mob_spear_touches_the_guests_too() {
+    let mut p = world("m13-guests");
+    let ahead = [0.5, G, 2.0];
+    let _packets = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", ahead);
+    let guest_health = |p: &Probe| {
+        let guest = &p.s.lan.as_ref().expect("open game").guests[0];
+        guest.ctx.as_ref().expect("guest").vit.health
+    };
+    let full = guest_health(&p);
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.1);
+    p.s.spear_use_tick(&mut m);
+    assert!(guest_health(&p) < full, "the guest untouched");
+    p.s.lan_close();
 }

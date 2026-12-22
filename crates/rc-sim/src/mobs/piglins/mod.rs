@@ -201,10 +201,10 @@ pub struct Pig {
     /// deferred to the start of the next tick.
     pub pending_hurt_by: Vec<Ent>,
     /// Spear: position at the start of the previous tick, known velocity, recent victims
-    /// of the tip (entity, game tick).
+    /// of the tip (entity id, game tick).
     pub last_known: Option<[f64; 3]>,
     pub known_speed: [f64; 3],
-    pub stabbed: Vec<(Ent, i64)>,
+    pub stabbed: Vec<(i32, i64)>,
 }
 
 pub fn define_data(m: &mut Mob) {

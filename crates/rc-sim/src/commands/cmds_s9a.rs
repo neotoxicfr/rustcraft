@@ -639,6 +639,7 @@ impl Server {
         self.mobs.mounts.riding.last_good = veh.pos();
         self.teleport_to(seat);
         self.last_good = seat;
+        self.game_event_at("minecraft:entity_mount", veh.pos(), Some(crate::mobs::mob::Ent::Player));
         self.send_passengers(&mut veh);
         self.mobs.list.put(vi, veh);
         true
@@ -658,6 +659,7 @@ impl Server {
             None => false,
         };
         if ok {
+            self.mob_mount_event(r, &veh);
             self.send_passengers(&mut veh);
         }
         self.mobs.list.put(vi, veh);

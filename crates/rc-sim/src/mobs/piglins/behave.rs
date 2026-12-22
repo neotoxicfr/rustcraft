@@ -835,16 +835,9 @@ impl Server {
         matches!(v.kind, Kind::Piglin | Kind::Hoglin) && v.is_baby()
     }
 
-    /// A mob dismounting from its mount: removed from its mount's passengers.
+    /// A mob dismounting from its mount, set down beside it.
     pub(crate) fn pig_stop_riding(&mut self, m: &mut Mob) {
-        let Some(vid) = m.mount.vehicle.take() else { return };
-        if let Some(i) = self.mob_index(vid)
-            && let Some(mut v) = self.mobs.list.take(i)
-        {
-            v.mount.passengers.retain(|p| *p != Passenger::Mob(m.id));
-            self.send_passengers(&mut v);
-            self.mobs.list.put(i, v);
-        }
+        self.mob_leave_vehicle(m);
     }
 
     /// A baby on a hoglin mounts the passenger at the top (3 levels).
@@ -864,6 +857,7 @@ impl Server {
         let Some(i) = self.mob_index(v) else { return };
         let Some(mut veh) = self.mobs.list.take(i) else { return };
         if self.mob_start_riding(m, &mut veh, false) {
+            self.mob_mount_event(m.id, &veh);
             self.send_passengers(&mut veh);
         }
         self.mobs.list.put(i, veh);
@@ -1107,7 +1101,7 @@ impl Server {
                 let Some(target) = b.mem.attack.get() else { return false };
                 // The crossbow or a spear (either hand).
                 let ranged = m.kind == Kind::Piglin
-                    && (super::items::holds(m, "minecraft:crossbow") || super::spear::holds_kinetic(m));
+                    && (super::items::holds(m, "minecraft:crossbow") || self.mob_holds_kinetic(m));
                 if ranged || !self.within_melee(m, target) || !self.pig_visible(m, b, target) {
                     return false;
                 }

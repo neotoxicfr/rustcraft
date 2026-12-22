@@ -489,6 +489,44 @@ impl Server {
         self.last_good = target;
     }
 
+    /// The installed player gets off whatever carries it: a mount, a minecart or boat, a cushion;
+    /// false on foot.
+    pub(crate) fn player_leave_any_vehicle(&mut self) -> bool {
+        if self.mobs.mounts.riding.vehicle.is_some() {
+            self.player_stop_riding();
+        } else if self.pcart.vehicle.is_some() {
+            self.player_stop_riding_cart();
+        } else if self.deco.seat.is_some() {
+            self.cushion_stand_up();
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Mob `m` (out of the list) gets off whatever carries it: a mob, a minecart or a boat; false
+    /// if it rides nothing.
+    pub(crate) fn mob_leave_vehicle(&mut self, m: &mut Mob) -> bool {
+        let Some(vid) = m.mount.vehicle else { return false };
+        if let Some(i) = self.mob_index(vid)
+            && let Some(mut v) = self.mobs.list.take(i)
+        {
+            self.mob_dismount_from(m, &mut v);
+            self.mobs.list.put(i, v);
+            return true;
+        }
+        let Some((i, mut c)) = self.cart_take(vid) else { return false };
+        self.cart_mob_dismount(&mut c, m);
+        self.cart_put(i, c);
+        true
+    }
+
+    /// Game event of mob `rider`, which has just boarded `v`. The riders a spawn sets on their
+    /// mount board without it, except those of the skeleton trap and of the camel husk.
+    pub(crate) fn mob_mount_event(&mut self, rider: i32, v: &Mob) {
+        self.game_event_at("minecraft:entity_mount", v.pos(), Some(Ent::Mob(rider)));
+    }
+
     /// A mob dismounts from its vehicle (out of the list).
     pub(crate) fn mob_dismount_from(&mut self, rider: &mut Mob, v: &mut Mob) {
         v.mount.passengers.retain(|p| *p != Passenger::Mob(rider.id));
@@ -496,6 +534,8 @@ impl Server {
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
         rider.mount.vehicle = None;
         rider.mount.boarding_cooldown = 60;
+        // At the vehicle, before the rider is set down (dead or alive, as in the game).
+        self.game_event_at("minecraft:entity_dismount", v.pos(), Some(Ent::Mob(rider.id)));
         let poses = [(rider.width(), rider.height())];
         let t = if v.removed || rider.removed { rider.pos() } else { self.dismount_location(v, rider.width(), &poses) };
         rider.set_pos(t);
@@ -503,9 +543,10 @@ impl Server {
         rider.needs_sync = true;
     }
 
-    /// All dismount.
+    /// All dismount, the last passenger first (the game's order: it shows in the order of the
+    /// dismount game events).
     pub(crate) fn eject_passengers(&mut self, v: &mut Mob) {
-        for p in v.mount.passengers.clone() {
+        for p in v.mount.passengers.clone().into_iter().rev() {
             match p {
                 // Each player gets off in its own state; its entry goes even when no player holds
                 // it any more.
@@ -1033,6 +1074,25 @@ impl Server {
     pub(crate) fn player_same_root(&self, m: &Mob) -> bool {
         let Some(pv) = self.player_vehicle_id() else { return false };
         self.root_of(-1, Some(pv)) == self.root_of(m.id, m.mount.vehicle)
+    }
+
+    /// Speed of mob `m` known to the server, per tick, as a spear reads it: a passenger moves at
+    /// the speed of its root vehicle, and what a player steers at the speed its client sent.
+    pub(crate) fn mob_known_speed(&self, m: &Mob) -> [f64; 3] {
+        let (mut root, mut vehicle) = (m, m.mount.vehicle);
+        for _ in 0..16 {
+            let Some(id) = vehicle else { break };
+            let Some(v) = self.mob_ref(id) else {
+                let Some(c) = self.cart_ref(id) else { break };
+                return self.pilot_of_cart(c).unwrap_or(c.known_speed);
+            };
+            (root, vehicle) = (v, v.mount.vehicle);
+        }
+        let pilot = match root.mount.passengers.first() {
+            Some(&Passenger::Player(id)) if root.alive() && Self::player_controls(root) => self.received_movement(id),
+            _ => None,
+        };
+        pilot.unwrap_or(root.pig.known_speed)
     }
 
     /// Root vehicle of the entity `id` riding `vehicle` (itself if it rides nothing).

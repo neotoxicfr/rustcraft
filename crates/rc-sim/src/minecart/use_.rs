@@ -536,7 +536,7 @@ impl Server {
     }
 
     /// A mob gets off the minecart.
-    fn cart_mob_dismount(&mut self, c: &mut Cart, m: &mut Mob) {
+    pub(crate) fn cart_mob_dismount(&mut self, c: &mut Cart, m: &mut Mob) {
         c.passengers.retain(|p| *p != Passenger::Mob(m.id));
         m.mount.vehicle = None;
         m.mount.boarding_cooldown = 60;
