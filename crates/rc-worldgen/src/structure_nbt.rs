@@ -122,18 +122,18 @@ fn fortress_id(k: FKind) -> &'static str {
 
 fn stronghold_id(k: ShKind, depth: i32) -> &'static str {
     match k {
-        ShKind::StairsDown { .. } if depth == 0 => "shstart",
-        ShKind::Straight { .. } => "shs",
-        ShKind::PrisonHall => "shph",
-        ShKind::LeftTurn => "shlt",
-        ShKind::RightTurn => "shrt",
-        ShKind::RoomCrossing(_) => "shrc",
-        ShKind::StraightStairsDown => "shssd",
-        ShKind::StairsDown { .. } => "shsd",
-        ShKind::FiveCrossing { .. } => "sh5c",
-        ShKind::ChestCorridor => "shcc",
-        ShKind::Library { .. } => "shli",
-        ShKind::PortalRoom => "shpr",
+        ShKind::SpiralStairs { .. } if depth == 0 => "shstart",
+        ShKind::StraightHall { .. } => "shs",
+        ShKind::Cells => "shph",
+        ShKind::BendLeft => "shlt",
+        ShKind::BendRight => "shrt",
+        ShKind::Crossroads(_) => "shrc",
+        ShKind::StairFlight => "shssd",
+        ShKind::SpiralStairs { .. } => "shsd",
+        ShKind::FiveWay { .. } => "sh5c",
+        ShKind::ChestHall => "shcc",
+        ShKind::BookRoom { .. } => "shli",
+        ShKind::PortalChamber => "shpr",
         ShKind::Filler { .. } => "shfc",
     }
 }
@@ -152,20 +152,20 @@ fn door_name(d: Door) -> &'static str {
 fn stronghold_fields(sp: &ShPiece, extra: &mut Fields) {
     extra.push(text("EntryDoor", door_name(sp.door)));
     match sp.kind {
-        ShKind::Straight { left, right } => extra.extend([flag("Left", left), flag("Right", right)]),
-        ShKind::RoomCrossing(kind) => extra.push(("Type".into(), Nbt::Int(kind))),
-        ShKind::StairsDown { source } => extra.push(flag("Source", source)),
-        ShKind::FiveCrossing { left_low, left_high, right_low, right_high } => extra.extend([
+        ShKind::StraightHall { left, right } => extra.extend([flag("Left", left), flag("Right", right)]),
+        ShKind::Crossroads(kind) => extra.push(("Type".into(), Nbt::Int(kind))),
+        ShKind::SpiralStairs { source } => extra.push(flag("Source", source)),
+        ShKind::FiveWay { left_low, left_high, right_low, right_high } => extra.extend([
             flag("leftLow", left_low),
             flag("leftHigh", left_high),
             flag("rightLow", right_low),
             flag("rightHigh", right_high),
         ]),
-        ShKind::ChestCorridor => extra.push(flag("Chest", live(&sp.placed))),
-        ShKind::Library { tall } => extra.push(flag("Tall", tall)),
-        ShKind::PortalRoom => extra.push(flag("Mob", live(&sp.placed))),
+        ShKind::ChestHall => extra.push(flag("Chest", live(&sp.placed))),
+        ShKind::BookRoom { tall } => extra.push(flag("Tall", tall)),
+        ShKind::PortalChamber => extra.push(flag("Mob", live(&sp.placed))),
         ShKind::Filler { steps } => extra.push(("Steps".into(), Nbt::Int(steps))),
-        ShKind::PrisonHall | ShKind::LeftTurn | ShKind::RightTurn | ShKind::StraightStairsDown => {}
+        ShKind::Cells | ShKind::BendLeft | ShKind::BendRight | ShKind::StairFlight => {}
     }
 }
 
@@ -182,9 +182,9 @@ fn fortress_fields(fp: &FPiece, extra: &mut Fields) {
 
 /// Own fields of a template piece: template and position, then what the game reads back for
 /// its type (it rejects a ruin without its biome type and a portal without its placement or
-/// properties). Returns the piece type identifier.
-fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
-    let pos = tp.pos.lock().map(|p| *p).unwrap_or_default();
+/// properties). `pos` and `height_adjusted`: what the caller read of the piece, at one same
+/// instant. Returns the piece type identifier.
+fn template_fields(tp: &TemplPiece, pos: [i32; 3], height_adjusted: bool, extra: &mut Fields) -> &'static str {
     let (id, name) = match &tp.kind {
         TKind::Portal { .. } => ("rupo", tp.location.as_str()),
         TKind::Shipwreck { .. } => ("shipwreck", tp.location.as_str()),
@@ -214,10 +214,10 @@ fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
             ];
             extra.push(("Properties".into(), Nbt::Compound(properties)));
         }
-        TKind::Shipwreck { beached, adjusted } => {
+        TKind::Shipwreck { beached, .. } => {
             extra.push(flag("isBeached", *beached));
             extra.push(text("Rot", rotation));
-            extra.push(flag("height_adjusted", live(adjusted)));
+            extra.push(flag("height_adjusted", height_adjusted));
         }
         TKind::OceanRuin { large, warm, integrity } => {
             extra.push(text("Rot", rotation));
@@ -241,7 +241,7 @@ fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
 }
 
 /// Compound of a piece: type identifier, box, orientation, depth and own fields.
-fn piece_nbt(p: &Piece) -> Nbt {
+pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
     let mut bb = p.bbox();
     let mut f: Fields = Vec::new();
     let mut extra: Fields = Vec::new();
@@ -348,13 +348,13 @@ fn piece_nbt(p: &Piece) -> Nbt {
                 // The game computes a template piece's box again from its position when it places
                 // it: a shipwreck whose height was adjusted saves its box at that height. The box
                 // spans the position's Y up (rotations and mirrors stay horizontal).
-                let y = tp.pos.lock().map_or(bb.min[1], |p| p[1]);
-                let dy = y - bb.min[1];
+                let (pos, height_adjusted) = tp.position_and_adjusted();
+                let dy = pos[1] - bb.min[1];
                 bb = crate::template::BBox::new(
                     [bb.min[0], bb.min[1] + dy, bb.min[2]],
                     [bb.max[0], bb.max[1] + dy, bb.max[2]],
                 );
-                (template_fields(tp, &mut extra).into(), -1, 0)
+                (template_fields(tp, pos, height_adjusted, &mut extra).into(), -1, 0)
             }
         },
     };

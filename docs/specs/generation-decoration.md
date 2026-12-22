@@ -2299,7 +2299,7 @@ Unlike the fortress, NO piece can be chosen twice in a row (not even the straigh
 | portal room | 11×8×16 | (−4,−1,0) | none | none; registers itself as the portal room | fixed grate at (4,1,0) |
 | stop-gap | 5×5×(2..4) | (−1,−1,0) | none | none | — |
 
-Reminder: in "left (yo, zo)", the first number is the VERTICAL offset and the second the offset along the wall (see 8.7.3). For the five-way crossing, the A/B inversion for west/north swaps the heights, which makes the exits coincide with the openings cut (the piece being mirrored in these orientations).
+Reminder: in "left (yo, zo)", the first number is the VERTICAL offset and the second the offset along the wall (see 8.7.3). For the five-way crossing, the A/B inversion for west/north swaps the heights: the "bottom" exit then faces the opening cut for the "top" flag of the same wall, and conversely (the length of the piece runs the other way in these orientations). When both flags of a wall are equal the exits and the openings coincide; when only one is set, the corridor starts behind an uncut wall and the opening gives onto the ground (game quirk, reproduced; south and east always coincide).
 
 **Stop-gap** (box search, no draw): box 5×5×4 offset (−1,−1,0); if there is NO collision → failure; otherwise, if the colliding piece has the same y_min as this box: for depth d = 2 then 1, if the box of depth d does not intersect the colliding piece → box kept with depth d+1; otherwise failure. Placement: tube of `minecraft:stone_bricks` (floor, ceiling, walls x 0 and 4) with cave air x 1..3, y 1..3, over the whole length. No draw.
 
@@ -2610,7 +2610,7 @@ Two height adjustments, called at the start of each chunk placement; if H ≥ 0,
 - Placing a chunk:
   1. `d = next_int(3)` **drawn at each call**, even if H is already fixed; minimum adjustment with offset −d (0, −1 or −2), applied only the first time.
   2. Deterministic geometry (no draw): solid sandstone base y −4..0; 9 steps (sandstone ring then air interior at each level 1..9); sandstone column down from y −5 under each of the 21 × 21 columns; two 5 × 5 towers at the front corners (x 0‑4 and 16‑20, z 0‑4) with stairs and roof; entrance porch (z 0‑4), central room, orange/blue terracotta patterns and chiseled sandstone on the floor, treasure chamber (8‑12, −14..−1).
-  3. Treasure chamber: cut sandstone cube, chiseled crown at y −10, air well (9‑11, −11..−1), stone pressure plate at (10, −11, 10), 3 × 3 ring of **TNT** at y −13 (8 TNT, centre air), 4 niches.
+  3. Treasure chamber: cut sandstone cube, chiseled crown at y −10, air well (9‑11, −11..−1), stone pressure plate at (10, −11, 10), 3 × 3 layer of **TNT** at y −13 (9 TNT: the box asks for air inside, but a box one block thick has only edges), 4 niches.
   4. **Chests**: for d in [NORTH, EAST, SOUTH, WEST] (this order), if not placed: chest at (10 + 2·dx, −11, 10 + 2·dz), table `minecraft:chests/desert_pyramid`; flag = result.
   5. **Cave** (local centre C = (16, −4, 13)): 3 sandstone stairs at (13,−1,17), (14,−2,17), (15,−3,17) (default state rotated by a counter‑clockwise quarter turn, then "place local block"); sand plug at z 17 with two sand/sandstone cells swapped according to a boolean drawn from the **world random source** (non‑deterministic); walls of cut sandstone (y −3 and −1) and chiseled (y −2) as a 7 × 7 ring replacing only the non‑air (box "skip air"); terracotta pattern on the floor y −4 (blue in the centre, orange around); collapsed 5 × 5 roof at y 0 (14‑18, 11‑15): each cell sandstone if `next_float() < 0.33` of the **world random source**, otherwise sand.
   6. Potential sand positions (recorded, **not placed** here): box (14‑18, −3..−1, 11‑15) + (13 and 19, −3..−2, 13) + (16, −3..−2, 10 and 16) = 83 world positions.
@@ -2626,7 +2626,7 @@ Two height adjustments, called at the start of each chunk placement; if H ≥ 0,
 - Exact order of the draws (step random source), in code order:
   1. Selector boxes of the structure: base (0‑11, −4..0, 0‑14), walls and floors (2‑9 / 1‑10, y 1‑8), then air (rooms, doors), then facade pillars z 0 and 14 (x 2, 4, 7, 9, y 4‑5), lintel (5‑6, 6, 0), side pillars x 0 and 11 (z 2..12 step 2, y 4‑5) + (y 6, z 5 and 9), roof (corners y 7‑9, 4 blocks at y 9, ridge (5‑6, 9, 7)), cobblestone stairs, inner steps (4, 1, 9), (7, 1, 9), (4‑7, 1‑2, 10), (5‑6, 4, 5); descending staircase (4 steps);
   2. basement: air, pillars (1, −3..−2, odd z 1..13), slabs (1‑3, −1, even z 2..12), low walls (2‑5, −2, 1), (7‑9, −2, 1), (6, −3, 1), (6, −1, 1);
-  3. trap 1 (east‑west corridor): hooks, tripwire, redstone, mossy stone (3, −3, 1); **dispenser 1** at (3, −2, 1) facing NORTH, table `minecraft:dispensers/jungle_temple` (if not yet placed); vine;
+  3. trap 1 (east‑west corridor): hooks, tripwire, redstone, mossy stone (3, −3, 1); **dispenser 1** at (3, −2, 1) facing NORTH, table `minecraft:chests/jungle_temple_dispenser` (if not yet placed); vine;
   4. trap 2 (north‑south corridor): hooks, tripwires, redstone, mossy stone (9, −3, 4); **dispenser 2** at (9, −2, 3) facing WEST, same table; 2 vines;
   5. **main chest** at (8, −3, 3), table `minecraft:chests/jungle_temple`;
   6. fixed mossy stones, selector box (9, −1, 1‑5);

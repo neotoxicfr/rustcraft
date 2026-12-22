@@ -991,7 +991,7 @@ impl StructureGen {
             return read(&compute());
         }
         let list = pending.list.get_or_init(|| {
-            pending.set_computing_thread(this_thread);
+            let _computing = pending.computing_on(this_thread);
             compute()
         });
         let Some(mut table) = self.lock_start_cache(cx, cz) else { return read(list) };

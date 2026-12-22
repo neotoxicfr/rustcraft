@@ -34,8 +34,26 @@ impl Pending {
         *self.computing_thread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn set_computing_thread(&self, thread: ThreadId) {
-        *self.computing_thread.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
+    /// Names `thread` as the one computing the list until the returned guard is dropped. A
+    /// computation that panics thus leaves no name behind: the same thread asking again computes
+    /// the list for the cache, instead of being taken for a request made inside its own one.
+    pub(super) fn computing_on(&self, thread: ThreadId) -> Computing<'_> {
+        self.set_computing_thread(Some(thread));
+        Computing(self)
+    }
+
+    fn set_computing_thread(&self, thread: Option<ThreadId>) {
+        *self.computing_thread.lock().unwrap_or_else(PoisonError::into_inner) = thread;
+    }
+}
+
+/// A list being computed ([`Pending::computing_on`]).
+#[must_use]
+pub(super) struct Computing<'a>(&'a Pending);
+
+impl Drop for Computing<'_> {
+    fn drop(&mut self) {
+        self.0.set_computing_thread(None);
     }
 }
 
