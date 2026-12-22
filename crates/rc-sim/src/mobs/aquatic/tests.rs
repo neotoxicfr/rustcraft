@@ -96,7 +96,7 @@ fn goal_order() {
 }
 
 #[test]
-fn aimed_trident_silent_in_peaceful_and_speed() {
+fn aimed_trident_speed_and_direction() {
     let stack = crate::player::Stack { id: "minecraft:trident".into(), count: 1, components: None };
     let mut p = crate::projectiles::Proj::new(crate::projectiles::PKind::Trident, 1, [0.0; 3], stack);
     p.shoot([3.0, 0.0, 4.0], 1.6, 0.0);

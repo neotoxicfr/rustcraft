@@ -650,12 +650,8 @@ impl Server {
             let ctx = super::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };
             p.loyalty =
                 self.ench_value(&thrown, "minecraft:trident_return_acceleration", 0.0, &ctx).clamp(0.0, 127.0) as u8;
-            let foil = crate::enchanting::has_any(&self.life.items, &thrown)
-                || component(&thrown, "minecraft:enchantment_glint_override")
-                    .and_then(Nbt::as_i64)
-                    .is_some_and(|v| v != 0);
             p.set_meta(11, Meta::Byte(p.loyalty as i8));
-            p.set_meta(12, Meta::Bool(foil));
+            p.set_meta(12, Meta::Bool(crate::mobs::aquatic::trident::glints(&self.life.items, &thrown)));
             self.shoot_from_player(&mut p, self.pitch, self.yaw, 0.0, 2.5, 1.0);
             let at = p.pos;
             self.proj_spawn(p, &thrown);

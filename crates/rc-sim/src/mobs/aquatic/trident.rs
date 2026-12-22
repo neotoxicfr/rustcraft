@@ -7,9 +7,19 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use super::super::mob::Mob;
+use crate::items::Items;
 use crate::player::Stack;
 use crate::projectiles::{PKind, Proj};
 use crate::server::Server;
+
+/// Does the trident `s` glint once thrown (by a mob or a player)? The item's glint override
+/// decides when it is there, off included; without it, the item's own enchantments.
+pub(crate) fn glints(items: &Items, s: &Stack) -> bool {
+    match crate::items::component(s, "minecraft:enchantment_glint_override").and_then(Nbt::as_i64) {
+        Some(v) => v != 0,
+        None => !crate::enchanting::read_comp(items, s, "minecraft:enchantments").is_empty(),
+    }
+}
 
 impl Server {
     /// Trident thrown (power 1.6) from `start`.
@@ -22,12 +32,8 @@ impl Server {
         let ctx = crate::projectiles::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };
         p.loyalty =
             self.ench_value(&thrown, "minecraft:trident_return_acceleration", 0.0, &ctx).clamp(0.0, 127.0) as u8;
-        let foil = crate::enchanting::has_any(&self.life.items, &thrown)
-            || crate::items::component(&thrown, "minecraft:enchantment_glint_override")
-                .and_then(Nbt::as_i64)
-                .is_some_and(|v| v != 0);
         p.set_meta(11, Meta::Byte(p.loyalty as i8));
-        p.set_meta(12, Meta::Bool(foil));
+        p.set_meta(12, Meta::Bool(glints(&self.life.items, &thrown)));
         p.shoot(dir, 1.6, uncertainty);
         self.proj_spawn(p, &thrown);
     }

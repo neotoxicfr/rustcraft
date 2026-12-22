@@ -2428,9 +2428,12 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   without swimming; otherwise, in water, swim sound, volume `min(1, √(x²×0.2 + y² + z²×0.2) × 0.35)`,
   pitch `1 + (r − r) × 0.4` (entity's random generator); otherwise the step stays due. Sounds: drowned
   `drowned.swim`, turtle `turtle.swim` (× 1.5), skeleton horse (`step_water` 0.3 on the ground, otherwise
-  `swim` ≤ 0.1), monsters `hostile.swim`, others `generic.swim`. Entering the water (not on the first
+  `swim` ≤ 0.1), monsters `hostile.swim`, others `generic.swim`. "Monsters" = the monster category
+  without cubes, phantom, ghast, shulker, dragon, zombie horse, camel husk and zombie nautilus (hoglin
+  included). Entering the water (not on the first
   tick): volume × 0.2 of the movement before the current, `< 0.25` splash of the species
-  (`hostile.splash` or `generic.splash`), otherwise `generic.splash`; then particle draws
+  (`axolotl.splash`, `dolphin.splash`, monsters `hostile.splash`, others `generic.splash`), otherwise
+  `generic.splash`; then particle draws
   (not sent): `n` = integers `i < 1 + width × 20`, 3 draws per bubble then 2 per droplet.
 - **Remaining differences**: zombie nautilus (F09) not created; axolotl, squid (targets) not simulated;
   item pickup by monsters not simulated (spears refused, shell never replaced: no
@@ -2611,8 +2614,8 @@ Code: `rc-sim/src/mobs/sealife/` (renamed from `aquatic/` on merging with F08; s
   "bucket" finalisation, name, size or patterns of the item, bucket data, "from bucket" flag),
   ambient sound; empty bucket returned outside creative. Differences: bucket sound sent to the player (the official
   client plays it by prediction), destruction without loot (common engine).
-- **Remaining differences**: enlarged box of the pufferfish without position readjustment; splash sounds on entering the water
-  (common engine); treasure: walks to the structure without checking the map of already known
+- **Remaining differences**: enlarged box of the pufferfish without position readjustment;
+  treasure: walks to the structure without checking the map of already known
   structures; boat following (boats not simulated); guardian flight (guardians not simulated);
   entity list order approximated by mob order; return zone with no effect on
   random positions (restriction not applied by the common engine).

@@ -9,29 +9,21 @@ use super::super::mob::Mob;
 use super::super::species::Kind;
 use crate::server::Server;
 
-/// The game's "monster" classes (hostile swim and splash sounds). Slimes, phantoms and
-/// golems are not part of them.
+/// Hostile swim and splash sounds: the monster category, minus the species that only share its
+/// spawning rules (cubes, fliers, undead mounts, shulker, dragon).
 fn hostile(k: Kind) -> bool {
-    matches!(
-        k,
-        Kind::Zombie
-            | Kind::Skeleton
-            | Kind::Creeper
-            | Kind::Spider
-            | Kind::Enderman
-            | Kind::Husk
-            | Kind::Stray
-            | Kind::Bogged
-            | Kind::Parched
-            | Kind::ZombieVillager
-            | Kind::Giant
-            | Kind::CaveSpider
-            | Kind::Silverfish
-            | Kind::Endermite
-            | Kind::Drowned
-            | Kind::Guardian
-            | Kind::ElderGuardian
-    )
+    k.is_monster()
+        && !k.is_cube()
+        && !matches!(
+            k,
+            Kind::Phantom
+                | Kind::Ghast
+                | Kind::Shulker
+                | Kind::EnderDragon
+                | Kind::ZombieHorse
+                | Kind::CamelHusk
+                | Kind::ZombieNautilus
+        )
 }
 
 /// Does the species' movement emission produce sounds (swim, step, chime)? Guardians, bats,
@@ -78,10 +70,12 @@ fn swim_volume(m: &Mob, v: f32) -> f32 {
 
 /// Slow splash sound (fast: always the generic one).
 pub fn splash_sound(k: Kind) -> &'static str {
-    if k == Kind::Axolotl {
-        return "minecraft:entity.axolotl.splash";
+    match k {
+        Kind::Axolotl => "minecraft:entity.axolotl.splash",
+        Kind::Dolphin => "minecraft:entity.dolphin.splash",
+        k if hostile(k) => "minecraft:entity.hostile.splash",
+        _ => "minecraft:entity.generic.splash",
     }
-    if hostile(k) { "minecraft:entity.hostile.splash" } else { "minecraft:entity.generic.splash" }
 }
 
 /// Sound speed of a movement: √(x² × 0.2 + y² + z² × 0.2) × modulator, capped at 1.
@@ -146,7 +140,66 @@ mod tests {
         assert_eq!(splash_particles(0.49), 11);
         assert_eq!(sound_speed([0.0, -1.0, 0.0], 0.2), 0.2);
         assert_eq!(sound_speed([0.0, -10.0, 0.0], 0.2), 1.0);
-        assert_eq!(splash_sound(Kind::Guardian), "minecraft:entity.hostile.splash");
-        assert_eq!(splash_sound(Kind::Slime), "minecraft:entity.generic.splash");
+    }
+
+    /// Slow splash and swim sound of every species. Fails on the code before: the hostile sounds
+    /// stopped at the species of the first families (no wither skeleton, illager, piglin, warden…)
+    /// and the dolphin had the generic splash.
+    #[test]
+    fn splash_and_swim_sounds_of_every_species() {
+        const HOSTILE: [Kind; 35] = [
+            Kind::Zombie,
+            Kind::Husk,
+            Kind::Drowned,
+            Kind::ZombieVillager,
+            Kind::ZombifiedPiglin,
+            Kind::Skeleton,
+            Kind::Stray,
+            Kind::Bogged,
+            Kind::Parched,
+            Kind::WitherSkeleton,
+            Kind::Spider,
+            Kind::CaveSpider,
+            Kind::Creeper,
+            Kind::Enderman,
+            Kind::Endermite,
+            Kind::Silverfish,
+            Kind::Giant,
+            Kind::Guardian,
+            Kind::ElderGuardian,
+            Kind::Blaze,
+            Kind::Breeze,
+            Kind::Creaking,
+            Kind::Vex,
+            Kind::Warden,
+            Kind::Wither,
+            Kind::Zoglin,
+            Kind::Hoglin,
+            Kind::Piglin,
+            Kind::PiglinBrute,
+            Kind::Pillager,
+            Kind::Vindicator,
+            Kind::Evoker,
+            Kind::Illusioner,
+            Kind::Ravager,
+            Kind::Witch,
+        ];
+        let mut wrong = Vec::new();
+        for k in Kind::ALL {
+            let hostile = HOSTILE.contains(&k);
+            let splash = match k {
+                Kind::Axolotl => "minecraft:entity.axolotl.splash",
+                Kind::Dolphin => "minecraft:entity.dolphin.splash",
+                _ if hostile => "minecraft:entity.hostile.splash",
+                _ => "minecraft:entity.generic.splash",
+            };
+            let m = Mob::new(k, 1, 1, [0.0; 3], 0.0, super::super::super::jrand::JRand::new(1));
+            // The drowned swims with its own sound.
+            let swims_hostile = swim_sound(&m) == "minecraft:entity.hostile.swim";
+            if splash_sound(k) != splash || swims_hostile != (hostile && k != Kind::Drowned) {
+                wrong.push((k, splash_sound(k), swim_sound(&m)));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 }
