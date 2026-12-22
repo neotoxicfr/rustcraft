@@ -350,11 +350,28 @@ fn reload_with_named_device_plays_no_click() {
 /// Table of an abandoned stack: different from [`JSON`], to recognize the kept engine.
 const ABANDONED_JSON: &str = r#"{"test.mono": {"sounds": ["test/mono"]}}"#;
 
-/// No output, whatever the table; slow, so that the replacement arrives in the middle of the
-/// construction of the old engine.
-fn any_slow(a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
-    std::thread::sleep(Duration::from_millis(60));
+/// No output, whatever the table; held on `gate` until the test opens it, so that the
+/// replacement is always registered in the middle of the construction of the old engine,
+/// whatever the speed of the machine.
+fn any_held(gate: &Gate, a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
+    gate.pass();
     AudioEngine::headless_on(a, t, 48_000, device).0
+}
+
+static HOOK_GATE: Gate = Gate::new();
+static SLOT_GATE: Gate = Gate::new();
+static MILESTONE_GATE: Gate = Gate::new();
+
+fn any_held_hook(a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
+    any_held(&HOOK_GATE, a, t, device)
+}
+
+fn any_held_slot(a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
+    any_held(&SLOT_GATE, a, t, device)
+}
+
+fn any_held_milestone(a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
+    any_held(&MILESTONE_GATE, a, t, device)
 }
 
 /// Early hook (`AUDIOEARLY`): called on two abandoned stacks (default font
@@ -366,10 +383,12 @@ fn early_hook_on_abandoned_stacks_yields_retained_engine() {
     let (bad1, bad2) = (assets_json("abandoned-1", ABANDONED_JSON), assets_json("abandoned-2", ABANDONED_JSON));
     let good = assets("abandoned-retained");
     let cfg = || Some(("Headphones".to_owned(), VOLUMES, true));
-    let (l, e) = load_with_engine(cfg(), any_slow, |hook| {
+    let (l, e) = load_with_engine(cfg(), any_held_hook, |hook| {
         hook(&bad1);
         hook(&bad2);
         hook(&good);
+        // Every replacement is registered while the previous constructor is still held.
+        HOOK_GATE.open();
         3
     });
     assert_eq!(l, 3);
@@ -378,12 +397,14 @@ fn early_hook_on_abandoned_stacks_yields_retained_engine() {
     assert_eq!((e.device(), e.output_opens(), e.active()), ("Headphones", 1, 0));
     assert!(released(&bad1) && released(&bad2), "engine of an abandoned stack never released");
     // Old timing: hook called once, on the retained stack.
-    let (_, old) = load_with_engine(cfg(), any_slow, |hook| hook(&assets("abandoned-old")));
+    let (_, old) = load_with_engine(cfg(), any_held_hook, |hook| hook(&assets("abandoned-old")));
     assert_eq!(run(e), run(old.expect("engine")));
     // Startup (`main.rs`): same replacement on the client's slot.
     let mut slot = Audio::off();
-    slot.respawn(bad1.clone(), "", VOLUMES, true, any_slow);
-    slot.respawn(good.clone(), "", VOLUMES, true, any_slow);
+    slot.respawn(bad1.clone(), "", VOLUMES, true, any_held_slot);
+    assert!(slot.is_pending(), "construction finished before its gate opened");
+    slot.respawn(good.clone(), "", VOLUMES, true, any_held_slot);
+    SLOT_GATE.open();
     assert_eq!(slot.get().expect("engine").table().len(), 3);
     drop(slot);
     assert!(released(&bad1), "slot: engine of the abandoned stack never released");
@@ -397,8 +418,10 @@ fn abandoned_engine_freed_without_join_milestone() {
     let joined = |d: &str| JOINED.lock().unwrap().iter().filter(|x| *x == d).count();
     let bad = assets_json("discarded", ABANDONED_JSON);
     let mut slot = Audio::off();
-    slot.respawn(bad.clone(), "Discarded-milestone", VOLUMES, true, any_slow);
-    slot.respawn(assets("kept-join"), "Kept-milestone", VOLUMES, true, any_slow);
+    slot.respawn(bad.clone(), "Discarded-milestone", VOLUMES, true, any_held_milestone);
+    assert!(slot.is_pending(), "construction finished before its gate opened");
+    slot.respawn(assets("kept-join"), "Kept-milestone", VOLUMES, true, any_held_milestone);
+    MILESTONE_GATE.open();
     assert!(slot.get().is_some());
     assert!(released(&bad), "discarded engine never released");
     assert_eq!(joined("Discarded-milestone"), 0, "milestone 'audio joined' set for a discarded engine");

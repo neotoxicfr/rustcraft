@@ -261,26 +261,35 @@ fn fixed_allocation_script() {
 }
 
 /// With counting on, `ALLOCATED` grows by exactly what the script allocates (growth by
-/// reallocation included), with the single flag and with the separate checks (flag lock held).
-/// The counter is process-wide: tries again while other tests' allocations add to it; a path
-/// that miscounts never gives the exact total. Tries for up to 10 s, not a number of times: the
-/// former thousand tries all fell in a busy moment of the parallel test run once in two runs.
+/// reallocation included), with the single flag and with the separate checks. The counter is
+/// process-wide, so the check runs alone in a child process (`counted_script_in_own_process`):
+/// no other test thread allocates there, whatever the load of the machine.
 #[test]
 fn allocated_bytes_counts_a_fixed_script() {
-    let _flags = lock_allocator_flags();
+    let exe = std::env::current_exe().expect("test binary path");
+    let name = module_path!().split_once("::").expect("crate prefix").1;
+    let out = std::process::Command::new(exe)
+        .args(["--exact", &format!("{name}::counted_script_in_own_process"), "--ignored", "--test-threads=1"])
+        .output()
+        .expect("child test binary");
+    assert!(
+        out.status.success(),
+        "child failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Child side of `allocated_bytes_counts_a_fixed_script`: the only test of its process, so the
+/// script's thread is the only one allocating and the total is exact on the first try.
+#[test]
+#[ignore = "started by allocated_bytes_counts_a_fixed_script, in its own process"]
+fn counted_script_in_own_process() {
     for separate in [false, true] {
         set_allocator_flag(SEPARATE_CHECKS, separate);
-        let start = std::time::Instant::now();
-        let exact = loop {
-            if allocated_bytes_unlocked(fixed_allocation_script) == SCRIPT_BYTES {
-                break true;
-            }
-            if start.elapsed() > std::time::Duration::from_secs(10) {
-                break false;
-            }
-        };
+        let counted = allocated_bytes_unlocked(fixed_allocation_script);
         set_allocator_flag(SEPARATE_CHECKS, false);
-        assert!(exact, "separate checks {separate}: never counted exactly {SCRIPT_BYTES} B");
+        assert_eq!(counted, SCRIPT_BYTES, "separate checks {separate}");
     }
 }
 
