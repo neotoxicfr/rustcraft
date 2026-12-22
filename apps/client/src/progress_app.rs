@@ -175,18 +175,19 @@ impl App {
     /// Leaving the screen: "screen closed" (advancements), back to the parent (pause menu) or to the game.
     fn close_progress_screen(&mut self) {
         let Some(s) = self.progress.screen.take() else { return };
-        let parent = match &s {
+        let (parent, keyboard) = match &s {
             Screen::Advancements(a) => {
                 let _ = self.session.link.send_seen_advancements(None);
-                a.parent
+                (a.parent, a.panel.keyboard)
             }
-            Screen::Stats(s) => s.parent,
+            Screen::Stats(s) => (s.parent, s.panel.keyboard),
         };
         self.set_progress_cursor(Cursor::Default);
         if !parent || !self.menus.is_open() {
             self.menus.close_all();
             self.grab(true);
         }
+        self.menus.returned(keyboard);
     }
 
     /// Pending packets, click sounds, cursor.

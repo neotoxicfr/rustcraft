@@ -797,6 +797,7 @@ impl App {
     /// "Done": choices saved, reload if the list changed (§ 4).
     fn close_pack_screen(&mut self) {
         let Some(s) = self.packs.screen.take() else { return };
+        self.menus.returned(s.panel.keyboard);
         let chosen: Vec<String> = s.selected.iter().rev().filter(|id| !id.starts_with("server/")).cloned().collect();
         // High contrast: the option follows the presence of the pack.
         let hc = chosen.iter().any(|x| x == crate::pack_stack::HIGH_CONTRAST);

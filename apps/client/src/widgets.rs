@@ -837,6 +837,16 @@ impl Panel {
         }
     }
 
+    /// The focus is taken off its component (screen left for another one).
+    pub(crate) fn clear_focus(&mut self) {
+        self.set_focus(None, false);
+    }
+
+    /// The component under the mouse became another one: its tooltip waits for its delay again.
+    pub(crate) fn restart_tooltip(&mut self) {
+        self.tooltip_since = None;
+    }
+
     /// Screen rectangle of a component (list: scrolling applied).
     pub fn rect(&self, w: &Widget) -> (i32, i32, i32, i32) {
         match (&self.list, w.in_list) {

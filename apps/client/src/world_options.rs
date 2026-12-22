@@ -1379,6 +1379,8 @@ pub(crate) fn handle(
             let hide = !rc_client::chat::is_hidden(uuid);
             rc_client::chat::set_hidden(uuid, hide);
             out.push(Action::HidePlayer(hide, w.name_of(uuid).to_owned()));
+            // The other button of the pair takes its place, with a tooltip of its own.
+            panel.restart_tooltip();
             Step::Rebuild
         }
         _ => {

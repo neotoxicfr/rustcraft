@@ -372,7 +372,10 @@ Dialog rendering: out of scope for this document.
 - Closing (Done or Esc): applies the pending deferred sliders, goes back to the previous
   screen, **writes `options.txt`** (and therefore sends the client information if changed). Language:
   Esc leaves without applying the highlighted one, only Done (or a double click) applies it.
-- A screen built again keeps its focus; only a newly opened one gets its initial focus.
+- A screen built again in place (value changed, list updated, resize) keeps its focus. Leaving a
+  screen, for another one or for good, takes its focus off: once the one above closes, it comes back
+  without any. The pause menu is made anew on return and on resize: its first button has the focus if
+  the last input is the keyboard, none otherwise.
 
 ### 3.4 Video (`options.videoTitle`)
 
@@ -773,7 +776,8 @@ of that player are no longer displayed for the rest of this launch; message
   or set between two steps, they are brought back to the step below.
 - `overrideWidth` and `overrideHeight` both above 0: size of the window at launch, before the one
   given by the launcher (`--width`, `--height`). `--fullscreenWidth` and `--fullscreenHeight`: mode of
-  the fullscreen as long as `fullscreenResolution` is empty.
+  the fullscreen, at 60 Hz, when `fullscreenResolution` is absent or unreadable; it then becomes that
+  setting ("current", chosen later, replaces it).
 
 ### 4.2 Encoding pitfalls
 

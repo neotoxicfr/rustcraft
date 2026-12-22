@@ -326,7 +326,7 @@ pub struct StatsScreen {
     tab: usize,
     /// Active tabs (General always).
     active: [bool; 3],
-    panel: Panel,
+    pub(crate) panel: Panel,
     size: (i32, i32),
     /// Custom statistics sorted by translated name: (network id, name).
     general: Vec<(usize, Vec<StyledChar>)>,

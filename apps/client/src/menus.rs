@@ -905,26 +905,40 @@ impl Menus {
     pub fn set_world(&mut self, ctx: crate::world_options::Ctx) {
         if self.world.ctx != ctx {
             self.world.ctx = ctx;
-            if let Some(top) = self.stack.last_mut() {
-                top.size = (-2, -2);
-            }
+            self.rebuild();
         }
     }
 
-    /// The top screen is built again from what it shows.
+    /// The top screen is built again from what it shows (one already waiting for a whole new layout
+    /// still gets it).
     pub(crate) fn rebuild(&mut self) {
-        if let Some(top) = self.stack.last_mut() {
+        if let Some(top) = self.stack.last_mut().filter(|s| s.size != OUTDATED) {
             top.size = (-2, -2);
         }
+    }
+
+    /// The screen over the top one closed, the last input being the keyboard or not: laid out again as
+    /// after a resize, without the focus it had when it was left.
+    pub(crate) fn returned(&mut self, keyboard: bool) {
+        if let Some(top) = self.stack.last_mut() {
+            top.panel.clear_focus();
+            top.panel.keyboard = keyboard;
+            top.size = OUTDATED;
+        }
+    }
+
+    /// End of the credits scroll: back to the screen that opened it.
+    fn close_roll(&mut self) {
+        self.roll = None;
+        let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
+        self.returned(keyboard);
     }
 
     /// Values of the game rules received (first answer only, like the game).
     pub fn game_rules(&mut self, values: Vec<(String, String)>) {
         if self.world.rules.is_none() && self.stack.iter().any(|s| s.id == Id::GameRules) {
             self.world.rules = Some(values);
-            if let Some(top) = self.stack.last_mut() {
-                top.size = (-2, -2);
-            }
+            self.rebuild();
         }
     }
 
@@ -956,6 +970,9 @@ impl Menus {
         if id == Id::Social {
             self.world.social_opened();
         }
+        if let Some(left) = self.stack.last_mut() {
+            left.panel.clear_focus();
+        }
         let mut panel = Panel::default();
         panel.keyboard = keyboard;
         self.stack.push(Screen {
@@ -982,8 +999,9 @@ impl Menus {
         if s.size == size {
             return;
         }
-        // Built again, a screen keeps its focus; only a new one gets its initial focus.
-        let first = s.panel.widgets.is_empty();
+        // Built again in place, a screen keeps its focus; a new one gets its initial focus, and so does
+        // the pause menu when it is laid out again (resize, return from another screen).
+        let first = s.panel.widgets.is_empty() || (s.id == Id::Pause && s.size != (-2, -2));
         let focus_id = s.panel.focus.and_then(|i| s.panel.widgets.get(i)).map(|w| w.id);
         let scroll = s.panel.list.as_ref().map(|l| l.scroll);
         let keyboard = s.panel.keyboard;
@@ -1008,6 +1026,7 @@ impl Menus {
             l.set_scroll(sc);
         }
         if first {
+            s.panel.focus = None;
             s.panel.initial_focus(keyboard);
             if matches!(s.id, Id::Language | Id::GameRules | Id::Social) {
                 s.panel.focus = s.panel.widgets.iter().position(|w| w.id == SEARCH);
@@ -1038,10 +1057,10 @@ impl Menus {
             }
             _ => out.push(Action::Save),
         }
-        // The screen below rebuilds its labels (values changed in the sub-screen); the last screen
-        // over the world gives it back.
-        if let Some(top) = self.stack.last_mut() {
-            top.size = (-2, -2);
+        // The screen below is laid out again (values changed in the sub-screen); the last screen over
+        // the world gives it back.
+        if self.is_open() {
+            self.returned(s.panel.keyboard);
         } else if !self.outside {
             out.push(Action::Resume);
         }
@@ -1299,7 +1318,7 @@ impl Menus {
     pub fn key(&mut self, gui: &Gui, o: &mut Options, k: KeyCode, mods: ModifiersState) -> Vec<Action> {
         if let Some(r) = &mut self.roll {
             if r.key(k, true) {
-                self.roll = None;
+                self.close_roll();
             }
             return Vec::new();
         }
@@ -1372,7 +1391,7 @@ impl Menus {
         if let Some(r) = &mut self.roll {
             r.draw(gui, q, o.i("menuBackgroundBlurriness"));
             if r.finished(gui.height) {
-                self.roll = None;
+                self.close_roll();
             }
             return;
         }

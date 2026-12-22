@@ -288,7 +288,7 @@ pub struct AdvancementsScreen {
     tabs: Vec<Tab>,
     selected: Option<usize>,
     generation: u64,
-    panel: Panel,
+    pub(crate) panel: Panel,
     size: (i32, i32),
     /// Opened from the pause menu.
     pub parent: bool,
