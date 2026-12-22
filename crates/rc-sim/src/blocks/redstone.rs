@@ -59,6 +59,34 @@ fn wireside_on() -> bool {
     *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_WIRESIDE") != Some("0"))
 }
 
+/// Dust and its six neighbours in the order the game's hashed set walks them (the order of the
+/// neighbour updates), through the hashed table itself: the former path
+/// (`RUSTCRAFT_OPT_WIRE_UPDATE_ORDER=0`).
+pub(super) fn wire_update_order_by_map(p: P) -> [P; 7] {
+    let mut set: JavaMap<()> = JavaMap::new();
+    set.insert(p, ());
+    for d in Dir::ALL {
+        set.insert(rel(p, d), ());
+    }
+    let mut order = [p; 7];
+    for (slot, e) in order.iter_mut().zip(set.iter()) {
+        *slot = e.0;
+    }
+    order
+}
+
+/// The same order without the table: seven entries never make the 16-bucket table grow (that
+/// takes more than 12 entries, or 9 in one bucket), so the walk is the insertion order stably
+/// sorted by bucket, and nothing is allocated.
+pub(super) fn wire_update_order(p: P) -> [P; 7] {
+    let mut order = [p; 7];
+    for (slot, d) in order[1..].iter_mut().zip(Dir::ALL) {
+        *slot = rel(p, d);
+    }
+    order.sort_by_key(|&q| JavaMap::<()>::spread(q) & 15);
+    order
+}
+
 impl Server {
     // --- Sources and reads (§ 3.1). ---
 
@@ -160,13 +188,12 @@ impl Server {
             let ns = self.view().set_int(state, PropKey::Power, target);
             self.set_block(p, ns, flag::CLIENTS);
         }
-        let mut set: JavaMap<()> = JavaMap::new();
-        set.insert(p, ());
-        for d in Dir::ALL {
-            set.insert(rel(p, d), ());
-        }
+        let order = if rc_data::opt_switch!("RUSTCRAFT_OPT_WIRE_UPDATE_ORDER") {
+            wire_update_order(p)
+        } else {
+            wire_update_order_by_map(p)
+        };
         let wire = self.bs.t.id.wire;
-        let order: Vec<P> = set.iter().map(|e| e.0).collect();
         for q in order {
             self.update_neighbors_at(q, wire);
         }
