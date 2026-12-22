@@ -19,8 +19,10 @@ pub trait RegistryIds {
     fn name(&self, registry: &str, id: i32) -> Option<&str>;
 }
 
-/// Stacks nested in one another past which their contents are neither sent nor read.
-const MAX_NESTING: u32 = 8;
+/// Values nested in one another (stacks, exact components of a block test, hidden effects) past
+/// which they are neither sent nor read: as deep as our client reads, and a chain a hostile client
+/// must not make endless.
+const MAX_NESTING: u32 = 16;
 
 fn short(id: &str) -> &str {
     id.strip_prefix("minecraft:").unwrap_or(id)
@@ -282,8 +284,11 @@ impl Writer<'_> {
             Shape::ExactComponents => {
                 let Nbt::Compound(f) = v else { return None };
                 self.int(f.len() as i32);
+                if self.nesting >= MAX_NESTING {
+                    return None;
+                }
                 for (k, v) in f {
-                    let bytes = encode_nested(k, v, self.ids, self.nesting)?;
+                    let bytes = encode_nested(k, v, self.ids, self.nesting + 1)?;
                     let id = self.ids.id(COMPONENT, k)?;
                     self.int(id);
                     self.w.extend_from_slice(&bytes);
@@ -595,16 +600,16 @@ impl ValueReader<'_, '_> {
                 }
             }
             Shape::ObjectText => Nbt::String(tag_text(&self.compound()?)),
-            Shape::ExactComponents => {
-                let n = self.count(usize::MAX)?;
+            Shape::ExactComponents => self.nested(|r| {
+                let n = r.count(usize::MAX)?;
                 let mut out: Fields = Vec::new();
                 for _ in 0..n {
-                    let name = self.entry_name(COMPONENT)?;
-                    let v = self.value(sent_shape_of(&name)?)?;
+                    let name = r.entry_name(COMPONENT)?;
+                    let v = r.value(sent_shape_of(&name)?)?;
                     out.push((name, v));
                 }
-                Nbt::Compound(out)
-            }
+                Some(Nbt::Compound(out))
+            })?,
             Shape::Predicates => {
                 let n = self.count(64)?;
                 let mut out: Fields = Vec::new();
@@ -631,26 +636,23 @@ impl ValueReader<'_, '_> {
         Some(Nbt::Compound(out))
     }
 
-    /// Effects hidden under one another: a chain a hostile client must not make endless.
-    fn hidden_effect(&mut self) -> Option<Nbt> {
-        const MAX_HIDDEN: u32 = 16;
-        if self.nesting >= MAX_HIDDEN {
-            return None;
-        }
-        self.nesting += 1;
-        let v = self.record(EFFECT_DETAILS, Vec::new());
-        self.nesting -= 1;
-        v
-    }
-
-    fn template(&mut self) -> Option<Nbt> {
+    /// One level deeper, refused past [`MAX_NESTING`].
+    fn nested(&mut self, read: impl FnOnce(&mut Self) -> Option<Nbt>) -> Option<Nbt> {
         if self.nesting >= MAX_NESTING {
             return None;
         }
         self.nesting += 1;
-        let v = self.template_fields();
+        let v = read(self);
         self.nesting -= 1;
         v
+    }
+
+    fn hidden_effect(&mut self) -> Option<Nbt> {
+        self.nested(|r| r.record(EFFECT_DETAILS, Vec::new()))
+    }
+
+    fn template(&mut self) -> Option<Nbt> {
+        self.nested(Self::template_fields)
     }
 
     fn template_fields(&mut self) -> Option<Nbt> {
