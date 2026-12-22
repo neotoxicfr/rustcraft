@@ -430,6 +430,7 @@ Sound: `ui.toast.challenge_complete`. Key: `key.advancements` (L).
   - `brewed_potion`: fired only when the item taken carries `potion_contents` (an empty bottle taken back gives nothing); `potion` is the partial component predicate (`potions`, `effects`).
   - Entity conditions (`player`, `cause`, `lightning`, `bystander`…): any loot condition, or the identifier of a predicate of the packs.
   - The criteria met by one event are chosen first, then awarded one by one. A reward function that reloads the packs in between: the rest is awarded by advancement identifier and criterion name, with the rewards and the announcement of the advancement as it was when it was hit; one the reload removed still gives its rewards, its progress starting empty (Rustcraft does not write that progress in the file, the game does until its next load).
+  - Return from the Nether: `changed_dimension` first, its rewards included, then `nether_travel` measured from the player's position at that moment.
 - Rewards on completion: experience, loot tables given to the player, unlocked recipes, executed function (level 2). Chat message `chat.type.advancement.<task|goal|challenge>` if `announce_to_chat` and the `show_advancement_messages` rule; toast only if `show_toast`.
 - Save `players/advancements/<uuid>.json`: object `{"<id>": {"criteria": {"<name>": "yyyy-MM-dd HH:mm:ss +zzzz"}, "done": bool}, …, "DataVersion": N}` sorted by id, without the advancements that have no obtained criterion.
 

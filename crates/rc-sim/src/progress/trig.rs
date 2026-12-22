@@ -573,7 +573,8 @@ impl Server {
     }
 
     /// `changed_dimension` then `nether_travel` (return from the Nether to the surface, start =
-    /// Nether entry saved with the player; the caller then clears it).
+    /// Nether entry saved with the player; the caller then clears it). Start and position are read
+    /// after the rewards of `changed_dimension`, as in the game: one may have moved the player.
     pub(crate) fn trig_changed_dimension(&mut self, from: &str, to: &str) {
         if self.trig_active("minecraft:changed_dimension") {
             self.trigger("minecraft:changed_dimension", &|_, c| {
