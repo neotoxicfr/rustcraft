@@ -87,8 +87,9 @@ fn surface_volume(t: &TerrainGenerator, chunk: &ProtoTerrain) -> (Volume, Volume
 }
 
 /// Milliseconds per chunk of the surface step phases on 1 thread: vein pre-filling (compile
-/// without the chunk biomes), compile with the row classes, whole surface step; the column walk
-/// is the whole step minus the compile.
+/// without the chunk biomes), compile with the row classes, whole surface step. The first two are
+/// standalone runs (fresh state, no vein bound): they are NOT a split of the third, which compiles
+/// with its own bound over a reused state, so no "walk" is derived from them.
 fn surface_phases(t: &TerrainGenerator, cache: &BiomeCache, filled: &[ProtoTerrain]) -> [f64; 3] {
     let mut out = [0.0; 3];
     let mut copies = filled.to_vec();
@@ -144,9 +145,9 @@ fn top_material_cost(t: &TerrainGenerator, cache: &BiomeCache, g: &[(i32, i32)],
         };
         let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
         let s = Instant::now();
-        for &[x, y, z] in &calls {
+        for &([x, y, z], under_fluid) in &calls {
             let (lx, lz) = (x - chunk.min_x(), z - chunk.min_z());
-            std::hint::black_box(t.material.top_material(&chunk, &mut env, lx, y, lz, false));
+            std::hint::black_box(t.material.top_material(&chunk, &mut env, lx, y, lz, under_fluid));
         }
         seconds += s.elapsed().as_secs_f64();
         n += calls.len();
@@ -181,26 +182,30 @@ fn highest_solid(t: &TerrainGenerator, c: &ProtoTerrain) -> i32 {
 }
 
 /// Milliseconds per chunk of the vein pre-filling alone, rows restricted to the live ones, with
-/// and without the bound at the highest solid (5 repetitions, 1 thread).
-fn vein_prefill_cost(t: &TerrainGenerator, filled: &[ProtoTerrain]) -> (f64, f64) {
+/// and without the bound at the highest solid (5 repetitions, 1 thread); the bound and the volumes
+/// are computed once per chunk before the timers. Also the cost of computing the bound, per chunk.
+fn vein_prefill_cost(t: &TerrainGenerator, filled: &[ProtoTerrain]) -> (f64, f64, f64) {
     let yrange = MatOpts { vein_yrange: true, vein_lazyrich: true, vein_shared: true, ..MatOpts::OLD };
     let bounded = MatOpts { vein_top_bound: true, ..yrange };
+    let s = Instant::now();
+    let tops: Vec<i32> = filled.iter().map(|c| highest_solid(t, c)).collect();
+    let bound_ms = s.elapsed().as_secs_f64() * 1e3 / filled.len() as f64;
+    let volumes: Vec<Volume> = filled.iter().map(|c| surface_volume(t, c).1).collect();
     let mut out = [0.0; 2];
     for (k, o) in [yrange, bounded].into_iter().enumerate() {
         let s = Instant::now();
         for _ in 0..5 {
-            for c in filled {
+            for (&narrowed, &top) in volumes.iter().zip(&tops) {
                 let mut ctx = Ctx::cached();
                 let mut view =
                     BiomeView::Source { src: &t.source, zoom_seed: t.zoom_seed, searcher: Searcher::default() };
                 let mut env = Env { g: &t.g, ctx: &mut ctx, biomes: &mut view };
-                let (_, narrowed) = surface_volume(t, c);
-                std::hint::black_box(t.material.prefill_with(&mut env, narrowed, o, Some(highest_solid(t, c))));
+                std::hint::black_box(t.material.prefill_with(&mut env, narrowed, o, Some(top)));
             }
         }
         out[k] = s.elapsed().as_secs_f64() * 1e3 / (5 * filled.len()) as f64;
     }
-    (out[0], out[1])
+    (out[0], out[1], bound_ms)
 }
 
 /// The new paths of the first material work, without the band kernels and what came with them.
@@ -259,15 +264,14 @@ fn surface_phases_bench() {
             for (label, f) in &sets {
                 let [prefill, compile, step] = surface_phases(&t, &cache, f);
                 eprintln!(
-                    "pass {pass} {label:>8} {name:>14}: veins {prefill:.3}, walk {:.3}, step {step:.3} ms / chunk",
-                    step - compile
+                    "pass {pass} {label:>8} {name:>14}: standalone veins {prefill:.3}, standalone compile {compile:.3}, step {step:.3} ms / chunk"
                 );
             }
         }
         for (label, f) in &sets[..3] {
-            let (unbounded, bounded) = vein_prefill_cost(&t, f);
+            let (unbounded, bounded, bound) = vein_prefill_cost(&t, f);
             eprintln!(
-                "pass {pass} {label:>8} veins alone: {unbounded:.3} ms / chunk, bounded at the highest solid {bounded:.3}"
+                "pass {pass} {label:>8} veins alone: {unbounded:.3} ms / chunk, bounded at the highest solid {bounded:.3} (+ {bound:.3} to find the bound)"
             );
         }
         for (name, o, from_chunks) in [

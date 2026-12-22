@@ -143,6 +143,15 @@ fn diff(a: &ProtoTerrain, b: &ProtoTerrain) -> Option<String> {
     if let Some(i) = a.blocks.iter().zip(&b.blocks).position(|(x, y)| x != y) {
         return Some(format!("block {i}: {} ≠ {}", a.blocks[i], b.blocks[i]));
     }
+    // The counts decide `highest_filled_section`: a variant with the right blocks but a stale count
+    // would cut the surface volume (and the veins) short.
+    if a.section_counts != b.section_counts {
+        let i = a.section_counts.iter().zip(&b.section_counts).position(|(x, y)| x != y);
+        return Some(match i {
+            Some(i) => format!("section {i} count: {} ≠ {}", a.section_counts[i], b.section_counts[i]),
+            None => format!("section counts ({} against {})", a.section_counts.len(), b.section_counts.len()),
+        });
+    }
     if a.world_surface_wg != b.world_surface_wg {
         return Some("surface map".into());
     }
@@ -235,6 +244,22 @@ fn sabotage_is_seen() {
     let Some(pack) = common::data_pack() else { return };
     let (failures, _) = check_chunks(&pack, true);
     assert!(!failures.is_empty(), "sabotage not seen");
+    // Only the altered block is to be reported, and at its own index: an unrelated difference
+    // (a map, a mark) must not pass for the detection.
+    for f in &failures {
+        assert!(f.contains("surface : block 300:"), "unexpected difference reported: {f}");
+    }
+}
+
+/// Right blocks and maps but a stale section count: the comparison must name the section.
+#[test]
+fn diff_sees_section_counts() {
+    let a = ProtoTerrain::new(0, 0, -64, 384);
+    let mut b = a.clone();
+    assert_eq!(diff(&a, &b), None);
+    b.section_counts[5] += 1;
+    let d = diff(&a, &b).expect("count difference not seen");
+    assert!(d.starts_with("section 5 count:"), "{d}");
 }
 
 /// The overworld veins do have a proven threshold (otherwise the tracks are useless), and
@@ -1008,7 +1033,7 @@ fn cave_top_biomes_from_chunks() {
                     let mut ctx = Ctx::cached();
                     // Real calls in their order, one last leaf per chunk like the caves step.
                     let (mut old_view, mut chunk_view) = (source(), view_of_chunks());
-                    for &[x, y, z] in &calls {
+                    for &([x, y, z], _) in &calls {
                         let (expected, got) = (old_view.get(&t.g, x, y, z), chunk_view.get(&t.g, x, y, z));
                         if got != expected {
                             if tied_at(&mut ctx, zoom_cached(t.zoom_seed, x, y, z)) {

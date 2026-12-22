@@ -1,5 +1,5 @@
-//! Small numeric extracts taken by the probe (seed 0): only need the game jar,
-//! not the reference files.
+//! Small numeric extracts taken by the probe (seed 0): only need the game jar (and, for the
+//! biomes, the biome parameter report), not the reference files.
 
 mod common;
 
@@ -23,7 +23,19 @@ fn seed_zero_extract() {
     {
         assert_eq!(d[i].to_bits(), bits, "density [{i}]");
     }
+}
 
+/// The biome check needs the official biome parameter report (the jar alone does not carry it):
+/// skipped without it, a failure under `RUSTCRAFT_OPT_REQUIRE=1`, and the noise and density
+/// checks above do not depend on it.
+#[test]
+fn seed_zero_biomes_extract() {
+    let Some(pack) = common::data_pack() else { return };
+    let report = pack.json("biome_parameters", "minecraft:overworld").ok();
+    if rc_testdata::need(report, "biome parameter report (biome_parameters/minecraft:overworld)").is_none() {
+        return;
+    }
+    let g = Generator::new(&pack, "overworld", 0).unwrap();
     let (src, _) = BiomeSource::from_preset(&pack, "normal", "overworld").unwrap();
     let names = src.names();
     let cb = src.chunk(&g, 0, 0, &mut Searcher::default());
