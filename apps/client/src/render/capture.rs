@@ -6,12 +6,13 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use super::Renderer;
 use crate::present_watch::Stage;
 
-/// Maximum wait for the readback of a capture.
-const READBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+/// Maximum wait for the readback of a capture, in the game (the tests wait without a limit).
+const READBACK_TIMEOUT: Option<Duration> = Some(Duration::from_secs(5));
 
 /// What the next frame is captured for.
 pub(super) enum CaptureTo {
@@ -58,20 +59,31 @@ impl FrameCopy {
         FrameCopy { buffer, row, width, height, bgra }
     }
 
+    /// Records one copy for each capture asked for since the last frame: like in the game, two F2
+    /// presses before the same frame give two files.
+    fn record_all(
+        asked: &mut Vec<CaptureTo>,
+        device: &wgpu::Device,
+        enc: &mut wgpu::CommandEncoder,
+        frame: &wgpu::Texture,
+    ) -> Vec<(CaptureTo, FrameCopy)> {
+        asked.drain(..).map(|to| (to, FrameCopy::record(device, enc, frame))).collect()
+    }
+
     /// The pixels, once the buffer is mapped; the buffer is given back.
     fn into_pixels(self) -> Result<Vec<u8>, String> {
         self.buffer.slice(..).get_mapped_range().map(|view| view.to_vec()).map_err(|e| e.to_string())
     }
 }
 
-/// Waits (bounded) until the GPU has finished the copies submitted so far and their buffers are
-/// mapped; `false` if it did not (a GPU that does not finish must not freeze the loop).
-fn wait_for_copies(device: &wgpu::Device) -> bool {
+/// Waits, `limit` at most, until the GPU has finished the copies submitted so far and their buffers
+/// are mapped; `false` if it did not (a GPU that does not finish must not freeze the loop).
+fn wait_for_copies(device: &wgpu::Device, limit: Option<Duration>) -> bool {
     let waited = crate::present_watch::during(Stage::Readback, || {
-        device.poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(READBACK_TIMEOUT) })
+        device.poll(wgpu::PollType::Wait { submission_index: None, timeout: limit })
     });
     if let Err(e) = &waited {
-        let secs = READBACK_TIMEOUT.as_secs();
+        let secs = limit.unwrap_or_default().as_secs();
         eprintln!("presentation blocked: capture abandoned, the GPU did not finish in {secs} s ({e})");
     }
     waited.is_ok()
@@ -92,6 +104,22 @@ struct InFlight {
 }
 
 impl ScreenshotsInFlight {
+    /// Takes the submitted `copy` of a screenshot: left to a later frame with `no_wait`
+    /// (`RUSTCRAFT_OPT_SCREENSHOT_NO_WAIT`), otherwise this frame waits for the GPU, `limit` at most.
+    fn deliver(
+        &mut self,
+        folder: PathBuf,
+        copy: FrameCopy,
+        device: &wgpu::Device,
+        no_wait: bool,
+        limit: Option<Duration>,
+    ) {
+        self.push(folder, copy);
+        if !no_wait {
+            self.finish(device, limit);
+        }
+    }
+
     /// Asks for the pixels of `copy`, whose commands are submitted, without waiting for them.
     fn push(&mut self, folder: PathBuf, copy: FrameCopy) {
         let settled = Arc::new(AtomicBool::new(false));
@@ -114,12 +142,12 @@ impl ScreenshotsInFlight {
         }
     }
 
-    /// Waits for the GPU and hands every screenshot to its writer thread.
-    fn finish(&mut self, device: &wgpu::Device) {
+    /// Waits for the GPU, `limit` at most, and hands every screenshot to its writer thread.
+    fn finish(&mut self, device: &wgpu::Device, limit: Option<Duration>) {
         if self.0.is_empty() {
             return;
         }
-        if wait_for_copies(device) {
+        if wait_for_copies(device, limit) {
             self.collect(device);
         } else {
             self.0.clear();
@@ -188,7 +216,7 @@ impl Renderer {
 
     fn capture_next_frame(&mut self, to: CaptureTo) {
         if self.can_capture {
-            self.capture = Some(to);
+            self.capture.push(to);
         } else {
             eprintln!("capture impossible: the surface does not allow the copy");
         }
@@ -197,17 +225,17 @@ impl Renderer {
     /// A requested capture not yet copied: the frames since the request were not drawn (surface
     /// lost, outdated or timed out).
     pub fn capture_pending(&self) -> bool {
-        self.capture.is_some()
+        !self.capture.is_empty()
     }
 
-    /// Records the copy of the frame into a readback buffer if a capture was requested;
-    /// `deliver_capture` takes it once the frame is submitted.
+    /// Records a copy of the frame into a readback buffer for each requested capture;
+    /// `deliver_capture` takes them once the frame is submitted.
     pub(super) fn encode_capture_copy(
         &mut self,
         enc: &mut wgpu::CommandEncoder,
         frame_texture: &wgpu::Texture,
-    ) -> Option<(CaptureTo, FrameCopy)> {
-        self.capture.take().map(|to| (to, FrameCopy::record(&self.device, enc, frame_texture)))
+    ) -> Vec<(CaptureTo, FrameCopy)> {
+        FrameCopy::record_all(&mut self.capture, &self.device, enc, frame_texture)
     }
 
     /// Takes the world image of the next frame (before the interface) as the singleplayer world's
@@ -280,12 +308,10 @@ impl Renderer {
     /// (`RUSTCRAFT_OPT_SCREENSHOT_NO_WAIT`, `=0`: this frame waits for the GPU).
     pub(super) fn deliver_capture(&mut self, to: CaptureTo, copy: FrameCopy) {
         match to {
-            CaptureTo::File(path) => self.write_capture_file(path, copy),
+            CaptureTo::File(path) => write_capture_file(&self.device, path, copy, READBACK_TIMEOUT),
             CaptureTo::Screenshot(folder) => {
-                self.screenshots.push(folder, copy);
-                if !rc_data::opt_switch!("RUSTCRAFT_OPT_SCREENSHOT_NO_WAIT") {
-                    self.finish_screenshots();
-                }
+                let no_wait = rc_data::opt_switch!("RUSTCRAFT_OPT_SCREENSHOT_NO_WAIT");
+                self.screenshots.deliver(folder, copy, &self.device, no_wait, READBACK_TIMEOUT);
             }
         }
     }
@@ -293,26 +319,28 @@ impl Renderer {
     /// Waits for the screenshots still in flight and starts writing them: the device is about to go
     /// (resource reload, closing).
     pub fn finish_screenshots(&mut self) {
-        self.screenshots.finish(&self.device);
+        self.screenshots.finish(&self.device, READBACK_TIMEOUT);
     }
+}
 
-    /// Waits for the copy and writes the file: PNG by its extension, BMP otherwise.
-    fn write_capture_file(&self, path: PathBuf, copy: FrameCopy) {
-        copy.buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        if !wait_for_copies(&self.device) {
-            return;
-        }
-        let (row, w, h, bgra) = (copy.row as usize, copy.width, copy.height, copy.bgra);
-        if path.extension().is_some_and(|e| e == "png") {
-            crate::screenshot::save(path, move || copy.into_pixels(), row, w, h, bgra);
-            return;
-        }
-        let written =
-            copy.into_pixels().and_then(|data| write_bmp(&path, &data, row, w, h, bgra).map_err(|e| e.to_string()));
-        match written {
-            Ok(()) => eprintln!("capture: {}", path.display()),
-            Err(e) => eprintln!("capture {}: {e}", path.display()),
-        }
+/// Waits for the copy, `limit` at most, and writes the whole file before returning (the client may
+/// quit right after): PNG by its extension, BMP otherwise.
+fn write_capture_file(device: &wgpu::Device, path: PathBuf, copy: FrameCopy, limit: Option<Duration>) {
+    copy.buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    if !wait_for_copies(device, limit) {
+        return;
+    }
+    let (row, w, h, bgra) = (copy.row as usize, copy.width, copy.height, copy.bgra);
+    if path.extension().is_some_and(|e| e == "png") {
+        // The writer reports its own errors; only its end matters here.
+        let _ = crate::screenshot::save(path, move || copy.into_pixels(), row, w, h, bgra).join();
+        return;
+    }
+    let written =
+        copy.into_pixels().and_then(|data| write_bmp(&path, &data, row, w, h, bgra).map_err(|e| e.to_string()));
+    match written {
+        Ok(()) => eprintln!("capture: {}", path.display()),
+        Err(e) => eprintln!("capture {}: {e}", path.display()),
     }
 }
 

@@ -1,7 +1,8 @@
 //! Display delays of the terrain, read by the perf log (`RUSTCRAFT_PERFLOG`): how long a changed block
 //! waits for the mesh that shows it ([`ChangeDelays`]), and how old the visible set of the frame is
 //! ([`VisibleSetAge`]). Both leave their work at the end of the shared pool's queue, behind the terrain
-//! generation: these readings tell whether that shows. Nothing is kept while the perf log is off.
+//! generation: these readings tell whether that shows. While the perf log is off,
+//! only the key of the last walk is kept.
 
 use std::time::{Duration, Instant};
 

@@ -518,7 +518,7 @@ impl Renderer {
             // Watched as a GPU wait: the poll also frees the finished work's resources, a spike suspect.
             let _ = crate::present_watch::during(Stage::GpuWait, || self.device.poll(wgpu::PollType::Poll));
         }
-        if let Some((to, copy)) = readback {
+        for (to, copy) in readback {
             self.deliver_capture(to, copy);
         }
         self.window.pre_present_notify();
