@@ -1,0 +1,8 @@
+{
+    DataVersion: 1139,
+    data: {
+        Objectives: [{Name: "a", CriteriaName: "stat.mineBlock.minecraft.grass", DisplayName: "Dug", RenderType: "integer"}, {Name: "p", CriteriaName: "health", DisplayName: "§cLife"}],
+        Teams: [{Name: "t", DisplayName: "Team", MemberNamePrefix: "§c", MemberNameSuffix: "", Players: ["Someone"], TeamColor: "red"}],
+        PlayerScores: [{Name: "Someone", Objective: "a", Score: 3, Locked: 0b}], DisplaySlots: {slot_0: "a"}
+    }
+}

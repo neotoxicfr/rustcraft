@@ -1,0 +1,14 @@
+{
+    DataVersion: 1465,
+    stats: {
+        "minecraft:mined": {"minecraft:purple_shulker_box": 1, "minecraft:kelp_top": 2, "kelp": 3, "minecraft:melon_block": 4, "minecraft:oak_bark": 5.7d, "minecraft:tube_coral_fan": 6, "minecraft:Bad": 7},
+        "minecraft:crafted": {"minecraft:purple_shulker_box": 1, "minecraft:tube_coral_fan": 2},
+        "minecraft:used": {"minecraft:kelp_top": 1, "minecraft:kelp": 2, "minecraft:melon": 3},
+        "minecraft:broken": {"minecraft:oak_bark": 1}, "minecraft:picked_up": {"minecraft:clownfish": 1}, "minecraft:dropped": {"minecraft:speckled_melon": 1, "minecraft:cod_mob_spawn_egg": 2},
+        "minecraft:killed": {"minecraft:puffer_fish": 1, "minecraft:cod_mob": 2, "minecraft:snowman": 3, "minecraft:bred_cow": 4, "minecraft:cow": 5},
+        "minecraft:killed_by": {"minecraft:salmon_mob": 1, "minecraft:evocation_illager": 2, "minecraft:cow": 5, "minecraft:bred_cow": 4},
+        "minecraft:custom": {"minecraft:swim_one_cm": 4, "dive_one_cm": 6, "minecraft:jump": 1},
+        "minecraft:other": {"minecraft:portal": 1}
+    },
+    other: 5
+}

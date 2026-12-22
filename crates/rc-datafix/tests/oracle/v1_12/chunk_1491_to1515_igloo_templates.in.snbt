@@ -1,0 +1,8 @@
+{
+    DataVersion: 1491,
+    Level: {Structures: {Starts: {
+        Igloo: {id: "Igloo", Children: [{id: "Iglu", Template: "minecraft:igloo/igloo_bottom"}, {id: "Iglu", Template: "minecraft:igloo/igloo_middle"}, {id: "Iglu", Template: "minecraft:igloo/igloo_top"}, {id: "Iglu", Template: "igloo/igloo_top"}]},
+        Temple: {id: "Temple", Children: [{id: "Iglu", Template: "minecraft:igloo/igloo_top"}]},
+        Bad: 5
+    }}}
+}
