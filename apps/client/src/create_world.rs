@@ -223,6 +223,43 @@ fn cycle_preset(p: usize, d: i32, alt: bool) -> usize {
     (p as i32 + d).rem_euclid(n as i32) as usize
 }
 
+/// Generator of a re-created overworld.
+enum RecreatedGenerator<'a> {
+    Noise,
+    /// With its settings.
+    Flat(&'a Nbt),
+    Debug,
+}
+
+/// Overworld generator among the dimensions of a world to re-create. Like the game, the dimensions
+/// are read all or nothing: one without its type, or whose generator is unknown or lacks its
+/// settings, refuses the whole re-creation, as does a missing overworld. (The names the settings
+/// refer to are not checked against the packs.)
+fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_>, String> {
+    let Some(Nbt::Compound(dimensions)) = dimensions else { return Err("world_gen_settings without dimensions".into()) };
+    let mut overworld = None;
+    for (name, dimension) in dimensions {
+        let missing = |key: &str| format!("dimension {name} without {key}");
+        dimension.get("type").ok_or_else(|| missing("type"))?;
+        let generator = dimension.get("generator").ok_or_else(|| missing("generator"))?;
+        let settings = generator.get("settings").ok_or_else(|| missing("generator settings"));
+        let read = match generator.get("type").and_then(Nbt::as_str) {
+            Some("minecraft:noise") => {
+                settings?;
+                generator.get("biome_source").ok_or_else(|| missing("biome source"))?;
+                RecreatedGenerator::Noise
+            }
+            Some("minecraft:flat") => RecreatedGenerator::Flat(settings?),
+            Some("minecraft:debug") => RecreatedGenerator::Debug,
+            other => return Err(format!("dimension {name}: unknown generator {other:?}")),
+        };
+        if name == "minecraft:overworld" {
+            overworld = Some(read);
+        }
+    }
+    overworld.ok_or_else(|| "world_gen_settings without overworld".into())
+}
+
 /// Default flat world settings (preset `minecraft:flat`).
 fn default_flat() -> Nbt {
     let layer =
@@ -451,8 +488,8 @@ pub struct CreateWorld {
     /// Commands chosen (otherwise: depending on the mode, enabled in creative).
     commands: Option<bool>,
     seed: String,
-    /// World type (index into `PRESETS`); `None`: settings taken from a world ("Customized").
-    preset: Option<usize>,
+    /// World type (index into `PRESETS`).
+    preset: usize,
     flat: Nbt,
     biome: String,
     structures: bool,
@@ -462,8 +499,6 @@ pub struct CreateWorld {
     /// Folder of the data packs offered besides the game's (`file/…`).
     pack_folder: PackFolder,
     recreated: bool,
-    /// Re-creation: type and settings taken as they are.
-    kept: Option<(Preset, Option<Nbt>)>,
     /// Target folder (free name in `saves`).
     target: String,
     /// Origin of the tab grid layers (for the labels).
@@ -503,7 +538,7 @@ impl CreateWorld {
             difficulty: 2,
             commands: None,
             seed: String::new(),
-            preset: Some(0),
+            preset: 0,
             flat: default_flat(),
             biome: "minecraft:plains".into(),
             structures: true,
@@ -512,7 +547,6 @@ impl CreateWorld {
             packs: vec!["vanilla".into()],
             pack_folder: PackFolder::default(),
             recreated: false,
-            kept: None,
             target: String::new(),
             origin: (0, 0),
         }
@@ -530,7 +564,8 @@ impl CreateWorld {
         }
     }
 
-    /// "Re-Create": settings, rules, seed and generator taken from the world.
+    /// "Re-Create": settings, rules, seed and generator taken from the world. An error (the list
+    /// shows its alert) when the generation settings cannot be read, like the game.
     pub fn recreate(data: Arc<VersionData>, dir: &Path) -> Result<CreateWorld, String> {
         let level = rc_sim::level::Level::read(dir).map_err(|e| e.to_string())?;
         let mut c = CreateWorld::base(data);
@@ -548,13 +583,10 @@ impl CreateWorld {
         let wgs = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("world_gen_settings.dat"))
             .map_err(|e| e.to_string())?;
         let d = wgs.get("data").ok_or("world_gen_settings without data")?;
-        if let Some(seed) = rc_sim::nbtio::int(d, "seed") {
-            c.seed = seed.to_string();
-        }
+        c.seed = rc_sim::nbtio::int(d, "seed").ok_or("world_gen_settings without seed")?.to_string();
         c.structures = rc_sim::nbtio::int(d, "generate_structures") != Some(0);
         c.bonus = rc_sim::nbtio::int(d, "bonus_chest") == Some(1);
-        let generator = d.get("dimensions").and_then(|x| x.get("minecraft:overworld")).and_then(|o| o.get("generator"));
-        c.set_recreated_type(generator);
+        c.set_recreated_type(overworld_generator(d.get("dimensions"))?);
         if let Ok(rules) = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("game_rules.dat"))
             && let Some(Nbt::Compound(m)) = rules.get("data")
         {
@@ -607,29 +639,21 @@ impl CreateWorld {
     /// kept), debug → debug, noise → "Default". Quirk reproduced: since the "Default" type
     /// has no editor, the game reapplies it and resets the generator to new;
     /// an amplified, large-biomes or single-biome world is therefore re-created as a normal world.
-    /// Other generator: "Customized" (inactive), taken as it is.
-    fn set_recreated_type(&mut self, generator: Option<&Nbt>) {
-        self.kept = None;
-        match generator.and_then(|g| g.get("type")).and_then(Nbt::as_str) {
-            Some("minecraft:flat") => {
-                self.preset = Some(1);
-                if let Some(s) = generator.and_then(|g| g.get("settings")) {
-                    self.flat = s.clone();
-                }
+    fn set_recreated_type(&mut self, generator: RecreatedGenerator) {
+        self.preset = match generator {
+            RecreatedGenerator::Flat(settings) => {
+                self.flat = settings.clone();
+                1
             }
-            Some("minecraft:debug") => self.preset = Some(DEBUG_PRESET),
-            Some("minecraft:noise") | None => self.preset = Some(0),
-            Some(_) => {
-                self.preset = None;
-                self.kept = Some((Preset::Normal, None));
-            }
-        }
+            RecreatedGenerator::Debug => DEBUG_PRESET,
+            RecreatedGenerator::Noise => 0,
+        };
     }
 
     /// Chosen type: like the game, its settings restart from those of the type (flat layers and default
     /// single biome); a customised setting is lost when cycling through the types.
     fn set_preset(&mut self, p: usize) {
-        self.preset = Some(p);
+        self.preset = p;
         self.flat = default_flat();
         self.biome = "minecraft:plains".into();
     }
@@ -650,7 +674,7 @@ impl CreateWorld {
 
     /// Debug world: spectator mode forced (neither hardcore nor creative).
     fn debug(&self) -> bool {
-        self.preset == Some(DEBUG_PRESET)
+        self.preset == DEBUG_PRESET
     }
 
     fn hardcore(&self) -> bool {
@@ -694,14 +718,11 @@ impl CreateWorld {
     }
 
     fn preset_key(&self) -> String {
-        match self.preset {
-            Some(i) => format!("generator.minecraft.{}", PRESETS[i]),
-            None => "generator.custom".into(),
-        }
+        format!("generator.minecraft.{}", PRESETS[self.preset])
     }
 
     fn customizable(&self) -> bool {
-        matches!(self.preset, Some(1 | 4))
+        matches!(self.preset, 1 | 4)
     }
 
     /// Components of the open tab, then "Create" and "Cancel".
@@ -786,10 +807,9 @@ impl CreateWorld {
                     20,
                     chars(&gv(gui, "selectWorld.mapType", &t(gui, &self.preset_key()))),
                 );
-                if self.preset == Some(3) {
+                if self.preset == 3 {
                     ty.set_tooltip(gui, &t(gui, "generator.minecraft.amplified.info"));
                 }
-                ty.active = self.preset.is_some();
                 v.push(ty);
                 let mut cu = Widget::button(CUSTOMIZE, x0 + 160, y0, 150, &t(gui, "selectWorld.customizeType"));
                 cu.active = self.customizable();
@@ -882,24 +902,16 @@ impl CreateWorld {
         let name = self.name.trim();
         let mut w = NewWorld::new(if name.is_empty() { &self.target } else { name });
         w.seed = rc_sim::newworld::seed_from_text(&self.seed);
-        match (&self.kept, self.preset) {
-            (Some((p, flat)), None) => {
-                w.preset = p.clone();
-                w.flat_settings = flat.clone();
-            }
-            (_, i) => {
-                w.preset = match i.unwrap_or(0) {
-                    1 => Preset::Flat,
-                    2 => Preset::LargeBiomes,
-                    3 => Preset::Amplified,
-                    4 => Preset::SingleBiome(self.biome.clone()),
-                    DEBUG_PRESET => Preset::Debug,
-                    _ => Preset::Normal,
-                };
-                if i == Some(1) {
-                    w.flat_settings = Some(self.flat.clone());
-                }
-            }
+        w.preset = match self.preset {
+            1 => Preset::Flat,
+            2 => Preset::LargeBiomes,
+            3 => Preset::Amplified,
+            4 => Preset::SingleBiome(self.biome.clone()),
+            DEBUG_PRESET => Preset::Debug,
+            _ => Preset::Normal,
+        };
+        if self.preset == 1 {
+            w.flat_settings = Some(self.flat.clone());
         }
         w.game_mode = if self.mode == Mode::Creative { 1 } else { 0 };
         w.hardcore = self.hardcore();
@@ -1024,11 +1036,9 @@ impl CreateWorld {
                     self.relayout();
                 }
                 Event::Cycle(TYPE, d) => {
-                    if let Some(p) = self.preset {
-                        let alt = ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed);
-                        self.set_preset(cycle_preset(p, d, alt));
-                        self.relayout();
-                    }
+                    let alt = ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed);
+                    self.set_preset(cycle_preset(self.preset, d, alt));
+                    self.relayout();
                 }
                 Event::Cycle(STRUCTURES, _) => {
                     self.structures = !self.structures;
@@ -1039,8 +1049,8 @@ impl CreateWorld {
                     self.relayout();
                 }
                 Event::Press(CUSTOMIZE) => match self.preset {
-                    Some(1) => self.sub.push(Sub::Flat(Box::new(FlatEdit::new(self.flat.clone())))),
-                    Some(4) => self.sub.push(Sub::Buffet(Box::new(Buffet::new(self.biome.clone())))),
+                    1 => self.sub.push(Sub::Flat(Box::new(FlatEdit::new(self.flat.clone())))),
+                    4 => self.sub.push(Sub::Buffet(Box::new(Buffet::new(self.biome.clone())))),
                     _ => {}
                 },
                 Event::Press(RULES) => {
@@ -2485,32 +2495,81 @@ mod tests {
     }
 
     /// Re-creation: every noise generator goes back to a fresh "Default" (quirk of the
-    /// game), flat keeps its layers; the old code kept "Customized" and the generator.
+    /// game), flat keeps its layers.
     #[test]
     fn recreated_type_follows_the_game() {
         let mut c = CreateWorld::base(Arc::new(VersionData::default()));
+        let recreate = |c: &mut CreateWorld, generator: Nbt| {
+            let overworld =
+                Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:overworld".into())), ("generator".into(), generator)]);
+            let dimensions = Nbt::Compound(vec![("minecraft:overworld".into(), overworld)]);
+            c.set_recreated_type(overworld_generator(Some(&dimensions)).unwrap());
+        };
         let fixed = Nbt::Compound(vec![
             ("type".into(), Nbt::String("minecraft:fixed".into())),
             ("biome".into(), Nbt::String("minecraft:desert".into())),
         ]);
         for g in [noise("minecraft:amplified", Nbt::Compound(vec![])), noise("minecraft:overworld", fixed)] {
-            c.set_recreated_type(Some(&g));
-            assert_eq!(c.preset, Some(0));
-            assert!(c.kept.is_none());
+            recreate(&mut c, g);
+            assert_eq!(c.preset, 0);
             assert_eq!(c.new_world().preset, Preset::Normal);
         }
         let mut flat = default_flat();
         set_layers(&mut flat, &[("minecraft:stone".into(), 5)]);
         let g = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:flat".into())), ("settings".into(), flat.clone())]);
-        c.set_recreated_type(Some(&g));
-        assert_eq!(c.preset, Some(1));
+        recreate(&mut c, g);
+        assert_eq!(c.preset, 1);
         assert_eq!(c.new_world().flat_settings, Some(flat));
         let g = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:debug".into()))]);
-        c.set_recreated_type(Some(&g));
-        assert_eq!(c.preset, Some(DEBUG_PRESET));
-        let g = Nbt::Compound(vec![("type".into(), Nbt::String("mod:other".into()))]);
-        c.set_recreated_type(Some(&g));
-        assert_eq!(c.preset, None, "unknown generator: 'Customized'");
+        recreate(&mut c, g);
+        assert_eq!(c.preset, DEBUG_PRESET);
+    }
+
+    /// Re-creation of a world whose generation settings the game cannot read: refused (the list
+    /// then shows its alert), instead of silently making a normal world with a "Customized" label.
+    #[test]
+    fn unreadable_generation_settings_refuse_the_recreation() {
+        let root = rc_testdata::scratch(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-recreate-refused"));
+        let s = |v: &str| Nbt::String(v.into());
+        let compound = |m: &[(&str, Nbt)]| Nbt::Compound(m.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect());
+        let write = |path: &Path, v: &Nbt| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(v))).unwrap();
+        };
+        let level = compound(&[("DataVersion", Nbt::Int(rc_datafix::CURRENT_VERSION)), ("LevelName", s("Old"))]);
+        write(&root.join("level.dat"), &compound(&[("Data", level)]));
+        let recreate = |settings: &[(&str, Nbt)]| {
+            let v = compound(&[("data", compound(settings))]);
+            write(&root.join("data").join("minecraft").join("world_gen_settings.dat"), &v);
+            CreateWorld::recreate(Arc::new(VersionData::default()), &root)
+        };
+        let dimension = |generator: &Nbt| compound(&[("type", s("minecraft:overworld")), ("generator", generator.clone())]);
+        let normal = noise("minecraft:overworld", Nbt::Compound(vec![]));
+        let other = compound(&[("type", s("mod:other"))]);
+        let seed = ("seed", Nbt::Long(42));
+        let with = |dims: &[(&str, Nbt)]| recreate(&[seed.clone(), ("dimensions", compound(dims))]);
+
+        let c = with(&[("minecraft:overworld", dimension(&normal))]).unwrap();
+        assert_eq!((c.name.as_str(), c.seed.as_str()), ("Old", "42"));
+        assert_eq!(c.new_world().preset, Preset::Normal);
+
+        let refused: [(&str, Vec<(&str, Nbt)>); 7] = [
+            ("unknown generator", vec![("minecraft:overworld", dimension(&other))]),
+            (
+                "unknown generator in another dimension",
+                vec![("minecraft:overworld", dimension(&normal)), ("mod:place", dimension(&other))],
+            ),
+            ("no overworld", vec![("minecraft:the_nether", dimension(&normal))]),
+            ("no generator", vec![("minecraft:overworld", compound(&[("type", s("minecraft:overworld"))]))]),
+            ("no dimension type", vec![("minecraft:overworld", compound(&[("generator", normal.clone())]))]),
+            ("flat without settings", vec![("minecraft:overworld", dimension(&compound(&[("type", s("minecraft:flat"))])))]),
+            ("noise without settings", vec![("minecraft:overworld", dimension(&compound(&[("type", s("minecraft:noise"))])))]),
+        ];
+        let accepted: Vec<&str> = refused.iter().filter(|(_, dims)| with(dims).is_ok()).map(|(case, _)| *case).collect();
+        assert!(accepted.is_empty(), "{accepted:?}");
+        assert!(recreate(&[seed.clone()]).is_err(), "no dimensions");
+        let dims = compound(&[("minecraft:overworld", dimension(&normal))]);
+        assert!(recreate(&[("dimensions", dims)]).is_err(), "no seed");
     }
 
     /// Changing type resets the flat layers and the single biome to their default.
@@ -2521,7 +2580,7 @@ mod tests {
         c.biome = "minecraft:desert".into();
         c.set_preset(cycle_preset(1, 1, false));
         c.set_preset(cycle_preset(2, -1, false));
-        assert_eq!(c.preset, Some(1));
+        assert_eq!(c.preset, 1);
         assert_eq!(c.flat, default_flat());
         assert_eq!(c.biome, "minecraft:plains");
     }
@@ -2755,7 +2814,7 @@ mod tests {
         c.mode = Mode::Hardcore;
         c.bonus = true;
         c.rules = vec![("minecraft:pvp".into(), "false".into())];
-        c.preset = Some(DEBUG_PRESET);
+        c.preset = DEBUG_PRESET;
         let w = c.new_world();
         assert_eq!(w.preset, Preset::Debug);
         assert_eq!((w.game_mode, w.hardcore, w.allow_commands), (3, false, true));
