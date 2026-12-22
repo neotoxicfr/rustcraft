@@ -224,14 +224,17 @@ fn a_guest_gaze_activates_and_freezes_a_creaking() {
     assert_eq!(mob(&t, c).bound_player(), Some(guest_id), "activated against the guest");
 }
 
-/// The guest hits a zombie: the zombie retaliates against the guest, not the host who stands
-/// as close. Fails on the code before (the hit recorded "the player", read back as the host when
-/// the zombie ticked); sabotage verified (failure): the binding on a hurt removed.
+/// The guest hits a zombie that has had its first ticks (a hit at its very first tick carries
+/// the stamp its retaliation objective starts from, and is ignored): the zombie leaves the
+/// nearer host and retaliates against the guest. Fails on the code before (the hit recorded "the
+/// player", read back as the host when the zombie ticked); sabotage verified (failure): the
+/// binding on a hurt removed.
 #[test]
 fn a_zombie_hit_by_a_guest_retaliates_against_the_guest() {
-    let (mut t, g) = host_and_guest("zombie-hit", feet([-2, FLOOR + 1, 0]), feet([2, FLOOR + 1, 0]));
+    let (mut t, g) = host_and_guest("zombie-hit", feet([-3, FLOOR + 1, 0]), feet([4, FLOOR + 1, 0]));
     let z = spawn(&mut t, Kind::Zombie, feet([0, FLOOR + 1, 0]));
     let _ = g;
+    let_mobs_live(&mut t);
     guest_hits(&mut t, z);
     let guest_id = guest(&t).player_id;
     assert_eq!(mob(&t, z).bound_player(), Some(guest_id), "the hit names the guest");
