@@ -1254,13 +1254,20 @@ impl Server {
             Sn::FoodTempt | Sn::FrogTempt => {
                 let tag = if s == Sn::FrogTempt { Some("minecraft:frog_food") } else { super::food_tag(m.kind) };
                 let range = m.attrs.tempt_range.value();
-                let held = [&self.slots[36 + self.held as usize], &self.slots[45]];
-                let holds = tag
-                    .is_some_and(|tag| held.iter().any(|st| st.as_ref().is_some_and(|st| self.item_tag(&st.id, tag))));
-                let ok = self.game_mode != 3
-                    && holds
-                    && !m.mount.passengers.contains(&self.player_passenger())
-                    && self.targeting_ok(m, Ent::Player, false, range, false, true);
+                // The nearest player of the world holding the food (main hand or off hand) and
+                // not riding the mob, like the game's search over all the players; on a game
+                // open to the local network, the mob deals with the one it picks from here on.
+                let tempts = |s: &mut Server, m: &mut Mob| {
+                    let held = [&s.slots[36 + s.held as usize], &s.slots[45]];
+                    let holds = tag
+                        .is_some_and(|tag| held.iter().any(|st| st.as_ref().is_some_and(|st| s.item_tag(&st.id, tag))));
+                    s.game_mode != 3
+                        && holds
+                        && !m.mount.passengers.contains(&s.player_passenger())
+                        && s.targeting_ok(m, Ent::Player, false, range, false, true)
+                };
+                let from = m.pos();
+                let ok = self.pick_nearest_player(m, from, tempts);
                 b.mem.tempting.set_opt(ok.then_some(Ent::Player));
             }
             Sn::Adult => {

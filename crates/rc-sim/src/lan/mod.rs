@@ -37,6 +37,8 @@ mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
 mod tests_creatures_see_guests; // mobs that target, sense and hurt the guests
 #[cfg(test)]
+mod tests_mobs_tempted_by_guests; // food in a guest's hands tempts a mob
+#[cfg(test)]
 mod tests_projectiles_reach_guests; // a guest's projectiles are its own; projectiles hit guests
 #[cfg(test)]
 mod tests_player_tracking;
