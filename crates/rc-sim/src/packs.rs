@@ -452,7 +452,7 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
                 b.into_iter().collect()
             }
             Loc::Jar(prefix) => layered(p, builtin.range(prefix.clone()..).take_while(|(k, _)| k.starts_with(prefix.as_str())).map(|(k, v)| (k[prefix.len()..].to_owned(), v.clone()))),
-            Loc::Dir(dir) => layered(p, dir_files(dir)),
+            Loc::Dir(dir) => layered(p, dir_files(dir, &p.overlays)),
             Loc::Zip(z) => layered(p, zip_files(z)),
         };
         // `filter` section: the files already placed by the packs below that it
@@ -578,10 +578,32 @@ fn put(out: &mut BTreeMap<String, Arc<[u8]>>, key: String, bytes: Arc<[u8]>) {
     out.insert(key, merged.into());
 }
 
-/// Files of a folder pack, paths relative to its root (`/` everywhere). Like the game's listing,
-/// links are not followed: only real folders are entered and only regular files are read. A
-/// Windows junction counts as a link here too (known difference, see `rc_data::symlinks`).
-fn dir_files(root: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
+/// Is `rel` (relative to a folder pack) a folder above those the game lists? The game lists each
+/// `[<overlay>/]data/<namespace>/<registry>` or `…/tags/<registry>`, a registry being one folder,
+/// or one under `worldgen`.
+fn above_listed(rel: &str, overlays: &[String]) -> bool {
+    let in_layer = |r: &str| {
+        let mut parts = r.split('/');
+        parts.next() == Some("data")
+            && (parts.next().is_none()
+                || matches!(
+                    (parts.next(), parts.next(), parts.next()),
+                    (None | Some("tags" | "worldgen"), None, None) | (Some("tags"), Some("worldgen"), None)
+                ))
+    };
+    in_layer(rel)
+        || overlays.iter().any(|o| match rel.strip_prefix(o.as_str()) {
+            Some(r) => r.is_empty() || r.strip_prefix('/').is_some_and(in_layer),
+            None => o.strip_prefix(rel).is_some_and(|r| r.starts_with('/')),
+        })
+}
+
+/// Files of a folder pack, paths relative to its root (`/` everywhere). Links as in the game: the
+/// path down to a listed folder goes through them (`above_listed`: an author's namespace linked
+/// into the pack is read), but from the listed folder on only real folders are entered and only
+/// regular files are read, so that a loop ends. A Windows junction counts as a link here too
+/// (known difference, see `rc_data::symlinks`).
+fn dir_files(root: &Path, overlays: &[String]) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((d, rel)) = stack.pop() {
@@ -591,7 +613,7 @@ fn dir_files(root: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
             let name = e.file_name().to_string_lossy().into_owned();
             let path = e.path();
             let r = format!("{rel}{name}");
-            if kind.is_dir() {
+            if kind.is_dir() || (kind.is_symlink() && above_listed(&r, overlays) && path.is_dir()) {
                 stack.push((path, format!("{r}/")));
             } else if kind.is_file()
                 && (r.ends_with(".json") || r.ends_with(".mcfunction"))
@@ -1291,31 +1313,80 @@ mod tests {
         assert!(resolve_tags(&raw, &exists).is_empty());
     }
 
-    /// A link inside a folder pack is not followed (where the system lets the test make one): a
-    /// folder outside the pack brings no file, a loop back to the pack's own folder repeats none.
-    #[test]
-    fn folder_pack_files_do_not_follow_links() {
-        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-links-{}", std::process::id())));
-        let pack = root.join("p");
-        let outside = root.join("outside");
-        std::fs::create_dir_all(pack.join("data/x/recipe")).expect("folder");
-        std::fs::create_dir_all(&outside).expect("folder");
-        std::fs::write(pack.join("data/x/recipe/a.json"), b"{}").expect("file");
-        std::fs::write(outside.join("b.json"), b"{}").expect("file");
+    /// Link to a folder; on Windows without the right to make one, a junction, which counts as a
+    /// link here. `false`: neither is possible.
+    fn link_dir(target: &Path, link: &Path) -> bool {
         #[cfg(windows)]
-        let made = std::os::windows::fs::symlink_dir(&outside, pack.join("data/x/out")).is_ok()
-            && std::os::windows::fs::symlink_dir(pack.join("data"), pack.join("data/x/recipe/loop")).is_ok();
+        let made = std::os::windows::fs::symlink_dir(target, link).is_ok() || {
+            // The command reads `/` as an option.
+            let native = |p: &Path| p.to_string_lossy().replace('/', "\\");
+            std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J", &native(link), &native(target)])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
         #[cfg(unix)]
-        let made = std::os::unix::fs::symlink(&outside, pack.join("data/x/out")).is_ok()
-            && std::os::unix::fs::symlink(pack.join("data"), pack.join("data/x/recipe/loop")).is_ok();
+        let made = std::os::unix::fs::symlink(target, link).is_ok();
         #[cfg(not(any(windows, unix)))]
         let made = false;
-        if !made {
-            eprintln!("symbolic links not allowed here: test skipped");
-            return;
+        made
+    }
+
+    /// Links of a folder pack: followed above the folders the game lists (namespace, `tags`,
+    /// `worldgen`, overlay), not from a listed folder on, where a folder outside the pack brings
+    /// no file and a loop back to the pack's own folder repeats none.
+    #[test]
+    fn folder_pack_links_are_followed_only_above_the_listed_folders() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-links-{}", std::process::id())));
+        let (pack, outside) = (root.join("p"), root.join("outside"));
+        let file = |p: PathBuf| {
+            std::fs::create_dir_all(p.parent().expect("parent")).expect("folder");
+            std::fs::write(p, b"{}").expect("file");
+        };
+        file(pack.join("data/x/recipe/a.json"));
+        file(outside.join("ns/recipe/b.json"));
+        file(outside.join("ns/tags/item/c.json"));
+        file(outside.join("tags/block/d.json"));
+        file(outside.join("tags/real/worldgen/biome/e.json"));
+        file(outside.join("ov/data/x/recipe/f.json"));
+        file(outside.join("listed/g.json"));
+        std::fs::create_dir_all(pack.join("data/y/tags")).expect("folder");
+        std::fs::create_dir_all(pack.join("data/x/worldgen")).expect("folder");
+        let links = [
+            // Followed.
+            (outside.join("ns"), "data/linked"),
+            (outside.join("tags"), "data/x/tags"),
+            (outside.join("tags/real/worldgen"), "data/y/tags/worldgen"),
+            (outside.join("tags/real/worldgen"), "data/y/worldgen"),
+            (outside.join("ov"), "ov"),
+            // Not followed: a listed folder, below one, an overlay that is not applied.
+            (outside.join("listed"), "data/x/loot_table"),
+            (outside.join("listed"), "data/x/worldgen/biome"),
+            (outside.join("listed"), "data/x/recipe/sub"),
+            (pack.join("data"), "data/x/recipe/loop"),
+            (outside.join("ov"), "other"),
+        ];
+        for (target, link) in &links {
+            if !link_dir(target, &pack.join(link)) {
+                eprintln!("links not allowed here: test skipped");
+                return;
+            }
         }
-        let names: Vec<String> = dir_files(&pack).map(|(k, _)| k).collect();
-        assert_eq!(names, ["data/x/recipe/a.json"]);
+        let mut names: Vec<String> = dir_files(&pack, &["ov".to_owned()]).map(|(k, _)| k).collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "data/linked/recipe/b.json",
+                "data/linked/tags/item/c.json",
+                "data/x/recipe/a.json",
+                "data/x/tags/block/d.json",
+                "data/x/tags/real/worldgen/biome/e.json",
+                "data/y/tags/worldgen/biome/e.json",
+                "data/y/worldgen/biome/e.json",
+                "ov/data/x/recipe/f.json",
+            ]
+        );
     }
 
     /// An archive entry declaring a size beyond what memory can hold (zip64, 2^63 bytes) reserves
