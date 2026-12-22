@@ -1,5 +1,7 @@
-//! Optimisation switches of the generator, read once (first use) from
-//! the environment: absent or any value other than `0` = new path, `0` = old path.
+//! Optimisation switches of the generator, read once (first use) from the environment with the
+//! rule of every switch (`rc_data::env_flags::switch_state`): `0` = old path, `1` = new path,
+//! absent or any other value = the default of the switch. That default is the new path unless the
+//! switch says it is off by default (`RUSTCRAFT_OPT_PARALLEL_DEFS_LOAD`, for one).
 //! The equivalence tests call both paths explicitly, without going through here.
 //! Dependencies: `NOISE_COLCONST`, `NOISE_SIMD`, `NOISE_AVX2`, `NOISE_XPRE` and
 //! `NOISE_XY_PERM_TABLE` only act in the precomputed path (`NOISE_YPRE`), and `NOISE_AVX2` only
@@ -11,10 +13,17 @@
 //! BATCH_POINTS=0; batch avx2 = BATCH_SHARED_CELL=0 against BATCH_AVX2=0; shared cell = the single
 //! track at 0.
 
+use std::ffi::OsString;
 use std::sync::LazyLock;
 
+/// Switch on by default, off as soon as one of its names is `0`.
 fn on(names: &[&str]) -> bool {
-    !names.iter().any(|n| rc_data::env_flags::read_os(n).and_then(|v| v.into_string().ok()).is_some_and(|v| v.trim() == "0"))
+    on_by(names, rc_data::env_flags::read_os)
+}
+
+/// [`on`] with the reader of the environment as an argument (tests cannot modify the environment).
+fn on_by(names: &[&str], read: impl Fn(&str) -> Option<OsString>) -> bool {
+    names.iter().all(|n| rc_data::env_flags::switch_state(read(n).as_deref(), true))
 }
 
 macro_rules! switch {
@@ -170,10 +179,7 @@ switch!(
 /// default (`=1` enables it): 96 repeated targets out of 1.57 million on the micro-bench, no gain.
 #[inline]
 pub fn btree_memo() -> bool {
-    static S: LazyLock<bool> = LazyLock::new(|| {
-        rc_data::env_flags::read_os("RUSTCRAFT_OPT_BTREE_MEMO").and_then(|v| v.into_string().ok()).is_some_and(|v| v.trim() == "1")
-    });
-    *S
+    rc_data::opt_switch!("RUSTCRAFT_OPT_BTREE_MEMO", default_off)
 }
 /// Biome search over a sequence of points (`/locate biome`): stateless climate and leaf
 /// computed in parallel batches, last leaf then applied in series (×8.9 at 32 threads, same
@@ -668,9 +674,7 @@ pub fn jigsaw_recent_first() -> bool {
     if let Some(v) = forced("JIGSAW_RECENT_FIRST") {
         return v;
     }
-    static S: LazyLock<bool> =
-        LazyLock::new(|| rc_data::env_str!("RUSTCRAFT_OPT_JIGSAW_RECENT_FIRST").is_some_and(|v| v.trim() == "1"));
-    *S
+    rc_data::opt_switch!("RUSTCRAFT_OPT_JIGSAW_RECENT_FIRST", default_off)
 }
 switch_f!(
     /// Assembly: placed boxes of a crowded free space indexed by 16-block columns.
@@ -739,9 +743,7 @@ switch!(
 /// State transformation tables built across the rayon pool, only `RUSTCRAFT_OPT_PARALLEL_TRANSFORMS=1`
 /// (off by default: the sequential build is already short, see `docs/perf.md`).
 pub fn parallel_transforms() -> bool {
-    static S: LazyLock<bool> =
-        LazyLock::new(|| rc_data::env_str!("RUSTCRAFT_OPT_PARALLEL_TRANSFORMS").is_some_and(|v| v.trim() == "1"));
-    *S
+    rc_data::opt_switch!("RUSTCRAFT_OPT_PARALLEL_TRANSFORMS", default_off)
 }
 
 /// Where the state transformation tables of a world's templates are built.
@@ -759,7 +761,7 @@ pub enum TablesThread {
 /// thread.
 pub fn transforms_in_background() -> TablesThread {
     static S: LazyLock<TablesThread> =
-        LazyLock::new(|| match rc_data::env_str!("RUSTCRAFT_OPT_TRANSFORMS_IN_BACKGROUND").map(str::trim) {
+        LazyLock::new(|| match rc_data::env_str!("RUSTCRAFT_OPT_TRANSFORMS_IN_BACKGROUND") {
             Some("0") => TablesThread::Inline,
             Some("rayon") => TablesThread::RayonPool,
             _ => TablesThread::Dedicated,
@@ -815,9 +817,7 @@ pub fn parallel_defs_load() -> bool {
     if let Some(v) = forced("PARALLEL_DEFS_LOAD") {
         return v;
     }
-    static S: LazyLock<bool> =
-        LazyLock::new(|| rc_data::env_str!("RUSTCRAFT_OPT_PARALLEL_DEFS_LOAD").is_some_and(|v| v.trim() == "1"));
-    *S
+    rc_data::opt_switch!("RUSTCRAFT_OPT_PARALLEL_DEFS_LOAD", default_off)
 }
 switch_f!(
     /// Biome parameter list of a preset parsed once per world data, then copied into each generator.
@@ -847,3 +847,23 @@ switch_f!(
     parallel_spawn_search,
     "PARALLEL_SPAWN_SEARCH"
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shared rule of the switches (`rc_data::env_flags::switch_state`): only an exact `0` turns one
+    /// off, under any of its names; everything else keeps the default.
+    #[test]
+    fn only_an_exact_zero_turns_a_switch_off() {
+        let on_with = |first: Option<&str>, alias: Option<&str>| {
+            on_by(&["FIRST", "ALIAS"], |n| if n == "FIRST" { first } else { alias }.map(OsString::from))
+        };
+        for kept in [None, Some("1"), Some(""), Some(" 0"), Some("0 "), Some("00"), Some("off")] {
+            assert!(on_with(kept, None), "{kept:?}");
+            assert!(on_with(None, kept), "alias {kept:?}");
+            assert!(!on_with(Some("0"), kept), "0 with the alias at {kept:?}");
+            assert!(!on_with(kept, Some("0")), "{kept:?} with the alias at 0");
+        }
+    }
+}
