@@ -762,14 +762,18 @@ mod tests {
     #[test]
     fn shape_count_matches_a_cell_by_cell_count() {
         let (mut p, _dir) = crate::tests_g3f13::open("visible-part-count");
-        let blocks = ["oak_fence", "glass_pane", "stone_slab", "oak_carpet", "torch", "stone", "air", "water", "chain"];
+        let blocks =
+            ["oak_fence", "glass_pane", "stone_slab", "white_carpet", "torch", "stone", "air", "water", "iron_chain"];
+        let mut placed = [0; 9];
         let mut r = Draws(9);
         for _ in 0..300 {
             let (x, y, z) = ((r.next() * 20.0) as i32 + 30, (r.next() * 10.0) as i32 - 61, (r.next() * 20.0) as i32 + 5);
-            let block = blocks[(r.next() * blocks.len() as f64) as usize];
+            let kind = (r.next() * blocks.len() as f64) as usize;
             let src = p.s.server_source();
-            let _ = p.s.perform(src, &format!("setblock {x} {y} {z} minecraft:{block}"));
+            // Refused only when the cell already holds that very state.
+            placed[kind] += i32::from(p.s.perform(src, &format!("setblock {x} {y} {z} minecraft:{}", blocks[kind])).0);
         }
+        assert!(placed.iter().all(|&n| n > 0), "every block must be placed: {placed:?} of {blocks:?}");
         let world = p.s.sight_world();
         let area = Aabb { min: [31.2, -60.0, 6.3], max: [49.0, -52.5, 24.1] };
         let bounds = cube_bounds([40.5, -56.0, 15.5], &[area]).expect("cube bounds");
