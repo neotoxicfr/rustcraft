@@ -51,12 +51,13 @@ fn out_of_stock(o: &Offer) -> bool {
     o.uses >= o.max_uses
 }
 
-/// Adjusted price A (§ 1.1).
+/// Adjusted price A (§ 1.1). Base times demand is a product of integers that wraps around, like the
+/// sum: only an offer written by a command or a server gets there.
 pub fn adjusted_a(o: &Offer, rules: &dyn Rules) -> ItemStack {
     let b = o.cost_a.count;
-    let d = ((b as f32 * o.demand as f32 * o.price_multiplier).floor() as i32).max(0);
+    let d = ((b.wrapping_mul(o.demand) as f32 * o.price_multiplier).floor() as i32).max(0);
     let max = rules.max_stack(&o.cost_a);
-    ItemStack { count: (b + d + o.special_diff).clamp(1, max.max(1)), ..o.cost_a.clone() }
+    ItemStack { count: b.wrapping_add(d).wrapping_add(o.special_diff).clamp(1, max.max(1)), ..o.cost_a.clone() }
 }
 
 /// The stack carries the cost item and its required components.
@@ -600,6 +601,16 @@ mod tests {
         o.demand = -4;
         o.special_diff = -6;
         assert_eq!(adjusted_a(&o, &R).count, 1, "clamped to 1");
+    }
+
+    /// Price of an offer written by a command: base times demand is a product of 32-bit integers that
+    /// wraps around (64 × 50,000,000 becomes a negative number), so only the discount is left.
+    #[test]
+    fn adjusted_price_wraps_around_like_the_integers_of_the_game() {
+        let mut o = offer(st(1, 64), None, 9);
+        o.demand = 50_000_000;
+        o.special_diff = -20;
+        assert_eq!(adjusted_a(&o, &R).count, 44);
     }
 
     /// Click on an offer with a nearly full inventory: 4 of the 64 paying items fit, the slot keeps
