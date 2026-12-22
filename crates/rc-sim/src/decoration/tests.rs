@@ -8,7 +8,9 @@ use super::DKind;
 use crate::blocks::Dir;
 use crate::blocks::probe::Probe;
 use crate::nbtio;
+use crate::other_dimension_send_tests::run;
 use crate::player::Stack;
+use crate::tests_g3f13::{finish, open};
 
 const BASE: &str = "fill 96 -60 96 115 -60 115 minecraft:stone\nfill 96 -59 96 115 -45 115 minecraft:air\n";
 
@@ -626,4 +628,24 @@ fn hanging_boxes_follow_the_game() {
     let f = super::frame_box([0, 0, 0], Dir::Up, true);
     assert_eq!(f.min, [0.0, 0.03125 - 0.03125, 0.0]);
     assert_eq!(f.max, [1.0, 0.0625, 1.0]);
+}
+
+/// A decoration removed in play (support gone, broken, blown up) leaves the identifier index and
+/// its scores, as with `/kill`. Before, every frame looked up once then broken stayed in the index
+/// for the whole session, and its score on the board.
+#[test]
+fn a_removed_decoration_leaves_the_index_and_the_scoreboard() {
+    let (mut p, dir) = open("deco-index-forget");
+    run(&mut p, "scoreboard objectives add hits dummy");
+    run(&mut p, "summon minecraft:item_frame 20.5 -59.96875 6.5 {Facing:1b,block_pos:[I;20,-60,6]}");
+    run(&mut p, "scoreboard players set @e[type=minecraft:item_frame] hits 3");
+    let (id, e) = decos(&p, DKind::Frame)[0].clone();
+    let uuid = nbtio::uuid(e.get("UUID")).expect("UUID");
+    assert_eq!(p.s.kept_index.find_uuid(&p.s.entities, uuid), Some(id));
+    assert!(p.s.kept_index.raw_hint(id).is_some(), "setup: frame not indexed");
+    assert!(p.s.cmd.scores.has_entries(), "setup: no score");
+    p.s.deco_remove(id);
+    assert_eq!(p.s.kept_index.raw_hint(id), None, "removed frame still indexed");
+    assert!(!p.s.cmd.scores.has_entries(), "score of a removed frame kept");
+    finish(p, dir);
 }

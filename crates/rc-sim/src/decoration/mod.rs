@@ -630,19 +630,24 @@ impl Server {
         id
     }
 
-    /// Removes a decoration (`discard`/`kill`): compound, registry, client.
+    /// Removes a decoration (`discard`/`kill`): compound, registry, identifier index, scores, client.
     pub(crate) fn deco_remove(&mut self, id: i32) {
         let mut at = None;
+        let mut uuid = 0;
         let mut visible = true;
         for (c, l) in self.entities.iter_mut() {
             if let Some(i) = l.iter().position(|(x, _)| *x == id) {
                 at = nbtio::f64s::<3>(l[i].1.get("Pos"));
+                uuid = nbtio::uuid(l[i].1.get("UUID")).unwrap_or(0);
                 visible = client_visible(&l[i].1);
                 l.remove(i);
                 self.life.drop_chunks.insert(*c);
                 break;
             }
         }
+        // The index and the scoreboard keep nothing of an entity gone for good, as after `/kill`.
+        self.kept_index.forget(id, uuid);
+        self.entity_scores_removed(uuid);
         self.cushion_ejected(id, at);
         for l in self.deco.live.iter_mut().filter(|l| l.id == id) {
             l.removed = true;
