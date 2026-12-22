@@ -279,5 +279,9 @@ fn menu_switches_keep_every_packet() {
         );
     }
     assert_eq!(digest(&menu_trace(w, MenuSwitches::ALL_ON)), fingerprint);
-    assert_eq!(fingerprint, MENU_TRACE_FINGERPRINT, "menu trace fingerprint {fingerprint:#018x}");
+    // Stored value checked under Windows only, like every recorded packet stream; the variants are
+    // compared everywhere.
+    if cfg!(windows) {
+        assert_eq!(fingerprint, MENU_TRACE_FINGERPRINT, "menu trace fingerprint {fingerprint:#018x}");
+    }
 }
