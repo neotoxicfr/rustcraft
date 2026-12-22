@@ -358,8 +358,49 @@ fn a_broken_crystal_sends_the_dragon_at_a_guest() {
     assert_eq!(dragon_aim(&t, dragon), (Phase::StrafePlayer, Some(guest_id), Some(guest_id)));
 }
 
-/// A dragon strafing a guest who is no longer installed for it (dead, or gone from its world):
-/// the strafe ends instead of going on against the host installed in their place.
+/// A dragon strafing the guest is hit by the host: it goes on strafing the guest, up to the
+/// fireball flying their way, while the hit stays credited to the host. Fails on the code before
+/// (the dragon, now dealing with the host, left the strafe without firing).
+#[test]
+fn a_dragon_hit_by_the_host_goes_on_strafing_the_guest() {
+    // Host and guest on opposite sides of the dragon.
+    let (mut t, _g) = host_and_guest("dragon-strafe-hit", feet([0, FLOOR + 1, 14]), feet([0, FLOOR + 1, -14]));
+    let (guest_id, host_id) = (guest(&t).player_id, t.s.player_id);
+    let air = t.s.default_state("minecraft:air");
+    // Open air between the dragon and the guest.
+    for (x, z) in (-2..=2).flat_map(|x| (-16..=2).map(move |z| (x, z))) {
+        for y in FLOOR + 1..=FLOOR + 14 {
+            t.s.set_block([x, y, z], air, 2);
+        }
+    }
+    let (mut m, mut d) = dragon_in(&mut t, feet([0, FLOOR + 10, 0]), Phase::StrafePlayer);
+    d.ph.strafe_attack = Some(Ent::Player);
+    d.ph.strafe_player = Some(guest_id);
+    // Facing the guest (a dragon's nose points away from its yaw), one tick short of firing.
+    m.yaw = 0.0;
+    m.head_yaw = 0.0;
+    d.ph.strafe_charge = 3;
+    m.end.dragon = Some(d);
+    m.bind_to_player(guest_id);
+    assert!(t.s.dragon_hurt(&mut m, "minecraft:player_attack", 4.0, Some(Ent::Player), None, None));
+    assert_eq!(m.bound_player(), Some(host_id), "the hit is the host's");
+
+    let mut d = m.end.dragon.take().expect("dragon state");
+    t.s.with_mob_player(&mut m, |s, m| {
+        s.phase_tick(m, &mut d);
+        assert_eq!(s.installed_seat(), None, "the host is installed back for the rest of the tick");
+    });
+    assert_eq!((d.phase, d.ph.strafe_charge), (Phase::StrafePlayer, 4), "the hit ended the strafe of the guest");
+    assert_eq!(m.bound_player(), Some(host_id), "the credit of the hit stays the host's");
+    t.s.with_mob_player(&mut m, |s, m| s.phase_tick(m, &mut d));
+    assert_eq!(d.phase, Phase::HoldingPattern, "the fireball ends the strafe");
+    let is_ball = |p: &&crate::projectiles::Proj| p.kind == crate::projectiles::PKind::DragonFireball;
+    let ball = t.s.proj.list.iter().find(is_ball).expect("fireball fired");
+    assert!(ball.vel[2] < 0.0, "the fireball does not fly at the guest: {:?}", ball.vel);
+}
+
+/// A dragon strafing a guest who died: the strafe ends instead of going on against the host
+/// installed in their place.
 #[test]
 fn a_dragon_strafing_a_guest_gone_leaves_the_host_alone() {
     let (mut t, _g) = host_and_guest("dragon-strafe-gone", feet([-5, FLOOR + 1, -5]), feet([4, FLOOR + 1, 4]));
@@ -367,6 +408,7 @@ fn a_dragon_strafing_a_guest_gone_leaves_the_host_alone() {
     let (mut m, mut d) = dragon_in(&mut t, feet([0, FLOOR + 20, 0]), Phase::StrafePlayer);
     d.ph.strafe_attack = Some(Ent::Player);
     d.ph.strafe_player = Some(guest_id);
+    guest_mut(&mut t).vit.dead = true;
     t.s.phase_tick(&mut m, &mut d);
     assert_eq!(d.phase, Phase::HoldingPattern, "the dragon went on strafing, now against the host");
     // The host itself, strafed, stays the target.

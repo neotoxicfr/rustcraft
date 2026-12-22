@@ -413,7 +413,7 @@ impl Server {
         let Some(tp) = self.ent_pos(target) else { return };
         d.ph.strafe_attack = Some(target);
         // A player strafed is the installed one, whoever picked them (a search, a crystal they
-        // broke): the dragon deals with that player on the next ticks.
+        // broke): the dragon deals with that player, and the phase remembers them on its own.
         d.ph.strafe_player = (target == Ent::Player).then_some(self.player_id);
         if target == Ent::Player {
             self.bind_mob_to_installed_player(m);
@@ -438,19 +438,33 @@ impl Server {
 
     // ---------- Strafing ----------
 
+    /// The phase keeps its own target: another player hitting the dragon meanwhile (it then deals
+    /// with them) does not change the player strafed, installed for this phase only.
     fn strafe_tick(&mut self, m: &mut Mob, d: &mut Dragon) {
+        let strafed = d.ph.strafe_player.filter(|&id| {
+            d.ph.strafe_attack == Some(Ent::Player) && self.lan.is_some() && id != self.player_id
+        });
+        let Some(id) = strafed else { return self.strafe_target_tick(m, d) };
+        // The player strafed is dead or gone from this world: the strafe ends, like for a vanished
+        // target, never going on against another player. Approximation: the game keeps aiming at
+        // that player's last body (a dead one's spot gets its fireball) or, once in another world,
+        // circles without ever firing.
+        let Some(seat) = self.seat_of_player_here(id) else {
+            d.set_phase(Phase::HoldingPattern);
+            return;
+        };
+        let before = self.installed_seat();
+        self.install_player_for_mob(m, seat);
+        self.strafe_target_tick(m, d);
+        self.install_player_for_mob(m, before);
+    }
+
+    /// Strafing tick, the player strafed (if the target is one) installed.
+    fn strafe_target_tick(&mut self, m: &mut Mob, d: &mut Dragon) {
         let Some(target) = d.ph.strafe_attack else {
             d.set_phase(Phase::HoldingPattern);
             return;
         };
-        // On the local network, the player strafed no longer installed (dead, or gone from this
-        // world): the strafe ends, like for a vanished target, never going on against another
-        // player. Approximation: the game keeps aiming at that player's last body (a dead one's
-        // spot gets its fireball) or, once in another world, circles without ever firing.
-        if target == Ent::Player && self.lan.is_some() && d.ph.strafe_player.is_some_and(|id| id != self.player_id) {
-            d.set_phase(Phase::HoldingPattern);
-            return;
-        }
         let Some(tp) = self.ent_pos(target) else {
             d.set_phase(Phase::HoldingPattern);
             return;
