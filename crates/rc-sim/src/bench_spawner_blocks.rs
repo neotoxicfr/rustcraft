@@ -21,6 +21,14 @@ use crate::nbtio;
 
 const BENCH: &str = "spawner_blocks";
 const RUNS: usize = 5;
+/// Block entity ticks of a world's preparation, of each timed run, and of the marked chunk count.
+const PREP_TICKS: u32 = 40;
+const RUN_TICKS: u32 = 5_000;
+const MARK_TICKS: u32 = 1_000;
+/// Delay of the monster spawners: longer than all the ticks of a case, so that a spawner counting
+/// down never reaches zero (a spawn attempt is not what the case measures).
+const SPAWNER_DELAY: u32 = 30_000;
+const _: () = assert!(PREP_TICKS + RUNS as u32 * RUN_TICKS + MARK_TICKS < SPAWNER_DELAY, "a delay runs out");
 
 /// The paths compared: former, new, and each new path alone among the former ones.
 fn path_sets() -> Vec<(&'static str, SpawnPaths)> {
@@ -45,7 +53,7 @@ fn path_sets() -> Vec<(&'static str, SpawnPaths)> {
 fn world(tag: &str, place: impl Fn(&mut Probe)) -> (Probe, std::path::PathBuf) {
     let (mut p, dir) = crate::tests_g3f13::open(tag);
     place(&mut p);
-    block_entity_ticks(&mut p, 40);
+    block_entity_ticks(&mut p, PREP_TICKS);
     (p, dir)
 }
 
@@ -95,11 +103,33 @@ fn spawners(p: &mut Probe, at: &[[i32; 3]]) {
         cmd(
             p,
             &format!(
-                "data merge block {} {} {} {{Delay:30000s,MinSpawnDelay:30000s,MaxSpawnDelay:30000s,\
+                "data merge block {} {} {} {{Delay:{d}s,MinSpawnDelay:{d}s,MaxSpawnDelay:{d}s,\
                  SpawnData:{{entity:{{id:\"minecraft:zombie\"}}}}}}",
-                q[0], q[1], q[2]
+                q[0],
+                q[1],
+                q[2],
+                d = SPAWNER_DELAY
             ),
         );
+    }
+}
+
+/// The 32 spawners of the counting-down case: 4 rows from z = -6 to 6, every one strictly within
+/// the 16 blocks of the player at the origin (from z = -14, the row corners were out of range and
+/// never counted down).
+fn counting_down_grid() -> Vec<[i32; 3]> {
+    grid(32, -14, -6)
+}
+
+/// The counting-down case measures only the count down: every spawner of its grid in range (its
+/// delay lowered by each preparation tick; the check next to `SPAWNER_DELAY` keeps every delay
+/// running).
+#[test]
+fn counting_down_spawners_are_all_in_range() {
+    let (p, _dir) = world("spawner-counting-down", |p| spawners(p, &counting_down_grid()));
+    for q in counting_down_grid() {
+        let delay = p.s.be_get(q).and_then(|be| nbtio::int(be, "Delay"));
+        assert_eq!(delay, Some(i64::from(SPAWNER_DELAY - PREP_TICKS)), "spawner {q:?} not counting down");
     }
 }
 
@@ -137,7 +167,7 @@ fn bench_spawner_blocks() {
             }
         }),
         ("spawner_out_of_range_32", 32, |p| spawners(p, &grid(32, 40, -14))),
-        ("spawner_counting_down_32", 32, |p| spawners(p, &grid(32, -14, -14))),
+        ("spawner_counting_down_32", 32, |p| spawners(p, &counting_down_grid())),
     ];
     // Two alternating passes over every case and path.
     for pass in 0..2 {
@@ -146,7 +176,7 @@ fn bench_spawner_blocks() {
             for (name, paths) in path_sets().into_iter().filter(|(n, _)| !natural_only.contains(n)) {
                 let (timing, marked) = paths.run(|| {
                     let (mut p, _dir) = world(&format!("bench-{case}-{name}-{pass}"), place);
-                    (time_block_entities(&mut p, 10_000), chunks_marked(&mut p, 1000))
+                    (time_block_entities(&mut p, RUN_TICKS), chunks_marked(&mut p, MARK_TICKS))
                 });
                 report_case(case, name, timing, n);
                 bench_kit::report(BENCH, &format!("{case}/{name}"), "chunks_marked_per_1000_ticks", marked as f64);

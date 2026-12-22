@@ -3933,6 +3933,10 @@ Tracking range read by the passengers: immediate exit without a passenger (no al
   requires; the other leads gain nothing there). A single thread (game order imposed, effects
   on the world), GPU not applicable. No allocation per tick outside nearby portals. To
   re-measure on a quiet machine (bow shooting scenes, Nether).
+- Short per-axis paths by envelopes instead of the walk (`RUSTCRAFT_OPT_CONTACT_SHORT_PATH_ENVELOPE`,
+  on; `=0` walks every path). A segment shorter than 1e-5 now always takes the walk, which sees
+  only its arrival box (the envelope also counted the start box). Never measured alone: to be
+  measured on the quiet bench (`bench_mob_contacts`, both values).
 - Player thorns, armor wear and protections (G5-F02d, `rc_sim::thorns`, `vitals.rs`): event code
   (one hit received), never in a per-tick loop. Thorns: six slots read, one random draw per
   enchanted item, no allocation; wear: one `equippable` component read per piece and per hit
