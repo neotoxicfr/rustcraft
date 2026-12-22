@@ -755,6 +755,9 @@ impl App {
             let a = f64::from(v.extra[3]);
             p[1] += 0.15 * a * s;
             p[2] += -0.7 * a * s;
+        } else if matches!(k, "slime" | "magma_cube" | "sulfur_cube") {
+            // A cube's rider sits a little into it.
+            p[1] -= 0.015_625 * f64::from(v.meta_int(18).unwrap_or(1).clamp(1, 127)) * s;
         }
         p
     }

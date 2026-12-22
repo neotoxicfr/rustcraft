@@ -576,3 +576,14 @@ fn fangs_of_a_dying_evoker_spare_its_allies() {
     assert_eq!(after.0, before.0, "the ally is hurt");
     finish(p, dir);
 }
+
+/// The rider of a cube sits 1/64 of a block into it for each step of its size.
+#[test]
+fn a_cube_carries_its_rider_a_little_lower() {
+    let (mut p, dir) = open("m15-cube-seat");
+    let mut slime = p.s.new_mob(Kind::Slime, [4.5, -60.0, 0.5], 0.0);
+    slime.cube.size = 4;
+    let seat = p.s.seat_of(&slime, 0, None);
+    close(seat[1], -60.0 + f64::from(slime.height()) - 4.0 / 64.0 - 0.6, "seat on a big slime");
+    finish(p, dir);
+}

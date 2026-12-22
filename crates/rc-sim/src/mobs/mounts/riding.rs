@@ -180,6 +180,10 @@ impl Server {
             p[1] += 0.15 * a;
             p[2] += -0.7 * a;
         }
+        if v.kind.is_cube() {
+            // A cube's rider sits a little into it.
+            p[1] -= 0.015_625 * f64::from(v.cube.size) * f64::from(v.scale as f32 * super::age_scale(v));
+        }
         y_rot(p, v.yaw)
     }
 
