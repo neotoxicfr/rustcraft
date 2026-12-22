@@ -63,13 +63,28 @@ fn remove_feature_flag(level: &mut Nbt, flag: &str) {
 
 // ---- Entities ----
 
-/// 3938: arrows know the weapon that shot them. They are read again, for a weapon already there.
+/// The fields the map lists for every entity, whatever its identifier, until 4301.
+const FIELDS_OF_ANY_ENTITY: [&str; 5] = ["ArmorItems", "HandItems", "body_armor_item", "saddle", "CustomName"];
+
+/// 3938: arrows know the weapon that shot them. They are read again, for a weapon already there, but
+/// only what is their own: equipment and name stay as they were read, or put aside.
 fn read_arrow_weapon(entity: &mut Nbt, step: &Step<'_>) -> Fixed {
     if !matches!(id(entity), Some("minecraft:arrow" | "minecraft:spectral_arrow")) {
         return Ok(());
     }
+    let others = FIELDS_OF_ANY_ENTITY.map(|name| (name, remove_unread(entity, name), remove(entity, name)));
     step.write_out(Kind::Entity, entity, &[])?;
-    step.read_again(Kind::Entity, entity, &[])
+    step.read_again(Kind::Entity, entity, &[])?;
+    for (name, aside, read) in others {
+        if let Some(aside) = aside {
+            set(entity, name, aside);
+            set_aside(entity, name);
+        }
+        if let Some(read) = read {
+            set(entity, name, read);
+        }
+    }
+    Ok(())
 }
 
 /// 4067: one boat, and one boat with a chest, per wood. Their `Type`, which says the wood, stays in
