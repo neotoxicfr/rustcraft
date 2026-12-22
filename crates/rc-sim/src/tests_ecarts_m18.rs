@@ -274,6 +274,100 @@ fn a_piston_pushes_an_end_crystal() {
     finish(p, dir);
 }
 
+/// Where crystal `id` is announced, and how fast, to a client that loses its chunk then gets it
+/// back.
+fn announced_again(p: &mut Probe, id: i32) -> ([f64; 3], [f64; 3]) {
+    p.s.sent.remove(&(3, 0));
+    game_ticks(p, 1);
+    p.s.sent.insert((3, 0));
+    let _ = p.take_events();
+    game_ticks(p, 1);
+    let events = p.take_events();
+    let mut adds = events.iter().filter_map(|e| match e {
+        Event::Entity(EntityEvent::Add(a)) if a.id == id => Some((a.pos, a.velocity)),
+        _ => None,
+    });
+    let first = adds.next().expect("crystal announced");
+    assert!(adds.next().is_none(), "announced once");
+    first
+}
+
+/// A push is not sent: who starts seeing the crystal afterwards is shown the place where it was
+/// last sent. A burst sends it, even while nobody sees it: the next one is shown the new place and
+/// velocity. Before: a burst nobody saw left the old place and velocity.
+#[test]
+fn a_newcomer_is_shown_a_crystal_where_it_was_last_sent() {
+    let (mut p, dir) = open("m18-announce");
+    p.s.sent.insert((3, 0));
+    cmd(&mut p, "summon minecraft:end_crystal 62.0 -60 0.5");
+    game_ticks(&mut p, 2);
+    let id = p.s.mobs.end.crystals[0].id;
+    powered_piston(&mut p, 0);
+    game_ticks(&mut p, 5);
+    close(p.s.mobs.end.crystals[0].pos[0], 63.01, "crystal pushed");
+    close(announced_again(&mut p, id).0[0], 62.0, "place shown after the push");
+    let burst = |p: &mut Probe| p.s.crystals_blast_push([63.0, -59.5, 3.5], 4.0, 1.0);
+    burst(&mut p);
+    game_ticks(&mut p, 1);
+    let (pos, speed) = announced_again(&mut p, id);
+    close(pos[0], 63.01, "place shown after the burst");
+    assert_eq!(speed, p.s.mobs.end.crystals[0].vel, "velocity shown after the burst");
+    assert!(speed[2] < 0.0, "{speed:?}");
+    // Pushed again, then caught in a burst while nobody sees it.
+    p.s.crystal_piston_move(id, [0.4, 0.0, 0.0]);
+    close(announced_again(&mut p, id).0[0], 63.01, "place shown after the second push");
+    p.s.sent.remove(&(3, 0));
+    game_ticks(&mut p, 1);
+    burst(&mut p);
+    let (pos, speed) = announced_again(&mut p, id);
+    close(pos[0], 63.41, "place shown after the burst nobody saw");
+    assert_eq!(speed, p.s.mobs.end.crystals[0].vel, "velocity shown after the burst nobody saw");
+    finish(p, dir);
+}
+
+/// A crystal pushed by a piston into a Nether portal goes through at once: it leaves this world
+/// with a single removal and a single copy arrives on the other side. The new portal there is just as
+/// wide as the crystal, which finds no free place in it and stands before it; put back in it, it
+/// does not return: each touch renews its return delay.
+#[test]
+fn a_crystal_pushed_into_a_portal_goes_through_once() {
+    let (mut p, dir) = open("m18-portal");
+    p.s.sent.insert((3, 0));
+    cmd(&mut p, "summon minecraft:end_crystal 62.0 -60 0.5");
+    // Interior three wide and three high: the crystal, two wide, stands over its three columns.
+    cmd(&mut p, "fill 63 -61 -2 63 -57 2 minecraft:obsidian");
+    cmd(&mut p, "fill 63 -60 -1 63 -58 1 minecraft:nether_portal[axis=z]");
+    game_ticks(&mut p, 3);
+    assert_eq!(block_name(&p, [63, -60, 0]), "minecraft:nether_portal", "portal built");
+    let (id, uuid) = (p.s.mobs.end.crystals[0].id, p.s.mobs.end.crystals[0].uuid);
+    let _ = p.take_events();
+    powered_piston(&mut p, 0);
+    game_ticks(&mut p, 5);
+    let copies = |p: &mut Probe| {
+        let here = p.s.mobs.end.crystals.iter().filter(|c| c.uuid == uuid).count();
+        let there = p.s.in_world(crate::dims::NETHER, |w| w.mobs.end.crystals.iter().filter(|c| c.uuid == uuid).count());
+        (here, there)
+    };
+    assert_eq!(copies(&mut p), (0, 1), "gone through");
+    let removals = |p: &Probe| {
+        let gone = |e: &Event| matches!(e, Event::Entity(EntityEvent::Remove(ids)) if ids.contains(&id));
+        p.take_events().iter().filter(|e| gone(e)).count()
+    };
+    assert_eq!(removals(&p), 1, "one removal");
+    p.s.in_world(crate::dims::NETHER, |w| {
+        let c = &mut w.mobs.end.crystals[0];
+        c.pos[0] += 1.5;
+        let at = c.block_pos();
+        assert_eq!(w.state_name(w.get(at)), "minecraft:nether_portal", "back in the portal");
+    });
+    game_ticks(&mut p, 20);
+    let delay = p.s.dims.ents.get(&id).map(|e| e.cooldown);
+    assert!(delay >= Some(299), "return delay renewed by the arrival portal: {delay:?}");
+    game_ticks(&mut p, 300);
+    assert_eq!((copies(&mut p), removals(&p)), ((0, 1), 0), "it stays on the other side");
+    finish(p, dir);
+}
+
 /// A crystal pushed against a cactus is hurt by it, so it explodes, like the one it touches at
 /// rest.
 #[test]
@@ -287,6 +381,78 @@ fn a_crystal_pushed_into_a_cactus_explodes() {
     powered_piston(&mut p, 0);
     game_ticks(&mut p, 5);
     assert_eq!(p.s.mobs.end.crystals.iter().filter(|c| !c.removed).count(), 0, "pushed into it");
+    finish(p, dir);
+}
+
+/// The aim that items and the brush read on the server hits the raised lid, on its own face:
+/// looking down at the near side of an open box, its side is hit, and the top of the box when it is
+/// closed. A gaze that never enters the box's own cell passes over it either way, lid included: the
+/// game only tests the shapes of the cells the gaze crosses.
+#[test]
+fn the_aim_hits_the_raised_lid() {
+    let (mut p, dir) = open("m18-aim");
+    let at = [2, -60, 0];
+    shulker_box(&mut p, at, "up");
+    cmd(&mut p, "setblock 4 -59 0 minecraft:stone");
+    let (up, west) = (1, 4);
+    // Eyes 1.62 above the feet, looking east, 19 degrees down: at x = 2, 58.9 below zero.
+    (p.s.yaw, p.s.pitch) = (-90.0, 19.0);
+    assert_eq!(p.s.pov_hit(false), Some((at, up)), "closed: the top");
+    lid(&mut p, at, true);
+    game_ticks(&mut p, 12);
+    p.s.pos = [0.5, -60.0, 0.5];
+    assert_eq!(p.s.pov_hit(false), Some((at, west)), "open: the side of the lid");
+    // Level, eyes a quarter of a block above the box: the lid is in the way, not its cell.
+    (p.s.pos[1], p.s.pitch) = (-58.75 - 1.62, 0.0);
+    assert_eq!(p.s.pov_hit(false), Some(([4, -59, 0], west)), "over the box");
+    finish(p, dir);
+}
+
+/// A door placed beside a full block hangs from it; an open shulker box is no longer one. Before:
+/// it still counted.
+#[test]
+fn a_door_does_not_hang_from_an_open_box() {
+    use crate::blocks::Dir;
+    use crate::blocks::placement::{PlaceCtx, Placer, PlacementRules};
+    let (mut p, dir) = open("m18-hinge");
+    let at = [21, -60, 0];
+    shulker_box(&mut p, at, "up");
+    // Facing north, clicked on its left half: without a neighbour, hinge on the left.
+    let ctx = PlaceCtx {
+        face: Dir::Up,
+        at: [20.2, -60.0, 0.5],
+        pos: [20, -60, 0],
+        replace_clicked: false,
+        horizontal: Dir::North,
+        nearest: [Dir::North, Dir::Down, Dir::East, Dir::West, Dir::Up, Dir::South],
+        item: "minecraft:oak_door".into(),
+        placer: Placer { yaw: 180.0, pitch: 0.0, sneaking: false, hit_inside: false, game_master: false },
+    };
+    assert_eq!(p.s.door_hinge(&ctx), "right", "closed box on the right");
+    lid(&mut p, at, true);
+    game_ticks(&mut p, 3);
+    assert_eq!(p.s.door_hinge(&ctx), "left", "open box");
+    finish(p, dir);
+}
+
+/// The tripwire and the fire a push crosses act on the stand at the push itself, like the plate and
+/// the cobweb below.
+#[test]
+fn a_stand_pushed_into_a_tripwire_and_a_fire_feels_them_at_the_push() {
+    let (mut p, dir) = open("m18-stand-wire");
+    cmd(&mut p, "setblock 42 -60 0 minecraft:tripwire");
+    cmd(&mut p, "setblock 42 -61 4 minecraft:netherrack");
+    cmd(&mut p, "setblock 42 -60 4 minecraft:fire");
+    cmd(&mut p, "summon minecraft:armor_stand 41.5 -60 0.5");
+    cmd(&mut p, "summon minecraft:armor_stand 41.5 -60 4.5");
+    game_ticks(&mut p, 2);
+    let (on_wire, in_fire) = (stand(&p, 0.5).0, stand(&p, 4.5).0);
+    let fire = |p: &Probe| p.s.deco_nbt(in_fire).and_then(|e| crate::nbtio::int(e, "Fire")).unwrap_or(0);
+    assert!(!powered(&p, [42, -60, 0]) && fire(&p) <= 0, "out of reach before the push");
+    p.s.deco_piston_move(on_wire, [0.4, 0.0, 0.0]);
+    assert!(powered(&p, [42, -60, 0]), "wire pulled by the push");
+    p.s.deco_piston_move(in_fire, [0.4, 0.0, 0.0]);
+    assert!(fire(&p) > 0, "lit by the push: {}", fire(&p));
     finish(p, dir);
 }
 

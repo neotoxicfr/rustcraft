@@ -505,16 +505,21 @@ impl Server {
     }
 
     /// What changed on a crystal, sent to those who hold it: a velocity it was given, or its beam
-    /// or base, either one with its position if a push moved it since the last send.
+    /// or base, either one with its position if a push moved it since the last send. Held by nobody,
+    /// it is noted as sent all the same: that is what a newcomer is shown.
     fn crystal_send_changes(&self, c: &mut Crystal) {
         let (pushed, meta) = (c.track.needs_sync, std::mem::take(&mut c.meta_dirty));
-        if !c.seen || c.removed || !(pushed || meta) {
+        if c.removed || !(pushed || meta) {
             c.track.needs_sync = false;
             c.track.skip_tick();
             return;
         }
         // A slime block's launch is no send of its own: the velocity known to the clients stays.
         let vel = if pushed { c.vel } else { c.track.announce_state(c.pos, c.vel).1 };
+        if !c.seen {
+            c.track.sent_to_nobody(c.pos, vel);
+            return;
+        }
         c.track.needs_sync = true;
         self.track_object(&mut c.track, c.id, c.pos, vel, c.on_ground, i32::MAX);
         if meta {

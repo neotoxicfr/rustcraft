@@ -59,6 +59,13 @@ impl Tracker {
         self.tick += 1;
     }
 
+    /// A send on demand of an entity no client holds: no packet, but a newcomer is then given it at
+    /// `pos` with velocity `vel`, as after a real one.
+    pub(crate) fn sent_to_nobody(&mut self, pos: [f64; 3], vel: [f64; 3]) {
+        (self.base, self.last_vel, self.needs_sync) = (pos, vel, false);
+        self.tick += 1;
+    }
+
     /// The host's client holds the entity (an object not tracked per player: every client).
     pub(crate) fn seen(&self) -> bool {
         self.observers & 1 != 0
