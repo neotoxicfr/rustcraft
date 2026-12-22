@@ -203,6 +203,19 @@ pub struct Flow {
     pub discarded: bool,
 }
 
+/// How a function call ended.
+enum Called {
+    /// `return`: (success, value).
+    Returned(bool, i32),
+    /// Every line ran without a `return`.
+    Nothing,
+    /// Given up without a result: `return run` followed by an error ([`Flow::discarded`]), or
+    /// the quota exhausted. For a caller waiting for the result (`return run function`,
+    /// `execute if|unless function`), nothing that was to follow the call in it runs either: the
+    /// next functions of the tag, the failure standing for "no function returned".
+    GivenUp,
+}
+
 /// Depth of nested calls beyond which execution stops as with an exhausted quota
 /// (integrated server thread stack; the game, without recursion, only has the quota).
 pub const MAX_NESTING: u32 = 65536;
@@ -304,7 +317,16 @@ impl Server {
             sources = Cow::Owned(next);
             if sources.is_empty() {
                 if ret {
-                    self.cmd.returned = Some((false, 0));
+                    // A function condition naming no function (unknown, or a tag holding none)
+                    // ends the command without the failure an empty source list gives; nor does
+                    // that failure come once the quota is exhausted.
+                    let names_none = path.ends_with(" function <name>")
+                        && self.function_ids(&p.arg(seg, "name").unwrap_or_default()).map_or(true, |ids| ids.as_slice().is_empty());
+                    if names_none || self.exhausted() {
+                        self.cmd.flow.discarded = true;
+                    } else {
+                        self.cmd.returned = Some((false, 0));
+                    }
                 }
                 return (false, 0);
             }
@@ -346,9 +368,13 @@ impl Server {
                 self.cmd.returned = Some((ok, v));
             }
             // `return run function`: the first source that returns a result ends the
-            // calling function, the following ones never run.
-            let stop = ret && custom && self.cmd.returned.is_some();
+            // calling function, the following ones never run; neither do they after a called
+            // function given up (no result: `cmd_function`).
+            let stop = ret && custom && (self.cmd.returned.is_some() || no_callback);
             if no_callback {
+                if stop {
+                    break;
+                }
                 continue;
             }
             any |= ok;
@@ -639,7 +665,8 @@ impl Server {
             }
             [cond @ ("if" | "unless"), "function", _] => {
                 // The game queues nothing for a name that designates no function (a tag unknown
-                // or empty): the chain stops there, for `unless` as for `if`.
+                // or empty), and tests nothing for a function given up without a result: the
+                // source goes no further, for `unless` as for `if`.
                 let Some(value) = self.call_functions(s, &a("name"))? else { return Ok(Vec::new()) };
                 Ok(if (value != 0) == (*cond == "if") { vec![s.clone()] } else { Vec::new() })
             }
@@ -968,7 +995,8 @@ impl Server {
 
     /// Runs a function or a function tag (`execute if function`): the first one that returns a
     /// result stops the following ones. The value returned (0 without `return`), or `None` when
-    /// `name` designates no function (a tag unknown or empty).
+    /// `name` designates no function (a tag unknown or empty) or when a function was given up
+    /// without a result (the following ones do not run).
     pub fn call_functions(&mut self, s: &Src, name: &str) -> Result<Option<i32>, Fail> {
         let ids = self.function_ids(name)?;
         if ids.as_slice().is_empty() {
@@ -981,11 +1009,10 @@ impl Server {
                 Ok(l) => l,
                 Err(f) => return Err(Fail(tr!("commands.execute.function.instantiationFailure", id.clone(), f.0))),
             };
-            if let Some((_, v)) = self.call_function(&fs, id, &lines) {
-                return Ok(Some(v));
-            }
-            if self.exhausted() {
-                break;
+            match self.call_function(&fs, id, &lines) {
+                Called::Returned(_, v) => return Ok(Some(v)),
+                Called::Nothing => {}
+                Called::GivenUp => return Ok(None),
             }
         }
         Ok(Some(0))
@@ -1005,7 +1032,7 @@ impl Server {
         let mut last = 0;
         for id in ids.as_slice() {
             let Ok(lines) = self.instantiate_function(id, None) else { continue };
-            if let Some((_, v)) = self.in_context(|sv| sv.call_function(s, id, &lines)) {
+            if let Called::Returned(_, v) = self.in_context(|sv| sv.call_function(s, id, &lines)) {
                 last = v;
             }
         }
@@ -1070,22 +1097,21 @@ impl Server {
         }
     }
 
-    /// Call of an instantiated function (queue entry of the game: one cost); `Some((success,
-    /// value))` if it returned a result (`return`).
-    fn call_function(&mut self, s: &Src, id: &str, lines: &[ReadyLine]) -> Option<(bool, i32)> {
+    /// Call of an instantiated function (queue entry of the game: one cost).
+    fn call_function(&mut self, s: &Src, id: &str, lines: &[ReadyLine]) -> Called {
         if !self.cmd.flow.active {
             // Top-level call: its own context (the lines must not each
             // open one, which would reset the call state to zero).
             return self.in_context(|sv| sv.call_function(s, id, lines));
         }
         if self.exhausted() {
-            return None;
+            return Called::GivenUp;
         }
         self.cmd.flow.quota -= 1;
         if self.cmd.flow.depth >= MAX_NESTING {
             // Stack safeguard: complete stop, like an exhausted quota.
             self.cmd.flow.quota = 0;
-            return None;
+            return Called::GivenUp;
         }
         if super::cmds_ents::tracing() {
             // `/debug function`: traced call with the function's command count.
@@ -1121,11 +1147,15 @@ impl Server {
             }
         }
         self.cmd.typed_by_player = typed_by_player;
-        self.cmd.flow.discarded = saved_discarded;
+        let discarded = std::mem::replace(&mut self.cmd.flow.discarded, saved_discarded);
         let result = std::mem::replace(&mut self.cmd.returned, saved);
         self.cmd.depth -= 1;
         self.cmd.flow.depth -= 1;
-        result
+        match result {
+            Some((ok, v)) => Called::Returned(ok, v),
+            None if discarded || self.exhausted() => Called::GivenUp,
+            None => Called::Nothing,
+        }
     }
 
     /// One line of a function: its kept parse runs as is (level 2, like the game's compiled
@@ -1195,7 +1225,14 @@ impl Server {
                 }
             };
             let r = self.call_function(s, id, &lines);
-            if let Some((ok, v)) = r {
+            if ret && matches!(r, Called::GivenUp) {
+                // `return run function`: the caller is given up along with the called function,
+                // without a result (nothing stored, no failure) nor the following functions.
+                self.cmd.flow.discarded = true;
+                self.cmd.flow.no_callback = true;
+                return Ok(0);
+            }
+            if let Called::Returned(ok, v) = r {
                 // Result announced to the source (nothing if it is muted).
                 self.ok(s, tr!("commands.function.result", id.clone(), v));
                 if ret {
@@ -1513,10 +1550,31 @@ mod dimension_and_return_tests {
         write("data/rr/tags/function/empty.json", r#"{"values":[]}"#);
         write("data/rr/function/notag.mcfunction", "return run function #rr:empty\nreturn 7\n");
         write("data/rr/function/badstep.mcfunction", "return run execute in minecraft:nope run say a\nreturn 7\n");
+        write("data/rr/function/count.mcfunction", "scoreboard players add #n rr 1\n");
+        write("data/rr/tags/function/pair.json", r#"{"values":["rr:badstep","rr:count"]}"#);
+        write("data/rr/function/chain.mcfunction", "return run function rr:notag\nreturn 7\n");
+        write("data/rr/function/tagged.mcfunction", "return run function #rr:pair\nreturn 7\n");
+        write("data/rr/function/iftag.mcfunction", "return run execute if function #rr:empty run say a\nreturn 7\n");
+        write("data/rr/function/sources.mcfunction", "return run execute as @e[tag=rr] run function rr:each\nreturn 7\n");
+        write("data/rr/function/each.mcfunction", "function rr:count\nreturn run function #rr:empty\n");
+        write("data/rr/function/loop.mcfunction", "return run function rr:loop\n");
         let mut p = Probe::open(&dir, data);
         p.s.loaded = true;
         p.s.teleport = None;
+        for f in ["notag", "badstep", "count", "chain", "tagged", "iftag", "sources", "each", "loop"] {
+            assert!(p.s.cmd.functions.contains_key(&format!("rr:{f}")), "{f} not loaded: {:?}", p.s.cmd.functions.keys());
+        }
+        cmd(&mut p, "scoreboard objectives add rr dummy");
+        cmd(&mut p, "scoreboard players set #n rr 0");
         p
+    }
+
+    /// Runs `command` storing its result over a 5; the score afterwards (5: nothing stored).
+    fn stored(p: &mut Probe, command: &str) -> Option<i32> {
+        cmd(p, "scoreboard players set #s rr 5");
+        let src = p.s.server_source();
+        let _ = p.s.perform(src, &format!("execute store result score #s rr run {command}"));
+        p.s.cmd.scores.get("#s", "rr")
     }
 
     /// An error after `return run` leaves the function without any result: its next line never
@@ -1526,14 +1584,68 @@ mod dimension_and_return_tests {
     fn an_error_after_return_run_leaves_the_function_without_result() {
         let mut p = world_with_pack("no-result");
         for f in ["rr:notag", "rr:badstep"] {
-            assert!(p.s.cmd.functions.contains_key(f), "{f} not loaded: {:?}", p.s.cmd.functions.keys());
+            assert_eq!(stored(&mut p, &format!("function {f}")), Some(5), "{f}: a result was stored");
         }
-        cmd(&mut p, "scoreboard objectives add rr dummy");
-        for f in ["rr:notag", "rr:badstep"] {
+    }
+
+    /// `return run function` on a function given up without a result gives the caller up too, at
+    /// any level, with the functions of the tag and the sources still to come. Before: the
+    /// caller returned a failure (0 stored) and the following functions and sources ran.
+    #[test]
+    fn a_caller_waiting_for_a_function_given_up_returns_no_result_either() {
+        let mut p = world_with_pack("caller");
+        for f in ["rr:chain", "rr:tagged", "rr:iftag"] {
+            assert_eq!(stored(&mut p, &format!("function {f}")), Some(5), "{f}: a result was stored");
+        }
+        assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(0), "the function after the one given up ran");
+        // Without `return run`, the following functions of the tag run.
+        assert_eq!(stored(&mut p, "function #rr:pair"), Some(5), "tag: a result was stored");
+        assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(1), "tag called without `return run` cut short");
+        for _ in 0..2 {
+            cmd(&mut p, "summon minecraft:marker ~ ~ ~ {Tags:[\"rr\"]}");
+        }
+        assert_eq!(stored(&mut p, "function rr:sources"), Some(5), "sources: a result was stored");
+        assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(2), "the source after the one given up ran");
+    }
+
+    /// The store of the source calling a function given up is not written either; that of a
+    /// source whose own `function` fails is (a failure: 0).
+    #[test]
+    fn a_store_after_return_run_is_left_alone_when_the_function_is_given_up() {
+        let mut p = world_with_pack("own-store");
+        for (called, want) in [("rr:notag", 5), ("#rr:pair", 5), ("#rr:empty", 0)] {
             cmd(&mut p, "scoreboard players set #s rr 5");
             let src = p.s.server_source();
-            let _ = p.s.perform(src, &format!("execute store result score #s rr run function {f}"));
-            assert_eq!(p.s.cmd.scores.get("#s", "rr"), Some(5), "{f}: a result was stored");
+            let _ = p.s.perform(src, &format!("return run execute store result score #s rr run function {called}"));
+            assert_eq!(p.s.cmd.scores.get("#s", "rr"), Some(want), "{called}");
         }
+        assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(0), "the function after the one given up ran");
+    }
+
+    /// `execute if|unless function` on a function given up keeps the source for neither, and the
+    /// following functions of the tag do not run. Before: `unless` went on, `#n` was counted.
+    #[test]
+    fn a_function_condition_given_up_stops_the_chain_for_if_and_unless() {
+        let mut p = world_with_pack("condition");
+        for name in ["rr:notag", "rr:badstep", "#rr:pair"] {
+            for condition in ["if", "unless"] {
+                let src = p.s.server_source();
+                let _ = p.s.perform(src, &format!("execute {condition} function {name} run scoreboard players set #x rr 1"));
+                assert_eq!(p.s.cmd.scores.get("#x", "rr"), None, "{condition} {name}: the chain went on");
+            }
+        }
+        assert_eq!(p.s.cmd.scores.get("#n", "rr"), Some(0), "the function after the one given up ran");
+        // A function that merely returns nothing still counts as 0.
+        cmd(&mut p, "execute unless function rr:count run scoreboard players set #x rr 1");
+        assert_eq!(p.s.cmd.scores.get("#x", "rr"), Some(1), "`unless` on a function without `return`");
+    }
+
+    /// The quota exhausted under `return run function` stops everything: no failure is returned,
+    /// nothing stored. Before: each caller returned a failure, stored by the outermost one.
+    #[test]
+    fn an_exhausted_quota_under_return_run_stores_nothing() {
+        let mut p = world_with_pack("quota");
+        cmd(&mut p, "gamerule max_command_sequence_length 20");
+        assert_eq!(stored(&mut p, "function rr:loop"), Some(5), "a result was stored");
     }
 }
