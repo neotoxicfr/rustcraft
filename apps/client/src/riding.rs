@@ -516,19 +516,10 @@ impl App {
         }
     }
 
-    /// Third-person camera setback due to the living mount (§ 5.2): scale ×
-    /// `camera_distance` (happy ghast 8, otherwise 4), in single precision like the game, which
-    /// does not apply the age scale here; 0 without a living mount.
+    /// Third-person camera setback due to the living mount (§ 5.2), 0 without one.
     pub(crate) fn vehicle_camera_distance(&self) -> f64 {
-        let Some(e) = self.riding.vehicle.and_then(|v| self.entities.map.get(&v)) else {
-            return 0.0;
-        };
-        if e.class == Kind::Other {
-            return 0.0;
-        }
-        let dist = e.synced_attribute(&self.attr_names, "minecraft:camera_distance");
-        let dist = dist.unwrap_or(if e.kind == "happy_ghast" { 8.0 } else { 4.0 }).clamp(0.0, 32.0);
-        f64::from(e.attribute_scale() * dist as f32)
+        let mount = self.riding.vehicle.and_then(|v| self.entities.map.get(&v)).filter(|e| e.class != Kind::Other);
+        mount.map_or(0.0, |e| crate::gaze::pull_back(e, &self.attr_names))
     }
 
     /// Clamping of the view of a boat passenger to ±105° of the boat (§ 1.4), also applied on
@@ -1090,18 +1081,10 @@ impl App {
         self.exact.camera.and_then(|id| self.entities.map.get(&id))
     }
 
-    /// Eye height of the followed entity.
+    /// Eye height of the followed entity, at its scale.
     pub(crate) fn camera_eye_height(&self) -> Option<f64> {
         let table = self.dims_table();
-        self.camera_entity().map(|e| f64::from(e.dims(table)[1]))
-    }
-
-    /// Interpolated feet and rotation of the followed entity.
-    pub(crate) fn camera_pose(&self, pt: f32) -> Option<([f64; 3], f32, f32)> {
-        let e = self.camera_entity()?;
-        let yaw = e.yaw_o + pt * wrap(e.yaw - e.yaw_o);
-        let pitch = e.pitch_o + pt * (e.pitch - e.pitch_o);
-        Some((e.render_pos(pt), yaw, pitch))
+        self.camera_entity().map(|e| f64::from(e.size(table).eye))
     }
 }
 

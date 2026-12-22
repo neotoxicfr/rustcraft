@@ -688,8 +688,8 @@ impl crate::App {
                 self.feedback("debug.inspect.client.block");
             }
             crate::pick::Hit::Entity { id, .. } => {
-                let Some(e) = self.entities.map.get(&id) else { return };
-                let (kind, pos) = (format!("minecraft:{}", e.kind), e.pos);
+                let Some((e, pos)) = self.entities.aimed(id) else { return };
+                let kind = format!("minecraft:{}", e.kind);
                 if add_nbt && pull {
                     let t = self.next_query(Pending::Entity { id: kind, pos });
                     let _ = self.session.link.send_entity_tag_query(t, id);

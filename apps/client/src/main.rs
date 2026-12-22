@@ -77,6 +77,7 @@ mod level_events;
 mod light_engine;
 mod remesh;
 mod links;
+mod gaze;
 mod maps;
 mod menu;
 mod menus;

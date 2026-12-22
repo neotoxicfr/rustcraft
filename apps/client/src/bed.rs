@@ -3,7 +3,6 @@
 //! "in bed" chat with the "Leave Bed" button, field of view of the bow and of the
 //! spyglass, game events 0, 4, 5, 6, 9, 10, 12.
 
-use rc_proto_v777::entity::Meta;
 use rc_text::Component;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -115,13 +114,13 @@ impl Bed {
     }
 }
 
+/// First-person camera of a sleeper: above their eyes by this much.
+pub(crate) const BED_VIEW_RAISE: f64 = 0.15;
+
 impl crate::App {
     /// Bed occupied by the local player (data 14 of the living entity).
     pub(crate) fn sleeping_pos(&self) -> Option<[i32; 3]> {
-        match self.entities.me.as_ref()?.meta.get(&14) {
-            Some(Meta::BlockPos(Some(p))) => Some(*p),
-            _ => None,
-        }
+        self.entities.me.as_ref()?.sleeping_pos()
     }
 
     /// Spyglass in use, seen in first person.
@@ -129,9 +128,10 @@ impl crate::App {
         self.hud.more.scoping && !self.camera.view.detached() && !self.free_cam
     }
 
-    /// Hand hidden: lying down, spyglass in use, end screen.
+    /// Hand hidden: whoever the camera is on lying down, spyglass in use, end screen.
     pub(crate) fn m5_hide_hand(&self) -> bool {
-        self.sleeping_pos().is_some() || self.scoping_first_person() || self.win.is_some()
+        let bed = self.looked_through().map_or_else(|| self.sleeping_pos(), crate::entities::Entity::sleeping_pos);
+        bed.is_some() || self.scoping_first_person() || self.win.is_some()
     }
 
     fn any_screen(&self) -> bool {
@@ -208,11 +208,7 @@ impl crate::App {
             .using
             .as_ref()
             .map(|u| (self.item_names.get(u.item as usize).map_or("", String::as_str), u.duration - u.remaining));
-        self.camera.use_fov = match using {
-            Some(("minecraft:bow", t)) => crate::camera::UseFov::Bow(t),
-            Some(("minecraft:spyglass", _)) => crate::camera::UseFov::Spyglass,
-            _ => crate::camera::UseFov::None,
-        };
+        self.camera.use_fov = crate::camera::UseFov::of(using);
         self.hud.more.scoping = matches!(using, Some(("minecraft:spyglass", _)));
     }
 
@@ -279,19 +275,25 @@ impl crate::App {
         if self.camera.view.detached() {
             return None;
         }
-        let p = self.sleeping_pos()?;
+        let yaw = self.bed_view_yaw(self.sleeping_pos()?);
+        let f = self.player.pos;
+        Some(crate::camera::Shot { pos: [f[0], f[1] + 0.2 + BED_VIEW_RAISE, f[2]], yaw, pitch: 0.0 })
+    }
+
+    /// Yaw of the first-person camera of whoever sleeps at `pos`: toward the foot of the bed, 0 if
+    /// the block is not one.
+    pub(crate) fn bed_view_yaw(&self, pos: [i32; 3]) -> f32 {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
-        let state = view.state(p[0], p[1], p[2]);
-        let facing = self.data.state_properties(state).find(|(n, _)| *n == "facing").map(|(_, v)| v);
-        let yrot = match facing? {
-            "south" => 0.0,
-            "west" => 90.0,
-            "north" => 180.0,
-            _ => 270.0,
-        };
-        let f = self.player.pos;
-        Some(crate::camera::Shot { pos: [f[0], f[1] + 0.2 + 0.15, f[2]], yaw: yrot - 180.0, pitch: 0.0 })
+        let state = view.state(pos[0], pos[1], pos[2]);
+        let is_bed = self.data.block_of(state).is_some_and(|b| b.name.ends_with("_bed"));
+        let facing = self.data.state_properties(state).find(|(n, _)| is_bed && *n == "facing").map(|(_, v)| v);
+        match facing {
+            Some("south") => -180.0,
+            Some("west") => -90.0,
+            Some("east") => 90.0,
+            _ => 0.0,
+        }
     }
 
     /// Entity event of the local player: wake-up (animation 0) → fade-out.

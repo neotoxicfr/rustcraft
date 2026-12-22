@@ -275,7 +275,7 @@ impl crate::App {
                 point = Some(at);
             }
             crate::pick::Hit::Entity { id, .. } => {
-                entity = self.entities.map.get(&id).map(|e| uuid_text(e.uuid));
+                entity = self.entities.aimed_uuid(id).map(uuid_text);
             }
             crate::pick::Hit::Miss => {}
         }

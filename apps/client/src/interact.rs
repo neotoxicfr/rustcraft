@@ -1191,7 +1191,8 @@ impl crate::App {
             return true;
         };
         let (min, max) = if self.env.game_mode == 1 { (r[2], r[3]) } else { (r[0], r[1]) };
-        let d: f64 = (0..3).map(|a| (at[a] - self.eye[a]).powi(2)).sum::<f64>().sqrt();
+        let eye = self.player_eyes();
+        let d: f64 = (0..3).map(|a| (at[a] - eye[a]).powi(2)).sum::<f64>().sqrt();
         d >= f64::from(min - r[4]) && d <= f64::from(max + r[4])
     }
 
@@ -1229,14 +1230,16 @@ impl crate::App {
     /// Interaction with an entity (§ 4.2): the packet, then the entity's local reaction as the
     /// game's client runs it (`entity_use.rs`); only a success stops the click.
     fn interact_entity(&mut self, hand: usize, id: i32, at: [f64; 3]) -> UseRes {
-        let Some(e) = self.entities.map.get(&id) else { return UseRes::Pass };
-        let rel = [at[0] - e.pos[0], at[1] - e.pos[1], at[2] - e.pos[2]];
+        let Some((e, feet)) = self.entities.aimed(id) else { return UseRes::Pass };
+        let rel = [at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]];
         let kind = e.kind.clone();
         let occupied = !e.passengers.is_empty();
+        let dragon_part = e.id != id;
         self.sync_carried();
         let sneak = self.sneak_key();
         let _ = self.session.link.send_interact(id, hand as i32, rel, sneak);
-        if self.env.game_mode == 3 {
+        // A dragon part never reacts: the item in hand is used next.
+        if self.env.game_mode == 3 || dragon_part {
             return UseRes::Pass;
         }
         // Command block minecart: screen for a creative operator, otherwise nothing.
@@ -1714,18 +1717,19 @@ impl crate::App {
         let data = &self.data;
         let range = self.player.attribute("minecraft:block_interaction_range").unwrap_or(4.5);
         let v = rc_physics::ray::view_vector(self.pitch, self.yaw);
-        let to = [0, 1, 2].map(|a| self.eye[a] + v[a] * range);
+        let eye = self.player_eyes();
+        let to = [0, 1, 2].map(|a| eye[a] + v[a] * range);
         let shape = |x: i32, y: i32, z: i32| {
             crate::pick::plain(data.state(view.state(x, y, z)).map_or(&[][..], |i| data.shape(i.collision)))
         };
         let interaction = |x: i32, y: i32, z: i32| rc_physics::ray::interaction_shape(data, view.state(x, y, z));
         let local = self.entities.local;
         let camera_box = self.camera_box();
-        let search = crate::pick::along_search_box(self.eye, to, &camera_box);
+        let search = crate::pick::along_search_box(eye, to, &camera_box);
         let area = crate::pick_targets::TargetArea::of(&search, self.camera_root());
         let ents = self.pick_candidates(area).filter(|c| c.id != local);
         let border = self.weather.border.bounds();
-        crate::pick::pick_along(self.eye, to, &camera_box, &shape, &interaction, border, ents)
+        crate::pick::pick_along(eye, to, &camera_box, &shape, &interaction, border, ents)
     }
 
     /// Brushing tick (`remaining` before the countdown): aim lost → local stop without a packet;
@@ -1800,8 +1804,8 @@ impl crate::App {
                 self.hand_stack(hand).map_or([1, 6], |s| ItemView::new(s, &self.data, &self.act.ids).interact_anim());
             // Entity whose block is outside the border: right click abandoned (no hand).
             if let Hit::Entity { id, .. } = hit
-                && self.entities.map.get(&id).is_some_and(|e| {
-                    !self.weather.border.block_within(e.pos.map(|v| v.floor() as i32))
+                && self.entities.aimed(id).is_some_and(|(_, feet)| {
+                    !self.weather.border.block_within(feet.map(|v| v.floor() as i32))
                 })
             {
                 return;
@@ -1870,8 +1874,9 @@ impl crate::App {
         }
     }
 
-    /// Interaction tick, before the player physics (§ 1.3, 3.1, 6).
-    pub fn act_tick(&mut self) {
+    /// Interaction tick, before the player physics (§ 1.3, 3.1, 6); `aimed`: what the crosshair
+    /// aimed at when the tick started.
+    pub fn act_tick(&mut self, aimed: Hit) {
         self.act.tick += 1;
         // Tooltip context: peaceful difficulty, operator, server tick rate.
         crate::tooltips::set_context(self.exact.difficulty.0 == 0, self.debug.op_level >= 2, self.exact.rate.rate);
@@ -1899,7 +1904,8 @@ impl crate::App {
             self.act.presses = [0; 3];
             self.act.release_all();
         }
-        let hit = self.pick();
+        // The demonstration script has just turned the view: it aims again.
+        let hit = if self.act.script.is_some() { self.pick_at(1.0) } else { aimed };
         // Action keys (§ 6): swap hands, then drop.
         let (swap, drop) = (std::mem::take(&mut self.act.swap), self.act.drop.take());
         if !blocked && self.env.game_mode != 3 {
@@ -1921,7 +1927,7 @@ impl crate::App {
         while self.act.presses[0] > 0 {
             self.act.presses[0] -= 1;
             if self.act.script.is_some() {
-                eprintln!("demo: left click, aim {hit:?}, eye {:?}", self.eye);
+                eprintln!("demo: left click, aim {hit:?}, eye {:?}", self.player_eyes());
             }
             instant |= self.start_attack(hit);
         }

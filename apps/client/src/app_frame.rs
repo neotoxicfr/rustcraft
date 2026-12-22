@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, name_tags, refresh_player_sets};
-use crate::grid_world::draws_local_player;
+use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
     front, gui, hand, hud, hud_more, ime, inv_effects, item_special, keys, leash, light_engine, links, menus, misc,
@@ -183,13 +183,9 @@ impl App {
         }
         profiler::pop();
         if !self.free_cam && self.positioned {
-            // Player's eyes, interpolated between the last two ticks.
-            let alpha = self.partial();
-            let eye = self.player.eye_height();
-            for a in 0..3 {
-                self.eye[a] = self.prev_pos[a] + (self.player.pos[a] - self.prev_pos[a]) * alpha;
-            }
-            self.eye[1] += eye;
+            // Eyes the frame is seen through (the player's, or those of the entity the camera is
+            // on), interpolated between the last two ticks.
+            self.eye = self.gaze(self.partial()).eye;
         }
         let shot = self.place_camera(self.partial() as f32);
         self.shot = shot;
@@ -232,6 +228,7 @@ impl App {
         // Resource reload ready: applied before drawing (`reload.rs`).
         self.reload_tick();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
+        let followed_shake = self.followed_shake(self.partial() as f32);
         // Top screen (deferred subtitles or not, `pause.rs`).
         let (top, partial) = (self.pause_top(), self.partial() as f32);
         // Hands of the local player for the frame's item models (cast rod, selected slot).
@@ -636,7 +633,10 @@ impl App {
             let pt = partial;
             let hurt =
                 self.entities.me.as_ref().filter(|e| e.hurt_time > 0).map(|e| (e.hurt_time as f32 - pt, e.hurt_dir));
-            let mut view = self.camera.render_view(pt, frame_env.fluid, hurt);
+            let mut view = match &followed_shake {
+                Some(shake) => self.camera.render_view_shaken(pt, frame_env.fluid, shake),
+                None => self.camera.render_view(pt, frame_env.fluid, hurt),
+            };
             view.hand &= !self.free_cam && !self.hud.hidden && self.env.game_mode != 3 && !m5_hide_hand;
             // Hand pass also for the totem animation (even in third person).
             self.ev.totem.show_hand = view.hand;
@@ -744,15 +744,15 @@ impl App {
             // entity in first person (`set_camera`).
             let shown = draws_local_player(
                 self.camera.view.detached(),
-                // Lying: bed position (value 14), like `sleeping_pos` (render borrowed here).
-                self.entities.me.as_ref().is_some_and(|m| {
-                    matches!(m.meta.get(&14), Some(rc_proto_v777::entity::Meta::BlockPos(Some(_))))
-                }),
+                self.entities.me.as_ref().is_some_and(|m| m.sleeping_pos().is_some()),
                 self.free_cam,
                 self.exact.camera.is_some(),
             );
             let me = self.entities.me.as_ref().filter(|_| shown);
-            let hidden = self.exact.camera.filter(|_| !self.camera.view.detached());
+            let hidden = self.exact.camera.filter(|id| {
+                let sleeping = self.entities.map.get(id).is_some_and(|e| e.sleeping_pos().is_some());
+                hides_followed(self.camera.view.detached(), sleeping)
+            });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));

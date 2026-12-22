@@ -8,6 +8,7 @@ use rc_data::java_math::wrap_degrees;
 use rc_proto_v777::entity::{Meta, PositionPath};
 use rc_proto_v777::item::ItemStack;
 
+pub(crate) mod dragon_parts;
 mod kind_facts;
 mod size_rules;
 pub(crate) mod sizes_by_name;
@@ -852,6 +853,14 @@ impl Entity {
         match self.meta.get(&6) {
             Some(Meta::Pose(p)) => *p,
             _ => 0,
+        }
+    }
+
+    /// Block a living entity sleeps on (data 14).
+    pub(crate) fn sleeping_pos(&self) -> Option<[i32; 3]> {
+        match self.meta.get(&14) {
+            Some(Meta::BlockPos(Some(p))) if self.class != Kind::Other => Some(*p),
+            _ => None,
         }
     }
 
