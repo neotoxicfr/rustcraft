@@ -106,6 +106,24 @@ fn trace(world: &World, kind: &str) -> Vec<Vec<([i32; 3], u32)>> {
     out
 }
 
+/// State that undoes a placement of a trace: the lamp off again for `redstone`, air otherwise.
+fn undone(placed: u32) -> u32 {
+    if placed == LAMP_ON { LAMP_OFF } else { 0 }
+}
+
+/// The redstone trace only turns lamps on and off: undoing a step gives back the state of the
+/// starting world, never a hole in the place of the lamp (its opacity would change the sky).
+#[test]
+fn undoing_a_redstone_step_restores_the_lamp() {
+    let t = tables();
+    let base = bench_world(&t);
+    let mut world = start_world(&t, &base, "redstone");
+    for (p, placed) in trace(&base, "redstone").into_iter().flatten() {
+        assert_eq!(set(&mut world, p, placed), Some(undone(placed)), "lamp at {p:?}");
+        set(&mut world, p, undone(placed));
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Path {
     Old,
@@ -124,7 +142,7 @@ fn run(t: &LightTables, base: &World, tr: &[Vec<([i32; 3], u32)>], path: Path, m
                 let mut ps = Vec::new();
                 let mut sky = Vec::new();
                 for &(p, s) in step {
-                    let s = if undo { if s == LAMP_ON { LAMP_OFF } else { 0 } } else { s };
+                    let s = if undo { undone(s) } else { s };
                     let old = set(&mut w, p, s).unwrap_or(0);
                     ps.push(p);
                     if t.matters_sky(old, s) {
@@ -243,7 +261,7 @@ fn phases(t: &LightTables, base: &World, o: Opts) {
             for undo in [false, true] {
                 let ps: Vec<[i32; 3]> = step.iter().map(|&(p, _)| p).collect();
                 for &(p, s) in &step {
-                    set(&mut world, p, if undo { 0 } else { s });
+                    set(&mut world, p, if undo { undone(s) } else { s });
                 }
                 for g in groups(&ps) {
                     let mut out = [Touched::new()];
@@ -395,7 +413,8 @@ fn bench_propagation_switches() {
     let before = shipped & !PROPAGATION_SWITCHES;
     let on = Opts::from_bits(shipped);
     let mut paths = vec![("before (C2-M02 off)".to_string(), Opts::from_bits(before)), ("shipped".to_string(), on)];
-    for (k, name) in NAMES.iter().enumerate().skip(14) {
+    // The later switches stay on in `before`: alone on it, they would measure `before` again.
+    for (k, name) in NAMES.iter().enumerate().filter(|(k, _)| PROPAGATION_SWITCHES >> k & 1 == 1) {
         paths.push((format!("{name} alone"), Opts::from_bits(before | 1 << k)));
         paths.push((format!("all except {name}"), Opts::from_bits(shipped & !(1 << k))));
     }
@@ -482,7 +501,7 @@ fn read_and_write_us(t: &LightTables, base: &World, world: &World, kind: &str, o
         for undo in [false, true] {
             let ps: Vec<[i32; 3]> = step.iter().map(|&(p, _)| p).collect();
             for &(p, s) in &step {
-                set(&mut world, p, if undo { 0 } else { s });
+                set(&mut world, p, if undo { undone(s) } else { s });
             }
             for g in groups(&ps) {
                 let mut out = [Touched::new()];
@@ -591,7 +610,7 @@ fn replay_micro(t: &LightTables, w: &mut World, tr: &[Vec<([i32; 3], u32)>], o: 
             let mut ps = Vec::new();
             let mut sky = Vec::new();
             for &(p, s) in step {
-                let s = if undo { if s == LAMP_ON { LAMP_OFF } else { 0 } } else { s };
+                let s = if undo { undone(s) } else { s };
                 let old = set(w, p, s).unwrap_or(0);
                 ps.push(p);
                 if t.matters_sky(old, s) {
@@ -681,7 +700,7 @@ fn seed_phases_us(t: &LightTables, base: &World, world: &World, kind: &str, o: O
         for undo in [false, true] {
             let ps: Vec<[i32; 3]> = step.iter().map(|&(p, _)| p).collect();
             for &(p, s) in &step {
-                set(&mut world, p, if undo { 0 } else { s });
+                set(&mut world, p, if undo { undone(s) } else { s });
             }
             for g in groups(&ps) {
                 let mut out = [Touched::new()];
