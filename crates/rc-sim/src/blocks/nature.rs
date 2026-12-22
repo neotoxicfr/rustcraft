@@ -271,7 +271,8 @@ impl Server {
         (self.light_at(p, true) - self.sky_darken()).max(self.light_at(p, false))
     }
 
-    /// Rule `fire_spread_radius_around_player`: a player close enough.
+    /// Rule `fire_spread_radius_around_player`: a player of this world, other than a spectator,
+    /// closer than the radius to the block's corner, the host, the current player or a LAN guest.
     pub(crate) fn can_spread_fire_around(&self, p: P) -> bool {
         let r = self
             .rules
@@ -282,12 +283,12 @@ impl Server {
             return true;
         }
         let r = r as f64;
-        let (dx, dy, dz) = (
-            self.pos[0] - (f64::from(p[0]) + 0.5),
-            self.pos[1] - (f64::from(p[1]) + 0.5),
-            self.pos[2] - (f64::from(p[2]) + 0.5),
-        );
-        dx * dx + dy * dy + dz * dz < r * r
+        let near = |pos: [f64; 3], game_mode: i32| {
+            let (dx, dy, dz) = (pos[0] - f64::from(p[0]), pos[1] - f64::from(p[1]), pos[2] - f64::from(p[2]));
+            game_mode != 3 && (dx * dx + dy * dy + dz * dz).sqrt() < r
+        };
+        (self.player_stands_here() && near(self.pos, self.game_mode))
+            || self.lan_others_here().any(|c| near(c.pos, c.game_mode))
     }
 
     // --- Gravity (§ 2.2). ---
@@ -1112,8 +1113,7 @@ impl Server {
     /// Cauldron under rain or snow: empty → one level of water or powder snow
     /// (5 % / 10 %), filled with the same type → one more level (draw made even if it is full).
     fn handle_precipitation(&mut self, s: u32, p: P, pr: Precip) {
-        let name = self.state_name(s).to_owned();
-        let layered = match name.as_str() {
+        let layered = match self.state_name(s) {
             "minecraft:cauldron" => None,
             "minecraft:water_cauldron" => Some(Precip::Rain),
             "minecraft:powder_snow_cauldron" => Some(Precip::Snow),
