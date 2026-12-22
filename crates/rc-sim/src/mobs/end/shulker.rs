@@ -247,25 +247,27 @@ impl Server {
         let mut ents = std::mem::take(&mut self.bs.entities.list);
         let mut drops = std::mem::take(&mut self.life.drops);
         let mut orbs = std::mem::take(&mut self.life.orbs);
-        {
-            let w = self.world();
-            for e in ents.iter_mut().filter(|e| !e.removed && Self::entity_box(e).intersects(area)) {
-                let mut b = self.body_of(e);
-                b.shove(d, &w, &self.phys, Heft::BLOCK);
-                Self::put_body(e, b);
-            }
-            for x in drops.iter_mut().filter(|x| !x.is_removed() && x.body.bounding_box().intersects(area)) {
-                let b = &mut x.body;
-                (b.pos, b.vel, b.on_ground) = (x.pos, x.vel, x.on_ground);
-                b.shove(d, &w, &self.phys, Heft::ITEM);
-                (x.pos, x.vel, x.on_ground) = (b.pos, b.vel, b.on_ground);
-            }
-            for x in orbs.iter_mut().filter(|x| !x.is_removed() && x.body.bounding_box().intersects(area)) {
-                let b = &mut x.body;
-                (b.pos, b.vel, b.on_ground) = (x.pos, x.vel, x.on_ground);
-                b.shove(d, &w, &self.phys, Heft::ORB);
-                (x.pos, x.vel, x.on_ground) = (b.pos, b.vel, b.on_ground);
-            }
+        // Each body moves with the collisions of its own free-room test, as when it moves by
+        // itself: a neighbouring shulker's box stops it.
+        for e in ents.iter_mut().filter(|e| !e.removed && Self::entity_box(e).intersects(area)) {
+            let w = self.world_for_room(Self::room_for_object(e.id, e.pos));
+            let mut b = self.body_of(e);
+            b.shove(d, &w, &self.phys, Heft::BLOCK);
+            Self::put_body(e, b);
+        }
+        for x in drops.iter_mut().filter(|x| !x.is_removed() && x.body.bounding_box().intersects(area)) {
+            let w = self.world_for_room(Self::room_for_object(x.id, x.pos));
+            let b = &mut x.body;
+            (b.pos, b.vel, b.on_ground) = (x.pos, x.vel, x.on_ground);
+            b.shove(d, &w, &self.phys, Heft::ITEM);
+            (x.pos, x.vel, x.on_ground) = (b.pos, b.vel, b.on_ground);
+        }
+        for x in orbs.iter_mut().filter(|x| !x.is_removed() && x.body.bounding_box().intersects(area)) {
+            let w = self.world_for_room(Self::room_for_object(x.id, x.pos));
+            let b = &mut x.body;
+            (b.pos, b.vel, b.on_ground) = (x.pos, x.vel, x.on_ground);
+            b.shove(d, &w, &self.phys, Heft::ORB);
+            (x.pos, x.vel, x.on_ground) = (b.pos, b.vel, b.on_ground);
         }
         self.bs.entities.list = ents;
         self.life.drops = drops;
@@ -387,4 +389,39 @@ impl Server {
 /// The shulker ignores damage from another shulker for its retaliation.
 pub fn ignores_attacker(s: &Server, m: &Mob, by: Ent) -> bool {
     m.kind == Kind::Shulker && matches!(by, Ent::Mob(id) if s.mob_ref(id).is_some_and(|o| o.kind == Kind::Shulker))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// What a lid pushes meets the other shulkers on its way, as it does when it moves by itself:
+    /// an item swept up toward a second shulker (hung from a ceiling just above the opening zone)
+    /// stops against its box instead of ending inside it.
+    #[test]
+    fn pushed_item_stops_against_the_next_shulker() {
+        let (mut p, dir) = open("shulker-shove-room");
+        for c in [
+            "setblock 40 -57 0 minecraft:stone",
+            "summon minecraft:item 40.5 -59 0.5 {Item:{id:\"minecraft:stone\",count:1}}",
+        ] {
+            let src = p.s.server_source();
+            assert!(p.s.perform(src, c).0, "command refused: {c}");
+        }
+        let mut above = p.s.new_mob(Kind::Shulker, [40.5, -58.0, 0.5], 0.0);
+        above.end.attach = 1;
+        let top = bbox(&above);
+        assert!((top.min[1] + 58.0).abs() < 1.0e-9, "second shulker box: {top:?}");
+        p.s.add_mob(above);
+        // The lid below sweeps the block under the second shulker (not taken from the list: it is
+        // the one whose tick is running).
+        let lid = p.s.new_mob(Kind::Shulker, [40.5, -60.0, 0.5], 0.0);
+        let area = progress_delta_box(1, 0.0, 1.0, lid.pos());
+        p.s.shulker_shove(&lid, &area, [0.0, 1.0, 0.0]);
+        // The item is 0.25 high: it stops with its top at the box's floor.
+        let y = p.s.life.drops[0].pos[1];
+        assert!((y + 58.25).abs() < 1.0e-4, "item at {y}, not stopped under the second shulker");
+        finish(p, dir);
+    }
 }
