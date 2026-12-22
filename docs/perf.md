@@ -17374,3 +17374,16 @@ one light-changing block toggled in a 96-high test world, machine loaded, releas
 The one allocation per group that remains was not looked into. Time within the noise of a loaded
 machine: the point is the allocation removed (mostly the 16 KB row buffer of each parallel read
 task), to be confirmed on the quiet bench of the release with the other figures.
+## Audit A135: dust update order without the hashed table, chunk lists kept between ticks
+
+- Neighbour updates of a dust (`RUSTCRAFT_OPT_WIRE_UPDATE_ORDER`, `=0` restores the hashed
+  table): every power change built the game's hashed set of the dust and its six neighbours
+  just to read its walk order, about 9 allocations (the bucket vector, up to 7 bucket lists,
+  the order list), some 135 per tick for a row of 15 dust lighting up. Seven entries never make
+  the 16-bucket table grow, so the walk is the insertion order stably sorted by bucket: a
+  `[P; 7]` on the stack, none allocated. Same order (a seeded test compares both over 20,000
+  positions, negatives and extremes included). To be measured on the quiet bench.
+- World tick's chunk lists (no switch, same result): the ticking chunks, the loaded-flags grid
+  and the random-tick chunks reuse buffers kept in the block state instead of three fresh
+  vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
+  12). To be measured on the quiet bench.

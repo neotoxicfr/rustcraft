@@ -107,6 +107,8 @@ pub(crate) struct Sim {
     pub entities: super::entities::Entities,
     /// Random-tick sections (chunk, section index): cache recomputed as needed.
     pub random_ticking_sections: HashMap<(i32, i32, usize), bool>,
+    /// Chunk lists of the world tick, kept between ticks for their capacity.
+    pub tick_scratch: super::ticks::TickScratch,
     /// Hoppers: ticker identifier, transfer delay, last tick.
     pub hoppers: HashMap<P, (u64, i32, i64)>,
     /// Direction of the current piston push: moving blocks in that direction do not block
@@ -193,6 +195,7 @@ impl Sim {
             imported: HashSet::new(),
             entities: Default::default(),
             random_ticking_sections: HashMap::new(),
+            tick_scratch: Default::default(),
             hoppers: HashMap::new(),
             noclip: None,
             shulkers: HashMap::new(),
