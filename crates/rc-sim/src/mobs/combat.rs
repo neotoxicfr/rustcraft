@@ -1299,7 +1299,7 @@ impl Server {
         }
     }
 
-    /// Adds `v` to the player's velocity (`push(x, y, z)` then velocity resynced).
+    /// Adds `v` to the player's velocity as is, then sends the velocity back to its client.
     pub(crate) fn player_add_velocity(&mut self, v: [f64; 3]) {
         let pv = self.mobs.player_vel;
         let nv = [pv[0] + v[0], pv[1] + v[1], pv[2] + v[2]];
