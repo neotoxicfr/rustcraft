@@ -429,3 +429,25 @@ fn a_broken_pack_refuses_the_opening() {
     let refused = create_world_with_packs(&other, &w.data, &NewWorld::new("refused"), packs).expect_err("created");
     assert!(refused.to_string().contains("worldgen/biome/odd.json"), "{refused}");
 }
+
+/// The markers and the timelines `/time` proposes are those of the clock the command is about.
+#[test]
+fn time_proposes_what_its_clock_has() {
+    let w = World::new("time", Preset::Flat, &[
+        ("data/t/world_clock/clock.json", "{}"),
+        (
+            "data/t/timeline/pulse.json",
+            r#"{"clock":"t:clock","time_markers":{"t:beat":{"ticks":5,"show_in_commands":true}}}"#,
+        ),
+    ]);
+    let mut p = w.open();
+    let mut proposed = |text: &str| -> Vec<String> {
+        p.s.compute_suggestions(text, 4).list.into_iter().map(|s| s.text).collect()
+    };
+    let own = proposed("time set ");
+    assert!(own.iter().any(|s| s == "minecraft:day") && !own.iter().any(|s| s == "t:beat"), "{own:?}");
+    assert!(proposed("time of t:clock set ").iter().any(|s| s == "t:beat"));
+    assert!(!proposed("time of t:clock set ").iter().any(|s| s == "minecraft:day"));
+    assert_eq!(proposed("time of t:clock query ").iter().filter(|s| s.contains(':')).collect::<Vec<_>>(), ["t:pulse"]);
+    assert!(!proposed("time query ").iter().any(|s| s == "t:pulse"));
+}
