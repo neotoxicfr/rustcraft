@@ -1,0 +1,6 @@
+{
+    Status: "minecraft:full",
+    block_entities: [],
+    DataVersion: 4786,
+    blending_data: {max_section: 20, min_section: -4}
+}

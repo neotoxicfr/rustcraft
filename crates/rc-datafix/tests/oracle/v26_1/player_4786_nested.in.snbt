@@ -1,0 +1,84 @@
+{
+    DataVersion: 4786,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "stick",
+            count: 1,
+            components: {
+                "minecraft:bees": [{entity_data: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}}],
+                "minecraft:block_entity_data": {id: "sign", components: {"minecraft:map_color": 1}},
+                "minecraft:bundle_contents": [{id: "swamp_explorer_map", count: 1}, "swamp_explorer_map"],
+                "minecraft:can_break": {blocks: ["stone", "#minecraft:logs"]},
+                "minecraft:can_place_on": [{blocks: "stone"}, {blocks: ["dirt"]}],
+                "minecraft:charged_projectiles": [{id: "swamp_explorer_map", count: 1}],
+                "minecraft:container": [
+                    {
+                        slot: 0,
+                        item: {
+                            id: "swamp_explorer_map",
+                            components: {
+                                "minecraft:map_color": 1,
+                                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+                            }
+                        }
+                    }
+                ],
+                "minecraft:entity_data": {
+                    id: "pig",
+                    Passengers: [{id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}]
+                },
+                "minecraft:pot_decorations": ["brick", "angler_pottery_sherd"],
+                "minecraft:custom_name": {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+                "minecraft:item_name": {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+                "minecraft:lore": [
+                    {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+                    "plain",
+                    [{text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}]
+                ],
+                "minecraft:written_book_content": {
+                    pages: [
+                        {
+                            raw: {
+                                text: "t",
+                                hover_event: {action: "show_item", id: "swamp_explorer_map"}
+                            },
+                            filtered: {
+                                text: "t",
+                                hover_event: {action: "show_item", id: "swamp_explorer_map"}
+                            }
+                        },
+                        {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+                        [{text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}],
+                        "plain"
+                    ]
+                },
+                "minecraft:use_remainder": {id: "swamp_explorer_map", count: 1},
+                "minecraft:equippable": {allowed_entities: "pig"},
+                "minecraft:sulfur_cube_content": {id: "swamp_explorer_map", count: 1},
+                "minecraft:food": {using_converts_to: {id: "swamp_explorer_map", count: 1}},
+                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+            }
+        },
+        {
+            Slot: 1b,
+            id: "stick",
+            count: 1,
+            components: {"minecraft:equippable": {allowed_entities: ["pig", "#a:b"]}}
+        }
+    ],
+    EnderItems: [{id: "swamp_explorer_map", count: 1}],
+    ShoulderEntityLeft: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]},
+    ShoulderEntityRight: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]},
+    ender_pearls: [{id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}],
+    attributes: [{id: "minecraft:nameplate_distance", base: 32.0d}, {id: "minecraft:max_health", base: 20.0d}],
+    equipment: {head: {id: "swamp_explorer_map", count: 1}},
+    RootVehicle: {
+        Attach: [I; 1, 2, 3, 4],
+        Entity: {
+            id: "oak_boat",
+            Passengers: [{id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}]
+        }
+    },
+    recipeBook: {recipes: ["stick"], toBeDisplayed: ["stick"]}
+}

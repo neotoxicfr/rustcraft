@@ -1,0 +1,15 @@
+{
+    DataVersion: 4786,
+    stats: {
+        "minecraft:mined": {stone: 1},
+        "minecraft:crafted": {woodland_explorer_map: 3, "a:b": 5},
+        "minecraft:used": {woodland_explorer_map: 3, "a:b": 5},
+        "minecraft:broken": {woodland_explorer_map: 3, "a:b": 5},
+        "minecraft:picked_up": {woodland_explorer_map: 3, "a:b": 5},
+        "minecraft:dropped": {woodland_explorer_map: 3, "a:b": 5},
+        "minecraft:killed": {zombie: 2},
+        "minecraft:killed_by": {zombie: 2},
+        "minecraft:custom": {jump: 5000000000},
+        "a:other": {stone: 1}
+    }
+}

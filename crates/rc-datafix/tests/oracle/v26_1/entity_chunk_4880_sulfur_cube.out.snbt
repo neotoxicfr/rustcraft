@@ -1,0 +1,19 @@
+{
+    DataVersion: 4880,
+    Entities: [
+        {
+            Passengers: [
+                {
+                    equipment: {body: {count: 1, id: "swamp_explorer_map"}},
+                    id: "minecraft:sulfur_cube"
+                },
+                {attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}
+            ],
+            attributes: [
+                {id: "minecraft:name_tag_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ],
+            id: "minecraft:pig"
+        }
+    ]
+}

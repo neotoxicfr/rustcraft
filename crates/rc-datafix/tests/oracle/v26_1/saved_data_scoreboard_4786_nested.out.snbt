@@ -1,0 +1,42 @@
+{
+    data: {
+        PlayerScores: [
+            {
+                Objective: "o0",
+                Score: 1,
+                display: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                Name: "p"
+            }
+        ],
+        Objectives: [
+            {CriteriaName: "dummy", Name: "o0"},
+            {CriteriaName: "teamkill.red", Name: "o1"},
+            {CriteriaName: "minecraft.custom:minecraft.jump", Name: "o2"},
+            {CriteriaName: "minecraft.broken:minecraft.swamp_hut_map", Name: "o3"},
+            {CriteriaName: "minecraft.crafted:minecraft.swamp_hut_map", Name: "o4"},
+            {CriteriaName: "minecraft.dropped:minecraft.swamp_hut_map", Name: "o5"},
+            {CriteriaName: "minecraft.picked_up:minecraft.swamp_hut_map", Name: "o6"},
+            {CriteriaName: "minecraft.used:minecraft.swamp_hut_map", Name: "o7"},
+            {CriteriaName: "minecraft.mined:minecraft.stone", Name: "o8"},
+            {CriteriaName: "minecraft.killed:minecraft.zombie", Name: "o9"},
+            {CriteriaName: "minecraft.killed_by:minecraft.zombie", Name: "o10"},
+            {CriteriaName: "minecraft.used:minecraft.swamp_hut_map", Name: "o11"},
+            {CriteriaName: "Bad Name:x", Name: "o12"},
+            {
+                DisplayName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                CriteriaName: "dummy",
+                Name: "text"
+            },
+            {Name: "none"}
+        ],
+        Teams: [
+            {
+                DisplayName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                MemberNameSuffix: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                MemberNamePrefix: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                Name: "t"
+            }
+        ]
+    },
+    DataVersion: 4786
+}
