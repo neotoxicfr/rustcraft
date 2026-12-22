@@ -9,7 +9,7 @@ use rc_text::{Arg, CharStyle, ClickEvent, Component, HoverEvent, StyledChar};
 use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
-use crate::gui::Gui;
+use crate::gui::{Gui, TextContext};
 
 /// Style of the character under the abscissa `x` (line frame, origin at the first character),
 /// looked up like the game in the line as it is drawn (visual order, Arabic forms).
@@ -213,47 +213,40 @@ enum Kind {
 pub struct Confirm {
     kind: Kind,
     origin: Origin,
-    /// Buttons (x, y, width, label) at the last draw.
+    /// Content placed at the last draw, kept from one frame to the next.
+    layout: Option<Layout>,
+}
+
+/// Texts of a confirmation (centered column, spacing 8; buttons 16 lower, spaced by 4), placed for
+/// one interface size.
+struct Layout {
+    /// Texts and interface size it was built for.
+    built_for: (TextContext, i32, i32),
+    title: Vec<StyledChar>,
+    message: Vec<Vec<StyledChar>>,
+    warning: Option<Vec<StyledChar>>,
+    /// Top of the title.
+    top: i32,
+    /// Buttons (x, y, width, label).
     buttons: Vec<(i32, i32, i32, Vec<StyledChar>)>,
 }
 
-impl Confirm {
-    fn new(kind: Kind, origin: Origin) -> Confirm {
-        Confirm { kind, origin, buttons: Vec::new() }
-    }
+/// What a [`Layout`] depends on besides the confirmation itself.
+fn layout_key(gui: &Gui) -> (TextContext, i32, i32) {
+    (gui.text_context(), gui.width as i32, gui.height as i32)
+}
 
-    /// Index of the "no / back" button (Esc).
-    fn back(&self) -> usize {
-        match self.kind {
-            Kind::Link(_) => 2,
-            Kind::Command { .. } => 1,
-        }
-    }
-
-    pub(crate) fn hit(&self, m: (f32, f32)) -> Option<usize> {
-        self.buttons.iter().position(|(x, y, w, _)| {
-            m.0 >= *x as f32 && m.1 >= *y as f32 && m.0 < (x + w) as f32 && m.1 < (y + 20) as f32
-        })
-    }
-
-    /// Drawing (centered column, spacing 8; buttons 16 lower, spaced by 4) over the game's menu
-    /// background (blur, then texture): a confirmation is not an in-game interface.
-    pub fn draw(
-        &mut self,
-        gui: &mut Gui,
-        q: &wgpu::Queue,
-        mouse: Option<(f32, f32)>,
-        backdrop: crate::widgets::MenuBackdrop,
-    ) {
-        let line = |gui: &Gui, c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
-        let key = |gui: &Gui, k: &str| line(gui, &Component::translate(k, Vec::new()));
-        let (w, h) = (gui.width as i32, gui.height as i32);
-        let (title, message, warning, labels, bw) = match &self.kind {
+impl Layout {
+    fn new(kind: &Kind, gui: &Gui) -> Layout {
+        let line = |c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
+        let key = |k: &str| line(&Component::translate(k, Vec::new()));
+        let built_for @ (_, w, h) = layout_key(gui);
+        let (title, message, warning, labels, bw) = match kind {
             Kind::Link(url) => (
-                key(gui, "chat.link.confirm"),
-                line(gui, &Component::text(url.clone())),
-                Some(key(gui, "chat.link.warning")),
-                vec![key(gui, "gui.yes"), key(gui, "chat.copy"), key(gui, "gui.no")],
+                key("chat.link.confirm"),
+                line(&Component::text(url.clone())),
+                Some(key("chat.link.warning")),
+                vec![key("gui.yes"), key("chat.copy"), key("gui.no")],
                 100,
             ),
             Kind::Command { command, key: k, accept } => {
@@ -265,38 +258,71 @@ impl Confirm {
                     Accept::Copy => "chat.copy",
                 };
                 (
-                    key(gui, "multiplayer.confirm_command.title"),
-                    line(gui, &Component::translate(*k, vec![Arg::Component(cmd)])),
+                    key("multiplayer.confirm_command.title"),
+                    line(&Component::translate(*k, vec![Arg::Component(cmd)])),
                     None,
-                    vec![key(gui, accept), key(gui, "gui.back")],
+                    vec![key(accept), key("gui.back")],
                     150,
                 )
             }
         };
-        let mut lines = rc_text::wrap(gui, &message, (w - 50) as f32);
-        lines.truncate(15);
-        let total = 9 + 8 + 9 * lines.len() as i32 + 8 + warning.as_ref().map_or(0, |_| 9 + 8) + 16 + 20;
-        let mut y = (h - total) / 2;
+        let mut message = rc_text::wrap(gui, &message, (w - 50) as f32);
+        message.truncate(15);
+        let above_buttons = 9 + 8 + 9 * message.len() as i32 + 8 + warning.as_ref().map_or(0, |_| 9 + 8) + 16;
+        let top = (h - (above_buttons + 20)) / 2;
+        let n = labels.len() as i32;
+        let x0 = (w - (n * bw + (n - 1) * 4)) / 2;
+        let y = top + above_buttons;
+        let buttons = labels.into_iter().enumerate().map(|(i, l)| (x0 + i as i32 * (bw + 4), y, bw, l)).collect();
+        Layout { built_for, title, message, warning, top, buttons }
+    }
+}
+
+impl Confirm {
+    fn new(kind: Kind, origin: Origin) -> Confirm {
+        Confirm { kind, origin, layout: None }
+    }
+
+    /// Index of the "no / back" button (Esc).
+    fn back(&self) -> usize {
+        match self.kind {
+            Kind::Link(_) => 2,
+            Kind::Command { .. } => 1,
+        }
+    }
+
+    pub(crate) fn hit(&self, m: (f32, f32)) -> Option<usize> {
+        self.layout.as_ref()?.buttons.iter().position(|(x, y, w, _)| {
+            m.0 >= *x as f32 && m.1 >= *y as f32 && m.0 < (x + w) as f32 && m.1 < (y + 20) as f32
+        })
+    }
+
+    /// Drawing over the game's menu background (blur, then texture): a confirmation is not an
+    /// in-game interface.
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        mouse: Option<(f32, f32)>,
+        backdrop: crate::widgets::MenuBackdrop,
+    ) {
+        let kept = self.layout.take().filter(|l| l.built_for == layout_key(gui));
+        let layout = &*self.layout.insert(kept.unwrap_or_else(|| Layout::new(&self.kind, gui)));
         gui.next_layer();
         backdrop.draw(gui);
-        let mid = w / 2;
-        crate::widgets::centered(gui, q, &title, mid, y, 0xffff_ffff);
+        let mid = gui.width as i32 / 2;
+        let mut y = layout.top;
+        crate::widgets::centered(gui, q, &layout.title, mid, y, 0xffff_ffff);
         y += 9 + 8;
-        for l in &lines {
+        for l in &layout.message {
             crate::widgets::centered(gui, q, l, mid, y, 0xffff_ffff);
             y += 9;
         }
         y += 8;
-        if let Some(wn) = &warning {
+        if let Some(wn) = &layout.warning {
             crate::widgets::centered(gui, q, wn, mid, y, 0xffff_cccc);
-            y += 9 + 8;
         }
-        y += 16;
-        let n = labels.len() as i32;
-        let row = n * bw + (n - 1) * 4;
-        let x0 = (w - row) / 2;
-        self.buttons = labels.into_iter().enumerate().map(|(i, l)| (x0 + i as i32 * (bw + 4), y, bw, l)).collect();
-        for (x, by, bw, label) in &self.buttons {
+        for (x, by, bw, label) in &layout.buttons {
             let hovered = mouse.is_some_and(|(mx, my)| {
                 mx >= *x as f32 && my >= *by as f32 && mx < (x + bw) as f32 && my < (by + 20) as f32
             });
@@ -730,6 +756,39 @@ mod tests {
         let mut c = Confirm::new(Kind::Link("https://example.com".into()), Origin::Chat);
         c.draw(&mut gui, &e.queue, None, crate::widgets::MenuBackdrop { blur: 5, in_world: true });
         assert_eq!(gui.blur_radius(), Some(5));
+    }
+
+    /// The content of a confirmation is built once for all its frames, then again for another window
+    /// size (the buttons follow) or another language. Same conditions as the test above.
+    #[test]
+    fn confirmation_content_is_kept_until_the_size_or_the_language_changes() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let mut c = Confirm::new(Kind::Link("https://example.com".into()), Origin::Chat);
+        // First button (place, label) after a frame, and whether the frame built the content: the
+        // title of a built content is emptied, so a kept one shows it.
+        let mut draw = |gui: &mut Gui, size: (u32, u32)| {
+            gui.begin(size.0, size.1);
+            c.draw(gui, &e.queue, None, crate::widgets::MenuBackdrop { blur: 5, in_world: true });
+            let layout = c.layout.as_mut().expect("drawn");
+            let built = !std::mem::take(&mut layout.title).is_empty();
+            let (x, y, _, label) = &layout.buttons[0];
+            let (at, label) = ((*x, *y), label.iter().map(|c| c.c).collect::<String>());
+            assert_eq!(c.hit((at.0 as f32, at.1 as f32)), Some(0));
+            (built, at, label)
+        };
+        let (built, at, label) = draw(&mut gui, (1600, 900));
+        assert!(built);
+        assert_eq!(draw(&mut gui, (1600, 900)), (false, at, label.clone()), "nothing changed: kept");
+        let (built, resized, same_label) = draw(&mut gui, (1000, 700));
+        assert!(built && resized != at && same_label == label, "the buttons follow the window");
+        gui.lang = std::sync::Arc::new(rc_text::Lang::load(
+            br#"{"gui.yes": "Oui", "chat.link.confirm": "Ouvrir ?"}"#,
+            None,
+            None,
+        ));
+        assert_eq!(draw(&mut gui, (1000, 700)), (true, resized, "Oui".to_owned()));
     }
 
     #[test]
