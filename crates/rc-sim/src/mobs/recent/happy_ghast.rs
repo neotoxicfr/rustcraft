@@ -474,7 +474,7 @@ pub fn passenger_point(v: &Mob, rank: usize) -> Option<[f64; 3]> {
     if v.kind != Kind::HappyGhast {
         return None;
     }
-    let s = f64::from(if v.is_baby() { BABY_SCALE } else { 1.0 });
+    let s = f64::from(if v.is_baby() { BABY_SCALE } else { 1.0 }) * v.scale;
     let p = match rank {
         0 => [0.0, 4.0, 1.7],
         1 => [-1.7, 4.0, 0.0],

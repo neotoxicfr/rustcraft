@@ -467,13 +467,15 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         // fingerprint in the tracker (+8). AUDIT-068: -32, the wither no longer keeps the custom
         // name last shown by its bar. Then -32: the polar bear no longer keeps an anger reference
         // of its own. AUDIT-107: -48, the announced item of the wild family boxed (`wild::Wild`),
-        // which leaves room for the boxed profile of a fox's feeder.
-        ("Mob", size_of::<Mob>(), 6912),
+        // which leaves room for the boxed profile of a fox's feeder. Its size multiplier: +16, a
+        // boxed slot in the attributes (+8), one more fingerprint in the tracker (+8), and the
+        // multiplier in force (+8, in the padding).
+        ("Mob", size_of::<Mob>(), 6928),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
-        ("Attrs", size_of::<super::mob::Attrs>(), 1640),
+        ("Attrs", size_of::<super::mob::Attrs>(), 1648),
         ("Attr", size_of::<Attr>(), 80),
-        ("Tracker", size_of::<super::track::Tracker>(), 192),
+        ("Tracker", size_of::<super::track::Tracker>(), 200),
         ("Nav", size_of::<super::nav::Nav>(), 224),
         ("goal Selector", size_of::<super::goals::Selector>(), 96),
         ("variants::Extra", size_of::<super::variants::Extra>(), 208),

@@ -1083,7 +1083,9 @@ pub fn bucket_empty_sound(k: Kind) -> Option<&'static str> {
 /// Dimensions of a pose (long jump: goat × 0.7; frog unchanged).
 pub fn pose_dims_for(m: &Mob, pose: i32) -> (f32, f32, f32) {
     let (w, h, e) = super::species::dims(m.kind, m.is_baby());
-    if m.kind == Kind::Goat && pose == POSE_LONG_JUMPING { (w * 0.7, h * 0.7, e * 0.7) } else { (w, h, e) }
+    let (w, h, e) = if m.kind == Kind::Goat && pose == POSE_LONG_JUMPING { (w * 0.7, h * 0.7, e * 0.7) } else { (w, h, e) };
+    let scale = m.scale as f32;
+    (w * scale, h * scale, e * scale)
 }
 
 /// Pushed by currents: neither the frog, nor the axolotl, nor the tadpole.

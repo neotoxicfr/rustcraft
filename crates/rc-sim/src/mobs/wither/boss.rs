@@ -40,17 +40,18 @@ fn net_id(s: &Server, e: Ent) -> i32 {
     }
 }
 
-/// Side heads at 1.3 blocks on either side of the body (index 3 ≡ index 1).
+/// Side heads at 1.3 blocks (times the wither's scale) on either side of the body (index 3 ≡
+/// index 1).
 pub fn head_x(m: &Mob, i: i32) -> f64 {
     if i <= 0 {
         return m.pos()[0];
     }
     let a = (m.body_yaw + (180 * (i - 1)) as f32) * mth::DEG;
-    m.pos()[0] + f64::from(mth::cos(a)) * 1.3
+    m.pos()[0] + f64::from(mth::cos(a)) * 1.3 * m.scale
 }
 
 pub fn head_y(m: &Mob, i: i32) -> f64 {
-    m.pos()[1] + f64::from(if i <= 0 { 3.0f32 } else { 2.2f32 })
+    m.pos()[1] + f64::from(if i <= 0 { 3.0f32 } else { 2.2f32 } * m.scale as f32)
 }
 
 pub fn head_z(m: &Mob, i: i32) -> f64 {
@@ -58,7 +59,7 @@ pub fn head_z(m: &Mob, i: i32) -> f64 {
         return m.pos()[2];
     }
     let a = (m.body_yaw + (180 * (i - 1)) as f32) * mth::DEG;
-    m.pos()[2] + f64::from(mth::sin(a)) * 1.3
+    m.pos()[2] + f64::from(mth::sin(a)) * 1.3 * m.scale
 }
 
 /// A float draw between two bounds.

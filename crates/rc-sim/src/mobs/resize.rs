@@ -108,13 +108,14 @@ pub(crate) fn closest_free(allowed: &Aabb, preferred: [f64; 3], size: [f64; 3], 
 }
 
 impl Server {
-    /// Size of the mob compared with the last one seen: if the box has grown (not the first
-    /// reading, not a vex that passes through blocks, new size <= 4), the position is refit.
-    /// Called at the start and at the end of the common tick.
+    /// Size of the mob, its `scale` attribute read again, compared with the last one seen: if the
+    /// box has grown (not the first reading, not a vex that passes through blocks, not a cube, new
+    /// size <= 4), the position is refit. Called at the start and at the end of the common tick.
     pub(crate) fn mob_refit(&mut self, m: &mut Mob) {
+        m.refresh_scale();
         let (w, h) = m.dims_wh();
         let Some((ow, oh)) = m.body_fx.dims.replace((w, h)) else { return };
-        if (w <= ow && h <= oh) || w > 4.0 || h > 4.0 || super::illagers::no_physics(m) {
+        if (w <= ow && h <= oh) || w > 4.0 || h > 4.0 || m.kind.is_cube() || super::illagers::no_physics(m) {
             return;
         }
         self.refit_after_growth(m, (ow, oh), (w, h));

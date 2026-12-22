@@ -225,8 +225,8 @@ impl Server {
                 [w as f32, h as f32, eye as f32]
             }
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or([0.6, 1.8, 1.62], |m| {
-                let (w, h, eye) = crate::mobs::species::dims(m.kind, m.is_baby());
-                [w, h, eye]
+                let (w, h) = m.dims_wh();
+                [w, h, m.eye_height() as f32]
             }),
             _ => {
                 // Armor stand, mannequin: marker, small stand, pose and scale (L10-COMBAT).

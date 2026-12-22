@@ -26,12 +26,12 @@ pub struct PlayerRide {
     pub last_good: [f64; 3],
 }
 
-/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby).
+/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby, times its scale).
 pub(crate) fn vehicle_attach(rider: Option<&Mob>) -> f64 {
     let Some(r) = rider else { return 0.6 };
     // F13: piglins (babies: own attachment).
     if let Some(v) = super::super::piglins::vehicle_attach(r) {
-        return v;
+        return v * r.scale;
     }
     let off = match r.kind {
         Kind::Zombie
@@ -50,13 +50,13 @@ pub(crate) fn vehicle_attach(rider: Option<&Mob>) -> f64 {
         Kind::WitherSkeleton => -0.875,
         _ => 0.0,
     };
-    -off * if r.is_baby() { 0.5 } else { 1.0 }
+    -off * if r.is_baby() { 0.5 } else { 1.0 } * r.scale
 }
 
 /// Declared "passenger" attachment point (before rotation), current dimensions.
 fn declared_point(v: &Mob) -> [f64; 3] {
     let baby = v.is_baby();
-    match v.kind {
+    let point = match v.kind {
         Kind::Horse => [0.0, if baby { f64::from((1.6f32 - 0.125) * 0.7) } else { 1.443_75 }, 0.0],
         Kind::SkeletonHorse | Kind::ZombieHorse => {
             [0.0, if baby { f64::from((1.6f32 - 0.25) * 0.7) } else { 1.318_75 }, 0.0]
@@ -89,8 +89,9 @@ fn declared_point(v: &Mob) -> [f64; 3] {
             let s = if baby { 0.5 } else { 1.0 };
             [0.0, 0.818_75 * s, -0.0625 * s]
         }
-        _ => [0.0, f64::from(v.height()), 0.0],
-    }
+        _ => return [0.0, f64::from(v.height()), 0.0],
+    };
+    point.map(|c| c * v.scale)
 }
 
 /// Average of the declared "passenger" attachment points, without rotation (where sheared
@@ -156,7 +157,7 @@ impl Server {
             return y_rot(p, v.yaw);
         }
         if is_camel(v.kind) {
-            let scale = super::age_scale(v);
+            let scale = super::age_scale(v) * v.scale as f32;
             let count = v.mount.passengers.len();
             let front = rank == 0;
             let h = v.height();
@@ -174,8 +175,8 @@ impl Server {
         }
         let mut p = declared_point(v);
         if handles(v.kind) && !super::is_llama(v.kind) {
-            // Rearing: old value of the animation, age scale.
-            let a = f64::from(v.mount.stand_anim_o * super::age_scale(v));
+            // Rearing: old value of the animation, scale and age scale.
+            let a = f64::from(v.mount.stand_anim_o * (v.scale as f32 * super::age_scale(v)));
             p[1] += 0.15 * a;
             p[2] += -0.7 * a;
         }

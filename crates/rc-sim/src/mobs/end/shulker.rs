@@ -26,12 +26,13 @@ pub fn physical_peek(a: f32) -> f32 {
     0.5 - sin((0.5 + a) * std::f32::consts::PI) * 0.5
 }
 
-/// Box between two openings (size 1).
+/// Box between two openings of a shulker of side `size`.
 #[allow(clippy::needless_range_loop)]
-pub fn progress_delta_box(dir: i32, from: f32, to: f32, pos: [f64; 3]) -> rc_physics::Aabb {
-    let s = step(dir).map(f64::from);
+pub fn progress_delta_box(size: f64, dir: i32, from: f32, to: f32, pos: [f64; 3]) -> rc_physics::Aabb {
+    let s = step(dir).map(|v| f64::from(v) * size);
     let (max, min) = (f64::from(from.max(to)), f64::from(from.min(to)));
-    let mut b = rc_physics::Aabb { min: [-0.5, 0.0, -0.5], max: [0.5, 1.0, 0.5] };
+    let half = size * 0.5;
+    let mut b = rc_physics::Aabb { min: [-half, 0.0, -half], max: [half, size, half] };
     for k in 0..3 {
         let e = s[k] * max;
         if e < 0.0 {
@@ -53,18 +54,19 @@ pub fn progress_delta_box(dir: i32, from: f32, to: f32, pos: [f64; 3]) -> rc_phy
 }
 
 /// Box for a given opening.
-pub fn progress_box(dir: i32, to: f32, pos: [f64; 3]) -> rc_physics::Aabb {
-    progress_delta_box(dir, -1.0, to, pos)
+pub fn progress_box(size: f64, dir: i32, to: f32, pos: [f64; 3]) -> rc_physics::Aabb {
+    progress_delta_box(size, dir, -1.0, to, pos)
 }
 
 /// Current box.
 pub fn bbox(m: &Mob) -> rc_physics::Aabb {
-    progress_box(opposite(m.end.attach), physical_peek(m.end.peek_amount), m.pos())
+    progress_box(m.scale, opposite(m.end.attach), physical_peek(m.end.peek_amount), m.pos())
 }
 
 /// Eye height: 0.5, stretched by the opening when it is placed on the ground.
 pub fn eye_height(m: &Mob) -> f64 {
-    if m.end.attach == 0 && m.end.peek_amount > 0.0 { f64::from(0.5 * (1.0 + m.end.peek_amount)) } else { 0.5 }
+    let open = if m.end.attach == 0 { m.end.peek_amount.max(0.0) } else { 0.0 };
+    f64::from(0.5 * (1.0 + open) * m.scale as f32)
 }
 
 /// Snapped position: block center, y rounded.
@@ -176,7 +178,7 @@ impl Server {
             return false;
         }
         let c = [f64::from(target[0]) + 0.5, f64::from(target[1]), f64::from(target[2]) + 0.5];
-        let mut b = progress_box(opposite(face), 1.0, c);
+        let mut b = progress_box(m.scale, opposite(face), 1.0, c);
         b.min = b.min.map(|v| v + 1.0e-6);
         b.max = b.max.map(|v| v - 1.0e-6);
         self.shulker_free(m, &b)
@@ -224,11 +226,11 @@ impl Server {
         // Push of the entities in the zone the opening sweeps this tick.
         let (now, old) = (physical_peek(m.end.peek_amount), physical_peek(m.end.peek_o));
         let dir = opposite(m.end.attach);
-        let push = now - old;
+        let push = (now - old) * m.scale as f32;
         if push <= 0.0 {
             return;
         }
-        let area = progress_delta_box(dir, old, now, m.pos());
+        let area = progress_delta_box(m.scale, dir, old, now, m.pos());
         let s = step(dir).map(|v| f64::from(v as f32 * push));
         self.shulker_shove(m, &area, s);
     }
@@ -478,7 +480,7 @@ mod tests {
         // The lid below sweeps the block under the second shulker (not taken from the list: it is
         // the one whose tick is running).
         let lid = p.s.new_mob(Kind::Shulker, [40.5, -60.0, 0.5], 0.0);
-        let area = progress_delta_box(1, 0.0, 1.0, lid.pos());
+        let area = progress_delta_box(1.0, 1, 0.0, 1.0, lid.pos());
         p.s.shulker_shove(&lid, &area, [0.0, 1.0, 0.0]);
         // The item is 0.25 high: it stops with its top at the box's floor.
         let y = p.s.life.drops[0].pos[1];

@@ -346,7 +346,10 @@ pub struct Attrs {
     /// its data or its equipment says otherwise). Boxed: almost no mob carries it and every mob
     /// pays for the field; absent reads as the default.
     pub waypoint_transmit: Option<WaypointRange>,
-    /// Registered attributes that the simulation does not model (scale, sturdiness…): read back
+    /// Size multiplier (a command, its data, its equipment), read once a tick into `Mob::scale`.
+    /// Boxed like the oxygen bonus: absent reads as 1.
+    pub scale: Option<Box<Attr>>,
+    /// Registered attributes that the simulation does not model (sturdiness…): read back
     /// and rewritten as they are.
     pub extra: Vec<Nbt>,
 }
@@ -357,6 +360,9 @@ static NO_WAYPOINT_TRANSMIT: Attr =
 
 /// `oxygen_bonus` of a mob that never had one: base 0, registry bounds.
 static NO_OXYGEN: Attr = Attr { base: 0.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0, hi: 1024.0 };
+
+/// `scale` of a mob that never had one: base 1, registry bounds.
+static NO_SCALE: Attr = Attr { base: 1.0, mods: Vec::new(), perm: Vec::new(), saved: false, lo: 0.0625, hi: 16.0 };
 
 /// Live [`WaypointRange`]s of the process (every world, parked ones included).
 static WAYPOINT_RANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -409,13 +415,18 @@ impl Attrs {
         self.oxygen.as_deref().unwrap_or(&NO_OXYGEN)
     }
 
+    /// The size multiplier, the default one while the mob never had any.
+    pub fn scale_attr(&self) -> &Attr {
+        self.scale.as_deref().unwrap_or(&NO_SCALE)
+    }
+
     /// Value of the locator bar transmit range (0 for almost every mob, without any work).
     pub fn waypoint_transmit_range(&self) -> f64 {
         self.waypoint_transmit.as_deref().map_or(0.0, Attr::value)
     }
 
     /// Modeled attributes, by id.
-    pub const NAMES: [&'static str; 22] = [
+    pub const NAMES: [&'static str; 23] = [
         "minecraft:max_health",
         "minecraft:movement_speed",
         "minecraft:attack_damage",
@@ -438,6 +449,7 @@ impl Attrs {
         "minecraft:burning_time",
         "minecraft:waypoint_transmit_range",
         "minecraft:oxygen_bonus",
+        "minecraft:scale",
     ];
 
     pub fn by_name(&self, n: &str) -> Option<&Attr> {
@@ -463,6 +475,7 @@ impl Attrs {
             "minecraft:armor_toughness" => &self.toughness,
             "minecraft:burning_time" => &self.burning,
             "minecraft:oxygen_bonus" => self.oxygen_attr(),
+            "minecraft:scale" => self.scale_attr(),
             "minecraft:waypoint_transmit_range" => self.waypoint_transmit.as_deref().unwrap_or(&NO_WAYPOINT_TRANSMIT),
             _ => return None,
         })
@@ -493,6 +506,7 @@ impl Attrs {
             "minecraft:oxygen_bonus" => {
                 &mut **self.oxygen.get_or_insert_with(|| Box::new(Attr::ranged(0.0, 0.0, 1024.0)))
             }
+            "minecraft:scale" => &mut **self.scale.get_or_insert_with(|| Box::new(NO_SCALE.clone())),
             "minecraft:waypoint_transmit_range" => {
                 &mut **self.waypoint_transmit.get_or_insert_with(|| WaypointRange::new(NO_WAYPOINT_TRANSMIT.clone()))
             }
@@ -619,6 +633,10 @@ pub struct Mob {
     /// Position of the feet (bottom centre of the box): read with `pos()`, written only with
     /// `set_pos` / `set_pos_axis` / `add_pos_axis`.
     pos: [f64; 3],
+    /// Size multiplier in force (a single-precision value): the `scale` attribute as of the last
+    /// `refresh_scale`, within the limit of the species. Kept next to the position, that the push
+    /// scan reads with it for every mob.
+    pub scale: f64,
     pub old: [f64; 3],
     pub vel: [f64; 3],
     pub yaw: f32,
@@ -923,6 +941,7 @@ impl Mob {
             burning: Attr::ranged(1.0, 0.0, 1024.0),
             oxygen: None,
             waypoint_transmit: None,
+            scale: None,
             extra: Vec::new(),
         };
         let follow = i.follow;
@@ -932,6 +951,7 @@ impl Mob {
             kind,
             rng,
             pos,
+            scale: 1.0,
             old: pos,
             vel: [0.0; 3],
             yaw,
@@ -1150,6 +1170,18 @@ impl Mob {
         if self.kind.ageable() { self.age < 0 } else { self.baby }
     }
 
+    /// Reads the `scale` attribute into the multiplier in force: a shulker stops at 3, a happy
+    /// ghast at 1, the dragon never changes size.
+    pub fn refresh_scale(&mut self) {
+        let asked = self.attrs.scale.as_deref().map_or(1.0, |a| a.value() as f32);
+        self.scale = f64::from(match self.kind {
+            Kind::Shulker => asked.min(3.0),
+            Kind::HappyGhast => asked.min(1.0),
+            Kind::EnderDragon => 1.0,
+            _ => asked,
+        });
+    }
+
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
     fn dim_scale(&self) -> f32 {
         if self.kind == Kind::Phantom {
@@ -1161,22 +1193,22 @@ impl Mob {
 
     pub fn width(&self) -> f32 {
         if self.kind.is_cube() {
-            return self.cube_dims().0;
+            return self.cube_dims().0 * self.scale as f32;
         }
         if let Some(d) = super::mounts::pose_dims(self).or_else(|| super::brainy::pose_dims(self)).or_else(|| super::recent::pose_dims(self)) {
-            return d.0;
+            return d.0 * self.scale as f32;
         }
-        dims(self.kind, self.is_baby()).0 * self.dim_scale()
+        dims(self.kind, self.is_baby()).0 * self.dim_scale() * self.scale as f32
     }
 
     pub fn height(&self) -> f32 {
         if self.kind.is_cube() {
-            return self.cube_dims().1;
+            return self.cube_dims().1 * self.scale as f32;
         }
         if let Some(d) = super::mounts::pose_dims(self).or_else(|| super::brainy::pose_dims(self)).or_else(|| super::recent::pose_dims(self)) {
-            return d.1;
+            return d.1 * self.scale as f32;
         }
-        dims(self.kind, self.is_baby()).1 * self.dim_scale()
+        dims(self.kind, self.is_baby()).1 * self.dim_scale() * self.scale as f32
     }
 
     pub fn eye_height(&self) -> f64 {
@@ -1185,12 +1217,12 @@ impl Mob {
             return super::end::shulker::eye_height(self);
         }
         if self.kind.is_cube() {
-            return f64::from(self.cube_dims().2);
+            return f64::from(self.cube_dims().2 * self.scale as f32);
         }
         if let Some(d) = super::mounts::pose_dims(self).or_else(|| super::brainy::pose_dims(self)).or_else(|| super::recent::pose_dims(self)) {
-            return f64::from(d.2);
+            return f64::from(d.2 * self.scale as f32);
         }
-        f64::from(dims(self.kind, self.is_baby()).2 * self.dim_scale())
+        f64::from(dims(self.kind, self.is_baby()).2 * self.dim_scale() * self.scale as f32)
     }
 
     pub fn eye_y(&self) -> f64 {
@@ -1199,19 +1231,20 @@ impl Mob {
 
     /// Width and height in one pass (same expressions as `width` then `height`).
     pub fn dims_wh(&self) -> (f32, f32) {
+        let scale = self.scale as f32;
         if self.kind.is_cube() {
             let d = self.cube_dims();
-            return (d.0, d.1);
+            return (d.0 * scale, d.1 * scale);
         }
         if let Some(d) = super::mounts::pose_dims(self)
             .or_else(|| super::brainy::pose_dims(self))
             .or_else(|| super::recent::pose_dims(self))
         {
-            return (d.0, d.1);
+            return (d.0 * scale, d.1 * scale);
         }
         let d = dims(self.kind, self.is_baby());
         let s = self.dim_scale();
-        (d.0 * s, d.1 * s)
+        (d.0 * s * scale, d.1 * s * scale)
     }
 
     pub fn bbox(&self) -> Aabb {
@@ -1244,10 +1277,14 @@ impl Mob {
         self.bound_reaches(r, h, bb)
     }
 
-    /// Does the species bound (half-width `r`, height `h`) around the position reach `bb`? Tests
-    /// also check that the mob's real box stays inside that bound.
+    /// Does the species bound (half-width `r`, height `h`) around the position reach `bb`? Always
+    /// yes for a mob grown by its `scale` attribute: its box leaves the bound. Tests also check
+    /// that the mob's real box stays inside that bound.
     #[inline]
     fn bound_reaches(&self, r: f64, h: f64, bb: &Aabb) -> bool {
+        if self.scale > 1.0 {
+            return true;
+        }
         #[cfg(test)]
         self.check_box_within_bound(r, h);
         let p = self.pos;
@@ -1266,6 +1303,9 @@ impl Mob {
     /// comparisons, and fewer mobs are looked at in advance.
     #[inline]
     fn bound_reaches_all_at_once(&self, r: f64, h: f64, bb: &Aabb) -> bool {
+        if self.scale > 1.0 {
+            return true;
+        }
         #[cfg(test)]
         self.check_box_within_bound(r, h);
         let p = self.pos;
@@ -2043,18 +2083,18 @@ pub(crate) const SYNCABLE_MODELED: [&str; 12] = [
 
 /// G5-F04: modeled synced attributes that only exist once used (equipment modifier, command,
 /// save): sent at pairing only when they differ from their default state, then on change.
-pub(crate) const SYNCABLE_LAZY: [&str; 3] =
-    ["minecraft:armor_toughness", "minecraft:burning_time", "minecraft:oxygen_bonus"];
+pub(crate) const SYNCABLE_LAZY: [&str; 4] =
+    ["minecraft:armor_toughness", "minecraft:burning_time", "minecraft:oxygen_bonus", "minecraft:scale"];
 
 impl Attrs {
     /// Fields of `SYNCABLE_LAZY`, same order, with their default base.
-    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 3] {
-        [(&self.toughness, 0.0), (&self.burning, 1.0), (self.oxygen_attr(), 0.0)]
+    pub(crate) fn lazy_fields(&self) -> [(&Attr, f64); 4] {
+        [(&self.toughness, 0.0), (&self.burning, 1.0), (self.oxygen_attr(), 0.0), (self.scale_attr(), 1.0)]
     }
 }
 
 /// Synced attributes that the simulation keeps as they are (`extra` list).
-pub(crate) const SYNCABLE_EXTRA: [&str; 17] = [
+pub(crate) const SYNCABLE_EXTRA: [&str; 16] = [
     "minecraft:attack_speed",
     "minecraft:below_name_distance",
     "minecraft:block_break_speed",
@@ -2067,7 +2107,6 @@ pub(crate) const SYNCABLE_EXTRA: [&str; 17] = [
     "minecraft:mining_efficiency",
     "minecraft:movement_efficiency",
     "minecraft:name_tag_distance",
-    "minecraft:scale",
     "minecraft:sneaking_speed",
     "minecraft:submerged_mining_speed",
     "minecraft:sweeping_damage_ratio",
@@ -2105,6 +2144,7 @@ pub(crate) fn syncable_fingerprint(a: &Attrs) -> AttrPrints {
         &a.toughness,
         &a.burning,
         a.oxygen_attr(),
+        a.scale_attr(),
     ];
     for (attr, h) in fields.into_iter().zip(&mut out) {
         *h = 0xcbf2_9ce4_8422_2325;
@@ -2230,28 +2270,28 @@ mod attribute_save_tests {
         assert_eq!(back.attrs.jump.value(), 0.95, "jump strength read back with its bonus");
     }
 
-    /// A kept attribute (scale) whose modifier changes operation, same amount, changes the
+    /// A kept attribute (camera distance) whose modifier changes operation, same amount, changes the
     /// fingerprint: the change is sent to the client. Before: only the amounts counted.
     #[test]
     fn a_kept_attributes_modifier_operation_changes_its_fingerprint() {
         let mut m = Mob::new(Kind::Zombie, 1, 1, [0.0; 3], 0.0, JRand::new(1));
-        let scale = |op: &str| {
+        let distance = |op: &str| {
             Nbt::Compound(vec![
-                ("id".into(), Nbt::String("minecraft:scale".into())),
+                ("id".into(), Nbt::String("minecraft:camera_distance".into())),
                 ("base".into(), Nbt::Double(1.0)),
                 (
                     "modifiers".into(),
                     Nbt::List(vec![Nbt::Compound(vec![
-                        ("id".into(), Nbt::String("rustcraft:test_scale".into())),
+                        ("id".into(), Nbt::String("rustcraft:test_distance".into())),
                         ("amount".into(), Nbt::Double(0.5)),
                         ("operation".into(), Nbt::String(op.into())),
                     ])]),
                 ),
             ])
         };
-        m.attrs.load(&[scale("add_value")]);
+        m.attrs.load(&[distance("add_value")]);
         let before = syncable_fingerprint(&m.attrs);
-        m.attrs.load(&[scale("add_multiplied_total")]);
+        m.attrs.load(&[distance("add_multiplied_total")]);
         let after = syncable_fingerprint(&m.attrs);
         assert_ne!(after[EXTRA_PRINT], before[EXTRA_PRINT], "operation change not tracked");
         assert_eq!(after[..EXTRA_PRINT], before[..EXTRA_PRINT], "only the kept attributes' fingerprint moves");
