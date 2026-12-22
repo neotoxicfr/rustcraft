@@ -21,7 +21,7 @@ mod tests_piglins_angry_at_guests; // the piglins' anger names a guest, then let
 #[cfg(test)]
 mod tests_g3f05;
 #[cfg(test)]
-mod tests_g3f06;
+mod tests_command_relay;
 #[cfg(test)]
 mod tests_dimensions; // players of different worlds: presence, cracks, tracking and world events
 #[cfg(test)]
@@ -33,7 +33,7 @@ mod tests_player_attackers; // a player as another player's attacker: `damage â€
 #[cfg(test)]
 mod tests_guest_worlds; // guests in their own worlds: portals, respawn, commands, worlds ticked
 #[cfg(test)]
-mod tests_g3f07;
+mod tests_basic_commands;
 #[cfg(test)]
 mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
