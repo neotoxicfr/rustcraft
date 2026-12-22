@@ -183,11 +183,7 @@ impl Cloud {
         (c.fire, c.on_ground, c.fall, c.common) = crate::drops::read_common(e);
         c.kept = Kept::read(e);
         let i = |k: &str, d: i32| crate::nbtio::int(e, k).map_or(d, |v| v as i32);
-        let f = |k: &str, d: f32| match e.get(k) {
-            Some(Nbt::Float(v)) => *v,
-            Some(Nbt::Double(v)) => *v as f32,
-            _ => d,
-        };
+        let f = |k: &str, d: f32| crate::nbtio::float(e, k).unwrap_or(d);
         c.age = i("Age", 0);
         c.duration = i("Duration", -1);
         c.wait_time = i("WaitTime", 20);
@@ -212,12 +208,7 @@ impl Cloud {
                 Nbt::String(s) => s.clone(),
                 _ => p.get("type").and_then(Nbt::as_str)?.to_owned(),
             };
-            let power = match p.get("power") {
-                Some(Nbt::Float(v)) => *v,
-                Some(Nbt::Double(v)) => *v as f32,
-                _ => 1.0,
-            };
-            Some((ty, power))
+            Some((ty, crate::nbtio::float(p, "power").unwrap_or(1.0)))
         });
         c
     }
@@ -264,7 +255,7 @@ impl Server {
         let (place, on_ground, moved) = ((c.pos, c.rot), c.on_ground, (c.pos, c.rot) != was.sent_place);
         self.proj.clouds[i] = Cloud { sent_place: place, ..c };
         if moved {
-            self.announce_still_move(id, place.0, place.1, on_ground);
+            self.announce_still_move(id, place.0, [0.0; 3], place.1, on_ground);
         }
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
@@ -377,7 +368,7 @@ impl Server {
         }
         if !values.is_empty() {
             if std::mem::replace(&mut c.sent_place, (c.pos, c.rot)) != (c.pos, c.rot) {
-                self.announce_still_move(c.id, c.pos, c.rot, c.on_ground);
+                self.announce_still_move(c.id, c.pos, [0.0; 3], c.rot, c.on_ground);
             }
             let _ = self.send(Event::Entity(EntityEvent::Data { id: c.id, values }));
         }

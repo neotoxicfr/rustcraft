@@ -174,6 +174,85 @@ impl Kept {
     }
 }
 
+/// Where a command left an entity.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Place {
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub rot: [f32; 2],
+    pub on_ground: bool,
+}
+
+/// What commands changed of an entity during its own tick (see [`OwnTick`]).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Commanded {
+    pub kept: Option<Kept>,
+    pub place: Option<Place>,
+    /// Keys changed by `/data`, over the two others; no value for a key removed.
+    pub data: Vec<(String, Option<Nbt>)>,
+}
+
+impl Commanded {
+    pub(crate) fn tagged(&mut self, kept: &Kept) {
+        self.data.retain(|(k, _)| k != "Tags");
+        self.kept = Some(kept.clone());
+    }
+
+    pub(crate) fn moved(&mut self, place: Place) {
+        self.data.retain(|(k, _)| !matches!(k.as_str(), "Pos" | "Motion" | "Rotation" | "OnGround"));
+        self.place = Some(place);
+    }
+
+    /// The compound `before` became `after`.
+    pub(crate) fn rewritten(&mut self, before: &Nbt, after: &Nbt) {
+        let (Nbt::Compound(was), Nbt::Compound(now)) = (before, after) else { return };
+        let changed = now.iter().filter(|(k, v)| before.get(k) != Some(v)).map(|(k, v)| (k, Some(v.clone())));
+        let gone = was.iter().filter(|(k, _)| after.get(k).is_none()).map(|(k, _)| (k, None));
+        for (key, value) in changed.chain(gone) {
+            self.data.retain(|(k, _)| k != key);
+            self.data.push((key.clone(), value));
+        }
+    }
+
+    /// Compound `n` of the entity with the changes of `/data` over it.
+    pub(crate) fn over(self, mut n: Nbt) -> Nbt {
+        for (key, value) in self.data {
+            match value {
+                Some(v) => nbtio::set(&mut n, &key, v),
+                None => nbtio::remove(&mut n, &key),
+            }
+        }
+        n
+    }
+}
+
+/// Slot of an entity whose own tick works on a copy of it: a command run meanwhile (the reward of
+/// an advancement its very hit earned) finds the entity in the slot, and what it changes there is
+/// noted for the copy, as the game has one entity only.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OwnTick {
+    on: bool,
+    changes: Option<Box<Commanded>>,
+}
+
+impl OwnTick {
+    pub(crate) const DURING: OwnTick = OwnTick { on: true, changes: None };
+
+    pub(crate) fn is_on(&self) -> bool {
+        self.on
+    }
+
+    pub(crate) fn note(&mut self, change: impl FnOnce(&mut Commanded)) {
+        if self.on {
+            change(self.changes.get_or_insert_default());
+        }
+    }
+
+    pub(crate) fn take(&mut self) -> Option<Commanded> {
+        self.changes.take().map(|c| *c)
+    }
+}
+
 /// Tag list without repeats, at most [`MAX_TAGS`]; `None` when empty.
 fn tag_list<'a>(tags: impl Iterator<Item = &'a str>) -> Option<Nbt> {
     let mut kept: Vec<&str> = Vec::new();

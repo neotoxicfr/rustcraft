@@ -124,16 +124,29 @@ impl Server {
     /// compound carries is read again, the identifier, the UUID and the flight in progress stay;
     /// the values that changed go out with its next tracking.
     pub(crate) fn proj_modified(&mut self, i: usize, n: &Nbt) {
+        let was = self.proj.list[i].clone();
+        let before = was.own_tick.is_on().then(|| self.proj_to_nbt(&was));
+        let Some(mut p) = self.proj_reread(&was, n) else { return };
+        if let Some(before) = before {
+            p.own_tick.note(|c| c.rewritten(&before, n));
+        }
+        self.proj.list[i] = p;
+    }
+
+    /// Projectile `was` with what the compound `n` carries read again.
+    pub(super) fn proj_reread(&mut self, was: &Proj, n: &Nbt) -> Option<Proj> {
         let mut compound = n.clone();
-        set(&mut compound, "UUID", uuid_nbt(self.proj.list[i].uuid));
+        // `/data` works on the compound without its type.
+        set(&mut compound, "id", Nbt::String(was.kind.name().into()));
+        set(&mut compound, "UUID", uuid_nbt(was.uuid));
         if f64s::<3>(n.get("Pos")).is_none() {
             set(&mut compound, "Pos", dbl([0.0; 3]));
         }
-        let Some(read) = self.proj_read(self.proj.list[i].id, &compound) else { return };
-        let was = &self.proj.list[i];
+        let read = self.proj_read(was.id, &compound)?;
         let mut p = Proj {
             id: was.id,
             uuid: was.uuid,
+            removed: was.removed,
             old_pos: was.old_pos,
             tick_count: was.tick_count,
             rng: was.rng,
@@ -156,6 +169,7 @@ impl Server {
             meta: was.meta.clone(),
             kept: was.kept.clone(),
             track: was.track.clone(),
+            own_tick: was.own_tick.clone(),
             needs_sync: true,
             ..read
         };
@@ -165,7 +179,7 @@ impl Server {
         }
         p.set_kept(kept);
         p.sync_arrow_flags();
-        self.proj.list[i] = p;
+        Some(p)
     }
 
     /// Projectile re-read (new network identifier).

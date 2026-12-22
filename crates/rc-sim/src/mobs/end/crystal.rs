@@ -261,13 +261,27 @@ impl Server {
         true
     }
 
-    /// `tp` of crystal `id`. Its clients learn it with the next change of its data only: a crystal
-    /// has no position updates.
-    pub(crate) fn end_crystal_moved(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) -> bool {
+    /// Crystal `id` moved (and turned). It has no position updates: its clients learn it from the
+    /// command that teleports it (`command`: its relative axes), at once.
+    pub(crate) fn end_crystal_moved(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        rot: Option<[f32; 2]>,
+        command: Option<[bool; 3]>,
+    ) -> bool {
         let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
         c.pos = pos;
         c.yaw = rot.map_or(c.yaw, |r| r[0]);
+        let (rot, seen) = ([c.yaw, rot.map_or(0.0, |r| r[1])], c.seen);
+        let told = command.map(|rel| crate::commands::loose_ents::kept_axes(c.vel, rel));
+        if let Some(vel) = told {
+            c.vel = [vel[0], 0.0, vel[2]];
+        }
         self.crystal_compounds_changed();
+        if seen && let Some(vel) = told {
+            self.announce_still_move(id, pos, vel, rot, false);
+        }
         true
     }
 
@@ -293,7 +307,7 @@ impl Server {
         let (pos, rot) = (c.pos, [c.yaw, 0.0]);
         self.mobs.end.crystals[i] = c;
         if seen && moved {
-            self.announce_still_move(id, pos, rot, false);
+            self.announce_still_move(id, pos, [0.0; 3], rot, false);
         }
         if seen && !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));

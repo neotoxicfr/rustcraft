@@ -120,7 +120,7 @@ impl Server {
         if set {
             self.proj.direct_hit = Some(Box::new(p.clone()));
         }
-        let r = f(self, p);
+        let r = self.proj_shown_to_commands(p, f);
         if set {
             self.proj.direct_hit = None;
         }

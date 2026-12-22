@@ -16,7 +16,7 @@ use crate::mobs::species::Kind;
 use crate::nbtio;
 use crate::other_dimension_send_tests::{new_world, open_world, run};
 use crate::player::Stack;
-use crate::projectiles::physics::{EntityHit, Target};
+use crate::projectiles::physics::{EntityHit, Hit, Target};
 use crate::projectiles::{PKind, Proj};
 use crate::tests_g3f13::finish;
 
@@ -122,6 +122,8 @@ fn selectors_find_projectiles_tnt_falling_blocks_and_clouds() {
         assert_eq!(count(&mut p, &format!("@e[type={ty},tag=x,name=Bob,x=8,y=-51,z=8,distance=..3]")), 1, "{ty} not found");
         // The clients are shown a projectile and a falling block at their first tick.
         ticks(&mut p, 1);
+        result(&mut p, "data merge entity @e[tag=x,limit=1] {Silent:1b,Air:5s}");
+        assert_eq!(count(&mut p, "@e[tag=x,name=Bob,nbt={Silent:1b,Air:5s}]"), 1, "{ty}: /data had no effect");
         run(&mut p, "tag @e[tag=x] add y");
         assert_eq!(count(&mut p, "@e[tag=x,tag=y]"), 1, "{ty}: tag added");
         let src = p.s.server_source();
@@ -287,6 +289,8 @@ fn a_removed_key_sends_the_default() {
     run(&mut p, "setblock 12 -59 9 minecraft:stone");
     run(&mut p, "summon item_frame 12 -59 8 {Facing:2b,Tags:[\"f\"],ItemRotation:3b,Item:{id:\"minecraft:stone\",count:1}}");
     let id = kept_id(&p, "minecraft:item_frame");
+    let heard = |evs: Vec<Event>| evs.iter().filter(|e| matches!(e, Event::Sound(_))).count();
+    assert_eq!(heard(run(&mut p, "data merge entity @e[tag=f,limit=1] {Glowing:1b}")), 1, "a frame puts its item in place");
     assert_eq!(data_sent(&mut p, id, "data remove entity @e[tag=f,limit=1] Item"), [(9, Meta::Item(None))]);
     assert_eq!(data_sent(&mut p, id, "data remove entity @e[tag=f,limit=1] ItemRotation"), [(10, Meta::Int(0))]);
     finish(p, dir);
@@ -321,6 +325,17 @@ fn the_surplus_of_a_gift_is_reserved() {
     }
     ticks(&mut p, 45);
     assert_eq!(count(&mut p, "@e[type=item]"), 2, "piles of two players merged");
+    // The reward of an advancement, the inventory still full.
+    run(&mut p, "kill @e[type=item]");
+    ticks(&mut p, 1);
+    let reward = json!({
+        "criteria": { "c": { "trigger": "minecraft:impossible" } },
+        "rewards": { "loot": ["minecraft:blocks/dirt"] },
+    });
+    p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(BTreeMap::from([("test:r".to_owned(), reward)]))));
+    run(&mut p, "advancement grant S3 only test:r");
+    let dropped: Vec<_> = p.s.life.drops.iter().map(|d| (d.kept.reserved_for, d.pickup_delay)).collect();
+    assert_eq!(dropped, [(Some(me), 0)], "reward");
     finish(p, dir);
 }
 
@@ -333,7 +348,7 @@ fn effects_changed_sees_the_shooter_or_the_projectile() {
         let conditions = json!({ "source": { "minecraft:entity_type": ty } });
         json!({ "criteria": { "c": { "trigger": "minecraft:effects_changed", "conditions": conditions } } })
     };
-    let types = ["skeleton", "arrow", "wither_skull", "area_effect_cloud", "pig"];
+    let types = ["skeleton", "arrow", "wither_skull", "shulker_bullet", "warden", "area_effect_cloud", "pig"];
     let raw: BTreeMap<_, _> = types.iter().map(|t| (format!("test:{t}"), from(&format!("minecraft:{t}")))).collect();
     p.s.prog.reload(std::sync::Arc::new(crate::progress::Tree::build(raw)));
     let done = |p: &Probe| -> Vec<&str> {
@@ -359,6 +374,8 @@ fn effects_changed_sees_the_shooter_or_the_projectile() {
         let loc = p.s.pos;
         if kind == PKind::Arrow {
             p.s.proj_hit_entity(&mut pr, EntityHit { ent: Target::Living(Ent::Player), loc });
+        } else if kind == PKind::ShulkerBullet {
+            p.s.proj_hit(&mut pr, Hit::Entity(EntityHit { ent: Target::Living(Ent::Player), loc }));
         } else {
             p.s.wither_skull_hit_entity(&pr, Ent::Player, None, (0.0, 1.0));
         }
@@ -369,6 +386,11 @@ fn effects_changed_sees_the_shooter_or_the_projectile() {
     assert_eq!(done(&p), ["skeleton", "arrow"], "arrow nobody shot");
     shot(&mut p, PKind::WitherSkull, stone(1), None);
     assert_eq!(done(&p), ["skeleton", "arrow", "wither_skull"], "skull of no one");
+    shot(&mut p, PKind::ShulkerBullet, stone(1), None);
+    assert!(done(&p).contains(&"shulker_bullet"), "bullet of no one");
+    let warden = p.s.new_mob(Kind::Warden, [8.5, -60.0, 8.5], 0.0);
+    crate::mobs::recent::warden::apply_darkness_around(&mut p.s, warden.pos(), Some(&warden), 20.0);
+    assert!(done(&p).contains(&"warden"), "darkness of a warden");
     run(&mut p, "summon area_effect_cloud 0.5 -60 0.5 {Radius:3f,Duration:100,WaitTime:0,potion_contents:{potion:\"minecraft:swiftness\"}}");
     ticks(&mut p, 12);
     assert!(done(&p).contains(&"area_effect_cloud"), "effect cloud");
@@ -565,9 +587,208 @@ fn a_summoned_lightning_bolt_reads_its_compound() {
     finish(p, dir);
 }
 
+/// Where the clients are told, at once, that entities went.
+fn moves(evs: &[EntityEvent]) -> Vec<[f64; 3]> {
+    let to = |e: &EntityEvent| match e {
+        EntityEvent::Teleport(t) => Some(t.pos),
+        _ => None,
+    };
+    evs.iter().filter_map(to).collect()
+}
+
+/// `/tp` and `/spreadplayers` show the clients the move of what they simulate themselves and of
+/// what has no regular updates, in the command itself, with the velocity kept on the relative axes
+/// only; `/rotate` sends nothing by itself, nor does a teleport of what no client was shown.
+#[test]
+fn a_command_teleport_is_shown_at_once() {
+    let (mut p, dir) = new_world("m06-tp-shown");
+    p.s.sent.insert((0, 0));
+    for (ty, own) in [
+        ("end_crystal", ""),
+        ("area_effect_cloud", ",Duration:200,Radius:1f"),
+        ("tnt", ",fuse:200"),
+        ("falling_block", ",Time:1,BlockState:{Name:\"minecraft:sand\"}"),
+        ("arrow", ""),
+        ("snowball", ""),
+        ("item", ",Item:{id:\"minecraft:stone\",count:1}"),
+        ("experience_orb", ",Value:1s"),
+    ] {
+        run(&mut p, &format!("summon {ty} 8.5 -50 8.5 {{NoGravity:1b,Tags:[\"z\"]{own}}}"));
+        ticks(&mut p, 1);
+        run(&mut p, "data merge entity @e[tag=z,limit=1] {Motion:[0.25,0.5,0.125]}");
+        let evs = entity_events(run(&mut p, "tp @e[tag=z] 10.5 -50 8.5 45 10"));
+        assert_eq!(moves(&evs), [[10.5, -50.0, 8.5]], "{ty}: /tp");
+        run(&mut p, "data merge entity @e[tag=z,limit=1] {Motion:[0.25,0.5,0.125]}");
+        let evs = entity_events(run(&mut p, "execute as @e[tag=z] at @s run tp @s ~1 -50 8.5"));
+        let vel = evs.iter().find_map(|e| match e {
+            EntityEvent::Teleport(t) => Some((t.pos, t.velocity)),
+            _ => None,
+        });
+        assert_eq!(vel, Some(([11.5, -50.0, 8.5], [0.25, 0.0, 0.0])), "{ty}: velocity of a relative axis");
+        let evs = entity_events(run(&mut p, "rotate @e[tag=z,limit=1] 30 0"));
+        assert!(moves(&evs).is_empty(), "{ty}: /rotate");
+        let evs = entity_events(run(&mut p, "spreadplayers 8 8 0 1 false @e[tag=z]"));
+        assert_eq!(moves(&evs).len(), 1, "{ty}: /spreadplayers");
+        run(&mut p, "kill @e[tag=z]");
+        ticks(&mut p, 1);
+        p.take_events();
+    }
+    // A chunk the client does not hold.
+    p.s.sent.clear();
+    for (ty, own) in [("end_crystal", ""), ("arrow", "NoGravity:1b,")] {
+        run(&mut p, &format!("summon {ty} 8.5 -50 8.5 {{{own}Tags:[\"z\"]}}"));
+        ticks(&mut p, 1);
+        let evs = entity_events(run(&mut p, "tp @e[tag=z] 10.5 -50 8.5"));
+        assert!(moves(&evs).is_empty(), "{ty}: told though never shown");
+        run(&mut p, "kill @e[tag=z]");
+    }
+    finish(p, dir);
+}
+
+/// World with a data pack: `advancement` rewards the function `t:reward`, made of `commands`.
+fn rewarding_world(tag: &str, trigger: &str, commands: &str) -> (Probe, std::path::PathBuf) {
+    let (mut p, dir) = new_world(tag);
+    p.s.sent.insert((0, 0));
+    let advancement = json!({
+        "criteria": { "c": { "trigger": trigger } },
+        "rewards": { "function": "t:reward" },
+    });
+    for (path, text) in [
+        ("pack.mcmeta", r#"{"pack":{"description":"t","min_format":121,"max_format":121}}"#.to_owned()),
+        ("data/t/advancement/a.json", advancement.to_string()),
+        ("data/t/function/reward.mcfunction", commands.to_owned()),
+    ] {
+        let file = dir.join("datapacks").join("t").join(path);
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("pack folder");
+        std::fs::write(file, text).expect("pack file");
+    }
+    run(&mut p, "reload");
+    assert!(p.s.trig_active(trigger), "advancement not loaded");
+    (p, dir)
+}
+
+/// Shoots, from the player, a tagged arrow at the target block in x = 8; ticks until the reward ran.
+fn shoot_the_target(p: &mut Probe) {
+    run(p, "setblock 8 -59 0 minecraft:target");
+    let Nbt::IntArray(me) = nbtio::uuid_nbt(p.s.uuid) else { panic!("UUID") };
+    let me = format!("[I;{},{},{},{}]", me[0], me[1], me[2], me[3]);
+    run(
+        p,
+        &format!(
+            "summon arrow 3.5 -58.5 0.5 {{Tags:[\"x\"],NoGravity:1b,Motion:[3.0,0.0,0.0],pickup:1b,Owner:{me},item:{{id:\"minecraft:spectral_arrow\",count:1}}}}"
+        ),
+    );
+    let earned = |p: &Probe| p.s.prog.done(p.s.prog.tree.index["t:a"]);
+    for _ in 0..10 {
+        ticks(p, 1);
+        if earned(p) {
+            return;
+        }
+    }
+    panic!("the target was not hit");
+}
+
+/// The reward of the very hit of an arrow finds that arrow, where it hit, with its tags and its
+/// stack, and what it changes stays: a tag, `/data`; the rest of the impact stays too.
+#[test]
+fn a_reward_function_finds_and_changes_the_arrow_that_earned_it() {
+    let (mut p, dir) = rewarding_world(
+        "m06-reward-arrow",
+        "minecraft:target_hit",
+        "execute positioned 8 -58.5 0.5 run tag @e[type=arrow,tag=x,distance=..0.5,nbt={item:{id:\"minecraft:spectral_arrow\"}}] add hit\n\
+         data merge entity @e[type=arrow,tag=hit,limit=1] {CustomName:\"Bob\",damage:7d}\n\
+         tag @e[type=arrow,tag=hit] add last\n",
+    );
+    shoot_the_target(&mut p);
+    assert_eq!(count(&mut p, "@e[type=arrow,tag=x,tag=hit,tag=last,name=Bob,nbt={damage:7d}]"), 1, "changes lost");
+    assert_eq!(count(&mut p, "@e[type=arrow,nbt={inGround:1b,item:{id:\"minecraft:spectral_arrow\"}}]"), 1, "impact lost");
+    let id = p.s.proj.list[0].id;
+    p.take_events();
+    ticks(&mut p, 1);
+    let named = entity_events(p.take_events()).into_iter().any(|e| {
+        matches!(e, EntityEvent::Data { id: i, values } if i == id && values.contains(&(2, Meta::Text(Some(Nbt::String("Bob".into()))))))
+    });
+    assert!(named, "the name did not reach the clients");
+    finish(p, dir);
+}
+
+/// `/data` from the reward of a hit does not bring back the arrow that hit spends.
+#[test]
+fn a_reward_function_does_not_revive_a_spent_arrow() {
+    let (mut p, dir) = rewarding_world(
+        "m06-reward-spent",
+        "minecraft:player_hurt_entity",
+        "execute store result score S3 o run data merge entity @e[type=arrow,tag=x,limit=1] {damage:7d}\n",
+    );
+    run(&mut p, "scoreboard objectives add o dummy");
+    run(&mut p, "summon pig 6.5 -59 0.5 {NoAI:1b,NoGravity:1b}");
+    shoot_the_target(&mut p);
+    assert_eq!(count(&mut p, "@a[scores={o=1..}]"), 1, "the arrow was not found");
+    assert_eq!(count(&mut p, "@e[type=arrow]"), 0, "the spent arrow is still there");
+    finish(p, dir);
+}
+
+/// The reward sends the arrow elsewhere: it is there, stopped, once its tick is over.
+#[test]
+fn a_reward_function_moves_the_arrow_that_earned_it() {
+    let (mut p, dir) =
+        rewarding_world("m06-reward-tp", "minecraft:target_hit", "tp @e[type=arrow,tag=x] 4.5 -40 4.5\n");
+    shoot_the_target(&mut p);
+    let at = p.s.proj.list[0].pos;
+    assert!(crate::mobs::mth::dist2(at, [4.5, -40.0, 4.5]) < 0.02, "arrow at {at:?}");
+    finish(p, dir);
+}
+
+/// A falling anvil moved by the reward of the hurt it deals lands where it was sent.
+#[test]
+fn a_reward_function_moves_the_anvil_that_earned_it() {
+    let (mut p, dir) = rewarding_world(
+        "m06-reward-anvil",
+        "minecraft:entity_hurt_player",
+        "tp @e[type=falling_block,tag=x] 5.5 -60 5.5\n",
+    );
+    p.s.game_mode = 0;
+    run(&mut p, "effect give S3 minecraft:resistance 100 3 true");
+    run(&mut p, "summon falling_block 0.5 -54 0.5 {Tags:[\"x\"],Time:1,BlockState:{Name:\"minecraft:anvil\"},HurtEntities:1b,FallHurtAmount:2f}");
+    until_gone(&mut p, "@e[type=falling_block]");
+    assert!(p.s.prog.done(p.s.prog.tree.index["t:a"]), "the anvil did not hurt the player");
+    let anvils = |p: &mut Probe, at: &str| {
+        let src = p.s.server_source();
+        p.s.perform(src, &format!("execute if block {at} #minecraft:anvil")).0
+    };
+    assert!(anvils(&mut p, "5 -60 5"), "not where the command sent it");
+    assert!(!anvils(&mut p, "0 -60 0"), "landed as if nothing had moved it");
+    finish(p, dir);
+}
+
+/// The numbers of a cloud are read whatever their type.
+#[test]
+fn a_cloud_reads_whole_numbers() {
+    let (mut p, dir) = new_world("m06-cloud-numbers");
+    run(&mut p, "summon area_effect_cloud 8 -60 8 {Radius:5,RadiusPerTick:1,RadiusOnUse:-2,Duration:100,potion_duration_scale:3}");
+    let c = &p.s.proj.clouds[0];
+    assert_eq!((c.radius, c.radius_per_tick, c.radius_on_use, c.duration_scale), (5.0, 1.0, -2.0, 3.0));
+    finish(p, dir);
+}
+
+/// An item killed by command goes with the event of an item: the wool among them is not heard.
+#[test]
+fn a_killed_item_is_the_source_of_its_event() {
+    use crate::mobs::recent::vibration::Src;
+    let (mut p, dir) = new_world("m06-item-killed");
+    for (item, dampens) in [("white_wool", true), ("stone", false)] {
+        run(&mut p, &format!("summon item 8.5 -60 8.5 {{Item:{{id:\"minecraft:{item}\",count:1}}}}"));
+        p.s.mobs.rec.vib.log.clear();
+        run(&mut p, "kill @e[type=item]");
+        let heard: Vec<_> = p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:entity_die").map(|e| e.2).collect();
+        assert_eq!(heard, [Some(Src::Item { owner: None, dampens })], "{item}");
+        ticks(&mut p, 1);
+    }
+    finish(p, dir);
+}
+
 /// The families without a compound of their own are found, tagged, named, moved and killed by the
-/// commands, and leave the scoreboard. The game never sends the move of a lightning bolt or of an
-/// ominous item spawner.
+/// commands, and leave the scoreboard. The clients are told the move by the command itself.
 #[test]
 fn commands_reach_every_family_without_a_compound() {
     let (mut p, dir) = scored_world("m06-families");
@@ -578,9 +799,7 @@ fn commands_reach_every_family_without_a_compound() {
         assert_eq!(count(&mut p, &format!("@e[type={ty},tag=z,name=Bob,scores={{o=1}},team=red]")), 1, "{ty}: /data");
         let evs = entity_events(run(&mut p, "tp @e[tag=z] 10.5 -50 8.5"));
         assert_eq!(count(&mut p, "@e[tag=z,x=10.5,y=-50,z=8.5,distance=..0.01]"), 1, "{ty}: /tp");
-        if matches!(ty, "lightning_bolt" | "ominous_item_spawner") {
-            assert!(evs.iter().all(|e| !matches!(e, EntityEvent::Teleport(_))), "{ty}: its move was sent");
-        }
+        assert_eq!(moves(&evs), [[10.5, -50.0, 8.5]], "{ty}: its move for the clients");
         let src = p.s.server_source();
         assert_eq!(p.s.perform(src, "kill @e[tag=z]"), (true, 1), "{ty}: /kill");
         ticks(&mut p, 1);

@@ -758,7 +758,7 @@ impl Server {
             }
             return;
         }
-        self.announce_still_move(id, place.0, place.1, flag(new, "OnGround"));
+        self.announce_still_move(id, place.0, [0.0; 3], place.1, flag(new, "OnGround"));
     }
 
     /// A frame read again (`/data`) puts its item in place: heard when it holds one.

@@ -11,7 +11,7 @@ use rc_proto::nbt::Nbt;
 
 use super::{Dir, Kind, P, above, below, flag, rel};
 use crate::blocks::rules::*;
-use crate::common_fields::{GLOWING, Kept};
+use crate::common_fields::{GLOWING, Kept, OwnTick};
 use crate::drops::Common;
 use crate::mobs::mob::Ent;
 use crate::mobs::recent::vibration::Src;
@@ -236,6 +236,8 @@ pub(crate) struct SimEntity {
     pub kept: Kept,
     /// Removed because its copy went on in another dimension: its scores and its team follow it.
     pub went_through_portal: bool,
+    /// Set in its slot while its tick works on a copy.
+    pub own_tick: OwnTick,
 }
 
 impl SimEntity {
@@ -266,6 +268,7 @@ impl SimEntity {
             common: Common::default(),
             kept: Kept::default(),
             went_through_portal: false,
+            own_tick: OwnTick::default(),
         }
     }
 
@@ -626,6 +629,10 @@ impl Server {
         use rc_proto_v777::entity::Meta;
         let was = self.bs.entities.list[i].clone();
         let mut e = was.clone();
+        if e.own_tick.is_on() {
+            let before = self.sim_entity_nbt(&was);
+            e.own_tick.note(|c| c.rewritten(&before, n));
+        }
         e.body = self.bs.entities.list[i].body.take();
         self.read_sim_entity(&mut e, n);
         e.pos = crate::nbtio::entity_pos(n);
@@ -713,16 +720,55 @@ impl Server {
         // copy: no allocation).
         let body = self.bs.entities.list[i].body.take();
         let mut e = self.bs.entities.list[i].clone();
+        self.bs.entities.list[i].own_tick = OwnTick::DURING;
         e.body = body;
         e.old = e.pos;
         match e.kind {
             EntKind::Falling(s) => self.tick_falling(&mut e, s),
             EntKind::Tnt(fuse) => self.tick_tnt(&mut e, fuse),
         }
+        self.sim_take_commanded(&mut e);
         if let Some(slot) = self.bs.entities.list.get_mut(i) {
             // Killed by a command during its own tick.
             e.removed |= slot.removed;
             *slot = e;
+        }
+    }
+
+    /// Slot of `e` while its own tick works on the copy `e`.
+    fn sim_own_slot(&mut self, e: &SimEntity) -> Option<&mut SimEntity> {
+        self.bs.entities.list.iter_mut().find(|s| s.id == e.id && s.own_tick.is_on())
+    }
+
+    /// Before a part of the tick of `e` that may earn an advancement, whose reward function runs at
+    /// once: its commands find `e` as it is now, gone if it is spent.
+    fn sim_show_to_commands(&mut self, e: &SimEntity) {
+        // Without a function, nothing runs a command there.
+        if self.cmd.functions.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.sim_own_slot(e) {
+            (slot.pos, slot.old, slot.vel, slot.on_ground) = (e.pos, e.old, e.vel, e.on_ground);
+            (slot.kind, slot.time, slot.fall) = (e.kind, e.time, e.fall);
+            slot.removed |= e.removed;
+        }
+    }
+
+    /// What commands changed of `e` in its slot since its tick began goes on with `e`.
+    fn sim_take_commanded(&mut self, e: &mut SimEntity) {
+        let Some(mut c) = self.sim_own_slot(e).and_then(|s| s.own_tick.take()) else { return };
+        if let Some(kept) = c.kept.take() {
+            e.kept = kept;
+        }
+        if let Some(at) = c.place {
+            (e.pos, e.old, e.vel, e.rot, e.on_ground) = (at.pos, at.pos, at.vel, at.rot, at.on_ground);
+        }
+        if !c.data.is_empty() {
+            let n = c.over(self.sim_entity_nbt(e));
+            self.read_sim_entity(e, &n);
+            e.pos = crate::nbtio::entity_pos(&n);
+            e.old = e.pos;
+            e.track.needs_sync = true;
         }
     }
 
@@ -744,7 +790,7 @@ impl Server {
             return;
         }
         e.time += 1;
-        let from = e.pos;
+        let mut from = e.pos;
         let mut b = self.body_of(e);
         // The movement meets the solid entities it collides with (a shulker, a still happy ghast).
         b.fall_move(&self.world_for_room(Self::room_for_object(e.id, e.pos)), &self.phys);
@@ -756,7 +802,13 @@ impl Server {
         // by the ray cast of a move of one block or more). On
         // landing: damage from the anvil or the dripstone, anvil wear.
         if self.fall_step(&mut e.fall, from, mv, false, e.on_ground) {
+            self.sim_show_to_commands(e);
             self.falling_fall_on(e);
+            let fell_to = e.pos;
+            self.sim_take_commanded(e);
+            if e.pos != fell_to {
+                from = e.pos; // moved by a command: nothing is swept on the way
+            }
             self.landing_effects(e.pos, below, support, Src::Other, e.kept.silent);
         }
         if e.on_ground {
@@ -1156,6 +1208,7 @@ impl Server {
                 if let Some(seat) = seat {
                     self.switch_installed_player(seat);
                 }
+                self.sim_show_to_commands(e);
                 let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
                 // In water: state at the end of the previous tick, like the game.

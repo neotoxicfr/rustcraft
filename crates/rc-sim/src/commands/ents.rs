@@ -6,7 +6,8 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_text::{Component, HoverEvent};
 
-use super::loose_ents::Loose;
+use super::loose_ents::{Loose, kept_axes};
+use crate::mobs::recent::vibration::Src;
 use crate::nbtio;
 use crate::server::Server;
 
@@ -586,6 +587,13 @@ impl Server {
 
     /// Teleportation of an entity (position, rotation).
     pub fn ent_teleport(&mut self, e: E, pos: [f64; 3], rot: Option<[f32; 2]>) {
+        self.ent_move(e, pos, rot, None);
+    }
+
+    /// `command`: relative axes of the teleport of a command (`tp`, `spreadplayers`), which the game
+    /// sends at once to the clients for the entities they simulate too and for those without
+    /// regular updates; the regular tracking then goes on as if nothing had been sent.
+    pub(crate) fn ent_move(&mut self, e: E, pos: [f64; 3], rot: Option<[f32; 2]>, command: Option<[bool; 3]>) {
         if let E::Other(i) = e
             && let Some(c) = self.cart_mut(i)
         {
@@ -628,14 +636,25 @@ impl Server {
                 if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == i) {
                     d.pos = pos;
                     d.yaw = rot.map_or(d.yaw, |r| r[0]);
+                    if let Some(rel) = command {
+                        d.vel = kept_axes(d.vel, rel);
+                        let (vel, rot, on_ground) = (d.vel, [d.yaw, rot.map_or(0.0, |r| r[1])], d.on_ground);
+                        self.announce_still_move(i, pos, vel, rot, on_ground);
+                    }
                 }
             }
             E::Orb(i) => {
                 if let Some(d) = self.life.orbs.iter_mut().find(|d| d.id == i) {
                     d.pos = pos;
+                    if let Some(rel) = command {
+                        d.vel = kept_axes(d.vel, rel);
+                        let (vel, on_ground) = (d.vel, d.on_ground);
+                        self.announce_still_move(i, pos, vel, rot.unwrap_or_default(), on_ground);
+                    }
                 }
             }
-            E::Other(i) if self.end_crystal_moved(i, pos, rot) || self.loose_teleport(i, pos, rot) => {}
+            E::Other(i)
+                if self.end_crystal_moved(i, pos, rot, command) || self.loose_teleport(i, pos, rot, command) => {}
             E::Other(i) => {
                 if let Some(o) = self.other_mut(i) {
                     nbtio::set(o, "Pos", Nbt::List(pos.iter().map(|&x| Nbt::Double(x)).collect()));
@@ -717,7 +736,7 @@ impl Server {
             }));
             self.update_tracking();
         } else {
-            self.ent_teleport(e, abs, Some([fy, fp]));
+            self.ent_move(e, abs, Some([fy, fp]), Some(rel));
         }
     }
 
@@ -878,8 +897,10 @@ impl Server {
             // Whatever is not alive leaves the world, then its game event goes out.
             E::Item(_) | E::Orb(_) => {
                 let pos = self.e_pos(e);
+                let item = self.life.drops.iter().find(|d| e == E::Item(d.id));
+                let source = item.map_or(Src::Other, |d| self.item_source(d));
                 self.remove_ground_entity(e);
-                self.killed_event(pos);
+                self.killed_event(pos, source);
             }
             // F15: crystal (fight notified).
             E::Other(i) if self.end_kill_other(i) => {}
@@ -925,14 +946,13 @@ impl Server {
                 if visible {
                     let _ = self.send(Event::Entity(EntityEvent::Remove(vec![i])));
                 }
-                self.killed_event(pos);
+                self.killed_event(pos, Src::Other);
             }
         }
     }
 
     /// Game event of a killed entity that is not alive.
-    fn killed_event(&mut self, pos: [f64; 3]) {
-        let source = crate::mobs::recent::vibration::Src::Other;
+    fn killed_event(&mut self, pos: [f64; 3], source: Src) {
         self.game_event_src("minecraft:entity_die", pos, Some(source), None);
     }
 

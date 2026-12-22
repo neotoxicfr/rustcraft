@@ -1461,7 +1461,7 @@ impl Server {
     /// dripstone (trident). Buttons and plates react in the pass over the traversed blocks.
     pub(crate) fn block_projectile_hit(&mut self, p: &mut Proj, b: BlockHit) {
         let impact = p.kind.impact();
-        self.block_projectile_hit_as(p, b, impact);
+        self.proj_shown_to_commands(p, |s, p| s.block_projectile_hit_as(p, b, impact));
     }
 
     /// Whether breaking on impact is allowed: kind in the `impact_projectiles` tag (`impact`),

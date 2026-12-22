@@ -9,7 +9,7 @@ use rc_proto_v777::entity::{Meta, TeleportEntity};
 
 use super::entity_worlds::WorldEntityLists;
 use crate::blocks::entities::SimEntity;
-use crate::common_fields::Kept;
+use crate::common_fields::{Kept, OwnTick, Place};
 use crate::drops::Part;
 use crate::mobs::illagers::spells::Fangs;
 use crate::mobs::mounts::llama::Spit;
@@ -161,6 +161,11 @@ impl<'a> WorldEntityLists<'a> {
     }
 }
 
+/// Velocity a command's teleport leaves for the clients: kept on the relative axes only.
+pub(crate) fn kept_axes(vel: [f64; 3], rel: [bool; 3]) -> [f64; 3] {
+    std::array::from_fn(|k| if rel[k] { vel[k] } else { 0.0 })
+}
+
 /// What a command changes in one of these entities (absent where the family has no such field).
 struct LooseMut<'a> {
     pos: &'a mut [f64; 3],
@@ -173,6 +178,21 @@ struct LooseMut<'a> {
     kept: &'a mut Kept,
     /// Its own network tracking sends the move; otherwise the command does.
     tracked: bool,
+    own_tick: Option<&'a mut OwnTick>,
+}
+
+impl LooseMut<'_> {
+    /// It was moved, turned or stopped: noted if its own tick is running.
+    fn note_place(&mut self) {
+        let Some(own_tick) = &mut self.own_tick else { return };
+        let place = Place {
+            pos: *self.pos,
+            vel: self.vel.as_deref().copied().unwrap_or_default(),
+            rot: [self.yaw.as_deref().copied().unwrap_or(0.0), self.pitch.as_deref().copied().unwrap_or(0.0)],
+            on_ground: self.on_ground.as_deref().is_some_and(|g| *g),
+        };
+        own_tick.note(|c| c.moved(place));
+    }
 }
 
 impl Server {
@@ -191,6 +211,7 @@ impl Server {
                 on_ground: Some(&mut p.on_ground),
                 kept: &mut p.kept,
                 tracked: true,
+                own_tick: Some(&mut p.own_tick),
             }
         }
         if let Some(e) = self.bs.entities.list.iter_mut().find(|e| e.id == id && !e.removed) {
@@ -204,6 +225,7 @@ impl Server {
                 on_ground: Some(&mut e.on_ground),
                 kept: &mut e.kept,
                 tracked: true,
+                own_tick: Some(&mut e.own_tick),
             });
         }
         let projs = &mut *self.proj;
@@ -224,6 +246,7 @@ impl Server {
                 on_ground: Some(&mut c.on_ground),
                 kept: &mut c.kept,
                 tracked: true,
+                own_tick: None,
             });
         }
         let mobs = &mut *self.mobs;
@@ -238,6 +261,7 @@ impl Server {
                 on_ground: None,
                 kept: &mut b.kept,
                 tracked: false,
+                own_tick: None,
             });
         }
         if let Some(s) = mobs.mounts.spits.iter_mut().find(|s| s.id == id && !s.removed) {
@@ -250,6 +274,7 @@ impl Server {
                 on_ground: None,
                 kept: &mut s.kept,
                 tracked: false,
+                own_tick: None,
             });
         }
         if let Some(f) = mobs.ill.fangs.iter_mut().find(|f| f.id == id && !f.removed) {
@@ -262,6 +287,7 @@ impl Server {
                 on_ground: None,
                 kept: &mut f.kept,
                 tracked: false,
+                own_tick: None,
             });
         }
         let o = mobs.spawners.blocks.items.iter_mut().find(|o| o.id == id && !o.removed)?;
@@ -274,6 +300,7 @@ impl Server {
             on_ground: None,
             kept: &mut o.kept,
             tracked: false,
+            own_tick: None,
         })
     }
 
@@ -406,7 +433,7 @@ impl Server {
             }
         }
         if moved && !tracked {
-            self.announce_still_move(id, pos, [yaw, pitch], false);
+            self.announce_still_move(id, pos, [0.0; 3], [yaw, pitch], false);
         }
         if !values.is_empty() {
             let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
@@ -418,32 +445,54 @@ impl Server {
     pub(crate) fn loose_set_tags(&mut self, id: i32, tags: &[String]) -> bool {
         let Some(e) = self.loose_mut(id) else { return false };
         e.kept.set_tags(tags);
+        if let Some(own_tick) = e.own_tick {
+            own_tick.note(|c| c.tagged(e.kept));
+        }
         true
     }
 
-    /// Moves (and turns) the entity `id` of one of these families; false when there is none. A
-    /// family with its own tracking follows at its own pace, the others are announced at once,
-    /// except a lightning bolt and an ominous item spawner: the game never sends their moves.
-    pub(crate) fn loose_teleport(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) -> bool {
-        let Some(e) = self.loose_mut(id) else { return false };
+    /// Moves (and turns) the entity `id` of one of these families; false when there is none.
+    /// `command`: relative axes of a command's teleport. The game sends that one at once for the
+    /// types the client simulates too (TNT, falling blocks, projectiles, bobbers, spits) and for
+    /// those without regular updates (clouds, lightning bolts); evoker fangs and ominous item
+    /// spawners follow within three ticks, here at once whatever moved them.
+    pub(crate) fn loose_teleport(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        rot: Option<[f32; 2]>,
+        command: Option<[bool; 3]>,
+    ) -> bool {
+        let Some(mut e) = self.loose_mut(id) else { return false };
         *e.pos = pos;
-        if let Some(old) = e.old_pos {
-            *old = pos;
+        if let Some(old) = &mut e.old_pos {
+            **old = pos;
         }
         if let Some([yaw, pitch]) = rot {
-            if let Some(y) = e.yaw {
-                *y = yaw;
+            if let Some(y) = &mut e.yaw {
+                **y = yaw;
             }
-            if let Some(p) = e.pitch {
-                *p = pitch;
+            if let Some(p) = &mut e.pitch {
+                **p = pitch;
             }
         }
-        let tracked = e.tracked;
-        if let Some(l) = self.loose_ent(id)
-            && !tracked
-            && !matches!(l, Loose::Bolt(_) | Loose::Ominous(_))
-        {
-            self.announce_still_move(id, pos, l.rot(), false);
+        if let (Some(v), Some(rel)) = (&mut e.vel, command) {
+            **v = kept_axes(**v, rel);
+        }
+        e.note_place();
+        let Some(l) = self.loose_ent(id) else { return true };
+        let (vel, on_ground, announced) = match l {
+            Loose::Sim(e) => (e.vel, e.on_ground, true),
+            Loose::Proj(p) => (p.vel, p.on_ground, p.track.seen),
+            Loose::Hook(h) => (h.p.vel, h.p.on_ground, h.p.track.seen),
+            Loose::Cloud(c) => (c.vel, c.on_ground, c.seen),
+            Loose::Spit(s) => (s.vel, false, true),
+            Loose::Fang(f) => ([0.0; 3], false, f.seen),
+            Loose::Bolt(_) | Loose::Ominous(_) => ([0.0; 3], false, true),
+        };
+        let without_tracking = matches!(l, Loose::Spit(_) | Loose::Fang(_) | Loose::Ominous(_));
+        if announced && (command.is_some() || without_tracking) {
+            self.announce_still_move(id, pos, vel, rot.unwrap_or_else(|| l.rot()), on_ground);
         }
         true
     }
@@ -451,17 +500,18 @@ impl Server {
     /// After a command teleport: speed kept on the relative horizontal axes only (`rel`), on the
     /// ground. False when no entity of these families has that identifier.
     pub(crate) fn loose_after_teleport(&mut self, id: i32, rel: [bool; 3]) -> bool {
-        let Some(e) = self.loose_mut(id) else { return false };
-        if let Some(v) = e.vel {
+        let Some(mut e) = self.loose_mut(id) else { return false };
+        if let Some(v) = &mut e.vel {
             for k in 0..3 {
                 if k == 1 || !rel[k] {
                     v[k] = 0.0;
                 }
             }
         }
-        if let Some(g) = e.on_ground {
-            *g = true;
+        if let Some(g) = &mut e.on_ground {
+            **g = true;
         }
+        e.note_place();
         true
     }
 
@@ -502,12 +552,19 @@ impl Server {
         Some(pos)
     }
 
-    /// An entity without continuous tracking has moved or turned: told to the clients.
-    pub(crate) fn announce_still_move(&self, id: i32, pos: [f64; 3], [yaw, pitch]: [f32; 2], on_ground: bool) {
+    /// An entity has moved or turned outside its continuous tracking: told to the clients.
+    pub(crate) fn announce_still_move(
+        &self,
+        id: i32,
+        pos: [f64; 3],
+        velocity: [f64; 3],
+        [yaw, pitch]: [f32; 2],
+        on_ground: bool,
+    ) {
         let _ = self.send(Event::Entity(EntityEvent::Teleport(TeleportEntity {
             id,
             pos,
-            velocity: [0.0; 3],
+            velocity,
             yaw,
             pitch,
             relative: 0,
