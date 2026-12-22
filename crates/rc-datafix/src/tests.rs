@@ -349,3 +349,23 @@ fn an_identifier_that_left_the_map_cannot_be_written() {
     assert!(!walk::writes(Kind::Chunk, &chunk, at(4950)));
     assert!(!walk::write_out(Kind::Chunk, &mut chunk, &[], at(4950)));
 }
+
+/// An entity shares its compound with the list of its passengers: written out and read again, it
+/// leaves them as they were, put aside or already converted.
+#[test]
+fn an_entity_is_read_again_without_its_passengers() {
+    let saved = r#"{id: "minecraft:pig", CustomName: 5, Passengers: [{id: "othermod:x"}],
+        equipment: {head: {id: "stick"}, body: 5}}"#;
+    let mut pig = read(Kind::EntityTree, 4950, saved);
+    assert!(walk::write_out(Kind::Entity, &mut pig, &[], at(4950)));
+    assert_eq!(pig.get("CustomName"), Some(&Nbt::Int(5)));
+    assert_eq!(pig.get("equipment").and_then(|worn| worn.get("body")), Some(&Nbt::Int(5)));
+    assert_eq!((pig.get("Passengers"), walk::unread(&pig, "Passengers").is_some()), (None, true));
+
+    let saved = r#"{id: "minecraft:pig", Passengers: [{id: "minecraft:cow", CustomName: 5}]}"#;
+    let mut pig = read(Kind::EntityTree, 4950, saved);
+    let before = pig.clone();
+    assert!(walk::write_out(Kind::Entity, &mut pig, &[], at(4950)));
+    assert!(walk::read_again(Kind::Entity, &mut pig, &[], at(4950)));
+    assert_eq!(pig, before);
+}

@@ -397,7 +397,8 @@ pub(crate) fn writes(kind: Kind, value: &Nbt, layouts: Layouts<'_>) -> bool {
 pub(crate) fn write_out(kind: Kind, holder: &mut Nbt, path: &[&str], layouts: Layouts<'_>) -> bool {
     let Some((place, part)) = Place::of(kind, layouts).part(holder, path) else { return true };
     let writes = place.writes(part);
-    give_back(part, false);
+    let only = if let Node::Of(kind) = place.node { Some(kind) } else { None };
+    give_back(part, only, false);
     writes
 }
 
@@ -415,18 +416,20 @@ pub(crate) fn read_again(kind: Kind, holder: &mut Nbt, path: &[&str], layouts: L
 /// Ends the conversion: every field put aside comes back ([`write_out`]), and the saved keys
 /// marked for its time are as they were.
 pub(crate) fn restore(value: &mut Nbt) {
-    give_back(value, true);
+    give_back(value, None, true);
 }
 
-fn give_back(value: &mut Nbt, last: bool) {
+/// `only`: just the fields of this kind, in a compound that may be data of other kinds as well.
+fn give_back(value: &mut Nbt, only: Option<Kind>, last: bool) {
+    let owned = |name: &str| only.is_none_or(|kind| map::owns(kind, name));
     match value {
-        Nbt::List(items) => items.iter_mut().for_each(|item| give_back(item, last)),
+        Nbt::List(items) => items.iter_mut().for_each(|item| give_back(item, None, last)),
         Nbt::Compound(entries) => {
             if entries.iter().any(|(key, _)| key.starts_with(MARK)) {
                 entries.retain(|(key, _)| key != LEFT_ALONE);
                 let mut at = 0;
                 while let Some((key, _)) = entries.get(at) {
-                    let Some(name) = key.strip_prefix(HIDDEN).map(str::to_owned) else {
+                    let Some(name) = key.strip_prefix(HIDDEN).filter(|name| owned(name)).map(str::to_owned) else {
                         at += 1;
                         continue;
                     };
@@ -443,7 +446,7 @@ fn give_back(value: &mut Nbt, last: bool) {
                     }
                 }
             }
-            entries.iter_mut().for_each(|(_, v)| give_back(v, last));
+            entries.iter_mut().filter(|(key, _)| owned(key)).for_each(|(_, v)| give_back(v, None, last));
         }
         _ => {}
     }

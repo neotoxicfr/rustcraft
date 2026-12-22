@@ -196,6 +196,21 @@ pub(crate) fn shape(kind: Kind, schema: Schema) -> Node {
     if schema.at_least(1456, 0) { from_1456::shape(kind, schema) } else { until_1451::shape(kind, schema) }
 }
 
+/// The field `name` belongs to `kind` in a compound that is data of several kinds at once: an
+/// entity with its passengers, with its equipment, with its spawner... Writing one of them out and
+/// reading it again leaves the fields of the others as they are.
+pub(crate) fn owns(kind: Kind, name: &str) -> bool {
+    match kind {
+        Kind::Entity => !matches!(name, "Passengers" | "Riding"),
+        Kind::EntityEquipment => {
+            matches!(name, "equipment" | "Equipment" | "ArmorItems" | "HandItems" | "body_armor_item" | "saddle")
+        }
+        Kind::UntaggedSpawner => matches!(name, "EntityId" | "SpawnData" | "SpawnPotentials"),
+        Kind::LevelSummary => name != "CustomBossEvents",
+        _ => true,
+    }
+}
+
 /// The game knows files of `kind` at `schema`: it refuses to convert those it does not.
 pub(crate) fn knows_file(kind: Kind, schema: Schema) -> bool {
     match kind {
