@@ -157,12 +157,32 @@ fn chars(c: &Component, lang: &Lang) -> Vec<StyledChar> {
     rc_text::styled_chars(&rc_text::flatten(c, lang))
 }
 
+/// Text of hearts that have no room as sprites: the long form ("10.0 hp" in English) and the
+/// bare number, with their widths.
+struct HpText {
+    long: (Vec<StyledChar>, i32),
+    short: (Vec<StyledChar>, i32),
+}
+
+impl HpText {
+    fn of(gui: &Gui, v: i32) -> HpText {
+        let hp = format!("{:?}", v as f32 / 2.0);
+        let long = Component::translate("multiplayer.player.list.hp", vec![rc_text::Arg::Text(hp.clone())]);
+        let long = chars(&long, &gui.lang);
+        let short = chars(&Component::text(hp.as_str()), &gui.lang);
+        HpText { long: (long.clone(), rc_text::width(gui, &long)), short: (short.clone(), rc_text::width(gui, &short)) }
+    }
+}
+
 /// Hearts of a slot (`scoreboard-teams.md` § 6.1) between `score_left` and `score_right`:
-/// sprites, or "10.0hp" text colored from red to green if there is no room.
+/// sprites, or "10.0hp" text colored from red to green if there is no room. `hp`: the text of
+/// the row, made the first time it is needed (the row is rebuilt when the value, the language
+/// or the fonts change).
 #[allow(clippy::too_many_arguments)]
 fn hearts_row(
     gui: &mut Gui,
     queue: &wgpu::Queue,
+    hp: &std::cell::OnceCell<HpText>,
     v: i32,
     shown: i32,
     blink: bool,
@@ -179,14 +199,9 @@ fn hearts_row(
     if step <= 3.0 {
         let p = (v as f32 / 20.0).clamp(0.0, 1.0);
         let color = 0xff00_0000 | (((1.0 - p) * 255.0) as u32) << 16 | ((p * 255.0) as u32) << 8;
-        let hp = format!("{:?}", v as f32 / 2.0);
-        let long = Component::translate("multiplayer.player.list.hp", vec![rc_text::Arg::Text(hp.clone())]);
-        let mut text = chars(&long, &gui.lang);
-        if rc_text::width(gui, &text) > score_right - score_left {
-            text = chars(&Component::text(hp.as_str()), &gui.lang);
-        }
-        let w = rc_text::width(gui, &text);
-        gui.text(queue, &text, ((score_right + score_left - w) / 2) as f32, y as f32, color, true, 0);
+        let hp = hp.get_or_init(|| HpText::of(gui, v));
+        let (text, w) = if hp.long.1 > score_right - score_left { &hp.short } else { &hp.long };
+        gui.text(queue, text, ((score_right + score_left - w) / 2) as f32, y as f32, color, true, 0);
         return;
     }
     let at = |k: i32| score_left as f32 + k as f32 * step;
@@ -278,6 +293,8 @@ struct RowScore {
     value: i32,
     text: Vec<StyledChar>,
     text_width: i32,
+    /// Text of hearts without room, once needed (see [`hearts_row`]).
+    hp: std::cell::OnceCell<HpText>,
 }
 
 /// A listed player as the list shows it.
@@ -308,7 +325,7 @@ impl TabRow {
         }
         let score = scores.list_score(&p.name).map(|(hearts, value, text)| {
             let text = text.map(|c| chars(&c, &gui.lang)).unwrap_or_default();
-            RowScore { hearts, value, text_width: rc_text::width(gui, &text), text }
+            RowScore { hearts, value, text_width: rc_text::width(gui, &text), text, hp: Default::default() }
         });
         TabRow {
             uuid,
@@ -660,7 +677,7 @@ impl TabList {
                     blink_end: 0,
                 });
                 let blink = hearts_state.update(v, ctx.tick);
-                hearts_row(gui, queue, v, hearts_state.shown, blink, score_left, score_right, top);
+                hearts_row(gui, queue, &score.hp, v, hearts_state.shown, blink, score_left, score_right, top);
             } else {
                 let x = score_right - score.text_width;
                 gui.text(queue, &score.text, x as f32, top as f32, 0xffff_ffff, true, 0);

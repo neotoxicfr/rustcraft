@@ -142,7 +142,7 @@ pub(super) fn draw(
             if *h {
                 let st = tab.hearts.entry(*uuid).or_insert(Hearts { last: *v, shown: *v, changed: tick, blink_end: 0 });
                 let blink = st.update(*v, tick);
-                hearts_row(gui, queue, *v, st.shown, blink, g, d, yo);
+                hearts_row(gui, queue, &Default::default(), *v, st.shown, blink, g, d, yo);
             } else {
                 let w = width(gui, text);
                 gui.text(queue, text, (d - w) as f32, yo as f32, 0xffff_ffff, true, 0);
