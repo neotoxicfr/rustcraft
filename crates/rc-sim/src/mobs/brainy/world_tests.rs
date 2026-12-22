@@ -8,6 +8,7 @@ use std::time::Duration;
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
+use rc_proto_v777::item::Inventory;
 
 use super::super::super::mob::Mob;
 use super::super::super::species::Kind;
@@ -15,6 +16,7 @@ use super::super::super::tests::{drain_until, kind_id, prep, run_ticks, saved};
 use super::super::brain::{Act, Brain};
 use super::super::goat;
 use crate::blocks::probe::Probe;
+use crate::player::Stack;
 use crate::tests::{start_test, test_world};
 use crate::tests_g3f13::{finish, open};
 
@@ -183,7 +185,14 @@ fn armadillo_rolls_up_when_hit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Axolotl in a water bucket: removed, axolotl bucket in hand (variant in component).
+/// The first hotbar slot received an axolotl bucket.
+fn axolotl_bucket_in_hand(data: &rc_data::VersionData, e: &Event) -> bool {
+    let Event::Inventory(Inventory::Slot { slot: 36, stack: Some(st), .. }) = e else { return false };
+    let items = data.registry("minecraft:item").expect("items");
+    items.entries.iter().position(|n| n == "minecraft:axolotl_bucket") == Some(st.item as usize)
+}
+
+/// Axolotl in a water bucket: removed, axolotl bucket in hand.
 #[test]
 fn axolotl_bucket() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
@@ -196,16 +205,21 @@ fn axolotl_bucket() {
     let a = added(&s, &data, "minecraft:axolotl", 10).expect("axolotl");
     s.link.send_carried_item(0).unwrap();
     run_ticks(&s, 6, |_| {});
-    let mut gone = false;
+    let (mut gone, mut in_hand) = (false, false);
     for _ in 0..20 {
         s.link.send_interact(a, 0, [0.0, 0.1, 0.0], false).unwrap();
-        gone = drain_until(&s, 1, |e| matches!(e, Event::Entity(EntityEvent::Remove(l)) if l.contains(&a)));
+        drain_until(&s, 1, |e| {
+            gone |= matches!(e, Event::Entity(EntityEvent::Remove(l)) if l.contains(&a));
+            in_hand |= axolotl_bucket_in_hand(&data, e);
+            gone && in_hand
+        });
         if gone {
             break;
         }
     }
-    eprintln!("axolotl in bucket: {gone}");
+    eprintln!("axolotl in bucket: removed {gone}, bucket in hand {in_hand}");
     assert!(gone, "axolotl not picked up");
+    assert!(in_hand, "no axolotl bucket in hand");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -381,5 +395,27 @@ fn ram_ignores_goats_and_hits_the_next_mob() {
     put_back(&mut p, (slot, m, b));
     assert!(health(&p, cow) < cow_before, "cow not hit");
     assert_eq!(health(&p, goats[1]), goat_before, "goat hit by a goat");
+    finish(p, dir);
+}
+
+/// A gold axolotl taken in a water bucket: the bucket in hand holds its variant, the axolotl leaves
+/// the world.
+#[test]
+fn gold_axolotl_taken_into_the_held_bucket() {
+    let (mut p, dir) = open("axolotlbucket");
+    run(&mut p, "summon minecraft:axolotl 2.5 -60 0.5 {NoAI:1b,Variant:2,PersistenceRequired:1b}");
+    p.s.held = 0;
+    p.s.slots[36] = Some(Stack { id: "minecraft:water_bucket".into(), count: 1, components: None });
+    game_tick(&mut p);
+    p.take_events();
+    let axolotl = ids(&p, Kind::Axolotl)[0];
+    assert!(p.s.player_interact(axolotl, 0), "axolotl not taken");
+    game_tick(&mut p);
+    let events = p.take_events();
+    assert!(events.iter().any(|e| axolotl_bucket_in_hand(&p.s.data, e)), "no axolotl bucket sent: {events:?}");
+    let bucket = p.s.slots[36].as_ref().expect("held bucket");
+    let variant = crate::items::component(bucket, "minecraft:axolotl/variant").and_then(Nbt::as_str);
+    assert_eq!((bucket.id.as_str(), variant), ("minecraft:axolotl_bucket", Some("gold")));
+    assert!(p.s.mob_ref(axolotl).is_none_or(|m| m.removed), "axolotl still in the world");
     finish(p, dir);
 }
