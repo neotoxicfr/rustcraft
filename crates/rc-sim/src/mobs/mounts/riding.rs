@@ -1165,12 +1165,15 @@ impl Server {
                         Passenger::Mob(i) => Some(*i),
                         Passenger::Player(_) => None,
                     }));
+                    let uuid = m.uuid;
+                    self.wardens_remember(uuid);
                 }
             }
             if let Some(c) = cart.and_then(|id| self.cart_mut(id)) {
                 c.removed = true;
             }
         }
+        self.wardens_remember(self.uuid);
         let me = Some(self.uuid);
         let mine = |p: &crate::projectiles::Proj| p.kind == crate::projectiles::PKind::EnderPearl && p.owner == me;
         for p in self.proj.list.iter_mut().filter(|p| mine(p)) {
