@@ -785,7 +785,7 @@ impl Server {
             return false;
         }
         m.mount.age_locked = !m.mount.age_locked;
-        m.age = -24000;
+        m.age = super::brainy::baby_start_age(m.kind);
         m.bm.lock_timer = 40;
         self.consume_held(slot);
         if m.mount.age_locked {

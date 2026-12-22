@@ -953,20 +953,10 @@ impl Server {
             self.mob_event(m, 13);
             return;
         };
-        // Baby: type 50% biome, 25% each parent.
-        let roll = m.rng.next_double();
-        let ty = if roll < 0.5 {
-            self.villager_type(m.block_pos())
-        } else if roll < 0.75 {
-            m.villager[0]
-        } else {
-            self.mob_ref(other).map_or(m.villager[0], |o| o.villager[0])
-        };
+        let other_type = self.mob_ref(other).map_or(m.villager[0], |o| o.villager[0]);
+        let mut baby = self.villager_offspring(m, other_type);
         m.age = 6000;
         self.with_villager(other, |_, o, _| o.age = 6000);
-        let mut baby = self.new_mob(Kind::Villager, m.pos(), 0.0);
-        baby.villager = [ty, PROF_NONE, 1];
-        baby.x.vdata_final = true;
         baby.age = -24000;
         baby.yaw = 0.0;
         baby.pitch = 0.0;
@@ -978,6 +968,23 @@ impl Server {
         }
         self.mob_event(&baby, 12);
         self.add_mob(baby);
+    }
+
+    /// The young of a villager and of one of type `other_type`: the type is the biome's half of the
+    /// time, otherwise one parent's; no profession (not yet a baby).
+    pub(crate) fn villager_offspring(&mut self, m: &mut Mob, other_type: i32) -> Mob {
+        let roll = m.rng.next_double();
+        let ty = if roll < 0.5 {
+            self.villager_type(m.block_pos())
+        } else if roll < 0.75 {
+            m.villager[0]
+        } else {
+            other_type
+        };
+        let mut baby = self.new_mob(Kind::Villager, m.pos(), 0.0);
+        baby.villager = [ty, PROF_NONE, 1];
+        baby.x.vdata_final = true;
+        baby
     }
 
     // ---------- Work ----------

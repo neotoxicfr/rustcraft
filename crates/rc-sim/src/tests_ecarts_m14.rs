@@ -54,6 +54,89 @@ fn click(p: &mut Probe, id: i32, item: Option<Stack>) -> bool {
     p.s.player_interact(id, 0)
 }
 
+/// Young born from `eggs` spawn eggs used on a parent arranged by `setup` (the player in creative),
+/// in the state they appear in; the parent goes away afterwards.
+fn young(p: &mut Probe, kind: Kind, eggs: usize, setup: impl FnOnce(&mut Mob)) -> Vec<Mob> {
+    p.s.game_mode = 1;
+    p.s.mobs.rng = JRand::new(7);
+    let parent = mob(p, kind, setup);
+    let egg = format!("{}_spawn_egg", kind.info().name);
+    let born = (0..eggs)
+        .map(|_| {
+            let before = p.s.next_entity;
+            assert!(click(p, parent, stack(&egg, 1)), "{kind:?}: egg refused");
+            let baby = p.s.mobs.list.iter().find(|o| o.id > before && o.kind == kind).expect("young").clone();
+            assert!(baby.is_baby(), "{kind:?}: not a young one");
+            baby
+        })
+        .collect();
+    p.s.mobs.list.get_mut(p.s.mob_index(parent).expect("parent")).expect("parent").removed = true;
+    born
+}
+
+/// The young born from a spawn egg used on a grown mob takes after it in every species, as if the
+/// mob had bred with itself. Fails on the code before (a new mob, except for the cow, the pig, the
+/// chicken, the cat, the wolf and the sheep).
+#[test]
+fn an_egg_gives_the_young_its_species_would_breed() {
+    let mut p = world("m14-egg");
+    let me = p.s.uuid;
+    // Horse: coat 4 times out of 9 each parent's, markings 2 times out of 5 each parent's.
+    let horses = young(&mut p, Kind::Horse, 30, |m| {
+        m.variant = 0x0305;
+        m.attrs.jump.base = 0.9;
+    });
+    let coats = horses.iter().filter(|b| b.variant & 0xFF == 5).count();
+    let marks = horses.iter().filter(|b| b.variant >> 8 == 3).count();
+    assert!(coats >= 20 && marks >= 18, "coats {coats} and markings {marks} of the parent, of 30");
+    assert!(horses.iter().all(|b| (0.8..1.0).contains(&b.attrs.jump.base)), "jumps near the parent's");
+    let donkeys = young(&mut p, Kind::Donkey, 5, |m| m.attrs.max_health.base = 22.0);
+    assert!(donkeys.iter().all(|b| (19.0..25.0).contains(&b.attrs.max_health.base)), "donkeys' health");
+    let llamas = young(&mut p, Kind::TraderLlama, 5, |m| {
+        m.variant = 2;
+        m.mount.strength = 1;
+    });
+    assert!(llamas.iter().all(|b| b.variant == 2 && b.persistent && b.mount.strength <= 2), "trader llamas");
+    let skeletons = young(&mut p, Kind::SkeletonHorse, 2, |m| m.attrs.max_health.base = 29.0);
+    assert!(skeletons.iter().all(|b| b.attrs.max_health.base == 15.0), "a skeleton horse passes nothing on");
+    // Surface: the rabbit 19 times out of 20, the mooshroom but once in 1024.
+    let rabbits = young(&mut p, Kind::Rabbit, 20, |m| m.variant = 5);
+    assert!(rabbits.iter().filter(|b| b.variant == 5).count() >= 15, "salt rabbits");
+    assert_eq!(young(&mut p, Kind::Mooshroom, 1, |m| m.variant = 1)[0].variant, 1, "brown mooshroom");
+    // Fox: the parent's coat, and it trusts whoever used the egg.
+    let fox = young(&mut p, Kind::Fox, 1, |m| m.variant = 1).remove(0);
+    assert_eq!((fox.variant, fox.wild.trusted[0]), (1, Some(me)), "snow fox");
+    // Panda: both genes come from the parent, but for 1 mutation in 32 each.
+    let pandas = young(&mut p, Kind::Panda, 20, |m| (m.wild.main_gene, m.wild.hidden_gene) = (3, 3));
+    let genes = pandas.iter().flat_map(|b| [b.wild.main_gene, b.wild.hidden_gene]).filter(|&g| g == 3).count();
+    assert!(genes >= 30, "genes of the parent: {genes} of 40");
+    // A brain of their own.
+    assert!(young(&mut p, Kind::Goat, 6, |m| m.bm.screaming = true).iter().all(|b| b.bm.screaming), "screaming goats");
+    let axolotl = young(&mut p, Kind::Axolotl, 1, |m| m.variant = 2).remove(0);
+    assert_eq!((axolotl.variant, axolotl.persistent), (2, true), "axolotl");
+    assert_eq!(young(&mut p, Kind::Sniffer, 1, |_| {})[0].age, -48000, "a sniffer takes twice as long to grow up");
+    let nautilus = young(&mut p, Kind::Nautilus, 1, |m| (m.tame, m.owner) = (true, Some(99))).remove(0);
+    assert_eq!((nautilus.tame, nautilus.owner), (true, Some(99)), "nautilus of the parent's owner");
+    assert!(young(&mut p, Kind::Hoglin, 1, |_| {})[0].persistent, "hoglin");
+    // Villager: the parent's type half of the time, the biome's (plains, 2) otherwise; no profession.
+    let villagers = young(&mut p, Kind::Villager, 20, |m| m.villager = [6, 5, 3]);
+    let taiga = villagers.iter().filter(|b| b.villager[0] == 6).count();
+    assert!((4..=16).contains(&taiga), "villagers of the parent's type: {taiga} of 20");
+    assert!(villagers.iter().all(|b| b.villager[1] == 0 && b.x.vdata_final), "no profession");
+}
+
+/// The species without young keep the egg: nothing is born and none is used up.
+#[test]
+fn an_egg_on_a_species_without_young_is_kept() {
+    let mut p = world("m14-no-young");
+    for kind in [Kind::WanderingTrader, Kind::Parrot] {
+        let grown = mob(&mut p, kind, |_| {});
+        click(&mut p, grown, stack(&format!("{}_spawn_egg", kind.info().name), 3));
+        assert_eq!(p.s.mobs.list.iter().filter(|o| o.kind == kind).count(), 1, "{kind:?} born");
+        assert_eq!(p.s.slots[36].as_ref().map(|s| s.count), Some(3), "{kind:?}: egg used");
+    }
+}
+
 /// Who swings the arm for a click that worked.
 #[derive(Debug, PartialEq)]
 enum Arm {

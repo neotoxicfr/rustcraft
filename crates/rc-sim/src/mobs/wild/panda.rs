@@ -121,35 +121,14 @@ fn one_of(p: &mut Mob) -> u8 {
 }
 
 /// One gene from each parent (random which), 1 in 32 mutation
-/// for each; draws from the baby's and parents' random.
-pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, p2: Option<&mut Mob>) {
-    match p2 {
-        None => {
-            if baby.rng.next_bool() {
-                let g = one_of(p1);
-                set_gene(baby, true, g);
-                let r = random_gene(&mut baby.rng);
-                set_gene(baby, false, r);
-            } else {
-                let r = random_gene(&mut baby.rng);
-                set_gene(baby, true, r);
-                let g = one_of(p1);
-                set_gene(baby, false, g);
-            }
-        }
-        Some(p2) => {
-            if baby.rng.next_bool() {
-                let a = one_of(p1);
-                set_gene(baby, true, a);
-                let b = one_of(p2);
-                set_gene(baby, false, b);
-            } else {
-                let a = one_of(p2);
-                set_gene(baby, true, a);
-                let b = one_of(p1);
-                set_gene(baby, false, b);
-            }
-        }
+/// for each; draws from the baby's and parents' random. Without `p2`, `p1` is both parents.
+pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, mut p2: Option<&mut Mob>) {
+    // The parent whose gene shows, then the one whose gene stays hidden.
+    let first_shows = baby.rng.next_bool();
+    for main in [true, false] {
+        let from_second = p2.as_deref_mut().filter(|_| main != first_shows);
+        let gene = one_of(from_second.unwrap_or(p1));
+        set_gene(baby, main, gene);
     }
     if baby.rng.next_int_bound(32) == 0 {
         let r = random_gene(&mut baby.rng);

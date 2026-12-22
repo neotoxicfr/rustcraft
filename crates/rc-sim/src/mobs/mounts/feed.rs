@@ -420,6 +420,29 @@ impl Server {
         }
         let Some(pi) = self.mob_index(partner) else { return true };
         let Some(p) = self.mobs.list.get(pi).cloned() else { return true };
+        let mut baby = self.mount_offspring(m, &p);
+        baby.age = -24000;
+        baby.set_pos(m.pos());
+        baby.yaw = 0.0;
+        baby.pitch = 0.0;
+        self.s9_bred(m, partner, Some(&baby)); // S9
+        m.age = 6000;
+        m.reset_love();
+        if let Some(o) = self.mobs.list.get_mut(pi) {
+            o.age = 6000;
+            o.reset_love();
+        }
+        self.mob_event(m, 18);
+        if self.rule("minecraft:mob_drops", true) {
+            let xp = m.rng.next_int_bound(7) + 1;
+            self.add_orb(m.pos(), xp);
+        }
+        self.add_mob(baby);
+        true
+    }
+
+    /// The young of `m` and `p`, with what it takes from them (not yet a baby).
+    pub(crate) fn mount_offspring(&mut self, m: &mut Mob, p: &Mob) -> Mob {
         let child_kind = match (m.kind, p.kind) {
             (Kind::Horse, Kind::Donkey) | (Kind::Donkey, Kind::Horse) => Kind::Mule,
             (k, _) => k,
@@ -444,10 +467,10 @@ impl Server {
                     m.rng.next_int_bound(5)
                 };
                 baby.variant = coat & 0xFF | (marks << 8) & 0xFF00;
-                offspring_attributes(m, &p, &mut baby);
+                offspring_attributes(m, p, &mut baby);
             }
             (Kind::Llama | Kind::TraderLlama, _) => {
-                offspring_attributes(m, &p, &mut baby);
+                offspring_attributes(m, p, &mut baby);
                 let mut st = m.rng.next_int_bound(m.mount.strength.max(p.mount.strength)) + 1;
                 if m.rng.next_float() < 0.03 {
                     st += 1;
@@ -459,27 +482,11 @@ impl Server {
                     baby.persistent = true;
                 }
             }
-            (Kind::Mule | Kind::Camel | Kind::CamelHusk, _) => {}
-            _ => offspring_attributes(m, &p, &mut baby),
+            // They pass nothing on (the skeleton and zombie horses have young from an egg only).
+            (Kind::Mule | Kind::Camel | Kind::CamelHusk | Kind::SkeletonHorse | Kind::ZombieHorse, _) => {}
+            _ => offspring_attributes(m, p, &mut baby),
         }
-        baby.age = -24000;
-        baby.set_pos(m.pos());
-        baby.yaw = 0.0;
-        baby.pitch = 0.0;
-        self.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
-        m.age = 6000;
-        m.reset_love();
-        if let Some(o) = self.mobs.list.get_mut(pi) {
-            o.age = 6000;
-            o.reset_love();
-        }
-        self.mob_event(m, 18);
-        if self.rule("minecraft:mob_drops", true) {
-            let xp = m.rng.next_int_bound(7) + 1;
-            self.add_orb(m.pos(), xp);
-        }
-        self.add_mob(baby);
-        true
+        baby
     }
 }
 

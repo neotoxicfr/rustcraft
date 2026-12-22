@@ -34,9 +34,9 @@ pub(crate) fn set_baby(m: &mut Mob) -> bool {
         }
         Kind::SulfurCube => m.set_baby(true),
         // Species that cannot be babies.
-        Kind::CamelHusk | Kind::Frog | Kind::ZombieNautilus | Kind::Parrot => {}
+        Kind::CamelHusk | Kind::Frog | Kind::ZombieNautilus | Kind::Parrot | Kind::WanderingTrader => {}
         k if k.ageable() => {
-            m.age = -24000;
+            m.age = super::brainy::baby_start_age(k);
             super::piglins::age_boundary(m);
         }
         _ => {}
@@ -188,14 +188,15 @@ impl Server {
             })
     }
 
-    /// Baby born from an egg placed on a mob of its species: breeding baby (the
-    /// mob stands in for both parents) or new mob, at its position, null look, name
-    /// of the egg, egg consumed outside creative. False if the species differs or cannot be a baby.
+    /// Baby born from an egg placed on a mob of its species: the young its species would breed
+    /// (the mob stands in for both parents) or a new mob, at its position, null look, name of the
+    /// egg, egg consumed outside creative. False if the species differs or cannot be a baby. Only
+    /// the server knows: it swings the player's arm.
     fn egg_offspring(&mut self, m: &mut Mob, slot: usize, egg: &Stack) -> bool {
         if self.egg_kind(egg) != Some(m.kind) {
             return false;
         }
-        let mut baby = if bred_here(m.kind) { self.breed_offspring(m, None) } else { self.new_mob(m.kind, m.pos(), 0.0) };
+        let mut baby = self.offspring_of_one(m);
         if !set_baby(&mut baby) {
             return false;
         }
@@ -216,10 +217,42 @@ impl Server {
             Kind::Fox => super::wild::fox::add_trusted(&mut baby, self.uuid),
             _ => {}
         }
+        if baby.kind == Kind::Villager {
+            self.npc_init(&mut baby); // its brain is made for a child
+        }
         self.add_mob(baby);
         self.consume_held(slot);
         self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
         true
+    }
+
+    /// The young of `m` with itself, as its species passes things on; a new mob for the species
+    /// that pass nothing on.
+    fn offspring_of_one(&mut self, m: &mut Mob) -> Mob {
+        let (id, variant, villager_type) = (m.id, m.variant, m.villager[0]);
+        match m.kind {
+            k if bred_here(k) => self.breed_offspring(m, None),
+            k if super::mounts::handles(k) => {
+                let same = m.clone();
+                self.mount_offspring(m, &same)
+            }
+            Kind::Rabbit | Kind::Mooshroom => super::surface::offspring(self, m, variant),
+            k if super::wild::handles(k) => super::wild::offspring(self, m, None),
+            // It is out of the list during the click: no partner found means itself.
+            Kind::Goat => super::brainy::goat::offspring(self, m, id),
+            Kind::Axolotl => super::brainy::axolotl::offspring(self, m, id),
+            Kind::Nautilus => self.nautilus_offspring(m),
+            Kind::Villager => self.villager_offspring(m, villager_type),
+            k => {
+                let mut baby = self.new_mob(k, m.pos(), 0.0);
+                match k {
+                    Kind::Hoglin => baby.persistent = true,
+                    Kind::SulfurCube => baby.set_size(1, true),
+                    _ => {}
+                }
+                baby
+            }
+        }
     }
 
     /// Breeding baby of the species bred here (cow, pig, chicken, cat, wolf,

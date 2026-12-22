@@ -967,12 +967,8 @@ impl Server {
     /// Baby nautilus born from two nautiluses, tamed if the parent is.
     pub(crate) fn nautilus_breed(&mut self, m: &mut Mob, partner: i32) {
         let Some(pi) = self.mob_index(partner) else { return };
-        let mut baby = self.new_mob(Kind::Nautilus, m.pos(), 0.0);
+        let mut baby = self.nautilus_offspring(m);
         baby.age = -24000;
-        if m.tame {
-            baby.owner = m.owner;
-            baby.tame = true;
-        }
         self.s9_bred(m, partner, Some(&baby));
         m.age = 6000;
         m.reset_love();
@@ -986,6 +982,16 @@ impl Server {
             self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
+    }
+
+    /// The young of a nautilus: tamed with the same owner if it is (not yet a baby).
+    pub(crate) fn nautilus_offspring(&mut self, m: &Mob) -> Mob {
+        let mut baby = self.new_mob(Kind::Nautilus, m.pos(), 0.0);
+        if m.tame {
+            baby.owner = m.owner;
+            baby.tame = true;
+        }
+        baby
     }
 
     // ---------- Interactions ----------
