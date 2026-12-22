@@ -200,7 +200,8 @@ class Scenes(unittest.TestCase):
 
     def test_consistent_scenes(self):
         funcs = scenes.pack_functions({"crowd": (740, 64, 200), "redstone": (740, 64, 840)})
-        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress"}
+        views = {"plains", "forest", "village", "ocean", "cave", "nether", "crowd", "redstone", "trial", "fortress",
+                 "basalt", "portal"}
         steps = {"/", "o", "tab", "stab", "up", "down", "left", "right", "esc", "enter", "bs"}
         located = set(scenes.LOCATED_FRESH_BIOMES) | {"nether"}
 

@@ -350,7 +350,8 @@ impl App {
             None => step.split(':').collect(),
         };
         self.menutest.0 += 1;
-        eprintln!("demo outside a world: {step}");
+        // Dated like the perf log: `tools/bench/scenes.py` measures from a click to the world it opens.
+        eprintln!("demo outside a world at {:.0} ms: {step}", self.started.elapsed().as_secs_f64() * 1e3);
         // Capture without quitting (`cap:<name>`, next to the `RUSTCRAFT_CAPTURE` file), end (`quit`).
         if let ["cap", name] = p[..] {
             let dir = rc_data::env_str!("RUSTCRAFT_CAPTURE").and_then(|v| {
