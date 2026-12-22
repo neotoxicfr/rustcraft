@@ -492,6 +492,8 @@ pub struct Anim {
     pub open_o: f32,
     /// Opening target (chests, Shulker).
     pub target: bool,
+    /// Shulker box told to open and not fully open yet: its next step pushes what the lid sweeps.
+    pub opening: bool,
     /// Tick counter (bell, animated heads, conduit, table).
     pub ticks: i32,
     /// Swinging bell, direction hit.
@@ -1117,7 +1119,7 @@ impl BlockEntities {
 
     /// `block_event` (§ 1.4).
     pub fn on_event(&mut self, pos: [i32; 3], b0: u8, b1: u8, game_time: i64) {
-        if b0 == 1 && b1 > 0 && self.get(pos).is_some_and(|e| e.kind == Kind::ShulkerBox) {
+        if b0 == 1 && b1 == 1 && self.get(pos).is_some_and(|e| e.kind == Kind::ShulkerBox) {
             self.follow_lid(pos);
         }
         let Some(e) = self.get_mut(pos) else { return };
@@ -1131,7 +1133,11 @@ impl BlockEntities {
             return;
         }
         match e.kind {
-            Kind::Chest | Kind::TrappedChest | Kind::EnderChest | Kind::ShulkerBox => e.anim.target = b1 > 0,
+            Kind::Chest | Kind::TrappedChest | Kind::EnderChest => e.anim.target = b1 > 0,
+            // Only the first opener opens it and the last one closes it: another count changes
+            // nothing (a box already open when this client got its chunk stays closed here). Told
+            // to open again while open (two openers, one leaves), it makes one more opening step.
+            Kind::ShulkerBox if b1 <= 1 => (e.anim.target, e.anim.opening) = (b1 == 1, b1 == 1),
             Kind::Bell => {
                 e.anim.ticks = 0;
                 e.anim.shaking = true;

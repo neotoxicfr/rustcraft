@@ -96,7 +96,7 @@ Packet: position, type 1 (`b0`), parameter (`b1`), block id. Forwarded to the bl
 | block | `b0` | effect |
 |---|---|---|
 | chest, trapped chest, copper chests, ender chest | 1 | `b1 > 0` → lid must open, `0` → close (§ 4.1) |
-| Shulker box | 1 | `b1 = 1` → open, `b1 = 0` → close (§ 4.2) |
+| Shulker box | 1 | `b1 = 1` → open, `b1 = 0` → close (§ 4.2), any other count: nothing; told to open while open, one more opening step, which sweeps a zone without thickness (0.01) |
 | bell | 1 | `b1` = 3D direction of the hit (0 down, 1 up, 2 north, 3 south, 4 west, 5 east); restarts the swing (§ 4.3) |
 | decorated pot | 1 | `b1` = wobble style 0 (positive, 7 ticks) or 1 (negative, 10 ticks) (§ 4.7) |
 | End gateway | 1 | cooldown = 40 ticks (purple beam, § 4.11) |

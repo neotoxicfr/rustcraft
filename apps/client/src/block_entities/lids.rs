@@ -23,8 +23,9 @@ impl BlockEntities {
         }
     }
 
-    /// The shapes follow the opening of this tick; for each box that opened further, the zone its
-    /// lid swept and the movement of what is found there. Called after the local player's own
+    /// The shapes follow the opening of this tick; for each opening box, the zone its lid swept
+    /// (without thickness for a box told to open again while open) and the movement of what is found
+    /// there. Called after the local player's own
     /// movement: standing on the box, they are on the lid of the last tick, then lifted.
     pub(crate) fn tick_lids(&mut self) -> Vec<(Aabb, [f64; 3])> {
         let mut pushes = Vec::new();
@@ -34,13 +35,14 @@ impl BlockEntities {
         let mut lids = std::mem::take(&mut self.lids);
         lids.raised.clear();
         lids.open.retain(|&pos| {
-            let Some(e) = self.get(pos).filter(|e| e.kind == Kind::ShulkerBox) else { return false };
-            let (facing, a) = (e.props.facing, &e.anim);
+            let Some(e) = self.get_mut(pos).filter(|e| e.kind == Kind::ShulkerBox) else { return false };
+            let (facing, a) = (e.props.facing, &mut e.anim);
             if a.open > 0.0 {
                 lids.raised.push(Lid::new(pos, e.state, facing, a.open));
             }
-            if a.target && a.open > a.open_o {
+            if a.opening {
                 pushes.push(lid::opening(pos, facing, a.open_o, a.open));
+                a.opening = a.open < 1.0;
             }
             a.target || a.open > 0.0
         });
@@ -96,6 +98,49 @@ mod tests {
 
     const BOX: [i32; 3] = [5, 0, 5];
 
+    /// The closed box at `BOX`, facing up, and its state.
+    fn closed_box(d: &std::sync::Arc<rc_data::VersionData>) -> (BlockEntities, u32) {
+        let block = d.blocks.iter().find(|b| b.name == "minecraft:white_shulker_box").expect("shulker box");
+        let up = (block.first_state..block.first_state + block.state_count)
+            .find(|&s| d.state_properties(s).any(|p| p == ("facing", "up")))
+            .expect("box facing up");
+        let mut bes = BlockEntities::new(d.clone());
+        bes.on_block_change(BOX, 0, up);
+        (bes, up)
+    }
+
+    /// A second opener changes nothing: a box this client knows closed (its chunk came while it was
+    /// already open) stays closed. Before: it opened and pushed the player.
+    #[test]
+    fn a_second_opener_does_not_open_a_box_known_closed() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let (mut bes, up) = closed_box(&std::sync::Arc::new(d));
+        bes.on_event(BOX, 1, 2, 0);
+        assert!(step(&mut bes, up).is_empty(), "nothing pushed");
+        assert!(bes.lid_progress(BOX).is_none() && bes.raised_lids().is_empty(), "still closed");
+        assert_eq!(bes.get(BOX).expect("box").anim.open, 0.0);
+    }
+
+    /// Two openers, one leaves: the open lid makes one more opening step, whose zone has no
+    /// thickness; the player standing on it goes up by 0.01, once. Before: nothing on this side.
+    #[test]
+    fn an_opener_leaving_an_open_box_pushes_once_more() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let (mut bes, up) = closed_box(&std::sync::Arc::new(d));
+        bes.on_event(BOX, 1, 1, 0);
+        let pushes: usize = (0..10).map(|_| step(&mut bes, up).len()).sum();
+        assert_eq!((pushes, bes.lid_progress(BOX)), (10, Some(1.0)), "one push per step");
+        bes.on_event(BOX, 1, 2, 0);
+        assert!(step(&mut bes, up).is_empty(), "a second opener pushes nothing");
+        bes.on_event(BOX, 1, 1, 0);
+        let pushes = step(&mut bes, up);
+        let [(area, moved)] = pushes[..] else { panic!("one push: {pushes:?}") };
+        assert_eq!((area.min[1], area.max[1]), (2.0, 2.0), "no thickness");
+        assert!((moved[1] - 0.01).abs() < 1e-9, "{moved:?}");
+        assert!(step(&mut bes, up).is_empty(), "only once");
+        assert_eq!(bes.lid_progress(BOX), Some(1.0), "still open");
+    }
+
     /// Told to open, a box facing up hides the view no longer and pushes a tenth of a block more
     /// each tick; half open, it is 1.25 high for the collisions as for the crosshair. Told to
     /// close, it pushes nothing, and once closed nothing is left of it. Before: its collision
@@ -104,12 +149,7 @@ mod tests {
     fn a_lid_follows_its_opening_and_its_closing() {
         let Some(d) = rc_testdata::version_data() else { return };
         let d = std::sync::Arc::new(d);
-        let block = d.blocks.iter().find(|b| b.name == "minecraft:white_shulker_box").expect("shulker box");
-        let up = (block.first_state..block.first_state + block.state_count)
-            .find(|&s| d.state_properties(s).any(|p| p == ("facing", "up")))
-            .expect("box facing up");
-        let mut bes = BlockEntities::new(d.clone());
-        bes.on_block_change(BOX, 0, up);
+        let (mut bes, up) = closed_box(&d);
         assert_eq!((bes.lid_progress(BOX), bes.sight_state(BOX, up)), (None, up), "closed");
         bes.on_event(BOX, 1, 1, 0);
         assert_eq!((bes.lid_progress(BOX), bes.sight_state(BOX, up)), (Some(0.0), 0), "told to open");
