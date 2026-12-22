@@ -138,53 +138,42 @@ pub fn set_clipboard(text: &str) {
     crate::debug_sys::set_clipboard(text);
 }
 
-/// Opening an `http(s)` address in the default browser, off the main thread.
-/// `RUSTCRAFT_NOBROWSER`: opening only logged (tests).
-/// Opens a local file with the default application (screenshots link).
+/// Opens `target` with the system, off the main thread. `RUSTCRAFT_NOBROWSER`: opening only
+/// logged; unit tests: only recorded.
+fn open(kind: &'static str, target: String) {
+    #[cfg(test)]
+    if tests::record_opening(&target) {
+        return;
+    }
+    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
+        eprintln!("{kind}: simulated opening of {target}");
+        return;
+    }
+    std::thread::spawn(move || {
+        if !sys::shell_open(&target) {
+            eprintln!("{kind}: cannot open {target}");
+        }
+    });
+}
+
+/// Opens what a local file link points to: a file with its default application (screenshot) or a
+/// folder in the system explorer (performance profile). Nothing if it is gone.
 pub fn open_file(path: &str) {
-    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
-        eprintln!("file: simulated opening of {path}");
-        return;
+    if std::path::Path::new(path).exists() {
+        open("file", path.to_owned());
     }
-    if !std::path::Path::new(path).is_file() {
-        return;
-    }
-    let path = path.to_owned();
-    std::thread::spawn(move || {
-        if !sys::shell_open(&path) {
-            eprintln!("file: cannot open {path}");
-        }
-    });
 }
 
-/// Opens a folder in the system explorer (disconnect report).
+/// Opens a folder in the system explorer.
 pub fn open_dir(dir: &std::path::Path) {
-    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
-        eprintln!("folder: simulated opening of {}", dir.display());
-        return;
-    }
-    let dir = dir.to_string_lossy().into_owned();
-    std::thread::spawn(move || {
-        if !sys::shell_open(&dir) {
-            eprintln!("folder: cannot open {dir}");
-        }
-    });
+    open("folder", dir.to_string_lossy().into_owned());
 }
 
+/// Opens an `http(s)` address in the default browser.
 pub fn open_url(url: &str) {
-    if rc_data::env_flag!("RUSTCRAFT_NOBROWSER") {
-        eprintln!("link: simulated opening of {url}");
-        return;
+    if rc_text::valid_url(url) {
+        open("link", url.to_owned());
     }
-    if !rc_text::valid_url(url) {
-        return;
-    }
-    let url = url.to_owned();
-    std::thread::spawn(move || {
-        if !sys::shell_open(&url) {
-            eprintln!("link: cannot open {url}");
-        }
-    });
 }
 
 /// Screen the click comes from (return after confirmation, effect of a command).
@@ -734,8 +723,40 @@ impl crate::App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// What the current thread asked the system to open (each test has its own).
+        static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// Records an opening instead of the system call; always true.
+    pub(super) fn record_opening(target: &str) -> bool {
+        OPENED.with_borrow_mut(|o| o.push(target.to_owned()));
+        true
+    }
+
+    /// Openings asked for since the last call.
+    pub(crate) fn take_opened() -> Vec<String> {
+        OPENED.take()
+    }
+
+    /// A local file link opens a file (screenshot) as well as a folder (the performance profile
+    /// link points to the folder of the archive), and nothing once its target is gone.
+    #[test]
+    fn file_link_opens_a_file_or_a_folder() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join("rc-file-link"));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let file = dir.join("shot.png");
+        std::fs::write(&file, b"x").expect("file");
+        let missing = dir.join("gone.png");
+        let [dir, file, missing] = [&dir, &file, &missing].map(|p| p.to_string_lossy().into_owned());
+        for path in [&dir, &file, &missing] {
+            open_file(path);
+        }
+        assert_eq!(take_opened(), [dir, file]);
+    }
 
     struct Fixed;
     impl rc_text::Metrics for Fixed {
