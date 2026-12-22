@@ -4,11 +4,13 @@
 //! The game's rules of 501 and 808 only make identifiers known: they are in the map. Those of 505
 //! and 816 change the official client's options, which nothing imports.
 
+use crate::map::{Layouts, Schema};
 use crate::ranges::v1_13::rest::plain_text_to_component;
 use crate::ranges::v1_14::uuids::parse_text;
 use crate::ranges::v1_21_2::json::Json;
 use crate::ranges::*;
 use crate::tables::tables;
+use crate::walk;
 
 pub(crate) const RULES: &[Rule] = &[
     // One rule of the game, in two passes.
@@ -18,7 +20,8 @@ pub(crate) const RULES: &[Rule] = &[
     fallible_rule(102, 0, Kind::ItemStack, item_number_to_name).layouts(&[Kind::ItemStack]),
     rule(102, 0, Kind::ItemStack, potion_damage_to_name).nth(1),
     fallible_rule(105, 0, Kind::ItemStack, spawn_egg_damage_to_entity),
-    rule(106, 0, Kind::UntaggedSpawner, spawned_ids_to_entities).layouts(&[Kind::UntaggedSpawner]).whole(),
+    fallible_rule(106, 0, Kind::ItemStack, refuse_spawners_of_rewritten_eggs),
+    rule(106, 0, Kind::UntaggedSpawner, spawned_ids_to_entities).nth(1).layouts(&[Kind::UntaggedSpawner]).whole(),
     fallible_rule(108, 0, Kind::Entity, split_text_uuid),
     rule(109, 0, Kind::Entity, health_to_float),
     rule(110, 0, Kind::Entity, saddle_flag_to_item),
@@ -333,16 +336,44 @@ fn spawn_egg_damage_to_entity(stack: &mut Nbt, step: &Step<'_>) -> Fixed {
     if let Some(id) = spawned
         && held != spawned
     {
+        let had_spawner = holds_spawner(stack);
         step.write_out(Kind::ItemStack, stack, ENTITY)?;
         if let Some(entity) = child_mut(stack, "tag").and_then(|tag| child_mut(tag, "EntityTag")) {
             set(entity, "id", text(id));
         }
         step.read_again(Kind::ItemStack, stack, ENTITY)?;
+        if had_spawner || holds_spawner(stack) {
+            // A mark for the next rule; at the end, the damage set below wins over it.
+            set_aside(stack, "Damage");
+        }
     }
     if damage != 0 {
         set(stack, "Damage", Nbt::Short(0));
     }
     Ok(())
+}
+
+/// There is a spawner among what reads in the `EntityTag` of `egg`, or an egg marked by 105.
+fn holds_spawner(egg: &mut Nbt) -> bool {
+    let entity = field_mut(egg, "tag").and_then(|tag| field_mut(tag, "EntityTag"));
+    entity.is_some_and(|entity| {
+        let layouts = Layouts::of(Schema::of_version(105));
+        walk::visit(Kind::EntityTree, entity, layouts, &mut |kind, value| {
+            let found = kind == Kind::UntaggedSpawner || unread(value, "Damage").is_some();
+            if found { Err("a spawner") } else { Ok(()) }
+        })
+        .is_err()
+    })
+}
+
+/// 106: the game runs 105 in the same pass. It can neither write out the entity of an egg once the
+/// spawners in it have changed, nor go on with those 105 uncovers by reading it again.
+fn refuse_spawners_of_rewritten_eggs(stack: &mut Nbt, _: &Step<'_>) -> Fixed {
+    if unread(stack, "Damage").is_some() {
+        Err("a spawn egg whose entity changes, with a spawner in it")
+    } else {
+        Ok(())
+    }
 }
 
 /// 502.
@@ -480,5 +511,76 @@ fn low_block_numbers(section: &Nbt) -> Vec<u8> {
             low_bytes.unwrap_or_default()
         }
         None => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chain::apply_with;
+    use crate::tests::snbt::{nbt, sorted};
+    use crate::{Context, Failure};
+
+    /// A player whose only item is `stack`, once these rules alone have run. Every expected result
+    /// is the official converter's.
+    fn item(stack: &str, from: i32, to: i32) -> Result<Nbt, Failure> {
+        let mut root = nbt(&format!("{{Inventory: [{stack}]}}"));
+        let done = apply_with(RULES, Kind::Player, &mut root, from, to, &Context::default(), true)?;
+        assert!(done, "a file that does not read");
+        Ok(sorted(&root))
+    }
+
+    fn player(stack: &str) -> Nbt {
+        sorted(&nbt(&format!("{{Inventory: [{stack}]}}")))
+    }
+
+    /// The numbers of spawn eggs, in order, are those of entities known at that version.
+    #[test]
+    fn spawn_eggs_give_known_entities() {
+        assert!(SPAWNED.is_sorted_by(|a, b| a.0 < b.0), "a number out of order or twice");
+        let place = walk::Place::of(Kind::Entity, Layouts::of(Schema::of_version(105)));
+        for (number, id) in SPAWNED {
+            assert!(place.reads(&compound([("id", text(*id))])), "{number}: {id}");
+        }
+    }
+
+    /// An egg of a spawner converts at 105, and stops a file that goes on to 106.
+    #[test]
+    fn a_rewritten_egg_with_a_spawner_fails() {
+        let egg = |damage: i32, entity: &str| {
+            format!(r#"{{id: "minecraft:spawn_egg", Damage: {damage}s, tag: {{EntityTag: {entity}}}}}"#)
+        };
+        let failed = |stack: &str| {
+            let reason = "a spawn egg whose entity changes, with a spawner in it";
+            assert_eq!(item(stack, 102, 106), Err(Failure { from: 102, version: 106, step: 0, reason }), "{stack}");
+        };
+        let bare = r#"{id: "minecraft:spawn_egg", Damage: 47s}"#;
+        assert_eq!(item(bare, 102, 105), Ok(player(&egg(0, r#"{id: "MinecartSpawner"}"#))));
+        failed(bare);
+
+        let cart = r#"{id: "MinecartSpawner", EntityId: "Cow"}"#;
+        assert_eq!(item(&egg(50, cart), 102, 105), Ok(player(&egg(0, r#"{id: "Creeper", EntityId: "Cow"}"#))));
+        failed(&egg(50, cart));
+
+        let chest = |spawner: &str| {
+            let block = format!(r#"{{id: "minecraft:mob_spawner", tag: {{BlockEntityTag: {spawner}}}}}"#);
+            format!(r#"{{id: "Zombie", HandItems: [{block}]}}"#)
+        };
+        let old = chest(r#"{id: "MobSpawner", EntityId: "Cow"}"#);
+        let new = chest(r#"{id: "MobSpawner", SpawnData: {id: "Cow"}}"#);
+        failed(&egg(50, &old));
+        assert_eq!(item(&egg(54, &old), 102, 106), Ok(player(&egg(0, &new))), "the entity it already held");
+    }
+
+    /// A zombie villager without a profession gets the same one each time, and any of the six.
+    #[test]
+    fn drawn_professions() {
+        let drawn = |own: i64| drawn_profession(&compound([("UUIDLeast", Nbt::Long(own))]));
+        let mut seen = [false; 6];
+        for own in 0..100 {
+            assert_eq!(drawn(own), drawn(own));
+            seen[drawn(own) as usize] = true;
+        }
+        assert_eq!(seen, [true; 6]);
     }
 }
