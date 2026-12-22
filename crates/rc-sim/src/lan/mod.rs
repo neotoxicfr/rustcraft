@@ -889,7 +889,7 @@ impl Server {
         // Requested view capped by the server's (the host's).
         let req_view = i32::from(j.info.view_distance);
         let view = req_view.clamp(2, self.lan_server_view());
-        self.await_left_save(j.uuid);
+        self.await_left_save(Some(j.uuid));
         let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, force);
         ctx.model = (j.info.skin_parts, j.info.main_hand);
         let id = ctx.player_id;
@@ -940,17 +940,16 @@ impl Server {
     /// connection leave just before): the thread finishes its queue first, so that the files read
     /// for the return are that save's, like the game, which writes a departing player's files
     /// before anyone can join. Otherwise the return read the files of before the departure.
-    fn await_left_save(&mut self, uuid: u128) {
+    /// `None`: any profile (the world closes to the network and may be opened again at once).
+    fn await_left_save(&mut self, uuid: Option<u128>) {
         let Some(l) = &mut self.lan else { return };
         l.left_saves.retain(|(_, w)| w.load(Ordering::Acquire) == 0);
-        if !l.left_saves.iter().any(|(u, _)| *u == uuid) {
+        if !l.left_saves.iter().any(|(u, _)| uuid.is_none_or(|id| id == *u)) {
             return;
         }
+        l.left_saves.clear();
         if let Some(w) = self.writer.take() {
             w.finish();
-        }
-        if let Some(l) = &mut self.lan {
-            l.left_saves.retain(|(_, w)| w.load(Ordering::Acquire) == 0);
         }
     }
 
@@ -1783,6 +1782,7 @@ impl Server {
         while let Some(i) = self.lan.as_ref().and_then(|l| l.guests.iter().position(|g| g.joined)) {
             self.lan_leave(i);
         }
+        self.await_left_save(None);
         self.lan = None;
     }
 
@@ -2232,9 +2232,10 @@ mod own_state_tests {
     }
 
     /// A guest back while the save of its departure is still queued enters where it left, holding
-    /// what it held, both ways back: a reconnection after leaving, and the same profile logging in
-    /// again while in game (the old connection leaves just before). Before: the return read the
-    /// files of before the departure (here none: the spawn point, empty hands).
+    /// what it held, whichever way it comes back: a reconnection after leaving, the same profile
+    /// logging in again while in game (the old connection leaves just before), the world closed to
+    /// the network then opened again. Before: the return read the files of before the departure
+    /// (here none: the spawn point, empty hands).
     #[test]
     fn a_guest_back_before_its_save_is_written_finds_its_state() {
         let mut t = open("back-before-save");
@@ -2257,6 +2258,13 @@ mod own_state_tests {
         slow_writer(&mut t);
         let _again = join(&mut t, "Guest", 2);
         assert_eq!(last_guest(&t), (further, Some(stack("minecraft:stick", 3))), "same profile again");
+
+        place(&mut t, away, stack("minecraft:apple", 7));
+        slow_writer(&mut t);
+        t.s.lan_unpublish();
+        publish(&mut t, false);
+        let _reopened = join(&mut t, "Guest", 2);
+        assert_eq!(last_guest(&t), (away, Some(stack("minecraft:apple", 7))), "world opened again");
     }
 
     /// The players' tracking pass allocates nothing in a tick where nobody moved or changed

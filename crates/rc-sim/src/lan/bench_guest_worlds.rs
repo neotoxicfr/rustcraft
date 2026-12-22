@@ -9,8 +9,8 @@
 //! - "world-visit-round-trip": one visit to the Nether and back (two world exchanges), per call.
 //!
 //! Nanoseconds and allocations per tick (the test allocator's count for this thread; not with
-//! `memstats`, which replaces it), and the world exchanges per tick (deterministic count). The cases take turns within each round, so
-//! that a loaded machine disturbs them alike. Run alone:
+//! `memstats`, which replaces it), and the world exchanges per tick (deterministic count). The
+//! cases take turns within each round, so that a loaded machine disturbs them alike. Run alone:
 //! `cargo test --release -p rc-sim bench_guest_worlds -- --ignored --nocapture --test-threads=1`.
 
 use std::time::Instant;
