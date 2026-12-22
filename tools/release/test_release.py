@@ -2,8 +2,8 @@
 whatever the date, the order and the place of the input files; path hiding writes a valid cargo
 config (C compiler included on Linux) and finds the paths left in a binary; the committed linker
 flag, the release/rehearsal build command, the commit date set before every build (local recipe
-included), the check of the shipped file, the shipped `dist` profile and the rehearsal's second
-place stay as they must be. Expected values are stored here."""
+included), the check of the shipped file, the shipped `dist` profile, the single release run per tag
+and the rehearsal's second place stay as they must be. Expected values are stored here."""
 import gzip
 import io
 import os
@@ -116,6 +116,20 @@ class Archives(unittest.TestCase):
                 pack.source_date_epoch(environ)
         self.assertEqual(pack.source_date_epoch({"SOURCE_DATE_EPOCH": "1767225600"}), EPOCH)
 
+    def test_a_date_zip_cannot_hold_leaves_the_existing_archive_alone(self):
+        first, last = 315_532_800, 4_354_819_199  # 1980-01-01 00:00:00 and 2107-12-31 23:59:59 UTC
+        for epoch, date in ((first, (1980, 1, 1, 0, 0, 0)), (last, (2107, 12, 31, 23, 59, 58))):  # even seconds only
+            with zipfile.ZipFile(io.BytesIO(written(pack.write_zip, sample_entries(), epoch))) as zf:
+                self.assertEqual({i.date_time for i in zf.infolist()}, {date})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "archive.zip")
+            pack.write_zip(path, sample_entries(), EPOCH)
+            before = read_file(path)
+            for epoch in (1, first - 1, last + 1):
+                with self.assertRaises(SystemExit, msg=epoch):
+                    pack.write_zip(path, sample_entries(), epoch)
+                self.assertEqual(read_file(path), before, epoch)
+
 
 class Workflows(unittest.TestCase):
     """The pieces that live in files nobody runs on a developer's machine."""
@@ -136,6 +150,13 @@ class Workflows(unittest.TestCase):
         self.assertIn("hide-paths.toml", release[0])
         self.assertIn("--locked", release[0])
 
+    def test_one_release_run_per_tag(self):
+        # The archive names hold the version, not the commit: two runs of one tag would replace each
+        # other's files in the same draft. Column 0 before `jobs:`, so it covers the whole run.
+        text = read_text(os.path.join(pack.ROOT, ".github", "workflows", "release.yml"))
+        block = "\nconcurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: true\n"
+        self.assertIn(block, text[:text.index("\njobs:\n")])
+
     def test_path_check_reads_the_shipped_linux_file(self):
         # The unstripped Linux executable holds debug info that is never published.
         for name in ("release.yml", "reproducibility.yml"):
@@ -145,17 +166,20 @@ class Workflows(unittest.TestCase):
 
     def test_commit_date_is_set_before_every_build(self):
         # On Linux gcc writes the clock into mimalloc's "built on" line unless SOURCE_DATE_EPOCH is set,
-        # so the local recipe and both workflows must set it before cargo builds the C code.
-        def date_comes_before_build(text):
-            date = text.find("SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)")
-            return date != -1 and date < text.index(SHIPPED_BUILD)
+        # so the local recipe and both workflows must set it before cargo builds the C code. The whole
+        # line counts: without $GITHUB_ENV (a workflow step) or `export` (a shell) the build never sees it.
+        date = "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)"
+
+        def lines_before_build(text):
+            lines = [line.strip() for line in text.splitlines()]
+            return lines[:next(i for i, line in enumerate(lines) if SHIPPED_BUILD in line)]
 
         for name in ("release.yml", "reproducibility.yml"):
             text = read_text(os.path.join(pack.ROOT, ".github", "workflows", name))
-            self.assertTrue(date_comes_before_build(text), name)
+            self.assertIn(f'echo "{date}" >> "$GITHUB_ENV"', lines_before_build(text), name)
         doc = read_text(os.path.join(pack.ROOT, "docs", "reproducible-builds.md"))
         recipe = doc[doc.index("## Build the executable the way a release does"):]
-        self.assertTrue(date_comes_before_build(recipe), "docs/reproducible-builds.md")
+        self.assertIn(f"export {date}", lines_before_build(recipe), "docs/reproducible-builds.md")
 
     def test_shipped_file_comes_from_the_dist_profile(self):
         # Settings meant for the published file only (fat LTO, panic = "abort") live in `dist`:
@@ -191,8 +215,19 @@ class HidePaths(unittest.TestCase):
         config = tomllib.loads(hide_paths.config_text(flags))
         self.assertEqual(
             config["target"]["cfg(all())"]["rustflags"],
-            [r"--remap-path-prefix=C:\Users\someone\.cargo=/cargo", r"--remap-path-prefix=D:\a\work=/src"],
+            [r"--remap-path-prefix=D:\a\work=/src", r"--remap-path-prefix=C:\Users\someone\.cargo=/cargo"],
         )
+
+    def test_a_folder_inside_the_other_gets_the_last_rule(self):
+        # rustc, gcc and gas apply the last rule that matches.
+        for cargo_home, checkout, last in (
+            ("/work/game/cache-a", "/work/game", "=/work/game/cache-a=/cargo"),
+            ("/home/me/.cargo", "/home/me/.cargo/git/checkouts/game", "=/home/me/.cargo/git/checkouts/game=/src"),
+        ):
+            self.assertTrue(hide_paths.remap_flags(cargo_home, checkout)[-1].endswith(last), last)
+            c_flags = hide_paths.c_remap_flags(cargo_home, checkout, os_name="posix")
+            for option in ("-ffile-prefix-map=", "--debug-prefix-map="):
+                self.assertTrue([f for f in c_flags if f.startswith(option)][-1].endswith(last), last)
 
     def test_config_refuses_a_path_it_cannot_quote(self):
         with self.assertRaises(SystemExit):
@@ -204,9 +239,15 @@ class HidePaths(unittest.TestCase):
         self.assertEqual(
             config["env"]["CFLAGS"],
             "-ffile-prefix-map=/home/runner/.cargo=/cargo -ffile-prefix-map=/home/runner/work/r=/src"
-            " -Wa,--debug-prefix-map=/home/runner/.cargo=/cargo"
-            " -Wa,--debug-prefix-map=/home/runner/work/r=/src",
+            " -Xassembler --debug-prefix-map=/home/runner/.cargo=/cargo"
+            " -Xassembler --debug-prefix-map=/home/runner/work/r=/src",
         )
+
+    def test_a_comma_in_a_folder_reaches_the_assembler_whole(self):
+        # gcc cuts a `-Wa,` argument at every comma: the assembler then refuses the first half.
+        flags = hide_paths.c_remap_flags("/c", "/work/game,copy", os_name="posix")
+        self.assertEqual([f for f in flags if f.startswith("-Wa,")], [])
+        self.assertEqual(flags[flags.index("--debug-prefix-map=/work/game,copy=/src") - 1], "-Xassembler")
 
     def test_no_c_flags_on_windows(self):
         self.assertEqual(hide_paths.c_remap_flags(r"C:\Users\some one\.cargo", r"D:\a", os_name="nt"), [])
@@ -217,7 +258,21 @@ class HidePaths(unittest.TestCase):
             hide_paths.config_text([], hide_paths.c_remap_flags("/home/some one/.cargo", "/w", os_name="posix"))
 
     def test_cargo_home_follows_the_environment(self):
-        self.assertEqual(hide_paths.cargo_home({"CARGO_HOME": "/opt/cargo"}), "/opt/cargo")
+        absolute = os.path.join(HERE, "cargo")
+        self.assertEqual(hide_paths.cargo_home({"CARGO_HOME": absolute}), absolute)
+
+    def test_relative_cargo_home_starts_from_the_current_folder(self):
+        # Cargo writes the absolute path into the binary, so a relative rule would never match it.
+        beside = os.path.join(os.path.dirname(os.getcwd()), "cache")
+        self.assertEqual(hide_paths.cargo_home({"CARGO_HOME": os.path.join("..", "cache")}), beside)
+        self.assertIn(beside, hide_paths.machine_paths({"CARGO_HOME": os.path.join("..", "cache")}))
+
+    def test_config_creates_its_folder(self):
+        # The local recipe writes target/hide-paths.toml before the first build, when target/ is missing.
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "target", "hide-paths.toml")
+            hide_paths.main(["hide_paths.py", "config", out])
+            self.assertIn("target", tomllib.loads(read_text(out)))
 
     def test_leaks_are_found_with_either_separator(self):
         data = b"xx C:\\Users\\someone\\.cargo\\registry\\src\\a.rs yy C:/Users/someone/.cargo/registry/b.rs zz"

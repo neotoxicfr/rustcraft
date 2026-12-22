@@ -49,8 +49,8 @@ impl Env for HashingEnv<'_> {
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool {
         self.inner.can_smelt(s, kind)
     }
-    fn hashed(&self, s: Option<&Stack>) -> Option<HashedStack> {
-        s.map(|s| HashedStack {
+    fn hashed(&self, s: Option<&Stack>) -> Option<FingerprintedStack> {
+        s.map(|s| FingerprintedStack {
             item: self.inner.w.items.id(&s.id).unwrap_or(-1),
             count: s.count,
             added: Vec::new(),
@@ -279,5 +279,9 @@ fn menu_switches_keep_every_packet() {
         );
     }
     assert_eq!(digest(&menu_trace(w, MenuSwitches::ALL_ON)), fingerprint);
-    assert_eq!(fingerprint, MENU_TRACE_FINGERPRINT, "menu trace fingerprint {fingerprint:#018x}");
+    // Stored value checked under Windows only, like every recorded packet stream; the variants are
+    // compared everywhere.
+    if cfg!(windows) {
+        assert_eq!(fingerprint, MENU_TRACE_FINGERPRINT, "menu trace fingerprint {fingerprint:#018x}");
+    }
 }

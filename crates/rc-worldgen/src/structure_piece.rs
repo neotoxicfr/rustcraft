@@ -12,6 +12,8 @@ pub struct P<'a, 'r> {
     pub r: &'a mut Region<'r>,
     pub b: &'r Blocks,
     pub tr: &'a StateTransforms,
+    /// Cut-out of the placement. It holds no cell the region refuses (`structure_place::place_step`
+    /// cuts it to the band of a converted chunk): the primitives do not test their writes.
     pub zone: BBox,
     pub bbox: BBox,
     pub orient: Option<Dir>,

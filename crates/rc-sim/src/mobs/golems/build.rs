@@ -103,7 +103,8 @@ impl Server {
             Pumpkin => n == "minecraft:carved_pumpkin" || n == "minecraft:jack_o_lantern",
             Snow => n == "minecraft:snow_block",
             Iron => n == "minecraft:iron_block",
-            Copper => COPPER_BLOCKS.iter().any(|(b, _)| *b == n),
+            // The tag of the world (a pack may change it), not the table of chests below.
+            Copper => self.tag_u32("minecraft:copper", u32::from(self.view().block(state)), crate::tag_bits::mode()),
             Cell::WitherSkull => n == "minecraft:wither_skeleton_skull" || n == "minecraft:wither_skeleton_wall_skull",
             Cell::SoulBase => self.tag_id(crate::tag_bits::TagId::WitherSummonBaseBlocks, self.view().block(state)),
         }
@@ -290,7 +291,8 @@ impl Server {
     }
 }
 
-/// Blocks of the `#minecraft:copper` tag and corresponding chest.
+/// Blocks of the `#minecraft:copper` tag of the base game and their chest: only the variant of the
+/// chest comes from here, which blocks count as copper comes from the tag of the world.
 const COPPER_BLOCKS: [(&str, &str); 8] = [
     ("minecraft:copper_block", "minecraft:copper_chest"),
     ("minecraft:exposed_copper", "minecraft:exposed_copper_chest"),
@@ -318,4 +320,68 @@ pub(crate) fn copper_age(name: &str) -> i32 {
 
 pub(crate) fn is_copper_chest(name: &str) -> bool {
     name.ends_with("copper_chest")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    /// Flat world whose pack makes `minecraft:copper` hold the exposed copper block alone.
+    fn world_with_narrowed_copper_tag(tag: &str) -> Probe {
+        let data = Arc::new(rc_testdata::version_data().expect("copper tag tests: 26.3 data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "copper tag tests: 26.3 client jar missing");
+        let name = format!("rc-copper-tag-{tag}-{}", std::process::id());
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(name));
+        let mut w = NewWorld::new(tag);
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        w.allow_commands = true;
+        create_world(&dir, &data, &w).expect("world creation");
+        let pack = dir.join("datapacks").join("narrow");
+        std::fs::create_dir_all(pack.join("data/minecraft/tags/block")).expect("pack folders");
+        let meta = r#"{"pack":{"description":"narrow","min_format":121,"max_format":121}}"#;
+        std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack meta");
+        std::fs::write(
+            pack.join("data/minecraft/tags/block/copper.json"),
+            r#"{"replace":true,"values":["minecraft:exposed_copper"]}"#,
+        )
+        .expect("tag");
+        let mut p = Probe::open(&dir, data);
+        p.s.loaded = true;
+        p.s.teleport = None;
+        p.s.game_mode = 0;
+        p
+    }
+
+    fn copper_golems(p: &Probe) -> usize {
+        p.s.mobs.list.iter().filter(|m| m.kind == Kind::CopperGolem && !m.removed).count()
+    }
+
+    /// A pack that takes the plain copper block out of `#minecraft:copper`: a pumpkin placed on
+    /// it builds nothing and the dispenser's test refuses it, while the block the pack kept in
+    /// the tag still builds the golem (and the chest of its own variant). Fails on the code
+    /// before (the built-in list of copper blocks decided: the plain block still built one and
+    /// was consumed); sabotage verified (failure): the list put back in the pattern test.
+    #[test]
+    fn the_copper_golem_pattern_follows_the_active_copper_tag() {
+        let mut p = world_with_narrowed_copper_tag("narrow");
+        let y = -60;
+        p.run(&format!("setblock 0 {y} 0 minecraft:copper_block\nsetblock 4 {y} 0 minecraft:exposed_copper\n"));
+        assert!(!p.s.can_spawn_golem([0, y + 1, 0]), "the dispenser accepted a block outside the tag");
+        assert!(p.s.can_spawn_golem([4, y + 1, 0]), "the dispenser refused a block of the tag");
+        p.run(&format!("setblock 0 {} 0 minecraft:carved_pumpkin[facing=east]\n", y + 1));
+        assert_eq!(copper_golems(&p), 0, "a golem was built on a block outside the tag");
+        assert_eq!(state_name_at(&p, [0, y, 0]), "minecraft:copper_block", "the block outside the tag was consumed");
+        p.run(&format!("setblock 4 {} 0 minecraft:carved_pumpkin[facing=east]\n", y + 1));
+        assert_eq!(copper_golems(&p), 1, "no golem on a block of the tag");
+        assert!(state_name_at(&p, [4, y, 0]).starts_with("minecraft:exposed_copper_chest"), "chest of its variant");
+    }
+
+    fn state_name_at(p: &Probe, at: [i32; 3]) -> String {
+        crate::blocks::probe::state_string(&p.s, p.s.get(at))
+    }
 }

@@ -1393,6 +1393,9 @@ pub(super) fn tick(e: &mut Entity) {
 /// Extra 6: head spin sound due at this tick (10 ticks after the animation starts).
 fn tick_copper_golem(e: &mut Entity) {
     e.extra[6] = 0.0;
+    // Like the game, nothing runs while the AI is off, a due idle start included: the deadline
+    // then stays in the past and no later one is drawn (the golem stays still until its next
+    // interaction resets it).
     if e.meta_byte(15) & 1 != 0 {
         return;
     }

@@ -74,7 +74,8 @@ impl Server {
 
     /// `tp` of entity `e` done by `move_it` in the world holding `e`: an entity of another world
     /// (found there by a world-limited selector under `execute in`) moves there and is named
-    /// there, the reply could not find it. Bringing an entity into another world is not done.
+    /// there, the reply could not find it. Bringing a mob or a vehicle into another world is not done
+    /// (`docs/specs/commands.md` § 6.2.2); a player arrives there through a change of world.
     /// The player moves in the world it stands in (its view and chunks are that world's), which
     /// the command's may not be; its name is read anywhere.
     fn teleport_where_it_stands(&mut self, e: E, move_it: impl FnOnce(&mut Server)) -> Touched {
@@ -173,8 +174,7 @@ impl Server {
 
     /// Players of a `players` argument: the installed player and the other players of the list.
     pub fn arg_players(&mut self, s: &Src, text: &str) -> Result<Vec<E>, Fail> {
-        let v = self.arg_entities(s, text, true)?;
-        Ok(v.into_iter().filter(|e| e.is_player()).collect())
+        self.arg_entities(s, text, true)
     }
 
     /// Executing player (another player when `execute as` names one).
@@ -1089,12 +1089,38 @@ impl Server {
             let d = self.arg_entity(s, &dest, false)?;
             // Read where it stands; named there when it is another world (the reply would not
             // find it).
-            let (pos, rot, named_elsewhere) = match self.other_world_holding(d).map(str::to_owned) {
-                Some(world) => self.in_world(&world, |sv| (sv.e_pos(d), sv.ent_rot(d), Some(sv.ent_display(d)))),
+            let elsewhere = self.other_world_holding(d).map(str::to_owned);
+            let (pos, rot, named_elsewhere) = match &elsewhere {
+                Some(world) => self.in_world(world, |sv| (sv.e_pos(d), sv.ent_rot(d), Some(sv.ent_display(d)))),
                 None => (self.e_pos(d), self.ent_rot(d), None),
+            };
+            // The world the destination stands in (a player stands in its own even while the
+            // server works in another one).
+            let dest_world = match (elsewhere, d) {
+                (Some(world), _) => world,
+                (None, E::Player) => self.client_world.clone(),
+                (None, E::OtherPlayer(id)) => {
+                    self.other_player(id).map_or_else(|| self.dim.name.clone(), |c| c.client_world.clone())
+                }
+                (None, _) => self.dim.name.clone(),
             };
             let mut t: Track<Touched> = Track::default();
             for e in targets {
+                // A player standing in another world arrives in the destination's, like the
+                // game's (as `tp <location>` under `execute in`).
+                let crosses = match e {
+                    E::Player => self.client_world != dest_world,
+                    E::OtherPlayer(id) => self.other_player(id).is_some_and(|c| c.client_world != dest_world),
+                    _ => false,
+                };
+                if crosses {
+                    let mut at_dest = s.clone();
+                    at_dest.dim.clone_from(&dest_world);
+                    let to = TeleportTo { pos, rel: [false; 3], rot: Some(rot), rot_rel: [false; 2], look: None };
+                    let touched = self.teleport_to_location(&at_dest, e, to);
+                    t.track(touched, 1);
+                    continue;
+                }
                 // Towards an entity: absolute position and rotation (no relative flag).
                 let touched = self.teleport_where_it_stands(e, |sv| {
                     sv.command_teleport(e, pos, [false; 3], Some(rot), [false; 2]);
@@ -1197,7 +1223,12 @@ impl Server {
                 ticket: None,
                 missing_respawn: false,
             };
-            self.in_players_world(|sv| sv.teleport_player(transition));
+            self.in_players_world(|sv| {
+                // A spectator's camera comes back to them before they leave, as in
+                // `command_teleport`: kept, it would pull them back onto the watched entity.
+                sv.set_camera(None);
+                sv.teleport_player(transition);
+            });
             look_after(self);
             // Named when the reply is built, right after its own teleport for a single
             // target, as before (a player sent to another dimension included).
@@ -1251,7 +1282,10 @@ impl Server {
 
     pub fn spawnable_pos(&self, s: &Src, text: &str) -> Result<[i32; 3], Fail> {
         let p = args::block_pos(self, s, text);
-        if p[0].abs() >= 30_000_000 || p[2].abs() >= 30_000_000 || p[1].abs() > 20_000_000 {
+        // The game's spawnable bounds, half-open: x and z in [-30,000,000, 30,000,000), y in
+        // [-20,000,000, 20,000,000) (compared directly: no `abs`, which overflows at `i32::MIN`).
+        let horizontal = -30_000_000..30_000_000;
+        if !horizontal.contains(&p[0]) || !horizontal.contains(&p[2]) || !(-20_000_000..20_000_000).contains(&p[1]) {
             return Err(Fail(tr!("argument.pos.outofbounds")));
         }
         Ok(p)
@@ -1921,3 +1955,7 @@ mod particle_options_tests;
 #[cfg(test)]
 #[path = "game_mode_selector_tests.rs"]
 mod game_mode_selector_tests;
+
+#[cfg(test)]
+#[path = "teleport_world_tests.rs"]
+mod teleport_world_tests;

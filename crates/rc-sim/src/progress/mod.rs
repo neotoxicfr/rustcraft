@@ -410,7 +410,7 @@ impl Progress {
     }
 
     /// Criteria of the file's advancement `id` taken into `got`; `None` for an unknown advancement.
-    /// Also gives the earliest date read (`i64::MAX` without any).
+    /// Also gives the earliest date read, unknown criteria included (`i64::MAX` without any).
     fn read_entry(&mut self, id: &str, v: &Value) -> Option<(usize, i64)> {
         let Some(i) = self.tree.get(&full_id(id)) else {
             eprintln!("singleplayer: unknown advancement ignored: {id}");
@@ -419,37 +419,35 @@ impl Progress {
         let mut first = i64::MAX;
         if let Some(Value::Object(c)) = v.get("criteria") {
             for (name, date) in c {
-                let Some(ci) = self.tree.list[i].criteria.iter().position(|x| &x.name == name) else { continue };
                 let ms = date.as_str().and_then(parse_date).unwrap_or(0);
                 first = first.min(ms);
-                self.got[i][ci] = Some(ms);
+                if let Some(ci) = self.tree.list[i].criteria.iter().position(|x| &x.name == name) {
+                    self.got[i][ci] = Some(ms);
+                }
             }
         }
         Some((i, first))
     }
 
     /// Former reading: the file parsed into a sorted map, then each key searched in the text for
-    /// its place (the game keeps the file's order); a key not found goes by its earliest date.
+    /// its place.
     fn read_searching_keys(&mut self, text: &[u8]) -> Option<Vec<usize>> {
         let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(text) else { return None };
         let raw = String::from_utf8_lossy(text);
-        let mut entries: Vec<(usize, i64)> = Vec::new();
+        let mut entries: Vec<(usize, (usize, i64))> = Vec::new();
         for (id, v) in &map {
             if id == "DataVersion" {
                 continue;
             }
-            let Some((i, first)) = self.read_entry(id, v) else { continue };
-            // File order (the game's ordered table): position of the key in the text.
-            let at = raw.find(&format!("{}:", json_str(id))).map_or(first, |p| p as i64);
-            entries.push((i, at));
+            let Some(entry) = self.read_entry(id, v) else { continue };
+            entries.push((key_place(&raw, &json_str(id)), entry));
         }
-        entries.sort_by_key(|e| e.1);
-        Some(entries.into_iter().map(|e| e.0).collect())
+        entries.sort_by_key(|e| e.0);
+        Some(by_first_date(entries.into_iter().map(|e| e.1).collect()))
     }
 
-    /// One pass over the file that keeps its keys in their written order (the order the game
-    /// keeps), instead of a sorted map and one text search per key (about 1,900 searches over the
-    /// whole text for a complete file).
+    /// One pass over the file that keeps its keys in their written order, instead of a sorted map
+    /// and one text search per key (about 1,900 searches over the whole text for a complete file).
     fn read_in_one_pass(&mut self, text: &[u8]) -> Option<Vec<usize>> {
         let entries = serde_json::from_slice::<ordered_json::Entries>(text).ok()?.into_unique();
         let mut started = Vec::with_capacity(entries.len());
@@ -457,11 +455,9 @@ impl Progress {
             if id == "DataVersion" {
                 continue;
             }
-            if let Some((i, _)) = self.read_entry(id, v) {
-                started.push(i);
-            }
+            started.extend(self.read_entry(id, v));
         }
-        Some(started)
+        Some(by_first_date(started))
     }
 
     /// Data reload (`reload`): progress written then re-read with the new tree.
@@ -660,6 +656,20 @@ impl Progress {
     }
 }
 
+/// The advancements of a file (index, earliest date), given as they are written, in the order the
+/// game takes them up again: by their earliest date, those without any last, equal dates as written.
+fn by_first_date(mut written: Vec<(usize, i64)>) -> Vec<usize> {
+    written.sort_by_key(|&(_, first)| first);
+    written.into_iter().map(|(i, _)| i).collect()
+}
+
+/// Where the JSON `text` writes the quoted `key` as a key, with or without a space before its colon
+/// (`usize::MAX`: written in another form).
+fn key_place(text: &str, key: &str) -> usize {
+    let is_key = |&(at, _): &(usize, &str)| text[at + key.len()..].trim_start().starts_with(':');
+    text.match_indices(key).find(is_key).map_or(usize::MAX, |(at, _)| at)
+}
+
 /// Iteration order of a Java hash table filled with these keys (capacity 16 doubled
 /// beyond 3/4; slot = hash of the mixed string, then insertion order): this is
 /// the order of the criteria written by the game.
@@ -833,16 +843,22 @@ impl Server {
         let (changed, completed) = self.prog.grant(a, c);
         if completed {
             let tree = self.prog.tree.clone();
-            self.adv_rewards(&tree.list[a].rewards);
-            if let Some(d) = &tree.list[a].display
-                && d.announce
-                && self.rule("minecraft:show_advancement_messages", true)
-            {
-                let msg = self.adv_announcement(a);
-                self.adv_broadcast(msg);
-            }
+            self.adv_completed(&tree.list[a]);
         }
         changed
+    }
+
+    /// Rewards then announcement of `adv`, just done. The advancement is lent by the caller, not
+    /// read in the player's tree: its reward function may replace that tree (`/reload`).
+    pub(crate) fn adv_completed(&mut self, adv: &Adv) {
+        self.adv_rewards(&adv.rewards);
+        if let Some(d) = &adv.display
+            && d.announce
+            && self.rule("minecraft:show_advancement_messages", true)
+        {
+            let msg = self.adv_announcement(adv, d);
+            self.adv_broadcast(msg);
+        }
     }
 
     pub(crate) fn adv_revoke(&mut self, a: usize, c: usize) -> bool {
@@ -850,35 +866,21 @@ impl Server {
     }
 
     /// Message `chat.type.advancement.<type>` (player name, decorated name of the advancement).
-    fn adv_announcement(&self, a: usize) -> rc_text::Component {
-        let kind = match self.prog.tree.list[a].display.as_ref().map_or(0, |d| d.frame) {
+    fn adv_announcement(&self, adv: &Adv, display: &Display) -> rc_text::Component {
+        let kind = match display.frame {
             1 => "challenge",
             2 => "goal",
             _ => "task",
         };
-        let name = self.adv_name(a);
         crate::commands::text::tr(
             &format!("chat.type.advancement.{kind}"),
-            vec![self.player_display_name().into(), name.into()],
+            vec![self.player_display_name().into(), decorated_name(adv).into()],
         )
     }
 
-    /// Decorated name: colored title in brackets, hover title + description.
+    /// Decorated name of advancement `a` of the player's tree.
     pub(crate) fn adv_name(&self, a: usize) -> rc_text::Component {
-        let adv = &self.prog.tree.list[a];
-        let Some(d) = &adv.display else { return crate::commands::text::lit(adv.id.clone()) };
-        let color = if d.frame == 1 { 0xAA00AA } else { 0x55FF55 };
-        let title = rc_text::from_nbt(&text_nbt(&d.title)).unwrap_or_else(|| crate::commands::text::lit(""));
-        let desc = rc_text::from_nbt(&text_nbt(&d.description)).unwrap_or_else(|| crate::commands::text::lit(""));
-        let mut tip = title.clone();
-        tip.style.color = Some(color);
-        tip.extra.push(crate::commands::text::lit("\n"));
-        tip.extra.push(desc);
-        let mut t = title;
-        crate::commands::text::hover_text(&mut t, tip);
-        let mut out = crate::commands::text::brackets(t);
-        out.style.color = Some(color);
-        out
+        decorated_name(&self.prog.tree.list[a])
     }
 
     /// Broadcast of a system message (all players).
@@ -1032,6 +1034,23 @@ impl Server {
         self.stats_tick();
         self.trig_tick();
     }
+}
+
+/// Decorated name: colored title in brackets, hover title + description.
+fn decorated_name(adv: &Adv) -> rc_text::Component {
+    let Some(d) = &adv.display else { return crate::commands::text::lit(adv.id.clone()) };
+    let color = if d.frame == 1 { 0xAA00AA } else { 0x55FF55 };
+    let title = rc_text::from_nbt(&text_nbt(&d.title)).unwrap_or_else(|| crate::commands::text::lit(""));
+    let desc = rc_text::from_nbt(&text_nbt(&d.description)).unwrap_or_else(|| crate::commands::text::lit(""));
+    let mut tip = title.clone();
+    tip.style.color = Some(color);
+    tip.extra.push(crate::commands::text::lit("\n"));
+    tip.extra.push(desc);
+    let mut t = title;
+    crate::commands::text::hover_text(&mut t, tip);
+    let mut out = crate::commands::text::brackets(t);
+    out.style.color = Some(color);
+    out
 }
 
 /// Data pack format of 26.3 (`pack.mcmeta` of `datapack create`).

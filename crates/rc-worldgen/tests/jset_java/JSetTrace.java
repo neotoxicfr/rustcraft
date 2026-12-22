@@ -6,7 +6,9 @@
 //   java JSetTrace.java <output> <number of sequences> [sequence to detail]
 //
 // Output: one line "index fingerprint" per sequence (FNV-1a 64 of the results).
-import java.io.PrintWriter;
+import java.io.BufferedWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Iterator;
 
@@ -66,7 +68,8 @@ public class JSetTrace {
     public static void main(String[] args) throws Exception {
         int count = Integer.parseInt(args[1]);
         int detail = args.length > 2 ? Integer.parseInt(args[2]) : -1;
-        try (PrintWriter out = new PrintWriter(args[0], "UTF-8")) {
+        // A writer that throws: a full disk must fail the command, not leave a short reference.
+        try (BufferedWriter out = Files.newBufferedWriter(Path.of(args[0]))) {
             for (int k = 0; k < count; k++) {
                 s = k * 0x9E3779B97F4A7C15L + 12345L;
                 h = 0xcbf29ce484222325L;
@@ -117,7 +120,7 @@ public class JSetTrace {
                         if (k == detail) System.out.println("add " + p.x + " " + p.y + " " + p.z + " " + added);
                     }
                 }
-                out.println(k + " " + Long.toUnsignedString(h, 16));
+                out.write(k + " " + Long.toUnsignedString(h, 16) + "\n");
             }
         }
     }

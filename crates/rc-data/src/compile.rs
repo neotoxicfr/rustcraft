@@ -225,10 +225,14 @@ pub fn compile(facts_path: &Path, reports: &Path, protocol: i32) -> Result<Versi
             }
         }
 
+        let end = first
+            .checked_add(count)
+            .filter(|&e| e as usize <= n)
+            .ok_or_else(|| bad(format!("{name}: {count} states from {first} run past the {n} states")))?;
         let mut saw_default = false;
         for s in r_states {
             let id = int(&s["id"])? as u32;
-            if id < first || id >= first + count {
+            if id < first || id >= end {
                 return Err(bad(format!("{name}: state {id} outside the extracted range")));
             }
             if s.get("default").and_then(Value::as_bool) == Some(true) {
@@ -631,16 +635,27 @@ pub(crate) fn prep_par() -> bool {
     *ON.get_or_init(|| crate::env_str!("RUSTCRAFT_OPT_PREPPAR") != Some("0"))
 }
 
+/// Bytes written as hexadecimal pairs by the creative extractor: whole ASCII pairs only.
+fn hex_bytes(h: &str) -> Result<Vec<u8>> {
+    let (pairs, rest) = h.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(bad("creative: odd hexadecimal length"));
+    }
+    let digit = |c: u8| char::from(c).to_digit(16);
+    pairs
+        .iter()
+        .map(|&[hi, lo]| match (digit(hi), digit(lo)) {
+            (Some(hi), Some(lo)) => Ok((hi * 16 + lo) as u8),
+            _ => Err(bad("creative: invalid hexadecimal")),
+        })
+        .collect()
+}
+
 /// Creative tabs of the extractor (`CreativeExtractor.java`).
 pub fn creative(path: &Path) -> Result<crate::CreativeData> {
     use crate::{CreativeEntry, CreativeKind, CreativeStack, CreativeTab};
     let v = read_json(path)?;
     let s = |x: &Value| x.as_str().unwrap_or_default().to_owned();
-    let hex = |h: &str| -> Result<Vec<u8>> {
-        (0..h.len() / 2)
-            .map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).map_err(|_| bad("creative: invalid hexadecimal")))
-            .collect()
-    };
     let stack = |x: &Value| -> Result<CreativeStack> {
         Ok(CreativeStack {
             item: s(&x["item"]),
@@ -650,7 +665,7 @@ pub fn creative(path: &Path) -> Result<crate::CreativeData> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .map(|c| Ok((s(&c[0]), hex(c[1].as_str().unwrap_or_default())?)))
+                .map(|c| Ok((s(&c[0]), hex_bytes(c[1].as_str().unwrap_or_default())?)))
                 .collect::<Result<_>>()?,
             removed: x["r"].as_array().into_iter().flatten().map(s).collect(),
             banner: x["banner"]
@@ -700,4 +715,85 @@ pub fn creative(path: &Path) -> Result<crate::CreativeData> {
             .collect())
     };
     Ok(crate::CreativeData { tabs, paintings: triple("paintings")?, enchantments: triple("enchantments")? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Removes the folder at the end of the test, even if it fails (`rc_testdata::scratch`
+    /// depends on this crate).
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A version of one state and one block declared at `first..first + count`, whose report
+    /// lists state `id` as its default.
+    fn compile_one_block(tag: &str, first: i64, count: i64, id: i64) -> Result<VersionData> {
+        let dir = std::env::temp_dir().join(format!("rc-compile-{tag}-{}", std::process::id()));
+        let _gone = Gone(dir.clone());
+        std::fs::create_dir_all(&dir).unwrap();
+        let lists = [
+            "collision",
+            "outline",
+            "occlusion",
+            "support",
+            "light_emission",
+            "light_dampening",
+            "flags",
+            "fluid",
+            "fluid_amount",
+            "seed_offset",
+            "sturdy",
+            "lightx",
+            "sound_type",
+            "map_color",
+            "needs_tool",
+            "sim",
+            "instrument",
+        ]
+        .map(|k| format!("\"{k}\": [0]"))
+        .join(", ");
+        let facts = format!(
+            r#"{{"version": "t", "shapes": [[]], "fluids": [], "state_count": 1, {lists},
+                "sound_types": [[1.0, 1.0, "", "", "", "", ""]], "hardness": [0.0], "blast": [0.0],
+                "blocks": [{{"name": "minecraft:a", "first": {first}, "count": {count}, "default": {id}}}]}}"#
+        );
+        let report = format!(r#"{{"minecraft:a": {{"states": [{{"id": {id}, "default": true}}]}}}}"#);
+        for (file, text) in [
+            ("facts.json", facts.as_str()),
+            ("blocks.json", &report),
+            ("packets.json", "{}"),
+            ("registries.json", "{}"),
+        ] {
+            std::fs::write(dir.join(file), text).unwrap();
+        }
+        compile(&dir.join("facts.json"), &dir, 777)
+    }
+
+    /// A block whose states run past the state table (or wrap around) is a format error, not a
+    /// panic; the range that fits stays accepted.
+    #[test]
+    fn block_range_past_the_states_is_an_error() {
+        let d = compile_one_block("fits", 0, 1, 0).expect("valid range");
+        assert_eq!((d.blocks.len(), d.states[0].block), (1, 0));
+        for (tag, first) in [("past", 1), ("wraps", i64::from(u32::MAX))] {
+            let r = compile_one_block(tag, first, 1, first);
+            assert!(matches!(r, Err(Error::Format(_))), "{tag}: {:?}", r.err());
+        }
+    }
+
+    /// Whole ASCII pairs only: an odd length, a sign or a multi-byte character is an error.
+    #[test]
+    fn hexadecimal_pairs_only() {
+        assert_eq!(hex_bytes("00ff").unwrap(), [0x00, 0xff]);
+        assert_eq!(hex_bytes("A0").unwrap(), [0xa0]);
+        assert!(hex_bytes("").unwrap().is_empty());
+        for h in ["0", "€0", "+f", "0g", "abc"] {
+            assert!(matches!(hex_bytes(h), Err(Error::Format(_))), "{h}");
+        }
+    }
 }

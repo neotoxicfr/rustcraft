@@ -131,7 +131,37 @@ pub(crate) fn build_slot_names() -> Vec<(String, usize)> {
     v
 }
 
-fn check_bounds<T: PartialOrd + std::fmt::Display + Copy>(
+/// A numeric argument's value, written in its errors as the game writes the number: Java's text of
+/// a `float` or `double` (`1.0`, `1.0E10`), plain digits for an integer.
+trait ArgNumber: PartialOrd + Copy {
+    fn java_text(self) -> String;
+}
+
+impl ArgNumber for i32 {
+    fn java_text(self) -> String {
+        self.to_string()
+    }
+}
+
+impl ArgNumber for i64 {
+    fn java_text(self) -> String {
+        self.to_string()
+    }
+}
+
+impl ArgNumber for f32 {
+    fn java_text(self) -> String {
+        crate::javafmt::jf(self)
+    }
+}
+
+impl ArgNumber for f64 {
+    fn java_text(self) -> String {
+        crate::javafmt::jd(self)
+    }
+}
+
+fn check_bounds<T: ArgNumber>(
     r: &mut Reader<'_>,
     start: usize,
     v: T,
@@ -148,13 +178,13 @@ fn check_bounds<T: PartialOrd + std::fmt::Display + Copy>(
         && v < min
     {
         r.cursor = start;
-        return Err(r.err(low, vec![min.to_string(), v.to_string()]));
+        return Err(r.err(low, vec![min.java_text(), v.java_text()]));
     }
     if let Some(max) = b.max
         && v > max
     {
         r.cursor = start;
-        return Err(r.err(big, vec![max.to_string(), v.to_string()]));
+        return Err(r.err(big, vec![max.java_text(), v.java_text()]));
     }
     Ok(())
 }
@@ -629,7 +659,13 @@ fn criteria_ok(s: &str, data: &Data) -> bool {
         return TEAM_COLORS.contains(&c);
     }
     let Some((t, v)) = s.split_once(':') else { return false };
-    let to_id = |x: &str| x.replacen('.', ":", 1);
+    // Each half is an identifier split at its first `.`, in namespace `minecraft` when none is
+    // written (`stone`, `.stone`), as the game reads it.
+    let to_id = |x: &str| match x.split_once('.') {
+        Some((ns, path)) if !ns.is_empty() => format!("{ns}:{path}"),
+        Some((_, path)) => format!("minecraft:{path}"),
+        None => format!("minecraft:{x}"),
+    };
     let ty = to_id(t);
     match stat_registry(&ty) {
         Some(reg) => data.contains(reg, &to_id(v)),
@@ -1112,8 +1148,7 @@ enum ItemSugg {
 
 /// Component value checked by its format (error at the start of the value, like the game).
 fn check_component(r: &mut Reader<'_>, at: usize, id: &str, v: &crate::snbt::Value) -> Result<(), CmdError> {
-    let text = r.slice(at, r.cursor);
-    crate::components::check(id, v, &text).map_err(|msg| {
+    crate::components::check(id, v).map_err(|msg| {
         r.cursor = at;
         r.err("arguments.item.component.malformed", vec![id.to_owned(), msg])
     })
@@ -1251,6 +1286,9 @@ impl<'a, 'r> ItemParser<'a, 'r> {
 // ---------------------------------------------------------------------------------------------
 // Item predicate: `type[conditions]` grammar; suggestions at the furthest failure point.
 
+/// Quantity of the stack, tested like a component (`count=`) or a predicate (`count~`).
+const COUNT: &str = "minecraft:count";
+
 struct ItemPredParser<'a, 'r> {
     r: &'r mut Reader<'a>,
     data: &'r Data,
@@ -1267,6 +1305,8 @@ enum Expect {
     Tags,
     Components,
     Predicates,
+    /// Refusal of a value read in full: nothing to suggest.
+    Nothing,
 }
 
 impl<'a, 'r> ItemPredParser<'a, 'r> {
@@ -1309,8 +1349,11 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         match read_id(self.r) {
             Ok(id) if self.r.cursor > at && check(self.data, &id) => true,
             Ok(id) => {
+                // Unknown identifier: its error, like the game, as soon as something was read
+                // (`foo:` too); nothing read leaves the plain invalid-identifier error.
+                let read_any = self.r.cursor > at;
                 self.r.cursor = at;
-                let e = (self.r.cursor > at || !id.ends_with(':')).then(|| self.r.err(key, vec![id]));
+                let e = read_any.then(|| self.r.err(key, vec![id]));
                 self.fail(at, what, e);
                 false
             }
@@ -1418,11 +1461,11 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         let s = self.r.cursor;
         // Pseudo-component `count`; components with no saved form refused.
         let comp = |d: &Data, id: &str| {
-            id == "minecraft:count"
+            id == COUNT
                 || ((!d.has_registry(COMPONENT) || d.contains(COMPONENT, id)) && !crate::components::is_transient(id))
         };
         let pred = |d: &Data, id: &str| {
-            id == "minecraft:count"
+            id == COUNT
                 || !d.has_registry(ITEM_PREDICATE)
                 || d.contains(ITEM_PREDICATE, id)
                 || d.contains(COMPONENT, id)
@@ -1431,30 +1474,18 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
             let after = self.r.cursor;
             let id = full_id(self.r.slice(s, after).trim_start());
             if self.ch('=') {
-                let at = self.r.cursor;
-                return match crate::snbt::value(self.r) {
-                    Ok(v) => {
-                        let at = (at..self.r.cursor).find(|&i| self.r.slice(i, i + 1).trim() != "").unwrap_or(at);
-                        match check_component(self.r, at, &id, &v) {
-                            Ok(()) => true,
-                            Err(e) => {
-                                self.fail(at, Expect::Char('{'), Some(e));
-                                false
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let c = e.cursor.unwrap_or(at);
-                        self.fail(c, Expect::Char('{'), Some(e));
-                        false
-                    }
-                };
+                return self.tag(&id, "arguments.item.component.malformed", |v| crate::components::check(&id, v));
             }
             self.r.cursor = after;
         }
         self.r.cursor = s;
-        if self.id_in(Expect::Predicates, pred, "arguments.item.predicate.unknown") && self.ch('~') {
-            return self.tag();
+        if self.id_in(Expect::Predicates, pred, "arguments.item.predicate.unknown") {
+            let id = full_id(self.r.slice(s, self.r.cursor).trim_start());
+            if self.ch('~') {
+                return self.tag(&id, "arguments.item.predicate.malformed", |v| {
+                    if id == COUNT { crate::components::check(&id, v) } else { Ok(()) }
+                });
+            }
         }
         self.r.cursor = s;
         if self.id_in(Expect::Components, comp, "arguments.item.component.unknown") {
@@ -1464,10 +1495,21 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         false
     }
 
-    fn tag(&mut self) -> bool {
+    /// Value of the test `id`, then its check: a refusal is reported at the end of the value.
+    fn tag(
+        &mut self,
+        id: &str,
+        malformed: &'static str,
+        check: impl Fn(&crate::snbt::Value) -> Result<(), String>,
+    ) -> bool {
         let at = self.r.cursor;
         match crate::snbt::value(self.r) {
-            Ok(_) => true,
+            Ok(v) => {
+                let Err(msg) = check(&v) else { return true };
+                let e = self.r.err(malformed, vec![id.to_owned(), msg]);
+                self.fail(self.r.cursor, Expect::Nothing, Some(e));
+                false
+            }
             Err(e) => {
                 let c = e.cursor.unwrap_or(at);
                 self.fail(c, Expect::Char('{'), Some(e));
@@ -1488,6 +1530,7 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
                 Expect::Tags => s.suggest_resources(self.data.tag_names(ITEM)),
                 Expect::Components => s.suggest_resources(self.data.registry(COMPONENT).unwrap_or(&[])),
                 Expect::Predicates => s.suggest_resources(self.data.registry(ITEM_PREDICATE).unwrap_or(&[])),
+                Expect::Nothing => {}
             }
         }
         b.add(s);
@@ -1795,6 +1838,68 @@ mod tests {
         assert!(run(&ArgType::ItemPredicate, "stick[", &d).is_err());
     }
 
+    /// The quantity of a predicate is a number or bounds of numbers: anything else is refused at
+    /// the end of the value, like the reference game's parser (messages and cursors measured on
+    /// it; before: accepted as no bound at all, `clear @s *[count="1"]` emptied the inventory).
+    #[test]
+    fn item_predicate_refuses_malformed_counts() {
+        let d = Data::default();
+        let either = |tag: &str| format!("Failed to parse either. First: Not a map: {tag}; Second: Not a number");
+        let nan = || "Not a number".to_owned();
+        let swapped =
+            |min: i32, max: i32| format!("Swapped bounds in range: Optional[{min}] is higher than Optional[{max}]");
+        for (test, message) in [
+            (r#"count="1""#, either(r#""1""#)),
+            (r#"!count="1""#, either(r#""1""#)),
+            (r#"count=5|count="1""#, either(r#""1""#)),
+            ("count=abc", either(r#""abc""#)),
+            ("count=[I;1,2]", either("[I;1,2]")),
+            ("count=[B;0xFF,2]", either("[B;-1B,2B]")),
+            ("count=[1.5f,2d,1e10,3L,4s,true]", either("[1.5f,2.0d,1.0E10d,3L,4s,1b]")),
+            (r#"count=[1,"a",{b:1,a:"x",'c d':[]}]"#, either(r#"[1,"a",{a:"x",b:1,"c d":[]}]"#)),
+            ("count~[1]", either("[1]")),
+            (r#"minecraft:count~"1""#, either(r#""1""#)),
+            (r#"count~{min:"2"}"#, nan()),
+            (r#"count~{min:"2",max:3}"#, nan()),
+            ("count~{max:[1]}", nan()),
+            (r#"count~{min:"2",max:"3"}"#, "Not a number; Not a number".to_owned()),
+            (r#"count={min:1,min:"x"}"#, nan()),
+            ("count~{min:5,max:1}", swapped(5, 1)),
+            ("count={min:3.0,max:2}", swapped(3, 2)),
+        ] {
+            let text = format!("*[{test}]");
+            let c: Vec<char> = text.chars().collect();
+            let mut r = Reader::new(&c, 0);
+            let source = Source { restricted: true, selectors: true };
+            let e = parse(&ArgType::ItemPredicate, &mut r, &d, source).unwrap_err();
+            let key = if test.contains('~') {
+                "arguments.item.predicate.malformed"
+            } else {
+                "arguments.item.component.malformed"
+            };
+            assert_eq!((e.key, e.args), (key, vec![COUNT.to_owned(), message]), "{text}");
+            assert_eq!(e.cursor, Some(c.len() - 1), "{text}");
+        }
+        for test in [
+            "count",
+            "count=1b",
+            "count=true",
+            "count=1.5e3",
+            "count={}",
+            r#"count={foo:"x"}"#,
+            r#"count={min:"x",min:1}"#,
+            "count~{min:true}",
+            "count~{min:2.9,max:2}",
+            "count~{min:5,max:5}",
+            "count~{min:4294967296L,max:0}",
+            "count~{min:bool(0),max:0}",
+        ] {
+            let text = format!("*[{test}]");
+            assert_eq!(run(&ArgType::ItemPredicate, &text, &d), Ok(text.len()), "{text}");
+        }
+        assert_eq!(run(&ArgType::ItemPredicate, "*[count=5000000000]", &d), Err(crate::LITERAL_INCORRECT));
+    }
+
     #[test]
     fn items_and_blocks() {
         let mut d = Data::default();
@@ -1813,5 +1918,67 @@ mod tests {
         assert_eq!(run(&ArgType::BlockState, "oak_stairs[foo=up]", &d), Err("argument.block.property.unknown"));
         assert_eq!(run(&ArgType::BlockState, "#logs", &d), Err("argument.block.tag.disallowed"));
         assert_eq!(run(&ArgType::BlockPredicate, "#logs[axis=y]", &d), Ok(13));
+    }
+
+    /// A refused bound is written as the game writes the number: Java's text of a float or a
+    /// double (`1.0`, `1.0E10`), plain digits for an integer.
+    #[test]
+    fn refused_bounds_are_written_like_the_game() {
+        let d = Data::default();
+        let refusal = |ty: &ArgType, s: &str| {
+            let c: Vec<char> = s.chars().collect();
+            let mut r = Reader::new(&c, 0);
+            let e = parse(ty, &mut r, &d, Source { restricted: true, selectors: true }).unwrap_err();
+            (e.key, e.args)
+        };
+        let key_args = |key: &'static str, args: [&str; 2]| (key, args.map(str::to_owned).to_vec());
+        assert_eq!(
+            refusal(&ArgType::Float(Bounds { min: Some(1.0), max: None }), "0.5"),
+            key_args("argument.float.low", ["1.0", "0.5"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Float(Bounds { min: None, max: Some(4.5) }), "5"),
+            key_args("argument.float.big", ["4.5", "5.0"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Double(Bounds { min: None, max: Some(1e10) }), "20000000000"),
+            key_args("argument.double.big", ["1.0E10", "2.0E10"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Integer(Bounds { min: Some(1), max: Some(64) }), "65"),
+            key_args("argument.integer.big", ["64", "65"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Long(Bounds { min: Some(-3), max: None }), "-4"),
+            key_args("argument.long.low", ["-3", "-4"])
+        );
+    }
+
+    /// Each half of a statistic criterion takes the namespace `minecraft` when it names none
+    /// (`stone`, `.stone`), as the game reads it.
+    #[test]
+    fn criteria_halves_default_to_the_minecraft_namespace() {
+        let mut d = Data::default();
+        d.set_registry(STAT_TYPE, vec!["minecraft:mined".into()]);
+        d.set_registry(BLOCK, vec!["minecraft:stone".into()]);
+        for ok in ["minecraft.mined:minecraft.stone", "minecraft.mined:stone", "mined:minecraft.stone", ".mined:.stone"]
+        {
+            assert!(criteria_ok(ok, &d), "{ok} refused");
+        }
+        for bad in ["minecraft.mined:dirt", "other.mined:stone", "mined:other.stone", "mined"] {
+            assert!(!criteria_ok(bad, &d), "{bad} accepted");
+        }
+    }
+
+    /// An unknown item read up to a `:` keeps the unknown-item error, like the game: `foo:`, `:`
+    /// and `minecraft:` name items that do not exist.
+    #[test]
+    fn unknown_item_ending_with_a_colon_keeps_its_error() {
+        let mut d = Data::default();
+        d.set_registry(ITEM, vec!["minecraft:stick".into()]);
+        for text in ["foo:", ":", "minecraft:"] {
+            assert_eq!(run(&ArgType::ItemPredicate, text, &d), Err("argument.item.id.invalid"), "{text}");
+        }
+        assert_eq!(run(&ArgType::ItemPredicate, "stick", &d), Ok(5));
     }
 }

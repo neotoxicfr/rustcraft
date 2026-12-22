@@ -91,7 +91,7 @@ pub fn nbt_eq(a: &Nbt, b: &Nbt) -> bool {
     }
 }
 
-fn components_eq(a: &Option<Nbt>, b: &Option<Nbt>) -> bool {
+pub(crate) fn components_eq(a: &Option<Nbt>, b: &Option<Nbt>) -> bool {
     let empty = |c: &Option<Nbt>| match c {
         None => true,
         Some(Nbt::Compound(f)) => f.is_empty(),

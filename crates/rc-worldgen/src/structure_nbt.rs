@@ -122,18 +122,18 @@ fn fortress_id(k: FKind) -> &'static str {
 
 fn stronghold_id(k: ShKind, depth: i32) -> &'static str {
     match k {
-        ShKind::StairsDown { .. } if depth == 0 => "shstart",
-        ShKind::Straight { .. } => "shs",
-        ShKind::PrisonHall => "shph",
-        ShKind::LeftTurn => "shlt",
-        ShKind::RightTurn => "shrt",
-        ShKind::RoomCrossing(_) => "shrc",
-        ShKind::StraightStairsDown => "shssd",
-        ShKind::StairsDown { .. } => "shsd",
-        ShKind::FiveCrossing { .. } => "sh5c",
-        ShKind::ChestCorridor => "shcc",
-        ShKind::Library { .. } => "shli",
-        ShKind::PortalRoom => "shpr",
+        ShKind::SpiralStairs { .. } if depth == 0 => "shstart",
+        ShKind::StraightHall { .. } => "shs",
+        ShKind::Cells => "shph",
+        ShKind::BendLeft => "shlt",
+        ShKind::BendRight => "shrt",
+        ShKind::Crossroads(_) => "shrc",
+        ShKind::StairFlight => "shssd",
+        ShKind::SpiralStairs { .. } => "shsd",
+        ShKind::FiveWay { .. } => "sh5c",
+        ShKind::ChestHall => "shcc",
+        ShKind::BookRoom { .. } => "shli",
+        ShKind::PortalChamber => "shpr",
         ShKind::Filler { .. } => "shfc",
     }
 }
@@ -152,20 +152,20 @@ fn door_name(d: Door) -> &'static str {
 fn stronghold_fields(sp: &ShPiece, extra: &mut Fields) {
     extra.push(text("EntryDoor", door_name(sp.door)));
     match sp.kind {
-        ShKind::Straight { left, right } => extra.extend([flag("Left", left), flag("Right", right)]),
-        ShKind::RoomCrossing(kind) => extra.push(("Type".into(), Nbt::Int(kind))),
-        ShKind::StairsDown { source } => extra.push(flag("Source", source)),
-        ShKind::FiveCrossing { left_low, left_high, right_low, right_high } => extra.extend([
+        ShKind::StraightHall { left, right } => extra.extend([flag("Left", left), flag("Right", right)]),
+        ShKind::Crossroads(kind) => extra.push(("Type".into(), Nbt::Int(kind))),
+        ShKind::SpiralStairs { source } => extra.push(flag("Source", source)),
+        ShKind::FiveWay { left_low, left_high, right_low, right_high } => extra.extend([
             flag("leftLow", left_low),
             flag("leftHigh", left_high),
             flag("rightLow", right_low),
             flag("rightHigh", right_high),
         ]),
-        ShKind::ChestCorridor => extra.push(flag("Chest", live(&sp.placed))),
-        ShKind::Library { tall } => extra.push(flag("Tall", tall)),
-        ShKind::PortalRoom => extra.push(flag("Mob", live(&sp.placed))),
+        ShKind::ChestHall => extra.push(flag("Chest", live(&sp.placed))),
+        ShKind::BookRoom { tall } => extra.push(flag("Tall", tall)),
+        ShKind::PortalChamber => extra.push(flag("Mob", live(&sp.placed))),
         ShKind::Filler { steps } => extra.push(("Steps".into(), Nbt::Int(steps))),
-        ShKind::PrisonHall | ShKind::LeftTurn | ShKind::RightTurn | ShKind::StraightStairsDown => {}
+        ShKind::Cells | ShKind::BendLeft | ShKind::BendRight | ShKind::StairFlight => {}
     }
 }
 
@@ -182,9 +182,9 @@ fn fortress_fields(fp: &FPiece, extra: &mut Fields) {
 
 /// Own fields of a template piece: template and position, then what the game reads back for
 /// its type (it rejects a ruin without its biome type and a portal without its placement or
-/// properties). Returns the piece type identifier.
-fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
-    let pos = tp.pos.lock().map(|p| *p).unwrap_or_default();
+/// properties). `pos` and `height_adjusted`: what the caller read of the piece, at one same
+/// instant. Returns the piece type identifier.
+fn template_fields(tp: &TemplPiece, pos: [i32; 3], height_adjusted: bool, extra: &mut Fields) -> &'static str {
     let (id, name) = match &tp.kind {
         TKind::Portal { .. } => ("rupo", tp.location.as_str()),
         TKind::Shipwreck { .. } => ("shipwreck", tp.location.as_str()),
@@ -214,10 +214,10 @@ fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
             ];
             extra.push(("Properties".into(), Nbt::Compound(properties)));
         }
-        TKind::Shipwreck { beached, adjusted } => {
+        TKind::Shipwreck { beached, .. } => {
             extra.push(flag("isBeached", *beached));
             extra.push(text("Rot", rotation));
-            extra.push(flag("height_adjusted", live(adjusted)));
+            extra.push(flag("height_adjusted", height_adjusted));
         }
         TKind::OceanRuin { large, warm, integrity } => {
             extra.push(text("Rot", rotation));
@@ -241,7 +241,7 @@ fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
 }
 
 /// Compound of a piece: type identifier, box, orientation, depth and own fields.
-fn piece_nbt(p: &Piece) -> Nbt {
+pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
     let mut bb = p.bbox();
     let mut f: Fields = Vec::new();
     let mut extra: Fields = Vec::new();
@@ -272,7 +272,13 @@ fn piece_nbt(p: &Piece) -> Nbt {
             ("jigsaw".into(), -1, 0)
         }
         Piece::Coded { data, .. } => match &**data {
-            CodedPiece::BuriedTreasure => ("btp".into(), -1, 0),
+            CodedPiece::BuriedTreasure { chest } => {
+                // Once the chest is placed, the piece is its block.
+                if let Some(&p) = chest.get() {
+                    bb = crate::template::BBox::new(p, p);
+                }
+                ("btp".into(), -1, 0)
+            }
             // Mineshaft: type (0 normal, 1 badlands) and own fields, read back by the game
             // when it generates the continuation of a singleplayer world.
             CodedPiece::MsRoom { mesa, entrances } => {
@@ -348,13 +354,13 @@ fn piece_nbt(p: &Piece) -> Nbt {
                 // The game computes a template piece's box again from its position when it places
                 // it: a shipwreck whose height was adjusted saves its box at that height. The box
                 // spans the position's Y up (rotations and mirrors stay horizontal).
-                let y = tp.pos.lock().map_or(bb.min[1], |p| p[1]);
-                let dy = y - bb.min[1];
+                let (pos, height_adjusted) = tp.position_and_adjusted();
+                let dy = pos[1] - bb.min[1];
                 bb = crate::template::BBox::new(
                     [bb.min[0], bb.min[1] + dy, bb.min[2]],
                     [bb.max[0], bb.max[1] + dy, bb.max[2]],
                 );
-                (template_fields(tp, &mut extra).into(), -1, 0)
+                (template_fields(tp, pos, height_adjusted, &mut extra).into(), -1, 0)
             }
         },
     };
@@ -425,7 +431,8 @@ pub fn chunk_structures_from(
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,
-/// temple, hut, shipwreck), chest or spawner placed (stronghold, Nether fortress, mineshaft).
+/// temple, hut, shipwreck, buried treasure), chest or spawner placed (stronghold, Nether
+/// fortress, mineshaft).
 fn has_placement_state(piece: &Nbt) -> bool {
     matches!(
         piece.get("id").and_then(Nbt::as_str),
@@ -440,6 +447,7 @@ fn has_placement_state(piece: &Nbt) -> bool {
                 | "minecraft:nesclt"
                 | "minecraft:nemt"
                 | "minecraft:mscorridor"
+                | "minecraft:btp"
         )
     )
 }
@@ -454,14 +462,32 @@ fn each_piece_with_placement_state(
     t: &TerrainGenerator,
     b: &Blocks,
     structures: &Nbt,
-    mut f: impl FnMut(&str, usize, &Piece, &Nbt),
+    f: impl FnMut(&str, usize, &Piece, &Nbt),
 ) {
-    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return };
-    let has = |s: &Nbt| matches!(s.get("Children"), Some(Nbt::List(ch)) if ch.iter().any(has_placement_state));
-    if !starts.iter().any(|(_, s)| has(s)) {
-        return;
+    if let Some(live) = placement_state_starts(sg, cx, cz, t, b, structures) {
+        each_piece_in(sg, &live, structures, f);
     }
-    let live = sg.starts(cx, cz, t, b);
+}
+
+/// The start list of chunk (cx, cz) when its `structures` compound records pieces with a
+/// placement state, `None` otherwise (nothing read from the generator then): the list a caller
+/// holds to restore, place and rewrite on the same pieces.
+pub fn placement_state_starts(
+    sg: &StructureGen,
+    cx: i32,
+    cz: i32,
+    t: &TerrainGenerator,
+    b: &Blocks,
+    structures: &Nbt,
+) -> Option<std::sync::Arc<Vec<Start>>> {
+    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return None };
+    let has = |s: &Nbt| matches!(s.get("Children"), Some(Nbt::List(ch)) if ch.iter().any(has_placement_state));
+    starts.iter().any(|(_, s)| has(s)).then(|| sg.starts(cx, cz, t, b))
+}
+
+/// [`each_piece_with_placement_state`] on the given start list of the chunk.
+fn each_piece_in(sg: &StructureGen, live: &[Start], structures: &Nbt, mut f: impl FnMut(&str, usize, &Piece, &Nbt)) {
+    let Some(Nbt::Compound(starts)) = structures.get("starts") else { return };
     for (name, saved) in starts {
         let Some(Nbt::List(children)) = saved.get("Children") else { continue };
         let Some(st) = live.iter().find(|s| sg.defs[s.structure].id == *name) else { continue };
@@ -492,6 +518,7 @@ fn placement_changed(p: &Piece) -> bool {
             _ => false,
         },
         CodedPiece::MsCorridor { spider_placed, .. } => spider_placed.load(std::sync::atomic::Ordering::Relaxed),
+        CodedPiece::BuriedTreasure { chest } => chest.get().is_some(),
         _ => false,
     }
 }
@@ -499,17 +526,35 @@ fn placement_changed(p: &Piece) -> bool {
 /// Reads back the placement state recorded in the `structures` compound of the chunk into the
 /// generator's pieces never yet placed: after a restart or a clear of the start cache, the rest
 /// of a pyramid or a shipwreck is placed at the height of its first part instead of being
-/// measured again (the game reads the same fields back). Chest and spawner flags are not read
-/// back: each sits in one chunk, decorated once.
+/// measured again, and a spider corridor whose spawner is placed gets no second one in the next
+/// chunk it crosses (the game reads the same fields back). The other chest and spawner flags are
+/// not read back: each sits in one chunk, decorated once.
+///
+/// It only reads the compound it is given. A decoration gives those of its 3 × 3 chunks; the
+/// starting chunk of a corridor that comes from farther is up to whoever holds the chunks, before
+/// the decoration ([`spider_corridor_over`]).
 pub fn restore_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &Nbt) {
-    each_piece_with_placement_state(sg, cx, cz, t, b, structures, |_, _, p, child| {
-        let Piece::Coded { data, .. } = p else { return };
-        match &**data {
-            CodedPiece::Scattered(sp) => restore_scattered(sp, child),
-            CodedPiece::Template(tp) => restore_shipwreck_height(tp, child),
-            _ => {}
+    each_piece_with_placement_state(sg, cx, cz, t, b, structures, restore_piece);
+}
+
+/// [`restore_placement_state`] into the given start list of the chunk
+/// ([`placement_state_starts`]).
+pub fn restore_placement_state_in(sg: &StructureGen, live: &[Start], structures: &Nbt) {
+    each_piece_in(sg, live, structures, restore_piece);
+}
+
+fn restore_piece(_: &str, _: usize, p: &Piece, child: &Nbt) {
+    let Piece::Coded { data, .. } = p else { return };
+    match &**data {
+        CodedPiece::Scattered(sp) => restore_scattered(sp, child),
+        CodedPiece::Template(tp) => restore_shipwreck_height(tp, child),
+        CodedPiece::MsCorridor { spider_placed, .. }
+            if child.get("hps").and_then(Nbt::as_i64).is_some_and(|v| v != 0) =>
+        {
+            spider_placed.store(true, std::sync::atomic::Ordering::Relaxed);
         }
-    });
+        _ => {}
+    }
 }
 
 /// Shipwreck whose recorded height was adjusted: position and flag taken back (the box follows
@@ -564,15 +609,53 @@ fn restore_scattered(sp: &crate::structure_scattered::ScatPiece, child: &Nbt) {
 /// Rewrites into the `structures` compound of the chunk the pieces whose placement changed them
 /// (height, moved box, chest or spawner placed), as the game writes the current state of its
 /// pieces: the spawns of the hut (witch, black cat) read this box, and the official reader takes
-/// back a shipwreck's adjusted height instead of measuring it again.
-pub fn refresh_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &mut Nbt) {
+/// back a shipwreck's adjusted height instead of measuring it again. Returns whether anything changed.
+pub fn refresh_placement_state(
+    sg: &StructureGen,
+    cx: i32,
+    cz: i32,
+    t: &TerrainGenerator,
+    b: &Blocks,
+    structures: &mut Nbt,
+) -> bool {
+    placement_state_starts(sg, cx, cz, t, b, structures)
+        .is_some_and(|live| refresh_placement_state_in(sg, &live, structures))
+}
+
+/// [`refresh_placement_state`] from the given start list of the chunk (the one the placement
+/// used).
+pub fn refresh_placement_state_in(sg: &StructureGen, live: &[Start], structures: &mut Nbt) -> bool {
     let mut fresh: Vec<PlacedPiece> = Vec::new();
-    each_piece_with_placement_state(sg, cx, cz, t, b, structures, |name, i, p, _| {
+    each_piece_in(sg, live, structures, |name, i, p, _| {
         if placement_changed(p) {
             fresh.push((name.to_owned(), i, piece_nbt(p)));
         }
     });
-    write_placed_pieces(structures, &fresh);
+    write_placed_pieces(structures, &fresh)
+}
+
+/// A start born in chunk `start` has a spider corridor that crosses chunk `over` and whose spawner
+/// is placed, or not yet (`placed`). The only piece placed over several chunks whose flag counts in
+/// the next one, and a mineshaft reaches about 6 chunks from its starting chunk: well outside the
+/// 3 × 3 chunks of a decoration.
+pub fn spider_corridor_over(
+    sg: &StructureGen,
+    start: (i32, i32),
+    over: (i32, i32),
+    placed: bool,
+    t: &TerrainGenerator,
+    b: &Blocks,
+) -> bool {
+    let crosses = |p: &Piece| {
+        let (bb, (x, z)) = (p.bbox(), (over.0 * 16, over.1 * 16));
+        bb.min[0] <= x + 15 && bb.max[0] >= x && bb.min[2] <= z + 15 && bb.max[2] >= z
+    };
+    sg.starts(start.0, start.1, t, b).iter().flat_map(|s| &s.pieces).any(|p| {
+        let Piece::Coded { data, .. } = p else { return false };
+        matches!(&**data, CodedPiece::MsCorridor { spider: true, spider_placed, .. }
+            if spider_placed.load(std::sync::atomic::Ordering::Relaxed) == placed)
+            && crosses(p)
+    })
 }
 
 /// A piece whose placement changed it: (start name, index among the start's pieces, compound).
@@ -647,3 +730,7 @@ pub fn saved_starts(structures: &Nbt) -> Option<Vec<String>> {
 #[cfg(test)]
 #[path = "structure_save_tests.rs"]
 mod save_tests;
+
+#[cfg(test)]
+#[path = "structure_placement_tests.rs"]
+mod placement_tests;

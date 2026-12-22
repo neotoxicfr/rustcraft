@@ -220,22 +220,23 @@ impl Server {
         });
     }
 
-    /// `f` for each player (spectators excluded) whose box touches the area, the host first.
+    /// `f` for each player of the beacon's world (spectators excluded) whose box touches the area,
+    /// the installed one first. A dead player counts until its entity leaves the world.
     fn beacon_players(&mut self, min: [f64; 3], max: [f64; 3], f: &dyn Fn(&mut Server)) {
-        let touches = |sv: &Server| {
-            let b = sv.player_aabb();
-            sv.game_mode != 3 && (0..3).all(|a| b.min[a] < max[a] && b.max[a] > min[a])
+        let area = rc_physics::Aabb { min, max };
+        let found = |mode: i32, vit: &crate::vitals::Vitals, body: rc_physics::Aabb| {
+            mode != 3 && !vit.removed_after_death() && body.intersects(&area)
         };
-        if touches(self) {
-            f(self);
+        let mut seats: smallvec::SmallVec<[Option<usize>; 8]> = smallvec::SmallVec::new();
+        if self.player_stands_here() && found(self.game_mode, &self.life.vit, self.player_aabb()) {
+            seats.push(self.installed_seat());
         }
-        let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
-        for i in 0..n {
-            self.as_guest(i, |sv| {
-                if touches(sv) {
-                    f(sv);
-                }
-            });
+        let others = self.kept_players().filter(|(_, c)| {
+            self.stands_here(&c.client_world) && found(c.game_mode, &c.vit, crate::mobs::guest_box(c))
+        });
+        seats.extend(others.map(|(seat, _)| seat));
+        for seat in seats {
+            self.as_player(seat, f);
         }
     }
 
@@ -344,4 +345,69 @@ fn beacon_effect(id: &str, dur: i32, amp: i32) -> crate::effects::Inst {
     let mut e = crate::effects::Inst::new(id, dur, amp);
     e.ambient = true;
     e
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::blocks::probe::Probe;
+    use crate::dims::{NETHER, OVERWORLD};
+    use crate::mobs::tests_spawn_paths::add_guest;
+    use crate::other_dimension_send_tests::{new_world, run};
+
+    /// A beacon giving speed at the origin of `world`, inside the chunks loaded around it.
+    fn speed_beacon(p: &mut Probe, world: &str, at: [i32; 3]) {
+        let around: Vec<(i32, i32)> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).collect();
+        p.s.in_world(world, |s| s.load_now(&around));
+        let [x, y, z] = at;
+        let beacon = "minecraft:beacon{primary_effect:\"minecraft:speed\"}";
+        let _ = run(p, &format!("execute in {world} run setblock {x} {y} {z} {beacon}"));
+    }
+
+    /// Whether the host (`None`) or the guest of a seat has speed, cleared for the next question.
+    fn take_speed(p: &mut Probe, seat: Option<usize>) -> bool {
+        p.s.as_player(seat, |s| s.remove_effect("minecraft:speed"))
+    }
+
+    /// A beacon reaches the players of its own world only, like the game's search of a world's
+    /// players: a player at the same coordinates in another dimension gets nothing, whether the
+    /// beacon ticks in the host's world or in the one a guest alone stands in (that guest
+    /// installed). Before: every guest was tested in its own world, and with a guest installed the
+    /// host was reached in its place.
+    #[test]
+    fn a_beacon_reaches_the_players_of_its_own_world_only() {
+        let (mut p, _dir) = new_world("beacon-worlds");
+        let _nether_guest = add_guest(&mut p.s, "Below", [2.5, -60.0, 0.5]);
+        let _overworld_guest = add_guest(&mut p.s, "Beside", [-1.5, -60.0, 0.5]);
+        let (in_nether, in_overworld) = (Some(0), Some(1));
+        let (overworld_beacon, nether_beacon) = ([4, -60, 4], [4, 80, 4]);
+        speed_beacon(&mut p, OVERWORLD, overworld_beacon);
+        speed_beacon(&mut p, NETHER, nether_beacon);
+        p.s.as_player(in_nether, |s| {
+            let mut src = s.player_source();
+            src.level = 4;
+            let (moved, _) = s.perform(src, "execute in minecraft:the_nether run tp @s 0.5 80 0.5");
+            assert!(moved && s.dim.name == NETHER, "setup: the guest did not reach the Nether");
+        });
+        assert_eq!(p.s.dim.name, OVERWORLD, "setup: the host moved");
+        // Every player within reach of both beacons but for the dimension.
+        for seat in [None, in_nether, in_overworld] {
+            assert!(!take_speed(&mut p, seat), "setup: {seat:?} already has speed");
+        }
+
+        p.s.beacon_effects(overworld_beacon, 1);
+        assert!(take_speed(&mut p, None), "the host beside its beacon");
+        assert!(take_speed(&mut p, in_overworld), "the guest beside the same beacon");
+        assert!(!take_speed(&mut p, in_nether), "the guest in the Nether got the Overworld's beacon");
+
+        // As that world ticks: its own guest installed. High above the Overworld players' heads.
+        p.s.pos = [0.5, 80.0, 0.5];
+        p.s.as_player(in_nether, |s| {
+            s.beacon_effects(nether_beacon, 1);
+            assert_eq!(s.installed_seat(), in_nether, "the installed guest changed");
+        });
+        assert!(take_speed(&mut p, in_nether), "the guest beside the Nether's beacon");
+        assert!(!take_speed(&mut p, None), "the host in the Overworld got the Nether's beacon");
+        assert!(!take_speed(&mut p, in_overworld), "the Overworld's guest got the Nether's beacon");
+        p.s.lan_close();
+    }
 }

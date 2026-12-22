@@ -138,6 +138,7 @@ fn draw_server(
             }
             (format!("server_list/pinging_{}", k + 1), Some(tr(lang, "multiplayer.status.pinging", &[])), Vec::new())
         }
+        Ping::NoPong(_) => unreachable!("state the former code did not have"),
         Ping::Failed(_) => {
             ("server_list/unreachable".into(), Some(tr(lang, "multiplayer.status.no_connection", &[])), Vec::new())
         }

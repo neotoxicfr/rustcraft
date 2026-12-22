@@ -203,15 +203,6 @@ impl Server {
         }
     }
 
-    /// Passenger `p` as a living-entity reference; `None` for a player other than the installed
-    /// one, which the mob code cannot name.
-    pub(crate) fn passenger_ent(&self, p: Passenger) -> Option<Ent> {
-        match p {
-            Passenger::Player(id) => (id == self.player_id).then_some(Ent::Player),
-            Passenger::Mob(id) => Some(Ent::Mob(id)),
-        }
-    }
-
     /// Does a player pilot this vehicle (saddled, player first)?
     pub(crate) fn player_controls(v: &Mob) -> bool {
         ((handles(v.kind) || super::super::sealife::is_nautilus(v.kind))
@@ -635,12 +626,16 @@ impl Server {
         let me = self.player_passenger();
         let rank = v.mount.passengers.iter().position(|q| *q == me).unwrap_or(0);
         let seat = self.seat_of(v, rank, None);
+        let vehicle_pos = v.pos();
         let key = Self::riding_stat_key(v.kind);
         let before = self.pos;
         if self.teleport.is_none() {
             self.pos = seat;
             self.last_good = seat;
         }
+        // Each tick the server takes the mount's position as the last good one of its pilot: a rider
+        // who takes over from the one who left, or the pilot of a teleported mount, starts there.
+        self.mobs.mounts.riding.last_good = vehicle_pos;
         // G5-F06: travel statistic.
         self.riding_stats(before, key);
     }
@@ -762,12 +757,11 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: v.id, passengers: ids }));
     }
 
-    /// End of tick: list changed → `set_passengers`.
+    /// End of tick: list changed → `set_passengers`. Compared in place: a ridden mount whose riders
+    /// stay builds no list.
     pub(crate) fn track_passengers(&self, v: &mut Mob) {
-        let ids = self.passenger_ids(v);
-        if ids != v.mount.sent_passengers {
-            v.mount.sent_passengers = ids.clone();
-            let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: v.id, passengers: ids }));
+        if !v.mount.passengers.iter().map(|p| p.id()).eq(v.mount.sent_passengers.iter().copied()) {
+            self.send_passengers(v);
         }
     }
 
@@ -776,10 +770,13 @@ impl Server {
         if !m.mount.passengers.is_empty() {
             self.send_passengers(m);
         }
+        // The vehicle may be a mob, a minecart or a boat: told again now that its rider is known.
         if let Some(vid) = m.mount.vehicle
-            && let Some(v) = self.mob_ref(vid)
+            && let Some(ids) = self
+                .mob_ref(vid)
+                .map(|v| self.passenger_ids(v))
+                .or_else(|| self.cart_ref(vid).map(|c| self.cart_passenger_ids(c)))
         {
-            let ids = self.passenger_ids(v);
             let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: vid, passengers: ids }));
         }
         // Any mob: syncable attributes.
@@ -1026,9 +1023,9 @@ impl Server {
         ra == rb
     }
 
-    /// Do the player and the mob share a root vehicle?
+    /// Do the player and the mob share a root vehicle (a mob, a minecart or a boat)?
     pub(crate) fn player_same_root(&self, m: &Mob) -> bool {
-        let Some(pv) = self.mobs.mounts.riding.vehicle else { return false };
+        let Some(pv) = self.player_vehicle_id() else { return false };
         self.root_of(-1, Some(pv)) == self.root_of(m.id, m.mount.vehicle)
     }
 

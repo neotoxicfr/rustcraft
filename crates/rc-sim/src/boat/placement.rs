@@ -58,7 +58,7 @@ impl Server {
     }
 
     /// What a stack hands to the vehicle it places: its custom name and custom data, then its
-    /// entity data read over the vehicle's own save (identifier and "first tick" flag kept).
+    /// entity data read over the vehicle's own save (identifier, UUID and "first tick" flag kept).
     pub(crate) fn apply_stack_to_vehicle(&self, c: &mut Cart, stack: &Stack) {
         if let Some(n) = crate::items::component(stack, "minecraft:custom_name").cloned() {
             crate::nbtio::set(&mut c.nbt, "CustomName", n);
@@ -73,9 +73,11 @@ impl Server {
                 crate::nbtio::set(&mut full, k, v.clone());
             }
         }
-        let (id, first) = (c.id, c.first_tick);
+        // The vehicle keeps its own UUID, like the game's: two vehicles placed from one stack
+        // naming a UUID do not share it.
+        let (id, uuid, first) = (c.id, c.uuid, c.first_tick);
         c.load(self, &full);
-        (c.id, c.first_tick) = (id, first);
+        (c.id, c.uuid, c.first_tick) = (id, uuid, first);
     }
 
     /// The player's eyes are inside an entity one can aim at (a mob, a vehicle): no boat is
@@ -99,5 +101,32 @@ impl Server {
         let player = self.game_mode != 3 && !self.life.vit.dead && touches(self.player_aabb());
         let vehicle = self.carts.list.iter().flatten().any(|o| !o.removed && touches(o.bbox()));
         !(mob || player || vehicle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::minecart::Cart;
+
+    /// A stack whose entity data names a UUID hands the vehicle everything but its UUID, like the
+    /// game: two boats placed from it keep their own. Before: both took the stack's UUID. Fresh
+    /// flat world: the 26.3 data cache and the client jar are required.
+    #[test]
+    fn a_vehicle_keeps_its_uuid_over_the_stack_entity_data() {
+        let (p, _dir) = crate::other_dimension_send_tests::new_world("boat-uuid");
+        let s = &p.s;
+        let text = "minecraft:oak_boat[entity_data={id:\"minecraft:oak_boat\",UUID:[I;1,2,3,4],Invulnerable:1b}]";
+        let stack = s.item_input(text, 1).expect("boat stack");
+        let kind = super::boat_kind_of_item(&stack.id).expect("boat kind");
+        let place = |id: i32| {
+            let mut c = Cart::new(kind, id, [0.5, -60.0, 0.5]);
+            let own = c.uuid;
+            s.apply_stack_to_vehicle(&mut c, &stack);
+            (own, c)
+        };
+        let ((own_a, a), (own_b, b)) = (place(1_000_000), place(1_000_001));
+        assert!(a.invulnerable && b.invulnerable, "the rest of the entity data is read");
+        assert_eq!((a.uuid, b.uuid), (own_a, own_b), "each vehicle keeps its own UUID");
+        assert_ne!(a.uuid, b.uuid);
     }
 }

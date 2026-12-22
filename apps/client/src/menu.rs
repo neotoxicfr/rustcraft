@@ -514,7 +514,8 @@ impl Menu<'_> {
 
     /// Mode 2: swap with slot `t` of the menu (hotbar or offhand).
     fn swap(&mut self, i: usize, t: usize) {
-        if i >= self.slots.len() || t >= self.slots.len() {
+        // The same slot twice: nothing to exchange (a split of its own stack would lose items).
+        if i == t || i >= self.slots.len() || t >= self.slots.len() {
             return;
         }
         match (self.slots[t].clone(), self.slots[i].clone()) {
@@ -770,7 +771,11 @@ mod tests {
     struct R;
     impl Rules for R {
         fn max_stack(&self, s: &ItemStack) -> i32 {
-            if s.item == 99 { 1 } else { 64 }
+            match s.item {
+                99 => 1,
+                98 => 99,
+                _ => 64,
+            }
         }
         fn equip_slot(&self, s: &ItemStack) -> u8 {
             if s.item == 50 { 5 } else { 0 }
@@ -957,6 +962,17 @@ mod tests {
         assert_eq!(carried.as_ref().unwrap().count, 64);
         assert_eq!((slots[15].clone(), slots[30].clone()), (None, None));
         assert_eq!(slots[9].as_ref().unwrap().count, 15);
+    }
+
+    /// A hotbar key pressed over its own slot exchanges nothing: a 99-item stack stays whole
+    /// (the slot cap of 64 used to split it into 64 + 35 on the same slot).
+    #[test]
+    fn hotbar_key_over_its_own_slot_keeps_the_stack() {
+        let mut slots = vec![None; 46];
+        slots[36] = st(98, 99);
+        let mut carried = None;
+        run(Kind::Player, &mut slots, &mut carried, 36, 0, 2);
+        assert_eq!(slots[36], st(98, 99));
     }
 
     #[test]

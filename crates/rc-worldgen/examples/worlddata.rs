@@ -179,33 +179,65 @@ fn bench_defs_load(pack: &DataPack, reps: usize) {
 
 fn main() {
     let reps: usize = std::env::args().nth(1).and_then(|r| r.parse().ok()).unwrap_or(5);
+    assert!(reps > 0, "repetitions must be a positive integer");
     let jar = rc_data::locate("26.3").expect("jar 26.3").client_jar;
     let v = rc_data::load_cached("26.3").expect("data 26.3");
     let reports = rc_data::cache_root().join("26.3").join("generated").join("reports");
     let reports = reports.is_dir().then_some(reports.as_path());
+    let fresh_pack = || {
+        let mut pack = DataPack::from_jar(&jar).unwrap();
+        if let Some(r) = reports {
+            pack.add_reports(r).unwrap();
+        }
+        pack
+    };
+    // Same state-table policy as `WorldData::load` (kept or built in the background, per the
+    // switches), so that the only difference with the loads below is how the jar is read.
     let old = || {
         let mut pack = DataPack::from_jar_direct(&jar).unwrap();
         if let Some(r) = reports {
             pack.add_reports(r).unwrap();
         }
         let decor = DecorData::from_jar_direct(&jar).unwrap();
-        let blocks = Blocks::new(&v, &decor).unwrap();
-        let t = rc_worldgen::template::Templates::new(decor.files_of("template"), &blocks);
+        let blocks = Arc::new(Blocks::new(&v, &decor).unwrap());
+        let t = rc_worldgen::template::Templates::for_world(
+            decor.files_of("template"),
+            &blocks,
+            "worlddata bench, jar read directly".into(),
+        );
         std::hint::black_box((pack, decor, blocks, t));
     };
+    let indexed = rc_data::jar::enabled();
     let t = Instant::now();
     let first = WorldData::load(&jar, reports, &v).unwrap();
-    println!("index (1st call: jar indexed) + load         : {:8.1} ms", ms(t));
-    bench_three_generators(&first);
+    let label = if indexed { "index (1st call: jar indexed) + load" } else { "first load (index off, jar read)" };
+    println!("{label:44} : {:8.1} ms", ms(t));
+    // The state tables may still be building in the background: wait for them, so that their
+    // allocations are not counted with the generators' or the JSON reader's.
+    std::hint::black_box(&*first.templates.transforms);
+    let reports_present = ["minecraft:overworld", "minecraft:nether"]
+        .iter()
+        .all(|id| first.pack.raw("biome_parameters", id).is_some());
+    if reports_present {
+        bench_three_generators(&first);
+    } else {
+        println!("three generators skipped (overworld or nether biome report absent)");
+    }
     bench_whole_pack(&first.pack, reps);
     bench_biome_report(&first.pack, reps);
-    bench_parse_cache(&first.pack);
+    // A pack whose JSON cache `bench_three_generators` has not warmed.
+    bench_parse_cache(&fresh_pack());
     bench_defs_load(&first.pack, reps);
     drop(first);
     let o = time_reps(reps, old);
     println!("old load (jar read twice)                    : {:8.1} / {:8.1} ms", o.0, o.1);
     let n = time_reps(reps, || drop(std::hint::black_box(WorldData::load(&jar, reports, &v).unwrap())));
-    println!("load from the index                          : {:8.1} / {:8.1} ms", n.0, n.1);
+    let label = if indexed { "load from the index" } else { "load (index off, jar read)" };
+    println!("{label:44} : {:8.1} / {:8.1} ms", n.0, n.1);
+    if rc_data::env_str!("RUSTCRAFT_OPT_WORLDDATA_SHARE") == Some("0") {
+        println!("shared data already held: skipped (RUSTCRAFT_OPT_WORLDDATA_SHARE=0, every call reloads)");
+        return;
+    }
     let keep = WorldData::shared(&jar, reports, &v).unwrap();
     let s = time_reps(reps, || {
         let again = WorldData::shared(&jar, reports, &v).unwrap();

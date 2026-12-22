@@ -20,7 +20,7 @@ pub fn register(m: &mut Mob) {
     m.goals.add(0, AGoal::BreathAir.wrap());
     m.goals.add(0, AGoal::FindLiquid.wrap());
     m.goals.add(1, AGoal::Treasure { stuck: false }.wrap());
-    m.goals.add(2, AGoal::SwimWithPlayer { on: false }.wrap());
+    m.goals.add(2, AGoal::SwimWithPlayer { player: None }.wrap());
     m.goals.add(4, AGoal::swim(1.0, 10));
     m.goals.add(4, look_around());
     m.goals.add(5, look_player(6.0));
@@ -50,7 +50,9 @@ pub fn register(m: &mut Mob) {
 
 // ---------- Controls ----------
 
-/// The smooth swim control (turns of 85° in pitch, 10° in yaw, compensated gravity).
+/// The smooth swim control (turns of 85° in pitch, 10° in yaw, compensated gravity). As in the
+/// game, a wanted position is only followed while a path is in progress: the one a stranded
+/// dolphin takes from the water it finds does not move it by itself (it flops on its own).
 pub fn smooth_move_control(m: &mut Mob, in_water: f32, outside: f32) {
     if m.in_water {
         m.vel[1] += 0.005;
@@ -209,6 +211,54 @@ impl Server {
         self.mobs.sea.player_swimming
     }
 
+    /// Entity id of the player dolphin `m` would swim with: among the players of its world, the
+    /// nearest one it notices within 10 blocks (no sight needed, invisibility and sneaking
+    /// count), if that one is swimming and is not its target. A farther swimmer is not looked
+    /// for when the nearest player does not swim. The dolphin is not bound to them: its target
+    /// may be another player.
+    fn swimmer_to_join(&mut self, m: &mut Mob) -> Option<i32> {
+        if !self.player_swimming() && !self.kept_players().any(|(_, c)| c.swimming) {
+            return None;
+        }
+        let own = self.installed_seat();
+        let here = m.pos();
+        let mut players = self.players_standing_here();
+        players.sort_by(|a, b| dist2(a.pos, here).total_cmp(&dist2(b.pos, here)));
+        let mut found = None;
+        for p in players {
+            self.install_player_for_mob(m, p.seat);
+            if self.targeting_ok(m, Ent::Player, false, 10.0, false, true) {
+                let targeted = m.target == Some(Ent::Player) && p.seat == own;
+                found = (self.player_swimming() && !targeted).then_some(p.id);
+                break;
+            }
+        }
+        self.install_player_for_mob(m, own);
+        found
+    }
+
+    /// Runs `f` with the player of entity `id` installed, then puts back the one the dolphin
+    /// ticks with. `None`: that player is no longer alive in the dolphin's world.
+    fn with_swim_partner<T>(
+        &mut self,
+        m: &mut Mob,
+        id: Option<i32>,
+        f: impl FnOnce(&mut Server, &mut Mob) -> T,
+    ) -> Option<T> {
+        let seat = self.seat_of_player_here(id?)?;
+        let own = self.installed_seat();
+        self.install_player_for_mob(m, seat);
+        let r = f(self, m);
+        self.install_player_for_mob(m, own);
+        Some(r)
+    }
+
+    /// Dolphin's grace (100 ticks) to the installed player, given by dolphin `m`.
+    fn give_dolphins_grace(&mut self, m: &Mob) {
+        let grace = crate::effects::Inst::new("minecraft:dolphins_grace", 100, 0);
+        self.add_effect_from(grace, Some(crate::progress::pred::Who::Mob(m)));
+    }
+
     /// Held item dropped in front of the dolphin (40-tick delay, gaze momentum).
     fn dolphin_drop_item(&mut self, m: &mut Mob) -> bool {
         let Some(st) = m.equipment[0].clone() else { return false };
@@ -238,13 +288,9 @@ impl Server {
             // Tag `dolphin_tries_to_find`: source water only (flowing water is not).
             AGoal::FindLiquid => m.on_ground && !self.mob_source_water(m.block_pos()),
             AGoal::Treasure { .. } => m.sea.got_fish && m.air >= 100,
-            AGoal::SwimWithPlayer { on } => {
-                *on = self.ent_alive(Ent::Player)
-                    && self.game_mode != 3
-                    && dist2(m.pos(), self.pos) <= 100.0
-                    && self.player_swimming()
-                    && m.target != Some(Ent::Player);
-                *on
+            AGoal::SwimWithPlayer { player } => {
+                *player = self.swimmer_to_join(m);
+                player.is_some()
             }
             AGoal::Jump { interval, .. } => {
                 if m.rng.next_int_bound(*interval) != 0 {
@@ -282,9 +328,9 @@ impl Server {
                 let c = [f64::from(t[0]) + 0.5, m.pos()[1].floor() + 0.5, f64::from(t[2]) + 0.5];
                 dist2(c, m.pos()) >= 16.0 && !*stuck && m.air >= 100
             }
-            AGoal::SwimWithPlayer { on } => {
-                *on && self.player_swimming() && dist2(m.pos(), self.pos) < 256.0 && self.ent_alive(Ent::Player)
-            }
+            AGoal::SwimWithPlayer { player } => self
+                .with_swim_partner(m, *player, |s, m| s.player_swimming() && dist2(m.pos(), s.pos) < 256.0)
+                .unwrap_or(false),
             AGoal::Jump { .. } => {
                 let yd = m.vel[1];
                 (yd * yd >= f64::from(0.03f32) || m.pitch == 0.0 || m.pitch.abs() >= 10.0 || !m.in_water)
@@ -327,11 +373,8 @@ impl Server {
                     None => *stuck = true,
                 }
             }
-            AGoal::SwimWithPlayer { .. } => {
-                self.add_effect_from(
-                    crate::effects::Inst::new("minecraft:dolphins_grace", 100, 0),
-                    Some(crate::progress::pred::Who::Mob(m)),
-                );
+            AGoal::SwimWithPlayer { player } => {
+                self.with_swim_partner(m, *player, |s, m| s.give_dolphins_grace(m));
             }
             AGoal::Jump { .. } => {
                 let (sx, sz) = facing(m.yaw);
@@ -367,8 +410,8 @@ impl Server {
                     m.sea.got_fish = false;
                 }
             }
-            AGoal::SwimWithPlayer { on } => {
-                *on = false;
+            AGoal::SwimWithPlayer { player } => {
+                *player = None;
                 m.nav.stop();
             }
             AGoal::Jump { .. } => m.pitch = 0.0,
@@ -394,21 +437,20 @@ impl Server {
                 self.mob_move(m, v);
             }
             AGoal::Treasure { stuck } => self.treasure_tick(m, stuck),
-            AGoal::SwimWithPlayer { .. } => {
-                let eye = self.player_eye_y();
-                self.look_at(m, [self.pos[0], eye, self.pos[2]], 21.0, 1.0);
-                if dist2(m.pos(), self.pos) < 6.25 {
-                    m.nav.stop();
-                } else {
-                    let p = self.pos;
-                    self.move_to_entity(m, p, 4.0);
-                }
-                if self.player_swimming() && self.mobs.rng.next_int_bound(6) == 0 {
-                    self.add_effect_from(
-                    crate::effects::Inst::new("minecraft:dolphins_grace", 100, 0),
-                    Some(crate::progress::pred::Who::Mob(m)),
-                );
-                }
+            AGoal::SwimWithPlayer { player } => {
+                self.with_swim_partner(m, *player, |s, m| {
+                    let eye = s.player_eye_y();
+                    s.look_at(m, [s.pos[0], eye, s.pos[2]], 21.0, 1.0);
+                    if dist2(m.pos(), s.pos) < 6.25 {
+                        m.nav.stop();
+                    } else {
+                        let p = s.pos;
+                        s.move_to_entity(m, p, 4.0);
+                    }
+                    if s.player_swimming() && s.mobs.rng.next_int_bound(6) == 0 {
+                        s.give_dolphins_grace(m);
+                    }
+                });
             }
             AGoal::Jump { breached, .. } => {
                 // `breached` is never reset to false: the sound plays only on the first jump.
@@ -544,5 +586,37 @@ impl Server {
                 *toward = false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mobs::species::Kind;
+    use crate::tests_g3f13::{finish, open};
+
+    /// A dolphin notices the swimmer it joins like any target: 10 blocks, fewer for a sneaking
+    /// (8) or an invisible player (2), never the player it is after. Fails on the code before (an
+    /// invisible swimmer was joined from 10 blocks away). With other players in the world:
+    /// `lan/tests_creatures_see_guests.rs`.
+    #[test]
+    fn a_dolphin_notices_a_swimmer_like_a_target() {
+        let (mut p, dir) = open("dolphin-swimmer");
+        let mut m = p.s.new_mob(Kind::Dolphin, [0.5, -60.0, 0.5], 0.0);
+        let mut joins = |s: &mut Server, blocks: f64, target: Option<Ent>| {
+            s.pos = [0.5 + blocks, -60.0, 0.5];
+            m.target = target;
+            s.dolphin_can_use(&mut AGoal::SwimWithPlayer { player: None }, &mut m)
+        };
+        assert!(!joins(&mut p.s, 5.0, None), "a player who does not swim");
+        p.s.mobs.sea.player_swimming = true;
+        assert!(joins(&mut p.s, 9.0, None) && !joins(&mut p.s, 10.5, None));
+        assert!(!joins(&mut p.s, 5.0, Some(Ent::Player)), "the player it is after");
+        p.s.sneaking = true;
+        assert!(joins(&mut p.s, 7.5, None) && !joins(&mut p.s, 9.0, None), "sneaking");
+        p.s.sneaking = false;
+        p.s.add_effect(crate::effects::Inst::new("minecraft:invisibility", 200, 0));
+        assert!(joins(&mut p.s, 1.5, None) && !joins(&mut p.s, 5.0, None), "invisible");
+        finish(p, dir);
     }
 }

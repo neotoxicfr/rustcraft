@@ -105,11 +105,10 @@ impl Shadow {
     /// Light cells that differ, per column touched in the frame, then forgetting the
     /// touched columns.
     pub fn check(&mut self, grid: &ChunkGrid) -> Vec<((i32, i32), usize, usize)> {
-        let mut t = std::mem::take(&mut self.touched);
-        t.sort_unstable();
-        t.dedup();
+        self.touched.sort_unstable();
+        self.touched.dedup();
         let mut out = Vec::new();
-        for k in t {
+        for k in self.touched.drain(..) {
             let (Some(s), Some(c)) = (self.cols.get(&k), grid.get(k.0, k.1)) else { continue };
             let (sky, block) = (layer_diff(&c.sky_light, &s.0), layer_diff(&c.block_light, &s.1));
             if sky + block > 0 {
@@ -134,4 +133,21 @@ pub fn layer_diff(a: &[LightLayer], b: &[LightLayer]) -> usize {
             x.iter().zip(y).map(|(p, q)| usize::from((p ^ q) & 15 != 0) + usize::from((p ^ q) >> 4 != 0)).sum()
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Checking the touched columns forgets them and keeps their buffer for the next frame.
+    #[test]
+    fn checked_columns_are_forgotten_and_their_buffer_kept() {
+        let mut shadow = Shadow::default();
+        for x in 0..32 {
+            shadow.touch(x, 0);
+        }
+        let room = shadow.touched.capacity();
+        assert!(shadow.check(&ChunkGrid::new(1)).is_empty());
+        assert_eq!((shadow.touched.len(), shadow.touched.capacity()), (0, room));
+    }
 }

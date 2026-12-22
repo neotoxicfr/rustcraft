@@ -230,9 +230,7 @@ impl Server {
             if self.heart_state_value(p) == Some("awake")
                 && self.rule("minecraft:spawn_monsters", true)
                 && self.level.difficulty_id() != 0
-                && self.game_mode != 3
-                && super::super::mth::dist2(self.pos, [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
-                    <= 32.0 * 32.0
+                && self.heart_player_near(p)
                 && let Some(id) = self.heart_spawn_protector(p)
             {
                 if let Some(i) = self.mob_index(id)
@@ -264,6 +262,14 @@ impl Server {
                 self.heart_remove_protector(p, None);
             }
         }
+    }
+
+    /// A player of the heart's world (the host or a LAN guest), spectators aside, strictly
+    /// closer than 32 blocks to the heart's block corner: what lets an awake heart summon its
+    /// protector.
+    fn heart_player_near(&self, p: [i32; 3]) -> bool {
+        self.nearest_player_distance_sqr([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
+            .is_some_and(|d| d < 32.0 * 32.0)
     }
 
     /// Uprooted without the required logs (and without protector), otherwise
@@ -525,5 +531,37 @@ impl Server {
             self.heart_remove_protector(p, None);
             self.mobs.rec.hearts.map.remove(&p);
         }
+    }
+}
+
+#[cfg(test)]
+mod player_near_tests {
+    use crate::other_dimension_send_tests::new_world;
+    use crate::server::Server;
+
+    fn set_guest(s: &mut Server, game_mode: i32, pos: [f64; 3]) {
+        let c = s.lan.as_mut().and_then(|l| l.guests.first_mut()?.ctx.as_mut()).expect("guest added");
+        c.game_mode = game_mode;
+        c.pos = pos;
+    }
+
+    /// An awake heart may summon its protector for any player of its world: a LAN guest 8 blocks
+    /// away counts while the host stands 60 blocks off; a spectator guest does not, nor a guest
+    /// exactly 32 blocks away (strict range). Before: only the host's position and game mode were
+    /// read, so the guest never let the heart summon.
+    #[test]
+    fn a_guest_near_an_awake_heart_lets_it_summon() {
+        let (mut p, _dir) = new_world("heart-guest");
+        let heart = [0, -60, 0];
+        p.s.pos = [60.5, -60.0, 0.5];
+        assert!(!p.s.heart_player_near(heart), "setup: the host alone is too far");
+        let (_guest, _keep) =
+            crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [8.0, -60.0, 0.0]);
+        assert!(p.s.heart_player_near(heart), "the guest 8 blocks away does not count");
+        set_guest(&mut p.s, 3, [8.0, -60.0, 0.0]);
+        assert!(!p.s.heart_player_near(heart), "a spectator guest counts");
+        set_guest(&mut p.s, 0, [32.0, -60.0, 0.0]);
+        assert!(!p.s.heart_player_near(heart), "a guest exactly 32 blocks away counts");
+        p.s.lan_close();
     }
 }

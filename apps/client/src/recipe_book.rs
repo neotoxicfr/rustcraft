@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use hashbrown::{HashMap, HashSet};
 
-use rc_client::recipes::{HolderSet, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
+use rc_client::recipes::{IdsOrTag, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
 use rc_proto::varint::write_varint;
 use rc_proto_v777::item::ItemStack;
 use rc_text::{Component, StyledChar};
@@ -169,6 +169,34 @@ type Drawn = (ItemStack, f32, f32, (f32, f32), bool);
 /// Tooltip lines of a button and the button's rectangle.
 type WidgetTip = (Vec<Vec<StyledChar>>, (i32, i32, i32, i32));
 
+/// A sprite at rest and under the mouse.
+type HoverSprites = [&'static str; 2];
+
+/// Filter button by book (crafting, the three furnaces) and state (all, craftable only).
+const FILTER_BUTTON_IMAGES: [[HoverSprites; 2]; 2] = [
+    [
+        ["recipe_book/filter_disabled", "recipe_book/filter_disabled_highlighted"],
+        ["recipe_book/filter_enabled", "recipe_book/filter_enabled_highlighted"],
+    ],
+    [
+        ["recipe_book/furnace_filter_disabled", "recipe_book/furnace_filter_disabled_highlighted"],
+        ["recipe_book/furnace_filter_enabled", "recipe_book/furnace_filter_enabled_highlighted"],
+    ],
+];
+
+const NEXT_PAGE_SPRITES: HoverSprites = ["recipe_book/page_forward", "recipe_book/page_forward_highlighted"];
+const PREVIOUS_PAGE_SPRITES: HoverSprites = ["recipe_book/page_backward", "recipe_book/page_backward_highlighted"];
+
+/// Background of a recipe button: several recipes or one, one of them craftable or none.
+fn slot_sprite(several: bool, craftable: bool) -> &'static str {
+    match (several, craftable) {
+        (false, false) => "recipe_book/slot_uncraftable",
+        (false, true) => "recipe_book/slot_craftable",
+        (true, false) => "recipe_book/slot_many_uncraftable",
+        (true, true) => "recipe_book/slot_many_craftable",
+    }
+}
+
 /// Offset of a shaped recipe of `size` cells on a grid side of `grid` cells: centred only
 /// when it takes less than half of the side (a 1-wide recipe on 3 columns goes to the
 /// middle one, a 2-wide stays on the left).
@@ -225,10 +253,10 @@ impl Ctx<'_> {
         ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() }
     }
 
-    fn holder_set(&self, h: &HolderSet) -> Vec<i32> {
+    fn ids_or_tag(&self, h: &IdsOrTag) -> Vec<i32> {
         match h {
-            HolderSet::Ids(v) => v.clone(),
-            HolderSet::Tag(t) => {
+            IdsOrTag::Ids(v) => v.clone(),
+            IdsOrTag::Tag(t) => {
                 let t = t.strip_prefix('#').unwrap_or(t);
                 let t = if t.contains(':') { t.to_owned() } else { format!("minecraft:{t}") };
                 self.rec.item_tags().iter().find(|(n, _)| *n == t).map(|(_, v)| v.clone()).unwrap_or_default()
@@ -325,7 +353,7 @@ impl Ctx<'_> {
             }
             SlotDisplay::Item(i) => vec![self.stack(*i)],
             SlotDisplay::Stack(s) => vec![s.clone()],
-            SlotDisplay::Tag(h) => self.holder_set(h).into_iter().map(|i| self.stack(i)).collect(),
+            SlotDisplay::Tag(h) => self.ids_or_tag(h).into_iter().map(|i| self.stack(i)).collect(),
             SlotDisplay::Dyed(dye, target) => self.dyed_demo(dye, target),
             SlotDisplay::SmithingTrim(base, _) => self.resolve(base).into_iter().take(16).collect(),
             SlotDisplay::WithRemainder(x) => self.resolve(x),
@@ -473,10 +501,10 @@ impl ItemTagPlaces {
     }
 
     /// Items of a set: the ids, or those of the tag (namespace `minecraft` when absent).
-    fn items(&self, h: &HolderSet, rec: &Received) -> Vec<i32> {
+    fn items(&self, h: &IdsOrTag, rec: &Received) -> Vec<i32> {
         match h {
-            HolderSet::Ids(v) => v.clone(),
-            HolderSet::Tag(t) => {
+            IdsOrTag::Ids(v) => v.clone(),
+            IdsOrTag::Tag(t) => {
                 let t = t.strip_prefix('#').unwrap_or(t);
                 let place = if t.contains(':') {
                     self.0.get(t).copied()
@@ -797,6 +825,8 @@ pub struct RecipeBook {
     pub time: u64,
     cache: Vec<Option<Cached>>,
     cursor: usize,
+    /// List of the items to draw, empty between two frames (its capacity is kept).
+    to_draw: Vec<Drawn>,
     index: Option<(SearchIndexKey, HashMap<i32, Vec<String>>)>,
     /// Raised by every book packet: what is built from the known recipes follows it.
     generation: u64,
@@ -817,9 +847,23 @@ pub struct RecipeBook {
 struct Layout {
     bx: i32,
     by: i32,
-    tabs: Vec<(i32, i32, usize)>,
-    buttons: Vec<(i32, i32, usize)>,
+    /// Places, in the list, of the collections of the page.
+    page_items: std::ops::Range<usize>,
     pages: usize,
+}
+
+impl Layout {
+    /// Tabs shown: corner and tab.
+    fn tabs<'v>(&self, view: &'v PageView) -> impl Iterator<Item = (i32, i32, usize)> + use<'v> {
+        let (x, y) = (self.bx - 30, self.by + 3);
+        view.tabs.iter().enumerate().map(move |(i, &t)| (x, y + 27 * i as i32, t))
+    }
+
+    /// Recipe buttons of the page: corner and place of the collection in the list.
+    fn buttons(&self) -> impl Iterator<Item = (i32, i32, usize)> + use<> {
+        let (x, y) = (self.bx + 11, self.by + 31);
+        self.page_items.clone().enumerate().map(move |(i, k)| (x + 25 * (i as i32 % 5), y + 25 * (i as i32 / 5), k))
+    }
 }
 
 impl RecipeBook {
@@ -964,7 +1008,7 @@ impl RecipeBook {
                 let sets = by_recipe.entry(id).or_insert_with(|| req.iter().map(|h| tags.items(h, ctx.rec)).collect());
                 can_assign(sets, &counts)
             } else {
-                let sets: Vec<Vec<i32>> = req.iter().map(|h| ctx.holder_set(h)).collect();
+                let sets: Vec<Vec<i32>> = req.iter().map(|h| ctx.ids_or_tag(h)).collect();
                 can_assign(&sets, &counts)
             };
             if craftable {
@@ -1224,15 +1268,10 @@ impl RecipeBook {
         let d = if Self::narrow(gui) { 0 } else { 86 };
         let bx = (gui.width as i32 - 147) / 2 - d;
         let by = (gui.height as i32 - 166) / 2;
-        let tabs_out = view.tabs.iter().enumerate().map(|(i, &t)| (bx - 30, by + 3 + 27 * i as i32, t)).collect();
         let listed = view.listed.len();
         let pages = listed.div_ceil(20).max(1);
-        let page = self.page.min(pages - 1);
-        let buttons = (0..20)
-            .filter(|i| page * 20 + i < listed)
-            .map(|i| (bx + 11 + 25 * (i as i32 % 5), by + 31 + 25 * (i as i32 / 5), page * 20 + i))
-            .collect();
-        Layout { bx, by, tabs: tabs_out, buttons, pages }
+        let first = self.page.min(pages - 1) * 20;
+        Layout { bx, by, page_items: first..listed.min(first + 20), pages }
     }
 
     /// Book button of the screen (`inventories.md` § 5.1, 5.5, 5.6).
@@ -1409,7 +1448,7 @@ impl RecipeBook {
             self.forget_craftable();
             return true;
         }
-        for &(x, y, t) in &layout.tabs {
+        for (x, y, t) in layout.tabs(&view) {
             let x = if t == self.tab { x - 2 } else { x };
             if button == 0 && at.over(x, y, 35, 27) {
                 // Tab button: click sound even on the already chosen tab.
@@ -1434,7 +1473,7 @@ impl RecipeBook {
                 return true;
             }
         }
-        for &(x, y, k) in &layout.buttons {
+        for (x, y, k) in layout.buttons() {
             if !at.over(x, y, 25, 25) {
                 continue;
             }
@@ -1552,7 +1591,7 @@ impl RecipeBook {
         let (x, y, _, _) = crate::screens::origin(gui, kind, slots.len(), (self.visible, narrow));
         let screen = ScreenPlace { kind, window, slots: slots.len(), x, y };
         let at = MouseAt::of(mouse);
-        let mut items: Vec<Drawn> = Vec::new();
+        let mut items = std::mem::take(&mut self.to_draw);
         let mut hover = Hover::default();
         gui.next_layer();
         if let Some((bx, by)) = Self::button_pos(gui, kind, screen.x) {
@@ -1564,6 +1603,7 @@ impl RecipeBook {
         }
         if !self.visible {
             self.flush_items(gui, queue, it, &mut items);
+            self.to_draw = items;
             self.veil_ghost(gui, screen);
             if let Some(s) = hover.ghost_stack {
                 Self::draw_stack_tooltip(gui, queue, it, ench, &s, at);
@@ -1576,7 +1616,7 @@ impl RecipeBook {
         if self.page >= layout.pages {
             self.page = layout.pages - 1;
         }
-        if !layout.tabs.iter().any(|t| t.2 == self.tab) {
+        if !view.tabs.contains(&self.tab) {
             self.tab = 0;
         }
         gui.next_layer();
@@ -1588,8 +1628,8 @@ impl RecipeBook {
         // vertically for 15 ticks; checked when the book shows and when recipes change, before
         // the page marks its recipes as seen.
         let now = self.clock as f32 + it.pt;
-        self.start_tab_bounce(&layout.tabs, kind, ctx, now);
-        self.draw_tabs(gui, &layout, ctx, now, &mut items);
+        self.start_tab_bounce(&view.tabs, kind, ctx, now);
+        self.draw_tabs(gui, &view, &layout, ctx, now, &mut items);
         self.draw_recipe_buttons(gui, it, ench, ctx, &view, &layout, at, link, &mut items, &mut hover);
         if layout.pages > 1 {
             self.draw_page_arrows(gui, queue, &layout, at, &mut hover);
@@ -1598,7 +1638,8 @@ impl RecipeBook {
         if !narrow {
             self.veil_ghost(gui, screen);
         }
-        self.draw_variants(gui, queue, it, ctx, at);
+        self.draw_variants(gui, queue, it, ctx, at, &mut items);
+        self.to_draw = items;
         self.draw_hover_tooltip(gui, queue, it, ench, hover, mouse);
     }
 
@@ -1651,10 +1692,8 @@ impl RecipeBook {
         let filter = self.settings[self.book].1;
         let (x, y) = (layout.bx + 110, layout.by + 12);
         let hovered = at.over(x, y, 26, 16);
-        let base = if self.book == 0 { "recipe_book/filter" } else { "recipe_book/furnace_filter" };
-        let state = if filter { "enabled" } else { "disabled" };
-        let highlight = if hovered { "_highlighted" } else { "" };
-        gui.sprite(&format!("{base}_{state}{highlight}"), x as f32, y as f32, 26.0, 16.0, WHITE);
+        let sprites = FILTER_BUTTON_IMAGES[usize::from(self.book != 0)][usize::from(filter)];
+        gui.sprite(sprites[usize::from(hovered)], x as f32, y as f32, 26.0, 16.0, WHITE);
         if hovered {
             let key = if filter { ["craftable", "smeltable", "blastable", "smokable"][self.book] } else { "all" };
             let line = translated_line(gui, format!("gui.recipebook.toggleRecipes.{key}"));
@@ -1664,8 +1703,16 @@ impl RecipeBook {
 
     /// Tab column (§ 11.1): the chosen tab 2 px to the left, a bouncing tab scaled around its
     /// middle row.
-    fn draw_tabs(&self, gui: &mut Gui, layout: &Layout, ctx: &Ctx<'_>, now: f32, items: &mut Vec<Drawn>) {
-        for &(x, y, t) in &layout.tabs {
+    fn draw_tabs(
+        &self,
+        gui: &mut Gui,
+        view: &PageView,
+        layout: &Layout,
+        ctx: &Ctx<'_>,
+        now: f32,
+        items: &mut Vec<Drawn>,
+    ) {
+        for (x, y, t) in layout.tabs(view) {
             let chosen = t == self.tab;
             let x = if chosen { x - 2 } else { x };
             let squeeze = bounce_squeeze(self.tab_anim[t] - now);
@@ -1713,7 +1760,7 @@ impl RecipeBook {
             self.result_stacks.follow((self.generation, ctx.rec.generation));
         }
         let now = self.clock as f32 + it.pt;
-        for &(x, y, k) in &layout.buttons {
+        for (x, y, k) in layout.buttons() {
             let shown = self.shown_of(view, k, view.key.kind);
             if shown.is_empty() {
                 continue;
@@ -1724,9 +1771,8 @@ impl RecipeBook {
             let scaled = |v: i32, p: f32| p + (v as f32 - p) * squeeze;
             let collection = view.listed[k];
             let any_craftable = self.collections[collection].recipes.iter().any(|id| self.craftable.contains(id));
-            let many = if shown.len() > 1 { "slot_many_" } else { "slot_" };
-            let background = format!("recipe_book/{many}{}", if any_craftable { "craftable" } else { "uncraftable" });
-            gui.sprite(&background, scaled(x, px), scaled(y, py), 25.0 * squeeze, 25.0 * squeeze, WHITE);
+            let background = slot_sprite(shown.len() > 1, any_craftable);
+            gui.sprite(background, scaled(x, px), scaled(y, py), 25.0 * squeeze, 25.0 * squeeze, WHITE);
             let Some((stack, identical_display)) = self.button_stack(&shown, (self.time / 30) as usize, ctx) else {
                 continue;
             };
@@ -1790,15 +1836,17 @@ impl RecipeBook {
     /// Page arrows, highlighted and with their line while hovered, and the page number (§ 11.2).
     fn draw_page_arrows(&mut self, gui: &mut Gui, queue: &wgpu::Queue, layout: &Layout, at: MouseAt, hover: &mut Hover) {
         let page = self.page;
-        let arrows = [(page + 1 < layout.pages, 93, "forward", "next_page"), (page > 0, 38, "backward", "previous_page")];
-        for (shown, dx, sprite, key) in arrows {
+        let arrows = [
+            (page + 1 < layout.pages, 93, NEXT_PAGE_SPRITES, "next_page"),
+            (page > 0, 38, PREVIOUS_PAGE_SPRITES, "previous_page"),
+        ];
+        for (shown, dx, sprites, key) in arrows {
             if !shown {
                 continue;
             }
             let r = (layout.bx + dx, layout.by + 137, 12, 17);
             let hovered = at.over(r.0, r.1, r.2, r.3);
-            let highlight = if hovered { "_highlighted" } else { "" };
-            gui.sprite(&format!("recipe_book/page_{sprite}{highlight}"), r.0 as f32, r.1 as f32, 12.0, 17.0, WHITE);
+            gui.sprite(sprites[usize::from(hovered)], r.0 as f32, r.1 as f32, 12.0, 17.0, WHITE);
             if hovered {
                 hover.widget = Some((vec![translated_line(gui, format!("gui.recipebook.{key}"))], r));
             }
@@ -1823,8 +1871,17 @@ impl RecipeBook {
         })
     }
 
-    /// Variants menu (§ 11.5): a button per recipe, and the thumbnails of its ingredients.
-    fn draw_variants(&mut self, gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, ctx: &Ctx<'_>, at: MouseAt) {
+    /// Variants menu (§ 11.5): a button per recipe, and the thumbnails of its ingredients (listed in
+    /// `thumbnails`, empty before and after).
+    fn draw_variants(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        it: &HotbarItems<'_>,
+        ctx: &Ctx<'_>,
+        at: MouseAt,
+        thumbnails: &mut Vec<Drawn>,
+    ) {
         let Some(o) = &self.overlay else { return };
         gui.next_layer();
         let t = o.recipes.len() as i32;
@@ -1832,7 +1889,6 @@ impl RecipeBook {
         let (w, h) = ((t.min(o.cols) * 25 + 8) as f32, (rows * 25 + 8) as f32);
         gui.sprite("recipe_book/overlay_recipe", o.x as f32, o.y as f32, w, h, WHITE);
         let base = if self.book != 0 { "recipe_book/furnace_overlay" } else { "recipe_book/crafting_overlay" };
-        let mut thumbnails = Vec::new();
         for (i, &(id, craftable)) in o.recipes.iter().enumerate() {
             let (x, y) = (o.x + 4 + 25 * (i as i32 % o.cols), o.y + 5 + 25 * (i as i32 / o.cols));
             let state = if craftable { "" } else { "_disabled" };
@@ -1849,7 +1905,7 @@ impl RecipeBook {
                 thumbnails.push((s, cx as f32 - 3.0, cy as f32 - 3.0, (0.375, 0.375), false));
             }
         }
-        self.flush_items(gui, queue, it, &mut thumbnails);
+        self.flush_items(gui, queue, it, thumbnails);
     }
 
     /// Tooltip of what the mouse is over, drawn last: a ghost slot, else a recipe button, else a
@@ -1881,11 +1937,11 @@ impl RecipeBook {
 
     /// Pending tab check (book shown, recipes changed): every shown category tab holding a
     /// highlighted recipe among those its filter shows starts its 15-tick bounce at `now`.
-    fn start_tab_bounce(&mut self, shown: &[(i32, i32, usize)], kind: Kind, ctx: &Ctx<'_>, now: f32) {
+    fn start_tab_bounce(&mut self, shown: &[usize], kind: Kind, ctx: &Ctx<'_>, now: f32) {
         if !std::mem::take(&mut self.tab_bounce_pending) {
             return;
         }
-        for &(_, _, t) in shown {
+        for &t in shown {
             let hot = !tabs(self.book)[t].categories.is_empty()
                 && self
                     .tab_collections(t, ctx)
@@ -2239,7 +2295,7 @@ mod tests {
         let planks = |item: &str| vec![("minecraft:item".to_owned(), vec![("minecraft:planks".to_owned(), vec![id(item)])])];
         let display = RecipeDisplay::Shapeless {
             ingredients: vec![SlotDisplay::Item(id("oak_log"))],
-            result: SlotDisplay::Tag(HolderSet::Tag("minecraft:planks".into())),
+            result: SlotDisplay::Tag(IdsOrTag::Tag("minecraft:planks".into())),
             station: SlotDisplay::Empty,
         };
         let entry = RecipeEntry { id: 1, display, group: None, category: 0, requirements: None };
@@ -2346,7 +2402,7 @@ mod tests {
         );
         b.settings[0] = (true, false);
         b.on_screen(Kind::Crafting);
-        let shown = [(0, 0, 0), (0, 0, 2), (0, 0, 3)];
+        let shown = [0, 2, 3];
         b.start_tab_bounce(&shown, Kind::Crafting, &ctx, 100.0);
         assert_eq!(b.tab_anim[..4], [0.0, 0.0, 115.0, 0.0], "building blocks only");
         // Checked once: a later drawing does not restart it.

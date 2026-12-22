@@ -243,6 +243,8 @@ impl Area {
             return false;
         }
         let mut add: Vec<char> = s.chars().filter(|&c| allowed(c, true)).collect();
+        // Room counted on the whole value, selection included, like the game: in a full field,
+        // typing over a selection inserts nothing (the selection is still deleted).
         truncate_u16(&mut add, self.char_limit.saturating_sub(u16_len(&self.text)));
         let mut t = self.text[..a].to_vec();
         t.extend_from_slice(&add);
@@ -928,8 +930,7 @@ impl Book {
             area.reflow(gui);
             draw_area(gui, q, area, area_x(w), blink);
         } else {
-            let lines = self.read_lines(gui).to_vec();
-            for (k, line) in lines.iter().enumerate() {
+            for (k, line) in self.read_lines(gui).iter().enumerate() {
                 gui.text(q, line, f(l + 36), f(32 + 9 * k as i32), black, false, 0);
             }
         }

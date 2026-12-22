@@ -442,7 +442,10 @@ mod tests {
     fn edge_angles() -> Vec<f64> {
         let mut v = vec![0.0, -0.0, 1e-8, -1e-8, 1e5, -1e5, 1e5 + 1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
         for e in -1074..17 {
-            let p = 2f64.powi(e);
+            // `powi` goes through the reciprocal of 2^-e, which is infinite (so the result zero)
+            // below -1023: the subnormal powers are built from their bits.
+            let p = if e < -1022 { f64::from_bits(1u64 << (e + 1074)) } else { 2f64.powi(e) };
+            assert!(p > 0.0, "2^{e} lost");
             v.extend([p, -p, p.next_up(), p.next_down()]);
         }
         for k in -63_662..63_662 {

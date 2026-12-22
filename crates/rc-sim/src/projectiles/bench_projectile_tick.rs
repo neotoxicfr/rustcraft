@@ -10,8 +10,8 @@
 //!   moved, heavy fields shared behind an `Arc`).
 //!
 //! Run alone: `cargo test --release -p rc-sim [--features memstats] bench_projectile -- --ignored
-//! --nocapture --test-threads=1`. Times and allocations per call come from the tests' per-thread
-//! allocation counter (without `memstats`).
+//! --nocapture --test-threads=1`. The allocations of a call and of the server thread come from the
+//! tests' per-thread counter, which `memstats` replaces by its own: not reported with it.
 
 use rc_physics::Aabb;
 
@@ -61,7 +61,15 @@ fn per_call(n: u32, f: &mut dyn FnMut()) -> (f64, f64) {
 
 fn report_call(case: &str, (ns, allocs): (f64, f64)) {
     report(BENCH, case, "ns_per_call", ns);
-    report(BENCH, case, "allocs_per_call", allocs);
+    report_thread_allocs(case, "allocs_per_call", allocs);
+}
+
+/// A figure of the per-thread counter (`memstats` replaces the allocator that feeds it: it would
+/// read 0).
+fn report_thread_allocs(case: &str, metric: &str, allocs: f64) {
+    if !cfg!(feature = "memstats") {
+        report(BENCH, case, metric, allocs);
+    }
 }
 
 // ---------- Server ticks with stuck arrows ----------
@@ -103,7 +111,7 @@ fn ticks_case(tag: &str, setup: fn(&mut Probe), pass: usize, medians: &mut Vec<(
         let (t, allocs) = time_one_world(&format!("bench-proj-{tag}-{label}"), paths, setup);
         let case = format!("{tag}/{label}/pass-{pass}-position-{position}");
         report_timing(BENCH, &case, &t);
-        report(BENCH, &case, "thread_allocs_per_tick", allocs);
+        report_thread_allocs(&case, "thread_allocs_per_tick", allocs);
         medians.push((label, crate::bench_kit::median(&t.us_per_tick)));
     }
 }
@@ -191,8 +199,8 @@ fn bench_projectile_targets_and_owner() {
     finish(p, dir);
 }
 
-/// The block clip of a projectile across a field of slabs, fences and stone (every cell of the
-/// segment looked at, most of them with a shape).
+/// The block clip of a projectile over a field of slabs and fences up to a stone wall (30 open
+/// cells looked at), then into the first fence.
 #[test]
 #[ignore = "measurement bench"]
 fn bench_projectile_block_clip() {
@@ -200,8 +208,12 @@ fn bench_projectile_block_clip() {
     cmd(&mut p, "fill 2 -60 -2 30 -60 2 minecraft:stone_slab");
     cmd(&mut p, "fill 2 -59 -2 30 -59 2 minecraft:oak_fence");
     cmd(&mut p, "fill 31 -60 -2 31 -55 2 minecraft:stone");
-    // Grazing the tops of the fences (no hit before the stone wall).
+    // Grazing the tops of the fences (no hit before the stone wall), then at their mid-height.
     let (from, to) = ([1.5, -57.49, 0.5], [32.0, -57.49, 0.7]);
+    let (low_from, low_to) = ([1.5, -58.6, 0.5], [32.0, -58.6, 0.5]);
+    let struck = |from, to| p.s.proj_clip(from, to).map(|h| h.pos);
+    assert_eq!(struck(from, to), Some([31, -58, 0]), "the stone wall");
+    assert_eq!(struck(low_from, low_to), Some([2, -59, 0]), "the first fence");
     for (label, paths) in [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)] {
         FORCED_PROJECTILE_PATHS.set(Some(paths));
         let s = &p.s;
@@ -210,7 +222,7 @@ fn bench_projectile_block_clip() {
         });
         report_call(&format!("block-clip/{label}"), clip);
         let low = per_call(20_000, &mut || {
-            std::hint::black_box(s.proj_clip([1.5, -59.6, 0.5], [32.0, -59.6, 0.5]));
+            std::hint::black_box(s.proj_clip(low_from, low_to));
         });
         report_call(&format!("block-clip-into-fences/{label}"), low);
     }

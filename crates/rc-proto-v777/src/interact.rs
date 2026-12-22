@@ -30,7 +30,7 @@ pub fn write_interact(w: &mut Vec<u8>, entity: i32, hand: i32, at: [f64; 3], sne
 
 /// `spectator_action`: optional entity, coded `id + 1` (0 = none).
 pub fn write_spectator_action(w: &mut Vec<u8>, entity: Option<i32>) {
-    write_varint(w, entity.map_or(0, |e| e + 1));
+    write_varint(w, entity.map_or(0, |e| e.wrapping_add(1)));
 }
 
 /// `pick_item_from_block`: block, with data.
@@ -99,5 +99,18 @@ mod tests {
         assert_eq!(w.len(), 1 + 8 + 1 + 1);
         assert_eq!(w[9], 1);
         assert_eq!(w[10], 7);
+    }
+
+    #[test]
+    fn spectator_action_codes_every_id() {
+        let coded = |entity| {
+            let mut w = Vec::new();
+            write_spectator_action(&mut w, entity);
+            w
+        };
+        assert_eq!(coded(None), [0]);
+        assert_eq!(coded(Some(41)), [42]);
+        // The largest id wraps around, like the game's 32-bit addition (a server picks its ids).
+        assert_eq!(coded(Some(i32::MAX)), [0x80, 0x80, 0x80, 0x80, 0x08]);
     }
 }

@@ -570,7 +570,19 @@ pub struct Graph {
     queue: VecDeque<usize>,
     out: Vec<(i32, i32, i32)>,
     clear_corners: Vec<u64>,
+    /// Columns of the grid during a walk; empty between two walks, kept for its allocation.
+    columns: Vec<Option<&'static [Vis]>>,
+    /// Edge layer a camera outside the world starts from (see `WalkBuffers::start`).
+    start: Vec<(f64, Node)>,
     paths: WalkPaths,
+}
+
+/// `columns` emptied, its allocation handed over to columns borrowed for another lifetime: a
+/// collection of a vector's own elements, of the same size, is made in place
+/// (`tests/visibility_noalloc.rs` checks it).
+fn emptied<'b>(mut columns: Vec<Option<&[Vis]>>) -> Vec<Option<&'b [Vis]>> {
+    columns.clear();
+    columns.into_iter().map(|_| None).collect()
 }
 
 impl Graph {
@@ -613,17 +625,18 @@ impl Graph {
         let side = 2 * radius + 1;
         let base = (cam[0] - radius, cam[1] - radius);
         // Columns ready in the grid: their communications, copied once.
-        let mut lists: Vec<Option<&'a [Vis]>> = Vec::with_capacity((side * side) as usize);
+        let mut columns: Vec<Option<&'a [Vis]>> = emptied(std::mem::take(&mut self.columns));
+        columns.reserve((side * side) as usize);
         for z in 0..side {
             for x in 0..side {
-                lists.push(column(base.0 + x, base.1 + z));
+                columns.push(column(base.0 + x, base.1 + z));
             }
         }
         self.cells.clear();
         self.cells.resize((side * side * sections.max(0)) as usize, u32::MAX);
         let lookup = |x: i32, z: i32| {
             let (lx, lz) = (x - base.0, z - base.1);
-            if (0..side).contains(&lx) && (0..side).contains(&lz) { lists[(lz * side + lx) as usize] } else { None }
+            if (0..side).contains(&lx) && (0..side).contains(&lz) { columns[(lz * side + lx) as usize] } else { None }
         };
         let mut marks = Dense { cells: &mut self.cells, base, side, sections };
         self.nodes.clear();
@@ -634,8 +647,15 @@ impl Graph {
             self.clear_corners.resize(ClearCorners::count(side, sections.max(0)).div_ceil(64), 0);
             ClearCorners { bits: &mut self.clear_corners, base, side, sections }
         });
-        let buffers = WalkBuffers { index: &mut marks, nodes: &mut self.nodes, queue: &mut self.queue, clear_corners };
+        let buffers = WalkBuffers {
+            index: &mut marks,
+            nodes: &mut self.nodes,
+            queue: &mut self.queue,
+            start: &mut self.start,
+            clear_corners,
+        };
         search(lookup, eye, min_y, sections, radius, smart, paths.ray_per_axis, sight_limit, buffers);
+        self.columns = emptied(columns);
         self.out.clear();
         // Without the smart rules the walk entered every section: the far ones are dropped here.
         let in_sight = |n: &&Node| smart || !beyond_sight(eye, min_y, n.pos, sight_limit);
@@ -670,8 +690,9 @@ pub fn visible_sections<'a>(
     smart: bool,
 ) -> Vec<(i32, i32, i32)> {
     let mut index: HashMap<(i32, i32, i32), usize> = HashMap::new();
-    let (mut nodes, mut queue) = (Vec::new(), VecDeque::new());
-    let buffers = WalkBuffers { index: &mut index, nodes: &mut nodes, queue: &mut queue, clear_corners: None };
+    let (mut nodes, mut queue, mut start) = (Vec::new(), VecDeque::new(), Vec::new());
+    let buffers =
+        WalkBuffers { index: &mut index, nodes: &mut nodes, queue: &mut queue, start: &mut start, clear_corners: None };
     search(column, eye, min_y, sections, view_distance, smart, WalkPaths::OLD.ray_per_axis, f64::INFINITY, buffers);
     nodes.into_iter().map(|n| n.pos).collect()
 }
@@ -736,11 +757,13 @@ impl Default for WalkPaths {
 }
 
 /// Where a walk writes: the index of the reached sections, the nodes, the queue of nodes to
-/// expand, and the clear corners when they are kept.
+/// expand, the edge layer a camera outside the world starts from (with the squared distances it
+/// is sorted by), and the clear corners when they are kept.
 struct WalkBuffers<'b, M> {
     index: &'b mut M,
     nodes: &'b mut Vec<Node>,
     queue: &'b mut VecDeque<usize>,
+    start: &'b mut Vec<(f64, Node)>,
     clear_corners: Option<ClearCorners<'b>>,
 }
 
@@ -823,7 +846,7 @@ fn search<'a, M: Marks>(
     sight_limit: f64,
     buffers: WalkBuffers<'_, M>,
 ) {
-    let WalkBuffers { index, nodes, queue, mut clear_corners } = buffers;
+    let WalkBuffers { index, nodes, queue, start, mut clear_corners } = buffers;
     let cam = [eye[0].floor() as i32 >> 4, (eye[1].floor() as i32 - min_y) >> 4, eye[2].floor() as i32 >> 4];
     // Sections wholly at the sight limit or beyond are not entered, and the rest of the walk is
     // the one of before, node for node. Why that holds under the smart rules: a step never comes
@@ -853,7 +876,7 @@ fn search<'a, M: Marks>(
         let below = cam[1] < 0;
         let y = if below { 0 } else { sections - 1 };
         let source = if below { 1 } else { 0 };
-        let mut start = Vec::new();
+        start.clear();
         for dx in -view_distance..=view_distance {
             for dz in -view_distance..=view_distance {
                 let (x, z) = (cam[0] + dx, cam[2] + dz);
@@ -876,8 +899,12 @@ fn search<'a, M: Marks>(
                 start.push((d, Node { pos: (x, y, z), sources: 1 << source, dirs, step: 0 }));
             }
         }
-        start.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, n) in start {
+        // Nearest first, equal distances in the order of the loops above: that of a stable sort,
+        // which would allocate its working space.
+        start.sort_unstable_by(|(da, a), (db, b)| {
+            da.total_cmp(db).then_with(|| (a.pos.0, a.pos.2).cmp(&(b.pos.0, b.pos.2)))
+        });
+        for (_, n) in start.drain(..) {
             index.set(n.pos, nodes.len());
             queue.push_back(nodes.len());
             nodes.push(n);
@@ -1002,6 +1029,25 @@ mod tests {
             let far_above = sections_within_view(VIEW, SECTIONS, 60, Some(29));
             assert_eq!(walk(60.0, smart), far_above, "far above, smart {smart}");
         }
+    }
+
+    /// A camera above the world starts from the whole top layer, nearest section first, the equal
+    /// distances by column x then z.
+    #[test]
+    fn camera_above_the_world_starts_nearest_first() {
+        const VIEW: i32 = 20;
+        let open = [VIS_ALL; 4];
+        // Centre of the column: every distance is shared by up to eight sections.
+        let eye = [8.0, 200.0, 8.0];
+        let mut layer: Vec<(i32, i32, i32)> = (-VIEW..=VIEW)
+            .flat_map(|x| (-VIEW..=VIEW).map(move |z| (x, 3, z)))
+            .filter(|&(x, _, z)| within_view_distance(x, z, VIEW))
+            .collect();
+        layer.sort_by_key(|&(x, _, z)| x * x + z * z);
+        let mut graph = Graph::default();
+        graph.run(|_, _| Some(&open[..]), eye, 0, 4, VIEW, true);
+        let started: Vec<_> = graph.nodes().filter(|node| node.2 == 0).map(|node| node.0).collect();
+        assert!(started == layer, "order of the starting sections");
     }
 
     /// Nodes for F3: step = walk distance from the camera (0 at the start, no arrival),

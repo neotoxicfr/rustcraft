@@ -34,14 +34,17 @@ impl Server {
         true
     }
 
-    /// Non-spectator player within 128 blocks (horizontal) of the chunk center.
+    /// A non-spectator player of this world (the host when it stands here, the guests who
+    /// entered it; not one removed after its death) within 128 blocks (horizontal) of the chunk
+    /// center.
     pub(crate) fn player_close_for_spawning(&self, p: [i32; 3]) -> bool {
-        if self.game_mode == 3 {
-            return false;
-        }
-        let cx = f64::from(p[0].div_euclid(16) * 16 + 8) - self.pos[0];
-        let cz = f64::from(p[2].div_euclid(16) * 16 + 8) - self.pos[2];
-        cx * cx + cz * cz < 128.0 * 128.0
+        let center = [f64::from(p[0].div_euclid(16) * 16 + 8), f64::from(p[2].div_euclid(16) * 16 + 8)];
+        let close = |game_mode: i32, vit: &crate::vitals::Vitals, pos: [f64; 3]| {
+            let (dx, dz) = (center[0] - pos[0], center[1] - pos[2]);
+            game_mode != 3 && !vit.removed_after_death() && dx * dx + dz * dz < 128.0 * 128.0
+        };
+        (self.player_stands_here() && close(self.game_mode, &self.life.vit, self.pos))
+            || self.joined_guests_here().any(|(_, c)| close(c.game_mode, &c.vit, c.pos))
     }
 
     /// "Structure" spawn of a type at a block position, without ground search: block center,

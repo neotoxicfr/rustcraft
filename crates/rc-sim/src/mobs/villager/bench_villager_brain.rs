@@ -189,12 +189,15 @@ fn farmland_sensing(s: &crate::server::Server) {
     for (name, how) in
         [("by_name", FarmlandSearch::ByName), ("by_id", FarmlandSearch::ById), ("box_scan", FarmlandSearch::BoxScan)]
     {
-        let r = per_call(2_000, || {
+        let mut pass = || {
             for &c in farmers.iter().take(10) {
                 out.clear();
                 s.farmland_around(c, how, &mut out);
             }
-        });
+        };
+        // One unmeasured pass: the buffer has grown before the count, whichever way runs first.
+        pass();
+        let r = per_call(2_000, &mut pass);
         report_call("villager_farmland_ten_farmers", name, r);
     }
 }

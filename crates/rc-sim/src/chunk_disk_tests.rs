@@ -432,6 +432,55 @@ fn lone_chest_section_is_not_skipped() {
     }
 }
 
+/// Every block that carries a block entity, one of each in a generated chunk, reaches the saved
+/// proto-chunk with a type of the registry and the data its template gave it. The copper chests
+/// (every stage, waxed or not) are plain `chest` entities there: their loot was lost.
+#[test]
+fn template_data_of_every_block_entity_reaches_the_chunk() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let Some(states) = server_states(&data) else { return };
+    let Some(blocks) = decoration_blocks(&data) else { return };
+    let conv = overworld_conv(&data, &states, &blocks);
+    let h = conv.height;
+    let mut dc = rc_worldgen::decor_region::DecoChunk::new(0, 0, h.min_y, h.sections as i32 * 16);
+    dc.blocks.fill(states.air_state);
+    // Beds are flagged as carrying one, but this version has no entity type for them.
+    let carriers: Vec<_> = data
+        .blocks
+        .iter()
+        .filter(|b| blocks.facts(b.default_state).block_entity && !b.name.ends_with("_bed"))
+        .collect();
+    let mut placed = Vec::new();
+    for (i, b) in carriers.iter().enumerate() {
+        let i = i as i32;
+        let p = [i & 15, 64 + (i >> 8), (i >> 4) & 15];
+        let at = dc.index(p[0], p[1], p[2]);
+        dc.blocks[at] = b.default_state;
+        let raw = Nbt::Compound(vec![
+            ("id".into(), Nbt::String("minecraft:chest".into())),
+            ("LootTable".into(), Nbt::String("minecraft:chests/test".into())),
+            ("LootTableSeed".into(), Nbt::Long(i64::from(i) + 1)),
+        ]);
+        dc.be_data.push((p, rc_worldgen::decor_region::BeData::Raw(raw)));
+        placed.push((p, b.name.as_str(), i64::from(i) + 1));
+    }
+    let proto = conv.proto_nbt(&dc, crate::generation_nbt::DECORATED, 0, &[]);
+    let saved = crate::nbtio::list(proto.get("block_entities"));
+    let int = |b: &Nbt, k: &str| crate::nbtio::int(b, k);
+    let mut copper = 0;
+    for (p, name, seed) in placed {
+        let at = |b: &&Nbt| ["x", "y", "z"].iter().zip(p).all(|(k, v)| int(b, k) == Some(i64::from(v)));
+        let Some(be) = saved.iter().find(at) else { panic!("{name}: no block entity") };
+        assert_eq!(be.get("LootTable").and_then(Nbt::as_str), Some("minecraft:chests/test"), "{name}");
+        assert_eq!(int(be, "LootTableSeed"), Some(seed), "{name}");
+        if name.ends_with("copper_chest") {
+            assert_eq!(be.get("id").and_then(Nbt::as_str), Some("minecraft:chest"), "{name}");
+            copper += 1;
+        }
+    }
+    assert!(copper >= 8, "{copper} copper chests");
+}
+
 /// Packed words of `indices` on `bits` bits (disk layout: no index across two words).
 fn packed_words(indices: &[u64], bits: usize) -> Nbt {
     let per_word = 64 / bits;

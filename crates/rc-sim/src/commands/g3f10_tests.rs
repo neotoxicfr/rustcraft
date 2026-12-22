@@ -67,11 +67,12 @@ fn data_compute_equipment_and_uuid() {
 
         // Equipment of a mob seen by `execute if items entity`.
         assert!(run(&mut s, "summon minecraft:zombie ~ ~ ~ {Tags:[\"g3\"],NoAI:1b,equipment:{mainhand:{id:\"minecraft:diamond_sword\",count:1},head:{id:\"minecraft:stone\",count:3}}}").0);
-        let z = s
-            .all_ents()
-            .into_iter()
-            .find(|e| matches!(e, E::Mob(_)) && s.ent_type(*e) == "minecraft:zombie")
-            .expect("zombie");
+        // The zombie `@e[tag=g3,limit=1]` designates: the only entity tagged `g3` (the test world
+        // may hold other zombies).
+        let tagged: Vec<E> = s.all_ents().into_iter().filter(|e| s.ent_tags(*e).iter().any(|t| t == "g3")).collect();
+        assert_eq!(tagged.len(), 1, "entities tagged g3: {tagged:?}");
+        let z = tagged[0];
+        assert!(matches!(z, E::Mob(_)) && s.ent_type(z) == "minecraft:zombie", "{z:?}");
         let (ok, n) = run(&mut s, "execute if items entity @e[tag=g3,limit=1] weapon.mainhand minecraft:diamond_sword");
         assert!(ok && n == 1, "{:?}", chats(&session));
         let (ok, n) = run(&mut s, "execute if items entity @e[tag=g3,limit=1] armor.* *");

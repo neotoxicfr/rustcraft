@@ -564,7 +564,9 @@ pub fn update_shape(r: &Region, s: State, p: [i32; 3], d: Dir, n: State) -> Stat
                 return air;
             }
             if multiface_has(b, s, d) && !can_attach_to(b, n, d) {
-                return b.with_bool(s, face_prop(b, d), false);
+                // Its last face gone, the block is air in the same update.
+                let left = b.with_bool(s, face_prop(b, d), false);
+                return if Dir::ALL.iter().any(|dd| multiface_has(b, left, *dd)) { left } else { air };
             }
             s
         }
@@ -606,3 +608,32 @@ pub fn shape_inert(b: &Blocks, bl: BlockId) -> bool {
 
 #[allow(dead_code)]
 fn unused(_: BlockId) {}
+
+#[cfg(test)]
+mod tests {
+    use super::{face_prop, update_shape};
+    use crate::decor_blocks::Dir;
+    use crate::decor_region::{DecoChunk, Region};
+
+    /// A multiface block (glow lichen) whose face loses its support drops that face, and becomes
+    /// air in the same update when it was its last one, as in the game.
+    #[test]
+    fn multiface_losing_its_last_face_becomes_air() {
+        let Some(w) = crate::structure::tests::world_data() else { return };
+        let b = &*w.blocks;
+        let mut chunks: Vec<DecoChunk> = (0..9).map(|k| DecoChunk::new(k % 3 - 1, k / 3 - 1, 0, 32)).collect();
+        let arr: [&mut DecoChunk; 9] = {
+            let mut it = chunks.iter_mut();
+            std::array::from_fn(|_| it.next().unwrap())
+        };
+        let r = Region::new(arr, b, 4, 1);
+        let air = b.default_state(b.k.air);
+        let lichen = b.state_from_str("minecraft:glow_lichen").expect("glow lichen");
+        let face = |s, d| b.with_bool(s, face_prop(b, d), true);
+        let p = [8, 8, 8];
+        let north = face(lichen, Dir::North);
+        assert_eq!(update_shape(&r, north, p, Dir::North, air), air, "last face gone");
+        let two = face(north, Dir::Up);
+        assert_eq!(update_shape(&r, two, p, Dir::North, air), face(lichen, Dir::Up), "the other face stays");
+    }
+}

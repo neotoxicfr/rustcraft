@@ -286,7 +286,9 @@ without a message), message in white below, 12 px per line, no shadow; stays dis
 Format: `MOTD: text component`, `icon: present boolean` then, if present,
 `bytes: varint length + bytes` (PNG). Client, if the connection comes from a server list
 entry: the entry's MOTD ← received (in memory); icon ← received if it is a valid PNG
-of at most 1024 × 1024 (otherwise ignored, the old one stays); then, as a background task, reload
+of at most 1024 × 1024 (otherwise ignored, the old one stays; only the header is read: signature,
+`IHDR` of 13 bytes, bit depth, colour type and sides, the picture is not decoded); then, as a
+background task, one at a time, reload
 `servers.dat`, replace the entry with the **same name and same address** (visible list, otherwise hidden
 list of direct connections) and rewrite the file. Nothing is displayed in game. List and
 file: `title-screen-servers.md`.

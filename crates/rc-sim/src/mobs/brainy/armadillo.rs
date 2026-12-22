@@ -274,8 +274,9 @@ pub fn post_tick(m: &mut Mob) {
     m.bm.in_state += 1;
 }
 
-/// After damage dealt: a living entity → danger 80 ticks and rolling up possible; an
-/// environmental panic cause → unroll.
+/// After damage dealt: a living entity → danger 80 ticks and rolling up possible, in mid-air
+/// too, like the game (only the start of the "roll into a ball" behavior asks for the ground);
+/// an environmental panic cause → unroll.
 pub fn after_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
     if m.no_ai || m.health <= 0.0 {
         return;

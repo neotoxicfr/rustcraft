@@ -2,8 +2,8 @@
 
 Two steps, a quiet machine is mandatory for the second:
 
-    python tools/bench/scenes.py prepare --java <java.exe> --server-jar <server.jar> [--seed 20261011]
-                                        [--pregen-radius 16] [--pregen-center camera|site]
+    python tools/bench/scenes.py prepare --java <java.exe> --server-jar <server.jar> --accept-eula
+                                        [--seed 20261011] [--pregen-radius 16] [--pregen-center camera|site]
     python tools/bench/scenes.py pack        (rewrites the `perf` pack and the maps of the existing model)
     python tools/bench/scenes.py pack-files <out>   (pack and scene chat commands for the flat world of `rc-sim` tests_perf_pack)
     python tools/bench/scenes.py micro <pass1.txt> [<pass2.txt>…]   (table of `[bench]` micro-bench lines)
@@ -13,8 +13,9 @@ Two steps, a quiet machine is mandatory for the second:
                                     [--connect connect.exe] [--cache-source FOLDER]
     python tools/bench/scenes.py table --label name [--reanalyse] [--cold]
 
-`prepare` builds the model world with a temporary official server (127.0.0.1 only, stopped at
-the end): fixed seed, locations found with `locate` (plains, dark forest, village, deep ocean,
+`prepare` builds the model world with a temporary official server (127.0.0.1 only, RCON password
+drawn for the run, stopped at the end; it starts only with `--accept-eula`, the user's acceptance
+of the Minecraft EULA, as for `seed-model`): fixed seed, locations found with `locate` (plains, dark forest, village, deep ocean,
 lush caves, Nether, trial chambers, Nether fortress), zones generated in advance with tickets (radius 33 chunks around the
 plains; elsewhere `--pregen-radius`, 16 ≥ distance 12 + 2, centred on the chunk of the scene's
 CAMERA; `--pregen-radius 13 --pregen-center site` = old model), time set to noon, weather and
@@ -58,6 +59,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import statistics
@@ -77,8 +79,10 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # `RUSTCRAFT_PERF_DIR`: bench folder of another copy of the repository (worktree that rereads a past bench).
 PERF = os.environ.get("RUSTCRAFT_PERF_DIR") or os.path.join(ROOT, "target", "perf")
 NAME = "Perf"
-RCON_PORT, RCON_PASS, SRV_PORT = 25598, "perf-bench-733", 25597
+# The RCON password is drawn for each preparation (`server_folder`): none is written in the repository.
+RCON_PORT, SRV_PORT = 25598, 25597
 NO_WINDOW = 0x08000000
+EULA_URL = "https://www.minecraft.net/eula"
 
 # --- RCON ---------------------------------------------------------------------------------
 
@@ -159,12 +163,15 @@ def forceload(r, dim, cx, cz, radius, add=True):
 
 
 def wait_loaded(r, dim, cx, cz, radius, timeout=900):
-    """Waits for the corners and the centre of the zone to be loaded (generated)."""
-    pts = [(cx, cz)] + [(cx + dx * radius, cz + dz * radius) for dx in (-1, 1) for dz in (-1, 1)]
+    """Waits for every chunk of the square to be fully loaded (generated): the chunks finish in
+    no set order, so a loaded corner says nothing of the inside. A forced chunk stays loaded:
+    each one is asked until it passes, then never again."""
+    pending = [(x, z) for x in range(cx - radius, cx + radius + 1) for z in range(cz - radius, cz + radius + 1)]
     t0 = time.time()
     while time.time() - t0 < timeout:
-        ok = all("passed" in r.cmd(f"execute in {dim} if loaded {x * 16} 0 {z * 16}") for x, z in pts)
-        if ok:
+        while pending and "passed" in r.cmd(f"execute in {dim} if loaded {pending[-1][0] * 16} 0 {pending[-1][1] * 16}"):
+            pending.pop()
+        if not pending:
             return time.time() - t0
         time.sleep(2)
     raise SystemExit(f"zone {dim} ({cx}, {cz}) not loaded after {timeout} s")
@@ -233,23 +240,35 @@ def underground_view(r, dim, x, z, ys, fallback_y):
     return [x + 0.5, y + 0.0, z + 0.5]
 
 
-def prepare(a):
-    srv = os.path.join(PERF, "server")
+def server_folder(srv, a, props):
+    """Fresh folder of the temporary official server: its jar, `server.properties` (`props` plus
+    an RCON password drawn for this preparation, returned) and `eula.txt`. The EULA is the
+    user's to accept: without `--accept-eula`, nothing is touched and nothing is started."""
+    if not a.accept_eula:
+        raise SystemExit(f"the official server needs the Minecraft EULA ({EULA_URL}) accepted: "
+                         "read it, then add --accept-eula")
     if os.path.exists(srv):
         shutil.rmtree(srv)
     os.makedirs(srv)
     shutil.copy(a.server_jar, os.path.join(srv, "server.jar"))
+    password = secrets.token_urlsafe(18)
+    with open(os.path.join(srv, "server.properties"), "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(f"{k}={v}\n" for k, v in {**props, "rcon.password": password}.items())
+    with open(os.path.join(srv, "eula.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("eula=true\n")
+    return password
+
+
+def prepare(a):
+    srv = os.path.join(PERF, "server")
     props = {
         "server-ip": "127.0.0.1", "server-port": SRV_PORT, "enable-rcon": "true", "rcon.port": RCON_PORT,
-        "rcon.password": RCON_PASS, "level-seed": a.seed, "level-name": "world", "online-mode": "false",
+        "level-seed": a.seed, "level-name": "world", "online-mode": "false",
         "gamemode": "creative", "spawn-protection": 0, "view-distance": 10, "simulation-distance": 10,
         "white-list": "true", "enforce-whitelist": "true", "max-tick-time": -1, "sync-chunk-writes": "false",
         "pause-when-empty-seconds": 0, "enable-status": "false",
     }
-    with open(os.path.join(srv, "server.properties"), "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{k}={v}\n" for k, v in props.items())
-    with open(os.path.join(srv, "eula.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("eula=true\n")
+    password = server_folder(srv, a, props)
     log = open(os.path.join(srv, "console.log"), "w", encoding="utf-8")
     p = subprocess.Popen([a.java, "-Xmx6G", "-jar", "server.jar", "nogui"], cwd=srv, stdin=subprocess.PIPE,
                          stdout=log, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
@@ -258,7 +277,7 @@ def prepare(a):
         for _ in range(300):
             time.sleep(1)
             try:
-                r = Rcon(RCON_PORT, RCON_PASS)
+                r = Rcon(RCON_PORT, password)
                 break
             except OSError:
                 if p.poll() is not None:
@@ -394,19 +413,12 @@ def prepare_seed(a):
     active): the official server creates the world then stops; the scenes with `world: fresh`
     then generate all of it (fresh-world flights, seed 1234)."""
     srv = os.path.join(PERF, f"server-{a.seed}")
-    if os.path.exists(srv):
-        shutil.rmtree(srv)
-    os.makedirs(srv)
-    shutil.copy(a.server_jar, os.path.join(srv, "server.jar"))
     props = {
         "server-ip": "127.0.0.1", "server-port": SRV_PORT, "enable-rcon": "true", "rcon.port": RCON_PORT,
-        "rcon.password": RCON_PASS, "level-seed": a.seed, "level-name": "world", "online-mode": "false",
+        "level-seed": a.seed, "level-name": "world", "online-mode": "false",
         "gamemode": "creative", "white-list": "true", "enforce-whitelist": "true", "enable-status": "false",
     }
-    with open(os.path.join(srv, "server.properties"), "w", encoding="utf-8", newline="\n") as f:
-        f.writelines(f"{k}={v}\n" for k, v in props.items())
-    with open(os.path.join(srv, "eula.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("eula=true\n")
+    password = server_folder(srv, a, props)
     log = open(os.path.join(srv, "console.log"), "w", encoding="utf-8")
     p = subprocess.Popen([a.java, "-Xmx4G", "-jar", "server.jar", "nogui"], cwd=srv, stdin=subprocess.PIPE,
                          stdout=log, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
@@ -415,7 +427,7 @@ def prepare_seed(a):
         for _ in range(300):
             time.sleep(1)
             try:
-                r = Rcon(RCON_PORT, RCON_PASS)
+                r = Rcon(RCON_PORT, password)
                 break
             except OSError:
                 if p.poll() is not None:
@@ -1344,22 +1356,80 @@ def launch_env(a, sc, out, game, cache_dir, own):
     return env
 
 
-def start_guests(a, sc, out, env):
-    """Windowless LAN guests (`connect` example of rc-client), launched once the host has published."""
+# Line of the host's log once its local-network listener is bound (rc-sim `lan`).
+LAN_OPEN = "world opened to the local network on port"
+# The integrated server takes 8 players, the host included: further guests are refused (tab-80).
+LAN_GUEST_SEATS = 7
+
+
+def wait_published(log_path, host, limit):
+    """Waits for the host's log to say the world is open to the local network; False if the host
+    stops or `limit` seconds pass first."""
+    t0, pos, tail = time.time(), 0, ""
+    while True:
+        try:
+            with open(log_path, "rb") as f:
+                f.seek(pos)
+                part = f.read()
+        except OSError:
+            part = b""
+        pos += len(part)
+        tail = tail[-len(LAN_OPEN):] + part.decode("utf-8", "replace")
+        if LAN_OPEN in tail:
+            return True
+        if host.poll() is not None or time.time() - t0 >= limit:
+            return False
+        time.sleep(0.5)
+
+
+def start_guests(a, sc, out, env, host, procs):
+    """Windowless LAN guests (`connect` example of rc-client): `guests_after` s after the host at
+    the earliest, and only once the host has published (the example never retries a refused
+    connection). Each guest goes into `procs` as soon as it starts: the caller stops them all."""
+    t0 = time.time()
     time.sleep(sc.get("guests_after", 12))
-    procs = []
+    if not wait_published(os.path.join(out, "client.log"), host, sc["secs"] - (time.time() - t0)):
+        print("  the host never opened the world to the local network: no guest launched")
+        return
     for k in range(sc["guests"]):
         f = open(os.path.join(out, f"invite-{k}.log"), "w", encoding="utf-8")
         cmd = [os.path.abspath(a.connect), "127.0.0.1", str(LAN_PORT), str(sc["secs"] - 14), f"Invite{k}"]
-        procs.append((subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT, creationflags=NO_WINDOW), f))
-    return procs
+        try:
+            g = subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+        except BaseException:
+            f.close()
+            raise
+        procs.append((g, f))
+
+
+def stop_processes(procs):
+    """Kills those still running, then waits for all of them (120 s: anti-hang guard only)."""
+    for proc in procs:
+        if proc.poll() is None:
+            proc.kill()
+    for proc in procs:
+        try:
+            proc.wait(timeout=120)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def guests_missing(sc, m):
+    """Guests of the scene that never got into the game (seats of the integrated server at most):
+    such a pass measured other work, it is left out."""
+    if not sc.get("guests"):
+        return 0
+    return max(0, min(sc["guests"], LAN_GUEST_SEATS) - m.get("guests_joined", 0))
 
 
 def guest_stats(out, n):
     joined = []
     for k in range(n):
         p = os.path.join(out, f"invite-{k}.log")
-        x = GUEST.search(open(p, encoding="utf-8", errors="replace").read()) if os.path.exists(p) else None
+        x = None
+        if os.path.exists(p):
+            with open(p, encoding="utf-8", errors="replace") as f:
+                x = GUEST.search(f.read())
         if x:
             joined.append(float(x.group(1)))
     return {"guests_joined": len(joined), "guest_join_ms": med(joined)}
@@ -1393,10 +1463,16 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
     game = os.path.join(PERF, "game")
     sc = scene_with_positions(sc, info)
     stage_scene(a, sc, info, game)
+    if not a.dry_run and os.path.exists(out):
+        # Same label, same scene: a client that dies early must not leave the earlier launch's
+        # frames, guest logs or profile to be read as its own.
+        shutil.rmtree(out)
     os.makedirs(out, exist_ok=True)
-    # Measurement window, reread by `tools/window.py` to bound the samply profile.
-    with open(os.path.join(out, "window.json"), "w", encoding="utf-8", newline="\n") as f:
-        json.dump({"from": sc["from"], "to": sc["secs"] - 1}, f)
+    if not a.dry_run:
+        # Measurement window, reread by `tools/window.py` to bound the samply profile. A dry run
+        # records nothing: its window would bound the profile an earlier launch left in the folder.
+        with open(os.path.join(out, "window.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump({"from": sc["from"], "to": sc["secs"] - 1}, f)
     kind, copy = sc.get("cache"), None
     if kind:
         cache_dir = os.path.join(PERF, "cold-cache")
@@ -1431,18 +1507,25 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
         status = fixtures.StatusServers(sc["servers"]) if sc.get("servers") else contextlib.nullcontext()
         with open(log, "w", encoding="utf-8") as f, status:
             p = subprocess.Popen(cmd, env=env, stdout=f, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
-            guests = start_guests(a, sc, out, env) if sc.get("guests") and not warm else []
+            guests = []
             try:
-                p.wait(timeout=sc["secs"] + 90)
-            except subprocess.TimeoutExpired:
-                p.kill()
-                print(f"  {name}: timed out, client stopped")
-            for g, gl in guests:
+                if sc.get("guests") and not warm:
+                    start_guests(a, sc, out, env, p, guests)
                 try:
-                    g.wait(timeout=30)
+                    p.wait(timeout=sc["secs"] + 90)
                 except subprocess.TimeoutExpired:
-                    g.kill()
-                gl.close()
+                    p.kill()
+                    print(f"  {name}: timed out, client stopped")
+                for g, _ in guests:
+                    try:
+                        g.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        g.kill()
+            finally:
+                # Also when a guest cannot start or the bench is interrupted: nothing is left running.
+                stop_processes([p] + [g for g, _ in guests])
+                for _, gl in guests:
+                    gl.close()
     finally:
         if copy:
             try:
@@ -1452,6 +1535,9 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
     m = analyse(log, os.path.join(out, "images.txt"), sc["from"], sc["secs"])
     if sc.get("guests"):
         m.update(guest_stats(out, sc["guests"]))
+        if missing := guests_missing(sc, m):
+            print(f"  {name}: {missing} guest(s) never got into the game, pass left out")
+            return {}
     return m
 
 
@@ -1701,30 +1787,39 @@ def load_report(res, include_cold=False):
     return "\n".join(out)
 
 
-def parse_run_dir(d):
+def parse_run_dir(d, folders=()):
     """`scene-pass[-exe]` -> (scene, pass, exe or None), or None (warm-up, other folder).
-    Single-exe form tried first: `crowd-1000-1` is pass 1 of `crowd-1000`, not
-    pass 1000 of `crowd`."""
+    `crowd-1000-1` reads both ways: pass 1 of `crowd-1000`, or pass 1000 of `crowd` on exe 1. It is
+    the latter only if `folders` (those of the same bench) hold the pass before it, `crowd-999-1`:
+    `run` makes the folders of every pass in order."""
+    single = multi = None
     parts = d.rsplit("-", 1)
     if len(parts) == 2 and parts[0] in SCENES and parts[1].isdigit():
-        return parts[0], int(parts[1]), None
+        single = parts[0], int(parts[1]), None
     parts = d.rsplit("-", 2)
     if len(parts) == 3 and parts[0] in SCENES and parts[1].isdigit() and parts[2].isdigit():
-        return parts[0], int(parts[1]), int(parts[2])
-    return None
+        multi = parts[0], int(parts[1]), int(parts[2])
+    if single and multi:
+        return multi if f"{multi[0]}-{multi[1] - 1}-{multi[2]}" in folders else single
+    return single or multi
 
 
 def reanalyse(label):
     """Rereads the logs of a bench already run (`target/perf/<label>/<scene>-<pass>[-<exe>]`)
     with the current analysis (cold mark included)."""
     base = os.path.join(PERF, label)
-    runs = [r + (d,) for d in sorted(os.listdir(base))
-            if (r := parse_run_dir(d)) and os.path.exists(os.path.join(base, d, "client.log"))]
+    folders = set(os.listdir(base))
+    runs = [r + (d,) for d in sorted(folders)
+            if (r := parse_run_dir(d, folders)) and os.path.exists(os.path.join(base, d, "client.log"))]
     multi = any(e is not None for _, _, e, _ in runs)
     res = {}
     for n, _, e, d in sorted(runs, key=lambda t: (t[0], t[2] or 0, t[1])):
         sc = SCENES[n]
         m = analyse(os.path.join(base, d, "client.log"), os.path.join(base, d, "images.txt"), sc["from"], sc["secs"])
+        if sc.get("guests"):
+            m.update(guest_stats(os.path.join(base, d), sc["guests"]))
+            if guests_missing(sc, m):
+                continue  # left out, as by `run`
         res.setdefault(f"{n}#{e}" if multi else n, []).append(m)
     return res
 
@@ -1829,15 +1924,18 @@ def micro(a):
 def build_parser():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
+    eula = f"you accept the Minecraft EULA ({EULA_URL}) for the temporary official server"
     p = sub.add_parser("prepare")
     p.add_argument("--java", required=True)
     p.add_argument("--server-jar", required=True)
+    p.add_argument("--accept-eula", action="store_true", help=eula)
     p.add_argument("--seed", default="20261011")
     p.add_argument("--pregen-radius", type=int, default=16, help="radius in chunks outside the plains (old: 13)")
     p.add_argument("--pregen-center", choices=["camera", "site"], default="camera", help="old: site")
     g = sub.add_parser("seed-model", help="model of a seed, default game settings (fresh-world scenes)")
     g.add_argument("--java", required=True)
     g.add_argument("--server-jar", required=True)
+    g.add_argument("--accept-eula", action="store_true", help=eula)
     g.add_argument("--seed", default="1234")
     g.add_argument("--name", default="model-1234")
     sub.add_parser("pack")

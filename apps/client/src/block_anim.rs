@@ -581,8 +581,9 @@ impl BlockAnim {
         self.any_ambient = self.ambient.iter().any(|a| !a.is_empty());
     }
 
-    pub fn take_sounds(&mut self) -> Vec<Sound> {
-        std::mem::take(&mut self.sounds)
+    /// Sounds requested since the last call, in order; the buffer keeps its room for the next tick.
+    pub fn take_sounds(&mut self) -> std::vec::Drain<'_, Sound> {
+        self.sounds.drain(..)
     }
 
     /// Red dust of a redstone ore at `p` (lit ore, and ore used by hand): one per side whose
@@ -1463,7 +1464,7 @@ impl BlockAnim {
         stalactite_fluid(c.data, &|q| c.state(q), c.w.phys, c.w.min_y + c.w.height, self.mud, p, s, c.evaporates)
     }
 
-    /// Sand sounds (desert): air block above, 1/2100, three columns at 8 blocks out of four.
+    /// Sand sounds (desert): air block above, 1/2100, sand in the four columns 8 blocks away.
     fn sand_sound(&mut self, c: &Ctx<'_>, p: [i32; 3]) {
         if c.block(c.state(add(p, UP))) != self.air_block {
             return;
@@ -1480,6 +1481,8 @@ impl BlockAnim {
             let q = [p[0] + DIRS[h][0] * 8, p[1], p[2] + DIRS[h][2] * 8];
             if self.column_has_sand(c, q) {
                 found += 1;
+                // Like the game: its threshold of three is compared with the count of the
+                // columns found before this one, so only the fourth passes it.
                 if found > 3 {
                     return true;
                 }
@@ -1663,6 +1666,23 @@ pub(crate) mod tests {
         }
         // Triangular distribution: the centre is ~32 times more likely than the edges.
         assert!(hist[31] > 20 * hist[0].max(1));
+    }
+
+    /// The sounds come out in the order requested and the buffer keeps its room: the next tick
+    /// that sounds does not allocate it again (it was handed over whole before).
+    #[test]
+    fn taken_sounds_keep_the_buffer_room() {
+        let Ok(d) = rc_data::load_or_prepare("26.3", |_| {}) else {
+            eprintln!("26.3 data missing: test skipped");
+            return;
+        };
+        let mut a = BlockAnim::new(&d);
+        a.sound("minecraft:block.sand.idle", [0.0; 3], Category::Ambient, 1.0, 1.0);
+        a.sound("minecraft:block.lava.pop", [1.0; 3], Category::Ambient, 0.5, 1.2);
+        let names: Vec<&str> = a.take_sounds().map(|s| s.name).collect();
+        assert_eq!(names, ["minecraft:block.sand.idle", "minecraft:block.lava.pop"]);
+        assert!(a.sounds.is_empty(), "sounds taken twice");
+        assert!(a.sounds.capacity() >= 2, "buffer room lost: {}", a.sounds.capacity());
     }
 
     #[test]

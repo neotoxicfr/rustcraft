@@ -10,7 +10,7 @@ use rc_proto_v777::entity::Meta;
 use super::{CKind, Cart};
 use crate::blocks::entities::HopperReceiver;
 use crate::blocks::{P, flag};
-use crate::mobs::mob::Ent;
+use crate::mobs::mob::{Ent, Passenger};
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -84,16 +84,14 @@ impl Server {
                     c.fuse -= 1;
                 } else if c.fuse == 0 {
                     let speed = c.vel[0] * c.vel[0] + c.vel[2] * c.vel[2];
-                    let by = c.ignition.flatten();
-                    self.tnt_cart_explode(c, by, speed);
+                    self.tnt_cart_explode_lit(c, speed);
                 }
                 // No "removed" guard: after an explosion (fuse, fall), a hit against a
                 // wall causes a second one (quirk of game 26.3).
                 if c.horizontal_collision {
                     let speed = c.vel[0] * c.vel[0] + c.vel[2] * c.vel[2];
                     if speed >= f64::from(0.01f32) {
-                        let by = c.ignition.flatten();
-                        self.tnt_cart_explode(c, by, speed);
+                        self.tnt_cart_explode_lit(c, speed);
                     }
                 }
             }
@@ -167,12 +165,37 @@ impl Server {
         if let Some(by) = source
             && c.ignition.is_none()
         {
-            c.ignition = Some(by);
+            c.ignition = Some(by.map(|e| self.as_passenger(e)));
         }
         self.cart_event(c, 70);
         if !c.silent {
             self.world_sound("minecraft:entity.tnt.primed", 4, c.pos, 1.0, 1.0);
         }
+    }
+
+    /// [`Self::tnt_cart_explode`] with the source that lit the minecart as its author. The player
+    /// who lit it is often not the one installed when it blows up (a guest's hit, the minecart
+    /// ticked with the host): the explosion runs with that player installed. A player who left
+    /// the game, or another one standing in another world, is credited with nothing.
+    pub(crate) fn tnt_cart_explode_lit(&mut self, c: &mut Cart, speed_sqr: f64) {
+        let by = match c.ignition.flatten() {
+            Some(Passenger::Mob(id)) => Some(Ent::Mob(id)),
+            Some(Passenger::Player(id)) if id == self.player_id => Some(Ent::Player),
+            Some(Passenger::Player(id)) => {
+                let here = |p: &crate::lan::ctx::PlayerCtx| p.player_id == id && self.stands_here(&p.client_world);
+                let seat = self.kept_players().find(|(_, p)| here(p)).map(|(seat, _)| seat);
+                if let Some(seat) = seat {
+                    let walk_player = self.installed_seat();
+                    self.switch_installed_player(seat);
+                    self.tnt_cart_explode(c, Some(Ent::Player), speed_sqr);
+                    self.switch_installed_player(walk_player);
+                    return;
+                }
+                None
+            }
+            None => None,
+        };
+        self.tnt_cart_explode(c, by, speed_sqr);
     }
 
     /// Power 4 + factor × random × 1.5 × min(√v², 5); removed.
@@ -247,23 +270,29 @@ impl Server {
                 && p[2] + h > zone.min[2]
                 && p[2] - h < zone.max[2]
         };
-        let ids: Vec<i32> = self.life.drops.iter().filter(|d| !d.is_removed() && hit(d.pos)).map(|d| d.id).collect();
-        for id in ids {
-            let Some(d) = self.life.drops.iter().find(|d| d.id == id) else { continue };
+        // Nothing below adds to the list or takes from it (a removal is only marked).
+        for i in 0..self.life.drops.len() {
+            let d = &self.life.drops[i];
+            if d.is_removed() || !hit(d.pos) {
+                continue;
+            }
+            self.cart_unpack_loot(c, false);
+            // A full minecart under an item meets it again every tick: nothing copied for it.
+            let d = &self.life.drops[i];
+            if d.stack.count > 0 && !self.cart_has_room(c, &d.stack) {
+                continue;
+            }
+            let (id, count) = (d.id, d.stack.count);
             let stack = d.stack.clone();
-            let rest = self.cart_insert(c, stack.clone());
-            match rest {
+            match self.cart_insert(c, stack) {
                 None => {
-                    if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == id) {
-                        d.stack.count = 0;
-                        d.mark_removed();
-                    }
+                    let d = &mut self.life.drops[i];
+                    d.stack.count = 0;
+                    d.mark_removed();
                     return true;
                 }
-                Some(r) if r.count != stack.count => {
-                    if let Some(d) = self.life.drops.iter_mut().find(|d| d.id == id) {
-                        d.stack.count = r.count;
-                    }
+                Some(r) if r.count != count => {
+                    self.life.drops[i].stack.count = r.count;
                     let net = self.net(Some(&r));
                     let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Data {
                         id,
@@ -276,8 +305,15 @@ impl Server {
         false
     }
 
+    /// Whether [`Self::cart_insert`] would take at least one item of `s` (loot already drawn).
+    fn cart_has_room(&self, c: &Cart, s: &Stack) -> bool {
+        let max = self.life.items.max_stack(s);
+        c.items.iter().any(|slot| slot.as_ref().is_none_or(|cur| cur.count < max && crate::items::same(cur, s)))
+    }
+
     /// Insertion of an item into a container by a hopper towards the minecart: empty slot taken whole, otherwise merge;
-    /// returns what did not fit.
+    /// returns what did not fit. A stack above its maximum size put into an empty slot is cut to
+    /// that size and its excess lost, like the game.
     pub(crate) fn cart_insert(&mut self, c: &mut Cart, mut s: Stack) -> Option<Stack> {
         self.cart_unpack_loot(c, false);
         for i in 0..c.items.len() {
@@ -477,6 +513,11 @@ impl Server {
         if matches!(by, Some(Ent::Mob(_))) && !self.rule("minecraft:mob_griefing", true) {
             return;
         }
+        // No entity is touched by an explosion without a radius (`explosion_power:0`), like the
+        // game: at its very centre the relative distance would not be a number.
+        if radius < 1.0e-5 {
+            return;
+        }
         let diameter = f64::from(radius * 2.0);
         for i in 0..self.carts.list.len() {
             let Some(c) = &self.carts.list[i] else { continue };
@@ -505,6 +546,10 @@ impl Server {
 
     /// Knockback alone of a burst (wind) on the minecarts, × `mult`.
     pub(crate) fn carts_blast_push(&mut self, center: [f64; 3], radius: f32, mult: f64) {
+        // Same exception as [`Self::carts_explosion_hit`].
+        if radius < 1.0e-5 {
+            return;
+        }
         let double = f64::from(radius * 2.0);
         for i in 0..self.carts.list.len() {
             let Some(c) = &self.carts.list[i] else { continue };
@@ -530,5 +575,146 @@ impl Server {
         let Some(c) = self.cart_mut(id) else { return };
         let Some((pos, rot)) = c.pending_command.take() else { return };
         self.command_cart_perform(id, pos, rot);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::mobs::tests_spawn_paths::add_guest;
+    use crate::tests_g3f13::{finish, open};
+
+    /// In the air, beyond the reach of a blast of power 4 around the players.
+    const AT: [f64; 3] = [30.5, -50.0, 0.5];
+
+    fn cmd(p: &mut Probe, c: &str) {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, c).0, "command refused: {c}");
+    }
+
+    fn summon_cart(p: &mut Probe, kind: &str, nbt: &str) -> i32 {
+        cmd(p, &format!("summon minecraft:{kind} {} {} {} {{NoGravity:1b{nbt}}}", AT[0], AT[1], AT[2]));
+        p.s.carts.list.iter().flatten().last().map(|c| c.id).expect("summoned")
+    }
+
+    fn tick(p: &mut Probe) {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+
+    /// The installed player breaks the TNT minecart `id` while it rolls, which lights it.
+    fn hit_while_rolling(s: &mut Server, id: i32) {
+        let (i, mut c) = s.cart_take(id).expect("minecart");
+        c.vel = [0.2, 0.0, 0.0];
+        s.cart_hurt(&mut c, "minecraft:player_attack", 5.0, Some(Ent::Player));
+        c.vel = [0.0; 3];
+        s.cart_put(i, c);
+    }
+
+    fn mob_kills(s: &Server) -> i32 {
+        s.stat_value("minecraft:custom", "minecraft:mob_kills")
+    }
+
+    /// A pig killed by a TNT minecart that a guest lit counts for that guest, though the minecart
+    /// blows up in a tick run with the host installed; for nobody once the guest left. Before: for
+    /// the host, both times.
+    #[test]
+    fn the_blast_of_a_minecart_is_credited_to_the_guest_who_lit_it() {
+        for guest_left in [false, true] {
+            let (mut p, dir) = open(&format!("cart-lit-by-guest-{guest_left}"));
+            let _keep = add_guest(&mut p.s, "Guest", [20.5, -60.0, 20.5]);
+            let id = summon_cart(&mut p, "tnt_minecart", "");
+            cmd(&mut p, "summon minecraft:pig 32.5 -50 0.5 {NoGravity:1b,NoAI:1b,Health:1f}");
+            p.s.as_guest(0, |s| hit_while_rolling(s, id));
+            let c = p.s.cart_mut(id).expect("lit, not broken");
+            assert!(c.fuse >= 0, "lit by the hit");
+            c.fuse = 0;
+            if guest_left {
+                p.s.lan.as_mut().expect("open").guests.clear();
+            }
+            tick(&mut p);
+            assert!(p.s.cart_ref(id).is_none(), "blown up");
+            assert!(p.s.mobs.list.iter().all(|m| m.health <= 0.0), "pig killed");
+            assert_eq!(mob_kills(&p.s), 0, "host not credited (guest left: {guest_left})");
+            if !guest_left {
+                assert_eq!(p.s.as_guest(0, |s| mob_kills(s)), 1, "guest credited");
+            }
+            p.s.lan_close();
+            finish(p, dir);
+        }
+    }
+
+    /// An explosion without a radius touches no minecart, not even one at its very centre, where
+    /// the relative distance is 0 / 0. Before: that one took a damage that is not a number and
+    /// broke, or got such a velocity from a burst.
+    #[test]
+    fn a_blast_without_a_radius_leaves_the_minecart_at_its_centre_alone() {
+        let (mut p, dir) = open("cart-blast-no-radius");
+        let other = summon_cart(&mut p, "minecart", "");
+        let tnt = summon_cart(&mut p, "tnt_minecart", ",fuse:0,explosion_power:0f");
+        tick(&mut p);
+        assert!(p.s.cart_ref(tnt).is_none(), "blown up");
+        p.s.carts_blast_push(AT, 0.0, 1.0);
+        let c = p.s.cart_ref(other).expect("minecart at the centre broken");
+        assert_eq!((c.pos, c.vel, c.damage, c.hurt_time), (AT, [0.0; 3], 0.0, 0));
+        finish(p, dir);
+    }
+
+    /// The `tnt_explodes` rule off, the hit that breaks a rolling TNT minecart still sets its short
+    /// fuse: it vanishes without a blast when that runs out, like the game.
+    #[test]
+    fn without_tnt_explosions_the_broken_minecart_vanishes_after_its_short_fuse() {
+        let (mut p, dir) = open("cart-no-tnt");
+        cmd(&mut p, "gamerule minecraft:tnt_explodes false");
+        let id = summon_cart(&mut p, "tnt_minecart", "");
+        hit_while_rolling(&mut p.s, id);
+        let fuse = p.s.cart_ref(id).expect("still there").fuse;
+        assert!((0..=38).contains(&fuse), "short fuse: {fuse}");
+        p.s.mobs.rec.vib.log.clear();
+        for _ in 0..=fuse {
+            assert!(p.s.cart_ref(id).is_some(), "gone before the end of its fuse");
+            tick(&mut p);
+        }
+        assert!(p.s.cart_ref(id).is_none(), "vanished");
+        assert!(!p.s.mobs.rec.vib.log.iter().any(|e| e.0 == "minecraft:explode"), "no blast");
+        finish(p, dir);
+    }
+
+    /// A hopper minecart under a dropped stack: full, it leaves the stack alone without allocating
+    /// (it meets it every tick; before: the list of the stacks met and two copies of each); with
+    /// a little room it takes a part and goes on searching; with an empty slot it takes the rest.
+    #[test]
+    fn a_full_hopper_minecart_leaves_the_dropped_stack_without_allocating() {
+        let (mut p, dir) = open("cart-hopper-full");
+        let stone = |count| Stack { id: "minecraft:stone".into(), count, components: None };
+        cmd(&mut p, "summon minecraft:item 30.5 -50 0.5 {NoGravity:1b,Item:{id:\"minecraft:stone\",count:10}}");
+        let mut c = Cart::new(CKind::Hopper, -1, AT);
+        c.items.fill(Some(stone(64)));
+        let zone = c.bbox();
+        let on_ground = |p: &Probe| p.s.life.drops.iter().filter(|d| !d.is_removed()).map(|d| d.stack.count).sum::<i32>();
+        assert!(!p.s.cart_take_items(&mut c, &zone));
+        let before = crate::test_alloc::allocations();
+        assert!(!p.s.cart_take_items(&mut c, &zone), "full");
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations of a full minecart");
+        assert_eq!(on_ground(&p), 10);
+        c.items[2] = Some(stone(60));
+        assert!(!p.s.cart_take_items(&mut c, &zone), "a stack taken in part does not end the search");
+        assert_eq!((on_ground(&p), c.items[2].as_ref().map(|s| s.count)), (6, Some(64)));
+        c.items[4] = None;
+        assert!(p.s.cart_take_items(&mut c, &zone), "taken whole");
+        assert_eq!((on_ground(&p), c.items[4].as_ref().map(|s| s.count)), (0, Some(6)));
+        finish(p, dir);
+    }
+
+    /// A stack above its maximum size put into an empty slot loses its excess, like the game.
+    #[test]
+    fn an_oversized_stack_is_cut_by_the_empty_slot_it_fills() {
+        let (mut p, dir) = open("cart-oversized");
+        let mut c = Cart::new(CKind::Hopper, -1, AT);
+        let rest = p.s.cart_insert(&mut c, Stack { id: "minecraft:stone".into(), count: 65, components: None });
+        assert!(rest.is_none(), "nothing left over: {rest:?}");
+        assert_eq!(c.items.iter().flatten().map(|s| s.count).collect::<Vec<_>>(), [64]);
+        finish(p, dir);
     }
 }

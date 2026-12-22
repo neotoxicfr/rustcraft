@@ -380,16 +380,19 @@ fn away_during(p: &mut Probe, trace: &mut Vec<String>, tick: fn(&mut Probe)) {
 /// The game keeps the result of the tick that hit the target: the arrow is stuck there, no longer
 /// critical nor piercing, and its entity data says the same as its fields. Checked on the parked
 /// slot (on return the arrow would hit the target again at its first tick, hiding a lost result).
-/// The sabotage leaves the slot as before the tick: for it only the trace must differ.
+/// The sabotage leaves the slot as before the tick: for it only the trace must differ. On every
+/// other path the arrow must still be there (lost on two paths alike, the traces would agree).
 fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
     use rc_proto_v777::entity::Meta;
+    let sabotaged = ProjectilePaths::current().sabotage != Sabotage::None;
     let Some(arrow) = arrow else {
+        assert!(sabotaged, "{place}: the arrow that hit the target is gone");
         trace.push(format!("{place}: the arrow that hit the target is gone"));
         return;
     };
     let state = (arrow.in_ground, arrow.crit, arrow.pierce, arrow.pos);
     trace.push(format!("{place}: arrow {state:?} data {:?}", arrow.meta));
-    if ProjectilePaths::current().sabotage != Sabotage::None {
+    if sabotaged {
         return;
     }
     assert!(state.0 && !state.1 && state.2 == 0, "{place}: the arrow's slot lost the result of its tick: {state:?}");
@@ -415,11 +418,14 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 /// player (L14), the arrow's slot stays in its list through the move: this scene no longer reaches
 /// the write-back (its sabotage is proven on `away_mid_walk` below). The only change of the trace:
 /// the arrow's hit sound, played in the overworld after the move, no longer reaches the player gone
-/// to the Nether (the game sends it to the overworld's players only), which gives the value below.
+/// to the Nether (the game sends it to the overworld's players only): 0x8ab2_bd71_dd53_b070. Then
+/// the host is told the flat flag of the save in every dimension, like the game: the Nether of this
+/// flat save is announced flat, the only line of the trace that changes, here and in the bare walk
+/// below (0xba44_602b_a8a5_b35a before).
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x8ab2_bd71_dd53_b070);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xcfc8_06c4_14f1_495d);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -429,7 +435,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xba44_602b_a8a5_b35a);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xa224_a03c_17e5_0905);
 }
 
 // ---------- Targets and owner in a crowd ----------
@@ -459,6 +465,9 @@ fn crowd(p: &mut Probe, r: &mut JRand) -> Vec<(i32, u128)> {
     }
     // A removed mob and a living one sharing a UUID: the first living one is the owner.
     let shared = ids[5].1;
+    if let Some(m) = p.s.mobs.get_mut(ids[5].0) {
+        m.removed = true;
+    }
     if let Some(m) = p.s.mobs.get_mut(ids[300].0) {
         m.uuid = shared;
     }
@@ -494,6 +503,11 @@ fn targets_and_owner_match_the_walk_in_a_crowd() {
         owners_seen += usize::from(want.is_some());
     }
     assert!(owners_seen > 900, "owners found: {owners_seen}");
+    // The shared UUID: its first carrier is removed, the second one is the owner on both paths.
+    arrow.owner = Some(ids[5].1);
+    let second = Some(crate::mobs::mob::Ent::Mob(ids[300].0));
+    assert_eq!(with_paths(old, || p.s.proj_owner(&arrow)), second, "shared UUID, old path");
+    assert_eq!(with_paths(new, || p.s.proj_owner(&arrow)), second, "shared UUID, new path");
     arrow.owner = Some(ids[10].1);
     arrow.left_owner = false;
     let (mut hits, mut fault_seen) = (0, 0);
@@ -589,7 +603,7 @@ fn heavy_fields_move_without_allocating() {
     )]));
     a.weapon = Some(Stack { id: "minecraft:crossbow".into(), count: 1, components: None });
     a.pierced = vec![1, 2, 3];
-    a.pierce_killed = Some(vec![crate::mobs::mob::Ent::Player]);
+    a.pierce_killed = Some(vec![super::Killed::Player(1)]);
     let before = format!("{a:?}");
     p.s.proj.list.push(a);
     let allocs = crate::test_alloc::allocations();
@@ -604,6 +618,36 @@ fn heavy_fields_move_without_allocating() {
     let full = p.s.take_for_tick(0, ProjectilePaths::OLD);
     assert!(crate::test_alloc::allocations() - allocs >= 4, "the counter does not see the full copy");
     assert_eq!(format!("{full:?}"), before);
+    finish(p, dir);
+}
+
+/// The piercing search of an arrow whose segment passes by a pig in its area: walked in place, it
+/// allocates nothing; the old path builds the list of candidates (the counter sees it). Fails on
+/// the code before (the piercing search built that list on every path).
+#[test]
+fn piercing_search_lists_no_candidates() {
+    if cfg!(feature = "memstats") {
+        return; // the bench allocator replaces the per-thread counter
+    }
+    let (mut p, dir) = open("proj-many-alloc");
+    let pig = p.s.new_mob(Kind::Pig, [3.5, -60.0, 3.5], 0.0);
+    p.s.add_mob(pig);
+    let mut arrow = Proj::new(PKind::Arrow, p.s.proj_new_id(), [-3.5, -59.0, -3.5], arrow_stack());
+    arrow.left_owner = true;
+    let (from, to) = ([-3.5, -59.0, -3.5], [-3.5, -59.0, -1.5]);
+    let area = Aabb { min: [-6.0, -63.0, -6.0], max: [6.0, -55.0, 6.0] };
+    let search = |paths: ProjectilePaths| {
+        with_paths(paths, || {
+            let a0 = crate::test_alloc::allocations();
+            let n = p.s.entity_hits_many(&arrow, from, to, &area, 0.0).len();
+            (crate::test_alloc::allocations() - a0, n)
+        })
+    };
+    assert!(!p.s.proj_targets(&arrow, &area, false).is_empty(), "no candidate in the area");
+    assert_eq!(search(ProjectilePaths::NEW), (0, 0), "the piercing search walked in place allocates");
+    let (old_allocs, old_hits) = search(ProjectilePaths::OLD);
+    assert_eq!(old_hits, 0, "the segment misses the pig");
+    assert!(old_allocs >= 1, "the counter does not see the list of candidates");
     finish(p, dir);
 }
 
@@ -632,7 +676,7 @@ fn chorus(p: &mut Probe, trace: &mut Vec<String>) {
 #[test]
 fn chorus_destinations_are_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x9af6_7ca9_3feb_4a03);
+    assert_paths_agree("proj-chorus", &[], chorus, &paths, &[], 0x227a_5171_27ff_e49a);
 }
 
 // ---------- Fishing ----------

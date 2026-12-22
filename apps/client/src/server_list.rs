@@ -21,7 +21,14 @@ use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, c
 /// Simultaneous query threads at most.
 const PING_THREADS: usize = 5;
 /// Time the game gives a status query.
+#[cfg_attr(test, expect(dead_code, reason = "the tests give the screen's queries their anti-hang guard"))]
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
+/// Time the screen gives its status queries: the game's; in the tests, the anti-hang guard, so
+/// that a loaded machine holding up a thread cannot fail a query to a server of the machine.
+#[cfg(not(test))]
+const SCREEN_PING_TIMEOUT: Duration = PING_TIMEOUT;
+#[cfg(test)]
+const SCREEN_PING_TIMEOUT: Duration = tests::GUARD;
 const ROW_H: i32 = 36;
 const ROW_W: i32 = 305;
 const GRAY: u32 = 0xff80_8080;
@@ -109,7 +116,7 @@ fn start_status_threads(timeout: Duration) -> Sender<PingJob> {
 }
 
 /// Queue of the session's status threads, started by the first query of the session.
-static SESSION_STATUS_QUEUE: LazyLock<Sender<PingJob>> = LazyLock::new(|| start_status_threads(PING_TIMEOUT));
+static SESSION_STATUS_QUEUE: LazyLock<Sender<PingJob>> = LazyLock::new(|| start_status_threads(SCREEN_PING_TIMEOUT));
 
 /// Threads that answer the queries of a screen.
 enum StatusThreads {
@@ -131,8 +138,11 @@ struct Pinger {
 
 impl Pinger {
     fn start(session_threads: bool) -> Pinger {
-        let threads =
-            if session_threads { StatusThreads::Session } else { StatusThreads::Own(start_status_threads(PING_TIMEOUT)) };
+        let threads = if session_threads {
+            StatusThreads::Session
+        } else {
+            StatusThreads::Own(start_status_threads(SCREEN_PING_TIMEOUT))
+        };
         Pinger::on(threads)
     }
 
@@ -245,6 +255,9 @@ impl Drop for Lan {
 enum Ping {
     Initial,
     Pinging,
+    /// Status received, then no pong: like the game, the row shows the status and stays in
+    /// progress (neither compatible nor incompatible, no players tooltip).
+    NoPong(Box<Status>),
     Done(Box<Status>),
     /// Unreachable: key of the message shown in place of the MOTD.
     Failed(&'static str),
@@ -318,14 +331,15 @@ impl Row {
                     self.icon_known_valid = false;
                     new_icon = true;
                 }
-                Ping::Done(Box::new(Status {
+                let status = Box::new(Status {
                     motd: status::json_component(&reply.description).unwrap_or_else(|| Component::text("")),
                     players: reply.players.as_ref().map(|players| (players.online, players.max)),
                     sample: reply.players.as_ref().map_or_else(Vec::new, sample_lines),
                     version: reply.version.map_or_else(String::new, |version| version.name),
                     compatible: pinged.compatible,
-                    latency: pinged.latency_ms,
-                }))
+                    latency: pinged.latency_ms.unwrap_or(0),
+                });
+                if pinged.latency_ms.is_some() { Ping::Done(status) } else { Ping::NoPong(status) }
             }
             Ok(PingOutcome::Legacy(legacy)) => Ping::Done(Box::new(Status {
                 motd: Component::text(legacy.motd),
@@ -1007,7 +1021,7 @@ struct RowTexts {
 impl RowTexts {
     fn new(m: &dyn rc_text::Metrics, lang: &rc_text::Lang, name: &str, ping: &Ping, content_width: i32) -> RowTexts {
         let motd = match ping {
-            Ping::Done(status) => styled(&status.motd, lang),
+            Ping::Done(status) | Ping::NoPong(status) => styled(&status.motd, lang),
             Ping::Failed(key) => styled(&colored(&tr(lang, key, &[]), 0xff_0000), lang),
             Ping::Initial | Ping::Pinging => Vec::new(),
         };
@@ -1015,7 +1029,7 @@ impl RowTexts {
         motd_lines.truncate(2);
         let status = match ping {
             Ping::Done(status) if !status.compatible => styled(&colored(&status.version, 0xff_5555), lang),
-            Ping::Done(status) => player_count(status.players, lang),
+            Ping::Done(status) | Ping::NoPong(status) => player_count(status.players, lang),
             Ping::Initial | Ping::Pinging | Ping::Failed(_) => Vec::new(),
         };
         let status_width = rc_text::width(m, &status);
@@ -1047,7 +1061,7 @@ const PING_SPRITES: [&str; 5] =
 /// the row's rank, then the signal bars of the latency, or the unreachable or incompatible picture.
 fn status_sprite(ping: &Ping, index: usize, ms: u64) -> &'static str {
     match ping {
-        Ping::Initial | Ping::Pinging => {
+        Ping::Initial | Ping::Pinging | Ping::NoPong(_) => {
             let mut step = ((ms / 100) as usize + 2 * index) & 7;
             if step > 4 {
                 step = 8 - step;
@@ -1072,7 +1086,7 @@ fn status_sprite(ping: &Ping, index: usize, ms: u64) -> &'static str {
 /// Tooltip of the status picture.
 fn status_tooltip(ping: &Ping, lang: &rc_text::Lang) -> String {
     match ping {
-        Ping::Initial | Ping::Pinging => tr(lang, "multiplayer.status.pinging", &[]),
+        Ping::Initial | Ping::Pinging | Ping::NoPong(_) => tr(lang, "multiplayer.status.pinging", &[]),
         Ping::Failed(_) => tr(lang, "multiplayer.status.no_connection", &[]),
         Ping::Done(status) if !status.compatible => tr(lang, "multiplayer.status.incompatible", &[]),
         Ping::Done(status) => tr(lang, "multiplayer.status.ping", &[status.latency.to_string()]),

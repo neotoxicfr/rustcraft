@@ -26,7 +26,7 @@ Reminders checked in the byte codecs:
 ### Components
 
 #### `minecraft:custom_data`
-- Not synchronized over the network (persistent only).
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:max_stack_size`
 - Encoding: `value: varint` (1..99 on the data side).
@@ -112,7 +112,7 @@ Reminders checked in the byte codecs:
 - Encoding: `value: bool`.
 
 #### `minecraft:intangible_projectile`
-- Not synchronized over the network (persistent only).
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:food`
 - Encoding:
@@ -324,8 +324,8 @@ order: 0 apply_effects, 1 remove_effects, 2 clear_all_effects, 3 teleport_random
    official files for consume effects and component predicates; to confirm with the registry
    report of the official server (--reports).
 4. `exact` of the Block predicate: each value reuses the network codec of the named component
-   (recursion into the whole table); if the type has no network codec, behavior not followed
-   (the corresponding official file).
+   (recursion into the whole table); a type without a network codec of its own uses the default
+   one, its save form as network NBT ("NON-synchronized component present in a patch", part 3).
 
 ## Part 2: `villager_food` to `block_state`
 
@@ -356,7 +356,7 @@ Synchronized registries (network list of the registry data loader) useful here: 
 - Encoding: `id: varint`.
 
 #### `minecraft:map_decorations`
-- Not synchronized over the network (persistent only): never appears in a network stack.
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:map_post_processing`
 - Encoding: `operation: varint` (0 = lock `lock`, 1 = enlarge `scale`; value out of
@@ -403,7 +403,7 @@ Synchronized registries (network list of the registry data loader) useful here: 
   (see Shared types).
 
 #### `minecraft:debug_stick_state`
-- Not synchronized over the network.
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:entity_data`
 - Encoding, in order:
@@ -439,7 +439,7 @@ Synchronized registries (network list of the registry data loader) useful here: 
   form).
 
 #### `minecraft:recipes`
-- Not synchronized over the network.
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:lodestone_tracker`
 - Encoding, in order:
@@ -619,10 +619,10 @@ Reminder: `id(registry)` = varint WITHOUT offset (codec "the registry codec" / "
 - NB: no leading quantity varint like `stack`; here the item comes BEFORE the quantity.
 
 #### `minecraft:lock`
-- Not synchronized over the network.
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:container_loot`
-- Not synchronized over the network.
+- No network codec of its own: when present in a patch it is still sent, as `value: nbt` (its save form, network NBT; see "NON-synchronized component present in a patch", part 3). A decoder must consume that NBT.
 
 #### `minecraft:break_sound`
 - Encoding: `sound: ref(minecraft:sound_event)`; direct = "Sound event" (Shared types).
@@ -812,8 +812,8 @@ Reminder: `id(registry)` = varint WITHOUT offset (codec "the registry codec" / "
 - It is sent anyway: a type without an explicit network codec gets a DEFAULT network
   codec = its persistent form (save Codec) converted to NBT (with registry
   context), written as network `nbt` (type byte then payload; End tag forbidden).
-- So `custom_data`, `lock`, `container_loot`, and any other component without
-  one: value = `nbt` (the exact form is that of the save JSON/NBT).
+- So `custom_data`, `intangible_projectile`, `map_decorations`, `debug_stick_state`, `recipes`,
+  `lock`, `container_loot`, and any other component without one: value = `nbt` (the exact form is that of the save JSON/NBT).
   No filtering of these components before sending was found (search on `minecraft:lock`,
   `minecraft:container_loot`: uses in block logic / tooltip only).
 - A type with no codec at all ("transient") cannot exist on the construction side

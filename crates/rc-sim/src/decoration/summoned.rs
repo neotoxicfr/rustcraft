@@ -26,7 +26,8 @@ fn int_of(t: &Nbt) -> Option<i32> {
     })
 }
 
-fn num(t: &Nbt) -> Option<f64> {
+/// Value of a numeric tag of any type.
+pub(super) fn num(t: &Nbt) -> Option<f64> {
     Some(match t {
         Nbt::Byte(v) => f64::from(*v),
         Nbt::Short(v) => f64::from(*v),
@@ -340,5 +341,35 @@ mod tests {
         let saved = summoned(DKind::Stand, [0.0; 3], 1, &given);
         assert_eq!(saved.get("Fire"), Some(&Nbt::Short(0)));
         assert_eq!(saved.get("OnGround"), Some(&Nbt::Byte(0)));
+    }
+
+    /// A pose angle is any number, not only a `Float`; the first three numbers of the list count,
+    /// and a part with fewer keeps its default. Before, `Double` angles were read as 0, saved and
+    /// sent as such.
+    #[test]
+    fn pose_angles_are_read_from_any_number() {
+        let part = |name: &str, angles: Vec<Nbt>| (name.to_owned(), Nbt::List(angles));
+        let floats = |name: &str, angles: [f32; 3]| part(name, angles.map(Nbt::Float).to_vec());
+        let given = Nbt::Compound(vec![(
+            "Pose".into(),
+            Nbt::Compound(vec![
+                part("Head", vec![Nbt::Double(30.0), Nbt::Double(0.0), Nbt::Double(0.0)]),
+                part("Body", vec![Nbt::Int(370), Nbt::Byte(5), Nbt::Long(-10)]),
+                part("LeftArm", vec![Nbt::Float(1.0), Nbt::String("x".into()), Nbt::Float(2.0), Nbt::Float(3.0), Nbt::Float(4.0)]),
+                part("RightArm", vec![Nbt::Double(1.0), Nbt::Double(2.0)]),
+                part("LeftLeg", vec![Nbt::Double(f64::NAN), Nbt::Double(1.0e300), Nbt::Short(5)]),
+            ]),
+        )]);
+        let saved = summoned(DKind::Stand, [0.0; 3], 1, &given);
+        let expected = vec![
+            floats("Head", [30.0, 0.0, 0.0]),
+            floats("Body", [10.0, 5.0, -10.0]),
+            floats("LeftArm", [1.0, 2.0, 3.0]),
+            floats("LeftLeg", [0.0, 0.0, 5.0]),
+        ];
+        assert_eq!(saved.get("Pose"), Some(&Nbt::Compound(expected)));
+        let mut sent = Vec::new();
+        stand::meta(&given, &mut sent);
+        assert!(sent.contains(&(16, rc_proto_v777::entity::Meta::Rotations([30.0, 0.0, 0.0]))), "head angle sent");
     }
 }

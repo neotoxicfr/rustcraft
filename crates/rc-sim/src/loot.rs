@@ -463,7 +463,7 @@ impl Loot<'_> {
         match v {
             Value::Null => true,
             Value::Array(a) => a.iter().all(|c| self.cond(c, ctx, rng)),
-            Value::String(id) => match self.pack.get("predicate", id) {
+            Value::String(id) => match self.pack.enter("predicate", id) {
                 Some(p) => self.cond(&p, ctx, rng),
                 None => false,
             },
@@ -669,7 +669,7 @@ impl Loot<'_> {
     /// equal, or `{min, max}` bounds (providers). The value is read first, then each bound only
     /// when the previous one passed; bounds with neither `min` nor `max` pass without reading
     /// the value (no draw), like the game's.
-    fn int_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
+    pub(crate) fn int_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
         if t.is_object() && t.get("type").is_none() {
             let (min, max) = (t.get("min"), t.get("max"));
             if min.is_none() && max.is_none() {
@@ -684,7 +684,7 @@ impl Loot<'_> {
     }
 
     /// Float test of a value check (same shapes and order as [`Self::int_test`]).
-    fn float_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
+    pub(crate) fn float_test(&self, t: &Value, value: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> bool {
         if t.is_object() && t.get("type").is_none() {
             let (min, max) = (t.get("min"), t.get("max"));
             if min.is_none() && max.is_none() {
@@ -826,7 +826,7 @@ impl Loot<'_> {
             Value::Array(a) => a.iter().map(f).collect(),
             Value::String(id) => match id.strip_prefix('#') {
                 Some(_) => Ok(Vec::new()),
-                None => match self.pack.get(reg, id) {
+                None => match self.pack.enter(reg, id) {
                     Some(p) => Ok(vec![f(&p)?]),
                     None => Ok(Vec::new()),
                 },
@@ -896,7 +896,7 @@ impl Loot<'_> {
     pub(crate) fn int_checked(&self, v: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Arith<i32> {
         match v {
             Value::Number(n) => Ok(n.as_i64().map_or_else(|| n.as_f64().unwrap_or(0.0) as i32, |i| i as i32)),
-            Value::String(id) => match self.pack.get("context_int_provider", id) {
+            Value::String(id) => match self.pack.enter("context_int_provider", id) {
                 Some(p) => self.int_checked(&p, ctx, rng),
                 None => Ok(0),
             },
@@ -1027,7 +1027,7 @@ impl Loot<'_> {
     pub(crate) fn float_checked(&self, v: &Value, ctx: &Ctx<'_>, rng: &mut dyn Rand) -> Arith<f32> {
         match v {
             Value::Number(n) => Ok(n.as_f64().unwrap_or(0.0) as f32),
-            Value::String(id) => match self.pack.get("context_float_provider", id) {
+            Value::String(id) => match self.pack.enter("context_float_provider", id) {
                 Some(p) => self.float_checked(&p, ctx, rng),
                 None => Ok(0.0),
             },
@@ -1145,7 +1145,7 @@ impl Loot<'_> {
                 }
                 s
             }
-            Value::String(id) => match self.pack.get("item_modifier", id) {
+            Value::String(id) => match self.pack.enter("item_modifier", id) {
                 Some(m) => self.apply(&m, s, ctx, rng),
                 None => s,
             },
@@ -1502,10 +1502,7 @@ impl Loot<'_> {
     }
 
     /// Copies of the slots a slot source provides (`slots` entry), in order; `None` = empty slot.
-    fn slot_source(&self, v: &Value, ctx: &Ctx<'_>, depth: u32) -> Vec<Option<Stack>> {
-        if depth > 64 {
-            return Vec::new();
-        }
+    fn slot_source(&self, v: &Value, ctx: &Ctx<'_>) -> Vec<Option<Stack>> {
         let ty = v["type"].as_str().unwrap_or("").trim_start_matches("minecraft:");
         match v {
             Value::String(id) => match id.strip_prefix('#') {
@@ -1514,22 +1511,22 @@ impl Loot<'_> {
                     .pack
                     .tag("slot_source", tag)
                     .iter()
-                    .filter_map(|m| self.pack.get("slot_source", m))
-                    .flat_map(|p| self.slot_source(&p, ctx, depth + 1))
+                    .filter_map(|m| self.pack.enter("slot_source", m))
+                    .flat_map(|p| self.slot_source(&p, ctx))
                     .collect(),
-                None => match self.pack.get("slot_source", id) {
-                    Some(p) => self.slot_source(&p, ctx, depth + 1),
+                None => match self.pack.enter("slot_source", id) {
+                    Some(p) => self.slot_source(&p, ctx),
                     None => Vec::new(),
                 },
             },
-            Value::Array(a) => a.iter().flat_map(|x| self.slot_source(x, ctx, depth + 1)).collect(),
+            Value::Array(a) => a.iter().flat_map(|x| self.slot_source(x, ctx)).collect(),
             Value::Object(_) => match ty {
-                "group" => self.slot_source(&v["terms"], ctx, depth + 1),
+                "group" => self.slot_source(&v["terms"], ctx),
                 // The game's item predicate on an empty slot passes only when it tests nothing.
                 "filtered" => {
                     let p = &v["item_filter"];
                     let any = p.as_object().is_some_and(serde_json::Map::is_empty);
-                    let mut l = self.slot_source(&v["slot_source"], ctx, depth + 1);
+                    let mut l = self.slot_source(&v["slot_source"], ctx);
                     l.retain(|s| match s {
                         Some(s) => self.item_pred(p, Some(s)),
                         None => any,
@@ -1537,7 +1534,7 @@ impl Loot<'_> {
                     l
                 }
                 "limit_slots" => {
-                    let mut l = self.slot_source(&v["slot_source"], ctx, depth + 1);
+                    let mut l = self.slot_source(&v["slot_source"], ctx);
                     l.truncate(usize::try_from(v["limit"].as_i64().unwrap_or(0)).unwrap_or(0));
                     l
                 }
@@ -1555,7 +1552,7 @@ impl Loot<'_> {
                 }
                 "contents" => {
                     let key = crate::commands::args::id(v["component"].as_str().unwrap_or(""));
-                    let held = self.slot_source(&v["slot_source"], ctx, depth + 1);
+                    let held = self.slot_source(&v["slot_source"], ctx);
                     held.iter().flatten().flat_map(|s| held_stacks(s, &key)).collect()
                 }
                 _ => Vec::new(),
@@ -1605,7 +1602,7 @@ impl Loot<'_> {
             }
             // Non-empty copies of the slots of the source.
             "slots" => {
-                for s in self.slot_source(&e["slot_source"], ctx, 0).into_iter().flatten() {
+                for s in self.slot_source(&e["slot_source"], ctx).into_iter().flatten() {
                     out(s, rng);
                 }
             }

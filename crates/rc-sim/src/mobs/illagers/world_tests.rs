@@ -9,7 +9,8 @@ use super::super::mob::Ent;
 use super::super::species::Kind;
 use crate::blocks::probe::Probe;
 
-/// Stone floor at −60, air above, player at the center (survival, normal difficulty).
+/// Stone floor at −60, air above, player at the center (survival, normal difficulty). `None` only
+/// without the test world or the version data: a zone that cannot be prepared fails the test.
 fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = super::super::tests::prep(&world, tag, 0, "normal", &[]);
@@ -17,10 +18,8 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if crate::blocks::probe::state_string(&p.s, p.s.get([216, -60, 216])) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    let floor = crate::blocks::probe::state_string(&p.s, p.s.get([216, -60, 216]));
+    assert_eq!(floor, "minecraft:stone", "zone 200..231 missing from the copy");
     p.s.game_mode = 0;
     // "Ready" player: damage touches them from the first tick.
     p.s.loaded = true;
@@ -130,7 +129,8 @@ fn evoker_fangs_and_vexes() {
     let vexes: Vec<_> = p.s.mobs.list.iter().filter(|m| m.kind == Kind::Vex).collect();
     eprintln!("casting {casting}, fangs {fangs}, vex {}", vexes.len());
     assert!(casting, "no spell");
-    assert!(fangs > 0 || !vexes.is_empty(), "neither fangs nor vex");
+    assert!(fangs > 0, "no fangs");
+    assert!(!vexes.is_empty(), "no vex");
     for v in &vexes {
         assert_eq!(v.ill.owner_id, Some(id));
         assert!(v.ill.life.is_some_and(|l| (0..=20 * 120).contains(&l)));
@@ -265,12 +265,8 @@ fn raid_starts_in_village() {
     let Some((mut p, dir)) = probe("f07raid") else { return };
     p.run("setblock 216 -59 205 minecraft:bell\n");
     step(&mut p, 1);
-    p.s.poi_acquire([216, -59, 205]);
-    if !p.s.is_village([216, -59, 202]) {
-        eprintln!("bell POI not taken into account");
-        finish(p, dir);
-        return;
-    }
+    assert!(p.s.poi_acquire([216, -59, 205]), "the bell is not a point of interest");
+    assert!(p.s.is_village([216, -59, 202]), "the occupied bell makes no village");
     p.s.give_player_effect("minecraft:bad_omen", 6000, 0);
     step(&mut p, 2);
     assert!(p.s.fx().has("minecraft:raid_omen"), "raid omen missing");
@@ -289,11 +285,8 @@ fn raid_starts_in_village() {
     }
     let raiders: Vec<_> = p.s.mobs.list.iter().filter(|m| m.ill.raid.is_some()).collect();
     eprintln!("wave {wave}, pillagers {}", raiders.len());
-    if !wave {
-        eprintln!("no spawn position found (zone too small?)");
-        finish(p, dir);
-        return;
-    }
+    // The last searches look 8 blocks around the bell, on the stone floor.
+    assert!(wave, "the first wave never came");
     // Wave 1 on normal: 4 pillagers + 0-1 bonus, 0 vindicator + 0-1 bonus (raid random).
     assert!(raiders.iter().all(|m| matches!(m.kind, Kind::Pillager | Kind::Vindicator)), "wave 1");
     let pillagers = raiders.iter().filter(|m| m.kind == Kind::Pillager).count();
@@ -335,11 +328,17 @@ fn illagers_saved_and_reloaded() {
     assert_eq!(crate::nbtio::int(vx, "life_ticks"), Some(1233));
     assert_eq!(vx.get("bound_pos"), Some(&Nbt::IntArray(vec![212, -57, 210])));
     assert_eq!(crate::nbtio::int(vx, "NoGravity"), Some(1), "the vex turns its gravity off every tick");
-    let mut m = super::super::mob::Mob::new(Kind::Pillager, 1, 1, [0.0; 3], 0.0, super::super::jrand::JRand::new(1));
-    m.define_data();
-    m.load(pl);
+    let read_back = |kind: Kind, saved: &Nbt| {
+        let mut m = super::super::mob::Mob::new(kind, 1, 1, [0.0; 3], 0.0, super::super::jrand::JRand::new(1));
+        m.define_data();
+        m.load(saved);
+        m
+    };
+    let m = read_back(Kind::Pillager, pl);
     assert_eq!(m.ill.patrol_target, Some([300, -59, 400]));
     assert!(m.can_pickup, "the pillager read back picks up");
+    let v = read_back(Kind::Vex, vx);
+    assert_eq!((v.ill.bound, v.ill.life, v.ill.owner), (Some([212, -57, 210]), Some(1233), Some(42)));
     finish(p, dir);
 }
 
@@ -396,7 +395,7 @@ fn structure_spawn_lists() {
     finish(p, dir);
 }
 
-/// Demo world (`RUSTCRAFT_F07_PREP=<folder>`, `RUSTCRAFT_F07_SCENE=static|live`):
+/// Demo world (`RUSTCRAFT_F07_PREP=<new folder>`, `RUSTCRAFT_F07_SCENE=static|live`):
 /// player at (210.5, −59, 210.5) facing east; the 7 species in a row; `static`: no AI.
 #[test]
 #[ignore]
@@ -447,9 +446,43 @@ fn prep_illagers_world() {
         }
     }
     let dest = std::path::PathBuf::from(dest);
-    let _ = std::fs::remove_dir_all(&dest);
-    std::fs::rename(&dir, &dest).unwrap();
+    publish(&dir, &dest).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
     eprintln!("F07 world prepared: {}", dest.display());
+}
+
+/// Puts the prepared world `made` at `dest`, which must not exist yet: a world already there is
+/// refused untouched. Copied beside `dest` first (the temporary folder may stand on another
+/// volume), then renamed in one step.
+fn publish(made: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    if dest.exists() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    let mut name = dest.file_name().ok_or(std::io::ErrorKind::InvalidInput)?.to_owned();
+    name.push(format!(".part-{}", std::process::id()));
+    let part = rc_testdata::scratch(dest.with_file_name(name));
+    crate::tests::copy_dir(made, &part);
+    std::fs::rename(&part, dest)
+}
+
+/// A world already at the destination is refused and keeps its files; a free destination receives
+/// the whole prepared world, with nothing left beside it.
+#[test]
+fn publish_never_replaces_a_world() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-f07publish-{}", std::process::id())));
+    let world = |name: &str, content: &str| {
+        let dir = root.join(name);
+        std::fs::create_dir_all(dir.join("region")).unwrap();
+        std::fs::write(dir.join("region").join("file"), content).unwrap();
+        dir
+    };
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("region").join("file")).unwrap();
+    let (made, taken, free) = (world("made", "prepared"), world("taken", "kept"), root.join("free"));
+    let refused = publish(&made, &taken).expect_err("existing destination");
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(read(&taken), "kept");
+    publish(&made, &free).unwrap();
+    assert_eq!(read(&free), "prepared");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 3, "made, taken and free only");
 }
 
 /// Hut witch, elder guardian and mansion allay read back with the generation marker:

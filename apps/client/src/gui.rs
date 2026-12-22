@@ -757,6 +757,9 @@ impl Gui {
             label: Some("interface"),
             source: wgpu::ShaderSource::Wgsl(include_str!("gui.wgsl").into()),
         });
+        // Texture limit of this card: the atlas comes from the packs (or their cache) without it.
+        let limit = device.limits().max_texture_dimension_2d;
+        let assets = GuiAssets { atlas: assets.atlas.fitted(limit), ..assets };
         let img = &assets.atlas.image;
         let sprites = device.create_texture_with_data(
             queue,
@@ -2152,6 +2155,22 @@ impl Gui {
         self.corners = corners;
         out.append(&mut text);
         out
+    }
+
+    /// [`Gui::text_quads_left`] without the drop shadow and with it, in that order. The
+    /// obfuscated characters are drawn at random once per glyph in the game, shadow and glyph
+    /// alike: both texts here take the same draws, so the shadow can be told from the glyphs.
+    pub fn text_quads_left_pair(
+        &mut self,
+        queue: &wgpu::Queue,
+        chars: &[StyledChar],
+        color: u32,
+    ) -> (Vec<Vertex>, Vec<Vertex>) {
+        let seed = self.obfuscate_seed;
+        let main = self.text_quads_left(queue, chars, color, false);
+        self.obfuscate_seed = seed;
+        let all = self.text_quads_left(queue, chars, color, true);
+        (main, all)
     }
 
     /// View of the glyph atlas (page array).

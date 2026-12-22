@@ -63,9 +63,14 @@ fn list_api_matches_a_plain_vector_of_slots() {
             let n = model.len();
             let what = match r.below(10) {
                 0 | 1 => {
-                    mobs.push(mob(next));
+                    // Reference built from the mob BEFORE the push; only the rank, which the push
+                    // assigns, is read back from the list.
+                    let m = mob(next);
+                    let (id, health) = (m.id, m.health);
+                    mobs.push(m);
                     next += 1;
-                    model.push(mobs.list.get(n).map(seen_of));
+                    let rank = mobs.list.get(n).expect("pushed mob").rank;
+                    model.push(Some((id, health, rank)));
                     "push"
                 }
                 2 if n > 0 => {

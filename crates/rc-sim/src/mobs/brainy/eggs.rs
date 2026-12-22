@@ -35,10 +35,15 @@ impl Server {
 
     /// Scheduled tick; true if it was one of these blocks.
     pub(crate) fn bz_egg_tick(&mut self, state: u32, p: [i32; 3]) -> bool {
-        let name = self.state_name(state).to_owned();
+        // Every scheduled tick of the other blocks passes here first: no string made for them.
+        let frogspawn = match self.state_name(state) {
+            "minecraft:frogspawn" => true,
+            "minecraft:sniffer_egg" => false,
+            _ => return false,
+        };
         let c = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-        match name.as_str() {
-            "minecraft:frogspawn" => {
+        match frogspawn {
+            true => {
                 let below = [p[0], p[1] - 1, p[2]];
                 let water = self.mob_source_water(below) || self.btag_id(below, crate::tag_bits::TagId::SupportsFrogspawn);
                 let survives = water && self.mob_fluid(p) == super::super::env::Fluid::None;
@@ -60,7 +65,7 @@ impl Server {
                 }
                 true
             }
-            "minecraft:sniffer_egg" => {
+            false => {
                 let hatch = self.view().get_int(state, PropKey::Hatch);
                 let pitch = 0.9 + self.bs.rng.next_float() * 0.2;
                 if hatch < 2 {
@@ -77,7 +82,65 @@ impl Server {
                 }
                 true
             }
-            _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::brain::tests::{Y, flat_world};
+    use crate::blocks::probe::Probe;
+    use crate::blocks::shape::ShapeRules;
+    use crate::mobs::species::Kind;
+
+    const AT: [i32; 3] = [3, Y + 1, 3];
+
+    /// Frogspawn at `AT` over `below` (a block name) in the first air layer.
+    fn spawn_over(p: &mut Probe, below: &str) -> u32 {
+        let under = p.s.default_state(below);
+        p.s.set_block([AT[0], AT[1] - 1, AT[2]], under, 2);
+        let spawn = p.s.default_state("minecraft:frogspawn");
+        p.s.set_block(AT, spawn, 2);
+        spawn
+    }
+
+    fn tadpoles(p: &Probe) -> usize {
+        p.s.mobs.list.iter().filter(|m| m.kind == Kind::Tadpole).count()
+    }
+
+    /// The scheduled ticks of other blocks are none of this family's business.
+    #[test]
+    fn a_scheduled_tick_of_another_block_is_left_alone() {
+        let (mut p, _dir) = flat_world("egg-other");
+        let stone = p.s.default_state("minecraft:stone");
+        assert!(!p.s.bz_egg_tick(stone, AT));
+    }
+
+    /// Frogspawn over still water hatches into 2 to 5 tadpoles and leaves no block.
+    #[test]
+    fn frogspawn_over_still_water_hatches() {
+        let (mut p, _dir) = flat_world("egg-hatch");
+        let spawn = spawn_over(&mut p, "minecraft:water");
+        assert!(p.s.bz_egg_tick(spawn, AT));
+        assert!(p.s.is_air(AT), "the spawn is gone");
+        assert!((2..=5).contains(&tadpoles(&p)), "tadpoles: {}", tadpoles(&p));
+    }
+
+    /// Only still water carries frogspawn, in the game's fluid tag: over flowing water the block
+    /// does not hold (placement and neighbor updates) and, if its tick still comes, it is removed
+    /// without hatching. Fails on the code before for the first check (the placement rule took
+    /// flowing water for the tagged fluid).
+    #[test]
+    fn frogspawn_is_not_carried_by_flowing_water() {
+        let (mut p, _dir) = flat_world("egg-flowing");
+        let spawn = spawn_over(&mut p, "minecraft:water");
+        assert!(p.s.can_survive(spawn, AT), "over still water it holds");
+        let flowing = p.s.default_state("minecraft:water");
+        let flowing = p.s.view().set_int(flowing, rc_data::PropKey::Level, 1);
+        p.s.set_block([AT[0], AT[1] - 1, AT[2]], flowing, 2);
+        assert!(!p.s.can_survive(spawn, AT), "over flowing water it does not hold");
+        assert!(p.s.bz_egg_tick(spawn, AT));
+        assert!(p.s.is_air(AT), "the spawn is removed");
+        assert_eq!(tadpoles(&p), 0, "and nothing hatches");
     }
 }

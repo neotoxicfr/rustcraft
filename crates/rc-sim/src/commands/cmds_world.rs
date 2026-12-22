@@ -565,6 +565,9 @@ impl Server {
                 self.cmd.forced_dirty = true;
                 if add {
                     self.load_forced_chunks(&changed);
+                    // The game waits for each forced chunk, generated if new: the next command of a
+                    // function already builds there.
+                    self.load_now(&changed);
                 }
                 let k = if add { "added" } else { "removed" };
                 if changed.len() == 1 {

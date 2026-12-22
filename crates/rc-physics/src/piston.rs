@@ -155,6 +155,26 @@ pub struct Sweep {
     pub fix_base: bool,
 }
 
+thread_local! {
+    /// Box buffer of the last sweep dropped on this thread, taken again by the next one: a moving
+    /// block makes one sweep per tick.
+    static SWEEP_BOXES: std::cell::RefCell<Vec<Aabb>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Drop for Sweep {
+    fn drop(&mut self) {
+        let boxes = std::mem::take(&mut self.boxes);
+        // Keeps the larger buffer; nothing once the thread's storage is gone (thread exit).
+        let _ = SWEEP_BOXES.try_with(|b| {
+            if let Ok(mut b) = b.try_borrow_mut()
+                && b.capacity() < boxes.capacity()
+            {
+                *b = boxes;
+            }
+        });
+    }
+}
+
 /// Strip of width `amount` glued to the face of `b` in direction `d`.
 pub fn movement_area(b: &Aabb, d: u8, amount: f64) -> Aabb {
     let sign = if matches!(d, 1 | 3 | 5) { 1.0 } else { -1.0 };
@@ -304,7 +324,9 @@ impl Tables {
         let bounds = shape.iter().fold(*first, |a, b| union(&a, b));
         let at = shift(&bounds, o);
         let area = union(&movement_area(&at, movement, delta), &at);
-        let boxes = shape.iter().map(|b| movement_area(&shift(b, o), movement, delta)).collect();
+        let mut boxes = SWEEP_BOXES.with(std::cell::RefCell::take);
+        boxes.clear();
+        boxes.extend(shape.iter().map(|b| movement_area(&shift(b, o), movement, delta)));
         let block = self.block.get(m.moved as usize).copied();
         Some(Sweep {
             movement,

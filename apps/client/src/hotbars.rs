@@ -530,8 +530,24 @@ impl Hotbars {
         if let Some(d) = p.parent() {
             std::fs::create_dir_all(d)?;
         }
-        std::fs::write(p, w)
+        // Written in full beside the file, then put in its place: a write cut short (full disk)
+        // keeps the rows saved before.
+        let beside = beside(&p);
+        let written = std::fs::File::create(&beside).and_then(|mut f| {
+            std::io::Write::write_all(&mut f, &w)?;
+            f.sync_all()
+        });
+        written.and_then(|()| std::fs::rename(&beside, &p)).inspect_err(|_| {
+            let _ = std::fs::remove_file(&beside);
+        })
     }
+}
+
+/// File the new contents of `file` are written to before replacing it.
+fn beside(file: &std::path::Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".tmp");
+    PathBuf::from(name)
 }
 
 #[cfg(test)]
@@ -582,6 +598,38 @@ mod tests {
             assert_eq!(stack_from_nbt(&nbt, &n), Some(p));
             assert_eq!(stack_to_nbt(None, &n), Nbt::Compound(vec![]));
         }
+    }
+
+    /// A save that cannot write its new contents leaves the file saved before whole (the new
+    /// contents go beside it first), and a save that succeeds leaves nothing beside it.
+    #[test]
+    fn failed_save_keeps_the_previous_file() {
+        let items = Registry::new("minecraft:item", vec!["minecraft:air".into(), "minecraft:stone".into()]);
+        let comps = Registry::new("components", Vec::new());
+        let n = Names {
+            items: &items,
+            components: &comps,
+            potions: empty_registry(),
+            effects: empty_registry(),
+            paintings: &[],
+            instruments: &[],
+            enchantments: &[],
+            banner_patterns: &[],
+            indexed: false,
+        };
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-hotbar-save-{}", std::process::id())));
+        let file = dir.join("hotbar.nbt");
+        let mut row = vec![None; 9];
+        row[0] = Some(ItemStack { item: 1, count: 3, added: Vec::new(), removed: Vec::new() });
+        let mut hotbars = Hotbars::at(file.clone());
+        hotbars.save(0, &row, &n).expect("first save");
+        let saved = std::fs::read(&file).expect("hotbar.nbt written");
+        assert_eq!(std::fs::read_dir(&dir).expect("test folder").count(), 1, "only hotbar.nbt");
+        // The place of the new contents taken (as a full disk would refuse them): the save
+        // fails, the rows saved before stay.
+        std::fs::create_dir(beside(&file)).expect("blocking folder");
+        assert!(hotbars.save(1, &row, &n).is_err());
+        assert_eq!(std::fs::read(&file).expect("hotbar.nbt kept"), saved);
     }
 
     /// The game's data, the received registries and the settings of the hotbars tab proofs.

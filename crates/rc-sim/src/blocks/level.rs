@@ -107,6 +107,8 @@ pub(crate) struct Sim {
     pub entities: super::entities::Entities,
     /// Random-tick sections (chunk, section index): cache recomputed as needed.
     pub random_ticking_sections: HashMap<(i32, i32, usize), bool>,
+    /// Chunk lists of the world tick, kept between ticks for their capacity.
+    pub tick_scratch: super::ticks::TickScratch,
     /// Hoppers: ticker identifier, transfer delay, last tick.
     pub hoppers: HashMap<P, (u64, i32, i64)>,
     /// Direction of the current piston push: moving blocks in that direction do not block
@@ -193,6 +195,7 @@ impl Sim {
             imported: HashSet::new(),
             entities: Default::default(),
             random_ticking_sections: HashMap::new(),
+            tick_scratch: Default::default(),
             hoppers: HashMap::new(),
             noclip: None,
             shulkers: HashMap::new(),
@@ -987,8 +990,14 @@ impl Server {
         if let Some(i) = self.be_index(p)
             && let Some(Some(c)) = self.chunks.get_mut(&(p[0] >> 4, p[2] >> 4))
         {
-            c.block_entities.remove(i);
+            let removed = c.block_entities.remove(i);
             c.dirty = true;
+            if matches!(
+                removed.get("id").and_then(rc_proto::nbt::Nbt::as_str),
+                Some("minecraft:chest" | "minecraft:trapped_chest")
+            ) {
+                self.golem_chest_removed(p, removed);
+            }
         }
     }
 
@@ -1183,7 +1192,7 @@ impl Server {
                     self.schedule_tick(p, b, 20);
                 }
                 // Wet sponge where water evaporates: dried at once (smoke 2009, sound).
-                "minecraft:wet_sponge" if self.dim.name == "minecraft:the_nether" => {
+                "minecraft:wet_sponge" if self.water_evaporates_at(p) => {
                     let dry = self.default_state("minecraft:sponge");
                     self.set_update(p, dry);
                     self.level_event(2009, p, 0);

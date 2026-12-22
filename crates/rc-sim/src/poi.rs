@@ -39,13 +39,19 @@ thread_local! {
     /// Tests: every new path of the village, golem and raid searches turned off on this thread
     /// (registries created afterwards, and the switches of the golem and illager modules).
     pub(crate) static FORCE_OLD_SEARCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Tests: every new path turned on on this thread, whatever the environment sets.
+    pub(crate) static FORCE_NEW_SEARCHES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A new path's switch, unless a test forced the old searches on this thread.
+/// A new path's switch, unless a test forced the old (or the new) searches on this thread.
 pub(crate) fn new_search_path(switch: bool) -> bool {
     #[cfg(test)]
     if FORCE_OLD_SEARCHES.get() {
         return false;
+    }
+    #[cfg(test)]
+    if FORCE_NEW_SEARCHES.get() {
+        return true;
     }
     switch
 }
@@ -493,9 +499,13 @@ impl Pois {
             }
             _ => false,
         };
-        // A ticket changes the occupancy, never the search order.
-        self.note_section_change(section_key(p), before);
-        self.dirty.insert((p[0] >> 4, p[2] >> 4));
+        // A ticket changes the occupancy, never the search order. Nothing released, nothing to
+        // rewrite: a chunk whose sections are not known here (never indexed) would be saved empty
+        // over its records on disk.
+        if ok {
+            self.note_section_change(section_key(p), before);
+            self.dirty.insert((p[0] >> 4, p[2] >> 4));
+        }
         ok
     }
 
@@ -1132,5 +1142,22 @@ mod tests {
         assert!(!p.acquire([5, 70, 5]), "no more tickets");
         assert!(p.release([5, 70, 5]));
         assert!(!p.release([5, 70, 5]), "capped at the maximum");
+    }
+
+    /// A release that gives no ticket back marks nothing to rewrite: for a chunk never indexed
+    /// (records still on disk only), the save wrote an empty compound over them.
+    #[test]
+    fn release_without_ticket_marks_nothing() {
+        let mut p = Pois::default();
+        assert!(!p.release([40, 70, 40]), "no record there");
+        assert!(p.dirty.is_empty(), "chunk without a record marked to rewrite: {:?}", p.dirty);
+        p.add_record([5, 70, 5], PoiType::Home, 1);
+        p.dirty.clear();
+        assert!(!p.release([5, 70, 5]), "already at the maximum");
+        assert!(p.dirty.is_empty(), "nothing released, chunk marked: {:?}", p.dirty);
+        assert!(p.acquire([5, 70, 5]));
+        p.dirty.clear();
+        assert!(p.release([5, 70, 5]));
+        assert!(p.dirty.contains(&(0, 0)), "released ticket not marked");
     }
 }

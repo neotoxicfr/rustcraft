@@ -36,6 +36,23 @@ enum Input {
     Motion((f32, f32)),
 }
 
+/// `event` presses the advancements key, assigned to `assigned`, in the game: a key (not its
+/// repetition) or, like any assignment, a mouse button once the mouse is captured (free, the click
+/// captures it).
+fn is_advancements_press(event: &WindowEvent, assigned: &str, captured: bool) -> bool {
+    match event {
+        WindowEvent::KeyboardInput { event: k, .. } => {
+            k.state == ElementState::Pressed
+                && !k.repeat
+                && matches!(k.physical_key, PhysicalKey::Code(code) if crate::options::key_name(code) == assigned)
+        }
+        WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
+            captured && crate::keys::mouse_index(*button).is_some_and(|b| crate::options::mouse_name(b) == assigned)
+        }
+        _ => false,
+    }
+}
+
 /// State of the session's advancements and statistics.
 #[derive(Default)]
 pub(crate) struct Progression {
@@ -292,16 +309,10 @@ impl App {
 
     /// Input: open screen (everything goes to it), or the advancements key in game.
     pub(crate) fn progress_window_event(&mut self, event: &WindowEvent) -> bool {
-        let is_adv_key = |app: &App, code: KeyCode| {
-            crate::options::key_name(code) == app.options.s("key_key.advancements")
-        };
+        const KEY: &str = "key_key.advancements";
         if self.progress.screen.is_none() {
             // Advancements key (L) in game, with no other screen.
-            if let WindowEvent::KeyboardInput { event: k, .. } = event
-                && k.state == ElementState::Pressed
-                && !k.repeat
-                && let PhysicalKey::Code(code) = k.physical_key
-                && is_adv_key(self, code)
+            if is_advancements_press(event, self.options.s(KEY), self.grabbed)
                 && self.front.in_world
                 && !self.front.is_open()
                 && !self.menus.is_open()
@@ -326,7 +337,7 @@ impl App {
                 if k.state != ElementState::Pressed {
                     return true;
                 }
-                Input::Key(code, is_adv_key(self, code))
+                Input::Key(code, crate::options::key_name(code) == self.options.s(KEY))
             }
             WindowEvent::MouseInput { state, button: b, .. } => {
                 let (Some(b), Some(m)) = (button(*b), mouse) else { return true };
@@ -346,5 +357,25 @@ impl App {
         };
         self.progress_input(input);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The advancements key assigned to a mouse button opens the screen from that button, once the
+    /// mouse is captured; before, only the keyboard was looked at and the assignment did nothing.
+    #[test]
+    fn advancements_key_can_be_a_mouse_button() {
+        let click = |state, button| WindowEvent::MouseInput { device_id: winit::event::DeviceId::dummy(), state, button };
+        let pressed = |button| click(ElementState::Pressed, button);
+        let side = "key.mouse.4";
+        assert!(is_advancements_press(&pressed(MouseButton::Back), side, true));
+        assert!(is_advancements_press(&pressed(MouseButton::Middle), "key.mouse.middle", true));
+        assert!(!is_advancements_press(&pressed(MouseButton::Back), side, false), "free mouse");
+        assert!(!is_advancements_press(&pressed(MouseButton::Forward), side, true), "another button");
+        assert!(!is_advancements_press(&click(ElementState::Released, MouseButton::Back), side, true), "release");
+        assert!(!is_advancements_press(&pressed(MouseButton::Back), "key.keyboard.l", true), "assigned to a key");
     }
 }

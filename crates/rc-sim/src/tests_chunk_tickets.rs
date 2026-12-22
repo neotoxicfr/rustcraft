@@ -1,4 +1,4 @@
-//! L9-TICK: chunk tickets other than the players' (a player's ender pearl, the dragon fight),
+//! Chunk tickets other than the players' (a player's ender pearl, the dragon fight),
 //! state that changes dimension with its world (evoker fangs, sign editors, the bobber left
 //! behind). Fresh flat world (`tests_g3f13::open`: 26.3 version data mandatory, no test world).
 

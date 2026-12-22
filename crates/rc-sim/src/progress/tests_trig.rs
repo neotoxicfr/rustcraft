@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use super::id_in;
+use super::in_set;
 use crate::blocks::probe::Probe;
 use crate::mobs::species::Kind;
 use crate::player::Stack;
@@ -16,6 +16,8 @@ const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 1
 fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = crate::tests::fresh_copy(&world, tag);
+    // No criterion granted yet, whatever the players of the test world did.
+    let _ = std::fs::remove_dir_all(dir.join("players").join("advancements"));
     let mut p = Probe::open(&dir, std::sync::Arc::new(data));
     p.run(BASE);
     p.s.pos = [110.5, -59.0, 110.5];
@@ -52,8 +54,8 @@ fn trigger_fields_recipes_and_loot_tables() {
     p.s.trig_container_loot("minecraft:chests/bastion_treasure");
     assert!(adv(&p, "minecraft:nether/loot_bastion"), "container_loot: loot_tables field ignored");
     // List of identifiers.
-    assert!(id_in(Some(&json!(["minecraft:a", "b"])), "minecraft:b"));
-    assert!(!id_in(Some(&json!("minecraft:a")), "minecraft:b"));
+    assert!(in_set(&json!(["minecraft:a", "b"]), "minecraft:b", &|_, _| false));
+    assert!(!in_set(&json!("minecraft:a"), "minecraft:b", &|_, _| false));
     done(p, dir);
 }
 
@@ -183,7 +185,7 @@ fn entity_struck_origin_is_player() {
         "entity_struck": { "distance": { "absolute": { "max": 2.0 } } }
     } });
     let far = [p.s.pos[0] + 100.0, p.s.pos[1], p.s.pos[2]];
-    assert!(p.s.bolt_pred(&pred, far, 0, &[crate::mobs::mob::Ent::Player]), "origin taken on the lightning");
+    assert!(p.s.bolt_pred(&pred, far, 0, &[crate::commands::ents::E::Player]), "origin taken on the lightning");
     done(p, dir);
 }
 

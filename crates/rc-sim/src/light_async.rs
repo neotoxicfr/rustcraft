@@ -460,6 +460,7 @@ impl Server {
         let relight_sky = std::mem::take(&mut self.relight_sky);
         // On the server's chunks, as before: missing layers created, trace written.
         let input = uncounted(|| self.relight_prepare(&relight, &relight_sky));
+        self.reuse_relight_lists(relight, relight_sky);
         let t0 = std::time::Instant::now();
         // The last lot's box and buffers, refilled: once they have grown, a lot allocates nothing
         // of its own on this thread (but for a section whose palette or width changed).

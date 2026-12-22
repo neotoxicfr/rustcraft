@@ -13,7 +13,8 @@ wgpu-core, wgpu-hal, and the GPU driver modules, whose functions keep samply's `
 grouped under their module): self and inclusive time (in % of the whole process's CPU) per scene,
 the thread that runs it, file:line of its definition, main callers and callees weighted by time.
 Output: `INDEX.md` (crates and threads per scene) and one `<crate>.md` sheet per crate, functions
-ranked by their worst inclusive share. Each `--breakdown <function>` (full cleaned name, as the
+ranked by their worst inclusive share; the sheets of a previous run in the output folder are
+removed first. Each `--breakdown <function>` (full cleaned name, as the
 sheets print it) adds to `BREAKDOWN.md` the call paths under that function, three levels deep, in %
 of the process per scene: where the time of a wgpu entry point goes (submission, encoder finish).
 
@@ -21,6 +22,7 @@ Names: samply leaves our functions unnamed (`fun_33ec0`) even with the matching 
 exe, so pass the profiled exe's .pdb (the release profile writes one: `debug = "line-tables-only"`;
 keep it with the exe when copying it) or the linker's `/MAP` map (v0 names read roughly).
 """
+import argparse
 import bisect
 import collections
 import gzip
@@ -46,14 +48,23 @@ BREAKDOWN_DEPTH = 3
 
 
 def load_map(path):
+    """Function names and addresses of a linker map (`-C link-arg=/MAP:<file>`), shared with
+    `cpu_profile.py`: the "Rva+Base" column minus the image base stated at the top of the file."""
+    base = 0x140000000  # the linker's default for a 64-bit exe (map cut down to its symbol lines)
+    reach = 0x100000  # a map gives no size: a name holds up to the next one, 1 MiB at most
     rows = []
-    for line in open(path, encoding='utf-8', errors='replace'):
-        f = line.split()
-        if len(f) >= 4 and ':' in f[0] and len(f[2]) == 16:
-            try:
-                rows.append((int(f[2], 16) - 0x140000000, f[1]))
-            except ValueError:
-                pass
+    with open(path, encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            m = re.match(r'\s*Preferred load address is ([0-9A-Fa-f]+)', line)
+            if m:
+                base = int(m.group(1), 16)
+                continue
+            f = line.split()
+            if len(f) >= 4 and ':' in f[0] and len(f[2]) == 16:
+                try:
+                    rows.append((int(f[2], 16) - base, f[1], reach))
+                except ValueError:
+                    pass
     rows.sort()
     return [r[0] for r in rows], rows
 
@@ -62,8 +73,9 @@ PROC_RECORDS = {0x110F, 0x1110, 0x1146, 0x1147}  # local/global procedure symbol
 
 
 def load_pdb(path):
-    """Function names and addresses read from the procedure symbols of every module of a .pdb
-    (MSF container: superblock, stream directory, DBI stream 3, section headers stream)."""
+    """Function names, addresses and code sizes read from the procedure symbols of every module of
+    a .pdb (MSF container: superblock, stream directory, DBI stream 3, section headers stream).
+    Import thunks (`memcpy`…) and assembly have no procedure: they lie outside every range."""
     f = open(path, 'rb')
     block_size, _, _, dir_bytes, _, dir_map = struct.unpack_from('<IIIIII', f.read(56), 32)
 
@@ -102,11 +114,13 @@ def load_pdb(path):
         while q + 4 <= len(syms):
             length, kind = struct.unpack_from('<HH', syms, q)
             if kind in PROC_RECORDS:
+                size = struct.unpack_from('<I', syms, q + 16)[0]
                 offset, segment = struct.unpack_from('<IH', syms, q + 32)
                 name = syms[q + 39:syms.index(b'\0', q + 39)].decode('utf-8', 'replace')
                 if 1 <= segment <= len(segment_rva):
-                    rows.append((segment_rva[segment - 1] + offset, name))
+                    rows.append((segment_rva[segment - 1] + offset, name, size))
             q += 2 + length
+    f.close()
     rows.sort()
     return [r[0] for r in rows], rows
 
@@ -191,26 +205,42 @@ def breakdown_path(chain, root):
     return tuple(path)
 
 
+def debug_id_key(debug_id):
+    """One spelling of a module's debug id: the symbol file writes it hyphenated (age after a last
+    hyphen, left out when 0), the profile in the breakpad form (32 hex digits then the age)."""
+    s = (debug_id or '').replace('-', '').upper()
+    return s + '0' if len(s) == 32 else s
+
+
 def load(path, mapped):
-    prof = json.load(gzip.open(path))
-    syms = json.load(open(path.replace('.json.gz', '.json.syms.json'), encoding='utf-8'))
+    """Profile, its modules as (name, debug id) and the naming function `symbol(module, id, address)`.
+    The symbol tables go by debug id: another build of a module has other addresses."""
+    with gzip.open(path) as f:
+        prof = json.load(f)
+    with open(path.replace('.json.gz', '.json.syms.json'), encoding='utf-8') as f:
+        syms = json.load(f)
     names = syms['string_table']
     tables = {}
     for lib in syms['data']:
-        rows = sorted((r['rva'], r['size'], names[r['symbol']]) for r in lib['symbol_table'])
-        tables[lib['debug_name']] = ([r[0] for r in rows], rows)
-    libs = [l['debugName'] for l in prof['libs']]
+        # `size` is absent when samply does not know it: only the addresses it resolved itself
+        # (`known_addresses`) and the exact address then have this name.
+        table = lib['symbol_table']
+        rows = sorted((r['rva'], r.get('size') or 1, names[r['symbol']]) for r in table)
+        known = {rva: names[table[i]['symbol']] for rva, i in lib.get('known_addresses', [])}
+        tables[debug_id_key(lib['debug_id'])] = (known, [r[0] for r in rows], rows)
+    libs = [(l['debugName'], debug_id_key(l.get('breakpadId'))) for l in prof['libs']]
 
-    def symbol(lib, addr):
+    def symbol(lib, lib_id, addr):
         if mapped and lib.lower().startswith('rustcraft'):
             i = bisect.bisect_right(mapped[0], addr) - 1
-            if i >= 0 and addr - mapped[0][i] < 0x100000:
+            if i >= 0 and addr - mapped[0][i] < mapped[1][i][2]:
                 return mapped[1][i][1]
-        t = tables.get(lib)
-        if t:
-            i = bisect.bisect_right(t[0], addr) - 1
-            if i >= 0 and addr < t[1][i][0] + max(t[1][i][1], 1):
-                return t[1][i][2]
+        known, starts, rows = tables.get(lib_id, ({}, [], []))
+        if addr in known:
+            return known[addr]
+        i = bisect.bisect_right(starts, addr) - 1
+        if i >= 0 and addr < rows[i][0] + rows[i][1]:
+            return rows[i][2]
         return f'{lib}+{addr:#x}'
 
     return prof, libs, symbol
@@ -231,9 +261,9 @@ def scene_stats(path, mapped, everything=False, roots=()):
         st, ft, fn, rt = th['stackTable'], th['frameTable'], th['funcTable'], th['resourceTable']
         fname = []
         for f in range(ft['length']):
-            res = fn['resource'][ft['func'][f]]
-            lib = libs[rt['lib'][res]] if res is not None and rt['lib'][res] is not None else '?'
-            fname.append(frame_name(lib, symbol(lib, ft['address'][f])))
+            res = fn['resource'][ft['func'][f]]  # -1: frame without a module
+            lib = libs[rt['lib'][res]] if res is not None and res >= 0 and rt['lib'][res] is not None else ('?', None)
+            fname.append(frame_name(lib[0], symbol(*lib, ft['address'][f])))
         for s, w in zip(th['samples']['stack'], window.weights(th, win)):
             w = w or 0
             if s is None or w == 0:
@@ -245,7 +275,7 @@ def scene_stats(path, mapped, everything=False, roots=()):
                 chain.append(fname[st['frame'][s]])
                 s = st['prefix'][s]
             self_t[chain[0]] += w
-            seen = set()
+            seen, edges = set(), set()  # a recursive function or call counts once per sample
             prev = None
             for name in chain:  # from the leaf to the root
                 if name == prev:
@@ -254,7 +284,8 @@ def scene_stats(path, mapped, everything=False, roots=()):
                     incl[name] += w
                     thread_of[name][tname] += w
                     seen.add(name)
-                if prev is not None:
+                if prev is not None and (name, prev) not in edges:
+                    edges.add((name, prev))
                     callers[prev][name] += w
                     callees[name][prev] += w
                 prev = name
@@ -330,19 +361,6 @@ def pct(x, total):
     return 100.0 * x / total
 
 
-def strip_breakdowns(argv):
-    """Removes the `--breakdown <function>` pairs; returns (remaining arguments, functions)."""
-    rest, roots, i = [], [], 0
-    while i < len(argv):
-        if argv[i] == '--breakdown' and i + 1 < len(argv):
-            roots.append(argv[i + 1])
-            i += 2
-        else:
-            rest.append(argv[i])
-            i += 1
-    return rest, roots
-
-
 def breakdown_lines(scenes, names, roots, rows=30):
     """`BREAKDOWN.md`: for each root, its share of the process then the heaviest call paths under it."""
     lines = ['# Breakdown', '',
@@ -364,20 +382,44 @@ def breakdown_lines(scenes, names, roots, rows=30):
     return lines
 
 
+def remove_sheets(out):
+    """Removes the sheets a previous run left in `out`, recognized by their title line; any other
+    file stays."""
+    for name in os.listdir(out):
+        stem, ext = os.path.splitext(name)
+        path = os.path.join(out, name)
+        if ext != '.md' or not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8', errors='replace') as f:
+            title = f.readline().rstrip('\n')
+        if title == {'INDEX': '# Hot map', 'BREAKDOWN': '# Breakdown'}.get(stem, f'# {stem}: hot functions'):
+            os.remove(path)
+
+
+def parse_args(argv):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument('profiles', help='folder of the profiles, one subfolder per scene')
+    ap.add_argument('out', help='folder of the sheets')
+    ap.add_argument('names', nargs='?', help='.pdb or .map file of the profiled exe')
+    ap.add_argument('--whole-profile', action='store_true', help='keep the samples outside the measurement window')
+    ap.add_argument('--breakdown', action='append', default=[], metavar='FUNCTION',
+                    help='call paths under this function, in BREAKDOWN.md (repeatable)')
+    return ap.parse_intermixed_args(argv)  # options accepted before the names file too
+
+
 def main():
-    argv, everything = window.strip_flag(sys.argv)
-    argv, roots = strip_breakdowns(argv)
-    src, out = argv[1], argv[2]
-    names = argv[3] if len(argv) > 3 else None
+    args = parse_args(sys.argv[1:])
+    src, out, names, roots = args.profiles, args.out, args.names, args.breakdown
     mapped = (load_pdb if names.lower().endswith('.pdb') else load_map)(names) if names else None
-    os.makedirs(out, exist_ok=True)
     scenes = {}
     for d in sorted(os.listdir(src)):
         p = os.path.join(src, d, 'profile.json.gz')
         if os.path.exists(p):
             print('profile', d, file=sys.stderr)
-            scenes[d] = scene_stats(p, mapped, everything, roots)
+            scenes[d] = scene_stats(p, mapped, args.whole_profile, roots)
     names = list(scenes)
+    os.makedirs(out, exist_ok=True)
+    remove_sheets(out)
     if roots:
         open(os.path.join(out, 'BREAKDOWN.md'), 'w', encoding='utf-8').write(
             '\n'.join(breakdown_lines(scenes, names, roots)) + '\n')

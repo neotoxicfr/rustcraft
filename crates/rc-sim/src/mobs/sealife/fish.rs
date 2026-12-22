@@ -324,8 +324,11 @@ pub fn puff_touch(s: &mut Server, m: &mut Mob) {
     }
 }
 
+/// Identifiers of mobs in contact, read every tick: on the stack unless the crowd is unusual.
+type Touched = smallvec::SmallVec<[i32; 16]>;
+
 /// Identifiers of the mobs a puffed pufferfish stings in `area`, in list order.
-pub(crate) fn stung_mobs(s: &Server, area: &rc_physics::Aabb, one_pass: bool) -> Vec<i32> {
+pub(crate) fn stung_mobs(s: &Server, area: &rc_physics::Aabb, one_pass: bool) -> Touched {
     let list = s.mobs.list.iter();
     if one_pass {
         list.filter(|o| scary_mob_in(o, area)).map(|o| o.id).collect()
@@ -346,21 +349,22 @@ impl Server {
             max: [pb.max[0] + 1.0, pb.max[1] + 0.5, pb.max[2] + 1.0],
         };
         // Called every tick: the species index walks only the pufferfish (none: nothing walked).
-        let ids: Vec<i32> =
-            self.mobs.of_kind(Kind::Pufferfish).filter(|o| !o.removed && o.touches(&area)).map(|o| o.id).collect();
+        let puffed = self.mobs.of_kind(Kind::Pufferfish).filter(|o| o.sea.puff > 0 && !o.removed && o.touches(&area));
+        let ids: Touched = puffed.map(|o| o.id).collect();
         for id in ids {
             let Some(i) = self.mob_index(id) else { continue };
             let Some(m) = self.mobs.list.take(i) else { continue };
             let puff = m.sea.puff;
-            if puff > 0 {
-                let kb = Some((m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]));
-                if self.player_hurt_by_mob(&m, "minecraft:mob_attack", (1 + puff) as f32, kb) {
+            let kb = Some((m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]));
+            if self.player_hurt_by_mob(&m, "minecraft:mob_attack", (1 + puff) as f32, kb) {
+                // The event is the sting's sound on the client: a silent fish sends none.
+                if !m.x.silent {
                     let _ = self.send(rc_client::Event::GameEvent { kind: 9, param: 0.0 });
-                    self.add_effect_from(
-                        crate::effects::Inst::new("minecraft:poison", 60 * puff, 0),
-                        Some(crate::progress::pred::Who::Mob(&m)),
-                    );
                 }
+                self.add_effect_from(
+                    crate::effects::Inst::new("minecraft:poison", 60 * puff, 0),
+                    Some(crate::progress::pred::Who::Mob(&m)),
+                );
             }
             self.mobs.list.put(i, m);
         }
@@ -432,51 +436,51 @@ impl Server {
             return false;
         }
         *next = next_start(m);
-        // Neighbors of the same species (the fish included, in its place in the entity list):
-        // leaders with room, or free fish.
+        // Neighbors of the same species, tropical fish that spawned out of a school included, as in
+        // the game (being solitary only ends their spawn group).
         let b = m.bbox();
         let area = rc_physics::Aabb { min: b.min.map(|v| v - 8.0), max: b.max.map(|v| v + 8.0) };
-        let max = max_school(m.kind);
+        let (kind, max) = (m.kind, max_school(m.kind));
+        let near = |o: &Mob| o.kind == kind && o.touches(&area);
+        // Leader: the first neighbor with followers and room, otherwise the fish itself.
+        let (leader, size) = self
+            .mobs
+            .list
+            .iter()
+            .find(|o| o.sea.school > 1 && o.sea.school < max && near(o))
+            .map_or((None, m.sea.school), |o| (Some(o.id), o.sea.school));
+        // The free fish follow it in the entity list's order, the fish itself at its own place (the
+        // slot its tick left empty). The room runs out on every free fish, a leader out of any
+        // school included, before it is set aside.
+        let mut room = max - size;
         let me_at = self.mobs.list.slots().iter().position(Option::is_none);
-        let mut list: Vec<(Option<i32>, bool, bool)> = Vec::new(); // (other, follower, can be followed)
-        for (i, o) in self.mobs.list.slots().iter().enumerate() {
-            let entry = match o {
-                None if Some(i) == me_at => (None, is_follower(self, m), false),
-                Some(o) if o.kind == m.kind && o.touches(&area) => {
-                    let s = o.sea.school;
-                    (Some(o.id), is_follower(self, o), s > 1 && s < max)
-                }
-                _ => continue,
-            };
-            if entry.2 || !entry.1 {
-                list.push(entry);
+        for i in 0..self.mobs.list.len() {
+            if room <= 0 {
+                break;
             }
-        }
-        // Leader: the first that can be followed, otherwise the fish itself.
-        let leader = list.iter().find(|e| e.2).and_then(|e| e.0);
-        let lschool = leader.and_then(|l| self.mob_ref(l)).map_or(m.sea.school, |o| o.sea.school);
-        // The limit applies before discarding the leader itself.
-        let room = (max - lschool).max(0) as usize;
-        let free: Vec<Option<i32>> = list.iter().filter(|e| !e.1).map(|e| e.0).take(room).collect();
-        for f in free {
-            if f == leader {
+            let me = Some(i) == me_at;
+            let free = match self.mobs.list.get(i) {
+                None => me && !is_follower(self, m),
+                Some(o) => near(o) && !is_follower(self, o),
+            };
+            if !free {
                 continue;
             }
-            match (f, leader) {
-                (None, Some(l)) => start_following(self, m, l),
-                (Some(id), _) => {
-                    let Some(i) = self.mob_index(id) else { continue };
-                    let Some(mut o) = self.mobs.list.take(i) else { continue };
-                    match leader {
-                        Some(l) => start_following(self, &mut o, l),
-                        None => {
-                            o.sea.leader = Some(m.id);
-                            m.sea.school += 1;
-                        }
-                    }
-                    self.mobs.list.put(i, o);
+            room -= 1;
+            if me {
+                if let Some(l) = leader {
+                    start_following(self, m, l);
                 }
-                (None, None) => {}
+            } else if let Some(mut o) = self.mobs.list.take(i) {
+                match leader {
+                    Some(l) if l == o.id => {}
+                    Some(l) => start_following(self, &mut o, l),
+                    None => {
+                        o.sea.leader = Some(m.id);
+                        m.sea.school += 1;
+                    }
+                }
+                self.mobs.list.put(i, o);
             }
         }
         is_follower(self, m)
@@ -601,7 +605,7 @@ impl Server {
             return retry.is_some_and(|q| self.empty_water(q, None, sound));
         }
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
-        if self.dim.name == "minecraft:the_nether" {
+        if self.water_evaporates_at(p) {
             // The water evaporates: hissing, smoke; the fish will spawn anyway.
             let r = &mut self.mobs.rng;
             let pitch = 2.6 + (r.next_float() - r.next_float()) * 0.8;
@@ -675,4 +679,126 @@ pub fn bucket_pickup(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Op
     let filled = bucket_of(m);
     s.pick_up_mob_in_bucket(m, slot, "minecraft:item.bucket.fill_fish", filled);
     Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::test_alloc::allocations;
+    use crate::tests_g3f13::{finish, open};
+
+    fn spawn(p: &mut Probe, kind: Kind, pos: [f64; 3], set: impl FnOnce(&mut Mob)) -> i32 {
+        let mut m = p.s.new_mob(kind, pos, 0.0);
+        set(&mut m);
+        let id = m.id;
+        p.s.add_mob(m);
+        id
+    }
+
+    /// Mob `id` out of the list for `f`, as during its tick.
+    fn ticking<T>(p: &mut Probe, id: i32, f: impl FnOnce(&mut Server, &mut Mob) -> T) -> T {
+        let at = p.s.mob_index(id).expect("mob");
+        let mut m = p.s.mobs.list.take(at).expect("mob");
+        let r = f(&mut p.s, &mut m);
+        p.s.mobs.list.put(at, m);
+        r
+    }
+
+    /// A puffed pufferfish hurts and poisons the player it touches; the sting event is sent
+    /// unless the fish is silent. Fails on the code before (the silent fish sent it too).
+    #[test]
+    fn a_silent_pufferfish_stings_without_the_event() {
+        let (mut p, dir) = open("puffer-silent");
+        let at = p.s.pos;
+        let fish = spawn(&mut p, Kind::Pufferfish, at, |m| m.sea.puff = 2);
+        for silent in [false, true] {
+            p.s.mobs.get_mut(fish).expect("fish").x.silent = silent;
+            (p.s.life.vit.health, p.s.life.vit.cooldown) = (20.0, 0);
+            let src = p.s.server_source();
+            let _ = p.s.perform(src, "effect clear @a");
+            let _ = p.take_events();
+            p.s.pufferfish_player_touch();
+            let told = p.take_events().iter().any(|e| matches!(e, rc_client::Event::GameEvent { kind: 9, .. }));
+            assert_eq!(told, !silent);
+            assert!(p.s.life.vit.health < 20.0, "damage, silent: {silent}");
+            assert_eq!(p.s.fx().get("minecraft:poison").map(|e| e.dur), Some(120), "poison, silent: {silent}");
+        }
+        finish(p, dir);
+    }
+
+    /// The contact scans run every tick: none of them allocates, neither for the mobs around a
+    /// puffed fish nor for a small one against the player. Fails on the code before (one list per
+    /// scan as soon as a mob is in contact).
+    #[test]
+    fn pufferfish_contact_scans_do_not_allocate() {
+        let (mut p, dir) = open("puffer-scan");
+        let at = p.s.pos;
+        spawn(&mut p, Kind::Pufferfish, at, |_| {});
+        let zombie = spawn(&mut p, Kind::Zombie, at, |_| {});
+        let area = p.s.player_aabb();
+        // The tests' own check of the species index allocates.
+        crate::mobs::index::set_verify(false);
+        let mut scans = || {
+            let before = allocations();
+            let stung = stung_mobs(&p.s, &area, true);
+            p.s.pufferfish_player_touch();
+            (stung, allocations() - before)
+        };
+        // The first pass may read the process's switches, once.
+        scans();
+        let (stung, allocated) = scans();
+        crate::mobs::index::set_verify(true);
+        assert_eq!(allocated, 0);
+        assert_eq!(stung[..], [zombie]);
+        assert_eq!(p.s.life.vit.health, 20.0, "a small pufferfish does not sting");
+        finish(p, dir);
+    }
+
+    /// Ten free cod: the fourth one of the entity list gathers its school in the list's order, its
+    /// own place counted in the room; then the ninth finds that leader, whose place counts too.
+    /// The search does not allocate (fails there on the code before, two lists per search).
+    #[test]
+    fn a_school_gathers_in_list_order_within_its_room() {
+        let (mut p, dir) = open("fish-school");
+        let cod: Vec<i32> =
+            (0..10).map(|k| spawn(&mut p, Kind::Cod, [f64::from(k) * 0.5, -60.0, 0.5], |_| {})).collect();
+        let led_by = |p: &Probe, k: usize| -> Vec<usize> {
+            (0..10).filter(|&i| p.s.mob_ref(cod[i]).expect("cod").sea.leader == Some(cod[k])).collect()
+        };
+        let search = |s: &mut Server, m: &mut Mob| {
+            let before = allocations();
+            let follows = s.follow_leader_can_use(m, &mut 0);
+            (follows, m.sea.school, allocations() - before)
+        };
+        // Twice: the first round may read the process's switches, once.
+        for first_round in [true, false] {
+            for m in p.s.mobs.list.iter_mut() {
+                (m.sea.leader, m.sea.school) = (None, 1);
+            }
+            let (follows, school, leading) = ticking(&mut p, cod[3], search);
+            assert_eq!((follows, school), (false, 7), "it leads six fish");
+            assert_eq!(led_by(&p, 3), [0, 1, 2, 4, 5, 6]);
+            // Room for three: the leader itself, the eighth fish and the ninth, which searches.
+            p.s.mobs.get_mut(cod[3]).expect("leader").sea.school = 5;
+            let (follows, school, joining) = ticking(&mut p, cod[8], search);
+            assert_eq!((follows, school), (true, 1), "it follows");
+            assert_eq!(led_by(&p, 3), [0, 1, 2, 4, 5, 6, 7, 8]);
+            assert_eq!(p.s.mob_ref(cod[3]).expect("leader").sea.school, 7);
+            assert!(first_round || (leading, joining) == (0, 0), "allocations: {leading}, {joining}");
+        }
+        finish(p, dir);
+    }
+
+    /// A tropical fish that spawned solitary is recruited like the others, as in the game: being
+    /// solitary only ends its spawn group.
+    #[test]
+    fn a_solitary_tropical_fish_joins_a_school() {
+        let (mut p, dir) = open("solitary-fish");
+        let solitary = spawn(&mut p, Kind::TropicalFish, [1.5, -60.0, 0.5], |m| m.sea.not_school = true);
+        let common = spawn(&mut p, Kind::TropicalFish, [0.5, -60.0, 0.5], |_| {});
+        ticking(&mut p, common, |s, m| s.follow_leader_can_use(m, &mut 0));
+        assert_eq!(p.s.mob_ref(solitary).expect("fish").sea.leader, Some(common));
+        finish(p, dir);
+    }
 }

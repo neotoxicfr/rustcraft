@@ -1026,9 +1026,10 @@ Example (in our words): `diamond_sword` → `max_damage` 1561, `damage` 0, `max_
   `enchanted_golden_apple`, `end_crystal`, `experience_bottle`, `nether_star`, `written_book`.
 - `item_name` and `item_model`: present on all 1658.
 
-Proposal for Rustcraft: extraction script (outside the repository for the raw data, or a generated
-table committed if the license allows — to be decided by the user) that reads these 1658 JSONs and
-produces a compact table per protocol id: `max_stack_size`, `max_damage`, `rarity`,
+Rustcraft: the reports are produced at run time from the player's own game jar and compiled
+locally into a compact table per protocol id (`read_items` in `crates/rc-data/src/compile.rs`,
+`ItemInfo` in `crates/rc-data/src/model.rs`); nothing extracted is committed to the repository.
+What the client needs from them: `max_stack_size`, `max_damage`, `rarity`,
 `item_name` (translation key), `item_model`, `enchantment_glint_override`, `enchantments` non-
 empty (never the case by default), plus the components useful for slot rendering
 (`dyed_color`, `potion_contents`, `banner_patterns`, `base_color`, `pot_decorations`, `block_state`,

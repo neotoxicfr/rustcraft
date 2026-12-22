@@ -299,6 +299,12 @@ fn first_alive_after(p: &Probe, id: i32) -> i32 {
     p.s.mobs.list.iter().filter(|m| m.alive() && m.id > id).map(|m| m.id).next().expect("later mob")
 }
 
+/// Is the kept entity index used? With `RUSTCRAFT_OPT_KEPT_ENTITY_INDEX=0` the lists alone are
+/// read: the results are checked all the same, the index has no hint to look at.
+fn index_in_service() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_KEPT_ENTITY_INDEX")
+}
+
 /// The kept entity index follows kills, moves to another chunk and new compounds; a hint the
 /// lists outdated is never trusted.
 #[test]
@@ -329,7 +335,9 @@ fn kept_entity_index_follows_the_lists() {
     assert_eq!(p.s.kept_entity_slot(all[0]), None, "killed marker still found");
     if let Some(b) = behind {
         // The hint built before the kill pointed one slot too far: exactly what the check refuses.
-        assert_eq!(p.s.kept_index.raw_hint(b), Some((chunk, first_slot + 1)));
+        if index_in_service() {
+            assert_eq!(p.s.kept_index.raw_hint(b), Some((chunk, first_slot + 1)));
+        }
         assert_eq!(p.s.kept_entity_slot(b), Some((chunk, first_slot)));
     }
     assert_eq!(slots(&p, &all), scanned(&p, &all));
@@ -416,7 +424,7 @@ fn compound_given_a_uuid_is_found_by_it() {
 #[test]
 fn kept_entity_index_is_parked_with_its_dimension() {
     let (mut p, dir, ids) = markers_in_one_chunk("kept-index-dimension", 3);
-    assert!(p.s.kept_index.raw_hint(ids[0]).is_some(), "test setup: index built");
+    assert_eq!(p.s.kept_index.raw_hint(ids[0]).is_some(), index_in_service(), "test setup: index built");
     p.s.enter_world(crate::dims::NETHER);
     assert_eq!(p.s.kept_index.raw_hint(ids[0]), None, "Overworld hint in the Nether's index");
     p.s.enter_world(crate::dims::OVERWORLD);

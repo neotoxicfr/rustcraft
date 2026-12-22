@@ -230,7 +230,7 @@ First vertex of the 1st star ≈ (−53.2247, 70.0560, 47.5324).
 
 A relative mesh cell `(i, k)` (integers) corresponds to the texture cell `((cx + i) mod W, (cz + k) mod H)` (index `row·W + column`) and occupies in camera-relative terms `[12i − fx, 12i − fx + 12] × [bottom, bottom + 4] × [12k − fz, 12k − fz + 12]`.
 
-The mesh is only rebuilt if `cx`, `cz`, the relative position or the mode change (or after a reload); otherwise only `O` changes.
+The mesh is only rebuilt if `cx`, `cz`, the relative position or the mode change, after a resource reload, or after a full world geometry reset (which a change of the cloud `range` option triggers: the new `cellRadius` is then used); otherwise only `O` changes.
 
 ### 5.5 Cell walk (order = drawing order)
 

@@ -388,6 +388,38 @@ pub fn visibility_calls(per_verdict: &[u32]) {
     }
 }
 
+/// Sums the per-second lines read by emptying them, one window at a time (the generic counters
+/// apart): what is not read by difference with the previous line.
+fn window_sums() -> impl Iterator<Item = &'static AtomicU64> {
+    [
+        &GPU_WRITES,
+        &GPU_TRANSITS,
+        &GPU_BYTES,
+        &TRANS_RESORTS,
+        &CLIENT_RELIGHTS,
+        &CLIENT_RELIGHT_CHANGES,
+        &CLIENT_RELIGHT_NS,
+        &BASE_MISS_EVICTED,
+        &BASE_MISS_NEVER_KEPT,
+        &BASE_COLD_HITS,
+        &COLD_COMPRESS_NS,
+        &PARTIALS_REACHED,
+        &PARTIALS_UNREACHED,
+        &PARTLY_LAUNCHED,
+        &IN_PLACE_SENT_BYTES,
+        &IN_PLACE_WHOLE_BYTES,
+        &IN_PLACE_REFUSED_VERSION,
+        &IN_PLACE_REFUSED_OTHER,
+    ]
+    .into_iter()
+    .chain(&LIST_NS)
+    .chain(&VISIBILITY)
+    .chain(&LIGHT_CHANGES)
+    .chain(&JOBS)
+    .chain(&JOB_NS)
+    .chain(&BASE_AGE_HITS)
+}
+
 const WORK: usize = 17;
 
 fn work_now() -> [u64; WORK] {
@@ -438,27 +470,9 @@ struct State {
 }
 
 impl State {
-    /// Counter baselines taken now: the per-second lines that follow count from here.
-    fn restart_counters(&mut self, now: Instant) {
-        self.last = None;
-        self.frames.clear();
-        self.compositions.clear();
-        self.since = now;
-        self.work = work_now();
-        self.light = rc_light::stats::totals();
-        self.queues = rc_light::stats::queues();
-        self.copies = rc_world::column_copies();
-        self.ram_at = now;
-    }
-}
-
-fn state() -> Option<&'static Mutex<State>> {
-    static S: OnceLock<Option<Mutex<State>>> = OnceLock::new();
-    S.get_or_init(|| {
-        let path = rc_data::env_os!("RUSTCRAFT_PERFLOG")?;
-        let f = std::fs::File::create(path).ok()?;
-        Some(Mutex::new(State {
-            out: std::io::BufWriter::with_capacity(1 << 16, f),
+    fn new(out: std::fs::File) -> State {
+        State {
+            out: std::io::BufWriter::with_capacity(1 << 16, out),
             last: None,
             frames: Vec::with_capacity(8192),
             compositions: Vec::new(),
@@ -473,7 +487,33 @@ fn state() -> Option<&'static Mutex<State>> {
             in_world: false,
             load: InitialLoad::default(),
             ram_at: Instant::now(),
-        }))
+        }
+    }
+
+    /// Counter baselines taken now and the sums of the window emptied: the per-second lines that
+    /// follow count from here.
+    fn restart_counters(&mut self, now: Instant) {
+        self.last = None;
+        self.frames.clear();
+        self.compositions.clear();
+        self.since = now;
+        self.meshed = MESHED.load(Relaxed);
+        window_sums().for_each(|sum| sum.store(0, Relaxed));
+        drain_generic(1, 1.0);
+        self.work = work_now();
+        self.light = rc_light::stats::totals();
+        self.queues = rc_light::stats::queues();
+        self.copies = rc_world::column_copies();
+        self.ram_at = now;
+    }
+}
+
+fn state() -> Option<&'static Mutex<State>> {
+    static S: OnceLock<Option<Mutex<State>>> = OnceLock::new();
+    S.get_or_init(|| {
+        let path = rc_data::env_os!("RUSTCRAFT_PERFLOG")?;
+        let f = std::fs::File::create(path).ok()?;
+        Some(Mutex::new(State::new(f)))
     })
     .as_ref()
 }
@@ -934,6 +974,25 @@ mod tests {
         let drained = drain_generic(1, 1.0);
         assert_eq!(drained.iter().filter(|(n, _)| *n == name).count(), 1);
         assert_eq!(value(&drained, name), Some(2.0));
+    }
+
+    /// What the menus and the loading screen counted stays out of the world's first line: the
+    /// restart takes the meshed columns as its baseline and empties every sum the lines drain. The
+    /// other tests add to these sums at the same time, by far less than the value put here.
+    #[test]
+    fn restart_leaves_out_what_was_counted_before() {
+        let _turn = DRAINING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        const BEFORE: u64 = 1 << 40;
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-perf-log-restart-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).expect("test folder");
+        let mut state = State::new(std::fs::File::create(dir.join("perf.log")).expect("log"));
+        MESHED.fetch_add(BEFORE, Relaxed);
+        window_sums().for_each(|sum| _ = sum.fetch_add(BEFORE, Relaxed));
+        add_generic("test_before_restart_per_frame", Rate::PerFrame, 5);
+        state.restart_counters(Instant::now());
+        assert!(state.meshed >= BEFORE, "columns meshed before the restart counted after it");
+        assert_eq!(window_sums().filter(|sum| sum.load(Relaxed) >= BEFORE).count(), 0, "sums not emptied");
+        assert_eq!(value(&drain_generic(1, 1.0), "test_before_restart_per_frame"), Some(0.0));
     }
 
     /// Cost of a generic counter while the perf log is on, with 40 counters registered (the name

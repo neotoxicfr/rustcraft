@@ -96,6 +96,8 @@ pub struct Body {
     piston_deltas: crate::piston::PistonDeltas,
     moves: Vec<Move>,
     last_moves: Vec<Move>,
+    /// Cells already crossed by the block effects, buffer kept from one tick to the next.
+    seen: Vec<[i32; 3]>,
     first_tick: bool,
     following: Option<i32>,
 }
@@ -130,6 +132,7 @@ impl Body {
             piston_deltas: Default::default(),
             moves: Vec::new(),
             last_moves: Vec::new(),
+            seen: Vec::new(),
             first_tick: true,
             following: None,
         }
@@ -249,10 +252,9 @@ impl Body {
             }
         }
         self.moves.pop();
-        let (moves, last, old) = (std::mem::take(&mut self.moves), std::mem::take(&mut self.last_moves), self.old);
-        self.old = from;
-        self.block_effects(w, t, false);
-        (self.moves, self.last_moves, self.old) = (moves, last, old);
+        // Block effects of the push's segment alone; the movements of the tick stay recorded.
+        self.step_effects(w, t);
+        self.cross_moves(&[(from, self.pos, None)], w, t);
     }
 
     /// Push by another entity (a shulker opening into it): an ordinary movement, not a piston
@@ -364,6 +366,14 @@ impl Body {
                 _ => {}
             }
         }
+        self.step_effects(w, t);
+        let moves = std::mem::take(&mut self.last_moves);
+        self.cross_moves(&moves, w, t);
+        self.last_moves = moves;
+    }
+
+    /// Walking on slime (slows down); the block walked on.
+    fn step_effects(&mut self, w: &dyn World, t: &Tables) {
         self.stepped_on = None;
         self.honey_slides = 0;
         if self.on_ground {
@@ -378,9 +388,13 @@ impl Body {
             // Stuck in a block (server item), a body is out of the block effects in the game.
             self.stepped_on = (!self.no_physics).then_some((under, s));
         }
-        let moves = std::mem::take(&mut self.last_moves);
-        let mut seen: Vec<[i32; 3]> = Vec::new();
-        for &(from, to, d) in &moves {
+    }
+
+    /// Blocks crossed by the movements `moves`, each cell once.
+    fn cross_moves(&mut self, moves: &[Move], w: &dyn World, t: &Tables) {
+        let mut seen = std::mem::take(&mut self.seen);
+        seen.clear();
+        for &(from, to, d) in moves {
             let travel = sub(to, from);
             match d {
                 Some(d) if l2(travel) > 0.0 => {
@@ -398,7 +412,7 @@ impl Body {
                 _ => self.inside_between(from, to, &mut seen, w, t),
             }
         }
-        self.last_moves = moves;
+        self.seen = seen;
     }
 
     fn inside_between(&mut self, from: [f64; 3], to: [f64; 3], seen: &mut Vec<[i32; 3]>, w: &dyn World, t: &Tables) {
@@ -661,21 +675,22 @@ impl Body {
         let delta: [f64; 3] = std::array::from_fn(|i| p[i] - f64::from(c[i]));
         let mut best = (1usize, 1i32);
         let mut closest = f64::MAX;
-        let mut shape = Vec::new();
-        for (a, s) in [(2usize, -1i32), (2, 1), (0, -1), (0, 1), (1, 1)] {
-            let mut n = c;
-            n[a] += s;
-            shape.clear();
-            w.collision(n[0], n[1], n[2], &mut shape);
-            let full = shape.len() == 1 && shape[0].min == [0.0; 3] && shape[0].max == [1.0; 3];
-            if !full {
-                let o = if s > 0 { 1.0 - delta[a] } else { delta[a] };
-                if o < closest {
-                    closest = o;
-                    best = (a, s);
+        collide::with_cell(collide::IsFreePath::current(), |shape| {
+            for (a, s) in [(2usize, -1i32), (2, 1), (0, -1), (0, 1), (1, 1)] {
+                let mut n = c;
+                n[a] += s;
+                shape.clear();
+                w.collision(n[0], n[1], n[2], shape);
+                let full = shape.len() == 1 && shape[0].min == [0.0; 3] && shape[0].max == [1.0; 3];
+                if !full {
+                    let o = if s > 0 { 1.0 - delta[a] } else { delta[a] };
+                    if o < closest {
+                        closest = o;
+                        best = (a, s);
+                    }
                 }
             }
-        }
+        });
         let speed = rand() * 0.2 + 0.1;
         let mut v = self.vel.map(|x| x * 0.75);
         v[best.0] = f64::from(best.1 as f32 * speed);
@@ -769,12 +784,16 @@ pub fn clip_blocks(w: &dyn World, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 
     if from == to {
         return None;
     }
+    // The thread's cell buffer: a bobber resting on the ground clips into it at every tick.
+    collide::with_cell(collide::IsFreePath::current(), |shapes| clip_walk(w, from, to, shapes))
+}
+
+fn clip_walk(w: &dyn World, from: [f64; 3], to: [f64; 3], shapes: &mut Vec<Aabb>) -> Option<[f64; 3]> {
     let lerp = |a: [f64; 3], b: [f64; 3], k: f64| -> [f64; 3] { std::array::from_fn(|i| a[i] + k * (b[i] - a[i])) };
     let end = lerp(to, from, -1.0e-7);
     let start = lerp(from, to, -1.0e-7);
     let mut cell = start.map(|v| v.floor() as i32);
-    let mut shapes = Vec::new();
-    if let Some(p) = clip_cell(w, cell, from, to, &mut shapes) {
+    if let Some(p) = clip_cell(w, cell, from, to, shapes) {
         return Some(p);
     }
     let d = sub(end, start);
@@ -802,7 +821,7 @@ pub fn clip_blocks(w: &dyn World, from: [f64; 3], to: [f64; 3]) -> Option<[f64; 
         };
         cell[a] += sign[a];
         next[a] += step[a];
-        if let Some(p) = clip_cell(w, cell, from, to, &mut shapes) {
+        if let Some(p) = clip_cell(w, cell, from, to, shapes) {
             return Some(p);
         }
     }

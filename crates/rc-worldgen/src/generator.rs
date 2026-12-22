@@ -247,7 +247,7 @@ impl Generator {
         if let Some(s) = self.compiled.get(f) {
             return Ok(*s);
         }
-        let opt = self.optimize(f);
+        let opt = self.optimize(f, &mut Vec::new())?;
         let s = self.compile(&opt)?;
         self.compiled.insert(f.clone(), s);
         Ok(s)
@@ -272,28 +272,43 @@ impl Generator {
         (range(f, &v), axes(f, &v))
     }
 
-    fn optimize(&mut self, f: &DfRef) -> DfRef {
-        let inlined = Inline { g: self }.rewrite(f);
+    /// References expanded, then axis slices. `expanding`: the references being expanded around
+    /// `f`, outermost first (a reference met again inside itself is a cycle).
+    fn optimize(&mut self, f: &DfRef, expanding: &mut Vec<String>) -> Result<DfRef, Error> {
+        let mut inline = Inline { g: self, expanding, err: None };
+        let inlined = inline.rewrite(f);
+        if let Some(e) = inline.err {
+            return Err(e);
+        }
         let defs = self.defs.clone();
         let v = View { defs: &defs, prepared: &self.prepared };
-        SliceAxes { parent: AX_ALL, resolver: &v }.rewrite(&inlined)
+        Ok(SliceAxes { parent: AX_ALL, resolver: &v }.rewrite(&inlined))
     }
 
-    fn prepare_cache(&mut self, input: &DfRef) -> DfRef {
+    fn prepare_cache(&mut self, input: &DfRef, expanding: &mut Vec<String>) -> Result<DfRef, Error> {
         if let Some(id) = self.prepared_map.get(input) {
-            return Arc::new(Df::Prepared(*id));
+            return Ok(Arc::new(Df::Prepared(*id)));
         }
         let id = self.prepared.len() as u32;
         self.prepared.push(PreparedInfo { range: Interval::NAI, axes: 0, sampler: 0 });
-        let opt = self.optimize(input);
-        let s = self.compile(&opt).unwrap_or_else(|e| panic!("cache : {e}"));
+        let compiled = self.optimize(input, expanding).and_then(|opt| Ok((self.compile(&opt)?, opt)));
+        let (s, opt) = match compiled {
+            Ok(v) => v,
+            Err(e) => {
+                // Neither the reserved entry nor the caches prepared under it stay behind: the
+                // generator remains usable.
+                self.prepared.truncate(id as usize);
+                self.prepared_map.retain(|_, p| *p < id);
+                return Err(e);
+            }
+        };
         let defs = self.defs.clone();
         let v = View { defs: &defs, prepared: &self.prepared };
         let (r, a) = (range(&opt, &v), axes(&opt, &v));
         let cs = self.push(S::Cache { id, input: s });
         self.prepared[id as usize] = PreparedInfo { range: r, axes: a, sampler: cs };
         self.prepared_map.insert(input.clone(), id);
-        Arc::new(Df::Prepared(id))
+        Ok(Arc::new(Df::Prepared(id)))
     }
 
     fn push(&mut self, s: S) -> Sid {
@@ -312,7 +327,7 @@ impl Generator {
             _ => None,
         };
         if let Some(o) = legacy_offset {
-            let stack = params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o)));
+            let stack = params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o)))?;
             self.program.noises.push(stack);
             return Ok((self.program.noises.len() - 1) as u32);
         }
@@ -343,7 +358,7 @@ impl Generator {
         let defs = self.defs.clone();
         let params = defs.noises.get(id).ok_or_else(|| Error::Missing(format!("noise {id}")))?;
         let stack = match legacy_offset {
-            Some(o) => params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o))),
+            Some(o) => params.create_legacy_nether(&mut Rng::legacy(self.seed.wrapping_add(o)))?,
             None => params.create(&mut self.positional.from_hash_of(id)),
         };
         self.program.noises.push(stack);
@@ -656,25 +671,134 @@ impl Generator {
     }
 }
 
-/// Rule "expand the references, deduplicate and prepare the caches".
+/// Rule "expand the references, deduplicate and prepare the caches". A missing reference, a
+/// reference met again while it is being expanded (cycle) or a cache that does not compile
+/// stops the rewrite: the first error is kept in `err`. A function shared by several branches
+/// is no cycle: only the chain being expanded (`expanding`) counts.
 struct Inline<'g> {
     g: &'g mut Generator,
+    expanding: &'g mut Vec<String>,
+    err: Option<Error>,
 }
 
 impl Rewriter for Inline<'_> {
     fn rewrite(&mut self, f: &DfRef) -> DfRef {
-        let defs = self.g.defs.clone();
-        let f = match &**f {
-            Df::Ref(id) => defs.function(id).unwrap_or_else(|| panic!("unknown density function: {id}")),
-            _ => f.clone(),
-        };
-        if let Df::Cache(input) = &*f {
-            return self.g.prepare_cache(input);
+        if self.err.is_some() {
+            return f.clone();
         }
-        rewrite_children(&f, self, &*defs)
+        match &**f {
+            Df::Ref(id) => {
+                let Some(def) = self.g.defs.function(id) else {
+                    self.err = Some(Error::Missing(format!("function {id}")));
+                    return f.clone();
+                };
+                if let Some(at) = self.expanding.iter().position(|e| e == id) {
+                    let chain = self.expanding[at..].join(" -> ");
+                    self.err = Some(Error::Format(format!("density function cycle: {chain} -> {id}")));
+                    return f.clone();
+                }
+                self.expanding.push(id.clone());
+                let out = self.rewrite(&def);
+                self.expanding.pop();
+                out
+            }
+            Df::Cache(input) => self.g.prepare_cache(input, self.expanding).unwrap_or_else(|e| {
+                self.err = Some(e);
+                f.clone()
+            }),
+            _ => {
+                let defs = self.g.defs.clone();
+                rewrite_children(f, self, &*defs)
+            }
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "defs_load_tests.rs"]
 mod defs_load_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::{Defs, Generator, NoiseSettings};
+    use crate::Error;
+    use crate::data::DataPack;
+    use crate::density::DfRef;
+    use std::sync::Arc;
+
+    fn df(text: &str) -> DfRef {
+        crate::density::parse(&crate::json::parse(text).expect("json")).expect("density function")
+    }
+
+    /// Named functions `minecraft:<id>`, and a generator whose router is constant except the
+    /// final density.
+    fn generator(functions: &[(&str, &str)], final_density: &str) -> Result<Generator, Error> {
+        let mut pack = DataPack::default();
+        for (id, text) in functions {
+            pack.insert(&format!("density_function/minecraft:{id}"), (*text).to_owned());
+        }
+        let defs = Arc::new(Defs::load_mode(&pack, false).expect("definitions"));
+        let mut router: [DfRef; 8] = std::array::from_fn(|_| df("0.0"));
+        router[7] = df(final_density);
+        let settings = NoiseSettings {
+            min_y: -64,
+            height: 384,
+            sea_level: 63,
+            legacy_random: false,
+            default_block: "minecraft:stone".into(),
+            default_fluid: "minecraft:water".into(),
+            router,
+            aquifers: None,
+            material_rule: None,
+            spawn_target: None,
+        };
+        Generator::with_defs(defs, settings, 1)
+    }
+
+    const MISSING_NOISE: &str = r#"{"type": "minecraft:noise", "noise": "minecraft:absent", "xz_scale": 1, "y_scale": 1}"#;
+
+    /// A reference to a function the pack lacks is an error of the generator (it used to panic).
+    #[test]
+    fn missing_reference_is_an_error() {
+        let err = generator(&[], r#""minecraft:absent""#).expect_err("missing function");
+        assert!(matches!(&err, Error::Missing(m) if m.contains("minecraft:absent")), "{err}");
+    }
+
+    /// Two functions that refer to each other, directly or through a cache, are an error naming the
+    /// cycle (they used to exhaust the stack); a function shared by two branches is no cycle.
+    #[test]
+    fn reference_cycles_are_errors() {
+        let cycle = [("a", r#"{"type": "minecraft:abs", "input": "minecraft:b"}"#), ("b", r#""minecraft:a""#)];
+        let err = generator(&cycle, r#""minecraft:a""#).expect_err("cycle");
+        assert!(err.to_string().contains("minecraft:a -> minecraft:b -> minecraft:a"), "{err}");
+        let through_cache =
+            [("a", r#"{"type": "minecraft:cache", "input": "minecraft:b"}"#), ("b", r#"{"type": "minecraft:abs", "input": "minecraft:a"}"#)];
+        let err = generator(&through_cache, r#""minecraft:a""#).expect_err("cycle through a cache");
+        assert!(err.to_string().contains("minecraft:a -> minecraft:b -> minecraft:a"), "{err}");
+        let shared = [
+            ("a", r#"{"type": "minecraft:add", "left": "minecraft:b", "right": "minecraft:b"}"#),
+            ("b", r#"{"type": "minecraft:cache", "input": "minecraft:c"}"#),
+            ("c", "0.5"),
+        ];
+        let g = generator(&shared, r#"{"type": "minecraft:mul", "left": "minecraft:a", "right": "minecraft:b"}"#)
+            .expect("shared function");
+        assert_eq!(g.prepared.len(), 1, "one cache, shared");
+    }
+
+    /// A cache whose input does not compile is an error (it used to panic) and leaves no prepared
+    /// entry behind, neither its own nor those of the caches under it: the generator stays usable.
+    #[test]
+    fn failed_cache_leaves_the_generator_usable() {
+        let broken = format!(
+            r#"{{"type": "minecraft:cache", "input": {{"type": "minecraft:add",
+                "left": {{"type": "minecraft:cache", "input": 0.5}}, "right": {MISSING_NOISE}}}}}"#
+        );
+        let functions = [("broken", broken.as_str()), ("good", r#"{"type": "minecraft:cache", "input": 0.5}"#)];
+        let mut g = generator(&functions, "0.0").expect("constant router");
+        let err = g.compile_named("broken").expect_err("missing noise");
+        assert!(matches!(&err, Error::Missing(m) if m.contains("minecraft:absent")), "{err}");
+        assert!(g.prepared.is_empty() && g.prepared_map.is_empty(), "prepared entries left behind");
+        g.compile_named("good").expect("valid cache after the failure");
+        assert_eq!((g.prepared.len(), g.prepared_map.len()), (1, 1));
+    }
+}

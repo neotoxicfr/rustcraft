@@ -30,14 +30,21 @@ impl Frac {
         let g = gcd(n, d);
         Frac { n: n / g, d: d / g }
     }
-    fn add(self, o: Frac) -> Option<Frac> {
-        Some(Frac::new(self.n.checked_mul(o.d)?.checked_add(o.n.checked_mul(self.d)?)?, self.d.checked_mul(o.d)?))
+    /// Reduced result, refused when its numerator or denominator leaves 32 bits: the game's
+    /// fractions overflow there and its bundle weight becomes an error. Every stored weight then
+    /// stays within 32 bits, so the products below cannot overflow.
+    fn bounded(n: i128, d: i128) -> Option<Frac> {
+        let f = Frac::new(n, d);
+        (i32::try_from(f.n).is_ok() && i32::try_from(f.d).is_ok()).then_some(f)
     }
-    fn sub(self, o: Frac) -> Frac {
-        Frac::new(self.n * o.d - o.n * self.d, self.d * o.d)
+    fn add(self, o: Frac) -> Option<Frac> {
+        Frac::bounded(self.n.checked_mul(o.d)?.checked_add(o.n.checked_mul(self.d)?)?, self.d.checked_mul(o.d)?)
+    }
+    fn sub(self, o: Frac) -> Option<Frac> {
+        Frac::bounded(self.n.checked_mul(o.d)?.checked_sub(o.n.checked_mul(self.d)?)?, self.d.checked_mul(o.d)?)
     }
     fn times(self, k: i32) -> Option<Frac> {
-        Some(Frac::new(self.n.checked_mul(i128::from(k))?, self.d))
+        Frac::bounded(self.n.checked_mul(i128::from(k))?, self.d)
     }
     /// Integer part of `self / o` (division of one fraction by another, then integer part).
     fn div_floor(self, o: Frac) -> i128 {
@@ -108,7 +115,7 @@ impl Bag {
     }
 
     fn max_to_add(&self, w: Frac) -> i32 {
-        Frac::ONE.sub(self.weight).div_floor(w).clamp(0, i128::from(i32::MAX)) as i32
+        Frac::ONE.sub(self.weight).map_or(0, |left| left.div_floor(w).clamp(0, i128::from(i32::MAX)) as i32)
     }
 
     /// Stack `s` loses what goes in; number inserted (at the head of the list).
@@ -136,17 +143,16 @@ impl Bag {
         n
     }
 
-    /// The stack chosen with the wheel if the index is valid, otherwise the first.
+    /// The stack chosen with the wheel if the index is valid, otherwise the first. Nothing comes
+    /// out when the new weight cannot be computed (the game's removal fails there).
     pub(crate) fn remove_one(&mut self, items: &Items, selected: i32) -> Option<Stack> {
         if self.items.is_empty() {
             return None;
         }
         let at = usize::try_from(selected).ok().filter(|&k| k < self.items.len()).unwrap_or(0);
-        let s = self.items.remove(at);
-        if let Some(w) = weight(items, &s).and_then(|w| w.times(s.count)) {
-            self.weight = self.weight.sub(w);
-        }
-        Some(s)
+        let s = &self.items[at];
+        self.weight = weight(items, s).and_then(|w| w.times(s.count)).and_then(|w| self.weight.sub(w))?;
+        Some(self.items.remove(at))
     }
 
     /// Component rewritten on the bundle stack (removed if it becomes the default again).
@@ -249,5 +255,30 @@ impl Menu {
         bag.store(env.items(), &mut bag_stack);
         *self.get_mut(inv, i) = Some(bag_stack);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Frac;
+
+    /// Weights stay within the game's 32-bit fractions: one unit of stacks of sizes 7, 11, …, 29
+    /// still has a weight, adding a stack of size 31 pushes the denominator past 32 bits and the
+    /// weight fails (the game's "Excessive total bundle weight"), where 128-bit arithmetic used to
+    /// accept it and a later removal could overflow.
+    #[test]
+    fn weights_fail_past_32_bits_like_the_game() {
+        let unit = |m: i128| Frac::new(1, m);
+        let mut w = Frac::ZERO;
+        for m in [7, 11, 13, 17, 19, 23, 29] {
+            w = w.add(unit(m)).expect("within 32 bits");
+        }
+        assert_eq!(w, Frac::new(107_850_959, 215_656_441));
+        assert_eq!(w.add(unit(31)), None, "denominator 6,685,349,671 leaves 32 bits");
+        assert_eq!(unit(46_349).sub(unit(46_351)), None, "2/2,148,322,499 leaves 32 bits");
+        assert_eq!(w.sub(unit(29)).and_then(|x| x.add(unit(29))), Some(w), "removal then insertion");
+        assert_eq!(unit(1).times(i32::MAX), Some(Frac::new(i128::from(i32::MAX), 1)));
+        assert_eq!(unit(2).times(i32::MAX).and_then(|x| x.times(2)), Some(Frac::new(i128::from(i32::MAX), 1)));
+        assert_eq!(unit(1).times(i32::MAX).and_then(|x| x.times(2)), None);
     }
 }

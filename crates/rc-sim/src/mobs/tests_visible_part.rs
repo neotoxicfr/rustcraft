@@ -70,6 +70,19 @@ fn every_path_mix() -> Vec<(String, VisiblePartPaths)> {
     mixes
 }
 
+/// Every one of the 2^6 combinations of the on/off switches, on the threads from the first target
+/// (the pairs, such as the cell cube without the same-box shortcut, that `every_path_mix` leaves
+/// out). Cheap enough for the visible-part proof, too heavy for the explosion scenes.
+fn every_switch_mask() -> Vec<(String, VisiblePartPaths)> {
+    let base = VisiblePartPaths { walked_cells_per_task: 1, threads: 4, ..VisiblePartPaths::NEW };
+    (0..1usize << SWITCHES)
+        .map(|mask| {
+            let paths = (0..SWITCHES).fold(base, |paths, i| with_switch(paths, i, (mask >> i) & 1 == 1));
+            (format!("mask{mask:06b}"), paths)
+        })
+        .collect()
+}
+
 /// Blocks of many collision shapes around the boxes of `visible_part_boxes`, across the chunk
 /// border at x = 48.
 fn build_shapes(p: &mut Probe) {
@@ -178,9 +191,11 @@ fn visible_parts_match_the_former_path_on_every_path() {
     let bytes: Vec<u8> = former.iter().flat_map(|v| v.to_le_bytes()).collect();
     assert_eq!(digest(&bytes), FROZEN_VISIBLE_PARTS, "the former path no longer gives the frozen parts");
     let mut differences = Vec::new();
-    for (tag, paths) in every_path_mix() {
+    for (tag, paths) in every_path_mix().into_iter().chain(every_switch_mask()) {
         for together in [false, true] {
             let got = visible_parts(&p, paths, together);
+            // A result cut short would pass the `zip` below on its common prefix.
+            assert_eq!(got.len(), former.len(), "{tag}, together {together}: a different number of parts");
             let wrong = got.iter().zip(&former).filter(|(a, b)| a != b).count();
             if wrong > 0 {
                 differences.push(format!("{tag}, together {together}: {wrong} parts differ"));

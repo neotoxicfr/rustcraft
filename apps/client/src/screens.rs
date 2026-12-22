@@ -2,8 +2,11 @@
 //! and keyboard input → clicks, prediction and sending of `container_click`, rendering (background, slots, items,
 //! highlight, carried item, drag preview, tooltip).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
+use hashbrown::HashMap;
 use rc_proto_v777::container::ComponentHasher;
 use rc_proto_v777::item::ItemStack;
 use rc_text::{Component, StyledChar};
@@ -35,6 +38,8 @@ pub(crate) struct Cached {
     /// Place of the stack and chosen bundle item at this rendering.
     pub(crate) hold: (crate::stack::Hold, i32),
     pub(crate) layers: Vec<rc_assets::item::Layer>,
+    /// Identity of `layers`, folded into `key` (buffer kept from one rendering to the next).
+    identity: Vec<u64>,
     pub(crate) key: u64,
     pub(crate) bar: Option<(i32, u32)>,
 }
@@ -337,6 +342,7 @@ impl Screens {
         if button == 0 {
             self.double = false;
         }
+        // Another button than the drag's: the game gives the drag up, nothing is distributed.
         if let Some(drag) = self.drag.take() {
             if drag.button != button {
                 return Vec::new();
@@ -718,7 +724,7 @@ impl Screens {
             let (x, y) = (mx.floor() - 8.0, my.floor() - 8.0);
             if preview.is_some() && remaining <= 0 {
                 gui.next_layer();
-                let chars = crate::gui::plain("§e0");
+                let chars = count_text(0, true);
                 let tw = rc_text::width(gui, &chars);
                 gui.text(queue, &chars, x + 17.0 - tw as f32, y + 9.0, 0xffff_ffff, true, 0);
             } else {
@@ -785,16 +791,45 @@ pub(crate) fn refresh_held(
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let name = usize::try_from(st.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
     let view = crate::stack::StackRef { stack: st, info, ids: it.ids, data: it.data, hold };
-    let (mut layers, mut key) = match cache.take() {
-        Some(c) => (c.layers, Vec::new()),
-        None => (Vec::new(), Vec::new()),
-    };
-    layers.clear();
+    let (stack, mut layers, mut identity) = reused(cache.take(), st);
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, seed, &mut layers, &mut key);
+        models.layers(name, &model, &view, it.env, seed, &mut layers, &mut identity);
     }
-    let key = crate::cache_key::item_layers_key(&key);
-    *cache = Some(Cached { stack: st.clone(), tick: it.env.tick, hold: held, layers, key, bar: view.durability_bar() });
+    let key = crate::cache_key::item_layers_key(&identity);
+    *cache = Some(Cached { stack, tick: it.env.tick, hold: held, layers, identity, key, bar: view.durability_bar() });
+}
+
+/// What a new rendering of `st` takes over from the previous one: the stack kept, copied again only
+/// if it changed (a new tick alone does not), and the two buffers, emptied.
+fn reused(previous: Option<Cached>, st: &ItemStack) -> (ItemStack, Vec<rc_assets::item::Layer>, Vec<u64>) {
+    let Some(mut c) = previous else { return (st.clone(), Vec::new(), Vec::new()) };
+    if c.stack != *st {
+        c.stack = st.clone();
+    }
+    c.layers.clear();
+    c.identity.clear();
+    (c.stack, c.layers, c.identity)
+}
+
+/// Texts of [`count_text`], by count and capped or not.
+type CountTexts = HashMap<(i32, bool), Rc<[StyledChar]>>;
+
+/// Most counts kept by [`count_text`]: every count of a stack, plain and capped, fits.
+const MAX_COUNT_TEXTS: usize = 256;
+
+/// Styled text of a count drawn on a stack, yellow when it is capped (drag). Kept once made: the
+/// same counts are drawn on every frame, and the text depends on nothing else.
+fn count_text(count: i32, capped: bool) -> Rc<[StyledChar]> {
+    thread_local! {
+        static TEXTS: RefCell<CountTexts> = RefCell::default();
+    }
+    TEXTS.with_borrow_mut(|texts| {
+        if texts.len() >= MAX_COUNT_TEXTS && !texts.contains_key(&(count, capped)) {
+            texts.clear();
+        }
+        let make = || crate::gui::plain(&if capped { format!("§e{count}") } else { count.to_string() }).into();
+        texts.entry((count, capped)).or_insert_with(make).clone()
+    })
 }
 
 /// Durability bar and count (`hud.md` § 3.5); capped count written in yellow.
@@ -805,8 +840,7 @@ pub(crate) fn decorate(gui: &mut Gui, queue: &wgpu::Queue, c: &Cached, x: f32, y
     }
     crate::hud::cooldown_veil(gui, &c.stack, x, y);
     if count != 1 {
-        let s = if capped { format!("§e{count}") } else { count.to_string() };
-        let chars = crate::gui::plain(&s);
+        let chars = count_text(count, capped);
         let tw = rc_text::width(gui, &chars);
         gui.text(queue, &chars, x + 17.0 - tw as f32, y + 9.0, 0xffff_ffff, true, 0);
     }
@@ -1120,6 +1154,41 @@ mod tooltip_tests {
         let mut coal = st("coal");
         coal.removed.push(ids.of("minecraft:cooking_fuel").unwrap());
         assert!(!r.is_fuel(&coal));
+    }
+
+    /// A new tick alone keeps the stack copied at the previous rendering (its components are not
+    /// copied again) and the buffers; another content replaces the copy.
+    #[test]
+    fn a_new_tick_keeps_the_memoised_stack() {
+        use super::{Cached, reused};
+        use rc_proto_v777::item::ItemStack;
+        let stack = |count| ItemStack { item: 1, count, added: vec![(1, vec![7u8; 16].into())], removed: Vec::new() };
+        let (copy, layers, mut identity) = reused(None, &stack(3));
+        let components = copy.added[0].1.as_ptr();
+        identity.extend([1, 2, 3]);
+        let hold = (crate::stack::Hold::NONE, -1);
+        let cached =
+            |stack, layers, identity| Some(Cached { stack, tick: 1, hold, layers, identity, key: 0, bar: None });
+        let (copy, layers, identity) = reused(cached(copy, layers, identity), &stack(3));
+        assert_eq!(copy.added[0].1.as_ptr(), components, "same stack: not copied again");
+        assert!(identity.is_empty() && identity.capacity() >= 3, "buffer emptied, not dropped");
+        let (copy, ..) = reused(cached(copy, layers, identity), &stack(4));
+        assert_eq!(copy, stack(4));
+    }
+
+    /// Count texts are those styled afresh, plain or yellow, and made once.
+    #[test]
+    fn count_texts_are_made_once() {
+        use super::count_text;
+        for count in [0, 2, 64, 99, -1, i32::MAX] {
+            assert_eq!(*count_text(count, false), *crate::gui::plain(&count.to_string()));
+            assert_eq!(*count_text(count, true), *crate::gui::plain(&format!("§e{count}")));
+        }
+        assert!(std::rc::Rc::ptr_eq(&count_text(64, false), &count_text(64, false)));
+        // More counts than kept: the text asked for is still the right one.
+        for count in 0..1000 {
+            assert_eq!(count_text(count, false).len(), count.to_string().len());
+        }
     }
 
     #[test]

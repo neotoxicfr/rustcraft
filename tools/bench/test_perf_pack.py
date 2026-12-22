@@ -70,10 +70,21 @@ class Quantities(unittest.TestCase):
         """No grass under the clocks (it turns into dirt at a random tick and shifts a row's
         phase): each of the 16 rows' grass becomes stone before any clock is placed."""
         text = F["redstone"].splitlines()
-        floor = [line for line in text if line.endswith("minecraft:stone replace minecraft:grass_block")]
+        floor = [(i, tuple(map(int, line.split()[1:7]))) for i, line in enumerate(text)
+                 if line.endswith("minecraft:stone replace minecraft:grass_block")]
+        clocks = [(i, tuple(map(int, line.split()[1:4]))) for i, line in enumerate(text) if line.startswith("setblock")]
         self.assertEqual(len(floor), 16)
-        first_clock = next(i for i, line in enumerate(text) if line.startswith("setblock"))
-        self.assertTrue(all(text.index(line) < first_clock for line in floor))
+        self.assertTrue(all(i < clocks[0][0] for i, _ in floor))
+        rows = {}
+        for _, (x0, y0, z0, x1, y1, z1) in floor:
+            self.assertEqual((y0, z0), (y1, z1))  # one row of the floor
+            rows[z0] = (y0, x0, x1)
+        clock_rows = {z for _, (_, _, z) in clocks}
+        self.assertEqual(set(rows), clock_rows)  # each of the 16 rows its own floor, none twice
+        for _, (x, y, z) in clocks:
+            floor_y, x0, x1 = rows[z]
+            self.assertEqual(y, floor_y + 1)
+            self.assertTrue(x0 <= x <= x1, (x, z))
         self.assertEqual(count("redstone", "minecraft:observer["), 256)
 
     def test_mob_scenes(self):
@@ -169,6 +180,53 @@ class Maps(unittest.TestCase):
             self.assertEqual(m["data"]["colors"][1], perf_pack.map_colors(2))
             self.assertEqual((m["data"]["locked"][1], m["data"]["scale"][1]), (1, 0))
             self.assertEqual(nbt.read_dat(os.path.join(d, "last_id.dat"))["data"]["map"][1], 2)
+
+
+SUMMON_AT = re.compile(r"^summon minecraft:\w+ (-?[\d.]+) -?[\d.]+ (-?[\d.]+)", re.M)
+ITEM = re.compile(r'^summon minecraft:item (-?[\d.]+) -?[\d.]+ (-?[\d.]+) \{Item:\{id:"minecraft:(\w+)"', re.M)
+PLACED = re.compile(r"^(?:fill (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+)|setblock (-?\d+) (-?\d+) (-?\d+)) "
+                    r"minecraft:([a-z_]+)", re.M)
+
+
+class Placement(unittest.TestCase):
+    def test_mob_grid_two_blocks_apart_across_zero(self):
+        # The test site (0, 64, 0) puts x = 0 and z = 0 inside the grid: "-1" + ".5" gave -1.5 next
+        # to 1.5, a gap of three blocks.
+        pos = [(float(m[1]), float(m[2])) for m in SUMMON_AT.finditer(F["mobs"])]
+        self.assertEqual(len(pos), 100)
+        for axis in (0, 1):
+            values = sorted({p[axis] for p in pos})
+            self.assertEqual([b - a for a, b in zip(values, values[1:])], [2.0] * 9, values)
+            self.assertTrue(all(v % 1 == 0.5 for v in values), values)
+
+    def test_merge_pile_items_have_a_neighbour_in_reach(self):
+        """Every item of `items_merge` has one of its kind within the merge reach once landed (centres
+        less than 0.75 apart on both horizontal axes): the pile really merges."""
+        items = [(float(m[1]), float(m[2]), m[3]) for m in ITEM.finditer(F["items_merge"])]
+        self.assertEqual(len(items), 2000)
+        kinds = {}
+        for x, z, kind in items:
+            kinds.setdefault(kind, []).append((x, z))
+        self.assertEqual(len(kinds), 4)
+        lonely = [(x, z, k) for x, z, k in items
+                  if not any((a, b) != (x, z) and abs(a - x) < 0.75 and abs(b - z) < 0.75 for a, b in kinds[k])]
+        self.assertEqual(lonely, [])
+
+    def test_redstone_dense_parts_stand_on_a_block(self):
+        """Dust, repeaters and comparators break without a solid block below: from the input dust
+        to the comparator, each stands on the row's stone or a lamp."""
+        blocks = {}
+        for m in PLACED.finditer(F["redstone_dense"]):
+            g = [int(v) if v else None for v in m.groups()[:9]]
+            x0, y0, z0, x1, y1, z1 = g[:6] if g[0] is not None else g[6:] * 2
+            for x in range(x0, x1 + 1):
+                for y in range(y0, y1 + 1):
+                    for z in range(z0, z1 + 1):
+                        blocks[(x, y, z)] = m[10]
+        parts = [p for p, b in blocks.items() if b in ("redstone_wire", "repeater", "comparator")]
+        self.assertEqual(len(parts), 15 * 45)  # 44 dust (2 of them repeaters) and a comparator per row
+        floating = [p for p in parts if blocks.get((p[0], p[1] - 1, p[2])) not in ("stone", "redstone_lamp")]
+        self.assertEqual(floating, [])
 
 
 if __name__ == "__main__":

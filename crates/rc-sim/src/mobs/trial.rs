@@ -37,8 +37,15 @@ pub(crate) fn spawner_block_id(be: Option<&Nbt>) -> Option<&str> {
 pub struct SpawnerBlocks {
     /// Vaults: last denied sound (not saved).
     vault_fail: HashMap<P, i64>,
+    /// Trial spawners whose settings are written in their block entity (a spawn egg used on one
+    /// writes them there).
+    inline_configs: HashMap<P, InlineConfigs>,
     items: Vec<OminousItem>,
 }
+
+/// Settings written in a trial spawner's block entity (normal, ominous), as last read: lent to
+/// the ticks for as long as the block entity holds the same, instead of a copy on each of them.
+type InlineConfigs = [Option<Arc<Nbt>>; 2];
 
 /// Ominous item spawner (entity without physics): drops or shoots its item at the end of the delay.
 #[derive(Debug, Clone)]
@@ -279,9 +286,10 @@ fn ominous_item_rise(box_height: f64, drawn: i32) -> f64 {
     f64::from(box_height as f32 + 2.0 + drawn as f32)
 }
 
-/// Distance between whole cells strictly under the range.
+/// Distance between whole cells strictly under the range, subtracted in double precision like the
+/// game: a player hidden from a world's tick stands at the largest 32-bit integer.
 fn closer_than(a: P, b: P, range: f64) -> bool {
-    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]].map(f64::from);
+    let d: [f64; 3] = std::array::from_fn(|i| f64::from(a[i]) - f64::from(b[i]));
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < range * range
 }
 
@@ -306,6 +314,7 @@ impl Server {
     /// Spawner block gone (its ticker died): its state outside the block entity forgotten.
     pub(crate) fn spawner_block_forgotten(&mut self, p: P) {
         self.mobs.spawners.blocks.vault_fail.remove(&p);
+        self.mobs.spawners.blocks.inline_configs.remove(&p);
     }
 
     /// Tick of a spawner block (block entity phase, after the entities: a mob born here ticks on
@@ -446,15 +455,20 @@ impl Server {
     // ---------- Trial spawner ----------
 
     /// Configuration: id of the `trial_spawner` registry (the pack's NBT, shared) or inline
-    /// compound; anything else: the defaults. `shared` false: the former path, which made on
-    /// every tick the copies `replay_former_config_copies` repeats.
-    fn trial_config(&self, raw: Option<&Nbt>, shared: bool) -> TrialSpawnSettings {
-        let (source, found) = match raw {
-            Some(Nbt::String(id)) => match self.life.pack.get_nbt("trial_spawner", id) {
+    /// compound (copied into `inline` when it does not hold the same already, then shared);
+    /// anything else: the defaults. `shared` false: the former path, which made on every tick the
+    /// copies `replay_former_config_copies` repeats.
+    fn trial_config(&self, raw: Option<&Nbt>, inline: &mut Option<Arc<Nbt>>, shared: bool) -> TrialSpawnSettings {
+        let compound = raw.filter(|c| matches!(c, Nbt::Compound(_)));
+        if inline.as_deref() != compound {
+            *inline = compound.cloned().map(Arc::new);
+        }
+        let (source, found) = match (raw, &*inline) {
+            (Some(Nbt::String(id)), _) => match self.life.pack.get_nbt("trial_spawner", id) {
                 Some(entry) => (entry, true),
                 None => (empty_config(), false),
             },
-            Some(c @ Nbt::Compound(_)) => (Arc::new(c.clone()), true),
+            (_, Some(c)) => (c.clone(), true),
             _ => (empty_config(), false),
         };
         let settings = TrialSpawnSettings::read(source);
@@ -558,7 +572,12 @@ impl Server {
     /// rewritten and sent back to the client when needed.
     fn trial_tick(&mut self, p: P, rank: usize) {
         let paths = SpawnPaths::current();
-        let Some((mut tick, ctx)) = self.trial_tick_read(p, rank, paths.trial_borrow) else { return };
+        let mut inline = self.mobs.spawners.blocks.inline_configs.remove(&p).unwrap_or_default();
+        let read = self.trial_tick_read(p, rank, &mut inline, paths.trial_borrow);
+        if inline.iter().any(Option::is_some) {
+            self.mobs.spawners.blocks.inline_configs.insert(p, inline);
+        }
+        let Some((mut tick, ctx)) = read else { return };
         self.trial_forget_lost_entities(&mut tick, &ctx);
         let next = match tick.state {
             TrialState::Inactive => self.trial_inactive_step(&mut tick, &ctx),
@@ -573,7 +592,13 @@ impl Server {
 
     /// The tick's inputs: saved data, configurations, block state. `in_place` false: the former
     /// path, which first copied the whole block entity and read the state as a string.
-    fn trial_tick_read(&self, p: P, rank: usize, in_place: bool) -> Option<(TrialTick, TrialCtx)> {
+    fn trial_tick_read(
+        &self,
+        p: P,
+        rank: usize,
+        inline: &mut InlineConfigs,
+        in_place: bool,
+    ) -> Option<(TrialTick, TrialCtx)> {
         let copy;
         let be = if in_place {
             self.chunk_be(p, rank)?
@@ -581,9 +606,10 @@ impl Server {
             copy = self.be_get(p).cloned()?;
             &copy
         };
+        let [normal, ominous] = inline;
         let ctx = TrialCtx {
-            normal_config: self.trial_config(be.get("normal_config"), in_place),
-            ominous_config: self.trial_config(be.get("ominous_config"), in_place),
+            normal_config: self.trial_config(be.get("normal_config"), normal, in_place),
+            ominous_config: self.trial_config(be.get("ominous_config"), ominous, in_place),
             target_cooldown: nbtio::int(be, "target_cooldown_length").map_or(36000, |v| v.max(0)),
             range: nbtio::int(be, "required_player_range").map_or(14, |v| v.clamp(1, 128) as i32),
             p,
@@ -722,8 +748,9 @@ impl Server {
         TrialState::EjectingReward
     }
 
-    /// Cooldown: a player detected again restarts the fight; at its end, back to waiting (an
-    /// ominous spawner becomes normal again).
+    /// Cooldown: a player detected again restarts the fight, the 40 ticks its detection put before
+    /// the next spawn dropped (like the game); at its end, back to waiting (an ominous spawner
+    /// becomes normal again).
     fn trial_cooldown_step(&mut self, tick: &mut TrialTick, ctx: &TrialCtx) -> TrialState {
         self.trial_detect(tick, ctx);
         let t = &mut tick.data;
@@ -840,7 +867,7 @@ impl Server {
             }
             if let Some((s, bad)) = omen {
                 if bad {
-                    self.trial_omen_from_bad(s.guest);
+                    self.trial_omen_from_bad(s.uuid);
                 }
                 self.level_event(3020, block_of(s.eye), 0);
                 self.trial_apply_ominous(tick, ctx);
@@ -868,20 +895,18 @@ impl Server {
         }
     }
 
-    /// Bad Omen → Trial Omen (18,000 ticks per level, level 0).
-    fn trial_omen_from_bad(&mut self, who: Option<usize>) {
-        let run = |s: &mut Server| {
+    /// Bad Omen → Trial Omen (18,000 ticks per level, level 0) of player `uuid`; the player the
+    /// world ticks with (a guest when the host stands elsewhere) is installed again afterwards.
+    fn trial_omen_from_bad(&mut self, uuid: u128) {
+        let Some(seat) = self.seat_of_uuid(uuid) else { return };
+        self.as_player(seat, |s| {
             let Some(amp) = s.life.fx.list.iter().find(|e| e.id == "minecraft:bad_omen").map(|e| e.amp) else {
                 return;
             };
             let level = amp + 1;
             s.remove_effect("minecraft:bad_omen");
             s.add_effect(crate::effects::Inst::new("minecraft:trial_omen", 18000 * level, 0));
-        };
-        match who {
-            None => run(self),
-            Some(i) => self.as_guest(i, run),
-        }
+        });
     }
 
     /// Ominous block, event 3020, mobs in progress removed (with their
@@ -1590,7 +1615,7 @@ impl Server {
             // Trial spawner: settings replaced by the single mob, state reset.
             let be = self.be_get(p).cloned()?;
             let put = |key: &str, raw: Option<&Nbt>, s: &mut Server| {
-                let base = s.trial_config(raw, true);
+                let base = s.trial_config(raw, &mut None, true);
                 let mut c = vec![
                     ("spawn_range".into(), Nbt::Int(base.spawn_range)),
                     ("total_mobs".into(), Nbt::Float(base.total_mobs)),
@@ -2139,8 +2164,10 @@ mod tests {
         let Some((mut p, dir)) = probe("trial-player-height") else { return };
         assert_eq!(p.s.seen_players()[0].height, 1.8, "standing");
         p.s.sneaking = true;
+        p.s.update_player_pose();
         assert_eq!(p.s.seen_players()[0].height, 1.5, "sneaking");
         p.s.mobs.sea.player_swimming = true;
+        p.s.update_player_pose();
         assert_eq!(p.s.seen_players()[0].height, 0.6, "swimming");
         // A guest is seen in its own pose too: box height and eye.
         let feet = [218.5, -59.0, 206.5];
@@ -2149,6 +2176,7 @@ mod tests {
             let guest = p.s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest state");
             guest.sneaking = sneaking;
             guest.swimming = swimming;
+            p.s.as_guest(0, |s| s.update_player_pose());
             let seen = p.s.seen_players();
             (seen[1].height, seen[1].eye[1])
         };
@@ -2169,5 +2197,107 @@ mod tests {
         assert!(ominous_item_rise(0.6, 0) < 2.6);
         assert_eq!((-59.6f64 + 2.6).floor(), -57.0, "in double precision");
         assert_eq!((-59.6 + ominous_item_rise(0.6, 0)).floor(), -58.0, "as the game sums it");
+    }
+
+    /// The host of a world ticked without a player stands at the largest integer: subtracted as
+    /// numbers of 64 bits, no spawner at negative coordinates finds it near.
+    #[test]
+    fn a_hidden_player_is_never_near_a_spawner() {
+        const FAR: i32 = i32::MAX;
+        assert!(closer_than([3, -59, 4], [0, -59, 0], 5.1) && !closer_than([3, -59, 4], [0, -59, 0], 5.0));
+        assert!(!closer_than([FAR, -1_000_000_000, FAR], [-16, -59, -16], 128.0));
+        assert!(!closer_than([FAR, -59, 0], [-FAR, -59, 0], 128.0), "a 32-bit difference wraps to -2");
+    }
+
+    /// Settings written in the block entity are copied once, not on every tick (a tick then
+    /// allocates like that of a spawner with the default settings), copied again when the block
+    /// entity changes, and forgotten with a configuration named by its id or with the block.
+    #[test]
+    fn a_trial_spawners_inline_settings_are_copied_once() {
+        use crate::other_dimension_send_tests::{new_world, run};
+        let (mut p, _dir) = new_world("trial-inline-settings");
+        let (at, with_defaults): (P, P) = ([4, -60, 4], [8, -60, 8]);
+        let settings = "{normal_config:{total_mobs:3f},ominous_config:{total_mobs:5f}}";
+        run(&mut p, &format!("setblock 4 -60 4 minecraft:trial_spawner{settings}"));
+        run(&mut p, "setblock 8 -60 8 minecraft:trial_spawner");
+        let allocations_of_a_tick = |p: &mut Probe, at: P| {
+            let before = crate::test_alloc::allocations();
+            p.s.spawner_block_tick(at, &[]);
+            crate::test_alloc::allocations() - before
+        };
+        let kept = |p: &Probe| p.s.mobs.spawners.blocks.inline_configs.get(&at).cloned();
+        let total = |c: &Option<Arc<Nbt>>| c.as_deref().and_then(|c| nbt_number(c.get("total_mobs")));
+        for _ in 0..3 {
+            allocations_of_a_tick(&mut p, at);
+            allocations_of_a_tick(&mut p, with_defaults);
+        }
+        let first = kept(&p).expect("kept after a tick");
+        assert_eq!(first.each_ref().map(total), [Some(3.0), Some(5.0)]);
+        assert_eq!(allocations_of_a_tick(&mut p, at), allocations_of_a_tick(&mut p, with_defaults));
+        let next = kept(&p).expect("still kept");
+        assert!(first.iter().flatten().zip(next.iter().flatten()).all(|(a, b)| Arc::ptr_eq(a, b)), "copied again");
+        run(&mut p, "data modify block 4 -60 4 normal_config.total_mobs set value 4f");
+        allocations_of_a_tick(&mut p, at);
+        assert_eq!(kept(&p).expect("kept").each_ref().map(total), [Some(4.0), Some(5.0)], "changed settings");
+        let be = p.s.be_get_mut(at).expect("block entity");
+        for key in ["normal_config", "ominous_config"] {
+            nbtio::set(be, key, Nbt::String("minecraft:trial_chamber/breeze/normal".into()));
+        }
+        allocations_of_a_tick(&mut p, at);
+        assert_eq!(kept(&p), None, "settings named by their id");
+        let spawners_kept = |p: &Probe| p.s.mobs.spawners.blocks.inline_configs.len();
+        assert_eq!(spawners_kept(&p), 0, "nothing kept for the default settings");
+        run(&mut p, "data modify block 8 -60 8 normal_config set value {total_mobs:4f}");
+        p.tick();
+        assert_eq!(spawners_kept(&p), 1);
+        run(&mut p, "setblock 8 -60 8 minecraft:air");
+        p.tick();
+        assert_eq!(spawners_kept(&p), 0, "forgotten with its block");
+    }
+
+    /// Two guests in the Nether, the host in the overworld: the Nether ticks with the first guest
+    /// installed. The Bad Omen of the second one becomes its Trial Omen, and the first one is
+    /// still the installed player for the rest of the tick. Before: its seat was forgotten, what
+    /// followed took it for the host.
+    #[test]
+    fn a_guests_bad_omen_leaves_the_other_guest_installed() {
+        use super::super::tests_spawn_paths::add_guest;
+        use crate::dims::NETHER;
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("trial-guest-omen");
+        let at: P = [0, 200, 0];
+        let _links = [("First", [3.5, 200.0, 0.5]), ("Second", [0.5, 200.0, 3.5])]
+            .map(|(name, feet)| add_guest(&mut p.s, name, feet));
+        for guest in &mut p.s.lan.as_mut().expect("LAN open").guests {
+            guest.ctx.as_mut().expect("guest state").client_world = NETHER.to_owned();
+        }
+        let first = p.s.lan.as_ref().expect("LAN open").guests[0].uuid;
+        p.s.in_world(NETHER, |s| s.load_now(&[(-1, -1), (0, -1), (-1, 0), (0, 0)]));
+        crate::other_dimension_send_tests::run(
+            &mut p,
+            "execute in minecraft:the_nether run setblock 0 200 0 minecraft:trial_spawner",
+        );
+        p.s.as_player(Some(1), |s| s.add_effect(crate::effects::Inst::new("minecraft:bad_omen", 2000, 1)));
+        p.s.as_guest(0, |s| {
+            let config = || TrialSpawnSettings::read(empty_config());
+            let (normal_config, ominous_config) = (config(), config());
+            let ctx = TrialCtx { normal_config, ominous_config, target_cooldown: 36_000, range: 14, p: at };
+            let state = TrialState::WaitingForPlayers;
+            let mut tick = TrialTick { data: TrialData::default(), ominous: false, state, updated: false };
+            // A tick on which this position looks for players.
+            s.time = 2000 - pos_long(at) % 20;
+            s.trial_detect(&mut tick, &ctx);
+            assert!(tick.ominous, "the second guest's Bad Omen was not seen");
+            assert_eq!(tick.data.players.len(), 2, "both guests registered");
+            assert_eq!((s.installed_seat(), s.uuid), (Some(0), first), "the installed guest");
+        });
+        assert_eq!(p.s.installed_seat(), None, "the host is back");
+        let effects = |k: usize| {
+            let guest = p.s.lan.as_ref().expect("LAN open").guests[k].ctx.as_ref().expect("guest state");
+            guest.fx.list.iter().map(|e| (e.id.clone(), e.dur, e.amp)).collect::<Vec<_>>()
+        };
+        assert_eq!(effects(0), [], "effects of the first guest");
+        assert_eq!(effects(1), [("minecraft:trial_omen".to_owned(), 36_000, 0)], "effects of the second guest");
+        assert!(p.s.life.fx.list.is_empty(), "effects of the host");
+        p.s.lan_close();
     }
 }

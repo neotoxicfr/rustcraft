@@ -7,6 +7,11 @@ the merge. Add any new rule here, never only in a message or a memory.
 
 Scope (19/10): ALL new code, including a fidelity fix or an added feature,
 goes through this protocol before being delivered; there is no more code "to optimize later".
+A fidelity fix or a new feature changes a result on purpose: that change is judged against the
+official game and has its own test. "Identical" (A1, A2, screenshots of D3) then bears on
+everything the fix does not target, and on each optimization added to the fixed code, whose
+reference is the fixed code with its switches off, not the old wrong result. D1 still compares the
+cost with the old code.
 
 Switches (22/10): an environment variable, `RUSTCRAFT_OPT_*` included, is read only
 through `rc_data::env_str!` / `env_flag!` / `env_os!` (one read per site, `crates/rc-data/src/env_flags.rs`);

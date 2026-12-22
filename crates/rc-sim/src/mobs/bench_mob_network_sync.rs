@@ -152,6 +152,12 @@ fn bench_mob_network_sync_attribute_value() {
 
 /// One tracking pass over the whole crowd after each tick: the synced data refreshed by the
 /// tracking, or ahead of it in 1 to 32 runs, alternated inside each tick (µs per pass).
+///
+/// The pass timed is a second one: the tick's own pass has already sent every change, and a pass
+/// changes nothing of the mobs, so each variant starts from the same settled crowd (nothing left
+/// to send); only the tracking's tick counter moves from pass to pass, and the rotation of the
+/// variants spreads the ticks it sends a position on. It compares the paths of the refresh, not
+/// the cost of the changes a busy tick sends.
 fn tracking_pass_by_runs(case: &str, mobs: usize, area: Area, ticks: usize) {
     let (mut p, _dir) = warmed_crowd(case, mobs, area);
     let variants: Vec<(String, ForcedRefresh)> =

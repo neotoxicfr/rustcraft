@@ -393,7 +393,8 @@ During generation ("spawns" step of a new chunk), if `spawn_mobs`:
   world ceiling; its biome goes through the block zoom, and a chosen cell in a neighbour chunk
   that has not arrived yet is asked to the world generator, never replaced by the block's own
   cell) and the probability `minecraft:gameplay/creature_world_gen_spawn_probability` (0.1 by
-  default; an environment attribute, read on the stored cell of that block);
+  default; an environment attribute, read on the stored cell of that block; the game refuses
+  a biome file giving a value outside 0 to 0.9999999, here the default is used instead);
 - while `next_float() < probability` (dedicated generation random generator): draw of an entry;
   number = `count` draw; starting point (x, z) random in the chunk; for each
   individual, up to 4 attempts: y = height of the heightmap of the type's placement (in
@@ -472,7 +473,7 @@ chance c (25 at start), then chance = clamp(c + 25, 25, 75); if `next_int(100)` 
 spawn succeeds → chance = 25. Spawn: random player (none → "succeeded");
 `next_int(10) != 0` → failure; reference point = `meeting` POI (bell) within 48 of the player, otherwise
 the player; 10 position attempts ±48 at the placement height, valid ground placement;
-2×1×2 blocks without collision; biome outside `#minecraft:without_wandering_trader_spawns`; trader
+2×3×2 blocks (2 wide, 3 high) without collision; biome outside `#minecraft:without_wandering_trader_spawns`; trader
 (reason `event`) + 2 trader llama attempts within ±4, leashed to the trader; despawn
 delay 48000; wander target and home = reference point (radius 16).
 
@@ -610,8 +611,10 @@ copper golem, creaking, nautilus, zombie nautilus. Details of each: § 4.
 
 - **Memories**: typed slots (`walk_target`, `look_target`, `attack_target`,
   `path`, `nearest_visible_player`, `hurt_by`, `angry_at`, `home`, `job_site`…) with an
-  optional value and an optional **lifetime**; at each brain tick, each lifetime drops
-  by 1 and the memory is erased at 0. A "registered" but empty memory is distinct from an
+  optional value and an optional **lifetime**; at each brain tick, a memory whose lifetime is
+  already ≤ 0 is erased, otherwise its lifetime drops by 1 (a lifetime of 1 reaches 0 at the
+  first aging and the memory is erased at the second). A "registered" but empty memory is
+  distinct from an
   unregistered memory. Persisted in NBT for those that are
   serialisable.
 - **Sensors**: each has a period (20 ticks by default) and a random initial offset
@@ -684,12 +687,19 @@ of ±75°; otherwise after 10 stable ticks, the body catches up with the head ov
 **Navigation** (one per mob, depending on the medium: land, climbing, flying, aquatic,
 amphibious):
 - maximum path range = max(current `follow_range`, required length (16 by default));
-  maximum number of nodes visited = floor(range × 16) × multiplier (1 by default);
+  maximum number of nodes visited = floor(range × 16) × multiplier (1 by default); the node
+  count is fixed when the navigation is made (follow range BASE × 16) and computed again from
+  the range only when the species sets its required length (villager, allay, bee, llama, fox,
+  copper golem, baby happy ghast) or when the follow range attribute changes (at the end of the
+  mob's tick);
 - **create a path** to a set of positions with a reach r: refused below the
   world, or if the navigation cannot update (land: only on the ground, in
   a liquid or as a passenger). If the current path is not finished and already targets this target, it
-  is reused. Search region: cube ±(range + 8) around the position (± 16 and one block
-  higher for a target entity, except land which targets the entity's block with ±8);
+  is reused; "its target" is the one of the last search that found a path, recorded with its reach as
+  soon as it is found, even when the caller drops that path (reachability test of a target search):
+  the mob may then keep following the older path. Search region: cube ±(range + 8) around the
+  position (± 16 and one block higher for a target entity, except land which targets the entity's
+  block with ±8);
 - land: the target is first brought back to the **surface** (if air: we go down to the
   first non-air block +1, otherwise we go up; if solid: we go up to the first non-solid),
   except mobs allowed to target below the surface;
@@ -703,8 +713,10 @@ amphibious):
   air);
 - **stuck detection**: every 100 ticks, if the mob has travelled less than
   (v ≥ 1 ? v : v²) × 100 × 0.25 blocks (v = current speed), it is "stuck" and the path
-  is abandoned. Per node: maximum delay = distance to the node / v × 20; abandon if the time
-  spent on that node exceeds 3 times that delay;
+  is abandoned. Per node: maximum delay = distance to the node / v × 20, set on reaching for a new
+  node; abandon if the timer exceeds 3 times that delay. The timer adds up the ticks spent on nodes
+  already headed for the tick before and is NOT reset from one node to the next: only a new path or
+  the abandon clears it;
 - **cleanup** of the path at the start: nodes inside a cauldron raised by one block; mobs
   that "avoid the sun" (zombies, skeletons by day): if the mob is in shade, the path
   is truncated at the first node under open sky;
@@ -1067,7 +1079,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 - AI: raider base (1 banner, 3 raid, 4 village, 5 celebrate) + patrol base (4); 1 float; 2 ranged attack (×1.0, interval 60 ticks, radius 10); 2 wander avoiding water ×1.0; 3 look at player 8; 3 look around.
   Targeting: 1 retaliation (ignores raiders as a cause); 2 heal a raider (during a raid, non-witch raider, sight; cooldown 200 ticks); 3 player (1/10, sight) — disabled while the healing cooldown runs.
 - Particularities:
-  - Drinking (if not already drinking; draws in order): 15 % water breathing if eyes underwater and without the effect; otherwise 15 % fire resistance if on fire or last damage source of fire type, without the effect; otherwise 5 % instant health if HP < max; otherwise 50 % speed if target at > 11 blocks and without speed. Potion put in hand, duration = use duration of the item (32 ticks), speed −0.25 additive while drinking; at the end: effects applied, hand emptied, event "drink".
+  - Drinking (if not already drinking; draws in order): 15 % water breathing if eyes underwater and without the effect; otherwise 15 % fire resistance if on fire or last damage source of fire type, without the effect; otherwise 5 % instant health if HP < max; otherwise 50 % speed if target at > 11 blocks and without speed. Potion put in hand, duration = use duration of the item (32 ticks), speed −0.25 additive while drinking; at the end (the counter is tested before it is decremented: on the 33rd tick after the start): effects applied, hand emptied, event "drink".
   - Throwing (not while drinking): aim anticipating the target's movement (pos + velocity), Y = target eyes −1.1, +dist×0.2; power 0.75 (0.45 if ≤ 2 blocks); fixed inaccuracy 8. Choice: raider target → instant health if HP ≤ 4 otherwise regeneration, then forgets the target; otherwise slowness if dist ≥ 8 and without slowness; otherwise poison if target HP ≥ 8 and without poison; otherwise weakness if dist ≤ 3, without weakness, 25 %; otherwise instant damage.
   - Defence: 0 damage from its own potions; damage of the tag `witch_resistant_to` (magic, indirect_magic, sonic_boom, thorns) ×0.15.
   - "Witch" particles: 0.075 % per tick (entity event 15).
@@ -1097,7 +1109,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 - Spells:
   - Vex: extra condition rand(1..8) > number of vexes within ≤ 16; casting 100, interval 340; spawns 3 vexes at ±2 in X/Z, +1 in Y around it; owner = the evoker, bound origin = this point, limited life 20×(30..119) ticks; same team.
   - Fangs: casting 40, interval 100. Target within < 3 blocks: 5 fangs in a circle of radius 1.5 (step 0.4π) without delay + 8 fangs in a circle of radius 2.5 (offset by 2π/5) with delay 3. Otherwise: line of 16 fangs towards the target, spaced 1.25 apart, delay i ticks. Each fang placed on the first block with a solid top face going down from max(Y)+1 to min(Y)−1 (height adjusted to the top of the collision shape); otherwise no fang.
-  - Fang (`minecraft:evoker_fangs`): after its delay, at −8 ticks deals 6 indirect magic damage to living entities in its box enlarged by 0.2 (except owner and allies); lives 22 ticks; event 4 client-side.
+  - Fang (`minecraft:evoker_fangs`): after its delay, at −8 ticks deals 6 indirect magic damage to living entities in its box enlarged by 0.2 (except owner and allies, scoreboard teams included); lives 22 ticks; event 4 client-side.
   - Wololo: no target, mob_griefing; a BLUE sheep within ≤ 16 (vertical 4) at random; preparation 40, casting 60, interval 140 → sheep turns RED.
 - Particularities: considers as allies the vexes whose ownership root is itself or an ally. No raid bonus. Drops the totem of undying (loot table).
 
@@ -1156,7 +1168,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 #### `minecraft:breeze` (monster; trial chambers, trial spawner)
 - Attributes: HP 30; speed 0.63; damage 3; follow range 24. XP 10.
 - Tags: `deflects_projectiles`, `fall_damage_immune`, `no_anger_from_wind_charge`, `can_turn_in_boats`. Reflects (reverses) any projectile except wind charges ("deflect" sound). Invulnerable to damage coming from another breeze. Fluid jump threshold = eye height. Only attacks players and iron golems. Emits step events.
-- Brain: sensors `nearest_living_entities`, `hurt_by`, `nearest_players`, `breeze_attack_entity_sensor` (attackable non-creative/spectator players → `nearest_attackable`). Default activity FIGHT; update: FIGHT otherwise IDLE.
+- Brain: sensors `nearest_living_entities`, `hurt_by`, `nearest_players`, `breeze_attack_entity_sensor` (the nearest entity it sees among those it attacks — survival or adventure players, iron golems —, any other one in between ignored → `nearest_attackable`). Default activity FIGHT; update: FIGHT otherwise IDLE.
   Own memories: `breeze_shoot`, `breeze_shoot_charging`, `breeze_shoot_recovering`, `breeze_shoot_cooldown`, `breeze_jump_inhaling`, `breeze_jump_target`, `breeze_jump_cooldown`, `breeze_leaving_water`; plus `attack_target`, `walk_target`, `hurt_by`, `nearest_attackable`.
   - CORE: swim 0.8; look at the target (45..90).
   - IDLE: 0 attack `nearest_attackable`; 1 attack the author of `hurt_by` (if alive); 2 "slide towards the walk target" (timeout 20..40; SLIDING pose during; at the end, if attack target: `breeze_shoot` 60 ticks); 3 one of: nothing 20..100 (weight 1), wander ×0.6 (weight 2).
@@ -1171,7 +1183,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 
 Common horse goals: 0 float; 1 buck when an untamed one rides it (×1.2); 1 panic if not ridden by a mob (×1.2); 2 breeding ×1.0; 3 temptation ×1.25; 4 follow the parent ×1.0; 6 wander avoiding water ×0.7; 7 look at player 6; 8 look around; 9 rear up at random (if able).
 
-##### `minecraft:zombie_horse` (creature; natural spawn now)
+##### `minecraft:zombie_horse` (monster; natural spawn now)
 - Attributes: HP 25 fixed; jump 0.5 + 3×U(0;1/15); speed (9 + 3×U(0;1)) / 42.16 (≈ 0.213..0.285); rest horse base.
 - AI: 0 float; 3 temptation ×1.25 through the tag `zombie_horse_food` (red mushroom); + common goals (except those replaced).
 - Particularities: NATURAL spawn → a zombie (normal equipment, then iron spear in hand) rides it. Always despawnable (even tamed? the rule returns true, but any player interaction makes it persistent). No love/breeding (false), does not grow up. Food: red mushroom (healing/taming through the horse mechanism). Untamed + non-food item in hand → gets angry (rears). All equipment slots allowed (horse armour possible, tag `can_wear_horse_armor`). Sun protection = BODY slot (armour): burns in sunlight (tag) except with armour, which wears down. Leash possible only if tamed or not ridden by a mob. Charge (horse jump) ×1.4.
@@ -1254,7 +1266,7 @@ Spawn category: all `monster` except strider (`creature`).
   - explosive (TNT): like regular + floats + explosion power 3, no fire, fuse 120 ticks.
 - Special knockback (if it carries a block and the attacker is an entity): the direction is deflected according to the attacker's aim angle (×1.6 horizontal), the power is transferred horizontal↔vertical depending on whether the hit aims at the top or bottom of the cube (×0.5), then rotated according to the difference in feet height (×0.8); × √damage; × (1 − kb_res); horizontal ×0.4; vertical ×1.2 added to vy. Bounds ±128.
 - Immunity with a block: damage of the tag `sulfur_cube_with_block_immune_to` (arrow, fall, melee, mob projectile, explosion, freeze, cactus, trident, wind charge, spear, mace…) is cancelled but it still takes the knockback.
-- Explosive version (swallowed TNT): primed by fire damage or a flaming arrow (full fuse 120), by an explosion (short fuse = rand(max(1, 120/4)) + 120/8 = 15..44), by a redstone signal at its position, or by the player's flint and steel/fireball. Primed: invulnerable, fuse counts down, at 0 explodes (rule `tnt_explodes`; breaks blocks if mobGriefing) then disappears without splitting. Saved "fuse".
+- Explosive version (swallowed TNT): primed by fire damage or a flaming arrow (full fuse 120), by an explosion (short fuse = rand(max(1, 120/4)) + 120/8 = 15..44), by a redstone signal at its position, or by the player's flint and steel/fireball. Primed: invulnerable for good (the general `Invulnerable` flag, saved; a saved fuse alone protects nothing) but still thrown by a hit and reached by the spear, fuse counts down, at 0 explodes (rule `tnt_explodes`; breaks blocks if mobGriefing) then disappears without splitting. Saved "fuse".
 - Player: shears → spits out the block, pickup timer 100 ticks; empty bucket → sulfur cube bucket (keeps age/age lock and contents); baby + slime ball → speeds up growth.
 
 ##### Cubes in singleplayer (rc-sim, `mobs/cubes.rs`, F03)
@@ -1753,8 +1765,8 @@ Brain reminder: CORE activity always active; a single "main" activity chosen eve
   - IDLE: 0 transport items (if no timer, not panicking, not leashed); 1 look at player 6 occasionally (40..80); 2 one of (without walk target and timer active): wander ×1.0 (radius 2/2), nothing 30..60.
 - Transport:
   - Empty hand → looks for a non-empty copper chest (tag `copper_chests`); full hand → looks for an empty chest or trapped chest or one already containing the same item. Search within 32 horizontal / 8 vertical (by chunks), the nearest not visited and not unreachable.
-  - Queue if another golem interacts with the target within ≤ 3 blocks; interaction when its box touches the target's shape enlarged by 0.5 (1.0 if end of path); continues as long as ≤ 2. Interaction duration 60 ticks (chest opening at 1 tick, sound at 9).
-  - Take: up to 16 items from a stack; deposit: fills identical stacks (same components) then empty slots; stays in hand if full.
+  - Queue while a player or another golem has the target or its other half open, within ≤ 3 blocks; interaction when its box touches the target's shape enlarged by 0.5 (1.0 if end of path); continues as long as ≤ 2. Interaction duration 60 ticks (chest opening at 1 tick, sound at 9).
+  - Take: up to 16 items from a stack; deposit: slots in order, an identical stack (same components) with room takes what it can, the first empty slot takes the whole rest, even before a later identical stack; stays in hand if full.
   - Visited position memorised; when a valid target is found, visit memories cleared; if no target: timer 140 ticks.
 - Particularities:
   - Oxidation: states unaffected → exposed → weathered → oxidized; next stage at U[504000, 552000] game ticks; waxed (honeycomb, marker −2) no longer oxidises; axe: removes the wax, otherwise goes back one stage; lightning: goes back one stage (once per lightning bolt).
@@ -1837,11 +1849,10 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 
 ##### `minecraft:tropical_fish` (water_ambient)
 - Attributes: fish base.
-- AI: base + school (max 8); a "rare" fish (see below) does not form a school (is not a candidate).
+- AI: base + school (max 8). A "rare" fish (see below) only ends its spawn group: later, the search for a leader takes it like any other fish of the species, as leader or as follower.
 - Variants: packed integer = pattern (low 16 bits) | base colour << 16 | pattern colour << 24. Pattern = shape (small 0 / large 1) | index << 8. Small: kob 0, sunstreak 1, snooper 2, dasher 3, brinely 4, spotty 5. Large: flopper, stripey, glitter, blockfish, betty, clayfish (index 0..5). Default: white/white kob.
-- Spawn: if the group already has a variant → the same; otherwise 90 % one of the 22 "common" variants (fixed list, shared by the group), 10 % pattern + 2 colours drawn uniformly (solitary fish, no school).
+- Spawn: if the group already has a variant → the same; otherwise 90 % one of the 22 "common" variants (fixed list in the game code, one drawn uniformly, shared by the group), 10 % pattern + 2 colours drawn uniformly (solitary fish, no school). The list itself (pattern, base colour, pattern colour of each entry) is not reproduced here (no extracted data in the repository); Rustcraft's copy: `COMMON` in `crates/rc-sim/src/mobs/sealife/fish.rs`.
 - Spawn rule: water below and above, and (biome tag `allows_tropical_fish_spawns_at_any_height` OR surface rule).
-- 22 common (pattern, base, pattern colour): stripey orange/gray; flopper gray/gray; flopper gray/blue; clayfish white/gray; sunstreak blue/gray; kob orange/white; spotty pink/light_blue; blockfish purple/yellow; clayfish white/red; spotty white/yellow; glitter white/gray; clayfish white/orange; dasher cyan/pink; brinely lime/light_blue; betty red/white; snooper gray/red; blockfish red/white; flopper white/yellow; kob red/white; sunstreak gray/white; dasher cyan/yellow; flopper yellow/yellow.
 
 ##### `minecraft:pufferfish` (water_ambient)
 - Attributes: fish base.
@@ -1861,7 +1872,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Random movement: every tick, if idle for > 100 ticks ("no action" counter) → zero vector; otherwise with probability 1/50 (reduced), or if it was not in water, or without a vector: new vector = uniform angle, horizontal 0.2 (cos, sin), vertical -0.1 + rand×0.2.
 - Propulsion: tentacle phase advances by `tentacle_speed` per tick (speed = 0.2 / (1 + rand), redrawn with probability 1/10 at each 2π cycle, entity event 19 broadcast at each cycle); in the 1st half of the cycle, when phase/π > 0.75, the velocity is forced to the movement vector; in the 2nd half velocity ×0.9 per tick. Out of water: zero horizontal velocity, gravity (or levitation 0.05×(level+1)) × drag.
 - Flee: active if in water and the recent attacker is within < 10 blocks (distance² < 100). Vector = position - attacker; if the target cell is water or air: intensity 3, reduced by (dist-5)/5 beyond 5 blocks; if air, vertical component cancelled; movement vector = flee / 20.
-- Ink: on each damage taken from a mob (non-null attacker) → cloud of ink particles (server-side, particles broadcast) + sound.
+- Ink: on each damage taken while the squid remembers an attacker (the living entity of its last hit, kept 100 ticks) → cloud of ink particles (server-side, particles broadcast) + sound. The source of the damage itself is not looked at: hit by an entity, then hurt by the environment within that time, it inks twice.
 - Babies: 5 % chance of baby at spawn ("age" group 0.05). No breeding food (no player breeding; breeding only through the generic age system). Leashable.
 
 ##### `minecraft:glow_squid` (underground_water_creature)
@@ -1879,7 +1890,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Jump ("breach"): probability 1/interval(10, reduced) per tick; requires, in the movement direction, at steps 0, 1, 4, 5, 6, 7: water without a block of the tag `blocks_dolphin_jump`, and air at heights +1 and +2. Impulse: direction ×0.6 horizontal, +0.7 vertical. Continues as long as not on the ground and not (vertical speed² < 0.03 with almost zero pitch in water).
 - Feeding: fish (item tag `fishes`) on click → if baby: consumed, grows (standard acceleration); otherwise consumed and flag "has had a fish" (`GotFish`).
 - Guide to treasure: condition = has had a fish and air ≥ 100. At the start, searches for the nearest structure of the tag `dolphin_located` (radius 50 chunks, not only unexplored ones: false); if nothing → blocked. Advances in steps: random point towards the target (16 h, 1 v, cone π/8), otherwise (8, 4, π/2), redone if not water (8, 5, π/2); speed ×1.3; restarts when within < 12 blocks of the point or path finished. Ends if within < 4 blocks (horizontally, at its height) of the treasure, or air < 100; flag cleared if reached/blocked/no target. Entity event 38 at the start and randomly (1/80) for the particles.
-- Swim with player: nearest player within ≤ 10 blocks (no sight required) who is swimming and is not its target; continues as long as the player swims and within < 16 blocks; stops within < 2.5 blocks; gives "dolphin's grace" 100 ticks at the start then 1 chance in 6 per tick.
+- Swim with player: the nearest player of the world within ≤ 10 blocks (no sight required; invisibility and sneaking shorten the range as for any target), if that one is swimming and is not its target (a farther swimmer is not looked for); continues as long as the player swims and within < 16 blocks; stops within < 2.5 blocks; gives "dolphin's grace" 100 ticks at the start then 1 chance in 6 per tick.
 - Items: picks up items (main hand only, if empty). Go to item: living items on the ground, without pickup delay, in water, within ±8 blocks, speed ×1.2; on stop, if it was dropping an item → delay rand(0..99) ticks before starting again. Play: if it holds an item, drops it (thrown forward ~0.3 + small spread).
 - Babies: 10 % at spawn ("age" group 0.1), scale 0.65. Full air at spawn. No food breeding. Leashable.
 - NBT: `GotFish`, `Moistness`.
@@ -2059,7 +2070,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Golem sensor: every 200 ticks, if an iron golem is among nearby living entities → `golem_detected_recently` 599 ticks.
 
 ##### Bell, raid, hiding place
-- Bell rung (by anyone): all living entities within ≤ 32 blocks receive `heard_bell_time` (search ±48 at most every 60 ticks); raiders within ≤ 48: glowing 60 ticks (at the end of the bell animation).
+- Bell rung (by anyone): all living entities closer than 32 blocks to the bell's centre receive `heard_bell_time` (search ±48 at most every 60 ticks); raiders closer than 48: glowing 60 ticks (at the end of the bell animation). Both radii are exclusive (the distance to the block centre must be strictly below).
 - React to the bell (core 0): if `heard_bell_time` and no raid here → hide activity.
 - hide: hiding place = bed (home POI) within ≤ 2 blocks, otherwise a random bed within a radius of 32 (occupied or not), otherwise its `home`; clears path/look/partner/interaction, `hiding_place` = position, walks ×0.625 (close 2). Stays hidden 15 s (300 ticks counted only within < 3 blocks of the hiding place); gives up if 300 ticks since the bell; then clears bell + hiding place and goes back to the schedule.
 - Raid state (core 0, 1 chance in 20 per tick): raid here ⇒ if 1st wave spawned and not between two waves → default activity raid, otherwise pre_raid. Reset (pre_raid/raid 99, 1/20): no raid, raid stopped or lost → default idle + schedule.
@@ -2129,7 +2140,9 @@ endermite, phantom. The variants share the engine of their base species (`Kind::
     The zombie villager born this way is finalised (reason "conversion": no pickup, no equipment,
     no baby drawn, but follow bonus, hand and doors drawn), then receives the villager's data.
   - Zombie villager curing: advanced before the common tick; end → villager finalised as
-    "conversion", data carried over, nausea 200 ticks, event 1027.
+    "conversion", data carried over (offers and gossip of the moment), nausea 200 ticks, event
+    1027; the player who began it is credited (reputation, advancement) only if it stands in the
+    mob's world then.
   - Venomous spider: its finalisation does nothing (not even the mobs' common part).
   - Effect arrows (stray, bogged, parched): effect added to the arrow, full duration (no
     division: the projectile has no duration scale); colour (metadata 11) = effect colour,
@@ -2386,9 +2399,11 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   guardian only), 7 wander (80 / 400, movement + look, restarted by force by an injury or
   the end of the beam: neither idle delay nor interval draw as long as no position is
   found), 8 look at the player, 8 look at a guardian (12 blocks, 0.01), 9 look around; maximum
-  head pitch 180. Target: player beyond 3 blocks (sight, interval 10). Beam: −10 at
+  head pitch 180. Target: nearest player, squid (glow squid included) or axolotl beyond 3 blocks
+  (each candidate filtered before the choice; sight, interval 10). Beam: −10 at
   start (navigation stopped, look 90/90), target lost when out of sight, lock at 0 (index 17 =
-  network id of the target, event 21), at 80 (elder 60): indirect magic 1 (+2 hard,
+  network id of the target, event 21 unless silent; a target changed during the charge keeps the
+  count and that id), at 80 (elder 60): indirect magic 1 (+2 hard,
   +2 elder) then melee hit, target forgotten; stops if the target comes within ≤ 3 blocks (except elder).
   Control: "go to" operation never put back on wait, yaw smoothed 90, speed smoothed 0.125,
   undulation `sin((age+id)×0.5)×0.05` and `sin((age+id)×0.75)×0.05×(sin+cos)×0.25`, look smoothed
@@ -2396,9 +2411,9 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   if it is immobile and without a target. Out of water on the ground: jump (±0.4, +0.5, random yaw).
   Thorns: 2 damage to the living direct attacker if the guardian is immobile (except thorns and tag
   `avoids_guardian_thorns`), before any damage check.
-- **Elder guardian**: every 1,200 ticks (age + id), mining fatigue III 6,000 ticks to the
-  survival or adventure player within 50 blocks who lacks it, has a weaker one or whose ends
-  in ≤ 1,199 ticks, and game event 10 (value 1); residence set at its position (radius 16,
+- **Elder guardian**: every 1,200 ticks (age + id), mining fatigue III 6,000 ticks to each
+  survival or adventure player of its world within 50 blocks, its allies aside, who lacks it, has a
+  weaker one or whose ends in ≤ 1,199 ticks, and game event 10 to them (value 1, 0 if silent); residence set at its position (radius 16,
   NBT `home_pos` / `home_radius`).
 - **Spawn**: "in water" placement (water at the position, non-conductor block above), without
   rejecting the liquid at the obstruction check; drowned: water below, dark (brightness draw) and water at the
@@ -2415,9 +2430,12 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   without swimming; otherwise, in water, swim sound, volume `min(1, √(x²×0.2 + y² + z²×0.2) × 0.35)`,
   pitch `1 + (r − r) × 0.4` (entity's random generator); otherwise the step stays due. Sounds: drowned
   `drowned.swim`, turtle `turtle.swim` (× 1.5), skeleton horse (`step_water` 0.3 on the ground, otherwise
-  `swim` ≤ 0.1), monsters `hostile.swim`, others `generic.swim`. Entering the water (not on the first
+  `swim` ≤ 0.1), monsters `hostile.swim`, others `generic.swim`. "Monsters" = the monster category
+  without cubes, phantom, ghast, shulker, dragon, zombie horse, camel husk and zombie nautilus (hoglin
+  included). Entering the water (not on the first
   tick): volume × 0.2 of the movement before the current, `< 0.25` splash of the species
-  (`hostile.splash` or `generic.splash`), otherwise `generic.splash`; then particle draws
+  (`axolotl.splash`, `dolphin.splash`, monsters `hostile.splash`, others `generic.splash`), otherwise
+  `generic.splash`; then particle draws
   (not sent): `n` = integers `i < 1 + width × 20`, 3 draws per bubble then 2 per droplet.
 - **Remaining differences**: zombie nautilus (F09) not created; axolotl, squid (targets) not simulated;
   item pickup by monsters not simulated (spears refused, shell never replaced: no
@@ -2598,8 +2616,8 @@ Code: `rc-sim/src/mobs/sealife/` (renamed from `aquatic/` on merging with F08; s
   "bucket" finalisation, name, size or patterns of the item, bucket data, "from bucket" flag),
   ambient sound; empty bucket returned outside creative. Differences: bucket sound sent to the player (the official
   client plays it by prediction), destruction without loot (common engine).
-- **Remaining differences**: enlarged box of the pufferfish without position readjustment; splash sounds on entering the water
-  (common engine); treasure: walks to the structure without checking the map of already known
+- **Remaining differences**: enlarged box of the pufferfish without position readjustment;
+  treasure: walks to the structure without checking the map of already known
   structures; boat following (boats not simulated); guardian flight (guardians not simulated);
   entity list order approximated by mob order; return zone with no effect on
   random positions (restriction not applied by the common engine).
@@ -2732,7 +2750,10 @@ aerial and land random positions: `rpos.rs`).
   snow, shelter, berries, items, perch, village wander at night, melee without gesture with
   audible bite…); defence of trusted beings (growl, waking); meal of the item in the mouth after
   600 ticks (sound and particles drawn on its random generator), pickup (one piece, the old item spat out,
-  delay 40), item dropped on death; night cry at volume 2 with no player within 16 blocks.
+  delay 40), item dropped on death; night cry at volume 2 with no player within 16 blocks. Its nap
+  and its perch look at every player of its world (trust, crouching, mode, sleep of each). A baby
+  trusts the player who fed its first parent, then the one who fed the other if it is someone else,
+  each only while in the game.
 - **Panda**: genes drawn out of 16 (world random generator), recessive brown and weak, attributes (weak 10 HP,
   lazy 0.07), heredity (one gene from each parent, 1 in 32 mutation); babies at 20 %; the game's
   goals (panic stopped when sitting, breeding requiring bamboo at 8 blocks over 3 layers otherwise

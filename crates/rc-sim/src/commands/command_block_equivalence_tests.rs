@@ -29,7 +29,7 @@ const BLOCKS: &[(i32, i32, &str, &str)] = &[
     (13, 10, "repeating_command_block[facing=east]", "{auto:1b,Command:'execute if score #rep cb matches 20.. run setblock ~1 ~ ~ minecraft:stone'}"),
     (14, 10, "chain_command_block[facing=east]", "{auto:1b,Command:'scoreboard players add #replaced cb 1'}"),
     // Impulse block powered once by a redstone block placed next to it.
-    (3, 12, "command_block", "{TrackOutput:1b,Command:'scoreboard players set #impulse cb 7'}"),
+    (3, 12, "command_block", "{TrackOutput:1b,Command:'scoreboard players add #impulse cb 1'}"),
 ];
 
 fn place_blocks(p: &mut Probe) {
@@ -65,6 +65,7 @@ fn trace(paths: CommandPaths) -> Vec<String> {
                 }
             }
             log.push(format!("{:?}", p.s.cmd.scores.to_nbt()));
+            log.push(format!("impulse runs {:?}", p.s.cmd.scores.get("#impulse", "cb")));
             FROZEN_NOW.with(|f| f.set(None));
             crate::tests_g3f13::finish(p, dir);
             log
@@ -87,10 +88,11 @@ fn command_blocks_run_the_same_on_every_path() {
     let stamps: std::collections::BTreeSet<&str> =
         text.match_indices("String(\"[").map(|(i, _)| &text[i + 8..(i + 19).min(text.len())]).collect();
     assert!(stamps.len() >= 190, "{} distinct output stamps: {stamps:?}", stamps.len());
-    let last = reference.last().expect("scores");
+    let [scores, impulse] = &reference[reference.len() - 2..] else { panic!("scores missing") };
     for holder in ["#rep", "#chain", "#nolast", "#impulse", "#replaced"] {
-        assert!(last.contains(holder), "{holder} never counted: {last}");
+        assert!(scores.contains(holder), "{holder} never counted: {scores}");
     }
+    assert_eq!(impulse, "impulse runs Some(1)", "the impulse block runs once");
     let cases = [
         ("command block borrow", {
             let mut p = CommandPaths::OLD;

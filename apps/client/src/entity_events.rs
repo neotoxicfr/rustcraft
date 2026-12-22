@@ -712,7 +712,8 @@ impl crate::App {
         (bytes.and_then(read_fireworks).unwrap_or_default(), vel)
     }
 
-    /// Sound that follows an entity (replaces any sound of the same kind on it).
+    /// Sound that follows an entity. A second event for the same entity starts a second voice
+    /// while the first one plays, like the game (nothing is replaced).
     fn ev_follow(&mut self, id: i32, kind: Follow) {
         let Some(e) = self.entities.map.get(&id) else { return };
         if e.meta_bool(4) {
@@ -759,12 +760,10 @@ impl crate::App {
     /// totem animation.
     pub(crate) fn entity_events_tick(&mut self) {
         self.ev.totem.tick();
-        let mut smoke = Vec::new();
+        // `entities` and `particles` are separate fields: spawn while walking, no temporary list.
+        let options = POptions::default();
         for e in self.entities.map.values().filter(|e| e.fuse > 0 && e.kind == "tnt_minecart") {
-            smoke.push([e.pos[0], e.pos[1] + 0.5, e.pos[2]]);
-        }
-        for p in smoke {
-            self.ev_spawn(PKind::Smoke, &POptions::default(), p, [0.0; 3]);
+            self.particles.spawn(PKind::Smoke, &options, [e.pos[0], e.pos[1] + 0.5, e.pos[2]], [0.0; 3]);
         }
         if self.ev.kinetic.len() > 64 {
             let ents = &self.entities;

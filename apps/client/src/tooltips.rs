@@ -41,9 +41,19 @@ pub(crate) fn world_inputs_revision() -> u64 {
 struct Known {
     order: Vec<i32>,
     curses: Vec<i32>,
+    /// The enchantment tags were received: the `curse` tag is then the only judge, even empty.
+    received: bool,
 }
 
-static KNOWN: RwLock<Known> = RwLock::new(Known { order: Vec::new(), curses: Vec::new() });
+impl Known {
+    /// Curse: member of the `curse` tag once the tags are known, otherwise (before they arrive)
+    /// an enchantment named `*_curse`.
+    fn is_curse(&self, id: i32, path: &str) -> bool {
+        if self.received { self.curses.contains(&id) } else { path.ends_with("_curse") }
+    }
+}
+
+static KNOWN: RwLock<Known> = RwLock::new(Known { order: Vec::new(), curses: Vec::new(), received: false });
 
 /// Tags of the `minecraft:enchantment` registry (`tooltip_order`, `curse`).
 pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
@@ -54,6 +64,7 @@ pub fn set_tags(tags: &rc_proto_v777::play::Tags) {
     let mut g = KNOWN.write().unwrap_or_else(|p| p.into_inner());
     g.order = find("tooltip_order").unwrap_or_default();
     g.curses = find("curse").unwrap_or_default();
+    g.received = true;
     world_inputs_changed();
 }
 
@@ -220,15 +231,12 @@ fn pairs(b: &[u8]) -> Vec<(i32, i32)> {
     (0..n).map_while(|_| Some((read_varint(&mut r).ok()?, read_varint(&mut r).ok()?))).collect()
 }
 
-/// Full name of an enchantment: description, red for a curse (`curse` tag,
-/// otherwise `_curse` suffix), otherwise grey; level in Roman numerals except a single level.
+/// Full name of an enchantment: description, red for a curse (`curse` tag, or `_curse` suffix
+/// until the tags are received), otherwise grey; level in Roman numerals except a single level.
 pub(crate) fn enchantment_line(id: i32, level: i32, names: &[String], single: &[&str]) -> Option<Component> {
     let e = names.get(usize::try_from(id).ok()?)?;
     let path = e.strip_prefix("minecraft:").unwrap_or(e);
-    let curse = {
-        let g = KNOWN.read().unwrap_or_else(|p| p.into_inner());
-        if g.curses.is_empty() { path.ends_with("_curse") } else { g.curses.contains(&id) }
-    };
+    let curse = KNOWN.read().unwrap_or_else(|p| p.into_inner()).is_curse(id, path);
     let mut line = Component::text("");
     line.style.color = Some(if curse { 0xff_5555 } else { 0xaa_aaaa });
     line.extra.push(Component::translate(format!("enchantment.{}", e.replace(':', ".")), vec![]));
@@ -510,6 +518,13 @@ fn attributes(view: &StackRef<'_>, hidden: &[u16], out: &mut Vec<Component>) {
     }
 }
 
+/// The item has `component` by default and the stack does not remove it (the stack's own value
+/// is read separately). Without item information, the item is assumed to have it.
+fn default_component(view: &StackRef<'_>, component: DataComponent) -> bool {
+    let Some(id) = view.ids.id(component) else { return true };
+    !view.stack.removed.contains(&id) && view.info.is_none_or(|i| i.components.contains(&id))
+}
+
 /// Lines of the tooltip after the name (excluded), in the game's order.
 pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced: bool, out: &mut Vec<Component>) {
     use crate::tooltips_items as ti;
@@ -591,6 +606,7 @@ pub fn details(view: &StackRef<'_>, names: &[String], single: &[&str], advanced:
         ti::jukebox_playable(b, out);
     } else if let Some(s) = song
         && shows(DataComponent::JukeboxPlayable)
+        && default_component(view, DataComponent::JukeboxPlayable)
     {
         ti::disc_song(s, out);
     }
@@ -796,6 +812,41 @@ mod tests {
         let mut out = Vec::new();
         op_warning(&v, false, &mut out);
         assert!(out.is_empty(), "non-operator player");
+    }
+
+    /// Curses follow the `curse` tag once the tags are received, empty included; the `_curse`
+    /// suffix is only the answer before they arrive.
+    #[test]
+    fn curse_tag_decides_once_received() {
+        let mut known = Known::default();
+        assert!(known.is_curse(1, "vanishing_curse"), "tags not received: suffix");
+        assert!(!known.is_curse(1, "sharpness"));
+        known.received = true;
+        assert!(!known.is_curse(1, "vanishing_curse"), "empty tag received: no curse");
+        known.curses = vec![2];
+        assert!(known.is_curse(2, "sharpness") && !known.is_curse(1, "vanishing_curse"));
+    }
+
+    /// A music disc shows its song; not when the stack removes `jukebox_playable`.
+    #[test]
+    fn disc_description_follows_the_jukebox_component() {
+        use rc_proto_v777::item::ItemStack;
+        let data = rc_testdata::version_data().expect("version data missing (extraction)");
+        let ids = crate::stack::ComponentIds::new(&data);
+        let item = data
+            .registry("minecraft:item")
+            .and_then(|r| r.entries.iter().position(|e| e == "minecraft:music_disc_13"))
+            .expect("music_disc_13");
+        let jukebox = ids.of("minecraft:jukebox_playable").expect("jukebox_playable");
+        let lines = |removed: Vec<u16>| {
+            let stack = ItemStack { item: item as i32, count: 1, added: Vec::new(), removed };
+            let v = StackRef { stack: &stack, info: data.items.get(item), ids: &ids, data: &data, hold: crate::stack::Hold::NONE };
+            let mut out = Vec::new();
+            details(&v, &[], &[], false, &mut out);
+            out.len()
+        };
+        assert_eq!(lines(Vec::new()), 1, "default component: the song");
+        assert_eq!(lines(vec![jukebox]), 0, "component removed by the stack: nothing");
     }
 
     #[test]

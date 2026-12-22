@@ -41,11 +41,12 @@ impl Mob {
     /// It stays bound to them while that matters: a neutral mob's anger at them lasts its time,
     /// as in the game, where it names that player wherever they are (back within it, they are
     /// attacked again); a running target objective stops at its next test instead of going on
-    /// with the player installed. Then it forgets them.
+    /// with the player installed, and so does the charge of a nautilus. Then it forgets them.
     pub(crate) fn bound_player_absent(&mut self, now: i64) {
         self.stop_chasing_the_player();
         let angry_at_them = self.anger_target == Some(Ent::Player) && self.anger_end > 0 && self.anger_end > now;
-        if !angry_at_them && !self.targets.running(|_| true) {
+        let in_nautilus_brain = self.sea.brain.as_ref().is_some_and(|b| b.may_name_a_player());
+        if !angry_at_them && !in_nautilus_brain && !self.targets.running(|_| true) {
             self.bound_player_id = None;
             if self.anger_target == Some(Ent::Player) {
                 self.anger_target = None;
@@ -57,6 +58,8 @@ impl Mob {
     fn stop_chasing_the_player(&mut self) {
         if self.target == Some(Ent::Player) {
             self.target = None;
+            // An enderman loses its speed, its open mouth and its stare with its target.
+            Server::enderman_target_changed(self, Some(Ent::Player));
         }
         if matches!(self.last_hurt_by_mob, Some((Ent::Player, _))) {
             self.last_hurt_by_mob = None;
@@ -233,5 +236,29 @@ impl Server {
         test: impl FnMut(&mut Server, &mut Mob) -> bool,
     ) -> bool {
         self.pick_player(m, |p| super::mth::dist2(p, from), test)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mobs::species::Kind;
+
+    /// An enderman chasing a player who leaves its world calms down like one whose target died: no
+    /// more speed bonus, mouth closed, no longer stared at. Before: it kept all three until it took
+    /// and lost another target.
+    #[test]
+    fn an_enderman_calms_down_when_its_player_leaves() {
+        let (mut p, _dir) = crate::tests_g3f13::open("enderman-player-gone");
+        let mut m = p.s.new_mob(Kind::Enderman, [8.5, -60.0, 8.5], 0.0);
+        let calm_speed = m.attrs.speed.value();
+        m.bind_to_player(7);
+        m.target = Some(Ent::Player);
+        Server::enderman_target_changed(&mut m, None);
+        m.stared_at = true;
+        assert!(m.creepy && m.attrs.speed.value() > calm_speed, "chasing");
+        m.bound_player_absent(p.s.time);
+        assert_eq!((m.target, m.creepy, m.stared_at), (None, false, false));
+        assert_eq!(m.attrs.speed.value(), calm_speed, "speed bonus kept");
     }
 }

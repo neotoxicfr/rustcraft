@@ -5,7 +5,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_proto_v777::entity::{AddEntity, Delta, Move, PositionPath, PositionSync};
 
-use super::mob::Mob;
+use super::mob::{Mob, Passenger};
 use super::mth::pack_degrees;
 use crate::lan::Audience;
 use crate::server::Server;
@@ -251,7 +251,8 @@ impl RefreshAheadRule {
     pub(super) fn runs(&self, mobs: usize) -> Option<usize> {
         let mobs_per_thread = self.mobs_per_thread.max(1);
         let runs = (mobs / mobs_per_thread).clamp(1, self.threads.max(1));
-        let large_crowd = mobs >= 2 * mobs_per_thread;
+        // Divided, not doubled: twice a huge asked count would not fit in the integer.
+        let large_crowd = mobs / mobs_per_thread >= 2;
         if runs == 1 && large_crowd && !self.large_crowd_alone {
             return None;
         }
@@ -343,12 +344,16 @@ impl Server {
     fn pair_or_unpair(&self, m: &mut Mob, to: Audience, pair: bool) {
         self.to_audience(to, || {
             if !pair {
+                super::wither::boss::bar_hidden(self, m); // F16: boss bar
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![m.id])));
-            } else if m.track.paired() {
+                return;
+            }
+            if m.track.paired() {
                 self.pair_one_more(m);
             } else {
                 self.pair(m);
             }
+            super::wither::boss::bar_shown(self, m); // F16: boss bar
         });
     }
 
@@ -359,31 +364,31 @@ impl Server {
     }
 
     /// `base` range (chunks) raised by direct and indirect passengers (mobs, minecarts).
-    pub(crate) fn tracking_with_passengers(&self, base: i32, passengers: &[super::mob::Passenger]) -> i32 {
-        use super::mob::Passenger;
+    pub(crate) fn tracking_with_passengers(&self, base: i32, passengers: &[Passenger]) -> i32 {
         let mut range = base;
-        // Common case: no passenger, nothing to walk (nor allocation).
-        if passengers.is_empty() {
-            return range;
-        }
-        let mut stack: Vec<Passenger> = passengers.to_vec();
-        let mut guard = 0;
-        while let Some(p) = stack.pop() {
-            guard += 1;
-            if guard > 64 {
-                break;
+        self.raise_to_riders_range(passengers, &mut range, &mut 64);
+        range
+    }
+
+    /// Raises `range` to the tracking range of the riders of `passengers` and of theirs, from the
+    /// last of each list, `left` riders at most (lists that loop). Read where they lie: asked for
+    /// every mount on every tick.
+    fn raise_to_riders_range(&self, passengers: &[Passenger], range: &mut i32, left: &mut u32) {
+        for rider in passengers.iter().rev() {
+            if *left == 0 {
+                return;
             }
-            match p {
-                Passenger::Player(_) => range = range.max(PLAYER_TRACKING),
+            *left -= 1;
+            match *rider {
+                Passenger::Player(_) => *range = (*range).max(PLAYER_TRACKING),
                 Passenger::Mob(id) => {
                     if let Some(o) = self.mob_ref(id) {
-                        range = range.max(o.kind.info().tracking);
-                        stack.extend(o.mount.passengers.iter().copied());
+                        *range = (*range).max(o.kind.info().tracking);
+                        self.raise_to_riders_range(&o.mount.passengers, range, left);
                     }
                 }
             }
         }
-        range
     }
 
     /// First pairing: add, non-default data, equipment; the shared tracking state starts from
@@ -468,6 +473,7 @@ impl Server {
     pub(crate) fn unpair(&self, m: &mut Mob) {
         if m.track.paired() {
             self.to_audience(Audience::observers_of(&m.track), || {
+                super::wither::boss::bar_hidden(self, m); // F16: boss bar
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![m.id])));
             });
             m.track.forget_observers();
@@ -517,7 +523,6 @@ impl Server {
     /// of the tracking already did this tick (`refreshed_ahead`).
     fn send_changes_refreshing_unless(&self, m: &mut Mob, refreshed_ahead: bool) {
         self.update_mob_observers(m);
-        super::wither::boss::bar_track(self, m); // F16: boss bar
         if !refreshed_ahead {
             m.sync_data();
         }

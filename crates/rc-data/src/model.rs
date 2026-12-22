@@ -469,7 +469,9 @@ pub fn name_index_on() -> bool {
 /// Name → position index of a list (FIRST occurrence, like `iter().position`), built on
 /// first use and shared between threads. The table keeps only positions: each answer is
 /// checked against the list itself. A list whose length changed since construction
-/// (registry pushed afterwards in a test) goes back to the linear search.
+/// (registry pushed afterwards in a test) goes back to the linear search; a name replaced in
+/// place after the first lookup is not seen (the lists are fixed once loaded, only tests
+/// lengthen them).
 ///
 /// Neutral for equality (two equal data stay equal, index built or not); a clone restarts
 /// empty (rebuilt at its first use).
@@ -545,7 +547,8 @@ pub struct Registry {
     shared: SharedEntries,
 }
 
-/// Shared copy of the entries, made once on first request (neutral for equality).
+/// Shared copy of the entries, made once on first request (neutral for equality): entries changed
+/// afterwards are not seen (a registry is fixed once loaded).
 #[derive(Default)]
 struct SharedEntries(OnceLock<Arc<[Box<str>]>>);
 

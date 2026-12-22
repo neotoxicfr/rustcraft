@@ -14,13 +14,16 @@ use rc_proto_v777::commands::{ArgType, Kind};
 use crate::server::Server;
 
 impl Server {
-    /// Answer to a request (at most one per tick, the most recent).
+    /// Answer to a request (at most one per tick, the most recent). The packet counts the text in
+    /// UTF-16 units, our own reading in characters.
     pub(crate) fn answer_suggestions(&mut self, tx: i32, text: &str) {
         let op = self.cmd.op;
-        if op < 2 && text.chars().count() > 256 {
+        if op < 2 && text.encode_utf16().count() > 256 {
             return;
         }
         let sugg = self.compute_suggestions(text, op);
+        let units = |chars: usize| text.chars().take(chars).map(char::len_utf16).sum::<usize>() as i32;
+        let (start, end) = (units(sugg.start), units(sugg.end));
         let list = sugg
             .list
             .iter()
@@ -35,8 +38,8 @@ impl Server {
             .collect();
         let _ = self.send(Event::CommandSuggestions(rc_proto_v777::commands::ServerSuggestions {
             id: tx,
-            start: sugg.start as i32,
-            length: (sugg.end - sugg.start) as i32,
+            start,
+            length: end - start,
             list,
         }));
     }
@@ -201,5 +204,34 @@ impl Server {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The packet counts the text in UTF-16 units (a character outside the basic plane is two), in
+    /// the answered range as in the 256 units a player without command rights may send.
+    #[test]
+    fn answers_count_utf16_units() {
+        let (mut p, dir) = crate::tests_g3f13::open("suggest-utf16");
+        let answer = |p: &mut crate::blocks::probe::Probe, op: u8, text: &str| {
+            p.s.cmd.op = op;
+            let _ = p.take_events();
+            p.s.answer_suggestions(7, text);
+            p.take_events().into_iter().find_map(|e| match e {
+                Event::CommandSuggestions(s) => Some(s),
+                _ => None,
+            })
+        };
+        for before in ["/execute run ", "/execute if entity @e[nbt={CustomName:\"\u{1F600}\"}] run "] {
+            let s = answer(&mut p, 4, &format!("{before}ti")).expect("answer");
+            assert!(s.list.iter().any(|(t, _)| t == "time"), "{before}: {:?}", s.list);
+            assert_eq!((s.start, s.length), (before.encode_utf16().count() as i32, 2), "{before}");
+        }
+        assert!(answer(&mut p, 0, &"\u{1F600}".repeat(128)).is_some(), "256 units are answered");
+        assert!(answer(&mut p, 0, &"\u{1F600}".repeat(129)).is_none(), "258 units are ignored");
+        crate::tests_g3f13::finish(p, dir);
     }
 }

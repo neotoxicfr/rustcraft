@@ -7,10 +7,11 @@ use rc_text::Component;
 
 use super::cmds_basic::{Touched, Track};
 use super::cmds_s9b::Slot;
-use super::ents::{E, Effect};
+use super::ents::E;
 use super::src::{Fail, Src};
 use super::text::{jf, lit};
 use super::{Parsed, R, Seg, args};
+use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
 use crate::mobs::species::Kind;
 use crate::server::Server;
@@ -125,6 +126,7 @@ impl Server {
             if kind.info().not_in_peaceful && self.level.difficulty_id() == 0 {
                 return Err(Fail(tr!("commands.summon.failed.peaceful")));
             }
+            self.summon_uuids_free(nbt.as_ref())?;
             let mut riders = Vec::new();
             let mut m = self.summoned_mob(kind, ty, pos, nbt.as_ref(), &mut riders);
             if finalize {
@@ -145,6 +147,7 @@ impl Server {
         if ty == "minecraft:player" {
             return Err(Fail(tr!("commands.summon.failed")));
         }
+        self.summon_uuids_free(nbt.as_ref())?;
         // A real lightning bolt, struck like a thunderstorm's (no one caused it); it reads nothing
         // from the compound and is never saved.
         if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
@@ -225,6 +228,20 @@ impl Server {
         self.deco_register(id, &n);
         self.drop_interpolation_start(id);
         Ok(E::Other(id))
+    }
+
+    /// The game adds a summoned entity only when neither it nor any passenger of its compound
+    /// carries the UUID of an entity already in the world (`commands.summon.failed.uuid`); before
+    /// that check, a second entity kept the same UUID under another network identifier.
+    fn summon_uuids_free(&self, nbt: Option<&Nbt>) -> Result<(), Fail> {
+        fn taken(sv: &Server, n: &Nbt) -> bool {
+            crate::nbtio::uuid(n.get("UUID")).is_some_and(|u| sv.ent_by_uuid(u).is_some())
+                || matches!(n.get("Passengers"), Some(Nbt::List(l)) if l.iter().any(|p| taken(sv, p)))
+        }
+        match nbt {
+            Some(n) if taken(self, n) => Err(Fail(tr!("commands.summon.failed.uuid"))),
+            _ => Ok(()),
+        }
     }
 
     /// A mob read from a `/summon` compound, at `pos`. Its passengers that are mobs are read the same
@@ -327,29 +344,17 @@ impl Server {
         }
     }
 
-    fn effect_net_id(&self, id: &str) -> i32 {
-        self.data.mob_effects().and_then(|r| r.id(id)).map_or(0, |i| i as i32)
-    }
-
-    /// Adding an effect: player through the real effects (S7, `effects.rs`); other living
-    /// entities: kept and sent (not simulated).
-    fn give_effect(&mut self, e: E, ef: Effect) -> bool {
+    /// Adding an effect: the player's (S7, `effects.rs`), a simulated mob's (F01 + S7,
+    /// `mobs/effects.rs`); another living entity (armor stand, mannequin) keeps its effects in its
+    /// compound, where its damage, its breath and its save read them and its tick counts them down.
+    fn give_effect(&mut self, e: E, inst: Inst) -> bool {
         if let E::OtherPlayer(_) = e {
-            return self.on_player(e, |sv| sv.give_effect(E::Player, ef)).unwrap_or(false);
+            return self.on_player(e, |sv| sv.give_effect(E::Player, inst)).unwrap_or(false);
         }
         if e == E::Player {
-            let mut inst = crate::effects::Inst::new(&ef.id, ef.duration, ef.amplifier);
-            inst.ambient = ef.ambient;
-            inst.visible = ef.particles;
-            inst.icon = ef.icon;
             return self.add_effect(inst);
         }
-        // Simulated mobs: real effects (F01 + S7, `mobs/effects.rs`).
         if let E::Mob(i) = e {
-            let mut inst = crate::effects::Inst::new(&ef.id, ef.duration, ef.amplifier);
-            inst.ambient = ef.ambient;
-            inst.visible = ef.particles;
-            inst.icon = ef.icon;
             let Some(k) = self.mob_index(i) else { return false };
             let Some(mut m) = self.mobs.list.take(k) else { return false };
             let r = self.add_mob_effect(&mut m, inst);
@@ -357,37 +362,16 @@ impl Server {
             return r;
         }
         let id = self.ent_id(e);
-        let list = self.cmd.mob_effects.entry(id).or_default();
-        let changed = match list.iter_mut().find(|x| x.id == ef.id) {
-            Some(old) => {
-                let longer = ef.duration == -1 || (old.duration != -1 && ef.duration > old.duration);
-                if ef.amplifier > old.amplifier
-                    || (ef.amplifier == old.amplifier && longer)
-                    || ef.ambient != old.ambient
-                {
-                    *old = ef.clone();
-                    true
-                } else {
-                    false
-                }
-            }
-            None => {
-                list.push(ef.clone());
-                true
-            }
-        };
-        if changed {
-            let flags = i8::from(ef.ambient) | if ef.particles { 2 } else { 0 } | if ef.icon { 4 } else { 0 };
-            let effect = self.effect_net_id(&ef.id);
-            let _ = self.send(Event::Entity(EntityEvent::Effect {
-                id,
-                effect,
-                amplifier: ef.amplifier,
-                duration: ef.duration,
-                flags,
-            }));
+        let Some(n) = self.other_mut(id) else { return false };
+        let mut effects = crate::effects::saved(n);
+        let shown = crate::mobs::effects::add(&mut effects, inst);
+        // Saved even when nothing shows: a longer, weaker one waits behind the current one.
+        crate::effects::save(&effects, n);
+        let Some(shown) = shown else { return false };
+        if let Some(event) = self.effect_event(id, &shown, false) {
+            let _ = self.send(event);
         }
-        changed
+        true
     }
 
     fn take_effect(&mut self, e: E, which: Option<&str>) -> bool {
@@ -411,14 +395,21 @@ impl Server {
             return r;
         }
         let id = self.ent_id(e);
-        let list = self.cmd.mob_effects.entry(id).or_default();
-        let gone: Vec<String> = list.iter().filter(|x| which.is_none_or(|w| x.id == w)).map(|x| x.id.clone()).collect();
-        list.retain(|x| which.is_some_and(|w| x.id != w));
-        for g in &gone {
-            let effect = self.effect_net_id(g);
-            let _ = self.send(Event::Entity(EntityEvent::RemoveEffect { id, effect }));
+        let effects = self.other(id).map(crate::effects::saved).unwrap_or_default();
+        let (gone, kept): (Vec<Inst>, Vec<Inst>) =
+            effects.into_iter().partition(|x| which.is_none_or(|w| x.id == w));
+        if gone.is_empty() {
+            return false;
         }
-        !gone.is_empty()
+        if let Some(n) = self.other_mut(id) {
+            crate::effects::save(&kept, n);
+        }
+        for g in &gone {
+            if let Some(event) = self.effect_removal_event(id, &g.id) {
+                let _ = self.send(event);
+            }
+        }
+        true
     }
 
     fn cmd_effect(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {
@@ -490,8 +481,8 @@ impl Server {
                     continue;
                 }
                 // The game ties the icon to the particles: hidden particles hide the icon too.
-                let ef = Effect { id: id.clone(), amplifier, duration, ambient: false, particles: !hide, icon: !hide };
-                let r = self.give_effect(e, ef);
+                let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(&id, duration, amplifier) };
+                let r = self.give_effect(e, inst);
                 t.track(self.touched(e), i32::from(r));
             }
             let d = duration / 20;
@@ -1076,6 +1067,13 @@ impl Server {
         let ids: Vec<String> = self.function_ids(&name)?.as_slice().to_vec();
         let file = format!("debug-trace-{}.txt", file_stamp());
         let dir = self.game_dir().join("debug");
+        // The game opens the trace file before it queues any function: when that fails, it says
+        // so, runs nothing, then still answers with zero functions (not a failure).
+        let Ok(mut out) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::File::create(dir.join(&file))) else {
+            self.fail(s, tr!("commands.debug.function.traceFailed"));
+            self.ok(s, tr!("commands.debug.function.success.multiple", 0, 0, file));
+            return Ok(0);
+        };
         TRACE.with(|t| *t.borrow_mut() = Some(Tracer { out: String::new(), last_indent: 0, waiting: false }));
         let mut total = 0usize;
         let mut functions = 0usize;
@@ -1095,10 +1093,8 @@ impl Server {
             let _ = self.run_functions(&fs, id, false);
         }
         let trace = TRACE.with(|t| t.borrow_mut().take()).map(|t| t.out).unwrap_or_default();
-        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(&file), trace));
-        if written.is_err() {
-            self.fail(s, tr!("commands.debug.function.traceFailed"));
-        }
+        // A write error once the file is open goes unnoticed, like the game's print writer.
+        let _ = std::io::Write::write_all(&mut out, trace.as_bytes());
         let msg = if functions == 1 {
             tr!("commands.debug.function.success.single", total, lit(single), file)
         } else {
@@ -1120,7 +1116,7 @@ impl Server {
 }
 
 /// Language-independent `%.2f` formatting: NaN and infinities written like Java.
-fn java_2f(v: f64) -> String {
+pub(crate) fn java_2f(v: f64) -> String {
     if v.is_nan() {
         "NaN".into()
     } else if v.is_infinite() {
@@ -1266,5 +1262,96 @@ mod debug_tests {
         assert_eq!(text.matches("[M] No entity was found").count(), 1, "{text}");
         drop(s);
         let _ = std::fs::remove_dir_all(game);
+    }
+}
+
+/// `/summon` with a UUID already in the world, `/debug function` whose trace file cannot be
+/// opened. Fresh flat world: the 26.3 data cache and the client jar are required (absent: FAILURE).
+#[cfg(test)]
+mod summon_and_trace_tests {
+    use std::sync::Arc;
+
+    use crate::blocks::probe::Probe;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    const PACK_META: &str = r#"{"pack":{"description":"trace","min_format":121,"max_format":121}}"#;
+
+    /// Flat world opened from `<game>/saves/world` (the trace goes to `<game>/debug`), with the
+    /// function `t:f` that sets `#ran` on the objective `t`. Returns the game folder too.
+    fn open(tag: &str) -> (Probe, std::path::PathBuf) {
+        let data = Arc::new(rc_testdata::version_data().expect("summon and trace tests: 26.3 data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "summon and trace tests: 26.3 client jar missing");
+        let game =
+            rc_testdata::scratch(std::env::temp_dir().join(format!("rc-summon-trace-{tag}-{}", std::process::id())));
+        let world = game.join("saves").join("world");
+        let mut w = NewWorld::new(tag);
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        w.allow_commands = true;
+        create_world(&world, &data, &w).expect("world creation");
+        let pack = world.join("datapacks").join("t");
+        let function = pack.join("data").join("t").join("function").join("f.mcfunction");
+        std::fs::create_dir_all(function.parent().expect("function folder")).expect("pack folders");
+        std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("pack meta");
+        std::fs::write(&function, "scoreboard players set #ran t 1\n").expect("function");
+        let mut p = Probe::open(&world, data);
+        p.s.loaded = true;
+        p.s.teleport = None;
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, "scoreboard objectives add t dummy").0, "objective");
+        let _ = p.take_events();
+        (p, game)
+    }
+
+    /// The command run by an operator: (success, value, what it sent).
+    fn operator(p: &mut Probe, text: &str) -> (bool, i32, String) {
+        let _ = p.take_events();
+        let mut src = p.s.player_source();
+        src.level = 4;
+        let (ok, value) = p.s.perform(src, text);
+        let sent: Vec<String> = p.take_events().iter().map(|e| format!("{e:?}")).collect();
+        (ok, value, sent.join("\n"))
+    }
+
+    /// A UUID already in the world is refused, whether the summoned entity or one of the
+    /// passengers of its compound carries it, kept compound or mob alike. Before: a second marker
+    /// was added with the same UUID under another network identifier.
+    #[test]
+    fn summon_refuses_a_uuid_already_in_the_world() {
+        let (mut p, _game) = open("uuid");
+        let marker = "summon minecraft:marker 0 -60 0 {UUID:[I;1,2,3,4]}";
+        let (ok, _, sent) = operator(&mut p, marker);
+        assert!(ok, "first marker: {sent}");
+        for again in [
+            marker,
+            "summon minecraft:pig 0 -60 0 {UUID:[I;1,2,3,4]}",
+            "summon minecraft:pig 0 -60 0 {Passengers:[{id:\"minecraft:marker\",UUID:[I;1,2,3,4]}]}",
+        ] {
+            let (ok, _, sent) = operator(&mut p, again);
+            assert!(!ok, "{again}: accepted");
+            assert!(sent.contains("commands.summon.failed.uuid"), "{again}: {sent}");
+        }
+        let (ok, _, sent) = operator(&mut p, "summon minecraft:marker 0 -60 0 {UUID:[I;1,2,3,5]}");
+        assert!(ok, "another UUID: {sent}");
+    }
+
+    /// The game opens the trace file before it queues the functions: a file standing where the
+    /// `debug` folder goes makes it say so, run nothing and answer with zero functions (a
+    /// success). Before: the function ran and the answer named it. Once the way is clear, the same
+    /// command traces and runs it.
+    #[test]
+    fn a_trace_file_that_cannot_be_opened_runs_nothing() {
+        let (mut p, game) = open("blocked");
+        std::fs::write(game.join("debug"), "in the way").expect("file in the way");
+        let (ok, value, sent) = operator(&mut p, "debug function t:f");
+        assert!(ok, "{sent}");
+        assert_eq!(value, 0);
+        assert!(sent.contains("commands.debug.function.traceFailed"), "{sent}");
+        assert!(sent.contains("commands.debug.function.success.multiple"), "{sent}");
+        assert_eq!(p.s.cmd.scores.get("#ran", "t"), None, "the function ran");
+        std::fs::remove_file(game.join("debug")).expect("file removed");
+        let (ok, _, sent) = operator(&mut p, "debug function t:f");
+        assert!(ok && sent.contains("commands.debug.function.success.single"), "{sent}");
+        assert_eq!(p.s.cmd.scores.get("#ran", "t"), Some(1), "the function did not run");
     }
 }

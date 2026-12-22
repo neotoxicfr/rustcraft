@@ -318,7 +318,13 @@ fn face_tables_follow_their_switch() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     } else {
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // A background build holds the models until it ends: once only the two tables do, any build
+        // started by mistake is over and its result is visible.
+        let start = std::time::Instant::now();
+        while std::sync::Arc::strong_count(&t.models) > 2 {
+            assert!(start.elapsed().as_secs() < 120, "models still held by a third owner (anti-hang guard)");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         assert!(t0.light_faces().is_none(), "face geometry built with its switch off");
     }
     let faces = t0.build_light_faces();

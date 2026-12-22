@@ -230,14 +230,7 @@ impl Loader {
         let (tx_out, rx) = crossbeam_channel::unbounded::<Batch>();
         let thread = std::thread::Builder::new()
             .name("solo-read".into())
-            .spawn(move || {
-                while let Ok(j) = rx_in.recv() {
-                    let read = Read::of(&j.dim, &j.list, &data, &states, j.per_task);
-                    if tx_out.send(Batch { dim: j.dim.name, list: j.list, read }).is_err() {
-                        return;
-                    }
-                }
-            })
+            .spawn(move || serve(&rx_in, &tx_out, |j| Read::of(&j.dim, &j.list, &data, &states, j.per_task)))
             .ok()?;
         Some(Loader { tx: Some(tx), rx, pending: HashSet::new(), dim: String::new(), thread: Some(thread) })
     }
@@ -271,11 +264,85 @@ impl Loader {
     }
 }
 
+/// Body of the read thread: reads the jobs in order and sends each batch back, until the server
+/// side hangs up (no more jobs, or no one left to receive the batches).
+fn serve(jobs: &Receiver<Job>, out: &Sender<Batch>, read: impl Fn(&Job) -> Read) {
+    while let Ok(j) = jobs.recv() {
+        let read = read(&j);
+        if out.send(Batch { dim: j.dim.name, list: j.list, read }).is_err() {
+            return;
+        }
+    }
+}
+
 impl Drop for Loader {
     fn drop(&mut self) {
+        // Hang up on both sides: the jobs still queued would otherwise all be read (and their
+        // batches kept) while the world closes, the sender of the batches only failing once the
+        // receiver is gone. The read already started is waited for.
         self.tx = None;
+        self.rx = crossbeam_channel::never();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Closing the loader waits for the read in progress and reads no job queued behind it.
+    /// The read in progress keeps sending (empty) batches until the receiver is gone, so that it
+    /// only ends once the loader has hung up on the batches too; the 120 s bound is an
+    /// anti-hang guard (a loader that never hangs up fails the test after it).
+    #[test]
+    fn closing_skips_the_queued_reads() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (tx, jobs) = crossbeam_channel::unbounded::<Job>();
+        let (out, rx) = crossbeam_channel::unbounded::<Batch>();
+        let (started_tx, started) = crossbeam_channel::bounded::<()>(1);
+        let empty = || Read { chunks: Vec::new(), entities: Vec::new(), poi: Vec::new(), too_old_entities: Vec::new() };
+        let counted = reads.clone();
+        let gave_up = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gave_up_here = gave_up.clone();
+        let spy = out.clone();
+        let thread = std::thread::spawn(move || {
+            serve(&jobs, &out, |j| {
+                if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = started_tx.send(());
+                    let guard = std::time::Instant::now();
+                    // Stays in the read until the receiver of the batches is gone.
+                    while spy.send(Batch { dim: String::new(), list: j.list.clone(), read: empty() }).is_ok() {
+                        if guard.elapsed().as_secs() >= 120 {
+                            gave_up_here.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                        std::thread::yield_now();
+                    }
+                }
+                empty()
+            });
+        });
+        let dim = Dimension::new(
+            std::path::Path::new("unused"),
+            crate::dims::OVERWORLD,
+            crate::chunk::Height { min_y: -64, sections: 24 },
+        );
+        for i in 0..3 {
+            tx.send(Job { dim: dim.clone(), list: vec![(i, 0)], per_task: 4 }).unwrap();
+        }
+        let loader = Loader {
+            tx: Some(tx),
+            rx,
+            pending: HashSet::new(),
+            dim: String::new(),
+            thread: Some(thread),
+        };
+        started.recv_timeout(std::time::Duration::from_secs(120)).expect("first read started");
+        drop(loader);
+        assert!(!gave_up.load(Ordering::SeqCst), "the loader never hung up on the batches");
+        assert_eq!(reads.load(Ordering::SeqCst), 1, "only the read in progress ran");
     }
 }

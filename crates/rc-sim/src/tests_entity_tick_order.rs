@@ -1,4 +1,4 @@
-//! L10-ORDER: one entity walk for every kind of entity, in the order they joined the world's
+//! One entity walk for every kind of entity, in the order they joined the world's
 //! list (docs/gaps-audit2.md, "Entity tick order"). Before, the walk ticked family by family
 //! (falling blocks and TNT, items, mobs, decorations, minecarts, projectiles): an entity of a
 //! later family always ticked after one of an earlier family, whatever their order of arrival.

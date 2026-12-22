@@ -13,6 +13,24 @@ fn debug_text<T: std::fmt::Debug>(v: &T) -> String {
     format!("{v:?}")
 }
 
+/// Text of a compound that tells floats apart by their bits: `Debug` prints every NaN as "NaN",
+/// which would hide a lost payload.
+fn nbt_text(n: &Nbt) -> String {
+    match n {
+        Nbt::Float(f) => format!("Float({:#010x})", f.to_bits()),
+        Nbt::Double(d) => format!("Double({:#018x})", d.to_bits()),
+        Nbt::List(v) => format!("[{}]", v.iter().map(nbt_text).collect::<Vec<_>>().join(", ")),
+        Nbt::Compound(v) => {
+            format!("{{{}}}", v.iter().map(|(k, x)| format!("{k:?}: {}", nbt_text(x))).collect::<Vec<_>>().join(", "))
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+fn snapshots_text(v: &[(i32, Nbt)]) -> String {
+    v.iter().map(|(id, n)| format!("{id} = {}", nbt_text(n))).collect::<Vec<_>>().join("; ")
+}
+
 /// A crystal read from a compound with extra tags, which every save must carry along.
 fn loaded_crystal(id: i32) -> Crystal {
     let e = Nbt::Compound(vec![
@@ -45,7 +63,9 @@ fn mutate(list: &mut Vec<Crystal>, r: &mut JRand, next_id: &mut i32) {
         // Signed zero and NaN: saved doubles that a plain float comparison would call equal or
         // never equal.
         8 if n > 0 => list[pick].pos[0] = if r.next_int_bound(2) == 0 { -0.0 } else { 0.0 },
-        9 if n > 0 => list[pick].vel[1] = f64::NAN,
+        // NaN with a payload that changes from one pick to the next (the same crystal can go from
+        // one pattern to another between two refreshes).
+        9 if n > 0 => list[pick].vel[1] = f64::from_bits(0x7ff8_0000_0000_0000 | r.next_int_bound(4) as u64),
         // The entity walk re-sorts the list by rank.
         10 => list.reverse(),
         _ => {}
@@ -64,11 +84,27 @@ fn reused_crystal_compounds_match_a_full_rebuild() {
             mutate(&mut list, &mut r, &mut next_id);
         }
         refresh_snapshots(&list, &mut snapshots, &mut fields);
-        assert_eq!(debug_text(&snapshots), debug_text(&rebuild_snapshots(&list)), "step {step}");
+        assert_eq!(snapshots_text(&snapshots), snapshots_text(&rebuild_snapshots(&list)), "step {step}");
         if list.len() > 40 {
             list.retain(|c| !c.removed);
             list.truncate(20);
         }
+    }
+}
+
+/// A saved NaN keeps its payload: moving the same crystal from one NaN pattern to another is a
+/// change that rebuilds the compound, and the compound carries the exact bits.
+#[test]
+fn a_nan_payload_change_rebuilds_the_compound() {
+    let mut list = vec![Crystal::new(1, 7, [0.5, 70.0, 0.5], 0.0)];
+    let (mut snapshots, mut fields) = (Vec::new(), Vec::new());
+    for (payload, rebuilt) in [(1u64, 1), (2, 1), (2, 0), (1, 1)] {
+        let bits = 0x7ff8_0000_0000_0000 | payload;
+        list[0].vel[1] = f64::from_bits(bits);
+        assert_eq!(refresh_snapshots(&list, &mut snapshots, &mut fields), rebuilt, "payload {payload}");
+        let text = snapshots_text(&snapshots);
+        assert_eq!(text, snapshots_text(&rebuild_snapshots(&list)), "payload {payload}");
+        assert!(text.contains(&format!("Double({bits:#018x})")), "payload {payload} lost: {text}");
     }
 }
 
@@ -115,12 +151,12 @@ fn command_view_of_crystals_follows_random_changes() {
         p.s.mobs_tick();
         let mut expected: Vec<(i32, String)> = Vec::new();
         for c in p.s.mobs.end.crystals.iter().filter(|c| !c.removed) {
-            expected.push((c.id, debug_text(&c.save())));
+            expected.push((c.id, nbt_text(&c.save())));
         }
-        let seen: Vec<(i32, String)> = p.s.mobs.end.snapshots.iter().map(|(id, n)| (*id, debug_text(n))).collect();
+        let seen: Vec<(i32, String)> = p.s.mobs.end.snapshots.iter().map(|(id, n)| (*id, nbt_text(n))).collect();
         assert_eq!(seen, expected, "tick {tick}");
         for (id, nbt) in &expected {
-            assert_eq!(p.s.end_other(*id).map(debug_text).as_ref(), Some(nbt), "tick {tick}, crystal {id}");
+            assert_eq!(p.s.end_other(*id).map(nbt_text).as_ref(), Some(nbt), "tick {tick}, crystal {id}");
         }
     }
     crate::tests_g3f13::finish(p, dir);
@@ -140,12 +176,17 @@ fn arena_ticket_memo_follows_the_chunk_map() {
     p.s.fight_tick();
     assert!(p.s.chunks.contains_key(&(9, -9)), "ticket chunk not loaded");
     p.s.fight_tick();
-    assert_eq!(p.s.mobs.end.arena_ticket_present_at, Some(p.s.chunk_map_swaps), "memo not taken");
+    // The switch is read once per process: `RUSTCRAFT_OPT_ARENA_TICKET_MEMO=0` runs this test in
+    // the other mode, where nothing is memoised and the ticket is looked up every tick.
+    let memo = rc_data::opt_switch!("RUSTCRAFT_OPT_ARENA_TICKET_MEMO");
+    let taken = memo.then_some(p.s.chunk_map_swaps);
+    assert_eq!(p.s.mobs.end.arena_ticket_present_at, taken, "memo not taken (memo {memo})");
     // A chunk entering the map (the player flying toward new chunks) keeps the memo.
     let swaps = p.s.chunk_map_swaps;
     p.s.ensure_loaded(&[(30, 30)]);
     assert!(p.s.chunks.contains_key(&(30, 30)), "far chunk not loaded");
     assert_eq!(p.s.chunk_map_swaps, swaps, "a chunk insertion dropped the arena memo");
+    assert_eq!(p.s.mobs.end.arena_ticket_present_at, taken, "a chunk insertion changed the arena memo");
     // A chunk leaving the map always comes with a swap of the map.
     p.s.chunks.remove(&(9, -9));
     p.s.chunk_map_swaps += 1;

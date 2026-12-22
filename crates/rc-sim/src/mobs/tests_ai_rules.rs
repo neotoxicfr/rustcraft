@@ -1,4 +1,4 @@
-//! Singleplayer AI (wave W10): attribute bounds, visibility, pursuit without a path, zombie goals,
+//! Singleplayer AI: attribute bounds, visibility, pursuit without a path, zombie goals,
 //! flee, cats, enderman, villager raids, jockeys, melee range.
 //! The "world" tests require the test world (`RUSTCRAFT_SOLO_WORLD`, zone 200..231).
 
@@ -103,7 +103,7 @@ fn villager_raid_packages() {
 /// head: ×0.5 for the piglin, no effect on the zombie.
 #[test]
 fn visibility_invisible_and_heads() {
-    let Some(mut p) = probe("w10vis", "normal") else { return };
+    let Some(mut p) = probe("mob-visibility", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [216.5, -59.0, 212.5]);
     let (i, mut zm) = take(&mut p, z);
     assert!(p.s.targeting_ok(&mut zm, Ent::Player, true, 35.0, false, true), "spotted without effect");
@@ -137,7 +137,7 @@ fn visibility_invisible_and_heads() {
 /// Pursuit of an entity without a path: the old path stays followed.
 #[test]
 fn pursuit_without_path_keeps_the_trail() {
-    let Some(mut p) = probe("w10nav", "normal") else { return };
+    let Some(mut p) = probe("pursuit-trail", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [205.5, -59.0, 205.5]);
     let (i, mut zm) = take(&mut p, z);
     zm.on_ground = true;
@@ -153,7 +153,7 @@ fn pursuit_without_path_keeps_the_trail() {
 /// Sulfur spike: caution like the stalactite (speleothem tag).
 #[test]
 fn sulfur_spike_is_cautious() {
-    let Some(mut p) = probe("w10spike", "normal") else { return };
+    let Some(mut p) = probe("spike-caution", "normal") else { return };
     p.run("setblock 210 -59 210 minecraft:sulfur_spike\nsetblock 212 -59 210 minecraft:pointed_dripstone\n");
     let z = spawn(&mut p, Kind::Zombie, [205.5, -59.0, 205.5]);
     let (i, zm) = take(&mut p, z);
@@ -169,7 +169,7 @@ fn sulfur_spike_is_cautious() {
 /// In Peaceful, the wild cat does not flee the player (combat conditions).
 #[test]
 fn wild_cat_does_not_flee_in_peaceful() {
-    let Some(mut p) = probe("w10peace", "peaceful") else { return };
+    let Some(mut p) = probe("peaceful-cat", "peaceful") else { return };
     let c = spawn(&mut p, Kind::Cat, [216.5, -59.0, 206.5]);
     let (i, mut cm) = take(&mut p, c);
     cm.on_ground = true;
@@ -179,7 +179,7 @@ fn wild_cat_does_not_flee_in_peaceful() {
     }
     p.s.mobs.list.put(i, cm);
     // Control: in Normal, the same flee starts.
-    let Some(mut p) = probe("w10peace2", "normal") else { return };
+    let Some(mut p) = probe("normal-cat", "normal") else { return };
     let c = spawn(&mut p, Kind::Cat, [216.5, -59.0, 206.5]);
     let (_, mut cm) = take(&mut p, c);
     cm.on_ground = true;
@@ -190,7 +190,7 @@ fn wild_cat_does_not_flee_in_peaceful() {
 /// Following the owner: water costs nothing during the goal, then its penalty returns.
 #[test]
 fn owner_following_swims() {
-    let Some(mut p) = probe("w10follow", "normal") else { return };
+    let Some(mut p) = probe("owner-follow", "normal") else { return };
     let w = spawn(&mut p, Kind::Wolf, [216.5, -59.0, 220.5]);
     let (i, mut wm) = take(&mut p, w);
     let before = super::nav::mob_malus(&wm, PathType::Water);
@@ -206,7 +206,7 @@ fn owner_following_swims() {
 /// Tamed cat: sits on a lit furnace (not an unlit one).
 #[test]
 fn cat_sits_on_lit_furnace() {
-    let Some(mut p) = probe("w10cat", "normal") else { return };
+    let Some(mut p) = probe("cat-goals", "normal") else { return };
     p.run("setblock 212 -59 210 minecraft:furnace[lit=false]\n");
     let c = spawn(&mut p, Kind::Cat, [210.5, -59.0, 210.5]);
     let (i, mut cm) = take(&mut p, c);
@@ -227,7 +227,7 @@ fn cat_sits_on_lit_furnace() {
 /// is written and read back.
 #[test]
 fn enderman_takes_and_places() {
-    let Some(mut p) = probe("w10ender", "normal") else { return };
+    let Some(mut p) = probe("enderman-goals", "normal") else { return };
     p.run("fill 210 -60 210 214 -60 214 minecraft:grass_block\n");
     let e = spawn(&mut p, Kind::Enderman, [212.5, -59.0, 212.5]);
     let (i, mut em) = take(&mut p, e);
@@ -261,7 +261,7 @@ fn enderman_takes_and_places() {
 /// Jockeys: skeleton on spider; new chicken under a baby zombie.
 #[test]
 fn jockeys() {
-    let Some(mut p) = probe("w10jockey", "normal") else { return };
+    let Some(mut p) = probe("jockeys", "normal") else { return };
     let mut sp = p.s.new_mob(Kind::Spider, [210.5, -59.0, 210.5], 0.0);
     p.s.spider_skeleton_jockey(&mut sp, super::spawn::Reason::SpawnEgg);
     let rider = sp.mount.passengers.first().copied();
@@ -286,7 +286,7 @@ fn jockeys() {
 /// Melee range of the held item (`attack_range`): 2..4 blocks for the mob.
 #[test]
 fn item_melee_range() {
-    let Some(mut p) = probe("w10reach", "normal") else { return };
+    let Some(mut p) = probe("melee-range", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [216.5, -59.0, 205.5]);
     let (i, mut zm) = take(&mut p, z);
     let comps = Nbt::Compound(vec![(
@@ -308,7 +308,7 @@ fn item_melee_range() {
 /// trader (7 flees), creeper (ocelot then cat).
 #[test]
 fn goal_lists() {
-    let Some(mut p) = probe("w10goals", "normal") else { return };
+    let Some(mut p) = probe("goal-lists", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [210.5, -59.0, 210.5]);
     let zm = p.s.mob_ref(z).unwrap();
     let g: Vec<(i32, &Goal)> = zm.goals.goals.iter().map(|w| (w.prio, &w.goal)).collect();
@@ -353,4 +353,89 @@ fn drowned_breaks_doors() {
     let mut out = Nbt::Compound(Vec::new());
     super::variants::save_extra(&d, &mut out);
     assert_eq!(crate::nbtio::int(&out, "CanBreakDoors"), Some(1));
+}
+
+// ---------- With a generated flat world ----------
+
+/// Air a creeper (a mob that drowns, unlike the undead) has left after `ticks` ticks sunk at the
+/// bottom of a pool, `helmet` on its head. The mob's own random generator is seeded, the AI off: nothing else draws from it.
+fn air_after_sinking(tag: &str, helmet: Option<Stack>, ticks: u32) -> i32 {
+    let (mut p, _dir) = crate::tests_g3f13::open(tag);
+    crate::bench_kit::cmd(&mut p, "fill 40 -60 40 44 -48 44 minecraft:water");
+    let mut m = p.s.new_mob(Kind::Creeper, [42.5, -60.0, 42.5], 0.0);
+    m.rng = JRand::new(7);
+    m.no_ai = true;
+    m.persistent = true;
+    m.equipment[5] = helmet;
+    let id = m.id;
+    p.s.add_mob(m);
+    for _ in 0..ticks {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+    p.s.mob_ref(id).expect("the creeper").air
+}
+
+/// Respiration on a mob's helmet is a chance, at each tick under water, to keep the point of
+/// air; the same helmet without the enchantment loses one point at every tick, and draws
+/// nothing. Fails on the code before (a mob lost a point every tick whatever it wore).
+#[test]
+fn respiration_keeps_a_mobs_air() {
+    let helmet = Stack { id: "minecraft:iron_helmet".into(), count: 1, components: None };
+    let mut respiring = helmet.clone();
+    let level = Nbt::Compound(vec![("minecraft:respiration".into(), Nbt::Int(3))]);
+    crate::items::set_component(&mut respiring, "minecraft:enchantments", level);
+    let plain = air_after_sinking("mob-air-plain", Some(helmet), 100);
+    let kept = air_after_sinking("mob-air-respiration", Some(respiring), 100);
+    // Under water from the first tick on: every one of the hundred costs a point.
+    assert!(plain <= 205, "the plain helmet's wearer lost too little air: {plain}");
+    // Respiration III keeps three points in four: about 75 of the 100 (seeded draws).
+    assert!(kept >= plain + 50, "Respiration III left {kept} of the air, the plain helmet {plain}");
+}
+
+/// The oxygen bonus is a modeled attribute of a mob: set by a command, saved, read back.
+#[test]
+fn oxygen_bonus_is_kept_by_a_mob() {
+    let mut m = Mob::new(Kind::Zombie, 1, 7, [0.0; 3], 0.0, JRand::new(1));
+    assert_eq!(m.attrs.oxygen_attr().value(), 0.0);
+    assert!(m.attrs.oxygen.is_none(), "a mob without the bonus pays for the default one");
+    let oxygen = m.attrs.by_name_mut("minecraft:oxygen_bonus").expect("modeled");
+    oxygen.base = 2.0;
+    oxygen.saved = true;
+    let saved = m.save();
+    let mut n = Mob::new(Kind::Zombie, 2, 8, [0.0; 3], 0.0, JRand::new(1));
+    n.load(&saved);
+    assert_eq!(n.attrs.oxygen_attr().value(), 2.0);
+    assert!(n.attrs.extra.is_empty(), "the oxygen bonus was kept as an unmodeled attribute");
+}
+
+/// Writes a structure `id` of one piece covering `bb` into the chunk of its first corner.
+fn put_structure(p: &mut Probe, id: &str, bb: [i32; 6]) {
+    let (cx, cz) = (bb[0] >> 4, bb[2] >> 4);
+    let key = i64::from(cx) & 0xFFFF_FFFF | i64::from(cz) << 32;
+    let c = p.s.chunks.get_mut(&(cx, cz)).and_then(|c| c.as_mut()).expect("chunk loaded");
+    let piece = Nbt::Compound(vec![("BB".into(), Nbt::IntArray(bb.to_vec()))]);
+    let start = Nbt::Compound(vec![("id".into(), Nbt::String(id.into())), ("Children".into(), Nbt::List(vec![piece]))]);
+    let structures = Nbt::Compound(vec![
+        ("References".into(), Nbt::Compound(vec![(id.into(), Nbt::LongArray(vec![key]))])),
+        ("starts".into(), Nbt::Compound(vec![(id.into(), start)])),
+    ]);
+    crate::nbtio::set(&mut c.root, "structures", structures);
+}
+
+/// The cat spawner's second case reads the structure tag `cats_spawn_in` (the witch hut in the
+/// game's data), not one fixed structure: a data set that moves a structure in or out of the
+/// tag moves its cats with it. Fails on the code before (only the witch hut was ever accepted).
+#[test]
+fn cats_spawn_in_the_structures_of_the_tag() {
+    let (mut p, _dir) = crate::tests_g3f13::open("cat-spawn-structures");
+    put_structure(&mut p, "minecraft:swamp_hut", [16, -60, 0, 24, -50, 8]);
+    put_structure(&mut p, "minecraft:igloo", [32, -60, 0, 40, -50, 8]);
+    let (hut, igloo) = ([20, -55, 4], [36, -55, 4]);
+    assert!(p.s.in_cat_spawn_structure(hut), "the witch hut is in the tag of the game's data");
+    assert!(!p.s.in_cat_spawn_structure(igloo));
+    assert!(!p.s.in_cat_spawn_structure([28, -55, 4]), "between the two: no piece");
+    p.s.cmd.locate.tags.insert("minecraft:cats_spawn_in".into(), vec!["minecraft:igloo".into()]);
+    assert!(!p.s.in_cat_spawn_structure(hut), "the hut left the tag");
+    assert!(p.s.in_cat_spawn_structure(igloo), "the igloo joined it");
 }

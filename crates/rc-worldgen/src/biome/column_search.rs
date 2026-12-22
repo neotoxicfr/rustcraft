@@ -329,6 +329,7 @@ impl ClimateList {
         mut found: impl FnMut(usize, u32),
     ) {
         assert!(ts.len().is_multiple_of(SECTION_QUARTS), "climates of whole sections expected");
+        self.bind(s);
         let (Some(groups), Some(f)) = (self.depth_groups.as_deref(), self.flat.as_deref()) else {
             for (i, t) in ts.iter().enumerate() {
                 found(i, self.find_leaf::<false>(*t, s, p));

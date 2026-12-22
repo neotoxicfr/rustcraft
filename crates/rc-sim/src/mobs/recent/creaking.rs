@@ -305,21 +305,31 @@ fn deactivate(s: &mut Server, m: &mut Mob) {
     m.rec.active = false;
 }
 
-/// The player's eyes in the box more than 4 tests in a row.
+/// The eyes of a player its sensor found nearby in the box more than 4 tests in a row (one count
+/// for all the players, whoever is in the box).
 pub fn player_stuck_in_you(s: &Server, m: &mut Mob) -> bool {
-    let players = m.bm.brain.as_ref().and_then(|b| b.mem.players.v.clone()).unwrap_or_default();
-    if players.is_empty() {
-        m.rec.stuck_counter = 0;
-        return false;
-    }
+    m.rec.stuck_counter = if nearby_player_eyes_inside(s, m) { m.rec.stuck_counter + 1 } else { 0 };
+    m.rec.stuck_counter > 4
+}
+
+fn nearby_player_eyes_inside(s: &Server, m: &Mob) -> bool {
+    let Some(brain) = m.bm.brain.as_ref() else { return false };
     let b = m.bbox();
-    let eye = [s.pos[0], s.player_eye_y(), s.pos[2]];
-    if players.contains(&Ent::Player) && (0..3).all(|i| eye[i] >= b.min[i] && eye[i] < b.max[i]) {
-        m.rec.stuck_counter += 1;
-        return m.rec.stuck_counter > 4;
+    let inside = |p: [f64; 3], eye_h: f64| {
+        let eye = [p[0], p[1] + eye_h, p[2]];
+        (0..3).all(|i| eye[i] >= b.min[i] && eye[i] < b.max[i])
+    };
+    if s.lan.is_none() {
+        let sensed = brain.mem.players.v.as_ref().is_some_and(|p| p.contains(&Ent::Player));
+        return sensed && inside(s.pos, s.player_eye_h());
     }
-    m.rec.stuck_counter = 0;
-    false
+    let near = &brain.nearby_players;
+    (near.contains(&s.player_id) && s.player_stands_here() && inside(s.pos, s.player_eye_h()))
+        || s.kept_players().any(|(_, c)| {
+            near.contains(&c.player_id)
+                && s.stands_here(&c.client_world)
+                && inside(c.pos, super::super::guest_dims(c).2)
+        })
 }
 
 impl Server {
@@ -393,24 +403,20 @@ impl Server {
     }
 
     pub(crate) fn visual_cell_hit(&self, cell: [i32; 3], from: [f64; 3], to: [f64; 3]) -> bool {
-        let boxes = self.visual_boxes(cell);
-        if boxes.is_empty() {
-            return false;
-        }
         let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         let c = cell.map(f64::from);
         let p = [from[0] + d[0] * 0.001, from[1] + d[1] * 0.001, from[2] + d[2] * 0.001];
-        if boxes.iter().any(|b| (0..3).all(|k| p[k] - c[k] >= b.min[k] && p[k] - c[k] < b.max[k])) {
-            return true;
-        }
-        boxes.iter().any(|b| super::super::arrows::ray_t(&b.offset(c[0], c[1], c[2]), from, d).is_some())
+        self.visual_boxes(cell).any(|b| {
+            (0..3).all(|k| p[k] - c[k] >= b.min[k] && p[k] - c[k] < b.max[k])
+                || super::super::arrows::ray_t(&b.offset(c[0], c[1], c[2]), from, d).is_some()
+        })
     }
 
-    /// Visual shapes of a cell (block units).
-    pub(crate) fn visual_boxes(&self, p: [i32; 3]) -> Vec<rc_physics::Aabb> {
+    /// Visual shapes of a cell (block units), read in place: a line of sight is traced every tick
+    /// a player looks at a creaking.
+    pub(crate) fn visual_boxes(&self, p: [i32; 3]) -> impl Iterator<Item = rc_physics::Aabb> + '_ {
         let s = self.st(p);
         let name = self.state_name(s).trim_start_matches("minecraft:");
-        let unit = |h: f64| rc_physics::Aabb { min: [0.0; 3], max: [1.0, h, 1.0] };
         let transparent = name == "glass"
             || name == "tinted_glass"
             || name.ends_with("_stained_glass")
@@ -419,24 +425,59 @@ impl Server {
             || name.ends_with("copper_bars")
             || name == "powder_snow"
             || (name.contains("copper_grate"));
-        if transparent {
-            return Vec::new();
+        // Height of a shape as wide as the cell, for the blocks not seen like their collision shape.
+        let full_width = if name == "mud" || name == "soul_sand" {
+            Some(1.0)
+        } else if name == "snow" {
+            let layers = self.view().get(s, PropKey::Layers).and_then(|v| v.parse::<f64>().ok());
+            Some(layers.unwrap_or(1.0) * 2.0 / 16.0)
+        } else {
+            None
+        };
+        let collision = if transparent || full_width.is_some() { &[][..] } else { self.phys.shape(s) };
+        let top = if name.ends_with("_fence") { 1.0 } else { f64::INFINITY };
+        let seen = collision
+            .iter()
+            .map(move |b| rc_physics::Aabb { min: b.min, max: [b.max[0], b.max[1].min(top), b.max[2]] });
+        full_width.map(|h| rc_physics::Aabb { min: [0.0; 3], max: [1.0, h, 1.0] }).into_iter().chain(seen)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tests_g3f13::{finish, open};
+
+    /// What hides a creaking from a gaze: mud and soul sand as full cells, snow by its layers,
+    /// fences no higher than their block, nothing for glass, the collision shape otherwise.
+    #[test]
+    fn visual_shapes_of_the_blocks_seen_unlike_their_collision() {
+        let (mut p, dir) = open("creaking-visual");
+        for (x, block) in [
+            (1, "mud"),
+            (2, "soul_sand"),
+            (3, "snow[layers=3]"),
+            (4, "oak_fence[east=true]"),
+            (5, "white_stained_glass"),
+            (6, "oak_slab"),
+            (7, "oak_stairs"),
+        ] {
+            let src = p.s.server_source();
+            assert!(p.s.perform(src, &format!("setblock {x} -60 0 minecraft:{block}")).0, "{block}");
         }
-        if name == "mud" || name == "soul_sand" {
-            return vec![unit(1.0)];
+        let tops = |x: i32| p.s.visual_boxes([x, -60, 0]).map(|b| b.max[1]).collect::<Vec<_>>();
+        assert_eq!(tops(1), [1.0]);
+        assert_eq!(tops(2), [1.0]);
+        assert_eq!(tops(3), [0.375]);
+        assert!(!tops(4).is_empty() && tops(4).iter().all(|&y| y == 1.0), "fence: {:?}", tops(4));
+        assert!(tops(5).is_empty());
+        assert_eq!(tops(6), [0.5]);
+        for x in [6, 7] {
+            let shape = p.s.phys.shape(p.s.st([x, -60, 0]));
+            assert!(p.s.visual_boxes([x, -60, 0]).eq(shape.iter().copied()), "cell {x}");
         }
-        if name == "snow" {
-            let layers =
-                self.view().get(s, PropKey::Layers).and_then(|v| v.parse::<f64>().ok());
-            return vec![unit(layers.unwrap_or(1.0) * 2.0 / 16.0)];
-        }
-        let mut boxes = Vec::new();
-        self.phys.collision(s, &mut boxes);
-        if name.ends_with("_fence") {
-            for b in boxes.iter_mut() {
-                b.max[1] = b.max[1].min(1.0);
-            }
-        }
-        boxes
+        // Just over the slab: seen; through it: hidden.
+        assert!(!p.s.visual_cell_hit([6, -60, 0], [5.5, -59.4, 0.5], [7.5, -59.4, 0.5]));
+        assert!(p.s.visual_cell_hit([6, -60, 0], [5.5, -59.6, 0.5], [7.5, -59.6, 0.5]));
+        finish(p, dir);
     }
 }

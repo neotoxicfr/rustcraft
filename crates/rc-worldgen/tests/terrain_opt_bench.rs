@@ -1,5 +1,7 @@
 //! Micro-benches of the optimised terrain paths (C1-M09, C1-M12, C1-M14), with allocation counter:
-//! `cargo test --release -p rc-worldgen --test terrain_opt_bench -- --ignored --nocapture`.
+//! `cargo test --release -p rc-worldgen --test terrain_opt_bench -- --ignored --nocapture --test-threads=1`
+//! (one bench at a time: the allocation counter is global, a bench running beside another would
+//! count its allocations; rayon still spreads the work inside each bench).
 //! 12 × 12 grid from (0, 0), seed 0, surface; each measurement is done twice in
 //! alternation with the old path.
 // Counting allocator (unsafe allowed, bench only, like rc-light/benches).
@@ -160,19 +162,20 @@ fn cave_variants() -> [(&'static str, TerrainOpts); 4] {
 
 /// ms / chunk of the cave masks of `g` on `threads` threads.
 fn time_masks(t: &TerrainGenerator, cache: &BiomeCache, g: &[(i32, i32)], threads: usize) -> f64 {
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
-    let s = Instant::now();
     if threads == 1 {
+        let s = Instant::now();
         for &(x, z) in g {
             std::hint::black_box(t.carving_mask(x, z, cache));
         }
-    } else {
-        pool.install(|| {
-            g.par_iter().for_each(|&(x, z)| {
-                std::hint::black_box(t.carving_mask(x, z, cache));
-            })
-        });
+        return s.elapsed().as_secs_f64() * 1e3 / g.len() as f64;
     }
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
+    let s = Instant::now();
+    pool.install(|| {
+        g.par_iter().for_each(|&(x, z)| {
+            std::hint::black_box(t.carving_mask(x, z, cache));
+        })
+    });
     s.elapsed().as_secs_f64() * 1e3 / g.len() as f64
 }
 
@@ -338,12 +341,15 @@ fn time_fill_opening(t: &TerrainGenerator, cache: &BiomeCache, g: &[(i32, i32)])
     for &(x, z) in g {
         let vol = t.fill_volume(x, z).unwrap();
         let mut ctx = Ctx::cached();
+        // Results kept until both readings are taken: freeing them is not part of the step, and
+        // the aquifer stays alive while the density is computed, as in a real generation.
         let s = Instant::now();
-        std::hint::black_box(t.new_chunk_aquifer(&mut ctx, &vol, cache));
+        let aquifer = std::hint::black_box(t.new_chunk_aquifer(&mut ctx, &vol, cache));
         sum.aquifer += s.elapsed().as_secs_f64();
         let s = Instant::now();
-        std::hint::black_box(t.g.volume(t.g.router.final_density, &mut ctx, &vol));
+        let density = std::hint::black_box(t.g.volume(t.g.router.final_density, &mut ctx, &vol));
         sum.density += s.elapsed().as_secs_f64();
+        drop((aquifer, density));
     }
     FillOpening { aquifer: sum.aquifer / g.len() as f64, density: sum.density / g.len() as f64 }
 }
@@ -355,12 +361,14 @@ fn time_fill_opening_on(t: &TerrainGenerator, cache: &BiomeCache, g: &[(i32, i32
         return time_fill_opening(t, cache, g);
     }
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
-    let parts: Vec<FillOpening> = pool
-        .install(|| g.par_chunks(g.len().div_ceil(threads)).map(|part| time_fill_opening(t, cache, part)).collect());
-    let n = parts.len() as f64;
+    // (chunks of the part, its per-chunk means): the last part can be shorter, weigh by chunks.
+    let parts: Vec<(usize, FillOpening)> = pool.install(|| {
+        g.par_chunks(g.len().div_ceil(threads)).map(|part| (part.len(), time_fill_opening(t, cache, part))).collect()
+    });
+    let n = g.len() as f64;
     FillOpening {
-        aquifer: parts.iter().map(|p| p.aquifer).sum::<f64>() / n,
-        density: parts.iter().map(|p| p.density).sum::<f64>() / n,
+        aquifer: parts.iter().map(|(k, p)| *k as f64 * p.aquifer).sum::<f64>() / n,
+        density: parts.iter().map(|(k, p)| *k as f64 * p.density).sum::<f64>() / n,
     }
 }
 

@@ -6,9 +6,11 @@
 //!    according to their neighbours, and lam followed by alef becomes a single ligature;
 //! 2. the Unicode bidirectional algorithm splits the line into direction runs; the direction
 //!    of the paragraph comes from its first strong letter, otherwise from the language (right to left for
-//!    a "bidirectional" language);
+//!    a "bidirectional" language); a paragraph separator inside the line (U+0085, U+2029…) starts
+//!    a new paragraph, with its own direction;
 //! 3. the runs are laid out in visual order, right-to-left ones read backwards with
-//!    each character replaced by its mirror (parentheses, brackets…).
+//!    each character replaced by its mirror (parentheses, brackets…). The line is laid out as a
+//!    whole: of two right-to-left paragraphs, the first is on the right.
 //!
 //! The style of an output character is that of the INPUT character at the same UTF-16 rank: the
 //! lam-alef ligature shortens the text without shortening the list of styles, which shifts the
@@ -36,58 +38,143 @@ pub fn visual(chars: &[StyledChar], rtl: bool) -> Option<Vec<(char, u32)>> {
         }
     }
     let shaped = shape(&text);
+    let levels = line_levels(&shaped, rtl);
     let mut out = Vec::with_capacity(shaped.len());
-    let mut start = 0;
-    while start < shaped.len() {
-        let end = shaped[start..]
-            .iter()
-            .position(|&u| u16_class(u) == BidiClass::B)
-            .map_or(shaped.len(), |p| start + p + 1);
-        reorder_paragraph(&shaped[start..end], &owner[start..end], rtl, &mut out);
-        start = end;
+    for run in visual_runs(&levels) {
+        if levels[run.start].is_rtl() {
+            backward(&shaped, &owner, run, &mut out);
+        } else {
+            forward(&shaped, &owner, run, &mut out);
+        }
     }
     Some(out)
 }
 
 /// True if neither the shaping nor the visual order changes anything: no character from
 /// Hebrew onward (U+0590, first right-to-left block; bidirectional controls and
-/// Arabic letters are beyond it), and a left-to-right paragraph (left-to-right language,
+/// Arabic letters are beyond it), and only left-to-right paragraphs (left-to-right language,
 /// or first strong letter left-to-right: there is no other strong letter below U+0590).
 pub fn unchanged(chars: &[StyledChar], rtl: bool) -> bool {
-    let mut ltr = !rtl;
+    if !rtl {
+        return chars.iter().all(|s| s.c < '\u{0590}');
+    }
+    // Paragraph being read: a letter already met, or characters but no letter so far.
+    let (mut ltr, mut undecided) = (false, false);
     for s in chars {
         let c = s.c;
         if c >= '\u{0590}' {
             return false;
         }
-        if !ltr && (c.is_ascii_alphabetic() || (!c.is_ascii() && unicode_bidi::bidi_class(c) == BidiClass::L)) {
-            ltr = true;
+        if (c < ' ' || c == '\u{85}') && unicode_bidi::bidi_class(c) == BidiClass::B {
+            // Separator (none but controls below U+0590): the next paragraph finds its own direction.
+            if !ltr {
+                return false;
+            }
+            ltr = false;
+        } else if !ltr {
+            ltr = c.is_ascii_alphabetic() || (!c.is_ascii() && unicode_bidi::bidi_class(c) == BidiClass::L);
+            undecided = !ltr;
         }
     }
-    ltr
+    !undecided
 }
 
 fn u16_class(u: u16) -> BidiClass {
     char::from_u32(u32::from(u)).map_or(BidiClass::L, unicode_bidi::bidi_class)
 }
 
-/// A paragraph (final separator included) laid out in visual order.
-fn reorder_paragraph(para: &[u16], owner: &[u32], rtl: bool, out: &mut Vec<(char, u32)>) {
-    let level = match unicode_bidi::get_base_direction(para) {
-        Direction::Ltr => Level::ltr(),
-        Direction::Rtl => Level::rtl(),
-        Direction::Mixed if rtl => Level::rtl(),
-        Direction::Mixed => Level::ltr(),
-    };
-    let info = unicode_bidi::utf16::ParagraphBidiInfo::new(para, Some(level));
-    let (levels, runs) = info.visual_runs(0..para.len());
-    for run in runs {
-        if levels[run.start].is_rtl() {
-            backward(para, owner, run, out);
+/// Embedding level of each unit of a line, found paragraph by paragraph (each with its final
+/// separator).
+fn line_levels(text: &[u16], rtl: bool) -> Vec<Level> {
+    let mut levels = Vec::with_capacity(text.len());
+    // With an explicit direction control in the line, the library takes another path, where each
+    // paragraph starts with its own direction.
+    let controls = text.iter().any(|&u| matches!(u, 0x202A..=0x202E | 0x2066..=0x2069));
+    let mut before: Option<Level> = None;
+    while levels.len() < text.len() {
+        let rest = &text[levels.len()..];
+        let ends = |k: usize| u16_class(rest[k]) == BidiClass::B && !(rest[k] == 0x0D && rest.get(k + 1) == Some(&0x0A));
+        let para = &rest[..(0..rest.len()).find(|&k| ends(k)).map_or(rest.len(), |k| k + 1)];
+        let level = match unicode_bidi::get_base_direction(para) {
+            Direction::Ltr => Level::ltr(),
+            Direction::Rtl => Level::rtl(),
+            Direction::Mixed if rtl => Level::rtl(),
+            Direction::Mixed => Level::ltr(),
+        };
+        // The game's Unicode library starts a paragraph with the last strong direction set to that
+        // of the paragraph BEFORE it, so a number met before any letter follows that one: `A`,
+        // U+0085, `12 / 34` keeps `12 / 34` in a right-to-left language. An invisible mark of that
+        // direction in front of the number says the same thing.
+        let mark = before.filter(|&b| b != level && !controls).and_then(|b| Some((mark_place(para, b)?, b)));
+        if let Some((at, before)) = mark {
+            let sign = if before.is_rtl() { 0x200F } else { 0x200E };
+            let mut found = paragraph_levels(&[&para[..at], &[sign], &para[at..]].concat(), level);
+            found.remove(at);
+            levels.append(&mut found);
         } else {
-            forward(para, owner, run, out);
+            levels.append(&mut paragraph_levels(para, level));
+        }
+        before = Some(level);
+    }
+    levels
+}
+
+fn paragraph_levels(para: &[u16], level: Level) -> Vec<Level> {
+    let mut levels = unicode_bidi::utf16::ParagraphBidiInfo::new(para, Some(level)).reordered_levels(0..para.len());
+    // Characters the algorithm leaves out (embedding controls, joiners, soft hyphen) go with the
+    // character that follows them, not with the one before.
+    for k in (1..para.len()).rev() {
+        if matches!(
+            u16_class(para[k - 1]),
+            BidiClass::BN | BidiClass::LRE | BidiClass::RLE | BidiClass::LRO | BidiClass::RLO | BidiClass::PDF
+        ) {
+            levels[k - 1] = levels[k];
         }
     }
+    levels
+}
+
+/// Where the direction of the paragraph before weighs on `para`: in front of the number it opens
+/// with, signs written against it included; `None` when a letter comes first.
+fn mark_place(para: &[u16], before: Level) -> Option<usize> {
+    use BidiClass::{AL, BN, EN, ET, L, R};
+    // The library cuts its runs one unit too far when the paragraph starts with a character it
+    // leaves out or with the first half of a surrogate pair: the start itself is then concerned.
+    if before.is_rtl() && (para[0] & 0xFC00 == 0xD800 || u16_class(para[0]) == BN) {
+        return Some(0);
+    }
+    let mut start = 0;
+    let mut at = 0;
+    for c in char::decode_utf16(para.iter().copied()) {
+        let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+        at += c.len_utf16();
+        match unicode_bidi::bidi_class(c) {
+            EN => return Some(start),
+            L | R | AL => return None,
+            ET | BN => {}
+            _ => start = at,
+        }
+    }
+    None
+}
+
+/// Runs of one level in the order they are drawn: from the highest level down to 1, each stretch of
+/// runs at that level or above is turned round.
+fn visual_runs(levels: &[Level]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (i, level) in levels.iter().enumerate() {
+        match runs.last_mut() {
+            Some(run) if levels[run.start] == *level => run.end = i + 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    let top = levels.iter().max().map_or(0, Level::number);
+    for floor in (1..=top).rev() {
+        for stretch in runs.split_mut(|run| levels[run.start].number() < floor) {
+            stretch.reverse();
+        }
+    }
+    runs
 }
 
 fn forward(text: &[u16], owner: &[u32], r: Range<usize>, out: &mut Vec<(char, u32)>) {
@@ -257,9 +344,10 @@ pub fn shape(text: &[u16]) -> Vec<u16> {
     let mut ligatured = false;
     while i >= 0 {
         if curr & 0xFF00 != 0 || is_diacritic(d[at(i)]) {
-            // Next non-transparent character (toward the front of the text).
+            // Next non-transparent character (toward the front of the text). The one an earlier
+            // letter or mark found still holds: only transparent ones lie between, and searching
+            // again from each mark of a long stack would cost its length squared.
             let mut nw = i - 1;
-            nx = -2;
             while nx < 0 {
                 if nw == -1 {
                     next = 0;
@@ -340,7 +428,7 @@ mod tests {
 
     /// Results of the official client's Unicode library (same calls as it), recorded
     /// by a throwaway program outside the repository: visual text, then style of each character.
-    const CASES: [(&str, &str, bool, &str, &str); 16] = [
+    const CASES: [(&str, &str, bool, &str, &str); 31] = [
         ("abc def", "0001111", false, "abc def", "0001111"),
         ("שלום עולם", "000001111", false, "\u{5dd}\u{5dc}\u{5d5}\u{5e2} \u{5dd}\u{5d5}\u{5dc}\u{5e9}", "111100000"),
         ("Hello שלום (world) 123", "", false, "Hello \u{5dd}\u{5d5}\u{5dc}\u{5e9} (world) 123", ""),
@@ -375,6 +463,31 @@ mod tests {
         ("123", "", true, "123", ""),
         ("\u{647}\u{644} (\u{646}\u{639}\u{645})\u{61f}", "", true, "\u{61f}(\u{fee2}\u{fecc}\u{fee7}) \u{fede}\u{feeb}", ""),
         ("\u{fefb}\u{fe8d}\u{640}\u{628}", "", true, "\u{fe90}\u{640}\u{fe8d}\u{fefb}", ""),
+        // Several paragraphs in the line: a direction each, the whole line laid out at once, and a
+        // number that opens a paragraph follows the direction of the one before.
+        ("A\u{85}-5", "0123", true, "A\u{85}5-", "0132"),
+        ("A\u{85}-5\u{85}B", "012345", true, "A\u{85}\u{85}5-B", "014325"),
+        ("A\u{85}12 / 34", "", true, "A\u{85}12 / 34", ""),
+        ("12 / 34\u{85}A", "", true, "\u{85}34 / 12A", ""),
+        ("12\u{85}34 / 56", "", true, "56 / 34\u{85}12", ""),
+        ("A\u{85}-5", "", false, "A\u{85}-5", ""),
+        ("אב\u{85}גד", "00011", true, "דג\u{85}בא", "11000"),
+        ("א\u{85}-1", "", false, "\u{85}א-1", ""),
+        ("א\u{85}\u{1f600}2", "", false, "2\u{1f600}\u{85}א", ""),
+        // Characters the algorithm leaves out follow the next one: soft hyphen, joiner, override.
+        ("\u{ad}1", "", true, "\u{ad}1", ""),
+        ("א\u{200d}1", "", true, "\u{200d}1א", ""),
+        ("A\u{202e}bc", "", false, "Acb\u{202e}", ""),
+        // Diacritics between a lam and its alef, and around the ligature.
+        (
+            "\u{644}\u{651}\u{627}\u{644}\u{64c}\u{650}\u{644}",
+            "",
+            true,
+            "\u{fede}\u{fe7b}\u{fe72}\u{fedf}\u{fe7c}\u{fefb}",
+            "",
+        ),
+        ("\u{652}\u{644}\u{64b}\u{64b}\u{627}\u{653}\u{653}", "", true, "\u{653}\u{653}\u{fe70}\u{fe70}\u{fefb}\u{fe7e}", ""),
+        ("\u{64b}\u{652}\u{670}\u{644}\u{670}\u{627}", "", true, "\u{670}\u{fefb}\u{670}\u{fe7e}\u{fe70}", ""),
     ];
 
     #[test]
@@ -396,8 +509,12 @@ mod tests {
         assert!(visual(&line("Hello, world (42)!", ""), false).is_none());
         assert!(visual(&line("Hello, world (42)!", ""), true).is_none());
         assert!(visual(&line("éàü ß", ""), true).is_none());
-        // Without a strong letter, a right-to-left language goes through the full algorithm.
+        // Without a strong letter, a right-to-left language goes through the full algorithm, in
+        // any paragraph of the line.
         assert!(visual(&line("12 / 34", ""), true).is_some());
+        assert!(visual(&line("A\u{85}12 / 34", ""), true).is_some());
+        assert!(visual(&line("A\u{85}12 / 34", ""), false).is_none());
+        assert!(visual(&line("A\u{85}(42) b", ""), true).is_none());
     }
 
     /// Micro-bench (`cargo test --release -p rc-text bench_visual -- --ignored --nocapture`):
@@ -420,23 +537,35 @@ mod tests {
                 }
                 let ns = t.elapsed().as_nanos() as f64 / f64::from(n);
                 println!("{name} rtl={rtl}: {ns:.0} ns/line ({k})");
-                // Cost of a hit in the interface cache: text fingerprint then comparison.
-                let map: hashbrown::HashMap<u64, Box<[char]>> = hashbrown::HashMap::new();
-                let kept: Box<[char]> = l.iter().map(|s| s.c).collect();
-                let t = std::time::Instant::now();
-                let mut hits = 0usize;
-                for _ in 0..n {
+                // Cost of a hit in the interface cache (`Gui::visual_order`): text fingerprint,
+                // lookup in a table holding the lines of a full chat, comparison.
+                let mut map: hashbrown::HashMap<u64, Box<[char]>> = hashbrown::HashMap::new();
+                let key_of = |map: &hashbrown::HashMap<u64, Box<[char]>>, l: &[StyledChar]| {
                     use std::hash::{BuildHasher, Hasher};
                     let mut h = map.hasher().build_hasher();
-                    for s in std::hint::black_box(l) {
+                    for s in l {
                         h.write_u32(s.c as u32);
                     }
                     h.write_u8(u8::from(rtl));
-                    let key = h.finish();
-                    hits += usize::from(key != 0 && kept.iter().zip(l.iter()).all(|(a, s)| *a == s.c));
+                    h.finish()
+                };
+                for other in 0..100 {
+                    let other = line(&format!("other line {other}"), "");
+                    let key = key_of(&map, &other);
+                    map.insert(key, other.iter().map(|s| s.c).collect());
+                }
+                let key = key_of(&map, l);
+                map.insert(key, l.iter().map(|s| s.c).collect());
+                let t = std::time::Instant::now();
+                let mut hits = 0u32;
+                for _ in 0..n {
+                    let l: &[StyledChar] = std::hint::black_box(l);
+                    let kept = map.get(&key_of(&map, l));
+                    hits += u32::from(kept.is_some_and(|k| k.len() == l.len() && k.iter().zip(l).all(|(a, s)| *a == s.c)));
                 }
                 let ns = t.elapsed().as_nanos() as f64 / f64::from(n);
-                println!("  cache {name} rtl={rtl}: {ns:.0} ns/line ({hits})");
+                assert_eq!(hits, n, "every lookup is a hit");
+                println!("  cache {name} rtl={rtl}: {ns:.0} ns/line");
             }
         }
     }

@@ -84,6 +84,8 @@ fn stairs_shape(r: &Region, s: State, p: [i32; 3]) -> &'static str {
     "straight"
 }
 
+/// Does a wall join its neighbour `n` in direction `d`? The face of `n` that counts is the one
+/// towards the wall.
 fn wall_connects(r: &Region, n: State, d: Dir) -> bool {
     in_tag(r, n, "minecraft:walls")
         || (!exception(r, n) && r.b.sturdy(n, d.opposite()))
@@ -167,7 +169,7 @@ pub(crate) fn update_by_name(r: &Region, s: State, p: [i32; 3], d: Dir, n: State
             _ => {
                 let mut c = cur;
                 let i = H4.iter().position(|&x| x == d).unwrap_or(0);
-                c[i] = wall_connects(r, n, d.opposite());
+                c[i] = wall_connects(r, n, d);
                 wall_shape(r, s, r.get_p(add(p, Dir::Up)), c)
             }
         };
@@ -506,7 +508,7 @@ mod keyed {
                 _ => {
                     let mut c = cur;
                     let i = H4.iter().position(|&x| x == d).unwrap_or(0);
-                    c[i] = wall_connects(b, n, d.opposite());
+                    c[i] = wall_connects(b, n, d);
                     wall_shape(b, s, r.get_p(add(p, Dir::Up)), c)
                 }
             };
@@ -599,11 +601,13 @@ pub fn from_neighbours(r: &Region, s: State, p: [i32; 3]) -> State {
 }
 
 /// Shape updates of a template placed without known shape: faces of the placed volume, then each
-/// placed block from its neighbours.
-pub fn after_template(r: &mut Region, placed: &[[i32; 3]]) {
+/// placed block from its neighbours. `flags`: those of the placement, kept without the neighbour
+/// update (1).
+pub fn after_template(r: &mut Region, placed: &[[i32; 3]], flags: u32) {
     if placed.is_empty() {
         return;
     }
+    let flags = flags & !1;
     let mut lo = placed[0];
     let mut hi = placed[0];
     for p in placed {
@@ -638,11 +642,11 @@ pub fn after_template(r: &mut Region, placed: &[[i32; 3]]) {
                         let ns = r.get_p(q);
                         let s2 = update(r, s, p, d, ns);
                         if s2 != s {
-                            r.set_p(p, s2, 2);
+                            r.set_p(p, s2, flags);
                         }
                         let n2 = update(r, ns, q, d.opposite(), s2);
                         if n2 != ns {
-                            r.set_p(q, n2, 2);
+                            r.set_p(q, n2, flags);
                         }
                     }
                 }
@@ -655,10 +659,131 @@ pub fn after_template(r: &mut Region, placed: &[[i32; 3]]) {
         let s = r.get_p(*p);
         let n = from_neighbours(r, s, *p);
         if n != s {
-            r.set_p(*p, n, 18);
+            r.set_p(*p, n, flags | 16);
         }
         if let Some(l) = &mut r.live_log {
             l.push(crate::decor_region::LiveOp::Notify(*p));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{H4, update_by_name, update_keyed};
+    use crate::chunkgen::WorldData;
+    use crate::decor_blocks::{Blocks, State};
+    use crate::decor_region::{DecoChunk, LiveOp, Region, add};
+    use crate::structure::tests::world_data;
+    use crate::structure_place::{Placing, place_template};
+    use crate::template::{Mirror, Rot, TBlock, Template};
+
+    fn state(b: &Blocks, text: &str) -> State {
+        b.state_from_str(text).unwrap_or_else(|| panic!("no state {text}"))
+    }
+
+    fn empty_chunks() -> Vec<DecoChunk> {
+        (-1..=1).flat_map(|z| (-1..=1).map(move |x| DecoChunk::new(x, z, -64, 384))).collect()
+    }
+
+    fn region<'a>(chunks: &'a mut [DecoChunk], b: &'a Blocks) -> Region<'a> {
+        let arr: [&mut DecoChunk; 9] = chunks.iter_mut().collect::<Vec<_>>().try_into().unwrap();
+        Region::new(arr, b, 63, 1)
+    }
+
+    /// Places `blocks` as a template without known shape, its corner at `pos`.
+    fn place(w: &WorldData, r: &mut Region, blocks: &[([i32; 3], State)], pos: [i32; 3], flags: u32) {
+        let palette: Vec<TBlock> = blocks.iter().map(|&(pos, state)| TBlock { pos, state, nbt: None }).collect();
+        let size = std::array::from_fn(|i| 1 + blocks.iter().map(|(p, _)| p[i]).max().unwrap_or(0));
+        let t = Template {
+            size,
+            cats: vec![[palette.len(); 2]],
+            palettes: vec![palette],
+            jigsaws: vec![Vec::new()],
+            entities: Vec::new(),
+        };
+        let s = Placing {
+            mirror: Mirror::None,
+            rot: Rot::None,
+            pivot: [0, 0, 0],
+            bbox: None,
+            procs: Vec::new().into(),
+            waterlog: false,
+            seed: None,
+            shared: false,
+            known_shape: false,
+            entities: None,
+        };
+        let mut rng = crate::decor_rng::DecoRng::legacy(1);
+        assert!(place_template(r, &w.blocks, &w.templates.transforms, 1, &t, pos, pos, &s, &mut rng, flags));
+    }
+
+    /// A wall joins a neighbour whose face towards it is full: stairs turning their back to the wall
+    /// do, stairs turning their steps to it do not.
+    #[test]
+    fn a_wall_reads_the_face_of_its_neighbour_that_touches_it() {
+        let Some(w) = world_data() else { return };
+        let b = &*w.blocks;
+        let wall = state(b, "minecraft:cobblestone_wall");
+        let mut chunks = empty_chunks();
+        let r = region(&mut chunks, b);
+        let p = [8, 70, 8];
+        for d in H4 {
+            for (back, joined) in [(d.opposite(), true), (d, false)] {
+                let stairs = state(b, &format!("minecraft:oak_stairs[facing={}]", back.name()));
+                for (path, got) in [
+                    ("by name", update_by_name(&r, wall, p, d, stairs)),
+                    ("keyed", update_keyed(&r, wall, p, d, stairs)),
+                ] {
+                    let side = b.get_str(got, b.prop(d.name()).expect("side")).expect("side of a wall");
+                    assert_eq!(side != "none", joined, "stairs at {d:?}, back to {back:?}, {path}: {side}");
+                }
+            }
+        }
+    }
+
+    /// The shape pass of a template keeps the flags of the placement, without the neighbour update;
+    /// the pass over the placed blocks adds "no shape update".
+    #[test]
+    fn the_shape_pass_keeps_the_flags_of_the_placement() {
+        let Some(w) = world_data() else { return };
+        let fence = state(&w.blocks, "minecraft:oak_fence");
+        for (flags, faces, blocks) in [(260, 260, 276), (3, 2, 18), (2, 2, 18)] {
+            let mut chunks = empty_chunks();
+            let mut r = region(&mut chunks, &w.blocks);
+            let p = [8, 70, 8];
+            // A fence already there, against the last of the two placed ones.
+            r.set_p([10, 70, 8], fence, 2);
+            r.live_log = Some(Vec::new());
+            place(w, &mut r, &[([0, 0, 0], fence), ([1, 0, 0], fence)], p, flags);
+            let ops = r.live_log.take().expect("journal");
+            let sets: Vec<(i32, u32)> = ops
+                .iter()
+                .filter_map(|op| if let LiveOp::Set(q, _, f) = op { Some((q[0], *f)) } else { None })
+                .collect();
+            let want = [(8, flags), (9, flags), (9, faces), (10, faces), (8, blocks), (9, blocks)];
+            assert_eq!(sets, want, "placed with {flags}");
+        }
+    }
+
+    /// A template block above the build height: the live world refuses the write, so nothing around
+    /// it is updated; world generation accepts it without writing (as the game does), and the snowy
+    /// grass right below loses its snow to the void read above it.
+    #[test]
+    fn a_template_block_above_the_build_height_updates_nothing_in_the_live_world() {
+        let Some(w) = world_data() else { return };
+        let b = &*w.blocks;
+        let (stone, snowy) = (state(b, "minecraft:stone"), state(b, "minecraft:grass_block[snowy=true]"));
+        let bare = state(b, "minecraft:grass_block[snowy=false]");
+        let above = [8, 320, 8];
+        let below = add(above, crate::decor_blocks::Dir::Down);
+        for (live, want) in [(true, snowy), (false, bare)] {
+            let mut chunks = empty_chunks();
+            let mut r = region(&mut chunks, b);
+            r.set_p(below, snowy, 2);
+            r.live_log = live.then(Vec::new);
+            place(w, &mut r, &[([0, 0, 0], stone)], above, 2);
+            assert_eq!(r.get_p(below), want, "live world: {live}");
+            assert_eq!(r.live_log.take().unwrap_or_default(), [], "journal, live world: {live}");
         }
     }
 }

@@ -2,10 +2,8 @@
 //! crafting by clicks, breaking in survival with loot picked up, deadly fall and respawn,
 //! cooking furnace. Absent: tests ignored.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
-use rc_proto_v777::container::HashedStack;
+use rc_proto_v777::container::FingerprintedStack;
 use rc_proto_v777::item::{Inventory, ItemStack};
 
 use crate::tests::{fresh_copy, start_test, test_world, wait_ticks};
@@ -23,8 +21,8 @@ fn stack(data: &rc_data::VersionData, name: &str, count: i32) -> ItemStack {
     ItemStack { item: item_id(data, name), count, added: Vec::new(), removed: Vec::new() }
 }
 
-fn hashed(s: &ItemStack) -> HashedStack {
-    HashedStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() }
+fn hashed(s: &ItemStack) -> FingerprintedStack {
+    FingerprintedStack { item: s.item, count: s.count, added: Vec::new(), removed: Vec::new() }
 }
 
 /// Last window state number seen in the packets received up to `until`.
@@ -332,7 +330,7 @@ fn parity_fall_and_regeneration() {
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
     let link = &s.link;
-    std::thread::sleep(Duration::from_millis(500));
+    let _ = wait_ticks(&s, 10);
     let [x0, y0, z0] = p.pos;
     link.send_move(rc_client::link::Move::Pos { pos: [x0, y0 + 10.0, z0] }, false, false).unwrap();
     for i in 1..=10 {

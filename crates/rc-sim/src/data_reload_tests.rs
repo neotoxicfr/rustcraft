@@ -341,7 +341,9 @@ fn bench_reload_cost() {
         samples.sort_by(f64::total_cmp);
         samples[samples.len() / 2]
     };
-    let whole = median_ms(&mut || p.s.s9_reload());
+    let whole = median_ms(&mut || {
+        p.s.s9_reload();
+    });
     let jar = crate::registries::Jar::read(&crate::registries::client_jar(&p.s.data).expect("jar")).expect("jar read");
     let pack = median_ms(&mut || {
         std::hint::black_box(p.s.life.pack.reloaded(&jar));

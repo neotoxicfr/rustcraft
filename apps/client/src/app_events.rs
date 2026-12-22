@@ -157,6 +157,7 @@ impl App {
                     r.clear();
                 }
             }
+            Event::ChunkCenter { x, z } => self.world.grid.set_center(x, z),
             Event::ViewDistance(d) if d > 0 => {
                 self.world.grid.set_radius(d as u32);
                 self.env.server_view = d;
@@ -371,6 +372,9 @@ impl App {
             }
             Event::Died { entity, message } if entity == self.player_id => self.open_death(message.map(|m| *m)),
             Event::ActionBar(c) => self.chat.action_bar(*c),
+            // Light engine check (`tools/testmap/lighting.sh`): the server's light stays out of the
+            // grid, so `RUSTCRAFT_LIGHTDUMP` writes the light our engine computed alone.
+            Event::LightUpdate { .. } if rc_data::env_flag!("RUSTCRAFT_LIGHTLOCAL") => {}
             Event::LightUpdate { x, z, light } => {
                 // Check of the client engine: differences between our light and the server's.
                 if rc_data::env_flag!("RUSTCRAFT_LIGHTCHECK")
@@ -521,7 +525,7 @@ impl App {
                 let (pos, vel, yaw, pitch) = player_position_values(&p, passenger, current);
                 if let Some(t) = &mut self.trace {
                     use std::io::Write;
-                    let _ = writeln!(t, "tp {:.4} {:.4} {:.4}", pos[0], pos[1], pos[2]);
+                    let _ = writeln!(t, "tp {:.4} {:.4} {:.4} {:.4}", pos[0], pos[1], pos[2], yaw);
                 }
                 if !passenger {
                     self.player.pos = pos;

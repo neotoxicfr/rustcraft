@@ -4,6 +4,7 @@
 
 use rc_client::Event;
 use rc_data::PropKey;
+use smallvec::SmallVec;
 
 use super::{CKind, Cart, SEAT};
 use crate::menus::Menu;
@@ -243,6 +244,8 @@ impl Server {
             if !self.tnt_ignited_by(ty) && speed < f64::from(0.01f32) {
                 self.cart_destroy_drop(c);
             } else if c.fuse < 0 {
+                // The short fuse is set even when the `tnt_explodes` rule refused the priming, like
+                // the game: the minecart then vanishes without a blast when it runs out.
                 self.tnt_cart_prime(c, Some(by));
                 c.fuse = c.rng.next_int_bound(20) + c.rng.next_int_bound(20);
             }
@@ -603,7 +606,11 @@ impl Server {
 
     /// Passengers of the minecart ticked after it, then seated.
     pub(crate) fn cart_tick_passengers(&mut self, id: i32) {
-        let Some(list) = self.cart_ref(id).map(|c| c.passengers.clone()) else { return };
+        // On the stack for a minecart or a boat (two seats at most); a longer list, read from a save,
+        // is copied whole.
+        let Some(list) = self.cart_ref(id).map(|c| SmallVec::<[Passenger; 2]>::from_slice(&c.passengers)) else {
+            return;
+        };
         for p in list {
             match p {
                 // Each seated player (host or guest) is ticked in its own state, once; an entry
@@ -799,5 +806,24 @@ impl Server {
         let center = clicked.map(|v| f64::from(v) + 0.5);
         self.game_event_src("minecraft:entity_place", center, Some(Src::Living(Ent::Player)), Some(below));
         Some(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The passengers of a minecart are read every tick on the stack (before: a copied list).
+    #[test]
+    fn a_minecart_walks_its_passengers_without_allocating() {
+        let (mut p, dir) = crate::tests_g3f13::open("cart-passengers-alloc");
+        let mut c = Cart::new(CKind::Rideable, 1_000_000, [30.5, -50.0, 0.5]);
+        // A rider no longer in the world: only the walk of the list is left to measure.
+        c.passengers = vec![Passenger::Mob(-1)];
+        p.s.cart_add(c);
+        let before = crate::test_alloc::allocations();
+        p.s.cart_tick_passengers(1_000_000);
+        assert_eq!(crate::test_alloc::allocations() - before, 0);
+        crate::tests_g3f13::finish(p, dir);
     }
 }

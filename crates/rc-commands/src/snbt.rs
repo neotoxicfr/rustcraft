@@ -1,4 +1,4 @@
-//! Command SNBT (§ 2.4.1): syntactic reading (values kept in reduced form).
+//! Command SNBT (§ 2.4.1): syntactic reading (numbers typed and checked against their bounds).
 //!
 //! Whitespace is skipped before each symbol, unquoted name or number, like the
 //! game's grammar. On failure, the error returned is that of the first dead end
@@ -7,16 +7,65 @@
 use crate::reader::{Reader, is_unquoted, is_whitespace};
 use crate::{CmdError, LITERAL_INCORRECT};
 
-/// Value read (reduced form: only the distinctions useful to arguments).
+/// Value read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Compound(Vec<(String, Value)>),
     List(Vec<Value>),
-    Array,
+    /// Typed array: `B`, `I` or `L`, then its elements (none kept for `uuid(…)`).
+    Array(char, Vec<i64>),
     Str(String),
-    Number,
-    Float,
+    Number(Num),
     Bool(bool),
+}
+
+/// Number with the type its suffix (or its form) gives it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Num {
+    Byte(i8),
+    Short(i16),
+    Int(i32),
+    Long(i64),
+    Float(f32),
+    Double(f64),
+}
+
+impl Num {
+    /// Java's integer conversion: low 32 bits of a long, a real cut towards zero (saturated).
+    pub fn as_i32(self) -> i32 {
+        match self {
+            Num::Float(f) => f as i32,
+            Num::Double(f) => f as i32,
+            n => n.as_i64() as i32,
+        }
+    }
+
+    fn as_i64(self) -> i64 {
+        match self {
+            Num::Byte(i) => i64::from(i),
+            Num::Short(i) => i64::from(i),
+            Num::Int(i) => i64::from(i),
+            Num::Long(i) => i,
+            Num::Float(f) => f as i64,
+            Num::Double(f) => f as i64,
+        }
+    }
+
+    pub fn as_f32(self) -> f32 {
+        match self {
+            Num::Float(f) => f,
+            Num::Double(f) => f as f32,
+            n => n.as_i64() as f32,
+        }
+    }
+
+    fn is_zero(self) -> bool {
+        match self {
+            Num::Float(f) => f == 0.0,
+            Num::Double(f) => f == 0.0,
+            n => n.as_i64() == 0,
+        }
+    }
 }
 
 const BUILTINS: [(&str, usize); 2] = [("bool", 1), ("uuid", 1)];
@@ -68,7 +117,7 @@ pub fn value(r: &mut Reader<'_>) -> Result<Value, CmdError> {
         '"' | '\'' => Ok(Value::Str(quoted(r)?)),
         '{' => compound(r),
         '[' => list(r),
-        c if can_start_number(c) => number(r),
+        c if can_start_number(c) => number(r, None).map(Value::Number),
         _ => unquoted_or_builtin(r),
     }
 }
@@ -105,7 +154,13 @@ fn unquoted_or_builtin(r: &mut Reader<'_>) -> Result<Value, CmdError> {
         if !BUILTINS.contains(&(w.as_str(), args.len())) {
             return Err(r.err("snbt.parser.no_such_operation", vec![format!("{w}/{}", args.len())]));
         }
-        return Ok(if w == "bool" { Value::Bool(true) } else { Value::Array });
+        return match (w.as_str(), args.remove(0)) {
+            ("bool", Value::Bool(b)) => Ok(Value::Bool(b)),
+            ("bool", Value::Number(n)) => Ok(Value::Bool(!n.is_zero())),
+            ("bool", _) => Err(r.err0("snbt.parser.expected_number_or_boolean")),
+            (_, Value::Str(_)) => Ok(Value::Array('I', Vec::new())),
+            _ => Err(r.err0("snbt.parser.expected_string_uuid")),
+        };
     }
     if w.eq_ignore_ascii_case("true") {
         Ok(Value::Bool(true))
@@ -233,17 +288,19 @@ fn list(r: &mut Reader<'_>) -> Result<Value, CmdError> {
     let save = r.cursor;
     skip_ws(r);
     if let (Some(t @ ('B' | 'I' | 'L')), Some(';')) = (r.peek_at(0), next_non_ws(r, 1)) {
-        let _ = t;
         r.skip();
         sym(r, ';')?;
+        let mut items = Vec::new();
         loop {
             skip_ws(r);
             if r.next_is(']') {
                 break;
             }
             let at = r.cursor;
-            match number(r)? {
-                Value::Number => {}
+            match (t, number(r, Some(t))?) {
+                (_, n @ Num::Byte(_)) | ('I' | 'L', n @ (Num::Short(_) | Num::Int(_))) | ('L', n @ Num::Long(_)) => {
+                    items.push(n.as_i64());
+                }
                 _ => {
                     r.cursor = at;
                     return Err(r.err0("snbt.parser.invalid_array_element_type"));
@@ -254,7 +311,7 @@ fn list(r: &mut Reader<'_>) -> Result<Value, CmdError> {
             }
         }
         sym(r, ']')?;
-        return Ok(Value::Array);
+        return Ok(Value::Array(t, items));
     }
     r.cursor = save;
     let mut items = Vec::new();
@@ -312,10 +369,77 @@ fn integer_suffix(r: &mut Reader<'_>) {
     }
 }
 
-fn number(r: &mut Reader<'_>) -> Result<Value, CmdError> {
+/// Type suffix then value of an integer whose digits are read. The value must fit its type:
+/// signed bounds in base 10 or with `s…`, unsigned bounds (then folded onto the type) in base 16
+/// and 2 or with `u…`. Without suffix: int, or the type of the `array` it is in. The errors, at
+/// the end of the number, are the game's.
+fn integer(r: &mut Reader<'_>, neg: bool, radix: u32, digits: &str, array: Option<char>) -> Result<Num, CmdError> {
+    let at = r.cursor;
+    integer_suffix(r);
+    let suffix = r.slice(at, r.cursor).to_ascii_lowercase();
+    let ty = suffix.chars().last().or_else(|| array.map(|t| t.to_ascii_lowercase())).unwrap_or('i');
+    let signed = if suffix.len() == 2 { suffix.starts_with('s') } else { radix == 10 };
+    // What the furthest failure expects after a number that has no complete suffix.
+    let unsuffixed = match suffix.as_str() {
+        "" if radix == 10 => Some("."),
+        "" => Some("u|U"),
+        "s" => Some("b|B"),
+        _ => None,
+    }
+    .filter(|_| array.is_none());
+    if neg && !signed {
+        return Err(match unsuffixed {
+            Some(w) => expected(r, w),
+            None => r.err0("snbt.parser.expected_non_negative_number"),
+        });
+    }
+    let digits = digits.replace('_', "");
+    let bits = match ty {
+        'b' => 8,
+        's' => 16,
+        'l' => 64,
+        _ => 32,
+    };
+    let m = i128::from_str_radix(&digits, radix).ok();
+    let v = m.map(|m| if neg { -m } else { m }).filter(|v| {
+        if signed { (-(1i128 << (bits - 1))..1i128 << (bits - 1)).contains(v) } else { *v < 1i128 << bits }
+    });
+    if let Some(v) = v {
+        return Ok(match ty {
+            'b' => Num::Byte(v as i8),
+            's' => Num::Short(v as i16),
+            'l' => Num::Long(v as i64),
+            _ => Num::Int(v as i32),
+        });
+    }
+    if let Some(w) = unsuffixed {
+        return Err(expected(r, w));
+    }
+    let text = format!("{}{digits}", if neg { "-" } else { "" });
+    let why = match m {
+        // Read as an int first, then compared to the bounds of the byte or the short.
+        Some(m) if bits < 32 && m <= i128::from(i32::MAX) => {
+            if signed {
+                format!("Value out of range. Value:\"{text}\" Radix:{radix}")
+            } else {
+                format!("out of range: {m}")
+            }
+        }
+        _ if bits >= 32 && !signed => {
+            format!("String value {text} exceeds range of unsigned {}.", if ty == 'l' { "long" } else { "int" })
+        }
+        _ if radix == 10 => format!("For input string: \"{text}\""),
+        _ => format!("For input string: \"{text}\" under radix {radix}"),
+    };
+    Err(r.err("snbt.parser.number_parse_failure", vec![why]))
+}
+
+/// Number; `array`: type of the array it is an element of.
+fn number(r: &mut Reader<'_>, array: Option<char>) -> Result<Num, CmdError> {
     skip_ws(r);
     let start = r.cursor;
-    if r.next_is('+') || r.next_is('-') {
+    let neg = r.next_is('-');
+    if neg || r.next_is('+') {
         r.skip();
     }
     // Hexadecimal / binary / zero.
@@ -323,15 +447,13 @@ fn number(r: &mut Reader<'_>) -> Result<Value, CmdError> {
         let after = r.peek_at(1).map(|c| c.to_ascii_lowercase());
         if after == Some('x') {
             r.cursor += 2;
-            numeral(r, |c| c.is_ascii_hexdigit(), "snbt.parser.expected_hex_numeral")?;
-            integer_suffix(r);
-            return Ok(Value::Number);
+            let digits = numeral(r, |c| c.is_ascii_hexdigit(), "snbt.parser.expected_hex_numeral")?;
+            return integer(r, neg, 16, &digits, array);
         }
         if after == Some('b') && r.peek_at(2).is_some_and(|c| c == '0' || c == '1') {
             r.cursor += 2;
-            numeral(r, |c| c == '0' || c == '1', "snbt.parser.expected_binary_numeral")?;
-            integer_suffix(r);
-            return Ok(Value::Number);
+            let digits = numeral(r, |c| c == '0' || c == '1', "snbt.parser.expected_binary_numeral")?;
+            return integer(r, neg, 2, &digits, array);
         }
     }
     let whole_start = r.cursor;
@@ -367,22 +489,25 @@ fn number(r: &mut Reader<'_>) -> Result<Value, CmdError> {
             r.cursor = save;
         }
     }
-    if r.peek_at(0).is_some_and(|c| matches!(c, 'f' | 'F' | 'd' | 'D')) {
-        r.skip();
-        return Ok(Value::Float);
+    let suffix = r.peek_at(0).map(|c| c.to_ascii_lowercase()).filter(|c| matches!(c, 'f' | 'd'));
+    if suffix.is_some() || is_float {
+        let text = r.slice(start, r.cursor).replace('_', "");
+        if suffix.is_some() {
+            r.skip();
+        }
+        let n = if suffix == Some('f') {
+            text.parse().ok().filter(|f: &f32| f.is_finite()).map(Num::Float)
+        } else {
+            text.parse().ok().filter(|f: &f64| f.is_finite()).map(Num::Double)
+        };
+        return n.ok_or_else(|| r.err0("snbt.parser.infinity_not_allowed"));
     }
-    if is_float {
-        return Ok(Value::Float);
-    }
-    if let Some(w) = whole
-        && w.len() > 1
-        && w.starts_with('0')
-    {
+    let whole = whole.unwrap_or_default();
+    if whole.len() > 1 && whole.starts_with('0') {
         r.cursor = whole_start;
         return Err(r.err0("snbt.parser.leading_zero_not_allowed"));
     }
-    integer_suffix(r);
-    Ok(Value::Number)
+    integer(r, neg, 10, &whole, array)
 }
 
 /// "As argument" value: the rest is left to the reader (separator checked elsewhere).
@@ -439,5 +564,66 @@ mod tests {
         assert_eq!(err("foo(1,2)"), "snbt.parser.no_such_operation");
         assert_eq!(err("{a:1"), LITERAL_INCORRECT);
         assert_eq!(err("[I;1.5]"), "snbt.parser.invalid_array_element_type");
+        assert_eq!(err("[I;1L]"), "snbt.parser.invalid_array_element_type");
+        assert_eq!(ok("[L;5000000000,1b]"), Value::Array('L', vec![5_000_000_000, 1]));
+        assert_eq!(ok("bool(0)"), Value::Bool(false));
+        assert_eq!(err("bool('x')"), "snbt.parser.expected_number_or_boolean");
+        assert_eq!(err("uuid(1)"), "snbt.parser.expected_string_uuid");
+    }
+
+    /// A number keeps the type of its suffix; the `b` of a hexadecimal number is a digit.
+    #[test]
+    fn typed_numbers() {
+        for (text, n) in [
+            ("5", Num::Int(5)),
+            ("-1b", Num::Byte(-1)),
+            ("255ub", Num::Byte(-1)),
+            ("0x1F", Num::Int(31)),
+            ("0xFFb", Num::Int(0xFFB)),
+            ("0xFFFFFFFF", Num::Int(-1)),
+            ("-0x1si", Num::Int(-1)),
+            ("1_000", Num::Int(1000)),
+            ("-2147483648", Num::Int(i32::MIN)),
+            ("99999999999L", Num::Long(99_999_999_999)),
+            ("1.5f", Num::Float(1.5)),
+            ("2d", Num::Double(2.0)),
+            ("1.", Num::Double(1.0)),
+            ("-1_0.5e1", Num::Double(-105.0)),
+        ] {
+            assert_eq!(ok(text), Value::Number(n), "{text}");
+        }
+    }
+
+    /// A number out of the bounds of its type is refused, with the reference game's error
+    /// (before: accepted, then unreadable for the server that runs the command).
+    #[test]
+    fn numbers_out_of_bounds_are_refused() {
+        let parse = "snbt.parser.number_parse_failure";
+        for (text, key, arg) in [
+            ("5000000000", LITERAL_INCORRECT, "."),
+            ("0x1FFFFFFFF", LITERAL_INCORRECT, "u|U"),
+            ("-0x1", LITERAL_INCORRECT, "u|U"),
+            ("40000s", LITERAL_INCORRECT, "b|B"),
+            ("300b", parse, r#"Value out of range. Value:"300" Radix:10"#),
+            ("0x1ffsb", parse, r#"Value out of range. Value:"1ff" Radix:16"#),
+            ("256ub", parse, "out of range: 256"),
+            ("5000000000b", parse, r#"For input string: "5000000000""#),
+            ("-5000000000i", parse, r#"For input string: "-5000000000""#),
+            ("0x80000000si", parse, r#"For input string: "80000000" under radix 16"#),
+            ("0x1FFFFFFFFub", parse, r#"For input string: "1FFFFFFFF" under radix 16"#),
+            ("5000000000ui", parse, "String value 5000000000 exceeds range of unsigned int."),
+            ("99999999999999999999ul", parse, "String value 99999999999999999999 exceeds range of unsigned long."),
+            ("[B;300]", parse, r#"Value out of range. Value:"300" Radix:10"#),
+            ("[I;40000s]", parse, r#"Value out of range. Value:"40000" Radix:10"#),
+        ] {
+            let c: Vec<char> = text.chars().collect();
+            let e = value(&mut Reader::new(&c, 0)).unwrap_err();
+            assert_eq!((e.key, e.args), (key, vec![arg.to_owned()]), "{text}");
+            let end = c.iter().position(|&c| c == ']').unwrap_or(c.len());
+            assert_eq!(e.cursor, Some(end), "{text}");
+        }
+        assert_eq!(err("-1ub"), "snbt.parser.expected_non_negative_number");
+        assert_eq!(err("1e999"), "snbt.parser.infinity_not_allowed");
+        assert_eq!(err("1e99f"), "snbt.parser.infinity_not_allowed");
     }
 }

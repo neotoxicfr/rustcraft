@@ -86,7 +86,6 @@ pub struct CubeState {
     pub from_bucket: bool,
     pub fuse: i32,
     pub max_fuse: i32,
-    pub invulnerable: bool,
     pub floats: bool,
     pub explosion: Option<(i32, bool, i32)>,
     pub contacts: Vec<(String, Value, bool)>,
@@ -118,7 +117,6 @@ impl Default for CubeState {
             from_bucket: false,
             fuse: -1,
             max_fuse: -1,
-            invulnerable: false,
             floats: false,
             explosion: None,
             contacts: Vec::new(),
@@ -500,7 +498,7 @@ impl Mob {
         self.move_ctl.op = MoveOp::MoveTo;
     }
 
-    fn is_primed(&self) -> bool {
+    pub(crate) fn is_primed(&self) -> bool {
         self.cube.fuse >= 0
     }
 
@@ -1058,7 +1056,7 @@ impl Server {
         by: Option<Ent>,
         src: Option<[f64; 3]>,
     ) -> Option<bool> {
-        // The "absorbed block" branch goes BEFORE the invulnerability test: a primed cube
+        // This branch goes BEFORE the invulnerability test (`mob_hurt_dir`): a primed cube
         // (invulnerable) is still thrown by a hit or an explosion, and the hit counts as landed.
         if m.has_body_item() {
             if m.can_explode() && !m.is_primed() {
@@ -1079,24 +1077,22 @@ impl Server {
                 return Some(true);
             }
         }
-        // Generic path: the fuse's invulnerability is only tested here.
-        if m.cube.invulnerable && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
-            return Some(false);
-        }
         None
     }
 
-    /// Fuse (short and random if imminent), invulnerable, priming sound.
+    /// Fuse (short and random if imminent), priming sound and event. The cube becomes invulnerable
+    /// for good, by the flag every mob saves (`Invulnerable`): the fuse alone does not protect it.
     fn sulfur_prime(&mut self, m: &mut Mob, imminent: bool) -> bool {
         let Some((_, _, fuse)) = m.cube.explosion else { return false };
         if !m.alive() || !self.rule("minecraft:tnt_explodes", true) || m.is_primed() {
             return false;
         }
         let t = if imminent { m.rng.next_int_bound((fuse / 4).max(1)) + fuse / 8 } else { fuse };
-        m.cube.invulnerable = true;
+        m.invulnerable = true;
         m.cube.fuse = t;
         m.cube.max_fuse = t;
         self.make_sound(m, "minecraft:entity.tnt.primed");
+        self.mob_game_event(m, "minecraft:prime_fuse");
         true
     }
 

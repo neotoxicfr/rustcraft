@@ -28,6 +28,13 @@ pub(crate) fn framed_map_of(e: &Nbt) -> Option<(Stack, P)> {
     Some((e.get("Item").and_then(Stack::from_nbt)?, block_pos_of(e)))
 }
 
+/// Whether `Stack::from_nbt(item)` gives a stack (an identifier, not air, a positive count), told
+/// without building it.
+fn holds_stack(item: &Nbt) -> bool {
+    item.get("id").and_then(Nbt::as_str).is_some_and(|id| id != "minecraft:air")
+        && int(item, "count").unwrap_or(1) as i32 > 0
+}
+
 fn center(b: &Aabb) -> [f64; 3] {
     std::array::from_fn(|i| (b.min[i] + b.max[i]) / 2.0)
 }
@@ -80,10 +87,9 @@ impl Server {
         let name = e
             .get("variant")
             .and_then(Nbt::as_str)
-            .map(str::to_owned)
-            .or_else(|| self.painting_entries().first().cloned())
+            .or_else(|| self.painting_entries().first().map(String::as_str))
             .unwrap_or_default();
-        self.variant_size(&name).unwrap_or((1, 1))
+        self.variant_size(name).unwrap_or((1, 1))
     }
 
     /// Box colliding with a block or outside the border.
@@ -118,7 +124,8 @@ impl Server {
     /// No other attached item in the box: neither of the same direction, nor (except
     /// `same_type_ok`) of the same kind.
     fn hang_coexist(&self, id: i32, k: DKind, d: Dir, pop: &Aabb, same_type_ok: bool) -> bool {
-        // Attachment box of at most 4 blocks per side: chunks with a 2-block margin.
+        // Chunks with a 2-block margin, as far as the game looks for entities around a box: one
+        // larger than that, centred in a neighbouring chunk, is missed there too (kept).
         let c0 = ((pop.min[0] - 2.0).floor() as i32) >> 4;
         let c1 = ((pop.max[0] + 2.0).floor() as i32) >> 4;
         let z0 = ((pop.min[2] - 2.0).floor() as i32) >> 4;
@@ -363,7 +370,7 @@ impl Server {
         // the drops off (the game then forgets it only when nobody caused the drop).
         self.deco_edit(id, |n| nbtio::remove(n, "Item"));
         self.deco_data(id, vec![(9, Meta::Item(None))]);
-        if self.rule("minecraft:entity_drops", true) {
+        if self.rule("minecraft:entity_drops", true) || by.is_none() {
             self.frame_map_forgotten(id, e);
         }
         self.frame_drop_contents(e, Some(item), false, creative);
@@ -478,9 +485,13 @@ impl Server {
             if found.is_some() {
                 return None;
             }
-            let item = e.get("Item").and_then(Stack::from_nbt).is_some();
+            let item = e.get("Item").is_some_and(holds_stack);
             found = Some(if item { (int(e, "ItemRotation").unwrap_or(0) as i32) % 8 + 1 } else { 0 });
         }
         found
     }
 }
+
+#[cfg(test)]
+#[path = "hanging_tests.rs"]
+mod tests;

@@ -69,7 +69,7 @@ impl Env for TestEnv<'_> {
     fn can_smelt(&self, s: &Stack, _kind: u8) -> bool {
         self.w.recipes.cooking(&self.w.items, crate::recipes::CookKind::Smelting, s).is_some()
     }
-    fn hashed(&self, _s: Option<&Stack>) -> Option<HashedStack> {
+    fn hashed(&self, _s: Option<&Stack>) -> Option<FingerprintedStack> {
         None
     }
 }

@@ -350,6 +350,14 @@ impl Server {
         src: Option<[f64; 3]>,
         dir: Option<(f64, f64)>,
     ) -> bool {
+        // F03: a sulfur cube carrying a block answers before any immunity (primed or not, a hit
+        // throws it).
+        if m.kind == Kind::SulfurCube
+            && !m.removed
+            && let Some(r) = self.sulfur_hurt(m, ty, amount, by, src)
+        {
+            return r;
+        }
         // `Invulnerable` flag or temporary invulnerability: only `bypasses_invulnerability` and a
         // creative player get through (not through a ghast's: the game's ghast has its own rule).
         if m.is_invulnerable()
@@ -412,7 +420,7 @@ impl Server {
         if m.kind == Kind::Silverfish && (by.is_some() || self.dmg_tag(ty, "minecraft:always_triggers_silverfish")) {
             super::pests::notify_hurt(m);
         }
-        // F03: magma insensitive to fire; full sulfur cube (immunities, priming).
+        // F03: magma insensitive to fire.
         // F07: fire resistance effect (witch's potion).
         // F12: the big ball returned by the player overrides the ghast's insensitivity.
         if (m.kind.info().fire_immune || m.x.effects.iter().any(|e| e.id == "minecraft:fire_resistance"))
@@ -424,11 +432,6 @@ impl Server {
         // S7: fire resistance.
         if self.dmg_tag(ty, "minecraft:is_fire") && m.x.effects.iter().any(|e| e.id == "minecraft:fire_resistance") {
             return false;
-        }
-        if m.kind == Kind::SulfurCube
-            && let Some(r) = self.sulfur_hurt(m, ty, amount, by, src)
-        {
-            return r;
         }
         if (ty == "minecraft:in_wall" || ty == "minecraft:cramming") && m.no_ai {
             // Mobs without AI stay sensitive like the others.
@@ -485,7 +488,7 @@ impl Server {
         self.wild_before_hurt(m); // F11: foraging interrupted, panda standing
         // F07: raider of an active raid: boss bar updated (before the damage).
         if let Some(id) = m.ill.raid.filter(|&id| super::illagers::is_raider(m.kind) && self.raid_is_active(id)) {
-            self.raid_update_bossbar(id);
+            self.raid_update_bossbar_counting(id, &[&*m]);
         }
         m.no_action_time = 0;
         let mut damage = amount.max(0.0);
@@ -1299,7 +1302,7 @@ impl Server {
         }
     }
 
-    /// Adds `v` to the player's velocity (`push(x, y, z)` then velocity resynced).
+    /// Adds `v` to the player's velocity as is, then sends the velocity back to its client.
     pub(crate) fn player_add_velocity(&mut self, v: [f64; 3]) {
         let pv = self.mobs.player_vel;
         let nv = [pv[0] + v[0], pv[1] + v[1], pv[2] + v[2]];
@@ -1436,7 +1439,15 @@ impl Server {
             self.mob_knockback(m, f64::from(knockback), f64::from(s), f64::from(-c), Some(Ent::Player), swing.total(), true);
             self.life.vit.sprinting = false;
         }
+        // Struck mob out of the list: still found by id during the sweep (raid bar of a neighbor of
+        // the same raid).
+        if swing.sweep {
+            self.ghost_push(m);
+        }
         self.player_swing_feedback(&swing, m.id, &m.bbox());
+        if swing.sweep {
+            self.ghost_pop();
+        }
         // Hit dealt to a dragon part: non-living target, the memory is cleared.
         self.set_last_hurt_mob(Some(Ent::Player), (!self.mobs.end.part_attack).then_some(Ent::Mob(m.id)));
         // G5-F04: the weapon's own effect (mace smash), the after-hit effects (the victim's
@@ -1539,8 +1550,10 @@ impl Server {
         // Weapon wear (`weapon` component).
         if let Some(w) = &swing.weapon {
             let per = self.weapon_wear(w);
-            if per > 0 {
-                self.hurt_item(36 + self.held as usize, per);
+            if per > 0
+                && let Some(slot) = self.hit_wear_slot()
+            {
+                self.hurt_item(slot, per);
             }
         }
         self.s9_player_hit(dealt, swing.weapon.as_ref());

@@ -16,6 +16,35 @@ pub struct Switcher {
     mouse_at: Option<(f32, f32)>,
     /// Icon layers, computed at the first draw.
     icons: Option<Vec<(u64, Vec<rc_assets::item::Layer>)>>,
+    /// Title and F4 help, kept while the slot, the language table and the F4 key name stay.
+    texts: Option<Texts>,
+}
+
+struct Texts {
+    selected: usize,
+    lang: u64,
+    f4: String,
+    title: Vec<rc_text::StyledChar>,
+    next: Vec<rc_text::StyledChar>,
+}
+
+impl Texts {
+    fn new(gui: &Gui, selected: usize, f4: &str) -> Texts {
+        let title = crate::gui::plain(&crate::widgets::tr(&gui.lang, KEYS[selected], &[]));
+        let next = rc_text::flatten(
+            &rc_text::Component::translate(
+                "debug.gamemodes.select_next",
+                vec![rc_text::Arg::Component({
+                    let mut k = rc_text::Component::text(f4);
+                    k.style.color = Some(0x55FFFF);
+                    k
+                })],
+            ),
+            &gui.lang,
+        );
+        let next = rc_text::styled_chars(&next);
+        Texts { selected, lang: gui.lang.generation, f4: f4.to_owned(), title, next }
+    }
 }
 
 fn slot_of(mode: i32) -> usize {
@@ -30,7 +59,7 @@ impl Switcher {
             None if current == 1 => 0,
             None => 1,
         };
-        Switcher { selected: slot_of(mode), mouse_at: mouse, icons: None }
+        Switcher { selected: slot_of(mode), mouse_at: mouse, icons: None, texts: None }
     }
 
     pub fn next(&mut self, mouse: Option<(f32, f32)>) {
@@ -79,24 +108,13 @@ impl Switcher {
             125.0,
             75.0,
         );
-        let title = crate::widgets::tr(&gui.lang, KEYS[self.selected], &[]);
-        let chars = crate::gui::plain(&title);
-        let tw = rc_text::width(gui, &chars) as f32;
-        gui.text(q, &chars, (w / 2) as f32 - (tw / 2.0).floor(), (h / 2 - 31 - 20) as f32, 0xFFFF_FFFF, true, 0);
-        let next = rc_text::flatten(
-            &rc_text::Component::translate(
-                "debug.gamemodes.select_next",
-                vec![rc_text::Arg::Component({
-                    let mut k = rc_text::Component::text(f4);
-                    k.style.color = Some(0x55FFFF);
-                    k
-                })],
-            ),
-            &gui.lang,
-        );
-        let chars = rc_text::styled_chars(&next);
-        let tw = rc_text::width(gui, &chars) as f32;
-        gui.text(q, &chars, (w / 2) as f32 - (tw / 2.0).floor(), (h / 2 + 5) as f32, 0xFFFF_FFFF, true, 0);
+        let texts = self.texts.take().filter(|t| (t.selected, t.lang) == (self.selected, gui.lang.generation) && t.f4 == f4);
+        let texts = self.texts.insert(texts.unwrap_or_else(|| Texts::new(gui, self.selected, f4)));
+        let tw = rc_text::width(gui, &texts.title) as f32;
+        let tx = (w / 2) as f32 - (tw / 2.0).floor();
+        gui.text(q, &texts.title, tx, (h / 2 - 31 - 20) as f32, 0xFFFF_FFFF, true, 0);
+        let tw = rc_text::width(gui, &texts.next) as f32;
+        gui.text(q, &texts.next, (w / 2) as f32 - (tw / 2.0).floor(), (h / 2 + 5) as f32, 0xFFFF_FFFF, true, 0);
         for i in 0..4 {
             let x = (x0 + 31 * i) as f32;
             gui.sprite("gamemode_switcher/slot", x, y0 as f32, 26.0, 26.0, 0xFFFF_FFFF);

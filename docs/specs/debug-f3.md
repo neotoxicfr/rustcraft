@@ -505,6 +505,12 @@ triggered during the press (F3 served as a modifier). If they differ, the overla
 its own key is pressed. This also works with a screen open (unless the screen consumes the
 key, e.g. text field).
 
+The chat only consumes its editing keys (arrows, Enter, Escape, Tab in a suggestion list, Ctrl
+shortcuts…): with it open, F3 alone and F3+… act as in game, and the letter pressed is written in
+the field as well, since typed text arrives separately. F3+F6 closes it, then opens the options.
+Opening any screen releases the held keys, the modifier included: an F3 held since before the
+opening no longer turns letters into actions, and its release still toggles the overlay.
+
 While the modifier is held, the global keys (fullscreen, screenshot…) are ignored,
 and a key that triggered an F3+… action is **not** passed to the game (no opening of the
 inventory on F3+E, etc.). F3+Escape: pause without menu (`option-menus.md` § 2.1).

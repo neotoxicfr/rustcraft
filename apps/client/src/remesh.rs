@@ -151,6 +151,8 @@ pub struct Done {
     pub prep: Option<crate::render::Prepared>,
     /// Partial remesh of the same size as its base: version of the base and ranges to rewrite.
     pub in_place: Option<(u64, rc_mesh::blocks::InPlace)>,
+    /// Sections meshed from the world as it was at the launch; the others come from the base.
+    pub remeshed: Sections,
 }
 
 impl Done {
@@ -212,6 +214,7 @@ pub struct PartialBase<'a> {
 pub fn finish(mut mesh: BlockMesh, live: bool, urgent: bool, base: Option<PartialBase<'_>>) -> Done {
     let o = opts();
     let formats = crate::render::gpu_formats();
+    let remeshed = base.as_ref().map_or(Sections::ALL, |b| b.remeshed);
     // Base flattened with the column's GPU tag: its faces are then the upload's too, no other copy.
     let base_is_prepared = o.base_is_prepared && o.prep && live && o.pack == PackAt::Pool;
     let tag = if base_is_prepared { crate::render::region_tag(mesh.x, mesh.z) } else { 0 };
@@ -234,7 +237,7 @@ pub fn finish(mut mesh: BlockMesh, live: bool, urgent: bool, base: Option<Partia
         mesh.layers = Default::default();
         mesh.fluids = Default::default();
     }
-    Done { mesh, live, urgent, packed, prep, in_place }
+    Done { mesh, live, urgent, packed, prep, in_place, remeshed }
 }
 
 /// GPU bytes of the mesh made on the pool; `moving`: its faces moved into them. The check keeps a
@@ -918,6 +921,7 @@ mod tests {
             packed: None,
             prep: None,
             in_place: None,
+            remeshed: Sections::ALL,
         };
         let mut version = 0;
         for round in 0..200 {

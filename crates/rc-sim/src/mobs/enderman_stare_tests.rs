@@ -35,6 +35,10 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
 
 fn spawn_enderman(p: &mut Probe, pos: [f64; 3]) -> i32 {
     let mut m = p.s.new_mob(Kind::Enderman, pos, 0.0);
+    // Fixed seeds, before the draws of the finalization: the mob's own source and the world's
+    // are otherwise seeded from the clock.
+    m.rng = super::jrand::JRand::new(0x0E4D_E2A9);
+    p.s.mobs.rng = super::jrand::JRand::new(0x5EED_0E4D);
     let mut g = super::spawn::Group::default();
     p.s.finalize_spawn(&mut m, super::spawn::Reason::SpawnEgg, &mut g);
     let id = m.id;

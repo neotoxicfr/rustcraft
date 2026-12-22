@@ -140,7 +140,7 @@ Landmarks: `xL = cx − 91` (left edge), `xR = cx + 91` (right edge), `yBase = H
   - if `now − lastTime > 1000 ms`: `displayedHealth = health`, `lastTime = now`;
   - `lastHealth = health`.
   - `blinking = blinkEnd > t and ((blinkEnd − t)/3) mod 2 = 1`.
-- `rows = ceil((effective_max_health + abs) / 2 / 10)`, `rowHeight = max(10 − (rows − 2), 3)`.
+- `rows = ceil((effective_max_health + abs) / 2.0 / 10.0)` (real divisions), `rowHeight = max(10 − (rows − 2), 3)`.
 - Regeneration active: `regenIdx = t mod ceil(effective_max_health + 5)`, otherwise −1.
 - Random draw: generator reseeded every frame with `t·312871` (the game's LCG generator, `models`/random **[not verified: same sequence as the game]**).
 
@@ -150,7 +150,7 @@ If `armor = floor(armor attribute) > 0`: `y = yBase − (rows − 1)·rowHeight 
 ### 4.3 Hearts
 - Type: poison → `poisoned`, otherwise wither → `withered`, otherwise fully frozen → `frozen`, otherwise normal. Hardcore mode: `hardcore` variants.
 - Sprites `hud/heart/<name>`: container `container`, `container_blinking`, `container_hardcore`, `container_hardcore_blinking`; fill `full`, `half`, `hardcore_full`, `hardcore_half` and for each type `T ∈ {poisoned, withered, absorbing, frozen}`: `T_full`, `T_half`, `T_hardcore_full`, `T_hardcore_half`; each with a `_blinking` variant.
-- `nV = ceil(effective_max_health / 2)`, `nA = ceil(abs / 2)`. Loop over `c` from `nV + nA − 1` **down to 0 (descending order)**:
+- `nV = ceil(effective_max_health / 2.0)`, `nA = ceil(abs / 2.0)` (real divisions: `abs = 1` gives one half absorption heart). Loop over `c` from `nV + nA − 1` **down to 0 (descending order)**:
   - `x = xL + 8·(c mod 10)`, `y = yBase − (c / 10)·rowHeight`;
   - if `health + abs ≤ 4`: `y += random(0..1)` (shaking, one draw per heart in this order);
   - if `c < nV` and `c = regenIdx`: `y −= 2`;
@@ -166,8 +166,8 @@ Drawn if the player is not riding a living entity that displays its health (othe
 
 ### 4.5 Air (bubbles)
 - `max = 300` (player), `air = clamp(currentAir, 0, max)`, `underwater` = eyes in water. Displayed if `underwater` or `air < max`.
-- `y = yBase − 10`, then another `−10` if food is displayed; then `−10·(mountRows − 1)` if a mount displays hearts (`mountRows = ceil(mountHearts/10)`).
-- `B(off) = ceil((air + off)·10 / max)`. `full = B(−2)`, `burstPos = B(0)`, `empty = 10 − B(underwater and air ≠ 0 ? 1 : 0)`.
+- `y = yBase − 10`, then another `−10` if food is displayed; then `−10·(mountRows − 1)` if a mount displays hearts (`mountRows = ceil(mountHearts / 10.0)`, real division).
+- `B(off) = ceil((air + off)·10 / max)` with a **real** division (`air = 300` under water: `full = burstPos = 10`, no bursting bubble). `full = B(−2)`, `burstPos = B(0)`, `empty = 10 − B(underwater and air ≠ 0 ? 1 : 0)`.
 - For b = 1..10, `x = xR − 8(b − 1) − 9`:
   - `b ≤ full` → `hud/air`;
   - otherwise if `full ≠ burstPos` and `b = burstPos` and `underwater` → `hud/air_bursting` + "bubble pops" sound if `b` ≠ last sounded bubble (volume `0.5 + 0.1·max(0, empty − 2)`, pitch `1 + 0.1·max(0, empty − 4)`);
@@ -216,8 +216,8 @@ Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoin
 - Sorting: **reversed** natural order of the instances (natural order: non-ambient before ambient, non-infinite before infinite, then increasing duration, then colour; if both durations exceed 32147 or both are ambient: ambient then colour only).
 - Placement: beneficial effects in row y = 1, harmful in y = 27 (demo: +15). The n-th of its category at `x = L − 25·n`.
 - 24×24 background: `hud/effect_background_ambient` (ambient, e.g. beacon) or `hud/effect_background`. Icon `mob_effect/<name>` 18×18 at `(x + 3, y + 3)` with alpha `a`:
-  - `a = 1` except non-ambient effect ending within ≤ 200 ticks: `d` = remaining duration, `u = 10 − d/20`;
-    `a = clamp(d/10/5·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10·0.25, 0, 0.25)`, clamped to [0, 1] (accelerating blinking).
+  - `a = 1` except non-ambient effect ending within ≤ 200 ticks: `d` = remaining duration, `u = 10 − d/20` (**integer** division: whole seconds);
+    `a = clamp(d/10.0/5.0·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10.0·0.25, 0, 0.25)` with real divisions, clamped to [0, 1] (accelerating blinking).
 
 ### 5.5 Camera overlays (brief reminder)
 - Carved pumpkin / equipped items with a camera overlay: opaque white full-screen texture (first person, outside spyglass).

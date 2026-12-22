@@ -41,7 +41,8 @@ pub(crate) fn local_now() -> (u16, u16, u16, u16, u16, u16) {
     }
     #[cfg(not(windows))]
     {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let secs = now + rc_sim::storage::local_offset_secs();
         let (y, m, d) = crate::stack::civil(secs.div_euclid(86_400));
         let r = secs.rem_euclid(86_400);
         (y as u16, m as u16, d as u16, (r / 3600) as u16, (r / 60 % 60) as u16, (r % 60) as u16)
@@ -58,18 +59,20 @@ pub fn free_name(dir: &Path, stamp: (u16, u16, u16, u16, u16, u16)) -> PathBuf {
         .unwrap_or_else(|| dir.join(format!("{base}.png")))
 }
 
-/// Pixels read from the surface (rows of `row` bytes, BGRA or RGBA) → opaque PNG, written on
-/// another thread.
-pub fn save(path: PathBuf, data: Vec<u8>, row: usize, w: u32, h: u32, bgra: bool) {
+/// Pixels read from the surface (rows of `row` bytes, BGRA or RGBA) → opaque PNG, encoded on
+/// another thread. The file is created before returning, which takes its name: a second capture
+/// asked for in the same second gets the next one even while the first is still being encoded.
+pub fn save(path: PathBuf, data: Vec<u8>, row: usize, w: u32, h: u32, bgra: bool) -> std::thread::JoinHandle<()> {
+    let file = std::fs::File::create(&path);
     std::thread::spawn(move || {
-        let res = encode(&path, &data, row, w, h, bgra).map(|()| path).map_err(|e| e.to_string());
+        let res = file.and_then(|f| encode(f, &data, row, w, h, bgra)).map(|()| path).map_err(|e| e.to_string());
         if let Ok(mut d) = DONE.lock() {
             d.push(res);
         }
-    });
+    })
 }
 
-fn encode(path: &Path, data: &[u8], row: usize, w: u32, h: u32, bgra: bool) -> std::io::Result<()> {
+fn encode(file: std::fs::File, data: &[u8], row: usize, w: u32, h: u32, bgra: bool) -> std::io::Result<()> {
     let mut px = Vec::with_capacity(w as usize * h as usize * 4);
     for y in 0..h as usize {
         for p in data[y * row..y * row + w as usize * 4].as_chunks::<4>().0 {
@@ -77,8 +80,7 @@ fn encode(path: &Path, data: &[u8], row: usize, w: u32, h: u32, bgra: bool) -> s
             px.extend_from_slice(&[r, p[1], b, 0xFF]);
         }
     }
-    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
-    let mut enc = png::Encoder::new(file, w, h);
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut wr = enc.write_header().map_err(std::io::Error::other)?;
@@ -156,12 +158,36 @@ mod tests {
         let row = 256;
         let mut data = vec![0u8; row * 2];
         data[..4].copy_from_slice(&[10, 20, 30, 0]);
-        encode(&p, &data, row, 1, 2, true).unwrap();
+        encode(std::fs::File::create(&p).unwrap(), &data, row, 1, 2, true).unwrap();
         let dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&p).unwrap()));
         let mut r = dec.read_info().unwrap();
         let mut buf = vec![0; r.output_buffer_size().unwrap()];
         r.next_frame(&mut buf).unwrap();
         assert_eq!(&buf[..4], &[30, 20, 10, 255]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two captures in the same second, the second asked for while the first is being encoded: two
+    /// files. The old code created the file on the encoding thread, so both took the same name and
+    /// the second image erased the first.
+    #[test]
+    fn a_name_is_taken_as_soon_as_its_capture_is_saved() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-shot-names-{}", std::process::id())));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = (2026, 10, 12, 9, 5, 3);
+        let (w, h) = (1024u32, 1024u32);
+        let row = w as usize * 4;
+        let mut encoders = Vec::new();
+        for n in 1..=3 {
+            let name = free_name(&dir, t);
+            let expected =
+                if n == 1 { "2026-10-12_09.05.03.png".into() } else { format!("2026-10-12_09.05.03_{n}.png") };
+            assert_eq!(name.file_name().unwrap().to_str(), Some(expected.as_str()));
+            encoders.push(save(name, vec![n; row * h as usize], row, w, h, false));
+        }
+        for e in encoders {
+            e.join().unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
     }
 }

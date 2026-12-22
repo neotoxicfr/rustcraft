@@ -1,4 +1,4 @@
-//! Proofs of mission C2-M05 (singleplayer client: local relight cut when the
+//! Proofs of C2-M05 in docs/perf.md (singleplayer client: local relight cut when the
 //! integrated server has just sent the light of the section, `RUSTCRAFT_OPT_SOLONORELIGHT`).
 //!
 //! A real integrated server plays a setup (slabs that cover the sky, glowstone, redstone lamp
@@ -244,7 +244,7 @@ fn layer_cells(a: &LightLayer, b: &LightLayer) -> usize {
     }
 }
 
-/// The scenario in a new thread (reproducible server randoms, see `tests_light_m04`).
+/// The scenario in a new thread (reproducible server randoms, see `tests_light_update_sections`).
 /// Mirrors after the scenario, and the number of ticks after which the client had everything.
 fn run(sky_sabotage: bool) -> Option<(Vec<Mirror>, usize)> {
     std::thread::spawn(move || {

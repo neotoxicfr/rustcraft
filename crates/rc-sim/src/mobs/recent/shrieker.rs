@@ -172,7 +172,7 @@ impl Server {
             return;
         }
         self.shrieker_set_warning(p, 0);
-        if !self.shrieker_can_respond(p) || self.shrieker_try_warn(p) {
+        if !self.shrieker_can_respond(self.st(p)) || self.shrieker_try_warn(p) {
             self.shrieker_shriek(p);
         }
     }
@@ -211,9 +211,11 @@ impl Server {
         self.game_event_block("minecraft:shriek", p, Some(Ent::Player), None);
     }
 
-    /// Can summon, outside peaceful, rule `spawn_wardens`.
-    fn shrieker_can_respond(&self, p: [i32; 3]) -> bool {
-        self.prop(p, PropKey::CanSummon) == Some("true")
+    /// Shrieker state `state` can summon, outside peaceful, rule `spawn_wardens`. The state is the
+    /// one the block entity holds: the block in place, or the removed shrieker while it is being
+    /// replaced (the world already holds the new block then).
+    fn shrieker_can_respond(&self, state: u32) -> bool {
+        self.view().get_bool(state, PropKey::CanSummon)
             && self.level.difficulty_id() != 0
             && self.rule("minecraft:spawn_wardens", true)
     }
@@ -227,25 +229,28 @@ impl Server {
             if let Some(n) = self.with_prop(state, PropKey::Shrieking, "false") {
                 self.set_update(p, n);
             }
-            self.shrieker_try_respond(p);
+            let now = self.st(p);
+            self.shrieker_try_respond(p, now);
         }
         true
     }
 
-    /// Shrieker removed during its shriek: it responds anyway.
+    /// Shrieker removed during its shriek: it responds anyway, as the removed shrieker (the
+    /// world already holds the new block).
     pub(crate) fn shrieker_pre_remove(&mut self, p: [i32; 3], old: u32) {
         if is_shrieker(self.state_name(old))
             && self.view().get_bool(old, PropKey::Shrieking)
         {
-            self.shrieker_try_respond(p);
+            self.shrieker_try_respond(p, old);
         }
         self.vib_block_forget(p);
     }
 
-    /// Warden summoned (level 4) or distant sound; darkness at 40 blocks.
-    fn shrieker_try_respond(&mut self, p: [i32; 3]) {
+    /// Warden summoned (level 4) or distant sound; darkness at 40 blocks. `state`: the
+    /// shrieker's state as its block entity holds it.
+    fn shrieker_try_respond(&mut self, p: [i32; 3], state: u32) {
         let level = self.shrieker_warning(p);
-        if !self.shrieker_can_respond(p) || level <= 0 {
+        if !self.shrieker_can_respond(state) || level <= 0 {
             return;
         }
         if !self.shrieker_summon(p, level) {
@@ -275,5 +280,33 @@ impl Server {
             && self
                 .spawn_util(Kind::Warden, super::super::spawn::Reason::Triggered, p, 20, 5, 6, false, false)
                 .is_some()
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use rc_client::Event;
+    use rc_proto::nbt::Nbt;
+    use rc_proto_v777::play::SoundRef;
+
+    use crate::other_dimension_send_tests::{new_world, run};
+
+    /// A summoning shrieker broken during its shriek (warning level 1) still answers: the distant
+    /// warden sound plays. Before: the answer read "can summon" on the air that already replaced
+    /// the shrieker and stayed silent.
+    #[test]
+    fn a_shrieker_broken_while_shrieking_still_answers() {
+        let (mut p, _dir) = new_world("shrieker-removed");
+        run(&mut p, "difficulty hard");
+        let at = [0, -60, 3];
+        run(&mut p, "setblock 0 -60 3 minecraft:sculk_shrieker[can_summon=true,shrieking=true]");
+        let be = p.s.be_get_mut(at).expect("shrieker block entity");
+        crate::nbtio::set(be, "warning_level", Nbt::Int(1));
+        let _ = p.take_events();
+        let air = p.s.data.default_state_of("minecraft:air").expect("air");
+        p.s.set_block(at, air, 3);
+        let id = p.s.sound_id("minecraft:entity.warden.nearby_close").expect("sound id");
+        let answered = p.take_events().iter().any(|e| matches!(e, Event::Sound(s) if matches!(s.sound, SoundRef::Id(i) if i == id)));
+        assert!(answered, "the broken shrieker did not answer");
     }
 }

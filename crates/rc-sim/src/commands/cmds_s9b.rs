@@ -277,14 +277,18 @@ impl Server {
                 self.container_set_item(p, i, size, v);
                 true
             }
-            // Emptied stack: the item on the ground keeps its own (the game removes it at the next tick;
-            // not reproduced).
+            // Emptied stack: the game's item on the ground takes it and is discarded at its own
+            // tick, before any client is told; ours leaves at once (the removal its clients get).
             Slot::Drop(i) => match (self.life.drops.iter_mut().find(|d| d.id == i), v) {
                 (Some(d), Some(st)) => {
                     d.stack = st;
                     true
                 }
-                _ => false,
+                (Some(_), None) => {
+                    self.ent_kill(E::Item(i));
+                    true
+                }
+                (None, _) => false,
             },
             // An armor stand's or a mannequin's equipment: the living entity's reaction too.
             Slot::Nbt(e, "equipment", Some(slot)) => {
@@ -432,9 +436,11 @@ impl Server {
                 for sl in slots {
                     let Some(cur) = self.command_slot_read(sl, &mut view) else { continue };
                     selected += 1;
-                    let new = self.apply_modifier(s, &modifier, cur.clone());
-                    if !crate::items::matches(Some(&new), Some(&cur)) || new.count != cur.count {
-                        self.command_slot_write(sl, Some(new), &mut view);
+                    let new = self.apply_modifier(s, &modifier, cur);
+                    // Like the game: every selected slot is written back, changed or not, and
+                    // counts only when the slot accepts the write (an armor slot refuses an
+                    // item that is not worn there).
+                    if self.command_slot_write(sl, Some(new), &mut view) {
                         n += 1;
                     }
                 }
@@ -827,16 +833,28 @@ impl Server {
                 } else {
                     // Slots `start`, `start + 1`… of each entity, through its slot access.
                     let ents = self.arg_entities(s, &p.arg(seg, "entities").unwrap_or_default(), false)?;
-                    for e in ents {
+                    for &e in &ents {
                         for i in 0..n {
                             let item = drops.get(i).cloned().unwrap_or_else(|| air.clone());
-                            let Some(sl) = self.entity_slots(e, [start + i as i32]).first().copied() else { continue };
-                            if self.slot_set(sl, Some(item.clone())) {
+                            let id = start + i as i32;
+                            let write = |sv: &mut Server, e: E| {
+                                let sl = sv.entity_slots(e, [id]).first().copied();
+                                sl.is_some_and(|sl| sv.slot_set(sl, Some(item.clone())))
+                            };
+                            // Another player's slots are written with that player installed, like
+                            // `/loot give` (before: none found, its hand never changed).
+                            let written = match e {
+                                E::OtherPlayer(_) => self.on_player(e, |sv| write(sv, E::Player)).unwrap_or(false),
+                                _ => write(self, e),
+                            };
+                            if written {
                                 t.track(item, 1);
                             }
                         }
                     }
                     self.broadcast_menus();
+                    let others: Vec<E> = ents.into_iter().filter(|e| matches!(e, E::OtherPlayer(_))).collect();
+                    self.on_each_player(&others, Server::broadcast_menus);
                 }
             }
         }
@@ -1296,4 +1314,64 @@ fn mob_attr_mut<'a>(m: &'a mut crate::mobs::mob::Mob, attr: &str) -> Option<&'a 
 /// Modifier identifiers kept for the duration of the process (mob attributes).
 fn intern(s: &str) -> &'static str {
     crate::mobs::mob::intern(s)
+}
+
+/// `/item modify` counts the writes the slots accept, `/loot replace entity` reaches another
+/// player. Fresh flat world: the 26.3 data cache and the client jar are required (absent: FAILURE).
+#[cfg(test)]
+mod item_and_loot_tests {
+    use crate::blocks::probe::Probe;
+    use crate::other_dimension_send_tests::new_world;
+
+    /// The command run by an operator: (success, what it sent to the host).
+    fn operator(p: &mut Probe, text: &str) -> (bool, String) {
+        let _ = p.take_events();
+        let mut src = p.s.player_source();
+        src.level = 4;
+        let ok = p.s.perform(src, text).0;
+        let sent: Vec<String> = p.take_events().iter().map(|e| format!("{e:?}")).collect();
+        (ok, sent.join("\n"))
+    }
+
+    /// Like the game, every selected slot is written back and counts when the slot takes it:
+    /// a modifier that changes nothing still modifies the slot; an armor slot refusing the result
+    /// is not counted (here no slot took it: failure); an item on the ground emptied by the
+    /// modifier is discarded. Before: the unchanged slot failed, the refused write was announced
+    /// as done, and the emptied item stayed on the ground.
+    #[test]
+    fn item_modify_counts_the_writes_the_slots_accept() {
+        let (mut p, _dir) = new_world("item-modify-count");
+        assert!(operator(&mut p, "item replace entity @s weapon.mainhand with minecraft:stone").0, "stone");
+        let (ok, sent) = operator(&mut p, "item modify entity @s weapon.mainhand {type:\"minecraft:set_count\",count:1}");
+        assert!(ok && sent.contains("commands.item.entity.modify.success.single"), "unchanged: {sent}");
+        assert!(operator(&mut p, "item replace entity @s armor.chest with minecraft:iron_chestplate").0, "chestplate");
+        let unwearable = "{type:\"minecraft:set_components\",components:{\"!minecraft:equippable\":{}}}";
+        let (ok, sent) = operator(&mut p, &format!("item modify entity @s armor.chest {unwearable}"));
+        assert!(!ok && sent.contains("commands.item.target.failed"), "refused: {sent}");
+        let chest = p.s.slots[6].clone().expect("chestplate kept");
+        let wearable = crate::items::component(&chest, "!minecraft:equippable").is_none();
+        assert!(chest.id == "minecraft:iron_chestplate" && wearable, "{chest:?}");
+        assert!(operator(&mut p, "summon minecraft:item 3.5 -60 0.5 {Item:{id:\"minecraft:dirt\",count:2}}").0, "item");
+        let item = p.s.life.drops.last().expect("item on the ground").id;
+        let (ok, sent) =
+            operator(&mut p, "item modify entity @e[type=minecraft:item,limit=1] contents {type:\"minecraft:discard\"}");
+        assert!(ok && sent.contains("commands.item.entity.modify.success.single"), "emptied: {sent}");
+        assert!(p.s.life.drops.iter().all(|d| d.id != item || d.is_removed()), "the emptied item stayed");
+    }
+
+    /// `/loot replace entity <another player>` writes that player's slot, like `/loot give`.
+    /// Before: no slot was found for it and its hand never changed.
+    #[test]
+    fn loot_replace_reaches_another_players_slot() {
+        let (mut p, _dir) = new_world("loot-replace-guest");
+        let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
+        let table = "{pools:[{rolls:1,entries:[{type:\"minecraft:item\",name:\"minecraft:dirt\"}]}]}";
+        let (ok, sent) = operator(&mut p, &format!("loot replace entity Guest weapon.mainhand loot {table}"));
+        assert!(ok, "{sent}");
+        let guest = p.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_deref()).expect("guest in game");
+        let hand = guest.slots[36 + guest.held as usize].as_ref().map(|s| s.id.as_str());
+        assert_eq!(hand, Some("minecraft:dirt"), "the guest's hand");
+        assert!(p.s.slots[36 + p.s.held as usize].is_none(), "the host's hand changed");
+        p.s.lan_close();
+    }
 }

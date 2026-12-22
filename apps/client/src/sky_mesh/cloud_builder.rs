@@ -281,7 +281,7 @@ impl Speculation {
 #[cfg(test)]
 impl FaceBuilder {
     /// Tests: [`Speculation::settle`].
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         if let Some(s) = &mut self.speculation {
             s.settle();
         }

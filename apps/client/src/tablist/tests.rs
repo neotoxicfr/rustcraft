@@ -179,9 +179,10 @@ fn all_paths(e: &Env) -> Vec<DrawPath> {
 /// Key action bound only by these proofs (no other test reads it).
 const TEST_ACTION: &str = "key.rustcraft.tab_list_test";
 
-/// Changes of the shared player list and scoreboard at fixed frames: one score of the "list"
-/// objective alone, a score of another objective, latencies alone, teams, display name and game
-/// mode, arrival beyond 80 players, departure, unlisting, list slot emptied then filled, order.
+/// Changes of the shared player list and scoreboard at fixed frames: with hearts, two values too
+/// large for sprites (one of them changed later); one score of the "list" objective alone, a
+/// score of another objective, latencies alone, teams, display name and game mode, arrival beyond
+/// 80 players, departure, unlisting, list slot emptied then filled, order.
 fn change_lists(frame: u32, players: &mut PlayerList, scores: &mut Scoreboard, hearts: bool) {
     let score = |holder: String, objective: &str, value: i32| ScoreEvent::Score {
         holder,
@@ -203,8 +204,13 @@ fn change_lists(frame: u32, players: &mut PlayerList, scores: &mut Scoreboard, h
             let other =
                 ScoreEvent::Objective { name: "other".into(), mode: 0, display: text("Other"), hearts, format: None };
             scores.apply(other);
+            if hearts {
+                scores.apply(score(player_name(9), "list", 44));
+                scores.apply(score(player_name(10), "list", 19_753_086));
+            }
         }
         20 => scores.apply(score(player_name(8), "list", if hearts { 3 } else { 123_456 })),
+        25 if hearts => scores.apply(score(player_name(9), "list", 61)),
         30 => scores.apply(score(player_name(9), "other", 5)),
         40 => {
             let latency = |i: usize| InfoEntry { latency: Some(LATENCIES[(i + 3) % 7]), ..Default::default() };
@@ -239,10 +245,21 @@ fn change_lists(frame: u32, players: &mut PlayerList, scores: &mut Scoreboard, h
     }
 }
 
-/// Another language: the translated display name of player 11 changes.
+/// Another language: the translated display name of player 11 and the text of the hearts without
+/// room change (the latter too wide for its column with a large value).
 fn other_language(e: &Env) -> Lang {
     let base = e.assets.read("assets/minecraft/lang/en_us.json").unwrap_or_default();
-    Lang::load(&base, Some(r#"{"gui.done": "Terminé, merci !"}"#.as_bytes()), None)
+    let other = r#"{"gui.done": "Terminé, merci !", "multiplayer.player.list.hp": "%s points left"}"#;
+    Lang::load(&base, Some(other.as_bytes()), None)
+}
+
+/// Text drawn in place of the hearts of player `i` in the kept rows, `None` if it was not needed.
+fn kept_hearts_text(tab: &TabList, i: usize) -> Option<String> {
+    let rows = &tab.kept.as_ref()?.rows;
+    let row = rows.rows.iter().find(|r| r.uuid == 1000 + i as u128)?;
+    let hp = row.score.as_ref()?.hp.get()?;
+    let (text, _) = if hp.long.1 > rows.score_width { &hp.short } else { &hp.long };
+    Some(text.iter().map(|c| c.c).collect())
 }
 
 /// "Force Unicode font" fonts: other widths.
@@ -287,6 +304,8 @@ fn tab_list_paths_draw_identical_layers() {
         let mut paths = all_paths(&e);
         let mut previous: Option<Vec<u8>> = None;
         let mut frames_changed = 0;
+        // Successive texts drawn in place of the hearts of players 9 and 10 (kept rows).
+        let mut hearts_texts: [Vec<String>; 2] = Default::default();
         for frame in 0..200u32 {
             change_lists(frame, &mut players, &mut scores, hearts);
             match frame {
@@ -305,6 +324,13 @@ fn tab_list_paths_draw_identical_layers() {
                     continue;
                 }
                 path.draw(&e.queue, &players, &scores, &ctx, window(frame));
+                for (i, seen) in [9, 10].into_iter().zip(&mut hearts_texts) {
+                    if let Some(text) = kept_hearts_text(&path.tab, i)
+                        && seen.last() != Some(&text)
+                    {
+                        seen.push(text);
+                    }
+                }
                 let got = tests_opt::layer_bytes(&path.gui);
                 let Some(want) = &want else {
                     want = Some(got);
@@ -325,6 +351,14 @@ fn tab_list_paths_draw_identical_layers() {
             }
         }
         assert!(frames_changed >= 15, "hearts {hearts}: only {frames_changed} frames differ from the previous one");
+        // The kept text follows the value (frame 25), the language (60) and the fonts (140: a
+        // long form that fitted is too wide).
+        let expected: [&[&str]; 2] = if hearts {
+            [&["22.0hp", "30.5hp", "30.5 points left", "30.5"], &["9876543.0hp", "9876543.0"]]
+        } else {
+            [&[], &[]]
+        };
+        assert_eq!(hearts_texts, expected, "hearts {hearts}: texts drawn in place of the hearts");
         for path in paths.iter().filter(|p| !p.reference && p.tab.opts.cache) {
             let n = path.tab.rebuilds;
             assert!((15..=40).contains(&n), "hearts {hearts}, {}: {n} rebuilds in 200 frames", path.name);

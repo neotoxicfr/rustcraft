@@ -31,9 +31,16 @@ fn guest_ctx_mut(s: &mut Server) -> &mut super::ctx::PlayerCtx {
     s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_deref_mut()).expect("guest state")
 }
 
-/// Whole server ticks: the host's world and the server-wide parts, then the guests.
+/// Whole server ticks: the host's world and the server-wide parts, then the guests. The fixture's
+/// guests never answer a keep-alive, and the server sends one (then drops the guest) by the machine's
+/// clock: their last keep-alive is set to a time that never comes, so the number of ticks alone
+/// decides what is simulated, whatever the load of the machine.
 fn step(p: &mut Probe, ticks: usize) {
+    let never = std::time::Instant::now() + std::time::Duration::from_secs(10 * 365 * 24 * 3600);
     for _ in 0..ticks {
+        for guest in p.s.lan.iter_mut().flat_map(|l| l.guests.iter_mut()) {
+            guest.net.keep_time = Some(never);
+        }
         p.s.game_tick();
         p.s.lan_tick();
         p.s.tick += 1;
@@ -72,6 +79,65 @@ fn host_to_nether(p: &mut Probe) {
     host.level = 4;
     let (moved, _) = p.s.perform(host, "execute in minecraft:the_nether run tp @s 0.5 80 0.5");
     assert!(moved && p.s.dim.name == NETHER, "host not in the Nether");
+}
+
+/// Bars added to and removed from the host's client since the last call.
+fn host_bar_changes(p: &Probe) -> (usize, usize) {
+    use rc_proto_v777::play::BossOp;
+    let events = p.take_events();
+    let count = |wanted: fn(&BossOp) -> bool| {
+        events.iter().filter(|e| matches!(e, rc_client::Event::Boss(bar) if wanted(&bar.op))).count()
+    };
+    (count(|op| matches!(op, BossOp::Add { .. })), count(|op| matches!(op, BossOp::Remove)))
+}
+
+/// Bars added to and removed from the guest's client since the last call.
+fn guest_bar_changes(guest: &Receiver<Vec<u8>>, ids: &rc_client::ids::Ids) -> (usize, usize) {
+    use rc_proto_v777::play::{BossOp, read_boss_event};
+    let (mut added, mut removed) = (0, 0);
+    for b in guest.try_iter() {
+        let mut r = rc_proto::Reader::new(&b);
+        if read_varint(&mut r).ok() != Some(ids.boss_event) {
+            continue;
+        }
+        match read_boss_event(&mut r).expect("bar read back").op {
+            BossOp::Add { .. } => added += 1,
+            BossOp::Remove => removed += 1,
+            _ => {}
+        }
+    }
+    (added, removed)
+}
+
+/// The host leaving the world of a wither for the Nether loses its bar, and gets it again when it
+/// comes back; the guest who stayed by the wither keeps its bar all along, like the game. Before:
+/// the host's return took the bar from everyone there and gave it to everyone again.
+#[test]
+fn a_player_changing_world_leaves_the_others_wither_bar_alone() {
+    let (mut p, _dir) = new_world("wither-bar-worlds");
+    let (guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    let ids = *p.s.peer.ids();
+    load_around(&mut p, OVERWORLD, (0, 0));
+    p.s.sent.insert((0, 0));
+    let _ = run(&mut p, "summon minecraft:wither 5.5 -60 5.5 {NoAI:1b}");
+    step(&mut p, 2);
+    assert_eq!(guest_bar_changes(&guest, &ids), (1, 0), "setup: the guest by the wither has its bar");
+    let _ = p.take_events();
+
+    host_to_nether(&mut p);
+    step(&mut p, 2);
+    assert_eq!(host_bar_changes(&p), (0, 1), "the host leaving");
+    assert_eq!(guest_bar_changes(&guest, &ids), (0, 0), "the guest, the host leaving");
+
+    let mut host = p.s.player_source();
+    host.level = 4;
+    let (moved, _) = p.s.perform(host, "execute in minecraft:overworld run tp @s 0.5 -60 0.5");
+    assert!(moved && p.s.dim.name == OVERWORLD, "host not back");
+    p.s.sent.insert((0, 0));
+    step(&mut p, 2);
+    assert_eq!(host_bar_changes(&p), (1, 0), "the host coming back");
+    assert_eq!(guest_bar_changes(&guest, &ids), (0, 0), "the guest, the host coming back");
+    p.s.lan_close();
 }
 
 /// Sand put in the air at `at` in `world`, from the server (it falls once its chunk ticks).
@@ -376,6 +442,7 @@ fn a_command_block_sending_a_guest_elsewhere_ticks_each_world_once() {
     assert_eq!(p.s.dim.name, OVERWORLD, "the server no longer works in the host's world");
     let placed = block_name(&mut p, NETHER, [3, 100, 0]);
     assert_eq!(placed, "minecraft:gold_block", "the Nether's later scheduled tick did not run there in that tick");
+    assert_eq!(lived, [(1, 0)], "cows' ticks (overworld, Nether) in the tick the guest left");
     lived.extend(ticks_lived_per_server_tick(&mut p, overworld_cow, nether_cow, 5));
     // Once the guest has gone, nobody holds the Nether cow's chunk: it may stop; never twice.
     let once = lived.iter().all(|&(overworld, nether)| overworld == 1 && nether <= 1);
@@ -743,4 +810,160 @@ fn the_framed_maps_of_a_guests_world_reach_it_while_the_host_is_elsewhere() {
     let map_data = p.s.peer.ids().map_item_data;
     assert!(received(&guest, map_data), "the map framed in the guest's world never reached it");
     p.s.lan_close();
+}
+
+/// A pearl of `owner` falling from `at` in `world`.
+fn falling_pearl(p: &mut Probe, world: &str, owner: u128, at: [f64; 3]) {
+    use crate::projectiles::{PKind, Proj};
+    let item = crate::player::Stack { id: "minecraft:ender_pearl".into(), count: 1, components: None };
+    let mut pearl = Proj::new(PKind::EnderPearl, p.s.proj_new_id(), at, item);
+    pearl.owner = Some(owner);
+    pearl.vel = [0.0, -0.5, 0.0];
+    p.s.in_world(world, |s| s.proj_add(pearl));
+}
+
+/// The pearl of a guest gone to the Nether lands in the overworld, where the host stands: the
+/// guest alone is taken there and hurt, like the game which finds a pearl's player in any
+/// dimension. Before: the pearl broke with no effect.
+#[test]
+fn a_pearl_takes_its_guest_back_from_another_world() {
+    let (mut p, _dir) = new_world("guest-pearl-other-world");
+    let (guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    load_around(&mut p, OVERWORLD, (0, 0));
+    assert!(run_as_guest(&mut p, "execute in minecraft:the_nether run tp @s 0.5 80 0.5"), "command refused");
+    let host_at = p.s.pos;
+    let owner = guest_ctx(&p.s).uuid;
+    falling_pearl(&mut p, OVERWORLD, owner, [3.5, -57.0, 3.5]);
+    let _ = guest.try_iter().count();
+    let mut health = guest_ctx(&p.s).vit.health;
+    for _ in 0..20 {
+        health = guest_ctx(&p.s).vit.health;
+        step(&mut p, 1);
+        if guest_ctx(&p.s).client_world == OVERWORLD {
+            break;
+        }
+    }
+    let g = guest_ctx(&p.s);
+    assert_eq!(g.client_world, OVERWORLD, "the guest was not taken to its pearl");
+    assert!((g.pos[0] - 3.5).abs() < 0.01 && (g.pos[2] - 3.5).abs() < 0.01, "guest at {:?}", g.pos);
+    assert!(g.vit.health < health, "the pearl's landing hurts the guest");
+    assert!(received(&guest, p.s.peer.ids().respawn), "the guest's client was not told");
+    assert_eq!((p.s.client_world.as_str(), p.s.pos), (OVERWORLD, host_at), "the host moved");
+    assert_eq!(p.s.life.vit.health, 20.0, "the host was hurt");
+    p.s.lan_close();
+}
+
+/// The host's pearl lands in the Nether, where only a guest stands: the host is taken there, the
+/// guest stays where it is. Before: that world ticking with the guest installed, the pearl broke
+/// with no effect.
+#[test]
+fn a_pearl_takes_the_host_to_a_guests_world() {
+    let (mut p, _dir) = new_world("host-pearl-guest-world");
+    let (_guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    assert!(run_as_guest(&mut p, "execute in minecraft:the_nether run tp @s 0.5 80 0.5"), "command refused");
+    load_around(&mut p, NETHER, (0, 0));
+    // A room with a floor; each fill fails where the blocks are already the wanted ones.
+    for fill in ["0 80 0 6 86 6 minecraft:air", "0 79 0 6 79 6 minecraft:stone"] {
+        let src = p.s.server_source();
+        let _ = p.s.perform(src, &format!("execute in minecraft:the_nether run fill {fill}"));
+    }
+    assert_eq!(block_name(&mut p, NETHER, [4, 79, 4]), "minecraft:stone", "setup: no floor in the Nether");
+    let owner = p.s.uuid;
+    falling_pearl(&mut p, NETHER, owner, [4.5, 83.0, 4.5]);
+    for _ in 0..20 {
+        step(&mut p, 1);
+        if p.s.client_world == NETHER {
+            break;
+        }
+    }
+    assert_eq!((p.s.client_world.as_str(), p.s.dim.name.as_str()), (NETHER, NETHER), "the host was not taken there");
+    assert!((p.s.pos[0] - 4.5).abs() < 0.01 && (p.s.pos[2] - 4.5).abs() < 0.01, "host at {:?}", p.s.pos);
+    assert!(p.s.life.vit.health < 20.0, "the pearl's landing hurts the host");
+    let g = guest_ctx(&p.s);
+    assert_eq!((g.client_world.as_str(), g.pos[0], g.pos[2]), (NETHER, 0.5, 0.5), "the guest moved");
+    p.s.lan_close();
+}
+
+/// An explosion's packet goes to the players of the explosion's world only: a guest standing in
+/// the Nether at the very coordinates of an overworld explosion gets neither its sound nor its
+/// particles, and the same guest back in the overworld does. Before, the range test ran after
+/// `as_player` had carried the server into the guest's own world, where the coordinates are in
+/// range as well.
+#[test]
+fn an_explosion_packet_reaches_only_the_players_of_its_world() {
+    let (mut p, _dir) = new_world("explosion-packet-worlds");
+    let (guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    load_around(&mut p, NETHER, (0, 0));
+    let ctx = guest_ctx_mut(&mut p.s);
+    ctx.client_world = NETHER.to_owned();
+    ctx.pos = [0.5, 100.0, 0.5];
+    let packet = p.s.peer.ids().explode;
+    let center = [0.5, 100.0, 0.5];
+    let blast = |p: &mut Probe| {
+        let blast = crate::mobs::explode::Blast::None(false);
+        p.s.explode_with(None, None, None, center, 2.0, false, "minecraft:explosion", blast);
+    };
+    let _ = guest.try_iter().count();
+    blast(&mut p);
+    assert!(!received(&guest, packet), "the guest in the Nether got the explosion of the overworld");
+    let ctx = guest_ctx_mut(&mut p.s);
+    ctx.client_world = OVERWORLD.to_owned();
+    blast(&mut p);
+    assert!(received(&guest, packet), "the guest in the overworld got no explosion packet");
+    p.s.lan_close();
+}
+
+/// What an explosion, then a wind burst, of the overworld at `center` did to the host: explosion
+/// packets it received, impact point noted, velocity given.
+fn overworld_blasts_on_host(p: &mut Probe, center: [f64; 3]) -> (usize, bool, bool) {
+    let _ = p.take_events();
+    p.s.prog.expl_impact = None;
+    p.s.mobs.player_vel = [0.0; 3];
+    p.s.in_world(OVERWORLD, |s| {
+        let blast = crate::mobs::explode::Blast::None(false);
+        s.explode_with(None, None, None, center, 2.0, false, "minecraft:explosion", blast);
+        s.wind_burst(None, center, 1.2, 1.22, "minecraft:entity.wind_charge.wind_burst");
+    });
+    let packets = p.take_events().iter().filter(|e| matches!(e, rc_client::Event::Explode(_))).count();
+    (packets, p.s.prog.expl_impact.is_some(), p.s.mobs.player_vel != [0.0; 3])
+}
+
+/// The same from the other seat: the host stands in the Nether, a guest in the overworld, and an
+/// explosion and a wind burst go off in the overworld at the host's coordinates (`execute in
+/// minecraft:overworld run damage <end crystal> 1` typed by the host). The guest gets both
+/// packets; the host gets none, and is neither hurt nor pushed. Before, the guest's presence
+/// opened the sends and the host, looked at by its position alone, was reached.
+#[test]
+fn an_explosion_in_the_guests_world_leaves_the_host_of_another_world_alone() {
+    let (mut p, _dir) = new_world("explosion-host-away");
+    let (guest, _keep) = add_guest(&mut p, [0.5, 90.0, 0.5]);
+    host_to_nether(&mut p);
+    let center = [p.s.pos[0], p.s.pos[1] - 1.0, p.s.pos[2]];
+    let health = p.s.life.vit.health;
+    let packet = p.s.peer.ids().explode;
+    let _ = guest.try_iter().count();
+    let reached = overworld_blasts_on_host(&mut p, center);
+    assert_eq!(reached, (0, false, false), "(packets, hit, pushed): the host in the Nether was reached");
+    assert_eq!(p.s.life.vit.health, health, "the host in the Nether was hurt");
+    let sent = guest.try_iter().filter(|b| read_varint(&mut rc_proto::Reader::new(b)).ok() == Some(packet)).count();
+    assert_eq!(sent, 2, "the guest of the overworld did not get both packets");
+    // Control: the host back in the overworld, at the same coordinates, is reached by both.
+    let mut host = p.s.player_source();
+    host.level = 4;
+    let (back, _) = p.s.perform(host, "execute in minecraft:overworld run tp @s 0.5 80 0.5");
+    assert!(back && p.s.dim.name == OVERWORLD, "setup: the host not back in the overworld");
+    assert_eq!(overworld_blasts_on_host(&mut p, center), (2, true, true), "the host of the overworld was not reached");
+    p.s.lan_close();
+}
+
+/// Single player, the player in the Nether: explosions of the overworld at its coordinates do not
+/// hurt or push it either. Before, only the packets were held back.
+#[test]
+fn an_explosion_of_a_world_nobody_stands_in_leaves_the_player_alone() {
+    let (mut p, _dir) = new_world("explosion-solo-away");
+    host_to_nether(&mut p);
+    let center = [p.s.pos[0], p.s.pos[1] - 1.0, p.s.pos[2]];
+    let health = p.s.life.vit.health;
+    assert_eq!(overworld_blasts_on_host(&mut p, center), (0, false, false), "(packets, hit, pushed)");
+    assert_eq!(p.s.life.vit.health, health, "the player in the Nether was hurt");
 }

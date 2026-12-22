@@ -308,14 +308,34 @@ pub struct Brain {
     /// Rebuild requested (profession change) during the tick.
     pub refresh: bool,
     pub nodes: Vec<(i32, Act, Node)>,
-    /// Living entities being sorted by the sensor, kept between sensings so that its capacity
-    /// serves again (`RUSTCRAFT_OPT_VILLAGER_NO_TICK_ALLOCATIONS`); empty outside the sensor.
-    pub sensing_buffer: Vec<(f64, Sensed)>,
+    /// Living entities being sorted by the sensor (distance², rank of collection), kept between
+    /// sensings so that its capacity serves again (`RUSTCRAFT_OPT_VILLAGER_NO_TICK_ALLOCATIONS`);
+    /// empty outside the sensor.
+    pub sensing_buffer: Vec<(f64, u32, Sensed)>,
 }
 
 /// Sensor periods: living, players, items, bed, hurt, hostiles, babies, secondary POIs (40),
 /// golem (200).
 const SENSOR_RATES: [i64; 9] = [20, 20, 20, 20, 20, 20, 20, 40, 200];
+
+/// Duration of a started behaviour or pause: `min` plus a draw below `max - min + 1`, the width taken
+/// first so that `min == max == i32::MAX` draws below 1 instead of overflowing.
+pub(super) fn draw_duration(rng: &mut JRand, min: i32, max: i32) -> i64 {
+    i64::from(rng.int_between(min, max))
+}
+
+/// Sorts the sensed entities by distance², equal distances in the order of collection (the list's,
+/// then the player). `in_place`: sorted with the rank as second key, without the buffer the stable
+/// sort allocates beyond a few hundred entities; the same order either way.
+pub(super) fn sort_sensed(v: &mut [(f64, u32, Sensed)], in_place: bool) {
+    let by_distance =
+        |a: &(f64, u32, Sensed), c: &(f64, u32, Sensed)| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal);
+    if in_place {
+        v.sort_unstable_by(|a, c| by_distance(a, c).then(a.1.cmp(&c.1)));
+    } else {
+        v.sort_by(by_distance);
+    }
+}
 
 impl Brain {
     pub fn activity_ok(&self, a: Act) -> bool {
@@ -492,8 +512,7 @@ impl Server {
                 }
                 *run = true;
                 let (min, max) = beh.duration();
-                let d = i64::from(min) + i64::from(self.mobs.rng.next_int_bound(max + 1 - min));
-                *end = t + d;
+                *end = t + draw_duration(&mut self.mobs.rng, min, max);
                 self.beh_start(m, b, beh, t);
                 true
             }
@@ -507,8 +526,7 @@ impl Server {
             }
             Node::Idle { min, max, run, end } => {
                 *run = true;
-                let d = i64::from(*min) + i64::from(self.mobs.rng.next_int_bound(*max + 1 - *min));
-                *end = t + d;
+                *end = t + draw_duration(&mut self.mobs.rng, *min, *max);
                 true
             }
             Node::G(g) => {
@@ -628,32 +646,32 @@ impl Server {
         let reuse = switches::no_tick_allocations();
         let mut sorted = if reuse { std::mem::take(&mut b.sensing_buffer) } else { Vec::new() };
         self.living_in_range(m, &mut sorted);
-        // Stable sort: equal distances keep the list's order, the player last.
-        sorted.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
+        // Equal distances keep the list's order, the player last.
+        sort_sensed(&mut sorted, reuse);
         if reuse {
             // The vectors of the last sensing are emptied and filled again: no allocation once
             // their capacity has grown to the size of the crowd.
             let mut living = b.mem.living.take().unwrap_or_default();
             living.clear();
-            living.extend(sorted.iter().map(|x| x.1.ent));
+            living.extend(sorted.iter().map(|x| x.2.ent));
             b.mem.living = (!living.is_empty()).then_some(living);
             let mut visible = b.mem.visible.take().unwrap_or_default();
             visible.clear();
-            visible.extend(sorted.iter().map(|x| x.1));
+            visible.extend(sorted.iter().map(|x| x.2));
             b.mem.visible = Some(visible);
             sorted.clear();
             b.sensing_buffer = sorted;
             return;
         }
-        let ents: Vec<Sensed> = sorted.into_iter().map(|x| x.1).collect();
+        let ents: Vec<Sensed> = sorted.into_iter().map(|x| x.2).collect();
         b.mem.living = (!ents.is_empty()).then(|| ents.iter().map(|x| x.ent).collect());
         // The empty list stays a present memory for the visible living entities (non-empty object).
         b.mem.visible = Some(ents);
     }
 
-    /// Living entities in the box of the follow range around `m`, with their distance², in the
-    /// list's order then the player.
-    fn living_in_range(&self, m: &Mob, out: &mut Vec<(f64, Sensed)>) {
+    /// Living entities in the box of the follow range around `m`, with their distance² and rank,
+    /// in the list's order then the player.
+    fn living_in_range(&self, m: &Mob, out: &mut Vec<(f64, u32, Sensed)>) {
         let r = m.follow_range();
         let bb = m.bbox();
         let inside = |p: [f64; 3], w: f64, h: f64| {
@@ -667,11 +685,11 @@ impl Server {
         for o in self.mobs.list.iter() {
             if o.id != m.id && o.alive() && inside(o.pos(), f64::from(o.width()), f64::from(o.height())) {
                 let entry = Sensed { ent: Ent::Mob(o.id), kind: Some(o.kind), seen: None };
-                out.push((dist2(m.pos(), o.pos()), entry));
+                out.push((dist2(m.pos(), o.pos()), out.len() as u32, entry));
             }
         }
         if self.ent_alive(Ent::Player) && inside(self.pos, 0.6, 1.8) {
-            out.push((dist2(m.pos(), self.pos), Sensed { ent: Ent::Player, kind: None, seen: None }));
+            out.push((dist2(m.pos(), self.pos), out.len() as u32, Sensed { ent: Ent::Player, kind: None, seen: None }));
         }
     }
 

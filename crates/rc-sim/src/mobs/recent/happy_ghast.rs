@@ -121,6 +121,7 @@ fn ensure_setup(m: &mut Mob) {
         m.nav.can_open_doors = false;
         m.nav.can_float = true;
         m.nav.required_length = 48.0;
+        m.nav.max_visited = crate::mobs::spawn::construction_search_budget(m);
         m.rec.still_timeout = 0;
         m.rec.stays_still = false;
         m.goals = super::super::goals::Selector::default();
@@ -129,6 +130,7 @@ fn ensure_setup(m: &mut Mob) {
     } else {
         m.nav.fly = false;
         m.nav.required_length = 16.0;
+        m.nav.max_visited = crate::mobs::spawn::construction_search_budget(m);
         register_goals(m);
         // Brain stopped and memories erased.
         let mut r = JRand::from_time(i64::from(m.id));
@@ -162,25 +164,29 @@ fn set_still_timeout(s: &mut Server, m: &mut Mob, v: i32) {
     m.rec.stays_still = v > 0;
 }
 
-/// A player (non-spectator, not on a ghast) standing on top.
+/// A player of this world (non-spectator, not carried by a happy ghast) standing on top, or the
+/// mount that carries them.
 fn player_above(s: &Server, m: &Mob) -> bool {
-    if s.game_mode == 3 || !s.ent_alive(Ent::Player) {
-        return false;
-    }
-    let riding_ghast =
-        s.mobs.mounts.riding.vehicle.and_then(|v| s.mob_ref(v)).is_some_and(|v| v.kind == Kind::HappyGhast);
-    if riding_ghast {
-        return false;
-    }
     let b = m.bbox();
     let h = b.max[1] - b.min[1];
-    let p = s.pos;
-    p[0] >= b.min[0] - 1.0
-        && p[0] < b.max[0] + 1.0
-        && p[1] >= b.max[1] - f64::from(1.0e-5f32)
-        && p[1] < b.max[1] + h / 2.0
-        && p[2] >= b.min[2] - 1.0
-        && p[2] < b.max[2] + 1.0
+    let on_top = |game_mode: i32, pos: [f64; 3], vehicle: Option<i32>| {
+        let root = vehicle.map(|v| s.root_of(v, Some(v)));
+        let mount = root.and_then(|r| s.mob_ref(r));
+        // The ghast itself may be out of the list (its own tick).
+        if game_mode == 3 || root == Some(m.id) || mount.is_some_and(|v| v.kind == Kind::HappyGhast) {
+            return false;
+        }
+        let p = mount.map_or(pos, Mob::pos);
+        p[0] >= b.min[0] - 1.0
+            && p[0] < b.max[0] + 1.0
+            && p[1] >= b.max[1] - f64::from(1.0e-5f32)
+            && p[1] < b.max[1] + h / 2.0
+            && p[2] >= b.min[2] - 1.0
+            && p[2] < b.max[2] + 1.0
+    };
+    (s.player_stands_here() && s.ent_alive(Ent::Player) && on_top(s.game_mode, s.pos, s.mobs.mounts.riding.vehicle))
+        || s.kept_players()
+            .any(|(_, c)| !c.vit.dead && s.stands_here(&c.client_world) && on_top(c.game_mode, c.pos, c.ride.vehicle))
 }
 
 /// A happy ghast's tick (after the common tick): leash holder, motionless countdown (after 60
@@ -362,11 +368,14 @@ fn traversal_possible(s: &Server, m: &Mob, travel: Option<[f64; 3]>, p: [i32; 3]
     if s.is_air(p) {
         return true;
     }
-    let shapes: Vec<rc_physics::Aabb> =
-        s.phys.shape(s.st(p)).iter().map(|b| b.offset(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).collect();
+    let shape = s.phys.shape(s.st(p));
     let no_collision = match travel {
-        Some(t) => !super::super::nether::ghast::collided_along(&m.bbox(), t, &shapes),
-        None => shapes.is_empty(),
+        Some(t) => {
+            let bb = m.bbox();
+            let at = p.map(f64::from);
+            !shape.iter().any(|b| super::super::nether::ghast::collided_along(&bb, t, &[b.offset(at[0], at[1], at[2])]))
+        }
+        None => shape.is_empty(),
     };
     if s.btag_id(p, crate::tag_bits::TagId::HappyGhastAvoids) {
         return false;
@@ -741,4 +750,32 @@ pub fn load(m: &mut Mob, e: &Nbt) {
 
 pub fn save(m: &Mob, e: &mut Nbt) {
     nbtio::set(e, "still_timeout", Nbt::Int(m.rec.still_timeout));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// The careful flight's test of one cell on the way: a slab stops the ghast, unless the slab is
+    /// waterlogged and the ghast already in water (as in the game, the water touched answers for
+    /// the whole cell); at the arrival, any shape or water refuses.
+    #[test]
+    fn the_careful_flight_tests_the_fluid_before_the_shape() {
+        let (mut p, dir) = open("ghast-careful");
+        for (x, state) in [(10, "oak_slab"), (11, "oak_slab[waterlogged=true]"), (12, "cobweb")] {
+            let src = p.s.server_source();
+            assert!(p.s.perform(src, &format!("setblock {x} -56 0 minecraft:{state}")).0, "{state}");
+        }
+        let m = p.s.new_mob(Kind::HappyGhast, [5.5, -57.0, 0.5], 0.0);
+        let on_the_way =
+            |x: i32, water: bool| traversal_possible(&p.s, &m, Some([10.0, 0.0, 0.0]), [x, -56, 0], water, false);
+        assert!(!on_the_way(10, false) && !on_the_way(10, true), "dry slab");
+        assert!(!on_the_way(11, false), "waterlogged slab, ghast out of the water");
+        assert!(on_the_way(11, true), "waterlogged slab, ghast in the water");
+        assert!(on_the_way(12, false), "no shape");
+        let arrival = |x: i32| traversal_possible(&p.s, &m, None, [x, -56, 0], false, false);
+        assert_eq!([10, 11, 12].map(arrival), [false, false, true]);
+        finish(p, dir);
+    }
 }

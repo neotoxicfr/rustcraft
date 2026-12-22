@@ -7,22 +7,10 @@ use super::super::species::Kind;
 use crate::server::Server;
 
 impl Server {
-    /// The monster spawn light test (world random source: sky, then light).
+    /// The monster spawn light test (world random source: sky, then light), with the darkness
+    /// rule of the dimension's type.
     pub(crate) fn dark_enough_to_spawn(&mut self, p: [i32; 3]) -> bool {
-        let (sky, block) = self.light(p);
-        if i32::from(sky) > self.mobs.rng.next_int_bound(32) {
-            return false;
-        }
-        if i32::from(block) > 0 {
-            return false;
-        }
-        let raw = if self.world_thundering() {
-            (i32::from(sky) - 10).max(0).max(i32::from(block))
-        } else {
-            self.mob_brightness(p)
-        };
-        let limit = self.mobs.rng.next_int_bound(8);
-        raw <= limit
+        self.monster_dark_enough(Kind::Drowned, p)
     }
 
     /// The visible-sky-under-water test.

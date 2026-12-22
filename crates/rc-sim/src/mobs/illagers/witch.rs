@@ -28,6 +28,8 @@ impl Server {
         m.ill.heal_cooldown -= 1;
         m.ill.attack_players = m.ill.heal_cooldown <= 0;
         if m.ill.drinking {
+            // The value before the decrement is tested, like the game: with 32 ticks of use, the
+            // potion takes effect and the hand is emptied on the 33rd tick after the start.
             let t = m.ill.using_time;
             m.ill.using_time -= 1;
             if t <= 0 {

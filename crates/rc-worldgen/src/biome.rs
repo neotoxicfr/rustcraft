@@ -77,10 +77,14 @@ fn unquantize_inverse(f: f32) -> Option<i64> {
     (guess - 2..=guess + 2).find(|l| (*l as f32) / 10_000.0 == f)
 }
 
+/// Distance of a target to one parameter's bounds. Differences, squares and sums of the distance
+/// functions wrap modulo 2⁶⁴ explicitly, like the game's `long`: a build that checks overflow
+/// (debug, tests) gives the same result as the release build, and nothing changes while the
+/// operations do not overflow (see [`SMALL`]).
 #[inline]
 fn param_distance(p: Param, t: i64) -> i64 {
-    let above = t - p.1;
-    let below = p.0 - t;
+    let above = t.wrapping_sub(p.1);
+    let below = p.0.wrapping_sub(t);
     if above > 0 { above } else { below.max(0) }
 }
 
@@ -88,7 +92,7 @@ fn space_distance(s: &Space, t: &[i64; 7]) -> i64 {
     let mut d = 0i64;
     for i in 0..7 {
         let x = param_distance(s[i], t[i]);
-        d += x * x;
+        d = d.wrapping_add(x.wrapping_mul(x));
     }
     d
 }
@@ -225,7 +229,7 @@ impl Flat {
         let mut d = 0i64;
         for (i, &ti) in t.iter().enumerate() {
             let x = param_distance((i64::from(self.lo[i][n]), i64::from(self.hi[i][n])), ti);
-            d += x * x;
+            d = d.wrapping_add(x.wrapping_mul(x));
         }
         d
     }
@@ -462,9 +466,24 @@ impl Tree {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Searcher {
     last: Option<u32>,
-    /// Last search (`RUSTCRAFT_OPT_BTREE_MEMO`): list, target, last leaf before
-    /// the search, result. The search depends only on these three inputs.
-    memo: Option<(usize, [i64; 6], Option<u32>, u32)>,
+    /// Last search (`RUSTCRAFT_OPT_BTREE_MEMO`): target, last leaf before the search, result. For
+    /// the list below, the search depends only on these inputs.
+    memo: Option<([i64; 6], Option<u32>, u32)>,
+    /// Identity of the list `last` and `memo` come from (0: none yet). The game keeps its last
+    /// leaf per tree: another list starts with neither (a leaf number of one tree means nothing in
+    /// another, and could be out of its range).
+    list: u64,
+}
+
+impl Searcher {
+    /// Binds the searcher to the list `list`: its last leaf and memo are dropped when they come
+    /// from another one. Called before every search.
+    #[inline]
+    fn follow(&mut self, list: u64) {
+        if self.list != list {
+            *self = Searcher { list, ..Searcher::default() };
+        }
+    }
 }
 
 /// Stateless prepared target (`RUSTCRAFT_OPT_BTREE_SPLIT`): climate, and (F(t), dmin(t)) in the no-overflow
@@ -514,6 +533,9 @@ impl SplitPaths {
 /// parameter that does not read y has an exact input, whose answer only depends on the position).
 #[derive(Debug, Default)]
 pub struct ColumnClimates {
+    /// Generator the values come from (its address and seed): the same column of another
+    /// generator has other climates, so its first read starts the memo over.
+    generator: (usize, i64),
     column: Option<(i32, i32)>,
     /// Per parameter, its value in the current column once known (never for one that reads y).
     known: [Option<i64>; 6],
@@ -533,8 +555,9 @@ impl ColumnClimates {
 
     fn climate_impl<const SAB: bool>(&mut self, g: &Generator, ctx: &mut Ctx, qx: i32, qy: i32, qz: i32) -> [i64; 6] {
         let column = if SAB { (qx, 0) } else { (qx, qz) };
-        if self.column != Some(column) {
-            (self.column, self.known) = (Some(column), [None; 6]);
+        let generator = (std::ptr::from_ref(g) as usize, g.seed);
+        if self.column != Some(column) || self.generator != generator {
+            (self.generator, self.column, self.known) = (generator, Some(column), [None; 6]);
         }
         let (x, y, z) = (qx << 2, qy << 2, qz << 2);
         let r = g.router;
@@ -557,9 +580,22 @@ impl ColumnClimates {
     }
 }
 
+/// Identity of a [`ClimateList`] (0: none). Left out of the debug rendering, which tests compare as
+/// a fingerprint of the content: two lists built the same way differ by their identity only.
+#[derive(Clone, Copy)]
+struct ListId(u64);
+
+impl std::fmt::Debug for ListId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("_")
+    }
+}
+
 /// List of climate parameters and its tree.
 #[derive(Debug, Clone)]
 pub struct ClimateList {
+    /// Identity of the tree, kept by its clones (a [`Searcher`] belongs to one tree).
+    id: ListId,
     pub names: Vec<String>,
     pub entries: Vec<(Space, u16)>,
     tree: Tree,
@@ -586,16 +622,23 @@ impl ClimateList {
         let tree = Tree::build_from(entries.clone());
         let flat = Flat::new(&tree).map(Box::new);
         let depth_groups = flat.as_deref().and_then(column_search::DepthGroups::new).map(Box::new);
-        ClimateList { names, entries, tree, flat, depth_groups }
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = ListId(NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+        ClimateList { id, names, entries, tree, flat, depth_groups }
+    }
+
+    /// Binds `s` to this list before a search (see [`Searcher`]).
+    #[inline]
+    fn bind(&self, s: &mut Searcher) {
+        s.follow(self.id.0);
     }
 
     /// Leaf (node of the original tree) kept for the target, through paths `p`; updates
     /// the `Searcher`'s last leaf like the game.
     fn find_leaf<const SAB: bool>(&self, target: [i64; 6], s: &mut Searcher, p: TreePaths) -> u32 {
-        let id = self.tree.nodes.as_ptr() as usize;
+        self.bind(s);
         if p.memo
-            && let Some((l, t, last, leaf)) = s.memo
-            && l == id
+            && let Some((t, last, leaf)) = s.memo
             && t == target
             && last == s.last
         {
@@ -605,7 +648,7 @@ impl ClimateList {
         let t = [target[0], target[1], target[2], target[3], target[4], target[5], 0];
         let leaf = self.search::<SAB>(&t, s.last, p).unwrap_or(self.tree.root);
         if p.memo {
-            s.memo = Some((id, target, s.last, leaf));
+            s.memo = Some((target, s.last, leaf));
         }
         s.last = Some(leaf);
         leaf
@@ -691,6 +734,7 @@ impl ClimateList {
     /// F(t) is not known); updates `s` like the chained search. `IGNORE_LAST`:
     /// test sabotage (leaf of the stateless phase always).
     fn resolve<const IGNORE_LAST: bool>(&self, pre: &Pre, s: &mut Searcher, p: TreePaths) -> u32 {
+        self.bind(s);
         let Some((free, dmin, sure)) = pre.free else {
             return self.find_leaf::<false>(pre.t, s, p);
         };
@@ -1453,6 +1497,83 @@ mod tests {
         assert_eq!(builder_line([0, 0, 3_000, 0, 0, 1_500]).split(" C: ").nth(1).unwrap(), "Far inland E: 3 T: 2 H: 2");
         assert!(builder_line([0, 0, 0, 0, 0, 1_500]).contains("PV: Low "));
         assert!(builder_line([0, 0, 0, 0, 0, 4_500]).contains("PV: High "));
+    }
+
+    /// A list of one point per temperature step of 1000 (the other parameters at 0).
+    fn steps(n: i64) -> ClimateList {
+        ClimateList::new(
+            (0..n)
+                .map(|k| {
+                    let mut space = [(0, 0); 7];
+                    space[0] = (k * 1000, k * 1000);
+                    (space, format!("b{k}"))
+                })
+                .collect(),
+        )
+    }
+
+    fn path_sets() -> [TreePaths; 3] {
+        [
+            TreePaths::OLD,
+            TreePaths { early: true, soa: false, simd: false, memo: true },
+            TreePaths { early: true, soa: true, simd: true, memo: true },
+        ]
+    }
+
+    /// A `Searcher` that kept the leaf of a four-entry list and is then used with a two-entry
+    /// list: its leaf number does not exist in the second tree. It must start over there, and
+    /// give what a new searcher gives.
+    #[test]
+    fn searcher_forgets_the_leaf_of_another_list() {
+        let (big, small) = (steps(4), steps(2));
+        for p in path_sets() {
+            for k in 0..4 {
+                let mut s = Searcher::default();
+                big.find_entry_with([k * 1000, 0, 0, 0, 0, 0], &mut s, p);
+                let target = [900, 0, 0, 0, 0, 0];
+                let want = small.find_entry_with(target, &mut Searcher::default(), p);
+                assert_eq!(small.find_entry_with(target, &mut s, p), want, "{p:?} after entry {k}");
+                // Back on the first list: its own memo and leaf were dropped, nothing stale is read.
+                let want = big.find_entry_with([2900, 0, 0, 0, 0, 0], &mut Searcher::default(), p);
+                assert_eq!(big.find_entry_with([2900, 0, 0, 0, 0, 0], &mut s, p), want, "{p:?} back, entry {k}");
+            }
+        }
+    }
+
+    /// With the same list the last leaf is kept between searches: a tie goes to it, not to the first
+    /// leaf in walk order.
+    #[test]
+    fn searcher_keeps_its_leaf_on_the_same_list() {
+        let at = |humidity: i64| {
+            let mut space = [(0, 0); 7];
+            space[1] = (humidity, humidity);
+            space
+        };
+        let list = ClimateList::new(vec![(at(0), "a".into()), (at(1000), "b".into()), (at(9000), "c".into())]);
+        for p in path_sets() {
+            let (mut s, tie) = (Searcher::default(), [0, 500, 0, 0, 0, 0]);
+            let fresh = list.find_entry_with(tie, &mut Searcher::default(), p);
+            assert_eq!(list.find_entry_with([0, 1000, 0, 0, 0, 0], &mut s, p), 1);
+            assert_eq!(list.find_entry_with(tie, &mut s, p), 1, "{p:?}: tie kept on the last leaf");
+            assert_eq!(fresh, 0, "{p:?}: a new searcher takes the first leaf of the tie");
+        }
+    }
+
+    /// The distances wrap modulo 2⁶⁴ like the game's `long`, whatever the build: a target and bounds
+    /// far beyond the no-overflow regime must not panic where overflow is checked.
+    #[test]
+    fn distances_wrap_like_a_long() {
+        // `t - hi` wraps to -6 (not above), `lo - t` wraps to 1: the game computes the same.
+        assert_eq!(param_distance((i64::MIN, i64::MIN + 5), i64::MAX), 1);
+        let mut space = [(0, 0); 7];
+        space[0] = (i64::MIN, i64::MIN + 5);
+        assert_eq!(space_distance(&space, &[i64::MAX, 0, 0, 0, 0, 0, 0]), 1);
+        // (2^40)² = 2^80 wraps to 0; a distance of 1 on the third parameter then gives 1.
+        space[0] = (0, 0);
+        space[1] = (0, 0);
+        space[2] = (-3, 3);
+        assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 0, 0, 0, 0, 0]), 0);
+        assert_eq!(space_distance(&space, &[1 << 40, 1 << 40, 4, 0, 0, 0, 0]), 1);
     }
 
     /// Checkerboard: cells of 2^(scale + 2) quarts, Euclidean remainder, duplicates kept in the list,

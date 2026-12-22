@@ -20,6 +20,19 @@ type ByStruct = HashMap<String, (usize, HashMap<(String, String), usize>)>;
 /// Starts of a chunk: (structure, boxes of the pieces).
 type ChunkStarts = Vec<(String, Vec<[i32; 6]>)>;
 
+/// Chunks sorted nearest to the origin first (`RUSTCRAFT_GEN_LIMIT` keeps the first ones). Squares
+/// in 64 bits: a chunk coordinate beyond 46,340 overflows 32 bits.
+fn nearest_first(chunks: &mut [(i32, i32)]) {
+    chunks.sort_by_key(|&(x, z)| (i64::from(x).pow(2) + i64::from(z).pow(2), x, z));
+}
+
+#[test]
+fn nearest_first_survives_far_chunks() {
+    let mut v = vec![(50_000, 0), (1, 1), (0, 0), (-1_875_000, 1_875_000)];
+    nearest_first(&mut v);
+    assert_eq!(v, [(0, 0), (1, 1), (50_000, 0), (-1_875_000, 1_875_000)]);
+}
+
 #[test]
 fn generated_chunks_match_official_server() {
     let Some(reference) = std::env::var_os("RUSTCRAFT_GEN_WORLD").map(PathBuf::from) else { return };
@@ -53,7 +66,7 @@ fn generated_chunks_match_official_server() {
     }
     let mut targets: Vec<(i32, i32)> =
         status.iter().filter(|(_, s)| s.as_str() == "minecraft:full").map(|(p, _)| *p).collect();
-    targets.sort_by_key(|&(x, z)| (x * x + z * z, x, z));
+    nearest_first(&mut targets);
     if let Ok(n) = std::env::var("RUSTCRAFT_GEN_LIMIT") {
         targets.truncate(n.parse().unwrap_or(targets.len()));
     }
@@ -68,6 +81,9 @@ fn generated_chunks_match_official_server() {
     // Three decoration orders: a position where they agree is not disputed between
     // neighboring chunks; the game (unknown order, multi-threaded) must give the same block there.
     let mut runs: Vec<HashMap<(i32, i32), DecoChunk>> = Vec::new();
+    // Status rank of each chunk we produced (full, decorated or terrain proto-chunk): a chunk is
+    // only compared with a reference chunk at the same status.
+    let mut our_rank: HashMap<(i32, i32), u8> = HashMap::new();
     for order in [DecorOrder::Classes, DecorOrder::ClassesReversed, DecorOrder::Sequential] {
         let t = std::time::Instant::now();
         let (full, protos) =
@@ -82,14 +98,16 @@ fn generated_chunks_match_official_server() {
         let mut ours: HashMap<(i32, i32), DecoChunk> = HashMap::new();
         for c in &full {
             // The compound the save writes (the chunk keeps only what memory does not hold).
-            let (d, _, _) = conv.from_nbt(&c.encode(&data, &states, height, 0).expect("encoding")).expect("reread");
+            let (d, rank, _) = conv.from_nbt(&c.encode(&data, &states, height, 0).expect("encoding")).expect("reread");
             ours.insert((c.x, c.z), d);
+            our_rank.insert((c.x, c.z), rank);
         }
         for (p, n) in &protos {
             let root = rc_sim::nbtio::parse_root(n).unwrap();
             let (d, rank, _) = conv.from_nbt(&root).expect("reread proto");
             assert!(rank >= 7);
             ours.insert(*p, d);
+            our_rank.insert(*p, rank);
         }
         runs.push(ours);
     }
@@ -121,8 +139,11 @@ fn generated_chunks_match_official_server() {
     let compare: Vec<(i32, i32)> = status
         .iter()
         .filter(|(p, s)| {
-            ours.contains_key(*p)
-                && matches!(s.as_str(), "minecraft:full" | "minecraft:initialize_light" | "minecraft:terrain")
+            // Same status on both sides: with `RUSTCRAFT_GEN_LIMIT`, a full chunk of the reference
+            // can be one of our proto-chunks (neighbors of the targets), not post-processed nor
+            // written by its own neighbors.
+            matches!(s.as_str(), "minecraft:full" | "minecraft:initialize_light" | "minecraft:terrain")
+                && our_rank.get(*p).copied() == rc_sim::generation_nbt::status_rank(s)
         })
         .map(|(p, _)| *p)
         .collect();
@@ -262,18 +283,23 @@ fn isolated_chunk_vs_reference() {
     let reports = rc_sim::generation::reports_dir(&data);
     let wd = rc_worldgen::chunkgen::WorldData::load(&jar, Some(&reports), &data).unwrap();
     let (spec, seed) = rc_sim::generation::read_spec(&reference, dim_name).unwrap();
-    let mut dg = rc_worldgen::chunkgen::DimGen::new(&wd, &spec, dim_name, seed).unwrap();
     // RUSTCRAFT_GEN_STRUCT: structures placed.
-    if std::env::var_os("RUSTCRAFT_GEN_STRUCT").is_some() {
-        dg.enable_structures(&wd).unwrap();
-    }
+    let with_structs = std::env::var_os("RUSTCRAFT_GEN_STRUCT").is_some();
+    let make = || {
+        let mut g = rc_worldgen::chunkgen::DimGen::new(&wd, &spec, dim_name, seed).unwrap();
+        if with_structs {
+            g.enable_structures(&wd).unwrap();
+        }
+        g
+    };
+    let dg = make();
     let mut cache = rc_worldgen::terrain::BiomeCache::default();
     // RUSTCRAFT_GEN_CTX = 1: the 8 neighbors decorated before the center.
     let ctx = std::env::var_os("RUSTCRAFT_GEN_CTX").is_some();
     let list: Vec<(i32, i32)> = (0..25).map(|i| (x + i % 5 - 2, z + i / 5 - 2)).collect();
     dg.prepare_biomes(&mut cache, &list);
     let mut all: Vec<DecoChunk> = list.iter().map(|&(a, b)| dg.terrain(a, b, &cache, None)).collect();
-    let deco = |all: &mut Vec<DecoChunk>, cx: i32, cz: i32| {
+    let deco = |g: &rc_worldgen::chunkgen::DimGen, all: &mut Vec<DecoChunk>, cx: i32, cz: i32| {
         let mut picked: Vec<DecoChunk> = Vec::new();
         for i in 0..9 {
             let p = (cx + i % 3 - 1, cz + i / 3 - 1);
@@ -282,7 +308,7 @@ fn isolated_chunk_vs_reference() {
         }
         let mut it = picked.iter_mut();
         let refs: [&mut DecoChunk; 9] = std::array::from_fn(|_| it.next().unwrap());
-        let st = dg.decorate(refs);
+        let st = g.decorate(refs);
         all.extend(picked);
         st
     };
@@ -297,6 +323,15 @@ fn isolated_chunk_vs_reference() {
         let (theirs, _, _) = conv.from_nbt(&raw).unwrap();
         let mut res = Vec::new();
         for mask in 0..256u32 {
+            // A new generator per subset with structures: the pieces' shared state (the mineshaft
+            // spider spawner placed once) must not pass from one trial to the next.
+            let fresh;
+            let g = if with_structs {
+                fresh = make();
+                &fresh
+            } else {
+                &dg
+            };
             let mut a = all.clone();
             let mut k = 0;
             for i in 0..9 {
@@ -304,11 +339,11 @@ fn isolated_chunk_vs_reference() {
                     continue;
                 }
                 if mask >> k & 1 == 1 {
-                    deco(&mut a, x + i % 3 - 1, z + i / 3 - 1);
+                    deco(g, &mut a, x + i % 3 - 1, z + i / 3 - 1);
                 }
                 k += 1;
             }
-            deco(&mut a, x, z);
+            deco(g, &mut a, x, z);
             let c = a.iter().find(|c| (c.cx, c.cz) == (x, z)).unwrap();
             let n = c.blocks.iter().zip(&theirs.blocks).filter(|(p, q)| p != q).count();
             res.push((n, mask));
@@ -321,11 +356,11 @@ fn isolated_chunk_vs_reference() {
     if ctx {
         for i in 0..9 {
             if i != 4 {
-                deco(&mut all, x + i % 3 - 1, z + i / 3 - 1);
+                deco(&dg, &mut all, x + i % 3 - 1, z + i / 3 - 1);
             }
         }
     }
-    let st = deco(&mut all, x, z);
+    let st = deco(&dg, &mut all, x, z);
     let chunks: Vec<DecoChunk> =
         (0..9).map(|i| all.iter().find(|c| (c.cx, c.cz) == (x + i % 3 - 1, z + i / 3 - 1)).unwrap().clone()).collect();
     eprintln!("decorated: {} features, missing {:?}", st.features_run, st.missing);
@@ -373,27 +408,32 @@ fn isolated_chunk_vs_reference() {
 /// order: cross writes between neighbors included, to the block.
 #[test]
 fn area_in_known_order_matches_probe() {
-    let Some(dir) = std::env::var_os("RUSTCRAFT_WORLDGEN_REF")
+    let dir = std::env::var_os("RUSTCRAFT_WORLDGEN_REF")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("rustcraft-re/26.3/worldgen-ref")))
-        .map(|d| d.join("decor"))
-    else {
-        return;
-    };
-    let Ok(rd) = std::fs::read_dir(&dir) else { return };
-    let files: Vec<PathBuf> = rd
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name().is_some_and(|n| {
-                let n = n.to_string_lossy();
-                n.starts_with("area_") || n.starts_with("narea_")
-            })
+        .map(|d| d.join("decor"));
+    let files: Vec<PathBuf> = dir
+        .as_deref()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name().is_some_and(|n| {
+                        let n = n.to_string_lossy();
+                        n.starts_with("area_") || n.starts_with("narea_")
+                    })
+                })
+                .collect()
         })
-        .collect();
-    if files.is_empty() {
-        return;
-    }
+        .unwrap_or_default();
+    // Skipped with a message when absent, failure under RUSTCRAFT_OPT_REQUIRE=1 (shared rule of the
+    // probe reference tests).
+    let what = format!(
+        "decoration probe captures (area_*.bin in {})",
+        dir.as_deref().map_or_else(|| "RUSTCRAFT_WORLDGEN_REF\\decor".into(), |d| d.display().to_string())
+    );
+    let Some(files) = rc_testdata::need(Some(files).filter(|f| !f.is_empty()), &what) else { return };
     let data = Arc::new(rc_testdata::version_data().unwrap());
     let jar = rc_sim::registries::client_jar(&data).unwrap();
     let reports = rc_sim::generation::reports_dir(&data);
@@ -437,10 +477,13 @@ fn area_in_known_order_matches_probe() {
         let mut off = 28;
         let mut bad = 0usize;
         let mut pairs: HashMap<(String, String), usize> = HashMap::new();
+        // Decoded states of the probe per chunk (also compared with the real server below).
+        let mut probe: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for p in &list {
             let mine = &all[p];
-            for i in 0..size {
-                let theirs = u32::from(u16::from_le_bytes([b[off + 2 * i], b[off + 2 * i + 1]]));
+            let states: Vec<u32> =
+                (0..size).map(|i| u32::from(u16::from_le_bytes([b[off + 2 * i], b[off + 2 * i + 1]]))).collect();
+            for (i, &theirs) in states.iter().enumerate() {
                 if mine.blocks[i] != theirs {
                     bad += 1;
                     let name = |s: u32| dg.blocks.block_name(dg.blocks.block(s)).to_owned();
@@ -451,6 +494,7 @@ fn area_in_known_order_matches_probe() {
                     }
                 }
             }
+            probe.insert(*p, states);
             off += size * 2;
         }
         // The real server (unknown decoration order) against the probe in row order.
@@ -470,7 +514,7 @@ fn area_in_known_order_matches_probe() {
                         continue;
                     }
                     let Some((w, _, _)) = conv.from_nbt(&raw) else { continue };
-                    for (a, b) in w.blocks.iter().zip(&all[&(x, z)].blocks) {
+                    for (a, b) in w.blocks.iter().zip(&probe[&(x, z)]) {
                         if a != b {
                             n += 1;
                             let name = |s: u32| dg.blocks.block_name(dg.blocks.block(s)).to_owned();
@@ -701,6 +745,7 @@ fn decoration_order_search() {
     // RUSTCRAFT_GEN_RANDOM=n: n random orders; blocks whose server value is not reached
     // by any order (not explainable by the order alone, up to the random draw).
     if let Some(n) = std::env::var("RUSTCRAFT_GEN_RANDOM").ok().and_then(|v| v.parse::<u64>().ok()) {
+        assert!(n > 0, "RUSTCRAFT_GEN_RANDOM=0: at least one random order is needed");
         let orders: Vec<Vec<(i32, i32)>> = (0..n)
             .map(|k| {
                 let mut o = deco_set.clone();
@@ -900,13 +945,19 @@ fn structure_starts_match_official_server() {
             let ours_s = dg.structures_nbt(p.0, p.1);
             let status = n.get("Status").and_then(Nbt::as_str).unwrap_or("");
             let refs_done = !matches!(status, "minecraft:empty" | "minecraft:structure_starts");
-            if let (true, Some(Nbt::Compound(tr)), Some(Nbt::Compound(or))) =
-                (refs_done, n.get("structures").and_then(|s| s.get("References")), ours_s.get("References"))
-            {
-                let mut a: Vec<(String, Nbt)> = tr.clone();
-                let mut b: Vec<(String, Nbt)> = or.clone();
-                a.sort_by(|x, y| x.0.cmp(&y.0));
-                b.sort_by(|x, y| x.0.cmp(&y.0));
+            if refs_done {
+                // Sorted by structure; `None` when a side has no references compound (the game
+                // always writes one, even empty): counted as a difference.
+                let sorted = |r: Option<&Nbt>| match r {
+                    Some(Nbt::Compound(c)) => {
+                        let mut v: Vec<(String, Nbt)> = c.clone();
+                        v.sort_by(|x, y| x.0.cmp(&y.0));
+                        Some(v)
+                    }
+                    _ => None,
+                };
+                let a = sorted(n.get("structures").and_then(|s| s.get("References")));
+                let b = sorted(ours_s.get("References"));
                 ref_checked += 1;
                 if a != b {
                     ref_bad += 1;
@@ -960,8 +1011,6 @@ fn structure_starts_match_official_server() {
         "references: {ref_checked} chunks, {ref_bad} different; different piece types: {id_bad}; \
          pieces with other field names: {key_bad}"
     );
-    // A missing field makes the official reader drop the piece and its whole start (spec § 11.3).
-    assert_eq!(key_bad, 0, "pieces whose field names differ from the official server's (first ones above)");
     let t = std::time::Instant::now();
     let ours: Vec<Vec<(String, Vec<[i32; 6]>)>> = {
         use rayon::prelude::*;
@@ -989,7 +1038,7 @@ fn structure_starts_match_official_server() {
             .collect()
     };
     eprintln!("{} chunks, starts computed in {:.2} s", theirs.len(), t.elapsed().as_secs_f64());
-    let (mut ok, mut bad) = (0, 0);
+    let (mut ok, mut bad, mut moved) = (0, 0, 0);
     let mut by_id: HashMap<String, (usize, usize)> = HashMap::new();
     for ((p, th), ou) in theirs.iter().zip(&ours) {
         let ids = |v: &Vec<(String, Vec<[i32; 6]>)>| v.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
@@ -999,6 +1048,13 @@ fn structure_starts_match_official_server() {
                 Some(o) if o.1 == *kids => {
                     e.0 += 1;
                     ok += 1;
+                }
+                // Our boxes are those of the assembly; the saved ones of a piece already placed
+                // carry the height found at placement.
+                Some(o) if height_set_at_placement(id) && same_up_to_height(&o.1, kids) => {
+                    e.0 += 1;
+                    ok += 1;
+                    moved += 1;
                 }
                 Some(o) => {
                     e.1 += 1;
@@ -1028,7 +1084,44 @@ fn structure_starts_match_official_server() {
     }
     let mut v: Vec<_> = by_id.into_iter().collect();
     v.sort();
-    eprintln!("identical starts {ok}, different {bad}; per structure (identical, different): {v:?}");
+    eprintln!(
+        "identical starts {ok} (of which {moved} moved vertically by their placement), different {bad}; \
+         per structure (identical, different): {v:?}"
+    );
+    // Independent of the generation order: must be identical (spec § 11.3, first ones above); all
+    // the counts are printed before the first failure. A missing field makes the official reader
+    // drop the piece and its whole start.
+    assert_eq!(key_bad, 0, "pieces whose field names differ from the official server's");
+    assert_eq!(ref_bad, 0, "chunks whose structure references differ from the official server's");
+    assert_eq!(id_bad, 0, "chunks whose piece types differ from the official server's");
+    assert_eq!(bad, 0, "starts whose pieces are missing, extra or in other boxes than the official server's");
+}
+
+/// Structures whose pieces take their height when placed, the saved box moving with it: scattered
+/// temples and huts, igloo, ocean ruins, shipwrecks, buried treasure.
+fn height_set_at_placement(structure: &str) -> bool {
+    ["desert_pyramid", "jungle_pyramid", "swamp_hut", "igloo", "ocean_ruin", "shipwreck", "buried_treasure"]
+        .iter()
+        .any(|s| structure.contains(s))
+}
+
+/// Same pieces, each box possibly moved vertically (`[min x, min y, min z, max x, max y, max z]`).
+fn same_up_to_height(a: &[[i32; 6]], b: &[[i32; 6]]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(p, q)| {
+            (p[0], p[2], p[3], p[5]) == (q[0], q[2], q[3], q[5]) && p[4] - p[1] == q[4] - q[1]
+        })
+}
+
+#[test]
+fn placed_height_is_not_an_assembly_difference() {
+    let built = [[0, 64, 0, 20, 78, 20], [0, 90, 0, 0, 90, 0]];
+    let placed = [[0, 67, 0, 20, 81, 20], [0, 41, 0, 0, 41, 0]];
+    assert!(same_up_to_height(&built, &placed));
+    // Another size, another column or a missing piece stays a difference.
+    assert!(!same_up_to_height(&built, &[[0, 67, 0, 20, 80, 20], [0, 41, 0, 0, 41, 0]]));
+    assert!(!same_up_to_height(&built, &[[1, 67, 0, 21, 81, 20], [0, 41, 0, 0, 41, 0]]));
+    assert!(!same_up_to_height(&built, &placed[..1]));
 }
 
 /// Custom flat world (1 bedrock, 3 stone, 1 grass, like the test server): far from

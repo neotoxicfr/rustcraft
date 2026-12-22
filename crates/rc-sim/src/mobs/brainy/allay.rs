@@ -58,8 +58,8 @@ pub fn brain(rng: &mut JRand) -> Brain {
 
 /// Same item, same potion effects.
 fn same_item(a: &Stack, b: &Stack) -> bool {
-    let potion = |s: &Stack| crate::items::component(s, "minecraft:potion_contents").cloned();
-    a.id == b.id && potion(a) == potion(b)
+    const POTION: &str = "minecraft:potion_contents";
+    a.id == b.id && crate::items::component(a, POTION) == crate::items::component(b, POTION)
 }
 
 fn can_add(s: &Server, m: &Mob, st: &Stack) -> bool {
@@ -104,18 +104,45 @@ fn deposit_target(s: &Server, m: &Mob, b: &mut Brain) -> Option<Track> {
     liked_player(s, m, b).map(|e| Track::ent(e, true))
 }
 
+/// An allay serves a player in survival or creative mode.
+fn may_be_served(game_mode: i32) -> bool {
+    game_mode == 0 || game_mode == 1
+}
+
+/// The installed player (see [`tick_brain`]), if they are the one it likes.
 fn liked_player(s: &Server, m: &Mob, b: &Brain) -> Option<Ent> {
     let u = b.mem.liked_player.get()?;
-    let ok = u == s.uuid
-        && (s.game_mode == 0 || s.game_mode == 1)
-        && s.ent_alive(Ent::Player)
-        && dist2(s.pos, m.pos()) < 64.0 * 64.0;
+    let ok =
+        u == s.uuid && may_be_served(s.game_mode) && s.ent_alive(Ent::Player) && dist2(s.pos, m.pos()) < 64.0 * 64.0;
     ok.then_some(Ent::Player)
 }
 
 /// Is the player the one the allay likes?
 pub fn likes_player(s: &Server, m: &Mob) -> bool {
     m.bm.brain.as_ref().and_then(|b| b.mem.liked_player.get()) == Some(s.uuid)
+}
+
+/// Speed of the flight to the drop-off point.
+const DEPOSIT_SPEED: f32 = 2.25;
+
+/// Tick of the allay's brain. The player it follows, looks at and throws items to is "the
+/// player", the one installed (`bound_player.rs`). On the local network that is the player it
+/// likes, when they stand in its world and may be served, whoever the allay is bound to (the
+/// last player who hit it, who keeps the credit of its death and comes back afterwards). The
+/// player it likes gone, it stops flying to them instead of turning to the player installed.
+pub(super) fn tick_brain(s: &mut Server, m: &mut Mob, b: &mut Brain) {
+    let Some(liked) = b.mem.liked_player.get().filter(|_| s.lan.is_some() && !s.carries_player(m)) else {
+        return s.bz_brain_tick(m, b);
+    };
+    let before = s.installed_seat();
+    let served = s.players_standing_here().into_iter().find(|p| p.uuid == liked && may_be_served(p.game_mode));
+    if let Some(p) = served {
+        s.install_player_for_mob(m, p.seat);
+    } else if b.mem.walk.get().is_some_and(|w| w.speed == DEPOSIT_SPEED && w.target == Track::ent(Ent::Player, true)) {
+        b.mem.walk.erase();
+    }
+    s.bz_brain_tick(m, b);
+    s.install_player_for_mob(m, before);
 }
 
 /// `GoToWantedItem` (1.75; interrupts walking; 32 blocks).
@@ -147,7 +174,7 @@ pub fn stay_close(s: &mut Server, m: &mut Mob, b: &mut Brain) -> bool {
         return false;
     }
     b.mem.look.set(t);
-    b.mem.walk.set(Walk { target: t, speed: 2.25, close: 4 });
+    b.mem.walk.set(Walk { target: t, speed: DEPOSIT_SPEED, close: 4 });
     true
 }
 
@@ -159,7 +186,7 @@ pub fn can_throw(s: &Server, m: &Mob, b: &mut Brain) -> bool {
 pub fn give_start(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     if let Some(t) = deposit_target(s, m, b) {
         b.mem.look.set(t);
-        b.mem.walk.set(Walk { target: t, speed: 2.25, close: 3 });
+        b.mem.walk.set(Walk { target: t, speed: DEPOSIT_SPEED, close: 3 });
     }
 }
 
@@ -378,6 +405,9 @@ fn pick_up(s: &mut Server, m: &mut Mob) {
                 && d.pos[1] < bb.max[1] + 1.0
                 && d.pos[2] + 0.125 > bb.min[2] - 1.0
                 && d.pos[2] - 0.125 < bb.max[2] + 1.0
+                // Tested here too: the unwanted items an allay hovers over leave the list empty,
+                // hence not allocated.
+                && wants(s, m, &d.stack)
         })
         .map(|d| d.id)
         .collect();
@@ -499,7 +529,8 @@ pub fn post_tick(s: &mut Server, m: &mut Mob) {
 
 // ---------- Interactions ----------
 
-/// Amethyst while dancing (duplication), item given, item taken back (inventory thrown).
+/// Amethyst while dancing (duplication), item given, item taken back (inventory thrown). The
+/// player's own client plays the sound of each: it goes to the others.
 pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
     let held = s.slots[slot].clone();
     if m.bm.dancing && s.item_tag(item, "minecraft:duplicates_allays") && m.bm.dup_cooldown == 0 {
@@ -509,7 +540,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         m.bm.dup_cooldown = 6000;
         s.add_mob(a);
         s.mob_event(m, 18);
-        s.bz_mob_sound_src(m, "minecraft:block.amethyst_block.chime", 6, 2.0, 1.0);
+        s.entity_sound_for_others(m.id, "minecraft:block.amethyst_block.chime", 6, m.pos(), 2.0, 1.0);
         s.consume_held(slot);
         return Some(true);
     }
@@ -519,7 +550,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.mob_set_item_slot(m, 0, Some(Stack { id: h.id.clone(), count: 1, components: h.components.clone() }));
         s.send_mob_equipment(m, &[0]);
         s.consume_held(slot);
-        s.bz_mob_sound_src(m, "minecraft:entity.allay.item_given", 6, 2.0, 1.0);
+        s.entity_sound_for_others(m.id, "minecraft:entity.allay.item_given", 6, m.pos(), 2.0, 1.0);
         if let Some(b) = m.bm.brain.as_mut() {
             b.mem.liked_player.set(s.uuid);
         }
@@ -528,7 +559,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     if m.equipment[0].is_some() && s.slots[slot].is_none() {
         let hand = s.mob_set_item_slot(m, 0, None);
         s.send_mob_equipment(m, &[0]);
-        s.bz_mob_sound_src(m, "minecraft:entity.allay.item_taken", 6, 2.0, 1.0);
+        s.entity_sound_for_others(m.id, "minecraft:entity.allay.item_taken", 6, m.pos(), 2.0, 1.0);
         s.mob_swing(m);
         if let Some(inv) = m.bm.inventory.take() {
             let pos = m.pos();

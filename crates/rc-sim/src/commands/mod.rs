@@ -186,6 +186,8 @@ pub struct Cmds {
     pub paths: paths::CommandPaths,
     /// Parses of the texts run by command blocks, minecarts and the player (`PARSECACHE`).
     pub parse_cache: parse_cache::ParseCache,
+    /// The world of the command block whose command is running (its output goes back there).
+    pub(crate) block_world: cmdblock::BlockWorld,
     /// Execution depth (nested functions, safeguard).
     pub depth: u32,
     /// Return in progress (`return`) in a function: (success, value).
@@ -203,8 +205,6 @@ pub struct Cmds {
     pub s9: cmds_s9a::State,
     /// Game speed and freeze (`tick`).
     pub ticking: crate::tickrate::TickRate,
-    /// Effects of non-player entities (network identifier); the player: `effects.rs` (S7).
-    pub mob_effects: BTreeMap<i32, Vec<ents::Effect>>,
     /// Time markers of the timelines (`time set day`…).
     pub time_markers: Vec<Marker>,
     /// World border of the open dimension.
@@ -561,6 +561,7 @@ impl Cmds {
             scheduled: schedule::ScheduledFunctions::new(paths.schedule_queue),
             paths,
             parse_cache: parse_cache::ParseCache::default(),
+            block_world: cmdblock::BlockWorld::default(),
             depth: 0,
             returned: None,
             typed_by_player: None,
@@ -568,7 +569,6 @@ impl Cmds {
             successes: 0,
             ticking: crate::tickrate::TickRate::default(),
             s9: cmds_s9a::State::read(world),
-            mob_effects: BTreeMap::new(),
             time_markers: load_markers(jar),
             border: Border::read(dim_dir),
             border_dirty: false,

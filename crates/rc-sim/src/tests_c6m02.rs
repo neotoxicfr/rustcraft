@@ -204,9 +204,10 @@ fn bench_tables_c6m02() {
         println!("tags, level {mode}: by name {by_name:.1} ns, named {by_id:.1} ns");
     }
     for table in [false, true] {
-        let land = per_call(n, |i| s.land_ok((i as u32 * 7919) % states, table));
-        let water = per_call(n, |i| s.water_ok((i as u32 * 7919) % states, table));
-        let suff = per_call(n, |i| s.suffocating_with((i as u32 * 7919) % states, table));
+        let state = |i: usize| (i * 7919 % states as usize) as u32;
+        let land = per_call(n, |i| s.land_ok(state(i), table));
+        let water = per_call(n, |i| s.water_ok(state(i), table));
+        let suff = per_call(n, |i| s.suffocating_with(state(i), table));
         println!("mobs, table {table}: on foot {land:.1} ns, swimming {water:.1} ns, suffocation {suff:.1} ns");
     }
     let bnames: Vec<String> = s.data.blocks.iter().map(|b| b.name.clone()).collect();

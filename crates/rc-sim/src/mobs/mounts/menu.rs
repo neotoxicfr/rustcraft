@@ -1,6 +1,6 @@
 //! Mount inventory: saddle, armor or carpet, chest; opened by
-//! `mount_screen_open` (window, columns, entity), copied onto the animal at every change,
-//! closed if the animal dies, moves away or changes chest.
+//! `mount_screen_open` (window, columns, entity), read again from the animal before each click and
+//! each send, copied onto it at every click, closed if the animal dies, moves away or changes chest.
 
 use rc_client::Event;
 
@@ -79,6 +79,18 @@ impl Server {
         }
     }
 
+    /// What the mount carries now (saddle, armor, chest) when it is no longer the menu's copy `own`:
+    /// taken or put by another player, a dispenser, a command.
+    pub(crate) fn mount_menu_source(
+        &self,
+        entity: i32,
+        own: &[Option<crate::player::Stack>],
+    ) -> Option<Vec<Option<crate::player::Stack>>> {
+        let m = self.mob_ref(entity)?;
+        let carried = [&m.equipment[SADDLE], &m.equipment[BODY]].into_iter().chain(&m.mount.inventory);
+        (!carried.clone().eq(own)).then(|| carried.cloned().collect())
+    }
+
     /// Menu contents copied onto the mount (saddle and armor placement sounds included).
     pub(crate) fn mount_menu_back(&mut self, entity: i32, own: &[Option<crate::player::Stack>]) {
         let Some(i) = self.mob_index(entity) else { return };
@@ -115,7 +127,7 @@ impl Server {
                     (eye[a] - c) * (eye[a] - c)
                 })
                 .sum();
-            let range = if self.game_mode == 1 { 5.0 } else { 3.0 } + 4.0;
+            let range = self.player_attribute("minecraft:entity_interaction_range") + 4.0;
             m.alive() && !m.removed && inventory_size(m) == size && d2 < range * range
         });
         if !ok {

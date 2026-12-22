@@ -354,6 +354,26 @@ fn a_cut_walk_only_skips_sections_in_plain_fog() {
     assert_eq!(walk_sight_limit(None, FogCullPaths { cuts_walk: true, ..DEFAULT_PATHS }), f64::INFINITY);
 }
 
+/// A walk cut for a fog ending at 96 blocks, made from [0, 80, 0], skips section (8, 9, 0), which an
+/// eye 40 blocks along x sees short of the fog's end: that eye has outrun the walk (the frame redoes
+/// it on the spot; nothing did, and the section stayed missing until a walk from there came back).
+/// No eye the walk serves within its allowance has, and a walk that was not cut never is outrun.
+#[test]
+fn an_eye_farther_than_a_cut_walk_allows_for_redoes_it() {
+    let nether = fog((10.0, 96.0), 512.0);
+    let reach = FogReach::of_frame(&frame_without_sky(nether), TERRAIN_ALONE, DEFAULT_PATHS).expect("a reach");
+    let limit = walk_sight_limit(Some(reach), FogCullPaths { cuts_walk: true, ..DEFAULT_PATHS });
+    let (walk_eye, far_eye) = ([0.0, 80.0, 0.0], [40.0, 80.0, 0.0]);
+    let pos = (8, (80 - MIN_Y) / 16, 0);
+    assert!(beyond_sight(walk_eye, MIN_Y, pos, limit), "the cut walk skips the section");
+    assert!(shows(&nether, &reach, &[far_eye], pos), "the far eye sees the section");
+    assert!(eye_outran_walk(walk_eye, far_eye, limit), "the far eye outran the walk");
+    for eye in eyes_a_walk_serves(&mut Rng(5), walk_eye) {
+        assert!(!eye_outran_walk(walk_eye, eye, limit), "{eye:?} is within the walk's allowance");
+    }
+    assert!(!eye_outran_walk(walk_eye, far_eye, f64::INFINITY), "a walk that was not cut");
+}
+
 #[test]
 fn each_faulty_sight_limit_is_caught() {
     type FaultyLimit = fn(&FogReach) -> f64;

@@ -151,7 +151,7 @@ impl Server {
     pub(crate) fn build_command_generator(&mut self, structures: bool) -> Option<DimGen> {
         let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
         let wd = self.world_data()?;
-        let mut dg = DimGen::new(&wd, &spec, &self.dim.name, seed).ok()?;
+        let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, self.dim.height.bottom_and_blocks(), seed).ok()?;
         if structures {
             dg.enable_structures(&wd).ok()?;
         }

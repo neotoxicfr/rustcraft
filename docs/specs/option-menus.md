@@ -143,8 +143,11 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - Text wrapped to **170** wide. Box height = `10 × lines − 2` (no extra space
   after the 1st line, unlike items); box and text: `inventories.md`
   § 4.7. Drawn last, in a separate layer.
-- Shown if hovered, or if focused and the last input was the keyboard. Appearance delay: 0 by
-  default.
+- Shown if hovered, or if focused and the last input was the keyboard, that is Tab or an arrow: any
+  other key (a letter typed in a field, Enter, Shift) leaves the last input as it was. Each component
+  decides for itself, and the focused one wins if two are to be shown. A hidden component, or one whose list
+  row is entirely out of the list area (§ 1.9), is not drawn and shows none; the scrolling pane of a
+  dialog has no rows and draws all its components. Appearance delay: 0 by default.
 - Position (mouse `(sx, sy)`, component rectangle `R`, box `w × h`):
   - **hover (normal case)**: `x = sx + 12`; if `x + w > W − 5`: `x = max(sx − 12 − w, 9)`.
     `y = sy + 3`. With `ofs(a, b, hR) = round(lerp(min(|a − b|, hR) / hR, hR − 3, 5))`: if
@@ -653,7 +656,8 @@ of 220, rows of 24: by category (`gamerule.category.minecraft.<id>`, yellow bold
 categories sorted by id), rules sorted by id; label
 `gamerule.minecraft.<id>` wrapped to 170 (1 line at y + 5, 2 lines at y and y + 10); on the right
 (x = right − 45) an ON/OFF button 44 wide or a 44 × 20 field (red if invalid: integer out of
-bounds; "Done" is then inactive). Tooltip: id in yellow, description wrapped to
+bounds; "Done" is then inactive). Tooltip of the hovered row, button or field included, never on
+focus (these have none of their own): id in yellow, description wrapped to
 150, `editGamerule.default` in gray. Filter: case-insensitive substring of the id, name,
 category or description. Done: `set_game_rule` (list of (full id,
 text value)) for the changed rules only. Cancel / Esc with changes: confirmation

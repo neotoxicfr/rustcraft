@@ -145,7 +145,7 @@ fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
             e.read_to_end(&mut out).ok()?;
             Some(out)
         }
-        Kind::Dir(root) => std::fs::read(root.join(path)).ok(),
+        Kind::Dir(root) => std::fs::read(file_in(root, path)?).ok(),
         Kind::Index { objects, map } => {
             let h = map.get(path)?;
             std::fs::read(objects.join(h.get(..2)?).join(h)).ok()
@@ -156,9 +156,17 @@ fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
 fn raw_contains(kind: &Kind, path: &str) -> bool {
     match kind {
         Kind::Zip(z) => z.index_for_name(path).is_some(),
-        Kind::Dir(root) => root.join(path).is_file(),
+        Kind::Dir(root) => file_in(root, path).is_some_and(|file| file.is_file()),
         Kind::Index { map, .. } => map.contains_key(path),
     }
+}
+
+/// File of an unpacked pack behind a resource path; none if a segment could leave the folder.
+/// The paths are built from identifiers written in the pack's own files (`ns:../../x`), and a
+/// zip, which looks a path up by its exact name, never leaves the pack either.
+fn file_in(root: &Path, path: &str) -> Option<PathBuf> {
+    let refused = |segment: &str| matches!(segment, "" | "." | "..") || segment.contains(['\\', ':']);
+    (!path.split('/').any(refused)).then(|| root.join(path))
 }
 
 /// Overlays and filter of an opened pack; meta absent or unreadable: none.
@@ -278,7 +286,7 @@ impl Source {
             Kind::Zip(z) => z.file_names().filter_map(|n| keep(&n.ok()?)).collect(),
             Kind::Dir(root) => {
                 let mut out = Vec::new();
-                walk(root, root, &mut out);
+                walk(root, &mut out);
                 out.iter().filter_map(|n| keep(n)).collect()
             }
             Kind::Index { map, .. } => map.keys().filter_map(|n| keep(n)).collect(),
@@ -295,14 +303,40 @@ fn has_prefix(path: &str, prefix: &str) -> bool {
         .is_some_and(|after_segment| after_segment.starts_with(tail))
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+fn walk(root: &Path, out: &mut Vec<String>) {
+    walk_files(root, &mut |p| {
+        if let Ok(rel) = p.strip_prefix(root) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    });
+}
+
+/// Files under `top`, in directory order. A symbolic link is followed (what is read through it is
+/// found), under each of its names if several lead to the same folder. Only a link back to a
+/// folder being walked, or above one, is left out: the walk cannot loop.
+pub(crate) fn walk_files(top: &Path, f: &mut dyn FnMut(&Path)) {
+    walk_files_in(top, &mut Vec::new(), f);
+}
+
+/// `through`: folders (resolved) that hold the links followed down to `dir`.
+fn walk_files_in(dir: &Path, through: &mut Vec<PathBuf>, f: &mut dyn FnMut(&Path)) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
+        let Ok(kind) = e.file_type() else { continue };
         let p = e.path();
-        if p.is_dir() {
-            walk(root, &p, out);
-        } else if let Ok(rel) = p.strip_prefix(root) {
-            out.push(rel.to_string_lossy().replace('\\', "/"));
+        if kind.is_symlink() && p.is_dir() {
+            let (Ok(target), Ok(here)) = (std::fs::canonicalize(&p), std::fs::canonicalize(dir)) else { continue };
+            // An endless descent would come back to a target already on the way: the link followed
+            // next inside that target is held by a folder under it, on this stack.
+            through.push(here);
+            if !through.iter().any(|held| held.starts_with(&target)) {
+                walk_files_in(&p, through, f);
+            }
+            through.pop();
+        } else if kind.is_dir() {
+            walk_files_in(&p, through, f);
+        } else {
+            f(&p);
         }
     }
 }
@@ -624,6 +658,49 @@ mod tests {
     const PNG: &str = "assets/minecraft/textures/block/x.png";
     const META: &str = "assets/minecraft/textures/block/x.png.mcmeta";
 
+    /// Symbolic links in an unpacked pack: two to the same folder outside give its files under
+    /// both names; one back to the pack, one to its own parent folder and two folders that link
+    /// to each other are not looped through (the walk used to descend until the system refused
+    /// the path).
+    #[test]
+    fn walk_follows_links_without_looping() {
+        let root = dir("walk-links", &[("f.txt", b"f"), ("sub/g.txt", b"g")]);
+        let outside = dir("walk-links-outside", &[("h.txt", b"h")]);
+        let pair = dir("walk-links-pair", &[("one/i.txt", b"i"), ("two/j.txt", b"j")]);
+        // Windows without the right to make symbolic links: a junction (a link for the walk too).
+        #[cfg(windows)]
+        let link = |target: &Path, at: &Path| {
+            std::os::windows::fs::symlink_dir(target, at).is_ok()
+                || std::process::Command::new("cmd")
+                    .args(["/C", "mklink", "/J"])
+                    .arg(at)
+                    .arg(target)
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+        };
+        #[cfg(unix)]
+        let link = |target: &Path, at: &Path| std::os::unix::fs::symlink(target, at).is_ok();
+        let made = link(&root, &root.join("loop"))
+            && link(&root.join("sub"), &root.join("sub").join("up"))
+            && link(&outside, &root.join("linked"))
+            && link(&outside, &root.join("same"))
+            && link(&pair.join("two"), &pair.join("one").join("to-two"))
+            && link(&pair.join("one"), &pair.join("two").join("to-one"))
+            && link(&pair.join("one"), &root.join("pair"));
+        if !made {
+            eprintln!("walk_follows_links_without_looping: symbolic links cannot be created here, skipped");
+            return;
+        }
+        let mut out = Vec::new();
+        walk(&root, &mut out);
+        out.sort();
+        assert_eq!(out, ["f.txt", "linked/h.txt", "pair/i.txt", "pair/to-two/j.txt", "same/h.txt", "sub/g.txt"]);
+        // The cache key lists the folder through the same walk.
+        let mut key = String::new();
+        crate::cache::identity(&root, &mut key);
+        assert!(key.lines().next().is_some_and(|l| l.ends_with("|folder 6")), "{key}");
+    }
+
     #[test]
     fn metadata_never_comes_from_below_the_resource() {
         let base = dir("meta-base", &[(PNG, b"base"), (META, b"anim")]);
@@ -652,6 +729,26 @@ mod tests {
         let framed = frame(&[b"a".to_vec(), Vec::new(), b"bcd".to_vec()]).expect("stack");
         assert_eq!(unframe(&framed), vec![b"a".to_vec(), Vec::new(), b"bcd".to_vec()]);
         assert_eq!(frame(&[]), None);
+    }
+
+    /// An identifier of an unpacked pack cannot name a file outside its folder, whichever way its
+    /// path climbs; the same file is read by its plain path.
+    #[test]
+    fn an_unpacked_pack_never_reads_outside_its_folder() {
+        let parent = dir("confined", &[("outside.png", b"outside"), ("pack/assets/ns/textures/inside.png", b"inside")]);
+        let a = Assets::new(vec![Source::dir(&parent.join("pack")).as_pack()]);
+        assert_eq!(a.read("assets/ns/textures/inside.png").as_deref(), Some(&b"inside"[..]));
+        let absolute = parent.join("outside.png").to_string_lossy().replace('\\', "/");
+        for path in [
+            "assets/ns/textures/../../../../outside.png",
+            "assets/ns/textures/..\\..\\..\\..\\outside.png",
+            "assets/ns/textures/./inside.png",
+            "assets/ns/textures//inside.png",
+            absolute.as_str(),
+        ] {
+            assert_eq!(a.read(path), None, "{path}");
+            assert_eq!(a.rank_of(path), None, "{path}");
+        }
     }
 
     /// A `*` in the listed prefix matches one namespace: fonts and languages of every namespace,

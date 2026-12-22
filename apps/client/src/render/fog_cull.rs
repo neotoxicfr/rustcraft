@@ -363,6 +363,14 @@ pub(super) fn walk_sight_limit(fog_reach: Option<FogReach>, paths: FogCullPaths)
     }
 }
 
+/// The eye is farther from `walk_eye`, where the walk in use started, than that walk's
+/// `sight_limit` allows for ([`WALK_EYE_TRAVEL`]): a section it skipped may now be short of the
+/// fog's end, so the walk must be redone at once. Never for a walk that was not cut.
+pub(super) fn eye_outran_walk(walk_eye: [f64; 3], eye: [f64; 3], sight_limit: f64) -> bool {
+    let travel_squared: f64 = (0..3).map(|axis| (eye[axis] - walk_eye[axis]).powi(2)).sum();
+    sight_limit.is_finite() && travel_squared > WALK_EYE_TRAVEL * WALK_EYE_TRAVEL
+}
+
 #[cfg(test)]
 #[path = "fog_cull_test.rs"]
 mod tests;

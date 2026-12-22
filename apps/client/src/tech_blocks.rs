@@ -362,6 +362,9 @@ pub struct TechBlocks {
     highlights: HashMap<[i32; 3], (String, Instant)>,
     /// Marker kind of every block state (invisible blocks of the save areas).
     marker_kinds: Vec<u8>,
+    /// Plain text of the error markers of each test instance, kept between frames with the text
+    /// context (language, fonts, keys) it was made for.
+    error_texts: HashMap<[i32; 3], (Option<crate::gui::TextContext>, Vec<String>)>,
 }
 
 impl TechBlocks {
@@ -381,6 +384,7 @@ impl TechBlocks {
     pub fn clear(&mut self) {
         self.map.clear();
         self.raw.clear();
+        self.error_texts.clear();
         self.highlights.clear();
     }
 
@@ -413,9 +417,12 @@ impl TechBlocks {
             TechKind::TestInstance => Tech::TestInstance(TestInstance::from_nbt(n)),
         };
         self.map.insert(pos, t);
-        if let Some(n) = nbt {
-            self.raw.insert(pos, n.clone());
-        }
+        self.error_texts.remove(&pos);
+        match nbt {
+            Some(n) => self.raw.insert(pos, n.clone()),
+            // Data absent: the block is back to its defaults, nothing of the old data stays.
+            None => self.raw.remove(&pos),
+        };
     }
 
     pub fn load_chunk(&mut self, cx: i32, cz: i32, list: &[rc_proto_v777::chunk::BlockEntity]) {
@@ -438,6 +445,7 @@ impl TechBlocks {
         let inside = |p: &[i32; 3]| p[0] >> 4 == cx && p[2] >> 4 == cz;
         self.map.retain(|p, _| !inside(p));
         self.raw.retain(|p, _| !inside(p));
+        self.error_texts.retain(|p, _| !inside(p));
     }
 
     /// Block replaced: its data leaves if the block changes type.
@@ -445,6 +453,7 @@ impl TechBlocks {
         if !same_block {
             self.map.remove(&pos);
             self.raw.remove(&pos);
+            self.error_texts.remove(&pos);
         }
     }
 
@@ -624,9 +633,14 @@ pub fn draw_markers(
         if i.errors.is_empty() || !in_range(t, *pos, eye, render_distance) {
             continue;
         }
-        for (p, text) in &i.errors {
-            let s = rc_text::plain_string(text, &gui.lang);
-            mark(lines, gui, queue, origin, *p, ERROR_FILL, &s);
+        let context = gui.text_context();
+        let (made_for, texts) = tech.error_texts.entry(*pos).or_default();
+        if *made_for != Some(context) {
+            *texts = i.errors.iter().map(|(_, text)| rc_text::plain_string(text, &gui.lang)).collect();
+            *made_for = Some(context);
+        }
+        for ((p, _), text) in i.errors.iter().zip(texts.iter()) {
+            mark(lines, gui, queue, origin, *p, ERROR_FILL, text);
         }
     }
     for (p, (text, _)) in &tech.highlights {
@@ -1104,6 +1118,22 @@ mod tests {
             ("text".into(), Nbt::String("Expected stone".into())),
         ])]);
         Nbt::Compound(vec![("data".into(), Nbt::Compound(data)), ("errors".into(), errors)])
+    }
+
+    /// Data that stop coming leave nothing of the old data behind: the shown settings fall back
+    /// to the defaults, and so must the raw data that Shift+F3+I copies.
+    #[test]
+    fn data_update_without_nbt_drops_the_raw_data() {
+        let (pos, other) = ([1, 64, 2], [3, 64, 4]);
+        let data = Nbt::Compound(vec![("mode".into(), Nbt::String("log".into()))]);
+        let mut tech = TechBlocks::default();
+        tech.put(pos, TechKind::Test, Some(&data));
+        tech.put(other, TechKind::Test, Some(&data));
+        assert_eq!(tech.raw.get(&pos), Some(&data));
+        tech.put(pos, TechKind::Test, None);
+        assert_eq!(tech.map.get(&pos), Some(&Tech::Test(2, String::new())));
+        assert!(!tech.raw.contains_key(&pos), "old data kept after an update without data");
+        assert_eq!(tech.raw.get(&other), Some(&data), "another block untouched");
     }
 
     #[test]

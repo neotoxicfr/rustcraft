@@ -1,6 +1,6 @@
-//! G6-F09a: sulfur spike (common speleothem rules: placement, survival, fall,
+//! Sulfur spike (common speleothem rules: placement, survival, fall,
 //! growth) and active sulfur (state, block entity: nausea, countdown, launch). Fresh flat
-//! world from G6-F01: a missing 26.3 cache or client jar makes the test FAIL.
+//! world of the click-block tests: a missing 26.3 cache or client jar makes the test FAIL.
 
 use rc_client::Event;
 
@@ -25,7 +25,7 @@ fn block_events(evs: &[Event], at: P) -> usize {
 /// stalagmite; two tips facing each other merge; no placement without support.
 #[test]
 fn sulfur_spike_placement_follows_support_and_gaze() {
-    let mut w = world("g6f09a-place");
+    let mut w = world("sulfur-place");
     w.p.s.pos = [10.5, f64::from(Y), 12.5];
     let roof = [12, Y + 4, 12];
     w.set(roof, "minecraft:sulfur");
@@ -61,7 +61,7 @@ fn sulfur_spike_placement_follows_support_and_gaze() {
 /// most); a stalagmite without ground is broken.
 #[test]
 fn sulfur_stalactite_falls_and_stalagmite_breaks() {
-    let mut w = world("g6f09a-fall");
+    let mut w = world("sulfur-fall");
     let roof = [12, Y + 4, 12];
     w.set(roof, "minecraft:sulfur");
     w.set([12, Y + 3, 12], "minecraft:sulfur_spike[vertical_direction=down,thickness=frustum]");
@@ -95,7 +95,7 @@ fn sulfur_stalactite_falls_and_stalagmite_breaks() {
 /// of the growths make a stalagmite appear on the ground (six columns: at least one has one).
 #[test]
 fn sulfur_spike_grows_from_random_ticks() {
-    let mut w = world("g6f09a-grow");
+    let mut w = world("sulfur-grow");
     let cols: Vec<i32> = (0..6).map(|i| 2 + 2 * i).collect();
     for &x in &cols {
         w.set([x, Y + 7, 12], "minecraft:sulfur");
@@ -142,7 +142,7 @@ fn sulfur_spike_grows_from_random_ticks() {
 /// state; `countdown` at -1 at creation.
 #[test]
 fn potent_sulfur_state_follows_water_and_floor() {
-    let mut w = world("g6f09a-state");
+    let mut w = world("sulfur-state");
     let at = [8, Y, 8];
     w.set(below(at), "minecraft:magma_block");
     w.set(at, "minecraft:potent_sulfur");
@@ -172,7 +172,7 @@ fn above(p: P) -> P {
 /// mob in the column, nothing for the Ender dragon.
 #[test]
 fn potent_sulfur_continuous_geyser_launches_entities() {
-    let mut w = world("g6f09a-geyser");
+    let mut w = world("sulfur-geyser");
     let at = [8, Y, 8];
     w.set(below(at), "minecraft:lava");
     w.set(at, "minecraft:potent_sulfur");
@@ -198,7 +198,7 @@ fn potent_sulfur_continuous_geyser_launches_entities() {
 /// Wet: 80-tick ambient nausea for a player whose eyes are above the water.
 #[test]
 fn potent_sulfur_gives_nausea_above_water() {
-    let mut w = world("g6f09a-nausea");
+    let mut w = world("sulfur-nausea");
     let at = [8, Y, 8];
     w.set(at, "minecraft:potent_sulfur");
     w.cmd(&format!("fill 7 {} 7 9 {} 9 minecraft:water", Y + 1, Y + 1));
@@ -216,7 +216,7 @@ fn potent_sulfur_gives_nausea_above_water() {
 #[test]
 #[ignore = "bench"]
 fn bench_speleothem_random_tick_and_geyser() {
-    let mut w = world("g6f09a-bench");
+    let mut w = world("sulfur-bench");
     let (spike, drip, stone) = ([4, Y + 2, 4], [6, Y + 2, 4], [8, Y + 2, 4]);
     w.set(above(spike), "minecraft:stone");
     w.set(spike, "minecraft:sulfur_spike[vertical_direction=down,thickness=tip]");
@@ -254,7 +254,7 @@ fn bench_speleothem_random_tick_and_geyser() {
     }
     let g200 = best(&mut w, 20_000, &geyser);
     eprintln!(
-        "bench G6-F09a: random tick spike {ns_spike:.1} ns, pointed {ns_drip:.1} ns, stone {ns_stone:.1} ns; \
+        "bench sulfur spike: random tick spike {ns_spike:.1} ns, pointed {ns_drip:.1} ns, stone {ns_stone:.1} ns; \
          continuous geyser {g0:.1} ns (0 mobs), {g200:.1} ns (200 mobs)"
     );
 }
@@ -263,7 +263,7 @@ fn bench_speleothem_random_tick_and_geyser() {
 /// eruption (sound, block event) then back to dormant (`block_deactivate`).
 #[test]
 fn potent_sulfur_periodic_geyser_cycles() {
-    let mut w = world("g6f09a-cycle");
+    let mut w = world("sulfur-cycle");
     let at = [8, Y, 8];
     w.set(below(at), "minecraft:magma_block");
     w.set(at, "minecraft:potent_sulfur");

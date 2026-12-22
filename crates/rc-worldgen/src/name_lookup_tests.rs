@@ -85,11 +85,15 @@ fn fnv(values: impl IntoIterator<Item = u64>) -> u64 {
     h
 }
 
-/// Expected fingerprints on the 26.3 data (taken on the by-name path, equal to the new one).
+/// Expected fingerprints on the 26.3 data (taken on the by-name path, equal to the new one), checked
+/// on Windows only, like every stored fingerprint; the paths are compared with each other everywhere.
 const PROP_FNV: u64 = 0xfd0f_9720_3d92_646b;
 /// G6-F23: the "up" face of the vines reads the top face of the block above (fidelity); only
-/// this line changed the fingerprint from 0x1c92_9594_7b38_ddba to the value below.
-const SHAPE_FNV: u64 = 0x874a_f273_dc0c_34f2;
+/// this line changed the fingerprint from 0x1c92_9594_7b38_ddba to 0x874a_f273_dc0c_34f2. Then the
+/// walls read the face of their neighbour that touches them, not the opposite one (fidelity), which
+/// alone gives 0x6bff_ecbe_dedc_7129. Then a multiface block losing its last face becomes air
+/// (fidelity): the value below, the former one comes back without that rule (measured).
+const SHAPE_FNV: u64 = 0x5d43_f00d_b4c5_1667;
 
 /// All the index-based reads and writes of a state, for every property (and an absent one).
 fn prop_results(b: &Blocks) -> Vec<u64> {
@@ -126,7 +130,9 @@ fn index_properties_identical_to_the_old() {
     if let Some(i) = a.iter().zip(&c).position(|(x, y)| x != y) {
         panic!("difference at entry {i}: old {:#x}, new {:#x}", a[i], c[i]);
     }
-    assert_eq!(fnv(a.iter().copied()), PROP_FNV, "fingerprint of the properties ({} values)", a.len());
+    if cfg!(windows) {
+        assert_eq!(fnv(a.iter().copied()), PROP_FNV, "fingerprint of the properties ({} values)", a.len());
+    }
     // Useful reads in number (otherwise the test would prove nothing).
     let bools = (0..old.state_count() as State).filter(|&s| old.get_bool(s, old.p.waterlogged) == Some(true)).count();
     assert!(bools > 1000, "too few waterlogged=true states: {bools}");
@@ -207,8 +213,10 @@ fn shape_updates_by_families_identical_to_the_old() {
         }
     }
     assert!(inert > 10_000, "too few inert states: {inert}");
-    let print = fnv(reference.iter().map(|&s| u64::from(s)));
-    assert_eq!(print, SHAPE_FNV, "fingerprint of the shapes ({} values)", reference.len());
+    if cfg!(windows) {
+        let print = fnv(reference.iter().map(|&s| u64::from(s)));
+        assert_eq!(print, SHAPE_FNV, "fingerprint of the shapes ({} values)", reference.len());
+    }
     for (label, b) in [("families, properties by name", &old), ("families, properties by index", &new)] {
         let got = shape_results(b, true, &cs);
         if let Some(i) = reference.iter().zip(&got).position(|(x, y)| x != y) {

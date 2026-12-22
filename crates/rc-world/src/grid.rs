@@ -1,6 +1,7 @@
 //! Circular grid of the loaded columns: O(1) access by `(x mod N, z mod N)`, without a
-//! hash table. N = 2 × radius + 3 (margin of one column on each side, like the
-//! official cache), recomputed when the server changes the view distance.
+//! hash table. N = 2 × (radius + 3) + 1, like the official cache: the server keeps the columns up
+//! to radius + 1 from the view centre, and the two more absorb a centre it moves just after having
+//! changed the radius. Recomputed when the server changes the view distance.
 
 use std::sync::Arc;
 
@@ -8,6 +9,8 @@ use crate::Column;
 
 pub struct ChunkGrid {
     size: i32,
+    /// View centre last announced by the server ([`ChunkGrid::set_center`]).
+    center: (i32, i32),
     slots: Vec<Option<Arc<Column>>>,
     loaded: usize,
     /// Stamp per cell, changed at each write access (insertion, removal, `get_mut`):
@@ -76,6 +79,7 @@ impl ChunkGrid {
         let s = stamp();
         ChunkGrid {
             size,
+            center: (0, 0),
             slots: (0..size * size).map(|_| None).collect(),
             loaded: 0,
             stamps: vec![s; (size * size) as usize],
@@ -107,7 +111,7 @@ impl ChunkGrid {
     }
 
     fn size_for(radius: u32) -> i32 {
-        (radius.clamp(2, 128) as i32) * 2 + 3
+        (radius.clamp(2, 128) as i32 + 3) * 2 + 1
     }
 
     #[inline]
@@ -157,11 +161,14 @@ impl ChunkGrid {
         let i = self.slot(x, z);
         self.touch(i);
         let column = self.slots[i].as_mut().filter(|c| c.x == x && c.z == z)?;
-        // Same test as the copy inside `make_mut` (one load): only the copies are counted.
-        if Arc::strong_count(column) > 1 {
+        let before = Arc::as_ptr(column);
+        let column = Arc::make_mut(column);
+        // Only a copy moves the column. The number of holders read beforehand would also count
+        // the copies avoided by a meshing task that lets the column go in the meantime.
+        if !std::ptr::eq(before, &*column) {
             COPIES[writer as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        Some(Arc::make_mut(column))
+        Some(column)
     }
 
     pub fn remove(&mut self, x: i32, z: i32) -> Option<Arc<Column>> {
@@ -175,7 +182,14 @@ impl ChunkGrid {
         }
     }
 
-    /// Changes the view distance while keeping the columns that still fit.
+    /// View centre announced by the server: decides which columns a new radius keeps.
+    pub fn set_center(&mut self, x: i32, z: i32) {
+        self.center = (x, z);
+    }
+
+    /// Changes the view distance, keeping the columns within the new grid's reach of the view
+    /// centre, like the game: no two of them share a cell. The server then says which of them
+    /// leave the view, but never sends the kept ones again.
     pub fn set_radius(&mut self, radius: u32) {
         let size = Self::size_for(radius);
         if size == self.size {
@@ -187,9 +201,10 @@ impl ChunkGrid {
         self.epoch = stamp();
         self.stamps = vec![self.epoch; (size * size) as usize];
         self.loaded = 0;
+        let reach = (size / 2) as u32;
         for c in old.into_iter().flatten() {
-            let i = self.slot(c.x, c.z);
-            if self.slots[i].is_none() {
+            if c.x.abs_diff(self.center.0) <= reach && c.z.abs_diff(self.center.1) <= reach {
+                let i = self.slot(c.x, c.z);
                 self.slots[i] = Some(c);
                 self.loaded += 1;
             }
@@ -224,8 +239,9 @@ mod tests {
         assert_eq!(g.len(), 2);
         assert!(g.get(-3, 7).is_some());
         // Same cell, other column: no false positive.
-        assert!(g.get(-3 + 11, 7).is_none());
-        assert!(g.remove(-3 + 11, 7).is_none());
+        assert_eq!(g.slot(-3, 7), g.slot(-3 + 15, 7));
+        assert!(g.get(-3 + 15, 7).is_none());
+        assert!(g.remove(-3 + 15, 7).is_none());
         assert!(g.remove(-3, 7).is_some());
         assert_eq!(g.len(), 1);
     }
@@ -286,5 +302,35 @@ mod tests {
         g.set_radius(10);
         assert_eq!(g.len(), 25);
         assert!(g.get(-2, 2).is_some());
+    }
+
+    /// View reduced around a centre away from the origin: every column the server keeps in the
+    /// smaller view (radius + 1 around its centre) stays, since it is never sent again, even
+    /// if the player changed column just before (centre announced after the radius). Keeping
+    /// the first column met in each cell lost the centre itself.
+    #[test]
+    fn smaller_radius_keeps_the_new_view() {
+        for (cx, cz) in [(7, 0), (-20, 13), (0, 0)] {
+            for radius in [2u32, 5, 9] {
+                let mut g = ChunkGrid::new(10);
+                g.set_center(cx, cz);
+                for x in cx - 11..=cx + 11 {
+                    for z in cz - 11..=cz + 11 {
+                        g.insert(col(x, z));
+                    }
+                }
+                assert_eq!(g.len(), 23 * 23);
+                g.set_radius(radius);
+                let kept = radius as i32 + 1;
+                for (nx, nz) in [(cx, cz), (cx + 1, cz - 1), (cx - 1, cz)] {
+                    for x in nx - kept..=nx + kept {
+                        for z in nz - kept..=nz + kept {
+                            assert!(g.get(x, z).is_some(), "({x}, {z}) lost, radius {radius}, centre ({nx}, {nz})");
+                        }
+                    }
+                }
+                assert_eq!(g.len(), g.iter().count());
+            }
+        }
     }
 }

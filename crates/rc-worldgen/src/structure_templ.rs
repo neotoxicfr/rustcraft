@@ -2,7 +2,7 @@
 //! ocean ruins. Start (choice of template, settings, height) and placement (template,
 //! data markers, junction blocks, type-specific processing).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rc_proto::nbt::Nbt;
 
@@ -133,6 +133,19 @@ pub struct TemplPiece {
 impl TemplPiece {
     fn settings(&self) -> Settings {
         Settings { mirror: self.mirror, rot: self.rot, pivot: self.pivot }
+    }
+
+    /// Position and "height adjusted" flag (shipwrecks only) of one same instant. The flag is
+    /// locked first and held while the position is read, like the placement and the reading back
+    /// of a save do: a save written while another thread adjusts the height never pairs the old
+    /// height with the flag that says it is final.
+    pub(crate) fn position_and_adjusted(&self) -> ([i32; 3], bool) {
+        let adjusted = match &self.kind {
+            TKind::Shipwreck { adjusted, .. } => Some(adjusted.lock().unwrap_or_else(PoisonError::into_inner)),
+            _ => None,
+        };
+        let pos = *self.pos.lock().unwrap_or_else(PoisonError::into_inner);
+        (pos, adjusted.is_some_and(|a| *a))
     }
 }
 
@@ -637,8 +650,8 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
         .next_int_bounded(t.palettes.len() as i32) as usize;
     let sb = b.block_id("minecraft:structure_block");
     let jig = b.block_id("minecraft:jigsaw");
-    let mut markers: Vec<(String, [i32; 3])> = Vec::new();
-    let mut jigsaws: Vec<([i32; 3], String)> = Vec::new();
+    let mut markers: Vec<(&str, [i32; 3])> = Vec::new();
+    let mut jigsaws: Vec<([i32; 3], &str)> = Vec::new();
     for tb in &t.palettes[pi] {
         let w = transform(tb.pos, tp.mirror, tp.rot, tp.pivot);
         let w = [w[0] + pos[0], w[1] + pos[1], w[2] + pos[2]];
@@ -650,18 +663,18 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, tp: &TemplPiece, rng: &mut DecoRng
             && let Some(n) = &tb.nbt
             && n.get("mode").and_then(Nbt::as_str) == Some("DATA")
         {
-            markers.push((n.get("metadata").and_then(Nbt::as_str).unwrap_or("").to_owned(), w));
+            markers.push((n.get("metadata").and_then(Nbt::as_str).unwrap_or(""), w));
         } else if blk == jig
             && let Some(n) = &tb.nbt
         {
-            jigsaws.push((w, n.get("final_state").and_then(Nbt::as_str).unwrap_or("minecraft:air").to_owned()));
+            jigsaws.push((w, n.get("final_state").and_then(Nbt::as_str).unwrap_or("minecraft:air")));
         }
     }
     for (m, w) in markers {
-        data_marker(cx.r, tp, &m, w, rng, zone);
+        data_marker(cx.r, tp, m, w, rng, zone);
     }
     for (w, fs) in jigsaws {
-        let s = b.state_from_str(&fs).or_else(|| crate::data::with_full_id(&fs, |f| b.state_from_str(f))).unwrap_or(0);
+        let s = b.state_from_str(fs).or_else(|| crate::data::with_full_id(fs, |f| b.state_from_str(f))).unwrap_or(0);
         cx.r.set_p(w, s, 3);
     }
     if let TKind::Igloo { top: true, .. } = &tp.kind {

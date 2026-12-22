@@ -7,7 +7,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, flag, living_tick::fall_distance, mannequin};
+use super::{DKind, flag, living_tick::fall_distance, mannequin, set_dbl};
 use crate::mobs::jrand::JRand;
 use crate::nbtio;
 use crate::server::Server;
@@ -48,14 +48,24 @@ impl Server {
         self.live_nbt(i).and_then(|e| nbtio::motion(e.get("Motion"))).unwrap_or_default()
     }
 
+    /// Its fire counter: as last written, for as long as the compound says the same in its short;
+    /// otherwise the compound's (a command wrote another).
     pub(crate) fn deco_fire_at(&self, i: usize) -> i32 {
-        self.live_nbt(i).map_or(0, mannequin::fire_ticks)
+        let saved = self.live_nbt(i).map_or(0, mannequin::fire_ticks);
+        let fire = self.deco.live[i].fire;
+        if i32::from(fire as i16) == saved { fire } else { saved }
     }
 
     pub(crate) fn deco_set_fire_at(&mut self, i: usize, v: i32) {
         if self.deco_fire_at(i) != v {
+            self.deco.live[i].fire = v;
             self.deco_edit_at(i, |n| nbtio::set(n, "Fire", Nbt::Short(v as i16)));
         }
+    }
+
+    /// Living decoration `id` burns: its fire counter is above 0.
+    pub(crate) fn living_deco_burns(&self, id: i32) -> bool {
+        self.deco.live.iter().position(|l| l.id == id && !l.removed).is_some_and(|i| self.deco_fire_at(i) > 0)
     }
 
     pub(crate) fn deco_frozen_at(&self, i: usize) -> i32 {
@@ -126,7 +136,7 @@ impl Server {
         let width = (self.deco_half_width_and_height_at(i).0 * 2.0) as f32;
         let Some(v) = rc_physics::honey_slide(pos, vel, flag(e, "OnGround"), width, p) else { return false };
         self.deco_edit_at(i, |n| {
-            nbtio::set(n, "Motion", super::dbl(v));
+            set_dbl(n, "Motion", v);
             nbtio::set(n, "fall_distance", Nbt::Double(0.0));
         });
         true
@@ -139,7 +149,7 @@ impl Server {
         let mut v = nbtio::motion(e.get("Motion")).unwrap_or_default();
         v[1] = push(v[1]);
         self.deco_edit_at(i, |n| {
-            nbtio::set(n, "Motion", super::dbl(v));
+            set_dbl(n, "Motion", v);
             if forget_fall {
                 nbtio::set(n, "fall_distance", Nbt::Double(0.0));
             }
@@ -206,7 +216,7 @@ impl Server {
         }
         let k = 0.4 + vy * 0.2;
         (v[0], v[2]) = (v[0] * k, v[2] * k);
-        self.deco_edit_at(i, |n| nbtio::set(n, "Motion", super::dbl(v)));
+        self.deco_edit_at(i, |n| set_dbl(n, "Motion", v));
     }
 
     /// Armor stands and mannequins whose box `hit` accepts, as the plates and tripwire count

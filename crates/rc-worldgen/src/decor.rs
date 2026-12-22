@@ -97,7 +97,8 @@ impl std::fmt::Debug for Decorator {
 pub struct Ctx<'c, 'a> {
     pub r: &'c mut Region<'a>,
     pub d: &'c Decorator,
-    stacks: Vec<Vec<([i32; 3], u16)>>,
+    /// Pending positions of the placements, each with the index of its next modifier.
+    stacks: Vec<Vec<([i32; 3], u32)>>,
     positions: Vec<Vec<[i32; 3]>>,
     pub missing: BTreeMap<String, u32>,
     pub tree: crate::tree::Scratch,
@@ -108,11 +109,11 @@ impl<'c, 'a> Ctx<'c, 'a> {
         Ctx { r, d, stacks: Vec::new(), positions: Vec::new(), missing: BTreeMap::new(), tree: Default::default() }
     }
 
-    pub fn take_stack(&mut self) -> Vec<([i32; 3], u16)> {
+    pub fn take_stack(&mut self) -> Vec<([i32; 3], u32)> {
         self.stacks.pop().unwrap_or_default()
     }
 
-    pub fn give_stack(&mut self, mut v: Vec<([i32; 3], u16)>) {
+    pub fn give_stack(&mut self, mut v: Vec<([i32; 3], u32)>) {
         v.clear();
         self.stacks.push(v);
     }
@@ -217,7 +218,7 @@ impl Decorator {
     ) -> Result<Decorator, Error> {
         let biome_index: HashMap<String, u16> =
             biome_names.iter().enumerate().map(|(i, n)| (crate::data::full_id(n), i as u16)).collect();
-        let mut c = ParseCtx { b: blocks, data, biome_index: &biome_index, providers: HashMap::new() };
+        let mut c = ParseCtx { b: blocks, data, biome_index: &biome_index, providers: HashMap::new(), resolving: Vec::new() };
         let mut reg = Registry::default();
         let mut per_biome: Vec<Vec<Vec<PlacedId>>> = Vec::new();
         let mut climate = Vec::new();

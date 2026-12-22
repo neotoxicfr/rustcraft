@@ -314,6 +314,20 @@ impl Inst {
     }
 }
 
+/// Active effects saved in the compound `e` of a living entity.
+pub(crate) fn saved(e: &Nbt) -> Vec<Inst> {
+    list(e.get("active_effects")).iter().filter_map(Inst::from_nbt).collect()
+}
+
+/// Active effects `effects` saved in the compound `e` of a living entity: no field without any.
+pub(crate) fn save(effects: &[Inst], e: &mut Nbt) {
+    if effects.is_empty() {
+        crate::nbtio::remove(e, "active_effects");
+    } else {
+        crate::nbtio::set(e, "active_effects", Nbt::List(effects.iter().map(Inst::to_nbt).collect()));
+    }
+}
+
 /// Effects of the player.
 #[derive(Debug, Clone, Default)]
 pub struct Effects {
@@ -333,17 +347,12 @@ pub struct Effects {
 
 impl Effects {
     pub fn read(p: &Nbt) -> Effects {
-        let list = list(p.get("active_effects")).iter().filter_map(Inst::from_nbt).collect();
         let absorption = crate::nbtio::float(p, "AbsorptionAmount").unwrap_or(0.0);
-        Effects { list, absorption, dirty: true, ..Default::default() }
+        Effects { list: saved(p), absorption, dirty: true, ..Default::default() }
     }
 
     pub fn write(&self, root: &mut Nbt) {
-        if self.list.is_empty() {
-            crate::nbtio::remove(root, "active_effects");
-        } else {
-            crate::nbtio::set(root, "active_effects", Nbt::List(self.list.iter().map(Inst::to_nbt).collect()));
-        }
+        save(&self.list, root);
         crate::nbtio::set(root, "AbsorptionAmount", Nbt::Float(self.absorption));
     }
 
@@ -360,18 +369,16 @@ impl Effects {
         self.get(id).map(|e| e.amp)
     }
 
-    /// Modifiers of the effects on an attribute: (additions, base multiplier, total multiplier).
-    pub fn modifiers(&self, attr: &str) -> Vec<(String, f64, i32)> {
-        let mut out = Vec::new();
+    /// Each modifier of the effects on an attribute, in their order: identifier, amount, operation.
+    pub(crate) fn visit_bonuses(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {
                 if *a == attr {
-                    out.push(((*id).to_owned(), amount * f64::from(e.amp + 1), *op));
+                    visit(id, amount * f64::from(e.amp + 1), *op);
                 }
             }
         }
-        out
     }
 
     /// Absorption and shared flags go out again. Not the particle list nor the ambient flag: a
@@ -387,6 +394,18 @@ impl Effects {
 /// Absorption reserve the absorption effect of amplifier `amp` fills when it starts: 4 per level.
 fn absorption_amount(amp: i32) -> f32 {
     4.0 * (1 + amp) as f32
+}
+
+/// Health instant health gives at amplifier `amp`: 4 doubled per level, the shift taken modulo
+/// 32 like the game's (an amplifier of 32 heals 4 again; 29 and up overflow).
+fn heal_amount(amp: i32) -> i32 {
+    4i32.wrapping_shl(amp as u32)
+}
+
+/// Damage instant damage deals at amplifier `amp`: 6 doubled per level, shifted like
+/// [`heal_amount`] (negative from 29 to 30, 0 at 31, 6 again at 32).
+fn harm_amount(amp: i32) -> i32 {
+    6i32.wrapping_shl(amp as u32)
 }
 
 /// Ambient flag of a living entity (data 11): none of its visible effects is a non-ambient one.
@@ -429,36 +448,32 @@ impl Server {
 
     /// Registered modifiers of a player attribute (set by `/attribute`).
     pub(crate) fn stored_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        list(self.pdata.root.get("attributes"))
-            .iter()
-            .find(|a| a.get("id").and_then(Nbt::as_str) == Some(name))
-            .map(|a| {
-                list(a.get("modifiers"))
-                    .iter()
-                    .filter_map(|m| {
-                        let id = m.get("id")?.as_str()?.to_owned();
-                        let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
-                        let op = match m.get("operation").and_then(Nbt::as_str) {
-                            Some("add_multiplied_base") => 1,
-                            Some("add_multiplied_total") => 2,
-                            _ => 0,
-                        };
-                        Some((id, amount, op))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        let mut out = Vec::new();
+        self.for_each_stored_mod(name, |id, amount, op| out.push((id.to_owned(), amount, op)));
+        out
     }
 
-    /// Modifiers of a player attribute: registered, creative mode, crouching, worn equipment
-    /// (W8a, `attrs.rs`), then effects.
+    /// Each registered modifier of a player attribute, in their order, read in place.
+    pub(crate) fn for_each_stored_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
+        let registered = list(self.pdata.root.get("attributes"));
+        let Some(a) = registered.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name)) else { return };
+        for m in list(a.get("modifiers")) {
+            let Some(id) = m.get("id").and_then(Nbt::as_str) else { continue };
+            let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
+            let op = match m.get("operation").and_then(Nbt::as_str) {
+                Some("add_multiplied_base") => 1,
+                Some("add_multiplied_total") => 2,
+                _ => 0,
+            };
+            visit(id, amount, op);
+        }
+    }
+
+    /// Modifiers of a player attribute, in the order of [`Server::for_each_player_mod`].
     pub(crate) fn player_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        let mut m = self.stored_mods(name);
-        m.extend(self.creative_mods(name));
-        m.extend(self.crouch_mods(name));
-        m.extend(self.equip_mods(name));
-        m.extend(self.life.fx.modifiers(name));
-        m
+        let mut out = Vec::new();
+        self.for_each_player_mod(name, |id, amount, op| out.push((id.to_owned(), amount, op)));
+        out
     }
 
     /// Maximum health of the entity the end credits just made, when it takes the health kept:
@@ -658,9 +673,9 @@ impl Server {
                 v.food = (v.food + n).clamp(0, 20);
                 v.saturation = (v.saturation + n as f32 * 2.0).clamp(0.0, v.food as f32);
             }
-            "minecraft:instant_health" => self.heal((4i32 << amp.min(30)).max(0) as f32),
+            "minecraft:instant_health" => self.heal(heal_amount(amp).max(0) as f32),
             "minecraft:instant_damage" => {
-                self.hurt("minecraft:magic", (6i32 << amp.min(30)) as f32);
+                self.hurt("minecraft:magic", harm_amount(amp) as f32);
             }
             _ => {}
         }
@@ -669,7 +684,8 @@ impl Server {
 
     pub(crate) fn should_apply(id: &str, tick_count: i32, amp: i32) -> bool {
         let every = |base: i32| {
-            let i = base >> amp.min(31);
+            // A shift by the amplifier modulo 32, like the game's (an amplifier of 32 is level I's pace).
+            let i = base.wrapping_shr(amp as u32);
             i <= 0 || tick_count % i == 0
         };
         match id {
@@ -688,11 +704,11 @@ impl Server {
     pub(crate) fn apply_instant(&mut self, id: &str, amp: i32, scale: f64) {
         match id {
             "minecraft:instant_health" => {
-                let n = (scale * f64::from(4i32 << amp.min(30)) + 0.5) as i32;
+                let n = (scale * f64::from(heal_amount(amp)) + 0.5) as i32;
                 self.heal(n as f32);
             }
             "minecraft:instant_damage" => {
-                let n = (scale * f64::from(6i32 << amp.min(30)) + 0.5) as i32;
+                let n = (scale * f64::from(harm_amount(amp)) + 0.5) as i32;
                 self.hurt("minecraft:magic", n as f32);
             }
             _ => {
@@ -1011,5 +1027,27 @@ impl Server {
             s *= self.player_attribute("minecraft:submerged_mining_speed") as f32;
         }
         s
+    }
+}
+
+#[cfg(test)]
+mod shift_tests {
+    use crate::server::Server;
+
+    /// Amplifiers past 31 (`/effect` gives up to 255) shift by the amplifier modulo 32, like the
+    /// game: regeneration 32 heals every 50 ticks again, instant health 32 heals 4, instant damage
+    /// 31 deals 0. Fails on the code before (shifts capped at 31 or 30: every tick, 0 health,
+    /// negative damage).
+    #[test]
+    fn amplifier_shifts_wrap_at_32() {
+        assert!(!Server::should_apply("minecraft:regeneration", 1, 32), "level 33 regeneration: not every tick");
+        assert!(Server::should_apply("minecraft:regeneration", 50, 32), "every 50 ticks, like level I");
+        assert!(Server::should_apply("minecraft:poison", 7, 31), "25 >> 31 = 0: every tick");
+        assert_eq!(super::heal_amount(32), 4);
+        assert_eq!(super::heal_amount(30), 0);
+        assert_eq!(super::harm_amount(33), 12);
+        assert_eq!(super::harm_amount(31), 0);
+        assert_eq!(super::harm_amount(30), i32::MIN);
+        assert_eq!(super::heal_amount(2), 16);
     }
 }

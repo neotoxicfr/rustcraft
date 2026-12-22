@@ -278,8 +278,15 @@ pub(crate) fn each_cell_between(
     at_target: &Aabb,
     visit: &mut dyn FnMut([i32; 3]) -> bool,
 ) -> bool {
-    let mut seen = Seen::default();
-    each_cell_stepped(from, to, at_target, &mut seen, &mut |p, _| visit(p))
+    thread_local! {
+        /// Buffers of the last traversal made on this thread, taken out while one runs (a
+        /// traversal started from `visit` finds the cell empty and starts with fresh buffers).
+        static SEEN: std::cell::Cell<Option<Seen>> = const { std::cell::Cell::new(None) };
+    }
+    let mut seen = SEEN.with(std::cell::Cell::take).unwrap_or_default();
+    let done = each_cell_stepped(from, to, at_target, &mut seen, &mut |p, _| visit(p));
+    SEEN.with(|cell| cell.set(Some(seen)));
+    done
 }
 
 // ---------- Movements of the tick ----------
@@ -1288,4 +1295,50 @@ pub(crate) fn mob_ignite(m: &mut Mob, ticks: i32) {
         m.fire = t;
     }
     m.ticks_frozen = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `each_cell_between` keeps its buffers from one call to the next: a long path, then a
+    /// short one, then a path stopped by `visit` and another one all give the cells of a traversal
+    /// started on fresh buffers.
+    #[test]
+    fn each_cell_between_reuses_its_buffers_without_changing_the_cells() {
+        let at = |to: [f64; 3], half: f64| Aabb {
+            min: [to[0] - half, to[1], to[2] - half],
+            max: [to[0] + half, to[1] + 1.8, to[2] + half],
+        };
+        let paths = [
+            ([0.5, 70.0, 0.5], [40.5, 75.0, -12.5], 0.6),
+            ([3.0, 64.0, 3.0], [3.4, 64.0, 3.2], 0.3),
+            ([0.0, 70.0, 0.0], [-9.0, 61.0, 17.0], 1.9),
+            ([0.5, 70.0, 0.5], [1.5, 70.0, 1.5], 0.3),
+            ([0.0, 70.0, 0.0], [0.0, 70.0, 0.0], 0.3),
+        ];
+        for (i, &(from, to, half)) in paths.iter().enumerate() {
+            let target = at(to, half);
+            let mut fresh = Vec::new();
+            each_cell_stepped(from, to, &target, &mut Seen::default(), &mut |p, _| {
+                fresh.push(p);
+                true
+            });
+            let mut reused = Vec::new();
+            let done = each_cell_between(from, to, &target, &mut |p| {
+                reused.push(p);
+                true
+            });
+            assert!(done);
+            assert_eq!(reused, fresh, "path {i}");
+            // Stopped after three cells: the next call still starts clean.
+            let mut first = Vec::new();
+            let stopped = each_cell_between(from, to, &target, &mut |p| {
+                first.push(p);
+                first.len() < 3
+            });
+            assert_eq!(stopped, fresh.len() < 3, "path {i}");
+            assert_eq!(first, fresh[..first.len()], "path {i}: stopped traversal");
+        }
+    }
 }

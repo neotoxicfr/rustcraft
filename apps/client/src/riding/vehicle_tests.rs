@@ -69,6 +69,7 @@ fn differing_answers(paths: RidePaths, sabotage: bool) -> (usize, usize) {
     let mut ents = world();
     let mut rng = Rng(0x5eed_1234_abcd_0001);
     let (mut differ, mut piloted) = (0, 0);
+    let mut kept_roots = Vec::new();
     PILOT_CHECK_SABOTAGED.set(sabotage);
     for _ in 0..20_000 {
         random_event(&mut ents, &mut rng);
@@ -77,11 +78,13 @@ fn differing_answers(paths: RidePaths, sabotage: bool) -> (usize, usize) {
             ents.vehicle_carrying(r, paths.rider_list) == ents.vehicle_carrying(r, false)
                 && ents.root_vehicle_of(r, paths.rider_list) == ents.root_vehicle_of(r, false)
         });
-        let sorted = |mut v: Vec<i32>| {
-            v.sort_unstable();
-            v
+        // The same buffer from one event to the next, like the client: it is replaced, not added to.
+        let mut roots = |from_list: bool| {
+            ents.seat_roots(from_list, &mut kept_roots);
+            kept_roots.sort_unstable();
+            kept_roots.clone()
         };
-        same &= sorted(ents.seat_roots(paths.rider_list)) == sorted(ents.seat_roots(false));
+        same &= roots(paths.rider_list) == roots(false);
         for &id in ents.map.keys() {
             let new = piloted_by_player(&ents, id, LOCAL, authority(&ents), paths);
             PILOT_CHECK_SABOTAGED.set(false);

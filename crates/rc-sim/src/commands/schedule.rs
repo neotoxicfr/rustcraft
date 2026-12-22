@@ -44,6 +44,9 @@ pub struct ScheduledFunctions {
     by_due: BTreeMap<(i64, u64), Entry>,
     /// Keys of each id: those in `by_due`, and those of entries taken overdue.
     keys_of: HashMap<String, Vec<(i64, u64)>>,
+    /// The key and key list of the last id taken out of `keys_of` at its due tick, emptied, for
+    /// the next new id: a function that schedules itself every tick allocates neither again.
+    spare: Option<(String, Vec<(i64, u64)>)>,
     next_order: u64,
     /// Changed since the file was read or last written: written at the next save. An absent or
     /// unreadable file counts as changed, so the first save writes it, like the game.
@@ -58,6 +61,7 @@ impl ScheduledFunctions {
             overdue_ids: Vec::new(),
             by_due: BTreeMap::new(),
             keys_of: HashMap::new(),
+            spare: None,
             next_order: 0,
             dirty: true,
         }
@@ -80,7 +84,13 @@ impl ScheduledFunctions {
 
     fn add_entry(&mut self, due: i64, entry: Entry) {
         if self.ordered {
-            let keys = self.keys_of.entry_ref(entry.id.as_str()).or_default();
+            if !self.keys_of.contains_key(entry.id.as_str()) {
+                let (mut key, keys) = self.spare.take().unwrap_or_default();
+                key.clear();
+                key.push_str(&entry.id);
+                self.keys_of.insert(key, keys);
+            }
+            let keys = self.keys_of.get_mut(entry.id.as_str()).expect("keys of the id");
             if keys.iter().any(|k| k.0 == due) {
                 return;
             }
@@ -148,7 +158,7 @@ impl ScheduledFunctions {
         if let Some(keys) = self.keys_of.get_mut(id) {
             keys.retain(|k| *k != key);
             if keys.is_empty() {
-                self.keys_of.remove(id);
+                self.spare = self.keys_of.remove_entry(id);
             }
         }
     }

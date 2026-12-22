@@ -2,7 +2,8 @@
 //! (`RUSTCRAFT_OPT_DATABORROW`, `MERGECHANGED`, `FILLPREDICATE`, `SLOTVIEW`, `BOSSBARDIRTY`) and of
 //! the registry lookups through the name index. Each corpus runs on fresh copies of the flat world
 //! (its own thread: the same test seeds), every switch off, each alone, then all on, by an operator
-//! (replies in the chat) and by the silent server: the results, every event sent to the client and
+//! (replies in the chat) and by the silent server, each on a copy of its own so that both meet
+//! the changes the corpus makes: the results, every event sent to the client and
 //! the state after every command (storage and its save bytes, block entities, block states,
 //! scheduled ticks, entities) are the same.
 
@@ -42,14 +43,17 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-fn run(p: &mut Probe, c: &Corpus, log: &mut Vec<String>) {
+/// The whole corpus, every line sent by `who` ("operator" or "server") alone: the repeated lines
+/// of a corpus test the commands that change nothing, so each source meets the effective ones on
+/// a world of its own.
+fn run(p: &mut Probe, c: &Corpus, who: &str, log: &mut Vec<String>) {
     let server = |p: &mut Probe, line: &str| {
         let src = p.s.server_source();
         p.s.perform(src, line)
     };
     for line in c.setup {
         let r = server(p, line);
-        log.push(format!("setup {line} -> {r:?}"));
+        log.push(format!("{who} setup {line} -> {r:?}"));
     }
     for _ in 0..c.ticks {
         p.s.game_tick();
@@ -57,33 +61,33 @@ fn run(p: &mut Probe, c: &Corpus, log: &mut Vec<String>) {
     }
     let _ = p.take_events();
     for line in c.lines {
-        for who in ["operator", "server"] {
-            let r = if who == "server" {
-                server(p, line)
-            } else {
-                let mut src = p.s.player_source();
-                src.level = 4;
-                p.s.perform(src, line)
-            };
-            log.push(format!("{who} {line} -> {r:?}"));
-            super::function_cache_tests::log_events(p, log);
-            (c.record)(p, log);
-        }
+        let r = if who == "server" {
+            server(p, line)
+        } else {
+            let mut src = p.s.player_source();
+            src.level = 4;
+            p.s.perform(src, line)
+        };
+        log.push(format!("{who} {line} -> {r:?}"));
+        super::function_cache_tests::log_events(p, log);
+        (c.record)(p, log);
     }
 }
 
 fn trace(paths: CommandPaths, c: &'static Corpus) -> Vec<String> {
     let go = move || {
         CommandPaths::forced(paths, || {
-            let (p, dir) = crate::tests_g3f13::open(c.tag);
-            let data = p.s.data.clone();
-            drop(p);
-            write_pack(&dir);
-            let mut p = crate::tests_g3f13::reopen(&dir, data);
-            assert_eq!(p.s.cmd.paths, paths, "world opened on other paths");
             let mut log = Vec::new();
-            run(&mut p, c, &mut log);
-            crate::tests_g3f13::finish(p, dir);
+            for who in ["operator", "server"] {
+                let (p, dir) = crate::tests_g3f13::open(&format!("{}-{who}", c.tag));
+                let data = p.s.data.clone();
+                drop(p);
+                write_pack(&dir);
+                let mut p = crate::tests_g3f13::reopen(&dir, data);
+                assert_eq!(p.s.cmd.paths, paths, "world opened on other paths");
+                run(&mut p, c, who, &mut log);
+                crate::tests_g3f13::finish(p, dir);
+            }
             log
         })
     };
@@ -601,11 +605,17 @@ fn registry_lookups_give_the_first_position_of_the_walk() {
 /// the block's name answers, for every block.
 #[test]
 fn landing_blocks_are_read_by_index_like_by_name() {
-    let (p, dir) = crate::tests_g3f13::open("dw-tags");
+    let (mut p, dir) = crate::tests_g3f13::open("dw-tags");
+    // The reference reads the registry and the tag's members: with `RUSTCRAFT_OPT_LOCATIONFAST`
+    // on (the default) `p_tag` would read the same block table as the index does.
+    p.s.prog.paths.location_fast = false;
+    let mut members = 0;
     for (i, b) in p.s.data.blocks.iter().enumerate() {
         let by_name = p.s.p_tag("minecraft:block", "minecraft:entities_can_teleport_to", &b.name);
         let by_index = p.s.tag_id(crate::tag_bits::TagId::EntitiesCanTeleportTo, i as u16);
         assert_eq!(by_name, by_index, "{}", b.name);
+        members += usize::from(by_name);
     }
+    assert!(members > 0, "the tag read by name holds no block: the comparison proves nothing");
     crate::tests_g3f13::finish(p, dir);
 }

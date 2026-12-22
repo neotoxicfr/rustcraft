@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::physics::{EntityHit, Target};
+use super::physics::{EntityHit, Hit, Target};
 use super::{PKind, Proj};
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Ent;
@@ -107,5 +107,128 @@ fn arbalistic_accumulates_pierced_kills() {
     }
     assert_eq!(arrow.pierce_killed.as_ref().map(Vec::len), Some(5), "five victims accumulated");
     assert!(p.s.prog.done(a), "five types killed by the same arrow");
+    finish(p, dir);
+}
+
+/// Hit of `amount` from the player's hand on mob `victim`.
+fn strike(p: &mut Probe, victim: i32, amount: f32) {
+    let i = p.s.mob_index(victim).expect("mob");
+    let mut m = p.s.mobs.list.take(i).expect("mob");
+    p.s.mob_hurt(&mut m, "minecraft:player_attack", amount, Some(Ent::Player), None);
+    p.s.mobs.list.put(i, m);
+}
+
+/// Hit of projectile `kind` of `owner` on mob `victim`.
+fn shoot(p: &mut Probe, kind: PKind, owner: Option<u128>, victim: i32) {
+    let pos = p.s.mob_ref(victim).expect("victim").pos();
+    let mut shot = Proj::new(kind, 900_010, [pos[0] - 1.0, pos[1] + 0.5, pos[2]], stack("minecraft:arrow"));
+    shot.owner = owner;
+    shot.vel = [1.5, 0.0, 0.0];
+    let hit = EntityHit { ent: Target::Living(Ent::Mob(victim)), loc: pos };
+    if kind.arrow_like() {
+        p.s.proj_hit_entity(&mut shot, hit);
+    } else {
+        p.s.proj_hit(&mut shot, Hit::Entity(hit));
+    }
+    assert!(!p.s.ent_alive(Ent::Mob(victim)), "{kind:?}: victim not killed");
+    assert!(p.s.proj.direct_hit.is_none(), "{kind:?}: direct projectile left behind");
+}
+
+/// Return to Sender and Blowback read the projectile sent back as the direct entity of the killing
+/// blow (before, a kill always had its author there: neither was ever granted).
+#[test]
+fn returned_projectiles_grant_their_kill() {
+    let (mut p, dir) = open("returned");
+    let me = Some(p.s.uuid);
+    for (id, victim, shot) in [
+        ("minecraft:nether/return_to_sender", Kind::Ghast, PKind::LargeFireball),
+        ("minecraft:adventure/blowback", Kind::Breeze, PKind::BreezeWindCharge),
+    ] {
+        let a = adv(&p, id);
+        let struck = mob(&mut p, victim, [9.5, -50.0, 9.5], 1.0);
+        strike(&mut p, struck, 50.0);
+        assert!(!p.s.ent_alive(Ent::Mob(struck)) && !p.s.prog.done(a), "{id}: granted by a melee kill");
+        let target = mob(&mut p, victim, [6.5, -50.0, 3.5], 1.0);
+        shoot(&mut p, shot, me, target);
+        assert!(p.s.prog.done(a), "{id}: not granted by the projectile sent back");
+    }
+    finish(p, dir);
+}
+
+/// Direct entity of the kills credited to the player, with no `player_hurt_entity` criterion open:
+/// itself for a melee hit, its arrow, the arrow of a skeleton that finishes off what the player hurt,
+/// an arrow without an owner (its own author), the crystal its arrow sets off (not that arrow).
+#[test]
+fn kills_read_the_direct_entity_of_the_killing_blow() {
+    let (mut p, dir) = open("kill-direct");
+    let entity = |ty: &str| serde_json::json!({"minecraft:entity_type": ty});
+    let blow = |b: serde_json::Value| serde_json::json!({"criteria": {"c": {"trigger": "minecraft:player_killed_entity", "conditions": {"killing_blow": b}}}});
+    let raw = std::collections::BTreeMap::from([
+        (
+            "t:melee".to_owned(),
+            blow(serde_json::json!({"direct_entity": entity("minecraft:player"), "is_direct": true})),
+        ),
+        (
+            "t:arrow".to_owned(),
+            blow(
+                serde_json::json!({"direct_entity": entity("minecraft:arrow"), "source_entity": entity("minecraft:player")}),
+            ),
+        ),
+        (
+            "t:skeleton".to_owned(),
+            blow(
+                serde_json::json!({"direct_entity": entity("minecraft:arrow"), "source_entity": entity("minecraft:skeleton")}),
+            ),
+        ),
+        (
+            "t:ownerless".to_owned(),
+            blow(serde_json::json!({"direct_entity": entity("minecraft:arrow"), "is_direct": true})),
+        ),
+        (
+            "t:crystal".to_owned(),
+            blow(
+                serde_json::json!({"direct_entity": entity("minecraft:end_crystal"), "source_entity": entity("minecraft:player")}),
+            ),
+        ),
+    ]);
+    p.s.prog.reload(Arc::new(crate::progress::Tree::build(raw)));
+    assert!(!p.s.trig_active("minecraft:player_hurt_entity"), "a hurt criterion would keep the projectile by itself");
+    let done = |p: &Probe| -> Vec<&str> {
+        ["t:arrow", "t:crystal", "t:melee", "t:ownerless", "t:skeleton"]
+            .into_iter()
+            .filter(|id| p.s.prog.done(adv(p, id)))
+            .collect()
+    };
+    let me = Some(p.s.uuid);
+    let skeleton = mob(&mut p, Kind::Skeleton, [12.5, -60.0, 12.5], 20.0);
+    let archer = p.s.mob_ref(skeleton).map(|m| m.uuid);
+
+    let hit = mob(&mut p, Kind::Pig, [3.5, -60.0, 3.5], 1.0);
+    shoot(&mut p, PKind::Arrow, me, hit);
+    assert_eq!(done(&p), ["t:arrow"], "arrow of the player");
+
+    for (owner, all) in [(archer, vec!["t:arrow", "t:skeleton"]), (None, vec!["t:arrow", "t:ownerless", "t:skeleton"])]
+    {
+        let hurt = mob(&mut p, Kind::Pig, [3.5, -60.0, 6.5], 10.0);
+        strike(&mut p, hurt, 1.0);
+        let m = p.s.mobs.get_mut(hurt).expect("pig");
+        m.health = 0.5;
+        m.damage_cooldown = 0;
+        shoot(&mut p, PKind::Arrow, owner, hurt);
+        assert_eq!(done(&p), all, "arrow of {owner:?} on a pig the player hurt");
+    }
+
+    let struck = mob(&mut p, Kind::Pig, [6.5, -60.0, 3.5], 1.0);
+    strike(&mut p, struck, 50.0);
+    assert_eq!(done(&p), ["t:arrow", "t:melee", "t:ownerless", "t:skeleton"], "melee kill");
+
+    let crystal = p.s.spawn_crystal([6.5, -60.0, 9.5], 0.0, false);
+    let near = mob(&mut p, Kind::Pig, [8.5, -60.0, 9.5], 1.0);
+    let mut arrow = Proj::new(PKind::Arrow, 900_011, [4.5, -59.5, 9.5], stack("minecraft:arrow"));
+    arrow.owner = me;
+    arrow.vel = [1.5, 0.0, 0.0];
+    p.s.proj_hit_entity(&mut arrow, EntityHit { ent: Target::Crystal(crystal), loc: [6.5, -59.5, 9.5] });
+    assert!(!p.s.ent_alive(Ent::Mob(near)), "the crystal missed the pig");
+    assert!(p.s.prog.done(adv(&p, "t:crystal")), "crystal set off by the arrow of the player");
     finish(p, dir);
 }

@@ -42,6 +42,21 @@ pub fn status_rank(s: &str) -> Option<u8> {
     ORDER.iter().position(|o| *o == s).map(|i| i as u8)
 }
 
+/// Proto-chunk at the "structure starts" status: its `structures`, nothing else generated.
+pub(crate) fn structure_starts_proto((cx, cz): (i32, i32), min_section: i32, time: i64, structures: Nbt) -> Nbt {
+    Nbt::Compound(vec![
+        ("DataVersion".into(), Nbt::Int(chunk::DATA_VERSION)),
+        ("xPos".into(), Nbt::Int(cx)),
+        ("yPos".into(), Nbt::Int(min_section)),
+        ("zPos".into(), Nbt::Int(cz)),
+        ("LastUpdate".into(), Nbt::Long(time)),
+        ("InhabitedTime".into(), Nbt::Long(0)),
+        ("Status".into(), Nbt::String("minecraft:structure_starts".into())),
+        ("structures".into(), structures),
+        ("sections".into(), Nbt::List(Vec::new())),
+    ])
+}
+
 pub const RANK_TERRAIN: u8 = 7;
 pub const RANK_FEATURES: u8 = 8;
 pub const RANK_FULL: u8 = 12;
@@ -578,10 +593,12 @@ fn fill_absent_sections(dc: &mut DecoChunk, read: &[(bool, bool)], air: u32, pla
     }
 }
 
-/// Values of a disk palette container (`data` absent: single value).
+/// Values of a disk palette container (`data` absent: single value). An empty palette is
+/// unreadable (with or without `data`).
 fn unpack(data: Option<&Nbt>, pal: &[u32], bits: u8, out: &mut [u32]) -> Option<()> {
+    let first = *pal.first()?;
     if pal.len() == 1 || data.is_none() {
-        out.fill(*pal.first()?);
+        out.fill(first);
         return Some(());
     }
     let Some(Nbt::LongArray(d)) = data else { return None };
@@ -607,6 +624,7 @@ fn be_type(block: &str) -> Option<String> {
         "bee_nest" => "beehive",
         "soul_campfire" => "campfire",
         "trapped_chest" => "trapped_chest",
+        n if n.ends_with("copper_chest") => "chest",
         n if n.ends_with("shulker_box") => "shulker_box",
         n if n.ends_with("_hanging_sign") => "hanging_sign",
         n if n.ends_with("_sign") => "sign",
@@ -721,6 +739,19 @@ pub(crate) fn be_extra_fields(d: &BeData, f: &mut Vec<(String, Nbt)>) {
 
 #[cfg(test)]
 mod post_tests {
+    /// An empty palette with a `data` array (a damaged biome container: zero bits per value) is
+    /// unreadable, never a division by zero. Panicked on the code before.
+    #[test]
+    fn an_empty_palette_is_unreadable() {
+        use rc_proto::nbt::Nbt;
+        let mut out = [0u32; 64];
+        let data = Nbt::LongArray(Vec::new());
+        assert_eq!(super::unpack(Some(&data), &[], super::bits_for(0), &mut out), None);
+        assert_eq!(super::unpack(None, &[], super::bits_for(0), &mut out), None);
+        assert_eq!(super::unpack(None, &[7], super::bits_for(1), &mut out), Some(()), "a single value without data");
+        assert!(out.iter().all(|&v| v == 7));
+    }
+
     /// Value read in an official server world: (4, 44, 6) of chunk (1, 17), section 6
     /// of a world whose bottom is -64 → 1732.
     #[test]

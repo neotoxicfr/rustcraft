@@ -1,6 +1,6 @@
 //! Criteria of a trigger grouped by the identifier they name, so that an event only tests the
 //! criteria able to match it (`RUSTCRAFT_OPT_ADVINDEX`, `RUSTCRAFT_OPT_RECIPEINDEX`). Built with the
-//! tree; an item tag is kept by name and asked at the event, so a `/reload` of the tags needs no
+//! tree; a tag is kept by name and asked at the event, so a `/reload` of the tags needs no
 //! rebuild (a `/reload` of the advancements builds a new tree, hence a new index).
 
 use hashbrown::HashMap;
@@ -28,7 +28,8 @@ const BY_FIELD: [(&str, &str); 4] = [
 pub struct CriteriaIndex {
     /// Full identifier → positions, ascending.
     by_id: HashMap<String, Vec<u32>>,
-    /// Item tag, in the full form the item predicate asks for → positions, ascending.
+    /// Tag (of items, recipes or loot tables, like the trigger's identifiers), in the full form the
+    /// criterion's test asks for → positions, ascending.
     by_tag: Vec<(String, Vec<u32>)>,
     /// Criteria tested for every event: no identifier narrows them, or they carry a `player`
     /// condition (evaluated before the criterion's own test, possibly with a random draw).
@@ -39,11 +40,11 @@ pub struct CriteriaIndex {
 enum Key {
     /// Matches only an event about one of these full identifiers.
     Ids(Vec<String>),
-    /// Matches only an item of this tag.
+    /// Matches only an identifier of this tag.
     Tag(String),
     /// Any event may match.
     Always,
-    /// No event can match (the field is neither an identifier nor a list).
+    /// No event can match (the field is neither an identifier, a tag nor a list).
     Never,
 }
 
@@ -69,24 +70,25 @@ pub(crate) fn build_all(
 /// several item predicates, or one without a usable `items`, are tested for every change.
 fn item_key(cond: &Value) -> Key {
     let Some([only]) = cond.get("items").and_then(Value::as_array).map(Vec::as_slice) else { return Key::Always };
-    match only.get("items") {
-        Some(Value::String(s)) => match s.strip_prefix('#') {
-            Some(tag) => Key::Tag(crate::commands::args::id(tag)),
-            None => Key::Ids(vec![crate::commands::args::id(s)]),
-        },
-        // A `#tag` inside a list is compared as an identifier: kept as such (never an item).
-        Some(Value::Array(a)) => Key::Ids(a.iter().filter_map(Value::as_str).map(crate::commands::args::id).collect()),
-        _ => Key::Always,
-    }
+    only.get("items").and_then(set_key).unwrap_or(Key::Always)
 }
 
-/// Key of a criterion naming recipes or loot tables in `field`: an identifier or a list of them
-/// (anything else never matches).
+/// Key of a criterion naming recipes or loot tables in `field` (without a usable one it never
+/// matches).
 fn field_key(cond: &Value, field: &str) -> Key {
-    match cond.get(field) {
-        Some(Value::String(s)) => Key::Ids(vec![crate::commands::args::id(s)]),
-        Some(Value::Array(a)) => Key::Ids(a.iter().filter_map(Value::as_str).map(crate::commands::args::id).collect()),
-        _ => Key::Never,
+    cond.get(field).and_then(set_key).unwrap_or(Key::Never)
+}
+
+/// Key of a registry set: an identifier, a `#tag` or a list of identifiers.
+fn set_key(set: &Value) -> Option<Key> {
+    match set {
+        Value::String(s) => Some(match s.strip_prefix('#') {
+            Some(tag) => Key::Tag(crate::commands::args::id(tag)),
+            None => Key::Ids(vec![crate::commands::args::id(s)]),
+        }),
+        // A `#tag` inside a list is compared as an identifier: kept as such (never one).
+        Value::Array(a) => Some(Key::Ids(a.iter().filter_map(Value::as_str).map(crate::commands::args::id).collect())),
+        _ => None,
     }
 }
 

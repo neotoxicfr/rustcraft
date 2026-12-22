@@ -12,10 +12,17 @@ fn root(alg: &str, seed: i64) -> Rng {
 fn sequences_match_game() {
     let Some(lines) = common::read_lines("rng.txt") else { return };
     let mut checked = 0;
+    // `seq` lines per algorithm: only they run `Rng::for_world`, so each generator must have some.
+    let (mut legacy_seqs, mut xoro_seqs) = (0, 0);
     for l in &lines {
         let t: Vec<&str> = l.split(' ').collect();
         match t[0] {
             "seq" => {
+                match t[1] {
+                    "legacy" => legacy_seqs += 1,
+                    "xoro" => xoro_seqs += 1,
+                    other => panic!("unknown algorithm {other} : {l}"),
+                }
                 let seed: i64 = t[2].parse().unwrap();
                 let mut r = root(t[1], seed);
                 let mut it = t[3..].iter().map(|s| s.parse::<i64>().unwrap());
@@ -59,6 +66,7 @@ fn sequences_match_game() {
         checked += 1;
     }
     assert!(checked > 50, "{checked} lines checked");
+    assert!(legacy_seqs > 0 && xoro_seqs > 0, "seq lines: {legacy_seqs} legacy, {xoro_seqs} xoro");
 }
 
 /// Fixed numeric extract (seed 0): usable without the reference files.

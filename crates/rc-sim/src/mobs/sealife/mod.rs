@@ -760,7 +760,9 @@ pub fn swim_step(s: &mut Server, m: &mut Mob) -> bool {
 
 // ---------- Combat ----------
 
-/// Reactions to damage dealt: ink, darkening, nautilus anger.
+/// Reactions to damage dealt: ink, darkening, nautilus anger. As in the game, the ink asks whether
+/// the squid still remembers an attacker, not who dealt this blow: within the 100 ticks of that
+/// memory, damage from the environment inks again.
 pub fn on_hurt(s: &mut Server, m: &mut Mob, by: Option<Ent>) {
     match m.kind {
         Kind::Squid | Kind::GlowSquid => {

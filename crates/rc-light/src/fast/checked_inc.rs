@@ -304,7 +304,9 @@ fn source_heights(grid: &impl LightGrid, c: &Ctx, aux: &mut Aux, z: &Cells, rows
     let (sx, sz) = (g.size[0], g.size[2]);
     let columns = SkyColumns::when_cached(grid, c, aux, g);
     if c.o.par_solve && g.cells() >= c.o.par_min {
-        *into = par::install(|| par::sources(grid, c, z, aux.sec_geo, columns.as_ref(), g, rows.r0, rows.ny));
+        par::install(|| {
+            par::sources_into(grid, c, z, aux.sec_geo, &aux.task_caches, columns.as_ref(), g, rows.r0, rows.ny, into)
+        });
         return;
     }
     into.clear();

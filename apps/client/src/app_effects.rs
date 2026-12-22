@@ -1,6 +1,23 @@
 //! Client-side effects of packets and of the tick: particles, sounds and the audio tick.
 
+use crate::entities::Entities;
 use crate::{App, particles};
+
+/// Where a `sound` / `sound_entity` packet plays: the position it carries, or that of the entity it
+/// is attached to; `None` (nothing is played) for an unknown or silent entity (flag 4 of the
+/// metadata). The local player is not in the entity table: `me` stands for it, as for the sounds
+/// already playing ([`Entities::sound_anchor`]).
+fn sound_position(
+    entities: &Entities,
+    me: [f64; 3],
+    pos: Option<[f64; 3]>,
+    entity: Option<i32>,
+) -> Option<Option<[f64; 3]>> {
+    match entity {
+        None => Some(pos),
+        Some(id) => entities.sound_anchor(id, me).map(Some),
+    }
+}
 
 impl App {
     /// `level_particles` packet (`particles.md` § 1.1): an exact particle if the count is
@@ -53,17 +70,7 @@ impl App {
             }
         };
         let category = rc_audio::Category::from_id(s.category).unwrap_or(rc_audio::Category::Master);
-        let pos = match s.entity {
-            None => s.pos,
-            Some(id) => {
-                // Unknown or silent entity (flag 4 of the metadata): nothing.
-                let Some(e) = self.entities.map.get(&id) else { return };
-                if e.meta_bool(4) {
-                    return;
-                }
-                Some(e.pos)
-            }
-        };
+        let Some(pos) = sound_position(&self.entities, self.player.pos, s.pos, s.entity) else { return };
         let handle = audio.play(&name, category, pos, s.volume, s.pitch, Some(s.seed));
         if let (Some(h), Some(id)) = (handle, s.entity) {
             self.entity_sounds.push((h, id));
@@ -92,5 +99,26 @@ impl App {
             }
         });
         audio.tick();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sound attached to the local player (absent from the entity table) plays at their position;
+    /// another entity at its own; an unknown or a silent one does not play; one without an entity
+    /// keeps the position of the packet.
+    #[test]
+    fn sound_entity_resolves_the_local_player() {
+        let me = [10.0, 64.0, -3.0];
+        let mut all = Entities { type_names: vec!["minecraft:player".into()], local: 7, ..Default::default() };
+        assert_eq!(sound_position(&all, me, None, Some(7)), Some(Some(me)), "local player");
+        assert_eq!(sound_position(&all, me, None, Some(8)), None, "unknown entity");
+        assert_eq!(sound_position(&all, me, Some([1.0, 2.0, 3.0]), None), Some(Some([1.0, 2.0, 3.0])));
+        assert_eq!(sound_position(&all, me, None, None), Some(None), "no position: the listener's");
+        all.spawn_me(1, 0, [0.0; 3], 0.0);
+        all.me.as_mut().expect("player").meta.insert(4, rc_proto_v777::entity::Meta::Bool(true));
+        assert_eq!(sound_position(&all, me, None, Some(7)), None, "silent local player");
     }
 }

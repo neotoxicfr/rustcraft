@@ -9,7 +9,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rc_physics::{Aabb, World, WorldBorder, collide, entity_boxes_in};
+use rc_physics::mounts::{BoatFloat, Status};
+use rc_physics::{Aabb, Tables, World, WorldBorder, collide, entity_boxes_in};
 
 struct Counting;
 
@@ -110,4 +111,20 @@ fn resolve_allocates_nothing_once_warm() {
     let mut fresh = Vec::new();
     collide::collect(&w, &starts[0].expand_towards([0.3, -0.08, 0.0]), &mut fresh);
     assert!(!fresh.is_empty() && allocs() > before);
+}
+
+/// A boat resting on land reads the friction of the blocks under it every tick.
+#[test]
+fn boat_status_allocates_nothing_once_warm() {
+    let w = yard();
+    let t = Tables::new(&rc_data::VersionData::default());
+    let hull = Aabb { min: [-0.6875, 0.0, -0.6875], max: [0.6875, 0.5625, 0.6875] };
+    let mut boat = BoatFloat::default();
+    boat.update_status(&hull, &w, &t);
+    assert_eq!(boat.status, Status::OnLand);
+    let before = allocs();
+    for _ in 0..100 {
+        boat.update_status(&hull, &w, &t);
+    }
+    assert_eq!(allocs() - before, 0, "allocations of 100 status readings once warm");
 }

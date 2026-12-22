@@ -749,16 +749,33 @@ pub fn merge_if_changes(base: &mut Nbt, add: &Nbt) -> bool {
     changes
 }
 
-/// Typed numeric value (`execute store … byte|short|int|long|float|double`).
+/// Typed numeric value (`execute store … byte|short|int|long|float|double`). Narrowed like the
+/// game's cast: a real goes to a saturated 32-bit integer first (NaN gives 0), then a byte or a
+/// short keeps its low bits (5e9 as a short is -1, not the low bits of 5e9).
 pub fn numeric(kind: &str, v: f64) -> Nbt {
     match kind {
-        "byte" => Nbt::Byte(v as i64 as i8),
-        "short" => Nbt::Short(v as i64 as i16),
+        "byte" => Nbt::Byte(v as i32 as i8),
+        "short" => Nbt::Short(v as i32 as i16),
         "long" => Nbt::Long(v as i64),
         "float" => Nbt::Float(v as f32),
         "double" => Nbt::Double(v),
-        _ => Nbt::Int(v as i64 as i32),
+        _ => Nbt::Int(v as i32),
     }
+}
+
+/// `data modify … string <source> [start] [end]`: the part of `t` between the bounds, counted in
+/// UTF-16 units like the game's strings (a negative bound counts from the end). A bound that cuts
+/// a surrogate pair leaves its half as U+FFFD (one unit, like the lone half the game keeps).
+/// `Err((start, end))`: the absolute bounds, out of range.
+fn utf16_substring(t: &str, start: Option<i32>, end: Option<i32>) -> Result<String, (i32, i32)> {
+    let units: Vec<u16> = t.encode_utf16().collect();
+    let len = units.len() as i32;
+    let off = |i: i32| if i >= 0 { i } else { len + i };
+    let (a, b) = (start.map_or(0, off), end.map_or(len, off));
+    if a < 0 || b > len || a > b {
+        return Err((a, b));
+    }
+    Ok(String::from_utf16_lossy(&units[a as usize..b as usize]))
 }
 
 // ---------- Storage ----------
@@ -1339,14 +1356,9 @@ impl Server {
                             }
                             n => snbt::to_snbt(n),
                         };
-                        let chars: Vec<char> = t.chars().collect();
-                        let len = chars.len() as i32;
-                        let off = |i: i32| if i >= 0 { i } else { len + i };
-                        let (a, b) = (start.map_or(0, off), end.map_or(len, off));
-                        if a < 0 || b > len || a > b {
-                            return Err(Fail(tr!("commands.data.modify.invalid_substring", a, b)));
-                        }
-                        out.push(Nbt::String(chars[a as usize..b as usize].iter().collect()));
+                        let part = utf16_substring(&t, start, end)
+                            .map_err(|(a, b)| Fail(tr!("commands.data.modify.invalid_substring", a, b)))?;
+                        out.push(Nbt::String(part));
                     }
                     vals = out;
                 }
@@ -1552,6 +1564,37 @@ mod tests {
 
     fn msg(f: Fail) -> String {
         format!("{:?}", f.0)
+    }
+
+    /// `execute store … byte|short|int` of a real beyond the 32-bit range: saturated to the int
+    /// range first, then narrowed, like the game. Before: the low bits of the 64-bit value
+    /// (5e9 stored as 705032704; 3e9 as a byte, 0 instead of -1).
+    #[test]
+    fn stored_reals_saturate_to_int_before_narrowing() {
+        assert_eq!(numeric("int", 5e9), Nbt::Int(i32::MAX));
+        assert_eq!(numeric("int", -5e9), Nbt::Int(i32::MIN));
+        assert_eq!(numeric("int", f64::NAN), Nbt::Int(0));
+        assert_eq!(numeric("short", 5e9), Nbt::Short(-1));
+        assert_eq!(numeric("byte", 3e9), Nbt::Byte(-1));
+        assert_eq!(numeric("byte", -3e9), Nbt::Byte(0));
+        assert_eq!(numeric("short", 70000.7), Nbt::Short(4464));
+        assert_eq!(numeric("long", 5e9), Nbt::Long(5_000_000_000));
+    }
+
+    /// `data modify … string` bounds count UTF-16 units, like the game's strings: an emoji counts
+    /// two. Before: counted in characters ("a😀b" had 3, `end=4` was refused, `end=2` took the
+    /// whole emoji).
+    #[test]
+    fn substring_bounds_count_utf16_units() {
+        let t = "a😀b";
+        assert_eq!(utf16_substring(t, Some(0), Some(4)).as_deref(), Ok("a😀b"));
+        assert_eq!(utf16_substring(t, Some(1), Some(3)).as_deref(), Ok("😀"));
+        assert_eq!(utf16_substring(t, Some(-1), None).as_deref(), Ok("b"));
+        // A cut pair: its half stays as one replacement unit.
+        assert_eq!(utf16_substring(t, Some(0), Some(2)).as_deref(), Ok("a\u{FFFD}"));
+        assert_eq!(utf16_substring(t, Some(0), Some(5)), Err((0, 5)));
+        assert_eq!(utf16_substring(t, Some(3), Some(2)), Err((3, 2)));
+        assert_eq!(utf16_substring(t, Some(-5), None), Err((-1, 4)));
     }
 
     /// Index and "all" on typed arrays (read, set, remove, insert).

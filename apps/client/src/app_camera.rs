@@ -1,7 +1,17 @@
 //! Camera placement and what the crosshair aims at: picking, reach, held item and block outline.
 
 use crate::grid_world::aim_shape;
+use rc_proto_v777::item::ItemStack;
+
 use crate::{App, camera, environ, hand, item_use, pick, pick_targets};
+
+/// `slot = source`, cloning the stack (its components are boxed and listed) only when it differs
+/// from the one the slot holds: an unchanged inventory costs no allocation per tick.
+fn assign_stack(slot: &mut Option<ItemStack>, source: Option<&ItemStack>) {
+    if slot.as_ref() != source {
+        *slot = source.cloned();
+    }
+}
 
 impl App {
     /// Camera and local player after the tick's physics (`hand-camera.md` § 3 to 5).
@@ -31,10 +41,10 @@ impl App {
             }
             me.scale = self.player.attribute("minecraft:scale").unwrap_or(1.0) as f32;
             let inv = &self.inventory;
-            me.equipment[0] = inv.hotbar(self.hud.selected).cloned();
-            me.equipment[1] = inv.offhand().cloned();
+            assign_stack(&mut me.equipment[0], inv.hotbar(self.hud.selected));
+            assign_stack(&mut me.equipment[1], inv.offhand());
             for (slot, menu) in [(2, 8), (3, 7), (4, 6), (5, 5)] {
-                me.equipment[slot] = inv.menu.get(menu).cloned().flatten();
+                assign_stack(&mut me.equipment[slot], inv.menu.get(menu).and_then(Option::as_ref));
             }
         }
         // Height of the hands (item swap, attack strength).
@@ -162,7 +172,10 @@ impl App {
     /// to the camera origin (block's random offset included), translucent block. No
     /// outline outside the world border; in adventure, only if the held item can break
     /// the block or be placed on it.
-    pub(crate) fn outline_target(&self, hit: pick::Hit) -> Option<(u16, Vec<rc_data::Aabb>, [f32; 3], bool)> {
+    /// Targeted block outline: shape (boxes read by the caller with `data.shape`,
+    /// only when the outline needs them), block corner relative to the camera origin, drawn after the
+    /// translucent layer.
+    pub(crate) fn outline_target(&self, hit: pick::Hit) -> Option<(u16, [f32; 3], bool)> {
         let pick::Hit::Block { pos, .. } = hit else { return None };
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let state = view.state(pos[0], pos[1], pos[2]);
@@ -196,6 +209,36 @@ impl App {
             (f64::from(pos[1]) + shift[1]) as f32,
             (f64::from(pos[2] - origin[1]) + shift[2]) as f32,
         ];
-        Some((shape, boxes.to_vec(), corner, translucent))
+        Some((shape, corner, translucent))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stack(count: i32) -> ItemStack {
+        ItemStack { item: 7, count, added: vec![(3, vec![1, 2, 3].into_boxed_slice())], removed: vec![9] }
+    }
+
+    /// An equal stack is not cloned again; a changed count, changed components or a removal replace
+    /// the held one.
+    #[test]
+    fn equipment_is_cloned_only_when_it_changes() {
+        let source = stack(1);
+        let mut slot = Some(stack(1));
+        let held = slot.as_ref().map(|s| s.added.as_ptr());
+        assign_stack(&mut slot, Some(&source));
+        assert_eq!(slot.as_ref().map(|s| s.added.as_ptr()), held, "equal: the held stack stays");
+        assign_stack(&mut slot, Some(&stack(2)));
+        assert_eq!(slot.as_ref().map(|s| s.count), Some(2), "count");
+        let mut other = stack(2);
+        other.added[0].1 = vec![9].into_boxed_slice();
+        assign_stack(&mut slot, Some(&other));
+        assert_eq!(slot, Some(other), "components");
+        assign_stack(&mut slot, None);
+        assert_eq!(slot, None, "removed");
+        assign_stack(&mut slot, Some(&source));
+        assert_eq!(slot, Some(source), "put back");
     }
 }

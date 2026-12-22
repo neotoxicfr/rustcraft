@@ -43,6 +43,8 @@ fn synthetic_functions_match_game() {
     let mut failures = Vec::new();
     for seed in [0i64, -6_214_586_474_519_478_921, 1_234_567_890_123_456_789] {
         let lines = common::read_lines(&format!("synthetic_{seed}.txt")).unwrap();
+        // A truncated or empty reference would compare nothing for this seed and still pass.
+        assert!(!lines.is_empty() && lines.len() == funcs.len(), "seed {seed}: {} reference lines for {} functions", lines.len(), funcs.len());
         let mut g = Generator::with_defs(defs.clone(), NoiseSettings::load(&pack, "overworld").unwrap(), seed).unwrap();
         for (n, l) in lines.iter().enumerate() {
             let t: Vec<&str> = l.split(' ').collect();

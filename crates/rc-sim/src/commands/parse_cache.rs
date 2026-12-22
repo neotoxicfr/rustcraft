@@ -47,7 +47,10 @@ impl ParseCache {
 
     fn insert_owned(&mut self, level: usize, text: String, parse: CachedParse) {
         if self.recent_len >= GENERATION {
-            self.older = std::mem::take(&mut self.recent);
+            // The dropped generation's tables, emptied, become the recent ones: their room is
+            // kept, so texts moving up do not grow new tables at every rotation.
+            std::mem::swap(&mut self.older, &mut self.recent);
+            self.recent.iter_mut().for_each(HashMap::clear);
             self.recent_len = 0;
         }
         if self.recent[level].insert(text, parse).is_none() {
@@ -98,5 +101,29 @@ mod tests {
         assert!(c.get(2, "cmd 0").is_none());
         c.clear();
         assert!(c.is_empty());
+    }
+
+    /// One more text than a generation, run again and again in the same order: once warm, a pass
+    /// allocates nothing (before: each rotation left empty tables that grew again).
+    #[test]
+    fn a_rotation_reuses_the_tables() {
+        let mut c = ParseCache::default();
+        let texts: Vec<String> = (0..=GENERATION).map(|n| format!("cmd {n}")).collect();
+        let parses: Vec<CachedParse> = (0..=GENERATION).map(parse).collect();
+        let pass = |c: &mut ParseCache| {
+            for (t, p) in texts.iter().zip(&parses) {
+                if c.get(3, t).is_none() {
+                    c.insert(3, t, p.clone());
+                }
+            }
+        };
+        for _ in 0..4 {
+            pass(&mut c);
+        }
+        let before = crate::test_alloc::allocations();
+        for _ in 0..4 {
+            pass(&mut c);
+        }
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations in steady state");
     }
 }

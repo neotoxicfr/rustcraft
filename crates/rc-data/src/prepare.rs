@@ -28,9 +28,9 @@ pub fn commands_path(version: &str) -> PathBuf {
     cache_root().join(version).join("commands.bin")
 }
 
-/// Sources included in the fingerprint, in order. `ModelExtractor.java` is not among them (original
-/// oversight): adding it would change the fingerprint and force every cache to be rebuilt; to be decided separately.
-const TAGGED_SOURCES: [&str; 4] = [EXTRACTOR_SRC, CLIENT_EXTRACTOR_SRC, CREATIVE_EXTRACTOR_SRC, COMMANDS_EXTRACTOR_SRC];
+/// Sources included in the fingerprint, in order: every Java program whose output goes into `data.bin`.
+const TAGGED_SOURCES: [&str; 5] =
+    [EXTRACTOR_SRC, CLIENT_EXTRACTOR_SRC, MODEL_EXTRACTOR_SRC, CREATIVE_EXTRACTOR_SRC, COMMANDS_EXTRACTOR_SRC];
 
 /// 64-bit FNV-1a of the concatenation of the sources, evaluated at compile time.
 const fn fnv_sources(srcs: &[&str]) -> u64 {
@@ -179,6 +179,9 @@ pub fn load_cached(version: &str) -> Option<VersionData> {
 
 pub fn prepare(install: &Install, dir: &Path, progress: &mut impl FnMut(&str)) -> Result<VersionData> {
     let java = install.java.as_deref().ok_or_else(|| Error::Missing("launcher's Java not found".into()))?;
+    // The Java programs run inside `dir`: a relative path given to them would be read a second time from there.
+    let java = &absolute(java)?;
+    let dir = &absolute(dir)?;
     std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
     let generated = dir.join("generated");
     let facts = dir.join("facts.json");
@@ -299,20 +302,26 @@ pub fn prepare(install: &Install, dir: &Path, progress: &mut impl FnMut(&str)) -
     Ok(d)
 }
 
+fn absolute(p: &Path) -> Result<PathBuf> {
+    std::path::absolute(p).map_err(|e| Error::io(p, e))
+}
+
 /// Classpath of the installed game: client jar and libraries of `<version>.json` retained by
-/// their rules for the current system. `None` if a file is missing (incomplete game).
+/// their rules for the current system, absolute (read from the cache folder). `None` if a file is
+/// missing (incomplete game).
 fn client_classpath(install: &Install) -> Option<Vec<PathBuf>> {
     if !install.client_jar.is_file() {
         return None;
     }
     let meta = read_json(&install.version_json).ok()?;
-    let mut cp = vec![install.client_jar.clone()];
+    let mc_dir = absolute(&install.mc_dir).ok()?;
+    let mut cp = vec![absolute(&install.client_jar).ok()?];
     for lib in meta.get("libraries")?.as_array()? {
         if !rules_allow(lib.get("rules")) {
             continue;
         }
         let Some(path) = lib.pointer("/downloads/artifact/path").and_then(Value::as_str) else { continue };
-        let p = install.mc_dir.join("libraries").join(path);
+        let p = mc_dir.join("libraries").join(path);
         if !p.is_file() {
             return None;
         }
@@ -354,13 +363,17 @@ fn run_java_together(cmds: &mut [&mut Command], log: bool) -> Result<()> {
     let mut children = Vec::new();
     for c in cmds.iter_mut() {
         let what = c.get_args().last().map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
-        children.push((
-            what,
-            c.stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| Error::Java(format!("launch: {e}")))?,
-        ));
+        match c.stdout(Stdio::null()).stderr(Stdio::piped()).spawn() {
+            Ok(child) => children.push((what, child)),
+            Err(e) => {
+                // Those already running would go on writing into the cache behind the next attempt.
+                for (_, mut child) in children {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                return Err(Error::Java(format!("launch: {e}")));
+            }
+        }
     }
     let outputs: Vec<_> = if log {
         std::thread::scope(|s| {
@@ -870,19 +883,89 @@ mod tests {
         let all_but_osx = serde_json::json!([{ "action": "allow" }, { "action": "disallow", "os": { "name": "osx" } }]);
         assert!(rules_allow_on(Some(&all_but_osx), "linux") && !rules_allow_on(Some(&all_but_osx), "osx"));
         assert!(rules_allow_on(None, "linux"));
-        assert_eq!(launcher_os(), if cfg!(windows) { "windows" } else { std::env::consts::OS });
+        assert_eq!(launcher_os(), if cfg!(target_os = "macos") { "osx" } else { std::env::consts::OS });
     }
 
     #[test]
     fn fingerprint_constant_matches_computation() {
+        // Every Java program whose output goes into `data.bin`: a change to any of them rebuilds the cache.
         let runtime = EXTRACTOR_SRC
             .bytes()
             .chain(CLIENT_EXTRACTOR_SRC.bytes())
+            .chain(MODEL_EXTRACTOR_SRC.bytes())
             .chain(CREATIVE_EXTRACTOR_SRC.bytes())
             .chain(COMMANDS_EXTRACTOR_SRC.bytes())
             .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         assert_eq!(extractor_tag(), runtime);
         assert_eq!(fnv_sources(&["ab", "c"]), fnv_sources(&["a", "bc"]));
+    }
+
+    /// A program that cannot be launched: those already started are stopped before the error
+    /// comes back (otherwise they keep writing into the cache behind the next attempt).
+    #[test]
+    fn failed_launch_stops_the_programs_already_started() {
+        use std::io::Write;
+        use std::process::Stdio;
+        // `sort` (Windows and Unix) reads its input to the end: it lives as long as the pipe is open.
+        let sort = Command::new("sort").stdin(Stdio::null()).stdout(Stdio::null()).status();
+        assert!(sort.is_ok_and(|s| s.success()), "`sort` not available");
+        let (reader, mut writer) = std::io::pipe().expect("pipe");
+        let mut first = Command::new("sort");
+        first.stdin(reader);
+        let mut missing = Command::new("rustcraft-no-such-program");
+        assert!(run_java_together(&mut [&mut first, &mut missing], false).is_err());
+        drop(first);
+        // Once the first program is gone, nobody reads the pipe any more.
+        let write = writer.write_all(b"x\n").and_then(|()| writer.flush());
+        assert!(write.is_err(), "the first program is still running");
+    }
+
+    /// Classpath of a game folder given as a relative path: absolute entries (the Java programs
+    /// run in the cache folder, from which a relative path no longer leads to the jars).
+    #[test]
+    fn classpath_entries_are_absolute() {
+        let root = Path::new("../../target").join(format!("rc-data-cp-{}", std::process::id()));
+        let _gone = crate::symlinks::tests::Gone(root.clone());
+        let vdir = root.join("versions").join("t");
+        std::fs::create_dir_all(&vdir).expect("folder");
+        std::fs::create_dir_all(root.join("libraries").join("lib")).expect("folder");
+        std::fs::write(vdir.join("t.json"), r#"{"libraries":[{"downloads":{"artifact":{"path":"lib/a.jar"}}}]}"#)
+            .expect("file");
+        std::fs::write(vdir.join("t.jar"), b"").expect("file");
+        std::fs::write(root.join("libraries").join("lib").join("a.jar"), b"").expect("file");
+        let install = Install {
+            mc_dir: root.clone(),
+            version: "t".into(),
+            version_json: vdir.join("t.json"),
+            client_jar: vdir.join("t.jar"),
+            java: None,
+        };
+        let cp = client_classpath(&install).expect("classpath");
+        assert_eq!(cp.len(), 2);
+        assert!(cp.iter().all(|p| p.is_absolute() && p.is_file()), "{cp:?}");
+    }
+
+    /// Preparation into a cache folder given as a relative path (`RUSTCRAFT_CACHE=cache`): the Java
+    /// programs run in that folder and must still find their sources and outputs. Skipped without
+    /// the 26.3 installation or its Java (runs the whole preparation: a few seconds).
+    #[test]
+    fn prepares_into_a_relative_folder() {
+        let Ok(install) = crate::locate("26.3") else {
+            eprintln!("26.3 installation not found: test skipped");
+            return;
+        };
+        if install.java.is_none() {
+            eprintln!("Java of the 26.3 installation not found: test skipped");
+            return;
+        }
+        let root = Path::new("../../target").join(format!("rc-data-prep-{}", std::process::id()));
+        let _gone = crate::symlinks::tests::Gone(root.clone());
+        // Deep enough that a path read again from inside the folder leads elsewhere.
+        let dir = root.join("a").join("cache");
+        let d = prepare(&install, &dir, &mut |_| {}).expect("preparation");
+        assert_eq!(d.version, "26.3");
+        assert!(dir.join("commands.bin").is_file() && dir.join("generated").join("reports").is_dir());
+        assert!(!d.entity_models.is_empty() && !d.creative.tabs.is_empty());
     }
 
     /// `/version` identity read from the 26.3 jar: values of the file (fails if the jar is missing).

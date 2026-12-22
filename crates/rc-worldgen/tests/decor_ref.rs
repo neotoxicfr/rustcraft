@@ -152,19 +152,21 @@ fn cases() -> Vec<PathBuf> {
     cases_with("decor_")
 }
 
+/// Captures whose name starts with `prefix`, kept by `DECOR_CASE`. None at all: test skipped, failure
+/// under `RUSTCRAFT_OPT_REQUIRE=1` (checked before the filter, which may keep none on purpose).
 fn cases_with(prefix: &str) -> Vec<PathBuf> {
     let Some(dir) = common::ref_dir().map(|d| d.join("decor")) else { return Vec::new() };
-    let mut v: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.extension().is_some_and(|e| e == "bin")
-                        && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let found = std::fs::read_dir(&dir).ok().map(|rd| {
+        rd.flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "bin")
+                    && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(prefix))
+            })
+            .collect::<Vec<PathBuf>>()
+    });
+    let what = format!("decoration captures {prefix}*.bin in {}", dir.display());
+    let Some(mut v) = rc_testdata::need(found.filter(|v| !v.is_empty()), &what) else { return Vec::new() };
     if let Ok(f) = std::env::var("DECOR_CASE") {
         v.retain(|p| p.to_string_lossy().contains(&f));
     }
@@ -195,16 +197,41 @@ struct Checker<'t> {
     step: usize,
     first_bad: Option<String>,
     bad_features: Vec<(String, usize)>,
+    /// Features placed where the trace has another one, or after its end.
+    misplaced: usize,
 }
 
-impl Checker<'_> {
+impl<'t> Checker<'t> {
+    /// `chunks`: the 3×3 before the decoration.
+    fn new(trace: &'t Trace, chunks: &[DecoChunk]) -> Self {
+        let center = &chunks[4];
+        Checker {
+            trace,
+            expected: chunks.iter().map(|c| c.blocks.clone()).collect(),
+            cx: center.cx,
+            cz: center.cz,
+            min_y: center.min_y,
+            size: center.blocks.len(),
+            step: 0,
+            first_bad: None,
+            bad_features: Vec::new(),
+            misplaced: 0,
+        }
+    }
+
+    /// Once the decoration is over: features out of order, plus those of the trace never placed.
+    fn order_faults(&self) -> usize {
+        self.misplaced + self.trace.steps.len().saturating_sub(self.step)
+    }
+
     fn step(&mut self, r: &mut Region, b: &Blocks, name: String) {
         let (tname, changes) = match self.trace.steps.get(self.step) {
             Some(t) => (t.0.clone(), t.1.clone()),
-            None => ("<fin>".to_owned(), Vec::new()),
+            None => ("<end>".to_owned(), Vec::new()),
         };
         self.step += 1;
         if tname != name {
+            self.misplaced += 1;
             if self.first_bad.is_none() {
                 self.first_bad = Some(format!("order: us {name}, game {tname}"));
             }
@@ -243,9 +270,14 @@ impl Checker<'_> {
             }
             self.first_bad = Some(msg);
         }
-        // Resynchronises on the game's state to isolate the next feature.
+        // Resynchronises on the game's state, height maps included, to isolate the next feature.
         for &(k, i) in &diffs {
             r.chunks[k].blocks[i] = self.expected[k][i];
+        }
+        let mut corrected: Vec<usize> = diffs.iter().map(|d| d.0).collect();
+        corrected.dedup();
+        for k in corrected {
+            r.chunks[k].prime_final_heightmaps(b);
         }
     }
 }
@@ -268,7 +300,7 @@ fn check_all(prefix: &str, force: bool) {
     };
     let source_index: BTreeMap<String, u16> =
         names.iter().enumerate().map(|(i, n)| (rc_worldgen::data::full_id(n), i as u16)).collect();
-    let mut total_bad = 0usize;
+    let (mut total_bad, mut total_order, mut total_final) = (0usize, 0usize, 0usize);
     let mut missing_all: BTreeMap<String, u32> = BTreeMap::new();
     let mut deco_cache: BTreeMap<i64, Decorator> = BTreeMap::new();
     for path in &files {
@@ -285,17 +317,7 @@ fn check_all(prefix: &str, force: bool) {
                 assert_eq!(&c.heights[*hm as usize][..], theirs, "{}: map {hm:?} of chunk {k}", path.display());
             }
         }
-        let mut ck = Checker {
-            trace: &trace,
-            expected: chunks.iter().map(|c| c.blocks.clone()).collect(),
-            cx: case.cx,
-            cz: case.cz,
-            min_y: case.dim[0],
-            size: 256 * case.dim[1] as usize,
-            step: 0,
-            first_bad: None,
-            bad_features: Vec::new(),
-        };
+        let mut ck = Checker::new(&trace, &chunks);
         let t0 = Instant::now();
         let stats = {
             let mut reg = region(&mut chunks, b, case.seed, case.dim);
@@ -317,15 +339,19 @@ fn check_all(prefix: &str, force: bool) {
             }
         }
         let bad: usize = ck.bad_features.iter().map(|x| x.1).sum();
+        let order = ck.order_faults();
+        total_order += order;
+        total_final += final_bad;
         total_bad += ck.bad_features.iter().filter(|x| !KNOWN_TRIG.contains(&x.0.as_str())).map(|x| x.1).sum::<usize>();
         for (k, v) in &stats.missing {
             *missing_all.entry(k.clone()).or_insert(0) += v;
         }
         eprintln!(
-            "{}: {} features, {} differences ({} faulty features), final {final_bad}, {:.1} ms (with traces){}",
+            "{}: {} features of {}, {order} out of order or missing, {bad} differences ({} faulty features), \
+             final {final_bad}, {:.1} ms (with traces){}",
             path.file_name().unwrap().to_string_lossy(),
             stats.features_run,
-            bad,
+            trace.steps.len(),
             ck.bad_features.len(),
             dt.as_secs_f64() * 1e3,
             if stats.missing.is_empty() { String::new() } else { format!(", missing {:?}", stats.missing) }
@@ -347,6 +373,88 @@ fn check_all(prefix: &str, force: bool) {
     eprintln!("set buckets that became trees (process total): {}", rc_worldgen::jset::treeified_count());
     eprintln!("total outside known limits: {total_bad} differences; missing {missing_all:?}");
     assert_eq!(total_bad, 0, "decoration differences");
+    assert_eq!(total_order, 0, "features out of order, or in the game's trace and never placed");
+    assert_eq!(total_final, 0, "final blocks different from the game's");
+}
+
+/// Under `RUSTCRAFT_OPT_REQUIRE=1`, a reference folder without captures fails the comparison instead
+/// of passing with nothing compared (child processes: the setting is read once per process).
+#[test]
+fn missing_captures_fail_when_required() {
+    let refs = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-decor-no-captures-{}", std::process::id())));
+    let passes = |required: &str| {
+        let out = std::process::Command::new(std::env::current_exe().expect("test program"))
+            .args(["--exact", "decoration_matches_reference"])
+            .env("RUSTCRAFT_WORLDGEN_REF", &refs)
+            .env("RUSTCRAFT_OPT_REQUIRE", required)
+            .output()
+            .expect("child process");
+        out.status.success()
+    };
+    for (what, dir) in [("no decor folder", refs.clone()), ("empty decor folder", refs.join("decor"))] {
+        std::fs::create_dir_all(&dir).expect("reference folder");
+        assert!(passes("0"), "{what}: not skipped");
+        assert!(!passes("1"), "{what}: passes without a comparison");
+    }
+}
+
+/// Nine chunks around (0, 0): stone up to y = 64, air above, final maps computed.
+fn flat_chunks(b: &Blocks) -> Vec<DecoChunk> {
+    let (stone, air) = (b.default_state(b.block_id("stone").expect("stone")), b.default_state(b.k.air));
+    (0..9)
+        .map(|k| {
+            let mut c = DecoChunk::new(k % 3 - 1, k / 3 - 1, MIN_Y, HEIGHT);
+            let top = c.index(0, 65, 0);
+            c.blocks[..top].fill(stone);
+            c.blocks[top..].fill(air);
+            c.prime_final_heightmaps(b);
+            c
+        })
+        .collect()
+}
+
+const FLAT_DIM: [i32; 5] = [MIN_Y, HEIGHT, 63, MIN_Y, HEIGHT];
+
+/// Trace of features that change nothing.
+fn idle_trace(names: &[&str]) -> Trace {
+    Trace { steps: names.iter().map(|&n| (n.to_owned(), Vec::new())).collect() }
+}
+
+/// A feature out of order, or of the trace and never placed, is a fault even when no block changes.
+#[test]
+fn checker_counts_order_faults() {
+    let Some(w) = world() else { return };
+    let b = &w.blocks;
+    let mut chunks = flat_chunks(b);
+    let trace = idle_trace(&["a", "b"]);
+    for (ours, faults) in [(&["a", "b"][..], 0), (&["a"], 1), (&["b", "a"], 2), (&["a", "b", "c"], 1)] {
+        let mut ck = Checker::new(&trace, &chunks);
+        let mut r = region(&mut chunks, b, 0, FLAT_DIM);
+        for name in ours {
+            ck.step(&mut r, b, (*name).to_owned());
+        }
+        assert!(ck.bad_features.is_empty());
+        assert_eq!(ck.order_faults(), faults, "{ours:?}");
+    }
+}
+
+/// A faulty feature is undone down to the height maps: the next one does not meet its false top.
+#[test]
+fn resynchronisation_restores_height_maps() {
+    let Some(w) = world() else { return };
+    let b = &w.blocks;
+    let mut chunks = flat_chunks(b);
+    let before = chunks.clone();
+    let trace = idle_trace(&["a"]);
+    let mut ck = Checker::new(&trace, &chunks);
+    let mut r = region(&mut chunks, b, 0, FLAT_DIM);
+    assert!(r.set(8, 90, 8, before[4].blocks[0], 2));
+    ck.step(&mut r, b, "a".to_owned());
+    assert_eq!(ck.bad_features, [("a".to_owned(), 1)]);
+    for (c, o) in chunks.iter().zip(&before) {
+        assert!(c.blocks == o.blocks, "blocks of chunk ({}, {})", c.cx, c.cz);
+        assert!(c.heights == o.heights, "height maps of chunk ({}, {})", c.cx, c.cz);
+    }
 }
 
 #[test]
@@ -456,7 +564,10 @@ fn forced_features_match_reference() {
     check_all("force_", true);
 }
 
-/// Expected fingerprint of the forced geodes, taken on the old path
+/// Capture the geodes are forced on; [`GEODE_FNV`] holds for it alone, whatever `DECOR_CASE` says.
+const GEODE_CASE: &str = "decor_-6214586474519478921_-3_-48.bin";
+
+/// Expected fingerprint of the forced geodes on [`GEODE_CASE`], taken on the old path
 /// (`RUSTCRAFT_OPT_GEODE_REUSE=0 RUSTCRAFT_OPT_GEODE_ROWSKIP=0`).
 const GEODE_FNV: u64 = 0x7b6e_a576_0aef_99b0;
 
@@ -464,7 +575,9 @@ const GEODE_FNV: u64 = 0x7b6e_a576_0aef_99b0;
 /// path, stored fingerprint.
 #[test]
 fn forced_geodes_match_stored_digest() {
-    let Some(path) = cases().into_iter().next() else { return };
+    let Some(refs) = common::ref_dir() else { return };
+    let path = Some(refs.join("decor").join(GEODE_CASE)).filter(|p| p.is_file());
+    let Some(path) = rc_testdata::need(path, GEODE_CASE) else { return };
     let Some(w) = world() else { return };
     let b = &w.blocks;
     let source_index: BTreeMap<String, u16> =
@@ -617,16 +730,13 @@ fn rng_trace() {
         })
         .collect();
     eprintln!("draws: us {}, game {}", ours.len(), theirs.len());
-    // Labels: 1 leaf skip, 2 hanging extension, 0 other.
-    let cat = |c: &str| {
-        if c.contains("shouldSkipLocation") {
-            1
-        } else if c.contains("tryPlaceExtension") {
-            2
-        } else {
-            0
-        }
-    };
+    // Categories: 1 leaf skip, 2 hanging extension, 0 other. The probe labels a draw with the game's
+    // own names, which stay outside the repository: `<category> <text of the label>` lines beside the
+    // captures, the first one found in the label wins.
+    let texts = std::fs::read_to_string(path.with_file_name("rng-labels.txt")).expect("rng-labels.txt");
+    let categories: Vec<(u32, &str)> =
+        texts.lines().filter_map(|l| l.split_once(' ')).map(|(n, text)| (n.parse().expect("category"), text)).collect();
+    let cat = |c: &str| categories.iter().find(|(_, text)| c.contains(text)).map_or(0, |&(n, _)| n);
     for (i, t) in theirs.iter().enumerate() {
         let Some(o) = ours.get(i) else { break };
         let (oc, tc) = (o.0 / 100, cat(&t.2));

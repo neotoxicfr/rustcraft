@@ -2,15 +2,13 @@
 //! exit and entry of a hive, bee sting, berry picking by the
 //! fox, bamboo given to the panda, save.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::play::SoundRef;
 
-use super::super::tests::{drain_until, kind_id, prep, run_ticks, saved};
-use crate::tests::{start_test, test_world};
+use super::super::tests::{drain_until, kind_id, prep, run_ticks};
+use crate::tests::{copy_dir, start_test, test_world};
 
 /// Copy of the world, commands allowed.
 fn wild_prep(world: &std::path::Path, tag: &str, mode: i32, diff: &str, items: &[(&str, i32)]) -> std::path::PathBuf {
@@ -37,8 +35,12 @@ fn settle(s: &rc_client::Session, pos: [f64; 3]) {
     cmd(s, "weather clear");
 }
 
+fn entry_id(data: &rc_data::VersionData, registry: &str, name: &str) -> i32 {
+    data.registry(registry).unwrap().entries.iter().position(|e| e == name).unwrap() as i32
+}
+
 fn sound_id(data: &rc_data::VersionData, name: &str) -> i32 {
-    data.registry("minecraft:sound_event").unwrap().entries.iter().position(|e| e == name).unwrap() as i32
+    entry_id(data, "minecraft:sound_event", name)
 }
 
 fn added(s: &rc_client::Session, data: &rc_data::VersionData, kind: &str) -> i32 {
@@ -58,6 +60,34 @@ fn added(s: &rc_client::Session, data: &rc_data::VersionData, kind: &str) -> i32
 
 fn block(p: [f64; 3], dx: i32, dy: i32, dz: i32) -> [i32; 3] {
     [p[0].floor() as i32 + dx, p[1].floor() as i32 + dy, p[2].floor() as i32 + dz]
+}
+
+/// State `e` announces for the block at `at` (alone or among the changes of its section).
+fn state_sent(e: &Event, at: [i32; 3]) -> Option<u32> {
+    match e {
+        Event::BlockUpdate { pos, state } if [pos.x, pos.y, pos.z] == at => Some(*state),
+        Event::SectionUpdate { section, changes } if *section == at.map(|v| v >> 4) => {
+            let local = (((at[1] & 15) << 8) | ((at[2] & 15) << 4) | (at[0] & 15)) as u16;
+            changes.iter().find(|c| c.0 == local).map(|c| c.1)
+        }
+        _ => None,
+    }
+}
+
+/// Occupants of the hive at `h` in the saved world.
+fn saved_bees(dir: &std::path::Path, h: [i32; 3]) -> Vec<Nbt> {
+    let (cx, cz) = (h[0] >> 4, h[2] >> 4);
+    let regions = crate::world::dimension_dir(dir, "minecraft:overworld").join("region");
+    let mut region =
+        crate::region::RegionFile::open(&regions.join(crate::region::region_name(cx, cz)), false).expect("region");
+    let chunk = region.read(crate::region::local_index(cx, cz), cx, cz).expect("chunk read").expect("chunk saved");
+    let root = crate::nbtio::parse_root(&chunk).expect("chunk NBT");
+    let at = h.map(|v| Some(i64::from(v)));
+    let hive = crate::nbtio::list(root.get("block_entities"))
+        .iter()
+        .find(|b| ["x", "y", "z"].map(|k| crate::nbtio::int(b, k)) == at)
+        .expect("hive saved");
+    crate::nbtio::list(hive.get("bees")).to_vec()
 }
 
 /// Hive at the deadline: the bee exits (without gravity, exit sound); a nectar-laden bee attached to
@@ -121,18 +151,18 @@ fn bee_leaves_and_enters_hive() {
     });
     // The mob that enters on its first tick is never announced (tracking at the end of the tick).
     eprintln!("entry: bee {second:?}, removed {gone}, sound {esnd}");
-    assert!(esnd, "the nectar-laden bee does not go in");
+    assert!(esnd && (second.is_none() || gone), "the nectar-laden bee does not go in");
     s.link.disconnect();
     handle.wait();
-    // Block entity saved with an occupant (bee gone in, nectar kept).
-    let region = dir.join("region").join(format!("r.{}.{}.mca", h[0] >> 9, h[2] >> 9));
-    let ok = std::fs::read(&region).is_ok();
-    eprintln!("region written: {ok}");
-    let _ = saved;
+    let bees = saved_bees(&dir, h);
+    assert_eq!(bees.len(), 1, "occupants saved: {bees:?}");
+    let bee = bees[0].get("entity_data").expect("bee data");
+    assert_eq!(bee.get("id").and_then(Nbt::as_str), Some("minecraft:bee"));
+    assert_eq!(crate::nbtio::int(bee, "HasNectar"), Some(1), "nectar lost: {bee:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Survival (normal): the hit bee gets angry, stings the player (sound, poisoned),
+/// Survival (normal): the hit bee gets angry, stings the player (sound, poisoned for 10 s),
 /// then carries the "has stung" flag.
 #[test]
 fn bee_stings_player() {
@@ -146,7 +176,8 @@ fn bee_stings_player() {
     run_ticks(&s, 6, |_| {});
     s.link.send_attack(bee).unwrap();
     let sting = sound_id(&data, "minecraft:entity.bee.sting");
-    let (mut stung, mut flag, mut stinger) = (false, false, false);
+    let poison = entry_id(&data, "minecraft:mob_effect", "minecraft:poison");
+    let (mut stung, mut flag, mut stinger, mut poisoned) = (false, false, false, None);
     drain_until(&s, 20, |e| {
         match e {
             Event::Sound(sp) if sp.sound == SoundRef::Id(sting) => stung = true,
@@ -156,12 +187,17 @@ fn bee_stings_player() {
             Event::Entity(EntityEvent::Data { values, .. }) => {
                 stinger |= values.iter().any(|(i, v)| *i == 13 && *v == Meta::Int(1));
             }
+            // Only the player's own effects are sent to it.
+            Event::Entity(EntityEvent::Effect { effect, amplifier, duration, .. }) if *effect == poison => {
+                poisoned = Some((*amplifier, *duration));
+            }
             _ => {}
         }
-        stung && flag && stinger
+        stung && flag && stinger && poisoned.is_some()
     });
-    eprintln!("sting: sound {stung}, flag {flag}, stinger {stinger}");
+    eprintln!("sting: sound {stung}, flag {flag}, stinger {stinger}, poison {poisoned:?}");
     assert!(stung && flag, "the bee does not sting");
+    assert_eq!(poisoned, Some((0, 200)), "poison of the player");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
@@ -181,15 +217,18 @@ fn fox_picks_berries() {
     cmd(&s, &format!("setblock {} {} {} minecraft:sweet_berry_bush[age=3]", b[0], b[1], b[2]));
     cmd(&s, &format!("summon minecraft:fox {} {} {}", p.pos[0] + 2.5, p.pos[1], p.pos[2] - 2.0));
     let fox = added(&s, &data, "minecraft:fox");
+    let berries = entry_id(&data, "minecraft:item", "minecraft:sweet_berries");
+    let picked_bush = |state: u32| {
+        data.block_of(state).is_some_and(|b| b.name == "minecraft:sweet_berry_bush")
+            && data.state_properties(state).any(|p| p == ("age", "1"))
+    };
     let (mut mouth, mut picked) = (false, false);
     drain_until(&s, 40, |e| {
         match e {
             Event::Entity(EntityEvent::Equipment { id, slots }) if *id == fox => {
-                mouth |= slots.iter().any(|(k, st)| *k == 0 && st.is_some());
+                mouth |= slots.iter().any(|(k, st)| *k == 0 && st.as_ref().is_some_and(|st| st.item == berries));
             }
-            Event::BlockUpdate { pos, .. } if [pos.x, pos.y, pos.z] == b => picked = true,
-            Event::SectionUpdate { section, .. } if *section == [b[0] >> 4, b[1] >> 4, b[2] >> 4] => picked = true,
-            _ => {}
+            _ => picked |= state_sent(e, b).is_some_and(picked_bush),
         }
         mouth && picked
     });
@@ -218,13 +257,18 @@ fn panda_eats_bamboo() {
         ),
     );
     let panda = added(&s, &data, "minecraft:panda");
-    let (mut lazy, mut love, mut sit) = (false, false, false);
+    let (mut lazy, mut love, mut sit, mut eat) = (false, false, false, false);
     let mut on = |e: &Event| {
         match e {
             Event::Entity(EntityEvent::Event { id, event: 18 }) if *id == panda => love = true,
             Event::Entity(EntityEvent::Data { id, values }) if *id == panda => {
                 lazy |= values.iter().any(|(i, v)| *i == 21 && *v == Meta::Byte(1));
-                sit |= values.iter().any(|(i, v)| *i == 23 && matches!(v, Meta::Byte(b) if b & 8 != 0));
+                if !sit && values.iter().any(|(i, v)| *i == 23 && matches!(v, Meta::Byte(b) if b & 8 != 0)) {
+                    sit = true;
+                    // The bamboo starts both at once: later, a panda sitting with an item may also
+                    // start to eat by itself.
+                    eat = values.iter().any(|(i, v)| *i == 20 && matches!(v, Meta::Int(n) if *n > 0));
+                }
             }
             _ => {}
         }
@@ -239,26 +283,51 @@ fn panda_eats_bamboo() {
         s.link.send_interact(panda, 0, [0.0, 0.5, 0.0], false).unwrap();
         drain_until(&s, 2, &mut on);
     }
-    eprintln!("panda: lazy {lazy}, love {love}, sitting {sit}");
-    assert!(lazy && love && sit, "panda: bamboo without effect");
+    eprintln!("panda: lazy {lazy}, love {love}, sitting {sit}, eating {eat}");
+    assert!(lazy && love && sit && eat, "panda: bamboo without effect");
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Demo world (`RUSTCRAFT_F11_PREP=<folder>`, `RUSTCRAFT_F11_AI=1`: AI active): hive and flowers,
-/// bees, red and snow foxes, pandas of several genes, ripe bush.
+/// Publishes the world prepared in `from` as the new folder `dest`. Creating the folder checks and
+/// reserves the name in one step: one that exists is refused, left as it was. Copied, not renamed:
+/// the temporary folder may be on another volume.
+fn publish_world(from: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir(dest)?;
+    copy_dir(from, dest);
+    Ok(())
+}
+
+#[test]
+fn demo_world_never_replaces_an_existing_folder() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-wild-demo-{}", std::process::id())));
+    let (made, taken, new) = (root.join("made"), root.join("taken"), root.join("new"));
+    for (dir, text) in [(&made, "made"), (&taken, "kept")] {
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data").join("level.dat"), text).unwrap();
+    }
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("data").join("level.dat")).unwrap();
+    let refused = publish_world(&made, &taken).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(read(&taken), "kept");
+    publish_world(&made, &new).unwrap();
+    assert_eq!(read(&new), "made");
+}
+
+/// Demo world (`RUSTCRAFT_WILD_MOBS_DEMO_DEST=<folder to create>`, `RUSTCRAFT_WILD_MOBS_DEMO_AI=1`:
+/// AI active): hive and flowers, bees, red and snow foxes, pandas of several genes, ripe bush.
 #[test]
 #[ignore]
-fn prep_f11_world() {
-    let Ok(out) = std::env::var("RUSTCRAFT_F11_PREP") else { return };
+fn prep_wild_mobs_world() {
+    let Ok(out) = std::env::var("RUSTCRAFT_WILD_MOBS_DEMO_DEST") else { return };
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = wild_prep(&world, "f11prep", 1, "peaceful", &[("bamboo", 16), ("sweet_berries", 16)]);
+    let dir = wild_prep(&world, "wildmobsdemo", 1, "peaceful", &[("bamboo", 16), ("sweet_berries", 16)]);
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
     settle(&s, p.pos);
     let (x, y, z) = (p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32);
-    let ai = if std::env::var_os("RUSTCRAFT_F11_AI").is_some() { 0 } else { 1 };
+    let ai = if std::env::var_os("RUSTCRAFT_WILD_MOBS_DEMO_AI").is_some() { 0 } else { 1 };
     cmd(&s, &format!("setblock {} {} {} minecraft:beehive[facing=west,honey_level=5]", x + 7, y + 1, z - 3));
     cmd(&s, &format!("setblock {} {} {} minecraft:oak_log", x + 7, y, z - 3));
     for (dx, dz, f) in [(5, -5, "poppy"), (6, -5, "dandelion"), (4, -4, "cornflower"), (8, -5, "allium")] {
@@ -285,11 +354,10 @@ fn prep_f11_world() {
         );
     }
     cmd(&s, &format!("tp @s {} {} {} -90 25", f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Every command above handled, then the scene settled.
+    run_ticks(&s, 30, |_| {});
     s.link.disconnect();
     handle.wait();
-    let out = std::path::PathBuf::from(out);
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&dir, &out).unwrap();
-    eprintln!("world prepared: {}", out.display());
+    publish_world(&dir, out.as_ref()).unwrap_or_else(|e| panic!("{out}: {e}"));
+    eprintln!("world prepared: {out}");
 }

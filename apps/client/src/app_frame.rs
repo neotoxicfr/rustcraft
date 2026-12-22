@@ -15,6 +15,54 @@ use crate::{
 #[cfg(feature = "memstats")]
 use crate::memstats;
 
+thread_local! {
+    /// The item evaluation environment of the frame, kept from one frame to the next so that its
+    /// strings (dimension, spawn, last death) keep their storage instead of being cloned anew.
+    static FRAME_ENV: std::cell::Cell<Option<stack::HudEnv>> = const { std::cell::Cell::new(None) };
+}
+
+/// `dst = src` for a text, in the storage `dst` already has.
+fn assign_text(dst: &mut String, src: &str) {
+    if dst != src {
+        dst.clear();
+        dst.push_str(src);
+    }
+}
+
+/// `dst = src` for a place (dimension, block), in the storage of the name `dst` holds.
+fn assign_place(dst: &mut Option<(String, [i32; 3])>, src: &Option<(String, [i32; 3])>) {
+    match (dst.as_mut(), src) {
+        (Some((name, at)), Some((src_name, src_at))) => {
+            assign_text(name, src_name);
+            *at = *src_at;
+        }
+        _ => dst.clone_from(src),
+    }
+}
+
+/// `dst = src.clone()` without the allocations: the strings of `dst` are overwritten in place.
+fn assign_env(dst: &mut stack::HudEnv, src: &stack::HudEnv) {
+    let stack::HudEnv {
+        dimension,
+        tick,
+        game_time,
+        sun_angle,
+        pos,
+        body_yaw,
+        spawn,
+        last_death,
+        keys,
+        camera_elsewhere,
+        ticking,
+        team,
+    } = dst;
+    assign_text(dimension, &src.dimension);
+    (*tick, *game_time, *sun_angle, *pos, *body_yaw) = (src.tick, src.game_time, src.sun_angle, src.pos, src.body_yaw);
+    assign_place(spawn, &src.spawn);
+    assign_place(last_death, &src.last_death);
+    (*keys, *camera_elsewhere, *ticking, *team) = (src.keys, src.camera_elsewhere, src.ticking, src.team);
+}
+
 impl App {
     fn fly(&mut self, dt: f64) {
         let speed = if self.binds.down(keys::SPRINT) { 60.0 } else { 15.0 } * dt;
@@ -212,8 +260,8 @@ impl App {
             let done = self.world.mesh_done(d);
             let t_send = Instant::now();
             t_done += t_send - t;
-            if let Some(remesh::Done { mesh, prep, in_place, .. }) = done {
-                self.misc.column_meshed(mesh.x, mesh.z);
+            if let Some(remesh::Done { mesh, prep, in_place, remeshed, .. }) = done {
+                self.misc.column_meshed((mesh.x, mesh.z), mesh.version, remeshed, self.world.min_y);
                 r.upload(&mesh, prep, in_place);
                 // Large arrays freed on the pool, not on the frame thread.
                 if o.pack == remesh::PackAt::Pool {
@@ -279,21 +327,36 @@ impl App {
         }
         // Items of the local player (bar, menus, first-person hand). Fields taken one by one
         // (the renderer is borrowed): like `hud_env`.
-        let env = stack::HudEnv {
-            dimension: self.dimension.clone(),
-            tick: (self.started.elapsed().as_secs_f64() * 20.0) as i64,
-            game_time: self.env.env.clocks.game_time,
-            sun_angle: self.sun_angle,
-            pos: self.player.pos,
+        let mut env = FRAME_ENV.take().unwrap_or_else(stack::HudEnv::empty);
+        {
+            let stack::HudEnv {
+                dimension,
+                tick,
+                game_time,
+                sun_angle,
+                pos,
+                body_yaw,
+                spawn,
+                last_death,
+                keys,
+                camera_elsewhere,
+                ticking,
+                team,
+            } = &mut env;
+            assign_text(dimension, &self.dimension);
+            *tick = (self.started.elapsed().as_secs_f64() * 20.0) as i64;
+            *game_time = self.env.env.clocks.game_time;
+            *sun_angle = self.sun_angle;
+            *pos = self.player.pos;
             // Body rotation not yet tracked: that of the head.
-            body_yaw: self.yaw,
-            spawn: self.spawn.clone(),
-            last_death: self.last_death.clone(),
-            keys: self.binds.down_mask(),
-            camera_elsewhere: self.exact.camera.is_some(),
-            ticking: self.exact.rate.runs,
-            team: self.scores.team_rgb(&self.local_name),
-        };
+            *body_yaw = self.yaw;
+            assign_place(spawn, &self.spawn);
+            assign_place(last_death, &self.last_death);
+            *keys = self.binds.down_mask();
+            *camera_elsewhere = self.exact.camera.is_some();
+            *ticking = self.exact.rate.runs;
+            *team = self.scores.team_rgb(&self.local_name);
+        }
         {
             let q = r.queue_handle();
             let max_health = self.player.attribute("minecraft:max_health").unwrap_or(20.0);
@@ -373,7 +436,8 @@ impl App {
                 self.cmd.draw(&mut r.gui, &q, &mut self.chat, screen_mouse);
             }
             // Chat in bed: "Leave Bed" button (`bed.rs`).
-            self.bed.draw(&mut r.gui, &q, screen_mouse, self.chat.is_open() && !self.chat.covered);
+            let (open, time) = (self.chat.is_open() && !self.chat.covered, self.started.elapsed().as_secs_f64());
+            self.bed.draw(&mut r.gui, &q, screen_mouse, open, time);
             // Player list while Tab is held (game keys inactive during input).
             let tab = self.binds.down(keys::PLAYERLIST) || rc_data::env_flag!("RUSTCRAFT_TABTEST");
             let tab = tab && tablist::visible(self.solo.is_some(), &self.players, &self.scores);
@@ -398,7 +462,7 @@ impl App {
             if let Some(a) = self.audio.get() {
                 a.set_subtitles(subs);
                 let now = std::time::Instant::now();
-                for s in a.take_subtitles() {
+                for s in a.drain_subtitles() {
                     self.misc.subtitles.notify(s, now);
                 }
             }
@@ -560,8 +624,11 @@ impl App {
         let pt = partial;
         self.env.darkness = self.video.darkness.light(pt, self.options.f("darknessEffectScale") as f32);
         if let Some(lm) = self.env.lightmap(pt) {
-            r.set_lightmap(&lm);
-            self.debug.logs.lightmap = Some(lm); // F3+4 (`debug_charts.rs`)
+            r.set_lightmap(lm);
+            // F3+4 (`debug_charts.rs`): copy into the buffer of the previous tick.
+            let log = self.debug.logs.lightmap.get_or_insert_default();
+            log.clear();
+            log.extend_from_slice(lm);
         }
         // `RUSTCRAFT_NOENT`: entities not drawn (measuring their cost).
         // Projection of the frame: field of view, damage shake, sway, hand.
@@ -607,7 +674,7 @@ impl App {
         r.leash.verts.clear();
         // Screen effects (§ 6.2): server list then observed entity, only with a player.
         let cam_kind = self.exact.camera.and_then(|id| self.entities.map.get(&id)).map(|e| e.kind.as_str());
-        r.post_effects = self.misc.effects(self.exact.camera, cam_kind, self.camera.view.detached());
+        self.misc.effects(self.exact.camera, cam_kind, self.camera.view.detached(), &mut r.post_effects);
         r.post_blur = self.options.i("menuBackgroundBlurriness");
         let win_size = r.size();
         // Filled again below by the block entities drawn this frame.
@@ -686,12 +753,10 @@ impl App {
             );
             let me = self.entities.me.as_ref().filter(|_| shown);
             let hidden = self.exact.camera.filter(|_| !self.camera.view.detached());
-            // Flying copies of the picked-up items, drawn like their entity (`misc.rs`).
-            let pickups = self.misc.pickup_copies(pt);
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
-            er.world.clone_from(&env);
+            assign_env(&mut er.world, &env);
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],
@@ -724,7 +789,8 @@ impl App {
                     .filter(|(id, _)| Some(**id) != hidden)
                     .map(|(_, e)| e)
                     .chain(me)
-                    .chain(&pickups),
+                    // Flying copies of the picked-up items, drawn like their entity (`misc.rs`).
+                    .chain(self.misc.pickup_copies(pt)),
                 pt,
                 origin,
                 shot.pos,
@@ -773,8 +839,8 @@ impl App {
                 local_left: self.options.s("mainHand") == "left",
                 first_person: !self.camera.view.detached(),
             };
-            r.leash.verts =
-                misc::leash_vertices(&self.misc, &self.entities, &ctx, origin, shot.pos, &light, &in_view);
+            let ropes = &mut r.leash.verts;
+            misc::leash_vertices(&self.misc, &self.entities, &ctx, origin, shot.pos, &light, &in_view, ropes);
             // First-person hand: stack = inverse view × shake and sway × tilt.
             if r.view.hand
                 && self.ev.totem.show_hand
@@ -850,7 +916,7 @@ impl App {
             let chunks = if self.env.server_view > 0 { opt.min(self.env.server_view) } else { opt };
             self.weather.prepare_wall(&mut r.weather.wall, shot.pos, pt, f64::from(chunks * 16), frame_env.far);
         }
-        r.outline.set(outline.as_ref().map(|(shape, boxes, corner, tr)| (*shape, boxes.as_slice(), *corner, *tr)));
+        r.outline.set(outline.map(|(shape, corner, translucent)| (shape, self.data.shape(shape), corner, translucent)));
         if !r.cracks.loaded() {
             let images: Vec<_> = (0..20)
                 .map(|i| {
@@ -964,6 +1030,7 @@ impl App {
             let in_game = self.positioned && !self.front.is_open();
             perf_log::frame(self.started, Some(perf_log::WorldFrame { busy, in_game, columns: cols }));
         }
+        FRAME_ENV.set(Some(env));
         self.report_each_second(true);
     }
 
@@ -1118,5 +1185,61 @@ mod vram_dump_tests {
         assert_eq!(lines[5], "  block     8.00 MB, used     4.00 MB by 2 allocations, largest: region faces");
         assert_eq!(lines[6], "  block     8.00 MB, used     8.00 MB by 1 allocations, largest: block textures");
         assert_eq!(lines.len(), 7);
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::{assign_env, assign_place, assign_text};
+    use crate::stack::HudEnv;
+
+    fn lived_in() -> HudEnv {
+        HudEnv {
+            dimension: "minecraft:the_nether".to_owned(),
+            tick: 5,
+            game_time: 7,
+            sun_angle: 0.25,
+            pos: [1.0, 2.0, 3.0],
+            body_yaw: 90.0,
+            spawn: Some(("minecraft:overworld".to_owned(), [4, 5, 6])),
+            last_death: Some(("minecraft:the_end".to_owned(), [7, 8, 9])),
+            keys: 3,
+            camera_elsewhere: true,
+            ticking: false,
+            team: Some(0x00_ff_00),
+        }
+    }
+
+    /// The environment of a frame is copied into the previous one without new storage for the
+    /// strings it already holds; every case of a place (kept, appearing, going) ends equal.
+    #[test]
+    fn assigned_environment_equals_the_source_and_keeps_its_strings() {
+        let mut dst = HudEnv::empty();
+        dst.dimension = String::with_capacity(64);
+        dst.spawn = Some((String::with_capacity(64), [0; 3]));
+        let (dimension_at, spawn_at) = (dst.dimension.as_ptr(), dst.spawn.as_ref().map(|s| s.0.as_ptr()));
+        let src = lived_in();
+        assign_env(&mut dst, &src);
+        assert_eq!((dst.dimension.as_str(), dst.spawn.clone()), (src.dimension.as_str(), src.spawn.clone()));
+        assert_eq!((dst.dimension.as_ptr(), dst.spawn.as_ref().map(|s| s.0.as_ptr())), (dimension_at, spawn_at));
+        assert_eq!(dst.last_death, src.last_death);
+        assert_eq!((dst.tick, dst.keys, dst.team, dst.ticking), (src.tick, src.keys, src.team, src.ticking));
+        assert_eq!((dst.pos, dst.body_yaw, dst.camera_elsewhere), (src.pos, src.body_yaw, src.camera_elsewhere));
+        // A place going away, then coming back.
+        let mut gone = lived_in();
+        gone.spawn = None;
+        assign_env(&mut dst, &gone);
+        assert_eq!(dst.spawn, None);
+        assign_env(&mut dst, &src);
+        assert_eq!(dst.spawn, src.spawn);
+        // The same text again is left as it is.
+        let mut text = String::from("same");
+        let at = text.as_ptr();
+        assign_text(&mut text, "same");
+        assign_text(&mut text, "ok");
+        assert_eq!((text.as_str(), text.as_ptr()), ("ok", at));
+        let mut place = Some(("a".to_owned(), [1, 1, 1]));
+        assign_place(&mut place, &Some(("b".to_owned(), [2, 2, 2])));
+        assert_eq!(place, Some(("b".to_owned(), [2, 2, 2])));
     }
 }

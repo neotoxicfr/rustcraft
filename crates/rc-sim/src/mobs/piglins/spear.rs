@@ -3,8 +3,7 @@
 //! piglin goal. Spec: `server-mobs.md` § 4.F13.
 //!
 //! Known differences: no dismounting of the target, no after-hit effects of enchantments
-//! other than sharpness, smite and bane of arthropods, passengers of the same
-//! vehicle not excluded.
+//! other than sharpness, smite and bane of arthropods.
 
 use super::super::brainy::brain::{Brain, Track};
 use super::super::cubes::view_vector;
@@ -28,7 +27,8 @@ impl Cond {
     }
 }
 
-/// Kinetic parameters of a spear (`Item.Properties.spear`).
+/// Kinetic parameters of a spear: use delay, damage multiplier and the three contact conditions
+/// (dismount, knockback, damage), as the spear items define them.
 #[derive(Clone, Copy)]
 pub(crate) struct Kin {
     delay: i32,
@@ -236,31 +236,49 @@ impl Server {
         ray_t(bb, outside, dd).is_some()
     }
 
-    /// Entities hit by the tip (block: collision).
-    fn spear_hits(&self, m: &Mob) -> Vec<Ent> {
+    /// Reach of the weapon held by a mob, (nearest, farthest) and margin: the stack's
+    /// `attack_range` (bounds times its mob factor), otherwise the mob's entity interaction range
+    /// (3) without a minimum or a margin. A standard spear: 1.0 to 2.25, margin 0.125.
+    pub(super) fn mob_weapon_reach(&self, weapon: Option<&crate::player::Stack>) -> ((f64, f64), f64) {
+        match weapon.and_then(|w| self.attack_range(w)) {
+            Some([min, max, _, _, margin, factor]) => {
+                ((f64::from(min * factor), f64::from(max * factor)), f64::from(margin))
+            }
+            None => ((0.0, 3.0), 0.0),
+        }
+    }
+
+    /// Entities hit by the tip (block: collision), into `out` (emptied first): mobs, then the
+    /// player. Never those that share the carrier's root vehicle: its mount, the other riders.
+    fn spear_hits(&self, m: &Mob, out: &mut Vec<Ent>) {
+        out.clear();
         let look = view_vector(m.pitch, m.head_yaw);
         let eye = [m.pos()[0], m.pos()[1] + m.eye_height(), m.pos()[2]];
-        // Spear reach (2.0 to 4.5), factor 0.5 for a mob, margin 0.125.
-        let reach = (f64::from(2.0f32 * 0.5), f64::from(4.5f32 * 0.5));
-        let margin = f64::from(0.125f32);
-        let Some(seg) = self.weapon_reach_segment(eye, look, reach, m.vel) else { return Vec::new() };
+        let (reach, margin) = self.mob_weapon_reach(m.equipment[0].as_ref());
+        let Some(seg) = self.weapon_reach_segment(eye, look, reach, m.vel) else { return };
         let area = seg.prefilter(margin, use_spear_search_area());
         let hits = |bb: &rc_physics::Aabb| self.reach_segment_hits(&seg, bb, margin);
         // The species bound of `touches` skips the far mobs before their box is even built.
-        let mut out: Vec<Ent> = self
-            .mobs
-            .list
-            .iter()
-            .filter(|o| o.id != m.id && o.alive() && area.is_none_or(|a| o.touches(&a)) && hits(&o.bbox()))
-            .map(|o| Ent::Mob(o.id))
-            .collect();
+        out.extend(
+            self.mobs
+                .list
+                .iter()
+                .filter(|o| {
+                    o.id != m.id
+                        && o.alive()
+                        && area.is_none_or(|a| o.touches(&a))
+                        && hits(&o.bbox())
+                        && !self.same_root(m, o)
+                })
+                .map(|o| Ent::Mob(o.id)),
+        );
         let player_hit = self.ent_alive(Ent::Player)
             && self.game_mode != 3
-            && self.ent_bbox(Ent::Player).is_some_and(|bb| area.is_none_or(|a| a.intersects(&bb)) && hits(&bb));
+            && self.ent_bbox(Ent::Player).is_some_and(|bb| area.is_none_or(|a| a.intersects(&bb)) && hits(&bb))
+            && !self.player_same_root(m);
         if player_hit {
             out.push(Ent::Player);
         }
-        out
     }
 
     /// The damage of a kinetic weapon to entities, once per tick of use (before the counter advances).
@@ -275,7 +293,9 @@ impl Server {
         let factor = f64::from(0.2f32);
         let base = m.attrs.attack.base;
         let mut affected = false;
-        for e in self.spear_hits(m) {
+        let mut hits = std::mem::take(&mut self.mobs.pig.spear_hits);
+        self.spear_hits(m, &mut hits);
+        for &e in &hits {
             let recent = m.pig.stabbed.iter().any(|&(o, t)| o == e && self.time - t < 10);
             if recent {
                 continue;
@@ -291,6 +311,8 @@ impl Server {
                 affected |= self.spear_stab(m, e, dmg, dd, dk);
             }
         }
+        hits.clear();
+        self.mobs.pig.spear_hits = hits;
         if affected {
             self.mob_event(m, 2);
         }

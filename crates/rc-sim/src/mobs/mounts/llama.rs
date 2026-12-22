@@ -6,7 +6,7 @@ use rc_client::{EntityEvent, Event};
 use rc_proto_v777::entity::{AddEntity, PositionPath, PositionSync};
 
 use super::super::jrand::JRand;
-use super::super::mob::{Ent, Mob};
+use super::super::mob::{Ent, Mob, Passenger};
 use super::super::mth::{DEG, atan2, cos, dist2, sin};
 use super::super::species::Kind;
 use super::is_llama;
@@ -55,7 +55,7 @@ fn grow(b: &rc_physics::Aabb, m: f64) -> rc_physics::Aabb {
 impl Server {
     /// The shooting llama, the root vehicle carrying it and all passengers of that vehicle (what
     /// the spit ignores until it has left them); empty if the llama no longer exists.
-    fn spit_owner_family(&self, owner: i32) -> Vec<Ent> {
+    fn spit_owner_family(&self, owner: i32) -> Vec<Passenger> {
         let Some(mut root) = self.mob_ref(owner) else { return Vec::new() };
         for _ in 0..16 {
             match root.mount.vehicle.and_then(|v| self.mob_ref(v)) {
@@ -63,19 +63,28 @@ impl Server {
                 None => break,
             }
         }
-        let mut out = vec![Ent::Mob(root.id)];
+        let mut out = vec![Passenger::Mob(root.id)];
         let mut i = 0;
         while i < out.len() && out.len() < 64 {
-            if let Ent::Mob(id) = out[i]
+            if let Passenger::Mob(id) = out[i]
                 && let Some(m) = self.mob_ref(id)
             {
-                // Another player than the installed one has no living reference here: the spit
-                // never tests it.
-                out.extend(m.mount.passengers.iter().filter_map(|&p| self.passenger_ent(p)));
+                out.extend_from_slice(&m.mount.passengers);
             }
             i += 1;
         }
         out
+    }
+
+    /// Box of a member of the family; `None` when the spit does not meet it (gone, spectator).
+    fn spit_family_box(&self, e: Passenger) -> Option<rc_physics::Aabb> {
+        match e {
+            Passenger::Mob(id) => self.mob_ref(id).map(Mob::bbox),
+            Passenger::Player(id) if id == self.player_id => (self.game_mode != 3).then(|| self.player_aabb()),
+            Passenger::Player(id) => {
+                self.lan_player(id).and_then(|(_, _, bbox, _, game_mode)| (game_mode != 3).then_some(bbox))
+            }
+        }
     }
 
     /// Start in front of the mouth, aim at a third of the target's height,
@@ -163,10 +172,7 @@ impl Server {
             let family = if s.left_owner { Vec::new() } else { self.spit_owner_family(s.owner) };
             if !s.left_owner {
                 let area = grow(&spit_box(s.pos).expand_towards(s.vel), 1.0);
-                s.left_owner = family.iter().all(|&e| {
-                    let pickable = e != Ent::Player || self.game_mode != 3;
-                    !pickable || self.ent_bbox(e).is_none_or(|b| !b.intersects(&area))
-                });
+                s.left_owner = family.iter().all(|&e| self.spit_family_box(e).is_none_or(|b| !b.intersects(&area)));
             }
             let mv = s.vel;
             let from = s.pos;
@@ -190,9 +196,9 @@ impl Server {
             // entry point; before leaving, neither the llama nor its passengers.
             let m = crate::projectiles::physics::margin(s.tick);
             let area = grow(&spit_box(s.pos).expand_towards(mv), 1.0);
-            let skip = |e: Ent| !s.left_owner && family.contains(&e);
-            let mut hit: Option<(f64, Ent)> = None;
-            let mut try_hit = |e: Ent, bb: rc_physics::Aabb| {
+            let skip = |e: Passenger| !s.left_owner && family.contains(&e);
+            let mut hit: Option<(f64, Passenger)> = None;
+            let mut try_hit = |e: Passenger, bb: rc_physics::Aabb| {
                 if skip(e) || !bb.intersects(&area) {
                     return;
                 }
@@ -206,11 +212,15 @@ impl Server {
             };
             for o in self.mobs.list.iter() {
                 if o.alive() && !o.removed {
-                    try_hit(Ent::Mob(o.id), o.bbox());
+                    try_hit(Passenger::Mob(o.id), o.bbox());
                 }
             }
             if self.game_mode != 3 && self.ent_alive(Ent::Player) {
-                try_hit(Ent::Player, self.player_aabb());
+                try_hit(self.player_passenger(), self.player_aabb());
+            }
+            // The other players of this world (local network), whoever is installed for the walk.
+            for (id, _, bbox) in self.other_players_in(&area) {
+                try_hit(Passenger::Player(id), bbox);
             }
             if let Some((_, e)) = hit {
                 self.spit_hit(s, e);
@@ -272,19 +282,22 @@ impl Server {
         self.mobs.mounts.spits.retain(|s| !s.removed);
     }
 
-    /// Spit on an entity: 1 damage (`spit`), the spit continues on its way.
-    fn spit_hit(&mut self, s: &Spit, e: Ent) {
+    /// Spit on an entity: 1 damage (`spit`), the spit continues on its way. A player takes it in
+    /// its own state.
+    fn spit_hit(&mut self, s: &Spit, e: Passenger) {
         let owner = self.mob_index(s.owner).and_then(|i| self.mobs.list.get(i).cloned());
         let Some(owner) = owner else { return };
         // Projectile: the knockback follows its velocity (opposite, `xd`, `zd` of the game), not its position.
         let kb = (-s.vel[0], -s.vel[2]);
         match e {
-            Ent::Player => {
-                if self.player_hurt_by_mob(&owner, "minecraft:spit", 1.0, Some(kb)) {
-                    self.player_thorns_by(Some(Ent::Mob(owner.id)), "minecraft:spit"); // G5-F02d
-                }
+            Passenger::Player(id) => {
+                let _ = self.on_player_by_id(id, |sv| {
+                    if sv.player_hurt_by_mob(&owner, "minecraft:spit", 1.0, Some(kb)) {
+                        sv.player_thorns_by(Some(Ent::Mob(owner.id)), "minecraft:spit"); // G5-F02d
+                    }
+                });
             }
-            Ent::Mob(id) => {
+            Passenger::Mob(id) => {
                 let Some(i) = self.mob_index(id) else { return };
                 let Some(mut o) = self.mobs.list.take(i) else { return };
                 let hurt =
@@ -292,7 +305,7 @@ impl Server {
                 self.mobs.list.put(i, o);
                 // G5-F04: thorns of the struck mob on the llama.
                 if hurt {
-                    self.post_attack_by(e, Some(Ent::Mob(s.owner)), "minecraft:spit");
+                    self.post_attack_by(Ent::Mob(id), Some(Ent::Mob(s.owner)), "minecraft:spit");
                 }
             }
         }
@@ -329,35 +342,22 @@ impl Server {
             min: [bb.min[0] - 9.0, bb.min[1] - 4.0, bb.min[2] - 9.0],
             max: [bb.max[0] + 9.0, bb.max[1] + 4.0, bb.max[2] + 9.0],
         };
-        let near: Vec<(i32, f64, bool, bool, bool)> = self
-            .mobs
-            .list
-            .iter()
-            .filter(|o| o.id != m.id && is_llama(o.kind) && o.touches(&area))
-            .map(|o| {
-                (
-                    o.id,
-                    dist2(m.pos(), o.pos()),
-                    o.mount.caravan_head.is_some(),
-                    o.mount.caravan_tail.is_some(),
-                    Self::llama_leashed(o),
-                )
-            })
-            .collect();
-        let mut best: Option<(i32, f64)> = None;
-        for &(id, d, in_caravan, tail, _) in &near {
-            if in_caravan && !tail && best.is_none_or(|b| d <= b.1) {
-                best = Some((id, d));
+        // Nearest llama followed by none: the last of a caravan first, failing that a leashed one;
+        // at equal distance the last one met.
+        let (mut last_of_caravan, mut leashed) = (None::<(i32, f64)>, None::<(i32, f64)>);
+        for o in self.mobs.list.iter() {
+            if o.id == m.id || !is_llama(o.kind) || o.mount.caravan_tail.is_some() || !o.touches(&area) {
+                continue;
+            }
+            let d = dist2(m.pos(), o.pos());
+            if o.mount.caravan_head.is_some() && last_of_caravan.is_none_or(|b| d <= b.1) {
+                last_of_caravan = Some((o.id, d));
+            }
+            if Self::llama_leashed(o) && leashed.is_none_or(|b| d <= b.1) {
+                leashed = Some((o.id, d));
             }
         }
-        if best.is_none() {
-            for &(id, d, _, tail, leashed) in &near {
-                if leashed && !tail && best.is_none_or(|b| d <= b.1) {
-                    best = Some((id, d));
-                }
-            }
-        }
-        let Some((id, d)) = best else { return false };
+        let Some((id, d)) = last_of_caravan.or(leashed) else { return false };
         if d < 4.0 {
             return false;
         }

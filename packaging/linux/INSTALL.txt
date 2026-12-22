@@ -13,10 +13,13 @@ Installation
 
 Where the files go
 - worlds, options, server list: ~/.local/share/rustcraft
+  ($XDG_DATA_HOME/rustcraft if XDG_DATA_HOME is set);
 - cache of the prepared data: ~/.cache/rustcraft
+  ($XDG_CACHE_HOME/rustcraft if XDG_CACHE_HOME is set);
 - the official game's ~/.minecraft folder is never modified.
 
 Requirements
+- glibc 2.35 or newer (`ldd --version` shows it): Ubuntu 22.04, Debian 12 or later, for example.
 - Graphics card and Vulkan driver (up-to-date Mesa for AMD and Intel, proprietary driver for NVIDIA).
 - Sound: ALSA (PulseAudio and PipeWire provide it).
 - Copy and paste: wl-clipboard (Wayland) or xclip / xsel (X11).

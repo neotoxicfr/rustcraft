@@ -2,6 +2,8 @@
 //! each tick and at each victim, effects applied every 5 ticks (instant ones at
 //! half power), reapplication delay per victim.
 
+use std::sync::Arc;
+
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta, Particle};
@@ -10,6 +12,10 @@ use crate::effects::Inst;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
+
+#[cfg(test)]
+#[path = "cloud_tests.rs"]
+mod tests;
 
 #[derive(Debug, Clone)]
 pub struct Cloud {
@@ -25,9 +31,12 @@ pub struct Cloud {
     pub wait_time: i32,
     pub reapplication: i32,
     pub age: i32,
-    /// Stack the effects come from (`potion_contents`).
+    /// Stack the effects come from (`potion_contents`). Like `duration_scale`, set before the
+    /// cloud's first tick and never after: its effects are decoded once.
     pub potion: Option<Stack>,
     pub duration_scale: f32,
+    /// The effects of `potion` at `duration_scale`, decoded by the first pass that needs them.
+    decoded: Option<Arc<[Inst]>>,
     /// F15: own particle (`custom_particle`: kind, power), dragon's breath.
     pub custom_particle: Option<(String, f32)>,
     /// Victims (network identifier) and tick when they become susceptible again.
@@ -63,6 +72,7 @@ impl Cloud {
             age: 0,
             potion: None,
             duration_scale: 1.0,
+            decoded: None,
             custom_particle: None,
             victims: Vec::new(),
             waiting: false,
@@ -80,8 +90,9 @@ impl Cloud {
         self.radius = r.clamp(0.0, 32.0);
     }
 
-    fn effects(&self) -> Vec<Inst> {
-        self.potion.as_ref().map(|s| crate::potions::stack_effects(s, self.duration_scale)).unwrap_or_default()
+    fn effects(&mut self) -> Arc<[Inst]> {
+        let decode = || self.potion.as_ref().map(|s| crate::potions::stack_effects(s, self.duration_scale));
+        Arc::clone(self.decoded.get_or_insert_with(|| decode().unwrap_or_default().into()))
     }
 
     /// Box (width 2 × radius, height 0.5).
@@ -310,6 +321,8 @@ impl Server {
         if should_wait {
             return;
         }
+        // The reach test below reads this radius, not the one `set_radius` bounds to 32: a cloud
+        // growing past 32 reaches a little farther than its radius, like the game.
         let mut radius = c.radius;
         if c.radius_per_tick != 0.0 {
             radius += c.radius_per_tick;

@@ -179,11 +179,18 @@ fn around_on_bitmap(list: &[(i32, i32)]) -> Option<Vec<(i32, i32)>> {
 /// Generator of a dimension as the world settings write it
 /// (`data/minecraft/world_gen_settings.dat`), and the seed.
 pub fn read_spec(world: &Path, dimension: &str) -> Option<(GenSpec, i64)> {
+    read_dimension(world, dimension).map(|(spec, seed, _)| (spec, seed))
+}
+
+/// Generator settings, seed and type (the dimension's name when none is declared) of a
+/// dimension of the world's generation settings.
+fn read_dimension(world: &Path, dimension: &str) -> Option<(GenSpec, i64, String)> {
     let root = nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok()?;
     let data = root.get("data")?;
     let seed = data.get("seed")?.as_i64()?;
-    let g = data.get("dimensions")?.get(dimension)?.get("generator")?;
-    Some((spec_from_nbt(g)?, seed))
+    let d = data.get("dimensions")?.get(dimension)?;
+    let ty = d.get("type").and_then(Nbt::as_str).unwrap_or(dimension).to_owned();
+    Some((spec_from_nbt(d.get("generator")?)?, seed, ty))
 }
 
 /// `generate_structures` setting of the world.
@@ -608,7 +615,8 @@ fn build_generator(s: &Setup, setup: &mut SetupClock) -> Result<(Arc<WorldData>,
     let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &s.data)
         .map_err(|e| format!("generation data: {e}"))?;
     setup.lap("game data");
-    let mut dg = DimGen::new(&wd, &s.spec, &s.dimension, s.seed).map_err(|e| format!("generator: {e}"))?;
+    let mut dg = DimGen::with_height(&wd, &s.spec, &s.dimension, s.height.bottom_and_blocks(), s.seed)
+        .map_err(|e| format!("generator: {e}"))?;
     setup.lap("dimension generator");
     let structures = structures_enabled(&s.world);
     if structures {
@@ -642,7 +650,11 @@ impl Worker {
         let t = std::time::Instant::now();
         let mut setup = SetupClock::start();
         let (wd, built) = match new_world {
-            Some((wd, Some(built))) if built.structures == structures_enabled(&s.world) => {
+            // A data pack added since the creation may have changed the world's height.
+            Some((wd, Some(built)))
+                if built.structures == structures_enabled(&s.world)
+                    && (built.dg.min_y, built.dg.height) == s.height.bottom_and_blocks() =>
+            {
                 setup.lap("generator of the spawn search");
                 (wd, built)
             }
@@ -905,7 +917,9 @@ impl Worker {
         let todo: Vec<(i32, i32)> =
             decorate.iter().copied().filter(|&p| self.stage(p) == Some(Stage::Terrain)).collect();
         clock.lap(Phase::Bookkeeping);
+        self.read_back_far_corridors(&todo);
         self.decorate(&todo, &mut clock);
+        self.record_far_corridors(&todo);
         // Before any full chunk of the batch: whoever receives a full chunk has received what the
         // batch placed for the starts of the chunks returned before it.
         self.send_pieces_placed_far_from_their_start(&todo);
@@ -1110,7 +1124,8 @@ impl Worker {
     /// chunks' regions, sent for each starting chunk that is no proto-chunk of this thread any more
     /// (returned full, or full on disk): the server writes them into the chunk it holds, as the
     /// game's starting chunk holds the live start. A proto-chunk here takes them when it becomes
-    /// full; a starting chunk inside a decorated region is rewritten by the decoration itself.
+    /// full (the flag of a spider corridor at once, `record_far_corridors`); a starting chunk
+    /// inside a decorated region is rewritten by the decoration itself.
     fn send_pieces_placed_far_from_their_start(&self, decorated: &[(i32, i32)]) {
         let mut starts: Vec<(i32, i32)> = Vec::new();
         for &p in decorated {
@@ -1127,6 +1142,90 @@ impl Worker {
             if !pieces.is_empty() {
                 let _ = self.out.send(Out::PlacedPieces(q, pieces));
             }
+        }
+    }
+
+    /// Starting chunks, outside the decoration region of a chunk of `list`, of a spider corridor
+    /// that crosses that chunk and whose spawner is placed, or not yet (`placed`).
+    fn far_corridor_starts(&self, list: &[(i32, i32)], placed: bool) -> Vec<(i32, i32)> {
+        let mut out: Vec<(i32, i32)> = Vec::new();
+        for &p in list {
+            let Some(structures) = self.map.get(&p).and_then(|s| s.c.structures.as_ref()) else { continue };
+            for q in rc_worldgen::structure_nbt::referenced_start_chunks(structures) {
+                let in_region = (q.0 - p.0).abs() <= 1 && (q.1 - p.1).abs() <= 1;
+                if !in_region && !out.contains(&q) && self.dg.spider_corridor_over(q, p, placed) {
+                    out.push(q);
+                }
+            }
+        }
+        out
+    }
+
+    /// Before the decoration of `todo`: the spider corridors that cross these chunks and whose
+    /// starting chunk lies outside their region take back the spawner recorded there (proto-chunk
+    /// held here or set aside, starts read from disk, otherwise the disk), as the game's corridor
+    /// carries the flag of its starting chunk however far it is. Without it, a corridor half
+    /// decorated before the world was closed would receive a second spawner. The region's own
+    /// chunks are read back by the decoration.
+    fn read_back_far_corridors(&self, todo: &[(i32, i32)]) {
+        let mut on_disk = Vec::new();
+        for q in self.far_corridor_starts(todo, false) {
+            let slot = self.map.get(&q).or_else(|| match self.parked.get(&q) {
+                Some(Parked::Proto(s)) => Some(s),
+                _ => None,
+            });
+            match slot.and_then(|s| s.c.structures.as_ref()).or_else(|| self.saved_structures.get(&q)) {
+                Some(s) => self.dg.restore_structures(q.0, q.1, s),
+                None => on_disk.push(q),
+            }
+        }
+        if on_disk.is_empty() {
+            return;
+        }
+        for (q, root) in self.dim.load_raw("region", &on_disk) {
+            let Some(mut root) = root else { continue };
+            if crate::chunk::upgrade(&mut root, &self.dim.name).is_ok()
+                && let Some(s) = root.get("structures")
+            {
+                self.dg.restore_structures(q.0, q.1, s);
+            }
+        }
+    }
+
+    /// After the decoration of `decorated`: the spawner placed in a spider corridor is recorded in
+    /// its starting chunk when that one lies outside the region and is not full yet, for the
+    /// corridor's next chunks to find it once the world is opened again. The proto-chunk takes it
+    /// (read back from disk if it was evicted: the file then never depends on the evictions); a
+    /// chunk nothing was generated in yet is written with its structure starts alone, as the game
+    /// saves the chunks it only brought to that status.
+    fn record_far_corridors(&mut self, decorated: &[(i32, i32)]) {
+        for q in self.far_corridor_starts(decorated, true) {
+            // Full: `send_pieces_placed_far_from_their_start`.
+            if self.is_full(q) {
+                continue;
+            }
+            self.load(&[q]);
+            if let Some(s) = self.map.get_mut(&q) {
+                s.dirty |= s.stage < Stage::Full && self.dg.refresh_placement_state(&mut s.c);
+                continue;
+            }
+            if self.too_old.contains(&q) {
+                continue;
+            }
+            if let Some(s) = self.saved_structures.get_mut(&q) {
+                if !self.dg.refresh_structures(q.0, q.1, s) {
+                    continue;
+                }
+            } else {
+                // Something is on disk that is not ours to write over (empty status, unreadable).
+                if self.dim.load_raw("region", &[q]).iter().any(|(_, root)| root.is_some()) {
+                    continue;
+                }
+                self.saved_structures.insert(q, self.dg.structures_nbt(q.0, q.1));
+            }
+            let structures = self.saved_structures[&q].clone();
+            let root = crate::generation_nbt::structure_starts_proto(q, self.height.min_section(), 0, structures);
+            let _ = self.out.send(Out::Proto(q, nbtio::encode_root(&root)));
         }
     }
 
@@ -1368,8 +1467,9 @@ impl Worker {
                 }
                 // Full chunk returned here then saved: always ours (relit with its neighbours).
                 let disk_full = stage == Stage::Full && !self.made.contains(p);
-                // A converted proto-chunk is written back converted (a full one is the server's).
-                let dirty = retro || converted;
+                // A converted proto-chunk is written back converted (a full one is the server's:
+                // never written from here, it stays evictable under the cap).
+                let dirty = stage != Stage::Full && (retro || converted);
                 self.map.insert(p, Slot { c: Box::new(c), stage, disk_full, dirty, bes, sent: 0, terrain_references: None });
                 self.changed_since_eviction.push(p);
                 // The disk holds the server's last save, not the changes made since.
@@ -1579,8 +1679,9 @@ fn placeholder() -> Box<DecoChunk> {
 }
 
 /// Generation without a thread (verification, tools): makes `targets` full in a single batch, in the
-/// world `world` (settings read from its `world_gen_settings.dat`); returns the full chunks and
-/// the proto-chunks (uncompressed NBT) that would be written.
+/// world `world` (settings read from its `world_gen_settings.dat`, height of the dimension's type
+/// among the game's, without data packs); returns the full chunks and the proto-chunks
+/// (uncompressed NBT) that would be written.
 #[allow(clippy::type_complexity)]
 pub fn generate_now(
     data: Arc<VersionData>,
@@ -1590,9 +1691,9 @@ pub fn generate_now(
     targets: &[(i32, i32)],
     order: DecorOrder,
 ) -> Result<(Vec<Chunk>, Vec<((i32, i32), Vec<u8>)>), String> {
-    let (spec, seed) = read_spec(world, dimension).ok_or("world_gen_settings.dat unreadable")?;
+    let (spec, seed, ty) = read_dimension(world, dimension).ok_or("world_gen_settings.dat unreadable")?;
+    let height = crate::dimension_height(&data, &ty);
     let (tx, rx) = crossbeam_channel::unbounded();
-    let height = crate::dimension_height(&data, dimension);
     let setup =
         Setup { data, world: world.to_owned(), dimension: dimension.to_owned(), height, biome_registry, spec, seed };
     let mut w = Worker::new(setup, tx)?;
@@ -1641,6 +1742,7 @@ pub(crate) fn start_before_registries(
     data: &Arc<VersionData>,
     world: &Path,
     dimension: &str,
+    height: Height,
 ) -> Option<(Gen, Sender<Vec<String>>)> {
     let (spec, seed) = read_spec(world, dimension)?;
     let (biomes, late_biomes) = crossbeam_channel::bounded(1);
@@ -1648,7 +1750,7 @@ pub(crate) fn start_before_registries(
         data: data.clone(),
         world: world.to_owned(),
         dimension: dimension.to_owned(),
-        height: crate::dimension_height(data, dimension),
+        height,
         biome_registry: Vec::new(),
         spec,
         seed,
@@ -1656,11 +1758,13 @@ pub(crate) fn start_before_registries(
     Some((Gen::start_with(setup, Some(late_biomes))?, biomes))
 }
 
-/// Generation thread of the open dimension, if the world describes its generator.
+/// Generation thread of the open dimension, if the world describes its generator. `height`: the
+/// world's own (its chunks go into it as they are), [`crate::dims::GenSettings::height`].
 pub(crate) fn start_for(
     data: &Arc<VersionData>,
     world: &Path,
     dimension: &str,
+    height: Height,
     regs: &crate::registries::Registries,
 ) -> Option<Gen> {
     let (spec, seed) = read_spec(world, dimension)?;
@@ -1668,7 +1772,7 @@ pub(crate) fn start_for(
         data: data.clone(),
         world: world.to_owned(),
         dimension: dimension.to_owned(),
-        height: crate::dimension_height(data, dimension),
+        height,
         biome_registry: regs.entries("minecraft:worldgen/biome").to_vec(),
         spec,
         seed,
@@ -1944,12 +2048,20 @@ fn read_for_generation(conv: &Conv<'_>, dimension: &str, pos: (i32, i32), nbt: O
 
 /// Structure starts recorded for a "structure_starts" proto-chunk (neither terrain nor converted
 /// old chunk): the game rereads it and continues it without recomputing them, references included.
+/// A proto saved at `structure_starts` itself has not run its reference step yet: its (empty)
+/// `References` are left out, for the generator to compute them as the game does.
 fn saved_starts_proto(root: &Nbt) -> Option<Nbt> {
     let rank = crate::generation_nbt::status_rank(root.get("Status")?.as_str()?)?;
     if !(1..RANK_TERRAIN).contains(&rank) || root.get("below_zero_retrogen").is_some() {
         return None;
     }
-    root.get("structures").filter(|s| s.get("starts").is_some()).cloned()
+    let mut s = root.get("structures").filter(|s| s.get("starts").is_some()).cloned()?;
+    if rank == 1
+        && let Nbt::Compound(fields) = &mut s
+    {
+        fields.retain(|(k, _)| k != "References");
+    }
+    Some(s)
 }
 
 #[cfg(test)]
@@ -1967,6 +2079,10 @@ mod server_changes_tests;
 #[cfg(test)]
 #[path = "generation_far_pieces_tests.rs"]
 mod far_pieces_tests; // a stronghold corridor placed after its starting chunk left as a full chunk
+
+#[cfg(test)]
+#[path = "generation_far_corridors_tests.rs"]
+mod far_corridors_tests; // a spider corridor crossed by a restart, far from its starting chunk
 
 #[cfg(test)]
 mod saved_starts_tests {
@@ -1994,6 +2110,23 @@ mod saved_starts_tests {
         assert!(saved_starts_proto(&proto("minecraft:empty", false)).is_none());
         assert!(saved_starts_proto(&proto("minecraft:structure_starts", true)).is_none());
         assert!(saved_starts_proto(&proto("minecraft:terrain", false)).is_none());
+    }
+
+    /// A proto saved at `structure_starts` hands over its starts without its (not yet computed)
+    /// references; one saved after its reference step keeps them.
+    #[test]
+    fn references_left_out_before_their_step() {
+        let with_refs = |status: &str| {
+            let Nbt::Compound(mut f) = proto(status, false) else { unreachable!() };
+            if let Some((_, Nbt::Compound(s))) = f.iter_mut().find(|(k, _)| k == "structures") {
+                s.push(("References".into(), Nbt::Compound(Vec::new())));
+            }
+            Nbt::Compound(f)
+        };
+        let starts = saved_starts_proto(&with_refs("minecraft:structure_starts")).unwrap();
+        assert!(starts.get("References").is_none() && starts.get("starts").is_some());
+        let refs = saved_starts_proto(&with_refs("minecraft:structure_references")).unwrap();
+        assert!(refs.get("References").is_some());
     }
 }
 
