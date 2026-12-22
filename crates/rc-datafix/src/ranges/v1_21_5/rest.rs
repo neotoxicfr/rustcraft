@@ -40,11 +40,19 @@ fn rename_cloud_particle(cloud: &mut Nbt, _: &Step<'_>) {
 /// 4424: the locator bar icon of a player or an entity gets the default style, and then, the game's
 /// oddity, takes the place of its holder: only the fields the map lists for the holder (of `kind`)
 /// and that did read are left beside those of the icon. An icon that is no compound is all that is
-/// left; an entity can then no longer be written, and the file stays as it was.
+/// left; an entity can then no longer be written, and the file stays as it was. The fields of the
+/// icon were never read: those the map lists for the holder stay as they are.
 fn icon_replaces_its_holder(holder: &mut Nbt, kind: Kind) {
     let Some(mut icon) = remove(holder, "locator_bar_icon") else { return };
     set(&mut icon, "style", text("minecraft:default"));
     let id = text_or(holder, "id", "").to_owned();
+    if let Nbt::Compound(fields) = &icon {
+        let names = fields.iter().map(|(name, _)| name);
+        let listed: Vec<String> = names.filter(|name| lists(Node::Of(kind), &id, name)).cloned().collect();
+        for name in &listed {
+            set_aside(&mut icon, name);
+        }
+    }
     let Nbt::Compound(fields) = std::mem::replace(holder, icon) else { return };
     for (name, value) in fields {
         if lists(Node::Of(kind), &id, &name) {
