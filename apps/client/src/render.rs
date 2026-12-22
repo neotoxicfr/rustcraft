@@ -602,7 +602,9 @@ pub struct Renderer {
     timer: Option<crate::gpu_time::GpuTimer>,
     pub adapter_name: String,
     pub wireframe: bool,
-    capture: Option<std::path::PathBuf>,
+    /// Capture asked for the next frame, then the screenshots the GPU has not finished copying.
+    capture: Option<capture::CaptureTo>,
+    screenshots: capture::ScreenshotsInFlight,
     /// World icon asked for the next frame (`world_icon.rs`), then its copy waiting for the GPU.
     world_icon_request: Option<std::path::PathBuf>,
     world_icon: Option<capture::PendingWorldIcon>,
@@ -974,6 +976,7 @@ impl Renderer {
             adapter_name: format!("{} ({:?})", info.name, info.backend),
             wireframe,
             capture: None,
+            screenshots: Default::default(),
             world_icon_request: None,
             world_icon: None,
             can_capture,

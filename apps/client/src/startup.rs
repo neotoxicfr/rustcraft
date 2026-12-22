@@ -404,6 +404,7 @@ pub(crate) fn run() {
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut app).expect("run");
     app.close_solo();
+    app.finish_screenshots();
     rc_assets::cache::wait_writer();
 }
 

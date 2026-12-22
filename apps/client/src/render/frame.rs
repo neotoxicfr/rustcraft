@@ -31,6 +31,7 @@ impl Renderer {
             t.collect();
         }
         self.collect_world_icon();
+        self.screenshots.collect(&self.device);
         let frame = match self.surface.image_for_this_frame() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => {
                 if std::mem::take(&mut self.warned_surface) {
@@ -513,8 +514,8 @@ impl Renderer {
             // Watched as a GPU wait: the poll also frees the finished work's resources, a spike suspect.
             let _ = crate::present_watch::during(Stage::GpuWait, || self.device.poll(wgpu::PollType::Poll));
         }
-        if let Some(pending) = readback {
-            self.capture_readback(pending);
+        if let Some((to, copy)) = readback {
+            self.deliver_capture(to, copy);
         }
         self.window.pre_present_notify();
         let acquire_next = rc_data::opt_switch!("RUSTCRAFT_OPT_ACQUIRE_BEFORE_INPUT");
