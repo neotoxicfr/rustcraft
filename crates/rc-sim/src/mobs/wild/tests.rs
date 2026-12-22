@@ -39,14 +39,20 @@ fn info_sheets() {
 
 #[test]
 fn panda_genes() {
-    // Draw out of 16: 0 lazy, 1 worried, 2 playful, 3 and 5..8 weak, 4 aggressive, 9..10 brown.
-    let mut seen = [0; 7];
-    let mut r = JRand::new(1);
-    for _ in 0..16_000 {
-        seen[usize::from(panda::random_gene(&mut r))] += 1;
+    // Gene of each of the sixteen draws, read by a second generator in step with the first.
+    use panda::{AGGRESSIVE, BROWN, LAZY, NORMAL, PLAYFUL, WEAK, WORRIED};
+    let genes = [
+        LAZY, WORRIED, PLAYFUL, WEAK, AGGRESSIVE, WEAK, WEAK, WEAK, WEAK, BROWN, BROWN, NORMAL, NORMAL, NORMAL, NORMAL,
+        NORMAL,
+    ];
+    let mut seen = [false; 16];
+    let (mut r, mut draws) = (JRand::new(1), JRand::new(1));
+    for _ in 0..1_000 {
+        let n = draws.next_int_bound(16) as usize;
+        assert_eq!(panda::random_gene(&mut r), genes[n], "draw {n}");
+        seen[n] = true;
     }
-    assert!(seen.iter().all(|&n| n > 0));
-    assert!(seen[usize::from(panda::WEAK)] > seen[usize::from(panda::NORMAL)]);
+    assert_eq!(seen, [true; 16]);
     // Recessives expressed only when double.
     assert_eq!(panda::variant(panda::BROWN, panda::NORMAL), panda::NORMAL);
     assert_eq!(panda::variant(panda::BROWN, panda::BROWN), panda::BROWN);
