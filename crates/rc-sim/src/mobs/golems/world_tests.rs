@@ -415,7 +415,8 @@ fn a_snow_golem_melts_in_a_dimension_of_the_nether_type() {
 }
 
 /// The village wander heads for the villager drawn by one draw of the world random among those
-/// who want a golem, in the list's order; nobody wanting one, nothing is drawn.
+/// who want a golem, in the list's order; nobody wanting one, nothing is drawn. No search
+/// allocates (fails on the code before: a list of positions each time, for the same cells).
 #[test]
 fn iron_golem_wanders_toward_the_villager_drawn() {
     let (mut p, dir) = crate::tests_g3f13::open("f06-drawn-villager");
@@ -435,11 +436,17 @@ fn iron_golem_wanders_toward_the_villager_drawn() {
         let mem = &mut npc.brain.as_mut().expect("brain").mem;
         (mem.last_slept, mem.golem) = (Some(now), golem_seen);
     }
-    let mut ends = [0; 2];
+    let allocations = crate::test_alloc::allocations;
+    // The tests' own check of the per-species index collects lists: off while counting.
+    crate::mobs::index::set_verify(false);
+    p.s.golem_towards_villager(&mut golem); // caches filled
+    let (mut ends, mut allocated) = ([0; 2], 0);
     for _ in 0..32 {
         let mut expected = p.s.mobs.rng;
         let drawn = expected.next_int_bound(2) as usize;
+        let before = allocations();
         let to = p.s.golem_towards_villager(&mut golem);
+        allocated += allocations() - before;
         assert_eq!(p.s.mobs.rng.next_long(), expected.next_long(), "one draw of the world random");
         // Within a quarter turn of the villager, so in the golem's own column at worst; none when
         // the golem's ten tries all miss the ground.
@@ -448,6 +455,8 @@ fn iron_golem_wanders_toward_the_villager_drawn() {
         ends[drawn] += i32::from(toward > 0.0);
     }
     assert!(ends.iter().all(|n| *n > 0), "both villagers headed for: {ends:?}");
+    crate::mobs::index::set_verify(true);
+    assert_eq!(allocated, 0, "32 searches allocate");
     crate::tests_g3f13::finish(p, dir);
 }
 
