@@ -426,8 +426,9 @@ fn bench_state_transforms() {
 }
 
 /// Fingerprint of the tables rot[1..3] then mirror[0..1] (26.3; changed by G6-F14: mirror of the
-/// 16-step rotation).
-const STORED_TRANSFORMS: u64 = 0xfa6c_ab13_8e6f_e4cb;
+/// 16-step rotation; then by ECART-M25: chest halves and anvils under a mirror, sides of fire and of
+/// chorus plants, the old value coming back with these states put back).
+const STORED_TRANSFORMS: u64 = 0x42ad_f2ea_5f5e_696b;
 
 /// Mirror of a 16-step rotation (standing signs, banners, heads): left-right swaps north and
 /// south (rotation 1 -> 7), front-back swaps east and west (rotation 1 -> 15); the cardinal

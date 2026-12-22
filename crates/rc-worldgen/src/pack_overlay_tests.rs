@@ -9,6 +9,7 @@ use crate::chunkgen::{DimGen, GenSpec, SourceSpec, WorldData};
 use crate::decor_region::DecoChunk;
 use crate::json::{self, Json};
 use crate::structure::tests::world_data;
+use crate::template::{Mirror, Rot};
 use crate::terrain::BiomeCache;
 
 const OVERWORLD: &str = "minecraft:overworld";
@@ -130,6 +131,35 @@ fn settings_written_in_place_make_the_same_ground() {
     let (a, b) = (terrain(w, &named), terrain(w, &written));
     assert!(a.blocks == b.blocks, "another ground");
     assert!(a.biomes == b.biomes, "another biome");
+}
+
+/// Mirrored states like the game's: a chest turns round but keeps its half, an anvil keeps its
+/// facing, fire and chorus plants keep their sides (rotated too).
+#[test]
+fn a_mirror_leaves_chest_halves_anvils_and_fire() {
+    let Some(w) = world_data() else { return };
+    let through = |text: &str, m: Mirror, r: Rot| {
+        let s = w.blocks.state_from_str(text).unwrap_or_else(|| panic!("{text}"));
+        w.blocks.describe(w.templates.transforms.apply(s, m, r))
+    };
+    let full = |text: &str| w.blocks.describe(w.blocks.state_from_str(text).unwrap());
+    let (lr, fb) = (Mirror::LeftRight, Mirror::FrontBack);
+    for (from, m, r, to) in [
+        ("minecraft:chest[facing=north,type=left]", lr, Rot::None, "minecraft:chest[facing=south,type=left]"),
+        ("minecraft:chest[facing=east,type=right]", fb, Rot::None, "minecraft:chest[facing=west,type=right]"),
+        ("minecraft:chest[facing=east,type=right]", lr, Rot::None, "minecraft:chest[facing=east,type=right]"),
+        ("minecraft:anvil[facing=north]", lr, Rot::None, "minecraft:anvil[facing=north]"),
+        ("minecraft:damaged_anvil[facing=east]", fb, Rot::None, "minecraft:damaged_anvil[facing=east]"),
+        ("minecraft:anvil[facing=north]", Mirror::None, Rot::Cw90, "minecraft:anvil[facing=east]"),
+        ("minecraft:fire[north=true]", lr, Rot::None, "minecraft:fire[north=true]"),
+        ("minecraft:fire[north=true]", Mirror::None, Rot::Cw90, "minecraft:fire[north=true]"),
+        ("minecraft:chorus_plant[north=true,up=true]", lr, Rot::Cw180, "minecraft:chorus_plant[north=true,up=true]"),
+        // The rules that do exist.
+        ("minecraft:oak_fence[north=true]", lr, Rot::None, "minecraft:oak_fence[south=true]"),
+        ("minecraft:oak_door[hinge=left,facing=east]", lr, Rot::None, "minecraft:oak_door[hinge=right,facing=east]"),
+    ] {
+        assert_eq!(through(from, m, r), full(to), "{from} through {m:?} {r:?}");
+    }
 }
 
 /// A noise whose amplitudes leave the format's bounds is refused, the bounds themselves are not.

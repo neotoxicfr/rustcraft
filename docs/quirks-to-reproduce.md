@@ -93,6 +93,7 @@ version) as a row at the end of the table, with its status once verified.
 | Generation | End city: the collision of a subtree is only tested against the parent subtree's list, not the whole city (overlaps possible) | present, reproduced (`structure_endcity.rs`) | X23 (26.3 code) |
 | Generation | Monument: room graph with north and south inverted between neighbours in z | present, reproduced (`structure_monument.rs`) | X23 (26.3 code + official server) |
 | Generation | Mansion "allay group": 1 to 3 allays drawn from the world's randomness (non-deterministic) | difference: always 1 | X23 (26.3 code) |
+| Generation | Structure template mirrored: a double chest turns round but its halves keep their side (they no longer face each other), an anvil keeps its facing, the sides of fire and chorus plants neither turn nor flip | present (26.3 code: these blocks have no mirror rule, or an incomplete one) | reproduced (`template.rs`, test `a_mirror_leaves_chest_halves_anvils_and_fire`) |
 | Statistics | `picked_up` counts the whole original stack even if the inventory takes only part of it | present, reproduced (`progress/hooks.rs`) | S9 (26.3 code) |
 | Statistics | `mined` is counted only with the right tool (block that requires a tool), never in creative | present, reproduced (`drops.rs` → `s9_block_mined`) | S9 (26.3 code) |
 | Advancements | Order of a node's children (tree layout) drawn from a hashed set: varies from one launch to the next | difference accepted: sorted by identifier (stable) | S9 (26.3 code) |
