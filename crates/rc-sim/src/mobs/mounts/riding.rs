@@ -779,10 +779,13 @@ impl Server {
         if !m.mount.passengers.is_empty() {
             self.send_passengers(m);
         }
+        // The vehicle may be a mob, a minecart or a boat: told again now that its rider is known.
         if let Some(vid) = m.mount.vehicle
-            && let Some(v) = self.mob_ref(vid)
+            && let Some(ids) = self
+                .mob_ref(vid)
+                .map(|v| self.passenger_ids(v))
+                .or_else(|| self.cart_ref(vid).map(|c| self.cart_passenger_ids(c)))
         {
-            let ids = self.passenger_ids(v);
             let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: vid, passengers: ids }));
         }
         // Any mob: syncable attributes.
