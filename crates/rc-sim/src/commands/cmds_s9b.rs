@@ -788,21 +788,9 @@ impl Server {
             }
             "kill" => {
                 let e = self.arg_entity(s, &p.arg(seg, "target").unwrap_or_default(), false)?;
-                let id = match e {
-                    E::Mob(i) => {
-                        self.mobs.mob_ref_any(i).map(|m| m.death_loot.clone().unwrap_or_else(|| m.kind.loot_table()))
-                    }
-                    E::Other(_) => {
-                        let n = self.ent_nbt(e);
-                        n.get("DeathLootTable").and_then(Nbt::as_str).map(str::to_owned).or_else(|| {
-                            let ty = self.ent_type(e);
-                            Some(format!("minecraft:entities/{}", ty.trim_start_matches("minecraft:")))
-                        })
-                    }
-                    _ => None,
-                }
-                .filter(|t| self.life.pack.get("loot_table", t).is_some());
-                let Some(id) = id else {
+                // Refused only for a type without a table (minecart, dropped item…): a table
+                // missing from the pack draws nothing, like the game.
+                let Some(id) = self.kill_loot_table(e) else {
                     return Err(Fail(tr!("commands.drop.no_loot_table.entity", self.ent_display(e))));
                 };
                 let v = self.life.pack.get("loot_table", &id).unwrap_or_else(|| Arc::new(Value::Null));
@@ -1030,7 +1018,7 @@ impl Server {
             _ => (false, false, None),
         };
         let source = src.entity.map(Who::E);
-        let by_player = killed.is_some() && src.entity == Some(E::Player);
+        let by_player = killed.is_some() && matches!(src.entity, Some(E::Player | E::OtherPlayer(_)));
         let pctx = match killed {
             Some(k) => PCtx {
                 this: Some(Who::E(k)),
@@ -1055,6 +1043,16 @@ impl Server {
             ..Default::default()
         };
         loot.run(table, &ctx, rng)
+    }
+
+    /// Table `/loot … kill` draws for `e`: the one a mob's data gives it, otherwise its type's.
+    fn kill_loot_table(&self, e: E) -> Option<String> {
+        if let E::Mob(i) = e {
+            return self.mobs.mob_ref_any(i).map(|m| m.death_loot.clone().unwrap_or_else(|| m.kind.loot_table()));
+        }
+        let ty = self.ent_type(e);
+        let ty = ty.trim_start_matches("minecraft:");
+        NO_LOOT_TABLE.binary_search(&ty).is_err().then(|| format!("minecraft:entities/{ty}"))
     }
 
     /// Draw of `/loot … mine`: block, its block entity and the tool, the source entity as
@@ -1368,6 +1366,79 @@ impl Server {
         }
     }
 }
+
+/// Entity types without a loot table, sorted (the rule is the type's: no table of the pack changes
+/// it).
+const NO_LOOT_TABLE: [&str; 68] = [
+    "acacia_boat",
+    "acacia_chest_boat",
+    "area_effect_cloud",
+    "arrow",
+    "bamboo_chest_raft",
+    "bamboo_raft",
+    "birch_boat",
+    "birch_chest_boat",
+    "block_display",
+    "breeze_wind_charge",
+    "cherry_boat",
+    "cherry_chest_boat",
+    "chest_minecart",
+    "command_block_minecart",
+    "cushion",
+    "dark_oak_boat",
+    "dark_oak_chest_boat",
+    "dragon_fireball",
+    "egg",
+    "end_crystal",
+    "ender_pearl",
+    "evoker_fangs",
+    "experience_bottle",
+    "experience_orb",
+    "eye_of_ender",
+    "falling_block",
+    "fireball",
+    "firework_rocket",
+    "fishing_bobber",
+    "furnace_minecart",
+    "glow_item_frame",
+    "hopper_minecart",
+    "interaction",
+    "item",
+    "item_display",
+    "item_frame",
+    "jungle_boat",
+    "jungle_chest_boat",
+    "leash_knot",
+    "lightning_bolt",
+    "lingering_potion",
+    "llama_spit",
+    "mangrove_boat",
+    "mangrove_chest_boat",
+    "marker",
+    "minecart",
+    "oak_boat",
+    "oak_chest_boat",
+    "ominous_item_spawner",
+    "painting",
+    "pale_oak_boat",
+    "pale_oak_chest_boat",
+    "poplar_boat",
+    "poplar_chest_boat",
+    "shulker_bullet",
+    "small_fireball",
+    "snowball",
+    "spawner_minecart",
+    "spectral_arrow",
+    "splash_potion",
+    "spruce_boat",
+    "spruce_chest_boat",
+    "text_display",
+    "tnt",
+    "tnt_minecart",
+    "trident",
+    "wind_charge",
+    "wither_skull",
+];
 
 /// Player slot for an identifier: inventory 0-35, held hand (`held`) 98, other hand 99, armor
 /// 100-103 (feet to head), Ender chest 200-226, cursor 499 (also `horse.chest`), crafting
