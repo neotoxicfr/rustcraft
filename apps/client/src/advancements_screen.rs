@@ -62,8 +62,15 @@ pub enum Cursor {
     MoveV,
 }
 
-/// Tooltip of a node: title lines, description lines, width.
-type Layout = (Vec<Vec<StyledChar>>, Vec<Vec<StyledChar>>, i32);
+/// Tooltip of a node, laid out for one language and one set of fonts.
+struct Layout {
+    title: Vec<Vec<StyledChar>>,
+    desc: Vec<Vec<StyledChar>>,
+    width: i32,
+    /// "x/y" counter (characters and width) of a node with several groups of criteria. The
+    /// progress of a node only changes with a rebuild of the tab, which makes the node again.
+    counter: Option<(Vec<StyledChar>, i32)>,
+}
 
 struct TabNode {
     id: String,
@@ -83,8 +90,8 @@ struct TabNode {
     shown_when_built: bool,
     obtained_when_built: bool,
     cache: Option<Cached>,
-    /// Tooltip: title lines, description lines, width (computed on first need).
-    layout: Option<Layout>,
+    /// Tooltip (computed on first need, again after a change of language or fonts).
+    layout: Kept<Layout>,
 }
 
 impl TabNode {
@@ -230,6 +237,17 @@ enum BackgroundSlot {
     Written(String),
     /// This texture could not be read or written.
     Missing(String),
+}
+
+/// Pixels to write into a tab's slot: the texture's; when the texture is absent and the slot
+/// still holds another one (the tabs were reordered), a clear sprite, which is what a slot nothing
+/// was written in shows. Otherwise the previous texture would be drawn under the new tab.
+fn slot_pixels(held: &BackgroundSlot, texture: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    match texture {
+        Some(rgba) => Some(rgba),
+        None if matches!(held, BackgroundSlot::Written(_)) => Some(vec![0; 16 * 16 * 4]),
+        None => None,
+    }
 }
 
 impl Tab {
@@ -411,7 +429,7 @@ impl AdvancementsScreen {
                 shown_when_built: false,
                 obtained_when_built: false,
                 cache: None,
-                layout: None,
+                layout: Kept::default(),
             };
             node.shown_when_built = node.visible();
             node.obtained_when_built = node.percent() >= 1.0;
@@ -592,8 +610,11 @@ impl AdvancementsScreen {
                 BackgroundSlot::Missing(b) if self.opts.screen_caches && *b == t.background => continue,
                 _ => {}
             }
-            let written = background_pixels(assets, &t.background)
-                .is_some_and(|rgba| gui.write_sprite(q, background_sprite(i), (16, 16), &rgba));
+            let texture = background_pixels(assets, &t.background);
+            let found = texture.is_some();
+            let written = slot_pixels(&self.slots[i], texture)
+                .is_some_and(|rgba| gui.write_sprite(q, background_sprite(i), (16, 16), &rgba))
+                && found;
             let background = t.background.clone();
             self.slots[i] =
                 if written { BackgroundSlot::Written(background) } else { BackgroundSlot::Missing(background) };
@@ -922,13 +943,29 @@ fn black_outline_merged(gui: &mut Gui, l: &LinkPath) {
     }
 }
 
-/// Tooltip lines and width (§ 4.6), computed on creation.
-fn tooltip_layout(gui: &Gui, n: &TabNode) -> Layout {
-    let title = rc_text::styled_chars(&rc_text::flatten(&n.title, &gui.lang));
+/// The kept tooltip of a node: laid out on first need, and again once the language or the fonts
+/// of `gui` are not those it was laid out for (line breaks and widths follow both).
+fn kept_tooltip<'a>(
+    kept: &'a mut Kept<Layout>,
+    gui: &Gui,
+    parts: (&Component, &Component, Frame),
+    progress: Option<&Progress>,
+) -> &'a Layout {
+    kept.get(gui, true, |gui| tooltip_layout(gui, parts, progress))
+}
+
+/// Tooltip lines, width and counter (§ 4.6) of a node (title, description, frame, progress), for
+/// the language and fonts of `gui`.
+fn tooltip_layout(
+    gui: &Gui,
+    (title, description, frame): (&Component, &Component, Frame),
+    progress: Option<&Progress>,
+) -> Layout {
+    let title = rc_text::styled_chars(&rc_text::flatten(title, &gui.lang));
     let lines = rc_text::wrap(gui, &title, 163.0);
     let widest = |ls: &[Vec<StyledChar>]| ls.iter().map(|l| rc_text::width(gui, l)).max().unwrap_or(0);
     let lt = widest(&lines).max(80);
-    let groups = n.progress.as_ref().map_or(0, |p| p.requirements.len());
+    let groups = progress.map_or(0, |p| p.requirements.len());
     let lp = if groups > 1 {
         let s = tr(&gui.lang, "advancements.progress", &[groups.to_string(), groups.to_string()]);
         rc_text::width(gui, &chars(&s)) + 8
@@ -937,8 +974,8 @@ fn tooltip_layout(gui: &Gui, n: &TabNode) -> Layout {
     };
     let l = 29 + lt + lp;
     let mut colored = Component::text("");
-    colored.style.color = Some(n.frame.description_color());
-    colored.extra.push(n.description.clone());
+    colored.style.color = Some(frame.description_color());
+    colored.extra.push(description.clone());
     let desc = rc_text::styled_chars(&rc_text::flatten(&colored, &gui.lang));
     let mut best: Option<(i32, Vec<Vec<StyledChar>>)> = None;
     for delta in [0, 10, -10, 25, -25] {
@@ -955,7 +992,12 @@ fn tooltip_layout(gui: &Gui, n: &TabNode) -> Layout {
     let desc_lines = best.map(|b| b.1).unwrap_or_default();
     let desc_lines: Vec<Vec<StyledChar>> = if desc.is_empty() { Vec::new() } else { desc_lines };
     let l = l.max(widest(&desc_lines));
-    (lines, desc_lines, l + 8)
+    let counter = progress.and_then(Progress::progress_text).map(|pt| {
+        let s = chars(&tr(&gui.lang, "advancements.progress", &split2(&pt)));
+        let width = rc_text::width(gui, &s);
+        (s, width)
+    });
+    Layout { title: lines, desc: desc_lines, width: l + 8, counter }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -968,11 +1010,10 @@ fn node_tooltip(
     g: i32,
     screen_w: i32,
 ) {
-    if n.layout.is_none() {
-        n.layout = Some(tooltip_layout(gui, n));
-    }
-    let n = &*n;
-    let Some((title, desc, w)) = n.layout.as_ref() else { return };
+    // Read before `n.layout` is borrowed (the layout is kept: a new language or new fonts make it again).
+    let p = n.percent();
+    let Layout { title, desc, width: w, counter } =
+        kept_tooltip(&mut n.layout, gui, (&n.title, &n.description, n.frame), n.progress.as_ref());
     let w = *w;
     let f = |v: i32| v as f32;
     let (nl, d) = (title.len() as i32, desc.len() as i32);
@@ -989,7 +1030,6 @@ fn node_tooltip(
         let y = if above { bot - (ht + hd) } else { top };
         gui.sprite("advancements/title_box", f(ax + gt), f(ay + y), f(w), f(ht + hd), 0xffff_ffff);
     }
-    let p = n.percent();
     let a = (p * w as f32).floor() as i32;
     let (bar, frame_ok): (Option<bool>, bool) = if p >= 1.0 {
         (Some(true), true)
@@ -1026,11 +1066,9 @@ fn node_tooltip(
     for (k, l) in title.iter().enumerate() {
         gui.text(q, l, f(ax + tx), f(ay + top + 9 + 9 * k as i32), 0xffff_ffff, true, 0);
     }
-    if let Some(pt) = n.progress.as_ref().and_then(Progress::progress_text) {
-        let s = chars(&tr(&gui.lang, "advancements.progress", &split2(&pt)));
-        let lp = rc_text::width(gui, &s);
+    if let Some((s, lp)) = counter {
         let px = if left { sx + n.x - lp } else { sx + n.x + w - lp - 5 };
-        gui.text(q, &s, f(ax + px), f(ay + top + 9), 0xffff_ffff, true, 0);
+        gui.text(q, s, f(ax + px), f(ay + top + 9), 0xffff_ffff, true, 0);
     }
     let dy0 = if above { top - 9 * d + 1 } else { bot };
     for (k, l) in desc.iter().enumerate() {
@@ -1111,5 +1149,55 @@ mod tests {
         }
         assert_eq!(background_sprite(0), "dyn/adv_bg/0");
         assert_eq!(background_sprite(MAX_TABS - 1), format!("dyn/adv_bg/{}", MAX_TABS - 1));
+    }
+
+    /// A node with two groups of criteria, one obtained.
+    fn two_groups() -> Progress {
+        Progress {
+            requirements: vec![vec!["a".into()], vec!["b".into()]],
+            criteria: [("a".to_owned(), Some(1)), ("b".to_owned(), None)].into_iter().collect(),
+        }
+    }
+
+    fn text_of(chars: &[StyledChar]) -> String {
+        chars.iter().map(|c| c.c).collect()
+    }
+
+    /// The kept tooltip (lines, width, "x/y" counter) is laid out once, then again after a change of
+    /// language or of fonts: it used to stay laid out for the old ones until the next rebuild of the
+    /// tab. Without an installed game or a GPU: skipped.
+    #[test]
+    fn kept_tooltip_follows_language_and_fonts() {
+        use crate::gui::tests_opt;
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let lang = |json: &str| std::sync::Arc::new(rc_text::Lang::load(json.as_bytes(), None, None));
+        gui.lang = lang(r#"{"advancements.progress":"%s/%s"}"#);
+        let (title, desc, progress) = (Component::text("Title"), Component::text("Description"), two_groups());
+        let mut kept: Kept<Layout> = Kept::default();
+        let counter = |gui: &Gui, kept: &mut Kept<Layout>| {
+            let l = kept_tooltip(kept, gui, (&title, &desc, Frame::Task), Some(&progress));
+            (l.counter.as_ref().map(|(s, w)| (text_of(s), *w)), l as *const Layout)
+        };
+        let (first, at) = counter(&gui, &mut kept);
+        assert_eq!(first.as_ref().map(|c| c.0.as_str()), Some("1/2"));
+        assert_eq!(counter(&gui, &mut kept).1, at, "same language and fonts: the layout is kept");
+        gui.lang = lang(r#"{"advancements.progress":"%s of %s"}"#);
+        let (second, _) = counter(&gui, &mut kept);
+        assert_eq!(second.as_ref().map(|c| c.0.as_str()), Some("1 of 2"), "language changed");
+        assert!(second.unwrap().1 > first.unwrap().1, "the width follows the new text");
+    }
+
+    /// A slot that still holds another tab's texture is cleared when the new one is absent;
+    /// one nothing was written in, or already cleared, is left alone.
+    #[test]
+    fn missing_background_clears_a_written_slot() {
+        let blank = vec![0u8; 16 * 16 * 4];
+        let texture = vec![7u8; 16 * 16 * 4];
+        let written = BackgroundSlot::Written("minecraft:a".into());
+        assert_eq!(slot_pixels(&written, None), Some(blank));
+        assert_eq!(slot_pixels(&written, Some(texture.clone())), Some(texture));
+        assert_eq!(slot_pixels(&BackgroundSlot::Empty, None), None);
+        assert_eq!(slot_pixels(&BackgroundSlot::Missing("minecraft:b".into()), None), None);
     }
 }

@@ -25,6 +25,24 @@ pub(crate) enum ChangeOrigin {
     Prediction,
 }
 
+thread_local! {
+    /// The cells really changed by a block packet ([`changed_cells`]), kept from one packet to the
+    /// next: a burst of block updates (an explosion, a piston) would otherwise allocate a list for each.
+    static CHANGED_CELLS: std::cell::Cell<Vec<u16>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Replaces `out` with the cells of `changes` that really change: inside the section and with a
+/// state other than the one `held` gives for the cell. Order and repeats are those of `changes`.
+fn changed_cells(out: &mut Vec<u16>, changes: &[(u16, u32)], held: impl Fn(usize) -> u32) {
+    out.clear();
+    out.extend(
+        changes
+            .iter()
+            .filter(|&&(i, state)| usize::from(i) < rc_world::SECTION_BLOCKS && held(usize::from(i)) != state)
+            .map(|&(i, _)| i),
+    );
+}
+
 impl ChangeOrigin {
     pub(crate) const ALL: [ChangeOrigin; 5] = [
         ChangeOrigin::ServerLightReceived,
@@ -146,11 +164,8 @@ impl App {
             }
         }
         // Cells whose state really changes: only their sections and neighbours are remeshed.
-        let changed: Vec<u16> = changes
-            .iter()
-            .filter(|&&(i, s)| usize::from(i) < rc_world::SECTION_BLOCKS && sec.blocks.get(usize::from(i)) != s)
-            .map(|&(i, _)| i)
-            .collect();
+        let mut changed = CHANGED_CELLS.take();
+        changed_cells(&mut changed, changes, |i| sec.blocks.get(i));
         let was_empty = sec.is_empty();
         sec.set_blocks(changes, bits, |s| air(s, &tables));
         // A column waiting for its mesh is walked by the emptiness of its sections.
@@ -166,7 +181,8 @@ impl App {
             let state = col.sections[sy as usize].blocks.get(i);
             col.update_heightmaps(i & 15, sy as usize * 16 + (i >> 8), (i >> 4) & 15, state, &self.world.hm_rules, height);
         }
-        self.world.touch_blocks(cx, sy, cz, changed.into_iter());
+        self.world.touch_blocks(cx, sy, cz, changed.iter().copied());
+        CHANGED_CELLS.set(changed);
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let b = weather::Blocking { data: &self.data, phys: &self.phys };
         self.weather.on_blocks(&view, [cx * 16, sy * 16 + self.world.min_y, cz * 16], changes, &b);
@@ -204,6 +220,7 @@ impl App {
             return;
         }
         let (renderer, video) = (self.renderer.as_ref(), &self.video);
+        let spare = std::mem::take(&mut self.mesh_candidates.launches);
         // Only the columns the view can launch are tested against it.
         let listed = renderer.filter(|_| visible_only && pick_reached_marks_only()).and_then(|r| {
             candidates_of_frame(&mut self.mesh_candidates, &self.world, r, video, (ex, ez), sync_mode)
@@ -223,7 +240,8 @@ impl App {
         };
         // A column already in progress waits for its result (base of the next remesh), unless it
         // must be redone whole.
-        let picked = pick_columns(
+        let picked = pick_columns_into(
+            spare,
             &mut self.world.dirty,
             among,
             free,
@@ -236,7 +254,8 @@ impl App {
         }
         self.all_held = signature.filter(|_| picked.launches.is_empty() && !self.world.dirty.is_empty());
         let release_early = release_job_early();
-        for ((x, z), mask) in picked.launches {
+        let mut launches = picked.launches;
+        for ((x, z), mask) in launches.drain(..) {
             let Some(center) = self.world.grid.get_arc(x, z) else { continue };
             let version = self.world.versions.get(&(x, z)).copied().unwrap_or(0);
             let mut job = MeshJob::gather(center, version, |x, z| self.world.grid.get_arc(x, z));
@@ -290,6 +309,7 @@ impl App {
             }
             rayon::spawn(run);
         }
+        self.mesh_candidates.launches = launches;
     }
 
     /// Perf log: partial remesh of a column the last visibility walk reached or not (the game
@@ -422,6 +442,9 @@ pub(crate) struct MeshCandidates {
     /// Key of the previous pick (the list is made on the second pick in a row with one key).
     seen: Option<CandidateKey>,
     pub columns: Vec<(i32, i32)>,
+    /// Room of the list of launches ([`pick_columns_into`]), given back after each pick: the list
+    /// holds every startable column before it is cut to the free task slots.
+    launches: Vec<Launch>,
 }
 
 impl MeshCandidates {
@@ -487,7 +510,7 @@ pub(crate) fn sections_to_launch(
     }
 }
 
-/// The frame runs [`pick_columns`]: something to launch (`free` task slots, `dirty` columns), or the
+/// The frame runs [`pick_columns_into`]: something to launch (`free` task slots, `dirty` columns), or the
 /// perf log on (`counting_held`), whose held-columns gauge must stay current even with a full queue
 /// or nothing dirty (the pick then launches nothing and leaves the marks as they are).
 fn pick_this_frame(free: usize, dirty: usize, counting_held: bool) -> bool {
@@ -506,7 +529,7 @@ pub(crate) struct Among<'a> {
     pub dirty_in_progress: usize,
 }
 
-/// What [`pick_columns`] gives: the launches, and for the perf log the columns held (startable and
+/// What [`pick_columns_into`] gives: the launches, and for the perf log the columns held (startable and
 /// not launched) and those launched in part.
 pub(crate) struct Picked {
     pub launches: Vec<Launch>,
@@ -514,10 +537,8 @@ pub(crate) struct Picked {
     pub partly_launched: usize,
 }
 
-/// Columns to mesh this frame with the sections of each: at most `free`, the closest to the eye
-/// column first. `launchable` tells what a startable column launches (`None`: held); what is
-/// launched leaves `dirty`, the sections held stay marked. `among`: the only dirty columns that
-/// can launch, the others held without a test; `None`: every dirty column.
+/// [`pick_columns_into`] with a new list of launches.
+#[cfg(test)]
 pub(crate) fn pick_columns(
     dirty: &mut HashMap<(i32, i32), Sections>,
     among: Option<Among<'_>>,
@@ -526,7 +547,26 @@ pub(crate) fn pick_columns(
     may_start: impl Fn((i32, i32), Sections) -> bool,
     launchable: impl Fn((i32, i32), Sections) -> Option<Sections>,
 ) -> Picked {
-    let (mut ready, mut held, mut in_progress) = (Vec::new(), 0, 0);
+    pick_columns_into(Vec::new(), dirty, among, free, eye, may_start, launchable)
+}
+
+/// Columns to mesh this frame with the sections of each: at most `free`, the closest to the eye
+/// column first. `launchable` tells what a startable column launches (`None`: held); what is
+/// launched leaves `dirty`, the sections held stay marked. `among`: the only dirty columns that
+/// can launch, the others held without a test; `None`: every dirty column. The list of launches
+/// is made in `ready` (emptied first), whose room the caller keeps from one frame to the next
+/// instead of growing a new list each time.
+pub(crate) fn pick_columns_into(
+    mut ready: Vec<Launch>,
+    dirty: &mut HashMap<(i32, i32), Sections>,
+    among: Option<Among<'_>>,
+    free: usize,
+    eye: (i32, i32),
+    may_start: impl Fn((i32, i32), Sections) -> bool,
+    launchable: impl Fn((i32, i32), Sections) -> Option<Sections>,
+) -> Picked {
+    ready.clear();
+    let (mut held, mut in_progress) = (0, 0);
     let mut classify = |key: (i32, i32), marks: Sections| {
         if !may_start(key, marks) {
             in_progress += 1;
@@ -634,6 +674,46 @@ mod filter_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cells a block packet really changes: out of the section or equal to what is held are
+    /// left out; order and repeats are kept; the list is replaced, not appended to.
+    #[test]
+    fn changed_cells_keep_the_real_changes_in_order() {
+        let held = |i: usize| if i == 5 { 7 } else { 0 };
+        let mut out = vec![99, 98];
+        let big = u16::try_from(rc_world::SECTION_BLOCKS).expect("fits");
+        changed_cells(&mut out, &[(3, 0), (5, 7), (5, 8), (4, 1), (big, 1), (3, 2), (3, 2)], held);
+        assert_eq!(out, [5, 4, 3, 3]);
+        changed_cells(&mut out, &[], held);
+        assert!(out.is_empty());
+    }
+
+    /// The pick given a list to fill gives what it gave with a new one, whatever the list held
+    /// before, and hands back a list with at least the room it had.
+    #[test]
+    fn pick_columns_into_reuses_the_list() {
+        let dirty: HashMap<(i32, i32), Sections> = (0..6)
+            .map(|x| {
+                let mut marks = Sections::default();
+                marks.insert(x);
+                ((x, 0), marks)
+            })
+            .collect();
+        let pick = |ready: Vec<Launch>| {
+            let mut d = dirty.clone();
+            let picked = pick_columns_into(ready, &mut d, None, 2, (0, 0), |_, _| true, |_, m| Some(m));
+            (picked, d)
+        };
+        let (fresh, fresh_left) = pick(Vec::new());
+        let mut stale = Vec::with_capacity(64);
+        stale.push(((9, 9), Sections::default()));
+        let (reused, reused_left) = pick(stale);
+        assert_eq!(reused.launches, fresh.launches);
+        assert_eq!(reused.launches.len(), 2);
+        assert!(reused.launches.capacity() >= 64, "the room is kept");
+        assert_eq!((reused.held, reused.partly_launched), (fresh.held, fresh.partly_launched));
+        assert_eq!(reused_left, fresh_left, "the marks left are the same");
+    }
 
     /// Only a change sent right after the integrated server's light skips the local relight (the
     /// boolean of before); one name per origin; `ALL` in discriminant order (the perf log indexes
