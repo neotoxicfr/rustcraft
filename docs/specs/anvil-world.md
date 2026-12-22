@@ -408,6 +408,10 @@ absent ⇒ free.
    If the final rename fails, restore the target from the backup copy.
 Regions: no temporary file, but copy on write of the sectors (§ 3.3).
 
+Rust singleplayer: the final rename replaces a target still there in one step, without the deletion
+of step 3 (a file without backup copy is never missing), and a temporary whose write failed is
+deleted.
+
 ### 8.3 Order of a full save (like the game)
 Players → chunks of each dimension (blocks, entities, poi) → `level.dat` → `data/`. On
 closing: same, then closing the regions (padding, § 3.3.6), then releasing the lock.
