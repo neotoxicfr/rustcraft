@@ -21,8 +21,10 @@ impl SessionLock {
             .read(true)
             .write(true)
             .open(&path)
-            .map_err(|_| refused())?;
-        // Locked by another: writing fails (Windows) or the lock is refused.
+            .map_err(|e| Error::io(&path, e))?;
+        // Locked by another: writing fails (Windows) or the lock is refused. Opening the file
+        // never fails for that (the game too reports a file that cannot be opened as an I/O
+        // error, and only a lock held by someone else as "already open").
         file.try_lock().map_err(|_| refused())?;
         file.set_len(0).map_err(|e| Error::io(&path, e))?;
         file.write_all("\u{2603}".as_bytes()).map_err(|e| Error::io(&path, e))?;
@@ -46,5 +48,25 @@ impl SessionLock {
 
     pub fn release(self) {
         let _ = self.file.unlock();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A world folder that cannot be opened reports the I/O error; only a lock held by someone
+    /// else reports "already open".
+    #[test]
+    fn open_failure_is_an_io_error_and_a_held_lock_is_refused() {
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-lock-{}", std::process::id())));
+        let missing = SessionLock::take(&dir.join("absent"));
+        assert!(matches!(missing, Err(Error::Io { .. })), "folder that does not exist");
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = SessionLock::take(&dir).expect("free world");
+        assert!(matches!(SessionLock::take(&dir), Err(Error::Refused(_))), "world already locked");
+        assert!(SessionLock::is_locked(&dir));
+        first.release();
+        SessionLock::take(&dir).expect("free again").release();
     }
 }
