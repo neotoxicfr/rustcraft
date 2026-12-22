@@ -108,7 +108,7 @@ fn boolean(r: &mut Reader<'_>) -> Option<bool> {
 }
 
 /// Set of network references: 0 → named tag, n > 0 → n − 1 ids.
-fn holder_set(r: &mut Reader<'_>) -> Option<BlockSet> {
+fn ids_or_tag(r: &mut Reader<'_>) -> Option<BlockSet> {
     let n = read_varint(r).ok()?;
     if n == 0 {
         let s = rc_proto::read_str(r, 32767).ok()?;
@@ -122,7 +122,7 @@ fn decode_tool(b: &[u8]) -> Option<Tool> {
     let n = read_varint(r).ok()?;
     let mut rules = Vec::new();
     for _ in 0..n.clamp(0, 256) {
-        let blocks = holder_set(r)?;
+        let blocks = ids_or_tag(r)?;
         let speed = if boolean(r)? { Some(f32_be(r)?) } else { None };
         let correct = if boolean(r)? { Some(boolean(r)?) } else { None };
         rules.push(ToolRule { blocks, speed, correct });
@@ -356,7 +356,7 @@ impl<'a> ItemView<'a> {
 fn one_predicate(r: &mut Reader<'_>, data: &VersionData, tags: &BlockTags, state: u32, block: u32) -> Option<bool> {
     let mut ok = true;
     if boolean(r)? {
-        let set = holder_set(r)?;
+        let set = ids_or_tag(r)?;
         ok &= tags.set_has(&set, block);
     }
     if boolean(r)? {

@@ -418,11 +418,14 @@ fn check_hit_kept(arrow: Option<&Proj>, place: &str, trace: &mut Vec<String>) {
 /// player (L14), the arrow's slot stays in its list through the move: this scene no longer reaches
 /// the write-back (its sabotage is proven on `away_mid_walk` below). The only change of the trace:
 /// the arrow's hit sound, played in the overworld after the move, no longer reaches the player gone
-/// to the Nether (the game sends it to the overworld's players only), which gives the value below.
+/// to the Nether (the game sends it to the overworld's players only): 0x8ab2_bd71_dd53_b070. Then
+/// the host is told the flat flag of the save in every dimension, like the game: the Nether of this
+/// flat save is announced flat, the only line of the trace that changes, here and in the bare walk
+/// below (0xba44_602b_a8a5_b35a before).
 #[test]
 fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0x8ab2_bd71_dd53_b070);
+    assert_paths_agree("proj-away", AWAY_PACK, away_mid_tick, &paths, &[], 0xcfc8_06c4_14f1_495d);
 }
 
 /// The write-back after a list change, reached when the move happens during an entity walk that
@@ -432,7 +435,7 @@ fn dimension_change_during_a_tick_keeps_the_parked_slot_whole() {
 fn dimension_change_during_a_bare_walk_writes_the_parked_slot_back() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
     let faults = [("slot-not-written-back", sabotaged(Sabotage::SlotNotWrittenBackAfterListChange))];
-    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xba44_602b_a8a5_b35a);
+    assert_paths_agree("proj-away-walk", AWAY_PACK, away_mid_walk, &paths, &faults, 0xa224_a03c_17e5_0905);
 }
 
 // ---------- Targets and owner in a crowd ----------

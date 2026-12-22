@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use hashbrown::{HashMap, HashSet};
 
-use rc_client::recipes::{HolderSet, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
+use rc_client::recipes::{IdsOrTag, RecipeDisplay, RecipeEntry, RecipeEvent, SlotDisplay};
 use rc_proto::varint::write_varint;
 use rc_proto_v777::item::ItemStack;
 use rc_text::{Component, StyledChar};
@@ -253,10 +253,10 @@ impl Ctx<'_> {
         ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() }
     }
 
-    fn holder_set(&self, h: &HolderSet) -> Vec<i32> {
+    fn ids_or_tag(&self, h: &IdsOrTag) -> Vec<i32> {
         match h {
-            HolderSet::Ids(v) => v.clone(),
-            HolderSet::Tag(t) => {
+            IdsOrTag::Ids(v) => v.clone(),
+            IdsOrTag::Tag(t) => {
                 let t = t.strip_prefix('#').unwrap_or(t);
                 let t = if t.contains(':') { t.to_owned() } else { format!("minecraft:{t}") };
                 self.rec.item_tags().iter().find(|(n, _)| *n == t).map(|(_, v)| v.clone()).unwrap_or_default()
@@ -353,7 +353,7 @@ impl Ctx<'_> {
             }
             SlotDisplay::Item(i) => vec![self.stack(*i)],
             SlotDisplay::Stack(s) => vec![s.clone()],
-            SlotDisplay::Tag(h) => self.holder_set(h).into_iter().map(|i| self.stack(i)).collect(),
+            SlotDisplay::Tag(h) => self.ids_or_tag(h).into_iter().map(|i| self.stack(i)).collect(),
             SlotDisplay::Dyed(dye, target) => self.dyed_demo(dye, target),
             SlotDisplay::SmithingTrim(base, _) => self.resolve(base).into_iter().take(16).collect(),
             SlotDisplay::WithRemainder(x) => self.resolve(x),
@@ -501,10 +501,10 @@ impl ItemTagPlaces {
     }
 
     /// Items of a set: the ids, or those of the tag (namespace `minecraft` when absent).
-    fn items(&self, h: &HolderSet, rec: &Received) -> Vec<i32> {
+    fn items(&self, h: &IdsOrTag, rec: &Received) -> Vec<i32> {
         match h {
-            HolderSet::Ids(v) => v.clone(),
-            HolderSet::Tag(t) => {
+            IdsOrTag::Ids(v) => v.clone(),
+            IdsOrTag::Tag(t) => {
                 let t = t.strip_prefix('#').unwrap_or(t);
                 let place = if t.contains(':') {
                     self.0.get(t).copied()
@@ -1008,7 +1008,7 @@ impl RecipeBook {
                 let sets = by_recipe.entry(id).or_insert_with(|| req.iter().map(|h| tags.items(h, ctx.rec)).collect());
                 can_assign(sets, &counts)
             } else {
-                let sets: Vec<Vec<i32>> = req.iter().map(|h| ctx.holder_set(h)).collect();
+                let sets: Vec<Vec<i32>> = req.iter().map(|h| ctx.ids_or_tag(h)).collect();
                 can_assign(&sets, &counts)
             };
             if craftable {
@@ -2295,7 +2295,7 @@ mod tests {
         let planks = |item: &str| vec![("minecraft:item".to_owned(), vec![("minecraft:planks".to_owned(), vec![id(item)])])];
         let display = RecipeDisplay::Shapeless {
             ingredients: vec![SlotDisplay::Item(id("oak_log"))],
-            result: SlotDisplay::Tag(HolderSet::Tag("minecraft:planks".into())),
+            result: SlotDisplay::Tag(IdsOrTag::Tag("minecraft:planks".into())),
             station: SlotDisplay::Empty,
         };
         let entry = RecipeEntry { id: 1, display, group: None, category: 0, requirements: None };

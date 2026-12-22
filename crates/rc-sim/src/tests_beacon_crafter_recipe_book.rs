@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use rc_client::Event;
-use rc_client::recipes::{HolderSet, RecipeDisplay, SlotDisplay};
+use rc_client::recipes::{IdsOrTag, RecipeDisplay, SlotDisplay};
 use rc_proto::nbt::Nbt;
 
 use crate::blocks::probe::Probe;
@@ -334,9 +334,9 @@ fn recipe_book_all_kinds() {
     // Dyed Shulker box: box (tag) + dye (single item, as a set).
     let e = one("minecraft:black_shulker_box");
     let RecipeDisplay::Shapeless { ingredients, .. } = &e.display else { panic!("transmutation: {e:?}") };
-    assert_eq!(ingredients[0], SlotDisplay::Tag(HolderSet::Tag("minecraft:shulker_boxes".into())));
+    assert_eq!(ingredients[0], SlotDisplay::Tag(IdsOrTag::Tag("minecraft:shulker_boxes".into())));
     let dye = s.life.items.id("minecraft:black_dye").unwrap();
-    assert_eq!(ingredients[1], SlotDisplay::Tag(HolderSet::Ids(vec![dye])));
+    assert_eq!(ingredients[1], SlotDisplay::Tag(IdsOrTag::Ids(vec![dye])));
     // Map copy: 1 to 8 empty maps, 8 entries; the result counts the materials.
     let maps = s.book_entries("minecraft:map_cloning", 0);
     assert_eq!(maps.len(), 8);
