@@ -587,3 +587,25 @@ fn a_cube_carries_its_rider_a_little_lower() {
     close(seat[1], -60.0 + f64::from(slime.height()) - 4.0 / 64.0 - 0.6, "seat on a big slime");
     finish(p, dir);
 }
+
+/// What a lid moves besides a stuck arrow: a snowball in flight and a bobber, not a shulker's
+/// bullet, which has no physics.
+#[test]
+fn a_lid_moves_a_snowball_and_a_bobber_but_no_bullet() {
+    let (mut p, dir) = open("m15-lid-projectiles");
+    cmd(&mut p, "summon minecraft:shulker 4.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    cmd(&mut p, "summon minecraft:snowball 4.3 -58.9 0.5 {NoGravity:1b}");
+    cmd(&mut p, "summon minecraft:shulker_bullet 4.7 -58.9 0.5");
+    let slot = 36 + p.s.held as usize;
+    p.s.slots[slot] =
+        Some(crate::player::Stack { id: "minecraft:fishing_rod".into(), count: 1, components: None });
+    assert!(p.s.fishing_rod_use(0), "bobber not cast");
+    p.s.proj.hooks[0].as_mut().expect("bobber").p.pos = [4.5, -58.9, 0.5];
+    let area = rc_physics::Aabb { min: [4.0, -59.0, 0.0], max: [5.0, -58.5, 1.0] };
+    with_mob(&mut p, Kind::Shulker, |p, m| p.s.shulker_shove(m, &area, [0.0, 0.25, 0.0]));
+    let y = |k: PKind| p.s.proj.list.iter().find(|a| a.kind == k).expect("projectile").pos[1];
+    close(y(PKind::Snowball), -58.65, "snowball");
+    close(y(PKind::ShulkerBullet), -58.9, "bullet");
+    close(p.s.proj.hooks[0].as_ref().expect("bobber").p.pos[1], -58.65, "bobber");
+    finish(p, dir);
+}

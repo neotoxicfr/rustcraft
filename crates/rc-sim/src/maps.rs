@@ -931,7 +931,6 @@ impl Server {
         }
     }
 
-
     fn biome_tag_members(&self, tag: &str) -> Vec<String> {
         let names = self.regs.entries("minecraft:worldgen/biome");
         let short = tag.trim_start_matches("minecraft:");

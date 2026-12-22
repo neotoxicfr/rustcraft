@@ -284,14 +284,11 @@ impl App {
     }
 
     /// The same entities moved by the lid of a shulker opening on this side, as the game does
-    /// before the server's position comes: not another shulker, not what it rides, nor its bullet
-    /// (which has no physics).
+    /// before the server's position comes: not another shulker, not what carries it in the end (what
+    /// rides is never moved here), nor its bullet (which has no physics).
     pub(crate) fn push_tracked_by_lid(&mut self, lid: &entity_motion::LidPush) {
-        let touches = |id: i32, e: &crate::entities::Entity, b: &Aabb| {
-            lid.area.intersects(b)
-                && lid.vehicle != Some(id)
-                && !matches!(e.kind.as_str(), "shulker" | "shulker_bullet")
-        };
+        let carrier = lid.vehicle.map(|v| self.root_vehicle(v));
+        let touches = |id: i32, e: &crate::entities::Entity, b: &Aabb| lid_touches(lid, carrier, id, &e.kind, b);
         self.move_tracked(touches, None, 0, |target| target.shove(lid.by));
     }
 
@@ -394,6 +391,12 @@ impl App {
     }
 }
 
+/// Whether the push of `lid`, the lid of a shulker carried in the end by `carrier`, moves entity
+/// `id` of box `b`.
+fn lid_touches(lid: &entity_motion::LidPush, carrier: Option<i32>, id: i32, kind: &str, b: &Aabb) -> bool {
+    lid.area.intersects(b) && carrier != Some(id) && !matches!(kind, "shulker" | "shulker_bullet")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,6 +443,19 @@ mod tests {
             TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time, piloted_here: false }.piston_push([0.4, 0.0, 0.0]);
         }
         assert!((pig.pos[0] - 1.55).abs() < 1e-6, "stopped by the wall: {}", pig.pos[0]);
+    }
+
+    /// A lid spares what carries its shulker, another shulker and a bullet; it moves the rest of
+    /// what it meets.
+    #[test]
+    fn a_lid_spares_its_carrier_and_bullets() {
+        let area = Aabb { min: [0.0; 3], max: [1.0; 3] };
+        let lid = entity_motion::LidPush { area, by: [0.0, 0.1, 0.0], vehicle: Some(5) };
+        let touched = |id: i32, kind: &str| lid_touches(&lid, Some(9), id, kind, &area);
+        assert!(touched(5, "pig") && touched(1, "arrow"));
+        assert!(!touched(9, "oak_boat") && !touched(1, "shulker") && !touched(1, "shulker_bullet"));
+        let aside = Aabb { min: [3.0; 3], max: [4.0; 3] };
+        assert!(!lid_touches(&lid, None, 1, "pig", &aside));
     }
 
     /// The lid of a shulker moves an entity shown here by the whole push, without a piston's cap,
