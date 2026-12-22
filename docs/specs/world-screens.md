@@ -142,6 +142,9 @@ cannot yet open itself to the network (reason in the tooltip).
 - Loading of the data packs before they are kept or a world opened: unreadable files and emptied
   registries are refused like in the game, wrong values inside a readable file and references to
   missing elements are not (the entry is left out, or logged).
+- JSON of a data pack: decoded like the game (invalid UTF-8 replaced, one byte order mark skipped); a
+  file the game reads with more than 127 nested levels, an escaped half character or a number too
+  large for a double does not stop the load, but its entry is left out.
 - A failed creation removes the folder it had begun (the game leaves it).
 - Optimization: chunks from an older version are counted "skipped" (no
   conversion); only `region` files are walked.

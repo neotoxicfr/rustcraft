@@ -236,3 +236,82 @@ fn a_reload_that_cannot_load_changes_nothing() {
     assert_eq!(names(&p), s(&["x:a", "x:b"]));
     assert_eq!(enabled(&p), s(&["vanilla", "file/p", "file/q"]));
 }
+
+/// Files the game reads although they are not plain UTF-8 JSON: a byte order mark at the start, bytes
+/// of another encoding. The world opens with them, from a folder and from an archive, and their
+/// content is there; a second mark or a broken file still stops the load.
+#[test]
+fn files_of_other_editors_are_read() {
+    use crate::newworld::{NewWorld, Preset, create_world};
+    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let dir = scratch("encodings");
+    let mut w = NewWorld::new("encodings");
+    w.seed = 1;
+    w.preset = Preset::Flat;
+    create_world(&dir, &data, &w).expect("world creation");
+    let recipe: &[u8] = br#"{"type":"minecraft:crafting_shapeless","group":"@","ingredients":["minecraft:dirt"],"result":{"id":"minecraft:diamond"}}"#;
+    let latin: Vec<u8> = recipe.iter().map(|b| if *b == b'@' { 0xe9 } else { *b }).collect();
+    let marked = |b: &[u8]| [b"\xef\xbb\xbf", b].concat();
+    let files = [
+        ("data/x/recipe/marked.json", marked(recipe)),
+        ("data/x/recipe/latin.json", latin),
+        ("data/x/tags/function/all.json", marked(br#"{"values":["x:hello"]}"#)),
+        ("data/x/function/hello.mcfunction", b"say \xe9".to_vec()),
+    ];
+    let place = |file: &str, bytes: &[u8]| {
+        let path = dir.join("datapacks/p").join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(path, bytes).expect("file");
+    };
+    folder_pack(&dir.join("datapacks/p"), "");
+    let archive = std::fs::File::create(dir.join("datapacks/z.zip")).expect("archive");
+    let mut z = zip::ZipWriter::new(archive);
+    let mut add = |name: &str, bytes: &[u8]| {
+        z.start_file(name, zip::write::SimpleFileOptions::default()).expect("entry");
+        std::io::Write::write_all(&mut z, bytes).expect("entry");
+    };
+    add("pack.mcmeta", br#"{"pack":{"description":"d"}}"#);
+    for (file, bytes) in &files {
+        place(file, bytes);
+        add(&file.replacen("data/x/", "data/z/", 1), bytes);
+    }
+    z.finish().expect("archive");
+    assert_eq!(check_world(&data, &dir, OpenRules::default()), Ok(()));
+    let p = crate::blocks::probe::Probe::open(&dir, data.clone());
+    let mut recipes: Vec<&str> =
+        p.s.life.recipes.list.iter().map(|r| r.id.as_str()).filter(|id| id.starts_with("x:") || id.starts_with("z:")).collect();
+    recipes.sort_unstable();
+    assert_eq!(recipes, ["x:latin", "x:marked", "z:latin", "z:marked"]);
+    assert!(p.s.cmd.functions.contains_key("x:hello") && p.s.cmd.functions.contains_key("z:hello"));
+    assert_eq!(p.s.cmd.function_tags.get("x:all").map(|t| t.to_vec()), Some(s(&["x:hello"])));
+    drop(p);
+    for broken in [marked(&marked(recipe)), marked(b"{")] {
+        place("data/x/recipe/marked.json", &broken);
+        assert_eq!(check_world(&data, &dir, OpenRules::default()), Err("data/x/recipe/marked.json unreadable".into()));
+    }
+}
+
+/// Nesting, numbers and escapes that the game reads and our values refuse do not stop the load.
+#[test]
+fn what_only_our_reader_refuses_does_not_stop_the_load() {
+    let deep = format!("{{\"a\":{}{}}}", "[".repeat(200), "]".repeat(200));
+    for text in [deep.as_str(), r#"{"a":"\ud83d"}"#, r#"{"a":1e999}"#] {
+        assert!(serde_json::from_str::<Value>(text).is_err(), "{text}");
+        let key = "data/x/recipe/a.json".to_owned();
+        let jar = Jar {
+            files: [(key.clone(), Arc::from(text.as_bytes()))].into(),
+            origins: [(key, StackedFrom::WorldPack)].into_iter().collect(),
+        };
+        assert_eq!(unloadable_file(&jar, false), None, "{text}");
+    }
+}
+
+/// One of the game's dimensions written with a byte order mark is judged on its content.
+#[test]
+fn a_marked_pack_dimension_is_judged_on_its_content() {
+    let root = scratch("marked-dimension");
+    folder_pack(&root.join("p"), "");
+    let end = r#"{"type":"the_end","generator":{"type":"noise","settings":"end","biome_source":{"type":"the_end"}}}"#;
+    write(&root.join("p/data/minecraft/dimension/the_end.json"), &format!("\u{feff}{end}"));
+    assert!(!unstable_data(&folder_packs(&root, &SymlinkRules::default()), &s(&["vanilla", "file/p"])));
+}

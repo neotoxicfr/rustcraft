@@ -495,11 +495,10 @@ pub(crate) fn unloadable_file(jar: &Jar, reload: bool) -> Option<&str> {
         if !(RELOADED_DIRS.contains(&dir) || !reload && read_once()) {
             return false;
         }
-        match jar.files.get(*key).map(|b| serde_json::from_slice::<Value>(b)) {
-            Some(Ok(v)) => OBJECT_DIRS.contains(&dir) && !v.is_object(),
-            Some(Err(_)) => true,
-            None => false,
-        }
+        // A file the game reads and our values refuse (`is_json`) is left out by our readers.
+        jar.files.get(*key).is_some_and(|b| {
+            !pack_format::is_json(b) || OBJECT_DIRS.contains(&dir) && !b.trim_ascii_start().starts_with(b"{")
+        })
     })
 }
 
@@ -696,6 +695,13 @@ fn above_listed(rel: &str, overlays: &[String]) -> bool {
         })
 }
 
+/// Content of a pack's file as the game decodes it, so that every reader of the stack takes the files
+/// the game takes: bytes that are not UTF-8 replaced, and a JSON file without its byte order mark.
+fn decoded(name: &str, bytes: &[u8]) -> Arc<[u8]> {
+    let text = if name.ends_with(".json") { pack_format::json_text(bytes) } else { String::from_utf8_lossy(bytes) };
+    Arc::from(text.as_bytes())
+}
+
 /// Files of a folder pack, paths relative to its root (`/` everywhere). Links as in the game: the
 /// path down to a listed folder goes through them (`above_listed`: an author's namespace linked
 /// into the pack is read), but from the listed folder on only real folders are entered and only
@@ -717,7 +723,8 @@ fn dir_files(root: &Path, overlays: &[String]) -> std::vec::IntoIter<(String, Ar
                 && (r.ends_with(".json") || r.ends_with(".mcfunction"))
                 && let Ok(b) = std::fs::read(&path)
             {
-                out.push((r, b.into()));
+                let b = decoded(&r, &b);
+                out.push((r, b));
             }
         }
     }
@@ -738,7 +745,8 @@ fn zip_files(path: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
         // grows the buffer with what really comes.
         let mut v = Vec::with_capacity(e.size().min(1 << 20) as usize);
         if e.read_to_end(&mut v).is_ok() {
-            out.push((name, v.into()));
+            let v = decoded(&name, &v);
+            out.push((name, v));
         }
     }
     out.into_iter()
@@ -1082,7 +1090,7 @@ fn pack_dimension(avail: &[Pack], enabled: &[String], key: &str) -> Option<Nbt> 
     let file = format!("data/minecraft/dimension/{}.json", key.strip_prefix("minecraft:")?);
     let folder: Vec<String> = world_packs(avail, enabled).map(|p| p.id.clone()).collect();
     match stack_file(avail, &folder, &file, |_| None)? {
-        StackFile::Bytes(b) => Some(serde_json::from_slice(&b).map_or(Nbt::Compound(Vec::new()), |v: Value| crate::recipes::json_to_nbt(&v))),
+        StackFile::Bytes(b) => Some(pack_format::meta_json(&b).map_or(Nbt::Compound(Vec::new()), |v| crate::recipes::json_to_nbt(&v))),
         StackFile::Base => None,
     }
 }

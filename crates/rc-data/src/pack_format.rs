@@ -3,6 +3,8 @@
 //! Up to the last format without a minor number (`last` below), older games read only the old
 //! fields: a pack that reaches them must still fill those in, and both must agree.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
 /// Pack format (major, minor).
@@ -52,10 +54,22 @@ pub fn compat(range: Option<Range>, game: Format) -> Compat {
     }
 }
 
-/// JSON of `pack.mcmeta` (byte order mark tolerated).
+/// Text of a JSON file of a pack as the game decodes it: bytes that are not UTF-8 are replaced, one
+/// byte order mark at the start is skipped.
+pub fn json_text(bytes: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes))
+}
+
+/// Does the game read this text of a JSON file? Only the syntax counts: deep nesting, huge numbers
+/// and escaped half characters, which our values refuse, are fine (its limit of 255 levels is not
+/// checked).
+pub fn is_json(text: &[u8]) -> bool {
+    serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok()
+}
+
+/// JSON of `pack.mcmeta`.
 pub fn meta_json(bytes: &[u8]) -> Option<Value> {
-    let text = String::from_utf8_lossy(bytes);
-    serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
+    serde_json::from_str(&json_text(bytes)).ok()
 }
 
 /// Integer; a number written with decimals loses them, like in the game.
