@@ -14,6 +14,9 @@ pub(crate) const RULES: &[Rule] = &[
     fallible_rule(703, 0, Kind::Entity, split_horse).layouts(&[Kind::Entity]),
     rule(704, 0, Kind::BlockEntity, |block_entity, _| rename_id_in(block_entity, "id", BLOCK_ENTITY_IDS))
         .layouts(&[Kind::BlockEntity]),
+    // One rule of the game: what these two files keep of a thrown potion, then the rename.
+    fallible_rule(705, 0, Kind::Structure, |file, _| let_go_of_potions(Kind::Structure, file)),
+    fallible_rule(705, 0, Kind::EntityChunk, |file, _| let_go_of_potions(Kind::EntityChunk, file)),
     fallible_rule(705, 0, Kind::Entity, rename_entity).layouts(&[Kind::Entity]),
 ];
 
@@ -144,8 +147,26 @@ fn read_player_again(player: &mut Nbt, step: &Step<'_>) -> Fixed {
 
 // ---- Identifiers with a namespace ----
 
-/// 705: the identifiers of entities. The game fails on a thrown potion whose block or item reads:
-/// its two maps list them in opposite orders, and it takes one for the other.
+/// 705, on a thrown potion: the game's two maps list its block and its item in opposite orders, and
+/// it takes one for the other from there on.
+///
+/// - A block that reads always makes it fail, on the next item rule or when it writes the file.
+/// - An item alone is only met when its holder is written out before 1451.3, which lets go of the
+///   block it is taken for. The game does so with every chunk and every player, and fails; in
+///   structures and entity chunks it goes on without the item, which stays as it was saved.
+///
+/// Stopping at a version before 1451, the game fails on those too: nothing converts up to there.
+fn let_go_of_potions(file: Kind, root: &mut Nbt) -> Fixed {
+    walk::visit(file, root, Layouts::of(Schema::of_version(704)), &mut |kind, entity| {
+        if kind == Kind::Entity && text_or(entity, "id", "") == "ThrownPotion" && entity.get("inTile").is_none() {
+            remove(entity, "Potion");
+        }
+        Ok(())
+    })
+}
+
+/// 705: the identifiers of entities. The game fails on the thrown potions that still have a block
+/// or an item here ([`let_go_of_potions`]).
 fn rename_entity(entity: &mut Nbt, _: &Step<'_>) -> Fixed {
     let read = |name: &str| entity.get(name).is_some();
     if text_or(entity, "id", "") == "ThrownPotion" && (read("inTile") || read("Potion")) {
@@ -356,7 +377,7 @@ mod tests {
         assert_eq!(entities(&mobs, 505, 705), chunk(&split));
     }
 
-    /// A thrown potion as the game saves it stops the conversion; one with neither field does not.
+    /// A thrown potion whose block or item reads stops the conversion; one with neither does not.
     #[test]
     fn a_thrown_potion_fails() {
         let chunk_of = |potion: &str| format!("{{Level: {{Entities: [{potion}]}}}}");
@@ -367,5 +388,27 @@ mod tests {
         }
         let unread = entities(r#"{id: "ThrownPotion", inTile: {}, Potion: 5}"#, 704, 705);
         assert_eq!(unread, chunk(r#"{id: "minecraft:potion", inTile: {}, Potion: 5}"#));
+    }
+
+    /// In a structure and an entity chunk, a thrown potion fails for its block only; its item, and
+    /// whatever that holds, stays as it was.
+    #[test]
+    fn a_thrown_potion_without_a_block_passes_outside_chunks() {
+        let pig = |id: &str, pig: &str| {
+            format!(
+                r#"{{id: "{pig}", Passengers: [{{id: "{id}", Potion: {{id: "stone"}}}}, {{id: "{id}", inTile: {{}}, Potion: {{}}}}]}}"#
+            )
+        };
+        let structure = |entity: &str| format!("{{entities: [{{nbt: {entity}}}]}}");
+        let entity_chunk = |entity: &str| format!("{{Entities: [{entity}]}}");
+        let files: [(Kind, &dyn Fn(&str) -> String); 2] =
+            [(Kind::Structure, &structure), (Kind::EntityChunk, &entity_chunk)];
+        for (kind, file) in files {
+            let done = converted(kind, &file(&pig("ThrownPotion", "Pig")), 704, 1452);
+            assert_eq!(done, Ok(sorted(&nbt(&file(&pig("minecraft:potion", "minecraft:pig"))))));
+            let block = file(r#"{id: "ThrownPotion", inTile: 1b, Potion: {id: "stone"}}"#);
+            let done = converted(kind, &block, 704, 1452);
+            assert_eq!(done.map_err(|failure| failure.version), Err(705));
+        }
     }
 }
