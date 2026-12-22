@@ -10132,6 +10132,52 @@ tnt-heap, fireworks, tnt-during-generation, plus two scenes to write: a particle
 flight that generates, and a view of the basalt deltas; and the micro-bench
 `bench_tick_with_busy_pool` (idle then busy pool). If the cap alone then costs too much, the next
 step is helper threads of the particles' own, the frame thread taking its share, never the pool.
+
+## FL-M0: scenes for the waits that happen once (22/12, nothing measured yet)
+
+A portal crossed, a pack screen opened, a save: one long frame or tick, invisible in a median. The
+scenes below are to be run on the quiet bench, each fix against its switch at `=0`
+(`scenes.py run --exe <exe> --scenes <names> --matrix <switch>=0`); a scene that shows nothing before
+the fix closes the question. The model must be prepared again: two more views of the Nether
+(`basalt`, and `portal`, a closed room whose portal leads into the plains).
+
+| Wait | Scenes | Read | Switch |
+|---|---|---|---|
+| particles behind the shared pool | `particles-fresh-flight`, `basalt-deltas` | frame p99.9, max | `RUSTCRAFT_OPT_PARTICLE_TICK_ON_FRAME_THREAD` |
+| portal search per entity | `portal-items` (world reopened in the Nether, 12 items) | tick max | (being written) |
+| real crossings | `nether-portal-crossing`, `end-portal-crossing` | frame max, tick max | `RUSTCRAFT_OPT_PORTAL_NO_PANORAMA` |
+| gateway without an exit | `end-gateway` (two of them) | tick max | (being written) |
+| pack screens | `pack-screen-0/-30`, `create-world-packs-0/-30` | frame max | `RUSTCRAFT_OPT_PACK_FOLDER_WATCH`, `RUSTCRAFT_OPT_PACK_INDEX_KEPT` |
+| F2 | `screenshot-f2` (8 presses) | frame max | `RUSTCRAFT_OPT_SCREENSHOT_NO_WAIT` |
+| steps of the world screens | `world-create-play`, `open-from-list` | click to world, click to in game | `RUSTCRAFT_OPT_MENU_JOBS_EACH_FRAME` |
+| block placed, then shown | `place-blocks`, `place-blocks-generating` | `c:player_changes_*`, `c:us_visible_set_age_per_frame`, `c:visible_set_late_*` | none: counters only |
+| silent account services | `title-services-down`, `join-lan-services-down` | frame max, in game | none |
+| packets of a join: deciphered, then read on the pool | `join-lan-32` | in game, packet wait for the pool | `RUSTCRAFT_OPT_CFB8_DECRYPT_ON_CALLER`; none for the reads: decides whether to move them |
+| "Optimize World" cancelled | `world-optimize-cancel` | frame max after the last click | `RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL` |
+| F3 at the first arrival | `f3-first-nether` against `first-nether-trip` | tick max | (being written) |
+| saves | `save`, `long-flight-save` | frame max after a save | none: decides whether to spread them |
+| simulation distance | `@simulation-distance` (12 everywhere, plus `plains32-sim32`, `plains8-sim8`) | tick med., p99, max | the mission's own |
+
+What a long frame or tick was made of: one more run with `--env RUSTCRAFT_PERFLOG_STAGES=1` (columns
+`worst frame:`, `worst tick:`; the client keeps the stages of a frame in a world only, so `worst
+frame:` stays empty for `create-world-packs-*`, `world-optimize-cancel` and `title-services-down`), and `--env RUSTCRAFT_SAVE_TIMINGS=1` for the phases of the longest save
+(`worst save:`); neither in the runs that are compared.
+
+Limits. A save's line carries no date: the frames counted around it start up to a second early.
+`forceload add` waits for its chunks inside the tick, like the game, so it cannot serve as
+background generation: `place-blocks-generating` stands in the forest, generated up to 16 chunks,
+at distance 32 on 2 threads (on a loaded machine: world shown at 2.7 s, 65
+of its 116 batches generated at 14 s). The
+hosted world shares the processor with the client that joins it: compare two executables, not two
+scenes. Its link is encrypted, account checked or not. The skins of 30 players need the real
+services and more seats than the integrated server has: they cannot be staged on one machine.
+The packet wait for the pool is written when the connection ends: a run that ends by its capture
+closes it first. The silent services still see the machine ask for their names: the client resolves
+them itself before it turns to the proxy; without a name server the lookups fail at once and the
+two `*-services-down` scenes measure nothing. A pass of the two crossing scenes with fewer than three
+changes of dimension is left out (relief of the model that moves the player away from the portal).
+Nothing counts the arrivals of `end-gateway`: check the last picture and the two long ticks.
+
 ## C2-M13: each face copied once at the end of the meshing, in-place writes restricted to the remeshed sections (07/11, loaded machine)
 
 Before: the faces of a live mesh were copied four times on the pool (pushed into one list per

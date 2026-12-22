@@ -309,7 +309,7 @@ impl App {
                 let _ = std::fs::write(path, out);
             }
             rc_assets::cache::wait_writer();
-            self.close_solo();
+            self.close_connection();
             std::process::exit(0);
         }
         let (ww, wh) = r.size();

@@ -494,6 +494,21 @@ impl Session {
         let names = protolog::Names::new(&data);
         Ok(Session { events, data, link: Arc::new(link::Link::new(None, ids, names, Cookies::default())) })
     }
+
+    /// Cuts the connection and waits for its network thread to end, dropping the events it still
+    /// had to publish: what it reports last (perf log) is written before the process exits. `false`
+    /// if it has not ended after `guard`, an anti-hang limit only.
+    pub fn close(&self, guard: std::time::Duration) -> bool {
+        self.link.disconnect();
+        let limit = std::time::Instant::now() + guard;
+        loop {
+            match self.events.recv_deadline(limit) {
+                Ok(_) => {}
+                // Its end of the channel is gone, and so is the thread.
+                Err(e) => return e == crossbeam_channel::RecvTimeoutError::Disconnected,
+            }
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -536,3 +551,5 @@ mod tests {
 
 #[cfg(test)]
 mod event_layout_tests;
+#[cfg(test)]
+mod session_close_tests;
