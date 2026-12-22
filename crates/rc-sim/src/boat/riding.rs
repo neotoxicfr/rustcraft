@@ -116,7 +116,7 @@ impl Server {
 
     /// The installed player pilots boat `c`: it is its first passenger (the second player of a
     /// shared boat neither paddles nor moves it).
-    pub(crate) fn installed_player_pilots(&self, c: &Cart) -> bool {
+    fn installed_player_pilots(&self, c: &Cart) -> bool {
         player_pilots(c) && c.passengers.first() == Some(&self.player_passenger())
     }
 

@@ -287,7 +287,10 @@ fn crowd_on_course(n: usize, ticks: i32) -> (String, usize) {
 /// Measured at the merges of integration v13: L18-P2-28 then L18-P2-10 "829e8270…6bc2" 25,167, then
 /// L18-P2-15 (world generation only) and L18-P2-29 the value below, unchanged by the later merges
 /// of the wave (L18-P2-04, v12).
-const CROWD_ON_COURSE: (&str, usize) = ("0bed8939bc800f5423bd0b3d96b2e15dbf23d4a6e1f023c950672c439b1c5fd4", 24769);
+/// Replaced on purpose by ECART-M01: a mob with its feet in the course's powder snow is slowed (0.9,
+/// 1.5, 0.9) and forgets its fall, like the game's ("0bed8939…5fd4", 24,769 before; with that
+/// slowing alone taken out it comes back, checked).
+const CROWD_ON_COURSE: (&str, usize) = ("8cbf84f5acdb4ab57243c07ea3c58e5184382e881f641d1a7c240868cb3150f1", 24997);
 
 /// 1,000 mobs, 400 ticks on the course: same bodies and sounds as the stored fingerprint, in a
 /// fresh thread (the per-thread test seed restarts there).
