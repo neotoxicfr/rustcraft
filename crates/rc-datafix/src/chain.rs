@@ -88,7 +88,6 @@ impl Rule {
 
     /// The game applies this rule in one pass with the one before it in the chain: both to a value,
     /// then both to its holder. What the first one uncovers, the second one does not visit.
-    #[allow(dead_code, reason = "for 4291 and 4292, still being written")]
     pub(crate) const fn same_pass(mut self) -> Rule {
         self.same_pass = true;
         self

@@ -74,9 +74,10 @@
 //!
 //!   The conversion fails, like the game's, when the value holds an identifier that has left the
 //!   map (a bed block entity after 4885), or does not read any more. `step.before().read_again`
-//!   reads with the map before the step (1451.5 and 4885); [`Step::reads`] tells whether a value
-//!   reads whole, for the rules that demand it. Reading again where the game does not is a mistake
-//!   too: it uncovers what the game leaves.
+//!   reads with the map before the whole step. For most rules `step.read_again` is enough: a kind that
+//!   a later rule of the step changes (the block entities at 4885) is still in its old map there.
+//!   [`Step::reads`] tells whether a value reads whole, for the rules that demand it. Reading again
+//!   where the game does not is a mistake too: it uncovers what the game leaves.
 //!
 //!   Entries are read again in the order they are in. It only matters for the `dimensions` of the
 //!   world generation settings (2551, 2832, 2967): the readable ones that come after one that does
