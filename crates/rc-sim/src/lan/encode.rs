@@ -868,7 +868,7 @@ impl Server {
             Event::UpdateRecipes(r) => {
                 out.push(pk(ids.update_recipes, |w| crate::lan::recipes::update_recipes(self, w, r)))
             }
-            Event::Recipes(r) => crate::lan::recipes::recipe_event(self, &ids, r, out),
+            Event::Recipes(r) => crate::lan::recipes::recipe_event(&ids, r, out),
             Event::Entity(e) => self.entity_packets(&ids, e, out),
             Event::SpawnPosition { dimension, pos } => out.push(pk(ids.spawn_position, |w| {
                 write_str(w, dimension);

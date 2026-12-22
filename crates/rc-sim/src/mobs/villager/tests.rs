@@ -111,6 +111,9 @@ fn prices_and_selection_hint() {
     assert_eq!(o.cost_a_count(&items), 1, "clamped to 1");
     o.special = 60;
     assert_eq!(o.cost_a_count(&items), 64, "clamped to the stack");
+    // The product of an offer written by a command wraps around: 64 x 50,000,000 is negative.
+    let written = Offer { demand: 50_000_000, special: -20, ..offer("minecraft:wheat", 64, "minecraft:emerald") };
+    assert_eq!(written.cost_a_count(&items), 44);
     let offers =
         vec![offer("minecraft:wheat", 20, "minecraft:emerald"), offer("minecraft:wheat", 10, "minecraft:bread")];
     let w = Stack { id: "minecraft:wheat".into(), count: 20, components: None };

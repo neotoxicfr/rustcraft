@@ -9,7 +9,7 @@ use rc_proto_v777::item::ItemStack;
 
 use crate::App;
 use crate::creative::{Params, Received};
-use crate::creative_screen::{CreativeScreen, Hit, SearchNames};
+use crate::creative_screen::{CreativeScreen, Hit, Release, SearchNames};
 use crate::hotbars::HotbarSources;
 
 impl App {
@@ -42,6 +42,7 @@ impl App {
 
     pub(crate) fn open_creative(&mut self) {
         self.screens.hide();
+        self.screens.clicks = Default::default();
         let rows = self.hotbar_rows();
         let params = self.creative_params();
         self.creative_ui.open_remembered_tab(&self.data, &self.creative_rec, params, &rows);
@@ -262,7 +263,6 @@ impl App {
                 let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return true };
                 if *state == ElementState::Pressed {
                     if b == 0 && self.creative_ui.tab_at(&r.gui, &self.data, m).is_some() {
-                        self.creative_ui.tab_pressed = true;
                         return true;
                     }
                     if b == 0 && self.creative_ui.bar_press(&r.gui, &self.data, m) {
@@ -270,16 +270,14 @@ impl App {
                     }
                     self.creative_press(b, m);
                 } else {
-                    if b == 0 && self.creative_ui.bar_drag {
-                        self.creative_ui.bar_drag = false;
-                        return true;
-                    }
-                    if b == 0 && std::mem::take(&mut self.creative_ui.tab_pressed) {
-                        if let Some(k) = self.creative_ui.tab_at(&r.gui, &self.data, m) {
-                            self.creative_ui.select(&self.data, k, &rows);
-                            if self.creative_ui.kind(&self.data) == CreativeKind::Search {
-                                self.creative_search_changed();
-                            }
+                    self.creative_ui.bar_drag &= b != 0;
+                    // The tab under the mouse is chosen, wherever the press was.
+                    if b == 0
+                        && let Some(k) = self.creative_ui.tab_at(&r.gui, &self.data, m)
+                    {
+                        self.creative_ui.select(&self.data, k, &rows);
+                        if self.creative_ui.kind(&self.data) == CreativeKind::Search {
+                            self.creative_search_changed();
                         }
                         return true;
                     }
@@ -413,6 +411,7 @@ impl App {
             rules: &rules,
             creative: true,
             trade: None,
+            disabled: 0,
         };
         let mut hotbar = |b: i8| match b {
             0..=8 => Some(36 + b as usize),
@@ -460,7 +459,7 @@ impl App {
                 return;
             }
             Some(Hit::Grid(i)) => {
-                let st = self.creative_ui.grid_stack(i).cloned();
+                let st = self.creative_ui.click_grid(i);
                 if st.as_ref().is_some_and(|s| self.locked(s)) {
                     return;
                 }
@@ -512,6 +511,15 @@ impl App {
                         self.inventory.menu[i] = (s.count > n).then(|| Self::with_count(&s, s.count - n));
                         self.creative_throw(Self::with_count(&s, n));
                     }
+                } else if mode == 6 && !inventory_tab {
+                    // A grid tab only has the hotbar: nothing is gathered from the rest.
+                    let rest = self.inventory.menu[..36].iter_mut().map(Option::take).collect::<Vec<_>>();
+                    let off_hand = self.inventory.menu[45].take();
+                    self.menu_click(i as i16, 0, 6);
+                    self.inventory.menu[45] = off_hand;
+                    for (slot, st) in self.inventory.menu.iter_mut().zip(rest) {
+                        *slot = st;
+                    }
                 } else if mode == 1 && !inventory_tab {
                     // Shift+click on the hotbar in a grid tab: clears the slot.
                     self.inventory.menu[i] = None;
@@ -540,6 +548,7 @@ impl App {
             rules: &rules,
             creative: true,
             trade: None,
+            disabled: 0,
         };
         m.drag_end(slots, kind);
         if self.creative_ui.kind(&self.data) == CreativeKind::Inventory {
@@ -555,26 +564,43 @@ impl App {
         let Some(r) = &self.renderer else { return };
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
-        if self.creative_ui.kind(&self.data) == CreativeKind::Search && matches!(hit, Some(Hit::Grid(_))) {
-            // Click on the grid: field cursor at the end of the text (§ 4.3).
-            let n = self.creative_ui.search.text.len();
-            self.creative_ui.search.cursor = n;
-            self.creative_ui.search.anchor = n;
+        let (holds, shift, quick) = (self.inventory.carried.is_some(), self.mods.shift_key(), self.screens.clicks.quick);
+        if let Some(mode) = self.creative_ui.press_at(button, (hit, outside), holds, shift, quick) {
+            self.creative_mouse_click(hit, outside, button, mode);
         }
-        if self.creative_ui.drag.is_some() {
-            return;
+    }
+
+    /// A click of the mouse; the stack of a Shift-click is kept for a Shift + double click.
+    fn creative_mouse_click(&mut self, hit: Option<Hit>, outside: bool, button: u8, mode: i32) {
+        if mode == 1 {
+            self.creative_ui.last_quick_moved = self.creative_stack(hit);
         }
-        if self.inventory.carried.is_some() {
-            if hit.is_some() || outside {
-                self.creative_ui.drag = Some((button, Vec::new()));
+        self.creative_click(hit, outside, button, mode);
+    }
+
+    /// Stack of a slot under the mouse.
+    fn creative_stack(&self, hit: Option<Hit>) -> Option<ItemStack> {
+        match hit? {
+            Hit::Grid(i) => self.creative_ui.grid_stack(i).cloned(),
+            Hit::Menu(i) => self.inventory.menu[i].clone(),
+            Hit::Trash => None,
+        }
+    }
+
+    /// Double click ending on slot `i` of the inventory: the stack on the cursor is filled from the
+    /// slots of the tab; with Shift, every slot of the tab that holds the same stack as the one last
+    /// Shift-clicked is Shift-clicked too.
+    fn creative_double_click(&mut self, i: usize) {
+        if !self.mods.shift_key() {
+            return self.creative_click(Some(Hit::Menu(i)), false, 0, 6);
+        }
+        let Some(last) = self.creative_ui.last_quick_moved.clone() else { return };
+        let inventory_tab = self.creative_ui.kind(&self.data) == CreativeKind::Inventory;
+        for t in if inventory_tab { 5..46 } else { 36..45 } {
+            // Read again at each slot: the previous Shift-clicks move the stacks.
+            if self.inventory.menu[t].as_ref().is_some_and(|s| crate::creative::same(s, &last)) {
+                self.creative_click(Some(Hit::Menu(t)), false, 0, 1);
             }
-            return;
-        }
-        let shift = self.mods.shift_key();
-        match button {
-            2 => self.creative_click(hit, outside, 2, 3),
-            0 | 1 => self.creative_click(hit, outside, button, i32::from(shift)),
-            _ => {}
         }
     }
 
@@ -582,19 +608,14 @@ impl App {
         let Some(r) = &self.renderer else { return };
         let hit = self.creative_ui.hovered(&r.gui, &self.data, m);
         let outside = self.creative_ui.outside(&r.gui, &self.data, m);
-        let Some((b, slots)) = self.creative_ui.drag.take() else { return };
-        if b != button {
-            return;
-        }
-        if slots.len() > 1 {
-            self.creative_drag_end(&slots, button.min(2));
-            return;
-        }
-        let shift = self.mods.shift_key();
-        if button == 2 {
-            self.creative_click(hit, outside, 2, 3);
-        } else {
-            self.creative_click(hit, outside, button, i32::from(shift && hit.is_some()));
+        let (holds, shift) = (self.inventory.carried.is_some(), self.mods.shift_key());
+        // A side button of the mouse pressed since undoes the double click.
+        self.creative_ui.double &= self.screens.clicks.quick;
+        match self.creative_ui.release_at(button, (hit, outside), holds, shift) {
+            Release::Nothing => {}
+            Release::Click(mode) => self.creative_mouse_click(hit, outside, button, mode),
+            Release::Gather(i) => self.creative_double_click(i),
+            Release::Drag(slots) => self.creative_drag_end(&slots, button.min(2)),
         }
     }
 
@@ -616,6 +637,7 @@ impl App {
             rules: &rules,
             creative: true,
             trade: None,
+            disabled: 0,
         };
         if mm.drag_accepts(i, kind, taken, true)
             && let Some((_, s)) = &mut self.creative_ui.drag

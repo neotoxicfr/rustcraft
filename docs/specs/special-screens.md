@@ -128,11 +128,14 @@ The gathering double-click never takes from a slot of the merchant menu.
 - Label `merchant.trades` centred on x 53, y 6. "Inventory" at `(107, 72)`. Same colour.
 - **Offer buttons**: 7 buttons i = 0..6 at `(gx + 5, gy + 18 + 20i)`, 88 × 20, standard button rendering
   (`widget/button`, `button_highlighted` on hover/focus) without a label. Button visible
-  if `i < number of offers`. Click: `chosen offer = i + scroll` then:
+  if `i < number of offers`. A press of any button on a visible button stops there; only the left
+  one acts, and gives the button the focus (the button i, whatever offer it shows after a scroll):
+  it stays highlighted, and Enter or Space presses it again. `chosen offer = i + scroll` then:
   1. the menu's selection index = chosen offer (recomputation of the result);
   2. "fill the payment" prediction: if slot 0 is non-empty, put it away in 3..38 (reverse
-     direction, usual merge rules); if it does not fit entirely, stop there. Same for
-     slot 1. If 0 and 1 are then empty: for price A, walk 3..38 and move into
+     direction, usual merge rules); if nothing at all could leave, stop there (a partly emptied
+     slot keeps the rest and the next one is still tried). Same for slot 1. If 0 and 1 are then
+     empty: for price A, walk 3..38 and move into
      slot 0 every item that satisfies the cost (same item and same components as what is already
      in slot 0), up to the stack's max size; same for price B into slot 1;
   3. send **`select_trade`** (server-bound, `varint` offer index).
@@ -155,11 +158,12 @@ The gathering double-click never takes from a slot of the merchant menu.
   `scroller_disabled` at `(gx + 94, gy + 18)`. Hand cursor on hover (vertical resize
   during a drag).
   - Wheel (n > 7): `scroll = clamp(scroll − Δ, 0, n − 7)`.
-  - Click in `x ∈ ]gx + 94, gx + 100[`, `y ∈ ]gy + 18, gy + 158]` (n > 7) → drag:
+  - Press of any button in `x ∈ ]gx + 94, gx + 100[`, `y ∈ ]gy + 18, gy + 158]` (n > 7) → drag
+    until any button comes up (the list only moves with the mouse):
     `s = (y − (gy + 18) − 13.5) / 112`; `scroll = clamp(⌊s × (n − 7) + 0.5⌋, 0, n − 7)`.
 - **Chosen offer out of stock**: sprite `container/villager/out_of_stock` 28 × 21 at
   `(gx + 182, gy + 35)` (background layer, under the background arrow). Tooltip `merchant.deprecated`
-  on hovering `rect(186, 35, 22, 21)` if the merchant can restock.
+  on hovering `rect(186, 35, 22, 21)` widened by 1 on each side, if the merchant can restock.
 - **Experience bar** (if progress displayed, level < 5): background
   `container/villager/experience_bar_background` 102 × 5 at `(gx + 136, gy + 16)`. Thresholds
   `S = [0, 10, 70, 150, 250]`; for `1 ≤ level ≤ 4`: `min = S[level − 1]`, `max = S[level]`,
@@ -167,7 +171,8 @@ The gathering double-click never takes from a slot of the merchant menu.
   (sprite `experience_bar_current`, source `(0, 0, w, 5)`, at `(gx + 136, gy + 16)`); if
   the future experience > 0: `wf = min(⌊xf × m⌋, 102 − w)` (sprite `experience_bar_result`,
   source `(w, 0, wf, 5)`, at `(gx + 136 + w, gy + 16)`).
-- **Button tooltips** (hovering a button whose offer exists): `x < bx + 20` → stack of the
+- **Button tooltips** (hovering a button whose offer exists, even with an item on the cursor; x
+  whole): `x < bx + 20` → stack of the
   adjusted price A; `bx + 30 < x < bx + 50` → price B if it exists; `x > bx + 65` → result.
 - Sounds: only the button click; the villager's "yes / no" and the trade sound
   come from the server.
@@ -268,9 +273,11 @@ server (level events).
   hovering `[x, x+16) × [y, y+18)`, otherwise `recipe`; then the item (first item of the
   result display) at `(x, y)`. Tooltip: this item.
 - Click in `[gx + 52 + 16(j mod 4), +16) × [gy + 14 + 18⌊j/4⌋, +18)` (list displayed,
-  i.e. slot 0 non-empty): if the index ≠ chosen recipe and is valid → interface
-  sound `ui.stonecutter.select_recipe`, then `container_button_click` (window, index).
-  A click on the already chosen recipe sends nothing. The result comes from the server.
+  i.e. slot 0 non-empty), any button: if the index ≠ chosen recipe → the recipe is chosen and the
+  result slot emptied locally at once (index within the list), interface sound
+  `ui.stonecutter.select_recipe`, then `container_button_click` (window, index); the 12 cells
+  answer even past the end of the list. A press on the already chosen recipe sends nothing and
+  goes on to the slots. The result comes from the server.
 - Scrolling (if > 12 recipes): `hidden rows = ⌈n/4⌉ − 3`; handle
   `container/stonecutter/scroller` (or `scroller_disabled`) 12 × 15 at
   `(gx + 119, gy + 15 + ⌊41 × s⌋)`, s ∈ [0, 1]. Wheel: `s = clamp(s − Δ/rows, 0, 1)`;
@@ -296,8 +303,8 @@ server (level events).
   `<pattern key>.<dye colour>`, white by default), otherwise `pattern`; then
   thumbnail: grey rectangle (grey dye colour) 5 × 10 at `(+4, +2)` and, on top, the
   pattern (sprite of the banners atlas, source part u ∈ [0, 21/64], v ∈ [1/64, 41/64]).
-- Click on a button of valid index → interface sound `ui.loom.select_pattern`, then
-  `container_button_click` (index). (Clicking the chosen pattern again still sends the packet.)
+- Press of any button on a button of valid index → pattern chosen locally at once, interface
+  sound `ui.loom.select_pattern`, then `container_button_click` (index). (Clicking the chosen pattern again still sends the packet.)
 - Preview: if the result exists and the banner has < 6 layers → banner (standing banner flag
   model, base colour of the result, layers of the result) in `(gx + 141, gy + 8)`–
   `(gx + 161, gy + 48)`. Banner with 6 layers → `container/loom/error` 26 × 26 at
@@ -382,7 +389,8 @@ Complements (animated book, uncertain point 6 of that document):
   specific to the interface, (0.2, −1, 1) and (−0.2, −1, 0) normalised, expressed in the screen's
   pose frame (y downwards, scale (s, s, −s)) — never the world's lights. Front face
   of an inventory player: 0.82 (0.74 with the world's).
-- Properties 0..9 and `container_button_click` 0..2: unchanged. Enchanting sound: server.
+- Properties 0..9 and `container_button_click` 0..2: unchanged. Any mouse button answers; an offer
+  that cannot be taken lets the press go on to the slots. Enchanting sound: server.
 
 ### 3.8 Beacon (`beacon`, type 9)
 
@@ -413,7 +421,8 @@ Complements (animated book, uncertain point 6 of that document):
   properties 1 and 2. Button states re-evaluated on every tick and after each choice.
 - Confirm → **`set_beacon`** (server-bound): primary (`bool` present + `varint` `mob_effect`
   identifier, without +1), secondary (same), then closing the container (`container_close`
-  like Escape). Cancel → closing only. Button click sound on every press.
+  like Escape). Cancel → closing only. Button click sound on every press. The last button clicked
+  keeps the focus: highlighted, pressed again by Enter or Space.
 - Shift-click: 0 → 1..36 reverse; from the inventory, if slot 0 is empty, the item is a
   payment and the stack is **exactly 1** → slot 0; otherwise 1..27 → hotbar 28..36, hotbar →
   1..27.
@@ -424,7 +433,8 @@ Complements (animated book, uncertain point 6 of that document):
   9..44; **45** result `(134, 35)` (non-interactive: neither pickup nor drop). Properties 0..9.
 - Disabled grid slot: instead of the content, sprite `container/crafter/disabled_slot`
   18 × 18 at `(x − 1, y − 1)`; accepts nothing.
-- Click (non-spectator) on an **empty** grid slot:
+- Click (non-spectator) on an **empty** grid slot. The rule goes with the slot click that is sent
+  (§ 2.9 of `inventories.md`), left or right, on press or on release, never with a Shift-click:
   - pickup mode: disabled → enable it; active and carried item empty → disable it;
   - swap mode: disabled and source inventory slot non-empty → enable it;
   - toggling = set the property locally, send **`container_slot_state_changed`**
@@ -701,4 +711,5 @@ order of the game's hash table). With Shift, or without permission: client data
 7. **Merchant offer buttons**: the "standard button without label" rendering is deduced; an
    official capture would confirm the absence of text and the disabled state.
 8. The mouse button clicks of the decompiled client follow a numbering 1 = left;
-   brought back here to "left click".
+   brought back here to "left click". Where no button is tested (stonecutter, loom, enchanting,
+   scrollbars), "any button" is said.

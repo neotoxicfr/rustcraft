@@ -52,6 +52,11 @@ impl ApplicationHandler for App {
         if self.progress_window_event(&event) {
             return;
         }
+        if let WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } = &event
+            && (self.screens.open || self.creative_ui.open)
+        {
+            self.screens.clicks.press(*button, Instant::now());
+        }
         if !self.menus.is_open() && self.special_window_event(&event) {
             return;
         }
@@ -193,10 +198,6 @@ impl ApplicationHandler for App {
                 if close {
                     self.close_screen();
                     return;
-                }
-                // Crafter: disabled slot re-enabled by the swap key (before the swap).
-                if let (Some(d), Some(m)) = (digit, self.gui_mouse()) {
-                    self.crafter_swap_key(m, d);
                 }
                 let click = match (&self.renderer, self.gui_mouse()) {
                     (Some(r), Some(m)) if digit.is_some() || drop.is_some() => {

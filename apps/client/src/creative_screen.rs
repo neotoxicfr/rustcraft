@@ -16,6 +16,8 @@ use crate::tooltips::shared_cache::{self, ExtendedTooltip};
 use crate::widgets::TextField;
 
 #[cfg(test)]
+mod click_tests;
+#[cfg(test)]
 mod equivalence_tests;
 
 /// Tab `container/creative_inventory/tab_<top|bottom>_<unselected|selected>_<column + 1>`
@@ -31,6 +33,18 @@ fn tab_sprite(gui: &mut Gui, top: bool, selected: bool, column: usize, x: f32, y
 /// Size of the image (§ 6.1).
 pub const W: i32 = 195;
 pub const H: i32 = 136;
+
+/// What a mouse button coming up does on the slots or around them.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Release {
+    Nothing,
+    /// Click of this mode where the button comes up.
+    Click(i32),
+    /// Double click on this slot of the player's inventory.
+    Gather(usize),
+    /// End of a drag over these slots.
+    Drag(Vec<usize>),
+}
 
 /// Hovered or targeted slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,8 +218,6 @@ pub struct CreativeScreen {
     index_tags: Vec<(String, Vec<i32>)>,
     /// Counter of list rebuilds (search index to redo).
     rebuilt: u64,
-    /// Left press consumed by a tab (selection on release, § 6.2).
-    pub tab_pressed: bool,
     cache: Vec<Option<Cached>>,
     icons: Vec<Option<Cached>>,
     carried_cache: Option<Cached>,
@@ -223,6 +235,14 @@ pub struct CreativeScreen {
     pub test: (u32, bool, u32, u32),
     /// Drag in progress: button, menu 0 slots retained.
     pub drag: Option<(u8, Vec<usize>)>,
+    /// The next button coming up ends a press that already clicked: it does nothing.
+    skip_release: bool,
+    /// Slot under the last press on the slots or around them.
+    last_hit: Option<Hit>,
+    /// The last press is the second of a double click.
+    pub double: bool,
+    /// Stack of the slot last Shift-clicked, gathered by a Shift + double click.
+    pub last_quick_moved: Option<ItemStack>,
     /// Local limiter of drops (§ 7.1).
     pub drops: i32,
     /// Entity of the local player, drawn in the inventory tab.
@@ -328,7 +348,10 @@ impl CreativeScreen {
             visible_tags: Vec::new(),
             index_tags: Vec::new(),
             rebuilt: 0,
-            tab_pressed: false,
+            skip_release: false,
+            last_hit: None,
+            double: false,
+            last_quick_moved: None,
             cache: Vec::new(),
             icons: Vec::new(),
             carried_cache: None,
@@ -542,6 +565,81 @@ impl CreativeScreen {
         }
     }
 
+    /// Click of any kind on a grid slot: the whole search text is selected, the next character typed
+    /// replaces it (§ 4.3). Gives the stack of the slot.
+    pub fn click_grid(&mut self, i: usize) -> Option<ItemStack> {
+        (self.search.cursor, self.search.anchor) = (self.search.text.len(), 0);
+        self.grid_stack(i).cloned()
+    }
+
+    /// A press on the slots or around them, `quick` after another one of the same button: mode of the
+    /// click it does at once. With an item held it starts a drag instead, on a slot or outside.
+    pub fn press_at(
+        &mut self,
+        button: u8,
+        (hit, outside): (Option<Hit>, bool),
+        holds: bool,
+        shift: bool,
+        quick: bool,
+    ) -> Option<i32> {
+        self.double = quick && hit == self.last_hit;
+        self.last_hit = hit;
+        self.skip_release = false;
+        if self.drag.is_some() || (hit.is_none() && !outside) {
+            return None;
+        }
+        if holds {
+            self.drag = Some((button, Vec::new()));
+            return None;
+        }
+        self.skip_release = true;
+        Some(if button == 2 { 3 } else { i32::from(shift && hit.is_some()) })
+    }
+
+    /// A button coming up on the slots or around them, by the rules of the container screens: an item
+    /// held is put down there, whatever the press aimed at, unless it was dragged over slots.
+    pub fn release_at(
+        &mut self,
+        button: u8,
+        (hit, outside): (Option<Hit>, bool),
+        holds: bool,
+        shift: bool,
+    ) -> Release {
+        // Never on the grid nor on the trash.
+        if self.double
+            && button == 0
+            && let Some(Hit::Menu(i)) = hit
+        {
+            self.double = false;
+            self.drag = None;
+            return Release::Gather(i);
+        }
+        if self.drag.as_ref().is_some_and(|(b, _)| *b != button) {
+            self.drag = None;
+            self.skip_release = true;
+            return Release::Nothing;
+        }
+        if std::mem::take(&mut self.skip_release) {
+            return Release::Nothing;
+        }
+        if let Some((_, slots)) = self.drag.take()
+            && !slots.is_empty()
+        {
+            return Release::Drag(slots);
+        }
+        // Shift on the background: a click on no slot, which leaves no stack to gather either.
+        if holds && shift && button != 2 && hit.is_none() && !outside {
+            self.last_quick_moved = None;
+        }
+        match (hit, button) {
+            _ if !holds => Release::Nothing,
+            (Some(_), 2) => Release::Click(3),
+            (None, 2) => Release::Nothing,
+            (None, _) if !outside => Release::Nothing,
+            _ => Release::Click(i32::from(shift && hit.is_some())),
+        }
+    }
+
     fn clear_search(&mut self) {
         self.search.text.clear();
         self.search.cursor = 0;
@@ -558,7 +656,9 @@ impl CreativeScreen {
         hotbars: &[Option<ItemStack>],
     ) {
         self.open = true;
-        self.tab_pressed = false;
+        (self.drag, self.last_hit, self.last_quick_moved) = (None, None, None);
+        // The release of the button that opened the screen is not a click in it.
+        (self.double, self.skip_release) = (false, true);
         self.clear_search();
         self.update_lists(data, rec, params, hotbars, None);
         let tab = if self.visible(data, self.tab) { self.tab } else { Self::default_tab(data) };
@@ -573,6 +673,9 @@ impl CreativeScreen {
             self.clear_search();
         }
         self.bar_drag = false;
+        if let Some((_, slots)) = &mut self.drag {
+            slots.clear();
+        }
         self.reload(data, hotbars, false);
     }
 

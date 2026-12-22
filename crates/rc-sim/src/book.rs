@@ -44,6 +44,12 @@ impl Server {
         self.net(Some(&s)).map_or(SlotDisplay::Empty, SlotDisplay::Stack)
     }
 
+    /// Trim pattern of a smithing recipe (registry index), 0 if unknown.
+    fn trim_pattern(&self, v: &Value) -> i32 {
+        let Some(p) = v.as_str().map(crate::commands::args::id) else { return 0 };
+        self.regs.entries("minecraft:trim_pattern").iter().position(|x| *x == p).map_or(0, |i| i as i32)
+    }
+
     fn station(&self, name: &str) -> SlotDisplay {
         self.life.items.id(name).map_or(SlotDisplay::Empty, SlotDisplay::Item)
     }
@@ -165,7 +171,8 @@ impl Server {
             Body::Other(t) if t == "smithing_transform" || t == "smithing_trim" => {
                 let base = self.slot_display(&v["base"]);
                 let result = if t == "smithing_trim" {
-                    SlotDisplay::SmithingTrim(Box::new(base.clone()), Box::new(self.slot_display(&v["addition"])))
+                    let material = self.slot_display(&v["addition"]);
+                    SlotDisplay::SmithingTrim(Box::new(base.clone()), Box::new(material), self.trim_pattern(&v["pattern"]))
                 } else {
                     self.result_display(&v["result"])
                 };

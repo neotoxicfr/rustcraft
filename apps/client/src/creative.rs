@@ -21,6 +21,8 @@ pub struct Received {
     enchantment_names: Vec<String>,
     enchantment_max_levels: Vec<Option<i32>>,
     banner_patterns: Vec<String>,
+    /// Trim materials (id order).
+    pub trim_materials: Vec<String>,
     /// Tags per registry: registry → (tag → ids).
     tags: HashMap<String, Vec<(String, Vec<i32>)>>,
     /// Incremented on every change (compared with the last parameter set, § 3.1).
@@ -50,6 +52,7 @@ impl Received {
                 self.enchantment_max_levels = entries.iter().map(|(_, nbt)| level(nbt)).collect();
             }
             "minecraft:banner_pattern" => self.banner_patterns = names(),
+            "minecraft:trim_material" => self.trim_materials = names(),
             _ => return,
         }
         self.generation += 1;

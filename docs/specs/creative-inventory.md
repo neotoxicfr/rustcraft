@@ -167,7 +167,8 @@ Two indexes are built on this list (in the background in the game; free here):
 - **by tag**: the identifiers of the item tags carried by each stack.
 
 Rebuilt when the lists are rebuilt (§ 3.1), on every `update_tags` (tag index) and on language
-change (all indexes).
+change (all indexes). The tooltip lines are made without a world, like those of the recipe book's
+index: 20 ticks per second and no peaceful difficulty, whatever the current ones.
 
 ### 4.2 Query
 
@@ -204,8 +205,8 @@ without duplicates. Any modification of the text resets the scroll to the top.
   requires a hovered slot); if it happens, the keystroke does not reach the field. Otherwise the
   field receives the key; the field captures the keyboard (the inventory key is not a close),
   only Escape closes.
-- A click on a grid slot places the field's cursor at the end of the text and removes the
-  selection.
+- Any click on a grid slot (press, release, swap or drop key) places the field's cursor at the end
+  of the text and selects **all of it**: the next character typed replaces the search.
 
 ---
 
@@ -298,7 +299,9 @@ Base: `inventories.md` § 4.7. Differences:
 ### 6.5 Carried item and dragging
 
 As `inventories.md` § 4.5–4.6. Dragging (mode 5) cannot drop into creative grid slots;
-double-click (mode 6) picks nothing up there.
+double-click (mode 6) picks nothing up there. On the hotbar of these tabs a double-click gathers from
+the hotbar alone, and with Shift it clears every hotbar slot holding the stack last Shift-clicked; the
+inventory tab does as the survival inventory (`inventories.md` § 2.8).
 
 ---
 
@@ -558,8 +561,12 @@ egg: the exact query `excitedze` switches the language to `en_pt` if it exists �
 Screens with a book: survival inventory (crafting table type, 2 × 2 grid), crafting table
 (3 × 3), furnace, blast furnace, smoker. Book button: `inventories.md` § 5.1, 5.5, 5.6 (20 × 18,
 sprites `recipe_book/button` / `button_highlighted`); a click toggles the book and repositions
-the screen (`gx`, § 4.1 of `inventories.md`) and the button. Inventory: the release following
-this click is swallowed.
+the screen (`gx`, § 4.1 of `inventories.md`) and the button. The button clicked keeps the focus
+(highlighted, pressed again by Enter or Space) until the book takes a click. Inventory of the player
+only: the next release of the mouse, of any button, is swallowed once the book button was used, by a
+click or from the keyboard (the screen moved under the mouse: an item held would be thrown away).
+Crafting table and furnaces: the release goes to the slots like any other (nothing in hand: nothing
+happens; slot −1 when the button comes up on the background).
 
 - "Narrow" if `W < 379`. Offset `d = 0` if narrow, otherwise 86.
 - Book origin: `bx = (W − 147)/2 − d`, `by = (H − 166)/2`. Background `textures/gui/recipe_book.png`,
@@ -572,7 +579,12 @@ this click is swallowed.
   (the book opens/closes if the server changes the state).
 - "Outside the screen" for container clicks: outside the image **and** outside the book
   rectangle `(gx − 147, gx) × (gy, gy + height)` (bounds excluded) **and** not on the selected
-  tab.
+  tab. The rest of the tab column is outside: an item is thrown there.
+- Order of a press while the book is visible (not a spectator): variants menu (every button, §
+  11.5); page arrows (left), recipe buttons (left, right), both without touching the focus of the
+  search; magnifier (any button) or field (left), otherwise the search loses the focus; filter
+  (left); tabs (left). Then a narrow book swallows the press; otherwise book button of the screen
+  (left), then the slots. A spectator's press goes straight to that last part.
 
 ### 11.2 Elements
 
@@ -588,7 +600,7 @@ this click is swallowed.
   (blast furnace), `…smokable` (smoker); inactive → `gui.recipebook.toggleRecipes.all`.
 - **Tabs** (35 × 27, sprites `recipe_book/tab` / `tab_selected`) to the left of the book,
   `x = bx − 30`, `y = by + 3 + 27·i` (i = rank among the visible tabs). The selected tab is
-  drawn 2 px further left (icons too). Icons ("dummy" stacks, no decoration) at `y + 5`: one icon
+  drawn 2 px further left (icons too), its click area stays in place. Icons ("dummy" stacks, no decoration) at `y + 5`: one icon
   at `x + 9`, two icons at `x + 3` and `x + 14`.
   - crafting table: search (compass); equipment (iron axe + gold sword); building
     (bricks); misc (lava bucket + apple); redstone (redstone dust);
@@ -607,7 +619,8 @@ this click is swallowed.
   `recipe_book/page_backward[_highlighted]`, visible if there is more than one page and a page
   in that direction; tooltips `gui.recipebook.next_page` / `previous_page`. If more than one
   page: text `gui.recipebook.page` (page, total) white, centred at `x = bx + 73`, `y = by + 141`.
-  Changing tab → page 1; otherwise the page is kept as long as it exists.
+  Changing tab → page 1; otherwise (search typed, filter, new recipes) the page is kept as long as
+  it exists, and page 1 comes back when it no longer does.
 
 ### 11.3 Recipe button
 

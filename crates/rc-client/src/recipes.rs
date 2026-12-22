@@ -23,7 +23,8 @@ pub enum SlotDisplay {
     Stack(ItemStack),
     Tag(IdsOrTag),
     Dyed(Box<SlotDisplay>, Box<SlotDisplay>),
-    SmithingTrim(Box<SlotDisplay>, Box<SlotDisplay>),
+    /// Base, material and trim pattern (registry index, -1 for a pattern written in full).
+    SmithingTrim(Box<SlotDisplay>, Box<SlotDisplay>, i32),
     WithRemainder(Box<SlotDisplay>),
     Composite(Vec<SlotDisplay>),
 }
@@ -156,12 +157,13 @@ fn slot(r: &mut Reader<'_>, items: &ItemCodec, depth: u32) -> Result<SlotDisplay
             let base = sub(r)?;
             let material = sub(r)?;
             // Pattern: reference (identifier + 1) or inline value (active, description, decal).
-            if read_varint(r)? == 0 {
+            let pattern = read_varint(r)?.wrapping_sub(1);
+            if pattern == -1 {
                 rc_proto::read_str(r, 32767)?;
                 rc_proto::nbt::skip(r)?;
                 bool::decode(r)?;
             }
-            SlotDisplay::SmithingTrim(base, material)
+            SlotDisplay::SmithingTrim(base, material, pattern)
         }
         9 => {
             let input = sub(r)?;

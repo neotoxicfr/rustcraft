@@ -166,6 +166,42 @@ fn screens() -> Vec<(Kind, Vec<Step>)> {
     ]
 }
 
+/// The tooltip of an offer and that of a sold-out one are drawn with an item in hand too: more is
+/// placed over a stack of the offer than between two of them, over the arrow than beside it.
+#[test]
+fn offer_tooltips_are_shown_with_an_item_in_hand() {
+    let Some(e) = tests_opt::env() else { return };
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let models = rc_assets::item::ItemModels::load(&e.assets, world.data.items.iter().map(|i| i.model.as_str()));
+    let mut gui = tests_opt::gui_with_item_models(&e, tests_opt::ALL, Some(models));
+    let mut inventory = PlayerInventory::default();
+    inventory.open(1, Kind::Special(Sp::Merchant), Some(rc_text::Component::text("Farmer")));
+    let c = inventory.container.as_mut().expect("menu");
+    merchant(1, true)(&world, c);
+    // The second offer is sold out.
+    c.extra.trade.selected = 1;
+    let mut placed = |carried: Option<ItemStack>, (x, y): (i32, i32)| {
+        inventory.carried = carried;
+        gui.begin(1600, 900);
+        let mouse = Some((((gui.width as i32 - 276) / 2 + x) as f32, ((gui.height as i32 - 166) / 2 + y) as f32));
+        let mut screen = Screens::default();
+        screen.open = true;
+        let env = crate::stack::HudEnv::empty();
+        let it = HotbarItems { inv: &inventory, env: &env, ..world.items() };
+        screen.draw(&mut gui, &e.queue, &inventory, &it, mouse);
+        tests_opt::layer_bytes(&gui).len()
+    };
+    for carried in [None, stack(&world, "wheat", 7)] {
+        let held = carried.is_some();
+        // First offer: cost at 5, nothing from 25 to 35.
+        let (cost, between) = (placed(carried.clone(), (10, 28)), placed(carried.clone(), (30, 28)));
+        assert!(cost > between, "offer, item in hand: {held} ({cost}, {between})");
+        let (arrow, beside) = (placed(carried.clone(), (190, 40)), placed(carried.clone(), (190, 60)));
+        assert!(arrow > beside, "sold out, item in hand: {held} ({arrow}, {beside})");
+    }
+}
+
 /// Mouse positions relative to the middle of the interface: none, over the options, over a slot.
 const MOUSE_SPOTS: [Option<(f32, f32)>; 3] = [None, Some((10.0, -50.0)), Some((-78.0, -62.0))];
 

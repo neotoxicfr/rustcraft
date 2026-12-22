@@ -40,6 +40,12 @@ impl App {
             crate::screens_work::anvil_watch_first_slot(inv, &naming, link)
         };
         for c in clicks {
+            let spectator = self.env.game_mode == 3;
+            if let Some(pitch) = crate::screens_work::crafter_switch_cell(&mut self.inventory, c, spectator, link)
+                && let Some(a) = self.audio.get()
+            {
+                a.play(widgets::CLICK_SOUND, rc_audio::Category::Player, Some(self.player.pos), 0.4, pitch, None);
+            }
             self.recipe_book.crafting_click(screens::current(&self.inventory).0, c.slot);
             self.screens.perform(&mut self.inventory, &rules, creative, link, c, &mut anvil);
         }

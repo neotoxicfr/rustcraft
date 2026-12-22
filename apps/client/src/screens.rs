@@ -10,12 +10,13 @@ use hashbrown::HashMap;
 use rc_proto_v777::container::ComponentHasher;
 use rc_proto_v777::item::ItemStack;
 use rc_text::{Component, StyledChar};
+use winit::event::MouseButton;
 
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::inventory::PlayerInventory;
 use crate::menu::{self, Kind, Menu, Rules};
-use crate::tooltips::shared_cache;
+use crate::tooltips::{Audience, shared_cache};
 
 /// Protocol click: slot, button, mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +24,22 @@ pub struct Click {
     pub slot: i16,
     pub button: i8,
     pub mode: i32,
+}
+
+/// Clock of the double clicks: every press counts, those a button, the recipe book or a tab takes
+/// included, whatever the mouse button.
+#[derive(Default)]
+pub struct ClickClock {
+    last: Option<(Instant, MouseButton)>,
+    /// The last press came less than 250 ms after another one of the same button.
+    pub quick: bool,
+}
+
+impl ClickClock {
+    pub fn press(&mut self, button: MouseButton, now: Instant) {
+        self.quick = self.last.is_some_and(|(t, b)| b == button && now.duration_since(t).as_millis() < 250);
+        self.last = Some((now, button));
+    }
 }
 
 struct Drag {
@@ -53,7 +70,10 @@ pub struct Screens {
     /// Slots and type of the last drag sent (prediction of phase 2).
     pub drag_sent: Vec<usize>,
     skip_release: bool,
-    last_press: Option<(Instant, usize)>,
+    pub clicks: ClickClock,
+    /// Slot under the last press that no button nor the recipe book took.
+    last_slot: Option<usize>,
+    /// The last press was the second one of a double click.
     double: bool,
     /// Stack of the last slot moved by Shift-click (filter of Shift + double click).
     last_quick_moved: Option<ItemStack>,
@@ -66,6 +86,8 @@ pub struct Screens {
     advanced_tooltips: bool,
     /// Recipe book of the screen: (visible, narrow screen) (`creative-inventory.md` § 11.1).
     pub book: (bool, bool),
+    /// The mouse is over the chosen tab of that book: a click there is not outside the screen.
+    pub over_chosen_tab: bool,
     /// Entity of the local player, drawn in the inventory (interface model).
     pub player_model: Option<i32>,
 }
@@ -189,12 +211,29 @@ pub(crate) fn current(inv: &PlayerInventory) -> (Kind, &[Option<ItemStack>], i32
     }
 }
 
+/// Cells of the crafter grid that are switched off (bit = slot), 0 for any other menu.
+pub(crate) fn disabled_cells(inv: &PlayerInventory) -> u16 {
+    match &inv.container {
+        Some(c) if c.kind == Kind::Special(crate::menu_special::Sp::Crafter) => {
+            (0..9).filter(|&i| c.props[i] == 1).fold(0, |m, i| m | 1 << i)
+        }
+        _ => 0,
+    }
+}
+
 /// Corner of the screen image and its size (§ 4.1); shifted to the right if the recipe book
 /// is visible on a wide enough screen.
 pub(crate) fn origin(gui: &Gui, kind: Kind, n: usize, book: (bool, bool)) -> (i32, i32, i32, i32) {
     let (w, h) = menu::image_size(kind, n);
     let gx = if book.0 && !book.1 { 177 + (gui.width as i32 - w - 200) / 2 } else { (gui.width as i32 - w) / 2 };
     (gx, (gui.height as i32 - h) / 2, w, h)
+}
+
+/// Position `(mx, my)` from the corner of a screen of size `(w, h)` where a click throws the item
+/// held: around the screen, around its `book` too, but not on the chosen tab of the book.
+fn outside_screen((mx, my): (i32, i32), (w, h): (i32, i32), book: bool, over_chosen_tab: bool) -> bool {
+    let in_book = book && (mx > -147 && mx < 0 && my > 0 && my < h || over_chosen_tab);
+    (mx < 0 || my < 0 || mx >= w || my >= h) && !in_book
 }
 
 impl Screens {
@@ -213,13 +252,13 @@ impl Screens {
     /// Hovered slot (§ 4.2) and cursor outside the image.
     fn hovered(&self, gui: &Gui, inv: &PlayerInventory, mouse: (f32, f32)) -> (Option<usize>, bool) {
         let (kind, slots, _, _) = current(inv);
-        if self.book.0 && self.book.1 {
-            return (None, false);
-        }
         let (gx, gy, w, h) = origin(gui, kind, slots.len(), self.book);
         let (mx, my) = (mouse.0.floor() as i32 - gx, mouse.1.floor() as i32 - gy);
-        let in_book = self.book.0 && mx > -147 && mx < 0 && my > 0 && my < h;
-        let outside = (mx < 0 || my < 0 || mx >= w || my >= h) && !in_book;
+        let outside = outside_screen((mx, my), (w, h), self.book.0, self.over_chosen_tab);
+        // A book shown alone (narrow screen) covers the slots.
+        if self.book.0 && self.book.1 {
+            return (None, outside);
+        }
         let hit = (0..slots.len()).find(|&i| {
             let d = menu::slot_def(kind, i, slots.len());
             mx >= d.x - 1 && mx < d.x + 17 && my >= d.y - 1 && my < d.y + 17
@@ -231,8 +270,11 @@ impl Screens {
     pub fn show(&mut self) {
         self.open = true;
         self.drag = None;
-        self.skip_release = false;
+        // The release of the button that opened the screen is not a click in it.
+        self.skip_release = true;
         self.double = false;
+        self.clicks = ClickClock::default();
+        self.last_slot = None;
         self.titles = None;
     }
 
@@ -258,12 +300,23 @@ impl Screens {
         creative: bool,
     ) -> Vec<Click> {
         let (slot, outside) = self.hovered(gui, inv, mouse);
-        if button == 0
-            && let Some(s) = slot
-        {
-            self.double = self.last_press.is_some_and(|(t, l)| l == s && t.elapsed().as_millis() < 250);
-            self.last_press = Some((Instant::now(), s));
-        }
+        self.press_at(inv, button, slot, outside, shift, creative)
+    }
+
+    /// Press of `button` over `slot` (or `outside` the screen), already counted by the clock of the
+    /// clicks. Double click: a quick press over the slot of the last press that got here.
+    fn press_at(
+        &mut self,
+        inv: &PlayerInventory,
+        button: u8,
+        slot: Option<usize>,
+        outside: bool,
+        shift: bool,
+        creative: bool,
+    ) -> Vec<Click> {
+        self.double = self.clicks.quick && slot == self.last_slot;
+        self.last_slot = slot;
+        self.skip_release = false;
         if self.drag.is_some() {
             return Vec::new();
         }
@@ -300,7 +353,8 @@ impl Screens {
         let (kind, taken, dk) = (current(inv).0, drag.slots.len(), drag.kind);
         let mut carried = inv.carried.clone();
         let mut slots = current(inv).1.to_vec();
-        let m = Menu { kind, slots: &mut slots, carried: &mut carried, rules, creative: true, trade: None };
+        let disabled = disabled_cells(inv);
+        let m = Menu { kind, slots: &mut slots, carried: &mut carried, rules, creative: true, trade: None, disabled };
         if m.drag_accepts(s, dk, taken, true)
             && let Some(d) = &mut self.drag
         {
@@ -318,16 +372,28 @@ impl Screens {
         shift: bool,
     ) -> Vec<Click> {
         let (slot, outside) = self.hovered(gui, inv, mouse);
+        self.release_at(inv, button, slot, outside, shift)
+    }
+
+    pub(crate) fn release_at(
+        &mut self,
+        inv: &PlayerInventory,
+        button: u8,
+        slot: Option<usize>,
+        outside: bool,
+        shift: bool,
+    ) -> Vec<Click> {
         let (kind, slots) = (current(inv).0, current(inv).1);
+        // A press since (a side button of the mouse, which does not get to `press_at`) undoes the
+        // double click.
         if self.double
+            && self.clicks.quick
             && button == 0
             && let Some(s) = slot
             && pick_all_allowed(kind, s, slots.len())
         {
             self.double = false;
-            self.last_press = None;
             self.drag = None;
-            self.skip_release = false;
             if !shift {
                 return vec![Click { slot: s as i16, button: 0, mode: 6 }];
             }
@@ -339,29 +405,19 @@ impl Screens {
             self.sweep = Some((slot_group(kind, s, slots.len()), last.clone(), 0));
             return Vec::new();
         }
-        if button == 0 {
-            self.double = false;
+        // Another button than the drag's: the game gives the drag up, nothing is distributed, and
+        // the release of the drag's own button does nothing either.
+        if self.drag.as_ref().is_some_and(|d| d.button != button) {
+            self.drag = None;
+            self.skip_release = true;
+            return Vec::new();
         }
-        // Another button than the drag's: the game gives the drag up, nothing is distributed.
-        if let Some(drag) = self.drag.take() {
-            if drag.button != button {
-                return Vec::new();
-            }
-            if drag.slots.is_empty() {
-                let target = match slot {
-                    Some(s) => s as i16,
-                    None if outside => -999,
-                    None => return Vec::new(),
-                };
-                if button == 2 {
-                    return vec![Click { slot: target, button: 2, mode: 3 }];
-                }
-                let mode = i32::from(shift && target >= 0);
-                if mode == 1 {
-                    self.last_quick_moved = slot.and_then(|s| slots.get(s).cloned().flatten());
-                }
-                return vec![Click { slot: target, button: button as i8, mode }];
-            }
+        if std::mem::take(&mut self.skip_release) {
+            return Vec::new();
+        }
+        if let Some(drag) = self.drag.take()
+            && !drag.slots.is_empty()
+        {
             let k = (drag.kind as i8) << 2;
             let mut out = vec![Click { slot: -999, button: k, mode: 5 }];
             out.extend(drag.slots.iter().map(|&s| Click { slot: s as i16, button: k | 1, mode: 5 }));
@@ -369,10 +425,20 @@ impl Screens {
             self.drag_sent = drag.slots;
             return out;
         }
-        if std::mem::take(&mut self.skip_release) {
+        // An item on the cursor is put down where the button comes up, whatever the press aimed at.
+        // On the background of the screen the click still goes to the server, with slot -1.
+        if inv.carried.is_none() {
             return Vec::new();
         }
-        Vec::new()
+        let target = if outside { -999 } else { slot.map_or(-1, |s| s as i16) };
+        if button == 2 {
+            return vec![Click { slot: target, button: 2, mode: 3 }];
+        }
+        let quick = shift && target != -999;
+        if quick {
+            self.last_quick_moved = slot.and_then(|s| slots.get(s).cloned().flatten());
+        }
+        vec![Click { slot: target, button: button as i8, mode: i32::from(quick) }]
     }
 
     /// Next Shift-click of the Shift + double click: first slot, starting from the last one examined,
@@ -434,6 +500,7 @@ impl Screens {
         after_prediction: &mut dyn FnMut(&mut PlayerInventory),
     ) {
         let start = inv.container.as_ref().map(|c| c.player_start());
+        let disabled = disabled_cells(inv);
         let (kind, window, state) = {
             let (k, _, w, s) = current(inv);
             (k, w, s)
@@ -450,7 +517,7 @@ impl Screens {
             let _ = link.send_bundle_item_selected(i as i32, -1);
         }
         let before = slots.clone();
-        let mut m = Menu { kind, slots, carried, rules, creative, trade };
+        let mut m = Menu { kind, slots, carried, rules, creative, trade, disabled };
         if c.mode == 5 {
             if c.button & 3 == 2 {
                 let cases = std::mem::take(&mut self.drag_sent);
@@ -662,7 +729,9 @@ impl Screens {
         if let Some((cases, k)) = &preview {
             let mut carried = inv.carried.clone();
             let mut tmp = slots.to_vec();
-            let m = Menu { kind, slots: &mut tmp, carried: &mut carried, rules: &rules, creative: true, trade: None };
+            let disabled = disabled_cells(inv);
+            let m =
+                Menu { kind, slots: &mut tmp, carried: &mut carried, rules: &rules, creative: true, trade: None, disabled };
             for &i in cases {
                 if let Some((cnt, capped)) = m.drag_share(i, *k, cases.len()) {
                     let before = slots[i].as_ref().map_or(0, |c| c.count);
@@ -874,7 +943,7 @@ pub(crate) fn tooltip_lines(
     lang: &rc_text::Lang,
     advanced: bool,
 ) -> Vec<Vec<StyledChar>> {
-    tooltip_components(st, it, enchantments, advanced)
+    tooltip_components(st, it, enchantments, advanced, Audience::current())
         .iter()
         .map(|c| rc_text::styled_chars(&rc_text::flatten(c, lang)))
         .collect()
@@ -895,14 +964,15 @@ pub(crate) struct SearchIndexKey {
 /// Tooltip lines for a search index (creative, recipe book), like the game:
 /// plain text of each line (item in the text → its fallback text), valid § codes
 /// removed, no blanks at the edges, lowercase; empty lines discarded. The game builds its search
-/// trees with the normal tooltip, never the advanced one (F3+H): the index does not depend on it.
+/// trees with the normal tooltip, never the advanced one (F3+H), and for nobody: the index depends on
+/// neither that setting, the player nor the world.
 pub(crate) fn tooltip_search_lines(
     st: &ItemStack,
     it: &HotbarItems<'_>,
     enchantments: &[String],
     lang: &rc_text::Lang,
 ) -> Vec<String> {
-    tooltip_components(st, it, enchantments, false)
+    tooltip_components(st, it, enchantments, false, Audience::NOBODY)
         .iter()
         .map(|c| search_line(c, lang))
         .filter(|l| !l.is_empty())
@@ -928,7 +998,13 @@ fn search_line_indexes_object_fallback() {
     assert_eq!(search_line(&name, &rc_text::Lang::default()), "épée [item/diamond]");
 }
 
-fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[String], advanced: bool) -> Vec<Component> {
+fn tooltip_components(
+    st: &ItemStack,
+    it: &HotbarItems<'_>,
+    enchantments: &[String],
+    advanced: bool,
+    audience: Audience,
+) -> Vec<Component> {
     use crate::stack::DataComponent;
     use rc_proto::Reader;
     use rc_proto::varint::read_varint;
@@ -937,7 +1013,7 @@ fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[Stri
     // Tooltip entirely hidden (`tooltip_display.hide_tooltip`): only the operator
     // warning remains.
     if crate::tooltips::hidden(&view) {
-        return crate::tooltips::hidden_lines(&view);
+        return crate::tooltips::hidden_lines(&view, audience);
     }
     let mut out = vec![view.display_name()];
     // Map (`maps.md` § 9): in place of the `map_id` component, before the enchantments.
@@ -947,7 +1023,7 @@ fn tooltip_components(st: &ItemStack, it: &HotbarItems<'_>, enchantments: &[Stri
         out.extend(crate::maps::tooltip(id, post, named, advanced));
     }
     // Potion, enchantments, dye, caption, attributes, unbreakable, advanced lines.
-    crate::tooltips::details(&view, enchantments, &SINGLE_LEVEL, advanced, &mut out);
+    crate::tooltips::details(&view, enchantments, &SINGLE_LEVEL, advanced, audience, &mut out);
     out
 }
 
@@ -1127,6 +1203,9 @@ impl SwordInTwoLanguages {
         }
     }
 }
+
+#[cfg(test)]
+mod click_tests;
 
 #[cfg(test)]
 mod tooltip_tests {
