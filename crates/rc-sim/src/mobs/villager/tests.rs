@@ -6,13 +6,16 @@
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 
+use super::super::goals::Goal;
 use super::super::jrand::JRand;
 use super::super::mob::Mob;
 use super::super::species::Kind;
 use super::super::tests::{chunks_around, inject, kind_id, mob_nbt, move_player, prep, wait_chunks, wait_until};
 use super::super::trades::{Cost, Offer, recipe_for};
 use super::brain::{Act, DimKey, GPos, schedule};
+use super::trader::TGoal;
 use super::{G_MAJOR_NEG, G_MINOR_NEG, G_TRADING, Gossips};
+use crate::blocks::probe::Probe;
 use crate::player::Stack;
 use crate::tests::{start_test, test_world};
 
@@ -372,6 +375,110 @@ fn block_sent(data: &rc_data::VersionData, e: &Event, at: [i32; 3], block: &str)
         }
         _ => false,
     }
+}
+
+/// Fresh flat world, one trader taken out of any list, its goals reduced to the two drinks: their
+/// start and end depend on nothing else.
+fn drinking_trader(tag: &str) -> Option<(Probe, Mob)> {
+    let data = std::sync::Arc::new(rc_testdata::version_data()?);
+    let mut p = flat_world(tag, data);
+    let mut m = p.s.new_mob(Kind::WanderingTrader, [0.5, -60.0, 0.5], 0.0);
+    m.goals.goals.retain(|w| matches!(w.goal, Goal::Npc(TGoal::UseItem { .. })));
+    assert_eq!(m.goals.goals.len(), 2, "potion and milk");
+    Some((p, m))
+}
+
+fn flat_world(tag: &str, data: std::sync::Arc<rc_data::VersionData>) -> Probe {
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-trader-{tag}-{}", std::process::id())));
+    let mut w = crate::newworld::NewWorld::new(tag);
+    w.preset = crate::newworld::Preset::Flat;
+    w.seed = 7;
+    w.generate_structures = false;
+    crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+    Probe::open(&dir, data)
+}
+
+fn set_day_time(p: &mut Probe, t: i64) {
+    match p.s.clocks.iter_mut().find(|(n, _)| n == "minecraft:overworld") {
+        Some(c) => c.1 = t,
+        None => p.s.clocks.push(("minecraft:overworld".into(), t)),
+    }
+}
+
+/// What the trader holds, and the ticks of drink left.
+fn drink(m: &Mob) -> (Option<&str>, i32) {
+    (m.equipment[0].as_ref().map(|s| s.id.as_str()), m.npc.as_ref().map_or(0, |n| n.drinking))
+}
+
+/// Sounds "disappeared" (potion goal ended) and "reappeared" (milk goal ended) since the last read.
+fn end_sounds(p: &Probe) -> (usize, usize) {
+    let evs = p.take_events();
+    let count = |what: &str| {
+        let id = p.s.sound_id(&format!("minecraft:entity.wandering_trader.{what}")).expect("known sound");
+        let heard = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == id));
+        evs.iter().filter(heard).count()
+    };
+    (count("disappeared"), count("reappeared"))
+}
+
+/// The night ends while the trader drinks its potion, and it has just turned invisible by other
+/// means: its milk goal starts too and swaps the item in its hand. As in the game, that ends the
+/// potion at once, without effect; both goals end together, then the milk is drunk from its start.
+/// Fails on the code before (the drink started over with the milk, both goals running on it).
+#[test]
+fn milk_swapped_in_ends_the_trader_potion() {
+    let Some((mut p, mut m)) = drinking_trader("milk-over-potion") else { return };
+    set_day_time(&mut p, 18_000);
+    p.s.selector_tick(&mut m, false);
+    assert_eq!(drink(&m), (Some("minecraft:potion"), 32));
+    for _ in 0..4 {
+        p.s.trader_post_tick(&mut m);
+    }
+    assert!(p.s.give_mob_effect(&mut m, "minecraft:invisibility", 1200, 0));
+    set_day_time(&mut p, 6_000);
+    let _ = p.take_events();
+    p.s.selector_tick(&mut m, false);
+    assert_eq!(drink(&m), (Some("minecraft:milk_bucket"), 28), "swapped in, the potion's count untouched");
+    p.s.trader_post_tick(&mut m);
+    assert_eq!(drink(&m).1, 0, "the potion is no longer in hand: nothing left to drink");
+    assert_eq!(end_sounds(&p), (0, 0));
+    p.s.selector_tick(&mut m, false);
+    assert_eq!(end_sounds(&p), (1, 1), "both goals ended together");
+    assert_eq!(drink(&m), (Some("minecraft:milk_bucket"), 32), "the milk alone, from its start");
+    for _ in 0..32 {
+        assert!(m.invisible());
+        p.s.trader_post_tick(&mut m);
+    }
+    assert!(!m.invisible(), "milk drunk");
+    let _ = p.take_events();
+    p.s.selector_tick(&mut m, false);
+    assert_eq!(end_sounds(&p), (0, 1));
+    assert_eq!(drink(&m), (None, 0));
+}
+
+/// The milk removes the trader's effects from what its clients are told too: the particles of a
+/// visible effect stop. Fails on the code before (the effects left, their particles stayed sent).
+#[test]
+fn milk_stops_the_trader_effect_particles() {
+    let Some((mut p, mut m)) = drinking_trader("milk-particles") else { return };
+    set_day_time(&mut p, 6_000);
+    for id in ["minecraft:speed", "minecraft:invisibility"] {
+        assert!(p.s.give_mob_effect(&mut m, id, 1200, 0));
+    }
+    let shown = |m: &Mob| match m.get(10) {
+        Some(rc_proto_v777::entity::Meta::Particles(l)) => l.len(),
+        other => panic!("effect particles: {other:?}"),
+    };
+    assert_eq!(shown(&m), 2);
+    let speed = m.attrs.speed.value();
+    p.s.selector_tick(&mut m, false);
+    assert_eq!(drink(&m), (Some("minecraft:milk_bucket"), 32));
+    for _ in 0..32 {
+        p.s.trader_post_tick(&mut m);
+    }
+    assert!(m.x.effects.is_empty(), "milk drunk");
+    assert_eq!(shown(&m), 0, "particles of effects long gone");
+    assert!(m.attrs.speed.value() < speed, "the speed modifier left with its effect");
 }
 
 /// Demo world (`RUSTCRAFT_F05_PREP=<folder>`, not there yet; `RUSTCRAFT_F05_SCENE=trade|village`):

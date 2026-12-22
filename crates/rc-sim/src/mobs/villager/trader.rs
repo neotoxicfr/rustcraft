@@ -79,6 +79,11 @@ pub fn register_goals(g: &mut Selector) {
     g.add(10, Goal::Npc(TGoal::Look { dist: 8.0, prob: 0.02, player: false, flags: LOOK, at: None, time: 0 }));
 }
 
+/// Item a drink goal puts in the trader's hand.
+fn drink_item(potion: bool) -> &'static str {
+    if potion { "minecraft:potion" } else { "minecraft:milk_bucket" }
+}
+
 fn home_of(m: &Mob) -> super::rpos::Home {
     m.npc.as_ref().and_then(|n| n.home)
 }
@@ -235,20 +240,18 @@ impl Server {
     pub(crate) fn tgoal_start(&mut self, g: &mut TGoal, m: &mut Mob) {
         match g {
             TGoal::UseItem { potion } => {
-                let item = if *potion {
-                    let mut s = Stack { id: "minecraft:potion".into(), count: 1, components: None };
+                let mut item = Stack { id: drink_item(*potion).into(), count: 1, components: None };
+                if *potion {
                     crate::items::set_component(
-                        &mut s,
+                        &mut item,
                         "minecraft:potion_contents",
                         Nbt::Compound(vec![("potion".into(), Nbt::String("minecraft:invisibility".into()))]),
                     );
-                    s
-                } else {
-                    Stack { id: "minecraft:milk_bucket".into(), count: 1, components: None }
-                };
+                }
                 self.hold_in_main_hand(m, Some(item));
-                if let Some(n) = m.npc.as_mut() {
-                    // Use duration of a potion and a milk bucket: 32 ticks.
+                // Use duration of a potion and a milk bucket: 32 ticks. A drink in progress is not
+                // started over: the item just swapped in puts an end to it (`trader_post_tick`).
+                if let Some(n) = m.npc.as_mut().filter(|n| n.drinking == 0) {
                     n.drinking = 32;
                 }
             }
@@ -331,7 +334,15 @@ impl Server {
     /// Use of the held item (drinking) and despawn delay.
     pub(crate) fn trader_post_tick(&mut self, m: &mut Mob) {
         let drinking = m.npc.as_ref().map_or(0, |n| n.drinking);
-        if drinking > 0 {
+        let held = m.equipment[0].as_ref().map(|s| s.id.as_str());
+        // The hand no longer holds what is being drunk (the other drink goal started, a command
+        // changed it): the drink ends without effect.
+        let swapped = |g: &Goal| matches!(g, Goal::Npc(TGoal::UseItem { potion }) if held != Some(drink_item(*potion)));
+        if drinking > 0 && m.goals.running(swapped) {
+            if let Some(n) = m.npc.as_mut() {
+                n.drinking = 0;
+            }
+        } else if drinking > 0 {
             let left = drinking - 1;
             if let Some(n) = m.npc.as_mut() {
                 n.drinking = left;
@@ -348,8 +359,7 @@ impl Server {
             if left == 0 {
                 // End of use: effects of the item.
                 if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:milk_bucket") {
-                    m.x.effects.clear();
-                    super::super::effects::apply_mob_modifiers(m);
+                    self.clear_mob_effects(m);
                 } else {
                     self.give_mob_effect(m, "minecraft:invisibility", 3600, 0);
                 }
