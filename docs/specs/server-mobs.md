@@ -2386,7 +2386,8 @@ Code: `rc-sim/src/mobs/aquatic/` (sheets, state, metadata, NBT, goals, hooks), `
   guardian only), 7 wander (80 / 400, movement + look, restarted by force by an injury or
   the end of the beam: neither idle delay nor interval draw as long as no position is
   found), 8 look at the player, 8 look at a guardian (12 blocks, 0.01), 9 look around; maximum
-  head pitch 180. Target: player beyond 3 blocks (sight, interval 10). Beam: −10 at
+  head pitch 180. Target: nearest player, squid (glow squid included) or axolotl beyond 3 blocks
+  (each candidate filtered before the choice; sight, interval 10). Beam: −10 at
   start (navigation stopped, look 90/90), target lost when out of sight, lock at 0 (index 17 =
   network id of the target, event 21), at 80 (elder 60): indirect magic 1 (+2 hard,
   +2 elder) then melee hit, target forgotten; stops if the target comes within ≤ 3 blocks (except elder).

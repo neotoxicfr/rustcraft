@@ -70,6 +70,11 @@ fn attack_duration(k: Kind) -> i32 {
     if k == Kind::ElderGuardian { 60 } else { 80 }
 }
 
+/// The guardians' own target filter: more than 3 blocks away.
+pub(super) fn beyond_three_blocks(m: &Mob, p: [f64; 3]) -> bool {
+    dist2(p, m.pos()) > 9.0
+}
+
 /// Residence zone: is the position inside it?
 fn within_home(m: &Mob, p: [i32; 3]) -> bool {
     match m.aqua.home {
@@ -192,6 +197,14 @@ impl Server {
             }
         }
         best
+    }
+
+    /// Nearest squid (glowing or not) or axolotl the guardian may aim at within `follow` blocks,
+    /// with its squared distance to the eyes.
+    pub(super) fn nearest_guardian_prey(&self, m: &mut Mob, follow: f64) -> Option<(f64, i32)> {
+        self.nearest_to_guardian(m, [Kind::Squid, Kind::GlowSquid, Kind::Axolotl], [follow; 3], |m, o| {
+            beyond_three_blocks(m, o.pos()) && self.targeting_ok(m, Ent::Mob(o.id), true, follow, true, true)
+        })
     }
 
     pub(crate) fn guardian_can_use(&mut self, g: &mut AquaGoal, m: &mut Mob) -> bool {

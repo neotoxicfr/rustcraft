@@ -187,11 +187,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
 pub enum Gate {
     /// Drowned: the target is valid (night, or target in water) — use and pursuit.
     OkTarget,
-    /// Drowned: the targeted player is valid (targeting filter, use only).
+    /// Drowned: valid player (filter of each candidate of the search, use only).
     OkTargetFind,
     /// Drowned: hurt by another drowned, no retaliation.
     NotByDrowned,
-    /// Guardian: player more than 3 blocks away (targeting filter).
+    /// Guardian: player, squid or axolotl more than 3 blocks away (filter of each candidate of
+    /// the search, use only).
     BeyondThree,
 }
 
@@ -442,22 +443,6 @@ pub fn before_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
     }
 }
 
-/// Does the filter accept the found or aimed target?
-fn gate_ok(s: &Server, m: &Mob, gate: Gate, inner: &Goal) -> bool {
-    match gate {
-        Gate::OkTarget => drowned::ok_target(s, m.target),
-        Gate::OkTargetFind => match inner {
-            Goal::Nearest { target, .. } => drowned::ok_target(s, *target),
-            _ => true,
-        },
-        Gate::NotByDrowned => true,
-        Gate::BeyondThree => match inner {
-            Goal::Nearest { target: Some(t), .. } => s.ent_pos(*t).is_some_and(|p| super::mth::dist2(p, m.pos()) > 9.0),
-            _ => false,
-        },
-    }
-}
-
 /// Adds `impulse` to the mob's velocity. An impulse that is not a number (a mob exactly at its
 /// destination divides 0 by 0) is dropped whole: the game refuses a velocity that is not finite.
 fn push(m: &mut Mob, impulse: [f64; 3]) {
@@ -478,23 +463,47 @@ fn hurt_by_drowned(s: &Server, m: &Mob) -> bool {
 impl Server {
     pub(crate) fn aqua_can_use(&mut self, g: &mut AquaGoal, m: &mut Mob) -> bool {
         match g {
-            AquaGoal::Gated { inner, gate } => {
-                if *gate == Gate::NotByDrowned && hurt_by_drowned(self, m) {
-                    return false;
+            AquaGoal::Gated { inner, gate } => match (*gate, &mut **inner) {
+                (Gate::NotByDrowned, inner) => !hurt_by_drowned(self, m) && self.goal_can_use(inner, m),
+                (Gate::OkTarget, inner) => self.goal_can_use(inner, m) && drowned::ok_target(self, m.target),
+                (gate, Goal::Nearest { interval, target, .. }) => {
+                    *target = self.aqua_find_target(m, *interval, gate);
+                    target.is_some()
                 }
-                let ok = self.goal_can_use(inner, m);
-                if !ok {
-                    return false;
-                }
-                let pass = gate_ok(self, m, *gate, inner);
-                if !pass && let Goal::Nearest { target, .. } = &mut **inner {
-                    *target = None;
-                }
-                pass
-            }
+                _ => false,
+            },
             _ if m.kind == Kind::Drowned => self.drowned_can_use(g, m),
             _ => self.guardian_can_use(g, m),
         }
+    }
+
+    /// Target of a filtered search: one chance in `interval`, then the nearest candidate
+    /// (measured from the eyes) that passes the species' own filter and the common targeting
+    /// test. The filter weighs each candidate: one it refuses hides none farther away.
+    fn aqua_find_target(&mut self, m: &mut Mob, interval: i32, gate: Gate) -> Option<Ent> {
+        if interval > 0 && m.rng.next_int_bound(interval) != 0 {
+            return None;
+        }
+        let guardian = gate == Gate::BeyondThree;
+        let follow = m.follow_range();
+        let eyes = [m.pos()[0], m.eye_y(), m.pos()[2]];
+        // The guardians aim at the squid and axolotls as at the players, the nearest of them all.
+        let prey = if guardian { self.nearest_guardian_prey(m, follow) } else { None };
+        let closer_than = prey.map_or(f64::INFINITY, |(d, _)| d);
+        let passes = |s: &mut Server, m: &mut Mob| {
+            let accepted = if guardian {
+                guardian::beyond_three_blocks(m, s.pos)
+            } else {
+                drowned::ok_target(s, Some(Ent::Player))
+            };
+            accepted
+                && super::mth::dist2(s.pos, eyes) < closer_than
+                && s.targeting_ok(m, Ent::Player, true, follow, true, true)
+        };
+        if self.pick_nearest_player(m, eyes, passes) {
+            return Some(Ent::Player);
+        }
+        prey.map(|(_, id)| Ent::Mob(id))
     }
 
     pub(crate) fn aqua_can_continue(&mut self, g: &mut AquaGoal, m: &mut Mob) -> bool {
