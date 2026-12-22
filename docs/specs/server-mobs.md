@@ -2070,7 +2070,7 @@ Source: decompiled 26.3, read on 2026-10-12, reworded. Default attribute values 
 - Golem sensor: every 200 ticks, if an iron golem is among nearby living entities → `golem_detected_recently` 599 ticks.
 
 ##### Bell, raid, hiding place
-- Bell rung (by anyone): all living entities within ≤ 32 blocks receive `heard_bell_time` (search ±48 at most every 60 ticks); raiders within ≤ 48: glowing 60 ticks (at the end of the bell animation).
+- Bell rung (by anyone): all living entities closer than 32 blocks to the bell's centre receive `heard_bell_time` (search ±48 at most every 60 ticks); raiders closer than 48: glowing 60 ticks (at the end of the bell animation). Both radii are exclusive (the distance to the block centre must be strictly below).
 - React to the bell (core 0): if `heard_bell_time` and no raid here → hide activity.
 - hide: hiding place = bed (home POI) within ≤ 2 blocks, otherwise a random bed within a radius of 32 (occupied or not), otherwise its `home`; clears path/look/partner/interaction, `hiding_place` = position, walks ×0.625 (close 2). Stays hidden 15 s (300 ticks counted only within < 3 blocks of the hiding place); gives up if 300 ticks since the bell; then clears bell + hiding place and goes back to the schedule.
 - Raid state (core 0, 1 chance in 20 per tick): raid here ⇒ if 1st wave spawned and not between two waves → default activity raid, otherwise pre_raid. Reset (pre_raid/raid 99, 1/20): no raid, raid stopped or lost → default idle + schedule.

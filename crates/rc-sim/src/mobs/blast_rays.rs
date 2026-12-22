@@ -238,7 +238,15 @@ impl CellCube {
     /// The cells every ray of an explosion of `radius` at `center` can reach.
     fn new(center: [f64; 3], radius: f32, max_cells: usize) -> CellCube {
         let reach = ray_reach(radius);
-        CellCube::spanning(center.map(|c| c - reach), center.map(|c| c + reach), reach.is_finite(), max_cells)
+        CellCube::spanning(center.map(|c| c - reach), center.map(|c| c + reach), reach.is_finite(), max_cells, true)
+    }
+
+    /// Like [`CellCube::new`] but holding the flags only, for a use that marks cells hit and
+    /// never works out a cell's effect (the power drops are not allocated: `effect` would not
+    /// find its cell).
+    fn marks_only(center: [f64; 3], radius: f32, max_cells: usize) -> CellCube {
+        let reach = ray_reach(radius);
+        CellCube::spanning(center.map(|c| c - reach), center.map(|c| c + reach), reach.is_finite(), max_cells, false)
     }
 
     /// The cells the rays `steps` of an explosion of `radius` at `center` can reach: the box of
@@ -254,12 +262,13 @@ impl CellCube {
                 hi[axis] = hi[axis].max(end);
             }
         }
-        CellCube::spanning(lo, hi, reach.is_finite(), max_cells)
+        CellCube::spanning(lo, hi, reach.is_finite(), max_cells, true)
     }
 
     /// Arrays over the cells from `lo` to `hi` when they are finite and at most `max_cells`,
-    /// otherwise none (every cell then goes to the hash map).
-    fn spanning(lo: [f64; 3], hi: [f64; 3], finite: bool, max_cells: usize) -> CellCube {
+    /// otherwise none (every cell then goes to the hash map). `with_drops`: the power drops
+    /// array too, besides the flags.
+    fn spanning(lo: [f64; 3], hi: [f64; 3], finite: bool, max_cells: usize, with_drops: bool) -> CellCube {
         let lo = lo.map(f64::floor);
         let hi = hi.map(f64::floor);
         let size: [usize; 3] = std::array::from_fn(|i| (hi[i] - lo[i] + 1.0).max(0.0) as usize);
@@ -271,7 +280,7 @@ impl CellCube {
         CellCube {
             origin: lo.map(|c| c as i32),
             size,
-            drops: vec![0.0; cells],
+            drops: vec![0.0; if with_drops { cells } else { 0 }],
             flags: vec![0; cells],
             outside: HashMap::new(),
         }
@@ -289,7 +298,7 @@ impl CellCube {
         Some(index)
     }
 
-    /// Power drop and flags kept for cell `p`.
+    /// Power drop and flags kept for cell `p` (never on a cube of the flags only).
     fn cell_mut(&mut self, p: [i32; 3]) -> (&mut f32, &mut u8) {
         match self.slot(p) {
             Some(i) => (&mut self.drops[i], &mut self.flags[i]),
@@ -313,7 +322,10 @@ impl CellCube {
 
     /// Marks cell `p` hit; true if it was not yet.
     fn mark_hit(&mut self, p: [i32; 3]) -> bool {
-        let (_, flags) = self.cell_mut(p);
+        let flags = match self.slot(p) {
+            Some(i) => &mut self.flags[i],
+            None => &mut self.outside.entry(p).or_insert((0.0, 0)).1,
+        };
         let new = *flags & HIT == 0;
         *flags |= HIT;
         new
@@ -476,7 +488,8 @@ pub(crate) fn hit_cells_parallel(
         .map(|share| move || reached_by_share(center, radius, share, heights, paths.max_cube_cells, effect_of))
         .collect();
     let shares = crate::helper_pool::run_in_order(split.threads, jobs);
-    let mut seen = CellCube::new(center, radius, paths.max_cube_cells);
+    // The merge only marks cells: the flags, without the power drops (4 of the 5 bytes a cell).
+    let mut seen = CellCube::marks_only(center, radius, paths.max_cube_cells);
     let mut hit = Vec::new();
     for p in shares.into_iter().flatten() {
         if seen.mark_hit(p) {
@@ -757,6 +770,26 @@ mod tests {
                 cells.cube.outside.len()
             );
         }
+    }
+
+    /// The merge of the shares marks cells in a cube of flags only: one task of a radius-30
+    /// explosion asks the allocator for its own cube (5 bytes a cell) and the merge's flags (1
+    /// byte a cell), not for two cubes of 5. Fails on the code before (the merge allocated the
+    /// power drops it never reads: about 5 MB more).
+    #[test]
+    fn merge_of_the_shares_allocates_the_flags_only() {
+        let heights = Heights { bottom: i32::MIN, top: i32::MAX };
+        let (center, radius) = ([0.75, 0.25, -0.5], 30.0);
+        let whole = CellCube::new(center, radius, MAX_CUBE_CELLS).flags.len();
+        assert!(whole > 1_000_000, "cube of {whole} cells");
+        let draws = draws(3);
+        let before = crate::test_alloc::requested_bytes();
+        let split = RaySplit { threads: 1, tasks: 1 };
+        let hit = hit_cells_parallel(center, radius, &draws, heights, BlastPaths::NEW, split, made_up_effect);
+        let asked = (crate::test_alloc::requested_bytes() - before) as usize;
+        assert_eq!(hit, hit_cells(center, radius, &draws, heights, BlastPaths::NEW, made_up_effect));
+        eprintln!("merge: {asked} bytes asked for a cube of {whole} cells ({:.2} a cell)", asked as f64 / whole as f64);
+        assert!(asked < 6 * whole, "{asked} bytes asked for a cube of {whole} cells");
     }
 
     /// The cube of a thread's share of the rays holds every cell those rays can reach, and is

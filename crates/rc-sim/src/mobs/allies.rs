@@ -72,9 +72,14 @@ impl Server {
     /// Whether `who` counts `other` as an ally (one way only).
     fn counts_as_ally(&self, who: Party, other: Party) -> bool {
         let Party::Mob(m) = who else { return self.on_same_team(who, other) };
-        // A tamed animal whose owner is here sees through its owner's eyes, its own team aside.
+        // A tamed animal whose owner is the installed player sees through its owner's eyes, its own team aside.
         if self.owner_is_here(m) {
             return other.is(Party::Player) || self.counts_as_ally(Party::Player, other);
+        }
+        // Likewise through an owner in game who is not the installed player, whatever their world:
+        // the owner's team stands for the animal's (a player counts nobody but their team).
+        if let Some(owner_team) = self.kept_owner_team(m) {
+            return owner_team.is_some() && owner_team == self.team_of_party(other);
         }
         if self.on_same_team(who, other) {
             return true;
@@ -87,7 +92,20 @@ impl Server {
         }
     }
 
-    /// A tamed animal whose owner, the player, is here.
+    /// The team of the player owning tamed animal `m` when that player is in game without being the
+    /// installed one (`None`: the owner is no such player; `Some(None)`: the owner is on no team).
+    /// Looked up by profile among the players of every world, as in the game: an owner gone to
+    /// another world is still the animal's owner.
+    fn kept_owner_team(&self, m: &Mob) -> Option<Option<&str>> {
+        if !(super::species::tamable(m.kind) && m.tame) {
+            return None;
+        }
+        let owner = m.owner.filter(|&u| u != self.uuid)?;
+        let (_, player) = self.kept_players().find(|(_, c)| c.uuid == owner)?;
+        Some(self.cmd.scores.team_of(&player.name).map(|t| t.name.as_str()))
+    }
+
+    /// A tamed animal whose owner is the installed player.
     fn owner_is_here(&self, m: &Mob) -> bool {
         super::species::tamable(m.kind) && m.tame && m.owner == Some(self.uuid)
     }
