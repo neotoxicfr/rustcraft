@@ -5,12 +5,12 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::Value;
 
 /// Top-level entries of a JSON object, in the order of the text.
-pub(crate) struct Entries(Vec<(String, Value)>);
+pub struct Entries(Vec<(String, Value)>);
 
 impl Entries {
     /// A key written twice keeps its first place with its last value: what the sorted map of the
     /// former reading held, placed where the former text search found the key first.
-    pub(crate) fn into_unique(self) -> Vec<(String, Value)> {
+    pub fn into_unique(self) -> Vec<(String, Value)> {
         let mut entries = self.0;
         let mut repeated: Vec<(usize, usize)> = Vec::new();
         {

@@ -1,5 +1,6 @@
 //! Fonts, blockstates and atlases of the packs, read like the game.
 
+use crate::blockstate::{Block, Definition, Drawn, drawn};
 use crate::font::{Font, FontOptions};
 use crate::source::testkit::{dir, stack};
 
@@ -186,4 +187,141 @@ fn ttf_providers_are_accepted_like_the_game() {
     for (name, bytes) in refused {
         assert!(load(name, &bytes).is_none(), "{name}: accepted");
     }
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// What draws each state of a block with a `facing` (north, south, east) and an `age` (0, 1), in
+/// that order, from its files (top pack first): models drawn, `None` for the missing cube.
+fn models(files: &[&str]) -> Vec<Option<Vec<String>>> {
+    let (facing, age) = (strings(&["north", "south", "east"]), strings(&["0", "1"]));
+    let states: Vec<[u8; 2]> = (0..3).flat_map(|f| [[f, 0], [f, 1]]).collect();
+    let block =
+        Block { properties: vec![("facing", &facing), ("age", &age)], states: states.iter().map(|s| &s[..]).collect() };
+    let files: Vec<Definition> = files.iter().filter_map(|f| Definition::read(f.as_bytes())).collect();
+    let name = |v: &crate::blockstate::Variants| v[0].1.model.strip_prefix("minecraft:").expect("namespace").to_owned();
+    let model = |d: Drawn<'_>| match d {
+        Drawn::Variant(v) => vec![name(v)],
+        Drawn::Cases { held, .. } => held.into_iter().map(name).collect(),
+    };
+    drawn(&files, &block).into_iter().map(|d| d.map(model)).collect()
+}
+
+/// Models of the six states, one letter each ("-": missing cube).
+fn letters(files: &[&str]) -> String {
+    models(files).into_iter().map(|m| m.map_or_else(|| "-".to_owned(), |m| m.concat())).collect::<Vec<_>>().join(" ")
+}
+
+const BASE: &str = r#"{"variants":{"":{"model":"b"}}}"#;
+
+/// A file is accepted whole or refused whole: a single non-conforming variant, condition or list
+/// leaves every state to the lower pack.
+#[test]
+fn a_non_conforming_blockstate_leaves_its_block_to_the_lower_pack() {
+    let refused = [
+        r#"{}"#,
+        r#"{"variants":{}}"#,
+        r#"{"multipart":[]}"#,
+        r#"{"variants":{"":[]}}"#,
+        r#"{"variants":{"":{}}}"#,
+        r#"{"variants":{"":{"model":"Upper Case"}}}"#,
+        r#"{"variants":{"":{"model":"t","y":45}}}"#,
+        r#"{"variants":{"":{"model":"t","x":true}}}"#,
+        r#"{"variants":{"":{"model":"t","uvlock":1}}}"#,
+        r#"{"variants":{"":[{"model":"t","weight":0}]}}"#,
+        r#"{"variants":{"":[{"model":"t","weight":2000000000},{"model":"u","weight":2000000000}]}}"#,
+        r#"{"variants":{"facing=north":{"model":"t"},"facing=south":{"model":3}}}"#,
+        r#"{"variants":{"":{"model":"t"}},"multipart":[{}]}"#,
+        r#"{"multipart":[{"when":{"facing":"north"}}]}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{}}]}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{"facing":"north|"}}]}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{"facing":"!"}}]}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{"facing":["north"]}}]}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{"OR":[{"age":"0"}],"facing":"north"}}]}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{"OR":[{"age":"0"},{}]}}]}"#,
+    ];
+    for file in refused {
+        assert_eq!(letters(&[file, BASE]), "b b b b b b", "{file}");
+    }
+    // Accepted: what the game reads without complaint.
+    let accepted = [
+        // The weight of a variant that is not in a list is not read.
+        r#"{"variants":{"":{"model":"t","weight":0}}}"#,
+        r#"{"variants":{"":{"model":"t","x":-90,"y":90.0,"z":720,"uvlock":null}}}"#,
+        r#"{"variants":null,"multipart":[{"apply":{"model":"t"},"when":null}],"other":3}"#,
+        r#"{"multipart":[{"apply":{"model":"t"},"when":{"AND":[]}}]}"#,
+    ];
+    for file in accepted {
+        assert_eq!(letters(&[file, BASE]), "t t t t t t", "{file}");
+    }
+    let quarter = Definition::read(accepted[1].as_bytes()).expect("angles");
+    let (facing, state) = (strings(&["north"]), [0u8]);
+    let block = Block { properties: vec![("facing", &facing)], states: vec![&state] };
+    let all = [quarter];
+    let Some(Drawn::Variant(v)) = &drawn(&all, &block)[0] else { panic!("variant") };
+    assert_eq!((v[0].1.x, v[0].1.y, v[0].1.z, v[0].1.uvlock), (270, 90, 0, false));
+}
+
+/// Order of the file kept, an overlap resolved like the game: the variant replaces the one of the
+/// first state it finds taken, and stops there.
+#[test]
+fn overlapping_variants_follow_the_order_of_the_file() {
+    // "" first: "facing=north" takes the first north state only.
+    assert_eq!(letters(&[r#"{"variants":{"":{"model":"a"},"facing=north":{"model":"n"}}}"#]), "n a a a a a");
+    // "" last (a sorted map would put it first): it takes north back and stops, the rest is missing.
+    assert_eq!(letters(&[r#"{"variants":{"facing=north":{"model":"n"},"":{"model":"a"}}}"#]), "a n - - - -");
+    // What it leaves goes to the cases of the same file, then to the lower pack.
+    let cases = r#"{"variants":{"facing=south":{"model":"s"}},"multipart":[{"apply":{"model":"m"}}]}"#;
+    assert_eq!(letters(&[cases]), "m m s s m m");
+    assert_eq!(letters(&[r#"{"variants":{"age=1":{"model":"t"}}}"#, BASE]), "b t b t b t");
+    // Twice the same key: the last value, at the first place.
+    assert_eq!(letters(&[r#"{"variants":{"":{"model":"a"},"age=1":{"model":"o"},"":{"model":"z"}}}"#]), "z o z z z z");
+}
+
+/// A key naming what the block does not have only loses its variant; a condition that does drops
+/// the whole block, the game's own file included (a wall of an old pack).
+#[test]
+fn unknown_properties_lose_a_variant_but_a_whole_block_in_cases() {
+    let keys = r#"{"variants":{"half=top":{"model":"x"},"facing=up":{"model":"x"},"facing":{"model":"x"},
+        "facing=south,age=01,":{"model":"s"},"facing=north,facing=east":{"model":"e"}}}"#;
+    assert_eq!(letters(&[keys, BASE]), "b b b s e e");
+    for when in [r#"{"half":"top"}"#, r#"{"facing":"up"}"#, r#"{"OR":[{"age":"0"},{"facing":"north|!up"}]}"#] {
+        let file =
+            format!(r#"{{"multipart":[{{"apply":{{"model":"t"}}}},{{"apply":{{"model":"u"}},"when":{when}}}]}}"#);
+        assert_eq!(letters(&[&file, BASE]), "- - - - - -", "{when}");
+        assert_eq!(letters(&[BASE, &file]), "- - - - - -", "{when} in the lower pack");
+    }
+}
+
+/// Conditions of the cases: terms separated by `|`, each with its own `!`; numbers and booleans.
+#[test]
+fn case_conditions_hold_like_the_game() {
+    let with = |when: &str| {
+        letters(&[&format!(
+            r#"{{"multipart":[{{"apply":{{"model":"."}}}},{{"apply":{{"model":"t"}},"when":{when}}}]}}"#
+        )])
+    };
+    assert_eq!(with(r#"{"facing":"north|east"}"#), ".t .t . . .t .t");
+    assert_eq!(with(r#"{"facing":"!north|south"}"#), ". . .t .t .t .t");
+    assert_eq!(with(r#"{"facing":"south|!north"}"#), ". . .t .t .t .t");
+    assert_eq!(with(r#"{"facing":"north","age":1}"#), ". .t . . . .");
+    assert_eq!(with(r#"{"OR":[{"facing":"east"},{"AND":[{"facing":"north"},{"age":"0"}]}]}"#), ".t . . . .t .t");
+    assert_eq!(with(r#"{"OR":[]}"#), ". . . . . .");
+    assert_eq!(with(r#"{"AND":[]}"#), ".t .t .t .t .t .t");
+}
+
+/// Cases cover every state, even one they draw nothing for: the lower pack does not serve. The
+/// first case gives the particle, whether it holds or not.
+#[test]
+fn cases_cover_every_state_and_the_first_one_gives_the_particle() {
+    let file = r#"{"multipart":[{"apply":[{"model":"p"},{"model":"q"}],"when":{"facing":"east"}},
+        {"apply":{"model":"s"},"when":{"facing":"south"}}]}"#;
+    assert_eq!(letters(&[file, BASE]), "  s s p p");
+    let (facing, state) = (strings(&["north", "south", "east"]), [1u8]);
+    let block = Block { properties: vec![("facing", &facing)], states: vec![&state] };
+    let all = [Definition::read(file.as_bytes()).expect("cases")];
+    let Some(Drawn::Cases { held, first }) = &drawn(&all, &block)[0] else { panic!("cases") };
+    assert_eq!((held.len(), first[0].1.model.as_str(), first.len()), (1, "minecraft:p", 2));
 }

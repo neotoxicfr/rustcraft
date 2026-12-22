@@ -2,6 +2,7 @@
 //! block models. None of these resources is in the repository; what is missing has a fallback.
 
 pub mod bake;
+mod blockstate;
 pub mod cache;
 pub mod font;
 pub mod geom;

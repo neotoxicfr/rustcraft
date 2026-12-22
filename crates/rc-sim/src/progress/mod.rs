@@ -6,7 +6,6 @@
 pub mod criteria_index;
 pub mod hooks;
 pub mod layout;
-mod ordered_json;
 pub mod paths;
 pub mod pred;
 pub mod trig;
@@ -449,7 +448,7 @@ impl Progress {
     /// One pass over the file that keeps its keys in their written order, instead of a sorted map
     /// and one text search per key (about 1,900 searches over the whole text for a complete file).
     fn read_in_one_pass(&mut self, text: &[u8]) -> Option<Vec<usize>> {
-        let entries = serde_json::from_slice::<ordered_json::Entries>(text).ok()?.into_unique();
+        let entries = serde_json::from_slice::<rc_data::ordered_json::Entries>(text).ok()?.into_unique();
         let mut started = Vec::with_capacity(entries.len());
         for (id, v) in &entries {
             if id == "DataVersion" {
