@@ -271,10 +271,13 @@ pub struct PlayerCart {
 }
 
 impl Cart {
-    /// Movement known to the server (old behaviour): the velocity, its horizontal part capped at
-    /// 0.4 per tick; none for a velocity that is not a number.
+    /// Its own movement known to the server: a boat's velocity; a minecart's (old behaviour) with
+    /// its horizontal part capped at 0.4 per tick, none for a velocity that is not a number.
     pub(crate) fn known_movement(&self) -> [f64; 3] {
         let v = self.vel;
+        if self.kind.is_boat() {
+            return v;
+        }
         if v.iter().any(|c| c.is_nan()) {
             return [0.0; 3];
         }

@@ -116,7 +116,7 @@ impl Server {
 
     /// The installed player pilots boat `c`: it is its first passenger (the second player of a
     /// shared boat neither paddles nor moves it).
-    fn installed_player_pilots(&self, c: &Cart) -> bool {
+    pub(crate) fn installed_player_pilots(&self, c: &Cart) -> bool {
         player_pilots(c) && c.passengers.first() == Some(&self.player_passenger())
     }
 
@@ -162,5 +162,6 @@ impl Server {
         c.pos = to;
         c.on_ground = on_ground;
         self.mobs.mounts.riding.last_good = c.pos;
+        self.note_known_movement([to[0] - old[0], to[1] - old[1], to[2] - old[2]]);
     }
 }

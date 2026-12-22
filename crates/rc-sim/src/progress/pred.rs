@@ -1005,13 +1005,17 @@ impl Server {
         }
     }
 
-    /// Known movement: last move received from the client for the player, velocity otherwise.
+    /// Known movement: last move received from the client for the player (or that of what carries
+    /// it), that of its rider for a steered mount, velocity otherwise.
     fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
         match w {
-            Who::E(E::Player) => self.proj_player.known_move,
+            Who::E(E::Player) => self.player_known_movement(),
             Who::Proj(p) => p.vel,
+            Who::E(e) if self.cart_of(e).is_some() => {
+                self.cart_of(e).map_or([0.0; 3], |c| self.known_movement_of_cart(c))
+            }
             _ => match self.w_mob(w) {
-                Some(m) => m.vel,
+                Some(m) => self.known_movement_of(m),
                 None => crate::nbtio::f64s::<3>(self.w_nbt(w).get("Motion")).unwrap_or_default(),
             },
         }

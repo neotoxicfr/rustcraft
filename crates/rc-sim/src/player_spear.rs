@@ -16,7 +16,7 @@ use rc_data::KineticParams;
 
 use crate::mobs::cubes::view_vector;
 use crate::mobs::end::dragon::{PART_SIZES, part_box};
-use crate::mobs::mob::{Ent, Mob};
+use crate::mobs::mob::{Ent, Mob, Passenger};
 use crate::mobs::mth::{DEG, cos, sin};
 use crate::mobs::species::Kind;
 use crate::player::Stack;
@@ -298,32 +298,79 @@ impl Server {
         }
     }
 
-    /// The vehicle the player rides without steering it: it moves the player.
-    fn unsteered_vehicle(&self) -> Option<&Mob> {
-        let v = self.mob_ref(self.mobs.mounts.riding.vehicle?)?;
-        (!Self::player_controls(v)).then_some(v)
+    /// The mob that carries the player `id` riding `vehicle` without being steered by it.
+    fn carrying_mob(&self, id: i32, vehicle: Option<i32>) -> Option<&Mob> {
+        let v = self.mob_ref(vehicle?)?;
+        let steers = Self::player_controls(v) && v.mount.passengers.first() == Some(&Passenger::Player(id));
+        (!steers).then_some(v)
     }
 
-    /// The minecart the player rides: nobody steers a minecart, so it always moves the player.
-    fn ridden_minecart(&self) -> Option<&crate::minecart::Cart> {
-        self.cart_ref(self.pcart.vehicle?)
+    /// The minecart (nobody steers one) or boat that carries the player `id` riding `vehicle`
+    /// without being piloted by it.
+    fn carrying_cart(&self, id: i32, vehicle: Option<i32>) -> Option<&crate::minecart::Cart> {
+        let c = self.cart_ref(vehicle?)?;
+        let pilots = crate::boat::riding::player_pilots(c) && c.passengers.first() == Some(&Passenger::Player(id));
+        (!pilots).then_some(c)
     }
 
-    /// Movement of the player known to the server for the reach (that of a vehicle it does not
-    /// steer), per tick.
-    pub(crate) fn player_known_movement(&self) -> [f64; 3] {
-        if let Some(cart) = self.ridden_minecart() {
-            return cart.known_movement();
+    /// Movement known to the server of a minecart or a boat: that of the player piloting the
+    /// boat, otherwise its own.
+    pub(crate) fn known_movement_of_cart(&self, c: &crate::minecart::Cart) -> [f64; 3] {
+        self.pilot_of_cart(c).unwrap_or_else(|| c.known_movement())
+    }
+
+    /// Movement received from the player piloting the boat `c` (`None`: nobody does).
+    fn pilot_of_cart(&self, c: &crate::minecart::Cart) -> Option<[f64; 3]> {
+        if !crate::boat::riding::player_pilots(c) {
+            return None;
         }
-        self.unsteered_vehicle().map_or(self.proj_player.known_move, |v| v.vel)
+        match c.passengers.first() {
+            Some(&Passenger::Player(id)) => self.received_movement(id),
+            _ => None,
+        }
+    }
+
+    /// Movement last received from the client of the player `id`, installed or not.
+    fn received_movement(&self, id: i32) -> Option<[f64; 3]> {
+        if id == self.player_id {
+            return Some(self.proj_player.known_move);
+        }
+        self.other_player(id).map(|c| c.proj_player.known_move)
+    }
+
+    /// Movement known to the server of the vehicle that carries the player `id` without being
+    /// steered by it.
+    fn carried_movement(&self, id: i32, mob: Option<i32>, cart: Option<i32>) -> Option<[f64; 3]> {
+        self.carrying_cart(id, cart)
+            .map(|c| self.known_movement_of_cart(c))
+            .or_else(|| self.carrying_mob(id, mob).map(|v| self.known_movement_of(v)))
+    }
+
+    /// Movement of the player known to the server (that of a vehicle it does not steer), per tick.
+    pub(crate) fn player_known_movement(&self) -> [f64; 3] {
+        self.carried_movement(self.player_id, self.mobs.mounts.riding.vehicle, self.pcart.vehicle)
+            .unwrap_or(self.proj_player.known_move)
+    }
+
+    /// The same for another player in game, from its kept state.
+    pub(crate) fn other_known_movement(&self, c: &crate::lan::ctx::PlayerCtx) -> [f64; 3] {
+        self.carried_movement(c.player_id, c.ride.vehicle, c.pcart.vehicle).unwrap_or(c.proj_player.known_move)
     }
 
     /// Speed of the player known to the server (that of a vehicle it does not steer), per tick.
     pub(crate) fn player_known_speed(&self) -> [f64; 3] {
-        if let Some(cart) = self.ridden_minecart() {
-            return cart.known_speed;
+        let steered = |first: Option<&Passenger>| match first {
+            Some(&Passenger::Player(id)) => self.received_movement(id),
+            _ => None,
+        };
+        if let Some(c) = self.carrying_cart(self.player_id, self.pcart.vehicle) {
+            return self.pilot_of_cart(c).unwrap_or(c.known_speed);
         }
-        self.unsteered_vehicle().map_or(self.proj_player.known_move, |v| v.pig.known_speed)
+        match self.carrying_mob(self.player_id, self.mobs.mounts.riding.vehicle) {
+            Some(v) if Self::player_controls(v) => steered(v.mount.passengers.first()).unwrap_or(v.pig.known_speed),
+            Some(v) => v.pig.known_speed,
+            None => self.proj_player.known_move,
+        }
     }
 
     /// A mob the spear can hit: alive, not invulnerable (a primed sulfur cube is hit all the

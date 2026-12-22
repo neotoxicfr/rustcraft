@@ -1924,7 +1924,7 @@ impl Server {
         if !full || crit || sprint_kb || !self.on_ground {
             return false;
         }
-        let k = self.proj_player.known_move;
+        let k = self.player_known_movement();
         let max = f64::from(self.player_attribute("minecraft:movement_speed") as f32) * 2.5;
         k[0] * k[0] + k[2] * k[2] < max * max && weapon.is_some_and(|w| self.item_tag(&w.id, "minecraft:swords"))
     }

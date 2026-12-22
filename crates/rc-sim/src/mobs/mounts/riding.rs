@@ -1008,6 +1008,7 @@ impl Server {
         v.pitch = super::super::mth::wrap(pitch);
         v.on_ground = on_ground;
         self.mobs.mounts.riding.last_good = v.pos();
+        self.note_known_movement([to[0] - old[0], to[1] - old[1], to[2] - old[2]]);
         self.mobs.list.put(i, v);
     }
 
