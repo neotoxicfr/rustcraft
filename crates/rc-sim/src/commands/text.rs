@@ -139,9 +139,51 @@ pub fn hover_text(c: &mut Component, t: Component) {
 /// Reals written like the game (`1.0`, `0.5`, `1.0E7`, `1.0E-4`), shared with the parsing.
 pub use rc_commands::javafmt::{jd, jf};
 
-/// `String.format("%.2f")` (rounded to nearest, Java: half up).
+/// `String.format(Locale.ROOT, "%.2f")`. Java rounds half up on the shortest decimal digits of
+/// the real (1.125 gives 1.13, and 1.005 gives 1.01), where Rust rounds the exact binary value
+/// half to even.
 pub fn f2(v: f64) -> String {
-    format!("{v:.2}")
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    // Shortest digits and decimal exponent of the magnitude: `d.ddde<x>` is 0.ddd * 10^(x + 1).
+    let sci = format!("{:e}", v.abs());
+    let (mantissa, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).map(|b| b - b'0').collect();
+    let exp: i32 = exp.parse().unwrap_or(0);
+    // The value in hundredths, as decimal digits: the leading `keep` digits, zeros past the last.
+    let keep = exp + 3;
+    let mut n: Vec<u8> = match usize::try_from(keep) {
+        Ok(k) if k >= digits.len() => {
+            let mut n = digits.clone();
+            n.resize(k, 0);
+            n
+        }
+        Ok(k) if k > 0 => digits[..k].to_vec(),
+        _ => vec![0],
+    };
+    // The first dropped digit decides, half up.
+    if usize::try_from(keep).ok().and_then(|k| digits.get(k)).is_some_and(|&d| d >= 5) {
+        match n.iter().rposition(|&d| d != 9) {
+            Some(i) => {
+                n[i] += 1;
+                n[i + 1..].fill(0);
+            }
+            None => {
+                n.fill(0);
+                n.insert(0, 1);
+            }
+        }
+    }
+    while n.len() < 3 {
+        n.insert(0, 0);
+    }
+    let text: String = n.iter().map(|&d| char::from(b'0' + d)).collect();
+    let (int, frac) = text.split_at(text.len() - 2);
+    format!("{}{int}.{frac}", if v.is_sign_negative() { "-" } else { "" })
 }
 
 /// Component → network NBT (the game's compact form: bare string if unstyled text).
@@ -281,8 +323,16 @@ fn style_nbt(s: &Style, f: &mut Vec<(String, Nbt)>) {
         };
         if c.action == "change_page" {
             e.push(("page".into(), Nbt::Int(c.value.parse().unwrap_or(1))));
+        } else if c.action == "show_dialog" {
+            // The dialog as it was read: an identifier or the dialog itself.
+            e.push(("dialog".into(), c.nbt.clone().unwrap_or_else(|| Nbt::String(c.value.clone()))));
         } else {
             e.push((key.into(), Nbt::String(c.value.clone())));
+            if c.action == "custom"
+                && let Some(payload) = &c.nbt
+            {
+                e.push(("payload".into(), payload.clone()));
+            }
         }
         f.push(("click_event".into(), Nbt::Compound(e)));
     }
@@ -331,5 +381,67 @@ mod tests {
         assert_eq!(jd(1.5e-4), "1.5E-4");
         assert_eq!(jf(20.0), "20.0");
         assert_eq!(jf(0.1), "0.1");
+    }
+
+    /// `%.2f` rounds half up on the decimal digits of the real, away from zero for a negative.
+    #[test]
+    fn f2_rounds_half_up_like_java() {
+        for (v, want) in [
+            (1.125, "1.13"),
+            (-1.125, "-1.13"),
+            (0.125, "0.13"),
+            (-0.125, "-0.13"),
+            (2.675, "2.68"),
+            (1.005, "1.01"),
+            (0.005, "0.01"),
+            (0.004, "0.00"),
+            (-0.001, "-0.00"),
+            (0.0, "0.00"),
+            (-0.0, "-0.00"),
+            (2.5, "2.50"),
+            (0.5, "0.50"),
+            (99.995, "100.00"),
+            (9.999, "10.00"),
+            (-12.3456, "-12.35"),
+            (1.0e-10, "0.00"),
+            (12345678.9, "12345678.90"),
+            (1.0e21, "1000000000000000000000.00"),
+            (f64::NAN, "NaN"),
+            (f64::INFINITY, "Infinity"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ] {
+            assert_eq!(f2(v), want, "{v:?}");
+        }
+    }
+
+    fn click_nbt(c: ClickEvent) -> Nbt {
+        let mut t = lit("x");
+        t.style.click = Some(Arc::new(c));
+        match to_nbt(&t) {
+            Nbt::Compound(f) => f.into_iter().find(|(k, _)| k == "click_event").map(|(_, v)| v).expect("click_event"),
+            other => panic!("a styled text is a compound: {other:?}"),
+        }
+    }
+
+    /// A `show_dialog` click keeps its dialog (identifier or embedded) and a `custom` click its
+    /// payload, so the text read back from what was written keeps its click.
+    #[test]
+    fn clicks_keep_their_dialog_and_payload() {
+        let inline = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:notice".into()))]);
+        let payload = Nbt::Compound(vec![("n".into(), Nbt::Int(3))]);
+        for (click, field) in [
+            (ClickEvent { action: "show_dialog".into(), value: "a:b".into(), nbt: Some(Nbt::String("a:b".into())) }, "dialog"),
+            (ClickEvent { action: "show_dialog".into(), value: String::new(), nbt: Some(inline) }, "dialog"),
+            (ClickEvent { action: "custom".into(), value: "a:b".into(), nbt: Some(payload) }, "payload"),
+        ] {
+            let written = click_nbt(click.clone());
+            assert!(written.get(field).is_some(), "{field} missing: {written:?}");
+            assert_eq!(rc_text::click_event(&written).as_deref(), Some(&click), "{written:?}");
+        }
+        // No payload, nothing written for it; the other actions are untouched.
+        let bare = click_nbt(ClickEvent { action: "custom".into(), value: "a:b".into(), nbt: None });
+        assert!(bare.get("payload").is_none() && bare.get("id").is_some(), "{bare:?}");
+        let copy = click_nbt(ClickEvent { action: "copy_to_clipboard".into(), value: "v".into(), nbt: None });
+        assert!(copy.get("payload").is_none() && copy.get("value").is_some(), "{copy:?}");
     }
 }
