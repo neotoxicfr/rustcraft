@@ -493,6 +493,9 @@ impl App {
                 self.commands_send();
                 self.keys.clear();
                 self.grab(false);
+                // Opening a screen releases every held key: an F3 held since before does not turn
+                // the letters typed next into F3 + … actions.
+                self.debug.modifier_down = false;
             }
             SPECTATOR_SHADER if !self.debug.modifier_down => self.misc.toggle_effect(),
             PERSPECTIVE => self.camera.view = self.camera.view.next(),

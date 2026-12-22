@@ -8,8 +8,8 @@ use winit::keyboard::KeyCode;
 use rc_proto_v777::item::ItemStack;
 
 use crate::App;
-use crate::creative::Params;
-use crate::creative_screen::Hit;
+use crate::creative::{Params, Received};
+use crate::creative_screen::{CreativeScreen, Hit, SearchNames};
 use crate::hotbars::HotbarSources;
 
 impl App {
@@ -18,9 +18,17 @@ impl App {
         self.world_sounds.instabuild
     }
 
+    /// The operator tab is shown (§ 3.3).
+    fn operator_items(&self) -> bool {
+        self.options.b("operatorItemsTab") && self.instabuild() && self.debug.op_level >= 2
+    }
+
     pub(crate) fn creative_params(&self) -> Params {
-        let permission = self.options.b("operatorItemsTab") && self.instabuild() && self.debug.op_level >= 2;
-        Params { features: self.exact.features.clone(), permission, generation: self.creative_rec.generation }
+        Params {
+            features: self.exact.features.clone(),
+            permission: self.operator_items(),
+            generation: self.creative_rec.generation,
+        }
     }
 
     /// Inventory key: creative screen with infinite materials, otherwise survival inventory.
@@ -36,16 +44,7 @@ impl App {
         self.screens.hide();
         let rows = self.hotbar_rows();
         let params = self.creative_params();
-        let c = &mut self.creative_ui;
-        c.open = true;
-        c.bar_drag = false;
-        c.tab_pressed = false;
-        c.update_lists(&self.data, &self.creative_rec, params, &rows);
-        if !c.visible(&self.data, c.tab) {
-            c.tab = self.data.creative.tabs.iter().position(|t| t.name == "minecraft:building_blocks").unwrap_or(0);
-        }
-        let tab = c.tab;
-        c.select(&self.data, tab, &rows);
+        self.creative_ui.open_remembered_tab(&self.data, &self.creative_rec, params, &rows);
     }
 
     /// Closing: `container_close` (window 0); the carried item disappears (§ 14, point 3).
@@ -90,8 +89,7 @@ impl App {
                 self.screens.show();
                 return;
             }
-            let params = self.creative_params();
-            self.update_creative_lists(params);
+            self.update_creative_lists();
             if self.creative_ui.test.1 {
                 self.creative_clicks_test();
             }
@@ -188,11 +186,16 @@ impl App {
         );
     }
 
-    fn creative_search_changed(&mut self) {
-        if let Some(r) = &self.renderer {
-            let env = self.hud_env();
-
-            let it = crate::hud::HotbarItems {
+    /// Runs `f` on the creative screen with what its search index is made from (nothing before the
+    /// window exists).
+    fn with_search_names(
+        &mut self,
+        f: impl FnOnce(&mut CreativeScreen, &rc_data::VersionData, &Received, Option<&SearchNames<'_>>),
+    ) {
+        let env = self.hud_env();
+        let names = self.renderer.as_ref().map(|r| SearchNames {
+            lang: &r.gui.lang,
+            items: crate::hud::HotbarItems {
                 inv: &self.inventory,
                 ids: &self.component_ids,
                 data: &self.data,
@@ -200,10 +203,19 @@ impl App {
                 names: &self.item_names,
                 env: &env,
                 pt: 0.0,
-            };
-            self.creative_ui.ensure_index(&r.gui.lang, &it, &self.screens.hasher.enchantments, &self.creative_rec);
-        }
-        self.creative_ui.search_changed(&self.data);
+            },
+            enchantments: &self.screens.hasher.enchantments,
+        });
+        f(&mut self.creative_ui, &self.data, &self.creative_rec, names.as_ref());
+    }
+
+    fn creative_search_changed(&mut self) {
+        self.with_search_names(|screen, data, rec, names| {
+            if let Some(n) = names {
+                screen.ensure_index(n.lang, &n.items, n.enchantments, rec);
+            }
+            screen.search_changed(data);
+        });
     }
 
     /// Input while the creative screen is open; false if the event must continue its course.
@@ -665,23 +677,36 @@ impl App {
     /// Tick of the open creative screen: lists rebuilt if their parameters changed (§ 3.1), the
     /// hotbars tab showing the saved rows. The rows are made only when that tab shows them or the
     /// lists are rebuilt, and are kept while what they read stays.
-    fn update_creative_lists(&mut self, params: Params) {
+    fn update_creative_lists(&mut self) {
+        let up_to_date = built_for(
+            self.creative_ui.lists.params.as_ref(),
+            &self.exact.features,
+            self.operator_items(),
+            self.creative_rec.generation,
+        );
         if !crate::hotbars::rows_on_demand() {
             let rows = self.hotbar_rows();
-            self.creative_ui.update_lists(&self.data, &self.creative_rec, params, &rows);
+            if !up_to_date {
+                self.rebuild_creative_lists(&rows);
+            }
             if self.creative_ui.kind(&self.data) == CreativeKind::Hotbar {
                 self.creative_ui.show_stacks(&rows);
             }
             return;
         }
-        if !self.creative_ui.lists.is_built_for(&params) {
+        if !up_to_date {
             let rows = self.hotbar_rows();
-            self.creative_ui.update_lists(&self.data, &self.creative_rec, params, &rows);
+            self.rebuild_creative_lists(&rows);
         }
         if self.creative_ui.kind(&self.data) == CreativeKind::Hotbar {
             let sources = hotbar_sources(&self.data, &self.creative_rec, &self.options, self.renderer.as_ref());
             self.creative_ui.show_stacks(self.hotbars.kept_tab_rows(&sources));
         }
+    }
+
+    fn rebuild_creative_lists(&mut self, rows: &[Option<ItemStack>]) {
+        let params = self.creative_params();
+        self.with_search_names(|screen, data, rec, names| screen.update_lists(data, rec, params, rows, names));
     }
 
     /// Hotbar slot key in game (§ 8.1): X + digit loads, C + digit saves;
@@ -702,6 +727,8 @@ impl App {
         if self.binds.down(crate::keys::SAVE_TOOLBAR) {
             let row: Vec<Option<ItemStack>> = self.inventory.menu[36..45].to_vec();
             let sources = hotbar_sources(&self.data, &self.creative_rec, &self.options, self.renderer.as_ref());
+            // Like the game, a file that cannot be written is only logged: the row is kept for the
+            // session and the message below is shown all the same.
             if let Err(e) = self.hotbars.save(i, &row, &sources.names()) {
                 eprintln!("hotbar.nbt: {e}");
             }
@@ -717,6 +744,14 @@ impl App {
         }
         false
     }
+}
+
+/// The lists were built with these parameters: [`crate::creative::CreativeLists::is_built_for`]
+/// on borrowed ones, for the check made on every tick of the open screen.
+fn built_for(built: Option<&Params>, features: &[String], permission: bool, generation: u64) -> bool {
+    built.is_some_and(|Params { features: f, permission: p, generation: g }| {
+        f == features && *p == permission && *g == generation
+    })
 }
 
 /// What the saved hotbars read from the application. Takes the fields one by one, not the
@@ -781,6 +816,31 @@ mod tests {
         assert_eq!(idx(Hit::Menu(12), true), Some(0));
         assert_eq!(idx(Hit::Menu(45), true), Some(0));
         assert_eq!(idx(Hit::Trash, true), None);
+    }
+
+    /// The check of every tick, on borrowed parameters, agrees with the lists' own check when each
+    /// parameter changes alone, and before the first build.
+    #[test]
+    fn borrowed_parameters_are_checked_like_the_owned_ones() {
+        use crate::creative::{CreativeLists, Params};
+        let vanilla = || vec!["minecraft:vanilla".to_owned()];
+        let trades = || vec!["minecraft:vanilla".to_owned(), "minecraft:trade_rebalance".to_owned()];
+        let built = Params { features: vanilla(), permission: true, generation: 4 };
+        let mut lists = CreativeLists { params: Some(built.clone()), ..Default::default() };
+        let mut same = 0;
+        for features in [vanilla(), trades(), Vec::new()] {
+            for permission in [false, true] {
+                for generation in [3, 4] {
+                    let p = Params { features: features.clone(), permission, generation };
+                    let borrowed = super::built_for(lists.params.as_ref(), &features, permission, generation);
+                    assert_eq!(borrowed, lists.is_built_for(&p), "{features:?} {permission} {generation}");
+                    same += usize::from(borrowed);
+                }
+            }
+        }
+        assert_eq!(same, 1);
+        lists.params = None;
+        assert!(!super::built_for(None, &built.features, true, 4) && !lists.is_built_for(&built));
     }
 
     /// L10: a quick move or a number-key swap on a bundle forgets its stack's chosen item before the

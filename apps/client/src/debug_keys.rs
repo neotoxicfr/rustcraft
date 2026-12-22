@@ -132,11 +132,16 @@ impl crate::App {
         consumed || self.debug_options_key(e)
     }
 
-    /// Key seen before the other handling; true if the debug screen consumes it.
+    /// Key seen before the other handling; true if the debug screen consumes it. With the chat
+    /// open, F3 and F3 + … act like anywhere else, but the key still goes to the input field,
+    /// which writes its letter (`debug-f3.md` § 6.1): nothing is consumed there.
     pub(crate) fn debug_key(&mut self, code: KeyCode, pressed: bool, repeat: bool) -> bool {
-        if self.chat.input.is_some() {
-            return false;
-        }
+        let chat = self.chat.input.is_some();
+        self.debug_key_used(code, pressed, repeat) && !chat
+    }
+
+    /// Body of [`Self::debug_key`]: true if the key did something here.
+    fn debug_key_used(&mut self, code: KeyCode, pressed: bool, repeat: bool) -> bool {
         let name = crate::options::key_name(code);
         let modifier = self.options.s("key_key.debug.modifier").to_owned();
         let overlay = self.options.s("key_key.debug.overlay").to_owned();
@@ -316,11 +321,7 @@ impl crate::App {
             done = true;
         }
         let switching = self.debug.switcher.is_some();
-        let no_screen = !self.screens.open
-            && !self.menus.is_open()
-            && self.death.is_none()
-            && !self.debug.options_open()
-            && !switching;
+        let no_screen = self.pause_top() == crate::pause::Top::None && !switching;
         if is(&o, "switchGameMode") && self.positioned && no_screen {
             if self.debug.op_level >= 2 {
                 self.debug_switcher_open();
@@ -330,7 +331,16 @@ impl crate::App {
             done = true;
         }
         if is(&o, "debugOptions") {
-            self.debug_options_toggle();
+            // Not over the chat in bed, reopened at every tick until the server wakes us up.
+            if !self.bed.in_bed_chat {
+                // The chat and the creative inventory close first, like the other screens.
+                if self.chat.input.is_some() {
+                    self.cmd.close(&mut self.chat);
+                    self.chat.close_with(crate::chat::Exit::Intentional);
+                }
+                self.close_creative();
+                self.debug_options_toggle();
+            }
             done = true;
         }
         if is(&o, "focusPause") {
