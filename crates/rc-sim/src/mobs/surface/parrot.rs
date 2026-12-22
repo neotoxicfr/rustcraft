@@ -10,9 +10,6 @@ use super::super::mth;
 use super::super::species::Kind;
 use crate::server::Server;
 
-/// Flight speed (`flying_speed`).
-const FLYING_SPEED: f64 = 0.4f32 as f64;
-
 /// Imitated sounds (order of the game's table; the game's real iteration order depends on the hash).
 pub const IMITATED: [(&str, &str); 42] = [
     ("minecraft:blaze", "blaze"),
@@ -191,7 +188,7 @@ pub fn move_control(m: &mut Mob) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * FLYING_SPEED) as f32
+            (m.move_ctl.speed_mod * crate::attrs::flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;

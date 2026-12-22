@@ -343,6 +343,9 @@ pub struct Effects {
     /// player entity starts from the game's defaults (no particle, not ambient).
     synced_particles: Vec<Particle>,
     synced_ambient: bool,
+    /// Modifiers `/attribute` removed from the effects (attribute, identifier): each one is back
+    /// once its effect changes or is given again.
+    removed_modifiers: Vec<(String, String)>,
 }
 
 impl Effects {
@@ -374,10 +377,25 @@ impl Effects {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {
-                if *a == attr {
+                if *a == attr && !self.removed_modifiers.iter().any(|r| r.0 == attr && r.1 == *id) {
                     visit(id, amount * f64::from(e.amp + 1), *op);
                 }
             }
+        }
+    }
+
+    /// Takes the modifier `id` the effects give attribute `attr` away, their next change apart.
+    pub(crate) fn remove_modifier(&mut self, attr: &str, id: &str) {
+        let given = |e: &Inst| def(&e.id).is_some_and(|d| d.attrs.iter().any(|m| m.0 == attr && m.1 == id));
+        if self.list.iter().any(given) {
+            self.removed_modifiers.push((attr.to_owned(), id.to_owned()));
+        }
+    }
+
+    /// Effect `id` put its modifiers on again, or left with them.
+    fn modifiers_renewed(&mut self, id: &str) {
+        if let Some(d) = def(id) {
+            self.removed_modifiers.retain(|r| !d.attrs.iter().any(|m| m.0 == r.0 && m.1 == r.1));
         }
     }
 
@@ -573,6 +591,7 @@ impl Server {
                 self.life.fx.list[i] = cur.clone();
                 if changed {
                     self.life.fx.dirty = true;
+                    self.life.fx.modifiers_renewed(&cur.id);
                     self.attributes_changed();
                     self.send_effect(&cur, false);
                 }
@@ -609,6 +628,7 @@ impl Server {
     fn effects_removed(&mut self, list: &[Inst]) {
         self.life.fx.dirty = true;
         for e in list {
+            self.life.fx.modifiers_renewed(&e.id);
             if let Some(effect) = self.effect_index(&e.id) {
                 let _ = self.send(Event::Entity(EntityEvent::RemoveEffect { id: self.player_id, effect }));
             }
@@ -744,6 +764,7 @@ impl Server {
                     }
                     if down {
                         self.life.fx.dirty = true;
+                        self.life.fx.modifiers_renewed(&e.id);
                         self.attributes_changed();
                         self.send_effect(&e, false);
                         self.trig_effects_changed(None);

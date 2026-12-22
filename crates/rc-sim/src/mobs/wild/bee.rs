@@ -13,9 +13,6 @@ pub const ROLL: u8 = 2;
 pub const STUNG: u8 = 4;
 pub const NECTAR: u8 = 8;
 
-/// Flight speed (`flying_speed` 0.6).
-pub const FLYING_SPEED: f64 = 0.6f32 as f64;
-
 pub fn has_nectar(m: &Mob) -> bool {
     m.wild.flag(NECTAR)
 }
@@ -272,7 +269,7 @@ pub fn move_control(m: &mut Mob) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * FLYING_SPEED) as f32
+            (m.move_ctl.speed_mod * crate::attrs::flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;

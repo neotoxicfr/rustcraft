@@ -14,6 +14,8 @@ use hashbrown::HashMap;
 
 use rc_proto::nbt::Nbt;
 
+use crate::mobs::mob::Mob;
+use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -135,6 +137,92 @@ pub(crate) fn type_default(ty: &str, name: &str) -> Option<f64> {
     }
 }
 
+/// Whether mobs of species `kind` have an attribute outside the table common to every mob (the
+/// one of the living entities and the follow range): `None` when `name` is not such an attribute.
+fn species_attribute(kind: Kind, name: &str) -> Option<bool> {
+    use Kind::*;
+    Some(match name {
+        "minecraft:tempt_range" => (kind.is_animal() && kind != Hoglin) || matches!(kind, Tadpole | SulfurCube),
+        "minecraft:flying_speed" => flying_speed_default(kind).is_some(),
+        "minecraft:spawn_reinforcements" => kind.zombie_like(),
+        "minecraft:attack_damage" => {
+            (kind.is_monster() && !matches!(kind, SulfurCube | Ghast | Shulker | EnderDragon | ZombieHorse | CamelHusk))
+                || matches!(
+                    kind,
+                    Allay
+                        | Axolotl
+                        | Bee
+                        | Dolphin
+                        | Cat
+                        | Ocelot
+                        | Fox
+                        | Frog
+                        | Goat
+                        | IronGolem
+                        | Nautilus
+                        | ZombieNautilus
+                        | Panda
+                        | Parrot
+                        | PolarBear
+                        | Rabbit
+                        | Wolf
+                )
+        }
+        _ => return None,
+    })
+}
+
+/// Base flight speed of the species that have one.
+fn flying_speed_default(kind: Kind) -> Option<f64> {
+    Some(match kind {
+        Kind::Allay => f64::from(0.1f32),
+        Kind::Bee | Kind::Wither => f64::from(0.6f32),
+        Kind::Parrot => f64::from(0.4f32),
+        Kind::Ghast => 0.06,
+        Kind::HappyGhast => 0.05,
+        _ => return None,
+    })
+}
+
+/// Base of attribute `name` for a mob of species `kind` without a value of its own: the one a
+/// freshly built mob has for a simulated attribute (before any spawn draw), the table of the
+/// species otherwise. `None`: the species does not have the attribute.
+pub(crate) fn mob_type_default(kind: Kind, name: &str) -> Option<f64> {
+    if species_attribute(kind, name) == Some(false) {
+        return None;
+    }
+    let fresh = Mob::new(kind, 0, 0, [0.0; 3], 0.0, crate::mobs::jrand::JRand::new(0));
+    if let Some(a) = fresh.attrs.by_name(name) {
+        return Some(a.base);
+    }
+    match name {
+        "minecraft:flying_speed" => flying_speed_default(kind),
+        "minecraft:camera_distance" if matches!(kind, Kind::EnderDragon | Kind::Giant) => Some(16.0),
+        "minecraft:camera_distance" if matches!(kind, Kind::Ghast | Kind::HappyGhast) => Some(8.0),
+        _ => LIVING.contains(&name).then(|| def(name).map(|d| d.default)).flatten(),
+    }
+}
+
+/// Entry of attribute `name` among those mob `m` keeps without simulating them. They are kept as
+/// they were read: the namespace may be left out, a missing base counts as 0.
+pub(crate) fn kept_entry(m: &Mob, name: &str) -> Option<(f64, Mods)> {
+    let kept = &m.attrs.extra;
+    let (base, mods) =
+        saved_entry(kept, name).or_else(|| saved_entry(kept, name.strip_prefix("minecraft:").unwrap_or(name)))?;
+    Some((base.unwrap_or(0.0), mods))
+}
+
+/// Value of that entry: its base through its modifiers, within the bounds of the attribute.
+pub(crate) fn kept_value(m: &Mob, name: &str) -> Option<f64> {
+    kept_entry(m, name).map(|(base, mods)| sanitize(name, crate::effects::attribute_value(base, &mods)))
+}
+
+/// Flight speed of a mob: the `flying_speed` it carries, otherwise the base of its species (0 for
+/// a species that does not have it).
+pub(crate) fn flying_speed(m: &Mob) -> f64 {
+    kept_value(m, "minecraft:flying_speed").or_else(|| flying_speed_default(m.kind)).unwrap_or(0.0)
+}
+
 /// Modifiers of an attribute: identifier, amount, operation.
 pub(crate) type Mods = Vec<(String, f64, i32)>;
 
@@ -208,6 +296,9 @@ pub struct EquipAttrs {
     pub(crate) mods: Vec<EquipMod>,
     /// Attributes sent to the client: base and modifiers.
     sent: HashMap<i32, Sent>,
+    /// Modifiers of the player's mode or pose `/attribute` removed (their attributes): back at the
+    /// next player tick, which puts them on again.
+    mode_removed: Vec<String>,
     /// The player's scale attribute: `None` until the first attribute pass, then the clamped
     /// scale that pass computed, the default 1 included. The boxes of its poses are scaled by it.
     scale: Option<f32>,
@@ -325,8 +416,46 @@ impl Server {
         items.damageable(s) && items.damage(s) >= items.max_damage(s)
     }
 
+    /// Removes from player attribute `attr` the modifier `id` its equipment, an effect or its mode
+    /// gives it (`/attribute … modifier remove`); false without such a modifier. The equipment's
+    /// comes back when the slot changes, the effect's when the effect does, the mode's (creative
+    /// ranges, crouching) at the next tick: its clients, told once a tick, see nothing of it.
+    pub(crate) fn remove_unsaved_modifier(&mut self, attr: &str, id: &str) -> bool {
+        if !self.player_mods(attr).iter().any(|m| m.0 == id) {
+            return false;
+        }
+        if self.mode_modifier(attr).is_some_and(|m| m.0 == id) {
+            self.life.attrs.mode_removed.push(attr.to_owned());
+            return true;
+        }
+        self.life.attrs.remove(attr, id);
+        self.life.fx.remove_modifier(attr, id);
+        self.sync_attributes();
+        true
+    }
+
+    /// Modifier the player's mode or pose gives attribute `name`: identifier, amount, operation.
+    fn mode_modifier(&self, name: &str) -> Option<(&'static str, f64, i32)> {
+        match name {
+            "minecraft:block_interaction_range" if self.game_mode == 1 => {
+                Some(("minecraft:creative_mode_block_range", 0.5, 0))
+            }
+            "minecraft:entity_interaction_range" if self.game_mode == 1 => {
+                Some(("minecraft:creative_mode_entity_range", 2.0, 0))
+            }
+            // Crouching hides the player from the other players' locator bar: the game's transient
+            // modifier (total × 0), kept up to date on every player tick, read from the pose.
+            "minecraft:waypoint_transmit_range" if self.player_pose() == crate::mobs::PlayerPose::Crouching => {
+                Some(("minecraft:waypoint_transmit_range_crouch", -1.0, 2))
+            }
+            _ => None,
+        }
+        .filter(|_| !self.life.attrs.mode_removed.iter().any(|a| a == name))
+    }
+
     /// Player tick: equipment changes spotted, modifiers updated.
     pub(crate) fn equipment_tick(&mut self) {
+        self.life.attrs.mode_removed.clear();
         let mut changed: Vec<usize> = Vec::new();
         for (k, slot) in SLOTS.iter().enumerate() {
             let cur = self.equip_stack(k);
@@ -364,19 +493,8 @@ impl Server {
     /// attribute pass of every player tick compares them with what the client was told.
     pub(crate) fn for_each_player_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
         self.for_each_stored_mod(name, &mut visit);
-        match name {
-            "minecraft:block_interaction_range" if self.game_mode == 1 => {
-                visit("minecraft:creative_mode_block_range", 0.5, 0);
-            }
-            "minecraft:entity_interaction_range" if self.game_mode == 1 => {
-                visit("minecraft:creative_mode_entity_range", 2.0, 0);
-            }
-            // Crouching hides the player from the other players' locator bar: the game's transient
-            // modifier (total × 0), kept up to date on every player tick, read from the pose.
-            "minecraft:waypoint_transmit_range" if self.player_pose() == crate::mobs::PlayerPose::Crouching => {
-                visit("minecraft:waypoint_transmit_range_crouch", -1.0, 2);
-            }
-            _ => {}
+        if let Some((id, amount, op)) = self.mode_modifier(name) {
+            visit(id, amount, op);
         }
         for m in self.life.attrs.mods.iter().filter(|m| m.attr == name) {
             visit(&m.id, m.amount, m.op);

@@ -1100,12 +1100,13 @@ impl Server {
         let saved = |list: &[Nbt]| crate::attrs::saved_entry(list, attr).map(|(_, m)| m).unwrap_or_default();
         match e {
             E::Player => saved(crate::nbtio::list(self.pdata.root.get("attributes"))),
-            E::Mob(i) => self
-                .mobs
-                .mob_ref_any(i)
-                .and_then(|m| mob_attr(m, attr))
-                .map(|a| a.mods.iter().map(|(id, v, op)| ((*id).to_owned(), *v, *op)).collect())
-                .unwrap_or_default(),
+            E::Mob(i) => {
+                let Some(m) = self.mobs.mob_ref_any(i) else { return Vec::new() };
+                match mob_attr(m, attr) {
+                    Some(a) => a.mods.iter().map(|(id, v, op)| ((*id).to_owned(), *v, *op)).collect(),
+                    None => crate::attrs::kept_entry(m, attr).map(|(_, mods)| mods).unwrap_or_default(),
+                }
+            }
             E::Other(i) => self.deco_nbt(i).map(|n| saved(crate::nbtio::list(n.get("attributes")))).unwrap_or_default(),
             _ => Vec::new(),
         }
@@ -1134,7 +1135,13 @@ impl Server {
     fn attribute_value(&self, e: E, attr: &str, base: f64) -> f64 {
         match e {
             E::Player => self.player_attribute(attr),
-            E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| mob_attr(m, attr)).map_or(base, crate::mobs::mob::Attr::value),
+            E::Mob(i) => {
+                let Some(m) = self.mobs.mob_ref_any(i) else { return base };
+                match mob_attr(m, attr) {
+                    Some(a) => a.value(),
+                    None => crate::attrs::kept_value(m, attr).unwrap_or_else(|| crate::attrs::sanitize(attr, base)),
+                }
+            }
             E::Other(i) => self.deco_attribute(i, attr).unwrap_or(base),
             _ => base,
         }
@@ -1145,28 +1152,13 @@ impl Server {
             E::Player => {
                 let mut list: Vec<Nbt> = crate::nbtio::list(self.pdata.root.get("attributes")).to_vec();
                 list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some(attr));
-                let ms: Vec<Nbt> = mods
-                    .iter()
-                    .map(|(id, v, op)| {
-                        Nbt::Compound(vec![
-                            ("id".into(), Nbt::String(id.clone())),
-                            ("amount".into(), Nbt::Double(*v)),
-                            ("operation".into(), Nbt::String(op_name(*op).into())),
-                        ])
-                    })
-                    .collect();
-                let mut entry = vec![("id".into(), Nbt::String(attr.into())), ("base".into(), Nbt::Double(base))];
-                if !ms.is_empty() {
-                    entry.push(("modifiers".into(), Nbt::List(ms)));
-                }
-                list.push(Nbt::Compound(entry));
+                list.push(attribute_entry(attr, base, mods));
                 crate::nbtio::set(&mut self.pdata.root, "attributes", Nbt::List(list));
                 self.send_attributes();
             }
             E::Mob(i) => {
-                if let Some(m) = self.mobs.get_mut(i)
-                    && let Some(a) = mob_attr_mut(m, attr)
-                {
+                let Some(m) = self.mobs.get_mut(i) else { return };
+                if let Some(a) = mob_attr_mut(m, attr) {
                     a.base = base;
                     a.saved = true;
                     // Modifiers added by the command: permanent (saved).
@@ -1179,8 +1171,14 @@ impl Server {
                             a.perm.push(id);
                         }
                     }
-                    m.needs_sync = true;
+                } else {
+                    // Not simulated (scale…): kept with the others, and sent when they change.
+                    let short = attr.trim_start_matches("minecraft:");
+                    let kept = &mut m.attrs.extra;
+                    kept.retain(|a| a.get("id").and_then(Nbt::as_str).is_none_or(|id| id != attr && id != short));
+                    kept.push(attribute_entry(attr, base, mods));
                 }
+                m.needs_sync = true;
             }
             E::Other(i) => self.deco_store_attribute(i, attr, base, mods),
             _ => {}
@@ -1195,106 +1193,146 @@ impl Server {
         if !self.ent_is_living(e) {
             return Err(Fail(tr!("commands.attribute.failed.entity", self.ent_display(e))));
         }
-        let Some(base) = self.attribute_base(e, &attr) else {
-            return Err(Fail(tr!("commands.attribute.failed.no_attribute", self.ent_display(e), desc)));
-        };
         let scale: f64 = p.arg(seg, "scale").and_then(|v| v.parse().ok()).unwrap_or(1.0);
-        let mut mods = self.attr_mods(e, &attr);
-        let id = p.arg(seg, "id").map(|x| args::id(&x));
-        match (w.get(3).copied(), w.get(4).copied(), w.get(5).copied()) {
-            (Some("get"), _, _) => {
-                let value = self.attribute_value(e, &attr, base);
-                let key = "commands.attribute.value.get.success";
-                self.ok_with(s, |sv| tr!(key, desc, sv.ent_display(e), text::jd(value)));
-                Ok((value * scale) as i32)
-            }
-            (Some("base"), Some("get"), _) => {
-                let key = "commands.attribute.base_value.get.success";
-                self.ok_with(s, |sv| tr!(key, desc, sv.ent_display(e), text::jd(base)));
-                Ok((base * scale) as i32)
-            }
-            (Some("base"), Some("set"), _) => {
-                let v: f64 = p.arg(seg, "value").and_then(|x| x.parse().ok()).unwrap_or(0.0);
-                self.set_attr_mods(e, &attr, v, &mods);
-                let key = "commands.attribute.base_value.set.success";
-                self.ok_with(s, |sv| tr!(key, desc, sv.ent_display(e), text::jd(v)));
-                Ok(1)
-            }
-            (Some("base"), Some("reset"), _) => {
-                let def = self.attribute_default(e, &attr).unwrap_or(base);
-                // An armor stand or a mannequin without an entry of its own keeps none (the
-                // game resets an existing instance only).
-                let held = !matches!(e, E::Other(_))
-                    || self.deco_nbt(self.ent_id(e)).is_some_and(|n| {
-                        crate::attrs::saved_entry(crate::nbtio::list(n.get("attributes")), &attr).is_some()
-                    });
-                if held {
-                    self.set_attr_mods(e, &attr, def, &mods);
-                }
-                self.ok(
-                    s,
-                    tr!("commands.attribute.base_value.reset.success", desc, self.ent_display(e), text::jd(def)),
-                );
-                Ok(1)
-            }
-            (Some("modifier"), Some("add"), _) => {
-                let id = id.unwrap_or_default();
-                if self.attr_all_mods(e, &attr).iter().any(|m| m.0 == id) {
-                    return Err(Fail(tr!(
-                        "commands.attribute.failed.modifier_already_present",
-                        id,
-                        desc,
-                        self.ent_display(e)
-                    )));
-                }
-                let v: f64 = p.arg(seg, "value").and_then(|x| x.parse().ok()).unwrap_or(0.0);
-                let op = match w.get(7).copied() {
+        let value: f64 = p.arg(seg, "value").and_then(|x| x.parse().ok()).unwrap_or(0.0);
+        let id = p.arg(seg, "id").map(|x| args::id(&x)).unwrap_or_default();
+        let op = match (w.get(3).copied(), w.get(4).copied()) {
+            (Some("get"), _) => AttrOp::Get,
+            (Some("base"), Some("get")) => AttrOp::BaseGet,
+            (Some("base"), Some("set")) => AttrOp::BaseSet(value),
+            (Some("base"), Some("reset")) => AttrOp::BaseReset,
+            (Some("modifier"), Some("add")) => AttrOp::Add(
+                &id,
+                value,
+                match w.get(7).copied() {
                     Some("add_multiplied_base") => 1,
                     Some("add_multiplied_total") => 2,
                     _ => 0,
-                };
-                mods.push((id.clone(), v, op));
-                self.set_attr_mods(e, &attr, base, &mods);
+                },
+            ),
+            (Some("modifier"), Some("remove")) => AttrOp::Remove(&id),
+            (Some("modifier"), Some("value")) => AttrOp::ModifierValue(&id),
+            _ => return Err(Fail(tr!("commands.attribute.failed.entity", self.ent_display(e)))),
+        };
+        // Another player's attributes are read and written with that player installed; the answer
+        // is worded afterwards, for the source.
+        let done = match e {
+            E::OtherPlayer(_) => {
+                self.on_player(e, |sv| sv.attribute_op(E::Player, &attr, op)).unwrap_or(Err(AttrFail::NoAttribute))
+            }
+            _ => self.attribute_op(e, &attr, op),
+        };
+        let v = match done {
+            Ok(v) => v,
+            Err(fail) => {
+                let who = self.ent_display(e);
+                return Err(Fail(match fail {
+                    AttrFail::NoAttribute => tr!("commands.attribute.failed.no_attribute", who, desc),
+                    AttrFail::NoModifier => tr!("commands.attribute.failed.no_modifier", desc, who, id),
+                    AttrFail::AlreadyPresent => {
+                        tr!("commands.attribute.failed.modifier_already_present", id, desc, who)
+                    }
+                }));
+            }
+        };
+        let of_attribute = |key: &'static str| {
+            let desc = desc.clone();
+            move |sv: &Server| tr!(key, desc, sv.ent_display(e), text::jd(v))
+        };
+        match op {
+            AttrOp::Get => {
+                self.ok_with(s, of_attribute("commands.attribute.value.get.success"));
+                Ok((v * scale) as i32)
+            }
+            AttrOp::BaseGet => {
+                self.ok_with(s, of_attribute("commands.attribute.base_value.get.success"));
+                Ok((v * scale) as i32)
+            }
+            AttrOp::BaseSet(_) => {
+                self.ok_with(s, of_attribute("commands.attribute.base_value.set.success"));
+                Ok(1)
+            }
+            AttrOp::BaseReset => {
+                self.ok_with(s, of_attribute("commands.attribute.base_value.reset.success"));
+                Ok(1)
+            }
+            AttrOp::Add(id, ..) => {
                 self.ok_with(s, |sv| tr!("commands.attribute.modifier.add.success", id, desc, sv.ent_display(e)));
                 Ok(1)
             }
-            (Some("modifier"), Some("remove"), _) => {
-                let id = id.unwrap_or_default();
-                if !mods.iter().any(|m| m.0 == id) {
-                    return Err(Fail(tr!("commands.attribute.failed.no_modifier", desc, self.ent_display(e), id)));
-                }
-                mods.retain(|m| m.0 != id);
-                self.set_attr_mods(e, &attr, base, &mods);
+            AttrOp::Remove(id) => {
                 self.ok_with(s, |sv| tr!("commands.attribute.modifier.remove.success", id, desc, sv.ent_display(e)));
                 Ok(1)
             }
-            (Some("modifier"), Some("value"), _) => {
-                let id = id.unwrap_or_default();
-                let all = self.attr_all_mods(e, &attr);
-                let Some(m) = all.iter().find(|m| m.0 == id) else {
-                    return Err(Fail(tr!("commands.attribute.failed.no_modifier", desc, self.ent_display(e), id)));
-                };
-                let v = m.1;
-                self.ok(
-                    s,
-                    tr!("commands.attribute.modifier.value.get.success", id, desc, self.ent_display(e), text::jd(v)),
-                );
+            AttrOp::ModifierValue(id) => {
+                let key = "commands.attribute.modifier.value.get.success";
+                self.ok_with(s, |sv| tr!(key, id, desc, sv.ent_display(e), text::jd(v)));
                 Ok((v * scale) as i32)
             }
-            _ => Err(Fail(tr!("commands.attribute.failed.entity", self.ent_display(e)))),
         }
     }
 
-    /// Default base of an attribute for the entity's type (base reset): the player's table, or
-    /// for a mob the base of a freshly built mob of its species (construction values,
-    /// before any spawn draw or later change).
+    /// `op` on attribute `attr` of `e` (a player: the one installed), without any message. Gives
+    /// the value the reply shows (0 when it shows none).
+    fn attribute_op(&mut self, e: E, attr: &str, op: AttrOp) -> Result<f64, AttrFail> {
+        let base = self.attribute_base(e, attr).ok_or(AttrFail::NoAttribute)?;
+        let mut mods = self.attr_mods(e, attr);
+        match op {
+            AttrOp::Get => Ok(self.attribute_value(e, attr, base)),
+            AttrOp::BaseGet => Ok(base),
+            AttrOp::BaseSet(v) => {
+                self.set_attr_mods(e, attr, v, &mods);
+                Ok(v)
+            }
+            AttrOp::BaseReset => {
+                let def = self.attribute_default(e, attr).unwrap_or(base);
+                // An entity kept as it is saved without an entry of its own keeps none (the game
+                // resets an existing instance only).
+                let held = match e {
+                    E::Other(i) => self.deco_nbt(i).is_some_and(|n| {
+                        crate::attrs::saved_entry(crate::nbtio::list(n.get("attributes")), attr).is_some()
+                    }),
+                    E::Mob(i) => self
+                        .mobs
+                        .mob_ref_any(i)
+                        .is_some_and(|m| mob_attr(m, attr).is_some() || crate::attrs::kept_entry(m, attr).is_some()),
+                    _ => true,
+                };
+                if held {
+                    self.set_attr_mods(e, attr, def, &mods);
+                }
+                Ok(def)
+            }
+            AttrOp::Add(id, v, op) => {
+                if self.attr_all_mods(e, attr).iter().any(|m| m.0 == id) {
+                    return Err(AttrFail::AlreadyPresent);
+                }
+                mods.push((id.to_owned(), v, op));
+                self.set_attr_mods(e, attr, base, &mods);
+                Ok(0.0)
+            }
+            AttrOp::Remove(id) => {
+                if mods.iter().any(|m| m.0 == id) {
+                    mods.retain(|m| m.0 != id);
+                    self.set_attr_mods(e, attr, base, &mods);
+                    Ok(0.0)
+                } else if e == E::Player && self.remove_unsaved_modifier(attr, id) {
+                    Ok(0.0)
+                } else {
+                    Err(AttrFail::NoModifier)
+                }
+            }
+            AttrOp::ModifierValue(id) => {
+                let all = self.attr_all_mods(e, attr);
+                all.iter().find(|m| m.0 == id).map(|m| m.1).ok_or(AttrFail::NoModifier)
+            }
+        }
+    }
+
+    /// Default base of an attribute for the entity's type (base reset).
     fn attribute_default(&self, e: E, attr: &str) -> Option<f64> {
         match e {
-            E::Mob(i) => {
-                let kind = self.mobs.mob_ref_any(i)?.kind;
-                let fresh = crate::mobs::mob::Mob::new(kind, 0, 0, [0.0; 3], 0.0, crate::mobs::jrand::JRand::new(0));
-                mob_attr(&fresh, attr).map(|a| a.base)
-            }
+            E::Mob(i) => crate::attrs::mob_type_default(self.mobs.mob_ref_any(i)?.kind, attr),
             E::Player => crate::attrs::type_default("minecraft:player", attr),
             // Armor stand, mannequin: the table of their type.
             E::Other(i) => {
@@ -1310,7 +1348,14 @@ impl Server {
     fn attribute_base(&self, e: E, attr: &str) -> Option<f64> {
         let saved = |list: &[Nbt]| crate::attrs::saved_entry(list, attr).and_then(|(b, _)| b);
         match e {
-            E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| mob_attr(m, attr)).map(|a| a.base),
+            E::Mob(i) => {
+                let m = self.mobs.mob_ref_any(i)?;
+                let def = crate::attrs::mob_type_default(m.kind, attr)?;
+                Some(match mob_attr(m, attr) {
+                    Some(a) => a.base,
+                    None => crate::attrs::kept_entry(m, attr).map_or(def, |(base, _)| base),
+                })
+            }
             E::Player => {
                 let def = crate::attrs::type_default("minecraft:player", attr)?;
                 Some(saved(crate::nbtio::list(self.pdata.root.get("attributes"))).unwrap_or(def))
@@ -1434,6 +1479,42 @@ fn dye(w: u8) -> String {
         "black",
     ];
     D[(w & 15) as usize].to_owned()
+}
+
+/// What `/attribute` does to one attribute of an entity.
+#[derive(Clone, Copy)]
+enum AttrOp<'a> {
+    Get,
+    BaseGet,
+    BaseSet(f64),
+    BaseReset,
+    /// Identifier, amount, operation.
+    Add(&'a str, f64, i32),
+    Remove(&'a str),
+    ModifierValue(&'a str),
+}
+
+/// Why it could not.
+enum AttrFail {
+    NoAttribute,
+    NoModifier,
+    AlreadyPresent,
+}
+
+/// Entry of an attribute as an entity saves it: base, then its modifiers if any.
+fn attribute_entry(attr: &str, base: f64, mods: &[(String, f64, i32)]) -> Nbt {
+    let mut entry = vec![("id".into(), Nbt::String(attr.into())), ("base".into(), Nbt::Double(base))];
+    if !mods.is_empty() {
+        let list = mods.iter().map(|(id, v, op)| {
+            Nbt::Compound(vec![
+                ("id".into(), Nbt::String(id.clone())),
+                ("amount".into(), Nbt::Double(*v)),
+                ("operation".into(), Nbt::String(op_name(*op).into())),
+            ])
+        });
+        entry.push(("modifiers".into(), Nbt::List(list.collect())));
+    }
+    Nbt::Compound(entry)
 }
 
 fn op_name(op: i32) -> &'static str {
