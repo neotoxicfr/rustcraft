@@ -2376,7 +2376,7 @@ dependencies = [
  "serde_json",
  "symphonia",
  "windows 0.101.0",
- "windows-core 0.62.2",
+ "windows-core 0.101.0",
 ]
 
 [[package]]
