@@ -165,19 +165,38 @@ mod tests {
         assert_eq!((above.vel[1], above.fall_distance), (0.0, 5.0));
     }
 
-    /// A dropped item rises with the geyser between two server resyncs; a mob, an item carried by a
-    /// vehicle or one beside the column does not move on this client.
+    /// The vehicle the local player pilots is lifted here, its fall capped; beside the column, nothing.
+    #[test]
+    fn piloted_vehicle_is_lifted() {
+        use rc_physics::mounts::{Kind, Mount};
+        let lifted = |x: f64| {
+            let mut boat = Mount::new(Kind::Boat, [x, Y + 1.0, 0.5], 0.0, 0.0, 1.375, 0.5625);
+            boat.fall_distance = 5.0;
+            launch_vehicle(&[column()], &mut boat);
+            (boat.vel, boat.fall_distance)
+        };
+        assert_eq!(lifted(0.5), ([0.0, f64::from(0.2f32), 0.0], 1.0));
+        assert_eq!(lifted(3.5), ([0.0; 3], 5.0));
+    }
+
+    /// A dropped item rises with the geyser between two server resyncs; a mob, an eye of ender, an
+    /// item carried by a vehicle or one beside the column does not change speed on this client.
     #[test]
     fn bodies_simulated_here_are_lifted() {
         use rc_client::EntityEvent;
         use rc_proto_v777::entity::AddEntity;
-        let names = ["minecraft:item", "minecraft:arrow", "minecraft:pig"];
+        let names = ["minecraft:item", "minecraft:arrow", "minecraft:pig", "minecraft:eye_of_ender"];
         let mut ents = Entities {
             type_names: names.iter().map(|&n| n.into()).collect(),
-            dims: vec![[0.25, 0.25, 0.2125, 0.25], [0.5, 0.5, 0.13, 0.5], [0.9, 0.9, 0.765, 0.9]],
+            dims: vec![
+                [0.25, 0.25, 0.2125, 0.25],
+                [0.5, 0.5, 0.13, 0.5],
+                [0.9, 0.9, 0.765, 0.9],
+                [0.25, 0.25, 0.2125, 0.25],
+            ],
             ..Default::default()
         };
-        for (id, kind, x) in [(1, 0, 0.5), (2, 1, 0.5), (3, 2, 0.5), (4, 0, 3.5), (5, 0, 0.5)] {
+        for (id, kind, x) in [(1, 0, 0.5), (2, 1, 0.5), (3, 2, 0.5), (4, 0, 3.5), (5, 0, 0.5), (6, 3, 0.5)] {
             let pos = [x, Y + 1.0, 0.5];
             let add = AddEntity {
                 id,
@@ -196,6 +215,6 @@ mod tests {
         launch_bodies(&[column()], &mut ents);
         let up = |id: i32| ents.map[&id].velocity[1];
         let step = f64::from(0.2f32);
-        assert_eq!([up(1), up(2), up(3), up(4), up(5)], [step, step, 0.0, 0.0, 0.0]);
+        assert_eq!([up(1), up(2), up(3), up(4), up(5), up(6)], [step, step, 0.0, 0.0, 0.0, 0.0]);
     }
 }

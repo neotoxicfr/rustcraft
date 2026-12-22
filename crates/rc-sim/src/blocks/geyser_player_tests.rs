@@ -38,6 +38,26 @@ fn geyser_caps_the_fall_of_the_host() {
     assert_eq!(host_fall(&mut w, [8.5, y + 3.0, 8.5], 0.0), 8.0, "spectator");
 }
 
+/// An empty boat in the column is lifted by the server; one a player steers is lifted by that player's
+/// client only, the server just caps its fall.
+#[test]
+fn geyser_leaves_a_steered_boat_to_its_pilot() {
+    use crate::mobs::mob::Passenger;
+    let mut w = geyser("geyser-steered-boat");
+    w.cmd(&format!("summon minecraft:oak_boat 8.5 {} 8.5", Y + 3));
+    let id = w.p.s.carts.list.iter().flatten().find(|c| c.kind.is_boat()).expect("boat").id;
+    let mut after = |riders: Vec<Passenger>| {
+        let c = w.p.s.cart_mut(id).expect("boat");
+        (c.vel, c.fall_distance, c.passengers) = ([0.0; 3], 8.0, riders);
+        w.p.s.potent_sulfur_tick(AT);
+        let c = w.p.s.cart_ref(id).expect("boat");
+        (c.vel[1], c.fall_distance)
+    };
+    let pilot = Passenger::Player(7);
+    assert_eq!(after(vec![pilot]), (0.0, 1.0), "steered");
+    assert_eq!(after(vec![]), (f64::from(0.2f32), 1.0), "empty");
+}
+
 /// A guest in the column gets the same cap, the host outside it keeps its own fall.
 #[test]
 fn geyser_caps_the_fall_of_a_guest() {
