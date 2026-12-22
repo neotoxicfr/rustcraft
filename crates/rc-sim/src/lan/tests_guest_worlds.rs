@@ -883,3 +883,87 @@ fn a_pearl_takes_the_host_to_a_guests_world() {
     assert_eq!((g.client_world.as_str(), g.pos[0], g.pos[2]), (NETHER, 0.5, 0.5), "the guest moved");
     p.s.lan_close();
 }
+
+/// An explosion's packet goes to the players of the explosion's world only: a guest standing in
+/// the Nether at the very coordinates of an overworld explosion gets neither its sound nor its
+/// particles, and the same guest back in the overworld does. Before, the range test ran after
+/// `as_player` had carried the server into the guest's own world, where the coordinates are in
+/// range as well.
+#[test]
+fn an_explosion_packet_reaches_only_the_players_of_its_world() {
+    let (mut p, _dir) = new_world("explosion-packet-worlds");
+    let (guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    load_around(&mut p, NETHER, (0, 0));
+    let ctx = guest_ctx_mut(&mut p.s);
+    ctx.client_world = NETHER.to_owned();
+    ctx.pos = [0.5, 100.0, 0.5];
+    let packet = p.s.peer.ids().explode;
+    let center = [0.5, 100.0, 0.5];
+    let blast = |p: &mut Probe| {
+        let blast = crate::mobs::explode::Blast::None(false);
+        p.s.explode_with(None, None, None, center, 2.0, false, "minecraft:explosion", blast);
+    };
+    let _ = guest.try_iter().count();
+    blast(&mut p);
+    assert!(!received(&guest, packet), "the guest in the Nether got the explosion of the overworld");
+    let ctx = guest_ctx_mut(&mut p.s);
+    ctx.client_world = OVERWORLD.to_owned();
+    blast(&mut p);
+    assert!(received(&guest, packet), "the guest in the overworld got no explosion packet");
+    p.s.lan_close();
+}
+
+/// What an explosion, then a wind burst, of the overworld at `center` did to the host: explosion
+/// packets it received, impact point noted, velocity given.
+fn overworld_blasts_on_host(p: &mut Probe, center: [f64; 3]) -> (usize, bool, bool) {
+    let _ = p.take_events();
+    p.s.prog.expl_impact = None;
+    p.s.mobs.player_vel = [0.0; 3];
+    p.s.in_world(OVERWORLD, |s| {
+        let blast = crate::mobs::explode::Blast::None(false);
+        s.explode_with(None, None, None, center, 2.0, false, "minecraft:explosion", blast);
+        s.wind_burst(None, center, 1.2, 1.22, "minecraft:entity.wind_charge.wind_burst");
+    });
+    let packets = p.take_events().iter().filter(|e| matches!(e, rc_client::Event::Explode(_))).count();
+    (packets, p.s.prog.expl_impact.is_some(), p.s.mobs.player_vel != [0.0; 3])
+}
+
+/// The same from the other seat: the host stands in the Nether, a guest in the overworld, and an
+/// explosion and a wind burst go off in the overworld at the host's coordinates (`execute in
+/// minecraft:overworld run damage <end crystal> 1` typed by the host). The guest gets both
+/// packets; the host gets none, and is neither hurt nor pushed. Before, the guest's presence
+/// opened the sends and the host, looked at by its position alone, was reached.
+#[test]
+fn an_explosion_in_the_guests_world_leaves_the_host_of_another_world_alone() {
+    let (mut p, _dir) = new_world("explosion-host-away");
+    let (guest, _keep) = add_guest(&mut p, [0.5, 90.0, 0.5]);
+    host_to_nether(&mut p);
+    let center = [p.s.pos[0], p.s.pos[1] - 1.0, p.s.pos[2]];
+    let health = p.s.life.vit.health;
+    let packet = p.s.peer.ids().explode;
+    let _ = guest.try_iter().count();
+    let reached = overworld_blasts_on_host(&mut p, center);
+    assert_eq!(reached, (0, false, false), "(packets, hit, pushed): the host in the Nether was reached");
+    assert_eq!(p.s.life.vit.health, health, "the host in the Nether was hurt");
+    let sent = guest.try_iter().filter(|b| read_varint(&mut rc_proto::Reader::new(b)).ok() == Some(packet)).count();
+    assert_eq!(sent, 2, "the guest of the overworld did not get both packets");
+    // Control: the host back in the overworld, at the same coordinates, is reached by both.
+    let mut host = p.s.player_source();
+    host.level = 4;
+    let (back, _) = p.s.perform(host, "execute in minecraft:overworld run tp @s 0.5 80 0.5");
+    assert!(back && p.s.dim.name == OVERWORLD, "setup: the host not back in the overworld");
+    assert_eq!(overworld_blasts_on_host(&mut p, center), (2, true, true), "the host of the overworld was not reached");
+    p.s.lan_close();
+}
+
+/// Single player, the player in the Nether: explosions of the overworld at its coordinates do not
+/// hurt or push it either. Before, only the packets were held back.
+#[test]
+fn an_explosion_of_a_world_nobody_stands_in_leaves_the_player_alone() {
+    let (mut p, _dir) = new_world("explosion-solo-away");
+    host_to_nether(&mut p);
+    let center = [p.s.pos[0], p.s.pos[1] - 1.0, p.s.pos[2]];
+    let health = p.s.life.vit.health;
+    assert_eq!(overworld_blasts_on_host(&mut p, center), (0, false, false), "(packets, hit, pushed)");
+    assert_eq!(p.s.life.vit.health, health, "the player in the Nether was hurt");
+}

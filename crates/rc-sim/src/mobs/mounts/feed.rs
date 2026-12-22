@@ -93,8 +93,13 @@ impl Server {
 
     /// Entity type in a tag (`tags/entity_type`) or a list.
     pub(crate) fn entity_in(&self, kind: Kind, list: &[String]) -> bool {
+        self.entity_among(kind, list.iter().map(String::as_str))
+    }
+
+    /// `entity_in` over names read in place (a component read without copying its list).
+    pub(crate) fn entity_among<'a>(&self, kind: Kind, list: impl IntoIterator<Item = &'a str>) -> bool {
         let name = kind.info().name;
-        list.iter().any(|e| match e.strip_prefix('#') {
+        list.into_iter().any(|e| match e.strip_prefix('#') {
             Some(tag) => {
                 let Some(idx) = self.entity_kind_index(name) else {
                     return false;
