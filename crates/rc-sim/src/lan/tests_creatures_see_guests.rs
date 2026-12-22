@@ -380,6 +380,33 @@ fn a_hive_angers_its_bees_at_the_guest_near_it() {
     assert_eq!(mob(&t, bee).bound_player(), Some(guest_id), "at the guest, the only player near the hive");
 }
 
+/// A villager resents the guest and thinks nothing of the host, who stands nearer the golem: the
+/// village's golem goes for the guest. While the guest is dead the golem chases nobody, and it
+/// goes for the guest again on their return. Fails on the code before (only the installed
+/// player, the host, was held against the villagers' opinion: the golem stayed calm).
+#[test]
+fn a_village_golem_goes_for_the_guest_its_villagers_resent() {
+    let (mut t, _g) = host_and_guest("golem-guest", feet([-2, FLOOR + 1, 0]), feet([4, FLOOR + 1, 0]));
+    let (guest_id, guest_uuid) = (guest(&t).player_id, guest(&t).uuid);
+    let villager = spawn(&mut t, Kind::Villager, feet([0, FLOOR + 1, 3]));
+    let gossips = &mut mob_mut(&mut t, villager).npc.as_mut().expect("villager").gossips;
+    gossips.add(guest_uuid, crate::mobs::villager::G_MAJOR_NEG, 100);
+    let golem = spawn(&mut t, Kind::IronGolem, feet([-1, FLOOR + 1, -3]));
+    let chases = |t: &T| mob(t, golem).target == Some(Ent::Player);
+    assert!(ticks_until(&mut t, 40, |_| {}, chases).is_some(), "the golem never defended the village");
+    assert_eq!(mob(&t, golem).bound_player(), Some(guest_id), "it goes for the guest");
+    let hurt = ticks_until(&mut t, 300, |_| {}, |t| guest(t).vit.health < 20.0);
+    assert!(hurt.is_some(), "the golem never hurt the guest");
+    guest_mut(&mut t).vit.dead = true;
+    server_tick(&mut t);
+    assert!(ticks_until(&mut t, 40, |_| {}, chases).is_none(), "the golem turned on the host");
+    let c = guest_mut(&mut t);
+    (c.vit.dead, c.vit.health) = (false, 20.0);
+    assert!(ticks_until(&mut t, 40, |_| {}, chases).is_some(), "the golem let the guest back alone");
+    assert_eq!(mob(&t, golem).bound_player(), Some(guest_id), "it goes for the guest again");
+    assert_eq!(t.s.life.vit.health, 20.0, "the host was left alone");
+}
+
 /// Micro-bench (ignored, `--ignored --nocapture`): what ticking a mob with its guest installed
 /// adds, one round trip of the installed player (guest in, host back), and a zombie's tick bound
 /// to the host then to the guest. Figures only printed (never asserted).
