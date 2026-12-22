@@ -618,9 +618,12 @@ impl Server {
         }
     }
 
-    /// Closing: final contents written (the menu is already removed).
+    /// Closing: contents changed by the menu and not copied back yet are written (the menu is
+    /// already removed). Without such a change nothing is: closing changes no container in the game,
+    /// and the copy may be older than its source (a hopper ticks after the last re-reading), which
+    /// it would overwrite, duplicating or losing items.
     pub(crate) fn write_container(&mut self, m: &Menu) {
-        if m.own.is_empty() || matches!(m.kind, Kind::Crafting | Kind::Inventory) {
+        if !m.own_dirty || m.own.is_empty() || matches!(m.kind, Kind::Crafting | Kind::Inventory) {
             return;
         }
         let saved = self.life.menu.replace(Menu::container(m.window, 0, Vec::new(), false));
@@ -1546,5 +1549,62 @@ mod tests {
         p.s.sync_container_back();
         let items = p.s.cart_ref(id).map(|c| c.items[..2].to_vec());
         assert_eq!(items, Some(vec![None, Some(stone)]), "the change from elsewhere kept");
+    }
+
+    /// Closing the menu of a chest minecart keeps what changed in it since the last re-reading (a
+    /// hopper ticks after the menus are sent; before: the stale copy was written back, the item
+    /// taken came back and the item brought was lost), and still writes a change of the menu that
+    /// was not copied back yet.
+    #[test]
+    fn closing_a_minecart_menu_keeps_changes_made_elsewhere() {
+        let (mut p, _dir) = open("cart-menu-close");
+        cmd(&mut p, "summon minecraft:chest_minecart 3.5 -60 0.5 {NoGravity:1b,Items:[{Slot:0b,id:\"minecraft:dirt\",count:5}]}");
+        let id = p.s.carts.list.iter().flatten().find(|c| !c.removed).map(|c| c.id).expect("chest minecart");
+        let stone = Stack { id: "minecraft:stone".into(), count: 2, components: None };
+        assert!(p.s.cart_interact(id, 0));
+        let c = p.s.cart_mut(id).expect("chest minecart");
+        c.items[0] = None;
+        c.items[1] = Some(stone.clone());
+        p.s.close_menu(false);
+        assert!(p.s.life.menu.is_none(), "menu closed");
+        let items = p.s.cart_ref(id).map(|c| c.items[..2].to_vec());
+        assert_eq!(items, Some(vec![None, Some(stone.clone())]), "the change from elsewhere kept");
+
+        assert!(p.s.cart_interact(id, 0));
+        let m = p.s.life.menu.as_mut().expect("menu open again");
+        m.own[2] = m.own[1].take();
+        m.own_dirty = true;
+        p.s.close_menu(false);
+        let items = p.s.cart_ref(id).map(|c| c.items[..3].to_vec());
+        assert_eq!(items, Some(vec![None, None, Some(stone)]), "the menu's own change written");
+    }
+
+    /// Same as `closing_a_minecart_menu_keeps_changes_made_elsewhere` for the containers that are
+    /// blocks: a chest (block entity) and a furnace (live slots).
+    #[test]
+    fn closing_a_block_menu_keeps_changes_made_elsewhere() {
+        let (mut p, _dir) = open("block-menu-close");
+        for (at, block) in [([1, -60, 2], "chest"), ([2, -60, 2], "furnace")] {
+            let [x, y, z] = at;
+            cmd(&mut p, &format!("setblock {x} {y} {z} minecraft:{block}"));
+            cmd(&mut p, &format!("item replace block {x} {y} {z} container.0 with minecraft:raw_iron 5"));
+            assert!(p.s.use_block(at), "{block}: no menu");
+            // Changed at the source like a hopper does (a command would re-read the menu).
+            let four = Some(Stack { id: "minecraft:raw_iron".into(), count: 4, components: None });
+            if let Some(f) = p.s.life.furnaces.get_mut(&at) {
+                f.items[0] = four;
+            } else {
+                super::write_items(p.s.be_get_mut(at).expect("block entity"), &[four]);
+            }
+            let shown = p.s.life.menu.as_ref().and_then(|m| m.own[0].as_ref().map(|s| s.count));
+            assert_eq!(shown, Some(5), "{block}: the menu's copy is the older one");
+            p.s.close_menu(false);
+            assert!(p.s.life.menu.is_none(), "{block}: menu closed");
+            let left = match p.s.live_items(at) {
+                Some(live) => live[0].as_ref().map(|s| s.count),
+                None => p.s.source_stacks(at)[0].as_ref().map(|s| s.count),
+            };
+            assert_eq!(left, Some(4), "{block}: the item taken elsewhere came back");
+        }
     }
 }
