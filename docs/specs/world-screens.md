@@ -69,8 +69,9 @@ Expected behaviour of the 26.3 client, described in our own words. Code: `apps/c
 - Re-create: name, mode, difficulty, cheats, seed, structures, chest, rules and packs carried over;
   type deduced from the generator like the game: flat → "Superflat" (layers kept), debug → debug,
   any noise generator → "Default" reset (quirk: an amplified, large biomes or single biome world
-  is re-created as a normal world); other generator → "Custom"
-  inactive, carried over as is.
+  is re-created as a normal world). Generation settings that cannot be read refuse the re-creation
+  with the "cannot re-create" alert, like the game: file missing, no seed, no Overworld, or any
+  dimension without its type, with an unknown generator (a mod's) or a generator without its settings.
 - Changing the type resets the setting of the chosen type to its default (flat layers, single biome
   "Plains"): a customized setting is lost when cycling through the types.
 - Enter creates the world when no component uses it (name field focus included).

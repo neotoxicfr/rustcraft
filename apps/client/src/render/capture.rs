@@ -67,6 +67,12 @@ impl Renderer {
         }
     }
 
+    /// A requested capture not yet copied: the frames since the request were not drawn (surface
+    /// lost, outdated or timed out).
+    pub fn capture_pending(&self) -> bool {
+        self.capture.is_some()
+    }
+
     /// Records the copy of the frame into a readback buffer if a capture was requested; the file is
     /// written by `capture_readback` once the frame is submitted.
     pub(super) fn encode_capture_copy(

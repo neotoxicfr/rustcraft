@@ -106,20 +106,50 @@ impl Drop for PackFolder {
 }
 
 /// Copies the content of `from` into `to` (created), sub-folders included; a symbolic link is not
-/// followed (the game only follows allowed ones, none by default).
+/// followed (the game only follows allowed ones, none by default). A `to` that is `from` or lies
+/// inside it (the pack folder dropped on its own screen) is refused before anything is created:
+/// the copy would read its own output, one level deeper each time.
 pub(crate) fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    if within(to, from) {
+        return Err(into_itself());
+    }
+    copy_tree(from, to)
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let kind = e.file_type()?;
         let target = to.join(e.file_name());
         if kind.is_dir() {
-            copy_folder(&e.path(), &target)?;
+            copy_tree(&e.path(), &target)?;
         } else if kind.is_file() {
             std::fs::copy(e.path(), target)?;
         }
     }
     Ok(())
+}
+
+fn into_itself() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, "the destination is the source or lies inside it")
+}
+
+/// `path` is `dir` or lies inside it, links and `..` resolved; the end of `path` that does not
+/// exist yet is taken as written.
+fn within(path: &Path, dir: &Path) -> bool {
+    let Ok(dir) = dir.canonicalize() else { return false };
+    let mut base = path;
+    let mut tail = Vec::new();
+    loop {
+        if let Ok(mut resolved) = base.canonicalize() {
+            resolved.extend(tail.iter().rev());
+            return resolved.starts_with(&dir);
+        }
+        let (Some(parent), Some(name)) = (base.parent(), base.file_name()) else { return false };
+        tail.push(name);
+        base = parent;
+    }
 }
 
 /// `file/…` ids of the packs a data pack folder holds.
@@ -191,6 +221,43 @@ pub(crate) fn set_alt_down(down: bool) {
 fn cycle_preset(p: usize, d: i32, alt: bool) -> usize {
     let n = if alt { PRESETS.len() } else { NORMAL_PRESETS };
     (p as i32 + d).rem_euclid(n as i32) as usize
+}
+
+/// Generator of a re-created overworld.
+enum RecreatedGenerator<'a> {
+    Noise,
+    /// With its settings.
+    Flat(&'a Nbt),
+    Debug,
+}
+
+/// Overworld generator among the dimensions of a world to re-create. Like the game, the dimensions
+/// are read all or nothing: one without its type, or whose generator is unknown or lacks its
+/// settings, refuses the whole re-creation, as does a missing overworld. (The names the settings
+/// refer to are not checked against the packs.)
+fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_>, String> {
+    let Some(Nbt::Compound(dimensions)) = dimensions else { return Err("world_gen_settings without dimensions".into()) };
+    let mut overworld = None;
+    for (name, dimension) in dimensions {
+        let missing = |key: &str| format!("dimension {name} without {key}");
+        dimension.get("type").ok_or_else(|| missing("type"))?;
+        let generator = dimension.get("generator").ok_or_else(|| missing("generator"))?;
+        let settings = generator.get("settings").ok_or_else(|| missing("generator settings"));
+        let read = match generator.get("type").and_then(Nbt::as_str) {
+            Some("minecraft:noise") => {
+                settings?;
+                generator.get("biome_source").ok_or_else(|| missing("biome source"))?;
+                RecreatedGenerator::Noise
+            }
+            Some("minecraft:flat") => RecreatedGenerator::Flat(settings?),
+            Some("minecraft:debug") => RecreatedGenerator::Debug,
+            other => return Err(format!("dimension {name}: unknown generator {other:?}")),
+        };
+        if name == "minecraft:overworld" {
+            overworld = Some(read);
+        }
+    }
+    overworld.ok_or_else(|| "world_gen_settings without overworld".into())
 }
 
 /// Default flat world settings (preset `minecraft:flat`).
@@ -421,8 +488,8 @@ pub struct CreateWorld {
     /// Commands chosen (otherwise: depending on the mode, enabled in creative).
     commands: Option<bool>,
     seed: String,
-    /// World type (index into `PRESETS`); `None`: settings taken from a world ("Customized").
-    preset: Option<usize>,
+    /// World type (index into `PRESETS`).
+    preset: usize,
     flat: Nbt,
     biome: String,
     structures: bool,
@@ -432,8 +499,6 @@ pub struct CreateWorld {
     /// Folder of the data packs offered besides the game's (`file/…`).
     pack_folder: PackFolder,
     recreated: bool,
-    /// Re-creation: type and settings taken as they are.
-    kept: Option<(Preset, Option<Nbt>)>,
     /// Target folder (free name in `saves`).
     target: String,
     /// Origin of the tab grid layers (for the labels).
@@ -473,7 +538,7 @@ impl CreateWorld {
             difficulty: 2,
             commands: None,
             seed: String::new(),
-            preset: Some(0),
+            preset: 0,
             flat: default_flat(),
             biome: "minecraft:plains".into(),
             structures: true,
@@ -482,7 +547,6 @@ impl CreateWorld {
             packs: vec!["vanilla".into()],
             pack_folder: PackFolder::default(),
             recreated: false,
-            kept: None,
             target: String::new(),
             origin: (0, 0),
         }
@@ -500,7 +564,8 @@ impl CreateWorld {
         }
     }
 
-    /// "Re-Create": settings, rules, seed and generator taken from the world.
+    /// "Re-Create": settings, rules, seed and generator taken from the world. An error (the list
+    /// shows its alert) when the generation settings cannot be read, like the game.
     pub fn recreate(data: Arc<VersionData>, dir: &Path) -> Result<CreateWorld, String> {
         let level = rc_sim::level::Level::read(dir).map_err(|e| e.to_string())?;
         let mut c = CreateWorld::base(data);
@@ -518,13 +583,10 @@ impl CreateWorld {
         let wgs = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("world_gen_settings.dat"))
             .map_err(|e| e.to_string())?;
         let d = wgs.get("data").ok_or("world_gen_settings without data")?;
-        if let Some(seed) = rc_sim::nbtio::int(d, "seed") {
-            c.seed = seed.to_string();
-        }
+        c.seed = rc_sim::nbtio::int(d, "seed").ok_or("world_gen_settings without seed")?.to_string();
         c.structures = rc_sim::nbtio::int(d, "generate_structures") != Some(0);
         c.bonus = rc_sim::nbtio::int(d, "bonus_chest") == Some(1);
-        let generator = d.get("dimensions").and_then(|x| x.get("minecraft:overworld")).and_then(|o| o.get("generator"));
-        c.set_recreated_type(generator);
+        c.set_recreated_type(overworld_generator(d.get("dimensions"))?);
         if let Ok(rules) = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("game_rules.dat"))
             && let Some(Nbt::Compound(m)) = rules.get("data")
         {
@@ -577,29 +639,21 @@ impl CreateWorld {
     /// kept), debug → debug, noise → "Default". Quirk reproduced: since the "Default" type
     /// has no editor, the game reapplies it and resets the generator to new;
     /// an amplified, large-biomes or single-biome world is therefore re-created as a normal world.
-    /// Other generator: "Customized" (inactive), taken as it is.
-    fn set_recreated_type(&mut self, generator: Option<&Nbt>) {
-        self.kept = None;
-        match generator.and_then(|g| g.get("type")).and_then(Nbt::as_str) {
-            Some("minecraft:flat") => {
-                self.preset = Some(1);
-                if let Some(s) = generator.and_then(|g| g.get("settings")) {
-                    self.flat = s.clone();
-                }
+    fn set_recreated_type(&mut self, generator: RecreatedGenerator) {
+        self.preset = match generator {
+            RecreatedGenerator::Flat(settings) => {
+                self.flat = settings.clone();
+                1
             }
-            Some("minecraft:debug") => self.preset = Some(DEBUG_PRESET),
-            Some("minecraft:noise") | None => self.preset = Some(0),
-            Some(_) => {
-                self.preset = None;
-                self.kept = Some((Preset::Normal, None));
-            }
-        }
+            RecreatedGenerator::Debug => DEBUG_PRESET,
+            RecreatedGenerator::Noise => 0,
+        };
     }
 
     /// Chosen type: like the game, its settings restart from those of the type (flat layers and default
     /// single biome); a customised setting is lost when cycling through the types.
     fn set_preset(&mut self, p: usize) {
-        self.preset = Some(p);
+        self.preset = p;
         self.flat = default_flat();
         self.biome = "minecraft:plains".into();
     }
@@ -620,7 +674,7 @@ impl CreateWorld {
 
     /// Debug world: spectator mode forced (neither hardcore nor creative).
     fn debug(&self) -> bool {
-        self.preset == Some(DEBUG_PRESET)
+        self.preset == DEBUG_PRESET
     }
 
     fn hardcore(&self) -> bool {
@@ -664,14 +718,11 @@ impl CreateWorld {
     }
 
     fn preset_key(&self) -> String {
-        match self.preset {
-            Some(i) => format!("generator.minecraft.{}", PRESETS[i]),
-            None => "generator.custom".into(),
-        }
+        format!("generator.minecraft.{}", PRESETS[self.preset])
     }
 
     fn customizable(&self) -> bool {
-        matches!(self.preset, Some(1 | 4))
+        matches!(self.preset, 1 | 4)
     }
 
     /// Components of the open tab, then "Create" and "Cancel".
@@ -756,10 +807,9 @@ impl CreateWorld {
                     20,
                     chars(&gv(gui, "selectWorld.mapType", &t(gui, &self.preset_key()))),
                 );
-                if self.preset == Some(3) {
+                if self.preset == 3 {
                     ty.set_tooltip(gui, &t(gui, "generator.minecraft.amplified.info"));
                 }
-                ty.active = self.preset.is_some();
                 v.push(ty);
                 let mut cu = Widget::button(CUSTOMIZE, x0 + 160, y0, 150, &t(gui, "selectWorld.customizeType"));
                 cu.active = self.customizable();
@@ -852,24 +902,16 @@ impl CreateWorld {
         let name = self.name.trim();
         let mut w = NewWorld::new(if name.is_empty() { &self.target } else { name });
         w.seed = rc_sim::newworld::seed_from_text(&self.seed);
-        match (&self.kept, self.preset) {
-            (Some((p, flat)), None) => {
-                w.preset = p.clone();
-                w.flat_settings = flat.clone();
-            }
-            (_, i) => {
-                w.preset = match i.unwrap_or(0) {
-                    1 => Preset::Flat,
-                    2 => Preset::LargeBiomes,
-                    3 => Preset::Amplified,
-                    4 => Preset::SingleBiome(self.biome.clone()),
-                    DEBUG_PRESET => Preset::Debug,
-                    _ => Preset::Normal,
-                };
-                if i == Some(1) {
-                    w.flat_settings = Some(self.flat.clone());
-                }
-            }
+        w.preset = match self.preset {
+            1 => Preset::Flat,
+            2 => Preset::LargeBiomes,
+            3 => Preset::Amplified,
+            4 => Preset::SingleBiome(self.biome.clone()),
+            DEBUG_PRESET => Preset::Debug,
+            _ => Preset::Normal,
+        };
+        if self.preset == 1 {
+            w.flat_settings = Some(self.flat.clone());
         }
         w.game_mode = if self.mode == Mode::Creative { 1 } else { 0 };
         w.hardcore = self.hardcore();
@@ -994,11 +1036,9 @@ impl CreateWorld {
                     self.relayout();
                 }
                 Event::Cycle(TYPE, d) => {
-                    if let Some(p) = self.preset {
-                        let alt = ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed);
-                        self.set_preset(cycle_preset(p, d, alt));
-                        self.relayout();
-                    }
+                    let alt = ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed);
+                    self.set_preset(cycle_preset(self.preset, d, alt));
+                    self.relayout();
                 }
                 Event::Cycle(STRUCTURES, _) => {
                     self.structures = !self.structures;
@@ -1009,8 +1049,8 @@ impl CreateWorld {
                     self.relayout();
                 }
                 Event::Press(CUSTOMIZE) => match self.preset {
-                    Some(1) => self.sub.push(Sub::Flat(Box::new(FlatEdit::new(self.flat.clone())))),
-                    Some(4) => self.sub.push(Sub::Buffet(Box::new(Buffet::new(self.biome.clone())))),
+                    1 => self.sub.push(Sub::Flat(Box::new(FlatEdit::new(self.flat.clone())))),
+                    4 => self.sub.push(Sub::Buffet(Box::new(Buffet::new(self.biome.clone())))),
                     _ => {}
                 },
                 Event::Press(RULES) => {
@@ -1063,17 +1103,17 @@ impl CreateWorld {
     }
 
     fn sub_input(&mut self, gui: &Gui, i: &In<'_>) -> Vec<Msg> {
-        let data = self.data.clone();
-        let biomes = creation_data(&data).map(|c| c.biomes.clone()).unwrap_or_default();
-        let presets = creation_data(&data).map(|c| c.flat_presets.clone()).unwrap_or_default();
+        let creation = creation_data(&self.data);
+        let biomes = creation.as_deref().map_or(&[][..], |c| &c.biomes[..]);
+        let presets = creation.as_deref().map_or(&[][..], |c| &c.flat_presets[..]);
         let Some(top) = self.sub.last_mut() else { return Vec::new() };
         let step = match top {
             Sub::Rules(r) => r.input(gui, i),
             Sub::Experiments(e) => e.input(gui, i),
             Sub::Packs(p) => p.input(gui, i),
             Sub::Flat(f) => f.input(gui, i),
-            Sub::Presets(p) => p.input(gui, i, &biomes, &presets),
-            Sub::Buffet(b) => b.input(gui, i, &biomes),
+            Sub::Presets(p) => p.input(gui, i, biomes, presets),
+            Sub::Buffet(b) => b.input(gui, i, biomes),
             Sub::Confirm(c, _) => {
                 let (ev, escape) = feed(&mut c.panel, i);
                 if ev.contains(&Event::Press(1)) {
@@ -1143,12 +1183,12 @@ impl CreateWorld {
             Some(Sub::Packs(p)) => return p.draw(gui, q, o, mouse, time),
             Some(Sub::Flat(f)) => return f.draw(gui, q, o, mouse, time),
             Some(Sub::Presets(p)) => {
-                let presets = creation_data(&data).map(|c| c.flat_presets.clone()).unwrap_or_default();
-                return p.draw(gui, q, o, mouse, time, &presets);
+                let c = creation_data(&data);
+                return p.draw(gui, q, o, mouse, time, c.as_deref().map_or(&[][..], |c| &c.flat_presets[..]));
             }
             Some(Sub::Buffet(b)) => {
-                let biomes = creation_data(&data).map(|c| c.biomes.clone()).unwrap_or_default();
-                return b.draw(gui, q, o, mouse, time, &biomes);
+                let c = creation_data(&data);
+                return b.draw(gui, q, o, mouse, time, c.as_deref().map_or(&[][..], |c| &c.biomes[..]));
             }
             Some(Sub::Confirm(c, _)) => return c.draw(gui, q, o, mouse, time),
             Some(Sub::ExpConfirm(e)) => return e.draw(gui, q, o, mouse, time),
@@ -1627,10 +1667,14 @@ const P_HEADER: i32 = 49;
 const P_FOOTER: i32 = 33;
 const P_W: i32 = 200;
 const P_ENTRY: i32 = 36;
+/// Height of the list title row, scrolled with the entries.
+const P_TITLE: i32 = 13;
 
 struct PackSelect {
     panel: Panel,
     size: (i32, i32),
+    /// Scrolling of the available and selected lists (wheel: half an entry per notch).
+    scroll: [f32; 2],
     selected: Vec<String>,
     /// The creation's pack folder and the packs it holds, read again every second (the player may
     /// change it from the opened folder) and after a drop.
@@ -1649,6 +1693,7 @@ impl PackSelect {
         let mut s = PackSelect {
             panel: Panel::default(),
             size: (-1, -1),
+            scroll: [0.0; 2],
             selected: packs.to_vec(),
             folder,
             folder_packs: Vec::new(),
@@ -1693,10 +1738,12 @@ impl PackSelect {
         let Some(folder) = self.folder.clone() else { return };
         for f in files {
             let Some(name) = f.file_name() else { continue };
+            let target = folder.join(name);
             let copied = if f.is_dir() {
-                copy_folder(f, &folder.join(name))
+                copy_folder(f, &target)
             } else if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-                std::fs::copy(f, folder.join(name)).map(|_| ())
+                // A zip dragged out of the pack folder itself: copying it onto itself would empty it.
+                if within(&target, f) { Err(into_itself()) } else { std::fs::copy(f, &target).map(|_| ()) }
             } else {
                 continue;
             };
@@ -1711,8 +1758,39 @@ impl PackSelect {
         if right { self.size.0 / 2 + 15 } else { self.size.0 / 2 - 15 - P_W }
     }
 
-    fn entry_y(i: usize) -> i32 {
-        P_HEADER + 4 + 13 + i as i32 * P_ENTRY + 2
+    /// Top of entry `i` (its icon) on screen, the list's scrolling applied.
+    fn entry_y(&self, right: bool, i: usize) -> i32 {
+        P_HEADER + 4 + P_TITLE - self.scroll[usize::from(right)] as i32 + i as i32 * P_ENTRY + 2
+    }
+
+    /// Bottom of the lists (top of the footer).
+    fn list_bottom(&self) -> i32 {
+        self.size.1 - P_FOOTER
+    }
+
+    fn max_scroll(&self, n: usize) -> f32 {
+        (4 + P_TITLE + n as i32 * P_ENTRY + 4 - (self.list_bottom() - P_HEADER)).max(0) as f32
+    }
+
+    fn len(&self, right: bool) -> usize {
+        if right { self.selected.len() } else { self.available().len() }
+    }
+
+    /// Wheel over a list: it scrolls by half an entry per notch, within its content.
+    fn wheel(&mut self, m: (f32, f32), dy: f64) -> bool {
+        if m.1 < P_HEADER as f32 || m.1 >= self.list_bottom() as f32 {
+            return false;
+        }
+        for right in [false, true] {
+            let x = self.list_x(right) as f32;
+            if m.0 >= x && m.0 < x + P_W as f32 {
+                let k = usize::from(right);
+                let max = self.max_scroll(self.len(right));
+                self.scroll[k] = ((f64::from(self.scroll[k]) - dy * f64::from(P_ENTRY) / 2.0) as f32).clamp(0.0, max);
+                return true;
+            }
+        }
+        false
     }
 
     fn layout(&mut self, gui: &Gui) {
@@ -1732,16 +1810,18 @@ impl PackSelect {
         self.panel.keyboard = keyboard;
     }
 
-    /// Pack under the mouse: (selected?, rank).
+    /// Pack under the mouse: (selected?, rank); only within the lists' visible area.
     fn hit(&self, m: (f32, f32)) -> Option<(bool, usize)> {
+        if m.1 < P_HEADER as f32 || m.1 >= self.list_bottom() as f32 {
+            return None;
+        }
         for right in [false, true] {
             let x = self.list_x(right) as f32;
             if m.0 < x || m.0 >= x + P_W as f32 {
                 continue;
             }
-            let n = if right { self.selected.len() } else { self.available().len() };
-            for i in 0..n {
-                let y = PackSelect::entry_y(i) as f32;
+            for i in 0..self.len(right) {
+                let y = self.entry_y(right, i) as f32;
                 if m.1 >= y - 2.0 && m.1 < y + 34.0 {
                     return Some((right, i));
                 }
@@ -1762,6 +1842,11 @@ impl PackSelect {
             } else if escape || ev.contains(&Event::Press(DROP_NO)) {
                 self.drop_confirm = None;
             }
+            return SubOut::None;
+        }
+        if let In::Wheel(m, dy) = i
+            && self.wheel(*m, *dy)
+        {
             return SubOut::None;
         }
         if let In::Press(m, 0, _) = i
@@ -1810,30 +1895,35 @@ impl PackSelect {
         let f = |v: i32| v as f32;
         widgets::centered(gui, q, &chars(&t(gui, "dataPack.title")), w / 2, 4, 0xffff_ffff);
         widgets::centered(gui, q, &chars(&t(gui, "pack.dropInfo")), w / 2, 17, 0xffaa_aaaa);
-        let hover = mouse.and_then(|m| self.hit(m));
+        let bottom = self.list_bottom();
         for right in [false, true] {
             let x = self.list_x(right);
-            gui.sprite_tiled(
-                "bg/menu_list_background",
-                f(x),
-                f(P_HEADER),
-                f(x + P_W),
-                f(h - P_FOOTER),
-                32.0,
-                32.0,
-                0.0,
-                0.0,
-            );
+            let k = usize::from(right);
+            let ids = if right { self.selected.clone() } else { self.available() };
+            // The content may have shrunk (a pack moved to the other list).
+            let max = self.max_scroll(ids.len());
+            self.scroll[k] = self.scroll[k].clamp(0.0, max);
+            let hover = mouse.and_then(|m| self.hit(m));
+            // Background pattern anchored at the list's bottom right and moving with the content.
+            let (fx0, fx1) = (f(x), f(x + P_W));
+            let scrolled = f(bottom) + self.scroll[k].floor();
+            gui.sprite_tiled("bg/menu_list_background", fx0, f(P_HEADER), fx1, f(bottom), 32.0, 32.0, fx1, scrolled);
+            gui.set_clip(Some([fx0, f(P_HEADER), fx1, f(bottom)]));
             let key = if right { "pack.selected.title" } else { "pack.available.title" };
             let mut tc = chars(&t(gui, key));
             for c in &mut tc {
                 c.style.bold = true;
                 c.style.underlined = true;
             }
-            widgets::centered(gui, q, &tc, x + P_W / 2, P_HEADER + 4 + 2 + 1, 0xffff_ffff);
-            let ids = if right { self.selected.clone() } else { self.available() };
+            let ty = P_HEADER + 4 - self.scroll[k] as i32 + (P_TITLE - 9) / 2 + 1;
+            widgets::centered(gui, q, &tc, x + P_W / 2, ty, 0xffff_ffff);
+            // Text narrower by the scrollbar when there is one, like the game.
+            let text_w = if max > 0.0 { 157 - 6 } else { 157 };
             for (i, id) in ids.iter().enumerate() {
-                let (cx, cy) = (x + 2, PackSelect::entry_y(i));
+                let (cx, cy) = (x + 2, self.entry_y(right, i));
+                if cy + P_ENTRY < P_HEADER || cy - 2 > bottom {
+                    continue;
+                }
                 gui.sprite("tex/misc/unknown_pack", f(cx), f(cy), 32.0, 32.0, 0xffff_ffff);
                 let hovered = hover == Some((right, i));
                 if hovered && !(right && id == "vanilla") {
@@ -1858,14 +1948,24 @@ impl PackSelect {
                         chars(&t(gui, &format!("dataPack.{id}.description"))),
                     ),
                 };
-                let title = crate::world_list::clamp_text(gui, &name, 157);
+                let title = crate::world_list::clamp_text(gui, &name, text_w);
                 gui.text(q, &title, f(cx + 34), f(cy + 1), 0xffff_ffff, true, 0);
                 if FEATURE_PACKS.contains(&id.as_str()) {
                     desc = colored(&t(gui, &format!("dataPack.{id}.description")), 0x80_8080);
                 }
-                for (j, l) in rc_text::wrap(gui, &desc, 157.0).iter().take(2).enumerate() {
+                for (j, l) in rc_text::wrap(gui, &desc, f(text_w)).iter().take(2).enumerate() {
                     gui.text(q, l, f(cx + 34), f(cy + 12 + 9 * j as i32), 0xff80_8080, true, 0);
                 }
+            }
+            gui.set_clip(None);
+            if max > 0.0 {
+                let lh = bottom - P_HEADER;
+                let content = (lh + max as i32).max(1);
+                let bar_h = (lh * lh / content).clamp(32, (lh - 8).max(32));
+                let bx = f(x + P_W - 6);
+                gui.sprite("widget/scroller_background", bx, f(P_HEADER), 6.0, f(lh), 0xffff_ffff);
+                let by = P_HEADER + (self.scroll[k] * (lh - bar_h) as f32 / max) as i32;
+                gui.sprite("widget/scroller", bx, f(by), 6.0, f(bar_h), 0xffff_ffff);
             }
         }
         gui.sprite_tiled("bg/header_separator", 0.0, f(P_HEADER - 2), f(w), f(P_HEADER), 32.0, 2.0, 0.0, 0.0);
@@ -2395,32 +2495,81 @@ mod tests {
     }
 
     /// Re-creation: every noise generator goes back to a fresh "Default" (quirk of the
-    /// game), flat keeps its layers; the old code kept "Customized" and the generator.
+    /// game), flat keeps its layers.
     #[test]
     fn recreated_type_follows_the_game() {
         let mut c = CreateWorld::base(Arc::new(VersionData::default()));
+        let recreate = |c: &mut CreateWorld, generator: Nbt| {
+            let overworld =
+                Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:overworld".into())), ("generator".into(), generator)]);
+            let dimensions = Nbt::Compound(vec![("minecraft:overworld".into(), overworld)]);
+            c.set_recreated_type(overworld_generator(Some(&dimensions)).unwrap());
+        };
         let fixed = Nbt::Compound(vec![
             ("type".into(), Nbt::String("minecraft:fixed".into())),
             ("biome".into(), Nbt::String("minecraft:desert".into())),
         ]);
         for g in [noise("minecraft:amplified", Nbt::Compound(vec![])), noise("minecraft:overworld", fixed)] {
-            c.set_recreated_type(Some(&g));
-            assert_eq!(c.preset, Some(0));
-            assert!(c.kept.is_none());
+            recreate(&mut c, g);
+            assert_eq!(c.preset, 0);
             assert_eq!(c.new_world().preset, Preset::Normal);
         }
         let mut flat = default_flat();
         set_layers(&mut flat, &[("minecraft:stone".into(), 5)]);
         let g = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:flat".into())), ("settings".into(), flat.clone())]);
-        c.set_recreated_type(Some(&g));
-        assert_eq!(c.preset, Some(1));
+        recreate(&mut c, g);
+        assert_eq!(c.preset, 1);
         assert_eq!(c.new_world().flat_settings, Some(flat));
         let g = Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:debug".into()))]);
-        c.set_recreated_type(Some(&g));
-        assert_eq!(c.preset, Some(DEBUG_PRESET));
-        let g = Nbt::Compound(vec![("type".into(), Nbt::String("mod:other".into()))]);
-        c.set_recreated_type(Some(&g));
-        assert_eq!(c.preset, None, "unknown generator: 'Customized'");
+        recreate(&mut c, g);
+        assert_eq!(c.preset, DEBUG_PRESET);
+    }
+
+    /// Re-creation of a world whose generation settings the game cannot read: refused (the list
+    /// then shows its alert), instead of silently making a normal world with a "Customized" label.
+    #[test]
+    fn unreadable_generation_settings_refuse_the_recreation() {
+        let root = rc_testdata::scratch(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-recreate-refused"));
+        let s = |v: &str| Nbt::String(v.into());
+        let compound = |m: &[(&str, Nbt)]| Nbt::Compound(m.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect());
+        let write = |path: &Path, v: &Nbt| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, rc_sim::nbtio::gzip(&rc_sim::nbtio::encode_root(v))).unwrap();
+        };
+        let level = compound(&[("DataVersion", Nbt::Int(rc_datafix::CURRENT_VERSION)), ("LevelName", s("Old"))]);
+        write(&root.join("level.dat"), &compound(&[("Data", level)]));
+        let recreate = |settings: &[(&str, Nbt)]| {
+            let v = compound(&[("data", compound(settings))]);
+            write(&root.join("data").join("minecraft").join("world_gen_settings.dat"), &v);
+            CreateWorld::recreate(Arc::new(VersionData::default()), &root)
+        };
+        let dimension = |generator: &Nbt| compound(&[("type", s("minecraft:overworld")), ("generator", generator.clone())]);
+        let normal = noise("minecraft:overworld", Nbt::Compound(vec![]));
+        let other = compound(&[("type", s("mod:other"))]);
+        let seed = ("seed", Nbt::Long(42));
+        let with = |dims: &[(&str, Nbt)]| recreate(&[seed.clone(), ("dimensions", compound(dims))]);
+
+        let c = with(&[("minecraft:overworld", dimension(&normal))]).unwrap();
+        assert_eq!((c.name.as_str(), c.seed.as_str()), ("Old", "42"));
+        assert_eq!(c.new_world().preset, Preset::Normal);
+
+        let refused: [(&str, Vec<(&str, Nbt)>); 7] = [
+            ("unknown generator", vec![("minecraft:overworld", dimension(&other))]),
+            (
+                "unknown generator in another dimension",
+                vec![("minecraft:overworld", dimension(&normal)), ("mod:place", dimension(&other))],
+            ),
+            ("no overworld", vec![("minecraft:the_nether", dimension(&normal))]),
+            ("no generator", vec![("minecraft:overworld", compound(&[("type", s("minecraft:overworld"))]))]),
+            ("no dimension type", vec![("minecraft:overworld", compound(&[("generator", normal.clone())]))]),
+            ("flat without settings", vec![("minecraft:overworld", dimension(&compound(&[("type", s("minecraft:flat"))])))]),
+            ("noise without settings", vec![("minecraft:overworld", dimension(&compound(&[("type", s("minecraft:noise"))])))]),
+        ];
+        let accepted: Vec<&str> = refused.iter().filter(|(_, dims)| with(dims).is_ok()).map(|(case, _)| *case).collect();
+        assert!(accepted.is_empty(), "{accepted:?}");
+        assert!(recreate(std::slice::from_ref(&seed)).is_err(), "no dimensions");
+        let dims = compound(&[("minecraft:overworld", dimension(&normal))]);
+        assert!(recreate(&[("dimensions", dims)]).is_err(), "no seed");
     }
 
     /// Changing type resets the flat layers and the single biome to their default.
@@ -2431,7 +2580,7 @@ mod tests {
         c.biome = "minecraft:desert".into();
         c.set_preset(cycle_preset(1, 1, false));
         c.set_preset(cycle_preset(2, -1, false));
-        assert_eq!(c.preset, Some(1));
+        assert_eq!(c.preset, 1);
         assert_eq!(c.flat, default_flat());
         assert_eq!(c.biome, "minecraft:plains");
     }
@@ -2494,6 +2643,51 @@ mod tests {
         // A screen closed without creating removes its folder.
         drop(PackFolder(Some(folder.clone())));
         assert!(!folder.exists());
+    }
+
+    /// The pack folder dropped on its own screen (its copy would land inside it), or a pack dragged
+    /// out of it (copied onto itself): refused before anything is written; elsewhere it copies.
+    #[test]
+    fn dropped_pack_folder_is_not_copied_into_itself() {
+        let root = rc_testdata::scratch(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-drop-itself"));
+        let folder = root.join("mcworld-test");
+        data_pack(&folder, "alpha");
+        std::fs::write(folder.join("extra.zip"), b"zip").unwrap();
+        let mut s = PackSelect::new(&["vanilla".into()], Some(folder.clone()));
+        s.copy_dropped(&[folder.clone(), folder.join("alpha"), folder.join("extra.zip")]);
+        assert!(!folder.join("mcworld-test").exists(), "no copy inside the source");
+        assert!(folder.join("alpha").join("pack.mcmeta").is_file());
+        assert_eq!(std::fs::read(folder.join("extra.zip")).unwrap(), b"zip", "not emptied");
+        assert!(copy_folder(&folder, &folder.join("inner").join("deeper")).is_err());
+        assert!(!folder.join("inner").exists());
+        copy_folder(&folder, &root.join("elsewhere")).unwrap();
+        assert!(root.join("elsewhere").join("alpha").join("pack.mcmeta").is_file());
+    }
+
+    /// Lists longer than the window scroll with the wheel (half an entry per notch, within the
+    /// content): an entry below the window comes into reach, the header and footer hit nothing.
+    #[test]
+    fn long_pack_lists_scroll() {
+        let ids: Vec<String> = (0..20).map(|i| format!("file/p{i:02}")).collect();
+        let mut s = PackSelect::new(&ids, None);
+        s.size = (854, 480);
+        let x = s.list_x(true) as f32 + 100.0;
+        let y = 400.0;
+        let first = s.hit((x, y)).expect("an entry under the mouse").1;
+        assert!(s.hit((x, 470.0)).is_none(), "footer");
+        assert!(s.hit((x, 40.0)).is_none(), "header");
+        assert!(s.wheel((x, y), -1.0));
+        assert_eq!(s.scroll[1], 18.0);
+        for _ in 0..100 {
+            s.wheel((x, y), -1.0);
+        }
+        // 20 entries: 4 + 13 + 20 × 36 + 4 = 741 of content in 398 of list.
+        assert_eq!(s.scroll[1], 343.0);
+        let last = s.hit((x, y)).expect("an entry under the mouse").1;
+        assert!(last > first && last >= 15, "{first} then {last}");
+        assert_eq!(s.hit((x, 430.0)).map(|h| h.1), Some(19), "last entry reachable");
+        assert_eq!(s.scroll[0], 0.0, "the other list did not move");
+        assert!(!s.wheel((10.0, y), -1.0), "outside the lists");
     }
 
     /// Re-creation: the original world's packs fill the screen's folder; none: no folder made.
@@ -2620,7 +2814,7 @@ mod tests {
         c.mode = Mode::Hardcore;
         c.bonus = true;
         c.rules = vec![("minecraft:pvp".into(), "false".into())];
-        c.preset = Some(DEBUG_PRESET);
+        c.preset = DEBUG_PRESET;
         let w = c.new_world();
         assert_eq!(w.preset, Preset::Debug);
         assert_eq!((w.game_mode, w.hardcore, w.allow_commands), (3, false, true));
