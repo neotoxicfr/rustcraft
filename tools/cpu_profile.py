@@ -91,13 +91,6 @@ def cpu_of(t):
 
 libs = [l['debugName'] for l in prof['libs']]
 total_cpu = sum(cpu_of(t) for t in prof['threads']) or 1
-# CPU split by thread (the pool's threads grouped by name).
-by_name = collections.Counter()
-for t in prof['threads']:
-    by_name[t['name'].rstrip('0123456789')] += cpu_of(t)
-print('--- CPU per thread ---')
-for name, c in by_name.most_common(12):
-    print(f'{100 * c / total_cpu:5.1f} %  {name}')
 
 if thread_sel == 'all':
     threads = prof['threads']
@@ -108,9 +101,10 @@ else:
     # By default, the thread that used the most CPU (idle samples do not count).
     threads = [prof['threads'][int(thread_sel)] if thread_sel else max(prof['threads'], key=cpu_of)]
 
-self_t, incl = collections.Counter(), collections.Counter()
-n = 0
-for th in threads:
+
+def stacks(th):
+    """(names of the stack from the running function outwards, CPU weight) of each sample of the
+    thread that counts: with CPU time and inside the measurement window."""
     st, ft, fn, rt = th['stackTable'], th['frameTable'], th['funcTable'], th['resourceTable']
     frame_name = []
     for f in range(ft['length']):
@@ -121,23 +115,38 @@ for th in threads:
         w = w or 0
         if s is None or w == 0:
             continue
-        n += w
-        self_t[frame_name[st['frame'][s]]] += w
-        seen = set()
+        names = []
         while s is not None:
-            name = frame_name[st['frame'][s]]
-            if name not in seen:
-                incl[name] += w
-                seen.add(name)
+            names.append(frame_name[st['frame'][s]])
             s = st['prefix'][s]
-n = n or 1
-th = {'name': 'all threads' if thread_sel == 'all' else f"{threads[0]['name'] if threads else '?'} ({len(threads)} thread(s))"}
+        yield names, w
 
-short = lambda x: (x[:110] + '…') if len(x) > 111 else x
-print(f'{n} µs CPU ({th["name"]}); ' + (f'window {win[0] / 1e3:.0f}-{win[1] / 1e3:.0f} s' if win else 'whole profile'))
-print('--- self time ---')
-for name, c in self_t.most_common(top):
-    print(f'{100 * c / n:5.1f} %  {short(name)}')
-print('--- inclusive time ---')
-for name, c in incl.most_common(top):
-    print(f'{100 * c / n:5.1f} %  {short(name)}')
+
+if __name__ == '__main__':
+    # CPU split by thread (the pool's threads grouped by name).
+    by_name = collections.Counter()
+    for t in prof['threads']:
+        by_name[t['name'].rstrip('0123456789')] += cpu_of(t)
+    print('--- CPU per thread ---')
+    for name, c in by_name.most_common(12):
+        print(f'{100 * c / total_cpu:5.1f} %  {name}')
+
+    self_t, incl = collections.Counter(), collections.Counter()
+    n = 0
+    for th in threads:
+        for names, w in stacks(th):
+            n += w
+            self_t[names[0]] += w
+            for name in dict.fromkeys(names):  # a recursive function counts once per sample
+                incl[name] += w
+    n = n or 1
+    th = {'name': 'all threads' if thread_sel == 'all' else f"{threads[0]['name'] if threads else '?'} ({len(threads)} thread(s))"}
+
+    short = lambda x: (x[:110] + '…') if len(x) > 111 else x
+    print(f'{n} µs CPU ({th["name"]}); ' + (f'window {win[0] / 1e3:.0f}-{win[1] / 1e3:.0f} s' if win else 'whole profile'))
+    print('--- self time ---')
+    for name, c in self_t.most_common(top):
+        print(f'{100 * c / n:5.1f} %  {short(name)}')
+    print('--- inclusive time ---')
+    for name, c in incl.most_common(top):
+        print(f'{100 * c / n:5.1f} %  {short(name)}')
