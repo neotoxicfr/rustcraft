@@ -2,15 +2,13 @@
 //! exit and entry of a hive, bee sting, berry picking by the
 //! fox, bamboo given to the panda, save.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::play::SoundRef;
 
 use super::super::tests::{drain_until, kind_id, prep, run_ticks, saved};
-use crate::tests::{start_test, test_world};
+use crate::tests::{copy_dir, start_test, test_world};
 
 /// Copy of the world, commands allowed.
 fn wild_prep(world: &std::path::Path, tag: &str, mode: i32, diff: &str, items: &[(&str, i32)]) -> std::path::PathBuf {
@@ -246,19 +244,44 @@ fn panda_eats_bamboo() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Demo world (`RUSTCRAFT_F11_PREP=<folder>`, `RUSTCRAFT_F11_AI=1`: AI active): hive and flowers,
-/// bees, red and snow foxes, pandas of several genes, ripe bush.
+/// Publishes the world prepared in `from` as the new folder `dest`. Creating the folder checks and
+/// reserves the name in one step: one that exists is refused, left as it was. Copied, not renamed:
+/// the temporary folder may be on another volume.
+fn publish_world(from: &std::path::Path, dest: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir(dest)?;
+    copy_dir(from, dest);
+    Ok(())
+}
+
+#[test]
+fn demo_world_never_replaces_an_existing_folder() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-wild-demo-{}", std::process::id())));
+    let (made, taken, new) = (root.join("made"), root.join("taken"), root.join("new"));
+    for (dir, text) in [(&made, "made"), (&taken, "kept")] {
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data").join("level.dat"), text).unwrap();
+    }
+    let read = |dir: &std::path::Path| std::fs::read_to_string(dir.join("data").join("level.dat")).unwrap();
+    let refused = publish_world(&made, &taken).unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(read(&taken), "kept");
+    publish_world(&made, &new).unwrap();
+    assert_eq!(read(&new), "made");
+}
+
+/// Demo world (`RUSTCRAFT_WILD_MOBS_DEMO_DEST=<folder to create>`, `RUSTCRAFT_WILD_MOBS_DEMO_AI=1`:
+/// AI active): hive and flowers, bees, red and snow foxes, pandas of several genes, ripe bush.
 #[test]
 #[ignore]
-fn prep_f11_world() {
-    let Ok(out) = std::env::var("RUSTCRAFT_F11_PREP") else { return };
+fn prep_wild_mobs_world() {
+    let Ok(out) = std::env::var("RUSTCRAFT_WILD_MOBS_DEMO_DEST") else { return };
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
-    let dir = wild_prep(&world, "f11prep", 1, "peaceful", &[("bamboo", 16), ("sweet_berries", 16)]);
+    let dir = wild_prep(&world, "wildmobsdemo", 1, "peaceful", &[("bamboo", 16), ("sweet_berries", 16)]);
     let data = std::sync::Arc::new(data);
     let (s, handle, p) = start_test(&dir, data.clone());
     settle(&s, p.pos);
     let (x, y, z) = (p.pos[0].floor() as i32, p.pos[1].floor() as i32, p.pos[2].floor() as i32);
-    let ai = if std::env::var_os("RUSTCRAFT_F11_AI").is_some() { 0 } else { 1 };
+    let ai = if std::env::var_os("RUSTCRAFT_WILD_MOBS_DEMO_AI").is_some() { 0 } else { 1 };
     cmd(&s, &format!("setblock {} {} {} minecraft:beehive[facing=west,honey_level=5]", x + 7, y + 1, z - 3));
     cmd(&s, &format!("setblock {} {} {} minecraft:oak_log", x + 7, y, z - 3));
     for (dx, dz, f) in [(5, -5, "poppy"), (6, -5, "dandelion"), (4, -4, "cornflower"), (8, -5, "allium")] {
@@ -285,11 +308,10 @@ fn prep_f11_world() {
         );
     }
     cmd(&s, &format!("tp @s {} {} {} -90 25", f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Every command above handled, then the scene settled.
+    run_ticks(&s, 30, |_| {});
     s.link.disconnect();
     handle.wait();
-    let out = std::path::PathBuf::from(out);
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&dir, &out).unwrap();
-    eprintln!("world prepared: {}", out.display());
+    publish_world(&dir, out.as_ref()).unwrap_or_else(|e| panic!("{out}: {e}"));
+    eprintln!("world prepared: {out}");
 }
