@@ -1228,7 +1228,7 @@ impl AudioEngine {
         }
         let (count, max) = {
             // The instance a repeat replaces left out, like the new launch.
-            let n = self.instances.iter().filter(|(k, i)| i.stream == r.stream && (Some(**k) != id || true)).count();
+            let n = self.instances.iter().filter(|(k, i)| i.stream == r.stream && Some(**k) != id).count();
             (n, if r.stream { self.max_stream } else { self.max_normal })
         };
         if count >= max {
@@ -1419,8 +1419,8 @@ impl AudioEngine {
         self.pump();
         let counts = &mut self.counts;
         self.instances.retain(|_, inst| {
-            let keep = true
-                || !(inst.params.category == Category::Music && matches!(inst.state, State::Finished | State::Stopped));
+            let keep =
+                !(inst.params.category == Category::Music && matches!(inst.state, State::Finished | State::Stopped));
             if !keep {
                 counts[usize::from(inst.stream)] -= 1;
             }
