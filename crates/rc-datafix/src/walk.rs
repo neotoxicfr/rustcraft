@@ -1,319 +1,562 @@
-//! Walk over the nested data of a value, following the map of a schema.
+//! Reading of a file's data with the map, and walk over what they hold.
 //!
-//! [`visit`] calls back on every piece of data the map knows (each with its kind), outermost
-//! first, then descends into it as it is after the call: a rule that rewrites a node is applied
-//! before the nodes it holds, like the game's rules (applied everywhere, top-down).
+//! Before the rules, [`read`] reads the data the way the game's conversion does: identifiers get
+//! their namespace, an item stack's tag gets the identifiers its item implies, an objective's
+//! criterion is taken apart, and what does not read as the map says is put aside, out of the
+//! rules' sight. It is put aside in place, under a marked key, so that a rule can still find it
+//! ([`unread`]) and that it comes back at the end ([`restore`]). A rule may write a value out and
+//! have it read again ([`write_out`], [`read_again`]), like the game's.
 //!
-//! Before any rule, [`read_as_schema`] reads the data the way the game's conversion does: typed
-//! identifiers get their namespace, and an optional field whose value does not read as its node
-//! (an entity list holding an unknown entity, say) is left out of the conversion. Such a field is
-//! hidden from the rules under a marked key for the time of the conversion ([`restore_hidden`]).
+//! [`visit`] calls back on every piece of data the map knows, innermost first: a rule sees the
+//! nested values of its node already converted, and what it creates or moves is not visited again.
 
 use std::borrow::Cow;
 
 use rc_proto::nbt::Nbt;
 
+use crate::chain::Fixed;
 use crate::kind::Kind;
-use crate::map::{Node, Schema, shape};
+use crate::map::{self, Layouts, Node, Schema};
+use crate::ranges::{as_i32, compound, field_mut, remove, set};
 
-/// Prefix of a field hidden from the rules.
-const HIDDEN: &str = "\u{1}unread:";
-/// First char of [`HIDDEN`]. A saved key that already starts with it gets one more for the time
-/// of the conversion, so that it never passes for a hidden field (two marks, never `HIDDEN`).
+/// First char of the keys the conversion adds. A saved key that already starts with it gets one
+/// more for the time of the conversion: two marks, never one of the keys below.
 const MARK: char = '\u{1}';
+/// Prefix of a field put aside: one that did not read, or the copy of one that a later rule
+/// moves without its holder being read again ([`map::leaves_a_copy`]).
+const HIDDEN: &str = "\u{1}unread:";
+/// Entry of a compound the map knew nothing of when it was read (a block entity of unknown
+/// identifier): left alone until it is read again, even if a later map knows it.
+const LEFT_ALONE: &str = "\u{1}left alone";
 
-/// Calls `on` with every piece of data of `value` (of `kind`) and their kinds, outermost first.
-pub(crate) fn visit(kind: Kind, value: &mut Nbt, schema: Schema, on: &mut dyn FnMut(Kind, &mut Nbt)) {
-    Walk { schema, on, hide_unread: false, hidden: 0 }.kind(kind, value);
+/// How much of a value reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Grade {
+    Nothing,
+    /// Some elements of a list, or entries of a compound, do not read. Only the outermost value
+    /// is ever read in part; inside a field, a value that does not read whole is put aside.
+    Part,
+    Whole,
 }
 
-/// Reads `value` (of `kind`) as the game's conversion does with `schema`, before any rule:
-/// typed identifiers and choice keys get their namespace, an item stack written as a bare
-/// identifier becomes one item, and optional fields that do not read are hidden from the rules.
-/// Returns how many keys were marked (fields hidden, saved keys starting with [`MARK`]), which
-/// [`restore_hidden`] gives back.
-pub(crate) fn read_as_schema(kind: Kind, value: &mut Nbt, schema: Schema) -> usize {
-    let escaped = escape_marked_keys(value);
-    let mut on = |kind: Kind, node: &mut Nbt| match kind {
-        k if k.is_name() => namespace_in_place(node),
-        Kind::ItemStack => expand_bare_stack(node),
-        Kind::Entity | Kind::BlockEntity => namespace_field(node, "id"),
-        _ => {}
-    };
-    let mut walk = Walk { schema, on: &mut on, hide_unread: true, hidden: 0 };
-    walk.kind(kind, value);
-    walk.hidden + escaped
-}
-
-/// Gives one more [`MARK`] to every key of `value` that starts with it; returns how many.
-fn escape_marked_keys(value: &mut Nbt) -> usize {
-    match value {
-        Nbt::Compound(entries) => entries
-            .iter_mut()
-            .map(|(k, v)| {
-                let escaped = k.starts_with(MARK);
-                if escaped {
-                    k.insert(0, MARK);
-                }
-                usize::from(escaped) + escape_marked_keys(v)
-            })
-            .sum(),
-        Nbt::List(items) => items.iter_mut().map(escape_marked_keys).sum(),
-        _ => 0,
-    }
-}
-
-/// Gives back their keys to the fields [`read_as_schema`] hid, and to the saved keys it marked.
-/// A rule that set a field of the same name since wins, the way the game's rules overwrite the
-/// unread remainder.
-pub(crate) fn restore_hidden(value: &mut Nbt) {
-    match value {
-        Nbt::Compound(entries) => {
-            for (_, v) in entries.iter_mut() {
-                restore_hidden(v);
-            }
-            let set_since: Vec<String> = entries.iter().filter(|(k, _)| !k.starts_with(HIDDEN)).map(|(k, _)| k.clone()).collect();
-            entries.retain(|(k, _)| k.strip_prefix(HIDDEN).is_none_or(|name| !set_since.iter().any(|s| s == name)));
-            for (k, _) in entries.iter_mut() {
-                if let Some(name) = k.strip_prefix(HIDDEN) {
-                    *k = name.to_owned();
-                }
-                // Left now: saved keys given one more mark (no rule writes such a key).
-                if k.starts_with(MARK) {
-                    k.remove(0);
-                }
-            }
-        }
-        Nbt::List(items) => items.iter_mut().for_each(restore_hidden),
-        _ => {}
-    }
-}
-
-/// Removes field `name` of a compound where [`read_as_schema`] hid it: some of the game's rules
-/// clear the unread remainder along with the field.
-pub(crate) fn remove_unread(value: &mut Nbt, name: &str) {
-    crate::fixes::remove(value, &format!("{HIDDEN}{name}"));
-}
-
-struct Walk<'a> {
+/// A node of the map, in the schema of the kind whose layout it belongs to.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'a> {
+    node: Node,
     schema: Schema,
-    on: &'a mut dyn FnMut(Kind, &mut Nbt),
-    /// Reading before the rules: optional fields that do not read are hidden.
-    hide_unread: bool,
-    hidden: usize,
+    layouts: Layouts<'a>,
+    /// Entries of compounds are walked in the order of the file (JSON files), not in the one of
+    /// the game's tables.
+    in_file_order: bool,
 }
 
-impl Walk<'_> {
-    fn kind(&mut self, kind: Kind, value: &mut Nbt) {
-        (self.on)(kind, value);
-        self.node(shape(kind, self.schema), value);
+impl<'a> Place<'a> {
+    /// Data of `kind`.
+    pub(crate) fn of(kind: Kind, layouts: Layouts<'a>) -> Place<'a> {
+        let in_file_order = matches!(kind, Kind::Stats | Kind::Advancements);
+        Place { node: Node::Of(kind), schema: layouts.schema(kind), layouts, in_file_order }
     }
 
-    fn node(&mut self, node: Node, value: &mut Nbt) {
-        match node {
-            Node::Of(kind) => self.kind(kind, value),
+    /// Another node of the same layout.
+    fn to(self, node: Node) -> Place<'a> {
+        Place { node, ..self }
+    }
+
+    /// The layout of `kind`, found here.
+    fn shape_of(self, kind: Kind) -> Place<'a> {
+        let schema = self.layouts.schema(kind);
+        Place { node: map::shape(kind, schema), schema, ..self }
+    }
+
+    /// What the key of `value` picks in a choice.
+    fn case_of(self, value: &Nbt) -> Option<Place<'a>> {
+        let Node::Choice { key, namespaced, cases, plain } = self.node else { return None };
+        let id = value.get(key)?.as_str()?;
+        map::choice(id, namespaced, cases, plain, self.schema).map(|node| self.to(node))
+    }
+
+    /// Where the map puts the field `name` of `value`, itself at this place.
+    fn field(self, name: &str, value: &Nbt) -> Option<Place<'a>> {
+        match self.node {
+            Node::Of(kind) => self.shape_of(kind).field(name, value),
+            Node::Fields(fields) | Node::Required(fields) => {
+                fields.iter().find(|(field, _)| *field == name).map(|(_, node)| self.to(*node))
+            }
+            Node::All(parts) => parts.iter().find_map(|part| self.to(*part).field(name, value)),
+            Node::Either(options) => options.iter().map(|o| self.to(*o)).find(|o| o.reads(value))?.field(name, value),
+            Node::Choice { .. } => self.case_of(value)?.field(name, value),
+            _ => None,
+        }
+    }
+
+    /// The part of `holder`, itself at this place, at `path`: names of fields, from the outermost
+    /// one. `None` when it is not there, or where the map lists nothing.
+    fn part<'v>(self, holder: &'v mut Nbt, path: &[&str]) -> Option<(Place<'a>, &'v mut Nbt)> {
+        let (mut place, mut part) = (self, holder);
+        for name in path {
+            place = place.field(name, part)?;
+            part = field_mut(part, name)?;
+        }
+        Some((place, part))
+    }
+
+    /// The whole of `value` reads here.
+    pub(crate) fn reads(self, value: &Nbt) -> bool {
+        self.grade(value) == Grade::Whole
+    }
+
+    /// How much of `value` reads here, before its identifiers are completed. An optional field
+    /// never counts: one that does not read is just put aside.
+    pub(crate) fn grade(self, value: &Nbt) -> Grade {
+        let whole_if = |reads: bool| if reads { Grade::Whole } else { Grade::Nothing };
+        match self.node {
+            Node::Of(Kind::ItemStack) if matches!(value, Nbt::String(_)) => {
+                whole_if(self.layouts.schema(Kind::ItemStack).stacks_have_components())
+            }
+            Node::Of(kind) => self.shape_of(kind).grade(value),
+            Node::List(inner) => {
+                let inner = self.to(*inner);
+                let whole = match value {
+                    Nbt::List(items) => items.iter().all(|item| inner.reads(item)),
+                    // Number arrays read as lists of numbers.
+                    Nbt::ByteArray(a) => a.is_empty() || inner.reads(&Nbt::Byte(0)),
+                    Nbt::IntArray(a) => a.is_empty() || inner.reads(&Nbt::Int(0)),
+                    Nbt::LongArray(a) => a.is_empty() || inner.reads(&Nbt::Long(0)),
+                    _ => return Grade::Nothing,
+                };
+                if whole { Grade::Whole } else { Grade::Part }
+            }
+            Node::Fields(_) => whole_if(matches!(value, Nbt::Compound(_))),
+            Node::Required(fields) => fields
+                .iter()
+                .map(|(name, inner)| value.get(name).map_or(Grade::Nothing, |v| self.to(*inner).grade(v)))
+                .min()
+                .unwrap_or(Grade::Nothing),
+            Node::Values(inner) | Node::KeysOf(_, inner) | Node::NamespacedKeys(inner) => {
+                let Nbt::Compound(entries) = value else { return Grade::Nothing };
+                let inner = self.to(*inner);
+                let mut live = entries.iter().filter(|(key, _)| !key.starts_with(HIDDEN));
+                if live.all(|(_, v)| inner.reads(v)) { Grade::Whole } else { Grade::Part }
+            }
+            Node::Namespaced | Node::Text => whole_if(matches!(value, Nbt::String(_))),
+            Node::Number => whole_if(as_i32(value).is_some()),
+            Node::Either(options) => options.iter().map(|o| self.to(*o).grade(value)).max().unwrap_or(Grade::Nothing),
+            Node::All(parts) => parts.iter().map(|p| self.to(*p).grade(value)).min().unwrap_or(Grade::Whole),
+            Node::Choice { .. } => self.case_of(value).map_or(Grade::Nothing, |case| case.grade(value)),
+            Node::Plain => Grade::Whole,
+        }
+    }
+
+    /// Reads `value`, which reads here: whole, or in part when `whole` is false (what does not
+    /// read is then lost or put aside, see [`Node::List`] and [`Place::entries`]).
+    fn read(self, value: &mut Nbt, whole: bool) {
+        match self.node {
+            Node::Of(kind) => {
+                before_reading(kind, value, self.layouts.schema(kind));
+                self.shape_of(kind).read(value, whole);
+            }
+            Node::List(inner) => {
+                array_to_list(value);
+                let Nbt::List(items) = value else { return };
+                let inner = self.to(*inner);
+                if !whole {
+                    items.retain(|item| inner.grade(item) > Grade::Nothing);
+                }
+                items.iter_mut().for_each(|item| inner.read(item, whole));
+            }
+            Node::Fields(fields) => {
+                let Nbt::Compound(entries) = value else { return };
+                for (name, inner) in fields {
+                    let Some(at) = entries.iter().position(|(key, _)| key == name) else { continue };
+                    let inner = self.to(*inner);
+                    if !inner.reads(&entries[at].1) {
+                        entries[at].0 = hidden(name);
+                        continue;
+                    }
+                    if map::leaves_a_copy(name, self.schema) {
+                        let copy = entries[at].1.clone();
+                        entries.push((hidden(name), copy));
+                    }
+                    inner.read(&mut entries[at].1, true);
+                }
+            }
+            Node::Required(fields) => {
+                for (name, inner) in fields {
+                    if let Some(field) = field_mut(value, name) {
+                        self.to(*inner).read(field, whole);
+                    }
+                }
+            }
+            Node::Values(inner) => self.to(*inner).entries(value, whole),
+            Node::KeysOf(_, inner) | Node::NamespacedKeys(inner) => {
+                self.to(*inner).entries(value, whole);
+                let Nbt::Compound(entries) = value else { return };
+                let mut completed = false;
+                for (key, _) in entries.iter_mut().filter(|(key, _)| !key.starts_with(HIDDEN)) {
+                    completed |= complete(key);
+                }
+                if completed {
+                    keep_last_of_each_key(entries);
+                }
+            }
+            Node::Namespaced => namespace_in_place(value),
+            Node::Number => {
+                if let Some(number) = as_i32(value) {
+                    *value = Nbt::Int(number);
+                }
+            }
+            Node::Either(options) => {
+                let mut chosen = Node::Plain;
+                let mut best = Grade::Nothing;
+                for option in options {
+                    let grade = self.to(*option).grade(value);
+                    if grade > best {
+                        (chosen, best) = (*option, grade);
+                    }
+                }
+                if chosen == Node::Plain
+                    && let Nbt::Compound(entries) = value
+                {
+                    entries.push((LEFT_ALONE.to_owned(), Nbt::Byte(1)));
+                }
+                self.to(chosen).read(value, best == Grade::Whole);
+            }
+            Node::All(parts) => parts.iter().for_each(|part| self.to(*part).read(value, whole)),
+            Node::Choice { key, namespaced, .. } => {
+                let Some(case) = self.case_of(value) else { return };
+                if namespaced && let Some(id) = field_mut(value, key) {
+                    namespace_in_place(id);
+                }
+                case.read(value, whole);
+            }
+            Node::Text | Node::Plain => {}
+        }
+    }
+
+    /// Reads every value of a compound, each at this place. Read in part, the game's oddity: an
+    /// entry that does not read at all is put aside, and every whole one walked after it is LOST,
+    /// while one that reads in part is put aside as well.
+    fn entries(self, value: &mut Nbt, whole: bool) {
+        let Nbt::Compound(entries) = value else { return };
+        if !self.in_file_order {
+            sort_like_the_game(entries);
+        }
+        let mut broken = false;
+        entries.retain_mut(|(key, v)| {
+            let grade = if whole { Grade::Whole } else { self.grade(v) };
+            match grade {
+                Grade::Whole if broken => return false,
+                Grade::Part if broken => key.insert_str(0, HIDDEN),
+                Grade::Whole | Grade::Part => self.read(v, grade == Grade::Whole),
+                Grade::Nothing => {
+                    key.insert_str(0, HIDDEN);
+                    broken = true;
+                }
+            }
+            true
+        });
+    }
+
+    /// The game can write `value`, that it has read: its map still knows every identifier that
+    /// picks fields (one may have left the map since, with no rule for it).
+    fn writes(self, value: &Nbt) -> bool {
+        match self.node {
+            Node::Of(kind) => self.shape_of(kind).writes(value),
+            Node::List(inner) => match value {
+                Nbt::List(items) => items.iter().all(|item| self.to(*inner).writes(item)),
+                _ => true,
+            },
+            Node::Fields(fields) | Node::Required(fields) => {
+                fields.iter().all(|(name, inner)| value.get(name).is_none_or(|v| self.to(*inner).writes(v)))
+            }
+            Node::Values(inner) | Node::KeysOf(_, inner) | Node::NamespacedKeys(inner) => match value {
+                Nbt::Compound(entries) => {
+                    entries.iter().all(|(key, v)| key.starts_with(HIDDEN) || self.to(*inner).writes(v))
+                }
+                _ => true,
+            },
+            Node::Either(options) => {
+                let known = || options.iter().filter(|o| **o != Node::Plain).map(move |o| self.to(*o));
+                match known().find(|option| option.reads(value)) {
+                    Some(option) => option.writes(value),
+                    // It read as one of them once, unless it was left alone.
+                    None => {
+                        left_alone(value)
+                            || !matches!(value, Nbt::Compound(_))
+                            || known().any(|option| option.writes(value))
+                    }
+                }
+            }
+            Node::All(parts) => parts.iter().all(|part| self.to(*part).writes(value)),
+            Node::Choice { key, namespaced, cases, plain } => {
+                let Some(id) = value.get(key).and_then(Nbt::as_str) else { return false };
+                // While a rule runs, the nested values it has changed are in the step's map.
+                let case = map::choice(id, namespaced, cases, plain, self.schema)
+                    .or_else(|| map::choice(id, namespaced, cases, plain, self.layouts.step()));
+                case.is_some_and(|case| self.to(case).writes(value))
+            }
+            Node::Namespaced | Node::Number | Node::Text | Node::Plain => true,
+        }
+    }
+
+    /// Calls `on` with every piece of data of `value` and its kind, innermost first.
+    fn visit(self, value: &mut Nbt, on: &mut dyn FnMut(Kind, &mut Nbt) -> Fixed) -> Fixed {
+        match self.node {
+            Node::Of(kind) => {
+                self.shape_of(kind).visit(value, on)?;
+                on(kind, value)?;
+            }
             Node::List(inner) => {
                 if let Nbt::List(items) = value {
-                    for item in items {
-                        self.node(*inner, item);
+                    items.iter_mut().try_for_each(|item| self.to(*inner).visit(item, on))?;
+                }
+            }
+            Node::Fields(fields) | Node::Required(fields) => {
+                for (name, inner) in fields {
+                    if let Some(field) = field_mut(value, name) {
+                        self.to(*inner).visit(field, on)?;
                     }
                 }
             }
-            Node::Fields(fields) => self.fields(fields, value, true),
-            Node::Required(fields) => self.fields(fields, value, false),
-            Node::Values(inner) => {
+            Node::Values(inner) | Node::NamespacedKeys(inner) => {
                 if let Nbt::Compound(entries) = value {
-                    for (_, v) in entries {
-                        self.node(*inner, v);
+                    let mut live = entries.iter_mut().filter(|(key, _)| !key.starts_with(HIDDEN));
+                    live.try_for_each(|(_, v)| self.to(*inner).visit(v, on))?;
+                }
+            }
+            Node::KeysOf(kind, inner) => {
+                // In the order they were walked in when read, whatever their names since.
+                let Nbt::Compound(entries) = value else { return Ok(()) };
+                let mut renamed = false;
+                for (key, v) in entries.iter_mut().filter(|(key, _)| !key.starts_with(HIDDEN)) {
+                    self.to(*inner).visit(v, on)?;
+                    let mut name = Nbt::String(key.clone());
+                    on(kind, &mut name)?;
+                    if let Nbt::String(name) = name
+                        && name != *key
+                    {
+                        *key = name;
+                        renamed = true;
+                    }
+                }
+                if renamed {
+                    keep_last_of_each_key(entries);
+                }
+            }
+            Node::Either(options) => {
+                if value.get(LEFT_ALONE).is_none()
+                    && let Some(option) = options.iter().map(|o| self.to(*o)).find(|o| o.reads(value))
+                {
+                    option.visit(value, on)?;
+                }
+            }
+            Node::All(parts) => parts.iter().try_for_each(|part| self.to(*part).visit(value, on))?,
+            Node::Choice { .. } => {
+                if let Some(case) = self.case_of(value) {
+                    case.visit(value, on)?;
+                }
+            }
+            Node::Namespaced | Node::Number | Node::Text | Node::Plain => {}
+        }
+        Ok(())
+    }
+}
+
+/// Reads a file's data of `kind` before the rules. `false` when they do not read at all: they are
+/// left as they are, and no rule applies.
+pub(crate) fn read(kind: Kind, value: &mut Nbt, layouts: Layouts<'_>) -> bool {
+    let place = Place::of(kind, layouts);
+    let grade = place.grade(value);
+    if grade > Grade::Nothing {
+        escape_marked_keys(value);
+        place.read(value, grade == Grade::Whole);
+    }
+    grade > Grade::Nothing
+}
+
+/// Calls `on` with every piece of data of `value` (of `kind`) and its kind, innermost first, and
+/// stops at the first error.
+pub(crate) fn visit(
+    kind: Kind,
+    value: &mut Nbt,
+    layouts: Layouts<'_>,
+    on: &mut dyn FnMut(Kind, &mut Nbt) -> Fixed,
+) -> Fixed {
+    Place::of(kind, layouts).visit(value, on)
+}
+
+/// The game can write the converted data of `kind` (see [`Place::writes`]).
+pub(crate) fn writes(kind: Kind, value: &Nbt, layouts: Layouts<'_>) -> bool {
+    Place::of(kind, layouts).writes(value)
+}
+
+/// Gives every field put aside in the part of `holder` (of `kind`) at `path` its name back, as
+/// when the game writes a value before a rule changes it and reads it again. A field of the same
+/// name set since wins. `false` when the game cannot write it; nothing happens when it is not
+/// there.
+pub(crate) fn write_out(kind: Kind, holder: &mut Nbt, path: &[&str], layouts: Layouts<'_>) -> bool {
+    let Some((place, part)) = Place::of(kind, layouts).part(holder, path) else { return true };
+    let writes = place.writes(part);
+    give_back(part, false);
+    writes
+}
+
+/// Reads the part of `holder` (of `kind`) at `path` again, once written out and changed. `false`
+/// when it does not read at all; nothing happens when it is not there.
+pub(crate) fn read_again(kind: Kind, holder: &mut Nbt, path: &[&str], layouts: Layouts<'_>) -> bool {
+    let Some((place, part)) = Place::of(kind, layouts).part(holder, path) else { return true };
+    let grade = place.grade(part);
+    if grade > Grade::Nothing {
+        place.read(part, grade == Grade::Whole);
+    }
+    grade > Grade::Nothing
+}
+
+/// Ends the conversion: every field put aside comes back ([`write_out`]), and the saved keys
+/// marked for its time are as they were.
+pub(crate) fn restore(value: &mut Nbt) {
+    give_back(value, true);
+}
+
+fn give_back(value: &mut Nbt, last: bool) {
+    match value {
+        Nbt::List(items) => items.iter_mut().for_each(|item| give_back(item, last)),
+        Nbt::Compound(entries) => {
+            if entries.iter().any(|(key, _)| key.starts_with(MARK)) {
+                entries.retain(|(key, _)| key != LEFT_ALONE);
+                let mut at = 0;
+                while let Some((key, _)) = entries.get(at) {
+                    let Some(name) = key.strip_prefix(HIDDEN).map(str::to_owned) else {
+                        at += 1;
+                        continue;
+                    };
+                    if entries.iter().any(|(key, _)| *key == name) {
+                        entries.remove(at);
+                    } else {
+                        entries[at].0 = name;
+                        at += 1;
+                    }
+                }
+                if last {
+                    for (key, _) in entries.iter_mut().filter(|(key, _)| key.starts_with(MARK)) {
+                        key.remove(0);
                     }
                 }
             }
-            Node::KeysOf(kind) => self.keys(Some(kind), value, Node::Plain),
-            Node::NamespacedKeys(inner) => self.keys(None, value, *inner),
-            Node::Either(options) => {
-                let schema = self.schema;
-                // Before the rules the whole value must read; afterwards unread parts are hidden
-                // already and the form decides.
-                let chosen = if self.hide_unread {
-                    options.iter().find(|o| reads(**o, value, schema))
-                } else {
-                    options.iter().find(|o| fits_form(**o, value, schema))
-                };
-                if let Some(chosen) = chosen {
-                    self.node(*chosen, value);
-                }
-            }
-            Node::All(parts) => {
-                for part in parts {
-                    self.node(*part, value);
-                }
-            }
-            Node::Choice { key, namespaced, cases, .. } => {
-                let Some(id) = value.get(key).and_then(Nbt::as_str) else { return };
-                if let Some(case) = choice_case(id, namespaced, cases) {
-                    self.node(case, value);
-                }
-            }
-            Node::PackedCriterion => self.criterion(value),
-            Node::Namespaced | Node::Text | Node::Plain => {}
+            entries.iter_mut().for_each(|(_, v)| give_back(v, last));
         }
-    }
-
-    /// The listed fields of a compound; an `optional` one that does not read is hidden when
-    /// reading before the rules.
-    fn fields(&mut self, fields: &[(&'static str, Node)], value: &mut Nbt, optional: bool) {
-        let Nbt::Compound(entries) = value else { return };
-        let schema = self.schema;
-        for (name, inner) in fields {
-            let Some((key, v)) = entries.iter_mut().find(|(k, _)| k == name) else { continue };
-            if self.hide_unread && optional && !reads(*inner, v, schema) {
-                *key = format!("{HIDDEN}{key}");
-                self.hidden += 1;
-                continue;
-            }
-            self.node(*inner, v);
-        }
-    }
-
-    /// The keys of a compound, each an identifier (of `kind`, or of none), then its values.
-    fn keys(&mut self, kind: Option<Kind>, value: &mut Nbt, values: Node) {
-        let Nbt::Compound(entries) = value else { return };
-        for (key, v) in entries.iter_mut() {
-            let mut name = Nbt::String(std::mem::take(key));
-            match kind {
-                Some(kind) => (self.on)(kind, &mut name),
-                None => namespace_in_place(&mut name),
-            }
-            if let Nbt::String(s) = name {
-                *key = s;
-            }
-            self.node(values, v);
-        }
-    }
-
-    /// A packed criterion: its id visited as the identifier its type names, then packed again.
-    fn criterion(&mut self, objective: &mut Nbt) {
-        let Some(packed) = objective.get("CriteriaName").and_then(Nbt::as_str) else { return };
-        let Some((stat_type, id)) = unpack_criterion(packed) else { return };
-        let mut name = Nbt::String(id);
-        if let Some(kind) = criterion_kind(&stat_type) {
-            self.kind(kind, &mut name);
-        }
-        let Nbt::String(id) = name else { return };
-        let repacked = format!("{}:{}", pack_with_dot(&stat_type), pack_with_dot(&id));
-        if let Nbt::Compound(entries) = objective
-            && let Some((_, v)) = entries.iter_mut().find(|(k, _)| k == "CriteriaName")
-        {
-            *v = Nbt::String(repacked);
-        }
+        _ => {}
     }
 }
 
-/// The fields `id` gives in a choice, if the choice has some for it.
-fn choice_case(id: &str, namespaced: bool, cases: &[(&'static str, Node)]) -> Option<Node> {
-    let name = choice_name(id, namespaced);
-    cases.iter().find(|(case, _)| *case == listed_name(&name, namespaced)).map(|&(_, node)| node)
-}
-
-/// A choice knows `id`: it has fields for it, or knows it holds nothing nested.
-fn choice_knows(id: &str, namespaced: bool, cases: &[(&'static str, Node)], plain: &[&str]) -> bool {
-    let name = choice_name(id, namespaced);
-    let listed = listed_name(&name, namespaced);
-    cases.iter().any(|(case, _)| *case == listed) || plain.contains(&listed)
-}
-
-fn choice_name(id: &str, namespaced: bool) -> Cow<'_, str> {
-    if namespaced { namespaced_id(id) } else { Cow::Borrowed(id) }
-}
-
-/// Namespaced choices list the game's identifiers without their `minecraft:` prefix.
-fn listed_name(name: &str, namespaced: bool) -> &str {
-    if namespaced { name.strip_prefix("minecraft:").unwrap_or(name) } else { name }
-}
-
-/// `value` has the form `node` expects (compound, list or text, and a known choice): what picks
-/// an alternative of [`Node::Either`] once unread parts are hidden.
-fn fits_form(node: Node, value: &Nbt, schema: Schema) -> bool {
-    match node {
-        Node::Of(Kind::ItemStack) => true,
-        Node::Of(kind) => fits_form(shape(kind, schema), value, schema),
-        Node::List(_) => is_list(value),
-        Node::Fields(_) | Node::Values(_) | Node::KeysOf(_) | Node::NamespacedKeys(_) | Node::Required(_) => {
-            matches!(value, Nbt::Compound(_))
-        }
-        Node::Namespaced | Node::Text => matches!(value, Nbt::String(_)),
-        Node::Either(options) => options.iter().any(|o| fits_form(*o, value, schema)),
-        Node::All(parts) => parts.iter().all(|p| fits_form(*p, value, schema)),
-        Node::Choice { key, namespaced, cases, plain } => {
-            value.get(key).and_then(Nbt::as_str).is_some_and(|id| choice_knows(id, namespaced, cases, plain))
-        }
-        Node::PackedCriterion | Node::Plain => true,
-    }
-}
-
-/// The whole of `value` reads as `node`, as the game reads it before converting: lists need
-/// every element to read, required fields to be there, choices a known key, fields a compound
-/// (a list or a text is not one: an alternative after them gets it). Optional fields inside a
-/// compound never fail: one that does not read is just left out.
-fn reads(node: Node, value: &Nbt, schema: Schema) -> bool {
-    match node {
-        // A stack is read from anything: a bare identifier becomes one item, any other value
-        // an item without fields.
-        Node::Of(Kind::ItemStack) => true,
-        Node::Of(kind) => reads(shape(kind, schema), value, schema),
-        Node::List(inner) => match value {
-            Nbt::List(items) => items.iter().all(|i| reads(*inner, i, schema)),
-            // Number arrays read as lists of numbers.
-            Nbt::ByteArray(_) | Nbt::IntArray(_) | Nbt::LongArray(_) => {
-                array_is_empty(value) || reads(*inner, &Nbt::Int(0), schema)
-            }
-            _ => false,
-        },
-        Node::Required(fields) => fields.iter().all(|(name, inner)| value.get(name).is_some_and(|v| reads(*inner, v, schema))),
-        Node::Values(inner) | Node::NamespacedKeys(inner) => match value {
-            Nbt::Compound(entries) => entries.iter().all(|(_, v)| reads(*inner, v, schema)),
-            _ => false,
-        },
-        Node::Fields(_) | Node::KeysOf(_) => matches!(value, Nbt::Compound(_)),
-        Node::Namespaced | Node::Text => matches!(value, Nbt::String(_)),
-        Node::Either(options) => options.iter().any(|o| reads(*o, value, schema)),
-        Node::All(parts) => parts.iter().all(|p| reads(*p, value, schema)),
-        Node::Choice { key, namespaced, cases, plain } => {
-            let Some(id) = value.get(key).and_then(Nbt::as_str) else { return false };
-            choice_knows(id, namespaced, cases, plain)
-                && choice_case(id, namespaced, cases).is_none_or(|case| reads(case, value, schema))
-        }
-        Node::PackedCriterion | Node::Plain => true,
-    }
-}
-
-fn is_list(value: &Nbt) -> bool {
-    matches!(value, Nbt::List(_) | Nbt::ByteArray(_) | Nbt::IntArray(_) | Nbt::LongArray(_))
-}
-
-fn array_is_empty(value: &Nbt) -> bool {
+/// Gives one more [`MARK`] to every key of `value` that starts with it.
+fn escape_marked_keys(value: &mut Nbt) {
     match value {
-        Nbt::ByteArray(a) => a.is_empty(),
-        Nbt::IntArray(a) => a.is_empty(),
-        Nbt::LongArray(a) => a.is_empty(),
-        _ => false,
-    }
-}
-
-/// The kind of identifier a criterion of `stat_type` counts.
-fn criterion_kind(stat_type: &str) -> Option<Kind> {
-    match stat_type {
-        "minecraft:mined" => Some(Kind::BlockName),
-        "minecraft:crafted" | "minecraft:used" | "minecraft:broken" | "minecraft:picked_up" | "minecraft:dropped" => {
-            Some(Kind::ItemName)
+        Nbt::Compound(entries) => {
+            for (key, v) in entries {
+                if key.starts_with(MARK) {
+                    key.insert(0, MARK);
+                }
+                escape_marked_keys(v);
+            }
         }
-        "minecraft:killed" | "minecraft:killed_by" => Some(Kind::EntityName),
-        _ => None,
+        Nbt::List(items) => items.iter_mut().for_each(escape_marked_keys),
+        _ => {}
     }
 }
 
-/// A packed criterion `ns.type:ns.id` as two identifiers; `None` for a special one (no `:`, or
-/// parts that are not identifiers), which the game keeps as it is.
+fn hidden(name: &str) -> String {
+    format!("{HIDDEN}{name}")
+}
+
+/// The field `name` put aside in `value`: the map lists it, but it did not read.
+pub(crate) fn unread<'a>(value: &'a Nbt, name: &str) -> Option<&'a Nbt> {
+    value.get(&hidden(name))
+}
+
+/// Removes the field `name` put aside in `value`; its value if it was there. Some of the game's
+/// rules clear a field even where it did not read.
+pub(crate) fn remove_unread(value: &mut Nbt, name: &str) -> Option<Nbt> {
+    remove(value, &hidden(name))
+}
+
+/// Puts the field `name` of `value` aside: for a field the map lists from this step on, which old
+/// data may already hold, when the rule neither writes it nor has its holder read again.
+pub(crate) fn set_aside(value: &mut Nbt, name: &str) {
+    if let Some(field) = remove(value, name) {
+        set(value, &hidden(name), field);
+    }
+}
+
+/// `value` did not read when its holder did, and the map had a place for that: no rule sees it.
+pub(crate) fn left_alone(value: &Nbt) -> bool {
+    value.get(LEFT_ALONE).is_some()
+}
+
+/// What the reading of some kinds changes in the data themselves.
+fn before_reading(kind: Kind, value: &mut Nbt, schema: Schema) {
+    match kind {
+        Kind::ItemStack if schema.stacks_have_components() => expand_bare_stack(value),
+        Kind::ItemStack => name_what_the_tag_holds(value, schema),
+        Kind::Objective if schema.criteria_are_unpacked() => split_criterion(value),
+        _ => {}
+    }
+}
+
+/// An item stack written as its identifier, read as `{id, count: 1}`.
+fn expand_bare_stack(stack: &mut Nbt) {
+    if let Nbt::String(id) = stack {
+        let id = std::mem::take(id);
+        *stack = compound([("id", Nbt::String(id)), ("count", Nbt::Int(1))]);
+    }
+}
+
+/// The block entity and the entity of a stack's `tag` get the identifier the item implies: the
+/// block entity always, the entity when it has none.
+fn name_what_the_tag_holds(stack: &mut Nbt, schema: Schema) {
+    let Some(item) = stack.get("id").and_then(Nbt::as_str).map(|id| namespaced_id(id).into_owned()) else { return };
+    let Some(tag) = field_mut(stack, "tag") else { return };
+    if let Some(block_entity) = field_mut(tag, "BlockEntityTag")
+        && let Some(id) = map::block_entity_of_item(&item, schema)
+    {
+        set(block_entity, "id", Nbt::String(id));
+    }
+    if let Some(entity) = field_mut(tag, "EntityTag")
+        && entity.get("id").is_none()
+        && let Some(id) = map::entity_of_item(&item, schema)
+    {
+        set(entity, "id", Nbt::String(id));
+    }
+}
+
+/// The type of a criterion that is no statistic, its `id` being the whole text.
+const SPECIAL_CRITERION: &str = "_special";
+
+/// An objective's criterion, a text, as the compound `CriteriaType` the rules see. The text stays,
+/// written over by [`join_criterion`].
+fn split_criterion(objective: &mut Nbt) {
+    let Some(packed) = objective.get("CriteriaName").and_then(Nbt::as_str) else { return };
+    let (stat_type, id) = unpack_criterion(packed).unwrap_or_else(|| (SPECIAL_CRITERION.to_owned(), packed.to_owned()));
+    set(objective, "CriteriaType", compound([("type", Nbt::String(stat_type)), ("id", Nbt::String(id))]));
+}
+
+/// Undoes [`split_criterion`] once the rules have run, for a type the map does not know too.
+pub(crate) fn join_criterion(objective: &mut Nbt) {
+    let Some(criterion) = objective.get("CriteriaType").or_else(|| unread(objective, "CriteriaType")) else { return };
+    let text = |name: &str| criterion.get(name).and_then(Nbt::as_str);
+    let (Some(stat_type), Some(id)) = (text("type"), text("id")) else { return };
+    let packed = if stat_type == SPECIAL_CRITERION {
+        id.to_owned()
+    } else {
+        format!("{}:{}", pack_with_dot(stat_type), pack_with_dot(id))
+    };
+    remove(objective, "CriteriaType");
+    remove_unread(objective, "CriteriaType");
+    set(objective, "CriteriaName", Nbt::String(packed));
+}
+
+/// A packed criterion `ns.type:ns.id` as two identifiers; `None` for one that is no statistic (no
+/// `:`, or parts that are not identifiers).
 fn unpack_criterion(packed: &str) -> Option<(String, String)> {
     let (stat_type, id) = packed.split_once(':')?;
     Some((dotted_identifier(stat_type)?, dotted_identifier(id)?))
@@ -338,6 +581,42 @@ fn pack_with_dot(identifier: &str) -> Cow<'_, str> {
     }
 }
 
+/// A number array as the list the game reads it as, and writes back.
+fn array_to_list(value: &mut Nbt) {
+    let items = match value {
+        Nbt::ByteArray(a) => a.iter().map(|&b| Nbt::Byte(b as i8)).collect(),
+        Nbt::IntArray(a) => a.iter().map(|&i| Nbt::Int(i)).collect(),
+        Nbt::LongArray(a) => a.iter().map(|&l| Nbt::Long(l)).collect(),
+        _ => return,
+    };
+    *value = Nbt::List(items);
+}
+
+/// Of entries with the same key, keeps the last, which the game writes over the others.
+fn keep_last_of_each_key(entries: &mut Vec<(String, Nbt)>) {
+    let mut at = 0;
+    while at < entries.len() {
+        if entries[at + 1..].iter().any(|(key, _)| *key == entries[at].0) {
+            entries.remove(at);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// Puts the entries of a compound in the order the game walks them: its tables are Java hash
+/// tables, which start with 16 places and double past three quarters full.
+fn sort_like_the_game(entries: &mut [(String, Nbt)]) {
+    let mut places = 16;
+    while entries.len() * 4 > places * 3 {
+        places *= 2;
+    }
+    entries.sort_by_cached_key(|(key, _)| {
+        let hash = key.encode_utf16().fold(0u32, |hash, unit| hash.wrapping_mul(31).wrapping_add(u32::from(unit)));
+        (hash ^ (hash >> 16)) as usize & (places - 1)
+    });
+}
+
 /// `id` with the `minecraft:` namespace added when it has none, as the game reads a typed
 /// identifier; text that is not a valid identifier is kept as it is.
 pub(crate) fn namespaced_id(id: &str) -> Cow<'_, str> {
@@ -348,12 +627,17 @@ pub(crate) fn namespaced_id(id: &str) -> Cow<'_, str> {
     }
 }
 
-/// [`namespaced_id`] of a string value, in place.
+/// [`namespaced_id`] in place; whether it changed.
+fn complete(id: &mut String) -> bool {
+    let Cow::Owned(full) = namespaced_id(id) else { return false };
+    *id = full;
+    true
+}
+
+/// [`namespaced_id`] of a text value, in place.
 pub(crate) fn namespace_in_place(value: &mut Nbt) {
-    if let Nbt::String(s) = value
-        && let Cow::Owned(full) = namespaced_id(s)
-    {
-        *s = full;
+    if let Nbt::String(id) = value {
+        complete(id);
     }
 }
 
@@ -373,41 +657,4 @@ fn valid_path(path: &str) -> bool {
 
 fn valid_namespace(namespace: &str) -> bool {
     namespace != ".." && namespace.bytes().all(|c| matches!(c, b'_' | b'-' | b'a'..=b'z' | b'0'..=b'9' | b'.'))
-}
-
-/// An item stack written as its identifier, read as `{id, count: 1}`.
-fn expand_bare_stack(stack: &mut Nbt) {
-    if let Nbt::String(id) = stack {
-        let id = std::mem::take(id);
-        *stack = Nbt::Compound(vec![("id".to_owned(), Nbt::String(id)), ("count".to_owned(), Nbt::Int(1))]);
-    }
-}
-
-fn namespace_field(value: &mut Nbt, field: &str) {
-    if let Nbt::Compound(entries) = value
-        && let Some((_, v)) = entries.iter_mut().find(|(k, _)| k == field)
-    {
-        namespace_in_place(v);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Saved keys that already start like a hidden field come back as they were, next to a
-    /// field hidden in the same conversion (`entities` holding no list).
-    #[test]
-    fn saved_keys_starting_with_the_mark_are_kept() {
-        let mut chunk = Nbt::Compound(vec![
-            ("entities".to_owned(), Nbt::Int(1)),
-            (format!("{HIDDEN}keep"), Nbt::Int(2)),
-            (format!("{HIDDEN}entities"), Nbt::Int(3)),
-            ("\u{1}x".to_owned(), Nbt::Compound(vec![("\u{1}\u{1}y".to_owned(), Nbt::Byte(1))])),
-        ]);
-        let before = chunk.clone();
-        assert_eq!(read_as_schema(Kind::Chunk, &mut chunk, Schema::of_version(4899)), 5);
-        restore_hidden(&mut chunk);
-        assert_eq!(chunk, before);
-    }
 }

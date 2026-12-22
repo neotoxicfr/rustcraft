@@ -87,16 +87,28 @@ fn word(c: &[char], at: &mut usize) -> String {
     let quote = c[*at];
     if quote == '"' || quote == '\'' {
         *at += 1;
-        let mut s = String::new();
+        // UTF-16: an escape may be half of a character.
+        let mut units: Vec<u16> = Vec::new();
         while c[*at] != quote {
-            if c[*at] == '\\' {
-                *at += 1;
-            }
-            s.push(c[*at]);
+            let escaped = c[*at] == '\\';
+            *at += usize::from(escaped);
+            let ch = match c[*at] {
+                'n' if escaped => '\n',
+                'r' if escaped => '\r',
+                't' if escaped => '\t',
+                'u' if escaped => {
+                    let digits: String = c[*at + 1..*at + 5].iter().collect();
+                    units.push(u16::from_str_radix(&digits, 16).expect("four hexadecimal digits"));
+                    *at += 5;
+                    continue;
+                }
+                ch => ch,
+            };
+            units.extend_from_slice(ch.encode_utf16(&mut [0; 2]));
             *at += 1;
         }
         *at += 1;
-        return s;
+        return String::from_utf16_lossy(&units);
     }
     let start = *at;
     // Unquoted words stop at `:` (keys); identifiers are written quoted.
@@ -129,16 +141,52 @@ fn scalar(text: &str) -> Nbt {
 }
 
 /// `value` with every compound's keys sorted: the game keeps a compound's fields in no
-/// particular order, so two conversions are compared on their content.
+/// particular order, so two conversions are compared on their content. A list the game builds out
+/// of such a table (`hidden_components`, at 4307) is sorted too.
 pub(crate) fn sorted(value: &Nbt) -> Nbt {
     match value {
         Nbt::Compound(fields) => {
             let mut fields: Vec<(String, Nbt)> = fields.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
             fields.sort_by(|a, b| a.0.cmp(&b.0));
+            if let Some((_, Nbt::List(hidden))) = fields.iter_mut().find(|(k, _)| k == "hidden_components") {
+                hidden.sort_by_key(show);
+            }
             Nbt::Compound(fields)
         }
         Nbt::List(items) => Nbt::List(items.iter().map(sorted).collect()),
         v => v.clone(),
+    }
+}
+
+/// The first difference between two [`sorted`] values, with where it is.
+pub(crate) fn difference(game: &Nbt, ours: &Nbt) -> Option<String> {
+    if game == ours {
+        return None;
+    }
+    let inside = |step: String, game: &Nbt, ours: &Nbt| difference(game, ours).map(|d| format!("{step}{d}"));
+    match (game, ours) {
+        (Nbt::Compound(g), Nbt::Compound(o)) => {
+            let names = |of: &[(String, Nbt)]| of.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
+            if names(g) == names(o) {
+                g.iter().zip(o).find_map(|((k, g), (_, o))| inside(format!(".{k}"), g, o))
+            } else {
+                let only = |of: &Nbt, other: &Nbt| match of {
+                    Nbt::Compound(f) => {
+                        Nbt::Compound(f.iter().filter(|(k, _)| other.get(k).is_none()).cloned().collect())
+                    }
+                    _ => Nbt::Compound(Vec::new()),
+                };
+                Some(format!(
+                    ": only in the game's {}, only in ours {}",
+                    show(&only(game, ours)),
+                    show(&only(ours, game))
+                ))
+            }
+        }
+        (Nbt::List(g), Nbt::List(o)) if g.len() == o.len() => {
+            g.iter().zip(o).enumerate().find_map(|(i, (g, o))| inside(format!("[{i}]"), g, o))
+        }
+        _ => Some(format!(": the game's {}, ours {}", show(game), show(ours))),
     }
 }
 
@@ -160,4 +208,24 @@ pub(crate) fn show(value: &Nbt) -> String {
             format!("{{{}}}", fields.iter().map(|(k, v)| format!("{k:?}:{}", show(v))).collect::<Vec<_>>().join(","))
         }
     }
+}
+
+/// The escapes the reference files use (`tests/oracle/README.md`).
+#[test]
+fn escapes_in_quoted_texts() {
+    let read = nbt(r#"["a\nb\r\t", '\'"\"\\', "\u00a7\ud83d\ude00", "u"]"#);
+    let expected = ["a\nb\r\t", "'\"\"\\", "\u{a7}\u{1f600}", "u"];
+    assert_eq!(read, Nbt::List(expected.map(|text| Nbt::String(text.to_owned())).into()));
+}
+
+/// Two values that differ are told apart where they do.
+#[test]
+fn differences_are_located() {
+    let at = |ours: &str| difference(&nbt("{a: [1, {b: 2b}]}"), &nbt(ours));
+    assert_eq!(at("{a: [1, {b: 2b}]}"), None);
+    assert_eq!(at("{a: [1, {b: 3b}]}").as_deref(), Some(".a[1].b: the game's 2b, ours 3b"));
+    assert_eq!(
+        at("{a: [1, {c: 2b}]}").as_deref(),
+        Some(r#".a[1]: only in the game's {"b":2b}, only in ours {"c":2b}"#)
+    );
 }

@@ -1,17 +1,23 @@
 //! Our conversion against the game's own, on the same inputs.
 //!
-//! Each case below is converted by the official game's converter
+//! Most cases are pairs of files, `tests/oracle/<step>/*.{in,out}.snbt`, whose README gives the
+//! format: [`files_convert_like_the_games`] takes them all.
+//!
+//! Each of the first cases, below, is converted by the official game's converter
 //! (`tools/extractor/datafix_oracle`), its output stored in `tests/oracle/<case>.nbt`; the test
-//! converts the same input with this crate and compares (compound field order aside: the game keeps none). To refresh the expected
-//! outputs after changing a case: `cargo test -p rc-datafix --lib -- --ignored write_oracle_inputs`,
-//! then `python -I tools/extractor/datafix_oracle/oracle.py batch target/datafix-oracle/batch.txt`.
+//! converts the same input with this crate and compares (compound field order aside: the game keeps
+//! none). To refresh the expected outputs after changing one of these:
+//! `cargo test -p rc-datafix --lib -- --ignored write_oracle_inputs`, then `python -I tools/extractor/datafix_oracle/oracle.py batch target/datafix-oracle/batch.txt`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use rc_proto::nbt::Nbt;
 
-use super::snbt::{nbt, show, sorted};
-use crate::{Context, FileKind, upgrade};
+use super::snbt::{difference, nbt, sorted};
+use crate::chain::CHAIN;
+use crate::kind::Kind;
+use crate::ranges::remove;
+use crate::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData, convert, upgrade};
 
 pub(super) struct Case {
     pub(super) name: &'static str,
@@ -282,7 +288,7 @@ fn read_root(bytes: &[u8]) -> Nbt {
 
 fn without_version(value: &Nbt) -> Nbt {
     let mut v = value.clone();
-    crate::fixes::remove(&mut v, "DataVersion");
+    remove(&mut v, "DataVersion");
     v
 }
 
@@ -324,12 +330,134 @@ fn conversions_match_the_games() {
         let expected = sorted(&without_version(&read_root(&bytes)));
         let mut ours = nbt(case.input);
         let outcome = upgrade(case.kind, &mut ours, &Context { dimension: case.dimension, generator: None });
-        assert!(matches!(outcome, crate::Outcome::Upgraded(_)), "{}: {outcome:?}", case.name);
-        assert_eq!(ours.get("DataVersion"), Some(&Nbt::Int(crate::CURRENT_VERSION)), "{}", case.name);
-        let ours = sorted(&without_version(&ours));
-        if ours != expected {
-            differences.push(format!("{}:\n  game: {}\n  ours: {}", case.name, show(&expected), show(&ours)));
-        }
+        assert!(matches!(outcome, Outcome::Upgraded(_)), "{}: {outcome:?}", case.name);
+        assert_eq!(ours.get("DataVersion"), Some(&Nbt::Int(CURRENT_VERSION)), "{}", case.name);
+        let difference = difference(&expected, &sorted(&without_version(&ours)));
+        differences.extend(difference.map(|d| format!("{}{d}", case.name)));
     }
     assert!(differences.is_empty(), "conversions differ from the game's:\n{}", differences.join("\n"));
+}
+
+/// The names of the kinds of file in a case's name.
+const TYPES: &[(&str, FileKind)] = &[
+    ("advancements", FileKind::Advancements),
+    ("chunk", FileKind::Chunk),
+    ("debug_profile", FileKind::DebugProfile),
+    ("entity_chunk", FileKind::EntityChunk),
+    ("hotbar", FileKind::Hotbar),
+    ("level", FileKind::Level),
+    ("level_summary", FileKind::LevelSummary),
+    ("options", FileKind::Options),
+    ("player", FileKind::Player),
+    ("poi_chunk", FileKind::PoiChunk),
+    ("stats", FileKind::Stats),
+    ("structure", FileKind::Structure),
+    ("world_gen_settings", FileKind::WorldGenSettings),
+    ("saved_data_command_storage", FileKind::SavedData(SavedData::CommandStorage)),
+    ("saved_data_custom_boss_events", FileKind::SavedData(SavedData::CustomBossEvents)),
+    ("saved_data_ender_dragon_fight", FileKind::SavedData(SavedData::EnderDragonFight)),
+    ("saved_data_forced_chunks", FileKind::SavedData(SavedData::Tickets)),
+    ("saved_data_game_rules", FileKind::SavedData(SavedData::GameRules)),
+    ("saved_data_map_data", FileKind::SavedData(SavedData::MapData)),
+    ("saved_data_map_index", FileKind::SavedData(SavedData::MapIndex)),
+    ("saved_data_raids", FileKind::SavedData(SavedData::Raids)),
+    ("saved_data_random_sequences", FileKind::SavedData(SavedData::RandomSequences)),
+    ("saved_data_scheduled_events", FileKind::SavedData(SavedData::ScheduledEvents)),
+    ("saved_data_scoreboard", FileKind::SavedData(SavedData::Scoreboard)),
+    ("saved_data_stopwatches", FileKind::SavedData(SavedData::Stopwatches)),
+    ("saved_data_structure_feature_indices", FileKind::SavedData(SavedData::StructureFeatureIndices)),
+    ("saved_data_wandering_trader", FileKind::SavedData(SavedData::WanderingTrader)),
+    ("saved_data_weather", FileKind::SavedData(SavedData::Weather)),
+    ("saved_data_world_border", FileKind::SavedData(SavedData::WorldBorder)),
+    ("saved_data_world_clocks", FileKind::SavedData(SavedData::WorldClocks)),
+    ("saved_data_world_gen_settings", FileKind::SavedData(SavedData::WorldGenSettings)),
+];
+
+/// Kind, version written with and version to stop at, from `<type>_<version>[_to<version>]_<name>`.
+fn parse_name(name: &str) -> Option<(FileKind, i32, i32)> {
+    TYPES.iter().find_map(|&(of, kind)| {
+        let (from, rest) = name.strip_prefix(of)?.strip_prefix('_')?.split_once('_')?;
+        let to = rest.strip_prefix("to").and_then(|rest| rest.split_once('_')?.0.parse().ok());
+        Some((kind, from.parse().ok()?, to.unwrap_or(CURRENT_VERSION)))
+    })
+}
+
+/// Every `*.in.snbt` under `folder`, by name.
+fn inputs(folder: &Path, found: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            inputs(&path, found);
+        } else if path.to_string_lossy().ends_with(".in.snbt") {
+            found.push(path);
+        }
+    }
+}
+
+/// What is wrong with our conversion of a case, `None` when it is the game's. `Err`: not converted,
+/// for want of the tables taken out of an installed game.
+fn check(input: &Path) -> Result<Option<String>, ()> {
+    let name = input.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.trim_end_matches(".in.snbt");
+    let Some((kind, from, to)) = parse_name(name) else { return Ok(Some(" is not a case's name".to_owned())) };
+    if kind == FileKind::Options && CHAIN.iter().all(|rule| rule.target != Kind::Options) {
+        // Their rules are not written: nothing imports the official client's options.
+        return Ok(None);
+    }
+    let Ok(expected) = std::fs::read_to_string(input.with_file_name(format!("{name}.out.snbt"))) else {
+        return Ok(Some(" has no expected output: run the game's converter on its folder".to_owned()));
+    };
+    let mut original = nbt(&std::fs::read_to_string(input).unwrap());
+    let told = remove(&mut original, "__context").unwrap_or(Nbt::Compound(Vec::new()));
+    let told = |field: &str| told.get(field).and_then(Nbt::as_str);
+    if kind == FileKind::Advancements {
+        remove(&mut original, "DataVersion");
+    }
+    let mut ours = original.clone();
+    let context = Context { dimension: told("dimension"), generator: told("generator") };
+    let outcome = convert(kind, &mut ours, from, to, &context);
+    let failure_expected = expected.starts_with("#failure");
+    Ok(match outcome {
+        Outcome::TooOld(_) => return Err(()),
+        Outcome::Failed(_) if ours != original => Some(" failed, but its data changed".to_owned()),
+        Outcome::Failed(_) if failure_expected => None,
+        Outcome::Failed(failure) => Some(format!(": not converted, {failure:?}")),
+        _ if failure_expected => Some(": converted, but the game fails".to_owned()),
+        _ => difference(&sorted(&without_version(&nbt(&expected))), &sorted(&without_version(&ours))),
+    })
+}
+
+/// Every case of `tests/oracle/<step>/` converts as the game converts it.
+#[test]
+fn files_convert_like_the_games() {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle");
+    let mut found = Vec::new();
+    inputs(&folder, &mut found);
+    let (mut wrong, mut skipped) = (Vec::new(), 0);
+    for input in &found {
+        match check(input) {
+            Ok(None) => {}
+            Ok(Some(what)) => {
+                wrong.push(format!("{}{what}", input.strip_prefix(&folder).unwrap_or(input).display()));
+            }
+            Err(()) => skipped += 1,
+        }
+    }
+    if skipped > 0 {
+        let required = rc_data::env_str!("RUSTCRAFT_OPT_REQUIRE") == Some("1");
+        assert!(!required, "missing data: tables of the oldest worlds (RUSTCRAFT_OPT_REQUIRE=1)");
+        eprintln!("missing data: tables of the oldest worlds, {skipped} cases skipped");
+    }
+    assert!(wrong.is_empty(), "{} of {} cases differ from the game's:\n{}", wrong.len(), found.len(), wrong.join("\n"));
+}
+
+#[test]
+fn case_names_are_read() {
+    assert_eq!(parse_name("level_summary_4700_flags"), Some((FileKind::LevelSummary, 4700, CURRENT_VERSION)));
+    assert_eq!(parse_name("level_-1_no_version"), Some((FileKind::Level, -1, CURRENT_VERSION)));
+    assert_eq!(parse_name("chunk_1451_to1452_beds_to_1"), Some((FileKind::Chunk, 1451, 1452)));
+    let tickets = FileKind::SavedData(SavedData::Tickets);
+    assert_eq!(parse_name("saved_data_forced_chunks_4296_top"), Some((tickets, 4296, CURRENT_VERSION)));
+    assert_eq!((parse_name("chunk_overworld"), parse_name("cow_12_x")), (None, None));
 }
