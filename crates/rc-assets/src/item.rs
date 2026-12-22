@@ -720,8 +720,8 @@ struct Loader<'a> {
     animations: Vec<Option<texture::Animation>>,
     frames: Vec<Vec<Image>>,
     grass: Option<Image>,
-    /// `paletted_permutations` sources of the item atlas.
-    perms: Vec<crate::palette::Permutations>,
+    /// The item atlas.
+    atlas: crate::atlas::Atlas,
 }
 
 fn norm(id: &str) -> String {
@@ -745,7 +745,11 @@ impl Loader<'_> {
         }
         // Palette permutations of the item atlas (trims): declared after the `item/`
         // directory, they win over a texture of the same name.
-        let permuted = self.perms.iter().find_map(|p| p.resolve(self.assets, &key));
+        let origin = if self.atlas.recolours(&key) { self.atlas.origin(self.assets, &key) } else { None };
+        let permuted = match origin {
+            Some(crate::atlas::Origin::Recoloured(p, texture, palette)) => p.image(self.assets, texture, palette),
+            _ => None,
+        };
         let loaded = match permuted {
             Some(img) => Some(texture::Loaded { frames: vec![img], animation: None, levels: Vec::new() }),
             None => texture::load_animated(self.assets, &key),
@@ -1434,7 +1438,7 @@ impl ItemModels {
             animations: Vec::new(),
             frames: Vec::new(),
             grass: texture::load(assets, "minecraft:colormap/grass"),
-            perms: crate::palette::Permutations::of_atlas(assets, "items"),
+            atlas: crate::atlas::Atlas::load(assets, "minecraft:items"),
         };
         let mut defs = HashMap::new();
         let mut swap = HashMap::new();

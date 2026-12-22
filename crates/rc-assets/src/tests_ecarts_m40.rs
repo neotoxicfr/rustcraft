@@ -2,6 +2,7 @@
 
 use crate::blockstate::{Block, Definition, Drawn, drawn};
 use crate::font::{Font, FontOptions};
+use crate::gui::atlas_sprite;
 use crate::source::testkit::{dir, stack};
 
 const DEFAULT: &str = "assets/minecraft/font/default.json";
@@ -13,6 +14,12 @@ fn png(width: u32, height: u32, color: png::ColorType, pixels: &[u8]) -> Vec<u8>
     e.set_depth(png::BitDepth::Eight);
     e.write_header().expect("header").write_image_data(pixels).expect("pixels");
     out
+}
+
+/// Opaque square of a single gray.
+fn flat(side: u32, value: u8) -> Vec<u8> {
+    let pixels: Vec<u8> = (0..side * side).flat_map(|_| [value, value, value, 255]).collect();
+    png(side, side, png::ColorType::Rgba, &pixels)
 }
 
 /// Font of a pack whose default font holds one provider reading the file `file`.
@@ -324,4 +331,94 @@ fn cases_cover_every_state_and_the_first_one_gives_the_particle() {
     let all = [Definition::read(file.as_bytes()).expect("cases")];
     let Some(Drawn::Cases { held, first }) = &drawn(&all, &block)[0] else { panic!("cases") };
     assert_eq!((held.len(), first[0].1.model.as_str(), first.len()), (1, "minecraft:p", 2));
+}
+
+/// The definition of an atlas is the union of the files of every pack, the last source that gives
+/// a sprite winning, from the lowest pack to the highest and in the order of each file.
+#[test]
+fn atlas_definitions_stack_over_the_lower_packs() {
+    let definition = |sources: &str| format!(r#"{{"sources":[{sources}]}}"#);
+    let blocks = "assets/minecraft/atlases/blocks.json";
+    let block_folder = r#"{"type":"directory","source":"block","prefix":"block/"}"#;
+    let (one, two, three, four) = (flat(16, 1), flat(16, 2), flat(16, 3), flat(16, 4));
+    // The base recolours "tool" with a palette: gray 9 becomes gray 90.
+    let trims = r#"{"type":"minecraft:paletted_permutations","textures":["minecraft:trims/tool"],
+        "palette_key":"minecraft:key","permutations":{"gold":"minecraft:gold"}}"#;
+    let base = dir(
+        "m40-atlas-base",
+        &[
+            (blocks, definition(&format!("{block_folder},{trims}")).as_bytes()),
+            ("assets/minecraft/textures/block/stone.png", &one),
+            ("assets/minecraft/textures/block/dirt.png", &two),
+            ("assets/minecraft/textures/trims/tool.png", &flat(16, 9)),
+            ("assets/minecraft/textures/palettes/key.png", &flat(1, 9)),
+            ("assets/minecraft/textures/palettes/gold.png", &flat(1, 90)),
+        ],
+    );
+    let gray =
+        |assets: &crate::Assets, sprite: &str| atlas_sprite(assets, "minecraft:blocks", sprite).map(|i| i.rgba[0]);
+    let pack = |name: &str, sources: &str| {
+        let files = [
+            (blocks, definition(sources)),
+            // Names the game's atlas and the pack both declare.
+            ("assets/mod/none.txt", String::new()),
+        ];
+        let mut all: Vec<(&str, &[u8])> = files.iter().map(|(p, b)| (*p, b.as_bytes())).collect();
+        all.push(("assets/mod/textures/art/x.png", &three));
+        all.push(("assets/mod/textures/art/y.png", &four));
+        dir(&format!("m40-atlas-{name}"), &all)
+    };
+    let single =
+        |texture: &str, sprite: &str| format!(r#"{{"type":"single","resource":"{texture}","sprite":"{sprite}"}}"#);
+
+    // A pack declaring its own sprite only: those of the game stay, permutations included.
+    let own = pack("own", &single("mod:art/x", "mod:x"));
+    let a = stack(&[&own], &base);
+    assert_eq!(gray(&a, "mod:x"), Some(3));
+    assert_eq!(gray(&a, "minecraft:block/stone"), Some(1));
+    assert_eq!(gray(&a, "minecraft:trims/tool_gold"), Some(90));
+    assert_eq!(gray(&a, "mod:art/x"), None);
+
+    // The same sprite: the highest pack, and the last source of a file; a source whose texture is
+    // nowhere gives nothing.
+    let sources = [
+        single("mod:art/x", "minecraft:block/stone"),
+        single("mod:art/y", "minecraft:block/stone"),
+        single("mod:art/absent", "minecraft:block/stone"),
+        single("mod:art/x", "minecraft:trims/tool_gold"),
+    ];
+    let over = pack("over", &sources.join(","));
+    let a = stack(&[&over], &base);
+    assert_eq!(gray(&a, "minecraft:block/stone"), Some(4));
+    assert_eq!(gray(&a, "minecraft:trims/tool_gold"), Some(3));
+    assert_eq!(gray(&stack(&[&own, &over], &base), "minecraft:block/stone"), Some(4));
+
+    // A filter takes away what comes before it, lower packs included, not what comes after.
+    let filter = r#"{"type":"filter","pattern":{"namespace":"minecraft","path":"stone|tool"}}"#;
+    let hiding = pack("filter", &[single("mod:art/x", "mod:stone"), filter.to_owned()].join(","));
+    let a = stack(&[&hiding], &base);
+    assert_eq!(gray(&a, "minecraft:block/stone"), None);
+    assert_eq!(gray(&a, "minecraft:trims/tool_gold"), None);
+    assert_eq!(gray(&a, "minecraft:block/dirt"), Some(2));
+    assert_eq!(gray(&a, "mod:stone"), Some(3));
+    assert_eq!(gray(&stack(&[&over, &hiding], &base), "minecraft:block/stone"), Some(4));
+
+    // A non-conforming source loses the file of its pack, not the others.
+    for bad in [r#"{"type":"unknown"}"#, r#"{"type":"directory","source":"art"}"#, r#"{"type":"single"}"#] {
+        let broken = pack("broken", &[single("mod:art/x", "minecraft:block/stone"), bad.to_owned()].join(","));
+        assert_eq!(gray(&stack(&[&broken], &base), "minecraft:block/stone"), Some(1), "{bad}");
+    }
+
+    // Rectangle of a texture, in halves of its size here.
+    let quarters: Vec<u8> = (0..16u8).flat_map(|i| [10 * (i % 4 / 2 + 2 * (i / 8)), 0, 0, 255]).collect();
+    let quarters = png(4, 4, png::ColorType::Rgba, &quarters);
+    let cutting = definition(
+        r#"{"type":"unstitch","resource":"mod:sheet","divisor_x":2,"divisor_y":2,"regions":[
+            {"sprite":"mod:corner","x":1,"y":1,"width":1,"height":1},{"sprite":"mod:out","x":1,"y":1,"width":2,"height":1}]}"#,
+    );
+    let sheet = dir("m40-atlas-cut", &[(blocks, cutting.as_bytes()), ("assets/mod/textures/sheet.png", &quarters)]);
+    let a = stack(&[&sheet], &base);
+    let corner = atlas_sprite(&a, "minecraft:blocks", "mod:corner").expect("corner");
+    assert_eq!((corner.width, corner.height, corner.rgba[0]), (2, 2, 30));
+    assert!(atlas_sprite(&a, "minecraft:blocks", "mod:out").is_none());
 }

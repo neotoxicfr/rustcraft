@@ -48,44 +48,11 @@ pub const KNOWN_ATLASES: [&str; 12] = [
     "minecraft:celestials",
 ];
 
-/// Image (first frame of an animation) of sprite `sprite` of atlas `atlas`, from the
-/// sources of `atlases/<atlas>.json`: directory (`source` + `prefix`), single file (`resource`,
-/// `sprite`) and palette permutations; the other kinds of source are not read.
+/// Image (first frame of an animation) of sprite `sprite` of atlas `atlas`, from the definition
+/// of the atlas in every pack ([`crate::atlas`]).
 pub fn atlas_sprite(assets: &Assets, atlas: &str, sprite: &str) -> Option<Image> {
-    let split = |id: &str| -> (String, String) {
-        match id.split_once(':') {
-            Some((ns, p)) => (ns.to_owned(), p.to_owned()),
-            None => ("minecraft".to_owned(), id.to_owned()),
-        }
-    };
-    let (ans, apath) = split(atlas);
-    let (sns, spath) = split(sprite);
-    let def: Value = serde_json::from_slice(&assets.read(&format!("assets/{ans}/atlases/{apath}.json"))?).ok()?;
-    let image = |ns: &str, path: &str| crate::texture::load_still(assets, &format!("assets/{ns}/textures/{path}.png"));
-    for s in def["sources"].as_array()? {
-        let kind = s["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
-        let found = match kind {
-            Some("directory") => {
-                let (prefix, source) = (s["prefix"].as_str().unwrap_or(""), s["source"].as_str().unwrap_or(""));
-                spath.strip_prefix(prefix).and_then(|rel| image(&sns, &format!("{source}/{rel}")))
-            }
-            Some("single") => {
-                let Some(res) = s["resource"].as_str() else { continue };
-                let name = s["sprite"].as_str().unwrap_or(res);
-                let (n_ns, n_path) = split(name);
-                if (n_ns.as_str(), n_path.as_str()) != (sns.as_str(), spath.as_str()) {
-                    continue;
-                }
-                let (r_ns, r_path) = split(res);
-                image(&r_ns, &r_path)
-            }
-            _ => None,
-        };
-        if found.is_some() {
-            return found;
-        }
-    }
-    crate::palette::Permutations::of_atlas(assets, &apath).iter().find_map(|p| p.resolve(assets, sprite))
+    let full = |id: &str| if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
+    crate::atlas::Atlas::load(assets, atlas).sprite(assets, &full(sprite))
 }
 
 /// Scaling of a sprite drawn at a size different from its own.

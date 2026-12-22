@@ -496,6 +496,12 @@ impl Assets {
         None
     }
 
+    /// True if a pack provides `path`, which is not read.
+    pub(crate) fn has(&self, path: &str) -> bool {
+        let known = self.store.as_ref().and_then(|s| s.knows(path));
+        known.unwrap_or_else(|| self.rank_of(path).is_some())
+    }
+
     /// First pack that has `path` among `sources` (top to bottom), stopping at the filter.
     fn first_of(sources: &[Source], path: &str) -> Option<Vec<u8>> {
         for s in sources {

@@ -256,7 +256,7 @@ pub struct Loaded {
 }
 
 /// `w` × `h` rectangle of an image starting at (x0, y0).
-fn cut(img: &Image, x0: u32, y0: u32, w: u32, h: u32) -> Image {
+pub(crate) fn cut(img: &Image, x0: u32, y0: u32, w: u32, h: u32) -> Image {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for y in y0..y0 + h {
         let s = ((y * img.width + x0) * 4) as usize;
