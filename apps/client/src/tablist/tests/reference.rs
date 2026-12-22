@@ -6,6 +6,66 @@ use super::super::*;
 /// List score: hearts, value, formatted text.
 type ListScore = (bool, i32, Vec<StyledChar>);
 
+/// Hearts of a slot (`scoreboard-teams.md` § 6.1) between `score_left` and `score_right`:
+/// sprites, or "10.0hp" text colored from red to green if there is no room. Own copy: the
+/// text is made on every frame, not by the code under test.
+#[allow(clippy::too_many_arguments)]
+fn hearts_row(
+    gui: &mut Gui,
+    queue: &wgpu::Queue,
+    v: i32,
+    shown: i32,
+    blink: bool,
+    score_left: i32,
+    score_right: i32,
+    y: i32,
+) {
+    let full = (v.max(shown) + 1) / 2;
+    if full <= 0 {
+        return;
+    }
+    let total = v.max(shown).max(20) / 2;
+    let step = ((score_right - score_left - 4) as f32 / total as f32).min(9.0).floor();
+    if step <= 3.0 {
+        let p = (v as f32 / 20.0).clamp(0.0, 1.0);
+        let color = 0xff00_0000 | (((1.0 - p) * 255.0) as u32) << 16 | ((p * 255.0) as u32) << 8;
+        let hp = format!("{:?}", v as f32 / 2.0);
+        let long = Component::translate("multiplayer.player.list.hp", vec![rc_text::Arg::Text(hp.clone())]);
+        let mut text = chars(&long, &gui.lang);
+        if rc_text::width(gui, &text) > score_right - score_left {
+            text = chars(&Component::text(hp.as_str()), &gui.lang);
+        }
+        let w = rc_text::width(gui, &text);
+        gui.text(queue, &text, ((score_right + score_left - w) / 2) as f32, y as f32, color, true, 0);
+        return;
+    }
+    let at = |k: i32| score_left as f32 + k as f32 * step;
+    let container = if blink { "hud/heart/container_blinking" } else { "hud/heart/container" };
+    for k in full..total {
+        gui.sprite(container, at(k), y as f32, 9.0, 9.0, 0xffff_ffff);
+    }
+    for k in 0..full {
+        gui.sprite(container, at(k), y as f32, 9.0, 9.0, 0xffff_ffff);
+        if blink {
+            if 2 * k + 1 < shown {
+                gui.sprite("hud/heart/full_blinking", at(k), y as f32, 9.0, 9.0, 0xffff_ffff);
+            }
+            if 2 * k + 1 == shown {
+                gui.sprite("hud/heart/half_blinking", at(k), y as f32, 9.0, 9.0, 0xffff_ffff);
+            }
+        }
+        let extra = k >= 10;
+        if 2 * k + 1 < v {
+            let s = if extra { "hud/heart/absorbing_full_blinking" } else { "hud/heart/full" };
+            gui.sprite(s, at(k), y as f32, 9.0, 9.0, 0xffff_ffff);
+        }
+        if 2 * k + 1 == v {
+            let s = if extra { "hud/heart/absorbing_half_blinking" } else { "hud/heart/half" };
+            gui.sprite(s, at(k), y as f32, 9.0, 9.0, 0xffff_ffff);
+        }
+    }
+}
+
 /// Whole list rebuilt and drawn, every frame.
 pub(super) fn draw(
     tab: &mut TabList,
@@ -142,7 +202,7 @@ pub(super) fn draw(
             if *h {
                 let st = tab.hearts.entry(*uuid).or_insert(Hearts { last: *v, shown: *v, changed: tick, blink_end: 0 });
                 let blink = st.update(*v, tick);
-                hearts_row(gui, queue, &Default::default(), *v, st.shown, blink, g, d, yo);
+                hearts_row(gui, queue, *v, st.shown, blink, g, d, yo);
             } else {
                 let w = width(gui, text);
                 gui.text(queue, text, (d - w) as f32, yo as f32, 0xffff_ffff, true, 0);
