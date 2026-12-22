@@ -415,11 +415,11 @@ impl NetCodec {
 
     /// Network stack → disk form (translated components only).
     pub fn from_net(&self, items: &Items, s: &ItemStack) -> Option<Stack> {
-        self.from_net_at(items, s, 0)
+        self.disk_stack(items, s, 0)
     }
 
     /// `from_net` of a stack nested `depth` levels deep in containers.
-    fn from_net_at(&self, items: &Items, s: &ItemStack, depth: u32) -> Option<Stack> {
+    fn disk_stack(&self, items: &Items, s: &ItemStack, depth: u32) -> Option<Stack> {
         let id = items.name(s.item)?.to_owned();
         if s.count <= 0 || id == "minecraft:air" {
             return None;
@@ -557,7 +557,7 @@ impl NetCodec {
                 for slot in 0..n {
                     if bool::decode(r).ok()? {
                         let t = self.nested.read_template(r).ok()?;
-                        let st = self.from_net_at(items, &t, depth + 1)?;
+                        let st = self.disk_stack(items, &t, depth + 1)?;
                         slots.push(Nbt::Compound(vec![
                             ("slot".into(), Nbt::Int(slot)),
                             ("item".into(), st.to_nbt(None)),
