@@ -425,19 +425,20 @@ pub struct Profile {
 impl Profile {
     /// What the head's skin is asked by, keyed like the item heads (`item_special::head_data`):
     /// a texture imposed by the patch replaces any skin of the profile (`asset:<id>`), otherwise
-    /// the `textures` property. `None`: the default skin.
+    /// the `textures` property, fingerprinted: two heads of one player may carry two skins. `None`: the
+    /// default skin.
     pub fn skin_request(&self) -> Option<(u128, String)> {
         if let Some(id) = &self.patch_texture {
             let spec = format!("asset:{id}");
             return Some((rc_text::head_hash(&spec), spec));
         }
         let textures = self.textures.as_ref()?;
-        Some((self.uuid.unwrap_or_else(|| rc_text::head_hash(textures)), textures.clone()))
+        Some((rc_text::head_hash(textures), textures.clone()))
     }
 }
 
-/// Identity of a player head's skin: the patch's texture, otherwise the profile's UUID, otherwise a
-/// fingerprint of its `textures` property (high bit set, so as not to collide with a player UUID).
+/// Identity of a player head's skin: the patch's texture, otherwise a fingerprint of the profile's
+/// `textures` property (high bit set, so as not to collide with a player UUID), otherwise its UUID.
 pub fn head_key(p: &Profile) -> Option<u128> {
     match p.skin_request() {
         Some((key, _)) => Some(key),
@@ -2152,8 +2153,9 @@ mod tests {
         assert_eq!(patched.skin_request(), Some((item_key, spec)));
         assert_eq!(head_key(&patched), Some(item_key));
         let plain = skull_profile(&compound(vec![("id", Nbt::IntArray(vec![0, 0, 0, 7])), ("properties", textures())]));
-        assert_eq!(plain.skin_request(), Some((7, "e30=".to_owned())));
-        assert_eq!(head_key(&plain), Some(7));
+        let plain_key = rc_text::head_hash("e30=");
+        assert_eq!(plain.skin_request(), Some((plain_key, "e30=".to_owned())));
+        assert_eq!(head_key(&plain), Some(plain_key));
         let name_only = skull_profile(&Nbt::String("Steve".into()));
         assert_eq!((name_only.skin_request(), head_key(&name_only)), (None, None));
     }

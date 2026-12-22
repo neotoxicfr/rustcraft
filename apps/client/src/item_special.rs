@@ -99,8 +99,9 @@ pub fn profile_dynamic(b: &[u8]) -> bool {
 }
 
 /// Data of a player head: identity (4 words, high word first) if the profile carries the
-/// `textures` property, otherwise nothing (default skin). Identity = UUID of the profile, otherwise
-/// fingerprint of the property (like placed heads).
+/// `textures` property, otherwise nothing (default skin). Identity = fingerprint of the property
+/// (like placed heads), never the UUID beside it: two heads of one player may carry two skins, both
+/// drawn, and neither is the skin that player wears.
 pub fn head_data(profile: Option<&[u8]>) -> Vec<u32> {
     let Some(b) = profile else { return Vec::new() };
     let Some((uuid, name, textures, full, props, patch)) = parse_profile(b) else { return Vec::new() };
@@ -113,7 +114,7 @@ pub fn head_data(profile: Option<&[u8]>) -> Vec<u32> {
             let spec = format!("asset:{id}");
             (hash(&spec), spec)
         }
-        (None, Some(t)) => (uuid.unwrap_or_else(|| hash(&t)), t),
+        (None, Some(t)) => (hash(&t), t),
         (None, None) if dynamic(full, props, uuid, name.as_deref()) => {
             let Some(lookup) = profile_lookup(name.as_deref(), uuid) else { return Vec::new() };
             lookup
@@ -630,6 +631,30 @@ mod tests {
         // Same profile without patch: resolved by username.
         let plain = head_data(Some(&b[..10]));
         assert_ne!(head_key_of(&plain), Some(key));
+    }
+
+    /// Two heads of one UUID with two `textures` properties: two identities, each skin asked once and
+    /// kept beside the other, under neither the player's own identity.
+    #[test]
+    fn heads_of_one_player_keep_their_own_skins() {
+        let _q = wanted_lock();
+        let head = |textures: &str| {
+            let mut b = vec![1u8];
+            b.extend_from_slice(&0x5eed_u128.to_be_bytes());
+            rc_proto::write_str(&mut b, "Steve");
+            b.push(1);
+            rc_proto::write_str(&mut b, "textures");
+            rc_proto::write_str(&mut b, textures);
+            b.push(0);
+            head_key_of(&head_data(Some(&b))).expect("identity")
+        };
+        let (old, new) = (head("b2xk"), head("bmV3"));
+        assert_eq!((head("b2xk"), head("bmV3")), (old, new));
+        assert!(old != new && old != 0x5eed && new != 0x5eed);
+        assert_eq!((head_textures(old).as_deref(), head_textures(new).as_deref()), (Some("b2xk"), Some("bmV3")));
+        let mut asked = take_wanted();
+        asked.retain(|(key, _)| [old, new].contains(key));
+        assert_eq!(asked, [(old, "b2xk".to_owned()), (new, "bmV3".to_owned())]);
     }
 
     /// Complete profile without `textures` property: default skin of the UUID, nothing to request
