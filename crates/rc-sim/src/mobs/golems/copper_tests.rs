@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::*;
 use crate::blocks::probe::{Probe, state_string};
 use crate::mobs::leash::{Anchor, Holder, Leash};
+use crate::mobs::villager::brain::DimKey;
 use crate::nbtio;
 
 type P = [i32; 3];
@@ -153,6 +154,26 @@ fn shears_follow_the_antenna_tag() {
     m.equipment[7] = flower("minecraft:poppy");
     assert_eq!(interact(&mut w.p.s, &mut m, 36, "minecraft:shears"), None, "flower out of the tag cut off");
     assert!(m.equipment[7].is_some());
+}
+
+/// A chest seen in the Nether does not count as seen at the same place of the overworld.
+#[test]
+fn seen_chests_are_remembered_with_their_dimension() {
+    let mut w = world("dimension");
+    w.set(LEFT, "minecraft:copper_chest[facing=north]");
+    let mut m = w.golem(0);
+    m.golem.brain.visited = vec![GPos { dim: DimKey::of("minecraft:the_nether"), pos: LEFT }];
+    m.golem.brain.visited_ttl = 6000;
+    w.transport(&mut m, 1);
+    assert_eq!(target(&m), Some(LEFT), "chest skipped");
+    let here = w.p.s.gpos_here(LEFT);
+    assert_eq!(m.golem.brain.visited.last(), Some(&here));
+    // Seen here: skipped this time.
+    let mut m = w.golem(0);
+    m.golem.brain.visited = vec![here];
+    m.golem.brain.visited_ttl = 6000;
+    w.transport(&mut m, 1);
+    assert_eq!(target(&m), None);
 }
 
 /// A LAN guest holding the double chest open makes the golem wait; it opens it once the guest has

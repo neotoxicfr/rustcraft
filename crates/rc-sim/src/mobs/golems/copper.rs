@@ -9,11 +9,13 @@
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use super::super::brainy::nbt::{gpos, read_gpos};
 use super::super::jrand::JRand;
 use super::super::leash::is_leashed;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, dist2};
 use super::super::species::Kind;
+use super::super::villager::brain::GPos;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -110,9 +112,11 @@ pub struct Brain {
     pub cant_reach_since: Option<i64>,
     pub panicking: bool,
     pub transport_cd: Option<i32>,
-    pub visited: Vec<[i32; 3]>,
+    /// Chests already seen and chests out of reach, each with its dimension (a golem taken
+    /// through a portal keeps them).
+    pub visited: Vec<GPos>,
     pub visited_ttl: i64,
-    pub unreachable: Vec<[i32; 3]>,
+    pub unreachable: Vec<GPos>,
     pub unreachable_ttl: i64,
     // Behaviors.
     pub panic: Run,
@@ -205,17 +209,11 @@ pub fn load_brain(m: &mut Mob, e: &Nbt) {
     if let Some(v) = mem.get("minecraft:is_panicking").and_then(|v| v.get("value")) {
         m.golem.brain.panicking = v.as_i64().is_some_and(|b| b != 0);
     }
-    let read = |k: &str| -> (Vec<[i32; 3]>, i64) {
+    let read = |k: &str| -> (Vec<GPos>, i64) {
         let Some(slot) = mem.get(k) else { return (Vec::new(), 0) };
         let ttl = slot.get("ttl").and_then(Nbt::as_i64).unwrap_or(i64::MAX);
         let list = match slot.get("value") {
-            Some(Nbt::List(l)) => l
-                .iter()
-                .filter_map(|g| match g.get("pos") {
-                    Some(Nbt::IntArray(a)) if a.len() == 3 => Some([a[0], a[1], a[2]]),
-                    _ => None,
-                })
-                .collect(),
+            Some(Nbt::List(l)) => l.iter().filter_map(read_gpos).collect(),
             _ => Vec::new(),
         };
         (list, ttl)
@@ -239,16 +237,8 @@ pub fn save_brain(m: &Mob, e: &mut Nbt) {
     if b.panicking {
         mems.push(("minecraft:is_panicking".into(), Nbt::Compound(vec![("value".into(), Nbt::Byte(1))])));
     }
-    let list = |v: &[[i32; 3]], ttl: i64| {
-        let l: Vec<Nbt> = v
-            .iter()
-            .map(|p| {
-                Nbt::Compound(vec![
-                    ("dimension".into(), Nbt::String("minecraft:overworld".into())),
-                    ("pos".into(), Nbt::IntArray(p.to_vec())),
-                ])
-            })
-            .collect();
+    let list = |v: &[GPos], ttl: i64| {
+        let l: Vec<Nbt> = v.iter().map(|g| gpos(*g)).collect();
         Nbt::Compound(vec![("value".into(), Nbt::List(l)), ("ttl".into(), Nbt::Long(ttl))])
     };
     if !b.visited.is_empty() {
@@ -1116,12 +1106,12 @@ impl Server {
         Self::stop_targeting(m);
         match self.find_transport_target(m) {
             Some(target) => {
-                let p = target.pos;
+                let here = self.gpos_here(target.pos);
                 m.golem.brain.transport.target = Some(target);
                 self.transport_on_travel(m);
                 let b = &mut m.golem.brain;
-                if !b.visited.contains(&p) {
-                    b.visited.push(p);
+                if !b.visited.contains(&here) {
+                    b.visited.push(here);
                 }
                 if b.visited.len() > 10 {
                     Self::cooldown_no_target(m);
@@ -1149,10 +1139,11 @@ impl Server {
             return true;
         }
         // Unreachable: removed from the visited, added to the unreachable.
+        let here = self.gpos_here(p);
         let b = &mut m.golem.brain;
-        b.visited.retain(|q| *q != p);
-        if !b.unreachable.contains(&p) {
-            b.unreachable.push(p);
+        b.visited.retain(|q| *q != here);
+        if !b.unreachable.contains(&here) {
+            b.unreachable.push(here);
         }
         if b.unreachable.len() > 50 {
             Self::cooldown_no_target(m);
@@ -1248,7 +1239,11 @@ impl Server {
                         connected.push(o);
                     }
                     let br = &m.golem.brain;
-                    if connected.iter().any(|q| br.visited.contains(q) || br.unreachable.contains(q)) {
+                    let seen = |q: &[i32; 3]| {
+                        let q = self.gpos_here(*q);
+                        br.visited.contains(&q) || br.unreachable.contains(&q)
+                    };
+                    if connected.iter().any(seen) {
                         continue;
                     }
                     // Like the game, only the lock of this half counts, not the other half's.
