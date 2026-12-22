@@ -221,16 +221,6 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     match m.kind {
         Kind::Ghast => nbtio::set(e, "ExplosionPower", Nbt::Byte(m.neth.explosion_power as i8)),
         Kind::Strider => nbtio::set(e, "AgeLocked", Nbt::Byte(i8::from(m.mount.age_locked))),
-        // Base damage 4 set at spawn: saved with the attributes.
-        Kind::WitherSkeleton => {
-            if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes") {
-                list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:attack_damage"));
-                list.push(Nbt::Compound(vec![
-                    ("id".into(), Nbt::String("minecraft:attack_damage".into())),
-                    ("base".into(), Nbt::Double(m.attrs.attack.base)),
-                ]));
-            }
-        }
         _ => {}
     }
 }
@@ -475,6 +465,8 @@ pub fn finalize_post(s: &mut Server, m: &mut Mob, special: f32) {
     m.can_pickup = s.mobs.rng.next_float() < 0.55 * special;
     s.halloween_head(m);
     m.attrs.attack.base = 4.0;
+    // No longer the base of the species: written with the attributes, next to the modifiers.
+    m.attrs.attack.saved = true;
     super::brains::reassess_weapon(s, m);
 }
 
@@ -482,5 +474,49 @@ impl Server {
     /// Right click on a mob of the family; `None`: common handling.
     pub(crate) fn nether_interact(&mut self, m: &mut Mob, slot: usize, item: &str) -> Option<bool> {
         (m.kind == Kind::Strider).then(|| strider::interact(self, m, slot, item))
+    }
+}
+
+/// Attack damage of the wither skeleton through a save.
+#[cfg(test)]
+mod attack_damage_save_tests {
+    use super::super::jrand::JRand;
+    use super::super::spawn::{Group, Reason};
+    use super::*;
+
+    fn wither_skeleton() -> Mob {
+        Mob::new(Kind::WitherSkeleton, 1, 1, [0.5, 64.0, 0.5], 0.0, JRand::new(42))
+    }
+
+    /// The `attack_damage` entries of a saved mob.
+    fn saved_entries(e: &Nbt) -> Vec<Nbt> {
+        let is_attack = |a: &&Nbt| a.get("id").and_then(Nbt::as_str) == Some("minecraft:attack_damage");
+        nbtio::list(e.get("attributes")).iter().filter(is_attack).cloned().collect()
+    }
+
+    /// A permanent modifier (`/attribute`, summon data) survives the save.
+    #[test]
+    fn permanent_modifiers_are_kept() {
+        let mut m = wither_skeleton();
+        m.attrs.attack.base = 4.0;
+        m.attrs.attack.set_perm_mod("test:bonus", 3.0, 0);
+        m.attrs.attack.set_mod("test:worn", 5.0, 0);
+        let e = m.save();
+        assert_eq!(saved_entries(&e).len(), 1, "one entry: {:?}", e.get("attributes"));
+        let mut read = wither_skeleton();
+        read.load(&e);
+        assert_eq!((read.attrs.attack.base, read.attrs.attack.value()), (4.0, 7.0), "base and permanent modifier");
+    }
+
+    /// The base of 4 given at spawn is saved although it carries no permanent modifier.
+    #[test]
+    fn spawned_base_is_saved() {
+        let (mut p, _world_folder) = crate::tests_g3f13::open("wither-skeleton-attack-save");
+        let mut m = p.s.new_mob(Kind::WitherSkeleton, [8.5, -60.0, 0.5], 0.0);
+        p.s.finalize_spawn(&mut m, Reason::Natural, &mut Group::default());
+        let entries = saved_entries(&m.save());
+        assert_eq!(entries.len(), 1, "one entry: {entries:?}");
+        assert!(matches!(entries[0].get("base"), Some(Nbt::Double(b)) if *b == 4.0), "{entries:?}");
+        assert!(entries[0].get("modifiers").is_none(), "the damage of the worn sword is not saved: {entries:?}");
     }
 }
