@@ -81,6 +81,40 @@ impl WorldFx {
         }
     }
 
+    /// Column sent by the server, in place of `old` if the client still has it: its songs are over
+    /// in both cases. A respawn in the same dimension empties the grid but not the sounds, and the
+    /// server forgets no column of a dead player: it only sends them again.
+    pub(crate) fn column_received(
+        &mut self,
+        col: &mut rc_world::Column,
+        old: Option<&rc_world::Column>,
+        audio: &mut crate::audio_slot::Audio,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        if let Some(old) = old {
+            col.inherit_heightmaps(old);
+        }
+        self.forget_jukeboxes([col.x, col.z], audio, ents, dims);
+    }
+
+    /// Respawn packet: `current` (music, compass, thunderstorm), still the dimension left, becomes
+    /// `new`. Another dimension is another world: every sound of the old one stops, songs included.
+    pub(crate) fn respawn(
+        &mut self,
+        current: &mut String,
+        new: String,
+        sounds: &mut crate::world_sounds::WorldSounds,
+        audio: Option<&mut AudioEngine>,
+    ) {
+        let changed = *current != new;
+        sounds.respawn(audio, changed);
+        if changed {
+            self.leave_world();
+        }
+        *current = new;
+    }
+
     /// World left: its sounds are already cut.
     pub(crate) fn leave_world(&mut self) {
         self.jukebox.clear();
@@ -1034,6 +1068,10 @@ fn unsecure_due(seen: &mut bool, enforces_secure_chat: bool, solo: bool) -> bool
     *seen = true;
     true
 }
+
+#[cfg(test)]
+#[path = "world_fx/jukebox_respawn_tests.rs"]
+mod jukebox_respawn_tests;
 
 #[cfg(test)]
 mod tests {

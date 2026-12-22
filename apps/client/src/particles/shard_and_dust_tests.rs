@@ -41,6 +41,9 @@ fn shards_and_dust_follow_the_model_of_the_game() {
         assert!(part(name).invisible, "{name} gives none");
     }
     assert!(!part("minecraft:light").none);
+    // Those of `/particle block` only: a broken light block has no box to break into fragments.
+    let light = data.blocks.iter().find(|b| b.name == "minecraft:light").expect("light").default_state;
+    assert!(data.shape(data.state(light).expect("light").outline).is_empty());
     assert!(part("minecraft:barrier").none && part("minecraft:structure_void").none);
 
     let id = |registry: &str, name: &str| {

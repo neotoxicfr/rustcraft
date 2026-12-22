@@ -638,9 +638,9 @@ impl App {
             Event::Respawn { ref dimension, .. } => {
                 // Respawn: loading screen until the player's chunk, then a new
                 // "player loaded" to the server; the position remains to be received.
+                // `self.dimension` keeps the dimension left: `apply` compares it next.
                 let died = self.hud.dead() || self.death.is_some();
                 let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, dimension);
-                self.dimension = dimension.clone();
                 self.front.respawn_loading(reason);
                 self.cooldowns.clear();
                 self.menus.close_all();

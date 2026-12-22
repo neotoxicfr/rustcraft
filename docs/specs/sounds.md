@@ -111,7 +111,7 @@ always audible:
 | 1004 | `entity.firework_rocket.shoot` | neutral | 1 | 1.2 |
 | 1009 | data 0: `block.fire.extinguish`; data 1: `entity.generic.extinguish_fire` | block | 0.5 / 0.7 | H3 / `1.6 + (f−f)·0.4` |
 | 1010 | jukebox disc: data = id in the synchronized registry `jukebox_song`; sound of that track, record category, volume 4, pitch 1, linear, at the block's center; remembered by position | record | 4 | 1 |
-| 1011 | stops the track remembered at this position | | | |
+| 1011 | stops the track remembered at this position; so do its chunk forgotten or received again (respawn in the same dimension included), its jukebox replaced, and another dimension joined (every sound stops) | | | |
 | 1015 | `entity.ghast.warn` | hostile | 10 | H1 |
 | 1016 | `entity.ghast.shoot` | hostile | 10 | H1 |
 | 1017 | `entity.ender_dragon.shoot` | hostile | 10 | H1 |
