@@ -17446,3 +17446,22 @@ To be measured on the quiet bench; nothing below has been timed yet.
   multiplayer buttons are laid out without the answer, then again once it is in. No change when the
   services answer within the first second (the title is still hidden then); to measure with
   unreachable services.
+
+## FL-M7: cancelling "Optimize World" without freezing the menu
+
+To be measured on the quiet bench; nothing below has been timed yet.
+
+- `RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL` (`=0` restores the old path): the game, and the old path, finish
+  the region file being processed (one per thread here, up to 1,024 chunks each) with the window
+  frozen on the click. The worker now looks at the cancellation before every chunk, and the screen
+  stays alive until it has really stopped.
+- Stopping between two chunks was not enough: a file ends at its first chunk already up to date, so a
+  file half converted would never be finished by a later optimisation. The converted chunks of a file
+  are held (compressed, 16 MiB per thread at most) and written together at its end; cancelling
+  before leaves the file untouched. Without a cancellation the files are the old path's, byte for
+  byte (test `held_chunks_write_the_same_files`).
+- No switch: the count of the region files of a pass stops on a cancellation too, the passes left
+  are not counted any more, and closing the window waits for the worker, like the game.
+- To measure: click on Cancel to the world list, on a large world of an older version (without erasing)
+  and on a current one with the cached data erased; `bench_optimize` for the whole work (expected
+  unchanged) and the peak memory.

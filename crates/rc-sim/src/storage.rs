@@ -723,6 +723,9 @@ pub struct Optimize {
     /// Progress (`f32` bits) of the pass, in region files.
     pub progress: AtomicU32,
     pub cancel: AtomicBool,
+    /// Tests: cancelled once this many chunks of a pass are converted (0: never).
+    #[cfg(test)]
+    cancel_after: AtomicU32,
 }
 
 impl Optimize {
@@ -733,6 +736,25 @@ impl Optimize {
     pub fn progress(&self) -> f32 {
         f32::from_bits(self.progress.load(Ordering::Relaxed))
     }
+
+    fn cancelled(&self) -> bool {
+        #[cfg(test)]
+        if (1..=self.converted.load(Ordering::Relaxed)).contains(&self.cancel_after.load(Ordering::Relaxed)) {
+            self.cancel.store(true, Ordering::Release);
+        }
+        self.cancel.load(Ordering::Acquire)
+    }
+}
+
+/// Compressed chunks an optimised region file may hold in memory before they are written, per
+/// thread: more than an ordinary full file, so that only an unusual one is written in several goes.
+const HELD_BYTES: usize = 16 << 20;
+
+/// Whether cancelling an optimisation gives up the region files being processed and the screen
+/// waits for the end of the work without freezing. `RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL=0`: these
+/// files are finished first, the window waiting for them (the old path, and the game's).
+pub fn optimize_cancels_at_once() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL")
 }
 
 /// Passes of the optimisation in the game's order: (folder of the dimension, status key suffix).
@@ -744,16 +766,17 @@ pub const OPTIMIZE_PASSES: [(&str, &str); 3] = [("entities", "entities"), ("poi"
 /// heights and light and rewrites the chunk ("converted") when any was there. Data from an older
 /// version is converted and rewritten ("converted", `rc-datafix`). A chunk left unchanged (and one
 /// older than the conversion covers, left as is) is "skipped", which ends that file (see
-/// [`optimize_file`]). Cancelling stops after the region files being processed.
+/// [`optimize_file`]). Cancelling leaves the region files being processed as they were.
 /// The region files of a dimension are shared among `RUSTCRAFT_THREADS` threads (default: the
 /// logical cores), one file per thread at a time; the dimensions stay one after the other, like the
 /// game's progress bars. `RUSTCRAFT_OPT_PARALLEL_WORLD_OPTIMIZE=0`: a single thread (the old path).
 pub fn optimize(world: &Path, erase_cache: bool, p: &Optimize) {
     let parallel = rc_data::opt_switch!("RUSTCRAFT_OPT_PARALLEL_WORLD_OPTIMIZE");
-    optimize_with(world, erase_cache, p, if parallel { worker_threads() } else { 1 });
+    let hold = if optimize_cancels_at_once() { HELD_BYTES } else { 0 };
+    optimize_with(world, erase_cache, p, if parallel { worker_threads() } else { 1 }, hold);
 }
 
-fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) {
+fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize, hold: usize) {
     let dims = crate::server::DIMENSIONS;
     for (rank, (folder, _)) in OPTIMIZE_PASSES.iter().enumerate() {
         for c in [&p.total, &p.converted, &p.skipped] {
@@ -767,7 +790,7 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
             _ => rc_datafix::FileKind::Chunk,
         };
         let files: Vec<Vec<(PathBuf, Vec<usize>)>> =
-            dims.iter().map(|d| region_files(&crate::world::dimension_dir(world, d).join(folder))).collect();
+            dims.iter().map(|d| region_files(&crate::world::dimension_dir(world, d).join(folder), p)).collect();
         for f in files.iter().flatten() {
             p.total.fetch_add(f.1.len() as u32, Ordering::Relaxed);
         }
@@ -780,11 +803,14 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
                 // Files finished, under the lock so that the shown progress only grows.
                 let done = std::sync::Mutex::new(0usize);
                 // Only block chunks are converted with their dimension, like the game.
-                let pass = OptimizePass { kind, erase, dimension: (kind == rc_datafix::FileKind::Chunk).then_some(dims[k]) };
+                let dimension = (kind == rc_datafix::FileKind::Chunk).then_some(dims[k]);
+                let pass = OptimizePass { kind, erase, dimension, hold };
                 let work = || {
-                    while !p.cancel.load(Ordering::Acquire) {
+                    while !p.cancelled() {
                         let Some((path, chunks)) = list.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
-                        optimize_file(path, chunks, pass, p);
+                        if !optimize_file(path, chunks, pass, p) {
+                            break;
+                        }
                         let mut d = done.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         *d += 1;
                         p.dim_progress[k].store((*d as f32 / all).to_bits(), Ordering::Relaxed);
@@ -803,17 +829,23 @@ fn optimize_with(world: &Path, erase_cache: bool, p: &Optimize, threads: usize) 
                 }
                 p.stage.store(2, Ordering::Release);
             }
+            if p.cancelled() {
+                return;
+            }
             start += list.len();
         }
     }
 }
 
 /// Region files (`r.<x>.<z>.mca`) of `dir` holding chunks, with their chunks in the game's order
-/// (a column of the region after the other).
-fn region_files(dir: &Path) -> Vec<(PathBuf, Vec<usize>)> {
+/// (a column of the region after the other). Cancelled: the files counted so far.
+fn region_files(dir: &Path, p: &Optimize) -> Vec<(PathBuf, Vec<usize>)> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut out = Vec::new();
     for e in rd.flatten() {
+        if p.cancelled() {
+            break;
+        }
         let path = e.path();
         if region_coords(&path).is_none() {
             continue;
@@ -839,21 +871,42 @@ struct OptimizePass {
     erase: bool,
     /// The dimension a block chunk's conversion is told about.
     dimension: Option<&'static str>,
+    /// Compressed bytes of a file held before they are written (0: each chunk written at once).
+    hold: usize,
+}
+
+/// Rewritten chunk of a region file waiting to be written: index, position, compressed bytes.
+type Held = (usize, i32, i32, Vec<u8>);
+
+fn write_held(r: &mut RegionFile, held: &mut Vec<Held>) {
+    for (i, cx, cz, stream) in held.drain(..) {
+        let _ = r.write_compressed(i, cx, cz, &stream);
+    }
 }
 
 /// One region file of a pass. Like the game, its chunks are worked through in order while they are
 /// "converted" (rewritten: a chunk of an older data version converted, or its cache erased): the
 /// first one left unchanged (one older than the conversion covers included) is counted "skipped"
 /// and ends the file, the chunks after it are neither read, rewritten nor counted.
-fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize) {
-    let Some((rx, rz)) = region_coords(path) else { return };
+/// That rule makes a file stopped halfway impossible to finish later: its first chunk, up to date by
+/// then, would end it at once. The game never leaves one, cancelling waits for the file. Here the
+/// chunks are written together at the end, so cancelling before leaves the file untouched for the
+/// next optimisation (`false`). Past `pass.hold` bytes they are written and the file is finished.
+fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize) -> bool {
+    let Some((rx, rz)) = region_coords(path) else { return true };
     let Ok(mut r) = RegionFile::open(path, true) else {
         p.skipped.fetch_add(u32::from(!chunks.is_empty()), Ordering::Relaxed);
-        return;
+        return true;
     };
+    let mut held: Vec<Held> = Vec::new();
+    let mut held_bytes = 0;
+    let mut writing = pass.hold == 0;
     let mut encoder = nbtio::RootEncoder::default();
     let context = rc_datafix::Context { dimension: pass.dimension, generator: None };
     for &i in chunks {
+        if !writing && p.cancelled() {
+            return false;
+        }
         let (cx, cz) = (rx * 32 + (i % 32) as i32, rz * 32 + (i / 32) as i32);
         let converted = match r.read(i, cx, cz) {
             Ok(Some(bytes)) => match nbtio::parse_root(&bytes) {
@@ -865,12 +918,18 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize
                     };
                     // `|` and not `||`: the cache goes from a converted chunk too.
                     let changed = upgraded.is_some_and(|u| u | (pass.erase && erase_chunk_cache(&mut root)));
-                    // Counted as soon as it is sent to be written, like the game (a failed
+                    // Counted as soon as it is ready to be written, like the game (a failed
                     // write only reaches its log).
-                    changed && {
-                        let _ = r.write(i, cx, cz, &encoder.encode(&root));
-                        true
+                    if changed {
+                        let stream = nbtio::zlib(&encoder.encode(&root));
+                        held_bytes += stream.len();
+                        held.push((i, cx, cz, stream));
+                        writing |= held_bytes > pass.hold;
+                        if writing {
+                            write_held(&mut r, &mut held);
+                        }
                     }
+                    changed
                 }
                 Err(_) => false,
             },
@@ -882,8 +941,10 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize
         }
         p.converted.fetch_add(1, Ordering::Relaxed);
     }
+    write_held(&mut r, &mut held);
     // A file whose first chunk was skipped was never written: nothing to force.
     let _ = r.close_with(crate::save::skip_clean_region_sync());
+    true
 }
 
 /// Region of a file named exactly `r.<x>.<z>.mca` (optional minus sign and digits only).
@@ -980,6 +1041,10 @@ pub fn creation_data(data: &rc_data::VersionData) -> Result<CreationData, Error>
         .collect();
     Ok(CreationData { biomes, flat_presets })
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_fl_m7.rs"]
+mod tests_ecarts_fl_m7;
 
 #[cfg(test)]
 mod tests {
@@ -1154,11 +1219,11 @@ mod tests {
         let p = Optimize::default();
         optimize(&world, false, &p);
         assert_eq!((n(&p.total), n(&p.converted), n(&p.skipped)), (6, 0, 2));
-        // Cancelled before starting: counted, nothing processed.
+        // Cancelled before starting: nothing counted nor processed.
         let p = Optimize::default();
         p.cancel.store(true, Ordering::Relaxed);
         optimize(&world, true, &p);
-        assert_eq!((n(&p.total), n(&p.converted) + n(&p.skipped)), (6, 0));
+        assert_eq!((n(&p.total), n(&p.converted) + n(&p.skipped)), (0, 0));
         assert_eq!(region_coords(Path::new("r.-1.+2.mca")), None);
         assert_eq!(region_coords(Path::new("r.-1.2.mca")), Some((-1, 2)));
         assert_eq!(region_coords(Path::new("r.1.2.3.mca")), None);
@@ -1204,7 +1269,7 @@ mod tests {
             while threads <= cores.min(FILES as usize) {
                 fill();
                 let t = std::time::Instant::now();
-                optimize_with(&world, true, &Optimize::default(), threads);
+                optimize_with(&world, true, &Optimize::default(), threads, HELD_BYTES);
                 eprintln!("pass {pass}: optimise + erase, {threads} threads: {:?}", t.elapsed());
                 threads *= 2;
             }
@@ -1377,7 +1442,7 @@ mod tests {
             let world = dir.join(name);
             build(&world);
             let p = Optimize::default();
-            optimize_with(&world, true, &p, threads);
+            optimize_with(&world, true, &p, threads, HELD_BYTES);
             let n = |a: &AtomicU32| a.load(Ordering::Relaxed);
             let progress = [p.dim_progress(0), p.dim_progress(1), p.dim_progress(2), p.progress()];
             ((n(&p.total), n(&p.converted), n(&p.skipped)), progress, read_back(&world))
