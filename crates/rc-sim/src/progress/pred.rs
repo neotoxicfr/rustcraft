@@ -113,6 +113,9 @@ pub struct Ctx<'a> {
     /// The conditions reading `this` already answered in the world holding it
     /// ([`Server::answers_about_this`]); empty almost always.
     pub answers_about_this: &'a [AnswerAboutThis],
+    /// Answers the entity predicates about a `this` no longer held as an entity (a lightning bolt,
+    /// the vanished cause of an explosion), of which the caller knows a few facts.
+    pub this_known_by: Option<&'a dyn Fn(&Value) -> bool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -1460,7 +1463,7 @@ impl Server {
             Value::Null => true,
             Value::Array(list) => list.iter().all(|c| self.p_condition(c, ctx)),
             Value::Object(o) if !o.contains_key("type") && !o.contains_key("condition") => {
-                self.p_entity(v, ctx.this, ctx.origin)
+                ctx.this_known_by.map_or_else(|| self.p_entity(v, ctx.this, ctx.origin), |known| known(v))
             }
             o => self.p_condition(o, ctx),
         }
@@ -1494,9 +1497,10 @@ impl Server {
             }
             "minecraft:entity_properties" => {
                 let who = target(v["entity"].as_str());
-                match v.get("predicate") {
-                    Some(p) => ctx.origin.is_some() && self.p_entity(p, who, ctx.origin),
-                    None => true,
+                match (v.get("predicate"), ctx.this_known_by) {
+                    (Some(p), Some(known)) if v["entity"].as_str().unwrap_or("this") == "this" => known(p),
+                    (Some(p), _) => ctx.origin.is_some() && self.p_entity(p, who, ctx.origin),
+                    (None, _) => true,
                 }
             }
             "minecraft:location_check" => {

@@ -212,3 +212,49 @@ fn brewed_potion_reads_the_potion_contents() {
     }
     finish(p, dir);
 }
+
+/// The cause of `fall_after_explosion` and the `lightning` of `lightning_strike` are conditions of
+/// any kind: named in the pack, inverted, combined, or not about the entity. Old code: a named
+/// cause always refused, a named lightning always accepted.
+#[test]
+fn named_predicates_about_a_blast_and_a_lightning_bolt() {
+    let (mut p, dir) = open("named-causes");
+    let is = |ty: &str| json!({ "type": "minecraft:entity_properties", "entity": "this", "predicate": { "minecraft:entity_type": ty } });
+    for (name, predicate) in [
+        ("wind", is("minecraft:wind_charge")),
+        ("bolt", is("minecraft:lightning_bolt")),
+        ("pig", is("minecraft:pig")),
+        ("rain", json!({ "type": "minecraft:weather_check", "raining": true })),
+    ] {
+        p.s.life.pack.insert_test_file(&format!("t:predicate/{name}"), &predicate.to_string());
+    }
+    p.s.life.weather.raining = false;
+    let not = |term: Value| json!({ "type": "minecraft:inverted", "term": term });
+    let either = json!({ "type": "minecraft:any_of", "terms": ["t:wind", "t:bolt"] });
+    let both = json!({ "type": "minecraft:all_of", "terms": ["t:wind", "t:bolt"] });
+    // Condition, met by a wind charge, met by a lightning bolt.
+    let cases = [
+        (json!("t:wind"), true, false),
+        (json!("t:bolt"), false, true),
+        (json!("t:pig"), false, false),
+        (json!("t:missing"), false, false),
+        (not(json!("t:pig")), true, true),
+        (not(json!("t:wind")), false, true),
+        (either, true, true),
+        (both, false, false),
+        (json!("t:rain"), false, false),
+        (not(json!("t:rain")), true, true),
+        (is("minecraft:wind_charge"), true, false),
+        (is("minecraft:lightning_bolt"), false, true),
+    ];
+    let at = p.s.pos;
+    for (condition, wind, bolt) in cases {
+        assert_eq!(typed_cause_ok(&p.s, Some(&condition), Some("minecraft:wind_charge")), wind, "cause {condition}");
+        assert!(!typed_cause_ok(&p.s, Some(&condition), None), "no cause {condition}");
+        only(&mut p, &[("t:strike", criterion("minecraft:lightning_strike", json!({ "lightning": condition })))]);
+        p.s.trig_lightning_strike(at, 0, &[], &[]);
+        assert_eq!(!done(&p).is_empty(), bolt, "lightning {condition}");
+    }
+    assert!(typed_cause_ok(&p.s, None, None) && typed_cause_ok(&p.s, Some(&Value::Null), None), "no condition");
+    finish(p, dir);
+}

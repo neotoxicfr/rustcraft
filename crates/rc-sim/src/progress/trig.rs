@@ -150,6 +150,13 @@ impl Server {
         }
     }
 
+    /// Contextual condition on an entity no longer held (a lightning bolt, the vanished cause of an
+    /// explosion), whose entity predicates `known` answers.
+    fn on_known_entity(&self, cond: Option<&Value>, known: &dyn Fn(&Value) -> bool) -> bool {
+        let ctx = Ctx { origin: Some(self.pos), this_known_by: Some(known), ..Ctx::default() };
+        cond.is_none_or(|c| self.p_context(c, &ctx))
+    }
+
     fn item_ok(&self, cond: Option<&Value>, s: Option<&Stack>) -> bool {
         cond.is_none_or(|p| p.is_null() || self.p_item(p, s))
     }
@@ -829,25 +836,22 @@ fn distance_ok(sv: &Server, c: &Value, start: [f64; 3], here: [f64; 3]) -> bool 
 }
 
 /// W8c: condition on a vanished entity of which only the type remains known (cause of an
-/// explosion: wind charge, TNT…): properties of "this" limited to the type; list =
-/// all true; any other form fails.
+/// explosion: wind charge, TNT…; `None`: no entity caused it, no condition passes). An entity
+/// predicate on anything but the type fails.
 fn typed_cause_ok(sv: &Server, cond: Option<&Value>, ty: Option<&str>) -> bool {
-    let Some(c) = cond.filter(|c| !c.is_null()) else { return true };
-    let Some(ty) = ty else { return false };
-    let one = |c: &Value| {
-        c["type"].as_str().map(|t| t.trim_start_matches("minecraft:")) == Some("entity_properties")
-            && c["entity"].as_str().unwrap_or("this") == "this"
-            && c["predicate"].as_object().is_some_and(|o| {
-                o.iter().all(|(k, v)| {
-                    matches!(k.as_str(), "minecraft:entity_type" | "minecraft:type")
+    if cond.is_none_or(Value::is_null) {
+        return true;
+    }
+    ty.is_some_and(|ty| {
+        sv.on_known_entity(cond, &|p| {
+            p.as_object().is_some_and(|parts| {
+                parts.iter().all(|(k, v)| {
+                    matches!(full_id(k).as_ref(), "minecraft:entity_type" | "minecraft:type")
                         && sv.p_set("minecraft:entity_type", v, ty)
                 })
             })
-    };
-    match c {
-        Value::Array(a) => a.iter().all(one),
-        o => one(o),
-    }
+        })
+    })
 }
 
 /// Damage predicate.
@@ -871,8 +875,7 @@ impl Server {
             return;
         }
         self.trigger("minecraft:lightning_strike", &|sv, c| {
-            let bolt_ok = c.get("lightning").is_none_or(|l| sv.bolt_cond(l, pos, fires, hit));
-            bolt_ok
+            sv.on_known_entity(c.get("lightning"), &|p| sv.bolt_pred(p, pos, fires, hit))
                 && c.get("bystander").is_none_or(|b| {
                     viewers.iter().any(|&e| {
                         let who = match e {
@@ -886,31 +889,8 @@ impl Server {
         });
     }
 
-    /// Contextual condition on the lightning itself (entity predicate: type, location, distance
-    /// to the player, `lightning` sub-predicate).
-    fn bolt_cond(&self, v: &Value, pos: [f64; 3], fires: i32, hit: &[Ent]) -> bool {
-        match v {
-            Value::Null => true,
-            Value::Array(l) => l.iter().all(|c| self.bolt_cond(c, pos, fires, hit)),
-            Value::Object(o) if o.contains_key("type") || o.contains_key("condition") => {
-                match full_id(v["type"].as_str().or_else(|| v["condition"].as_str()).unwrap_or("")).as_ref() {
-                    "minecraft:entity_properties" => {
-                        v.get("predicate").is_none_or(|p| self.bolt_pred(p, pos, fires, hit))
-                    }
-                    "minecraft:inverted" => !self.bolt_cond(&v["term"], pos, fires, hit),
-                    "minecraft:all_of" => {
-                        v["terms"].as_array().is_none_or(|t| t.iter().all(|c| self.bolt_cond(c, pos, fires, hit)))
-                    }
-                    "minecraft:any_of" => {
-                        v["terms"].as_array().is_some_and(|t| t.iter().any(|c| self.bolt_cond(c, pos, fires, hit)))
-                    }
-                    _ => false,
-                }
-            }
-            p => self.bolt_pred(p, pos, fires, hit),
-        }
-    }
-
+    /// Entity predicate on the lightning itself: type, location, distance to the player,
+    /// `lightning` sub-predicate.
     fn bolt_pred(&self, p: &Value, pos: [f64; 3], fires: i32, hit: &[Ent]) -> bool {
         let Value::Object(parts) = p else { return true };
         parts.iter().all(|(k, v)| match full_id(k).as_ref() {
