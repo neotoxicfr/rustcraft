@@ -22,7 +22,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::mobs::jrand::JRand;
-use crate::mobs::mob::{Ent, Passenger};
+use crate::mobs::mob::Passenger;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -190,8 +190,10 @@ pub struct Cart {
     pub fuse: i32,
     pub power_base: f32,
     pub speed_factor: f32,
-    /// Lit by a source (author of the explosion): `Some(None)` for an anonymous source.
-    pub ignition: Option<Option<Ent>>,
+    /// Lit by a source (author of the explosion): `Some(None)` for an anonymous source. A player
+    /// is named by its entity id, like a passenger: it may no longer be the installed one when
+    /// the fuse runs out.
+    pub ignition: Option<Option<Passenger>>,
     // --- Hopper. ---
     pub enabled: bool,
     /// Item taken during this tick.
