@@ -5,6 +5,8 @@
 //! player" in the list. Fresh flat world: the 26.3 data cache and the client jar are required
 //! (absent: FAILURE).
 
+use crossbeam_channel::Receiver;
+
 use super::tests_commands_reach_guests::{guest, host_and_guest, host_runs, tagged_mob};
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Passenger;
@@ -15,12 +17,15 @@ use crate::server::Server;
 /// (its own state still names the camel). Before: the guest's dismount removed every player entry.
 #[test]
 fn guest_dismount_leaves_the_host_on_the_camel() {
-    let (mut p, _dir, _packets, _keep) = host_and_guest("lan-shared-camel");
+    let (mut p, _dir, packets, _keep) = host_and_guest("lan-shared-camel");
     let camel = tagged_mob(&mut p, Kind::Camel, "summon minecraft:camel 0.5 -60 0.5 {NoAI:1b,Tags:[\"mount\"]}");
+    let _ = packets.try_iter().count();
     assert!(host_runs(&mut p, "ride @s mount @e[tag=mount,limit=1]").0, "the host mounts");
     assert!(host_runs(&mut p, "ride Guest mount @e[tag=mount,limit=1]").0, "the guest mounts");
     let (host, guest_id) = (p.s.player_id, guest(&p, 0).player_id);
-    assert_eq!(passenger_ids(&p, camel), [host, guest_id], "two distinct riders in the passengers packet");
+    assert_eq!(passenger_ids(&p, camel), [host, guest_id], "the camel's own list");
+    let told = passengers_told(&p, &packets, camel);
+    assert_eq!(told.last(), Some(&vec![host, guest_id]), "two distinct riders in the passengers packet: {told:?}");
     let guest_rides = "execute as @e[tag=mount] on passengers if entity @s[name=Guest]";
     assert_eq!(host_runs(&mut p, guest_rides), (true, 1), "the guest among the camel's passengers");
     assert!(host_runs(&mut p, "ride Guest dismount").0, "the guest gets off");
@@ -168,6 +173,22 @@ fn host_and_guest_in_a_boat_both_go_through_a_portal() {
     let riders = p.s.cart_ref(boat).map(|c| c.passengers.clone());
     assert_eq!(riders, Some(vec![Passenger::Player(host), Passenger::Player(guest_id)]));
     p.s.lan_close();
+}
+
+/// The passenger lists the guest was sent for `vehicle` since the last read, in order, read back by
+/// the client's decoder.
+fn passengers_told(p: &Probe, packets: &Receiver<Vec<u8>>, vehicle: i32) -> Vec<Vec<i32>> {
+    let id = p.s.peer.ids().set_passengers;
+    packets
+        .try_iter()
+        .filter(|b| super::tests_g3f05::id_of(b) == id)
+        .filter_map(|b| {
+            let (v, riders) =
+                rc_proto_v777::entity::read_passengers(&mut rc_proto::Reader::new(super::tests_g3f05::body(&b)))
+                    .expect("passengers read back");
+            (v == vehicle).then_some(riders)
+        })
+        .collect()
 }
 
 fn passenger_ids(p: &Probe, vehicle: i32) -> Vec<i32> {

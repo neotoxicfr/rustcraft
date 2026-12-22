@@ -89,7 +89,17 @@ fn wax_sound_and_particles_reach_the_other_players() {
         let slot = hold_one(sv, "minecraft:honeycomb");
         assert!(sv.item_use_on(slot, copper, crate::blocks::Dir::North), "copper waxed");
     });
-    assert!(sounds_in(&t, &guest_packets(&g)).is_empty(), "wax sound sent back to the guest");
+    // One read of the guest's queue serves both checks: neither the sound nor the particles
+    // (world event 3003) go back to the guest who waxed.
+    let to_guest = guest_packets(&g);
+    assert!(sounds_in(&t, &to_guest).is_empty(), "wax sound sent back to the guest");
+    let level_event = super::tests_g3f05::ids(&t).level_event;
+    let kinds: Vec<i32> = to_guest
+        .iter()
+        .filter(|p| id_of(p) == level_event)
+        .map(|p| i32::from_be_bytes(body(p)[..4].try_into().expect("event type")))
+        .collect();
+    assert!(!kinds.contains(&3003), "wax particles sent back to the guest: {kinds:?}");
     let (wax, evs) = (sound_id(&t, "minecraft:item.honeycomb.wax_on"), drain(&t));
     let is_wax = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, rc_proto_v777::play::SoundRef::Id(i) if i == wax));
     let wax_particles = evs.iter().filter(|e| matches!(e, Event::LevelEvent { kind: 3003, .. })).count();

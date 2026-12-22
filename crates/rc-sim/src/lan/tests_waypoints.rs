@@ -129,6 +129,8 @@ fn mob_with_a_range_shows_on_the_host_bar() {
 #[test]
 fn guest_view_serves_its_own_tick_only() {
     let mut t = open("waypoint-guest-view");
+    // The views are kept only in this mode, whatever the environment says.
+    t.s.waypoints.guest_view_from_tick = true;
     publish(&mut t, false);
     let g = join(&mut t, "Guest", 2);
     guest_loaded_at(&mut t, [0.5, f64::from(FLOOR + 1), 3.5]);
@@ -140,8 +142,12 @@ fn guest_view_serves_its_own_tick_only() {
     let _ = drain(&t);
     set_guest(&mut t, 1.5);
     t.s.as_guest(0, |sv| sv.note_guest_waypoint_view());
+    // Same tick, another block: the pass reads the view taken at the end of the guest's tick, not
+    // the position the guest holds now (a pass that ignored every view would say block 2).
+    set_guest(&mut t, 2.5);
     t.s.waypoints_sync();
-    assert_eq!(last_place(&t), Some(WaypointPos::Block([1, FLOOR + 1, 3])), "view of this tick");
+    let viewed = Some(WaypointPos::Block([1, FLOOR + 1, 3]));
+    assert_eq!(last_place(&t), viewed, "the view of this tick, not the position now");
     set_guest(&mut t, 2.5);
     t.s.as_guest(0, |sv| sv.note_guest_waypoint_view());
     set_guest(&mut t, 3.5);
@@ -152,10 +158,12 @@ fn guest_view_serves_its_own_tick_only() {
 }
 
 /// Micro-bench of the pass with LAN guests (`cargo test --release -p rc-sim --lib
-/// bench_waypoint_pass_with_guests -- --ignored --nocapture`): 1, 4 and 8 guests walking around
-/// the host, 7 alternated passes, median: each guest installed again by the pass, or its view
-/// taken at the end of its own tick (taken outside the timing here: its tick installs it anyway);
-/// and the two state swaps per guest alone (`as_guest` doing nothing).
+/// bench_waypoint_pass_with_guests -- --ignored --nocapture`): 1, 4 and 7 guests walking around
+/// the host (7 are the seats of the LAN), 7 alternated rounds, median: each guest installed again
+/// by the pass, or its view taken at the end of its own tick. Both variants time the pass alone,
+/// one interval per pass, the walk and the views being prepared outside the timing (a guest's
+/// own tick installs it anyway); and the two state swaps per guest alone (`as_guest` doing
+/// nothing).
 #[test]
 #[ignore = "micro-bench"]
 fn bench_waypoint_pass_with_guests() {
@@ -163,7 +171,7 @@ fn bench_waypoint_pass_with_guests() {
         v.sort_by(f64::total_cmp);
         v[v.len() / 2] * 1e6
     };
-    for guests in [1usize, 4, 8] {
+    for guests in [1usize, 4, super::GUEST_SEATS] {
         let mut t = open(&format!("waypoint-bench-guests-{guests}"));
         publish(&mut t, false);
         let receivers: Vec<_> = (0..guests).map(|k| join(&mut t, &format!("Guest{k}"), 2)).collect();
@@ -183,24 +191,27 @@ fn bench_waypoint_pass_with_guests() {
             t.s.pos[0] += dx;
         };
         let (mut installed, mut from_tick, mut swaps) = (Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..7 {
-            let start = std::time::Instant::now();
-            for step in 0..rounds {
-                walk(&mut t, step);
-                t.s.waypoints_sync();
-            }
-            installed.push(start.elapsed().as_secs_f64() / f64::from(rounds));
+        // Mean time of one pass over `rounds` passes, the mode fixed here (off: the pass installs
+        // each guest again; on: it reads the views taken before the timing).
+        let timed_passes = |t: &mut T, views_from_tick: bool| {
+            t.s.waypoints.guest_view_from_tick = views_from_tick;
             let mut timed = std::time::Duration::ZERO;
             for step in 0..rounds {
-                walk(&mut t, step);
-                for k in 0..guests {
-                    t.s.as_guest(k, |sv| sv.note_guest_waypoint_view());
+                walk(t, step);
+                if views_from_tick {
+                    for k in 0..guests {
+                        t.s.as_guest(k, |sv| sv.note_guest_waypoint_view());
+                    }
                 }
                 let start = std::time::Instant::now();
                 t.s.waypoints_sync();
                 timed += start.elapsed();
             }
-            from_tick.push(timed.as_secs_f64() / f64::from(rounds));
+            timed.as_secs_f64() / f64::from(rounds)
+        };
+        for _ in 0..7 {
+            installed.push(timed_passes(&mut t, false));
+            from_tick.push(timed_passes(&mut t, true));
             let start = std::time::Instant::now();
             for _ in 0..rounds {
                 for k in 0..guests {
@@ -231,15 +242,54 @@ fn waypoint_list_sees_every_transmitter() {
     guest_loaded_at(&mut t, [0.5, f64::from(FLOOR + 1), 3.5]);
     assert!(run(&mut t, &format!("summon minecraft:pig 4.5 {} 0.5 {{NoAI:1b}}", FLOOR + 1)).0);
     assert!(run(&mut t, "attribute @e[type=pig,limit=1] minecraft:waypoint_transmit_range base set 50").0);
+    // A distinct colour each: the listed names and colours must tell the transmitters apart.
+    assert!(run(&mut t, "waypoint modify @s color hex FF0000").0);
+    assert!(run(&mut t, "waypoint modify Guest color hex 0000FF").0);
+    assert!(run(&mut t, "waypoint modify @e[type=pig,limit=1] color hex 00FF00").0);
+    let _ = drain(&t);
     let (ok, n) = run(&mut t, "waypoint list");
     assert!(ok);
     assert_eq!(n, 3, "host, guest and pig");
+    let mut listed = listed_transmitters(&mut t);
+    listed.sort();
+    let mut expected = vec![
+        (t.s.name.clone(), Some(0xFF_0000)),
+        ("Guest".to_owned(), Some(0x00_00FF)),
+        ("entity.minecraft.pig".to_owned(), Some(0x00_FF00)),
+    ];
+    expected.sort();
+    assert_eq!(listed, expected, "each transmitter named once, in its own colour");
     assert!(run(&mut t, "waypoint modify @s color hex 00FF00").0);
     let file = t.s.player_nbt();
     let icon = file.get("locator_bar_icon").expect("icon saved in the player file");
     // The game's opaque value: 0xFF00FF00 as a signed int.
     assert_eq!(icon.get("color").and_then(|c| c.as_i64()), Some(-16_711_936));
     assert_eq!(icon.get("style").and_then(|s| s.as_str()), Some("minecraft:default"));
+}
+
+/// The (name, colour) of each transmitter in the `/waypoint list` reply the host received: a
+/// translated name shows as its key.
+fn listed_transmitters(t: &mut T) -> Vec<(String, Option<u32>)> {
+    fn shown(c: &rc_text::Component) -> String {
+        let own = match &c.content {
+            rc_text::Content::Text(s) => s.clone(),
+            rc_text::Content::Translate { key, .. } => key.clone(),
+            _ => String::new(),
+        };
+        own + &c.extra.iter().map(shown).collect::<String>()
+    }
+    let reply = drain(t)
+        .into_iter()
+        .find_map(|e| match e {
+            Event::Chat { component, .. } => match component.content {
+                rc_text::Content::Translate { key, with, .. } if key == "commands.waypoint.list.success" => Some(with),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the list reply");
+    let Some(rc_text::Arg::Component(list)) = reply.get(2) else { panic!("no list in {reply:?}") };
+    list.extra.iter().filter(|c| shown(c) != ", ").map(|c| (shown(c), c.style.color)).collect()
 }
 
 /// `/waypoint modify @s color hex F80`: each digit doubled (orange `FF8800`, not `000F80`),
@@ -291,6 +341,7 @@ fn only_the_crouching_pose_hides() {
 #[test]
 fn guest_view_from_tick_gives_the_same_snapshot() {
     let mut t = open("waypoint-guest-view-equivalence");
+    t.s.waypoints.guest_view_from_tick = true;
     publish(&mut t, false);
     let _a = join(&mut t, "GuestA", 2);
     let _b = join(&mut t, "GuestB", 3);
