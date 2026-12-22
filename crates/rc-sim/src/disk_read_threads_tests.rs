@@ -12,6 +12,7 @@ use rc_proto::nbt::Nbt;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Positions = Vec<(i32, i32)>;
+type Content = BTreeMap<(i32, i32), [String; 3]>;
 
 const FOLDERS: [&str; 3] = ["region", "entities", "poi"];
 
@@ -119,35 +120,52 @@ fn an_area_without_files_occupies_the_calling_thread_alone() {
     dim.close_region_files();
 }
 
+/// Text of what each of the three folders gave, by chunk.
+fn content(dim: &Dimension, list: &[(i32, i32)], data: &VersionData, per_task: usize, plan: LoadPlan) -> Content {
+    let states = States::new(data, data.biomes.iter().map(|b| b.name.clone()).collect());
+    let read = Read::with(dim, list, data, &states, per_task, plan);
+    assert_eq!((read.chunks.len(), read.entities.len(), read.poi.len()), (list.len(), list.len(), list.len()));
+    let mut by_chunk = Content::new();
+    read.chunks.iter().for_each(|(p, l)| by_chunk.entry(*p).or_default()[0] = format!("{l:?}"));
+    read.entities.iter().for_each(|(p, n)| by_chunk.entry(*p).or_default()[1] = format!("{n:?}"));
+    read.poi.iter().for_each(|(p, n)| by_chunk.entry(*p).or_default()[2] = format!("{n:?}"));
+    assert_eq!(by_chunk.len(), list.len(), "each chunk once");
+    by_chunk
+}
+
 /// The three folders read in one pass give what three passes gave: each position once, with the
 /// content of its own folder; short and long lists, whole regions or tasks of 4.
 #[test]
 fn the_three_folders_read_together_hold_the_same() {
     let Some(data) = rc_testdata::version_data() else { return };
-    let states = States::new(&data, Vec::new());
     let (row, mut saved) = row();
-    let wide: Vec<(i32, i32)> = (-40..40).flat_map(|x| (-3..3).map(move |z| (x, z))).collect();
+    let wide: Positions = (-40..40).flat_map(|x| (-3..3).map(move |z| (x, z))).collect();
     saved.extend(wide.iter().copied().filter(|(x, z)| x % 7 == 0 && *z != 0));
     saved.sort_unstable();
     saved.dedup();
     let dim = dimension("together", &data, &saved);
-    let content = |list: &[(i32, i32)], per_task, plan| {
-        let read = Read::with(&dim, list, &data, &states, per_task, plan);
-        assert_eq!((read.chunks.len(), read.entities.len(), read.poi.len()), (list.len(), list.len(), list.len()));
-        let mut by_chunk: BTreeMap<(i32, i32), [String; 3]> = BTreeMap::new();
-        read.chunks.iter().for_each(|(p, l)| by_chunk.entry(*p).or_default()[0] = format!("{l:?}"));
-        read.entities.iter().for_each(|(p, n)| by_chunk.entry(*p).or_default()[1] = format!("{n:?}"));
-        read.poi.iter().for_each(|(p, n)| by_chunk.entry(*p).or_default()[2] = format!("{n:?}"));
-        by_chunk
-    };
     for list in [&row, &wide] {
-        let reference = content(list, usize::MAX, LoadPlan::OLD);
-        assert_eq!(reference.len(), list.len());
+        let reference = content(&dim, list, &data, usize::MAX, LoadPlan::OLD);
         let held = |folder: &str, i: usize| reference.values().filter(|c| c[i].contains(folder)).count();
         assert!(held("entities", 1) > 5 && held("poi", 2) == held("entities", 1), "folders told apart");
         for per_task in [4, usize::MAX] {
-            assert!(content(list, per_task, off_pool()) == reference, "{} chunks, {per_task} a task", list.len());
+            let got = content(&dim, list, &data, per_task, off_pool());
+            assert!(got == reference, "{} chunks, {per_task} a task", list.len());
         }
+    }
+    dim.close_region_files();
+}
+
+/// The same on the chunks of the test world: terrain, entities and points of interest as saved.
+#[test]
+fn a_real_world_reads_the_same_off_the_pool() {
+    let (Some(world), Some(data)) = (crate::tests::test_world(), rc_testdata::version_data()) else { return };
+    let dim = Dimension::new(&world, OVERWORLD, crate::dimension_height(&data, OVERWORLD));
+    let square = |r: i32| -> Positions { (-r..=r).flat_map(|x| (-r..=r).map(move |z| (x, z))).collect() };
+    for list in [square(5), square(12)] {
+        let reference = content(&dim, &list, &data, usize::MAX, LoadPlan::OLD);
+        assert!(reference.values().filter(|c| c[0].starts_with("Loaded")).count() > 20, "too few chunks");
+        assert!(content(&dim, &list, &data, usize::MAX, off_pool()) == reference, "{} chunks", list.len());
     }
     dim.close_region_files();
 }
