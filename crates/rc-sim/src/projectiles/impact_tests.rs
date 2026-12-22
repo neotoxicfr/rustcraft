@@ -408,6 +408,90 @@ fn bobber_hooks_minecart() {
     finish(p, dir);
 }
 
+/// A boat at `pos` with the host aboard (`host`), or empty.
+fn boat(p: &mut Probe, id: i32, pos: [f64; 3], host: bool) {
+    let kind = crate::boat::BoatType::from_name("minecraft:oak_boat").expect("a boat type");
+    p.s.cart_add(crate::minecart::Cart::new(crate::minecart::CKind::Boat(kind), id, pos));
+    if host {
+        let (i, mut c) = p.s.cart_take(id).expect("boat");
+        assert!(p.s.player_start_riding_cart(&mut c), "the host boards");
+        p.s.cart_put(i, c);
+    }
+}
+
+/// Cast downwards from a boat, the bobber does not hook that boat (it comes to rest on it), like
+/// the game where a projectile that has not left its owner cannot hit what shares the owner's
+/// vehicle; it still hooks another boat. Before: it hooked the boat its owner sat in.
+#[test]
+fn bobber_ignores_the_boat_its_owner_sits_in() {
+    let Some((mut p, dir)) = open("hookownboat") else { return };
+    boat(&mut p, 900_910, [0.5, -60.0, 0.5], true);
+    p.s.pitch = 80.0;
+    cast(&mut p);
+    let mut stranger = p.s.own_hook().expect("bobber").p.clone();
+    stranger.left_owner = true;
+    let own_boat = |h: &Hit| matches!(h, Hit::Entity(e) if matches!(e.ent, Target::Cart(900_910)));
+    assert!(own_boat(&p.s.hit_on_move(&stranger, true)), "setup: the boat is not on the bobber's way");
+    for _ in 0..10 {
+        p.s.own_hook_tick();
+        let h = p.s.own_hook().expect("bobber kept");
+        assert!(h.hooked.is_none(), "hooked: {:?}", h.hooked);
+    }
+    boat(&mut p, 900_911, [2.6, -60.0, 0.5], false);
+    let h = p.s.own_hook_mut().expect("bobber");
+    h.state = HookState::Flying;
+    h.p.pos = [1.5, -59.7, 0.5];
+    h.p.vel = [1.0, 0.0, 0.0];
+    h.p.left_owner = false;
+    p.s.own_hook_tick();
+    let h = p.s.own_hook().expect("bobber kept");
+    assert!(!h.p.left_owner, "setup: still within its owner's reach");
+    assert!(matches!(h.hooked, Some(Target::Cart(900_911))), "hooked: {:?}", h.hooked);
+    finish(p, dir);
+}
+
+/// An arrow shot down from a vehicle passes through the vehicle and its other riders until it has
+/// left them all (boat with a cow aboard, then a mount); it hits them once it has.
+#[test]
+fn arrow_ignores_its_owners_vehicle_and_riders() {
+    let Some((mut p, dir)) = open("ownvehicle") else { return };
+    boat(&mut p, 900_920, [0.5, -60.0, 0.5], true);
+    let cow = mob(&mut p, Kind::Cow, [0.5, -60.0, 0.9], 10.0);
+    p.s.mobs.get_mut(cow).expect("cow").mount.vehicle = Some(900_920);
+    p.s.cart_mut(900_920).expect("boat").passengers.push(crate::mobs::mob::Passenger::Mob(cow));
+    let mut arrow = Proj::new(PKind::Arrow, 900_921, [0.5, -58.0, 0.9], stack("minecraft:arrow"));
+    arrow.owner = Some(p.s.uuid);
+    arrow.vel = [0.0, -1.9, 0.0];
+    let met = |p: &Probe, a: &Proj| match p.s.hit_on_move(a, false) {
+        Hit::Entity(e) => Some(e.ent),
+        _ => None,
+    };
+    assert!(met(&p, &arrow).is_none(), "its owner's boat: {:?}", met(&p, &arrow));
+    arrow.left_owner = true;
+    assert!(met(&p, &arrow).is_some(), "hits them once it left");
+    // Out of the player's reach, still in the wider boat's.
+    let mut near = Proj::new(PKind::Arrow, 900_922, [2.2, -59.9, 0.5], stack("minecraft:arrow"));
+    near.owner = Some(p.s.uuid);
+    p.s.check_left_owner(&mut near);
+    assert!(!near.left_owner, "still by its owner's boat");
+    p.s.player_stop_riding_cart();
+    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.check_left_owner(&mut near);
+    assert!(near.left_owner, "its owner on foot is out of reach");
+
+    let horse = mob(&mut p, Kind::Horse, [8.5, -60.0, 8.5], 20.0);
+    let rider = p.s.player_passenger();
+    p.s.mobs.get_mut(horse).expect("horse").mount.passengers.push(rider);
+    p.s.mobs.mounts.riding.vehicle = Some(horse);
+    p.s.pos = [8.5, -59.0, 8.5];
+    arrow.pos = [8.5, -58.0, 8.5];
+    arrow.left_owner = false;
+    assert!(met(&p, &arrow).is_none(), "its owner's mount: {:?}", met(&p, &arrow));
+    arrow.left_owner = true;
+    assert!(met(&p, &arrow).is_some(), "hits the mount once it left");
+    finish(p, dir);
+}
+
 /// A hooked guest who goes to another dimension is let go, like an entity the game finds in
 /// another world than the bobber's.
 #[test]

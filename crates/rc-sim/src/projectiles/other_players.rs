@@ -42,12 +42,14 @@ impl Server {
 
     /// The living players of this world other than the installed one that projectile `p` may
     /// hit in `area`, each given to `visit` with its box and position: not a spectator, not
-    /// pierced already, not its owner before it left them; an arrow of a player passes through a
-    /// player that player may not hurt (`pvp` rule, team without friendly fire).
+    /// pierced already, not carried by `owner_root` (its owner's root vehicle, the owner itself on
+    /// foot; `None` once it left them); an arrow of a player passes through a player that player
+    /// may not hurt (`pvp` rule, team without friendly fire).
     pub(crate) fn for_each_other_player_target(
         &self,
         p: &Proj,
         area: &Aabb,
+        owner_root: Option<i32>,
         mut visit: impl FnMut(Target, Aabb, [f64; 3]),
     ) {
         if self.lan.is_none() {
@@ -59,7 +61,7 @@ impl Server {
             {
                 continue;
             }
-            if (!p.left_owner && p.owner == Some(c.uuid))
+            if owner_root.is_some_and(|r| self.root_of(c.player_id, c.vehicle_id()) == r)
                 || shooter.is_some_and(|s| self.player_refuses_damage_from(&c.name, s))
             {
                 continue;

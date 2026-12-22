@@ -6,7 +6,7 @@
 use rc_physics::Aabb;
 
 use super::{DEG, PKind, Proj, ProjectilePaths, Sabotage, lerp_rotation};
-use crate::mobs::mob::Ent;
+use crate::mobs::mob::{Ent, Passenger};
 use crate::mobs::mth::atan2;
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
@@ -299,14 +299,16 @@ impl Server {
         mut visit: impl FnMut(Target, Aabb, [f64; 3]),
     ) {
         let prefilter = ProjectilePaths::current().target_prefilter;
-        let owner = self.proj_owner(p);
-        let blocks_owner = |e: Ent| !p.left_owner && owner == Some(e);
+        // Until it left its owner, it hits nothing that shares the owner's root vehicle: the owner,
+        // the mount, boat or minecart under it, the other riders.
+        let owner_root = if p.left_owner { None } else { self.owner_root(p) };
+        let with_owner = |id: i32, vehicle: Option<i32>| owner_root.is_some_and(|r| self.root_of(id, vehicle) == r);
         for o in self.mobs.list.iter() {
             if !o.alive() || o.removed {
                 continue;
             }
             let e = Ent::Mob(o.id);
-            if blocks_owner(e) || p.pierced.contains(&o.id) {
+            if with_owner(o.id, o.mount.vehicle) || p.pierced.contains(&o.id) {
                 continue;
             }
             // F15: the dragon is not targetable, its parts are (same entity targeted).
@@ -333,13 +335,13 @@ impl Server {
                 visit(Target::Living(e), b, o.pos());
             }
         }
-        if self.game_mode != 3 && self.ent_alive(Ent::Player) && !blocks_owner(Ent::Player) {
+        if self.game_mode != 3 && self.ent_alive(Ent::Player) && !with_owner(self.player_id, self.player_vehicle_id()) {
             let b = self.player_aabb();
             if b.intersects(area) && !p.pierced.contains(&self.player_id) {
                 visit(Target::Living(Ent::Player), b, self.pos);
             }
         }
-        self.for_each_other_player_target(p, area, &mut visit);
+        self.for_each_other_player_target(p, area, owner_root, &mut visit);
         // "Catchable" non-living entities (except fishing hook): End crystals, shulker bullets
         // (without physics: never for a "hurting" projectile nor another bullet),
         // deflectable projectiles. The current projectile (its pre-tick copy) is excluded. A
@@ -356,7 +358,7 @@ impl Server {
         // G5-F06: minecarts (always touchable as long as they exist), the bobber's included.
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed) {
             let b = c.bbox();
-            if b.intersects(area) && !p.pierced.contains(&c.id) {
+            if b.intersects(area) && !p.pierced.contains(&c.id) && owner_root != Some(c.id) {
                 visit(Target::Cart(c.id), b, c.pos);
             }
         }
@@ -461,17 +463,56 @@ impl Server {
         }
     }
 
-    /// No box of the owner (and of their mount) touches the box
+    /// The mob, minecart or boat the installed player rides.
+    fn player_vehicle_id(&self) -> Option<i32> {
+        self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle)
+    }
+
+    /// Root vehicle of the owner of `p` (the owner itself on foot); `None` for an owner that is
+    /// gone or in another world.
+    fn owner_root(&self, p: &Proj) -> Option<i32> {
+        match self.proj_owner(p) {
+            Some(Ent::Player) => Some(self.root_of(self.player_id, self.player_vehicle_id())),
+            Some(Ent::Mob(id)) => Some(self.root_of(id, self.mob_ref(id).and_then(|m| m.mount.vehicle))),
+            None => {
+                let owner = p.owner?;
+                let (_, c) = self.kept_players().find(|(_, c)| c.uuid == owner && self.stands_here(&c.client_world))?;
+                Some(self.root_of(c.player_id, c.vehicle_id()))
+            }
+        }
+    }
+
+    /// The box of the vehicle `root` or of one of its riders, direct or not, touches `area`
+    /// (`root`: a mob, a minecart, a boat, or a player on foot).
+    fn family_touches(&self, root: i32, area: &Aabb) -> bool {
+        if let Some(c) = self.cart_ref(root) {
+            return c.bbox().intersects(area) || c.passengers.iter().any(|&r| self.rider_touches(r, area));
+        }
+        let on_foot = root == self.player_id || self.lan_player(root).is_some();
+        self.rider_touches(if on_foot { Passenger::Player(root) } else { Passenger::Mob(root) }, area)
+    }
+
+    /// The box of `rider` (spectators have none here) or of one of its own riders touches `area`.
+    fn rider_touches(&self, rider: Passenger, area: &Aabb) -> bool {
+        match rider {
+            Passenger::Player(id) if id == self.player_id => self.game_mode != 3 && self.player_aabb().intersects(area),
+            Passenger::Player(id) => {
+                self.lan_player(id).is_some_and(|(_, _, b, _, game_mode)| game_mode != 3 && b.intersects(area))
+            }
+            Passenger::Mob(id) => self.mob_ref(id).is_some_and(|m| {
+                m.bbox().intersects(area) || m.mount.passengers.iter().any(|&r| self.rider_touches(r, area))
+            }),
+        }
+    }
+
+    /// No box of the owner, of its root vehicle and of all that vehicle carries touches the box
     /// stretched by the speed and inflated by 1.
     pub(crate) fn check_left_owner(&self, p: &mut Proj) {
         if p.left_owner {
             return;
         }
         let area = inflate(&p.bbox().expand_towards(p.vel), 1.0);
-        p.left_owner = match self.proj_owner(p) {
-            None => true,
-            Some(e) => self.ent_bbox(e).is_none_or(|b| !b.intersects(&area)),
-        };
+        p.left_owner = self.owner_root(p).is_none_or(|root| !self.family_touches(root, &area));
     }
 
     /// Base tick of the entity: water (current), fire, under the world.
