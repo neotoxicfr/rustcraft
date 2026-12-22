@@ -481,6 +481,41 @@ fn milk_stops_the_trader_effect_particles() {
     assert!(m.attrs.speed.value() < speed, "the speed modifier left with its effect");
 }
 
+/// A spawner file with extreme counters is read as it is, like the game: 32-bit integers that
+/// wrap. The delay goes round to a far one, the chance is brought back within its bounds. The
+/// code before gave the same figures, but panicked where overflow is checked (a debug build).
+#[test]
+fn extreme_trader_spawner_counters_wrap() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let mut p = flat_world("spawner-counters", std::sync::Arc::new(data));
+    let path = p.s.world.join("data").join("minecraft").join("wandering_trader.dat");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for (delay, chance, expected) in
+        [(i32::MIN, 40, (i32::MIN.wrapping_sub(1200), 40)), (0, i32::MAX, (24_000, 25)), (1200, 40, (24_000, 65))]
+    {
+        let counters =
+            Nbt::Compound(vec![("spawn_delay".into(), Nbt::Int(delay)), ("spawn_chance".into(), Nbt::Int(chance))]);
+        let root = Nbt::Compound(vec![("data".into(), counters)]);
+        std::fs::write(&path, crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).unwrap();
+        let npc = &mut p.s.mobs.npc;
+        (npc.loaded, npc.tick_delay) = (false, 1);
+        // The chance passes, then the 1-in-10 draw fails: no trader.
+        npc.rng = JRand::new(no_trader_seed());
+        p.s.trader_spawner_tick();
+        let npc = &p.s.mobs.npc;
+        assert_eq!((npc.spawn_delay, npc.spawn_chance), expected, "from delay {delay}, chance {chance}");
+    }
+}
+
+/// A seed whose first draw passes any chance of 25 or more and whose next one, 1 in 10, fails.
+fn no_trader_seed() -> i64 {
+    let fails = |s: &i64| {
+        let mut r = JRand::new(*s);
+        r.next_int_bound(100) <= 25 && r.next_int_bound(10) != 0
+    };
+    (0..1000).find(fails).expect("a seed")
+}
+
 /// Demo world (`RUSTCRAFT_F05_PREP=<folder>`, not there yet; `RUSTCRAFT_F05_SCENE=trade|village`):
 /// "trade": level 1 farmer without AI in front of the player (same world for the official server of
 /// comparison); "village": composter, bed and bell placed by the player, two jobless villagers,

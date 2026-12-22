@@ -418,7 +418,8 @@ impl Server {
         });
     }
 
-    /// The wandering trader spawn tick (own random, seeded from the clock).
+    /// The wandering trader spawn tick (own random, seeded from the clock). The delay and chance
+    /// are taken as the file gives them, whatever they are, on wrapping 32-bit integers.
     pub(crate) fn trader_spawner_tick(&mut self) {
         if self.dim.name != "minecraft:overworld" || !self.rule("minecraft:spawn_wandering_traders", true) {
             return;
@@ -429,14 +430,14 @@ impl Server {
         }
         self.mobs.npc.tick_delay = 1200;
         self.trader_load();
-        let delay = self.mobs.npc.spawn_delay - 1200;
+        let delay = self.mobs.npc.spawn_delay.wrapping_sub(1200);
         self.mobs.npc.spawn_delay = delay;
         if delay > 0 {
             return;
         }
         self.mobs.npc.spawn_delay = 24000;
         let chance = self.mobs.npc.spawn_chance;
-        self.mobs.npc.spawn_chance = (chance + 25).clamp(25, 75);
+        self.mobs.npc.spawn_chance = chance.wrapping_add(25).clamp(25, 75);
         if self.mobs.npc.rng.next_int_bound(100) <= chance && self.trader_spawn() {
             self.mobs.npc.spawn_chance = 25;
         }
