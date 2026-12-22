@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
@@ -16,6 +17,7 @@ use winit::keyboard::KeyCode;
 
 use crate::gui::Gui;
 use crate::options::Options;
+use crate::pack_stack::FolderWatch;
 use crate::server_list::Column;
 use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
 use crate::world_list::{In, Job, Msg, background, colored, feed, italic, saves_dir, t};
@@ -1684,11 +1686,11 @@ struct PackSelect {
     /// Scrolling of the available and selected lists (wheel: half an entry per notch).
     scroll: [f32; 2],
     selected: Vec<String>,
-    /// The creation's pack folder and the packs it holds, read again every second (the player may
-    /// change it from the opened folder) and after a drop.
+    /// The creation's pack folder and the packs it holds, read again once `watch` saw it change
+    /// (the player may change it from the opened folder) and after a drop.
     folder: Option<PathBuf>,
     folder_packs: Vec<rc_sim::packs::Pack>,
-    scanned: Option<std::time::Instant>,
+    watch: Option<FolderWatch>,
     /// Files dropped on the screen, waiting for the confirmation that copies them.
     drop_confirm: Option<(Vec<PathBuf>, Box<Column>)>,
 }
@@ -1698,6 +1700,11 @@ const DROP_NO: u32 = 2;
 
 impl PackSelect {
     fn new(packs: &[String], folder: Option<PathBuf>) -> PackSelect {
+        let watch = folder.clone().map(|dir| {
+            let mut w = FolderWatch::new(dir, Instant::now());
+            w.blind = !rc_data::opt_switch!("RUSTCRAFT_OPT_PACK_FOLDER_WATCH");
+            w
+        });
         let mut s = PackSelect {
             panel: Panel::default(),
             size: (-1, -1),
@@ -1705,16 +1712,30 @@ impl PackSelect {
             selected: packs.to_vec(),
             folder,
             folder_packs: Vec::new(),
-            scanned: None,
+            watch,
             drop_confirm: None,
         };
         s.rescan();
         s
     }
 
+    /// Packs of the folder read again. Like in the game, a selected one still there stays as it was
+    /// shown: only the available ones take their new description.
     fn rescan(&mut self) {
+        let shown = std::mem::take(&mut self.folder_packs);
         self.folder_packs = self.folder.as_deref().map(rc_sim::packs::folder_packs).unwrap_or_default();
-        self.scanned = Some(std::time::Instant::now());
+        for old in shown.into_iter().filter(|p| self.selected.contains(&p.id)) {
+            if let Some(new) = self.folder_packs.iter_mut().find(|p| p.id == old.id) {
+                *new = old;
+            }
+        }
+    }
+
+    /// Every frame: packs read again if their folder changed.
+    fn refresh(&mut self, now: Instant) {
+        if self.watch.as_mut().is_some_and(|w| w.due(now)) {
+            self.rescan();
+        }
     }
 
     /// Packs not chosen, sorted by id like the game's list: the game's own and the folder's.
@@ -1759,7 +1780,9 @@ impl PackSelect {
                 eprintln!("data pack {}: not copied ({e})", f.display());
             }
         }
-        self.rescan();
+        if let Some(w) = &mut self.watch {
+            w.changed_here(Instant::now());
+        }
     }
 
     fn list_x(&self, right: bool) -> i32 {
@@ -1893,10 +1916,7 @@ impl PackSelect {
         if let Some((_, c)) = &mut self.drop_confirm {
             return c.draw(gui, q, o, mouse, time);
         }
-        // The folder may change from outside (opened by the player): read again once a second.
-        if self.scanned.is_none_or(|s| s.elapsed().as_secs_f32() >= 1.0) {
-            self.rescan();
-        }
+        self.refresh(Instant::now());
         self.layout(gui);
         background(gui, o);
         let (w, h) = self.size;
@@ -2489,6 +2509,9 @@ impl Buffet {
         });
     }
 }
+
+#[cfg(test)]
+mod pack_folder_tests;
 
 #[cfg(test)]
 mod tests {
