@@ -1407,52 +1407,48 @@ mod tests {
         }
     }
 
-    /// The start cache emptied at each insertion (another task's work, here made constant): the
-    /// swamp hut's kept height is still recorded by the decoration that measured it, so every
-    /// chunk of its box places it at that one height.
+    /// The start cache emptied at each insertion (another task's work, here made constant), on a
+    /// swamp hut whose chunk loses its list that way before the end of its own decoration: the
+    /// height kept when the hut was placed is still recorded.
     #[test]
     fn placement_state_recorded_when_the_start_cache_empties() {
         let Some(w) = world_data() else { return };
         let mut dg = dim(w, Some(12345));
-        let hut = (0..200)
+        let sg = Arc::get_mut(dg.structures.as_mut().unwrap()).unwrap();
+        // One table: any insertion empties the whole cache.
+        sg.reset_start_cache(false);
+        sg.set_start_table_capacity(0);
+        let (sg, t) = (dg.structures.clone().unwrap(), dg.structure_terrain().unwrap());
+        // Does the cache, after the walk of the references, hold another list than the walk's?
+        let dropped = |s: &Start| {
+            let walked = sg.references(s.cx, s.cz, t, &dg.blocks);
+            let cached = sg.starts(s.cx, s.cz, t, &dg.blocks);
+            !walked.values().flatten().any(|l| Arc::ptr_eq(l, &cached))
+        };
+        let (cx, cz) = (0..200)
             .flat_map(|r: i32| {
                 (-r..=r).flat_map(move |x| (-r..=r).map(move |z| (x, z))).filter(move |(x, z)| x.abs() == r || z.abs() == r)
             })
-            .find_map(|(x, z)| {
-                let sg = dg.structures.clone()?;
-                dg.structure_starts(x, z).iter().find(|s| sg.defs[s.structure].id == "minecraft:swamp_hut").cloned()
+            .find(|&(x, z)| {
+                let starts = dg.structure_starts(x, z);
+                starts.iter().any(|s| sg.defs[s.structure].id == "minecraft:swamp_hut" && dropped(s))
             })
-            .expect("swamp hut");
-        let boxed: Vec<(i32, i32)> = (hut.bbox.min[0] >> 4..=hut.bbox.max[0] >> 4)
-            .flat_map(|x| (hut.bbox.min[2] >> 4..=hut.bbox.max[2] >> 4).map(move |z| (x, z)))
-            .collect();
-        let ring = |&(x, z): &(i32, i32)| (0..9).map(move |i| (x + i % 3 - 1, z + i / 3 - 1));
-        let mut all: Vec<(i32, i32)> = boxed.iter().flat_map(ring).collect();
-        all.sort_unstable();
-        all.dedup();
+            .expect("swamp hut dropped from the cache");
+        let ring: [(i32, i32); 9] = std::array::from_fn(|i| (cx + i as i32 % 3 - 1, cz + i as i32 / 3 - 1));
         let mut cache = BiomeCache::default();
-        dg.prepare_biomes(&mut cache, &all);
-        let mut chunks: hashbrown::HashMap<(i32, i32), DecoChunk> = all
-            .iter()
-            .map(|&(x, z)| {
-                let mut c = dg.terrain(x, z, &cache, None);
-                c.structures = Some(dg.structures_nbt(x, z));
-                ((x, z), c)
-            })
-            .collect();
-        Arc::get_mut(dg.structures.as_mut().unwrap()).unwrap().set_start_table_capacity(0);
-        for p in &boxed {
-            let mut picked: Vec<DecoChunk> = ring(p).map(|q| chunks.remove(&q).unwrap()).collect();
-            let mut it = picked.iter_mut();
-            dg.decorate(std::array::from_fn(|_| it.next().unwrap()));
-            chunks.extend(picked.into_iter().map(|c| ((c.cx, c.cz), c)));
-        }
-        let saved = chunks[&(hut.cx, hut.cz)].structures.clone().unwrap();
-        let Some(Nbt::List(children)) = saved.get("starts").and_then(|s| s.get("minecraft:swamp_hut")).and_then(|s| s.get("Children"))
-        else {
-            panic!("hut missing from {saved:?}")
+        dg.prepare_biomes(&mut cache, &ring);
+        let mut chunks = ring.map(|(x, z)| {
+            let mut c = dg.terrain(x, z, &cache, None);
+            c.structures = Some(dg.structures_nbt(x, z));
+            c
+        });
+        let height = |c: &DecoChunk| {
+            let start = c.structures.as_ref()?.get("starts")?.get("minecraft:swamp_hut")?;
+            let Some(Nbt::List(children)) = start.get("Children") else { return None };
+            children[0].get("HPos").and_then(Nbt::as_i64)
         };
-        let hpos = children[0].get("HPos").and_then(Nbt::as_i64);
-        assert!(hpos.is_some_and(|h| h >= 0), "kept height not recorded: {:?}", children[0]);
+        assert_eq!(height(&chunks[4]), Some(-1), "recorded before any placement");
+        dg.decorate(chunks.each_mut());
+        assert!(height(&chunks[4]).is_some_and(|h| h >= 0), "kept height not recorded: {:?}", chunks[4].structures);
     }
 }
