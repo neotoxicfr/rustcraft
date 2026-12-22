@@ -145,7 +145,7 @@ fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
             e.read_to_end(&mut out).ok()?;
             Some(out)
         }
-        Kind::Dir(root) => std::fs::read(root.join(path)).ok(),
+        Kind::Dir(root) => std::fs::read(file_in(root, path)?).ok(),
         Kind::Index { objects, map } => {
             let h = map.get(path)?;
             std::fs::read(objects.join(h.get(..2)?).join(h)).ok()
@@ -156,9 +156,17 @@ fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
 fn raw_contains(kind: &Kind, path: &str) -> bool {
     match kind {
         Kind::Zip(z) => z.index_for_name(path).is_some(),
-        Kind::Dir(root) => root.join(path).is_file(),
+        Kind::Dir(root) => file_in(root, path).is_some_and(|file| file.is_file()),
         Kind::Index { map, .. } => map.contains_key(path),
     }
+}
+
+/// File of an unpacked pack behind a resource path; none if a segment could leave the folder.
+/// The paths are built from identifiers written in the pack's own files (`ns:../../x`), and a
+/// zip, which looks a path up by its exact name, never leaves the pack either.
+fn file_in(root: &Path, path: &str) -> Option<PathBuf> {
+    let refused = |segment: &str| matches!(segment, "" | "." | "..") || segment.contains(['\\', ':']);
+    (!path.split('/').any(refused)).then(|| root.join(path))
 }
 
 /// Overlays and filter of an opened pack; meta absent or unreadable: none.
@@ -652,6 +660,26 @@ mod tests {
         let framed = frame(&[b"a".to_vec(), Vec::new(), b"bcd".to_vec()]).expect("stack");
         assert_eq!(unframe(&framed), vec![b"a".to_vec(), Vec::new(), b"bcd".to_vec()]);
         assert_eq!(frame(&[]), None);
+    }
+
+    /// An identifier of an unpacked pack cannot name a file outside its folder, whichever way its
+    /// path climbs; the same file is read by its plain path.
+    #[test]
+    fn an_unpacked_pack_never_reads_outside_its_folder() {
+        let parent = dir("confined", &[("outside.png", b"outside"), ("pack/assets/ns/textures/inside.png", b"inside")]);
+        let a = Assets::new(vec![Source::dir(&parent.join("pack")).as_pack()]);
+        assert_eq!(a.read("assets/ns/textures/inside.png").as_deref(), Some(&b"inside"[..]));
+        let absolute = parent.join("outside.png").to_string_lossy().replace('\\', "/");
+        for path in [
+            "assets/ns/textures/../../../../outside.png",
+            "assets/ns/textures/..\\..\\..\\..\\outside.png",
+            "assets/ns/textures/./inside.png",
+            "assets/ns/textures//inside.png",
+            absolute.as_str(),
+        ] {
+            assert_eq!(a.read(path), None, "{path}");
+            assert_eq!(a.rank_of(path), None, "{path}");
+        }
     }
 
     /// A `*` in the listed prefix matches one namespace: fonts and languages of every namespace,
