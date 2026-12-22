@@ -116,6 +116,20 @@ class Archives(unittest.TestCase):
                 pack.source_date_epoch(environ)
         self.assertEqual(pack.source_date_epoch({"SOURCE_DATE_EPOCH": "1767225600"}), EPOCH)
 
+    def test_a_date_zip_cannot_hold_leaves_the_existing_archive_alone(self):
+        first, last = 315_532_800, 4_354_819_199  # 1980-01-01 00:00:00 and 2107-12-31 23:59:59 UTC
+        for epoch, date in ((first, (1980, 1, 1, 0, 0, 0)), (last, (2107, 12, 31, 23, 59, 58))):  # even seconds only
+            with zipfile.ZipFile(io.BytesIO(written(pack.write_zip, sample_entries(), epoch))) as zf:
+                self.assertEqual({i.date_time for i in zf.infolist()}, {date})
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "archive.zip")
+            pack.write_zip(path, sample_entries(), EPOCH)
+            before = read_file(path)
+            for epoch in (1, first - 1, last + 1):
+                with self.assertRaises(SystemExit, msg=epoch):
+                    pack.write_zip(path, sample_entries(), epoch)
+                self.assertEqual(read_file(path), before, epoch)
+
 
 class Workflows(unittest.TestCase):
     """The pieces that live in files nobody runs on a developer's machine."""
