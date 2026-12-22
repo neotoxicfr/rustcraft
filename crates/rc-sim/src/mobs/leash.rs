@@ -211,7 +211,7 @@ fn panicking(m: &Mob) -> bool {
         || m.sea.brain.as_ref().is_some_and(|b| b.panicking)
         || m.mount.brain.as_ref().is_some_and(|b| b.panicking)
         || m.golem.brain.panicking
-        || m.goals.running(|g| matches!(g, Goal::Panic { .. }))
+        || m.goals.running(Goal::is_panic)
 }
 
 // ---------- Saving ----------

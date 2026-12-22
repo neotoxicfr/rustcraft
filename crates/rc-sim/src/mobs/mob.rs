@@ -1105,6 +1105,12 @@ impl Mob {
         self.anger_end = -1;
     }
 
+    /// Steps like a sneaking player: only the crouching cat and ocelot (the fox crouches too, but
+    /// walks as usual).
+    pub fn steps_carefully(&self) -> bool {
+        matches!(self.kind, Kind::Cat | Kind::Ocelot) && self.surf.crouching
+    }
+
     /// Persistent anger still running at game time `now` (its end in the future).
     pub fn is_angry(&self, now: i64) -> bool {
         self.anger_end > 0 && self.anger_end - now > 0

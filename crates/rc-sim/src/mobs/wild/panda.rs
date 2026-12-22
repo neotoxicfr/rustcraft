@@ -198,6 +198,7 @@ pub fn register(m: &mut Mob) {
             p: [0.0; 3],
             prot: [0.0; 2],
             on: false,
+            selected: None,
         },
     );
     let avoid = |who, max: f32| Goal::Avoid { who, max, walk: 2.0, sprint: 2.0, from: None, path: None };

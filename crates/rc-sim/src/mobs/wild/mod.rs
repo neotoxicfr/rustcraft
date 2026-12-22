@@ -228,6 +228,7 @@ fn bee_register(m: &mut Mob) {
             p: [0.0; 3],
             prot: [0.0; 2],
             on: false,
+            selected: None,
         },
     );
     g.add(3, Goal::Wild(WGoal::ValidateHive { cd: hive_cd, last: -1 }));

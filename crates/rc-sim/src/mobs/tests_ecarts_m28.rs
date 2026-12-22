@@ -228,3 +228,231 @@ fn an_enderman_s_fight_is_dated_at_each_pass() {
     assert!(p.s.target_continue(&mut base, &mut m), "the chase goes on");
     assert_eq!(m.target_change_time, 700);
 }
+
+// ---------- Cats ----------
+
+/// A crouching cat steps carefully: magma spares it, redstone ore stays dark, slime does not hold
+/// it back, and its steps and landings are not heard. Running, or for a zombie, all of it happens.
+/// Fails on the code before (no creature ever stepped carefully).
+#[test]
+fn a_crouching_cat_steps_carefully() {
+    let (mut p, _dir) = world("careful-cat", 6_000);
+    p.run("setblock 10 -61 0 minecraft:magma_block\nsetblock 14 -61 0 minecraft:slime_block\n");
+    let mut hurt = |kind: Kind, crouching: bool| {
+        p.run("setblock 12 -61 0 minecraft:redstone_ore\n");
+        let mut m = creature(&mut p, kind, [10.5, Y, 0.5], 1);
+        m.surf.crouching = crouching;
+        let health = m.health;
+        p.s.mob_step_on(&mut m);
+        let burnt = m.health < health;
+        m.set_pos([12.5, Y, 0.5]);
+        p.s.mob_step_on(&mut m);
+        let lit = state_string(&p.s, p.s.get([12, -61, 0])).contains("lit=true");
+        m.set_pos([14.5, Y, 0.5]);
+        m.vel = [0.2, 0.0, 0.0];
+        p.s.mob_step_on(&mut m);
+        let braked = m.vel[0] < 0.2;
+        m.set_pos([20.5, Y, 0.5]);
+        let before = p.s.mobs.rec.vib.log.len();
+        for _ in 0..12 {
+            m.on_ground = true;
+            m.vel = [0.3, -0.08, 0.0];
+            p.s.mob_move(&mut m, [0.3, -0.08, 0.0]);
+        }
+        let heard = p.s.mobs.rec.vib.log[before..].iter().any(|e| e.0 == "minecraft:step");
+        (burnt, lit, braked, heard)
+    };
+    for kind in [Kind::Cat, Kind::Ocelot] {
+        assert_eq!(hurt(kind, true), (false, false, false, false), "crouching {kind:?}");
+        assert_eq!(hurt(kind, false), (true, true, true, true), "{kind:?} walking as usual");
+    }
+    assert_eq!(hurt(Kind::Zombie, true), (true, true, true, true), "a zombie is never careful");
+}
+
+/// The posture the careful step follows is the one of the asked speed 0.6 alone.
+#[test]
+fn only_the_slow_approach_is_careful() {
+    let (mut p, _dir) = world("careful-speed", 6_000);
+    let mut cat = creature(&mut p, Kind::Cat, [10.5, Y, 0.5], 1);
+    let mut careful = |speed: f64| {
+        cat.move_ctl.op = MoveOp::MoveTo;
+        cat.move_ctl.speed_mod = speed;
+        super::surface::custom_ai_step(&mut p.s, &mut cat);
+        cat.steps_carefully()
+    };
+    assert_eq!([careful(0.6), careful(0.8), careful(1.33)], [true, false, false]);
+}
+
+/// A wild cat drawn by a fish ends up settling on its player, who may then move without scaring it.
+/// Fails on the code before (the choice was not made: any move scared it for good).
+#[test]
+fn a_wild_cat_settles_on_the_player_who_tempts_it() {
+    let (mut p, _dir) = world("tempted-cat", 6_000);
+    let held = 36 + p.s.held as usize;
+    p.s.slots[held] = Some(Stack { id: "minecraft:cod".into(), count: 1, components: None });
+    let mut cat = creature(&mut p, Kind::Cat, [3.5, Y, 0.5], 7);
+    let mut g = Goal::Tempt {
+        speed: 0.6,
+        food: Food::Tag("minecraft:cat_food"),
+        scare: true,
+        stop: 2.5,
+        calm: 0,
+        p: [0.0; 3],
+        prot: [0.0; 2],
+        on: false,
+        selected: None,
+    };
+    assert!(p.s.goal_can_use(&mut g, &mut cat), "setup: not tempted");
+    p.s.goal_start(&mut g, &mut cat);
+    let moved_without_scare = |p: &mut Probe, g: &mut Goal, cat: &mut Mob| {
+        p.s.pos[2] += 0.2;
+        let goes_on = p.s.goal_can_continue(g, cat);
+        p.s.pos[2] -= 0.2;
+        goes_on
+    };
+    assert!(p.s.goal_can_continue(&mut g, &mut cat), "a still player does not scare it");
+    assert!(!moved_without_scare(&mut p, &mut g, &mut cat), "a move scares it at first");
+    let mut passes = 0;
+    while !matches!(g, Goal::Tempt { selected: Some(_), .. }) {
+        passes += 1;
+        assert!(passes < 6_000, "never settled in 6,000 passes of one chance in 300");
+        p.s.goal_tick(&mut g, &mut cat);
+    }
+    p.s.goal_stop(&mut g, &mut cat);
+    let Goal::Tempt { calm, on, .. } = &mut g else { unreachable!() };
+    (*calm, *on) = (0, true);
+    assert!(moved_without_scare(&mut p, &mut g, &mut cat), "scared by the player it settled on");
+}
+
+// ---------- Fleeing, following, leads ----------
+
+/// A player more than 3 blocks above a rabbit does not make it flee; within that height, it does.
+/// Fails on the code before (only the distance counted).
+#[test]
+fn a_player_too_high_is_not_fled() {
+    let (mut p, _dir) = world("too-high", 6_000);
+    let mut flees = |height: f64| {
+        p.s.pos = [10.5, Y + height, 2.5];
+        (0..30).any(|seed| {
+            let mut rabbit = creature(&mut p, Kind::Rabbit, [10.5, Y, 0.5], seed);
+            let mut g = Goal::Avoid { who: Who::Player, max: 8.0, walk: 2.2, sprint: 2.2, from: None, path: None };
+            p.s.goal_can_use(&mut g, &mut rabbit)
+        })
+    };
+    assert!(!flees(5.0), "fled a player 5 blocks above");
+    assert!(flees(2.0), "never fled a player 2 blocks above");
+}
+
+fn on_lead(holder: Option<Holder>) -> Option<Box<Leash>> {
+    Some(Box::new(Leash { holder, anchor: Anchor::Uuid(1), angular: 0.0, home: None }))
+}
+
+/// A parrot on a lead does not walk after the creature it follows; one whose lead has not found its
+/// holder again does. Fails on the code before (the lead was not looked at).
+#[test]
+fn a_parrot_on_a_lead_does_not_follow() {
+    let (mut p, _dir) = world("led-parrot", 6_000);
+    let cow = spawn(&mut p, Kind::Cow, [16.5, Y, 0.5], 2);
+    let mut walks = |leash: Option<Box<Leash>>| {
+        let mut parrot = creature(&mut p, Kind::Parrot, [10.5, Y, 0.5], 1);
+        parrot.leash = leash;
+        let mut g = Goal::Surf(SGoal::FollowMob { following: Some(cow), recalc: 0, old_water: 0.0 });
+        p.s.goal_tick(&mut g, &mut parrot);
+        !parrot.nav.is_done()
+    };
+    assert!(walks(None), "free parrot");
+    assert!(walks(on_lead(None)), "lead still looking for its holder");
+    assert!(!walks(on_lead(Some(Holder::Player))), "parrot held on a lead");
+}
+
+/// A sniffer on a lead never searches the ground. Fails on the code before.
+#[test]
+fn a_sniffer_on_a_lead_never_searches() {
+    let (mut p, _dir) = world("led-sniffer", 6_000);
+    let mut m = creature(&mut p, Kind::Sniffer, [10.5, Y, 0.5], 1);
+    let brain = m.bm.brain.take().expect("sniffer brain");
+    assert!(super::brainy::sniffer::can_sniff(&m, &brain), "free sniffer");
+    m.leash = on_lead(Some(Holder::Player));
+    assert!(!super::brainy::sniffer::can_sniff(&m, &brain), "sniffer held on a lead");
+}
+
+/// The panics of the fox, the turtle and the panda, objectives of their own, count like the common
+/// one: a panicking partner is refused, and a panicking animal is not called back to its holder.
+/// Fails on the code before (only the common objective was known).
+#[test]
+fn every_species_panic_counts() {
+    for (n, kind) in [Kind::Fox, Kind::Turtle, Kind::Panda, Kind::Cow].into_iter().enumerate() {
+        let (mut p, _dir) = world(&format!("panic-{n}"), 6_000);
+        let partner = spawn(&mut p, kind, [12.5, Y, 0.5], 2);
+        mob_mut(&mut p, partner).in_love = 600;
+        mob_mut(&mut p, partner).age = 0;
+        let mut m = creature(&mut p, kind, [10.5, Y, 0.5], 1);
+        (m.in_love, m.age) = (600, 0);
+        assert_eq!(p.s.free_partner_among(&mut m, p.s.mobs.list.iter()), Some(partner), "{kind:?}: calm partner");
+        let panics: Vec<_> = mob_mut(&mut p, partner).goals.goals.iter_mut().filter(|w| w.goal.is_panic()).collect();
+        assert_eq!(panics.len(), 1, "{kind:?}: one panic objective");
+        panics.into_iter().for_each(|w| w.running = true);
+        assert_eq!(p.s.free_partner_among(&mut m, p.s.mobs.list.iter()), None, "{kind:?}: panicking partner");
+
+        // On a lead held 4 blocks away.
+        let uuid = p.s.uuid;
+        let mut called_back = |panicking: bool| {
+            let mut led = creature(&mut p, kind, [4.5, Y, 0.5], 1);
+            led.leash = Some(Box::new(Leash {
+                holder: Some(Holder::Player),
+                anchor: Anchor::Uuid(uuid),
+                angular: 0.0,
+                home: None,
+            }));
+            led.goals.goals.iter_mut().filter(|w| w.goal.is_panic()).for_each(|w| w.running = panicking);
+            p.s.leash_tick(&mut led);
+            !led.nav.is_done()
+        };
+        assert!(called_back(false), "{kind:?}: calm, joins its holder");
+        assert!(!called_back(true), "{kind:?}: called back while panicking");
+    }
+}
+
+// ---------- Camel ----------
+
+/// A camel turns its head 30 degrees at most from its body, and a sitting one keeps its body still
+/// whatever its head does. Fails on the code before (75 degrees, and the body followed the head).
+#[test]
+fn a_sitting_camel_keeps_its_body_still() {
+    assert_eq!([max_head_y(Kind::Camel), max_head_y(Kind::CamelHusk), max_head_y(Kind::Cow)], [30.0, 30.0, 75.0]);
+    let (mut p, _dir) = world("camel", 6_000);
+    let mut turned = |sits: bool| {
+        let mut m = creature(&mut p, Kind::Camel, [10.5, Y, 0.5], 1);
+        m.old = m.pos();
+        m.mount.last_pose_tick = if sits { -1 } else { 0 };
+        p.s.time = 1_000;
+        for _ in 0..15 {
+            m.head_yaw = 170.0;
+            p.s.body_rotation(&mut m);
+        }
+        m.body_yaw != 0.0
+    };
+    assert!(!turned(true), "sitting camel");
+    assert!(turned(false), "standing camel");
+}
+
+// ---------- Strider ----------
+
+/// A creature steering a strider strolls over lava like the strider alone: lava costs it nothing.
+/// On foot it keeps away from it. Fails on the code before (the rider's own dislikes were read).
+#[test]
+fn the_rider_of_a_strider_does_not_mind_lava() {
+    let (mut p, _dir) = world("strider", 6_000);
+    p.run("fill 8 -61 -4 16 -61 4 minecraft:lava\n");
+    let mut strider = creature(&mut p, Kind::Strider, [12.5, Y, 0.5], 1);
+    let mut rider = creature(&mut p, Kind::Zombie, [12.5, Y, 0.5], 2);
+    let lava = [10, -61, 0];
+    let minds = |p: &Probe, m: &Mob| super::nav::DrawView::new(&p.s, m).has_malus(&p.s, m, lava);
+    assert!(!minds(&p, &strider), "setup: a strider alone does not mind");
+    assert!(minds(&p, &rider), "on foot");
+    assert!(p.s.mob_start_riding(&mut rider, &mut strider, true), "not mounted");
+    let id = strider.id;
+    p.s.add_mob(strider);
+    assert_eq!(p.s.steered_mount(&rider).map(|v| v.id), Some(id), "setup: not steering");
+    assert!(!minds(&p, &rider), "the rider of a strider");
+}

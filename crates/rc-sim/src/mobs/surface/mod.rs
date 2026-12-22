@@ -369,7 +369,17 @@ pub(crate) fn breed_goal(speed: f64) -> Goal {
 }
 
 pub(crate) fn tempt(speed: f64, food: &'static str, scare: bool) -> Goal {
-    Goal::Tempt { speed, food: Food::Tag(food), scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false }
+    Goal::Tempt {
+        speed,
+        food: Food::Tag(food),
+        scare,
+        stop: 2.5,
+        calm: 0,
+        p: [0.0; 3],
+        prot: [0.0; 2],
+        on: false,
+        selected: None,
+    }
 }
 
 pub(crate) fn follow_parent(speed: f64) -> Goal {

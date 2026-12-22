@@ -49,7 +49,7 @@ fn breed(speed: f64) -> Goal {
 }
 
 fn tempt(speed: f64, food: Food, scare: bool) -> Goal {
-    Goal::Tempt { speed, food, scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false }
+    Goal::Tempt { speed, food, scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false, selected: None }
 }
 
 fn follow_parent(speed: f64) -> Goal {

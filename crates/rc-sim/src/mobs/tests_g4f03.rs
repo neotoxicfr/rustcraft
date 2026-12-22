@@ -266,6 +266,7 @@ fn cat_tempt_and_posture() {
         p: [0.0; 3],
         prot: [0.0; 2],
         on: false,
+        selected: None,
     };
     assert!(p.s.goal_can_use(&mut tempt(), &mut cm), "wild cat not tempted");
     cm.tame = true;

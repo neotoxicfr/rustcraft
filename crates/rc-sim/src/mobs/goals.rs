@@ -162,6 +162,8 @@ pub enum Goal {
         p: [f64; 3],
         prot: [f32; 2],
         on: bool,
+        /// The player a cat has settled on: that one no longer scares it by moving.
+        selected: Option<i32>,
     },
     FollowParent {
         speed: f64,
@@ -460,6 +462,32 @@ impl Goal {
             Goal::End(g) => g.flags(),
             Goal::Wither(g) => g.flags(),
         }
+    }
+
+    /// A panic, the species' own ones included (turtle, and fox or panda behind their gate).
+    pub(crate) fn is_panic(&self) -> bool {
+        match self {
+            Goal::Panic { .. } | Goal::Surf(surface_goals::SGoal::TurtlePanic { .. }) => true,
+            Goal::Wild(super::wild::goals::WGoal::Gate { inner, .. }) => inner.is_panic(),
+            _ => false,
+        }
+    }
+
+    /// A goal of a tamed animal that is about its owner (where they are, whether they sleep).
+    fn is_about_owner(&self) -> bool {
+        matches!(
+            self,
+            Goal::SitOrdered
+                | Goal::FollowOwner { .. }
+                | Goal::CatRelax { .. }
+                | Goal::Surf(surface_goals::SGoal::LandOnShoulder { .. })
+        )
+    }
+
+    /// A target goal that takes up its owner's fight: about the owner until it starts, then about
+    /// the target alone.
+    fn takes_owners_fight(&self) -> bool {
+        matches!(self, Goal::OwnerHurtBy { .. } | Goal::OwnerHurt { .. })
     }
 
     /// The possible-interruption test (F09: dolphin breathing, treasure and jump do not yield).
@@ -942,14 +970,14 @@ impl Server {
         test: &mut dyn FnMut(&Server, &mut Mob, Ent) -> bool,
         one_pass: bool,
     ) -> Option<Ent> {
-        if who == Who::Player {
-            return test(self, m, Ent::Player).then_some(Ent::Player);
-        }
         let bb = m.bbox();
         let area = rc_physics::Aabb {
             min: [bb.min[0] - inflate[0], bb.min[1] - inflate[1], bb.min[2] - inflate[2]],
             max: [bb.max[0] + inflate[0], bb.max[1] + inflate[1], bb.max[2] + inflate[2]],
         };
+        if who == Who::Player {
+            return (self.player_aabb().intersects(&area) && test(self, m, Ent::Player)).then_some(Ent::Player);
+        }
         let from = [m.pos()[0], if from_eye { m.eye_y() } else { m.pos()[1] }, m.pos()[2]];
         let mut best: Option<(f64, Ent)> = None;
         if one_pass {
@@ -1437,8 +1465,8 @@ impl Server {
                 let Some(p) = partner.and_then(|id| self.mob_ref(id)) else { return false };
                 p.alive() && p.is_in_love() && *love_time < 60 && !self.is_panicking(p)
             }
-            Goal::Tempt { scare, p, prot, .. } => {
-                if *scare && super::surface::can_scare(m) {
+            Goal::Tempt { scare, p, prot, selected, .. } => {
+                if *scare && super::surface::can_scare(m) && *selected != Some(self.player_id) {
                     if dist2(m.pos(), self.pos) < 36.0 {
                         if dist2(self.pos, *p) > 0.010_000_000_000_000_002 {
                             return false;
@@ -1815,7 +1843,7 @@ impl Server {
                     self.breed(m, pid);
                 }
             }
-            Goal::Tempt { speed, stop, .. } => {
+            Goal::Tempt { speed, stop, selected, .. } => {
                 let eye = self.player_eye_y();
                 // Look: species' max head deviation + 20, species' max pitch.
                 self.look_at(m, [self.pos[0], eye, self.pos[2]], max_head_y(m.kind) + 20.0, max_head_x(m));
@@ -1825,6 +1853,14 @@ impl Server {
                     let s = *speed;
                     let p = self.pos;
                     self.move_to_entity(m, p, s);
+                }
+                // A cat settles on the player who tempts it, and changes its mind, now and then.
+                if m.kind == Kind::Cat {
+                    if selected.is_none() && m.rng.next_int_bound(reduced(600)) == 0 {
+                        *selected = Some(self.player_id);
+                    } else if m.rng.next_int_bound(reduced(500)) == 0 {
+                        *selected = None;
+                    }
                 }
             }
             Goal::FollowParent { speed, parent, recalc } => {
@@ -2468,7 +2504,7 @@ impl Server {
     }
 
     fn is_panicking(&self, m: &Mob) -> bool {
-        m.goals.running(|g| matches!(g, Goal::Panic { .. }))
+        m.goals.running(Goal::is_panic)
     }
 
     fn should_panic(&self, m: &Mob, tag: &str) -> bool {
@@ -2820,7 +2856,7 @@ pub(crate) fn max_head_x(m: &Mob) -> f32 {
 }
 
 /// Head/body deviation bound: 75 degrees, 1 for the dolphin, 45 for the
-/// ravager (F07), F10's own values.
+/// ravager (F07), 30 for the camels, F10's own values.
 pub(crate) fn max_head_y(kind: super::species::Kind) -> f32 {
     if let Some((_, y)) = super::end::head_limits(kind) {
         return y;
@@ -2830,7 +2866,7 @@ pub(crate) fn max_head_y(kind: super::species::Kind) -> f32 {
         Kind::Dolphin => 1.0,
         Kind::Ravager => 45.0,
         // F14: breeze.
-        Kind::Breeze => 30.0,
+        Kind::Breeze | Kind::Camel | Kind::CamelHusk => 30.0,
         k => super::brainy::max_head_y(k).unwrap_or(75.0),
     }
 }

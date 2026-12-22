@@ -734,12 +734,7 @@ impl Server {
                 self.fall_on(m, on, m.fall_distance);
                 // Landing: state of the main supporting block, otherwise of the block at 0.2.
                 let st = self.st(m.support.unwrap_or(effect_pos));
-                self.game_event_src(
-                    "minecraft:hit_ground",
-                    m.pos(),
-                    Some(super::recent::vibration::Src::Living(Ent::Mob(m.id))),
-                    Some(st),
-                );
+                self.mob_body_event(m, "minecraft:hit_ground", Some(st));
             }
             m.fall_distance = 0.0;
         }
@@ -845,7 +840,7 @@ impl Server {
                 if sounds {
                     self.mob_swim_sound(m);
                 }
-                self.mob_game_event(m, "minecraft:swim");
+                self.mob_body_event(m, "minecraft:swim", None);
             }
         } else if on_air {
             self.mob_flap(m);
@@ -877,14 +872,19 @@ impl Server {
             self.step_sound(m, p, st);
         }
         if vibrate {
-            self.game_event_src(
-                "minecraft:step",
-                m.pos(),
-                Some(super::recent::vibration::Src::Living(Ent::Mob(m.id))),
-                Some(st),
-            );
+            self.mob_body_event(m, "minecraft:step", Some(st));
         }
         true
+    }
+
+    /// Event of a mob's own body (landing, step, swimming). One that steps carefully makes none
+    /// that a careful step muffles: told here rather than to each listener, the mob being out of
+    /// the list during its own tick.
+    fn mob_body_event(&mut self, m: &Mob, event: &str, state: Option<u32>) {
+        if m.steps_carefully() && self.game_event_tag("minecraft:ignore_vibrations_sneaking", event) {
+            return;
+        }
+        self.game_event_src(event, m.pos(), Some(super::recent::vibration::Src::Living(Ent::Mob(m.id))), state);
     }
 
     /// The flap of wings above air: species' own flap, then
@@ -1197,8 +1197,9 @@ impl Server {
         }
     }
 
-    /// Effect of the block stepped on by a mob on the ground (never sneaking): 1 `hot_floor`
-    /// damage on magma (fire-immune mobs are excluded by the `is_fire` tag).
+    /// Effect of the block stepped on by a mob on the ground: 1 `hot_floor` damage on magma
+    /// (fire-immune mobs are excluded by the `is_fire` tag). A crouching cat or ocelot steps
+    /// carefully, like a sneaking player.
     pub(crate) fn mob_step_on(&mut self, m: &mut Mob) {
         if !m.on_ground || m.removed || super::illagers::no_physics(m) {
             return;
@@ -1213,14 +1214,14 @@ impl Server {
             }
             _ => self.mob_below(m, 0.2),
         };
-        // A slime block holds back the sideways speed of a mob walking on it (a mob never steps
-        // carefully).
+        let careful = m.steps_carefully();
+        // A slime block holds back the sideways speed of a mob walking on it.
         let vy = m.vel[1].abs();
-        if vy < 0.1 && self.view().block(self.st(p)) == self.bs.t.id.slime {
+        if vy < 0.1 && !careful && self.view().block(self.st(p)) == self.bs.t.id.slime {
             let k = 0.4 + vy * 0.2;
             (m.vel[0], m.vel[2]) = (m.vel[0] * k, m.vel[2] * k);
         }
-        if self.step_on_block(p, false, Some(m.kind)) {
+        if self.step_on_block(p, careful, Some(m.kind)) {
             self.mob_hurt(m, "minecraft:hot_floor", 1.0, None, None);
         }
     }
