@@ -1158,10 +1158,7 @@ impl Server {
         let slowed = [f64::from(0.9f32), 1.5, f64::from(0.9f32)];
         match who {
             Who::Player => self.player_sticks(),
-            Who::Mob(m) => {
-                m.fall_distance = 0.0;
-                m.stuck = slowed;
-            }
+            Who::Mob(m) => crate::contact::mob_sticks(m, slowed, false),
             Who::Deco(d) => self.deco_stick(d.index, slowed),
             Who::Item(_) | Who::Orb(_) => {}
         }

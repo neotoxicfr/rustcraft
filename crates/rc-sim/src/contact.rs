@@ -325,6 +325,16 @@ pub(crate) fn touches(c: &Aabb, a: [f64; 3], b: [f64; 3], half: f64, h: f64, str
     crate::mobs::nether::ghast::collided_along(&start, travel, std::slice::from_ref(c))
 }
 
+/// The block a mob is in (cobweb if `web`) sticks to it: its fall is forgotten, its next movement
+/// slowed by `by`. The wither is never stuck, nor the spiders in a web.
+pub(crate) fn mob_sticks(m: &mut Mob, by: [f64; 3], web: bool) {
+    if m.kind == Kind::Wither || (web && m.kind.base() == Kind::Spider) {
+        return;
+    }
+    m.fall_distance = 0.0;
+    m.stuck = by;
+}
+
 /// "Skip the empty" option for projectiles (`RUSTCRAFT_OPT_CONTACTPAL=0` disables it): no
 /// walk when the palettes of the crossed sections hold no block that acts on them.
 pub(crate) fn contact_pal() -> bool {
@@ -473,7 +483,6 @@ impl Server {
         let cells = self.contact_cells(from, to, half, h, false);
         let mut entered = std::mem::take(&mut self.contact.entered);
         entered.clear();
-
         let ignores = m.kind == Kind::Bat;
         self.contact.ticking = Some((m.id, m.bbox(), ignores));
         for &(p, a, b) in &cells {
@@ -490,16 +499,14 @@ impl Server {
                 TRIPWIRE => self.tripwire_entity_inside(p, ignores, a, b, half, h, false),
                 BERRY if !matches!(m.kind, Kind::Fox | Kind::Bee) => {
                     entered.push(p);
-                    m.fall_distance = 0.0;
-                    m.stuck = [f64::from(0.8f32), 0.75, f64::from(0.8f32)];
+                    mob_sticks(m, [f64::from(0.8f32), 0.75, f64::from(0.8f32)], false);
                     if self.view().get_int(s, PropKey::Age) != 0 && berry_moved([from[0] - to[0], from[2] - to[2]]) {
                         self.mob_hurt(m, "minecraft:sweet_berry_bush", 1.0, None, None);
                     }
                 }
                 WEB => {
-                    m.fall_distance = 0.0;
                     let weaving = m.x.effects.iter().any(|e| e.id == "minecraft:weaving");
-                    m.stuck = if weaving { [0.5, 0.25, 0.5] } else { [0.25, f64::from(0.05f32), 0.25] };
+                    mob_sticks(m, if weaving { [0.5, 0.25, 0.5] } else { [0.25, f64::from(0.05f32), 0.25] }, true);
                 }
                 WITHER_ROSE if self.level.difficulty_id() != 0 && !m.is_invulnerable() => {
                     entered.push(p);
