@@ -87,6 +87,8 @@ fn name_trapped_chests(chunk: &mut Nbt, _: &Step<'_>) -> Fixed {
             if let Some(output) = block_entity.get("LastOutput").cloned() {
                 set(block_entity, "CustomName", output);
             }
+            // Not read as items in a command block, and the game does not read them again.
+            set_aside(block_entity, "Items");
         } else if !LAID_OUT_LIKE_A_CHEST.contains(&id) {
             return Err("a trapped chest with the block entity of another block");
         }
@@ -227,7 +229,8 @@ fn rename_statuses(chunk: &mut Nbt, _: &Step<'_>) {
 
 /// 1925: the whole index of the maps goes under `data`, even when it has a `data` already.
 fn wrap_map_index(index: &mut Nbt, _: &Step<'_>) {
-    *index = compound([("data", index.clone())]);
+    let data = std::mem::replace(index, compound([]));
+    *index = compound([("data", data)]);
 }
 
 #[cfg(test)]
@@ -238,7 +241,8 @@ mod tests {
     use crate::tests::snbt::{nbt, sorted};
 
     /// Given by the game's converter: a command block in the place of a trapped chest gets its last
-    /// output as a name, and makes the chunk fail when it has a name already.
+    /// output as a name, and makes the chunk fail when it has a name already. Items it had are left
+    /// as they are by the rules that follow: no red dye at 1800.
     #[test]
     fn a_command_block_becomes_a_trapped_chest_when_it_has_no_name() {
         let blocks = format!("[L; 1{}]", ", 0".repeat(255));
@@ -248,9 +252,14 @@ mod tests {
                     BlockStates: {blocks}}}], TileEntities: [{block_entity}]}}}}"#
             ))
         };
-        let mut unnamed = chunk(r#"{id: "minecraft:command_block", LastOutput: "o"}"#);
-        assert_eq!(apply(Kind::Chunk, &mut unnamed, 1623, 1624, &Context::default()), Ok(true));
-        let chest = chunk(r#"{id: "minecraft:trapped_chest", LastOutput: "o", CustomName: "o"}"#);
+        let mut unnamed = chunk(
+            r#"{id: "minecraft:command_block", LastOutput: "o", Items: [{id: "minecraft:rose_red", Count: 1b}]}"#,
+        );
+        assert_eq!(apply(Kind::Chunk, &mut unnamed, 1623, 1800, &Context::default()), Ok(true));
+        let chest = chunk(
+            r#"{id: "minecraft:trapped_chest", LastOutput: "o", CustomName: "o",
+                Items: [{id: "minecraft:rose_red", Count: 1b}]}"#,
+        );
         assert_eq!(sorted(&unnamed), sorted(&chest));
         let mut named = chunk(r#"{id: "minecraft:command_block", CustomName: "n"}"#);
         assert!(apply(Kind::Chunk, &mut named, 1623, 1624, &Context::default()).is_err());
