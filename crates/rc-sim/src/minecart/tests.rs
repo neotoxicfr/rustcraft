@@ -1,11 +1,13 @@
 //! Minecarts (G5-F06): expected trajectories computed by hand from the game's rules
 //! (no value read off our own code), mounting, breaking, contents, variants,
-//! save. Test world required (`RUSTCRAFT_SOLO_WORLD`).
+//! save. Test world required (`RUSTCRAFT_SOLO_WORLD`), except by the tests on a new flat world (`flat`).
 
+use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
 use super::CKind;
+use crate::blocks::probe::Probe;
 use crate::commands::ents::E;
 use crate::mobs::jrand::JRand;
 use crate::player::Stack;
@@ -995,4 +997,54 @@ fn unseen_minecart_forgets_its_changes_like_the_dropped_copy() {
     assert_eq!(cart.meta, copied.meta);
     assert!(cart.meta.iter().all(|value| !value.2), "a change is still marked");
     assert_eq!(cart.take_dirty(), Vec::new());
+}
+
+/// New flat world (no test world needed), the chunks around the origin loaded and known to the
+/// client. The 26.3 data cache and the client jar are required (absent: FAILURE).
+fn flat(tag: &str) -> Probe {
+    let data = std::sync::Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-{tag}-{}", std::process::id())));
+    let mut w = crate::newworld::NewWorld::new(tag);
+    (w.seed, w.preset, w.generate_structures) = (1, crate::newworld::Preset::Flat, false);
+    crate::newworld::create_world(&dir, &data, &w).expect("world creation");
+    let mut p = Probe::open(&dir, data);
+    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.loaded = true;
+    p.s.teleport = None;
+    let around: Vec<(i32, i32)> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))).collect();
+    p.s.load_now(&around);
+    p.s.sent.extend(around);
+    let _ = p.take_events();
+    p
+}
+
+/// The vehicle summoned last.
+fn last_vehicle(s: &Server) -> &super::Cart {
+    s.carts.list.iter().flatten().last().expect("vehicle")
+}
+
+/// Compound of an entity of which only the type is given.
+fn bare(id: &str) -> Nbt {
+    Nbt::Compound(vec![("id".into(), Nbt::String(format!("minecraft:{id}")))])
+}
+
+/// A mob that comes with its vehicle is announced after it, so the client cannot seat it from the
+/// list sent with the vehicle (it ignores the riders it does not know): the list is sent again
+/// once the rider is announced, like the game.
+#[test]
+fn a_rider_is_seated_once_the_client_knows_it() {
+    let mut p = flat("cart-rider-told");
+    for (vehicle, z) in [("minecraft:minecart", 3.5), ("minecraft:oak_boat", 9.5)] {
+        let rider = "{id:\"minecraft:pig\",NoAI:1b}";
+        cmd(&mut p.s, &format!("summon {vehicle} 3.5 -60 {z} {{Passengers:[{rider}]}}"));
+        step(&mut p.s, 1);
+        let (id, rider) = (last_vehicle(&p.s).id, last_vehicle(&p.s).passengers[0].id());
+        let told: Vec<EntityEvent> =
+            p.take_events().into_iter().filter_map(|e| if let Event::Entity(e) = e { Some(e) } else { None }).collect();
+        let known = told.iter().position(|e| matches!(e, EntityEvent::Add(a) if a.id == rider)).expect("pig announced");
+        let seated = told[known..].iter().any(
+            |e| matches!(e, EntityEvent::Passengers { vehicle, passengers } if *vehicle == id && passengers[..] == [rider]),
+        );
+        assert!(seated, "{vehicle}: the client is never told that the pig rides it");
+    }
 }
