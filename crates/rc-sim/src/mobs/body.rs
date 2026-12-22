@@ -617,6 +617,14 @@ impl Server {
 
     /// Collisions, flags, fall, step, speed factor.
     pub(crate) fn mob_move(&mut self, m: &mut Mob, delta: [f64; 3]) {
+        if super::illagers::no_physics(m) {
+            // Placed as is: no collision, no landing, and the slowdown of a cobweb neither
+            // applies nor is forgotten.
+            m.add_pos(delta);
+            m.horizontal_collision = false;
+            m.vertical_collision = false;
+            return;
+        }
         let delta = slowed_by_last_tick(m, delta);
         let moved = self.move_and_collide(m, delta);
         let effect_pos = self.mob_below(m, 0.2);
@@ -1247,7 +1255,7 @@ impl Server {
     /// Effect of the block stepped on by a mob on the ground (never sneaking): 1 `hot_floor`
     /// damage on magma (fire-immune mobs are excluded by the `is_fire` tag).
     pub(crate) fn mob_step_on(&mut self, m: &mut Mob) {
-        if !m.on_ground || m.removed || super::illagers::no_physics(m) {
+        if !m.on_ground || m.removed {
             return;
         }
         // Effect cell of this tick's movement if the position and the support have not changed
@@ -1276,7 +1284,7 @@ impl Server {
     /// block stepped on, then the blocks crossed (cobweb, berries, fire, plates…), like after its
     /// own movement. Only the push's movement must be recorded in `m.inside` by the caller.
     pub(crate) fn mob_block_effects_along(&mut self, m: &mut Mob, from: [f64; 3]) {
-        if m.removed || super::illagers::no_physics(m) {
+        if m.removed {
             m.inside.clear();
             return;
         }
@@ -1635,6 +1643,9 @@ impl Server {
         let touched = contacts.len() + others.len() + carts.len();
         if touched > 0 {
             self.cramming_hurt(m, touched as i32, riders);
+        }
+        // Without physics (a vex during its own tick), it is crowded but pushes nobody.
+        if touched > 0 && !super::illagers::no_physics(m) {
             for &(entity, recorded_slot) in contacts.iter() {
                 // The warden pushed against an entity gets irritated by it.
                 if m.kind == Kind::Warden {
@@ -1884,8 +1895,7 @@ impl Server {
                 if !c.passengers.contains(&super::mob::Passenger::Mob(m.id)) {
                     self.boat_push_mob(&mut c, m);
                 }
-            } else if !super::illagers::no_physics(m)
-                && !c.passengers.contains(&super::mob::Passenger::Mob(m.id))
+            } else if !c.passengers.contains(&super::mob::Passenger::Mob(m.id))
                 && let Some((xa, za)) = Self::cart_pushed_by(&mut c, m.pos())
             {
                 // The minecart's rule: it moves aside and gives the mob a quarter, except to its rider.

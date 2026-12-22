@@ -461,7 +461,7 @@ impl Server {
 
     /// Blocks crossed by a mob during its tick (after the movement).
     pub(crate) fn mob_contacts(&mut self, m: &mut Mob) {
-        if m.removed || !m.alive() || crate::mobs::illagers::no_physics(m) {
+        if m.removed || !m.alive() {
             return;
         }
         let (half, h) = (f64::from(m.width()) / 2.0, f64::from(m.height()));

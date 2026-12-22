@@ -38,7 +38,7 @@ impl PistonTarget for MobTarget<'_> {
         self.m.needs_sync = true;
     }
     fn piston_push(&mut self, d: [f64; 3]) {
-        // Without physics (vex): placed as is, no ceiling.
+        // Without physics (the dragon): placed as is, no ceiling.
         if crate::mobs::illagers::no_physics(self.m) {
             self.m.add_pos(d);
             return;

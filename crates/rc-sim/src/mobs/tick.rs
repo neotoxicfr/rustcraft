@@ -238,6 +238,7 @@ impl Server {
     fn tick_living(&mut self, m: &mut Mob) {
         // Growth since the last tick (command, interaction): refit.
         self.mob_refit(m);
+        m.ill.in_own_tick = m.kind == Kind::Vex; // until `vex_post_tick`
         // Common tick.
         m.old = m.pos();
         super::piglins::spear::compute_speed(m); // known speed
@@ -281,7 +282,7 @@ impl Server {
         // Base tick of the living entity.
         if m.alive() {
             let eye = super::mth::block_of([m.pos()[0], m.eye_y(), m.pos()[2]]);
-            // The vex passes through blocks (no physics: never "in a wall"). Only
+            // The vex passes through blocks during its tick: never "in a wall". Only
             // suffocating blocks count: a parrot against a pane does not suffocate.
             if !super::illagers::no_physics(m) && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width()) {
                 self.mob_hurt(m, "minecraft:in_wall", 1.0, None, None);
@@ -579,8 +580,6 @@ impl Server {
         } else if !m.no_ai {
             if m.kind == Kind::Phantom {
                 self.phantom_travel(m);
-            } else if m.kind == Kind::Vex {
-                self.vex_travel(m);
             } else if super::end::immobile(m) {
                 // The shulker never moves (speed always zero).
             } else {
@@ -591,7 +590,7 @@ impl Server {
         self.mob_step_on(m); // block stepped on (magma, redstone ore), before the blocks passed through
         // Effects of the crossed blocks after the movement (fire, cactus, campfire, powder
         // snow, water, lava, rain); without current fire, the counter returns to 0.
-        let in_snow = if !m.removed && !super::illagers::no_physics(m) {
+        let in_snow = if !m.removed {
             self.inside_blocks(&mut crate::inside_blocks::Who::Mob(m)).in_powder_snow
         } else {
             m.inside.clear();
