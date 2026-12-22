@@ -168,12 +168,12 @@ impl Server {
     }
 }
 
-/// Angles of a part (`Rotations`: each angle modulo 360, non-finite read as 0).
+/// Angles of a part as the game reads them: the first three numbers of the list, of any numeric
+/// type, each modulo 360 (non-finite read as 0); `d` with fewer than three.
 pub(super) fn rotations(v: Option<&Nbt>, d: [f32; 3]) -> [f32; 3] {
-    match nbtio::f32s::<3>(v) {
-        Some(r) => r.map(|a| if a.is_finite() { a % 360.0 } else { 0.0 }),
-        None => d,
-    }
+    let mut angles = nbtio::list(v).iter().filter_map(super::summoned::num).map(|a| a as f32);
+    let (Some(x), Some(y), Some(z)) = (angles.next(), angles.next(), angles.next()) else { return d };
+    [x, y, z].map(|a| if a.is_finite() { a % 360.0 } else { 0.0 })
 }
 
 /// Network data: flags (small, arms, no base plate, marker), non-default poses.
@@ -287,13 +287,18 @@ impl Server {
         self.room_free(crate::solid_entities::RoomFor::NoEntity, b)
     }
 
-    /// An entity (spectator excluded) whose box overlaps `b`.
+    /// An entity of any family (spectators excluded) whose box overlaps `b`. The entity list of the
+    /// commands leaves out the other players, and the projectiles, falling blocks and primed TNT,
+    /// which `entities_in` counts.
     pub(super) fn any_entity_in(&self, b: &Aabb) -> bool {
         use crate::commands::ents::E;
-        self.all_ents()
-            .into_iter()
-            .filter(|e| !(*e == E::Player && self.game_mode == 3))
-            .any(|e| self.e_bbox(e).intersects(b))
+        self.lan_others_here().any(|c| c.game_mode != 3 && crate::mobs::guest_box(c).intersects(b))
+            || self.entities_in(b, false, None, false) > 0
+            || self
+                .all_ents()
+                .into_iter()
+                .filter(|e| !(*e == E::Player && self.game_mode == 3))
+                .any(|e| self.e_bbox(e).intersects(b))
     }
 
     /// Right click on a stand; true if the equipment changed.

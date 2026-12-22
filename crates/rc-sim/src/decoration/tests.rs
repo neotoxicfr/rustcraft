@@ -8,7 +8,9 @@ use super::DKind;
 use crate::blocks::Dir;
 use crate::blocks::probe::Probe;
 use crate::nbtio;
+use crate::other_dimension_send_tests::run;
 use crate::player::Stack;
+use crate::tests_g3f13::{finish, open};
 
 const BASE: &str = "fill 96 -60 96 115 -60 115 minecraft:stone\nfill 96 -59 96 115 -45 115 minecraft:air\n";
 
@@ -170,6 +172,8 @@ fn armor_stand_equips_and_breaks_in_two_hits() {
     assert_eq!(e.get("equipment").and_then(|q| q.get("head")).and_then(Stack::from_nbt).map(|s| s.id), Some("minecraft:diamond_helmet".into()));
     assert!(p.s.slots[36 + p.s.held as usize].is_none(), "helmet passed to the stand");
     p.take_events();
+    // Whatever the saved world's age: in its first 5 ticks the first hit already breaks a stand.
+    p.s.time = 1_000;
     p.s.mobs.attack_ticker = 100;
     assert!(p.s.deco_attacked(id));
     let shook = p.take_events().iter().any(|ev| {
@@ -195,6 +199,8 @@ fn armor_stand_takes_mace_smash() {
     hold(&mut p, "minecraft:armor_stand", 1);
     p.s.use_item_on_block([106, -60, 106], Dir::Up, [0.5, 1.0, 0.5]);
     let id = decos(&p, DKind::Stand)[0].0;
+    // Whatever the saved world's age: in its first 5 ticks the first hit already breaks a stand.
+    p.s.time = 1_000;
     let smash = |p: &mut Probe, mace: Stack| {
         p.s.slots[36 + p.s.held as usize] = Some(mace);
         p.s.equipment_tick();
@@ -622,4 +628,154 @@ fn hanging_boxes_follow_the_game() {
     let f = super::frame_box([0, 0, 0], Dir::Up, true);
     assert_eq!(f.min, [0.0, 0.03125 - 0.03125, 0.0]);
     assert_eq!(f.max, [1.0, 0.0625, 1.0]);
+}
+
+/// A decoration removed in play (support gone, broken, blown up) leaves the identifier index and
+/// its scores, as with `/kill`. Before, every frame looked up once then broken stayed in the index
+/// for the whole session, and its score on the board.
+#[test]
+fn a_removed_decoration_leaves_the_index_and_the_scoreboard() {
+    let (mut p, dir) = open("deco-index-forget");
+    run(&mut p, "scoreboard objectives add hits dummy");
+    run(&mut p, "summon minecraft:item_frame 20.5 -59.96875 6.5 {Facing:1b,block_pos:[I;20,-60,6]}");
+    run(&mut p, "scoreboard players set @e[type=minecraft:item_frame] hits 3");
+    let (id, e) = decos(&p, DKind::Frame)[0].clone();
+    let uuid = nbtio::uuid(e.get("UUID")).expect("UUID");
+    assert_eq!(p.s.kept_index.find_uuid(&p.s.entities, uuid), Some(id));
+    assert!(p.s.kept_index.raw_hint(id).is_some(), "setup: frame not indexed");
+    assert!(p.s.cmd.scores.has_entries(), "setup: no score");
+    p.s.deco_remove(id);
+    assert_eq!(p.s.kept_index.raw_hint(id), None, "removed frame still indexed");
+    assert!(!p.s.cmd.scores.has_entries(), "score of a removed frame kept");
+    finish(p, dir);
+}
+
+/// A blast breaks a fixed frame only when a creative player caused it, and nothing drops then; the
+/// ordinary frame beside it breaks with its item whoever caused it. The same author breaks what is
+/// invulnerable, without loot. Before, any blast destroyed fixed frames and their items, and a
+/// creative player's blast spared an invulnerable stand and gave the loot of an invulnerable frame.
+#[test]
+fn a_fixed_frame_yields_only_to_a_creative_players_blast() {
+    use crate::mobs::mob::Ent;
+    for borrow in [false, true] {
+        let (mut p, dir) = open(&format!("deco-fixed-blast-{borrow}"));
+        p.s.deco.switches.explosion_borrow = borrow;
+        let frame = |p: &mut Probe, x: i32, kind: &str, protection: &str| {
+            let own = format!("Facing:1b,{protection}:1b,block_pos:[I;{x},-60,6],Item:{{id:\"minecraft:diamond\",count:1}}");
+            run(p, &format!("summon minecraft:{kind} {x}.5 -59.96875 6.5 {{{own}}}"));
+        };
+        let blast = |p: &mut Probe, by: Option<Ent>| {
+            p.s.deco_explosion([22.5, -59.5, 8.5], 4.0, "minecraft:explosion", by, false, true);
+        };
+        frame(&mut p, 20, "item_frame", "Fixed");
+        frame(&mut p, 21, "glow_item_frame", "Fixed");
+        frame(&mut p, 22, "item_frame", "Silent");
+        blast(&mut p, None);
+        assert_eq!((dropped(&p, "minecraft:item_frame"), dropped(&p, "minecraft:diamond")), (1, 1), "ordinary frame");
+        p.s.game_mode = 0;
+        blast(&mut p, Some(Ent::Player));
+        let fixed: Vec<_> = decos(&p, DKind::Frame).into_iter().chain(decos(&p, DKind::GlowFrame)).collect();
+        assert_eq!(fixed.len(), 2, "fixed frames broken (read in place: {borrow})");
+        assert!(fixed.iter().all(|(_, e)| e.get("Item").is_some()), "a fixed frame lost its item");
+
+        frame(&mut p, 23, "item_frame", "Invulnerable");
+        run(&mut p, "summon minecraft:armor_stand 24.5 -60 6.5 {Invulnerable:1b}");
+        p.s.life.drops.clear();
+        p.s.game_mode = 1;
+        blast(&mut p, Some(Ent::Player));
+        let left = [DKind::Frame, DKind::GlowFrame, DKind::Stand].map(|k| decos(&p, k).len());
+        assert_eq!(left, [0, 0, 0], "left standing by a creative player's blast (read in place: {borrow})");
+        assert!(p.s.life.drops.is_empty(), "loot of a creative player's blast");
+        finish(p, dir);
+    }
+}
+
+/// A painting read with its block up to 16 blocks from its position is felt where it hangs: saved
+/// in chunk 0, hung in chunk 1, it reaches into chunk 2. Before, its position's chunk set it aside.
+#[test]
+fn a_painting_hung_far_from_its_position_is_felt_where_it_hangs() {
+    let (mut p, dir) = open("deco-far-anchor");
+    p.s.deco_spawn(Nbt::Compound(vec![
+        ("id".into(), Nbt::String("minecraft:painting".into())),
+        ("Pos".into(), super::dbl([15.5, -59.5, 6.5])),
+        ("facing".into(), Nbt::Byte(0)),
+        ("block_pos".into(), Nbt::IntArray(vec![30, -60, 6])),
+        ("variant".into(), Nbt::String("minecraft:fighters".into())),
+    ]));
+    let felt = |x: f64, living: bool| {
+        let cell = rc_physics::Aabb { min: [x, -60.0, 6.0], max: [x + 1.0, -59.0, 7.0] };
+        p.s.deco_trigger_count(&cell, living)
+    };
+    // Four blocks wide, turned south: x 29 to 33.
+    assert_eq!([28.0, 29.0, 32.0, 33.0].map(|x| felt(x, false)), [0, 1, 1, 0]);
+    assert_eq!(felt(32.0, true), 0, "a painting is not living");
+    finish(p, dir);
+}
+
+/// The saved block of an attached entity counts below 16 blocks from its position; a corrupt one
+/// as far as the integers go falls back to the position's block. Before, the squares overflowed:
+/// the sum wrapped below zero and the corrupt block passed for a near one.
+#[test]
+fn a_saved_block_far_away_falls_back_to_the_position() {
+    let at = |pos: [f64; 3], block: [i32; 3]| {
+        super::block_pos_of(&Nbt::Compound(vec![
+            ("Pos".into(), super::dbl(pos)),
+            ("block_pos".into(), Nbt::IntArray(block.to_vec())),
+        ]))
+    };
+    assert_eq!(at([0.5; 3], [15, 0, 0]), [15, 0, 0], "15 blocks away");
+    assert_eq!(at([0.5; 3], [16, 0, 0]), [0; 3], "16 blocks away");
+    assert_eq!(at([0.5; 3], [i32::MAX; 3]), [0; 3]);
+    assert_eq!(at([-0.5; 3], [i32::MAX; 3]), [-1; 3]);
+    assert_eq!(at([-3.0e9; 3], [i32::MAX; 3]), [i32::MIN; 3]);
+}
+
+/// An armor stand is not placed where another player of the same world stands, and its item is
+/// kept; a spectator or a player of another world does not matter. Before, only the placing player
+/// was looked at.
+#[test]
+fn an_armor_stand_is_not_placed_inside_another_player() {
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("deco-stand-guest");
+    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.game_mode = 0;
+    let _guest = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [2.5, -60.0, 0.5]);
+    let set_guest = |p: &mut Probe, world: &str, game_mode: i32| {
+        let c = p.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()).expect("guest");
+        c.client_world = world.into();
+        c.game_mode = game_mode;
+    };
+    let here = p.s.dim.name.clone();
+    for (world, game_mode, stands) in [(here.as_str(), 0, 0), (here.as_str(), 3, 1), (crate::dims::NETHER, 0, 1)] {
+        set_guest(&mut p, world, game_mode);
+        assert_eq!(stands_placed(&mut p), stands, "guest in {world}, game mode {game_mode}");
+    }
+    p.s.lan_close();
+}
+
+/// Any entity keeps an armor stand from being placed: an arrow, primed TNT and a falling block too.
+/// Before, these three were not looked at.
+#[test]
+fn an_armor_stand_is_not_placed_on_a_moving_object() {
+    let (mut p, dir) = open("deco-stand-objects");
+    for what in ["arrow", "tnt", "falling_block"] {
+        run(&mut p, &format!("summon minecraft:{what} 2.5 -59.5 0.5"));
+        assert_eq!(stands_placed(&mut p), 0, "placed on {what}");
+        p.s.proj.list.clear();
+        p.s.bs.entities.list.clear();
+        assert_eq!(stands_placed(&mut p), 1, "{what} gone");
+    }
+    finish(p, dir);
+}
+
+/// Armor stands placed by one click on the ground at (2, 0) (0 or 1), the item kept if refused;
+/// the stand is taken away again.
+fn stands_placed(p: &mut Probe) -> usize {
+    hold(p, "minecraft:armor_stand", 1);
+    p.s.use_item_on_block([2, -61, 0], Dir::Up, [0.5, 1.0, 0.5]);
+    let placed = decos(p, DKind::Stand);
+    assert_eq!(p.s.slots[36 + p.s.held as usize].is_none(), !placed.is_empty(), "item consumed only if placed");
+    for (id, _) in &placed {
+        p.s.deco_remove(*id);
+    }
+    placed.len()
 }
