@@ -289,6 +289,7 @@ impl Renderer {
                 self.graph_args = Some(inputs);
                 self.walk_launches += 1;
                 let launch = self.walk_launches;
+                self.visible_set_age.launched(key);
                 let job = move || walk_task(graph, &snapshot, &inputs, launch);
                 if self.reached.is_empty() || widen_now {
                     self.apply_walk(job());
@@ -300,6 +301,9 @@ impl Renderer {
                 }
             }
             crate::perf_log::list_stage(ListStage::WalkLaunch, t_walk.elapsed());
+            if crate::perf_log::on() {
+                crate::display_delay::report_visible_set(self.visible_set_age.drawn(&key, frame_now));
+            }
             // Sections reached as a set, for the entity visibility test.
             let t_set = Instant::now();
             if self.reached_set.0 != self.reached_gen {
@@ -850,6 +854,7 @@ impl Renderer {
             return;
         }
         self.applied_walk_launch = walk.launch;
+        self.visible_set_age.applied();
         self.graph = Some(walk.graph);
         self.reached = walk.reached;
         self.mark_reached_sections_compiled(walk.sections);

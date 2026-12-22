@@ -355,6 +355,7 @@ pub(crate) fn run() {
         exact: Default::default(),
         riding: riding::Riding::new(),
         misc: Default::default(),
+        change_delays: Default::default(),
         front,
         debug: debug_screen::DebugScreen::new(Some(servers::game_dir())),
         tick_acc: 0.0,

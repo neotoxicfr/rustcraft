@@ -17478,3 +17478,15 @@ To be measured on the quiet bench; nothing below has been timed yet.
   1080p and in 4K, during a flight with generation.
 - No switch: closing the window waits (3 s at most, like the game) for the screenshots being
   written; the last one was cut short.
+- New readings of the perf log, no fix yet. A block change and the visibility walk both leave their
+  work at the end of the shared pool's queue, behind the terrain generation; whether that shows was
+  only supposed.
+  - `player_changes_*` and `server_changes_*`: changes shown per second, sums of the time before the
+    mesh task is queued and from there to its upload (divide by the count for the means), and the
+    share shown after 0, 1, 2, 3, 4 frames or more. Only sections in view count, those out of view
+    keep their old mesh on purpose.
+  - `us_visible_set_age_per_frame` and `visible_set_late_*`: how long the terrain is drawn with a
+    visible set the frame no longer asks for, and the share of the frames late by 1, 2, 3 or more.
+  - To run: redstone, flight, plains32, and blocks placed during a flight with generation (scene to
+    write). A reordering of the queue is only worth writing if `flight` shows changes after 3 frames
+    or more, or visible sets late by 3 or more, much more often than plains32.

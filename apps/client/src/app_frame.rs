@@ -259,6 +259,10 @@ impl App {
             t_done += t_send - t;
             if let Some(remesh::Done { mesh, prep, in_place, remeshed, .. }) = done {
                 self.misc.column_meshed((mesh.x, mesh.z), mesh.version, remeshed, self.world.min_y);
+                if perf_log::on() {
+                    let shown = self.change_delays.uploaded((mesh.x, mesh.z), mesh.version, Instant::now());
+                    crate::display_delay::report_shown(&shown);
+                }
                 r.upload(&mesh, prep, in_place);
                 // Large arrays freed on the pool, not on the frame thread.
                 if o.pack == remesh::PackAt::Pool {
@@ -269,6 +273,10 @@ impl App {
             }
         }
         perf_log::uploaded(t_up.elapsed(), t_done, t_gpu, sent);
+        if perf_log::on() {
+            let in_view = |(x, z), section| r.sections_in_view(x, z).is_some_and(|s| s.contains(section));
+            self.change_delays.end_frame(in_view);
+        }
         remesh::reclaim_pool();
         if capseq::frame(r, self.started) {
             self.quit_after_capture = true;
