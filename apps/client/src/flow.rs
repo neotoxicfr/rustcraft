@@ -800,6 +800,16 @@ impl App {
         self.front.finish_save();
     }
 
+    /// End of a run by capture: singleplayer closes its world; the connection to a remote server
+    /// ends too, its network thread having written its last readings (perf log).
+    pub(crate) fn close_connection(&mut self) {
+        let remote = self.solo.is_none();
+        self.close_solo();
+        if remote && !self.session.close(std::time::Duration::from_secs(30)) {
+            eprintln!("network: the connection did not end before the exit");
+        }
+    }
+
     /// A new language table of the interface (language chosen, resource packs reloaded) handed
     /// to the integrated server, which flattens its texts in it like the game's.
     pub(crate) fn hand_language_to_solo(&mut self) {
