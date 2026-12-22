@@ -887,6 +887,7 @@ impl App {
         }
         self.entity_sounds.clear();
         self.world_sounds.join(self.audio.get());
+        self.fx.leave_world();
         self.hud_extra.reset();
         // F3 graph logs (ticks, ping, bandwidth) and subscription: nothing carries over
         // from one server to the next.

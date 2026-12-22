@@ -6,7 +6,7 @@
 
 use hashbrown::HashMap;
 
-use rc_audio::{Category, SoundHandle, SoundRequest};
+use rc_audio::{AudioEngine, Category, SoundHandle, SoundRequest};
 use rc_proto::nbt::Nbt;
 use rc_text::Component;
 
@@ -31,12 +31,60 @@ struct Tracker {
 #[derive(Default)]
 pub struct WorldFx {
     songs: Vec<Song>,
-    /// Jukebox playing (block position → sound).
-    jukebox: HashMap<[i32; 3], SoundHandle>,
+    /// Jukebox playing (block position → sound, `None` when it could not start).
+    jukebox: HashMap<[i32; 3], Option<SoundHandle>>,
     trackers: Vec<Tracker>,
     pub music: MusicToast,
     /// Tutorial (`tutorial.rs`).
     pub tutorial: crate::tutorial::Tutorial,
+}
+
+impl WorldFx {
+    /// Song of the jukebox at `p` over: sound cut, nearby parrots notified.
+    fn stop_jukebox(
+        &mut self,
+        p: [i32; 3],
+        audio: Option<&mut AudioEngine>,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        if let (Some(Some(h)), Some(a)) = (self.jukebox.remove(&p), audio) {
+            a.stop_handle(h);
+        }
+        crate::entity_render::jukebox_notify(ents, dims, p, false);
+    }
+
+    /// The jukebox this client had at `p` is another block now: its song is over.
+    pub(crate) fn jukebox_replaced(
+        &mut self,
+        p: [i32; 3],
+        audio: &mut crate::audio_slot::Audio,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        if self.jukebox.contains_key(&p) {
+            self.stop_jukebox(p, audio.get(), ents, dims);
+        }
+    }
+
+    /// Column (`cx`, `cz`) forgotten, or sent again whole: its songs are over and do not come back
+    /// with it.
+    pub(crate) fn forget_jukeboxes(
+        &mut self,
+        [cx, cz]: [i32; 2],
+        audio: &mut crate::audio_slot::Audio,
+        ents: &mut crate::entities::Entities,
+        dims: &[[f32; 4]],
+    ) {
+        while let Some(&p) = self.jukebox.keys().find(|p| (p[0] >> 4, p[2] >> 4) == (cx, cz)) {
+            self.stop_jukebox(p, audio.get(), ents, dims);
+        }
+    }
+
+    /// World left: its sounds are already cut.
+    pub(crate) fn leave_world(&mut self) {
+        self.jukebox.clear();
+    }
 }
 
 /// Directions in the game's order: down, up, north, south, west, east.
@@ -641,28 +689,20 @@ impl crate::App {
     fn fx_jukebox_play(&mut self, p: [i32; 3], data: i32) {
         let Some(song) = usize::try_from(data).ok().and_then(|i| self.fx.songs.get(i)) else { return };
         let (sound, description) = (song.sound.clone(), song.description.clone());
-        self.fx_jukebox_stop(p);
-        if let Some(a) = self.audio.get() {
-            let c = p.map(|v| f64::from(v) + 0.5);
-            let req = SoundRequest::new(&sound, Category::Record).at(c).volume(4.0);
-            if let Some(h) = a.play_request(req) {
-                self.fx.jukebox.insert(p, h);
-            }
+        let mut audio = self.audio.get();
+        if let (Some(Some(h)), Some(a)) = (self.fx.jukebox.remove(&p), &mut audio) {
+            a.stop_handle(h);
         }
+        let c = p.map(|v| f64::from(v) + 0.5);
+        let song = audio.and_then(|a| a.play_request(SoundRequest::new(&sound, Category::Record).at(c).volume(4.0)));
+        self.fx.jukebox.insert(p, song);
         self.chat.now_playing(description);
         crate::entity_render::jukebox_notify(&mut self.entities, &self.data.entity_dims, p, true);
     }
 
     /// 1011: song stopped, nearby parrots notified.
     fn fx_jukebox_stop_notify(&mut self, p: [i32; 3]) {
-        self.fx_jukebox_stop(p);
-        crate::entity_render::jukebox_notify(&mut self.entities, &self.data.entity_dims, p, false);
-    }
-
-    fn fx_jukebox_stop(&mut self, p: [i32; 3]) {
-        if let (Some(h), Some(a)) = (self.fx.jukebox.remove(&p), self.audio.get()) {
-            a.stop_handle(h);
-        }
+        self.fx.stop_jukebox(p, self.audio.get(), &mut self.entities, &self.data.entity_dims);
     }
 
     /// `animate` 1 (critical hit) and 2 (magic hit): follower emitter of 3 ticks, whose
@@ -1025,6 +1065,43 @@ mod tests {
         assert_eq!(toast.title(&gui).cloned(), Some(fresh("music.game.mice_on_venus")), "another song");
         toast.observe(None, None, true, 1.0);
         assert!(toast.title(&gui).is_none(), "song over");
+    }
+
+    /// A column forgotten or sent again stops the songs of its jukeboxes, and theirs only; the
+    /// parrots around stop dancing. Same for a jukebox replaced by another block.
+    #[test]
+    fn forgotten_chunk_stops_its_jukebox() {
+        let mut ents = crate::entities::Entities {
+            type_names: vec!["minecraft:parrot".into()],
+            dims: vec![[0.5, 0.9, 0.54, 0.5]],
+            ..Default::default()
+        };
+        let add = rc_proto_v777::entity::AddEntity {
+            id: 7,
+            uuid: 7,
+            kind: 0,
+            pos: [4.5, 64.0, 3.5],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            data: 0,
+        };
+        ents.apply(rc_client::EntityEvent::Add(Box::new(add)));
+        let dims = ents.dims.clone();
+        let mut audio = crate::audio_slot::Audio::off();
+        let mut fx = super::WorldFx::default();
+        let (here, elsewhere) = ([3, 64, 3], [16, 64, 3]);
+        fx.jukebox.extend([(here, None), (elsewhere, None)]);
+        crate::entity_render::jukebox_notify(&mut ents, &dims, here, true);
+        assert_eq!(ents.map[&7].jukebox, Some((here, true)));
+        fx.forget_jukeboxes([0, 0], &mut audio, &mut ents, &dims);
+        assert_eq!(ents.map[&7].jukebox, Some((here, false)));
+        assert_eq!(fx.jukebox.keys().collect::<Vec<_>>(), [&elsewhere]);
+        fx.jukebox_replaced([17, 64, 3], &mut audio, &mut ents, &dims);
+        assert_eq!(fx.jukebox.len(), 1, "another block");
+        fx.jukebox_replaced(elsewhere, &mut audio, &mut ents, &dims);
+        assert!(fx.jukebox.is_empty());
     }
 
     /// A song started at volume zero shows its notification when the volume comes back, once; the

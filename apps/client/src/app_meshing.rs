@@ -142,7 +142,11 @@ impl App {
                 let old = sec.blocks.get(usize::from(i));
                 self.block_entities.on_block_change(pos, old, state);
                 let block = |s: u32| self.data.states.get(s as usize).map(|s| s.block);
-                self.tech.on_block_change(pos, block(old) == block(state));
+                let same_block = block(old) == block(state);
+                self.tech.on_block_change(pos, same_block);
+                if !same_block {
+                    self.fx.jukebox_replaced(pos, &mut self.audio, &mut self.entities, &self.data.entity_dims);
+                }
             }
         }
         // Changes that touch the light: local relight before the next meshing. With the perf log,
