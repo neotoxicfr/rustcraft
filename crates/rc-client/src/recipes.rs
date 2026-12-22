@@ -7,7 +7,7 @@ use rc_proto_v777::item::{ItemCodec, ItemStack};
 
 /// Set of item references: named tag or list of identifiers.
 #[derive(Debug, Clone, PartialEq)]
-pub enum HolderSet {
+pub enum IdsOrTag {
     Tag(String),
     Ids(Vec<i32>),
 }
@@ -21,7 +21,7 @@ pub enum SlotDisplay {
     OnlyWithComponent(Box<SlotDisplay>, i32),
     Item(i32),
     Stack(ItemStack),
-    Tag(HolderSet),
+    Tag(IdsOrTag),
     Dyed(Box<SlotDisplay>, Box<SlotDisplay>),
     SmithingTrim(Box<SlotDisplay>, Box<SlotDisplay>),
     WithRemainder(Box<SlotDisplay>),
@@ -94,7 +94,7 @@ pub struct RecipeEntry {
     pub display: RecipeDisplay,
     pub group: Option<i32>,
     pub category: i32,
-    pub requirements: Option<Vec<HolderSet>>,
+    pub requirements: Option<Vec<IdsOrTag>>,
 }
 
 /// Clientbound packets of the book.
@@ -117,10 +117,10 @@ fn count(r: &mut Reader<'_>) -> Result<usize> {
     rc_proto::read_count(r, 1)
 }
 
-fn holder_set(r: &mut Reader<'_>) -> Result<HolderSet> {
+fn ids_or_tag(r: &mut Reader<'_>) -> Result<IdsOrTag> {
     let n = read_varint(r)?;
     if n == 0 {
-        return Ok(HolderSet::Tag(rc_proto::read_str(r, 32767)?.to_owned()));
+        return Ok(IdsOrTag::Tag(rc_proto::read_str(r, 32767)?.to_owned()));
     }
     // Java's int arithmetic, as in the game: `i32::MIN - 1` wraps (then fails the length check)
     // instead of overflowing.
@@ -129,7 +129,7 @@ fn holder_set(r: &mut Reader<'_>) -> Result<HolderSet> {
     if n > r.rest().len() {
         return Err(rc_proto::Error::InvalidValue { what: "reference set", value: 0 });
     }
-    (0..n).map(|_| read_varint(r)).collect::<Result<_>>().map(HolderSet::Ids)
+    (0..n).map(|_| read_varint(r)).collect::<Result<_>>().map(IdsOrTag::Ids)
 }
 
 fn slot(r: &mut Reader<'_>, items: &ItemCodec, depth: u32) -> Result<SlotDisplay> {
@@ -147,7 +147,7 @@ fn slot(r: &mut Reader<'_>, items: &ItemCodec, depth: u32) -> Result<SlotDisplay
         }
         4 => SlotDisplay::Item(read_varint(r)?),
         5 => SlotDisplay::Stack(items.read_template(r)?),
-        6 => SlotDisplay::Tag(holder_set(r)?),
+        6 => SlotDisplay::Tag(ids_or_tag(r)?),
         7 => {
             let d = sub(r)?;
             SlotDisplay::Dyed(d, sub(r)?)
@@ -220,7 +220,7 @@ fn entry(r: &mut Reader<'_>, items: &ItemCodec) -> Result<RecipeEntry> {
     let category = read_varint(r)?;
     let requirements = if bool::decode(r)? {
         let n = count(r)?;
-        Some((0..n).map(|_| holder_set(r)).collect::<Result<_>>()?)
+        Some((0..n).map(|_| ids_or_tag(r)).collect::<Result<_>>()?)
     } else {
         None
     };
@@ -283,6 +283,6 @@ mod tests {
         assert_eq!((group(0), group(5), group(i32::MIN)), (None, Some(4), Some(i32::MAX)));
         let mut set = Vec::new();
         write_varint(&mut set, i32::MIN);
-        assert!(holder_set(&mut Reader::new(&set)).is_err());
+        assert!(ids_or_tag(&mut Reader::new(&set)).is_err());
     }
 }

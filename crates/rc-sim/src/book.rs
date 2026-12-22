@@ -3,7 +3,7 @@
 //! of items accepted by furnaces (`update_recipes`).
 
 use rc_client::Event;
-use rc_client::recipes::{HolderSet, RecipeDisplay, RecipeEntry, SlotDisplay};
+use rc_client::recipes::{IdsOrTag, RecipeDisplay, RecipeEntry, SlotDisplay};
 use serde_json::Value;
 
 use crate::recipes::{Body, CookKind};
@@ -13,7 +13,7 @@ impl Server {
     /// Display of an ingredient: the set of accepted items as is (tag or list
     /// of items), like the game, even for a single item.
     fn slot_display(&self, v: &Value) -> SlotDisplay {
-        self.holder_set(v).map_or(SlotDisplay::Empty, SlotDisplay::Tag)
+        self.ids_or_tag(v).map_or(SlotDisplay::Empty, SlotDisplay::Tag)
     }
 
     /// Optional ingredient (smithing): nothing displayed if missing.
@@ -21,14 +21,14 @@ impl Server {
         if v.is_null() { SlotDisplay::Empty } else { self.slot_display(v) }
     }
 
-    fn holder_set(&self, v: &Value) -> Option<HolderSet> {
+    fn ids_or_tag(&self, v: &Value) -> Option<IdsOrTag> {
         match v {
             Value::String(s) => match s.strip_prefix('#') {
-                Some(tag) => Some(HolderSet::Tag(tag.to_owned())),
-                None => self.life.items.id(s).map(|i| HolderSet::Ids(vec![i])),
+                Some(tag) => Some(IdsOrTag::Tag(tag.to_owned())),
+                None => self.life.items.id(s).map(|i| IdsOrTag::Ids(vec![i])),
             },
             Value::Array(a) => {
-                Some(HolderSet::Ids(a.iter().filter_map(Value::as_str).filter_map(|s| self.life.items.id(s)).collect()))
+                Some(IdsOrTag::Ids(a.iter().filter_map(Value::as_str).filter_map(|s| self.life.items.id(s)).collect()))
             }
             _ => None,
         }
@@ -85,7 +85,7 @@ impl Server {
     /// Display `sub` of recipe `index` (the number of materials of a transmutation),
     /// its book category and the sets of items to place.
     #[allow(clippy::type_complexity)]
-    fn book_display(&self, index: usize, sub: usize) -> Option<(RecipeDisplay, String, Option<Vec<HolderSet>>)> {
+    fn book_display(&self, index: usize, sub: usize) -> Option<(RecipeDisplay, String, Option<Vec<IdsOrTag>>)> {
         use crate::recipes::Craft;
         let r = &self.life.recipes.list[index];
         let v = self.life.pack.get("recipe", &r.id)?;
@@ -113,8 +113,8 @@ impl Server {
                     self.book_stack(&result.id, count, &v["result"])
                 };
                 let d = RecipeDisplay::Shapeless { ingredients, result: shown, station: table() };
-                let mut reqs: Vec<HolderSet> = self.holder_set(&v["input"]).into_iter().collect();
-                reqs.extend((0..*max).filter_map(|_| self.holder_set(&v["material"])));
+                let mut reqs: Vec<IdsOrTag> = self.ids_or_tag(&v["input"]).into_iter().collect();
+                reqs.extend((0..*max).filter_map(|_| self.ids_or_tag(&v["material"])));
                 (d, crafting(), Some(reqs))
             }
             Body::Craft(Craft::Dye { .. }) => {
@@ -130,7 +130,7 @@ impl Server {
                     result: SlotDisplay::Dyed(Box::new(dyes), Box::new(target)),
                     station: table(),
                 };
-                let reqs = [&v["target"], &v["dye"]].iter().filter_map(|x| self.holder_set(x)).collect();
+                let reqs = [&v["target"], &v["dye"]].iter().filter_map(|x| self.ids_or_tag(x)).collect();
                 (d, crafting(), Some(reqs))
             }
             Body::Craft(Craft::Imbue { result, .. }) => {
@@ -149,7 +149,7 @@ impl Server {
                     ))),
                     station: table(),
                 };
-                let (mh, sh) = (self.holder_set(&v["material"])?, self.holder_set(&v["source"])?);
+                let (mh, sh) = (self.ids_or_tag(&v["material"])?, self.ids_or_tag(&v["source"])?);
                 let mut reqs = vec![mh; 9];
                 reqs[4] = sh;
                 (d, crafting(), Some(reqs))
@@ -160,7 +160,7 @@ impl Server {
                     result: self.result_display(&v["result"]),
                     station: self.station("minecraft:stonecutter"),
                 };
-                (d, "stonecutter".to_owned(), self.holder_set(&v["ingredient"]).map(|h| vec![h]))
+                (d, "stonecutter".to_owned(), self.ids_or_tag(&v["ingredient"]).map(|h| vec![h]))
             }
             Body::Other(t) if t == "smithing_transform" || t == "smithing_trim" => {
                 let base = self.slot_display(&v["base"]);
@@ -176,7 +176,7 @@ impl Server {
                     result,
                     station: self.station("minecraft:smithing_table"),
                 };
-                let reqs = ["template", "base", "addition"].iter().filter_map(|k| self.holder_set(&v[*k])).collect();
+                let reqs = ["template", "base", "addition"].iter().filter_map(|k| self.ids_or_tag(&v[*k])).collect();
                 (d, "smithing".to_owned(), Some(reqs))
             }
             Body::Craft(crate::recipes::Craft::Shaped { w, h, .. }) => {
@@ -197,7 +197,7 @@ impl Server {
                         } else {
                             let k = &v["key"][c.to_string()];
                             ings.push(self.slot_display(k));
-                            reqs.extend(self.holder_set(k));
+                            reqs.extend(self.ids_or_tag(k));
                         }
                     }
                 }
@@ -220,7 +220,7 @@ impl Server {
                 (
                     d,
                     format!("crafting_{}", crafting_cat(cat)),
-                    Some(list.iter().filter_map(|i| self.holder_set(i)).collect()),
+                    Some(list.iter().filter_map(|i| self.ids_or_tag(i)).collect()),
                 )
             }
             Body::Cook(c) => {
@@ -241,7 +241,7 @@ impl Server {
                     time: c.time,
                     xp: c.xp,
                 };
-                (d, category, self.holder_set(&v["ingredient"]).map(|h| vec![h]))
+                (d, category, self.ids_or_tag(&v["ingredient"]).map(|h| vec![h]))
             }
             _ => return None,
         };
