@@ -74,7 +74,8 @@ impl Server {
 
     /// `tp` of entity `e` done by `move_it` in the world holding `e`: an entity of another world
     /// (found there by a world-limited selector under `execute in`) moves there and is named
-    /// there, the reply could not find it. Bringing an entity into another world is not done.
+    /// there, the reply could not find it. Bringing a mob or a vehicle into another world is not done
+    /// (`docs/specs/commands.md` § 6.2.2); a player arrives there through a change of world.
     /// The player moves in the world it stands in (its view and chunks are that world's), which
     /// the command's may not be; its name is read anywhere.
     fn teleport_where_it_stands(&mut self, e: E, move_it: impl FnOnce(&mut Server)) -> Touched {
