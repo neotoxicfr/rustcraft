@@ -30,6 +30,8 @@ mod paths_equivalence_tests;
 mod progress_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weapon_tests;
 
 use paths::{ProjectilePaths, Sabotage};
 
@@ -459,10 +461,11 @@ pub struct PlayerProj {
     /// The client reported its player bumping horizontally into an obstacle with its last
     /// accepted movement: it ends a spin attack that hits nobody.
     pub horizontal_collision: bool,
-    /// Spin attack (impulse): remaining ticks, damage, stack, targets hit.
+    /// Spin attack (impulse): remaining ticks, damage, stack and the slot it was released from.
     pub spin: i32,
     pub spin_damage: f32,
     pub spin_item: Option<Stack>,
+    pub spin_slot: usize,
     /// Last value sent of the player's data 8 (live flags).
     pub flags_sent: i8,
     /// Pearls read from the player's file, to put back into play as soon as the world is ready.
