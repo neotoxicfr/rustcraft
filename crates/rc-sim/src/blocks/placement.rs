@@ -3,7 +3,7 @@
 //! placement with flags 11 then the placement reaction (second half of doors, beds, double plants;
 //! repeaters and pistons), interactions without an item (levers, buttons, repeaters, doors…).
 
-use rc_data::{PropKey, flags};
+use rc_data::{PropKey, flags, java_math};
 
 use super::use_block::ItemOn;
 use super::{Dir, Kind, P, above, below, flag, rel};
@@ -95,11 +95,17 @@ pub(crate) fn horizontal_facing(yaw: f32) -> Dir {
     }
 }
 
-/// Directions sorted from the closest to the gaze to the farthest.
+/// Directions sorted from the closest to the gaze to the farthest. The angles go through the
+/// game's tabulated sine, not the C library's: near 45 degrees the two can break a tie the other way.
 pub(crate) fn directions_by_gaze(yaw: f32, pitch: f32) -> [Dir; 6] {
-    let pitch = pitch.to_radians();
-    let yaw = -yaw.to_radians();
-    let (ps, pc, ys, yc) = (pitch.sin(), pitch.cos(), yaw.sin(), yaw.cos());
+    const RAD: f32 = (std::f64::consts::PI / 180.0) as f32;
+    let (pitch, yaw) = (f64::from(pitch * RAD), f64::from(-yaw * RAD));
+    order_by_trig(java_math::sin(pitch), java_math::cos(pitch), java_math::sin(yaw), java_math::cos(yaw))
+}
+
+/// The ordering of [`directions_by_gaze`] from the sine and cosine of the pitch and of the
+/// (negated) yaw.
+pub(super) fn order_by_trig(ps: f32, pc: f32, ys: f32, yc: f32) -> [Dir; 6] {
     let (xp, yp, zp) = (ys > 0.0, ps < 0.0, yc > 0.0);
     let x_yaw = if xp { ys } else { -ys };
     let y_mag = if yp { -ps } else { ps };
