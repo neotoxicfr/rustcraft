@@ -473,6 +473,9 @@ pub struct Entity {
     /// Box in contact with water, recorded before the tick for the kinds whose pose depends on it
     /// (`entity_render::water_track`).
     pub in_water: bool,
+    /// Player whose item in use blocks attacks, its raise delay over: recorded before the tick
+    /// (`entity_render::blocks_this_tick`, `App::tick_camera` for the local player).
+    pub blocking: bool,
     /// Parrot: jukebox marked by events 1010 / 1011 and party in progress
     /// (`entity_render::party_track`).
     pub jukebox: Option<([i32; 3], bool)>,
@@ -930,6 +933,15 @@ impl Entity {
         }
     }
 
+    /// Largest angle (degrees) a mob keeps now between its head and its body: that of its kind,
+    /// none for a rolled-up armadillo.
+    pub fn head_limit(&self) -> f32 {
+        if self.facts.body_rule == BodyRule::Armadillo && self.meta_int(18).unwrap_or(0) != 0 {
+            return 0.0;
+        }
+        f32::from(self.facts.head_limit)
+    }
+
     /// Turns the head back until it is at most `limit` degrees away from the body.
     pub fn clamp_head_to_body(&mut self, limit: f32) {
         let delta = wrap_degrees(self.body - self.head);
@@ -1197,12 +1209,14 @@ impl Entity {
                 }
                 self.body += wrap_degrees(target - self.body) * 0.3;
                 let off = wrap_degrees(self.yaw - self.body);
-                if off.abs() > 50.0 {
-                    self.body = self.yaw - 50.0 * off.signum();
+                // A player holds its body closer behind a raised shield.
+                let limit = if self.blocking { 15.0 } else { 50.0 };
+                if off.abs() > limit {
+                    self.body = self.yaw - limit * off.signum();
                 }
             }
             Kind::Mob => {
-                let limit = f32::from(self.facts.head_limit);
+                let limit = self.head_limit();
                 match crate::entity_render::body_turn(self) {
                     BodyTurn::Frozen => {}
                     BodyTurn::FrozenWithHead(limit) => held_head = Some(limit),
@@ -1481,10 +1495,15 @@ impl Entities {
         if dead == e.alive() {
             e.meta.insert(9, Meta::Float(if dead { 0.0 } else { 1.0 }));
         }
-        e.death_time = if !dead { 0 } else { e.death_time.max(1) };
+        // Given health back without a respawn, it stays down and red: only a new player stands up.
+        if dead {
+            e.death_time = e.death_time.max(1);
+        }
         e.walked.0 = e.walked.1;
-        if e.vehicle.is_none() {
-            e.walked.1 += 0.6 * e.velocity[0].hypot(e.velocity[2]) as f32;
+        // Its own steps only: a jump of more than 10 blocks (the cape's own limit) is a teleport.
+        let step = e.velocity[0].hypot(e.velocity[2]);
+        if e.vehicle.is_none() && step <= 10.0 {
+            e.walked.1 += 0.6 * step as f32;
         }
         e.tick();
         e.head_o = e.head - wrap_degrees(e.head - head_before);
@@ -1766,6 +1785,7 @@ impl Entities {
                         display: None,
                         pose_anim: Default::default(),
                         in_water: false,
+                        blocking: false,
                         jukebox: None,
                         fx: [0; 3],
                         was_wet: None,

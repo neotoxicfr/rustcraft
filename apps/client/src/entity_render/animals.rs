@@ -780,7 +780,7 @@ pub(super) fn body_turn_at(e: &Entity, now: i64) -> BodyTurn {
         BodyRule::Still => BodyTurn::Frozen,
         // Watched: it may not move (data 16, true by default).
         BodyRule::Creaking if matches!(e.meta.get(&16), Some(Meta::Bool(false))) => BodyTurn::Frozen,
-        BodyRule::Armadillo if e.meta_int(18).unwrap_or(0) != 0 => BodyTurn::FrozenWithHead(0.0),
+        BodyRule::Armadillo if e.head_limit() == 0.0 => BodyTurn::FrozenWithHead(0.0),
         BodyRule::Camel => match camel_pose(e, now) {
             (false, false, _) => BodyTurn::Common,
             _ => BodyTurn::FrozenWithHead(f32::from(e.facts.head_limit)),

@@ -633,7 +633,8 @@ hit anything. Local yaw/pitch differences are likewise carried onto the targets.
   the difference between `wrap(yaw)` and `w` is between 95° and 265° (walking backward), target = `w − 180`,
   otherwise target = `w`. If an arm swing is in progress, target = `yaw`.
   Then `body_yaw += wrap(target − body_yaw) × 0.3`; if `|wrap(yaw − body_yaw)| > 50°`, the body is
-  brought back to 50° from the aim yaw.
+  brought back to 50° from the aim yaw (15° for a player, not a mannequin, whose item in use has
+  `blocks_attacks` and has been up for its delay: 5 ticks for the shield, the current one included).
 - Mobs: body rotation control:
   - if the mob moves (`dx² + dz² > 2.5e-7`): `body_yaw = yaw`, then the head is brought to at
     most 75° from the body; remember `head_yaw` as "stable head", counter = 0;

@@ -506,9 +506,15 @@ fn cape_sways_with_the_local_players_steps() {
     all.me.as_mut().unwrap().vehicle = Some(9);
     all.tick_me([9.0, 64.0, 0.5], 0.0, 0.0, true, false);
     assert_eq!(all.me.as_ref().unwrap().walked.1, walked);
+    // Teleported a million blocks away: not a step, the next one counts as usual.
+    all.me.as_mut().unwrap().vehicle = None;
+    all.tick_me([1.0e6, 64.0, 0.5], 0.0, 0.0, true, false);
+    assert_eq!(all.me.as_ref().unwrap().walked.1, walked);
+    all.tick_me([1.0e6 + 0.5, 64.0, 0.5], 0.0, 0.0, true, false);
+    assert!((all.me.as_ref().unwrap().walked.1 - walked - 0.3).abs() < 1e-5);
 }
 
-/// The local player walks again after its death screen, whatever its last health data said.
+/// The local player walks again once given health back, but stays down and red until it respawns.
 #[test]
 fn local_player_walks_again_after_its_death() {
     let mut all = world(&["player"]);
@@ -521,7 +527,67 @@ fn local_player_walks_again_after_its_death() {
     assert!(me.dying() && red_overlay(me) && me.walk_speed == 0.0);
     all.tick_me([2.0, 64.0, 0.5], 0.0, 0.0, true, false);
     let me = all.me.as_ref().unwrap();
+    assert!(!me.dying() && red_overlay(me) && me.walk_speed > 0.0);
+    let count = me.death_time;
+    all.tick_me([2.5, 64.0, 0.5], 0.0, 0.0, true, false);
+    assert_eq!(all.me.as_ref().unwrap().death_time, count);
+    // Respawned: a new player, upright.
+    all.respawn_me(false, [2.5, 64.0, 0.5], 0.0);
+    all.tick_me([3.0, 64.0, 0.5], 0.0, 0.0, true, false);
+    let me = all.me.as_ref().unwrap();
     assert!(!me.dying() && !red_overlay(me) && me.walk_speed > 0.0);
+}
+
+/// Yaw left between the gaze and the body of `kind` after each of `ticks` ticks spent using `stack`
+/// with the hand `hand`, standing still, the gaze turned aside by 100° on every tick.
+fn lag_in_use(data: &rc_data::VersionData, kind: &str, hand: usize, stack: &ItemStack, ticks: usize) -> Vec<f32> {
+    let mut all = world(&[kind]);
+    let e = all.map.get_mut(&1).unwrap();
+    e.equipment[hand] = Some(stack.clone());
+    e.meta.insert(8, Meta::Byte(if hand == 0 { 1 } else { 3 }));
+    let lag = |all: &mut Entities| {
+        let e = all.map.get_mut(&1).unwrap();
+        (e.yaw, e.body) = (100.0, 0.0);
+        water_track(all, data, &data.entity_dims, &|_, _, _| 0);
+        all.tick();
+        let e = &all.map[&1];
+        e.yaw - e.body
+    };
+    (0..ticks).map(|_| lag(&mut all)).collect()
+}
+
+/// A player keeps its body within 15° of its gaze while it blocks, 50° otherwise and until the
+/// item has been up for its delay. Before: 50° behind a shield too.
+#[test]
+fn body_follows_closer_behind_a_shield() {
+    let Some(data) = rc_testdata::version_data() else { return };
+    let items = &data.registry("minecraft:item").expect("item registry").entries;
+    let item = |name: &str| items.iter().position(|n| n == name).expect("item") as i32;
+    let plain = |name: &str| ItemStack { item: item(name), count: 1, added: vec![], removed: vec![] };
+    let component = crate::stack::component_type_id(&data, "minecraft:blocks_attacks").expect("component");
+    let delayed = |name: &str, seconds: f32| {
+        // Delay, then what the angle does not read.
+        let bytes = [&seconds.to_be_bytes()[..], &[0; 21]].concat();
+        ItemStack { added: vec![(component, bytes.into_boxed_slice())], ..plain(name) }
+    };
+    let shield = plain("minecraft:shield");
+    // The delay of the shield: a quarter of a second, the fifth tick is the first to block.
+    let raised = [50.0, 50.0, 50.0, 50.0, 15.0, 15.0];
+    assert_eq!(lag_in_use(&data, "player", 0, &shield, 6), raised);
+    assert_eq!(lag_in_use(&data, "player", 1, &shield, 6), raised);
+    // Any item, by its component and its own delay.
+    assert_eq!(lag_in_use(&data, "player", 0, &delayed("minecraft:stick", 0.1), 3), [50.0, 15.0, 15.0]);
+    assert_eq!(lag_in_use(&data, "player", 0, &delayed("minecraft:shield", 0.0), 1), [15.0]);
+    let disarmed = ItemStack { removed: vec![component], ..shield.clone() };
+    assert_eq!(lag_in_use(&data, "player", 0, &disarmed, 6), [50.0; 6]);
+    assert_eq!(lag_in_use(&data, "player", 0, &plain("minecraft:bow"), 6), [50.0; 6]);
+    // Not a mannequin.
+    assert_eq!(lag_in_use(&data, "mannequin", 0, &shield, 6), [50.0; 6]);
+    // Shield lowered: back to 50° at once.
+    let mut all = world(&["player"]);
+    all.map.get_mut(&1).unwrap().blocking = true;
+    water_track(&mut all, &data, &data.entity_dims, &|_, _, _| 0);
+    assert!(!all.map[&1].blocking);
 }
 
 /// Seat of the local player: its body at the end of the tick is the one the seat gives.

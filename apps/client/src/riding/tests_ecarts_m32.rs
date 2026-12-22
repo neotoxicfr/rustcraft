@@ -78,6 +78,19 @@ fn boat_holds_a_mob_whole() {
     assert_eq!(turn(1, false), (40.0, 10.0, 100.0));
 }
 
+/// An armadillo in a boat looks aside by 32°, rolled up not at all.
+#[test]
+fn rolled_armadillo_in_a_boat_looks_ahead() {
+    for (state, head) in [(0, 72.0), (1, 40.0), (2, 40.0)] {
+        let mut all = world(&["armadillo"]);
+        let e = all.map.get_mut(&1).unwrap();
+        e.meta.insert(18, rc_proto_v777::entity::Meta::Int(state));
+        e.head = 100.0;
+        turn_rider(e, 40.0, true);
+        assert_eq!(e.head, head, "state {state}");
+    }
+}
+
 /// Ravager's roar: 4 over the distance away from it and 0.2 upwards, for what touches its box
 /// widened by 4; nothing further.
 #[test]

@@ -131,7 +131,8 @@ pub fn party_track(ents: &mut crate::entities::Entities, is_jukebox: &dyn Fn([i3
 /// Water contact of the kinds whose pose depends on it (fish, squids, axolotl, frog, turtle,
 /// equines, guardians, panda) or whose client particles do (dolphin wake, nautilus bubbles), noted
 /// before their tick like the game; nothing is computed for the others. Guardians: also whether the block under them is
-/// solid (full top face), extra 9, for their flop out of the water.
+/// solid (full top face), extra 9, for their flop out of the water. Players: whether they block, in
+/// the same walk.
 pub fn water_track(
     ents: &mut crate::entities::Entities,
     data: &rc_data::VersionData,
@@ -141,6 +142,10 @@ pub fn water_track(
     let mask = water_fluids(data);
     let boats = floating_boats(ents, data, dims, state, mask);
     for e in ents.map.values_mut() {
+        if e.facts.player {
+            e.blocking = blocks_this_tick(e, data);
+            continue;
+        }
         let guardian = matches!(e.kind.as_str(), "guardian" | "elder_guardian");
         let swimmer_particles = matches!(e.kind.as_str(), "dolphin" | "nautilus" | "zombie_nautilus");
         if guardian || swimmer_particles || animals::water_posed(&e.kind) {
@@ -342,6 +347,27 @@ impl PoseAnim {
 pub(crate) fn item_in_use(e: &Entity) -> Option<(usize, i32)> {
     let flags = e.meta_byte(8);
     (flags & 1 != 0).then_some((usize::from(flags & 2 != 0), e.pose_anim.use_ticks))
+}
+
+/// Ticks a stack must be held up before it blocks attacks, `None` when it never does. The shield
+/// is the only item of the game that blocks by default, after a quarter of a second.
+pub(crate) fn block_delay(data: &rc_data::VersionData, stack: &rc_proto_v777::item::ItemStack) -> Option<i32> {
+    let component = crate::stack::component_type_id(data, "minecraft:blocks_attacks")?;
+    if let Some(bytes) = stack.component(component) {
+        // Its first field: the delay in seconds.
+        let seconds = f32::from_be_bytes(*bytes.first_chunk()?);
+        return Some((seconds * 20.0 + 0.5).floor() as i32);
+    }
+    let info = usize::try_from(stack.item).ok().and_then(|i| data.items.get(i))?;
+    (info.blocks_attacks && !stack.removed.contains(&component)).then_some(5)
+}
+
+/// Whether the player `e`, not ticked yet, blocks attacks during this tick: the item it uses can,
+/// and has been held up for its delay, this tick included.
+fn blocks_this_tick(e: &Entity, data: &rc_data::VersionData) -> bool {
+    let Some((hand, _)) = item_in_use(e) else { return false };
+    let held_up = if e.pose_anim.using { e.pose_anim.use_ticks + 1 } else { 1 };
+    e.equipment[hand].as_ref().and_then(|s| block_delay(data, s)).is_some_and(|delay| held_up >= delay)
 }
 
 /// World context read at render for the poses: bed (step x, step z, yaw in degrees of the

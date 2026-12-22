@@ -73,6 +73,8 @@ impl App {
                 self.quick_log.log(login.spawn.game_mode, || {
                     lang.map_or_else(|| "Minecraft Server".into(), |l| widgets::tr(l, "selectServer.defaultName", &[]))
                 });
+                // New player: the health of the one left (dead, sent on to another server) is not its own.
+                self.hud.respawn(false);
                 self.hud.hardcore = login.hardcore;
                 self.online_mode = login.online_mode;
                 self.debug.joined(login.simulation_distance, login.reduced_debug_info);

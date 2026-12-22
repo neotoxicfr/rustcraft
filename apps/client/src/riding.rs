@@ -106,7 +106,7 @@ fn turn_rider(p: &mut Entity, body: f32, in_boat: bool) {
     p.body = body;
     if in_boat && p.class == Kind::Mob {
         p.yaw = body;
-        p.clamp_head_to_body(f32::from(p.facts.head_limit));
+        p.clamp_head_to_body(p.head_limit());
     }
 }
 
