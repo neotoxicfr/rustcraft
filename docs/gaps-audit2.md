@@ -6,7 +6,7 @@ After merging duplicates (within each group, then across the six groups): **83 m
 
 Severity: P1 = visible or changes the game; P2 = noticeable but rare, or visible cosmetic; P3 = minor detail (most P3s are not verified in game). Effort: S, M, L.
 
-Agents' work list: `missions.json` in the audit folder (same content, plus the `depend_de` field). The missions are sorted P1 first; a mission only starts after those in its "After" column. Two missions that touch the same file are either merged or put in sequence by this column.
+Agents' work list: `missions.json` in the audit folder (same content, plus the `depend_de` field). The missions are sorted P1 first; a mission only starts after those in its "After" column. The "Origin" column lists the ids merged into the mission: an id without a section of its own is found there. Two missions that touch the same file are either merged or put in sequence by this column.
 
 ## Points to settle and to do at merge
 
@@ -338,8 +338,8 @@ Files: `crates/rc-sim/src/containers.rs`, `crates/rc-sim/src/blocks/entities.rs`
 - **P1** (L29) Specific dispenser behaviours absent. Fix: Module dispense_behaviors.rs routed by item id from dispense_from, fallback = default throw.
 - **P1** (L66) Composter ignored by hoppers and stuck at level 7. Fix: Special container in hopper_items.rs (input from the top, output from the bottom); tick of 20 scheduled at placement in level.rs:804.
 - **P1** (L69) Block entity of copper chests and statues destroyed on state change. Fix: In set_block_limit (blocks/level.rs:288), do not remove the block entity between two blocks of the same copper family; test: a full chest that oxidises keeps its items.
-- **P1** (L67+L68) Pressure plates and wire: counting limited to the player, TNT and falling blocks (counting part). Fix: Extend count_entities_in (entities.rs:798) to mobs, items, orbs, projectiles and vehicles according to sensitivity. The call from entity movement belongs to G6-F05, and the arrows to G6-F09.
-- **P1** (L66) Honey block: sliding effects of living entities (server part). Fix: Emit the sliding effects for living entities (entities.rs:538). The fall damage reduction belongs to G6-F05.
+- **P1** (L67+L68) Pressure plates and wire: counting limited to the player, TNT and falling blocks (counting part). Fix: Extend count_entities_in (entities.rs:798) to mobs, items, orbs, projectiles and vehicles according to sensitivity. The call from entity movement belongs to G5-F02, and the arrows to G6-F09.
+- **P1** (L66) Honey block: sliding effects of living entities (server part). Fix: Emit the sliding effects for living entities (entities.rs:538). The fall damage reduction belongs to G5-F02.
 - **P1** (L66) Jukebox: container size (routing). Fix: Adapt entities.rs:838 to the disc storage provided by G6-F01.
 - **P2** (L57) Dispenser: does not place Shulker boxes. Fix: *shulker_box branch: placement oriented according to the face (down if face up), components copied into the block entity, otherwise ejection.
 - **P2** (L56) Ender chest menu never closed (distance, broken block). Fix: containers.rs:207-210: keep m.block = Some(pos) with m.ender; menu_valid (301-306) checks the ender_chest block and range.
@@ -389,7 +389,7 @@ Files: `crates/rc-sim/src/vitals.rs`, `crates/rc-sim/src/mobs/tick.rs`, `crates/
 - **P1** (L67) Fall onto a stalagmite: doubled damage absent or wrong. Fix: Common per-block fall rule in vitals.rs:1132 and body.rs:385: stalagmite only in the right state, powder snow without damage.
 - **P1** (L67) Magma block without damage when walked on. Fix: hot_floor damage in vitals.rs:916 and body.rs, except when sneaking or fire-immune; also call the lighting of redstone ore on step (function of G6-F08).
 - **P1** (L68) Berry bush without damage for whoever passes through it. Fix: Damage conditioned on movement, for the player (vitals.rs:971) and for mobs.
-- **P1** (L67+L68) Pressure plates and wire: contact called by the player only (movement part). Fix: Call the plate and wire contact from the movement of all entities (counting belongs to G6-F04). Also call the turtle egg trampling (function of G6-F08).
+- **P1** (L67+L68) Pressure plates and wire: contact called by the player only (movement part). Fix: Call the plate and wire contact from the movement of all entities (counting belongs to G5-F01). Also call the turtle egg trampling (function of G6-F08).
 - **P2** (L54) Sound entity.generic.extinguish_fire absent when an entity is extinguished. Fix: Play the sound when the fire goes from >0 to 0 (tick.rs, body.rs, vitals.rs).
 - **P2** (L55) Fall: fall_damage_multiplier, block sound and dust absent. Fix: vitals.rs:1127-1155 and body.rs:398-411: attribute multiplier; block sound (×0.5 volume, ×0.75 pitch); block particles 150 × min(0.2 + p/15; 2.5), velocity 0.15.
 - **P2** (L58) Player protections applied to bypasses_invulnerability damage. Fix: protection() (vitals.rs:367-387) returns 0 for this tag; mob side: G5-F04.

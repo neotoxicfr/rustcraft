@@ -5639,8 +5639,8 @@ To measure on the quiet machine: the six scenes of the mission, `bench_load_ever
 at 0 for the A/B.
 ## C5-M40: client network thread dispatch, lazy packet log, small client copies, block list snapshot (03/11, loaded machine)
 
-Micro-benches (ignored tests, 3 trials, loaded machine): `cargo test --release -p rc-client
-packet_dispatch_bench network_thread_handle_bench memory_send_bench hidden_rows_bench -- --ignored
+Micro-benches (ignored tests, 3 trials, loaded machine): `cargo test --release -p rc-client --
+packet_dispatch_bench network_thread_handle_bench memory_send_bench hidden_rows_bench --ignored
 --nocapture`, `cargo test --release -p rc-sim entity_lookup_bench -- --ignored --nocapture`.
 Scenes to measure on the quiet machine: `lan-1` (network thread of the guest), `plains12`, `pause`;
 the social screen during an online connection (frame p99 while the block list is re-read).
@@ -9033,7 +9033,7 @@ forest (relight ms/s, tick p99), 2 alternating passes against `main`; then `LIGH
 
 ## C7-M08: the last SipHash of the client, one item atlas key, map preview version, clippy guard (07/11, loaded machine)
 
-Micro-benches `cargo test --release -p rc-app bench_cache_key bench_map_preview_stamp -- --ignored
+Micro-benches `cargo test --release -p rc-app -- bench_cache_key bench_map_preview_stamp --ignored
 --nocapture --test-threads 1`, trial profile, machine loaded by other agents compiling, 3 runs
 (figures below: range of the 3). Main thread work of a few keys per frame: one core only, nothing
 to spread over threads or the GPU.
@@ -11484,19 +11484,17 @@ in one run):
 
 ```
 python tools/bench/scenes.py run --exe <main exe> --exe <branch exe> --scenes tnt-heap,plains32,crowd-1000,flight-clouds128,title,flight,plains32-rotation,flight-rotation-32 --passes 2 --label d-m05
-python tools/bench/scenes.py run --exe <branch exe> --scenes flight,flight-clouds128 --passes 2 --matrix RUSTCRAFT_OPT_CLOUD_POOL=0 --label d-m05-clouds
-python tools/bench/scenes.py run --exe <branch exe> --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1|RUSTCRAFT_LIST_THREADS=2" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1|RUSTCRAFT_LIST_THREADS=4" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LISTS=1|RUSTCRAFT_LIST_THREADS=16" --exe "<branch exe>|RUSTCRAFT_OPT_PARALLEL_LIST_KINDS=1" --scenes plains32-rotation,flight-rotation-32,flight,ocean-walk,plains32 --passes 2 --label d-m05-lists
-python tools/bench/scenes.py run --exe <branch exe> --scenes tnt-heap,crowd-1000 --passes 2 --matrix RUSTCRAFT_OPT_STILL_TNT_CACHE=1 --label d-m05-tnt
 python tools/bench/scenes.py run --exe <branch exe> --scenes crowd-1000,tnt-heap,title --passes 2 --matrix RUSTCRAFT_OPT_ANGLE_WRAP_STERBENZ=0 --label d-m05-angles
 python tools/bench/scenes.py run --exe <branch exe> --scenes cave,redstone,tnt,plains32 --passes 2 --matrix RUSTCRAFT_OPT_MESH_BASE_SECOND_ADMISSION=1 --label d-m05-bases
 python tools/bench/scenes.py run --exe <branch exe> --scenes crowd-1000,tnt,dropped-items,generation,plains32,flight --passes 3 --matrix RUSTCRAFT_OPT_MI_PURGE_LONG=1 --label d-m05-purge
 ```
 
-Expected decisions: clouds stay on if their p99 and CPU ms are not worse than at 0 on `flight`
-and `flight-clouds128` (otherwise back off, with the figure here); the parallel lists turn on, at
-the thread count that wins, only if they are not worse than off on the rotations and `flight`;
-the list kinds and the still TNT cache are removed unless they win; second admission and the long
-purge turn on only if private memory or p99 gain without a loss on the other.
+The runs that compared the cloud pool, the parallel lists and kinds, and the still TNT cache are no
+longer listed: the quiet bench of 09/11/2026 settled them and their switches are gone (figures at
+each lead above).
+
+Expected decisions: second admission and the long purge turn on only if private memory or p99 gain
+without a loss on the other.
 ## C2-M12: incremental light checked by the uniqueness of the fixed point, `LIGHTINC` on by default (09/11, loaded machine)
 
 `crates/rc-light/src/fast/checked_inc.rs` (new), `fast.rs`, `fast/inc.rs`, `fast/par.rs`, `lib.rs`,
@@ -12865,7 +12863,7 @@ built and from 11 to 24 kept, the stack hiding its whole tooltip aside: 41 built
   compare with. The game gives the creative flag only in the creative inventory and its search
   trees (checked in the decompiled client): unchanged here.
 
-Proofs (`cargo test --release -p rc-app component_id tooltips:: creative_screen`):
+Proofs (`cargo test --release -p rc-app -- component_id tooltips:: creative_screen`):
 `component_ids_of_the_game_registry_match_the_former_walk` and `…_of_odd_registries_…` (every entry
 with, without and with a doubled namespace, absent names, `foo:bar`; registries with a bare entry,
 both forms of one path in either order, a foreign namespace, a duplicate; the eight combinations of
@@ -14583,7 +14581,7 @@ Micro-benches, trial profile, loaded machine (other agents compiling), best of s
   without walking the 2,000 stacks (50 µs per keystroke today); the index could be built in the
   background when the screen opens instead of at the first keystroke (2 to 3 ms once).
 
-Proofs (`cargo test --release -p rc-app creative hotbars item_ids`, test world and game data):
+Proofs (`cargo test --release -p rc-app -- creative hotbars item_ids`, test world and game data):
 `item_ids::indexed_item_ids_match_the_walk` (every item of the game by full name and by path,
 absent names, a list with bare entries, repeats and a doubled namespace);
 `lists_are_the_same_with_and_without_the_hash_table` (the game's tabs with received paintings,
