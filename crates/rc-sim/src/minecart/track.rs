@@ -238,6 +238,7 @@ impl Server {
         c.track.tick += 1;
         if c.track.sync_velocity {
             c.track.sync_velocity = false;
+            // Like the game, a velocity sent this way is not remembered as the last one sent.
             let _ = self.send(Event::Entity(EntityEvent::Motion { id: c.id, velocity: lp_quantize(c.vel) }));
         }
     }

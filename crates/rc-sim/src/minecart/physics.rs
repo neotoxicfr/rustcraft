@@ -153,6 +153,7 @@ impl Server {
     }
 
     /// One minecart tick (then that of the kind); a boat has its own (`crate::boat::physics`).
+    /// Like the game's, it leaves the fire counter alone: only what puts a fire out resets it.
     pub(crate) fn cart_tick(&mut self, c: &mut Cart) {
         if c.kind.is_boat() {
             self.boat_tick(c);
