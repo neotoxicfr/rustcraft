@@ -565,6 +565,59 @@ fn starts_parallel_share_one_arc() {
     assert_eq!((h, n), (EXPECTED_STARTS[0].1, EXPECTED_STARTS[0].2));
 }
 
+/// A shipwreck saved while another thread adjusts its height: the compound holds the piece as it
+/// was before or after, never the old height next to the flag saying it is the final one (read
+/// back after a restart, the rest of the wreck would be placed at that height).
+#[test]
+fn a_shipwreck_saved_during_its_height_adjustment_is_never_half_written() {
+    use crate::structure::Piece;
+    use crate::structure_coded::CodedPiece;
+    use crate::structure_templ::{TKind, TemplPiece};
+    use rc_proto::nbt::Nbt;
+    use std::sync::{Barrier, Mutex};
+    const DRAWN: [i32; 3] = [16, 90, -32];
+    const PLACED_Y: i32 = 41;
+    let tp = Arc::new(TemplPiece {
+        location: "minecraft:shipwreck/with_mast".into(),
+        pos: Mutex::new(DRAWN),
+        mirror: crate::template::Mirror::None,
+        rot: crate::template::Rot::None,
+        pivot: [4, 0, 15],
+        procs: Arc::default(),
+        kind: TKind::Shipwreck { beached: true, adjusted: Mutex::new(false) },
+    });
+    let bbox = crate::template::BBox::new(DRAWN, [24, 98, -5]);
+    let piece = Piece::Coded { id: "shipwreck", bbox, data: Arc::new(CodedPiece::Template(tp.clone())) };
+    let TKind::Shipwreck { adjusted, .. } = &tp.kind else { unreachable!() };
+    let start = Barrier::new(2);
+    // Every round holds whatever the order of the two threads: more rounds only cross them in
+    // more ways.
+    for round in 0..2_000 {
+        *adjusted.lock().unwrap() = false;
+        *tp.pos.lock().unwrap() = DRAWN;
+        let saved = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // The steps of the placement: the flag is held from the measure to the end.
+                let mut flag = adjusted.lock().unwrap();
+                start.wait();
+                std::thread::yield_now();
+                tp.pos.lock().unwrap()[1] = PLACED_Y;
+                *flag = true;
+            });
+            start.wait();
+            crate::structure_nbt::piece_nbt(&piece)
+        });
+        let int =
+            |k: &str| saved.get(k).and_then(Nbt::as_i64).unwrap_or_else(|| panic!("field {k} missing: {saved:?}"));
+        let Some(Nbt::IntArray(bb)) = saved.get("BB") else { panic!("BB missing: {saved:?}") };
+        let written = (int("height_adjusted"), int("TPY"), bb[1]);
+        assert!(
+            [(0, i64::from(DRAWN[1]), DRAWN[1]), (1, i64::from(PLACED_Y), PLACED_Y)].contains(&written),
+            "round {round}: flag, height and box of two instants: {written:?}"
+        );
+    }
+}
+
 /// Stable form of the references of a chunk.
 pub(crate) fn refs_stable(r: &super::References) -> String {
     r.iter().map(|(s, l)| format!("{s}:{}", l.iter().map(|v| stable(v)).collect::<Vec<_>>().join("|"))).collect()

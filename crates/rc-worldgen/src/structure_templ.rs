@@ -2,7 +2,7 @@
 //! ocean ruins. Start (choice of template, settings, height) and placement (template,
 //! data markers, junction blocks, type-specific processing).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rc_proto::nbt::Nbt;
 
@@ -133,6 +133,19 @@ pub struct TemplPiece {
 impl TemplPiece {
     fn settings(&self) -> Settings {
         Settings { mirror: self.mirror, rot: self.rot, pivot: self.pivot }
+    }
+
+    /// Position and "height adjusted" flag (shipwrecks only) of one same instant. The flag is
+    /// locked first and held while the position is read, like the placement and the reading back
+    /// of a save do: a save written while another thread adjusts the height never pairs the old
+    /// height with the flag that says it is final.
+    pub(crate) fn position_and_adjusted(&self) -> ([i32; 3], bool) {
+        let adjusted = match &self.kind {
+            TKind::Shipwreck { adjusted, .. } => Some(adjusted.lock().unwrap_or_else(PoisonError::into_inner)),
+            _ => None,
+        };
+        let pos = *self.pos.lock().unwrap_or_else(PoisonError::into_inner);
+        (pos, adjusted.is_some_and(|a| *a))
     }
 }
 

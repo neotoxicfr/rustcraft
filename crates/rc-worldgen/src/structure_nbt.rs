@@ -182,9 +182,9 @@ fn fortress_fields(fp: &FPiece, extra: &mut Fields) {
 
 /// Own fields of a template piece: template and position, then what the game reads back for
 /// its type (it rejects a ruin without its biome type and a portal without its placement or
-/// properties). Returns the piece type identifier.
-fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
-    let pos = tp.pos.lock().map(|p| *p).unwrap_or_default();
+/// properties). `pos` and `height_adjusted`: what the caller read of the piece, at one same
+/// instant. Returns the piece type identifier.
+fn template_fields(tp: &TemplPiece, pos: [i32; 3], height_adjusted: bool, extra: &mut Fields) -> &'static str {
     let (id, name) = match &tp.kind {
         TKind::Portal { .. } => ("rupo", tp.location.as_str()),
         TKind::Shipwreck { .. } => ("shipwreck", tp.location.as_str()),
@@ -214,10 +214,10 @@ fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
             ];
             extra.push(("Properties".into(), Nbt::Compound(properties)));
         }
-        TKind::Shipwreck { beached, adjusted } => {
+        TKind::Shipwreck { beached, .. } => {
             extra.push(flag("isBeached", *beached));
             extra.push(text("Rot", rotation));
-            extra.push(flag("height_adjusted", live(adjusted)));
+            extra.push(flag("height_adjusted", height_adjusted));
         }
         TKind::OceanRuin { large, warm, integrity } => {
             extra.push(text("Rot", rotation));
@@ -241,7 +241,7 @@ fn template_fields(tp: &TemplPiece, extra: &mut Fields) -> &'static str {
 }
 
 /// Compound of a piece: type identifier, box, orientation, depth and own fields.
-fn piece_nbt(p: &Piece) -> Nbt {
+pub(crate) fn piece_nbt(p: &Piece) -> Nbt {
     let mut bb = p.bbox();
     let mut f: Fields = Vec::new();
     let mut extra: Fields = Vec::new();
@@ -348,13 +348,13 @@ fn piece_nbt(p: &Piece) -> Nbt {
                 // The game computes a template piece's box again from its position when it places
                 // it: a shipwreck whose height was adjusted saves its box at that height. The box
                 // spans the position's Y up (rotations and mirrors stay horizontal).
-                let y = tp.pos.lock().map_or(bb.min[1], |p| p[1]);
-                let dy = y - bb.min[1];
+                let (pos, height_adjusted) = tp.position_and_adjusted();
+                let dy = pos[1] - bb.min[1];
                 bb = crate::template::BBox::new(
                     [bb.min[0], bb.min[1] + dy, bb.min[2]],
                     [bb.max[0], bb.max[1] + dy, bb.max[2]],
                 );
-                (template_fields(tp, &mut extra).into(), -1, 0)
+                (template_fields(tp, pos, height_adjusted, &mut extra).into(), -1, 0)
             }
         },
     };
