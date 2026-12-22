@@ -6,8 +6,10 @@
 use rc_client::Event;
 use rc_proto_v777::play::SoundRef;
 
+use super::super::jrand::JRand;
 use super::super::mob::Mob;
 use super::super::species::Kind;
+use super::{BODY, SADDLE};
 use crate::blocks::probe::Probe;
 use crate::other_dimension_send_tests::new_world;
 use crate::server::Server;
@@ -41,6 +43,22 @@ fn with_mob<T>(s: &mut Server, id: i32, f: impl FnOnce(&mut Server, &mut Mob) ->
     let r = f(s, &mut m);
     s.mobs.list.put(i, m);
     r
+}
+
+// ---------- Save ----------
+
+/// Every drop chance of a mount comes back from its save. Before: as soon as the saddle or the
+/// armor was sure to drop, the other chances were lost (`body:0f` dropped at 8.5 % again).
+#[test]
+fn drop_chances_of_a_mount_survive_the_save() {
+    let horse = || Mob::new(Kind::Horse, 1, 0, [0.0; 3], 0.0, JRand::new(1));
+    let mut m = horse();
+    m.drop_chance[SADDLE] = 2.0;
+    m.drop_chance[BODY] = 0.0;
+    m.drop_chance[0] = 0.5;
+    let mut back = horse();
+    back.load(&m.save());
+    assert_eq!(back.drop_chance, m.drop_chance);
 }
 
 // ---------- Step sounds ----------

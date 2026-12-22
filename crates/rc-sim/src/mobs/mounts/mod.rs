@@ -583,15 +583,6 @@ pub fn save(m: &Mob, e: &mut Nbt) {
             nbtio::remove(e, "Items");
         }
     }
-    let mut chances: Vec<(String, Nbt)> = Vec::new();
-    for (slot, name) in [(BODY, "body"), (SADDLE, "saddle")] {
-        if m.drop_chance[slot] > 1.0 {
-            chances.push((name.into(), Nbt::Float(2.0)));
-        }
-    }
-    if !chances.is_empty() {
-        set(e, "drop_chances", Nbt::Compound(chances));
-    }
 }
 
 // ---------- Sounds ----------
