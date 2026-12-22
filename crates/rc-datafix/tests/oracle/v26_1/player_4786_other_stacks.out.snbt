@@ -1,0 +1,16 @@
+{
+    equipment: {
+        head: {
+            components: {"minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}]},
+            id: "minecraft:red_bed"
+        }
+    },
+    attributes: [1L, 2L],
+    DataVersion: 4786,
+    Inventory: [
+        {count: 1, id: "minecraft:red_bed"},
+        {id: "minecraft:red_bed"},
+        {components: {"minecraft:block_entity_data": 5}, id: "minecraft:red_bed"},
+        {components: {"minecraft:lore": ["a", 5]}, id: "minecraft:red_bed"}
+    ]
+}

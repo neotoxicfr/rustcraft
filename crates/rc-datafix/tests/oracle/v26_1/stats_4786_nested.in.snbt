@@ -9,7 +9,7 @@
         "minecraft:dropped": {woodland_explorer_map: 3, "a:b": 5},
         "minecraft:killed": {zombie: 2},
         "minecraft:killed_by": {zombie: 2},
-        "minecraft:custom": {jump: 5000000000},
+        "minecraft:custom": {jump: 5000000000L},
         "a:other": {stone: 1}
     }
 }
