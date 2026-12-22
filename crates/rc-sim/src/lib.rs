@@ -125,6 +125,8 @@ mod tests_g5f02c; // G5-F02c: fall (wind charge, per-block rules, multiplier, so
 mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
 #[cfg(test)]
 mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
+#[cfg(test)]
+mod tests_ecarts_m15; // vex, shulker, silent mobs, warden, fangs, structure starts on disk
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
 mod tests_g5f05; // G5-F05: orbs, ground items, displays, interaction, marker
