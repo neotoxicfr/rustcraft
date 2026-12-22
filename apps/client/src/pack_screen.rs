@@ -5,7 +5,7 @@
 
 use hashbrown::HashMap;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use rc_assets::packs::Compat;
 use rc_text::{Component, StyledChar};
@@ -15,7 +15,7 @@ use winit::keyboard::{KeyCode, ModifiersState};
 use crate::App;
 use crate::gui::Gui;
 use crate::options::{Options, Val};
-use crate::pack_stack::{self, PackEntry};
+use crate::pack_stack::{self, FolderWatch, PackEntry};
 use crate::server_list::Column;
 use crate::widgets::{self, Event, Kind, Panel, TextField, Widget, chars, tr};
 
@@ -93,30 +93,11 @@ pub(crate) struct PackScreen {
     icons: HashMap<String, Option<usize>>,
     uploads: Vec<(usize, Vec<u8>)>,
     confirm: Option<Confirm>,
-    /// Folder watching: state reread at most once per second.
-    watch: (Instant, Vec<(String, u64, Option<SystemTime>)>),
-    reload_in: Option<Instant>,
+    watch: FolderWatch,
     inworld: bool,
     search_text: String,
     /// The last input was an accepted dropped file: the files of one drop arrive one event each.
     dropping: bool,
-}
-
-fn snapshot() -> Vec<(String, u64, Option<SystemTime>)> {
-    let Ok(rd) = std::fs::read_dir(pack_stack::pack_dir()) else { return Vec::new() };
-    let mut v: Vec<_> = rd
-        .flatten()
-        .map(|e| {
-            let m = e.metadata().ok();
-            (
-                e.file_name().to_string_lossy().into_owned(),
-                m.as_ref().map_or(0, |m| m.len()),
-                m.and_then(|m| m.modified().ok()),
-            )
-        })
-        .collect();
-    v.sort();
-    v
 }
 
 /// Texts of an entry of width `max`: name cut with "...", description on two lines.
@@ -280,7 +261,7 @@ fn keyboard(
 }
 
 impl PackScreen {
-    fn new(stack: &pack_stack::PackStack, inworld: bool) -> PackScreen {
+    fn new(stack: &pack_stack::PackStack, watch: FolderWatch, inworld: bool) -> PackScreen {
         let mut s = PackScreen {
             available: Vec::new(),
             selected: Vec::new(),
@@ -293,8 +274,7 @@ impl PackScreen {
             icons: HashMap::new(),
             uploads: Vec::new(),
             confirm: None,
-            watch: (Instant::now(), snapshot()),
-            reload_in: None,
+            watch,
             inworld,
             search_text: String::new(),
             dropping: false,
@@ -789,9 +769,10 @@ impl App {
 
     /// "Resource Packs…" of the options.
     pub(crate) fn open_pack_screen(&mut self) {
+        let watch = FolderWatch::new(pack_stack::pack_dir(), Instant::now());
         self.packs.stack.rescan();
         self.menus.high_contrast_pack = self.packs.stack.get(crate::pack_stack::HIGH_CONTRAST).is_some();
-        self.packs.screen = Some(Box::new(PackScreen::new(&self.packs.stack, self.front.in_world)));
+        self.packs.screen = Some(Box::new(PackScreen::new(&self.packs.stack, watch, self.front.in_world)));
     }
 
     /// "Done": choices saved, reload if the list changed (§ 4).
@@ -815,23 +796,11 @@ impl App {
     /// Packs screen frame: folder watching.
     pub(crate) fn pack_screen_tick(&mut self) {
         let Some(s) = &mut self.packs.screen else { return };
-        if s.watch.0.elapsed().as_secs_f32() >= 1.0 {
-            s.watch.0 = Instant::now();
-            let snap = snapshot();
-            if snap != s.watch.1 {
-                s.watch.1 = snap;
-                s.reload_in = Some(Instant::now());
-            }
-        }
-        // Reread one second after the last change.
-        if s.reload_in.is_some_and(|t| t.elapsed().as_secs_f32() >= 1.0) {
-            s.reload_in = None;
+        if s.watch.due(Instant::now()) {
             let keep = s.selected.clone();
             self.packs.stack.rescan();
-            if let Some(s) = &mut self.packs.screen {
-                s.fill(&self.packs.stack, keep);
-                s.icons.clear();
-            }
+            s.fill(&self.packs.stack, keep);
+            s.icons.clear();
         }
     }
 
@@ -912,7 +881,7 @@ impl App {
                         Some(Confirm::Drop(files, _)) if b == YES => {
                             let (copied, next) = drop_packs(gui, &files);
                             if copied {
-                                s.reload_in = Some(Instant::now());
+                                s.watch.changed_here(Instant::now());
                             }
                             s.confirm = next;
                         }

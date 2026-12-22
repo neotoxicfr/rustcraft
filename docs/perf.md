@@ -17427,6 +17427,20 @@ task), to be confirmed on the quiet bench of the release with the other figures.
   vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
   12). To be measured on the quiet bench.
 
+## FL-M6: what the pack screens read again
+
+To be measured on the quiet bench; nothing below has been timed yet.
+
+- `RUSTCRAFT_OPT_PACK_FOLDER_WATCH` (`=0` restores the old path): the data pack screen of the world
+  creation opened every archive of its folder again each second, on the frame thread. It now
+  compares the names, sizes and dates of the folder four times a second, like the resource pack
+  screen, and reads the packs one second after the last change. To measure: that screen open for
+  10 s, with no pack then with 30 archives, `slowest frame`. No gain expected without a data pack.
+- `RUSTCRAFT_OPT_PACK_INDEX_KEPT` (`=0` restores the old path): the built-in packs are looked for in the
+  launcher's asset index (583 KB of JSON) once per launch instead of at each reading of the pack
+  list (resource pack screen opened, folder changed). To measure: `slowest frame` when that screen
+  opens for the first time. The reading at startup stays; its cost is in the "options" boot mark.
+
 ## FL-M5: what the screens outside a world no longer wait for
 
 To be measured on the quiet bench; nothing below has been timed yet.
