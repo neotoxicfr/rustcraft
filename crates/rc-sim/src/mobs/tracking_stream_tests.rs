@@ -278,9 +278,12 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// e7dbac0b…8366, 326,697; with the common budget put back 81a6606d…3c7a, 325,232 comes back
 /// (measured). Then ECART-M01: a mob with its feet in the course's powder snow is slowed and
 /// forgets its fall, like the game's: the value below; with that slowing alone taken out
-/// e7dbac0b…8366, 326,697 comes back (measured). Every path of this module gives it alike.
+/// e7dbac0b…8366, 326,697 comes back (measured). Then ECART-M14: a mob whose arm is still in the
+/// first half of a swing starts no other, like the game's: three swings fewer (two zombies, an
+/// enderman); with those three shown again 7824fe4a…df68, 340,397 comes back (measured). Every path
+/// of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("7824fe4a1d7a10dc8f2360c54fbd7393c8fa7a8336f0039042a54a709e99df68", 340_397);
+    ("10441c0d47a47cd09cc01723c1428b0f2e77383659043adbe0623d8314d33d90", 340_394);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

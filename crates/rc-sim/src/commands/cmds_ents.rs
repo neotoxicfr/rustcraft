@@ -98,10 +98,14 @@ impl Server {
                     if !self.ent_is_living(*e) {
                         continue;
                     }
-                    // A player's arm swings by its own rule (refused while a swing keeps it busy); the
-                    // command counts it either way.
-                    if self.on_player(*e, |sv| sv.swing_arm(hand, [kind, duration], true)).is_none() {
-                        let id = self.ent_id(*e);
+                    // Refused while a swing keeps the arm busy (a player, a mob); the command
+                    // counts it either way.
+                    let id = self.ent_id(*e);
+                    if let Some(i) = self.mob_index(id) {
+                        let mut m = self.mobs.list.take(i).expect("mob");
+                        self.mob_swing_arm(&mut m, hand, [kind, duration]);
+                        self.mobs.list.put(i, m);
+                    } else if self.on_player(*e, |sv| sv.swing_arm(hand, [kind, duration], true)).is_none() {
                         let _ = self.send(Event::Entity(EntityEvent::Swing { id, hand, kind, duration }));
                     }
                     t.track(self.touched(*e), 1);

@@ -222,8 +222,7 @@ impl Server {
     }
 
     pub(crate) fn mob_swing(&self, m: &mut Mob) {
-        m.swing_time = 6;
-        let _ = self.send(Event::Entity(EntityEvent::Swing { id: m.id, hand: 0, kind: 1, duration: 6 }));
+        self.mob_swing_arm(m, 0, [1, 6]);
     }
 
     pub(crate) fn particles(&self, name: &str, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32) {

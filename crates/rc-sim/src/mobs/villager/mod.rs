@@ -1380,16 +1380,22 @@ impl Server {
             m.yaw = yaw;
             m.pitch = 0.0;
         }
+        // Back to its full size where it stands: getting up looks for no other place.
+        m.body_fx.dims = Some(m.dims_wh());
         m.needs_sync = true;
         b.mem.last_woken = Some(self.time);
     }
 
     /// `stop_sleeping` for a villager whose brain is still in place (bed kicked or gone, hit, death),
-    /// and for the mob one became in its sleep.
+    /// and for any other mob asleep in a bed (one a villager became in its sleep, a wandering
+    /// trader read back with a place).
     pub(crate) fn npc_wake(&mut self, m: &mut Mob) {
-        if m.npc.is_none()
+        if m.kind != Kind::Villager
             && let Some(bed) = m.sleeping_in()
         {
+            if let Some(n) = m.npc.as_mut() {
+                n.sleeping = None;
+            }
             m.set(14, Meta::BlockPos(None));
             m.x.lying = false;
             if let Some((stand, yaw)) = self.leave_bed(bed, m.yaw, (m.width(), m.height()), false) {
@@ -1397,6 +1403,7 @@ impl Server {
                 m.yaw = yaw;
                 m.pitch = 0.0;
             }
+            m.body_fx.dims = Some(m.dims_wh());
             m.needs_sync = true;
         }
         if let Some(mut b) = m.npc.as_mut().and_then(|n| n.brain.take()) {
@@ -1722,11 +1729,11 @@ pub fn load(m: &mut Mob, e: &Nbt) {
             nodes: Vec::new(),
             sensing_buffer: Vec::new(),
         }));
-        if let Some(Nbt::IntArray(p)) = e.get("sleeping_pos")
-            && p.len() == 3
-        {
-            n.sleeping = Some([p[0], p[1], p[2]]);
-        }
+    }
+    if let Some(Nbt::IntArray(p)) = e.get("sleeping_pos")
+        && p.len() == 3
+    {
+        n.sleeping = Some([p[0], p[1], p[2]]);
     }
     if m.kind == Kind::WanderingTrader {
         n.despawn_delay = nbtio::int(e, "DespawnDelay").unwrap_or(0) as i32;
@@ -1771,10 +1778,10 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         if let Some(b) = &n.brain {
             set(e, "Brain", brain::mem_to_nbt(&b.mem));
         }
-        match n.sleeping {
-            Some(p) => set(e, "sleeping_pos", Nbt::IntArray(p.to_vec())),
-            None => nbtio::remove(e, "sleeping_pos"),
-        }
+    }
+    match n.sleeping {
+        Some(p) => set(e, "sleeping_pos", Nbt::IntArray(p.to_vec())),
+        None => nbtio::remove(e, "sleeping_pos"),
     }
     if m.kind == Kind::WanderingTrader {
         set(e, "DespawnDelay", Nbt::Int(n.despawn_delay));

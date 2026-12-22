@@ -23,6 +23,9 @@ pub(crate) fn dims_once() -> bool {
     opt_switch(&ON, "RUSTCRAFT_OPT_DIMSONCE")
 }
 
+/// Width, height and eye height of any mob asleep in a bed.
+const ASLEEP: f32 = 0.2;
+
 /// `RUSTCRAFT_OPT_PUSHFILTER=0`: no box prefilter (old path).
 pub(crate) fn push_filter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -690,7 +693,8 @@ pub struct Mob {
     pub last_hurt_mob: Option<Ent>,
     pub last_hurt_by_player: i32,
     pub last_hit: Option<Hit>,
-    pub swing_time: i32,
+    /// Swing running on its arm (boxed: rare, and every mob pays for this field).
+    pub arm: Option<Box<crate::arm_swing::ArmSwing>>,
     /// Item in use (drawn bow): ticks, −1 otherwise.
     pub use_ticks: i32,
     // Mob.
@@ -959,7 +963,7 @@ impl Mob {
             last_hurt_mob: None,
             last_hurt_by_player: 0,
             last_hit: None,
-            swing_time: 0,
+            arm: None,
             use_ticks: -1,
             no_action_time: 0,
             can_break_doors: false,
@@ -1134,7 +1138,16 @@ impl Mob {
         }
     }
 
+    /// In the sleeping pose: a place in a bed. Its box is the same small one for every species and
+    /// size.
+    fn lies_asleep(&self) -> bool {
+        self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some())
+    }
+
     pub fn width(&self) -> f32 {
+        if self.lies_asleep() {
+            return ASLEEP;
+        }
         if self.kind.is_cube() {
             return self.cube_dims().0;
         }
@@ -1145,6 +1158,9 @@ impl Mob {
     }
 
     pub fn height(&self) -> f32 {
+        if self.lies_asleep() {
+            return ASLEEP;
+        }
         if self.kind.is_cube() {
             return self.cube_dims().1;
         }
@@ -1155,6 +1171,9 @@ impl Mob {
     }
 
     pub fn eye_height(&self) -> f64 {
+        if self.lies_asleep() {
+            return f64::from(ASLEEP);
+        }
         // F15: shulker eyes stretched by the opening.
         if self.kind == Kind::Shulker {
             return super::end::shulker::eye_height(self);
@@ -1174,6 +1193,9 @@ impl Mob {
 
     /// Width and height in one pass (same expressions as `width` then `height`).
     pub fn dims_wh(&self) -> (f32, f32) {
+        if self.lies_asleep() {
+            return (ASLEEP, ASLEEP);
+        }
         if self.kind.is_cube() {
             let d = self.cube_dims();
             return (d.0, d.1);
@@ -1572,7 +1594,7 @@ impl Mob {
         if super::brainy::handles(self.kind) || super::recent::handles(self.kind) {
             return self.bm.pose;
         }
-        if self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some()) {
+        if self.lies_asleep() {
             return 2;
         }
         if super::mounts::is_camel(self.kind) {

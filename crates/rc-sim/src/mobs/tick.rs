@@ -390,9 +390,7 @@ impl Server {
         // Air of aquatic mobs out of water (after the base tick).
         super::sealife::handle_air(self, m, air_before);
         super::brainy::handle_air(self, m, air_before); // Axolotl, tadpole
-        if m.swing_time > 0 {
-            m.swing_time -= 1;
-        }
+        m.arm_swing_tick();
         // Tick of the living entity: item in use, then the AI step.
         if m.use_ticks >= 0 {
             // Crossbow sounds and loading.
