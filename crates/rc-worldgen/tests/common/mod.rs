@@ -36,7 +36,9 @@ pub fn read_lines(name: &str) -> Option<Vec<String>> {
 pub fn read_f32_bin(name: &str) -> Option<Vec<f32>> {
     let p = ref_dir()?.join(name);
     let b = std::fs::read(&p).unwrap_or_else(|e| panic!("{} : {e}", p.display()));
-    Some(b.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect())
+    let (values, rest) = b.as_chunks::<4>();
+    assert!(rest.is_empty(), "{}: {} bytes, not a whole number of f32", p.display(), b.len());
+    Some(values.iter().map(|c| f32::from_le_bytes(*c)).collect())
 }
 
 pub fn hex_f32(s: &str) -> f32 {
