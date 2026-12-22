@@ -461,7 +461,9 @@ heavily biased low `min + next_int(next_int(next_int(max−min+1) + 1) + 1)`; un
 
 ### 7.2 Loop per target chunk
 - Size mask: y from `minGenY + 1` to `minGenY + gen_depth − 1 − 7` (top 7 blocks protected;
-  0 if the chunk is being upgraded).
+  0 if the chunk is being upgraded). In a world that ends below its generator, this mask goes above the
+  world: the game reads void there and ignores what it writes, but fails when the aquifer is asked for a
+  cell above its grid (under hills). Ours stops at the top of the world: same blocks, no failure.
 - For `dx` from −8 to 8 then `dz` from −8 to 8: source chunk (sx, sz); the source's biome = biome at the
   quart `(x_min_s >> 2, 0, z_min_s >> 2)` read from the biome source without blur; its caves in the order
   of the list, `k` = rank (0, 1, 2…).
