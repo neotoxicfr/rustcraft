@@ -565,23 +565,47 @@ impl SightCube {
     }
 }
 
-/// The boxes of `boxes` that differ (to the bit) from every earlier one, and for each box the
-/// index of its first equal among them. Equal bits go through the same arithmetic, so they get
-/// the same part.
-fn distinct_boxes(boxes: &[Aabb]) -> (Vec<Aabb>, Vec<usize>) {
-    let mut first_of: HashMap<[u64; 6], usize> = HashMap::with_capacity(boxes.len());
-    let mut distinct = Vec::new();
-    let slots = boxes
-        .iter()
-        .map(|b| {
+/// Working lists of the boxes weighed together.
+#[derive(Default)]
+struct BoxLists {
+    /// The boxes to weigh, by the bits of their bounds.
+    first_of: HashMap<[u64; 6], usize>,
+    distinct: Vec<Aabb>,
+    /// For each box given, its index in `distinct`.
+    slot_of: Vec<usize>,
+    /// For each distinct box, the layers settled without a walk, then its part.
+    layers: Vec<ClearLayers>,
+    parts: Vec<f32>,
+}
+
+thread_local! {
+    /// The lists of the boxes weighed on this thread, their room kept from one explosion to the
+    /// next.
+    static SCRATCH_LISTS: std::cell::RefCell<BoxLists> = std::cell::RefCell::new(BoxLists::default());
+}
+
+impl BoxLists {
+    /// Keeps the boxes of `boxes` that differ (to the bit) from every earlier one, and for each
+    /// box the index of its first equal among them. Equal bits go through the same arithmetic, so
+    /// they get the same part. `same_box_once` off: every box is kept.
+    fn keep_distinct(&mut self, boxes: &[Aabb], same_box_once: bool) {
+        self.first_of.clear();
+        self.distinct.clear();
+        self.slot_of.clear();
+        if !same_box_once {
+            self.distinct.extend_from_slice(boxes);
+            self.slot_of.extend(0..boxes.len());
+            return;
+        }
+        for b in boxes {
             let key = [b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2]].map(f64::to_bits);
-            *first_of.entry(key).or_insert_with(|| {
-                distinct.push(*b);
-                distinct.len() - 1
-            })
-        })
-        .collect();
-    (distinct, slots)
+            let slot = *self.first_of.entry(key).or_insert_with(|| {
+                self.distinct.push(*b);
+                self.distinct.len() - 1
+            });
+            self.slot_of.push(slot);
+        }
+    }
 }
 
 impl Server {
@@ -631,57 +655,72 @@ impl Server {
         if !paths.weighs_together() || boxes.len() < 2 {
             return boxes.iter().map(|b| self.seen_percent(center, b)).collect();
         }
-        let (distinct, slot_of) =
-            if paths.same_box_once { distinct_boxes(boxes) } else { (boxes.to_vec(), (0..boxes.len()).collect()) };
-        if let [lone] = distinct.as_slice() {
-            return vec![self.seen_percent(center, lone); boxes.len()];
-        }
-        let walked = walked_cells(center, &distinct);
+        // Taken for the time of the weighing (a nested call would start from empty lists).
+        let mut lists = SCRATCH_LISTS.take();
+        lists.keep_distinct(boxes, paths.same_box_once);
+        let parts = if let [lone] = lists.distinct.as_slice() {
+            vec![self.seen_percent(center, lone); boxes.len()]
+        } else {
+            self.weigh_together(center, paths, &mut lists);
+            lists.slot_of.iter().map(|&i| lists.parts[i]).collect()
+        };
+        SCRATCH_LISTS.set(lists);
+        parts
+    }
+
+    /// Weighs the distinct boxes of `lists`, on one cube when it is worth filling.
+    fn weigh_together(&self, center: [f64; 3], paths: VisiblePartPaths, lists: &mut BoxLists) {
+        let distinct = lists.distinct.as_slice();
+        let walked = walked_cells(center, distinct);
         let bounds =
-            if paths.reads_cube() { worthwhile_cube(center, &distinct, walked, paths.cube_cost_limit) } else { None };
+            if paths.reads_cube() { worthwhile_cube(center, distinct, walked, paths.cube_cost_limit) } else { None };
         let world = self.sight_world();
         SightCube::with_scratch(|scratch| {
             let cube = bounds.map(|bounds| {
                 scratch.refill(bounds, &world, paths.air_shortcut);
                 &*scratch
             });
-            let parts = weigh_boxes(&world, cube, paths, center, &distinct);
-            slot_of.iter().map(|&i| parts[i]).collect()
-        })
+            weigh_boxes(&world, cube, paths, center, lists);
+        });
     }
 }
 
-/// Visible parts of the distinct `boxes`, in order, on the calling thread or shared with the
-/// helper threads when the walks left are long enough. The layers the air shortcut settles are
+/// Visible parts of the distinct boxes of `lists`, in order, on the calling thread or shared with
+/// the helper threads when the walks left are long enough. The layers the air shortcut settles are
 /// worked out first (once, handed to the weighing): what is left to walk sets the task count.
 fn weigh_boxes(
     world: &SightWorld,
     cube: Option<&SightCube>,
     paths: VisiblePartPaths,
     center: [f64; 3],
-    boxes: &[Aabb],
-) -> Vec<f32> {
+    lists: &mut BoxLists,
+) {
+    let BoxLists { distinct: boxes, layers, parts, .. } = lists;
+    parts.clear();
     if !paths.parallel {
         // The former path, exactly: each layer worked out at its first point, while weighing.
-        return boxes.iter().map(|b| world.visible_part(cube, paths, center, b, ClearLayers::default())).collect();
+        parts.extend(boxes.iter().map(|b| world.visible_part(cube, paths, center, b, ClearLayers::default())));
+        return;
     }
     let shortcut = if paths.air_shortcut { cube } else { None };
-    let layers: Vec<ClearLayers> = match shortcut {
-        Some(cube) => boxes.iter().map(|b| ClearLayers::worked_out(cube, center, b)).collect(),
-        None => boxes.iter().map(|_| ClearLayers::default()).collect(),
-    };
-    let weigh = |(b, layers): (&Aabb, ClearLayers)| world.visible_part(cube, paths, center, b, layers);
-    let walked = boxes.iter().zip(&layers).map(|(b, l)| walks_left(center, b, l)).fold(0, usize::saturating_add);
+    layers.clear();
+    match shortcut {
+        Some(cube) => layers.extend(boxes.iter().map(|b| ClearLayers::worked_out(cube, center, b))),
+        None => layers.resize(boxes.len(), ClearLayers::default()),
+    }
+    let weigh = |(b, layers): (&Aabb, &ClearLayers)| world.visible_part(cube, paths, center, b, *layers);
+    let walked = boxes.iter().zip(layers.iter()).map(|(b, l)| walks_left(center, b, l)).fold(0, usize::saturating_add);
     let Some((threads, tasks)) = paths.parallel_split(boxes.len(), walked) else {
-        return boxes.iter().zip(layers).map(weigh).collect();
+        parts.extend(boxes.iter().zip(layers.iter()).map(weigh));
+        return;
     };
     let per = boxes.len().div_ceil(tasks);
     let jobs: Vec<_> = boxes
         .chunks(per)
         .zip(layers.chunks(per))
-        .map(|(boxes, layers)| move || boxes.iter().zip(layers.iter().copied()).map(weigh).collect::<Vec<f32>>())
+        .map(|(boxes, layers)| move || boxes.iter().zip(layers).map(weigh).collect::<Vec<f32>>())
         .collect();
-    crate::helper_pool::run_in_order(threads, jobs).concat()
+    parts.extend(crate::helper_pool::run_in_order(threads, jobs).into_iter().flatten());
 }
 
 #[cfg(test)]
@@ -762,14 +801,18 @@ mod tests {
     #[test]
     fn shape_count_matches_a_cell_by_cell_count() {
         let (mut p, _dir) = crate::tests_g3f13::open("visible-part-count");
-        let blocks = ["oak_fence", "glass_pane", "stone_slab", "oak_carpet", "torch", "stone", "air", "water", "chain"];
+        let blocks =
+            ["oak_fence", "glass_pane", "stone_slab", "white_carpet", "torch", "stone", "air", "water", "iron_chain"];
+        let mut placed = [0; 9];
         let mut r = Draws(9);
         for _ in 0..300 {
             let (x, y, z) = ((r.next() * 20.0) as i32 + 30, (r.next() * 10.0) as i32 - 61, (r.next() * 20.0) as i32 + 5);
-            let block = blocks[(r.next() * blocks.len() as f64) as usize];
+            let kind = (r.next() * blocks.len() as f64) as usize;
             let src = p.s.server_source();
-            let _ = p.s.perform(src, &format!("setblock {x} {y} {z} minecraft:{block}"));
+            // Refused only when the cell already holds that very state.
+            placed[kind] += i32::from(p.s.perform(src, &format!("setblock {x} {y} {z} minecraft:{}", blocks[kind])).0);
         }
+        assert!(placed.iter().all(|&n| n > 0), "every block must be placed: {placed:?} of {blocks:?}");
         let world = p.s.sight_world();
         let area = Aabb { min: [31.2, -60.0, 6.3], max: [49.0, -52.5, 24.1] };
         let bounds = cube_bounds([40.5, -56.0, 15.5], &[area]).expect("cube bounds");
@@ -855,9 +898,35 @@ mod tests {
         let a = Aabb { min: [0.0, 1.0, 2.0], max: [1.0, 2.0, 3.0] };
         let b = Aabb { max: [1.0, 2.0, 3.5], ..a };
         let c = Aabb { min: [-0.0, 1.0, 2.0], ..a };
-        let (distinct, slots) = distinct_boxes(&[a, b, a, c, b, a]);
-        assert_eq!(distinct, vec![a, b, c]);
-        assert_eq!(slots, vec![0, 1, 0, 2, 1, 0]);
+        let mut lists = BoxLists::default();
+        lists.keep_distinct(&[a, b, a, c, b, a], true);
+        assert_eq!(lists.distinct, vec![a, b, c]);
+        assert_eq!(lists.slot_of, vec![0, 1, 0, 2, 1, 0]);
+        // Weighed again: nothing left of the boxes before; switch off: every box kept.
+        lists.keep_distinct(&[b, b], true);
+        assert_eq!((lists.distinct.as_slice(), lists.slot_of.as_slice()), ([b].as_slice(), [0, 0].as_slice()));
+        lists.keep_distinct(&[a, a], false);
+        assert_eq!((lists.distinct.as_slice(), lists.slot_of.as_slice()), ([a, a].as_slice(), [0, 1].as_slice()));
+    }
+
+    /// Once warm, a chain of explosions weighs its objects without a list of its own: the only
+    /// allocation is the list of parts handed back, on a cube (close boxes) or not (far ones).
+    #[test]
+    fn weighing_boxes_again_allocates_only_the_answer() {
+        let (p, _dir) = crate::tests_g3f13::open("visible-part-allocations");
+        let center = [40.5, -59.9, 10.5];
+        let near: Vec<Aabb> = (0..10).map(|i| tnt_at([38.5 + f64::from(i % 5), -60.0, 9.5 + f64::from(i / 5)])).collect();
+        let far = [tnt_at([60.5, -52.0, 30.5]), tnt_at([20.5, -52.0, -9.5])];
+        FORCED_VISIBLE_PART_PATHS.set(Some(VisiblePartPaths::NEW));
+        for boxes in [near.as_slice(), far.as_slice()] {
+            let first = p.s.seen_percents(center, boxes);
+            let before = crate::test_alloc::allocations();
+            let again = p.s.seen_percents(center, boxes);
+            let allocations = crate::test_alloc::allocations() - before;
+            assert_eq!(again, first);
+            assert!(allocations <= 1, "{} boxes: {allocations} allocations", boxes.len());
+        }
+        FORCED_VISIBLE_PART_PATHS.set(None);
     }
 
     /// The sightline count is the number of sample points the game places, flat, empty and not

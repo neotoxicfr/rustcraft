@@ -2,6 +2,7 @@
 //! out of the water, beam (lock, magic damage then hit), thorns, restarted wandering, residence
 //! zone and mining fatigue of the elder guardian.
 
+use super::super::allies::Party;
 use super::super::mob::{Ent, Mob, MoveOp};
 use super::super::mth::{dist2, rotlerp_360, yaw_to};
 use super::super::nav::DrawView;
@@ -28,10 +29,9 @@ pub fn move_control(s: &Server, m: &mut Mob) {
         let rad = f64::from(m.yaw * (std::f32::consts::PI / 180.0));
         let (cos, sin) = (rad.cos(), rad.sin());
         let y_push = (phase * 0.75).sin() * 0.05;
-        m.vel[0] += push * cos;
-        m.vel[1] += y_push * (sin + cos) * 0.25 + f64::from(speed) * yd * 0.1;
-        m.vel[2] += push * sin;
+        super::push(m, [push * cos, y_push * (sin + cos) * 0.25 + f64::from(speed) * yd * 0.1, push * sin]);
         // Smoothed gaze toward the front; the target pitch divides twice by the length (game).
+        // Exactly at the destination it is not a number, which the look control leaves alone.
         let new = [m.pos()[0] + xd * 2.0, m.eye_y() + yd / length, m.pos()[2] + zd * 2.0];
         let old = if m.look.cooldown > 0 { m.look.wanted } else { new };
         let lerp = |a: f64, b: f64| a + 0.125 * (b - a);
@@ -69,6 +69,11 @@ pub fn pre_ai_step(m: &mut Mob) {
 /// Beam duration.
 fn attack_duration(k: Kind) -> i32 {
     if k == Kind::ElderGuardian { 60 } else { 80 }
+}
+
+/// The guardians' own target filter: more than 3 blocks away.
+pub(super) fn beyond_three_blocks(m: &Mob, p: [f64; 3]) -> bool {
+    dist2(p, m.pos()) > 9.0
 }
 
 /// Residence zone: is the position inside it?
@@ -170,6 +175,39 @@ impl Server {
         })
     }
 
+    /// Nearest mob to the guardian's eyes, with its squared distance, among the species `kinds`
+    /// touching its box inflated by `inflate` and passing `test` (at equal distance, the first of
+    /// the list).
+    fn nearest_to_guardian<const N: usize>(
+        &self,
+        m: &mut Mob,
+        kinds: [Kind; N],
+        inflate: [f64; 3],
+        mut test: impl FnMut(&mut Mob, &Mob) -> bool,
+    ) -> Option<(f64, i32)> {
+        let area = m.bbox().inflate(inflate);
+        let eyes = [m.pos()[0], m.eye_y(), m.pos()[2]];
+        let mut best: Option<(f64, i32)> = None;
+        for o in self.mobs.of_kinds(kinds).filter(|o| o.alive() && o.touches(&area)) {
+            if !test(m, o) {
+                continue;
+            }
+            let d = dist2(eyes, o.pos());
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, o.id));
+            }
+        }
+        best
+    }
+
+    /// Nearest squid (glowing or not) or axolotl the guardian may aim at within `follow` blocks,
+    /// with its squared distance to the eyes.
+    pub(super) fn nearest_guardian_prey(&self, m: &mut Mob, follow: f64) -> Option<(f64, i32)> {
+        self.nearest_to_guardian(m, [Kind::Squid, Kind::GlowSquid, Kind::Axolotl], [follow; 3], |m, o| {
+            beyond_three_blocks(m, o.pos()) && self.targeting_ok(m, Ent::Mob(o.id), true, follow, true, true)
+        })
+    }
+
     pub(crate) fn guardian_can_use(&mut self, g: &mut AquaGoal, m: &mut Mob) -> bool {
         match g {
             AquaGoal::Beam { .. } => m.target.is_some_and(|t| self.ent_alive(t)),
@@ -210,30 +248,11 @@ impl Server {
                     return false;
                 }
                 // Closest guardian (or elder guardian) in the 12 × 3 × 12 inflated box.
-                let bb = m.bbox();
-                let area = rc_physics::Aabb {
-                    min: [bb.min[0] - 12.0, bb.min[1] - 3.0, bb.min[2] - 12.0],
-                    max: [bb.max[0] + 12.0, bb.max[1] + 3.0, bb.max[2] + 12.0],
-                };
-                let eye = [m.pos()[0], m.eye_y(), m.pos()[2]];
-                let cands: Vec<(i32, [f64; 3])> = self
-                    .mobs
-                    .list
-                    .iter()
-                    .filter(|o| super::is_guardian(o.kind) && o.alive() && o.touches(&area))
-                    .map(|o| (o.id, o.pos()))
-                    .collect();
-                let mut best: Option<(f64, i32)> = None;
-                for (id, p) in cands {
-                    if !self.targeting_ok(m, Ent::Mob(id), false, 12.0, true, true) {
-                        continue;
-                    }
-                    let d = dist2(eye, p);
-                    if best.is_none_or(|b| d < b.0) {
-                        best = Some((d, id));
-                    }
-                }
-                *at = best.map(|b| b.1);
+                let guardians = [Kind::Guardian, Kind::ElderGuardian];
+                let best = self.nearest_to_guardian(m, guardians, [12.0, 3.0, 12.0], |m, o| {
+                    self.targeting_ok(m, Ent::Mob(o.id), false, 12.0, true, true)
+                });
+                *at = best.map(|(_, id)| id);
                 at.is_some()
             }
             _ => false,
@@ -313,7 +332,10 @@ impl Server {
                         Ent::Player => self.player_id,
                         Ent::Mob(id) => id,
                     };
-                    self.mob_event(m, 21);
+                    // The beam's sound, on the client.
+                    if !m.x.silent {
+                        self.mob_event(m, 21);
+                    }
                 } else if *attack_time >= attack_duration(m.kind) {
                     let mut dmg = 1.0;
                     if self.level.difficulty_id() == 3 {
@@ -389,24 +411,35 @@ pub fn before_hurt(s: &mut Server, m: &mut Mob, ty: &str, by: Option<Ent>) {
     m.aqua.stroll_trigger = true;
 }
 
-/// Mining fatigue III (6000 ticks) to players in
-/// survival within 50 blocks, every 1200 ticks; residence zone set when needed.
-pub fn elder_custom_ai(s: &mut Server, m: &mut Mob) {
-    if (m.tick_count + m.id) % 1200 == 0 {
-        let survival = s.game_mode == 0 || s.game_mode == 2;
-        let close = dist2(m.pos(), s.pos) < 50.0 * 50.0;
-        let fx = s.fx().get("minecraft:mining_fatigue").cloned();
-        let needs = match &fx {
+/// Mining fatigue III (6000 ticks) to every survival or adventure player of the elder guardian's
+/// world less than 50 blocks away, its allies aside, who lacks it, has a weaker one or one about
+/// to end; each of them then sees the elder guardian appear, without a sound if it is silent.
+fn curse_players(s: &mut Server, m: &Mob) {
+    let installed = s.installed_seat();
+    for p in s.players_standing_here() {
+        if !matches!(p.game_mode, 0 | 2) || dist2(m.pos(), p.pos) >= 50.0 * 50.0 {
+            continue;
+        }
+        s.switch_installed_player(p.seat);
+        let needs = match s.fx().get("minecraft:mining_fatigue") {
             None => true,
             Some(e) => e.amp < 2 || (!e.infinite() && e.dur <= 1199),
         };
-        if survival && close && needs {
+        if needs && !s.allied(Party::Mob(m), Party::Player) {
             s.add_effect_from(
                 crate::effects::Inst::new("minecraft:mining_fatigue", 6000, 2),
                 Some(crate::progress::pred::Who::Mob(m)),
             );
-            let _ = s.send(rc_client::Event::GameEvent { kind: 10, param: 1.0 });
+            let _ = s.send(rc_client::Event::GameEvent { kind: 10, param: if m.x.silent { 0.0 } else { 1.0 } });
         }
+    }
+    s.switch_installed_player(installed);
+}
+
+/// The players cursed every 1200 ticks; residence zone set when needed.
+pub fn elder_custom_ai(s: &mut Server, m: &mut Mob) {
+    if (m.tick_count + m.id) % 1200 == 0 {
+        curse_players(s, m);
     }
     if m.aqua.home.is_none() {
         m.aqua.home = Some((m.block_pos(), 16));
