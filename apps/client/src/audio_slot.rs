@@ -296,6 +296,15 @@ pub(crate) fn apply_device(audio: &mut Audio, assets: &Arc<Assets>, volumes: &Vo
     true
 }
 
+/// Engine redone on its device at the player's request (directional audio toggled): the sounds
+/// stop, then a UI click. True if there is an engine.
+pub(crate) fn restart(audio: &mut Audio, assets: &Arc<Assets>, volumes: &Volumes, device: &str) -> bool {
+    let Some(a) = audio.get() else { return false };
+    reload_audio(a, assets, volumes, device);
+    a.play(crate::widgets::CLICK_SOUND, Category::Ui, None, 0.25, 1.0, None);
+    true
+}
+
 /// Pack reload, on the "resources" thread: `load` receives the hook that starts the
 /// engine construction as soon as the new stack is indexed (`cfg`: device, volumes,
 /// direct creation); called again for each tried stack (`AUDIOEARLY`), the last call is the

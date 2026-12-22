@@ -347,6 +347,18 @@ fn reload_with_named_device_plays_no_click() {
     assert_eq!(reload_clicks("click-old", false), 1, "old path: click after the reopening");
 }
 
+/// Directional audio toggled: the engine is redone on the same device, with one UI click.
+#[test]
+fn restart_plays_one_click_on_the_same_device() {
+    let a = assets("restart");
+    let mut slot = Audio::ready(build(a.clone(), "Headphones", &VOLUMES, true, headless));
+    assert_eq!(slot.get().expect("engine").active(), 0);
+    assert!(restart(&mut slot, &a, &VOLUMES, "Headphones"));
+    let e = slot.get().expect("engine");
+    assert_eq!((e.device(), e.active()), ("Headphones", 1));
+    assert!(!restart(&mut Audio::off(), &a, &VOLUMES, ""), "no sound");
+}
+
 /// Table of an abandoned stack: different from [`JSON`], to recognize the kept engine.
 const ABANDONED_JSON: &str = r#"{"test.mono": {"sounds": ["test/mono"]}}"#;
 

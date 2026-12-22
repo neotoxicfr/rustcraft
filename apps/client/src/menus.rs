@@ -310,7 +310,7 @@ fn rows(id: Id, opts: &Options) -> Vec<Row> {
             r.push(Row::Big(Device));
             r.extend(pairs(&[
                 Bool("showSubtitles", "options.showSubtitles"),
-                Bool("directionalAudio", "options.directionalAudio"),
+                Bool(DIRECTIONAL_AUDIO, "options.directionalAudio"),
                 Choice(
                     "musicFrequency",
                     "options.music_frequency",
@@ -1529,6 +1529,9 @@ fn refresh_labels(s: &mut Screen, gui: &Gui, o: &Options) {
         if matches!(opt, Opt::Choice(GRAPHICS_API, ..)) {
             w.set_tooltip(gui, &graphics_api_tooltip(gui, o));
         }
+        if matches!(opt, Opt::Bool(DIRECTIONAL_AUDIO, _)) {
+            w.set_tooltip(gui, &tr(&gui.lang, directional_audio_tooltip(o), &[]));
+        }
         // Maximum anisotropy: a slider showing its value, active only with the anisotropic
         // filtering (which the filtering button or the preset can change on this screen).
         if matches!(opt, Opt::Slider(MAX_ANISOTROPY, _)) {
@@ -1565,6 +1568,8 @@ fn opt_widget(gui: &Gui, o: &Options, opt: &Opt, id: u32, x: i32, y: i32, w: i32
     };
     if matches!(*opt, Opt::Choice(GRAPHICS_API, ..)) {
         wd.set_tooltip(gui, &graphics_api_tooltip(gui, o));
+    } else if matches!(*opt, Opt::Bool(DIRECTIONAL_AUDIO, _)) {
+        wd.set_tooltip(gui, &tr(&gui.lang, directional_audio_tooltip(o), &[]));
     } else if !tip.is_empty() && gui.lang.map.contains_key(&tip) {
         wd.set_tooltip(gui, &tr(&gui.lang, &tip, &[]));
     }
@@ -1598,6 +1603,12 @@ fn wheel_scale(cur: i32, max: u32, dy: f64) -> Option<i32> {
 /// Graphics API setting, applied at the next startup (`gpu_backend`).
 const GRAPHICS_API: &str = "preferredGraphicsBackend";
 const MAX_ANISOTROPY: &str = "maxAnisotropyBit";
+const DIRECTIONAL_AUDIO: &str = "directionalAudio";
+
+/// Tooltip of the directional audio switch: one per state.
+fn directional_audio_tooltip(o: &Options) -> &'static str {
+    if o.b(DIRECTIONAL_AUDIO) { "options.directionalAudio.on.tooltip" } else { "options.directionalAudio.off.tooltip" }
+}
 
 /// A value applied only at startup has changed since launch (red banner of
 /// the video screen).

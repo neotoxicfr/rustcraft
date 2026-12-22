@@ -296,6 +296,24 @@ pub fn monitor_modes(window: &winit::window::Window) -> Vec<(VideoMode, winit::m
     v
 }
 
+/// Exclusive mode wanted: the one of the setting, otherwise that of the launcher (`launcher`, 8 bits
+/// per component at 60 Hz).
+pub(crate) fn wanted_mode(setting: &str, launcher: Option<(u32, u32)>) -> Option<VideoMode> {
+    let of_launcher = |(width, height)| VideoMode { width, height, bits: [8; 3], refresh: 60.0 };
+    if setting.is_empty() { launcher.map(of_launcher) } else { VideoMode::read(setting) }
+}
+
+/// Current mode of the screen among those it offers: its size, and the refresh rate nearest to the
+/// one it runs at (unknown: the highest, the first of the list).
+pub(crate) fn current_mode(modes: &[VideoMode], size: (u32, u32), rate_millihertz: Option<u32>) -> Option<usize> {
+    let mut same_size = modes.iter().enumerate().filter(|(_, m)| (m.width, m.height) == size);
+    let nearest = match rate_millihertz.map(screen_rate) {
+        Some(rate) => same_size.min_by(|a, b| (a.1.refresh - rate).abs().total_cmp(&(b.1.refresh - rate).abs())),
+        None => same_size.next(),
+    };
+    nearest.map(|(i, _)| i)
+}
+
 /// Fullscreen requested for the window: exclusive in the preferred mode (or the screen's
 /// current mode) if `exclusive`, otherwise borderless windowed. Shared with the fullscreen key.
 pub fn fullscreen_for(window: &winit::window::Window, exclusive: bool, preferred: &str) -> winit::window::Fullscreen {
@@ -304,11 +322,12 @@ pub fn fullscreen_for(window: &winit::window::Window, exclusive: bool, preferred
         return Fullscreen::Borderless(None);
     }
     let modes = monitor_modes(window);
-    let wanted = VideoMode::read(preferred);
+    let wanted = wanted_mode(preferred, crate::launch::fullscreen_size());
     let pick = wanted.and_then(|w| modes.iter().find(|(m, _)| *m == w)).or_else(|| {
-        // Current mode of the screen (approximated: its size, the highest frequency offered).
-        let size = window.current_monitor()?.size();
-        modes.iter().find(|(m, _)| m.width == size.width && m.height == size.height)
+        // The screen keeps the mode it is in.
+        let monitor = window.current_monitor()?;
+        let offered: Vec<VideoMode> = modes.iter().map(|m| m.0).collect();
+        modes.get(current_mode(&offered, monitor.size().into(), monitor.refresh_rate_millihertz())?)
     });
     match pick {
         Some((_, h)) => Fullscreen::Exclusive(h.clone()),
@@ -446,6 +465,8 @@ pub struct VideoState {
     pub mesh: rc_mesh::wire::MeshOptions,
     /// First pass done (music frequency set without a draw, as at startup).
     applied: bool,
+    /// Directional audio setting of the last pass.
+    directional_audio: bool,
     /// Fullscreen applied: (exclusive, preferred mode), to change only when needed.
     fullscreen: Option<(bool, String)>,
     /// Columns modified by a player action since their last mesh.
@@ -461,6 +482,12 @@ pub struct VideoState {
 }
 
 impl VideoState {
+    /// Notes the directional audio setting; true when the player has just toggled it (`first`: pass
+    /// that only applies the settings read at startup).
+    pub(crate) fn directional_audio_toggled(&mut self, on: bool, first: bool) -> bool {
+        std::mem::replace(&mut self.directional_audio, on) != on && !first
+    }
+
     /// Block changed by a player action (prediction): column and neighbours marked.
     pub fn mark_player_change(&mut self, cx: i32, cz: i32) {
         for dx in -1..=1 {
@@ -612,7 +639,12 @@ impl crate::App {
         self.video.applied = true;
         self.world_sounds.set_music_frequency(o.s("musicFrequency"), !first);
         let volumes = crate::audio_slot::volumes(o);
-        if crate::audio_slot::apply_device(&mut self.audio, &self.assets, &volumes, o.s("soundDevice"), first) {
+        let device = o.s("soundDevice");
+        // Directional audio toggled: engine redone too, though our mix stays the same.
+        let toggled = self.video.directional_audio_toggled(o.b("directionalAudio"), first);
+        if crate::audio_slot::apply_device(&mut self.audio, &self.assets, &volumes, device, first)
+            || toggled && crate::audio_slot::restart(&mut self.audio, &self.assets, &volumes, device)
+        {
             self.entity_sounds.clear();
         }
         let Some(r) = &mut self.renderer else { return };

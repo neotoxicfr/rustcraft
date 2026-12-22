@@ -469,7 +469,7 @@ An out-of-range value (distance 32 with the bound 16) falls back to the raw defa
 | Volume per category `soundCategory.<name>` | `soundCategory_<name>` for `master`, `music`, `record`, `weather`, `block`, `hostile`, `neutral`, `player`, `ambient`, `voice`, `ui` | unit (0 = OFF) | 1.0 | final volume = category × master (master alone for itself); `sounds.md`; out of a world, a preview sound of the category is played |
 | L Device `options.audioDevice` | `soundDevice` | `""` = system default, otherwise device name (prefix "OpenAL Soft on" hidden in the display) | `""` | reloads the sound engine + click |
 | Show Subtitles `options.showSubtitles` | `showSubtitles` | bool | false | subtitles overlay (duration × notification setting) |
-| Directional Audio `options.directionalAudio` | `directionalAudio` | bool | false | HRTF (`sounds.md`); reloads the engine |
+| Directional Audio `options.directionalAudio` | `directionalAudio` | bool | false | HRTF (`sounds.md`); reloads the engine + click; tooltip `….on.tooltip` / `….off.tooltip`. Here: the setting and the reload only, the sound stays plain stereo |
 | Music Frequency `options.music_frequency` | `musicFrequency` | `"DEFAULT"` (20 min max), `"FREQUENT"` (10), `"CONSTANT"` (5 s) | DEFAULT | `sounds.md` |
 | Music Notification `options.musicToast` | `musicToast` | `"never"`, `"pause"`, `"pause_and_toast"` | never | current track on the pause menu, and as a toast |
 
