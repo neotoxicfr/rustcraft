@@ -470,6 +470,14 @@ fn save_round_trip_untouched() {
         } else if k.starts_with("players/stats/") {
             // S9: play time and time counters advance during the session, as in the game.
             assert!(new.starts_with(b"{\n  \"stats\": {"), "{k}");
+        } else if k.starts_with("players/advancements/") {
+            // Same advancements and dates, written in the order the game takes them up again when it
+            // reads the file: by their earliest date (the official server wrote them as earned).
+            let (old, new) = (std::str::from_utf8(v).unwrap(), std::str::from_utf8(new).unwrap());
+            let json = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap();
+            assert_eq!(json(old), json(new), "{k}");
+            let dates: Vec<&str> = new.lines().filter_map(|l| l.split_once(": \"").map(|(_, date)| date)).collect();
+            assert!(dates.len() > 1 && dates.is_sorted(), "{k}: {dates:?}");
         } else if k != "level.dat_old" && *k != format!("{player}_old") {
             assert!(v == new, "{k} modified");
         }
