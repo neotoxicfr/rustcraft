@@ -26,6 +26,8 @@ pub struct Ctx {
     pub game_mode: i32,
     /// Singleplayer world open (`rc-sim`): the player is its host.
     pub solo: bool,
+    /// Client launched in demo mode.
+    pub demo: bool,
 }
 
 /// Known player (server player list).
@@ -570,6 +572,7 @@ const ATTRIBUTION_URL: &str = "https://aka.ms/MinecraftJavaAttribution";
 const LICENSES_URL: &str = "https://aka.ms/MinecraftJavaLicenses";
 const BLOCKING_URL: &str = "https://aka.ms/javablocking";
 const ACCOUNT_SETTINGS_URL: &str = "https://aka.ms/JavaAccountSettings";
+const BUY_URL: &str = "https://aka.ms/BuyMinecraftJava";
 
 /// Stack change requested of `Menus`.
 pub(crate) enum Step {
@@ -577,6 +580,8 @@ pub(crate) enum Step {
     /// Top screen closed (`n` screens).
     Pop(usize),
     Open(Id),
+    /// Another screen in place of the top one.
+    Replace(Id),
     /// Components to rebuild (values changed).
     Rebuild,
 }
@@ -714,8 +719,12 @@ fn build_world_options(gui: &Gui, w: &World, sw: i32, sh: i32) -> (Vec<Widget>, 
             20,
             chars(&gv(gui, "selectWorld.allowCommands", &on_off(gui, w.wanted_commands))),
         );
-        c.active = !ctx.hardcore;
-        let tip = if ctx.hardcore {
+        // In hardcore, a host who already has the commands can still turn them off.
+        let hardcore = ctx.hardcore && ctx.op_level < 4;
+        c.active = !ctx.demo && !hardcore;
+        let tip = if ctx.demo {
+            "options.worldOptions.allow_commands.disabled.demo.tooltip"
+        } else if hardcore {
             "options.worldOptions.allow_commands.disabled.tooltip"
         } else {
             "options.worldOptions.allow_commands.tooltip"
@@ -1029,31 +1038,49 @@ fn build_restrictions(gui: &Gui, o: &Options, solo: bool, sw: i32, sh: i32) -> (
     (v, Some(List::new(0, 33, sw, sh - 66, 250, 9)))
 }
 
-/// Confirmations: difficulty lock (pop-up window), abandoning the rules, link.
+/// Window of 250 (content 214) in the middle of the screen: bold title, blocks of text (one text per
+/// line), two buttons side by side; 12 pixels between them.
+fn popup(gui: &Gui, (sw, sh): (i32, i32), title: &str, blocks: &[&[String]], buttons: [&str; 2]) -> Vec<Widget> {
+    let wrap = |text: &str| rc_text::wrap(gui, &chars(text), 214.0);
+    let mut texts = vec![wrap(&format!("§l{}", t(gui, title)))];
+    texts.extend(blocks.iter().map(|lines| lines.iter().flat_map(|l| wrap(l)).collect()));
+    let h = texts.iter().map(|lines| 9 * lines.len() as i32 + 12).sum::<i32>() + 20;
+    let mut y = (sh - h) / 2;
+    let mut v = Vec::new();
+    for lines in texts {
+        for l in lines {
+            v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
+            y += 9;
+        }
+        y += 12;
+    }
+    let x = sw / 2 - 107;
+    v.push(Widget::button(YES, x, y, 104, &t(gui, buttons[0])));
+    v.push(Widget::button(NO, x + 110, y, 104, &t(gui, buttons[1])));
+    v
+}
+
+/// Confirmations: difficulty lock and demo welcome (windows), abandoning the rules, link.
 fn build_confirm(c: Confirm, gui: &Gui, w: &World, sw: i32, sh: i32) -> Vec<Widget> {
     let mut v = Vec::new();
     match c {
         Confirm::LockDifficulty => {
-            // Window of 250 (content 214): bold title, question, Yes / No; margins of 12.
             let dname =
                 t(gui, &format!("options.difficulty.{}", DIFFICULTIES[w.wanted_difficulty.clamp(0, 3) as usize]));
-            let title = rc_text::wrap(gui, &chars(&format!("§l{}", t(gui, "difficulty.lock.title"))), 214.0);
-            let msg = rc_text::wrap(gui, &chars(&tr(&gui.lang, "difficulty.lock.question", &[dname])), 214.0);
-            let h = 9 * title.len() as i32 + 12 + 9 * msg.len() as i32 + 12 + 20;
-            let mut y = (sh - h) / 2;
-            for l in title {
-                v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
-                y += 9;
-            }
-            y += 12;
-            for l in msg {
-                v.push(label(0, 0, y, sw, l, 0xffff_ffff, true));
-                y += 9;
-            }
-            y += 12;
-            let x = sw / 2 - 107;
-            v.push(Widget::button(YES, x, y, 104, &t(gui, "gui.yes")));
-            v.push(Widget::button(NO, x + 110, y, 104, &t(gui, "gui.no")));
+            let question = [tr(&gui.lang, "difficulty.lock.question", &[dname])];
+            return popup(gui, (sw, sh), "difficulty.lock.title", &[&question], ["gui.yes", "gui.no"]);
+        }
+        Confirm::DemoIntro => {
+            let line = |key: &str, keys: &[String]| tr(&gui.lang, key, keys);
+            let controls = [
+                line("demo.help.movementShort", &w.demo_keys[..4]),
+                line("demo.help.movementMouse", &[]),
+                line("demo.help.jump", &w.demo_keys[4..5]),
+                line("demo.help.inventory", &w.demo_keys[5..]),
+            ];
+            let about = [line("demo.help.fullWrapped", &[])];
+            let buttons = ["demo.help.buy", "demo.help.later"];
+            return popup(gui, (sw, sh), "demo.help.title", &[&controls, &about], buttons);
         }
         Confirm::DiscardRules | Confirm::Link => {
             let (title, msg) = match c {
@@ -1272,6 +1299,11 @@ pub(crate) fn handle(
                 Step::Pop(1)
             }
         }
+        (Id::Confirm(Confirm::DemoIntro), Event::Press(YES)) => {
+            // Whatever the answer about the link, the game comes back, not the welcome.
+            w.url = BUY_URL.to_owned();
+            Step::Replace(Id::Confirm(Confirm::Link))
+        }
         (Id::Confirm(Confirm::LockDifficulty), Event::Press(YES)) => {
             apply_world_options(w, out);
             Step::Pop(2)
@@ -1419,7 +1451,7 @@ pub(crate) fn draw(id: Id, gui: &mut Gui, q: &wgpu::Queue, w: &World, panel: &Pa
             let dots = chars(DOTS[((time * 1000.0) as u64 / 300 % 4) as usize]);
             crate::widgets::centered(gui, q, &dots, sw / 2, y + 13, 0xff80_8080);
         }
-        Id::Confirm(Confirm::LockDifficulty) => {
+        Id::Confirm(Confirm::LockDifficulty | Confirm::DemoIntro) => {
             // Window background around the content (margin 18).
             let ys: Vec<i32> = panel.widgets.iter().map(|x| x.y).collect();
             let (top, bottom) = (ys.iter().min().copied().unwrap_or(0), ys.iter().max().copied().unwrap_or(0) + 20);
@@ -1594,6 +1626,7 @@ impl crate::App {
             op_level: self.debug.op_level,
             game_mode: self.env.game_mode,
             solo: crate::world_list::solo_open(),
+            demo: rc_sim::demo::launch_demo(),
         };
         if !ctx.solo {
             self.menus.world.published = None;

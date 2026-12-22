@@ -411,13 +411,18 @@ impl App {
             // HUD effects hidden when the inventory screen shows them (`inv_effects.rs`).
             if !self.hud.hidden {
                 if inv_effects::screen_column(&r.gui, self.creative_ui.open, &self.screens, &self.inventory).is_none() {
-                    self.hud_extra.draw_effects(&mut r.gui);
+                    self.hud_extra.draw_effects(&mut r.gui, rc_sim::demo::launch_demo());
                 }
                 self.hud_extra.draw_bosses(&mut r.gui, &q);
             }
             // Sleep fade (even with the HUD hidden), under the sidebar and the titles.
             self.hud.more.draw_sleep(&mut r.gui);
             if !self.hud.hidden {
+                if rc_sim::demo::launch_demo() {
+                    let bg = hud::background_color(self.hud.text_background, 0);
+                    let time = self.env.env.clocks.game_time;
+                    crate::hud_extra::draw_demo(&mut r.gui, &q, time, self.exact.rate.rate, bg);
+                }
                 self.scores.draw_sidebar(&mut r.gui, &q, &self.local_name, self.hud.text_background);
                 // Action bar then title (the title covers it), text background outside the chat.
                 let bg = hud::background_color(self.hud.text_background, 0);

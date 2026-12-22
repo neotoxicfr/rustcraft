@@ -355,6 +355,7 @@ impl crate::App {
         match kind {
             0 => self.chat.add_client(Component::translate("block.minecraft.spawn.not_valid", vec![])),
             4 => self.open_win_screen(),
+            5 if param == 0.0 => self.open_demo_intro(),
             5 => {
                 let msg = self.renderer.as_ref().and_then(|r| {
                     let options = &self.options;
@@ -378,6 +379,31 @@ impl crate::App {
             12 => self.bed.limited_crafting = param == 1.0,
             _ => {}
         }
+    }
+
+    /// Welcome of the demo, in place of the open screen: like in the game, the server is not told
+    /// that this one closed.
+    fn open_demo_intro(&mut self) {
+        let Some(r) = &self.renderer else { return };
+        let options = &self.options;
+        self.menus.world.demo_keys = ["forward", "left", "back", "right", "jump", "inventory"]
+            .map(|k| crate::options::key_label(&r.gui.lang, options.s(&format!("key_key.{k}"))));
+        self.inventory.container = None;
+        self.screens.hide();
+        self.creative_ui.open = false;
+        self.special.overlay = None;
+        self.exact.dialog = None;
+        self.progress.screen = None;
+        if self.chat.input.is_some() {
+            self.cmd.close(&mut self.chat);
+            self.chat.close();
+        }
+        self.bed.in_bed_chat = false;
+        self.menus.close_all();
+        self.menus.open(crate::menus::Id::Confirm(crate::menus::Confirm::DemoIntro), false);
+        self.keys.clear();
+        self.grab(false);
+        self.debug.modifier_down = false;
     }
 
     /// Event 4: end screen (poem then credits), mouse released, chat closed.

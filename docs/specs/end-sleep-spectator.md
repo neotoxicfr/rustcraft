@@ -13,7 +13,7 @@ Floating-point parameter `p`, integer `n = floor(p + 0.5)`.
 | 1, 2, 7, 8 | Rain and thunderstorm (`rc-env`). |
 | 3 | Local game mode = `n`. |
 | 4 | End screen (§ 1); when it closes, `client_command` 0 (respawn). |
-| 5 | Demo: 0 = welcome window (not done), 101–104 = hints in the chat (default keys). |
+| 5 | Demo: 0 = welcome window (in place of the open screen, the server is not told that this one closed), 101–104 = hints in the chat (default keys). |
 | 6 | Sound `entity.arrow.hit_player`, players category, volume 0.18, pitch 0.45, at the eyes. |
 | 9 | Sound `entity.puffer_fish.sting`, neutral category, 1 / 1, at the feet. |
 | 10 | Elder guardian appearance particle (`particles.md`, whatever `n`); if `n == 1`, sound `entity.elder_guardian.curse` (hostile, 1 / 1). |

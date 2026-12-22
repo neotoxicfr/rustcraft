@@ -90,6 +90,8 @@ pub enum Confirm {
     DiscardRules,
     /// Opening of a link (`World::url`).
     Link,
+    /// Welcome of the demo (`World::demo_keys`).
+    DemoIntro,
 }
 
 impl Id {
@@ -1091,6 +1093,7 @@ impl Menus {
                         }
                         crate::world_options::Step::Pop(n) => Some(Next::PopN(n)),
                         crate::world_options::Step::Open(target) => Some(Next::Open(target, top.panel.keyboard)),
+                        crate::world_options::Step::Replace(target) => Some(Next::Replace(target, top.panel.keyboard)),
                     };
                 }
                 (Id::Pause, Event::Press(DISCONNECT)) => {
@@ -1189,6 +1192,10 @@ impl Menus {
                 }
                 Some(Next::Open(target, kb)) => {
                     self.clicks += self.stack.last_mut().map_or(0, |s| std::mem::take(&mut s.panel.clicks));
+                    self.open(target, kb);
+                }
+                Some(Next::Replace(target, kb)) => {
+                    self.clicks += self.stack.pop().map_or(0, |s| s.panel.clicks);
                     self.open(target, kb);
                 }
                 Some(Next::Pop) => {
@@ -1447,6 +1454,7 @@ impl Menus {
 enum Next {
     Clear,
     Open(Id, bool),
+    Replace(Id, bool),
     Pop,
     PopN(usize),
 }

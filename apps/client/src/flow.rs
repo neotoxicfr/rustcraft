@@ -940,7 +940,8 @@ impl App {
         let ready = level_ready(cam[1], height, self.env.game_mode == 3, self.hud.dead(), shown);
         let was_open = self.front.is_open();
         let done = self.front.loading_done(ready);
-        if done && was_open && !self.front.is_open() && !self.front.direct {
+        // The demo welcome may have opened meanwhile: the mouse stays free.
+        if done && was_open && !self.front.is_open() && !self.front.direct && !self.menus.is_open() {
             self.grab(true);
         }
         done
