@@ -87,6 +87,8 @@ mod goal_search_tests; // neighbour searches, melee reach, goal selector and blo
 #[cfg(test)]
 mod enderman_stare_tests; // staring at an enderman makes it hostile
 #[cfg(test)]
+mod tests_ecarts_m28; // goals, anger and attachment of creatures
+#[cfg(test)]
 mod tag_tests;
 #[cfg(test)]
 mod tests;

@@ -1005,7 +1005,8 @@ impl Mob {
             creepy: false,
             stared_at: false,
             target_change_time: 0,
-            anger_end: -1,
+            // Never angry yet: only the wolf and the bee start from the "none" value.
+            anger_end: if matches!(kind, Kind::Wolf | Kind::Bee) { -1 } else { 0 },
             anger_target: None,
             anger_uuid: None,
             anger_relink: false,
@@ -1832,6 +1833,7 @@ impl Mob {
                     super::persistent_anger::load(self, e);
                 }
             }
+            Kind::Enderman => super::persistent_anger::load(self, e),
             k if super::golems::handles(k) => super::golems::load(self, e),
             k if super::aquatic::handles(k) => super::aquatic::load(self, e),
             k if super::surface::handles(k) => super::surface::load(self, e),
@@ -1969,6 +1971,7 @@ impl Mob {
                     super::persistent_anger::save(self, &mut e);
                 }
             }
+            Kind::Enderman => super::persistent_anger::save(self, &mut e),
             k if super::golems::handles(k) => super::golems::save(self, &mut e),
             k if super::aquatic::handles(k) => super::aquatic::save(self, &mut e),
             k if super::surface::handles(k) => super::surface::save(self, &mut e),

@@ -1695,6 +1695,11 @@ impl Server {
             Goal::EndermanLook { aggro, teleport, .. } => {
                 *aggro = reduced(5);
                 *teleport = 0;
+                // Taking over from a retaliation, whose target was just dropped: it calms down
+                // first, then notes the stare.
+                if m.target.is_none() {
+                    Self::enderman_target_changed(m, Some(Ent::Player));
+                }
                 m.stared_at = true;
             }
             _ => {}
@@ -2168,6 +2173,10 @@ impl Server {
             }
         }
         m.target = Some(t);
+        if m.kind == Kind::Enderman {
+            // Taken again at each pass: daylight only sends it away 600 ticks after the last one.
+            m.target_change_time = m.tick_count;
+        }
         true
     }
 

@@ -409,6 +409,13 @@ impl Server {
         if m.kind == Kind::Wolf {
             super::persistent_anger::relink(self, m);
         }
+        if m.kind == Kind::Enderman {
+            // Its anger is updated before its step, on the target the last one left it.
+            let had = m.target;
+            super::persistent_anger::relink(self, m);
+            super::persistent_anger::update(self, m);
+            Self::enderman_target_changed(m, had);
+        }
         self.ai_step(m);
         if m.kind == Kind::Wolf {
             self.wolf_shake_start(m);
