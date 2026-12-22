@@ -74,6 +74,9 @@ thread_local! {
     static TITLE_CHARS: std::cell::RefCell<Vec<StyledChar>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// Text of a field, its colours, and the styled characters built from both.
+type StyledText = (Vec<char>, Option<Vec<u32>>, Vec<StyledChar>);
+
 /// Text field (§ 1.7).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextField {
@@ -106,7 +109,7 @@ pub struct TextField {
     drawn: std::cell::RefCell<(usize, i32, Vec<f32>)>,
     /// Styled characters of the last draw and the text and colours they were built from: built
     /// again only when one of these changes, not on every frame.
-    styled: std::cell::RefCell<(Vec<char>, Option<Vec<u32>>, Vec<StyledChar>)>,
+    styled: std::cell::RefCell<StyledText>,
 }
 
 impl Default for TextField {
