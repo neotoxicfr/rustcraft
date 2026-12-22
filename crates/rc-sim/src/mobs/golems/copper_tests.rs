@@ -92,6 +92,18 @@ impl World {
         m
     }
 
+    /// Blocks set while the golem is in the world's list, like between two of its ticks.
+    fn set_around(&mut self, mut m: Mob, blocks: &[(P, &str)]) -> Mob {
+        let id = m.id;
+        m.persistent = true;
+        self.p.s.add_mob(m);
+        for (at, state) in blocks {
+            self.set(*at, state);
+        }
+        let slot = self.p.s.mobs.index_of(id).expect("golem in the list");
+        *self.p.s.mobs.list.take(slot).expect("golem in its slot")
+    }
+
     fn transport(&mut self, m: &mut Mob, ticks: i32) {
         for _ in 0..ticks {
             self.p.s.transport_tick(m);
@@ -285,10 +297,71 @@ fn exchange_keeps_the_halves_of_the_chosen_chest() {
     w.double_chest("minecraft:chest");
     let mut m = w.golem(8);
     w.transport(&mut m, 10);
-    w.set(RIGHT, "minecraft:air");
+    let mut m = w.set_around(m, &[(RIGHT, "minecraft:air")]);
     w.transport(&mut m, EXCHANGE - 10);
     assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 0), "other half broken");
     assert!(w.p.s.block_entity(RIGHT).is_none(), "block entity made up for the broken half");
+}
+
+/// Tied to a lead while its double chest is broken and a single one placed there: the golem set
+/// free looks for a chest again (the new one, already seen, is not chosen) and keeps its stack.
+#[test]
+fn replaced_chest_is_not_the_chosen_one() {
+    let mut w = world("replaced");
+    w.double_chest("minecraft:chest");
+    let mut m = w.golem(16);
+    w.transport(&mut m, 10);
+    assert_eq!(target(&m), Some(LEFT));
+    w.p.s.transport_stop(&mut m);
+    let single = "minecraft:chest[facing=north]";
+    let air = "minecraft:air";
+    let mut m = w.set_around(m, &[(LEFT, air), (RIGHT, air), (LEFT, single)]);
+    w.transport(&mut m, 1);
+    assert_eq!((held(&m), target(&m)), (16, None), "broken chest still chosen");
+    // Seen chests forgotten with the cooldown: the new chest takes the stack.
+    m.golem.brain.transport_cd = None;
+    w.transport(&mut m, EXCHANGE);
+    assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 16));
+}
+
+/// The other half replaced during the exchange by another container, or by another chest: the
+/// golem neither takes from it nor puts anything into it.
+#[test]
+fn block_replacing_the_other_half_is_left_alone() {
+    let mut w = world("otherhalf");
+    for block in ["minecraft:barrel", "minecraft:hopper", "minecraft:furnace", "minecraft:chest[facing=south]"] {
+        for hand in [0, 16] {
+            w.double_chest(if hand > 0 { "minecraft:chest" } else { "minecraft:copper_chest" });
+            if hand == 0 {
+                w.put(RIGHT, 0, 20);
+            }
+            let mut m = w.golem(hand);
+            w.transport(&mut m, 10);
+            assert_eq!(m.golem.brain.transport.state, TState::Interacting);
+            let mut m = w.set_around(m, &[(RIGHT, "minecraft:air"), (RIGHT, block)]);
+            let items = Nbt::List(vec![cobble(5).to_nbt(Some(1))]);
+            nbtio::set(w.p.s.be_get_mut(RIGHT).expect("block entity"), "Items", items);
+            let before = w.p.s.block_entity(RIGHT).cloned();
+            w.transport(&mut m, EXCHANGE - 10);
+            assert_eq!(w.p.s.block_entity(RIGHT), before.as_ref(), "{block} touched, hand {hand}");
+            assert_eq!(held(&m), 0, "{block}, hand {hand}");
+            w.set(RIGHT, "minecraft:air");
+            w.set(LEFT, "minecraft:air");
+        }
+    }
+}
+
+/// A copper chest that oxidises is still the same chest: the exchange goes on.
+#[test]
+fn oxidising_chest_stays_chosen() {
+    let mut w = world("oxidised");
+    w.set(LEFT, "minecraft:copper_chest[facing=north]");
+    w.put(LEFT, 0, 20);
+    let mut m = w.golem(0);
+    w.transport(&mut m, 10);
+    let mut m = w.set_around(m, &[(LEFT, "minecraft:exposed_copper_chest[facing=north]")]);
+    w.transport(&mut m, EXCHANGE - 10);
+    assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (16, 4));
 }
 
 /// Slots are filled in order, like the game: an empty slot takes the whole stack even if a later

@@ -987,8 +987,14 @@ impl Server {
         if let Some(i) = self.be_index(p)
             && let Some(Some(c)) = self.chunks.get_mut(&(p[0] >> 4, p[2] >> 4))
         {
-            c.block_entities.remove(i);
+            let removed = c.block_entities.remove(i);
             c.dirty = true;
+            if matches!(
+                removed.get("id").and_then(rc_proto::nbt::Nbt::as_str),
+                Some("minecraft:chest" | "minecraft:trapped_chest")
+            ) {
+                self.golem_chest_removed(p);
+            }
         }
     }
 
