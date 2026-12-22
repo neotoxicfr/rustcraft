@@ -204,8 +204,8 @@ pub fn sign_text(front: bool, b: &[u8], out: &mut Vec<Component>) {
         }
     }
     let (Ok(color), Ok(glow)) = (read_varint(&mut r), r.u8()) else { return };
-    // Empty text by default: no line.
-    if color == 0 && glow == 0 && filtered_empty && lines.iter().all(is_empty) {
+    // The default text (black, no glow, empty lines) gives no line; white (0) does.
+    if color == BLACK_DYE && glow == 0 && filtered_empty && lines.iter().all(is_empty) {
         return;
     }
     out.push(gray(Component::translate(if front { "sign.front_text" } else { "sign.back_text" }, vec![])));
@@ -215,6 +215,9 @@ pub fn sign_text(front: bool, b: &[u8], out: &mut Vec<Component>) {
         out.push(c);
     }
 }
+
+/// Index of black in the dye order (the default colour of a sign).
+const BLACK_DYE: i32 = 15;
 
 fn is_empty(c: &Component) -> bool {
     matches!(&c.content, rc_text::Content::Text(t) if t.is_empty()) && c.extra.is_empty()
@@ -317,14 +320,20 @@ mod tests {
 
     #[test]
     fn empty_sign_text_is_silent() {
-        // Four empty strings (text NBT: type 8, length 0), no filter, black, no glow.
-        let mut b = Vec::new();
-        for _ in 0..4 {
-            b.extend_from_slice(&[8, 0, 0]);
-        }
-        b.extend_from_slice(&[0, 0, 0]);
-        let mut out = Vec::new();
-        sign_text(true, &b, &mut out);
-        assert!(out.is_empty());
+        // Four empty strings (text NBT: type 8, length 0), no filter, glow flag after the colour.
+        let sign = |color: u8, glow: u8| {
+            let mut b = Vec::new();
+            for _ in 0..4 {
+                b.extend_from_slice(&[8, 0, 0]);
+            }
+            b.extend_from_slice(&[0, color, glow]);
+            let mut out = Vec::new();
+            sign_text(true, &b, &mut out);
+            out.len()
+        };
+        assert_eq!(sign(15, 0), 0, "black, no glow: the default text");
+        // Only the default text is silent: an empty white or glowing sign lists its lines.
+        assert_eq!(sign(0, 0), 5, "white");
+        assert_eq!(sign(15, 1), 5, "glowing");
     }
 }

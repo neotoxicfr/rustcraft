@@ -258,7 +258,7 @@ impl WeatherRenderer {
         self.pending = Some(images);
     }
 
-    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, _up: &mut crate::render::upload::Uploader) {
+    pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, up: &mut crate::render::upload::Uploader) {
         if let Some(img) = self.pending.take() {
             // Nearest neighbor, repeat, no mipmap (§ 1.8).
             let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -288,11 +288,11 @@ impl WeatherRenderer {
                 self.wall.set_texture(device, queue, f);
             }
         }
-        self.wall.upload(queue);
+        self.wall.upload(queue, up);
         if self.counts == (0, 0) {
             return;
         }
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
+        up.write(queue, &self.uniform, 0, bytemuck::bytes_of(&self.frame));
         if !self.dirty {
             return;
         }
@@ -309,7 +309,7 @@ impl WeatherRenderer {
             self.buf = Some((b, cap));
         }
         if let Some((b, _)) = &self.buf {
-            queue.write_buffer(b, 0, bytemuck::cast_slice(&self.insts));
+            up.write(queue, b, 0, bytemuck::cast_slice(&self.insts));
         }
     }
 
@@ -493,14 +493,14 @@ impl Wall {
         }));
     }
 
-    fn upload(&mut self, queue: &wgpu::Queue) {
+    fn upload(&mut self, queue: &wgpu::Queue, up: &mut crate::render::upload::Uploader) {
         if self.order.is_empty() {
             return;
         }
-        queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&self.frame));
+        up.write(queue, &self.uniform, 0, bytemuck::bytes_of(&self.frame));
         if self.dirty {
             self.dirty = false;
-            queue.write_buffer(&self.buf, 0, bytemuck::cast_slice(&self.verts));
+            up.write(queue, &self.buf, 0, bytemuck::cast_slice(&self.verts));
         }
     }
 

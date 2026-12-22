@@ -485,7 +485,8 @@ impl WeatherState {
         }
         let sea = self.climate.sea_level;
         let mut found = None;
-        let mut spawns = Vec::new();
+        // The previous tick's drops were spawned by `storm`: the buffer is refilled in place.
+        self.pending_drops.clear();
         for _ in 0..n {
             let (dx, dz) = (rng.int(d) - r, rng.int(d) - r);
             let (x, z) = (b[0] + dx, b[2] + dz);
@@ -512,10 +513,9 @@ impl WeatherState {
             let lit_campfire =
                 name.ends_with("campfire") && ctx.data.state_properties(state).any(|p| p == ("lit", "true"));
             let smoke = fluid == rc_physics::Fluid::Lava || name == "minecraft:magma_block" || lit_campfire;
-            spawns.push((smoke, [f64::from(s[0]) + fx, f64::from(s[1]) + h, f64::from(s[2]) + fz]));
+            self.pending_drops.push((smoke, [f64::from(s[0]) + fx, f64::from(s[1]) + h, f64::from(s[2]) + fz]));
         }
-        // Particles outside the world borrow (the engine is passed by the caller).
-        self.pending_drops = spawns;
+        // Particles are spawned outside the world borrow (`storm`, the engine is passed by the caller).
         if let Some(s) = found {
             let hit = rng.int(3) < self.rain_sound;
             self.rain_sound += 1;
@@ -617,6 +617,8 @@ pub struct WeatherState {
     /// Rain sound counter, drops and sound waiting for the tick.
     rain_sound: i32,
     pending_drops: Vec<(bool, [f64; 3])>,
+    /// Snow columns of the last build, kept for their storage (`prepare`).
+    snow_columns: Vec<crate::weather_render::Inst>,
     pending_sound: Option<(&'static str, f32, f32, [f64; 3])>,
     bolts: HashMap<i32, Bolt>,
     /// World lightning counter: sky flash as long as it is positive.
@@ -666,7 +668,10 @@ impl WeatherState {
         }
         self.built = Some(key);
         let t0 = std::time::Instant::now();
-        let (mut rains, mut snows) = (Vec::new(), Vec::new());
+        // Rain goes straight into the renderer's list, snow into a kept buffer appended after it.
+        let mut snows = std::mem::take(&mut self.snow_columns);
+        snows.clear();
+        out.insts.clear();
         let sea = self.climate.sea_level;
         for z in c[2] - r..=c[2] + r {
             for x in c[0] - r..=c[0] + r {
@@ -704,7 +709,7 @@ impl WeatherState {
                         .wrapping_add(z.wrapping_mul(13761));
                     let speed = 3.0 + rng.float();
                     let p = [speed, (sum & 255) as f32, 0.0, 0.0];
-                    rains.push(crate::weather_render::Inst { pos, half: [hx, hz], p, light: pack(bl, sl), kind: 0 });
+                    out.insts.push(crate::weather_render::Inst { pos, half: [hx, hz], p, light: pack(bl, sl), kind: 0 });
                 } else {
                     let (d1, g1) = (rng.double(), rng.gaussian() as f32);
                     let (d2, g2) = (rng.double(), rng.gaussian() as f32);
@@ -714,9 +719,9 @@ impl WeatherState {
                 }
             }
         }
-        out.counts = (rains.len() as u32, snows.len() as u32);
-        rains.append(&mut snows);
-        out.insts = rains;
+        out.counts = (out.insts.len() as u32, snows.len() as u32);
+        out.insts.append(&mut snows);
+        self.snow_columns = snows;
         out.dirty = true;
         self.build_stats.0 += 1;
         self.build_stats.1 += t0.elapsed().as_secs_f64();
@@ -740,6 +745,8 @@ impl WeatherState {
         let sea = sea_level.unwrap_or(self.climate.sea_level);
         self.climate = BiomeClimate::new(d, biomes, sea);
         self.heights.reset(min_y, height);
+        // The columns of the previous world are not those of this one, even from the same block.
+        self.built = None;
         // New client world: default border until the initialization packet.
         self.border = rc_physics::WorldBorder::default();
         self.bolts.clear();
@@ -820,6 +827,17 @@ mod tests {
         let mut g = Lcg::new(99);
         assert_eq!(g.gaussian().to_bits() as i64, 4608510154852676553);
         assert_eq!(g.gaussian().to_bits() as i64, -4617188881996588056);
+    }
+
+    /// A respawn joins a new client world: the columns built for the old one (same block, same
+    /// radius, same world version) are not kept.
+    #[test]
+    fn joining_a_world_drops_the_built_columns() {
+        let data = rc_testdata::version_data().expect("version data missing (extraction)");
+        let mut w = WeatherState::default();
+        w.built = Some(([0, 70, 0], 5, w.rev));
+        w.join(&data, &[], None, -64, 384);
+        assert_eq!(w.built, None);
     }
 
     #[test]
