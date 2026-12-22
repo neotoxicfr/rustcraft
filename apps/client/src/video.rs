@@ -648,9 +648,8 @@ impl crate::App {
         let device = o.s("soundDevice");
         // Directional audio toggled: engine redone too, though our mix stays the same.
         let toggled = self.video.directional_audio_toggled(o.b("directionalAudio"), first);
-        if crate::audio_slot::apply_device(&mut self.audio, &self.assets, &volumes, device, first)
-            || toggled && crate::audio_slot::restart(&mut self.audio, &self.assets, &volumes, device)
-        {
+        let clicks = &mut self.menus.clicks;
+        if crate::audio_slot::apply_sound(&mut self.audio, &self.assets, &volumes, device, (toggled, first), clicks) {
             self.entity_sounds.clear();
         }
         let Some(r) = &mut self.renderer else { return };

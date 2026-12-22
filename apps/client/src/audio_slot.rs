@@ -305,6 +305,35 @@ pub(crate) fn restart(audio: &mut Audio, assets: &Arc<Assets>, volumes: &Volumes
     true
 }
 
+/// Sound settings applied: engine rebuilt for another device, or when the directional audio was
+/// `toggled`. The click of the button that changed them, still waiting in `clicks`, is cut by the
+/// rebuild: only the one played after it is heard. True if the engine was rebuilt.
+pub(crate) fn apply_sound(
+    audio: &mut Audio,
+    assets: &Arc<Assets>,
+    volumes: &Volumes,
+    device: &str,
+    (toggled, first): (bool, bool),
+    clicks: &mut u32,
+) -> bool {
+    let rebuilt = apply_device(audio, assets, volumes, device, first)
+        || toggled && restart(audio, assets, volumes, device);
+    if rebuilt {
+        *clicks = 0;
+    }
+    rebuilt
+}
+
+/// Plays the clicks counted by the menus since the last tick.
+pub(crate) fn play_clicks(audio: &mut Audio, clicks: &mut u32) {
+    let clicks = std::mem::take(clicks);
+    if let Some(a) = audio.get() {
+        for _ in 0..clicks {
+            a.play(crate::widgets::CLICK_SOUND, Category::Ui, None, 0.25, 1.0, None);
+        }
+    }
+}
+
 /// Pack reload, on the "resources" thread: `load` receives the hook that starts the
 /// engine construction as soon as the new stack is indexed (`cfg`: device, volumes,
 /// direct creation); called again for each tried stack (`AUDIOEARLY`), the last call is the
@@ -365,4 +394,4 @@ pub(crate) fn retire(old: AudioEngine, background: bool) -> Option<JoinHandle<()
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

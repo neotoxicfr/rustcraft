@@ -15,7 +15,7 @@ const JSON: &str = r#"{
 }"#;
 
 /// Minimal resources in `target/test-audio-client/<name>`.
-fn assets(name: &str) -> Arc<Assets> {
+pub(crate) fn assets(name: &str) -> Arc<Assets> {
     assets_json(name, JSON)
 }
 
@@ -31,7 +31,7 @@ fn assets_json(name: &str, json: &str) -> Arc<Assets> {
     Arc::new(Assets::new(vec![rc_assets::Source::dir(&dir)]))
 }
 
-fn headless(a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
+pub(crate) fn headless(a: Arc<Assets>, t: SoundTable, device: &str) -> AudioEngine {
     assert_eq!(t.len(), 3, "incomplete synthetic table");
     AudioEngine::headless_on(a, t, 48_000, device).0
 }
