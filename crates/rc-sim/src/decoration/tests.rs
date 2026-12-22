@@ -170,6 +170,8 @@ fn armor_stand_equips_and_breaks_in_two_hits() {
     assert_eq!(e.get("equipment").and_then(|q| q.get("head")).and_then(Stack::from_nbt).map(|s| s.id), Some("minecraft:diamond_helmet".into()));
     assert!(p.s.slots[36 + p.s.held as usize].is_none(), "helmet passed to the stand");
     p.take_events();
+    // Whatever the saved world's age: in its first 5 ticks the first hit already breaks a stand.
+    p.s.time = 1_000;
     p.s.mobs.attack_ticker = 100;
     assert!(p.s.deco_attacked(id));
     let shook = p.take_events().iter().any(|ev| {
@@ -195,6 +197,8 @@ fn armor_stand_takes_mace_smash() {
     hold(&mut p, "minecraft:armor_stand", 1);
     p.s.use_item_on_block([106, -60, 106], Dir::Up, [0.5, 1.0, 0.5]);
     let id = decos(&p, DKind::Stand)[0].0;
+    // Whatever the saved world's age: in its first 5 ticks the first hit already breaks a stand.
+    p.s.time = 1_000;
     let smash = |p: &mut Probe, mace: Stack| {
         p.s.slots[36 + p.s.held as usize] = Some(mace);
         p.s.equipment_tick();
