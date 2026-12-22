@@ -417,7 +417,7 @@ impl Server {
     }
 
     /// The search for all entities touched (without the starting entity, point not projected).
-    fn entity_hits_many(
+    pub(super) fn entity_hits_many(
         &self,
         p: &Proj,
         from: [f64; 3],
@@ -426,7 +426,7 @@ impl Server {
         m: f64,
     ) -> Vec<(EntityHit, [f64; 3])> {
         let mut out = Vec::new();
-        for (t, b, pos) in self.proj_targets(p, area, false) {
+        let mut consider = |t: Target, b: Aabb, pos: [f64; 3]| {
             if let Some((s, _)) = aabb_clip(&b, from, to) {
                 out.push((EntityHit { ent: t, loc: lerp3(s, from, to) }, pos));
             } else if m > 0.0
@@ -438,6 +438,15 @@ impl Server {
                 if aabb_clip(&b, outside, towards).is_some() {
                     out.push((EntityHit { ent: t, loc: outside }, pos));
                 }
+            }
+        };
+        if ProjectilePaths::current().targets_in_place {
+            // Walked in place: only the boxes the segment meets are listed, no list of every
+            // candidate built at each tick of a flying arrow.
+            self.for_each_target(p, area, false, &mut consider);
+        } else {
+            for (t, b, pos) in self.proj_targets(p, area, false) {
+                consider(t, b, pos);
             }
         }
         out

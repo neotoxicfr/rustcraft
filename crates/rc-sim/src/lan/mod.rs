@@ -1431,6 +1431,8 @@ impl Server {
     /// A guest's own phases, outside the world's entity walk: its world part (in the game at its
     /// rank in the walk; here at the start of its tick), then its own tick.
     fn guest_phases_tick(&mut self) {
+        // The pearls of its file, put back on entry (the host's: before its world's walk).
+        self.proj_restore_pearls();
         self.tick_mining();
         self.demo_tick();
         self.player_world_rest();
