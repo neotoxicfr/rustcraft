@@ -1,4 +1,4 @@
-//! Proofs of mission C2-M04 (server relight, `light_update` limited to the sections that
+//! Proofs of C2-M04 in docs/perf.md (server relight, `light_update` limited to the sections that
 //! the game signals, empty mask): a single scenario (slabs that cover the sky, glowstone
 //! at the corner of a section and a column, lamp turned on then off, water flow
 //! on a roof, removals, emitter placed then removed in the same tick) played with the old and the

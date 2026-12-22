@@ -1152,7 +1152,7 @@ mod summon_tests {
     /// The fight's ticket also ticks the blocks of the arena (see the shared body).
     #[test]
     fn fight_ticket_ticks_the_blocks_of_the_arena() {
-        crate::tests_l9tick::fight_ticket_ticks_the_blocks_of_the_arena(Fight::with_players_in_bar);
+        crate::tests_chunk_tickets::fight_ticket_ticks_the_blocks_of_the_arena(Fight::with_players_in_bar);
     }
 
     /// The fight's ticket (players in the fight) makes the arena "ticking entities" for

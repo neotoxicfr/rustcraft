@@ -262,9 +262,9 @@ mod tests_c6m02;
 #[cfg(test)]
 mod collision_walk_tests;
 #[cfg(test)]
-mod tests_light_m04;
+mod tests_light_update_sections;
 #[cfg(test)]
-mod tests_light_m05;
+mod tests_solo_relight_cut;
 #[cfg(test)]
 mod jar_index_tests;
 #[cfg(test)]
@@ -282,9 +282,9 @@ mod tests_g3f11;
 #[cfg(test)]
 mod tests_g3f13;
 #[cfg(test)]
-mod tests_l9tick; // L9-TICK: pearl and fight tickets, state kept with its dimension
+mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
 #[cfg(test)]
-mod tests_l10order; // L10-ORDER: one entity walk, every kind in the order of arrival
+mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
 #[cfg(test)]
 mod bench_l10order; // L10-ORDER: server tick with 1,000 entities of five families
 #[cfg(test)]
@@ -344,7 +344,7 @@ mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, 
 #[cfg(test)]
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]
-mod tests_l9combat; // L9-COMBAT: smash and wind reach, hurt trigger, stand attributes, summon, profile cache
+mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
