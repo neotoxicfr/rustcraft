@@ -83,6 +83,21 @@ pub(crate) fn roar_push(
     touched.then(|| [dx / dd * 4.0, 0.2, dz / dd * 4.0])
 }
 
+/// Push of the roar on `mount`, the root vehicle of the local player: living beings only, neither
+/// another ravager nor a dead one. The server cannot push a mount the client steers.
+pub(crate) fn roar_on_mount(
+    ents: &crate::entities::Entities,
+    ravager: ([f64; 3], (f64, f64)),
+    mount: i32,
+) -> Option<[f64; 3]> {
+    let e = ents.map.get(&mount)?;
+    if e.class == crate::entities::Kind::Other || e.kind == "ravager" || !e.alive() {
+        return None;
+    }
+    let s = e.size(&ents.dims);
+    roar_push(ravager, e.pos, (f64::from(s.w), f64::from(s.h)))
+}
+
 // Player injury sound according to the damage type's effect (table shared with the integrated server).
 use rc_client::player_hurt_sound as hurt_sound;
 
@@ -690,7 +705,7 @@ impl crate::App {
     }
 
     /// Roar: 40 puffs at the centre of the box, then a push for the living beings this client moves:
-    /// the local player and the living mount they steer (`roar_push`).
+    /// the local player and the living mount they steer (`roar_on_mount`).
     fn ev_roar(&mut self, b: &Body) {
         let c = [b.pos[0], b.pos[1] + b.height / 2.0, b.pos[2]];
         for _ in 0..40 {
@@ -704,14 +719,8 @@ impl crate::App {
         if let Some(v) = roar_push(ravager, self.player.pos, self.player.dimensions()) {
             self.player.push(v);
         }
-        // The server cannot push a mount the client steers. Not another ravager.
         let Some(mount) = self.player_vehicle().map(|v| self.root_vehicle(v)) else { return };
-        let Some(e) = self.entities.map.get(&mount) else { return };
-        if e.class == crate::entities::Kind::Other || e.kind == "ravager" || !e.alive() {
-            return;
-        }
-        let s = e.size(&self.entities.dims);
-        if let Some(push) = roar_push(ravager, e.pos, (f64::from(s.w), f64::from(s.h))) {
+        if let Some(push) = roar_on_mount(&self.entities, ravager, mount) {
             self.piloted_velocity(mount, |v| (0..3).for_each(|i| v[i] += push[i]));
         }
     }

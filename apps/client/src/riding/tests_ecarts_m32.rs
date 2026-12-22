@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::entities::Entities;
-use crate::entity_events::roar_push;
+use crate::entity_events::{roar_on_mount, roar_push};
 use rc_client::EntityEvent;
 use rc_proto_v777::entity::AddEntity;
 
@@ -106,4 +106,29 @@ fn roar_pushes_within_reach() {
     assert!(roar_push(ravager, [13.0, 58.5, 10.0], horse).is_some());
     // On the spot: no division by zero.
     assert_eq!(roar_push(ravager, [10.0, 64.0, 10.0], horse), Some([0.0, 0.2, 0.0]));
+}
+
+/// The roar pushes the living mount within reach, by its own size; not a boat, another ravager, a
+/// dead horse, one out of reach nor an entity that is gone.
+#[test]
+fn roar_pushes_the_living_mount() {
+    let ravager = ([10.0, 64.0, 10.0], (1.95, 2.2));
+    let push = |kind: &str, x: f64, health: f32| {
+        let mut all = world(&[kind]);
+        all.dims = vec![[1.4, 1.6, 1.52, 1.6]];
+        let e = all.map.get_mut(&1).unwrap();
+        e.pos = [x, 64.0, 10.0];
+        e.meta.insert(9, rc_proto_v777::entity::Meta::Float(health));
+        roar_on_mount(&all, ravager, 1)
+    };
+    for kind in ["horse", "camel", "pig"] {
+        let v = push(kind, 13.0, 20.0).expect(kind);
+        assert!((v[0] - 4.0 / 3.0).abs() < 1e-12 && v[1] == 0.2 && v[2] == 0.0, "{kind} {v:?}");
+    }
+    assert!(push("horse", 15.67, 20.0).is_some());
+    assert_eq!(push("horse", 15.68, 20.0), None);
+    assert_eq!(push("horse", 13.0, 0.0), None);
+    assert_eq!(push("oak_boat", 13.0, 20.0), None);
+    assert_eq!(push("ravager", 13.0, 20.0), None);
+    assert_eq!(roar_on_mount(&world(&["horse"]), ravager, 2), None);
 }
