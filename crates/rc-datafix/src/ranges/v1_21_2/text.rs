@@ -38,10 +38,15 @@ fn hold_lone_pages(components: &mut Nbt, _: &Step<'_>) {
 
 /// After 4307: the end of [`hold_lone_pages`].
 fn free_lone_pages(components: &mut Nbt, _: &Step<'_>) {
-    for page in pages(components).filter(|page| page.get(LONE).is_some()) {
-        if let Some(lone) = remove(page, "raw") {
-            *page = lone;
-        }
+    pages(components).for_each(free_lone_page);
+}
+
+/// The text alone again, if `page` is one that [`hold_lone_pages`] has changed.
+pub(crate) fn free_lone_page(page: &mut Nbt) {
+    if page.get(LONE).is_some()
+        && let Some(lone) = remove(page, "raw")
+    {
+        *page = lone;
     }
 }
 
@@ -88,8 +93,10 @@ fn flags_in_texts(component: &mut Nbt, _: &Step<'_>) {
 
 /// 4292: `hoverEvent` and `clickEvent` become `hover_event` and `click_event`, each action with
 /// fields of its own. An event that did not read keeps its old name, unless the other one is there.
+/// A text with neither is not read again: a `hover_event` it already has stays out of sight.
 fn hover_and_click_events(component: &mut Nbt, step: &Step<'_>) -> Fixed {
     if component.get("hoverEvent").is_none() && component.get("clickEvent").is_none() {
+        set_aside(component, "hover_event");
         return Ok(());
     }
     if let Some(event) = field_mut(component, "hoverEvent")
@@ -250,10 +257,24 @@ fn is_ipv6_host(host: &str) -> bool {
     let is_port =
         |port: &str| port.is_empty() || (port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<i32>().is_ok());
     has_only(user, ";:&=+$,")
-        && address.parse::<Ipv6Addr>().is_ok()
+        && without_leading_zeros(address).parse::<Ipv6Addr>().is_ok()
         && !zone.is_empty()
         && zone.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
         && (port.is_empty() || port.strip_prefix(':').is_some_and(is_port))
+}
+
+/// An IPv6 address whose last part, when written like an IPv4 one, has no zeros in front of its
+/// numbers: Java reads through them, Rust does not.
+fn without_leading_zeros(address: &str) -> String {
+    let (groups, last) = address.split_at(address.rfind(':').map_or(0, |at| at + 1));
+    if !last.contains('.') {
+        return address.to_owned();
+    }
+    let shorter = |number: &str| match number.trim_start_matches('0') {
+        "" if !number.is_empty() => "0".to_owned(),
+        rest => rest.to_owned(),
+    };
+    format!("{groups}{}", last.split('.').map(shorter).collect::<Vec<_>>().join("."))
 }
 
 /// `part` of an address holds nothing but letters, digits, `-_.!~*'()`, characters of `others`,
@@ -284,6 +305,10 @@ mod tests {
             "http://[::1]",
             "https://u:p@[fe80::1%eth0]:8080/a?b#c",
             "http://[1::2]:",
+            "http://[::01.2.3.4]/",
+            "http://[::1.2.3.004]",
+            "http://[1:2:3:4:5:6:001.2.3.4]",
+            "http://[::000.0.0.0]",
             "http://é/%2F",
             "http:a",
             "http:/a",
@@ -301,6 +326,8 @@ mod tests {
             "http://[::1]:9999999999",
             "http://[::1%]",
             "http://[%e]",
+            "http://[::1..2.3]",
+            "http://[::0256.1.1.1]",
             "http://a%2/",
             "http://a/\u{a0}",
             "http://a/[b]",
