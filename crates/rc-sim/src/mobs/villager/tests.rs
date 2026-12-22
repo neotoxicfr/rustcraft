@@ -3,15 +3,13 @@
 //! who takes a placed composter, trading (opening, offer choice, purchase),
 //! wandering trader that disappears at the delay. Absent: tests skipped.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 
 use super::super::jrand::JRand;
 use super::super::mob::Mob;
 use super::super::species::Kind;
-use super::super::tests::{inject, kind_id, mob_nbt, move_player, prep};
+use super::super::tests::{chunks_around, inject, kind_id, mob_nbt, move_player, prep, wait_chunks, wait_until};
 use super::super::trades::{Cost, Offer, recipe_for};
 use super::brain::{Act, DimKey, GPos, schedule};
 use super::{G_MAJOR_NEG, G_MINOR_NEG, G_TRADING, Gossips};
@@ -363,7 +361,20 @@ fn wandering_trader_despawns() {
     assert!(gone, "trader still there");
 }
 
-/// Demo world (`RUSTCRAFT_F05_PREP=<folder>`, `RUSTCRAFT_F05_SCENE=trade|village`):
+/// Does `e` announce the block named `block` at `at` (alone or among the changes of its section)?
+fn block_sent(data: &rc_data::VersionData, e: &Event, at: [i32; 3], block: &str) -> bool {
+    let named = |state: u32| data.block_of(state).is_some_and(|b| b.name == block);
+    match e {
+        Event::BlockUpdate { pos, state } => [pos.x, pos.y, pos.z] == at && named(*state),
+        Event::SectionUpdate { section, changes } => {
+            let local = (((at[1] & 15) << 8) | ((at[2] & 15) << 4) | (at[0] & 15)) as u16;
+            *section == at.map(|v| v >> 4) && changes.iter().any(|&(i, state)| i == local && named(state))
+        }
+        _ => false,
+    }
+}
+
+/// Demo world (`RUSTCRAFT_F05_PREP=<folder>`, not there yet; `RUSTCRAFT_F05_SCENE=trade|village`):
 /// "trade": level 1 farmer without AI in front of the player (same world for the official server of
 /// comparison); "village": composter, bed and bell placed by the player, two jobless villagers,
 /// a baby and a wandering trader with AI.
@@ -374,6 +385,8 @@ fn prep_f05_world() {
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let scene = std::env::var("RUSTCRAFT_F05_SCENE").unwrap_or_else(|_| "trade".into());
     let out = std::path::PathBuf::from(out);
+    // Never written over: the folder named may be a world to keep.
+    assert!(!out.exists(), "{} already exists: remove it or name another folder", out.display());
     let (x, z) = (230.5, 230.5);
     let items: &[(&str, i32)] = if scene == "village" { &[("composter", 1), ("red_bed", 1), ("bell", 1)] } else { &[] };
     let made = prep(&world, "f05prep", 1, "normal", items);
@@ -411,19 +424,20 @@ fn prep_f05_world() {
         );
         // Blocks placed by the player (creative): composter, bed, bell on the grass.
         let data = std::sync::Arc::new(data);
-        let (s, handle, _) = start_test(&made, data);
-        std::thread::sleep(Duration::from_millis(3000));
+        let (s, handle, _) = start_test(&made, data.clone());
+        wait_chunks(&s, &chunks_around([x, -59.0, z], 1));
         let gx = x.floor() as i32;
         let gz = z.floor() as i32;
-        for (slot, pos, seq) in
-            [(0i16, [gx - 2, -60, gz + 3], 1), (1, [gx + 3, -60, gz + 3], 2), (2, [gx, -60, gz + 4], 3)]
-        {
+        for (slot, block, ground) in [
+            (0i16, "minecraft:composter", [gx - 2, -60, gz + 3]),
+            (1, "minecraft:red_bed", [gx + 3, -60, gz + 3]),
+            (2, "minecraft:bell", [gx, -60, gz + 4]),
+        ] {
             s.link.send_carried_item(slot).unwrap();
-            std::thread::sleep(Duration::from_millis(200));
-            s.link.send_use_item_on(pos, 1, [0.5, 1.0, 0.5], false, seq).unwrap();
-            std::thread::sleep(Duration::from_millis(800));
+            s.link.send_use_item_on(ground, 1, [0.5, 1.0, 0.5], false, i32::from(slot) + 1).unwrap();
+            let at = [ground[0], ground[1] + 1, ground[2]];
+            assert!(wait_until(&s, |e| block_sent(&data, e, at, block)), "{block} not placed");
         }
-        std::thread::sleep(Duration::from_millis(500));
         s.link.disconnect();
         handle.wait();
     } else {
@@ -450,7 +464,6 @@ fn prep_f05_world() {
         };
         inject(&made, &[e]);
     }
-    let _ = std::fs::remove_dir_all(&out);
     std::fs::rename(&made, &out).unwrap();
     eprintln!("world prepared: {}", out.display());
 }
