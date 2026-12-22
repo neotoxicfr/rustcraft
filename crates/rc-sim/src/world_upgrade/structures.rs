@@ -99,7 +99,8 @@ fn read_index(index: Nbt, regions: &mut Regions) {
             set(&mut start, "id", Nbt::String(id.into()));
         }
         let Some(id) = start.get("id").and_then(Nbt::as_str).map(str::to_owned) else { continue };
-        // Nothing is around a position at the very end of the integers, like in the game.
+        // Nothing is around a position less than 8 chunks from the end of the integers, as in the
+        // game. At 8 exactly the game never finishes; this does.
         let around = |c: i32| c.wrapping_sub(REACH)..=c.wrapping_add(REACH);
         for x in around(cx) {
             for z in around(cz) {
@@ -110,11 +111,12 @@ fn read_index(index: Nbt, regions: &mut Regions) {
     }
 }
 
-/// A position kept in a start, 0 when it is not a number.
+/// A position kept in a start: the low 32 bits of a long, a decimal cut towards zero, 0 when it is
+/// not a number.
 fn coordinate(start: &Nbt, key: &str) -> i32 {
     match start.get(key) {
-        Some(Nbt::Float(v)) => v.floor() as i32,
-        Some(Nbt::Double(v)) => v.floor() as i32,
+        Some(Nbt::Float(v)) => *v as i32,
+        Some(Nbt::Double(v)) => *v as i32,
         value => value.and_then(Nbt::as_i64).unwrap_or(0) as i32,
     }
 }
@@ -482,10 +484,28 @@ mod tests {
     }
 
     #[test]
+    fn positions_of_other_types() {
+        for (value, expected) in [
+            (Nbt::Byte(-3), -3),
+            (Nbt::Long((5 << 32) | 7), 7),
+            (Nbt::Float(-2.5), -2),
+            (Nbt::Double(-1.5), -1),
+            (Nbt::Double(-0.5), 0),
+            (Nbt::Double(1.9), 1),
+            (Nbt::Double(1e10), i32::MAX),
+            (Nbt::Double(f64::NAN), 0),
+            (text("3"), 0),
+        ] {
+            assert_eq!(coordinate(&compound(&[("ChunkX", value.clone())]), "ChunkX"), expected, "{value:?}");
+        }
+        assert_eq!(coordinate(&compound(&[]), "ChunkX"), 0);
+    }
+
+    #[test]
     fn starts_at_the_end_of_the_integers() {
         let mut regions = Regions::new();
         let mut far = start("Mineshaft", (i32::MAX, 0), "MSRoom");
-        set(&mut far, "ChunkZ", Nbt::Double(-0.5));
+        set(&mut far, "ChunkZ", Nbt::Double(-1.5));
         read_index(compound(&[("Features", compound(&[("", far.clone())]))]), &mut regions);
         // Its start only: no position is within 8 chunks of it without going past the end.
         assert_eq!(regions.values().map(BTreeMap::len).sum::<usize>(), 1);
