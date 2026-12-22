@@ -194,7 +194,7 @@ fn an_unknown_entity_type_does_not_grow_the_shadow_cache() {
     let state = |_: i32, _: i32, _: i32| full_cube;
     let bright = |_: i32, _: i32, _: i32| 15i32;
     let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.0, biome_tints: &tints, piglins_zombify: &|_| true };
     let mut shadow_of_type = |kind_id: i32| {
         let zombie = Kit::entity("zombie", 7, |e| e.kind_id = kind_id);
         k.r.shadow_verts.clear();

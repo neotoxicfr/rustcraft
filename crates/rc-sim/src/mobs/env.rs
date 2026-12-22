@@ -121,7 +121,8 @@ impl Server {
         crate::stored_light::stored_light(&c.sky, &c.block, self.dim.height.min_y, has_sky, p)
     }
 
-    /// Sky darkening: 15 − sky light level (day, rain, thunder).
+    /// Sky darkening: 15 − sky light level (day, rain, thunder); 0 in a dimension whose type does
+    /// not apply the day timeline.
     pub(crate) fn mob_sky_darken(&self) -> i32 {
         self.mob_sky_darken_with(sky_cache_on())
     }
@@ -129,7 +130,7 @@ impl Server {
     /// `mob_sky_darken`; `cache`: value kept as long as the time of day, the rain and the thunder
     /// have not moved (exact key: no moment of the tick is assumed fixed).
     pub(crate) fn mob_sky_darken_with(&self, cache: bool) -> i32 {
-        if !self.dim.is_overworld() {
+        if !self.dim_kind().day {
             return 0;
         }
         let w = &self.life.weather;

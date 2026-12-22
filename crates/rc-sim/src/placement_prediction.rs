@@ -31,7 +31,7 @@ pub trait ClientWorld {
     fn border_bounds(&self) -> [f64; 4];
     /// An entity (the player included) stands in the collision shape of `state` placed at `p`.
     fn obstructed(&self, state: u32, p: [i32; 3]) -> bool;
-    /// Creakings are active (night range of the day timeline, overworld only): a creaking heart
+    /// Creakings are active (night range of the day timeline, where the type applies it): a creaking heart
     /// placed between its logs wakes up instead of going dormant.
     fn creaking_active(&self) -> bool;
 }

@@ -247,6 +247,8 @@ pub struct EnvState {
     pub clouds: Option<(bool, i32, bool)>,
     /// Default clock of the dimension (End flashes).
     default_clock: String,
+    /// The type of the dimension applies the game's day timeline.
+    day: bool,
     /// End flash: drawn period, offset, duration, angles, previous and current intensities.
     flash: EndFlash,
     /// Thunderstorm flash in progress (lightning counter > 0, "hide lightning" option off).
@@ -464,6 +466,7 @@ impl EnvState {
         self.flat = flat;
         self.skybox = dt.map_or(1, |t| t.skybox);
         self.default_clock = dt.map_or(String::new(), |t| t.default_clock.clone());
+        self.day = dt.is_some_and(|t| t.timelines.iter().any(|t| t == "minecraft:day"));
         self.flash = EndFlash::default();
         self.has_sky = dt.is_none_or(|t| t.has_skylight);
         self.ambient_light = dt.map_or(0.0, |t| t.ambient_light);
@@ -471,6 +474,16 @@ impl EnvState {
         self.plains = biomes.iter().position(|b| b == "minecraft:plains").unwrap_or(0) as u32;
         self.powder_snow = d.blocks.iter().position(|b| b.name == "minecraft:powder_snow").map(|i| i as u16);
         self.cache = ViewCache { on: self.cache.on, ..ViewCache::default() };
+    }
+
+    /// Whether the day timeline applies here: what wakes at night does.
+    pub fn day_applies(&self) -> bool {
+        self.day
+    }
+
+    /// Whether piglins and hoglins at `pos` turn into zombified ones (`gameplay/piglins_zombify`).
+    pub fn piglins_zombify_at(&self, w: &WorldView<'_>, pos: [f64; 3]) -> bool {
+        self.env.rule_in_biome(Attr::PiglinsZombify, self.biome_at(w, pos))
     }
 
     /// Whether water evaporates at `pos` (`gameplay/water_evaporates`).

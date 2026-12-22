@@ -811,10 +811,10 @@ impl Server {
         b == self.bs.t.id.open_eyeblossom || b == self.bs.t.id.closed_eyeblossom
     }
 
-    /// Environment attribute "eyeblossom open": the overworld day timeline opens them from
-    /// 12,600 to 23,400; elsewhere no opinion (`None`: the flower keeps its state).
+    /// Environment attribute "eyeblossom open": the day timeline opens them from 12,600 to
+    /// 23,400; in a dimension without it no opinion (`None`: the flower keeps its state).
     fn eyeblossom_should_open(&self) -> Option<bool> {
-        (self.dim.name == "minecraft:overworld").then(|| (12_600..23_401).contains(&self.day_time()))
+        self.dim_kind().day.then(|| (12_600..23_401).contains(&self.day_time()))
     }
 
     /// Trail particle of an eyeblossom turned `open` (or closed): from the block's centre towards

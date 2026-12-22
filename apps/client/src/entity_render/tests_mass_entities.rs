@@ -141,7 +141,7 @@ fn prep_with_light(k: &mut Kit, ents: &[Entity], opt: EntOpt, shift: i32) {
     let state = |x: i32, y: i32, z: i32| if y < 64 && (x + z) & 3 == 0 { 1u32 } else { 0 };
     let bright = |x: i32, y: i32, z: i32| (x * 3 + y + z * 5).rem_euclid(16);
     let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints, piglins_zombify: &|_| true };
     let light = |x: i32, y: i32, z: i32| {
         ((x * 7 + y * 3 + z + shift).rem_euclid(16) as u8, (x + y * 5 + z * 3 + shift).rem_euclid(16) as u8)
     };
@@ -413,7 +413,7 @@ fn bench_mass_entities_breakdown() {
     let state = |x: i32, y: i32, z: i32| if y < 64 && (x + z) & 3 == 0 { 1u32 } else { 0 };
     let bright = |x: i32, y: i32, z: i32| (x * 3 + y + z * 5).rem_euclid(16);
     let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
-    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints };
+    let world = ShadowWorld { state: &state, brightness: &bright, ambient: 0.1, biome_tints: &tints, piglins_zombify: &|_| true };
     let light =
         |x: i32, y: i32, z: i32| ((x * 7 + y * 3 + z).rem_euclid(16) as u8, (x + y * 5 + z * 3).rem_euclid(16) as u8);
     let (pt, cam, origin) = (0.37f32, [0.5, 66.0, -2.5], [0, 0]);

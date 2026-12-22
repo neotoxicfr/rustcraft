@@ -76,7 +76,7 @@ fn draw_falling(k: &mut Kit, state: u32) -> (Placed, u32) {
     let e = all.map.remove(&7).expect("entity added");
     let reads = Cell::new(0);
     let biome = counting(&reads);
-    let world = ShadowWorld { state: &|_, _, _| 0, brightness: &|_, _, _| 15, ambient: 0.0, biome_tints: &biome };
+    let world = ShadowWorld { state: &|_, _, _| 0, brightness: &|_, _, _| 15, ambient: 0.0, biome_tints: &biome, piglins_zombify: &|_| true };
     k.r.prepare(
         std::iter::once(&e),
         0.0,

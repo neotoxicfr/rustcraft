@@ -309,10 +309,10 @@ impl Server {
         let total = self.overworld_clock() as f32;
         let chunk = self.chunks.get(&(p[0] >> 4, p[2] >> 4)).and_then(|c| c.as_ref());
         let inhabited = chunk.map_or(0, |c| c.inhabited_time) as f32;
-        // Moon phase: overworld "moon" timeline; elsewhere full moon (default value).
+        // Moon phase: "moon" timeline of the type; without it full moon (default value).
         let moon = match chunk {
             None => 0.0,
-            Some(_) if self.dim.name == "minecraft:overworld" => MOON[self.day_index().rem_euclid(8) as usize],
+            Some(_) if self.dim_kind().moon => MOON[self.day_index().rem_euclid(8) as usize],
             Some(_) => MOON[0],
         };
         let mut scale = 0.75;

@@ -40,13 +40,15 @@ impl VersionData {
     }
 }
 
-/// A dimension type of the game with the two gameplay rules of the Nether: the caches written
+/// A dimension type of the game with the three gameplay rules of the Nether: the caches written
 /// before they were retained do not hold them.
 fn completed_type(mut t: DimensionType) -> DimensionType {
     if t.name == "minecraft:the_nether" {
-        for attr in ["gameplay/fast_lava", "gameplay/water_evaporates"] {
+        for (attr, value) in
+            [("gameplay/fast_lava", 1.0), ("gameplay/water_evaporates", 1.0), ("gameplay/piglins_zombify", 0.0)]
+        {
             if !t.attributes.iter().any(|e| e.attr == attr) {
-                t.attributes.push(EnvEntry { attr: attr.into(), op: EnvOp::Override, arg: [1.0, 0.0, 0.0, 0.0] });
+                t.attributes.push(EnvEntry { attr: attr.into(), op: EnvOp::Override, arg: [value, 0.0, 0.0, 0.0] });
             }
         }
     }

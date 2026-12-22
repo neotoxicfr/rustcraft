@@ -164,7 +164,7 @@ impl Server {
     /// It is dark outside (bed rule "when it is dark"): sky darkening of at least 4
     /// (time, rain and thunder included), never in a dimension with a fixed time.
     pub(crate) fn is_dark_outside(&self) -> bool {
-        self.has_weather() && self.mob_sky_darken() >= 4
+        !self.dim_kind().fixed_time && self.mob_sky_darken() >= 4
     }
 
     /// Clicked bed half: (head, orientation) if the other half is the same block, of the other

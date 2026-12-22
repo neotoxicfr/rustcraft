@@ -92,9 +92,11 @@ pub enum Attr {
     WaterEvaporates,
     /// `gameplay/fast_lava`: boolean (0/1), read without a position.
     FastLava,
+    /// `gameplay/piglins_zombify`: boolean (0/1), true by default.
+    PiglinsZombify,
 }
 
-pub const ATTRS: usize = 27;
+pub const ATTRS: usize = 28;
 
 impl Attr {
     pub const ALL: [Attr; ATTRS] = [
@@ -125,6 +127,7 @@ impl Attr {
         Attr::FireflyBushSounds,
         Attr::WaterEvaporates,
         Attr::FastLava,
+        Attr::PiglinsZombify,
     ];
 
     fn def(self) -> &'static Def {
@@ -186,6 +189,7 @@ const DEFS: [Def; ATTRS] = [
     Def { name: "audio/firefly_bush_sounds", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
     Def { name: "gameplay/water_evaporates", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
     Def { name: "gameplay/fast_lava", kind: Kind::Step, default: float(0.0), min: 0.0, max: 1.0 },
+    Def { name: "gameplay/piglins_zombify", kind: Kind::Step, default: float(1.0), min: 0.0, max: 1.0 },
 ];
 
 #[inline]

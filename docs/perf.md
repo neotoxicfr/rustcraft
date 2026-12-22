@@ -12558,7 +12558,8 @@ exists, and compared block names. Switches, default = new, `=0` = old path (read
 - `RUSTCRAFT_OPT_BLOCKIDS` (existing): grass block (walk value of animals, grazing), water, turtle
   egg, powder snow, bedrock compared by identifier (`GoalBlock`).
 - `RUSTCRAFT_OPT_DIMFLAGS` (existing): `bright_outside`, sun burning, cat gift chance read the
-  overworld flag.
+  overworld flag. Removed since: these rules follow the timelines of the dimension's type, read once
+  with its other flags (`DimKind`), and no longer the dimension's name.
 
 Faithful difference (A3), `RUSTCRAFT_OPT_RIDING_SEAT_DIRECT`: in a LAN game, a mounted guest is
 written as "the player" among the passengers of its mount (the player state is swapped per human).

@@ -1341,9 +1341,15 @@ impl Server {
 
     fn dim_kind_now(&self) -> crate::world::DimKind {
         let name = &self.dim.name;
+        let kind = self.wgs.dimension_type(name);
+        // Those in force, a pack's additions to the tags of the timelines included.
+        let applied = self.regs.types.dimension_types.iter().find(|t| t.name == kind).map_or(&[][..], |t| &t.timelines);
         crate::world::DimKind {
+            day: applied.iter().any(|t| t == "minecraft:day"),
+            moon: applied.iter().any(|t| t == "minecraft:moon"),
+            fixed_time: self.dim_type_field(name, "has_fixed_time").and_then(|v| v.as_bool()).unwrap_or(false),
             fast_lava: self.dim_rule(name, "minecraft:gameplay/fast_lava", false),
-            ..crate::world::DimKind::of(&self.data, self.wgs.dimension_type(name))
+            ..crate::world::DimKind::of(&self.data, kind)
         }
     }
 

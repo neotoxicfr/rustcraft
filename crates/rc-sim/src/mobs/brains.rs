@@ -662,7 +662,7 @@ impl Server {
 
     /// Sun burning (§ 1.7) of the undead.
     pub(crate) fn sun_burn(&mut self, m: &mut Mob) {
-        if !m.alive() || !m.kind.info().burns || !self.dim.is_overworld() {
+        if !m.alive() || !m.kind.info().burns || !self.dim_kind().day {
             return;
         }
         let br = self.magic_light(m.block_pos());
@@ -1284,10 +1284,10 @@ impl Server {
         m.nav.stop();
     }
 
-    /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline of the main
-    /// world, 0.7 from 23667 to 362 (24000 loop), 0 elsewhere and outside that world.
+    /// Gift chance (`gameplay/cat_waking_up_gift_chance`): "day" timeline, 0.7
+    /// from 23667 to 362 (24000 loop), 0 elsewhere and in a dimension without that timeline.
     fn cat_gift_chance(&self) -> f32 {
-        if !self.dim.is_overworld() {
+        if !self.dim_kind().day {
             return 0.0;
         }
         let t = self.day_time().rem_euclid(24_000);

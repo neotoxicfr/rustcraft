@@ -614,6 +614,7 @@ fn env_attr(key: &str) -> Option<&str> {
         || k == "gameplay/sky_light_level"
         || k == "gameplay/fast_lava"
         || k == "gameplay/water_evaporates"
+        || k == "gameplay/piglins_zombify"
         || k == "gameplay/increased_fire_burnout"
         || k == "audio/music_volume"
         || k == "audio/firefly_bush_sounds")

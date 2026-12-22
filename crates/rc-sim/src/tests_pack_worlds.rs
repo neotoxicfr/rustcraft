@@ -224,6 +224,55 @@ fn a_marker_of_the_game_is_not_given_again() {
     drop(w.open());
 }
 
+/// What the active world makes of the hour 21,500: creakings awake, eggs hatching at once, bees at
+/// home, dark outside, bright outside.
+fn at_night(p: &mut Probe, world: &str) -> [bool; 5] {
+    p.s.enter_world(world);
+    let s = &p.s;
+    [
+        crate::mobs::recent::creaking_active(s),
+        s.turtle_egg_hatch_chance() == 1.0,
+        crate::mobs::wild::bee::stay_in_hive(s),
+        s.is_dark_outside(),
+        s.bright_outside(),
+    ]
+}
+
+/// The night belongs to the worlds whose type applies the day timeline, whatever their name; a type
+/// with a fixed time is neither bright nor dark outside.
+#[test]
+fn the_night_follows_the_timelines_of_the_type() {
+    let ground = r#""generator":{"type":"flat","settings":{"biome":"plains","layers":[{"block":"bedrock","height":1}]}}"#;
+    let dimension = |kind: &str| format!(r#"{{"type":"{kind}",{ground}}}"#);
+    let kind = |more: &str| {
+        format!(
+            r#"{{"min_y":0,"height":64,"logical_height":64,"coordinate_scale":1.0,"has_skylight":true,
+                "has_ceiling":false,"ambient_light":0.0{more}}}"#
+        )
+    };
+    let w = World::new("night", Preset::Flat, &[
+        ("data/t/dimension/same.json", &dimension("minecraft:overworld")),
+        ("data/t/dimension/still.json", &dimension("t:still")),
+        ("data/t/dimension/fixed.json", &dimension("t:fixed")),
+        ("data/t/dimension_type/still.json", &kind("")),
+        ("data/t/dimension_type/fixed.json", &kind(r##","has_fixed_time":true,"timelines":"#in_overworld""##)),
+    ]);
+    let mut p = w.open();
+    assert!(run(&mut p, "time set 21500"), "time refused");
+    let moon = |p: &Probe| p.s.dim_kind().moon;
+    assert_eq!((at_night(&mut p, "minecraft:overworld"), moon(&p)), ([true, true, true, true, false], true));
+    assert_eq!((at_night(&mut p, "t:same"), moon(&p)), ([true, true, true, true, false], true), "the overworld's type");
+    assert_eq!((at_night(&mut p, "t:still"), moon(&p)), ([false, false, false, false, true], false), "no timeline");
+    assert_eq!((at_night(&mut p, "t:fixed"), moon(&p)), ([true, true, true, false, false], true), "fixed time");
+    assert_eq!((at_night(&mut p, NETHER), moon(&p)), ([false; 5], false));
+    drop(p);
+
+    // The overworld itself, once a pack takes the day out of the timelines it applies.
+    w.write("data/minecraft/tags/timeline/in_overworld.json", br#"{"replace":true,"values":["minecraft:moon"]}"#);
+    let mut p = w.open();
+    assert_eq!((at_night(&mut p, "minecraft:overworld"), moon(&p)), ([false, false, false, false, true], true));
+}
+
 /// A structure template of one block.
 fn one_block(name: &str) -> Vec<u8> {
     let ints = |v: [i32; 3]| Nbt::List(v.map(Nbt::Int).to_vec());

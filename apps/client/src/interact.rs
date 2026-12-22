@@ -2417,7 +2417,7 @@ impl rc_sim::placement_prediction::ClientWorld for ClientWorld<'_> {
     }
     fn creaking_active(&self) -> bool {
         let day_time = self.0.env.env.clocks.total_of("minecraft:overworld");
-        self.0.dimension == "minecraft:overworld" && rc_sim::placement_prediction::creaking_active_at(day_time)
+        self.0.env.day_applies() && rc_sim::placement_prediction::creaking_active_at(day_time)
     }
 }
 

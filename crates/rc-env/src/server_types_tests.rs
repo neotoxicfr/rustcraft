@@ -28,7 +28,14 @@ fn the_types_received_shape_the_world() {
         dimension_types: vec![sky, hot, closed],
         biomes: vec![
             Biome { name: "t:dry".into(), has_precipitation: false, ..Biome::unknown() },
-            Biome { name: "t:hot".into(), attributes: vec![on("gameplay/water_evaporates")], ..Biome::unknown() },
+            Biome {
+                name: "t:hot".into(),
+                attributes: vec![
+                    on("gameplay/water_evaporates"),
+                    EnvEntry { arg: [0.0; 4], ..on("gameplay/piglins_zombify") },
+                ],
+                ..Biome::unknown()
+            },
         ],
         timelines: vec![pulse],
     };
@@ -43,6 +50,9 @@ fn the_types_received_shape_the_world() {
     assert_eq!(evaporates(&env("t:hot", WORLD)), [true; 3], "by the type");
     assert!(!env("t:type", "minecraft:the_end").has_weather(), "never in the End");
     assert!(!env("t:closed", WORLD).has_weather(), "closed by a ceiling");
+
+    let zombify = |env: &Env| [0, 1, 9].map(|biome| env.rule_in_biome(Attr::PiglinsZombify, biome));
+    assert_eq!(zombify(&open), [true, false, true], "by the biome (without a word of either: they do)");
 
     let mut hot = env("t:hot", WORLD);
     assert_eq!((hot.eval_global(Attr::FastLava)[0], hot.eval_in_biome(Attr::WaterEvaporates, 0)[0]), (1.0, 1.0));
