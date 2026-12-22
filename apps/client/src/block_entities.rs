@@ -1897,7 +1897,9 @@ fn beacon_tick(a: &mut Anim, pos: [i32; 3], w: &TickWorld<'_>, t: &Tables, data:
     }
     if a.last_y >= surface {
         a.last_y = w.min_y - 1;
-        a.beam = std::mem::take(&mut a.checking);
+        // Swapped, not taken: the next sweep fills the room of the beam it replaces.
+        std::mem::swap(&mut a.beam, &mut a.checking);
+        a.checking.clear();
     }
 }
 
@@ -2068,6 +2070,38 @@ mod tests {
         assert!(run(&mut bes, with("dormant"), 20).len() == 1);
         assert!(run(&mut bes, with("wet"), 41).is_empty());
         assert!(run(&mut bes, with("dry"), 40).is_empty());
+    }
+
+    /// Beacon under a red stained glass, sky above: every completed sweep publishes the same beam
+    /// (white from the beacon, then red over two blocks), and the sweep buffer keeps its room
+    /// across sweeps instead of starting empty each time.
+    #[test]
+    fn beacon_sweeps_keep_their_buffer_room() {
+        let Some(d) = rc_testdata::version_data() else { return };
+        let d = std::sync::Arc::new(d);
+        let first = |n: &str| d.blocks.iter().find(|b| b.name == n).expect(n).default_state;
+        let (beacon, glass) = (first("minecraft:beacon"), first("minecraft:red_stained_glass"));
+        let mut bes = BlockEntities::new(d.clone());
+        bes.place([5, 0, 5], bes.create(beacon, carrier("beacon").unwrap()));
+        let state = move |x: i32, y: i32, z: i32| match (x, y, z) {
+            (5, 0, 5) => beacon,
+            (5, 1, 5) => glass,
+            _ => 0,
+        };
+        let mut beams = Vec::new();
+        for game_time in 1..=3 {
+            let w = TickWorld { state: &state, surface: &|_, _| 2, players: &[], named: &[], game_time, min_y: -64 };
+            bes.tick(&w, &mut Vec::new());
+            let a = &bes.get([5, 0, 5]).expect("beacon").anim;
+            assert!(a.checking.is_empty(), "tick {game_time}: sweep left half done");
+            if game_time > 1 {
+                assert!(a.checking.capacity() >= 2, "tick {game_time}: sweep room lost");
+            }
+            beams.push(a.beam.clone());
+        }
+        let white = dye_rgb(0);
+        let red = dye_rgb(14);
+        assert_eq!(beams, vec![vec![(white, 1), (red, 2)]; 3]);
     }
 
     /// Erupting potent sulfur under two water blocks (26.3 data): every tick, counted from the

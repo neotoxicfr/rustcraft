@@ -373,7 +373,8 @@ impl App {
                 self.cmd.draw(&mut r.gui, &q, &mut self.chat, screen_mouse);
             }
             // Chat in bed: "Leave Bed" button (`bed.rs`).
-            self.bed.draw(&mut r.gui, &q, screen_mouse, self.chat.is_open() && !self.chat.covered);
+            let (open, time) = (self.chat.is_open() && !self.chat.covered, self.started.elapsed().as_secs_f64());
+            self.bed.draw(&mut r.gui, &q, screen_mouse, open, time);
             // Player list while Tab is held (game keys inactive during input).
             let tab = self.binds.down(keys::PLAYERLIST) || rc_data::env_flag!("RUSTCRAFT_TABTEST");
             let tab = tab && tablist::visible(self.solo.is_some(), &self.players, &self.scores);

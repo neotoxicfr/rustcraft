@@ -12,6 +12,7 @@ use crate::glyph_pool::tests::{
     PoolMirror, SIZE, Target, apply_buffer, glyph_sheet, glyph_sheet_view, gpu, lit_pixels,
 };
 use glam::Vec3;
+use rc_proto::nbt::Nbt;
 
 struct Rng(u64);
 impl Rng {
@@ -28,10 +29,10 @@ impl Rng {
 
 /// Dummy face layout: up to 4 centred lines of 5 × 8 glyphs (line `i` at `10·i − 20`), italic
 /// capitals, pages 0 and 1; glowing: 8 outline copies one pixel away. `seed` 0 = empty face.
-fn fake_layout(seed: u32, glowing: bool) -> (Vec<Glyph>, Vec<Glyph>) {
+fn fake_layout(seed: u32, glowing: bool) -> Built {
     let (mut text, mut outline) = (Vec::new(), Vec::new());
     if seed == 0 {
-        return (text, outline);
+        return (text, outline, false);
     }
     for line in 0..1 + seed % 4 {
         let n = 3 + (seed + line * 7) % 12;
@@ -61,7 +62,7 @@ fn fake_layout(seed: u32, glowing: bool) -> (Vec<Glyph>, Vec<Glyph>) {
             }
         }
     }
-    (text, outline)
+    (text, outline, false)
 }
 
 /// Faces of a standing sign at block `pos` (relative to the camera origin) turned by `angle`
@@ -180,7 +181,7 @@ fn play(mut l: SignLists) -> (Vec<[Vec<Drawn>; 2]>, usize) {
                 let light = packed_light(id % 16, t as u32 % 16);
                 let face = FaceDraw {
                     key: ([id as i32, 0, 0], side),
-                    rev,
+                    rev: rev.into(),
                     matrix: matrices[usize::from(side)],
                     light: if glowing { FULL_BRIGHT } else { light },
                     outline: glowing && (id % 8 == 0 || (t as u32 + id) % 30 < 15),
@@ -433,4 +434,122 @@ fn shader_validates() {
         .validate(&m)
         .expect("valid shader");
     }
+}
+
+/// A sign replaced at the same place restarts its data revision (a column sent again, a sign of
+/// another wood set with its text): its generation still differs, so its new text is laid out
+/// again instead of showing the glyphs of the sign it replaces; an unchanged sign keeps its
+/// layout, a text change on the same sign moves the generation.
+#[test]
+fn replaced_sign_is_laid_out_again() {
+    let Some(d) = rc_testdata::version_data() else { return };
+    let d = std::sync::Arc::new(d);
+    let sign_type = d
+        .registry("minecraft:block_entity_type")
+        .and_then(|r| r.entries.iter().position(|n| n == "minecraft:sign"))
+        .expect("sign type") as i32;
+    let oak = d.blocks.iter().find(|b| b.name == "minecraft:oak_sign").expect("oak sign").default_state;
+    let column = |line: &str| {
+        let messages = Nbt::List(vec![Nbt::String(line.into()); 4]);
+        let front = Nbt::Compound(vec![("messages".into(), messages)]);
+        let data = Nbt::Compound(vec![("front_text".into(), front)]);
+        vec![rc_proto_v777::chunk::BlockEntity { x: 1, y: 64, z: 1, kind: sign_type, data: Some(data) }]
+    };
+    let mut bes = BlockEntities::new(d.clone());
+    let pos = [1, 64, 1];
+    bes.load_chunk(0, 0, &column("old"), |_, _, _| oak);
+    let (old_rev, old) = bes.get(pos).map(|e| (e.rev, generation(e))).expect("sign");
+    assert_eq!(bes.get(pos).map(generation), Some(old), "unchanged sign");
+    bes.load_chunk(0, 0, &column("new"), |_, _, _| oak);
+    let (new_rev, new) = bes.get(pos).map(|e| (e.rev, generation(e))).expect("sign");
+    // The revision alone (the key of before) cannot tell the two signs apart.
+    assert_eq!(new_rev, old_rev);
+    assert_ne!(new, old, "replaced sign kept the generation of the old one");
+    bes.set_sign_text(pos, true, &["edited".to_owned(), String::new(), String::new(), String::new()]);
+    assert_ne!(bes.get(pos).map(generation), Some(new), "edited text kept its generation");
+    // The layout follows the generation: kept while it stays, made again when it moves.
+    let mut l = SignLists::new(true, false, true);
+    let view = BackFaceTest { eye: Vec3::new(0.0, 0.0, 5.0), pixels_per_radian: 643.0 };
+    let mut built = 0;
+    for rev in [old, old, new, new] {
+        l.begin();
+        let face = FaceDraw { key: (pos, 0), rev, matrix: Mat4::IDENTITY, light: 0, outline: false };
+        l.push(&face, &view, || {
+            built += 1;
+            fake_layout(rev as u32 % 97 + 1, false)
+        });
+        l.finish();
+    }
+    assert_eq!(built, 2, "layouts made for two generations");
+}
+
+/// A face with obfuscated text is laid out on every frame (its glyphs drawn anew each time, on
+/// both paths), a plain face only once; the glyphs drawn are those of the frame's layout.
+#[test]
+fn obfuscated_face_is_laid_out_on_every_frame() {
+    let view = BackFaceTest { eye: Vec3::new(0.0, 0.0, 5.0), pixels_per_radian: 643.0 };
+    let bytes = |g: &[Glyph]| bytemuck::cast_slice::<Glyph, u8>(g).to_vec();
+    for use_pool in [false, true] {
+        let mut l = SignLists::new(use_pool, false, true);
+        let (mut obfuscated, mut plain) = (0u32, 0u32);
+        for frame in 0..3u32 {
+            l.begin();
+            let face = |side: u8| FaceDraw {
+                key: ([0, 0, 0], side),
+                rev: 1,
+                matrix: Mat4::IDENTITY,
+                light: 0,
+                outline: false,
+            };
+            l.push(&face(0), &view, || {
+                obfuscated += 1;
+                let (text, outline, _) = fake_layout(frame + 1, false);
+                (text, outline, true)
+            });
+            l.push(&face(1), &view, || {
+                plain += 1;
+                fake_layout(50, false)
+            });
+            let want = fake_layout(frame + 1, false).0;
+            assert_eq!(bytes(&l.cache[&([0, 0, 0], 0)].text), bytes(&want), "frame {frame}: kept layout");
+            if !use_pool {
+                let drawn: Vec<Glyph> = l.text_inst.iter().take(want.len()).map(|t| t.glyph).collect();
+                assert_eq!(bytes(&drawn), bytes(&want), "frame {frame}: drawn glyphs");
+            }
+            l.finish();
+        }
+        assert_eq!((obfuscated, plain), (3, 1), "pool {use_pool}");
+    }
+}
+
+/// The sign layout flags obfuscated text and draws each outline copy of it on its own; plain
+/// text is not flagged and its eight copies are the same glyphs. Without an installed game or a
+/// GPU: skipped.
+#[test]
+fn obfuscated_sign_text_is_flagged_and_outlined_copy_by_copy() {
+    use crate::gui::tests_opt;
+    let Some(e) = tests_opt::env() else { return };
+    let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+    gui.begin(1600, 900);
+    let face = |obfuscated: bool| {
+        let mut f = SignFace { glowing: true, ..Default::default() };
+        let mut line = vec![("text".to_owned(), Nbt::String("ABCDEFGH".into()))];
+        if obfuscated {
+            line.push(("obfuscated".to_owned(), Nbt::Byte(1)));
+        }
+        f.messages[0] = Some(Nbt::Compound(line));
+        f
+    };
+    let copies = |outline: &[Glyph]| -> Vec<Vec<[f32; 4]>> {
+        outline.chunks(outline.len() / 8).map(|c| c.iter().map(|g| g.uv).collect()).collect()
+    };
+    let (text, outline, live) = build(&mut gui, &e.queue, &face(false), false);
+    assert!(!live && !text.is_empty() && outline.len() == 8 * text.len());
+    let plain = copies(&outline);
+    assert!(plain.iter().all(|c| *c == plain[0]), "plain outline copies differ");
+    let (text, outline, live) = build(&mut gui, &e.queue, &face(true), false);
+    assert!(live, "obfuscated text not flagged");
+    assert_eq!(outline.len(), 8 * text.len());
+    let drawn = copies(&outline);
+    assert!(drawn.iter().any(|c| *c != drawn[0]), "the outline copies share one random draw");
 }

@@ -22,6 +22,9 @@ pub struct Bed {
     /// current step and wait.
     test: Option<(Vec<Vec<String>>, usize, u32)>,
     test_read: bool,
+    /// "Leave Bed" label and the language table it was resolved with (resolved again when the
+    /// table changes).
+    label: Option<(std::sync::Arc<rc_text::Lang>, Vec<rc_text::StyledChar>)>,
 }
 
 /// "Leave Bed" button: 200 × 20 centered, 40 px above the bottom.
@@ -60,9 +63,39 @@ fn demo_help_names_the_bound_keys() {
     assert_eq!(demo_message(100.0, key), None);
 }
 
+/// A "Leave Bed" label wider than the button (a long translation) scrolls within it instead of
+/// stopping the client; the label is resolved once per language table. Without an installed game
+/// or a GPU: skipped.
+#[test]
+fn long_leave_bed_label_scrolls_and_is_kept_per_language() {
+    use crate::gui::tests_opt;
+    let Some(e) = tests_opt::env() else { return };
+    let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+    gui.begin(1600, 900);
+    let table = |label: &str| {
+        let json = format!(r#"{{"multiplayer.stopSleeping": "{label}"}}"#);
+        std::sync::Arc::new(rc_text::Lang::load(json.as_bytes(), None, None))
+    };
+    gui.lang = table(&"W".repeat(60));
+    let mut bed = Bed { in_bed_chat: true, ..Default::default() };
+    for time in [0.0, 1.5] {
+        bed.draw(&mut gui, &e.queue, None, true, time);
+    }
+    let (_, label) = bed.label.as_ref().expect("label resolved");
+    assert!(rc_text::width(&gui, label) > 196, "the label must not fit in the button");
+    let kept = label.as_ptr();
+    bed.draw(&mut gui, &e.queue, None, true, 2.0);
+    assert_eq!(bed.label.as_ref().map(|(_, l)| l.as_ptr()), Some(kept), "label resolved again");
+    gui.lang = table("Up");
+    bed.draw(&mut gui, &e.queue, None, true, 2.0);
+    let text: String = bed.label.as_ref().expect("label").1.iter().map(|c| c.c).collect();
+    assert_eq!(text, "Up");
+}
+
 impl Bed {
-    /// Button drawing (in-bed chat open); `mouse` in GUI pixels.
-    pub fn draw(&self, gui: &mut Gui, queue: &wgpu::Queue, mouse: Option<(f32, f32)>, chat_open: bool) {
+    /// Button drawing (in-bed chat open); `mouse` in GUI pixels, `time` in seconds (scrolling of
+    /// a label wider than the button).
+    pub fn draw(&mut self, gui: &mut Gui, queue: &wgpu::Queue, mouse: Option<(f32, f32)>, chat_open: bool, time: f64) {
         if !(self.in_bed_chat && chat_open) {
             return;
         }
@@ -71,13 +104,14 @@ impl Bed {
         gui.next_layer();
         let sprite = if hovered { "widget/button_highlighted" } else { "widget/button" };
         gui.sprite(sprite, r[0], r[1], 200.0, 20.0, 0xffff_ffff);
-        let c = Component::translate("multiplayer.stopSleeping", vec![]);
-        let label = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
-        let lw = rc_text::width(gui, &label);
-        let (left, right) = (r[0] as i32 + 2, r[2] as i32 - 2);
-        let cx = ((left + right) / 2).clamp(left + lw / 2, right - lw / 2);
-        let top = (r[1] as i32 * 2 + 20 - 9) / 2 + 1;
-        gui.text(queue, &label, (cx - lw / 2) as f32, top as f32, 0xffff_ffff, true, 0);
+        if !self.label.as_ref().is_some_and(|(lang, _)| std::sync::Arc::ptr_eq(lang, &gui.lang)) {
+            let c = Component::translate("multiplayer.stopSleeping", vec![]);
+            self.label = Some((gui.lang.clone(), rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang))));
+        }
+        let Some((_, label)) = &self.label else { return };
+        // Like every button: centred when it fits, scrolling within the margins otherwise.
+        let (x, y) = (r[0] as i32, r[1] as i32);
+        crate::widgets::scrolling_text(gui, queue, label, x + 2, y, x + 198, y + 20, 0xffff_ffff, time);
     }
 }
 
