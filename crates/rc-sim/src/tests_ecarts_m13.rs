@@ -752,6 +752,26 @@ fn the_client_of_an_unseated_player_lands_beside_and_flies_off() {
     }
 }
 
+/// A data pack that puts the player in the tag of what no item dismounts keeps it on its horse. Fails
+/// on the code before (the tag was read for mobs only).
+#[test]
+fn a_player_in_the_tag_stays_on_its_horse() {
+    let mut p = world("m13-tag");
+    let ahead = [0.5, G, 2.0];
+    p.s.pos = ahead;
+    let horse = seat_on(&mut p, None, "horse", ahead);
+    let types = p.s.data.registry("minecraft:entity_type").expect("types");
+    let player = types.entries.iter().position(|n| n == "minecraft:player").expect("player") as i32;
+    let tags = p.s.regs.tags.iter_mut().find(|(r, _)| r == "minecraft:entity_type").expect("entity tags");
+    let name = "minecraft:cannot_be_dismounted_by_item_usage";
+    tags.1.iter_mut().find(|(n, _)| n == name).expect("tag").1.push(player);
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+    let full = p.s.life.vit.health;
+    p.s.spear_use_tick(&mut m);
+    assert!(p.s.life.vit.health < full, "setup: out of reach");
+    assert_eq!(p.s.player_vehicle_id(), Some(horse));
+}
+
 /// A teleport off a vehicle (a command, a pearl, a portal) tells the client first that it is no
 /// longer seated. Fails on the code before for a horse and a boat (the client stayed there).
 #[test]
