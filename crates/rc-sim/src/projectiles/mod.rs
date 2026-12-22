@@ -366,8 +366,8 @@ pub struct Projs {
     /// their last purge (a world parked or unparked during a tick is not purged twice).
     pub tickets: Vec<PearlTicket>,
     pub purged: Option<i64>,
-    /// During the damage dealt by a player's projectile: that projectile, the direct entity
-    /// `player_hurt_entity` describes (copied only while one of its criteria is open).
+    /// During the damage dealt by a projectile: that projectile, the direct entity the
+    /// `player_hurt_entity` and kill criteria describe (copied only while one of them is open).
     pub direct_hit: Option<Box<Proj>>,
     /// L10-COMBAT: entity about to explode that is not a projectile (crystal, primed TNT, TNT
     /// minecart), with its compound: taken by the explosion as the direct entity of its damage.
