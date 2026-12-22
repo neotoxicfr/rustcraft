@@ -61,7 +61,9 @@ pub struct Brain {
     walk: Option<WalkTarget>,
     path: bool,
     cant_reach: Option<i64>,
-    visible: Option<Vec<(Ent, Option<bool>)>>,
+    /// Living entities around, nearest first: entity, verdict of the targeting test once asked,
+    /// squared distance. Refilled in place.
+    visible: Option<Vec<(Ent, Option<bool>, f64)>>,
     // Behaviors.
     panic: B,
     look_sink: B,
@@ -81,6 +83,14 @@ pub struct Brain {
     charge_start: [f64; 3],
     /// Activity: fight (otherwise idle).
     pub fight: bool,
+}
+
+impl Brain {
+    /// The brain may still name the player the mob is bound to (`bound_player.rs`): the one it
+    /// charges, or the one its anger holds by UUID.
+    pub(crate) fn may_name_a_player(&self) -> bool {
+        self.attack == Some(Ent::Player) || self.angry.is_some()
+    }
 }
 
 /// Constructor: delays of the five sensors (entity random), knockback resistance 0.3.
@@ -385,13 +395,13 @@ impl Server {
     }
 
     fn naut_visible_contains(&self, m: &mut Mob, b: &mut Brain, e: Ent) -> bool {
-        let Some(i) = b.visible.as_ref().and_then(|v| v.iter().position(|(x, _)| *x == e)) else { return false };
+        let Some(i) = b.visible.as_ref().and_then(|v| v.iter().position(|(x, ..)| *x == e)) else { return false };
         self.naut_visible_at(m, b, i)
     }
 
     /// Verdict on the `i`-th visible entity: the targeting test, computed once then kept.
     fn naut_visible_at(&self, m: &mut Mob, b: &mut Brain, i: usize) -> bool {
-        let Some((e, kept)) = b.visible.as_ref().map(|v| v[i]) else { return false };
+        let Some((e, kept, _)) = b.visible.as_ref().map(|v| v[i]) else { return false };
         if let Some(r) = kept {
             return r;
         }
@@ -463,18 +473,14 @@ impl Server {
             b.sensors[0] = 20;
             let bb = m.bbox();
             let area = rc_physics::Aabb { min: bb.min.map(|v| v - 16.0), max: bb.max.map(|v| v + 16.0) };
-            let mut list: Vec<(f64, Ent)> = self
-                .mobs
-                .list
-                .iter()
-                .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
-                .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id)))
-                .collect();
+            let near = b.visible.get_or_insert_default();
+            near.clear();
+            let mobs = self.mobs.list.iter().filter(|o| o.id != m.id && o.alive() && o.touches(&area));
+            near.extend(mobs.map(|o| (Ent::Mob(o.id), None, dist2(m.pos(), o.pos()))));
             if self.ent_alive(Ent::Player) && self.player_aabb().intersects(&area) {
-                list.push((dist2(m.pos(), self.pos), Ent::Player));
+                near.push((Ent::Player, None, dist2(m.pos(), self.pos)));
             }
-            list.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
-            b.visible = Some(list.into_iter().map(|x| (x.1, None)).collect());
+            near.sort_by(|a, c| a.2.partial_cmp(&c.2).unwrap_or(std::cmp::Ordering::Equal));
         }
         // Recent hurt (40 ticks).
         b.sensors[1] -= 1;
@@ -668,7 +674,9 @@ impl Server {
 
     fn charge_can_continue(&mut self, m: &mut Mob, b: &Brain) -> bool {
         let Some(e) = b.attack else { return false };
-        if m.tame {
+        // The player charged is gone from this world: the charge ends, instead of going on against
+        // the player installed in their place.
+        if m.tame || !self.is_mobs_player(m, e) {
             return false;
         }
         if dist2(m.pos(), b.charge_start) >= 144.0 {
@@ -734,6 +742,8 @@ impl Server {
                 && t <= b.love_at
                 && !b.panicking;
             if t > b.love.end || !ok {
+                // Only its own reservation: like in the game, the partner keeps the one naming this
+                // mob until a birth, even if this mob is gone.
                 b.love.running = false;
                 b.breed = None;
                 b.walk = None;
@@ -865,9 +875,12 @@ impl Server {
                 }
             }
         }
-        // Extra knockback: (velocity × dash) clamped, × 2.
-        let sp = if m.kind == Kind::ZombieNautilus { 0.5f32 } else { 0.6 };
-        let factor = (sp * m.movement_speed() as f32).clamp(0.2, 2.0) * 2.0;
+        let factor = charge_knockback(m);
+        // A strong Slowness leaves nothing: no knockback, and the charging nautilus is not slowed.
+        if factor <= 0.0 {
+            self.charge_stop(b);
+            return;
+        }
         let (sn, cs) = (sin(m.yaw * DEG), cos(m.yaw * DEG));
         match e {
             Ent::Player => self.player_knockback(f64::from(factor), f64::from(sn), f64::from(-cs)),
@@ -1167,6 +1180,15 @@ fn current_path(m: &mut Mob) -> Option<Path> {
     if skips_copies_and_dead_work() { m.nav.path.take() } else { m.nav.path.clone() }
 }
 
+/// Strength of a charge's extra knockback: (dash × movement speed) clamped, a quarter more per level
+/// of Speed and less per level of Slowness, × 2.
+fn charge_knockback(m: &Mob) -> f32 {
+    let dash = if m.kind == Kind::ZombieNautilus { 0.5f32 } else { 0.6 };
+    let level = |id: &str| m.x.effects.iter().find(|e| e.id == id).map_or(0, |e| e.amp + 1);
+    let boost = 0.25 * (level("minecraft:speed") - level("minecraft:slowness")) as f32;
+    ((dash * m.movement_speed() as f32).clamp(0.2, 2.0) + boost) * 2.0
+}
+
 /// What the partner test reads of a nautilus looking for a mate.
 #[derive(Clone, Copy)]
 pub(crate) struct Suitor {
@@ -1194,4 +1216,154 @@ fn can_mate(m: &Mob, o: &Mob) -> bool {
 /// Anger set by a hit received from a living entity.
 pub fn set_anger_target(s: &mut Server, m: &mut Mob, by: Ent) {
     s.nautilus_anger(m, by);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests_g3f13::{finish, open};
+
+    /// Pool of the flat world, and the height of its swimmers.
+    const POOL: &str = "fill 8 -63 -8 40 -61 8 minecraft:water";
+    const WATER_Y: f64 = -62.5;
+
+    fn dig_pool(s: &mut Server) {
+        let src = s.server_source();
+        assert!(s.perform(src, POOL).0, "command refused: {POOL}");
+    }
+
+    fn put(s: &mut Server, kind: Kind, pos: [f64; 3]) -> i32 {
+        let m = s.new_mob(kind, pos, 0.0);
+        let id = m.id;
+        s.add_mob(m);
+        id
+    }
+
+    /// Brain tick of a nautilus out of the list, with the player it deals with installed.
+    fn brain_tick(s: &mut Server, m: &mut Mob) {
+        m.sight.clear();
+        s.with_mob_player(m, |s, m| s.nautilus_brain_tick(m));
+    }
+
+    fn brain(m: &Mob) -> &Brain {
+        m.sea.brain.as_ref().expect("nautilus brain")
+    }
+
+    /// The guest who angered a nautilus goes to the Nether while it charges them, the host in sight
+    /// at the same distance: the charge ends with its cooldown instead of going on against the host,
+    /// and the anger, which names the guest, brings the target back on their return. While the guest
+    /// is there, the charge goes on. Fails on the code before (the charge went on, now measured to
+    /// the host).
+    #[test]
+    fn a_charge_ends_when_the_guest_charged_leaves_the_world() {
+        let (mut p, dir) = open("naut-charge-guest");
+        let s = &mut p.s;
+        dig_pool(s);
+        s.pos = [16.5, WATER_Y, 0.5];
+        let _link = crate::mobs::tests_spawn_paths::add_guest(s, "Guest", [24.5, WATER_Y, 0.5]);
+        let guest_goes = |s: &mut Server, world: &str| {
+            let c = s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+            c.client_world = world.to_owned();
+            c.player_id
+        };
+        let guest = guest_goes(s, "minecraft:overworld");
+        let mut m = s.new_mob(Kind::Nautilus, [20.5, WATER_Y, 0.5], 0.0);
+        m.in_water = true;
+        s.as_guest(0, |s| {
+            s.bind_mob_to_installed_player(&mut m);
+            s.nautilus_anger(&mut m, Ent::Player);
+        });
+        assert!(brain(&m).angry.is_some(), "setup: the guest does not anger the nautilus");
+        // Target taken, then charge started, then charge going on.
+        for _ in 0..3 {
+            brain_tick(s, &mut m);
+        }
+        assert!(brain(&m).charge.running, "the guest present is not charged");
+        assert!(m.vel[0] > 0.5, "charge toward the guest: velocity {:?}", m.vel);
+
+        guest_goes(s, "minecraft:the_nether");
+        brain_tick(s, &mut m);
+        assert!(!brain(&m).charge.running, "the charge goes on without its target");
+        assert_eq!((brain(&m).attack, brain(&m).charge_cd), (None, Some(80)));
+        brain_tick(s, &mut m);
+        assert_eq!(brain(&m).attack, None, "the host is not the one it is angry at");
+
+        guest_goes(s, "minecraft:overworld");
+        brain_tick(s, &mut m);
+        assert_eq!((brain(&m).attack, m.bound_player()), (Some(Ent::Player), Some(guest)), "guest back, anger running");
+
+        // Neither charge nor anger left: the guest away is forgotten.
+        guest_goes(s, "minecraft:the_nether");
+        m.sea.brain.as_mut().unwrap().angry = None;
+        for _ in 0..2 {
+            m.sea.brain.as_mut().unwrap().attack = None;
+            brain_tick(s, &mut m);
+        }
+        assert_eq!(m.bound_player(), None);
+        finish(p, dir);
+    }
+
+    /// Extra knockback of a charge, read on the velocity of the cow hit (half of the hit's own 0.4,
+    /// plus the extra): 1.2 without effect, a quarter × 2 per level of Speed or Slowness on top of
+    /// what the effect does to the movement speed, nothing at all once it drops to zero (the
+    /// nautilus then keeps its velocity). Fails on the code before (effect levels ignored).
+    #[test]
+    fn charge_knockback_follows_speed_and_slowness() {
+        let (mut p, dir) = open("naut-charge-push");
+        let s = &mut p.s;
+        let cases = [
+            ("", 0, 1.2),
+            ("minecraft:speed", 0, (0.6 * 1.2 + 0.25) * 2.0),
+            ("minecraft:slowness", 0, (0.6 * 0.85 - 0.25) * 2.0),
+            ("minecraft:slowness", 3, 0.0),
+        ];
+        for (i, (effect, amp, extra)) in cases.into_iter().enumerate() {
+            let x = 10.5 + 10.0 * i as f64;
+            let mut m = s.new_mob(Kind::Nautilus, [x, -60.0, 0.5], 0.0);
+            assert!(effect.is_empty() || s.give_mob_effect(&mut m, effect, 600, amp), "{effect} refused");
+            m.vel = [0.0, 0.0, 1.0];
+            let cow = put(s, Kind::Cow, [x, -60.0, 0.8]);
+            let mut b = m.sea.brain.take().expect("nautilus brain");
+            s.charge_hit(&mut m, &mut b);
+            assert_eq!(b.charge_cd, Some(80), "{effect} {amp}: the cow was not hit");
+            let pushed = s.mob_ref(cow).expect("cow").vel[2];
+            let (push, left) = if extra > 0.0 { (0.2 + extra, 0.6) } else { (0.4, 1.0) };
+            assert!((pushed - push).abs() < 1e-5, "{effect} {amp}: cow pushed at {pushed}, expected {push}");
+            assert!((m.vel[2] - left).abs() < 1e-9, "{effect} {amp}: nautilus left at {}", m.vel[2]);
+        }
+        finish(p, dir);
+    }
+
+    /// Proximity sensor: nearest first, list order at equal distance, verdicts forgotten at each
+    /// reading, and the same buffer refilled (no allocation once it is large enough). Fails on the
+    /// code before for the buffer (a new list at each reading).
+    #[test]
+    fn the_proximity_sensor_refills_its_list_in_place() {
+        let (mut p, dir) = open("naut-sensor");
+        let s = &mut p.s;
+        dig_pool(s);
+        let mut m = s.new_mob(Kind::Nautilus, [20.5, WATER_Y, 0.5], 0.0);
+        let far = put(s, Kind::Cod, [28.5, WATER_Y, 0.5]);
+        let east = put(s, Kind::Cod, [23.5, WATER_Y, 0.5]);
+        let west = put(s, Kind::Cod, [17.5, WATER_Y, 0.5]);
+        let _out_of_reach = put(s, Kind::Cod, [39.5, WATER_Y, 0.5]);
+        s.pos = [21.5, WATER_Y, 0.5];
+        let mut b = m.sea.brain.take().expect("nautilus brain");
+        let read = |s: &mut Server, m: &mut Mob, b: &mut Brain| {
+            b.sensors[0] = 1;
+            s.naut_sensors(m, b);
+            let near = b.visible.as_ref().expect("list");
+            assert!(near.iter().all(|x| x.1.is_none()), "verdicts kept from the reading before");
+            let who: Vec<Ent> = near.iter().map(|x| x.0).collect();
+            assert_eq!(who, [Ent::Player, Ent::Mob(east), Ent::Mob(west), Ent::Mob(far)]);
+            near.as_ptr()
+        };
+        let first = read(s, &mut m, &mut b);
+        for i in 0..4 {
+            s.naut_visible_at(&mut m, &mut b, i);
+        }
+        assert!(b.visible.as_ref().unwrap().iter().all(|x| x.1.is_some()));
+        assert_eq!(read(s, &mut m, &mut b), first, "another buffer");
+        finish(p, dir);
+    }
 }

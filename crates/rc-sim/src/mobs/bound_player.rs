@@ -41,11 +41,12 @@ impl Mob {
     /// It stays bound to them while that matters: a neutral mob's anger at them lasts its time,
     /// as in the game, where it names that player wherever they are (back within it, they are
     /// attacked again); a running target objective stops at its next test instead of going on
-    /// with the player installed. Then it forgets them.
+    /// with the player installed, and so does the charge of a nautilus. Then it forgets them.
     pub(crate) fn bound_player_absent(&mut self, now: i64) {
         self.stop_chasing_the_player();
         let angry_at_them = self.anger_target == Some(Ent::Player) && self.anger_end > 0 && self.anger_end > now;
-        if !angry_at_them && !self.targets.running(|_| true) {
+        let in_nautilus_brain = self.sea.brain.as_ref().is_some_and(|b| b.may_name_a_player());
+        if !angry_at_them && !in_nautilus_brain && !self.targets.running(|_| true) {
             self.bound_player_id = None;
             if self.anger_target == Some(Ent::Player) {
                 self.anger_target = None;
