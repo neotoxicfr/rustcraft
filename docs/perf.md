@@ -8768,7 +8768,10 @@ by the proofs):
   living, visible, players, babies and secondary memories refilled in place; lists of the living,
   babies and farmland lent instead of copied (competitor scan, job yield, tag game, stroll); doors
   filtered in place; the 27 hiding cells and the five points of a POI acquisition on the stack; the
-  held item and the inventory stacks read in place.
+  held item and the inventory stacks read in place. Added by AUDIT-014: the living entities sorted
+  in place with their rank of collection as second key (the stable sort allocated its buffer beyond
+  ≈ 170 entities in range; same order, `sensing_sort_in_place_keeps_the_order_without_allocating`;
+  to be measured on the quiet bench).
 - `RUSTCRAFT_OPT_VILLAGER_MOVE_PATHS`: the computed path is moved into the navigation; the behaviour
   keeps `has_path`, overwritten by every computation (a failed one leaves none, as the game's).
 - `RUSTCRAFT_OPT_VILLAGER_FOOD_CACHE`: default food value per item identifier, read on first need;
