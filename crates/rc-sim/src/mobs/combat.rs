@@ -116,6 +116,13 @@ impl Server {
         self.mob_sound_unmuted(m, name, volume, pitch);
     }
 
+    /// World event a mob makes heard (a shot, a bite, a conversion): none if it is silent.
+    pub(crate) fn mob_level_event(&self, m: &Mob, kind: i32, pos: [i32; 3], data: i32) {
+        if !m.x.silent {
+            self.level_event(kind, pos, data);
+        }
+    }
+
     /// Sound played by the world at a mob's position: heard even if it is silent.
     pub(crate) fn mob_sound_unmuted(&mut self, m: &Mob, name: &str, volume: f32, pitch: f32) {
         let seed = crate::vitals::sound_seed();
@@ -1140,10 +1147,10 @@ impl Server {
                 let Some(i) = self.mob_index(id) else { return false };
                 let mut o = self.mobs.list.take(i).expect("mob");
                 // F01: attacker's random source lent to the reaction to a kill (villager conversion).
-                self.mobs.killer = Some((m.rng, m.kind, m.id, m.block_pos()));
+                self.mobs.killer = Some(super::Killer::of(m));
                 let r = self.mob_hurt_by(&mut o, m, ty, dmg);
                 self.aqua_flush_thorns(m); // F08: struck guardian's thorns
-                if let Some((rng, _, _, _)) = self.mobs.killer.take() {
+                if let Some(super::Killer { rng, .. }) = self.mobs.killer.take() {
                     m.rng = rng;
                 }
                 self.mobs.list.put(i, o);

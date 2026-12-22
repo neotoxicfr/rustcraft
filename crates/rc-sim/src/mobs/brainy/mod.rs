@@ -1285,7 +1285,7 @@ impl Server {
                 let kind = self
                     .mob_ref(id)
                     .map(|o| o.kind)
-                    .or_else(|| self.mobs.killer.as_ref().filter(|k| k.2 == id).map(|k| k.1))?;
+                    .or_else(|| self.mobs.killer.as_ref().filter(|k| k.id == id).map(|k| k.kind))?;
                 let comps =
                     self.mobs.brainy.killer.as_ref().filter(|k| k.0 == id).map(|k| k.1.clone()).unwrap_or_default();
                 Some((kind.info().name.to_owned(), comps))

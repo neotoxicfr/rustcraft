@@ -185,7 +185,7 @@ pub fn shoot_tick(s: &mut Server, m: &mut Mob, charge: &mut i32) {
     if super::super::mth::dist2(tp, m.pos()) < 4096.0 && s.line_of_sight(m, t) {
         *charge += 1;
         if *charge == 10 {
-            s.level_event(1015, m.block_pos(), 0);
+            s.mob_level_event(m, 1015, m.block_pos(), 0);
         }
         if *charge == 20 {
             let v = view_vector(m.pitch, m.yaw);
@@ -193,7 +193,7 @@ pub fn shoot_tick(s: &mut Server, m: &mut Mob, charge: &mut i32) {
             let xd = tp[0] - (m.pos()[0] + v[0] * 4.0);
             let yd = (tb.min[1] + (tb.max[1] - tb.min[1]) * 0.5) - (0.5 + half);
             let zd = tp[2] - (m.pos()[2] + v[2] * 4.0);
-            s.level_event(1016, m.block_pos(), 0);
+            s.mob_level_event(m, 1016, m.block_pos(), 0);
             // Position: x and z offset by 4 blocks in the view direction; z added to the
             // position already set (the ghast's), like the game.
             let pos = [m.pos()[0] + v[0] * 4.0, half + 0.5, m.pos()[2] + v[2] * 4.0];

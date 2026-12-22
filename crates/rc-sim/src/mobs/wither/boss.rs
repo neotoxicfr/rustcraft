@@ -300,7 +300,7 @@ fn by_friend(s: &Server, by: Option<Ent>) -> bool {
     // During its own melee the attacker is out of the list: its type is in `killer`.
     matches!(by, Some(Ent::Mob(id)) if s.mobs.wither.ticking == Some(id)
         || s.mob_ref(id).is_some_and(|o| o.kind.undead())
-        || s.mobs.killer.as_ref().is_some_and(|k| k.2 == id && k.1.undead()))
+        || s.mobs.killer.as_ref().is_some_and(|k| k.id == id && k.kind.undead()))
 }
 
 /// The wither's server-side damage computation before the common damage; `Some(false)`: hit refused.

@@ -139,7 +139,7 @@ impl Server {
         if grown.intersects(&tb) {
             self.mob_attack(m, t);
             m.x.swoop = false;
-            let _ = self.send(rc_client::Event::LevelEvent { kind: 1039, pos: m.block_pos(), data: 0, global: false });
+            self.mob_level_event(m, 1039, m.block_pos(), 0);
         } else if m.horizontal_collision || m.hurt_time > 0 {
             m.x.swoop = false;
         }

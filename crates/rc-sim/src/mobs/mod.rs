@@ -149,6 +149,23 @@ use species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
 
+/// Attacker whose hit is being applied, taken out of the list: its random, lent for the reaction
+/// to a kill, and what that reaction reads of it.
+#[derive(Clone)]
+pub struct Killer {
+    pub rng: jrand::JRand,
+    pub kind: Kind,
+    pub id: i32,
+    pub at: [i32; 3],
+    pub silent: bool,
+}
+
+impl Killer {
+    pub fn of(m: &Mob) -> Killer {
+        Killer { rng: m.rng, kind: m.kind, id: m.id, at: m.block_pos(), silent: m.x.silent }
+    }
+}
+
 /// State of the mobs of the open world.
 pub struct Mobs {
     /// Mobs in order of addition (list of ticking entities), changed only through its small API.
@@ -178,8 +195,8 @@ pub struct Mobs {
     /// Charged creeper exploding (identifier, head already dropped): only one victim
     /// drops its head (table `charged_creeper/root`).
     pub charged_skull: Option<(i32, bool)>,
-    /// F01: attacker whose hit is being applied (random lent for the reaction to a kill), species, identifier.
-    pub killer: Option<(jrand::JRand, Kind, i32, [i32; 3])>,
+    /// F01: attacker whose hit is being applied.
+    pub killer: Option<Killer>,
     /// F01: phantom spawner (next attempt).
     pub phantom_next: i32,
     pub rest_dead: bool,
