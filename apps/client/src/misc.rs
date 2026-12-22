@@ -455,12 +455,13 @@ fn lerp_step(f: f32, a: &MinecartStep, b: &MinecartStep) -> MinecartStep {
     }
 }
 
-/// Light (block, sky) at the block of an entity's eyes: block 15 if it is burning.
+/// Light (block, sky) at the block of an entity's eyes, the block light being the one its own drawing
+/// uses (15 if it is burning, and the kinds that light themselves).
 fn eye_light(e: &Entity, pt: f32, table: &[[f32; 4]], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
     let p = e.render_pos(pt);
     let y = p[1] + f64::from(e.dims(table)[1]);
     let (b, s) = light(p[0].floor() as i32, y.floor() as i32, p[2].floor() as i32);
-    (if e.flags() & 1 != 0 { 15 } else { b }, s)
+    (crate::entity_render::block_light(e, b), s)
 }
 
 /// Vertices of the leash ropes of the frame (visible held entities: their box, that of the holder or
@@ -583,6 +584,27 @@ mod tests {
         assert_eq!(d.transient.len(), 1, "another column");
         d.column_meshed(column, 10, only(4), -64);
         assert!(d.transient.is_empty(), "the mesh holds the block");
+    }
+
+    /// Each end of a rope takes the block light its entity is drawn with: the kinds that light
+    /// themselves, a burning entity, a glow squid getting its glow back, otherwise the world's.
+    #[test]
+    fn leash_ends_take_the_light_of_their_entity() {
+        let light = |_: i32, _: i32, _: i32| (3u8, 9u8);
+        let at = |e: &Entity| eye_light(e, 1.0, &[], &light);
+        let spawn = crate::debug_render::tests::test_entity;
+        assert_eq!(at(&spawn("cow")), (3, 9));
+        for kind in ["allay", "vex", "magma_cube", "wither", "blaze", "glow_squid"] {
+            assert_eq!(at(&spawn(kind)), (15, 9), "{kind}");
+        }
+        let mut burning = spawn("cow");
+        burning.meta.insert(0, Meta::Byte(1));
+        assert_eq!(at(&burning), (15, 9));
+        let mut squid = spawn("glow_squid");
+        squid.meta.insert(17, Meta::Int(5));
+        assert_eq!(at(&squid), (7, 9), "half dark");
+        squid.meta.insert(17, Meta::Int(100));
+        assert_eq!(at(&squid), (3, 9), "dark: the world's");
     }
 
     #[test]
