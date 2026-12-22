@@ -187,7 +187,11 @@ impl Server {
             E::Player => [self.yaw, self.pitch],
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or([0.0; 2], |m| [m.yaw, m.pitch]),
             E::Item(_) | E::Orb(_) => [0.0; 2],
-            E::Other(i) => self.other(i).and_then(|n| nbtio::f32s::<2>(n.get("Rotation"))).unwrap_or_default(),
+            E::Other(i) => self
+                .other(i)
+                .and_then(|n| nbtio::f32s::<2>(n.get("Rotation")))
+                .or_else(|| self.live_bolt(i).map(|b| b.rot))
+                .unwrap_or_default(),
             E::OtherPlayer(id) => self.other_player(id).map_or([0.0; 2], |c| [c.yaw, c.pitch]),
         }
     }
@@ -421,7 +425,10 @@ impl Server {
             E::Player => self.pdata.root.get("Tags").cloned(),
             E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.pdata.root.get("Tags").cloned()),
             E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| m.nbt.as_ref()?.get("Tags").cloned()),
-            E::Other(i) => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            E::Other(i) => match self.live_bolt(i) {
+                Some(b) => Some(b.tags.clone()),
+                None => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            },
             _ => None,
         };
         nbtio::list(n.as_ref()).iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()
@@ -440,6 +447,8 @@ impl Server {
             E::Other(i) => {
                 if let Some(o) = self.other_mut(i) {
                     nbtio::set(o, "Tags", v);
+                } else if let Some(b) = self.live_bolt_mut(i) {
+                    b.tags = v;
                 }
             }
             E::OtherPlayer(_) => {
@@ -584,6 +593,9 @@ impl Server {
                     if let Some([y, p]) = rot {
                         nbtio::set(o, "Rotation", Nbt::List(vec![Nbt::Float(y), Nbt::Float(p)]));
                     }
+                } else if let Some(b) = self.live_bolt_mut(i) {
+                    b.pos = pos;
+                    b.rot = rot.unwrap_or(b.rot);
                 }
                 let moved = self.refile_kept_entity(i);
                 if matches!(moved, KeptEntityMove::OutOfView | KeptEntityMove::ViewChanged) {
@@ -839,6 +851,7 @@ impl Server {
             }
             // F15: crystal (fight notified), cloud, ball, bullet.
             E::Other(i) if self.end_kill_other(i) => {}
+            E::Other(i) if self.bolt_kill(i) => {}
             // G5-F06: minecart killed (the contents drop), removed on the next minecart tick.
             E::Other(i) if self.cart_ref(i).is_some() => {
                 if let Some((k, mut c)) = self.cart_take(i) {

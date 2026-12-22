@@ -482,9 +482,10 @@ impl Server {
             Record::Player => [self.yaw, self.pitch],
             Record::OtherPlayer(p) => [p.yaw, p.pitch],
             Record::Mob(m) => [m.yaw, m.pitch],
-            Record::Item(_) | Record::Orb(_) | Record::Bolt(_) => [0.0; 2],
+            Record::Item(_) | Record::Orb(_) => [0.0; 2],
             Record::Kept(n) => nbtio::f32s::<2>(n.get("Rotation")).unwrap_or_default(),
             Record::Cart(c) => [c.yaw, c.pitch],
+            Record::Bolt(b) => b.rot,
         }
     }
 
@@ -515,8 +516,9 @@ impl Server {
             Record::Player => self.pdata.root.get("Tags"),
             Record::OtherPlayer(p) => p.pdata.root.get("Tags"),
             Record::Mob(m) => m.nbt.as_ref()?.get("Tags"),
-            Record::Item(_) | Record::Orb(_) | Record::Bolt(_) => None,
+            Record::Item(_) | Record::Orb(_) => None,
             Record::Kept(_) | Record::Cart(_) => self.record_compound(r)?.get("Tags"),
+            Record::Bolt(b) => Some(&b.tags),
         }
     }
 
