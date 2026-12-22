@@ -463,6 +463,20 @@ fn structure_wing_whose_start_is_not_written_yet() {
     finish(p, dir);
 }
 
+/// A spider sits lower on a vehicle no wider than itself. Before: at the height of any other mob.
+#[test]
+fn spider_sits_lower_on_a_narrow_vehicle() {
+    let (mut p, dir) = open("m15-spider-seat");
+    let mob = |p: &mut Probe, kind: Kind| p.s.new_mob(kind, [4.5, -60.0, 0.5], 0.0);
+    let (spider, cave, pig) = (mob(&mut p, Kind::Spider), mob(&mut p, Kind::CaveSpider), mob(&mut p, Kind::Pig));
+    let height = |v: &Mob, r: &Mob| p.s.seat_of(v, 0, Some(r))[1];
+    close(height(&pig, &pig) - height(&pig, &spider), 0.3125, "spider on a pig");
+    close(height(&pig, &cave), height(&pig, &pig), "a pig is wider than a cave spider");
+    close(height(&cave, &pig) - height(&cave, &cave), 0.218_75, "cave spider on its like");
+    close(height(&spider, &cave), height(&spider, &pig), "cave spider on a spider");
+    finish(p, dir);
+}
+
 /// The `scale` attribute multiplies the box and the eyes of a mob from its next tick on, a shulker's
 /// push, the seat on a mount and a wither's heads; a shulker stops at 3, a happy ghast at 1, the
 /// dragon never changes. Before: only the client drew the mob bigger, `/attribute` refused it.

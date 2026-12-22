@@ -2246,6 +2246,23 @@ mod size_tests {
         assert!(close(crate::riding::rider_attach(&v, 1.0), 0.125));
     }
 
+    /// A spider sits lower on a vehicle no wider than itself (a minecart), as the server places it.
+    #[test]
+    fn spider_sits_lower_on_a_narrow_vehicle() {
+        // Dimensions by type: minecart, spider, cave spider.
+        let table = [[0.98, 0.7, 0.595, 0.7], [1.4, 0.9, 0.65, 0.9], [0.7, 0.5, 0.45, 0.5]];
+        let [cart, spider, cave] = [("minecart", 0), ("spider", 1), ("cave_spider", 2)].map(|(kind, id)| {
+            let mut e = spawn(kind, [0.0; 3], 0);
+            e.kind_id = id;
+            e
+        });
+        let attach = |r, v| crate::riding::rider_attach_on(r, 1.0, v, &table);
+        assert!(close(attach(&spider, &cart), 0.3125));
+        assert!(close(attach(&cave, &cart), 0.0), "a minecart is wider than a cave spider");
+        assert!(close(attach(&cave, &cave), 0.21875), "as wide as itself");
+        assert!(close(attach(&cave, &spider), 0.0));
+    }
+
     #[test]
     fn marker_armor_stand_has_no_size() {
         let mut e = spawn("armor_stand", [0.0; 3], 0);

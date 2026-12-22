@@ -26,9 +26,13 @@ pub struct PlayerRide {
     pub last_good: [f64; 3],
 }
 
-/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby, times its scale).
-pub(crate) fn vehicle_attach(rider: Option<&Mob>) -> f64 {
+/// "Vehicle" attachment of a passenger (declared, ×0.5 for a baby, times its scale) on a vehicle
+/// `vehicle_width` wide: a spider sits lower on one no wider than itself.
+pub(crate) fn vehicle_attach(rider: Option<&Mob>, vehicle_width: f32) -> f64 {
     let Some(r) = rider else { return 0.6 };
+    if matches!(r.kind, Kind::Spider | Kind::CaveSpider) && vehicle_width <= r.width() {
+        return if r.kind == Kind::Spider { 0.3125 } else { 0.218_75 } * r.scale;
+    }
     // F13: piglins (babies: own attachment).
     if let Some(v) = super::super::piglins::vehicle_attach(r) {
         return v * r.scale;
@@ -191,7 +195,7 @@ impl Server {
     pub(crate) fn seat_of(&self, v: &Mob, rank: usize, rider: Option<&Mob>) -> [f64; 3] {
         let animal = rider.is_some_and(|r| r.kind.is_animal());
         let p = self.passenger_point(v, rank, animal);
-        let a = vehicle_attach(rider);
+        let a = vehicle_attach(rider, v.width());
         [v.pos()[0] + p[0], v.pos()[1] + p[1] - a, v.pos()[2] + p[2]]
     }
 

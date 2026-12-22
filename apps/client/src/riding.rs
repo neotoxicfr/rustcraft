@@ -84,7 +84,17 @@ fn declared_point(kind: &str) -> Option<[f64; 3]> {
 /// "Vehicle" attachment of a passenger `r` (height removed from the seat's attachment point), following
 /// its scale attribute `scale`. Riding offset r of the types that declare one: attachment =
 /// (0, −r, 0); baby zombie, drowned, husk, piglin and zombified piglin have their own
-/// value (0.1875), the zombie villager too (0.125).
+/// value (0.1875), the zombie villager too (0.125). A spider sits lower on a vehicle `v` no wider
+/// than itself (`table`: dimensions by type).
+pub(crate) fn rider_attach_on(r: &Entity, scale: f64, v: &Entity, table: &[[f32; 4]]) -> f64 {
+    match r.kind.as_str() {
+        "spider" if v.size(table).w <= r.size(table).w => 0.3125 * scale,
+        "cave_spider" if v.size(table).w <= r.size(table).w => 0.21875 * scale,
+        _ => rider_attach(r, scale),
+    }
+}
+
+/// [`rider_attach_on`] whatever the vehicle.
 pub(crate) fn rider_attach(r: &Entity, scale: f64) -> f64 {
     if matches!(r.kind.as_str(), "player" | "mannequin") {
         return 0.6 * scale;
@@ -776,7 +786,7 @@ impl App {
         let attach = if pid == self.player_id {
             0.6 * self.player.attribute("minecraft:scale").unwrap_or(1.0)
         } else {
-            rider.map_or(0.0, |r| rider_attach(r, f64::from(self.entity_scale(pid))))
+            rider.map_or(0.0, |r| rider_attach_on(r, f64::from(self.entity_scale(pid)), v, self.dims_table()))
         };
         Some([v.pos[0] + rot[0], v.pos[1] + rot[1] - attach, v.pos[2] + rot[2]])
     }

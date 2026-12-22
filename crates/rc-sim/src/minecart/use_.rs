@@ -388,7 +388,7 @@ impl Server {
         }
         let lowered = rider.is_some_and(|r| matches!(r.kind, Kind::Villager | Kind::WanderingTrader));
         let point = if lowered { 0.0 } else { SEAT };
-        let a = crate::mobs::mounts::riding::vehicle_attach(rider);
+        let a = crate::mobs::mounts::riding::vehicle_attach(rider, c.width() as f32);
         [c.pos[0], c.pos[1] + point - a, c.pos[2]]
     }
 
