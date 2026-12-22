@@ -28,10 +28,9 @@ pub fn move_control(s: &Server, m: &mut Mob) {
         let rad = f64::from(m.yaw * (std::f32::consts::PI / 180.0));
         let (cos, sin) = (rad.cos(), rad.sin());
         let y_push = (phase * 0.75).sin() * 0.05;
-        m.vel[0] += push * cos;
-        m.vel[1] += y_push * (sin + cos) * 0.25 + f64::from(speed) * yd * 0.1;
-        m.vel[2] += push * sin;
+        super::push(m, [push * cos, y_push * (sin + cos) * 0.25 + f64::from(speed) * yd * 0.1, push * sin]);
         // Smoothed gaze toward the front; the target pitch divides twice by the length (game).
+        // Exactly at the destination it is not a number, which the look control leaves alone.
         let new = [m.pos()[0] + xd * 2.0, m.eye_y() + yd / length, m.pos()[2] + zd * 2.0];
         let old = if m.look.cooldown > 0 { m.look.wanted } else { new };
         let lerp = |a: f64, b: f64| a + 0.125 * (b - a);

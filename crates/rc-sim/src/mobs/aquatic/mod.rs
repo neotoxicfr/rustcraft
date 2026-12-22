@@ -458,6 +458,15 @@ fn gate_ok(s: &Server, m: &Mob, gate: Gate, inner: &Goal) -> bool {
     }
 }
 
+/// Adds `impulse` to the mob's velocity. An impulse that is not a number (a mob exactly at its
+/// destination divides 0 by 0) is dropped whole: the game refuses a velocity that is not finite.
+fn push(m: &mut Mob, impulse: [f64; 3]) {
+    let v: [f64; 3] = std::array::from_fn(|axis| m.vel[axis] + impulse[axis]);
+    if v.iter().all(|c| c.is_finite()) {
+        m.vel = v;
+    }
+}
+
 /// Retaliation refused: the last attacker is a drowned.
 fn hurt_by_drowned(s: &Server, m: &Mob) -> bool {
     match m.last_hurt_by_mob {

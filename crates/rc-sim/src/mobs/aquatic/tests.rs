@@ -95,6 +95,36 @@ fn goal_order() {
     assert_eq!(g.goals.goals[2].goal.flags(), 3);
 }
 
+/// A guardian and a swimming drowned exactly at the point they swim to: the direction is 0 / 0, so
+/// the whole impulse is dropped, as in the game, and the velocity stays a number. Fails on the
+/// code before (a vertical velocity that is not a number, then the position).
+#[test]
+fn a_swimmer_at_its_destination_keeps_its_velocity() {
+    let (p, _dir) = crate::tests_g3f13::open("aquatic-at-destination");
+    for (kind, rise) in [(Kind::Guardian, 0.0), (Kind::Drowned, 0.002)] {
+        let mut m = mob(kind);
+        m.vel = [0.1, -0.2, 0.3];
+        m.in_water = true;
+        m.aqua.searching_for_land = true;
+        m.move_ctl.op = super::super::mob::MoveOp::MoveTo;
+        m.move_ctl.wanted = m.pos();
+        m.move_ctl.speed_mod = 1.0;
+        m.nav.path = Some(super::super::nav::Path {
+            nodes: vec![([0, 64, 0], super::super::nav::PathType::Water)],
+            next: 0,
+            target: [0, 64, 0],
+            dist_to_target: 0.0,
+            reached: true,
+        });
+        assert!(move_control(&p.s, &mut m), "{kind:?}: own movement control");
+        assert_eq!(m.vel, [0.1, -0.2 + rise, 0.3], "{kind:?}");
+        // One block away, the impulse is back.
+        m.move_ctl.wanted[1] += 1.0;
+        move_control(&p.s, &mut m);
+        assert!(m.vel[1] > -0.2 + rise && m.vel.iter().all(|v| v.is_finite()), "{kind:?}: {:?}", m.vel);
+    }
+}
+
 #[test]
 fn aimed_trident_silent_in_peaceful_and_speed() {
     let stack = crate::player::Stack { id: "minecraft:trident".into(), count: 1, components: None };
