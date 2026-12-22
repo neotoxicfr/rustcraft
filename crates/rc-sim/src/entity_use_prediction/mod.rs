@@ -255,6 +255,7 @@ impl Click<'_> {
         match self.seen.leash_holder() {
             LeashHolder::ActingPlayer => SUCCESS,
             LeashHolder::OtherPlayer => Res::Pass,
+            // Without asking whether the mob takes a lead (a villager does not): like the game's client.
             _ if self.holds("minecraft:lead") => CONSUME,
             _ => Res::Pass,
         }
@@ -309,6 +310,7 @@ impl Click<'_> {
             self.entity_sound("minecraft:item.dye.use", SoundCategory::Players, 1.0, 1.0, 0.0);
             return SUCCESS;
         }
+        // Dead or alive: only the server's renaming looks at that.
         let nameable = self.short_kind() != "player";
         if self.holds("minecraft:name_tag") && self.item.custom_name && nameable {
             return SUCCESS;
