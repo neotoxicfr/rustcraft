@@ -294,8 +294,16 @@ impl Server {
         for c in self.carts.list.iter_mut().flatten() {
             if !c.removed && c.bbox().intersects(&area) {
                 cap_fall(c.vel[1], &mut c.fall_distance);
-                lift(&mut c.vel);
+                // A boat a player steers is lifted by that player's client.
+                if !crate::boat::riding::player_pilots(c) {
+                    lift(&mut c.vel);
+                }
             }
+        }
+        // Players: each client lifts its own; here only the fall they accumulate is capped, told
+        // from the last movement received whether they already fall slowly enough.
+        for seat in self.seats_of_players_touching(&area) {
+            self.as_player(seat, |s| cap_fall(s.proj_player.known_move[1], &mut s.life.vit.fall));
         }
     }
 }

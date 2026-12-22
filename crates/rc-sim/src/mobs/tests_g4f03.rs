@@ -307,10 +307,13 @@ fn trampled_egg_with_particles() {
     p.take_events();
     p.s.egg_eat(&mut zm, [216, -59, 216], true, 1);
     let ev = p.take_events();
+    let of_egg = |p: &rc_proto_v777::entity::Particle| {
+        p.kind == item_kind && p.item.as_ref().is_some_and(|s| s.item == egg)
+    };
     let crumbs: Vec<_> = ev
         .iter()
         .filter_map(|e| match e {
-            Event::Particles(lp) if lp.particle.kind == item_kind && lp.particle.item == egg => Some(lp.clone()),
+            Event::Particles(lp) if of_egg(&lp.particle) => Some(lp.clone()),
             _ => None,
         })
         .collect();

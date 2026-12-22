@@ -389,6 +389,8 @@ Items drawn like item stacks (`items.md`), block light:
     `T(0.5, 0.5, 0.5) · S(0.875) · Rxyz(π, 0, π)`; cutout;
   - eye: `T(0.5, 0.3 + 0.2 hh, 0.5) · S(0.5) · camera_orientation · Rz(π) · Ry(π) · S(4/3)`
     (always facing the camera), sprite `open_eye` if hunting, otherwise `closed_eye`, cutout.
+- Particles (`nautilus`), every client tick: each frame block of the last check, active or not,
+  sends one towards the top of the conduit one tick in 50; the known target draws one at its eyes.
 
 ### 4.13 Enchanting table (`enchanting_table`) and lectern (`lectern`): book
 

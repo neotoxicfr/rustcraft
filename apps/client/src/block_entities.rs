@@ -9,6 +9,8 @@ use hashbrown::HashMap;
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 
+use crate::geyser::GeyserLaunch;
+
 /// Block entity types that are drawn (§ 2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Kind {
@@ -480,6 +482,8 @@ pub enum Data {
         extending: bool,
         source: bool,
     },
+    /// Conduit: creature it attacks.
+    Conduit(Option<u128>),
     /// Test instance: data read (state beam according to the tests registry).
     TestInstance(Box<crate::tech_blocks::TestInstance>),
 }
@@ -507,9 +511,10 @@ pub struct Anim {
     /// Rotations (spawner, vault, conduit): current and previous.
     pub spin: f64,
     pub spin_o: f64,
-    /// Conduit: active, hunting.
+    /// Conduit: active, hunting, and the frame blocks found by the last check (offsets from it).
     pub active: bool,
     pub hunting: bool,
+    pub conduit_frame: Vec<[i8; 3]>,
     /// Table book: (rot, rot_o, t_rot, flip, flip_o, flip_t, flip_a).
     pub book: [f32; 7],
     pub seed: u64,
@@ -549,6 +554,15 @@ pub struct BlockEntity {
     pub ticket: u32,
 }
 
+/// Body of a living entity: feet, eye height, width, height.
+#[derive(Clone, Copy, Debug)]
+pub struct LivingBody {
+    pub pos: [f64; 3],
+    pub eye: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
 /// What the client tick reads from the world.
 pub struct TickWorld<'a> {
     pub state: &'a dyn Fn(i32, i32, i32) -> u32,
@@ -558,6 +572,8 @@ pub struct TickWorld<'a> {
     pub players: &'a [[f64; 3]],
     /// Identified players (UUID, feet position), for the vault's connection particles.
     pub named: &'a [(u128, [f64; 3])],
+    /// Living entity of a UUID, if the client knows it (conduit target).
+    pub living: &'a dyn Fn(u128) -> Option<LivingBody>,
     pub game_time: i64,
     pub min_y: i32,
 }
@@ -674,6 +690,8 @@ pub struct BlockEntities {
     pub sounds: Vec<BeSound>,
     /// Geyser eruptions requested by the last tick (erupting potent sulfur).
     pub geysers: Vec<GeyserSpout>,
+    /// Columns of the erupting geysers at the last tick, which lift what stands in them.
+    pub launches: Vec<GeyserLaunch>,
     lists: TickerLists,
     /// Columns holding at least one ticking entity (moving pistons apart), and the `version` they
     /// were gathered at: every addition or removal of an entity moves the version.
@@ -777,6 +795,7 @@ impl BlockEntities {
             moving: 0,
             sounds: Vec::new(),
             geysers: Vec::new(),
+            launches: Vec::new(),
             lists: TickerLists::default(),
             ticking_columns: Vec::new(),
             ticking_columns_version: None,
@@ -1293,6 +1312,7 @@ impl BlockEntities {
             Kind::Vault => {
                 Data::Vault(get(n, "shared_data").and_then(|d| get(d, "display_item")).and_then(|i| self.stack(i)))
             }
+            Kind::Conduit => Data::Conduit(get(n, "Target").and_then(uuid_of)),
             Kind::EndGateway => Data::Gateway(get(n, "Age").and_then(Nbt::as_i64).unwrap_or(0)),
             Kind::TestInstance => Data::TestInstance(Box::new(crate::tech_blocks::TestInstance::from_nbt(n))),
             Kind::Piston => {
@@ -1347,7 +1367,8 @@ impl BlockEntities {
             props_in_tick: self.switches.props_in_tick,
             conduit_water_table: self.switches.conduit_water_table,
         };
-        let (sounds, geysers) = (&mut self.sounds, &mut self.geysers);
+        let (sounds, geysers) = (&mut self.sounds, (&mut self.geysers, &mut self.launches));
+        let mut asks = Asks { sounds, geysers: geysers.0, launches: geysers.1, out };
         if !self.switches.ticker_list {
             // Old path: every entity walked, moving blocks counted on the way.
             let mut moving = 0;
@@ -1356,7 +1377,7 @@ impl BlockEntities {
                     if e.kind == Kind::Piston {
                         moving += 1;
                     } else {
-                        tick_entity(e, *pos, &inputs, sounds, geysers, out);
+                        tick_entity(e, *pos, &inputs, &mut asks);
                     }
                 }
             }
@@ -1368,7 +1389,7 @@ impl BlockEntities {
         if self.switches.ticker_order {
             lists.tickers.retain(|&listed| {
                 let Some(e) = listed_entity(chunks, listed) else { return false };
-                tick_entity(e, listed.0, &inputs, sounds, geysers, out);
+                tick_entity(e, listed.0, &inputs, &mut asks);
                 true
             });
         } else {
@@ -1376,7 +1397,7 @@ impl BlockEntities {
             for key in &self.ticking_columns {
                 let Some(map) = chunks.get_mut(key) else { continue };
                 for (pos, e) in map.iter_mut().filter(|(_, e)| e.kind.ticks_on_client()) {
-                    tick_entity(e, *pos, &inputs, sounds, geysers, out);
+                    tick_entity(e, *pos, &inputs, &mut asks);
                 }
             }
         }
@@ -1428,15 +1449,16 @@ struct TickInputs<'a, 'w> {
     conduit_water_table: bool,
 }
 
+/// What the tick of one entity asks of the application.
+struct Asks<'a> {
+    sounds: &'a mut Vec<BeSound>,
+    geysers: &'a mut Vec<GeyserSpout>,
+    launches: &'a mut Vec<GeyserLaunch>,
+    out: &'a mut Vec<Emit>,
+}
+
 /// Client tick of one block entity (moving pistons apart, see `tick_pistons`).
-fn tick_entity(
-    e: &mut BlockEntity,
-    pos: [i32; 3],
-    inputs: &TickInputs<'_, '_>,
-    sounds: &mut Vec<BeSound>,
-    geysers: &mut Vec<GeyserSpout>,
-    out: &mut Vec<Emit>,
-) {
+fn tick_entity(e: &mut BlockEntity, pos: [i32; 3], inputs: &TickInputs<'_, '_>, asks: &mut Asks<'_>) {
     let w = inputs.w;
     if e.anim.seed == 0 {
         // Per-block visual randomness: two neighbouring spawners or vaults never
@@ -1444,7 +1466,7 @@ fn tick_entity(
         e.anim.seed = pos_seed(pos);
     }
     if e.kind == Kind::Spawner {
-        spawner_tick(e, pos, w, out);
+        spawner_tick(e, pos, w, asks.out);
         return;
     }
     tick_one(e, pos, inputs);
@@ -1452,7 +1474,10 @@ fn tick_entity(
         // Without a block event yet, the game counts the eruption rhythm from when its copy
         // joined the client world; the first tick here stands for that moment.
         e.anim.eruption_start.get_or_insert(w.game_time);
-        sulfur_geyser(e, pos, w, inputs.tables, sounds, geysers);
+        sulfur_geyser(e, pos, w, inputs.tables, asks);
+    }
+    if e.kind == Kind::Conduit {
+        conduit_particles(e, pos, w, asks.out);
     }
     let reads_state = matches!(e.kind, Kind::Vault | Kind::TrialSpawner | Kind::Campfire)
         || (e.kind == Kind::PotentSulfur && w.game_time % 20 == 0);
@@ -1464,11 +1489,11 @@ fn tick_entity(
     let props = if inputs.props_in_tick { e.props } else { props_reread_from_world(e.kind, pos, w, inputs.data) };
     match e.kind {
         Kind::Vault | Kind::TrialSpawner => {
-            emit_particles(e, &props, pos, w, out);
-            ambient_sound(e, pos, sounds);
+            emit_particles(e, &props, pos, w, asks.out);
+            ambient_sound(e, pos, asks.sounds);
         }
-        Kind::Campfire => campfire_particles(e, &props, pos, out),
-        _ => sulfur_gas(&props, pos, w, inputs.tables, out),
+        Kind::Campfire => campfire_particles(e, &props, pos, asks.out),
+        _ => sulfur_gas(&props, pos, w, inputs.tables, asks.out),
     }
 }
 
@@ -1640,9 +1665,9 @@ fn tick_one(e: &mut BlockEntity, pos: [i32; 3], inputs: &TickInputs<'_, '_>) {
         Kind::Conduit => {
             a.ticks += 1;
             if w.game_time % 40 == 0 {
-                let (active, count) = conduit_shape(pos, w, t, data, inputs.conduit_water_table);
-                a.active = active;
-                a.hunting = count >= 42;
+                conduit_shape(pos, w, t, data, inputs.conduit_water_table, &mut a.conduit_frame);
+                a.active = a.conduit_frame.len() >= 16;
+                a.hunting = a.conduit_frame.len() >= 42;
             }
             if a.active {
                 a.spin += 1.0;
@@ -1821,8 +1846,39 @@ fn vault_shared(n: &Nbt) -> (Vec<u128>, f64) {
     (players, range)
 }
 
-/// Conduit frame (§ 4.12): 27 water cells then effect blocks at the distance-2 crosses.
-fn conduit_shape(pos: [i32; 3], w: &TickWorld<'_>, t: &Tables, data: &VersionData, water_table: bool) -> (bool, usize) {
+/// Particles of a conduit, every tick: each frame block found by the last check, 16 or not, sends
+/// one towards the top of the conduit one tick in 50; its known target draws one at its eyes.
+fn conduit_particles(e: &mut BlockEntity, pos: [i32; 3], w: &TickWorld<'_>, out: &mut Vec<Emit>) {
+    use crate::particles::Kind as P;
+    let target = if let Data::Conduit(target) = e.data { target } else { None };
+    let Anim { conduit_frame, seed, ticks, .. } = &mut e.anim;
+    let wave = f64::from(((*ticks + 35) as f32 * 0.1).sin() / 2.0 + 0.5);
+    let end = [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 1.5 + (wave * wave + wave) * 0.3, f64::from(pos[2]) + 0.5];
+    for block in conduit_frame.iter() {
+        if next_int(seed, 50) == 0 {
+            let d = block.map(f64::from);
+            let vel = [next_f(seed) - 0.5 + d[0], next_f(seed) - 2.0 + d[1], next_f(seed) - 0.5 + d[2]];
+            out.push((P::Nautilus, end, vel));
+        }
+    }
+    if let Some(b) = target.and_then(w.living) {
+        let spread = 3.0 + b.width;
+        let vel = [(next_f(seed) - 0.5) * spread, next_f(seed) * b.height - 1.0, (next_f(seed) - 0.5) * spread];
+        out.push((P::Nautilus, [b.pos[0], b.pos[1] + b.eye, b.pos[2]], vel));
+    }
+}
+
+/// Conduit frame (§ 4.12): 27 water cells then effect blocks at the distance-2 crosses, gathered in
+/// `frame` (offsets; none without all the water).
+fn conduit_shape(
+    pos: [i32; 3],
+    w: &TickWorld<'_>,
+    t: &Tables,
+    data: &VersionData,
+    water_table: bool,
+    frame: &mut Vec<[i8; 3]>,
+) {
+    frame.clear();
     let water = |s: u32| {
         let fluid = data.states.get(s as usize).map(|i| usize::from(i.fluid));
         if water_table {
@@ -1835,12 +1891,11 @@ fn conduit_shape(pos: [i32; 3], w: &TickWorld<'_>, t: &Tables, data: &VersionDat
         for oy in -1..=1 {
             for oz in -1..=1 {
                 if !water((w.state)(pos[0] + ox, pos[1] + oy, pos[2] + oz)) {
-                    return (false, 0);
+                    return;
                 }
             }
         }
     }
-    let mut count = 0;
     for ox in -2i32..=2 {
         for oy in -2i32..=2 {
             for oz in -2i32..=2 {
@@ -1853,13 +1908,12 @@ fn conduit_shape(pos: [i32; 3], w: &TickWorld<'_>, t: &Tables, data: &VersionDat
                     let s = (w.state)(pos[0] + ox, pos[1] + oy, pos[2] + oz);
                     let b = data.states.get(s as usize).map_or(0, |i| usize::from(i.block));
                     if t.conduit_frame.get(b).copied().unwrap_or(false) {
-                        count += 1;
+                        frame.push([ox as i8, oy as i8, oz as i8]);
                     }
                 }
             }
         }
     }
-    (count >= 16, count)
 }
 
 /// Beacon beam (§ 4.9): sweep of 10 blocks per tick, levels every 80 ticks.
@@ -1971,25 +2025,21 @@ pub struct GeyserSpout {
 
 /// Client tick of erupting potent sulfur (every tick), counted from `eruption_start` (last block
 /// event on it, else its copy's first tick): a geyser eruption at the water outlet every 20 ticks,
-/// its active sound every 40; no outlet, nothing.
-fn sulfur_geyser(
-    e: &BlockEntity,
-    pos: [i32; 3],
-    w: &TickWorld<'_>,
-    t: &Tables,
-    sounds: &mut Vec<BeSound>,
-    geysers: &mut Vec<GeyserSpout>,
-) {
+/// its active sound every 40, and on every tick the column that lifts what stands in it; no
+/// outlet, nothing.
+fn sulfur_geyser(e: &BlockEntity, pos: [i32; 3], w: &TickWorld<'_>, t: &Tables, asks: &mut Asks<'_>) {
     let Some(sound) = e.props.sulfur.eruption_sound() else { return };
     let Some(outlet) = t.gas.source(w.state, pos) else { return };
+    let water = outlet[1] - pos[1] - 1;
     let since = w.game_time - e.anim.eruption_start.unwrap_or(w.game_time);
     if since % 20 == 0 {
         let at = [f64::from(outlet[0]) + 0.5, f64::from(outlet[1]), f64::from(outlet[2]) + 0.5];
-        geysers.push(GeyserSpout { at, water_blocks: (outlet[1] - pos[1] - 1).max(0) as u32 });
+        asks.geysers.push(GeyserSpout { at, water_blocks: water.max(0) as u32 });
     }
     if since % 40 == 0 {
-        sounds.push((sound, outlet.map(|v| f64::from(v) + 0.5), 1.0, 1.0));
+        asks.sounds.push((sound, outlet.map(|v| f64::from(v) + 0.5), 1.0, 1.0));
     }
+    asks.launches.push(GeyserLaunch::new(pos, water, t.gas.free_height(w.state, pos, 6 * water)));
 }
 
 /// Client tick of a lit campfire: 11% chance per tick of 2 or 3 smoke columns
@@ -2041,6 +2091,9 @@ fn campfire_particles(e: &mut BlockEntity, props: &Props, pos: [i32; 3], out: &m
 mod switch_equivalence_tests;
 
 #[cfg(test)]
+mod geyser_conduit_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2073,6 +2126,7 @@ mod tests {
                 surface: &|_, _| 0,
                 players: &[],
                 named: &[],
+                living: &|_| None,
                 game_time,
                 min_y: -64,
             };
@@ -2105,7 +2159,15 @@ mod tests {
         };
         let mut beams = Vec::new();
         for game_time in 1..=3 {
-            let w = TickWorld { state: &state, surface: &|_, _| 2, players: &[], named: &[], game_time, min_y: -64 };
+            let w = TickWorld {
+                state: &state,
+                surface: &|_, _| 2,
+                players: &[],
+                named: &[],
+                living: &|_| None,
+                game_time,
+                min_y: -64,
+            };
             bes.tick(&w, &mut Vec::new());
             let a = &bes.get([5, 0, 5]).expect("beacon").anim;
             assert!(a.checking.is_empty(), "tick {game_time}: sweep left half done");
@@ -2152,7 +2214,15 @@ mod tests {
                     bes.on_event([5, 0, 5], 0, 0, game_time);
                 }
                 let surface = |_, _| 0;
-                let w = TickWorld { state: &state, surface: &surface, players: &[], named: &[], game_time, min_y: -64 };
+                let w = TickWorld {
+                    state: &state,
+                    surface: &surface,
+                    players: &[],
+                    named: &[],
+                    living: &|_| None,
+                    game_time,
+                    min_y: -64,
+                };
                 bes.tick(&w, &mut Vec::new());
                 ticks.push((std::mem::take(&mut bes.geysers), std::mem::take(&mut bes.sounds)));
             }
@@ -2287,6 +2357,7 @@ mod tests {
             surface: &|_, _| 0,
             players: &[],
             named: &[],
+            living: &|_| None,
             game_time: 0,
             min_y: -64,
         };
@@ -2325,7 +2396,15 @@ mod tests {
 
     fn tick_at(bes: &mut BlockEntities, s: u32, players: &[[f64; 3]], game_time: i64) -> Vec<Emit> {
         let state = move |_: i32, _: i32, _: i32| s;
-        let w = TickWorld { state: &state, surface: &|_, _| 0, players, named: &[], game_time, min_y: -64 };
+        let w = TickWorld {
+            state: &state,
+            surface: &|_, _| 0,
+            players,
+            named: &[],
+            living: &|_| None,
+            game_time,
+            min_y: -64,
+        };
         let mut out = Vec::new();
         bes.tick(&w, &mut out);
         out

@@ -12,11 +12,14 @@ use rc_proto_v777::entity::{Meta, Particle};
 
 use crate::entities::{Entities, Entity};
 use crate::level_events::WorldRandom;
-use crate::particles::{Kind as PKind, Options as POptions};
+use crate::particles::{ItemLook, Kind as PKind, Options as POptions};
 use crate::sky_mesh::{table_cos, table_sin};
 
+mod crumbs;
 mod effect_particles;
 
+pub use crumbs::CountedUse;
+pub(crate) use crumbs::{crumb, emits_crumbs};
 pub(crate) use effect_particles::{EFFECT_PARTICLE_LIST, effect_particle_list};
 
 /// Render options of a protocol particle (same conversion as `level_particles`).
@@ -100,6 +103,7 @@ impl crate::App {
         };
         let me = (self.player_id, self.player.pos, self.player.dimensions().1);
         let mut sounds: Vec<Sound> = Vec::new();
+        let items = ItemLook::new(&self.renderer, &self.data, &self.component_ids);
         for (&id, e) in &ents.map {
             match e.kind.as_str() {
                 "slime" | "magma_cube" | "sulfur_cube" if e.extra[7] != 0.0 => {
@@ -132,7 +136,7 @@ impl crate::App {
                         sounds.push(Sound::At(flop, rc_audio::Category::Hostile, e.pos_o));
                     }
                 }
-                "area_effect_cloud" => cloud(ps, r, e),
+                "area_effect_cloud" => cloud(ps, r, e, &items),
                 "wither" => wither(ps, r, e),
                 "ominous_item_spawner" if game_time % 5 == 0 => ominous_spawner(ps, r, e),
                 // Powered furnace minecart: big smoke one time in four.
@@ -149,9 +153,16 @@ impl crate::App {
                         ps.spawn(PKind::FallingNectar, &POptions::default(), [x, e.pos[1] + half, z], [0.0; 3]);
                     }
                 }
-                "wolf" | "glow_squid" | "panda" => animal(e, &ents.dims, r, &mut |k, o, p, v| {
+                "wolf" | "glow_squid" => animal(e, &ents.dims, r, -1, &mut |k, o, p, v| {
                     ps.spawn(k, o, p, v);
                 }),
+                "panda" => {
+                    let eaten = e.equipment[0].as_ref().filter(|_| e.extra[8] != 0.0);
+                    let eaten = eaten.map_or(-1, |s| ps.item_sprites(s, &items));
+                    animal(e, &ents.dims, r, eaten, &mut |k, o, p, v| {
+                        ps.spawn(k, o, p, v);
+                    });
+                }
                 "dolphin" => dolphin_wake(e, r, &mut |p| {
                     ps.spawn(PKind::Dolphin, &POptions::default(), p, [0.0; 3]);
                 }),
@@ -879,7 +890,12 @@ fn local_sprint_state(p: &rc_physics::Player, spectator: bool, alive: bool) -> S
     }
 }
 
-fn cloud(ps: &mut crate::particles::Particles, r: &mut crate::level_events::WorldRandom, e: &crate::entities::Entity) {
+fn cloud(
+    ps: &mut crate::particles::Particles,
+    r: &mut crate::level_events::WorldRandom,
+    e: &crate::entities::Entity,
+    items: &ItemLook<'_>,
+) {
     let waiting = e.meta_bool(9);
     let radius = match e.meta.get(&8) {
         Some(Meta::Float(v)) => *v,
@@ -892,7 +908,10 @@ fn cloud(ps: &mut crate::particles::Particles, r: &mut crate::level_events::Worl
     let default = POptions { argb: 0xffff_ffff, force: true, ..POptions::default() };
     let (kind, own) = match e.meta.get(&10) {
         Some(Meta::Particle(p)) => match ps.kind_of(p.kind) {
-            Some(k) => (k, options(p, true)),
+            Some(k) => {
+                let shards = p.item.as_ref().map_or(-1, |s| ps.item_sprites(s, items));
+                (k, POptions { item: shards, ..options(p, true) })
+            }
             None => return,
         },
         _ => (PKind::EntityEffect, default),
@@ -973,10 +992,12 @@ fn wither(ps: &mut crate::particles::Particles, r: &mut crate::level_events::Wor
 
 /// Tick particles of the wolf, glow squid and panda, emitted through `emit` (kind,
 /// options, position, velocity) after the client tick of the families (`entity_render`).
+/// `eaten`: shards of what the panda eats ([`crate::particles::Particles::item_sprites`]).
 fn animal(
     e: &crate::entities::Entity,
     dims: &[[f32; 4]],
     r: &mut crate::level_events::WorldRandom,
+    eaten: i32,
     emit: &mut impl FnMut(PKind, &POptions, [f64; 3], [f64; 3]),
 ) {
     let s = e.size(dims);
@@ -1019,10 +1040,10 @@ fn animal(
                 let p = [e.pos[0] - d * f64::from(a.sin()), eye - f64::from(0.1f32), e.pos[2] + d * f64::from(a.cos())];
                 emit(PKind::Sneeze, &o, p, [e.velocity[0], 0.0, e.velocity[2]]);
             }
-            let Some(item) = e.equipment[0].as_ref().map(|s| s.item).filter(|_| e.extra[8] != 0.0) else {
+            if e.equipment[0].is_none() || e.extra[8] == 0.0 {
                 return;
-            };
-            let o = POptions { item, ..o };
+            }
+            let o = POptions { item: eaten, ..o };
             let rd = |r: &mut crate::level_events::WorldRandom| f64::from(r.f());
             for _ in 0..6 {
                 let v = [(rd(r) - 0.5) * 0.1, rd(r) * 0.1 + 0.1, (rd(r) - 0.5) * 0.1];
@@ -1915,7 +1936,7 @@ mod tests {
     /// Tick particles emitted for entity 7 (kind, position, velocity).
     fn emitted(all: &Entities, r: &mut crate::level_events::WorldRandom) -> Vec<(PKind, [f64; 3], [f64; 3])> {
         let mut out = Vec::new();
-        super::animal(&all.map[&7], &all.dims, r, &mut |k, _, p, v| out.push((k, p, v)));
+        super::animal(&all.map[&7], &all.dims, r, -1, &mut |k, _, p, v| out.push((k, p, v)));
         out
     }
 

@@ -64,6 +64,7 @@ impl App {
                 self.env.join(&self.data, &dimension, &biomes, flat);
                 crate::environ::set_biome_zoom_seed(login.spawn.hashed_seed);
                 self.world_sounds.join(self.audio.get());
+                self.fx.leave_world();
                 self.dimension = dimension.clone();
                 self.env.server_view = login.view_distance;
                 self.env.game_mode = login.spawn.game_mode;
@@ -134,9 +135,7 @@ impl App {
                 let names = std::mem::take(&mut self.biome_names);
                 self.env.join(&self.data, &dimension, &names, flat);
                 self.biome_names = names;
-                self.world_sounds.respawn(self.audio.get(), dimension != self.dimension);
-                // Current dimension (music, compass, thunderstorm): remained that of the connection.
-                self.dimension = dimension;
+                self.fx.respawn(&mut self.dimension, dimension, &mut self.world_sounds, self.audio.get());
                 // New client world at the server's view radius (that of the connection or of the
                 // last `set_chunk_cache_radius`), like the game: a fixed radius of 16 made the columns
                 // of a wider server view overlap.
@@ -451,9 +450,8 @@ impl App {
                     block_light: c.light.block.into_boxed_slice(),
                     heightmaps: c.heightmaps,
                 };
-                if let Some(old) = self.world.grid.get(x, z) {
-                    col.inherit_heightmaps(old);
-                }
+                let old = self.world.grid.get(x, z);
+                self.fx.column_received(&mut col, old, &mut self.audio, &mut self.entities, &self.data.entity_dims);
                 col.complete_heightmaps(&self.world.hm_rules, self.world.height as usize);
                 if let Some(s) = &mut self.light_shadow {
                     s.chunk(x, z, &col.sky_light, &col.block_light);
@@ -490,6 +488,7 @@ impl App {
             Event::ForgetChunk { x, z } => {
                 self.block_entities.forget_chunk(x, z);
                 self.tech.forget_chunk(x, z);
+                self.fx.forget_jukeboxes([x, z], &mut self.audio, &mut self.entities, &self.data.entity_dims);
                 self.world.grid.remove(x, z);
                 if let Some(s) = &mut self.light_shadow {
                     s.forget(x, z);

@@ -150,7 +150,14 @@ impl App {
             let (now, mult) = (time * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
             self.toasts.update(now, mult);
-            self.toasts.draw(&mut r.gui, &q, &items, now, mult);
+            self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
+            // The HUD hidden in the last world hides them here too, like the game.
+            if !self.hud.hidden {
+                self.toasts.draw(&mut r.gui, &q, &items, now, mult);
+                if self.options.s("musicToast") == "pause_and_toast" {
+                    self.fx.music.draw_toast(&mut r.gui, &q);
+                }
+            }
             // Dialog received during configuration (`dialog.rs`): objects of the built-in registry.
             if let Some(d) = &mut self.exact.dialog {
                 let backdrop =
@@ -632,9 +639,9 @@ impl App {
             Event::Respawn { ref dimension, .. } => {
                 // Respawn: loading screen until the player's chunk, then a new
                 // "player loaded" to the server; the position remains to be received.
+                // `self.dimension` keeps the dimension left: `apply` compares it next.
                 let died = self.hud.dead() || self.death.is_some();
                 let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, dimension);
-                self.dimension = dimension.clone();
                 self.front.respawn_loading(reason);
                 self.cooldowns.clear();
                 self.menus.close_all();
@@ -891,12 +898,13 @@ impl App {
         }
         self.entity_sounds.clear();
         self.world_sounds.join(self.audio.get());
+        self.fx.leave_world();
         self.hud_extra.reset();
         // F3 graph logs (ticks, ping, bandwidth) and subscription: nothing carries over
         // from one server to the next.
         self.debug.logs.reset();
         self.chat.disconnected();
-        self.hud = Default::default();
+        self.hud.leave_world();
         self.inventory = Default::default();
         self.screens.hide();
         self.death = None;

@@ -2066,11 +2066,9 @@ impl crate::App {
         let view = ItemView::new(&stack, &self.data, &self.act.ids);
         if let Some(c) = view.consumable().map(|c| c.into_owned())
             && let Some(u) = &self.act.using
+            && crate::entity_fx::emits_crumbs(u.duration, u.remaining)
         {
-            let elapsed = u.duration - u.remaining;
-            if elapsed > (u.duration as f32 * 0.21875) as i32 && u.remaining % 4 == 0 {
-                self.consume_effects(&stack, &c, 5);
-            }
+            self.consume_effects(&stack, &c, 5);
         }
         if self.item_name(item) == "minecraft:brush"
             && let Some(remaining) = self.act.using.as_ref().map(|u| u.remaining)
@@ -2102,23 +2100,12 @@ impl crate::App {
 
     /// Particles of the item (`count`) and consumable sound (§ 5.2), local player.
     fn consume_effects(&mut self, stack: &ItemStack, c: &rc_data::Consumable, count: u32) {
-        let (yr, pr) = (self.yaw.to_radians(), self.pitch.to_radians());
-        // Rotation around X then Y, like the game's vectors.
-        let rot = |v: [f64; 3]| {
-            let (s, k) = (f64::from(-pr).sin(), f64::from(-pr).cos());
-            let v = [v[0], v[1] * k + v[2] * s, v[2] * k - v[1] * s];
-            let (s, k) = (f64::from(-yr).sin(), f64::from(-yr).cos());
-            [v[0] * k + v[2] * s, v[1], v[2] * k - v[0] * s]
-        };
         if c.particles {
-            let o = POptions { item: stack.item, ..Default::default() };
+            let o = self.item_shards(stack);
             let eye = [self.player.pos[0], self.player.pos[1] + self.player.eye_height(), self.player.pos[2]];
             for _ in 0..count {
-                let d = rot([(self.act.rand() - 0.5) * 0.1, self.act.rand() * 0.1 + 0.1, 0.0]);
-                let y = -self.act.rand() * 0.6 - 0.3;
-                let p = rot([(self.act.rand() - 0.5) * 0.3, y, 0.6]);
-                let pos = [p[0] + eye[0], p[1] + eye[1], p[2] + eye[2]];
-                self.particles.spawn(PKind::Item, &o, pos, [d[0], d[1] + 0.05, d[2]]);
+                let (p, v) = crate::entity_fx::crumb(|| self.act.rand(), self.pitch, self.yaw);
+                self.particles.spawn(PKind::Item, &o, [p[0] + eye[0], p[1] + eye[1], p[2] + eye[2]], v);
             }
         }
         let drink = c.animation == 2;

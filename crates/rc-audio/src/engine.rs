@@ -406,10 +406,21 @@ struct Instance {
     variant_pitch: f32,
     start_tick: u64,
     state: State,
+    /// Counted in its reserve ([`release_ended`]): given back at the first tick after its end, while
+    /// the entry stays [`MIN_LIFETIME`] ticks.
+    holds_channel: bool,
     /// Sound repeated with a delay: request and generator to relaunch it.
     repeat: Option<(SoundRequest, JavaRandom)>,
     /// Index of the event in the compiled table (allocation-free launch path).
     event_index: Option<u32>,
+}
+
+/// Gives back the channel of a sound that ended or was stopped.
+fn release_ended(inst: &mut Instance, counts: &mut [usize; 2]) {
+    if inst.holds_channel && matches!(inst.state, State::Finished | State::Stopped) {
+        inst.holds_channel = false;
+        counts[usize::from(inst.stream)] -= 1;
+    }
 }
 
 struct Delayed {
@@ -458,7 +469,7 @@ pub struct AudioEngine {
     headless: bool,
     rate: u32,
     instances: HashMap<u64, Instance>,
-    /// Instances per reserve (`[normal, stream]`), kept up to date on every entry and exit.
+    /// Channels held per reserve (`[normal, stream]`), kept up to date on every start and end.
     counts: [usize; 2],
     delayed: Vec<Delayed>,
     next_id: u64,
@@ -968,7 +979,7 @@ impl AudioEngine {
             }
     }
 
-    /// Sounds occupying a channel (including those finished for less than 20 ticks).
+    /// Sounds followed: playing, or started less than 20 ticks ago even if they are finished.
     pub fn active(&self) -> usize {
         self.instances.len()
     }
@@ -1030,7 +1041,7 @@ impl AudioEngine {
     /// Entry of an instance: reserve counters kept up to date (replaced instance removed).
     fn admit(&mut self, id: u64, inst: Instance) {
         self.counts[usize::from(inst.stream)] += 1;
-        if let Some(old) = self.instances.insert(id, inst) {
+        if let Some(old) = self.instances.insert(id, inst).filter(|old| old.holds_channel) {
             self.counts[usize::from(old.stream)] -= 1;
         }
     }
@@ -1071,9 +1082,10 @@ impl AudioEngine {
             return None;
         }
         let max = if r.stream { self.max_stream } else { self.max_normal };
-        // A repeat replaces its own finished instance, which no longer holds a channel (the game
-        // frees a source as soon as it stops): that one does not count against the reserve.
-        let replaced = id.and_then(|i| self.instances.get(&i)).is_some_and(|i| i.stream == r.stream);
+        // A repeat due at the very tick its sound ends takes the channel of that sound, not given
+        // back yet.
+        let replaced =
+            id.and_then(|i| self.instances.get(&i)).is_some_and(|i| i.stream == r.stream && i.holds_channel);
         if self.counts[usize::from(r.stream)] - usize::from(replaced) >= max {
             return None;
         }
@@ -1125,6 +1137,7 @@ impl AudioEngine {
             variant_pitch: r.pitch,
             start_tick: self.ticks,
             state,
+            holds_channel: true,
             repeat,
             event_index: Some(e),
         };
@@ -1228,7 +1241,8 @@ impl AudioEngine {
         }
         let (count, max) = {
             // The instance a repeat replaces left out, like the new launch.
-            let n = self.instances.iter().filter(|(k, i)| i.stream == r.stream && Some(**k) != id).count();
+            let held = |k: u64, i: &Instance| i.holds_channel && i.stream == r.stream && Some(k) != id;
+            let n = self.instances.iter().filter(|(k, i)| held(**k, i)).count();
             (n, if r.stream { self.max_stream } else { self.max_normal })
         };
         if count >= max {
@@ -1277,6 +1291,7 @@ impl AudioEngine {
             variant_pitch: r.pitch,
             start_tick: self.ticks,
             state,
+            holds_channel: true,
             repeat,
             event_index: None,
         };
@@ -1327,7 +1342,7 @@ impl AudioEngine {
                         self.preload_on_load(id, None);
                     }
                     if let Some(inst) = self.instances.remove(&id) {
-                        self.counts[usize::from(inst.stream)] -= 1;
+                        self.counts[usize::from(inst.stream)] -= usize::from(inst.holds_channel);
                         if self.warned.insert(inst.event.to_string()) {
                             eprintln!("[audio] {}: {e}", &*inst.event);
                         }
@@ -1337,7 +1352,8 @@ impl AudioEngine {
         }
     }
 
-    /// Voices finished by the mixer: channel kept 20 ticks, repeated sound queued again.
+    /// Voices finished by the mixer: channel given back at the end of the tick, repeated sound
+    /// queued again.
     fn receive_finished(&mut self) {
         while let Ok(Event::Finished(id, src)) = self.events.try_recv() {
             drop(src);
@@ -1401,30 +1417,25 @@ impl AudioEngine {
                 self.notify_subtitle(&event, pos, spatial, distance, true);
             }
         }
+        // Last, after the deferred queue: a sound due at this tick does not take a channel that ends
+        // at this tick.
         let counts = &mut self.counts;
         self.instances.retain(|_, inst| {
-            let keep =
-                !(matches!(inst.state, State::Finished | State::Stopped) && now - inst.start_tick >= MIN_LIFETIME);
-            if !keep {
-                counts[usize::from(inst.stream)] -= 1;
-            }
-            keep
+            release_ended(inst, counts);
+            !(matches!(inst.state, State::Finished | State::Stopped) && now - inst.start_tick >= MIN_LIFETIME)
         });
     }
 
     /// Client tick during the singleplayer pause: no deferred queue, no repeated subtitles, no counter;
-    /// voice ends polled. Like the game, only ended or stopped music channels are released, at once
-    /// (no minimum lifetime): the music manager can schedule the next track during the pause.
+    /// voice ends polled and their channels given back. Like the game, only the entries of the ended or
+    /// stopped music are forgotten, at once (no minimum lifetime): the music manager can schedule the
+    /// next track during the pause.
     pub fn tick_paused(&mut self) {
         self.pump();
         let counts = &mut self.counts;
         self.instances.retain(|_, inst| {
-            let keep =
-                !(inst.params.category == Category::Music && matches!(inst.state, State::Finished | State::Stopped));
-            if !keep {
-                counts[usize::from(inst.stream)] -= 1;
-            }
-            keep
+            release_ended(inst, counts);
+            !(inst.params.category == Category::Music && matches!(inst.state, State::Finished | State::Stopped))
         });
     }
 
@@ -2056,6 +2067,10 @@ mod tests {
 #[cfg(test)]
 #[path = "engine_tests_opt.rs"]
 mod tests_opt;
+
+#[cfg(test)]
+#[path = "engine_tests_channels.rs"]
+mod tests_channels;
 
 #[cfg(test)]
 #[path = "engine_tests_pcm.rs"]

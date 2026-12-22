@@ -552,7 +552,7 @@ impl App {
                 (self.started.elapsed().as_secs_f64() * 1000.0, self.options.f("notificationDisplayTime"));
             self.toasts.periodic_tick(&r.gui, now);
             self.toasts.update(now, mult);
-            self.fx.music.update(now);
+            self.fx.music.follow(self.audio.peek(), self.world_sounds.music(), &self.options, now);
             for s in self.toasts.sounds.drain(..) {
                 if let Some(a) = self.audio.get() {
                     a.play(s, rc_audio::Category::Ui, None, 1.0, 1.0, None);

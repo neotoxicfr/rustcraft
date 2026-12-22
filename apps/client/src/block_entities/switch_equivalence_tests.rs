@@ -275,6 +275,7 @@ impl Scene {
             surface: &surface,
             players: &[PLAYER],
             named: &[(PLAYER_ID, PLAYER)],
+            living: &|_| None,
             game_time: 1000 + t,
             min_y: -64,
         };
@@ -509,7 +510,15 @@ fn early_exit_matches_eager_on_random_changes() {
         assert_eq!(snapshot(&lazy), snapshot(&eager), "step {step}: {pos:?} {old} -> {new}");
     }
     assert!(removed > 500 && kept > 500, "{removed} removals, {kept} kept entities");
-    let w = TickWorld { state: &|_, _, _| air, surface: &|_, _| 0, players: &[], named: &[], game_time: 0, min_y: -64 };
+    let w = TickWorld {
+        state: &|_, _, _| air,
+        surface: &|_, _| 0,
+        players: &[],
+        named: &[],
+        living: &|_| None,
+        game_time: 0,
+        min_y: -64,
+    };
     lazy.tick(&w, &mut Vec::new());
     eager.tick(&w, &mut Vec::new());
     assert_eq!((&lazy.lists.tickers, &lazy.lists.movers), (&eager.lists.tickers, &eager.lists.movers));
@@ -534,6 +543,7 @@ fn particles_of(d: &Arc<VersionData>, pos: [i32; 3], s: u32, data: Data, ticks: 
             surface: &|_, _| 0,
             players: &[PLAYER],
             named: &[(PLAYER_ID, PLAYER)],
+            living: &|_| None,
             game_time: t,
             min_y: -64,
         };
@@ -698,6 +708,7 @@ fn bench_tick_of(d: &Arc<VersionData>, world: &HashMap<[i32; 3], u32>, what: &st
                     surface: &|_, _| 0,
                     players: &[],
                     named: &[],
+                    living: &|_| None,
                     game_time: t,
                     min_y: -64,
                 };
