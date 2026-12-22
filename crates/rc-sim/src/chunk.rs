@@ -921,6 +921,11 @@ pub fn upgrade(root: &mut Nbt, dimension: &str) -> Result<bool, Skip> {
         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Ok(false),
         rc_datafix::Outcome::Upgraded(_) => Ok(true),
         rc_datafix::Outcome::TooOld(version) => Err(Skip::OldVersion(i64::from(version))),
+        // Not to be told apart from damaged data: the game treats both the same way.
+        rc_datafix::Outcome::Failed(f) => {
+            let (from, version, step, reason) = (f.from, f.version, f.step, f.reason);
+            Err(Skip::Corrupt(format!("data of version {from} not converted at {version}.{step}: {reason}")))
+        }
     }
 }
 

@@ -361,6 +361,9 @@ mod per_dimension_tests; // forced chunks, world-limited selectors, `execute at`
 mod living_entity_rules_tests; // equipment reaction, conversion team, enemy test, ghast invulnerability
 #[cfg(test)]
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
+pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
+#[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
+mod upgrade_data; // blocks a converted old chunk marked for a shape update
 
 use std::path::{Path, PathBuf};
 
