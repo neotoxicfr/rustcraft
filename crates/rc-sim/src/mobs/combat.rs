@@ -762,8 +762,8 @@ impl Server {
         // Like the game, a sleeper is woken before the rest of the death, conversion by a zombie
         // included: bed freed, stood up beside it.
         self.npc_wake(m);
+        self.mob_stop_using(m);
         m.dead = true;
-        m.use_ticks = -1;
         // Wolf: no longer wet or shaking off.
         (m.x.wet, m.x.shaking, m.x.shake) = (false, false, [0.0; 2]);
         self.s9_mob_died(m, ty, by); // S9: player credit

@@ -281,6 +281,7 @@ fn zombie_spear_charge_touches() {
     z.equipment[0] = spear_stack(None);
     // Past the use delay (well within the contact windows), moving 0.1 block per tick toward the
     // target.
+    p.s.mob_start_using(&mut z, 0);
     z.use_ticks = super::spear::main_kin(&z).expect("spear").use_duration() - 200;
     z.pig.last_known = Some([0.5, -60.0, 0.4]);
     let full = health(&p, target);

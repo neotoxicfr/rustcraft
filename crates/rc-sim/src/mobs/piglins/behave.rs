@@ -1556,18 +1556,17 @@ impl Server {
         b.mem.look.set(Track::ent(target, true));
         match *state {
             0 => {
-                m.use_ticks = 0;
+                self.mob_start_using(m, Self::crossbow_hand(m));
                 *state = 1;
                 m.pig.charging = true;
             }
             1 => {
                 if m.use_ticks < 0 {
                     *state = 0;
-                }
-                if m.use_ticks.max(0) >= self.crossbow_charge_duration(m) {
+                } else if m.use_ticks >= self.crossbow_charge_duration(m) {
                     // Last tick of use (loading), then stop.
                     self.crossbow_use_tick(m);
-                    m.use_ticks = -1;
+                    self.mob_stop_using(m);
                     *state = 2;
                     *delay = 20 + m.rng.next_int_bound(20);
                     m.pig.charging = false;
@@ -1595,9 +1594,7 @@ impl Server {
             return;
         }
         if let PB::Crossbow { .. } = &**p {
-            if m.use_ticks >= 0 {
-                m.use_ticks = -1;
-            }
+            self.mob_stop_using(m);
             if super::items::holds(m, "minecraft:crossbow") {
                 m.pig.charging = false;
             }

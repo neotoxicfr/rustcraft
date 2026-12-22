@@ -142,18 +142,6 @@ pub(crate) fn use_spear_search_area() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_SPEAR_SEARCH_AREA")
 }
 
-/// The start of use of an item (main hand) for a spear.
-fn begin_use(m: &mut Mob) {
-    m.use_ticks = 0;
-    m.pig.stabbed.clear();
-}
-
-/// The use stops, the memorized victims are forgotten.
-fn end_use(m: &mut Mob) {
-    m.use_ticks = -1;
-    m.pig.stabbed.clear();
-}
-
 /// Known velocity, computed at the start of the base tick.
 pub(crate) fn compute_speed(m: &mut Mob) {
     let p = m.pos();
@@ -432,7 +420,7 @@ impl Server {
                 m.aggressive = true;
                 *engage = main_kin(m).map_or(0, |k| k.use_duration());
                 *charge = None;
-                begin_use(m);
+                self.mob_start_using(m, 0);
             }
             PB::SpearRetreat { time, .. } => {
                 m.aggressive = true;
@@ -499,7 +487,7 @@ impl Server {
             }
             PB::SpearAttack { engage, charge } => {
                 m.nav.stop();
-                end_use(m);
+                self.mob_stop_using(m);
                 *charge = None;
                 *engage = 0;
                 b.mem.pig.spear_status.set(RETREAT);
@@ -507,7 +495,7 @@ impl Server {
             PB::SpearRetreat { time, away } => {
                 m.nav.stop();
                 m.aggressive = false;
-                end_use(m);
+                self.mob_stop_using(m);
                 *time = 0;
                 *away = None;
                 b.mem.pig.erase(PK::SpearStatus);
@@ -557,7 +545,7 @@ impl Server {
         m.nav.stop();
         m.aggressive = false;
         *g = SpearGoal::new();
-        end_use(m);
+        self.mob_stop_using(m);
     }
 
     pub(crate) fn spear_goal_tick(&mut self, g: &mut SpearGoal, m: &mut Mob) {
@@ -577,12 +565,12 @@ impl Server {
                 return;
             }
             g.engage = reduced(main_kin(m).map_or(0, |k| k.use_duration()));
-            begin_use(m);
+            self.mob_start_using(m, 0);
         }
         if g.engage > 0 {
             g.engage -= 1;
             if g.engage == 0 {
-                end_use(m);
+                self.mob_stop_using(m);
                 let dist = d2.sqrt();
                 g.away = self.pig_land_pos_away(m, (9.0 + md - dist).max(0.0), (11.0 + md - dist).max(1.0), 7, tp);
                 g.fleeing = 1;

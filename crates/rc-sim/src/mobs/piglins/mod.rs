@@ -233,10 +233,6 @@ pub fn define_data(m: &mut Mob) {
 }
 
 pub fn sync_data(m: &mut Mob) {
-    // Item in use (crossbow drawn, spear lowered): flag 1 of index 8, right hand.
-    if matches!(m.kind, Kind::Piglin | Kind::ZombifiedPiglin) {
-        m.set(8, Meta::Byte(i8::from(m.use_ticks >= 0)));
-    }
     match m.kind {
         Kind::Piglin => {
             m.set(16, Meta::Bool(m.pig.immune));

@@ -384,15 +384,7 @@ impl Server {
             m.swing_time -= 1;
         }
         // Tick of the living entity: item in use, then the AI step.
-        if m.use_ticks >= 0 {
-            // Crossbow sounds and loading.
-            if m.kind == Kind::Pillager || m.kind == Kind::Piglin {
-                self.crossbow_use_tick(m);
-            }
-            // Spear: contacts of any mob using one (piglins, zombies and their variants).
-            self.spear_use_tick(m);
-            m.use_ticks += 1;
-        }
+        self.mob_use_tick(m);
         // Equipment modifiers, then the hit list of a tamed animal (every 20 ticks).
         self.mob_gear_tick(m);
         if m.tick_count % 20 == 0

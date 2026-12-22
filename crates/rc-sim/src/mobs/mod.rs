@@ -27,6 +27,7 @@ pub(crate) mod move_stats; // rest rate of the movements (`RUSTCRAFT_PERFLOG`)
 mod resize; // refit after the box grows
 pub(crate) mod fireballs;
 pub(crate) mod gear; // G5-F04: attribute modifiers of the equipment
+pub(crate) mod item_use; // what a mob does with the item it uses, and finishes eating or drinking
 pub(crate) mod equip_choice; // which item a mob would rather wear or hold, and equipping it
 #[cfg(test)]
 mod loot_pickup_tests; // common pickup of ground items, fox stack split, summoned lightning

@@ -106,7 +106,7 @@ pub struct Vitals {
 
 /// A consumption of `seconds` with `left` ticks left makes its sound this tick: every 4 ticks,
 /// once more than 21.875 % of its duration has passed.
-fn consume_sound_due(seconds: f32, left: i32) -> bool {
+pub(crate) fn consume_sound_due(seconds: f32, left: i32) -> bool {
     let total = (seconds * 20.0) as i32;
     let wait = (total as f32 * 0.218_75) as i32;
     total - left > wait && left % 4 == 0

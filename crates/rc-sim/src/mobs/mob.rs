@@ -691,8 +691,15 @@ pub struct Mob {
     pub last_hurt_by_player: i32,
     pub last_hit: Option<Hit>,
     pub swing_time: i32,
-    /// Item in use (drawn bow): ticks, −1 otherwise.
+    /// Item in use (drawn bow, lowered spear, drink): ticks, −1 otherwise. Started and stopped by
+    /// `mob_start_using` and `mob_stop_using` only.
     pub use_ticks: i32,
+    /// Number of the item in use: another item in that hand ends the use.
+    pub(crate) use_item: i32,
+    /// Hand of the last use (off hand), kept once it has ended like the flag the clients see.
+    pub(crate) use_off_hand: bool,
+    /// The item in use gives off the use vibrations.
+    pub(crate) use_vibrations: bool,
     // Mob.
     pub no_action_time: i32,
     /// Zombie family: ability to break doors down (`CanBreakDoors`), distinct from
@@ -959,6 +966,9 @@ impl Mob {
             last_hit: None,
             swing_time: 0,
             use_ticks: -1,
+            use_item: -1,
+            use_off_hand: false,
+            use_vibrations: false,
             no_action_time: 0,
             can_break_doors: false,
             ambient_time: 0,
@@ -1584,6 +1594,8 @@ impl Mob {
         self.set(7, Meta::Int(self.ticks_frozen));
         self.sync_custom_name();
         self.set(6, Meta::Pose(self.synced_pose()));
+        // Uses an item (1), with the off hand (2): what draws the bow or lowers the spear on screen.
+        self.set(8, Meta::Byte(i8::from(self.use_ticks >= 0) | i8::from(self.use_off_hand) << 1));
         self.set(9, Meta::Float(self.health));
         let mut mf = 0i8;
         if self.no_ai {

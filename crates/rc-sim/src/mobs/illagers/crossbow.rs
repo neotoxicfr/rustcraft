@@ -16,7 +16,7 @@ const CHARGED: &str = "minecraft:charged_projectiles";
 
 impl Server {
     /// Hand holding the crossbow: 0 right, 1 left.
-    fn crossbow_hand(m: &Mob) -> usize {
+    pub(crate) fn crossbow_hand(m: &Mob) -> usize {
         if m.equipment[0].as_ref().is_some_and(|s| s.id == "minecraft:crossbow") { 0 } else { 1 }
     }
 
@@ -94,17 +94,6 @@ impl Server {
             self.send_mob_equipment(m, &[h]);
             let p = 1.0 / (self.mobs.rng.next_float() * 0.5 + 1.0) + 0.2;
             self.mob_sound_unmuted(m, "minecraft:item.crossbow.loading_end", 1.0, p);
-        }
-    }
-
-    /// Loaded projectiles removed (goal interrupted).
-    pub(crate) fn crossbow_unload(&mut self, m: &mut Mob) {
-        let h = Self::crossbow_hand(m);
-        if let Some(s) = m.equipment[h].as_mut()
-            && crate::items::component(s, CHARGED).is_some()
-        {
-            crate::items::remove_component(s, CHARGED);
-            self.send_mob_equipment(m, &[h]);
         }
     }
 
