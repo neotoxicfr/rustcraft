@@ -210,7 +210,8 @@ fn overworld(s: &Server) -> i64 {
 fn night_skip_over_all_players_and_guest_systems() {
     let Some(mut s) = open("tick-sleep", &[]) else { return };
     let _keep = add_guest(&mut s, "Invite2");
-    cmd(&mut s, "gamerule minecraft:advance_time true");
+    // Set directly: `/gamerule` fails on a rule that already has the value.
+    crate::nbtio::set(&mut s.rules, "minecraft:advance_time", rc_proto::nbt::Nbt::Byte(1));
     for c in &mut s.clocks {
         if c.0 == "minecraft:overworld" {
             c.1 = 18000;
