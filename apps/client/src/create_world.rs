@@ -667,9 +667,11 @@ impl CreateWorld {
     }
 
     /// "Re-Create": settings, rules, seed and generator taken from the world. An error (the list
-    /// shows its alert) when the generation settings cannot be read or the data packs cannot be
-    /// loaded, like the game.
+    /// shows its alert) when the world is open elsewhere, the generation settings cannot be read or the
+    /// data packs cannot be loaded, like the game.
     pub fn recreate(lang: &rc_text::Lang, data: Arc<VersionData>, dir: &Path) -> Result<CreateWorld, String> {
+        // Held until everything is read.
+        let _lock = rc_sim::lock::SessionLock::take(dir).map_err(|e| e.to_string())?;
         let level = rc_sim::level::Level::read(dir).map_err(|e| e.to_string())?;
         let mut c = CreateWorld::base(data);
         c.recreated = true;
@@ -2641,7 +2643,6 @@ mod tests {
         copy_folder(&folder, &root.join("elsewhere")).unwrap();
         assert!(root.join("elsewhere").join("alpha").join("pack.mcmeta").is_file());
     }
-
 
     /// Re-creation: the original world's packs fill the screen's folder; none: no folder made.
     #[test]

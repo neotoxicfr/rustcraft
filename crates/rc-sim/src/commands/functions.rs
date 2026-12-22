@@ -175,7 +175,6 @@ impl Function {
     }
 }
 
-
 /// Compilation of a function at load time, like the game: `\` continuations joined, comments
 /// and empty lines removed, macro lines (`$`) kept as templates; any invalid line (command that
 /// does not parse at level 2, leading `/`, macro without a variable…) makes the whole function

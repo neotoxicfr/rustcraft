@@ -210,7 +210,7 @@ fn packs_that_cannot_load_are_chosen_again() {
 /// refuses the whole choice.
 #[test]
 fn a_broken_pack_is_refused_by_the_loading() {
-    let Some(data) = rc_testdata::version_data() else { return };
+    let data = rc_testdata::version_data().expect("26.3 data cache missing");
     let folder = root("test-m31-broken");
     for (name, text) in [("fine", "{}"), ("broken", "{")] {
         pack(&folder, name, "");
@@ -278,6 +278,10 @@ fn an_old_customized_world_is_asked_about() {
     let recreate = |dir: &Path| CreateWorld::recreate(&rc_text::Lang::default(), Arc::new(VersionData::default()), dir);
     world(&root.join("plain"), &[], &["vanilla"]);
     assert!(recreate(&root.join("plain")).unwrap().sub.is_empty());
+    let held = rc_sim::lock::SessionLock::take(&root.join("plain")).unwrap();
+    assert!(recreate(&root.join("plain")).is_err(), "open elsewhere");
+    held.release();
+    assert!(recreate(&root.join("plain")).is_ok());
     world(&root.join("old"), &[("legacy_custom_options", Nbt::String("{}".into()))], &["vanilla"]);
     let mut c = recreate(&root.join("old")).unwrap();
     assert!(matches!(c.sub.as_slice(), [Sub::Confirm(_, ConfirmKind::Customized)]));

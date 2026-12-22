@@ -118,7 +118,6 @@ pub(crate) fn italic(mut v: Vec<StyledChar>) -> Vec<StyledChar> {
     v
 }
 
-
 /// Animated dots of the waiting screens (`O o o`…), every 300 ms.
 pub(crate) fn loading_dots() -> &'static str {
     let ms = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
