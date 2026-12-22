@@ -325,6 +325,50 @@ fn slime_block_holds_back_a_mob_walking_on_it() {
     assert_eq!(m.vel[0], 0.3 * (0.4 + 0.0784 * 0.2), "held back by the slime");
 }
 
+/// A cube that bounces, slowed by a web and stopped by a ceiling in the same movement: the web took
+/// its speed away, so the share of the movement done is a division by zero. The velocity stays the
+/// one it had (none) instead of becoming unusable, and the bounce is still announced. Before: a
+/// velocity that is not a number, then a position that is not one.
+#[test]
+fn a_bounce_never_gives_an_unusable_velocity() {
+    let (mut p, _dir) = crate::tests_g3f13::open("mob-bounce-web");
+    cmd(&mut p, "setblock 8 -57 8 minecraft:stone");
+    let mut m = p.s.new_mob(Kind::SulfurCube, [8.5, -58.0, 8.5], 0.0);
+    m.set_pos([8.5, -57.0 - (m.bbox().max[1] - m.bbox().min[1]) - 0.01, 8.5]);
+    m.attrs.bounciness.base = 0.5;
+    (m.vel, m.stuck) = ([0.1, 0.5, 0.0], [0.25, 0.05, 0.25]);
+    p.s.mobs.rec.vib.log.clear();
+    let delta = m.vel;
+    p.s.mob_move(&mut m, delta);
+    assert!(m.vertical_collision, "the ceiling did not stop the cube");
+    assert_eq!(m.vel, [0.0; 3], "velocity after the web and the ceiling");
+    assert_eq!(bounces(&p), 1, "bounce announced");
+}
+
+/// A cube that bounces off a wall announces it like one that bounces off the ground, and an animal
+/// stopped by the same wall announces nothing. Before: only the ground and the ceiling counted.
+#[test]
+fn a_bounce_off_a_wall_is_announced() {
+    let (mut p, _dir) = crate::tests_g3f13::open("mob-bounce-wall");
+    cmd(&mut p, "fill 10 -60 6 10 -57 10 minecraft:stone");
+    for (kind, bounciness, announced) in [(Kind::SulfurCube, 0.5, 1), (Kind::Pig, 0.0, 0)] {
+        let mut m = p.s.new_mob(kind, [9.0, -58.5, 8.5], 0.0);
+        m.attrs.bounciness.base = bounciness;
+        m.vel = [1.5, 0.0, 0.0];
+        p.s.mobs.rec.vib.log.clear();
+        let delta = m.vel;
+        p.s.mob_move(&mut m, delta);
+        assert!(m.horizontal_collision && !m.vertical_collision, "{kind:?}: the wall alone stops it");
+        assert_eq!(m.vel[0], -1.5 * bounciness, "{kind:?}: speed after the wall");
+        assert_eq!(bounces(&p), announced, "{kind:?}: bounces announced");
+    }
+}
+
+/// `bounce` events since the log was last cleared.
+fn bounces(p: &Probe) -> usize {
+    p.s.mobs.rec.vib.log.iter().filter(|e| e.0 == "minecraft:bounce").count()
+}
+
 /// A player keeps the pose of its last tick until its next one: shift pressed or released in
 /// between changes neither its box nor its eyes, for the host and for a guest. Before: the mobs
 /// that ticked in between saw the new box at once.

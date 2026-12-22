@@ -763,6 +763,7 @@ impl Server {
             let mut r = own;
             if delta[1] < 0.0 {
                 let suppressed = || {
+        let mut bounced = own > 0.0 && m.horizontal_collision;
                     if super::env::mob_states_on() {
                         self.block_has_tag(effect_state, crate::tag_bits::TagId::SuppressesBounce)
                     } else {
@@ -780,16 +781,22 @@ impl Server {
                 let comp = portion * m.gravity();
                 let air = if m.omnidirectional_air() { 0.91f32 } else { 0.98f32 };
                 let air = f64::from(corrected(air, m.air_drag_modifier()));
+                bounced = true;
                 let drag = 1.0 + (air - 1.0) * portion;
                 (comp - cur[1]) * drag * r
             } else {
                 0.0
             };
         }
-        m.vel = v;
-        // Vertical bounce: the shelf mushroom's sound (at the block below that affects the
-        // movement), the `bounce` event.
-        if m.vertical_collision && v[1] != 0.0 {
+        // Stopped vertically with no vertical speed of its own (a web took the speed away before
+        // the movement), the share above is a division by zero: the game refuses such a velocity
+        // as a whole, the mob keeps the one it had.
+        if v.iter().all(|c| c.is_finite()) {
+            m.vel = v;
+        }
+        // Bounce off a wall, the ground or a ceiling: the shelf mushroom's sound (at the block
+        // below that affects the movement), the `bounce` event.
+        if bounced {
             if self.data.block_of(effect_state).is_some_and(|b| b.name == "minecraft:shelf_mushroom") {
                 let below = self.mob_below(m, 0.500_001);
                 self.block_sound(below, "minecraft:block.shelf_mushroom.bounce", 1.0, 1.0);
