@@ -525,7 +525,7 @@ impl App {
                 let (pos, vel, yaw, pitch) = player_position_values(&p, passenger, current);
                 if let Some(t) = &mut self.trace {
                     use std::io::Write;
-                    let _ = writeln!(t, "tp {:.4} {:.4} {:.4}", pos[0], pos[1], pos[2]);
+                    let _ = writeln!(t, "tp {:.4} {:.4} {:.4} {:.4}", pos[0], pos[1], pos[2], yaw);
                 }
                 if !passenger {
                     self.player.pos = pos;
