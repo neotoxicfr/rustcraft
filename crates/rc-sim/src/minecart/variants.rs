@@ -500,6 +500,11 @@ impl Server {
         if matches!(by, Some(Ent::Mob(_))) && !self.rule("minecraft:mob_griefing", true) {
             return;
         }
+        // No entity is touched by an explosion without a radius (`explosion_power:0`), like the
+        // game: at its very centre the relative distance would not be a number.
+        if radius < 1.0e-5 {
+            return;
+        }
         let diameter = f64::from(radius * 2.0);
         for i in 0..self.carts.list.len() {
             let Some(c) = &self.carts.list[i] else { continue };
@@ -528,6 +533,10 @@ impl Server {
 
     /// Knockback alone of a burst (wind) on the minecarts, × `mult`.
     pub(crate) fn carts_blast_push(&mut self, center: [f64; 3], radius: f32, mult: f64) {
+        // Same exception as [`Self::carts_explosion_hit`].
+        if radius < 1.0e-5 {
+            return;
+        }
         let double = f64::from(radius * 2.0);
         for i in 0..self.carts.list.len() {
             let Some(c) = &self.carts.list[i] else { continue };
@@ -621,5 +630,21 @@ mod tests {
             p.s.lan_close();
             finish(p, dir);
         }
+    }
+
+    /// An explosion without a radius touches no minecart, not even one at its very centre, where
+    /// the relative distance is 0 / 0. Before: that one took a damage that is not a number and
+    /// broke, or got such a velocity from a burst.
+    #[test]
+    fn a_blast_without_a_radius_leaves_the_minecart_at_its_centre_alone() {
+        let (mut p, dir) = open("cart-blast-no-radius");
+        let other = summon_cart(&mut p, "minecart", "");
+        let tnt = summon_cart(&mut p, "tnt_minecart", ",fuse:0,explosion_power:0f");
+        tick(&mut p);
+        assert!(p.s.cart_ref(tnt).is_none(), "blown up");
+        p.s.carts_blast_push(AT, 0.0, 1.0);
+        let c = p.s.cart_ref(other).expect("minecart at the centre broken");
+        assert_eq!((c.pos, c.vel, c.damage, c.hurt_time), (AT, [0.0; 3], 0.0, 0));
+        finish(p, dir);
     }
 }
