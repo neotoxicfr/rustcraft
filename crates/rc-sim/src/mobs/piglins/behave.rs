@@ -3,7 +3,7 @@
 
 use rc_data::PropKey;
 
-use super::super::brainy::brain::{Act, Brain, Track, Walk};
+use super::super::brainy::brain::{Act, Brain, Slot, Track, Walk};
 use super::super::jrand::JRand;
 use super::super::mob::{Ent, Mob, MoveOp, Passenger};
 use super::super::mth::{block_of, dist2};
@@ -28,6 +28,22 @@ fn closer_center(p: [i32; 3], v: [f64; 3], d: f64) -> bool {
 /// Nemesis of piglins and brutes: wither skeleton or wither (the boss).
 pub(crate) fn is_nemesis(k: Kind) -> bool {
     matches!(k, Kind::WitherSkeleton | Kind::Wither)
+}
+
+/// The list of a memory taken out to be refilled by its sensor, its buffer kept.
+fn emptied(memory: &mut Slot<Vec<Ent>>) -> Vec<Ent> {
+    let mut list = memory.v.take().unwrap_or_default();
+    list.clear();
+    list
+}
+
+/// A player of the local network other than the installed one (`Server::pig_other_player`).
+struct OtherPlayer {
+    /// Seat for `install_player_for_mob` (`None`: the host).
+    seat: Option<usize>,
+    id: i32,
+    pos: [f64; 3],
+    dead: bool,
 }
 
 /// Memory of a behavior: stored in the box (`Bk::Pig`).
@@ -59,6 +75,12 @@ impl Server {
             return Some(Ent::Player);
         }
         self.mobs.get_uuid(u).map(|o| Ent::Mob(o.id))
+    }
+
+    /// Local network: the player of profile `u` in this world, other than the installed one.
+    fn pig_other_player(&self, u: u128) -> Option<OtherPlayer> {
+        let (seat, c) = self.kept_players().find(|(_, c)| c.uuid == u && self.stands_here(&c.client_world))?;
+        Some(OtherPlayer { seat, id: c.player_id, pos: c.pos, dead: c.vit.dead || c.vit.health <= 0.0 })
     }
 
     /// The "dead or dying" test (entity found again).
@@ -136,8 +158,7 @@ impl Server {
                 let f = |s: &Server, e: Ent| s.pig_kind(e).is_some_and(is_nemesis);
                 let nem = self.bz_visible_closest(m, b, &f);
                 b.mem.pig.nemesis.set_opt(nem);
-                let adults = self.pig_nearby_adults(b);
-                b.mem.pig.nearby_adult_piglins.set(adults);
+                self.pig_sense_nearby_adults(b);
             }
             PSn::Hoglin => self.sense_hoglin(m, b),
             PSn::Items => {
@@ -147,15 +168,15 @@ impl Server {
         }
     }
 
-    /// Adult piglins and brutes among nearby entities.
-    fn pig_nearby_adults(&self, b: &Brain) -> Vec<Ent> {
-        let list = b.mem.living.v.clone().unwrap_or_default();
-        list.into_iter()
-            .filter(|&e| match e {
-                Ent::Mob(id) => self.mob_ref(id).is_some_and(|o| super::is_abstract_piglin(o.kind) && !o.is_baby()),
-                Ent::Player => false,
-            })
-            .collect()
+    /// Adult piglins and brutes among nearby entities, in their order; the memory's list is
+    /// refilled in place.
+    fn pig_sense_nearby_adults(&self, b: &mut Brain) {
+        let mut adults = emptied(&mut b.mem.pig.nearby_adult_piglins);
+        adults.extend(b.mem.living.v.iter().flatten().copied().filter(|&e| match e {
+            Ent::Mob(id) => self.mob_ref(id).is_some_and(|o| super::is_abstract_piglin(o.kind) && !o.is_baby()),
+            Ent::Player => false,
+        }));
+        b.mem.pig.nearby_adult_piglins.set(adults);
     }
 
     /// Closest repellent block (8 × 4, Manhattan distance).
@@ -185,7 +206,7 @@ impl Server {
         let mut not_gold = None;
         let mut loved = None;
         let mut hoglins = 0;
-        let mut adults = Vec::new();
+        let mut adults = emptied(&mut b.mem.pig.visible_adult_piglins);
         let n = b.mem.visible.v.as_ref().map_or(0, |v| v.list.len());
         for i in 0..n {
             let Some(e) = b.mem.visible.v.as_ref().map(|v| v.list[i]) else { break };
@@ -239,7 +260,7 @@ impl Server {
             }
         }
         let _ = baby_piglin;
-        let nearby = self.pig_nearby_adults(b);
+        self.pig_sense_nearby_adults(b);
         let p = &mut b.mem.pig;
         p.nemesis.set_opt(nemesis);
         p.huntable_hoglin.set_opt(huntable);
@@ -247,7 +268,6 @@ impl Server {
         p.zombified.set_opt(zombified);
         p.not_gold_player.set_opt(not_gold);
         p.loved_item_player.set_opt(loved);
-        p.nearby_adult_piglins.set(nearby);
         p.piglin_count.set(adults.len() as i32);
         p.visible_adult_piglins.set(adults);
         p.hoglin_count.set(hoglins);
@@ -260,7 +280,7 @@ impl Server {
         self.mobs.pig.ticking_repellent = rep.map(|r| (m.id, r));
         let mut adult_piglin = None;
         let mut piglins = 0;
-        let mut hoglins = Vec::new();
+        let mut hoglins = emptied(&mut b.mem.pig.adult_hoglins);
         let n = b.mem.visible.v.as_ref().map_or(0, |v| v.list.len());
         for i in 0..n {
             let Some(e) = b.mem.visible.v.as_ref().map(|v| v.list[i]) else { break };
@@ -382,6 +402,46 @@ impl Server {
         }
     }
 
+    /// Local network: the anger names a player by profile, whoever is installed. Angry at
+    /// another player of this world (a guest broke a guarded block, a fellow announced its
+    /// attacker), the mob deals with them from now on, this tick included, as long as it may
+    /// attack them: out of its range, they are skipped like any other target, and the player
+    /// installed stays the one it notices. A dead one is forgiven like the installed player.
+    fn pig_face_angry_player(&mut self, m: &mut Mob, b: &mut Brain) {
+        let Some(p) = b.mem.pig.angry_at.get().and_then(|u| self.pig_other_player(u)) else { return };
+        if p.dead {
+            if self.rule("minecraft:forgive_dead_players", true) {
+                b.mem.pig.angry_at.erase();
+            }
+            return;
+        }
+        let before = self.installed_seat();
+        self.install_player_for_mob(m, p.seat);
+        // The attack memory names the player installed before: this one, invisible, hides.
+        if self.targeting_ok(m, Ent::Player, true, self.mobs.pig.sensor_range, false, true) {
+            m.bind_to_player(p.id);
+        } else {
+            self.install_player_for_mob(m, before);
+        }
+    }
+
+    /// Local network: when nothing names the player it was bound to any more (an anger counts
+    /// while it may attack them), a piglin goes back to the walk's player, whom its sensors then
+    /// notice again, even with the other one still around.
+    fn pig_let_go_of_player(&self, m: &mut Mob, b: &Brain) {
+        if m.bound_player().is_none() {
+            return;
+        }
+        let named = b.mem.attack.get() == Some(Ent::Player)
+            || b.mem.pig.not_gold_player.has()
+            || b.mem.pig.avoid_target.get() == Some(Ent::Player)
+            || m.last_hurt_by_player > 0
+            || (b.mem.pig.angry_at.get() == Some(self.uuid) && self.pig_attackable_no_los(m, b, Ent::Player));
+        if !named {
+            m.bound_player_id = None;
+        }
+    }
+
     fn pig_set_anger_nearest_player(&mut self, m: &mut Mob, b: &mut Brain, fallback: Ent) {
         let t = b.mem.attackable_player.get().unwrap_or(fallback);
         self.pig_set_anger(m, b, t);
@@ -404,7 +464,15 @@ impl Server {
                 {
                     return;
                 }
-                let cur = ob.mem.pig.angry_at.get().and_then(|u| s.pig_ent_of(u));
+                let angry_at = ob.mem.pig.angry_at.get();
+                // Angry at another player of the local network, nearer than the target announced:
+                // it keeps them.
+                if let Some(p) = angry_at.and_then(|u| s.pig_other_player(u))
+                    && s.ent_pos(t).is_some_and(|tp| dist2(o.pos(), p.pos) < dist2(o.pos(), tp))
+                {
+                    return;
+                }
+                let cur = angry_at.and_then(|u| s.pig_ent_of(u));
                 let nearest = s.pig_nearest_of(o, cur, t);
                 if cur != Some(nearest) {
                     s.pig_set_anger(o, ob, nearest);
@@ -719,6 +787,7 @@ impl Server {
             b.mem.pig.dancing.erase();
         }
         m.pig.dancing = b.mem.pig.dancing.has();
+        self.pig_let_go_of_player(m, b);
     }
 
     /// The piglin brute's activity update then the possible activity sound (world random, 1.25%).
@@ -732,6 +801,7 @@ impl Server {
         if f64::from(self.mobs.rng.next_float()) < 0.0125 && b.act == Act::Fight {
             self.make_sound(m, "minecraft:entity.piglin_brute.angry");
         }
+        self.pig_let_go_of_player(m, b);
     }
 
     /// The hoglin's activity update.
@@ -861,6 +931,7 @@ impl Server {
                 true
             }
             PB::StopAngryIfDead => {
+                self.pig_face_angry_player(m, b);
                 if let Some(e) = b.mem.pig.angry_at.get().and_then(|u| self.pig_ent_of(u))
                     && self.pig_dead(e)
                     && (e != Ent::Player || self.rule("minecraft:forgive_dead_players", true))
@@ -869,28 +940,7 @@ impl Server {
                 }
                 true
             }
-            PB::LookAt { who, range } => {
-                let max = f64::from(*range * *range);
-                let me = m.pos();
-                let w = *who;
-                let passengers = m.mount.passengers.clone();
-                let loved = self.player_holds_loved();
-                let f = move |s: &Server, e: Ent| {
-                    let kind_ok = match w {
-                        Who::Any => true,
-                        Who::Player => e == Ent::Player,
-                        Who::Piglin => s.pig_is(e, Kind::Piglin),
-                        Who::Brute => s.pig_is(e, Kind::PiglinBrute),
-                        Who::LovedItemPlayer => e == Ent::Player && loved,
-                    };
-                    kind_ok
-                        && s.ent_pos(e).is_some_and(|p| dist2(p, me) <= max)
-                        && !passengers.contains(&s.as_passenger(e))
-                };
-                let Some(target) = self.bz_visible_closest(m, b, &f) else { return false };
-                b.mem.look.set(Track::ent(target, true));
-                true
-            }
+            PB::LookAt { who, range } => self.pig_look_at(m, b, *who, *range),
             PB::StartAttacking(f) => {
                 let f = *f;
                 if f == Finder::Piglin && m.is_baby() {
@@ -1183,9 +1233,10 @@ impl Server {
                     return false;
                 }
                 // Key −U^(1/weight), all of weight 1.
-                let mut keyed: Vec<(f64, usize)> = (0..4).map(|i| (-f64::from(rng.next_float()), i)).collect();
+                let mut keyed: [(f64, usize); 4] = std::array::from_fn(|i| (-f64::from(rng.next_float()), i));
                 keyed.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
-                *order = keyed.into_iter().map(|k| k.1).collect();
+                order.clear();
+                order.extend(keyed.map(|k| k.1));
                 for &i in order.iter() {
                     let who = match i {
                         0 => Who::Player,
@@ -1196,8 +1247,7 @@ impl Server {
                     if b.mem.look.has() || !b.mem.visible.has() {
                         continue;
                     }
-                    let mut k = Box::new(PB::LookAt { who, range: 8.0 });
-                    if self.pig_trigger(m, b, &mut k, t) {
+                    if self.pig_look_at(m, b, who, 8.0) {
                         break;
                     }
                 }
@@ -1256,6 +1306,27 @@ impl Server {
             }
             PB::Crossbow { .. } | PB::SpearApproach | PB::SpearAttack { .. } | PB::SpearRetreat { .. } => false,
         }
+    }
+
+    /// Look at the closest entity seen of this sort within `range`.
+    fn pig_look_at(&self, m: &mut Mob, b: &mut Brain, who: Who, range: f32) -> bool {
+        let max = f64::from(range * range);
+        let me = m.pos();
+        let passengers = m.mount.passengers.clone();
+        let loved = self.player_holds_loved();
+        let f = move |s: &Server, e: Ent| {
+            let kind_ok = match who {
+                Who::Any => true,
+                Who::Player => e == Ent::Player,
+                Who::Piglin => s.pig_is(e, Kind::Piglin),
+                Who::Brute => s.pig_is(e, Kind::PiglinBrute),
+                Who::LovedItemPlayer => e == Ent::Player && loved,
+            };
+            kind_ok && s.ent_pos(e).is_some_and(|p| dist2(p, me) <= max) && !passengers.contains(&s.as_passenger(e))
+        };
+        let Some(target) = self.bz_visible_closest(m, b, &f) else { return false };
+        b.mem.look.set(Track::ent(target, true));
+        true
     }
 
     /// 10 "opposite" position tries (16 × 7).
@@ -1384,13 +1455,14 @@ impl Server {
 
     /// Doors of the path opened, those passed closed again.
     fn pig_doors(&mut self, m: &mut Mob, b: &mut Brain, last: &mut Option<Vec<[i32; 3]>>) -> bool {
-        let Some(path) = m.nav.path.clone() else { return false };
+        // The two nodes read, copied: the doors below change the world.
+        let Some(path) = &m.nav.path else { return false };
         if path.next == 0 || path.is_done() {
             return false;
         }
+        let (from, next) = (path.nodes[path.next - 1].0, path.nodes[path.next].0);
         // Last node seen and countdown stored in `last`: [node], [delay, 0, 0].
         let state = last.get_or_insert_with(|| vec![[i32::MIN; 3], [0; 3]]);
-        let next = path.nodes[path.next].0;
         if state[0] == next {
             state[1][0] = 20;
         } else {
@@ -1400,7 +1472,6 @@ impl Server {
             }
         }
         state[0] = next;
-        let from = path.nodes[path.next - 1].0;
         if self.is_mob_door(from) {
             self.set_door_open(from, true, m.id);
             let d = b.mem.pig.doors_to_close.v.get_or_insert_with(Vec::new);
@@ -1415,18 +1486,16 @@ impl Server {
                 d.push(next);
             }
         }
-        if let Some(doors) = b.mem.pig.doors_to_close.v.take() {
-            let mut keep = Vec::new();
-            for d in doors {
+        if let Some(mut doors) = b.mem.pig.doors_to_close.v.take() {
+            doors.retain(|&d| {
                 if d == from || d == next {
-                    keep.push(d);
-                    continue;
+                    return true;
                 }
                 if !closer_center(d, m.pos(), 3.0)
                     || !self.is_mob_door(d)
                     || !self.view().get_bool(self.st(d), PropKey::Open)
                 {
-                    continue;
+                    return false;
                 }
                 let others = self.mobs.list.iter().any(|o| {
                     o.kind == m.kind
@@ -1439,8 +1508,9 @@ impl Server {
                 if !others {
                     self.set_door_open(d, false, m.id);
                 }
-            }
-            b.mem.pig.doors_to_close.v = Some(keep);
+                false
+            });
+            b.mem.pig.doors_to_close.v = Some(doors);
         }
         true
     }
@@ -1560,5 +1630,159 @@ pub(crate) fn hoglin_activity_sound(s: &Server, m: &Mob, b: &Brain) -> &'static 
         "minecraft:entity.hoglin.retreat"
     } else {
         "minecraft:entity.hoglin.ambient"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The sensors, the look of a rider and the doors on a new flat world (`tests_g3f13::open`).
+
+    use super::super::super::nav::{Path, PathType};
+    use super::*;
+    use crate::blocks::probe::Probe;
+
+    fn spawn(p: &mut Probe, kind: Kind, pos: [f64; 3]) -> i32 {
+        let m = p.s.new_mob(kind, pos, 0.0);
+        let id = m.id;
+        p.s.add_mob(m);
+        id
+    }
+
+    /// `f` with the mob and its brain taken out, as during its tick.
+    fn during_tick<R>(p: &mut Probe, id: i32, f: impl FnOnce(&mut Server, &mut Mob, &mut Brain) -> R) -> R {
+        let i = p.s.mob_index(id).expect("mob");
+        let mut m = p.s.mobs.list.take(i).expect("mob");
+        let mut b = m.bm.brain.take().expect("brain");
+        let r = f(&mut p.s, &mut m, &mut b);
+        m.bm.brain = Some(b);
+        p.s.mobs.list.put(i, m);
+        r
+    }
+
+    /// A list of a memory: where its buffer is, and its content.
+    fn listed(memory: &Slot<Vec<Ent>>) -> (*const Ent, Vec<Ent>) {
+        let list = memory.v.as_ref().expect("list never sensed");
+        (list.as_ptr(), list.clone())
+    }
+
+    /// Two adults nearby, sensed again and again: the lists of the piglin, the brute and the
+    /// hoglin hold them, nearest first, in the buffer of the first time. Fails on the code before
+    /// (a new list at every passage).
+    #[test]
+    fn sensors_refill_their_lists_in_place() {
+        let (mut p, _dir) = crate::tests_g3f13::open("piglin-sensors");
+        p.s.pos = [100.5, -60.0, 0.5];
+        // Each family far from the others.
+        for (x, kind, near, far) in [
+            (0.5, Kind::Piglin, Kind::Piglin, Kind::PiglinBrute),
+            (32.5, Kind::PiglinBrute, Kind::PiglinBrute, Kind::Piglin),
+            (64.5, Kind::Hoglin, Kind::Hoglin, Kind::Hoglin),
+        ] {
+            let me = spawn(&mut p, kind, [x, -60.0, 8.5]);
+            let (far, near) = (spawn(&mut p, far, [x, -60.0, 12.5]), spawn(&mut p, near, [x, -60.0, 6.5]));
+            let expected = vec![Ent::Mob(near), Ent::Mob(far)];
+            let own = match kind {
+                Kind::Piglin => PSn::Piglin,
+                Kind::PiglinBrute => PSn::Brute,
+                _ => PSn::Hoglin,
+            };
+            let mut passage = || {
+                during_tick(&mut p, me, |s, m, b| {
+                    s.mobs.pig.sensor_range = m.follow_range();
+                    s.bz_sense(m, b, super::super::super::brainy::brain::Sn::Living);
+                    s.pig_sense(m, b, own);
+                    let of = &b.mem.pig;
+                    match own {
+                        PSn::Piglin => vec![listed(&of.nearby_adult_piglins), listed(&of.visible_adult_piglins)],
+                        PSn::Brute => vec![listed(&of.nearby_adult_piglins)],
+                        _ => vec![listed(&of.adult_hoglins)],
+                    }
+                })
+            };
+            let first = passage();
+            for (_, list) in &first {
+                assert_eq!(*list, expected, "{kind:?}: adults sensed");
+            }
+            assert_eq!(passage(), first, "{kind:?}: same adults in the same buffers");
+        }
+    }
+
+    /// A rider shuffles its four choices of look with four draws, the smallest key first, in the
+    /// same buffer; the first possible look is taken. Fails on the code before (a new list at
+    /// every call).
+    #[test]
+    fn a_rider_shuffles_its_looks_in_place() {
+        let (mut p, _dir) = crate::tests_g3f13::open("piglin-ride-look");
+        p.s.pos = [100.5, -60.0, 0.5];
+        let mount = spawn(&mut p, Kind::Hoglin, [8.5, -60.0, 8.5]);
+        let me = spawn(&mut p, Kind::Piglin, [8.5, -60.0, 8.5]);
+        let other = spawn(&mut p, Kind::Piglin, [8.5, -60.0, 11.5]);
+        during_tick(&mut p, me, |s, m, b| {
+            m.mount.vehicle = Some(mount);
+            s.mobs.pig.sensor_range = m.follow_range();
+            s.bz_sense(m, b, super::super::super::brainy::brain::Sn::Living);
+            let mut reference = JRand::new(42);
+            let mut look = Box::new(PB::RideLook { rng: JRand::new(42), order: Vec::new() });
+            let (mut buffer, mut looked, mut nothing) = (None, 0, 0);
+            for round in 0..40 {
+                let mut keyed: Vec<(f32, usize)> = (0..4).map(|i| (-reference.next_float(), i)).collect();
+                keyed.sort_by(|a, c| a.0.total_cmp(&c.0));
+                let expected: Vec<usize> = keyed.into_iter().map(|k| k.1).collect();
+                b.mem.look.erase();
+                assert!(s.pig_trigger(m, b, &mut look, 0));
+                let PB::RideLook { order, .. } = &*look else { unreachable!() };
+                assert_eq!(*order, expected, "round {round}: order of the four choices");
+                assert_eq!(*buffer.get_or_insert(order.as_ptr()), order.as_ptr(), "round {round}: same buffer");
+                // No player seen: the piglin, anyone, or nothing if it comes before both.
+                let place = |i: usize| expected.iter().position(|&x| x == i);
+                if place(3) < place(1).min(place(2)) {
+                    assert!(!b.mem.look.has(), "round {round}: nothing chosen first");
+                    nothing += 1;
+                } else {
+                    let seen = b.mem.look.get().expect("a look");
+                    if place(1) < place(2) {
+                        assert_eq!(seen, Track::ent(Ent::Mob(other), true), "round {round}: the piglin");
+                    }
+                    looked += 1;
+                }
+            }
+            assert!(looked > 0 && nothing > 0, "{looked} looks, {nothing} times nothing");
+        });
+    }
+
+    /// A piglin on a path through a door opens it, keeps it open while on it, closes it once
+    /// passed. A path absent, not started or finished changes nothing.
+    #[test]
+    fn a_piglin_opens_the_door_of_its_path_then_closes_it() {
+        let (mut p, _dir) = crate::tests_g3f13::open("piglin-door");
+        p.s.pos = [100.5, -60.0, 0.5];
+        let door = [8, -60, 9];
+        for (y, half) in [(-60, "lower"), (-59, "upper")] {
+            p.run(&format!("setblock 8 {y} 9 minecraft:oak_door[facing=south,half={half},hinge=left]\n"));
+        }
+        let open = |s: &Server| s.view().get_bool(s.st(door), PropKey::Open);
+        assert!(p.s.is_mob_door(door) && !open(&p.s), "a closed door");
+        let me = spawn(&mut p, Kind::Piglin, [8.5, -60.0, 7.5]);
+        during_tick(&mut p, me, |s, m, b| {
+            let mut last = None;
+            assert!(!s.pig_doors(m, b, &mut last), "no path");
+            let nodes: Vec<_> = (7..12).map(|z| ([8, -60, z], PathType::Walkable)).collect();
+            let path =
+                |next| Path { nodes: nodes.clone(), next, target: [8, -60, 11], dist_to_target: 0.0, reached: true };
+            for next in [0, nodes.len()] {
+                m.nav.path = Some(path(next));
+                assert!(!s.pig_doors(m, b, &mut last) && !open(s), "path at node {next}");
+            }
+            // Next node (index), door open after the call, doors to close remembered.
+            for (next, is_open, remembered) in [(1, false, 0), (2, true, 1), (3, true, 1), (4, false, 0)] {
+                m.nav.path = Some(path(next));
+                // A new node is dealt with once the countdown of the previous one is over.
+                let done = (0..30).any(|_| s.pig_doors(m, b, &mut last));
+                assert!(done, "node {next}: never dealt with");
+                assert_eq!(open(s), is_open, "node {next}: door open");
+                let doors = b.mem.pig.doors_to_close.v.as_ref().map_or(0, Vec::len);
+                assert_eq!(doors, remembered, "node {next}: doors to close");
+            }
+        });
     }
 }
