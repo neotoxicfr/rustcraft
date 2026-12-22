@@ -161,11 +161,14 @@ impl ChunkGrid {
         let i = self.slot(x, z);
         self.touch(i);
         let column = self.slots[i].as_mut().filter(|c| c.x == x && c.z == z)?;
-        // Same test as the copy inside `make_mut` (one load): only the copies are counted.
-        if Arc::strong_count(column) > 1 {
+        let before = Arc::as_ptr(column);
+        let column = Arc::make_mut(column);
+        // Only a copy moves the column. The number of holders read beforehand would also count
+        // the copies avoided by a meshing task that lets the column go in the meantime.
+        if !std::ptr::eq(before, &*column) {
             COPIES[writer as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        Some(Arc::make_mut(column))
+        Some(column)
     }
 
     pub fn remove(&mut self, x: i32, z: i32) -> Option<Arc<Column>> {
