@@ -16,6 +16,8 @@ const BASE: &str = "fill 100 -60 100 131 -60 131 minecraft:stone\nfill 100 -59 1
 fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let (world, data) = (crate::tests::test_world()?, rc_testdata::version_data()?);
     let dir = crate::tests::fresh_copy(&world, tag);
+    // No criterion granted yet, whatever the players of the test world did.
+    let _ = std::fs::remove_dir_all(dir.join("players").join("advancements"));
     let mut p = Probe::open(&dir, std::sync::Arc::new(data));
     p.run(BASE);
     p.s.pos = [110.5, -59.0, 110.5];
