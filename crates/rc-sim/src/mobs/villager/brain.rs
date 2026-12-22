@@ -47,13 +47,13 @@ pub struct GPos {
     pub pos: [i32; 3],
 }
 
-/// Activities (ordering between activities of the same priority: core first; the game
-/// follows the order of an identity hash table, non-reproducible).
+/// Activities, in the order their behaviors of the same priority run: the game keeps them in a hash
+/// table by name, where only a baby's play comes before the core.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Act {
+    Play,
     Core,
     Work,
-    Play,
     Meet,
     Rest,
     Idle,
