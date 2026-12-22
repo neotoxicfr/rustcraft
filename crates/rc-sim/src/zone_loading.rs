@@ -101,7 +101,8 @@ impl Server {
         let [mut blocks, mut random, mut entities] = [0; 3];
         for &p in self.chunks.keys().filter(|p| loaded(p)) {
             entities += usize::from(self.entities_tick_in(p));
-            let (ticks_blocks, ticks_randomly) = (self.chunk_simulated(p, &centers), self.chunk_entity_ticking(p, &centers));
+            let (ticks_blocks, ticks_randomly) =
+                (self.chunk_simulated(p, &centers), self.chunk_entity_ticking(p, &centers));
             if (ticks_blocks || ticks_randomly) && chunk_and_neighbours(p).all(|n| loaded(&n)) {
                 blocks += usize::from(ticks_blocks);
                 random += usize::from(ticks_randomly);

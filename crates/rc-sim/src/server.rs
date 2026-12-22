@@ -1654,7 +1654,10 @@ impl Server {
         if perf_tick_report(&self.cmd.ticking) {
             let [blocks, random, entities] = self.living_chunks();
             let loaded = self.chunks.values().flatten().count();
-            eprintln!("[perf] server: {loaded} chunks loaded, living {blocks} (blocks) {random} (random ticks) {entities} (entities)");
+            eprintln!(
+                "[perf] server: {loaded} chunks loaded, living {blocks} (blocks) {random} (random ticks) \
+                 {entities} (entities)"
+            );
         }
         crate::mobs::move_stats::report_every_100_ticks(self.tick);
         self.stage_log.end_tick(tick_number, self.time, tick_time);
