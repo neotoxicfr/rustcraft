@@ -1,15 +1,16 @@
 //! What a world does for all its players reaches the guests too: the cat and wandering trader
 //! spawners draw any living player, the dragon fight and the raids register every player of the
 //! world in their bars, the ravager's roar strikes guests and living decorations, every player
-//! near a summoned boss or golem gets the advancement, and a projectile's player owner is known
-//! wherever that player stands.
+//! near a summoned boss or golem gets the advancement, a wither's bar goes to the players it is
+//! shown to, and a projectile's player owner is known wherever that player stands.
 
-use rc_client::Event;
+use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
+use rc_proto_v777::play::BossOp;
 
 use super::tests_g3f05::{
-    FLOOR, G, T, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish, server_tick,
-    sound_id, sounds_in,
+    FLOOR, G, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
+    server_tick, sound_id, sounds_in,
 };
 use crate::mobs::end::fight::{Fight, Stage};
 use crate::mobs::jrand::JRand;
@@ -272,4 +273,87 @@ fn a_projectile_of_any_player_may_prime_tnt() {
         t.s.block_projectile_hit(&mut a, BlockHit { loc, pos: at, face: 1, inside: false, border: false });
         assert_eq!(t.s.get(at), air, "TNT primed for owner {owner:x}");
     }
+}
+
+/// What a player's client was told about a wither and its bar, in order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum WitherNews {
+    Added,
+    Removed,
+    BarAdded,
+    BarProgress,
+    BarRemoved,
+}
+
+fn bar_news(op: &BossOp) -> Option<WitherNews> {
+    match op {
+        BossOp::Add { .. } => Some(WitherNews::BarAdded),
+        BossOp::Progress(_) => Some(WitherNews::BarProgress),
+        BossOp::Remove => Some(WitherNews::BarRemoved),
+        _ => None,
+    }
+}
+
+fn host_wither_news(t: &T, wither: i32) -> Vec<WitherNews> {
+    let news = |e: &Event| match e {
+        Event::Entity(EntityEvent::Add(add)) if add.id == wither => Some(WitherNews::Added),
+        Event::Entity(EntityEvent::Remove(gone)) if gone.contains(&wither) => Some(WitherNews::Removed),
+        Event::Boss(bar) => bar_news(&bar.op),
+        _ => None,
+    };
+    drain(t).iter().filter_map(news).collect()
+}
+
+fn guest_wither_news(t: &T, g: &G) -> Vec<WitherNews> {
+    let ids = ids(t);
+    let news = |p: &Vec<u8>| {
+        if id_of(p) != ids.boss_event {
+            return None;
+        }
+        let bar = rc_proto_v777::play::read_boss_event(&mut rc_proto::Reader::new(body(p))).expect("bar read back");
+        bar_news(&bar.op)
+    };
+    guest_packets(g).iter().filter_map(news).collect()
+}
+
+/// The bar of a wither goes to the players the wither is shown to, like the game: the host near it
+/// gets it right after the wither, the guest far away nothing; the guest coming near gets it alone,
+/// the host's being left as it is; its progress (a wither being summoned changes it every tick)
+/// goes to both; the host leaving loses it alone, right before the wither; the wither gone from the
+/// world, its last holder loses it. Fails on the code before: one bar for the whole world, sent to
+/// everyone when the first player saw the wither, never to a player joining it later.
+#[test]
+fn a_wither_bar_follows_the_wither_player_by_player() {
+    use WitherNews::*;
+    let near = feet([2, FLOOR + 1, 2]);
+    let far = [-100.5, f64::from(FLOOR + 1), 0.5];
+    let (mut t, g) = host_and_guest("wither-bar", near, far);
+    command(&mut t, &format!("summon minecraft:wither 6.5 {} 6.5 {{Invul:200}}", FLOOR + 1));
+    let wither = t.s.mobs.list.iter().find(|m| m.kind == Kind::Wither).map(|m| m.id).expect("wither");
+    let _ = (drain(&t), guest_packets(&g));
+
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [Added, BarAdded], "the host near the wither");
+    assert_eq!(guest_wither_news(&t, &g), [], "the guest far away");
+
+    guest_mut(&mut t).pos = near;
+    guest_mut(&mut t).sent.insert((0, 0));
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [BarProgress], "the host, once the guest came near");
+    assert_eq!(guest_wither_news(&t, &g), [BarAdded], "the guest coming near");
+
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [BarProgress], "progress for the host");
+    assert_eq!(guest_wither_news(&t, &g), [BarProgress], "progress for the guest");
+
+    host_ready(&mut t, far);
+    server_tick(&mut t);
+    assert_eq!(host_wither_news(&t, wither), [BarProgress, BarRemoved, Removed], "the host leaving");
+    assert_eq!(guest_wither_news(&t, &g), [BarProgress], "the guest staying");
+
+    t.s.mobs.list.iter_mut().filter(|m| m.id == wither).for_each(|m| m.removed = true);
+    server_tick(&mut t);
+    // A mob gone from the world is announced to every client; the bar only to those holding it.
+    assert_eq!(host_wither_news(&t, wither), [Removed], "the host holds no bar any more");
+    assert_eq!(guest_wither_news(&t, &g).last(), Some(&BarRemoved), "the wither gone, the guest's bar goes");
 }

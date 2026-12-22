@@ -387,14 +387,10 @@ impl Transition {
 }
 
 /// Tracking of a world nobody stands in any more forgotten: its entities announced again to
-/// whoever enters it, its wither bars (shown no longer) added to `bars`, and its entities leave
-/// the list on its next tick (`walk_park_sweep`).
-fn forget_parked_world_tracking(w: &mut World, bars: &mut Vec<u128>) {
+/// whoever enters it, and its entities leave the list on its next tick (`walk_park_sweep`).
+fn forget_parked_world_tracking(w: &mut World) {
     for m in w.mobs.list.iter_mut() {
         m.track.forget_observers();
-        if std::mem::take(&mut m.wither.bar_shown) {
-            bars.push(m.wither.bar);
-        }
     }
     // S8: projectiles and clouds; L9-TICK: fangs (`enter_world` already swapped them out).
     for p in &mut w.proj.list {
@@ -1274,34 +1270,27 @@ impl Server {
         // players' pairings stay as they are.
         let seat = self.installed_seat();
         let mine = Some(self.uuid);
+        // F16: the wither bars the player moving holds go with their withers, for that player alone.
         let mut bars = Vec::new();
-        let mut bars_of_the_leaving_player = Vec::new();
         if let Some(w) = self.dims.parked.iter_mut().find(|w| w.dim.name == name) {
             // L9-TICK: the bobber left behind no longer finds its player in its world: the game
             // discards it at its next tick, before the rod can be used again. The other players'
             // bobbers stay with the world.
             w.proj.hooks.retain(|h| h.as_ref().is_some_and(|h| h.p.owner != mine));
+            bars.extend(w.mobs.list.iter().filter_map(|m| crate::mobs::wither::boss::bar_held_by(m, seat)));
             if others_stay {
                 for m in w.mobs.list.iter_mut() {
                     m.track.forget_player(seat);
                 }
-                let shown = w.mobs.list.iter().filter(|m| m.wither.bar_shown).map(|m| m.wither.bar);
-                bars_of_the_leaving_player.extend(shown);
             } else {
-                forget_parked_world_tracking(w, &mut bars);
+                forget_parked_world_tracking(w);
             }
         }
         for m in self.mobs.list.iter_mut() {
+            bars.extend(crate::mobs::wither::boss::bar_held_by(m, seat));
             m.track.forget_player(seat);
-            // F16: the arrival world's wither bars shown again to everyone standing there.
-            if std::mem::take(&mut m.wither.bar_shown) {
-                bars.push(m.wither.bar);
-            }
         }
-        for b in bars {
-            crate::mobs::wither::boss::bar_removed(self, b);
-        }
-        for bar in bars_of_the_leaving_player {
+        for bar in bars {
             let remove = rc_proto_v777::play::BossOp::Remove;
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
         }

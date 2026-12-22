@@ -73,13 +73,13 @@ pub struct Wither {
     /// Rotations of the side heads (computed by the server, never sent).
     pub x_rot_heads: [f32; 2],
     pub y_rot_heads: [f32; 2],
-    /// Boss bar: UUID (drawn at construction), name, progress, shown to the player,
-    /// custom name already applied.
+    /// Boss bar: UUID (drawn at construction), name, progress, custom name already applied, name to
+    /// take again whatever the custom name (wither just created or read).
     pub bar: u128,
     pub bar_name: Nbt,
     pub bar_progress: f32,
-    pub bar_shown: bool,
     pub bar_custom: Option<Nbt>,
+    pub bar_name_due: bool,
 }
 
 impl Default for Wither {
@@ -95,8 +95,8 @@ impl Default for Wither {
             bar: 0,
             bar_name: Nbt::Compound(Vec::new()),
             bar_progress: 1.0,
-            bar_shown: false,
             bar_custom: None,
+            bar_name_due: true,
         }
     }
 }
@@ -117,40 +117,14 @@ impl Server {
     }
 }
 
-/// Displayed name: custom name or type name, "entity" hover and
-/// UUID insertion.
-pub fn display_name(m: &Mob) -> Nbt {
-    let name = m
-        .custom_name
-        .clone()
-        .unwrap_or_else(|| Nbt::Compound(vec![("translate".into(), Nbt::String("entity.minecraft.wither".into()))]));
-    let mut f = match name.clone() {
-        Nbt::Compound(f) => f,
-        Nbt::String(s) => vec![("text".into(), Nbt::String(s))],
-        other => vec![("text".into(), Nbt::String(format!("{other:?}")))],
-    };
-    f.push((
-        "hover_event".into(),
-        Nbt::Compound(vec![
-            ("action".into(), Nbt::String("show_entity".into())),
-            ("id".into(), Nbt::String("minecraft:wither".into())),
-            ("uuid".into(), nbtio::uuid_nbt(m.uuid)),
-            ("name".into(), name),
-        ]),
-    ));
-    f.push(("insertion".into(), Nbt::String(nbtio::uuid_text(m.uuid))));
-    Nbt::Compound(f)
-}
-
 /// Construction (creation of the wither): the bar draws its UUID from the entity's random source (after that
-/// of the entity) and takes the display name of the moment.
+/// of the entity).
 pub fn on_new(m: &mut Mob) {
     let hi = m.rng.next_long() as u64;
     let lo = m.rng.next_long() as u64;
     let hi = hi & 0xFFFF_FFFF_FFFF_0FFF | 0x4000;
     let lo = lo & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000;
     m.wither.bar = u128::from(hi) << 64 | u128::from(lo);
-    m.wither.bar_name = display_name(m);
 }
 
 /// Flying navigation (closed doors, floats).
@@ -163,7 +137,6 @@ pub fn init_nav(m: &mut Mob) {
 }
 
 pub fn define_data(m: &mut Mob) {
-    // Always written; an entry already there keeps its own base and modifiers.
     // Data of the three targets and the invulnerability time.
     for i in 16..=19 {
         m.define(i, Meta::Int(0));
@@ -180,10 +153,7 @@ pub fn sync_data(m: &mut Mob) {
 pub fn load(m: &mut Mob, e: &Nbt) {
     m.wither.inv = int(e, "Invul").unwrap_or(0) as i32;
     m.surf.no_gravity = int(e, "NoGravity").is_some_and(|v| v != 0);
-    if m.custom_name.is_some() {
-        m.wither.bar_name = display_name(m);
-        m.wither.bar_custom = m.custom_name.clone();
-    }
+    m.wither.bar_name_due = true;
 }
 
 pub fn save(m: &Mob, e: &mut Nbt) {
@@ -193,6 +163,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     } else {
         nbtio::remove(e, "NoGravity");
     }
+    // Always written; an entry already there keeps its own base and modifiers.
     if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes") {
         for (name, base) in [("flying_speed", FLYING_SPEED), ("armor", m.attrs.armor.base)] {
             let is_it = |id: &str| id.strip_prefix("minecraft:").unwrap_or(id) == name;

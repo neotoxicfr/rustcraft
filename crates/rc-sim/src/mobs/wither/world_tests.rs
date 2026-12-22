@@ -2,9 +2,14 @@
 //! 200..231) driven by the probe: construction at the block, summoning (healing, explosion), skull
 //! shots and wither effect on the player, damage rules, Nether star, wither rose.
 
+use rc_client::Event;
+use rc_proto::nbt::Nbt;
+use rc_proto_v777::play::BossOp;
+
 use super::super::mob::Ent;
 use super::super::species::Kind;
 use crate::blocks::probe::{Probe, state_string};
+use crate::other_dimension_send_tests::{new_world, run};
 use crate::projectiles::PKind;
 
 /// Stone floor at −60, air above, player at the center (survival, normal difficulty).
@@ -77,7 +82,7 @@ fn wither_built_and_summoned() {
     {
         let m = p.s.mob_ref(id).unwrap();
         assert_eq!(m.wither.inv, 219);
-        assert!(m.wither.bar_shown, "boss bar shown to the player");
+        assert!(m.track.seen(), "wither, and so its boss bar, shown to the player");
         assert!((m.wither.bar_progress - (1.0 - 219.0 / 220.0)).abs() < 1e-6);
     }
     step(&mut p, 219);
@@ -201,4 +206,46 @@ fn wither_star_and_rose() {
     p.s.mobs.list.put(i, w);
     drop(p);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Name of the bar of the wither summoned with `data`, as sent with the bar at its first tracking,
+/// after the commands `before_tracking`.
+fn sent_bar_name(tag: &str, data: &str, before_tracking: &[&str]) -> Nbt {
+    let (mut p, _dir) = new_world(tag);
+    p.s.sent.insert((0, 0));
+    let _ = run(&mut p, &format!("summon minecraft:wither 5.5 -60 5.5 {data}"));
+    for command in before_tracking {
+        let _ = run(&mut p, command);
+    }
+    p.s.mobs_world_tick();
+    let added = p.take_events().into_iter().find_map(|e| match e {
+        Event::Boss(bar) => match bar.op {
+            BossOp::Add { name, .. } => name,
+            _ => None,
+        },
+        _ => None,
+    });
+    added.expect("bar added with a name")
+}
+
+/// The bar carries the wither's displayed name: the type, or the custom name whatever its form (a
+/// list of parts included, each with its style), decorated by its team, with the entity hover and
+/// the UUID insertion. Before: a list of parts shown as the text of its debug form, no team.
+#[test]
+fn the_bar_shows_the_displayed_name() {
+    let plain = sent_bar_name("wither-bar-type", "{NoAI:1b}", &[]);
+    assert_eq!(plain.get("translate").and_then(Nbt::as_str), Some("entity.minecraft.wither"));
+    assert!(plain.get("hover_event").is_some() && plain.get("insertion").is_some(), "{plain:?}");
+
+    let parts = r#"{NoAI:1b,CustomName:["King",{text:" of ashes",color:"gold"}]}"#;
+    let team = ["team add ashes", "team modify ashes prefix \"[A] \"", "team join ashes @e[type=minecraft:wither]"];
+    for (tag, before_tracking, expected) in
+        [("wither-bar-parts", &[][..], "King of ashes"), ("wither-bar-team", &team[..], "[A] King of ashes")]
+    {
+        let sent = sent_bar_name(tag, parts, before_tracking);
+        let name = rc_text::from_nbt(&sent).expect("a text the client reads");
+        let segments = rc_text::flatten(&name, &Default::default());
+        assert_eq!(rc_text::plain_text(&segments), expected);
+        assert!(segments.iter().any(|s| s.text == " of ashes" && s.style.color.is_some()), "style lost: {segments:?}");
+    }
 }

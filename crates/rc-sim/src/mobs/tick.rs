@@ -153,7 +153,6 @@ impl Server {
         }
         // Removals, then network tracking.
         let mut gone = Vec::new();
-        let mut bars = Vec::new(); // Bars of removed withers
         let mut uuids = Vec::new(); // scoreboard: permanently removed entities
         let mut ears = Vec::new(); // vibration listeners (warden, allay) to forget
         let scored = self.cmd.scores.has_entries();
@@ -166,9 +165,7 @@ impl Server {
                 if m.track.paired() {
                     gone.push(m.id);
                 }
-                if m.wither.bar_shown {
-                    bars.push(m.wither.bar);
-                }
+                super::wither::boss::bar_removed(self, &m);
                 if scored {
                     uuids.push(m.uuid);
                 }
@@ -176,9 +173,6 @@ impl Server {
         }
         for id in ears {
             self.listener_remove(super::recent::vibration::Who::Mob(id));
-        }
-        for b in bars {
-            super::wither::boss::bar_removed(self, b);
         }
         for u in uuids {
             self.entity_scores_removed(u);

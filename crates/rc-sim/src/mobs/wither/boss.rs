@@ -10,8 +10,9 @@ use super::super::jrand::JRand;
 use super::super::mob::{Ent, Mob};
 use super::super::mth;
 use super::super::species::Kind;
-use super::{INVULNERABLE_TICKS, display_name, powered, silent};
+use super::{INVULNERABLE_TICKS, powered, silent};
 use crate::blocks::rules::*;
+use crate::lan::Audience;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -336,53 +337,77 @@ pub fn before_hurt(s: &Server, m: &mut Mob, ty: &str, by: Option<Ent>) -> Option
 
 // ---------- Boss bar ----------
 
+// The bar has no list of players of its own: it is shown to exactly the players paired with the
+// wither (`track`), each given it right after the wither and losing it right before.
+
 fn send_bar(s: &Server, m: &Mob, op: BossOp) {
     let _ = s.send(Event::Boss(BossEvent { id: m.wither.bar, op }));
 }
 
-/// Sent to the registered players if it changes.
-fn set_progress(s: &Server, m: &mut Mob, p: f32) {
-    if p != m.wither.bar_progress {
-        m.wither.bar_progress = p;
-        if m.wither.bar_shown {
-            send_bar(s, m, BossOp::Progress(p));
-        }
+/// Change of the bar sent to the players holding it, whoever is being sent to at the moment.
+fn send_bar_to_holders(s: &Server, m: &Mob, op: BossOp) {
+    if m.track.paired() {
+        s.to_audience(Audience::observers_of(&m.track), || send_bar(s, m, op));
     }
 }
 
-/// After network tracking: player registered when they see the wither,
-/// removed otherwise; custom name changed.
-pub fn bar_track(s: &Server, m: &mut Mob) {
+/// Sent to the players holding the bar if it changes.
+fn set_progress(s: &Server, m: &mut Mob, p: f32) {
+    if p != m.wither.bar_progress {
+        m.wither.bar_progress = p;
+        send_bar_to_holders(s, m, BossOp::Progress(p));
+    }
+}
+
+/// Name of the bar: the wither's displayed name (type or custom name, team), taken when the wither
+/// is created or read and when its custom name changes; the players holding the bar are told.
+pub fn refresh_bar_name(s: &Server, m: &mut Mob) {
+    if m.kind != Kind::Wither || !(m.wither.bar_name_due || m.custom_name != m.wither.bar_custom) {
+        return;
+    }
+    m.wither.bar_name_due = false;
+    m.wither.bar_custom = m.custom_name.clone();
+    let name = crate::commands::text::to_nbt(&s.mob_display(m));
+    if name != m.wither.bar_name {
+        m.wither.bar_name = name.clone();
+        send_bar_to_holders(s, m, BossOp::Name(Some(name)));
+    }
+}
+
+/// The wither was just paired with the players being sent to: they get its bar.
+pub fn bar_shown(s: &Server, m: &mut Mob) {
     if m.kind != Kind::Wither {
         return;
     }
-    if m.custom_name != m.wither.bar_custom {
-        m.wither.bar_custom = m.custom_name.clone();
-        m.wither.bar_name = display_name(m);
-        if m.wither.bar_shown {
-            send_bar(s, m, BossOp::Name(Some(m.wither.bar_name.clone())));
-        }
-    }
-    let want = m.track.paired() && !m.removed;
-    if want && !m.wither.bar_shown {
-        m.wither.bar_shown = true;
-        let op = BossOp::Add {
-            name: Some(m.wither.bar_name.clone()),
-            progress: m.wither.bar_progress,
-            color: BAR_COLOR,
-            style: BAR_STYLE,
-            flags: BAR_FLAGS,
-        };
-        send_bar(s, m, op);
-    } else if !want && m.wither.bar_shown {
-        m.wither.bar_shown = false;
+    refresh_bar_name(s, m);
+    let op = BossOp::Add {
+        name: Some(m.wither.bar_name.clone()),
+        progress: m.wither.bar_progress,
+        color: BAR_COLOR,
+        style: BAR_STYLE,
+        flags: BAR_FLAGS,
+    };
+    send_bar(s, m, op);
+}
+
+/// The wither leaves the players being sent to: they lose its bar.
+pub fn bar_hidden(s: &Server, m: &Mob) {
+    if m.kind == Kind::Wither {
         send_bar(s, m, BossOp::Remove);
     }
 }
 
-/// Wither removed from the world: the player leaves the bar.
-pub fn bar_removed(s: &Server, bar: u128) {
-    let _ = s.send(Event::Boss(BossEvent { id: bar, op: BossOp::Remove }));
+/// The wither leaves the world (or this one): every player holding its bar loses it.
+pub fn bar_removed(s: &Server, m: &Mob) {
+    if m.kind == Kind::Wither {
+        send_bar_to_holders(s, m, BossOp::Remove);
+    }
+}
+
+/// Bar of `m` if it is a wither whose bar the player of seat `seat` (`None`: the host) holds.
+pub fn bar_held_by(m: &Mob, seat: Option<usize>) -> Option<u128> {
+    let held = m.kind == Kind::Wither && seat.map_or_else(|| m.track.seen(), |k| m.track.has_guest(k));
+    held.then_some(m.wither.bar)
 }
 
 // ---------- Death ----------

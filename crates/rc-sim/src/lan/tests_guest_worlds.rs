@@ -74,6 +74,65 @@ fn host_to_nether(p: &mut Probe) {
     assert!(moved && p.s.dim.name == NETHER, "host not in the Nether");
 }
 
+/// Bars added to and removed from the host's client since the last call.
+fn host_bar_changes(p: &Probe) -> (usize, usize) {
+    use rc_proto_v777::play::BossOp;
+    let events = p.take_events();
+    let count = |wanted: fn(&BossOp) -> bool| {
+        events.iter().filter(|e| matches!(e, rc_client::Event::Boss(bar) if wanted(&bar.op))).count()
+    };
+    (count(|op| matches!(op, BossOp::Add { .. })), count(|op| matches!(op, BossOp::Remove)))
+}
+
+/// Bars added to and removed from the guest's client since the last call.
+fn guest_bar_changes(guest: &Receiver<Vec<u8>>, ids: &rc_client::ids::Ids) -> (usize, usize) {
+    use rc_proto_v777::play::{BossOp, read_boss_event};
+    let (mut added, mut removed) = (0, 0);
+    for b in guest.try_iter() {
+        let mut r = rc_proto::Reader::new(&b);
+        if read_varint(&mut r).ok() != Some(ids.boss_event) {
+            continue;
+        }
+        match read_boss_event(&mut r).expect("bar read back").op {
+            BossOp::Add { .. } => added += 1,
+            BossOp::Remove => removed += 1,
+            _ => {}
+        }
+    }
+    (added, removed)
+}
+
+/// The host leaving the world of a wither for the Nether loses its bar, and gets it again when it
+/// comes back; the guest who stayed by the wither keeps its bar all along, like the game. Before:
+/// the host's return took the bar from everyone there and gave it to everyone again.
+#[test]
+fn a_player_changing_world_leaves_the_others_wither_bar_alone() {
+    let (mut p, _dir) = new_world("wither-bar-worlds");
+    let (guest, _keep) = add_guest(&mut p, [0.5, -60.0, 0.5]);
+    let ids = *p.s.peer.ids();
+    load_around(&mut p, OVERWORLD, (0, 0));
+    p.s.sent.insert((0, 0));
+    let _ = run(&mut p, "summon minecraft:wither 5.5 -60 5.5 {NoAI:1b}");
+    step(&mut p, 2);
+    assert_eq!(guest_bar_changes(&guest, &ids), (1, 0), "setup: the guest by the wither has its bar");
+    let _ = p.take_events();
+
+    host_to_nether(&mut p);
+    step(&mut p, 2);
+    assert_eq!(host_bar_changes(&p), (0, 1), "the host leaving");
+    assert_eq!(guest_bar_changes(&guest, &ids), (0, 0), "the guest, the host leaving");
+
+    let mut host = p.s.player_source();
+    host.level = 4;
+    let (moved, _) = p.s.perform(host, "execute in minecraft:overworld run tp @s 0.5 -60 0.5");
+    assert!(moved && p.s.dim.name == OVERWORLD, "host not back");
+    p.s.sent.insert((0, 0));
+    step(&mut p, 2);
+    assert_eq!(host_bar_changes(&p), (1, 0), "the host coming back");
+    assert_eq!(guest_bar_changes(&guest, &ids), (0, 0), "the guest, the host coming back");
+    p.s.lan_close();
+}
+
 /// Sand put in the air at `at` in `world`, from the server (it falls once its chunk ticks).
 fn floating_sand(p: &mut Probe, world: &str, at: [i32; 3]) {
     let [x, y, z] = at;

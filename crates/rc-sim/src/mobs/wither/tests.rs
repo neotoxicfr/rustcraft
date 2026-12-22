@@ -47,14 +47,11 @@ fn synced_data() {
 #[test]
 fn bar_drawn_at_construction() {
     let m = wither();
-    // Version-4 UUID, IETF variant; type name with hover and insertion.
+    // Version-4 UUID, IETF variant.
     assert_eq!((m.wither.bar >> 76) & 0xF, 4);
     assert_eq!((m.wither.bar >> 62) & 0x3, 2);
     assert_ne!(m.wither.bar, m.uuid);
     assert_eq!(m.wither.bar_progress, 1.0);
-    let n = &m.wither.bar_name;
-    assert_eq!(n.get("translate").and_then(Nbt::as_str), Some("entity.minecraft.wither"));
-    assert!(n.get("hover_event").is_some() && n.get("insertion").is_some());
     // Same random source: same bar (draws after the entity's UUID).
     assert_eq!(wither().wither.bar, m.wither.bar);
 }
@@ -72,6 +69,9 @@ fn nbt_invul_and_attributes() {
     assert!(attrs.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:flying_speed")));
     let mut b = wither();
     b.load(&e);
+    assert_eq!(b.wither.inv, 123);
+}
+
 /// Armor and flying speed given by the data (`/summon`, `/data merge`) are written back with their
 /// own base and permanent modifiers, once each, under a full or a short id. Before: both replaced
 /// by a bare entry, the modifiers and the flying speed lost at each save.
@@ -114,9 +114,6 @@ fn saved_attributes_keep_what_the_data_gave() {
             assert_eq!(modifiers, std::slice::from_ref(&modifier), "{prefix}{name}: its modifier");
         }
     }
-}
-
-    assert_eq!(b.wither.inv, 123);
 }
 
 #[test]
