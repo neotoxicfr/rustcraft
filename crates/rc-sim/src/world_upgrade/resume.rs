@@ -35,8 +35,8 @@ pub(super) fn write(list: &Path, moves: &[Move]) -> Result<(), Error> {
 
 /// Reads the list back. One that does not read is left where it is, like everything beside it.
 pub(super) fn read(list: &Path) -> Result<Vec<Move>, UpgradeError> {
-    let bytes = std::fs::read(list).map_err(|e| Error::io(list, e))?;
-    let entries = serde_json::from_slice::<Value>(&bytes).ok().as_ref().and_then(moves);
+    let json = std::fs::read_to_string(list).map_err(|e| Error::io(list, e))?;
+    let entries = serde_json::from_str::<Value>(&json).ok().as_ref().and_then(moves);
     entries.ok_or_else(|| UpgradeError::Unexpected(format!("{}: not a list of moves", list.display())))
 }
 
@@ -116,6 +116,9 @@ mod tests {
             assert!(matches!(read(&list), Err(UpgradeError::Unexpected(_))), "{case}");
             assert_eq!(std::fs::read_to_string(&list).unwrap(), case);
         }
+        // Bytes that are not text: a read error, like in the game.
+        std::fs::write(&list, b"{ \"moves\": [] }\xff").unwrap();
+        assert!(matches!(read(&list), Err(UpgradeError::Aborted(_))));
     }
 
     #[test]

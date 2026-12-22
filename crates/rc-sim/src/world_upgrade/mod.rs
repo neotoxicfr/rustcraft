@@ -3,9 +3,9 @@
 //! read (`rc-datafix`); here, files change place and `level.dat` is cut into several files.
 //!
 //! The new world is prepared apart, in `<world>/filefix`, without touching one old file
-//! ([`tree`]), then takes the old one's place by renames ([`swap`]). An upgrade cut by a crash or a
-//! power loss starts again at the next opening, or is finished when files had begun to move
-//! ([`resume`]). Folder and file names on the disk are the game's.
+//! (`tree.rs`), then takes the old one's place by renames (`swap.rs`). An upgrade cut by a crash or
+//! a power loss starts again at the next opening, or is finished when files had begun to move
+//! (`resume.rs`). Folder and file names on the disk are the game's.
 //!
 //! # For the opening of a world and its screens
 //!
@@ -16,7 +16,7 @@
 //!
 //! # For the file rules
 //!
-//! [`RULES`] lists the game's eight file rules; the module of a rule gives its operations:
+//! `RULES` lists the game's eight file rules; the module of a rule gives its operations:
 //!
 //! ```text
 //! pub(super) const PLAYER_FOLDERS: &[Operation] = &[
@@ -25,19 +25,20 @@
 //! ];
 //! ```
 //!
-//! One [`Operation`] is one step of the progress bar, and cancelling is looked at before each, as
-//! in the game. A rule that opens files is an `Operation::Run(fn)`, given the [`Upgrade`]:
+//! One `Operation` is one step of the progress bar, and cancelling is looked at before each, as in
+//! the game. A rule that opens files is an `Operation::Run(fn)`, given the `Upgrade`:
 //!
-//! - `upgrade.tree` ([`tree::Tree`]): `exists`, `names`, `folders`, `rename` (the game's move: the
+//! - `upgrade.tree` (a `Tree`): `exists`, `names`, `folders`, `rename` (the game's move: the
 //!   upgrade stops when the target is taken), `rename_matching`, `delete` (a folder only when
 //!   empty), `read`, `write`, `edit_region`. Paths are relative to the world, with `/`.
 //! - `read_level`, `read_saved_data`: content converted to the rule's version, `None` when the file
 //!   is missing. As in the game, converting leaves the `DataVersion` found in the data: `Data` still
 //!   says which version the world comes from. `write_level`, `write_saved_data`, `write_player` set
-//!   it to the rule's version.
+//!   it to the rule's version, and return nothing: as in the game, a file that cannot be written is
+//!   reported and the upgrade goes on, without what the file was to hold.
 //! - `convert`: a compound taken out of `level.dat` (the player, the generation settings).
 //! - `upgrade.progress`: `set_work`, `add_total`, `finish` and `check_canceled`, for a rule that
-//!   counts chunks. [`converted`] turns the outcome of a chunk's conversion into an error.
+//!   counts chunks. `converted` turns the outcome of a chunk's conversion into an error.
 //!
 //! A rule that is not written yet has no operations, and a world that needs it is refused.
 
@@ -47,11 +48,13 @@ mod resume;
 mod swap;
 mod tree;
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use rc_datafix::{CURRENT_VERSION, Context, FileKind, Outcome, SavedData};
-use rc_proto::nbt::Nbt;
+use rc_proto::Reader;
+use rc_proto::nbt::{self, Nbt};
 
 use self::resume::Move;
 use self::swap::Carry;
@@ -316,9 +319,9 @@ impl Upgrade<'_> {
     }
 
     /// `level.dat` with this `Data`, and nothing else at its root.
-    fn write_level(&mut self, mut data: Nbt) -> Result<(), UpgradeError> {
+    fn write_level(&mut self, mut data: Nbt) {
         set(&mut data, "DataVersion", Nbt::Int(self.version));
-        self.write_nbt("level.dat", &Nbt::Compound(vec![("Data".into(), data)]))
+        self.write_or_report("level.dat", &Nbt::Compound(vec![("Data".into(), data)]));
     }
 
     /// `data` of a saved data file; empty when the file has none.
@@ -331,14 +334,14 @@ impl Upgrade<'_> {
     }
 
     /// A saved data file holding `data`, whatever its type.
-    fn write_saved_data(&mut self, path: &str, data: Nbt) -> Result<(), UpgradeError> {
+    fn write_saved_data(&mut self, path: &str, data: Nbt) {
         let version = Nbt::Int(self.version);
-        self.write_nbt(path, &Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), version)]))
+        self.write_or_report(path, &Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), version)]));
     }
 
-    fn write_player(&mut self, path: &str, mut player: Nbt) -> Result<(), UpgradeError> {
+    fn write_player(&mut self, path: &str, mut player: Nbt) {
         set(&mut player, "DataVersion", Nbt::Int(self.version));
-        self.write_nbt(path, &player)
+        self.write_or_report(path, &player);
     }
 
     /// Converts `data`, written by version `from`, to the version of the running rule.
@@ -346,16 +349,15 @@ impl Upgrade<'_> {
         convert(kind, data, from, self.version)
     }
 
-    /// A gzip NBT file; `None` when it is missing. One damaged after a good start is not the same
-    /// error as one that is something else altogether.
+    /// A gzip NBT file; `None` when it is missing.
     fn read_nbt(&self, path: &str) -> Result<Option<Nbt>, UpgradeError> {
-        let Some(bytes) = self.tree.read(path)? else { return Ok(None) };
-        if !bytes.starts_with(&[0x1f, 0x8b]) {
-            return Err(Error::Format(format!("{path} is not a gzip file")).into());
+        self.tree.read(path)?.map(|bytes| read_compressed(path, &bytes)).transpose()
+    }
+
+    fn write_or_report(&mut self, path: &str, root: &Nbt) {
+        if let Err(e) = self.write_nbt(path, root) {
+            eprintln!("world upgrade: {path} not written: {e}");
         }
-        let unexpected = |e: &dyn std::fmt::Display| UpgradeError::Unexpected(format!("{path}: {e}"));
-        let raw = nbtio::decompress_auto(&bytes).map_err(|e| unexpected(&e))?;
-        nbtio::parse_root(&raw).map(Some).map_err(|e| unexpected(&e))
     }
 
     fn write_nbt(&mut self, path: &str, root: &Nbt) -> Result<(), UpgradeError> {
@@ -385,6 +387,36 @@ impl Upgrade<'_> {
         self.tree.delete("level.dat_old");
         self.tree.delete("session.lock");
         Ok(())
+    }
+}
+
+/// The root compound of a gzip NBT file. The game reads the file in blocks and stops at the end of
+/// the root, so a wrong checksum or bytes added after it do no harm. An error before the content of
+/// the root aborts the upgrade; one inside it is unexpected.
+fn read_compressed(path: &str, bytes: &[u8]) -> Result<Nbt, UpgradeError> {
+    // Sizes of the game's blocks: they decide how much is read before damaged data is noticed.
+    let mut gzip = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(512, bytes));
+    let mut block = [0; 8192];
+    let mut raw = Vec::new();
+    let damage = loop {
+        match gzip.read(&mut block) {
+            Ok(0) => break None,
+            Ok(n) => raw.extend_from_slice(&block[..n]),
+            Err(e) => break Some(e),
+        }
+    };
+    match nbt::read_named(&mut Reader::new(&raw)) {
+        Ok(Some((_, root @ Nbt::Compound(_)))) => Ok(root),
+        Ok(_) => Err(Error::Format(format!("{path}: NBT root is not a compound")).into()),
+        Err(e) => {
+            let reason = damage.map_or_else(|| e.to_string(), |d| d.to_string());
+            // The type of the root and the length of its name.
+            if raw.len() < 3 {
+                Err(Error::Format(format!("{path}: {reason}")).into())
+            } else {
+                Err(UpgradeError::Unexpected(format!("{path}: {reason}")))
+            }
+        }
     }
 }
 
@@ -519,10 +551,11 @@ mod tests {
         let gossip = data.get("gossip").cloned().unwrap_or(Nbt::Int(0));
         let file = "data/minecraft/gossip.dat";
         assert_eq!(upgrade.read_saved_data(file, SavedData::Weather)?, None);
-        upgrade.write_saved_data(file, gossip.clone())?;
+        upgrade.write_saved_data(file, gossip.clone());
         assert_eq!(upgrade.read_saved_data(file, SavedData::Weather)?, Some(gossip));
         nbtio::remove(&mut data, "gossip");
-        upgrade.write_level(data)
+        upgrade.write_level(data);
+        Ok(())
     }
 
     pub(super) fn compound(fields: &[(&str, Nbt)]) -> Nbt {
@@ -555,6 +588,19 @@ mod tests {
         world
     }
 
+    /// A link to a folder; on Windows a junction, which needs no privilege.
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            // `absolute` gives the separators this command knows.
+            let paths = [link, target].map(|path| std::path::absolute(path).unwrap());
+            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).args(paths).output().unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
     fn write_level(world: &Path, root: Nbt) {
         std::fs::write(world.join("level.dat"), nbtio::gzip(&nbtio::encode_root(&root))).unwrap();
     }
@@ -573,7 +619,7 @@ mod tests {
                 other => return Some(format!("{new}: {other:?}")),
             }
         }
-        for gone in ["region", "DIM-1", "playerdata", "level.dat_old", WORK_FOLDER, "somewhere"] {
+        for gone in ["region", "DIM-1", "playerdata", "level.dat_old", WORK_FOLDER, "somewhere", tree::WRITE_TEST] {
             if world.join(gone).exists() {
                 return Some(format!("{gone} is still there"));
             }
@@ -702,7 +748,7 @@ mod tests {
         let big = compound(&[("DataVersion", Nbt::Int(4903)), ("mod", Nbt::ByteArray(vec![0; MAX_LEVEL_SIZE]))]);
         let big = nbtio::gzip(&nbtio::encode_root(&compound(&[("Data", big)])));
         for (bytes, aborted) in
-            [(&b"text"[..], true), (&b""[..], true), (&good[..good.len() / 2], false), (&big[..], false)]
+            [(&b"text"[..], true), (&b""[..], true), (&good[..good.len() - 12], false), (&big[..], false)]
         {
             std::fs::write(&level, bytes).unwrap();
             let error = run(&world, &Progress::default(), true).map(SessionLock::release).unwrap_err();
@@ -720,18 +766,74 @@ mod tests {
     #[test]
     fn a_link_in_the_world_stops_the_upgrade() {
         let world = world("link");
-        let (target, link) = (world.join("icon.png"), world.join("data"));
-        #[cfg(windows)]
-        let made = std::os::windows::fs::symlink_file(&target, &link);
-        #[cfg(unix)]
-        let made = std::os::unix::fs::symlink(&target, &link);
-        // Windows may refuse links to ordinary accounts.
-        if made.is_err() {
-            return;
-        }
+        let outside = world.with_file_name("outside");
+        std::fs::create_dir(&outside).unwrap();
+        link_folder(&outside, &world.join("data"));
         let error = run(&world, &Progress::default(), true).map(SessionLock::release).unwrap_err();
         assert!(matches!(&error, UpgradeError::Link(p) if p.ends_with("data")), "{error}");
         assert_untouched(&world);
+    }
+
+    /// Whatever has the name of the working folder makes room for it; what a link leads to stays.
+    #[test]
+    fn the_working_folder_takes_its_place() {
+        let blocked = world("work-file");
+        std::fs::write(blocked.join(WORK_FOLDER), "a file").unwrap();
+        run(&blocked, &Progress::default(), true).unwrap().release();
+        assert_eq!(flaw(&blocked), None);
+
+        let linked = world("work-link");
+        let outside = linked.with_file_name("outside");
+        std::fs::create_dir_all(outside.join("folder")).unwrap();
+        std::fs::write(outside.join("folder/file"), "not ours").unwrap();
+        link_folder(&outside, &linked.join(WORK_FOLDER));
+        run(&linked, &Progress::default(), true).unwrap().release();
+        assert_eq!(flaw(&linked), None);
+        assert_eq!(std::fs::read_to_string(outside.join("folder/file")).unwrap(), "not ours");
+    }
+
+    /// Like in the game, the upgrade goes on without a file its rules cannot write, and nothing that
+    /// was in the way is lost.
+    #[test]
+    fn a_file_that_cannot_be_written_is_skipped() {
+        fn weather_out_of_level(upgrade: &mut Upgrade<'_>) -> Result<(), UpgradeError> {
+            let Some(mut data) = upgrade.read_level()? else { return Ok(()) };
+            upgrade.write_saved_data("data/minecraft/weather.dat", Nbt::Int(7));
+            nbtio::remove(&mut data, "gossip");
+            upgrade.write_level(data);
+            Ok(())
+        }
+        const RULE: &[FileRule] = &[FileRule { version: 5000, operations: &[Operation::Run(weather_out_of_level)] }];
+        // A file where a folder is needed, then a folder where the file goes.
+        for kept in ["data/minecraft", "data/minecraft/weather.dat/inside"] {
+            let world = world("unwritable");
+            std::fs::create_dir_all(world.join(kept).parent().unwrap()).unwrap();
+            std::fs::write(world.join(kept), "kept").unwrap();
+            let lock = SessionLock::take(&world).unwrap();
+            upgrade_with(&world, lock, &Progress::default(), RULE, 4903, has_hard_links).unwrap().release();
+            assert_eq!(std::fs::read_to_string(world.join(kept)).unwrap(), "kept");
+            let (data, version) = level_data(nbtio::read_dat(&world.join("level.dat")).unwrap());
+            assert_eq!((data.get("gossip"), version), (None, CURRENT_VERSION), "{kept}");
+        }
+    }
+
+    #[test]
+    fn files_read_as_far_as_the_game_reads_them() {
+        let root = compound(&[("a", Nbt::Int(1))]);
+        let good = nbtio::gzip(&nbtio::encode_root(&root));
+        let body = good.len() - 8;
+        let bad_checksum: Vec<u8> = good.iter().enumerate().map(|(i, b)| if i < body { *b } else { !b }).collect();
+        for bytes in [&good[..], &good[..body], &bad_checksum[..], &[&good[..], &b"added"[..]].concat()[..]] {
+            assert_eq!(read_compressed("file", bytes).unwrap(), root);
+        }
+        // Nothing, or something else than a compound: a list, no tag at all.
+        let others = [&b""[..], &[10], &[0], &[9, 0, 0, 3, 0, 0, 0, 0]].map(nbtio::gzip);
+        for bytes in [&b""[..], b"text", &good[..2], &good[..5]].into_iter().chain(others.iter().map(|o| &o[..])) {
+            let error = read_compressed("file", bytes).unwrap_err();
+            assert!(matches!(error, UpgradeError::Aborted(_)), "{bytes:?}: {error}");
+        }
+        let cut = read_compressed("file", &nbtio::gzip(&[10, 0, 0, 3, 0]));
+        assert!(matches!(cut, Err(UpgradeError::Unexpected(_))));
     }
 
     /// A list that does not read keeps the files that may already have moved.
@@ -763,6 +865,19 @@ mod tests {
         std::fs::create_dir(world.join("data")).unwrap();
         std::fs::write(world.join("data/Temple.dat"), "").unwrap();
         refused(&[FileRule { version: 5000, operations: STRUCTURES }]);
+    }
+
+    #[test]
+    fn a_world_too_old_is_refused() {
+        let world = world("too-old");
+        let version = Nbt::Int(rc_datafix::OLDEST_CONVERTIBLE - 1);
+        write_level(&world, compound(&[("Data", compound(&[("DataVersion", version)]))]));
+        let level = std::fs::read(world.join("level.dat")).unwrap();
+        let result = upgrade(&world, SessionLock::take(&world).unwrap(), &Progress::default());
+        assert!(matches!(result.map(SessionLock::release), Err(UpgradeError::Unsupported(_))));
+        assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), level);
+        assert!(!world.join(WORK_FOLDER).exists() && world.join("region").exists());
+        SessionLock::take(&world).unwrap().release();
     }
 
     #[test]

@@ -25,6 +25,9 @@ enum Node {
     Copy(PathBuf),
 }
 
+/// The file a folder is tried with ([`check_folder_writable`]).
+pub(super) const WRITE_TEST: &str = "rustcraft_write_test";
+
 pub(super) struct Tree {
     world: PathBuf,
     /// Folder of the copies, `cow` in the working folder.
@@ -35,7 +38,8 @@ pub(super) struct Tree {
 
 impl Tree {
     /// The tree of `world` as it is on the disk, `work` (the working folder inside it) left out.
-    /// A link anywhere in it, or a file that cannot be written, stops the upgrade.
+    /// A link anywhere in it (a Windows junction is one), or a file or folder that cannot be written,
+    /// stops the upgrade.
     pub(super) fn of_world(world: &Path, work: &Path) -> Result<Tree, UpgradeError> {
         let kind = std::fs::symlink_metadata(world).map_err(|e| Error::io(world, e))?.file_type();
         if !kind.is_dir() {
@@ -110,14 +114,28 @@ impl Tree {
     }
 
     /// Writes a file apart, forced to the disk, in the place of the one that was there; its
-    /// parents are created.
+    /// parents are created. A folder is never replaced. On an error, the tree is what it is in the
+    /// game: the old file when it could not be copied, else the new one, cut where the disk was full.
     pub(super) fn write(&mut self, path: &str, bytes: &[u8]) -> Result<(), UpgradeError> {
-        let copy = self.next_copy();
-        let written =
-            std::fs::File::create(&copy).and_then(|mut f| f.write_all(bytes).and_then(|()| region::sync_file(&f)));
-        written.map_err(|e| Error::io(&copy, e))?;
+        self.folder_mut(split(path).0)?;
+        let copy = match self.node(path) {
+            Some(Node::Folder(_)) => return Err(Error::Format(format!("{path} is a folder")).into()),
+            Some(Node::Copy(copy)) => copy.clone(),
+            Some(Node::Old(old)) => {
+                let old = self.world.join(old);
+                let copy = self.next_copy();
+                std::fs::copy(&old, &copy).map_err(|e| Error::io(&old, e))?;
+                step();
+                copy
+            }
+            None => self.next_copy(),
+        };
+        let mut file = std::fs::File::create(&copy).map_err(|e| Error::io(&copy, e))?;
+        self.put(path, Node::Copy(copy.clone()))?;
         step();
-        self.put(path, Node::Copy(copy))
+        file.write_all(bytes).and_then(|()| region::sync_file(&file)).map_err(|e| Error::io(&copy, e))?;
+        step();
+        Ok(())
     }
 
     /// Runs `edit` on a copy of the region file of region (`rx`, `rz`) in `folder`, its chunks
@@ -209,16 +227,23 @@ impl Tree {
 
     fn put(&mut self, path: &str, node: Node) -> Result<(), UpgradeError> {
         let (parents, name) = split(path);
+        self.folder_mut(parents)?.insert(OsString::from(name), node);
+        Ok(())
+    }
+
+    /// A folder, created with its parents when missing.
+    fn folder_mut(&mut self, path: &str) -> Result<&mut Folder, UpgradeError> {
         let mut folder = &mut self.root;
-        for parent in names(parents) {
-            match folder.entry(OsString::from(parent)).or_insert_with(|| Node::Folder(Folder::new())) {
+        let mut names = names(path).peekable();
+        while let Some(name) = names.next() {
+            match folder.entry(OsString::from(name)).or_insert_with(|| Node::Folder(Folder::new())) {
                 Node::Folder(inner) => folder = inner,
-                // A file where a folder is needed: "already exists" for the game too.
-                _ => return Err(UpgradeError::TargetExists(parents.to_owned())),
+                // A file where the folder goes "already exists" for the game; one higher up is any error.
+                _ if names.peek().is_none() => return Err(UpgradeError::TargetExists(path.to_owned())),
+                _ => return Err(Error::Format(format!("{path}: a file is in the way")).into()),
             }
         }
-        folder.insert(OsString::from(name), node);
-        Ok(())
+        Ok(folder)
     }
 
     fn next_copy(&mut self) -> PathBuf {
@@ -243,15 +268,24 @@ fn external_region(name: &str) -> Option<(i32, i32)> {
     Some((x.parse::<i32>().ok()? >> 5, z.parse::<i32>().ok()? >> 5))
 }
 
-fn create_dir(path: &Path) -> Result<(), Error> {
-    std::fs::create_dir(path).map_err(|e| Error::io(path, e))?;
+fn create_dir(path: &Path) -> Result<(), UpgradeError> {
+    std::fs::create_dir(path).map_err(|e| match e.kind() {
+        ErrorKind::AlreadyExists => taken(path),
+        _ => Error::io(path, e).into(),
+    })?;
     step();
     Ok(())
+}
+
+fn taken(path: &Path) -> UpgradeError {
+    UpgradeError::TargetExists(path.display().to_string())
 }
 
 /// The entries of the folder `dir` (relative) of `world`, links not followed, `skipped` left out.
 fn read_folder(world: &Path, dir: &Path, skipped: &Path) -> Result<Folder, UpgradeError> {
     let real = world.join(dir);
+    // Before the entries are listed: the file it leaves when it is cut is not one of them.
+    check_folder_writable(&real)?;
     let mut folder = Folder::new();
     for entry in std::fs::read_dir(&real).map_err(|e| Error::io(&real, e))? {
         let entry = entry.map_err(|e| Error::io(&real, e))?;
@@ -285,7 +319,17 @@ fn check_writable(path: &Path) -> Result<(), Error> {
     }
 }
 
-fn lay_out(folder: Folder, at: &Path, new_world: &Path, moves: &mut Vec<Move>) -> Result<(), Error> {
+/// The same for a folder, tried with a throwaway file: the standard library cannot ask.
+fn check_folder_writable(folder: &Path) -> Result<(), Error> {
+    let test = folder.join(WRITE_TEST);
+    std::fs::File::create(&test).map_err(|e| Error::io(folder, e))?;
+    step();
+    std::fs::remove_file(&test).map_err(|e| Error::io(&test, e))
+}
+
+/// Two names that differ only by their case are the same place on some file systems: the second
+/// stops the upgrade.
+fn lay_out(folder: Folder, at: &Path, new_world: &Path, moves: &mut Vec<Move>) -> Result<(), UpgradeError> {
     for (name, node) in folder {
         let to = at.join(name);
         let real = new_world.join(&to);
@@ -295,6 +339,9 @@ fn lay_out(folder: Folder, at: &Path, new_world: &Path, moves: &mut Vec<Move>) -
                 lay_out(inner, &to, new_world, moves)?;
             }
             Node::Copy(copy) => {
+                if real.exists() {
+                    return Err(taken(&real));
+                }
                 std::fs::rename(&copy, &real).map_err(|e| Error::io(&copy, e))?;
                 step();
             }
@@ -339,6 +386,7 @@ mod tests {
         // Never merged nor replaced, and nothing goes under a file.
         assert!(matches!(tree.rename("c", "new"), Err(UpgradeError::TargetExists(p)) if p == "new"));
         assert!(matches!(tree.rename("c", "b/c"), Err(UpgradeError::TargetExists(p)) if p == "b"));
+        assert!(matches!(tree.rename("b", "new/place/a/x/b/c"), Err(UpgradeError::Aborted(_))));
         // The world itself has not moved.
         assert!(world.join("a/sub/y").exists() && !world.join("new").exists());
     }
@@ -378,6 +426,9 @@ mod tests {
         assert_eq!(text(&tree, "missing"), None);
         assert_eq!(text(&tree, "kept/under/a/file"), None);
         assert!(tree.read("folder").is_err());
+        // Neither in the place of a folder nor under a file.
+        assert!(tree.write("folder", b"new").is_err() && tree.write("kept/under", b"new").is_err());
+        assert_eq!(text(&tree, "folder/x").as_deref(), Some("folder/x"));
         assert_eq!(std::fs::read_to_string(world.join("changed")).unwrap(), "changed");
         // Moved afterwards, a copy is still one.
         tree.rename("changed", "moved").unwrap();
@@ -390,6 +441,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(new_world.join("some/where/else")).unwrap(), "added");
         assert!(new_world.join("folder").is_dir() && !new_world.join("kept").exists());
         assert!(!world.join("filefix/cow").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn names_that_differ_by_their_case_stop_the_upgrade() {
+        for (tag, first, second) in [("case-dir", "Data/x", "data/y"), ("case-file", "X", "x")] {
+            let (world, mut tree) = tree(tag, &[]);
+            tree.write(first, b"first").unwrap();
+            tree.write(second, b"second").unwrap();
+            let laid_out = tree.lay_out(&world.join("filefix/new_world"));
+            assert!(matches!(laid_out, Err(UpgradeError::TargetExists(_))), "{laid_out:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_written_stops_the_upgrade() {
+        use std::os::unix::fs::PermissionsExt;
+        let (world, _) = tree("read-only", &["folder/x"]);
+        let folder = world.join("folder");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Nothing stops the administrator, here or in the game.
+        let allowed = std::fs::write(folder.join("try"), "").is_ok();
+        std::fs::remove_dir_all(world.join("filefix/cow")).unwrap();
+        let read = Tree::of_world(&world, &world.join("filefix"));
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(matches!(read, Err(UpgradeError::Aborted(_))), !allowed);
     }
 
     /// Bytes that do not compress: beyond 1 MiB, a chunk goes to a file of its own.
