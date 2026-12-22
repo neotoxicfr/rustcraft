@@ -2428,6 +2428,7 @@ dependencies = [
  "rc-proto",
  "rc-proto-v777",
  "rc-testdata",
+ "rc-text",
 ]
 
 [[package]]

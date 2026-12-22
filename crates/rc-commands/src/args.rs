@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use hashbrown::HashMap;
 use rc_proto_v777::commands::{ArgType, Bounds};
 
+use crate::component_value::tag_of;
 use crate::parse::Source;
 use crate::reader::{Reader, is_id_char, java_split_space, read_id};
 use crate::selector::{SelParser, is_uuid};
@@ -298,17 +299,19 @@ pub fn parse(ty: &ArgType, r: &mut Reader<'_>, data: &Data, src: Source) -> Resu
             }
         }
         A::Component => {
-            crate::snbt::parse_argument(r)?;
+            let at = r.cursor;
+            let v = crate::snbt::parse_argument(r)?;
+            if let Some(msg) = crate::text_schema::read(&tag_of(&v), Some(data)).error {
+                r.cursor = at;
+                return Err(r.err("argument.component.invalid", vec![msg]));
+            }
         }
         A::Style => {
             let at = r.cursor;
-            match crate::snbt::parse_argument(r) {
-                Ok(crate::snbt::Value::Compound(_)) => {}
-                Ok(_) => {
-                    r.cursor = at;
-                    return Err(r.err("argument.style.invalid", vec![String::new()]));
-                }
-                Err(e) => return Err(e),
+            let v = crate::snbt::parse_argument(r)?;
+            if let Some(msg) = crate::text_schema::style(&tag_of(&v), Some(data)).error {
+                r.cursor = at;
+                return Err(r.err("argument.style.invalid", vec![msg]));
             }
         }
         A::Message => message(r, src.selectors, data)?,
@@ -490,7 +493,7 @@ fn enum_word(r: &mut Reader<'_>, values: &[&str], key: &'static str, rewind: boo
 }
 
 /// Coordinates (§ 2.4): `n` components, integer or real; rotation without `^`.
-fn coords(r: &mut Reader<'_>, n: usize, int: bool, rotation: bool) -> Result<(), CmdError> {
+pub(crate) fn coords(r: &mut Reader<'_>, n: usize, int: bool, rotation: bool) -> Result<(), CmdError> {
     let start = r.cursor;
     let incomplete = match (n, rotation) {
         (_, true) => "argument.rotation.incomplete",
@@ -583,7 +586,7 @@ fn message(r: &mut Reader<'_>, selectors: bool, data: &Data) -> Result<(), CmdEr
     Ok(())
 }
 
-fn nbt_path(r: &mut Reader<'_>) -> Result<(), CmdError> {
+pub(crate) fn nbt_path(r: &mut Reader<'_>) -> Result<(), CmdError> {
     let mut first = true;
     let mut depth = 0;
     let unquoted = |c: char| !matches!(c, ' ' | '"' | '\'' | '[' | ']' | '.' | '{' | '}');
@@ -1147,8 +1150,14 @@ enum ItemSugg {
 }
 
 /// Component value checked by its format (error at the start of the value, like the game).
-fn check_component(r: &mut Reader<'_>, at: usize, id: &str, v: &crate::snbt::Value) -> Result<(), CmdError> {
-    crate::components::check(id, v).map_err(|msg| {
+fn check_component(
+    r: &mut Reader<'_>,
+    at: usize,
+    id: &str,
+    v: &crate::snbt::Value,
+    data: &Data,
+) -> Result<(), CmdError> {
+    crate::components::check(id, v, Some(data)).map_err(|msg| {
         r.cursor = at;
         r.err("arguments.item.component.malformed", vec![id.to_owned(), msg])
     })
@@ -1231,7 +1240,7 @@ impl<'a, 'r> ItemParser<'a, 'r> {
                 self.r.skip_whitespace();
                 let at = self.r.cursor;
                 let v = crate::snbt::parse_argument(self.r)?;
-                check_component(self.r, at, &c, &v)?;
+                check_component(self.r, at, &c, &v, self.data)?;
                 self.r.skip_whitespace();
             }
             self.sugg = ItemSugg::NextOrEnd;
@@ -1351,9 +1360,10 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
             Ok(id) => {
                 // Unknown identifier: its error, like the game, as soon as something was read
                 // (`foo:` too); nothing read leaves the plain invalid-identifier error.
+                // Its context stops after it, though the failure is where it starts.
                 let read_any = self.r.cursor > at;
-                self.r.cursor = at;
                 let e = read_any.then(|| self.r.err(key, vec![id]));
+                self.r.cursor = at;
                 self.fail(at, what, e);
                 false
             }
@@ -1474,7 +1484,9 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
             let after = self.r.cursor;
             let id = full_id(self.r.slice(s, after).trim_start());
             if self.ch('=') {
-                return self.tag(&id, "arguments.item.component.malformed", |v| crate::components::check(&id, v));
+                return self.tag(&id, "arguments.item.component.malformed", |v, d| {
+                    crate::components::check(&id, v, Some(d))
+                });
             }
             self.r.cursor = after;
         }
@@ -1482,8 +1494,8 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         if self.id_in(Expect::Predicates, pred, "arguments.item.predicate.unknown") {
             let id = full_id(self.r.slice(s, self.r.cursor).trim_start());
             if self.ch('~') {
-                return self.tag(&id, "arguments.item.predicate.malformed", |v| {
-                    if id == COUNT { crate::components::check(&id, v) } else { Ok(()) }
+                return self.tag(&id, "arguments.item.predicate.malformed", |v, d| {
+                    crate::components::check_predicate(&id, v, Some(d))
                 });
             }
         }
@@ -1500,12 +1512,12 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         &mut self,
         id: &str,
         malformed: &'static str,
-        check: impl Fn(&crate::snbt::Value) -> Result<(), String>,
+        check: impl Fn(&crate::snbt::Value, &Data) -> Result<(), String>,
     ) -> bool {
         let at = self.r.cursor;
         match crate::snbt::value(self.r) {
             Ok(v) => {
-                let Err(msg) = check(&v) else { return true };
+                let Err(msg) = check(&v, self.data) else { return true };
                 let e = self.r.err(malformed, vec![id.to_owned(), msg]);
                 self.fail(self.r.cursor, Expect::Nothing, Some(e));
                 false
