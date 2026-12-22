@@ -311,7 +311,7 @@ fn set_disturbance(s: &Server, m: &Mob, b: &mut Brain, p: [i32; 3]) {
 /// The application of darkness around the warden / the application of an effect to nearby players: darkness 13 s
 /// (without particles or icon) to players in survival or adventure within the radius, unless they already have it
 /// for more than 10 s. Every living player of the world is looked at, LAN guests included.
-pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>, radius: f64) {
+pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], source: Option<&Mob>, radius: f64) {
     for p in s.players_standing_here() {
         if !matches!(p.game_mode, 0 | 2) || crate::mobs::mth::dist2(p.pos, pos) >= radius * radius {
             continue;
@@ -325,7 +325,7 @@ pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>
                 let mut e = crate::effects::Inst::new("minecraft:darkness", 260, 0);
                 e.visible = false;
                 e.icon = false;
-                sv.add_effect(e);
+                sv.add_effect_from(e, source.map(crate::progress::pred::Who::Mob));
             }
         });
     }
@@ -351,7 +351,7 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob, b: &mut Brain) {
     s.bz_brain_tick(m, b);
     m.target = b.mem.attack.get();
     if (m.tick_count + m.id) % 120 == 0 {
-        apply_darkness_around(s, m.pos(), Some(Ent::Mob(m.id)), 20.0);
+        apply_darkness_around(s, m.pos(), Some(&*m), 20.0);
     }
     if m.tick_count % 20 == 0 {
         anger_tick(s, m);

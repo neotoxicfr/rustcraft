@@ -1943,7 +1943,8 @@ impl crate::server::Server {
             }
             let list: Vec<(i32, Nbt)> = ents
                 .into_iter()
-                .map(|e| {
+                .map(|mut e| {
+                    self.join_teams_of_compound(&mut e);
                     self.next_entity += 1;
                     (self.next_entity, e)
                 })

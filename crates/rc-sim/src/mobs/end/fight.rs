@@ -1032,6 +1032,7 @@ impl Server {
                             super::super::explode::Blast::None(false),
                         );
                         self.mobs.end.crystals[i].removed = true;
+                        self.entity_scores_removed(self.mobs.end.crystals[i].uuid);
                     }
                 } else if time >= 80 {
                     self.level_event(3001, top, 0);

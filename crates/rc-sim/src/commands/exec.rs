@@ -734,7 +734,10 @@ impl Server {
                 let m = self.mobs.mob_ref_any(i)?;
                 self.ent_by_uuid(m.ill.owner?)
             }
-            E::Other(_) => {
+            E::Other(i) => {
+                if let Some(l) = self.loose_ent(i) {
+                    return self.ent_by_uuid(self.loose_owner(l)?);
+                }
                 let n = self.ent_nbt(e);
                 self.ent_by_uuid(crate::nbtio::uuid(n.get("Owner"))?)
             }

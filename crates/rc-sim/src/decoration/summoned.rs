@@ -72,12 +72,7 @@ impl Given<'_> {
     }
     /// List of `N` numbers.
     fn nums<const N: usize>(&self, k: &str) -> Option<[f64; N]> {
-        let l = nbtio::list(self.get(k));
-        if l.len() != N {
-            return None;
-        }
-        let v: Vec<f64> = l.iter().filter_map(num).collect();
-        (v.len() == N).then(|| std::array::from_fn(|i| v[i]))
+        nbtio::f64s(self.get(k))
     }
     /// Compound or list field kept as given when present (and non-empty for `non_empty`).
     fn keep(&self, k: &str, non_empty: bool) -> Option<Nbt> {
@@ -301,6 +296,12 @@ fn living_and_own_fields(k: DKind, g: &Given<'_>, f: &mut Vec<(String, Nbt)>) {
             }
         }
     }
+}
+
+/// The mannequin's default description, which its clients hold without being told.
+pub(crate) fn default_description() -> Nbt {
+    let key = Nbt::String("entity.minecraft.mannequin.label".to_owned());
+    Nbt::Compound(vec![("translate".to_owned(), key)])
 }
 
 /// The mannequin's default description (`entity.minecraft.mannequin.label`), not written.

@@ -27,9 +27,9 @@ pub struct Bolt {
     flashes: i32,
     rng: JRand,
     pub(crate) pos: [f64; 3],
-    /// Yaw, pitch and tags (a list, like a compound's `Tags`): only commands set and read them.
+    /// Yaw, pitch and kept fields (tags, name…): only commands set and read them.
     pub(crate) rot: [f32; 2],
-    pub(crate) tags: Nbt,
+    pub(crate) kept: crate::common_fields::Kept,
     visual: bool,
     /// Entity id of the player who called it (channeling): `channeled_lightning` progress on every
     /// strike.
@@ -39,7 +39,7 @@ pub struct Bolt {
     hit: Vec<i32>,
     /// Rank in the entity walk (`walk::next_rank`); spent (removed after the walk).
     pub(crate) rank: u64,
-    removed: bool,
+    pub(crate) removed: bool,
 }
 
 impl Bolt {
@@ -161,26 +161,10 @@ impl Server {
         best.map(|b| b.1)
     }
 
-    /// The lightning bolt `id` while it lives (commands name it, place it and read its UUID).
+    /// The lightning bolt `id` while it lives.
+    #[cfg(test)]
     pub(crate) fn live_bolt(&self, id: i32) -> Option<&Bolt> {
         self.mobs.mounts.bolts.iter().find(|b| b.id == id && b.lives())
-    }
-
-    /// The same for a change (`tp`, `tag`).
-    pub(crate) fn live_bolt_mut(&mut self, id: i32) -> Option<&mut Bolt> {
-        self.mobs.mounts.bolts.iter_mut().find(|b| b.id == id && b.lives())
-    }
-
-    /// `kill` of the lightning bolt `id`: it strikes nothing any more and leaves the world at
-    /// once, or with the walk's removals during the entity walk (the lists keep their slots).
-    /// False if no such bolt lives.
-    pub(crate) fn bolt_kill(&mut self, id: i32) -> bool {
-        let Some(b) = self.live_bolt_mut(id) else { return false };
-        b.removed = true;
-        if !self.walk.on() {
-            self.bolts_post();
-        }
-        true
     }
 
     /// Visual lightning (skeleton horse trap).
@@ -222,7 +206,7 @@ impl Server {
             rng,
             pos,
             rot: [0.0; 2],
-            tags: Nbt::List(Vec::new()),
+            kept: Default::default(),
             visual,
             cause,
             fires: 0,
@@ -531,7 +515,7 @@ impl Server {
             .collect();
         for k in items {
             lightning_fire(&mut self.life.drops[k].fire);
-            self.item_hurt_at(k, "minecraft:lightning_bolt", 5.0, false);
+            self.item_hurt_at(k, "minecraft:lightning_bolt", 5.0, None);
         }
         let orbs: Vec<usize> = (0..self.life.orbs.len())
             .filter(|&k| {
@@ -541,7 +525,7 @@ impl Server {
             .collect();
         for k in orbs {
             lightning_fire(&mut self.life.orbs[k].fire);
-            self.orb_hurt_at(k, "minecraft:lightning_bolt", 5.0);
+            self.orb_hurt_at(k, "minecraft:lightning_bolt", 5.0, None);
         }
         self.decorations_struck_by_lightning(&area);
         self.carts_struck_by_lightning(&area);

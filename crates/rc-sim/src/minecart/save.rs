@@ -298,9 +298,7 @@ impl Cart {
         }
         let m = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
         self.vel = m.map(|v| if v.abs() > 10.0 { 0.0 } else { v });
-        if let Some(Nbt::List(r)) = e.get("Rotation")
-            && let [Nbt::Float(y), Nbt::Float(x)] = r.as_slice()
-        {
+        if let Some([y, x]) = crate::nbtio::f32s::<2>(e.get("Rotation")) {
             self.yaw = y % 360.0;
             self.pitch = (x % 360.0).clamp(-90.0, 90.0);
             self.yaw_o = self.yaw;

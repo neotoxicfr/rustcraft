@@ -329,7 +329,7 @@ fn twenty_tnt(p: &mut Probe, record: &mut SceneRecord) {
         cmd(p, &format!("summon minecraft:experience_orb {x:.3} -60 {z:.3} {{Value:3}}"));
     }
     for x in [85.5, 91.5] {
-        cmd(p, &format!("summon minecraft:falling_block {x} -57 5.5 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1,NoGravity:1b}}"));
+        cmd(p, &format!("summon minecraft:falling_block {x} -57 5.5 {{BlockState:{{Name:\"minecraft:sand\"}},Time:1}}"));
     }
     for _ in 0..2 {
         cmd(p, "summon minecraft:tnt 87.5 -60 9.5 {fuse:30s}");

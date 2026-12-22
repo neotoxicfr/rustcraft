@@ -31,6 +31,7 @@ pub mod functions;
 pub mod hash_order;
 pub mod itempred;
 pub mod kept_entity_index;
+pub(crate) mod loose_ents;
 pub mod other_players;
 pub mod parse_cache;
 pub mod paths;

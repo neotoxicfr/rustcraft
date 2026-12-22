@@ -1754,6 +1754,7 @@ impl Server {
         copy.used_portal |= tnt;
         copy.track = Default::default();
         e.removed = true;
+        e.went_through_portal = true;
         let cooldown = self.dims.ents.remove(&e.id).unwrap_or_default();
         let dim = t.dim.clone();
         // Arrival in the player's dimension from a parked dimension: announced.
@@ -1763,13 +1764,7 @@ impl Server {
             s.dims.ents.insert(copy.id, EntPortal { cooldown: cooldown.cooldown, proc: cooldown.proc });
             if to_player {
                 let muted = std::mem::replace(&mut s.muted, false);
-                match copy.kind {
-                    EntKind::Falling(st) => s.add_entity_packet(&copy, "minecraft:falling_block", st as i32),
-                    EntKind::Tnt(fuse) => {
-                        s.add_entity_packet(&copy, "minecraft:tnt", 0);
-                        let _ = s.send(Event::Entity(EntityEvent::Data { id: copy.id, values: copy.tnt_data(fuse) }));
-                    }
-                }
+                s.announce_sim_entity(&copy);
                 s.muted = muted;
             }
             copy.rank = crate::walk::next_rank();

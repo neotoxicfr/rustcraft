@@ -187,6 +187,7 @@ fn spit_at_the_guest(owner: i32, left_owner: bool) -> Spit {
         left_owner,
         tick: 5,
         rank: 0,
+        kept: Default::default(),
     }
 }
 

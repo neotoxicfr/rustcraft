@@ -206,10 +206,7 @@ impl Vitals {
                 .get("fall_distance")
                 .and_then(|v| if let Nbt::Double(d) = v { Some(*d) } else { None })
                 .unwrap_or(0.0),
-            impulse_impact: match list(p.get("current_explosion_impact_pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => Some([*x, *y, *z]),
-                _ => None,
-            },
+            impulse_impact: crate::nbtio::f64s::<3>(p.get("current_explosion_impact_pos")),
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
             cooldown: 0,
@@ -1802,31 +1799,6 @@ impl Server {
                 let _ = self.send_to_current(e);
             }
         }
-    }
-
-    /// The two packets that announce an item on the ground to a client: the entity, at its
-    /// tracking base like the game (what the other clients hold), then its stack.
-    fn item_announcement(&self, d: &crate::drops::ItemEnt) -> [Event; 2] {
-        let kind = self
-            .data
-            .registry("minecraft:entity_type")
-            .and_then(|r| r.entries.iter().position(|e| e == "minecraft:item"))
-            .map_or(0, |i| i as i32);
-        let (pos, velocity) = d.track.announce_state(d.pos, d.vel);
-        let add = rc_proto_v777::entity::AddEntity {
-            id: d.id,
-            uuid: d.id as u128,
-            kind,
-            pos,
-            velocity,
-            pitch: 0.0,
-            yaw: d.yaw,
-            head_yaw: 0.0,
-            data: 0,
-        };
-        let net = self.net(Some(&d.stack));
-        let data = EntityEvent::Data { id: d.id, values: vec![(8, rc_proto_v777::entity::Meta::Item(net))] };
-        [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
     }
 
     /// Respawn place (S6: bed, anchor or forced point in its dimension, otherwise world

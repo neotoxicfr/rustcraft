@@ -176,6 +176,11 @@ pub(super) fn rotations(v: Option<&Nbt>, d: [f32; 3]) -> [f32; 3] {
     [x, y, z].map(|a| if a.is_finite() { a % 360.0 } else { 0.0 })
 }
 
+/// Default of the data `i` holding the angles of a stand's part.
+pub(crate) fn stand_pose_default(i: u8) -> Meta {
+    Meta::Rotations(POSES[usize::from(i - 16).min(POSES.len() - 1)].1)
+}
+
 /// Network data: flags (small, arms, no base plate, marker), non-default poses.
 pub(super) fn meta(e: &Nbt, values: &mut Vec<(u8, Meta)>) {
     let mut f = 0i8;

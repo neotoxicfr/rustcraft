@@ -24,7 +24,7 @@ mod tests;
 
 pub(crate) use hanging::framed_map_of;
 pub(crate) use living_blocks::decoration_sound_rng;
-pub(crate) use summoned::{entity_fields, summoned};
+pub(crate) use summoned::{default_description, entity_fields, summoned};
 
 use hashbrown::HashSet;
 
@@ -730,6 +730,46 @@ impl Server {
             if !attributes.is_empty() {
                 let _ = self.send(Event::Attributes { entity: id, attributes });
             }
+        }
+    }
+
+    /// Where the clients place kept entity `e`: its position and angles; a hung one and a knot are
+    /// at the corner of their block (the angles of a hung one follow its own data).
+    fn announced_place(&self, e: &Nbt) -> ([f64; 3], [f32; 2]) {
+        match kind_of(e) {
+            Some(k) if k.hanging() || k == DKind::Knot => (block_pos_of(e).map(f64::from), [0.0; 2]),
+            _ => (
+                nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default(),
+                nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default(),
+            ),
+        }
+    }
+
+    /// Kept entity `id`, read again as `new` (`/data`) instead of `old`: the clients are told when
+    /// it is elsewhere or turned. The tick of an armor stand or of a mannequin tells it itself.
+    pub(crate) fn announce_kept_move(&mut self, id: i32, old: &Nbt, new: &Nbt) {
+        let place = self.announced_place(new);
+        if !client_visible(new) || self.announced_place(old) == place {
+            return;
+        }
+        if tracked_position(new).is_some() {
+            if let Some(l) = self.deco.live.iter_mut().find(|l| l.id == id) {
+                l.track.needs_sync = true;
+            }
+            return;
+        }
+        self.announce_still_move(id, place.0, place.1, flag(new, "OnGround"));
+    }
+
+    /// A frame read again (`/data`) puts its item in place: heard when it holds one.
+    pub(crate) fn frame_read_again(&mut self, e: &Nbt) {
+        let sound = match kind_of(e) {
+            Some(DKind::Frame) => "minecraft:entity.item_frame.add_item",
+            Some(DKind::GlowFrame) => "minecraft:entity.glow_item_frame.add_item",
+            _ => return,
+        };
+        if e.get("Item").and_then(Stack::from_nbt).is_some() {
+            self.deco_sound(e, sound, 6, 1.0, 1.0);
         }
     }
 

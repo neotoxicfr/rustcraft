@@ -297,8 +297,9 @@ pub struct Proj {
     pub horizontal_collision: bool,
     /// Piston pushes of the current game tick (cap of 0.51 per axis).
     pub piston_deltas: rc_physics::piston::PistonDeltas,
-    pub no_gravity: bool,
-    pub silent: bool,
+    /// Air, invulnerability, name, tags, silence, no gravity… (`common_fields.rs`).
+    pub common: crate::drops::Common,
+    pub(crate) kept: crate::common_fields::Kept,
     /// Immediate send at the next tracking.
     pub needs_sync: bool,
     /// Marked hurt (explosion): velocity sent as is after the next tracking.
@@ -550,8 +551,8 @@ impl Proj {
             on_ground: false,
             horizontal_collision: false,
             piston_deltas: Default::default(),
-            no_gravity: false,
-            silent: false,
+            common: Default::default(),
+            kept: Default::default(),
             needs_sync: false,
             sync_velocity: false,
             in_ground: false,
@@ -694,9 +695,19 @@ impl Proj {
         self.set_meta(10, Meta::Bool(self.in_ground));
     }
 
-    /// Shared "on fire" flag (0, bit 0).
+    /// Shared flags (0): on fire, glowing.
     pub fn sync_fire_flag(&mut self) {
-        self.set_meta(0, Meta::Byte(i8::from(self.fire > 0)));
+        self.set_meta(0, Meta::Byte(self.kept.shared_flags(self.fire)));
+    }
+
+    /// The kept fields read from a compound: their entity data, a value back to its default
+    /// included.
+    fn set_kept(&mut self, kept: crate::common_fields::Kept) {
+        for (i, v) in kept.data_changes(&self.kept) {
+            self.set_meta(i, v);
+        }
+        self.kept = kept;
+        self.sync_fire_flag();
     }
 
     /// Moves the fields that hold heap data out, leaving empty ones (no allocation either way).
@@ -709,6 +720,7 @@ impl Proj {
             bullet: self.bullet.take(),
             pierced: std::mem::take(&mut self.pierced),
             pierce_killed: self.pierce_killed.take(),
+            kept: std::mem::take(&mut self.kept),
         }
     }
 
@@ -719,11 +731,12 @@ impl Proj {
         self.bullet = h.bullet;
         self.pierced = h.pierced;
         self.pierce_killed = h.pierce_killed;
+        self.kept = h.kept;
     }
 }
 
 /// The fields of a projectile that hold heap data: stacks, entity data, pierced lists, bullet
-/// state. Without them, a copy of the projectile allocates nothing.
+/// state, kept common fields. Without them, a copy of the projectile allocates nothing.
 struct HeavyFields {
     item: Stack,
     weapon: Option<Stack>,
@@ -731,6 +744,7 @@ struct HeavyFields {
     bullet: Option<Box<crate::mobs::end::bullet::BulletState>>,
     pierced: Vec<i32>,
     pierce_killed: Option<Vec<Killed>>,
+    kept: crate::common_fields::Kept,
 }
 
 /// A victim of a piercing arrow kept for `killed_by_arrow`: a mob, or a player by its entity id
@@ -830,6 +844,9 @@ impl Server {
         for (i, v, _) in &p.meta {
             let default = match (p.kind, *i) {
                 (_, 0) => Meta::Byte(0),
+                (_, 2) => Meta::Text(None),
+                (_, 3..=5) => Meta::Bool(false),
+                (_, 7) => Meta::Int(0),
                 (k, 8) if k.arrow_like() => Meta::Byte(0),
                 (k, 9) if k.arrow_like() => Meta::Byte(0),
                 (k, 10) if k.arrow_like() => Meta::Bool(false),

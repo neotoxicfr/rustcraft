@@ -10,10 +10,12 @@ use rc_proto_v777::entity::Meta;
 use super::physics::{BlockHit, EntityHit, FACES, Hit, Target};
 use super::{PKind, Pickup, Proj};
 use crate::blocks::{Dir, flag};
+use crate::commands::ents::E;
 use crate::effects::Inst;
 use crate::mobs::mob::Ent;
 use crate::mobs::species::Kind;
 use crate::player::Stack;
+use crate::progress::pred::Who;
 use crate::server::Server;
 
 /// Color of a potion: own color, otherwise mix of the visible effects
@@ -62,9 +64,10 @@ pub(crate) fn arrow_knockback_push(vel: [f64; 3], scale: f64) -> Option<[f64; 3]
     (m[0] * m[0] + m[1] * m[1] > 0.0).then_some([m[0], 0.1, m[1]])
 }
 
-/// What a splash potion spreads around it: its effects, its own duration scale, whether it is
+/// What a splash potion spreads around it: the potion, its effects, its own duration scale, whether it is
 /// water, the point it broke at.
 struct Splash<'a> {
+    potion: &'a Proj,
     effects: &'a [Inst],
     duration_scale: f32,
     water: bool,
@@ -298,7 +301,7 @@ impl Server {
                 }
             }
             let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
             }
             if p.pierce == 0 {
@@ -376,9 +379,21 @@ impl Server {
             PKind::SpectralArrow => vec![Inst::new("minecraft:glowing", p.spectral_duration, 0)],
             _ => Vec::new(),
         };
+        let source = self.effect_source(p);
         for e in list {
-            self.give_ent_effect(t, e, 1.0);
+            self.give_ent_effect(t, e, 1.0, Some(source));
         }
+    }
+
+    /// Source of the effects projectile `p` gives: its owner (a player wherever it stands, a
+    /// living mob), the projectile itself when there is none.
+    pub(crate) fn effect_source<'a>(&self, p: &'a Proj) -> Who<'a> {
+        let owner = match self.proj_owner(p) {
+            Some(Ent::Player) => Some(E::Player),
+            Some(Ent::Mob(id)) => Some(E::Mob(id)),
+            None => p.owner.and_then(|u| self.player_with_uuid(u)),
+        };
+        owner.map_or(Who::Proj(p), Who::E)
     }
 
     /// Duration scale of a stack (`potion_duration_scale`, the item's default).
@@ -395,15 +410,16 @@ impl Server {
             .unwrap_or(1.0)
     }
 
-    /// Effect applied (instant one applied with `scale`), indirect source = owner.
-    pub(crate) fn give_ent_effect(&mut self, t: Ent, e: Inst, scale: f64) {
+    /// Effect applied (instant one applied with `scale`); `source`: who gives it, as the criteria
+    /// of a player see it.
+    pub(crate) fn give_ent_effect(&mut self, t: Ent, e: Inst, scale: f64, source: Option<Who<'_>>) {
         if crate::lootfn::instantaneous(&e.id) {
             self.instant_on(t, &e.id, e.amp, scale, None, None);
             return;
         }
         match t {
             Ent::Player => {
-                self.add_effect(e);
+                self.add_effect_from(e, source);
             }
             Ent::Mob(id) => {
                 if let Some(i) = self.mob_index(id)
@@ -523,7 +539,7 @@ impl Server {
         p.pos = [p.pos[0] - s(p.vel[0]) * k, p.pos[1] - s(p.vel[1]) * k, p.pos[2] - s(p.vel[2]) * k];
         p.vel = [0.0; 3];
         let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
-        if !p.silent {
+        if !p.kept.silent {
             self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
         }
         p.in_ground = true;
@@ -622,7 +638,7 @@ impl Server {
         }
         // Dodged enderman: neither sound nor bounce, the trident keeps going.
         if self.proj_side_effects(t, hurt) {
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound("minecraft:item.trident.hit", 6, p.pos, 1.0, 1.0);
             }
             self.proj_deflect_reverse(p, [0.02, 0.2, 0.02]);
@@ -780,7 +796,7 @@ impl Server {
             }
             PKind::ShulkerBullet => self.shulker_bullet_hit(p, t, owner), // F15
             // F16: wither skull.
-            PKind::WitherSkull => self.wither_skull_hit_entity(t, owner, kb),
+            PKind::WitherSkull => self.wither_skull_hit_entity(p, t, owner, kb),
             _ => {}
         }
     }
@@ -847,7 +863,7 @@ impl Server {
             self.burning_arrow_on_tnt_cart(p, t, owner);
             let burning = Some(p.fire > 0);
             self.with_direct(burning, |s| s.hurt_other(t, "minecraft:trident", owner, 8.0));
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound("minecraft:item.trident.hit", 6, p.pos, 1.0, 1.0);
             }
             self.proj_deflect_reverse(p, [0.02, 0.2, 0.02]);
@@ -882,7 +898,7 @@ impl Server {
         let burning = Some(p.fire > 0);
         if exploded || self.with_direct(burning, |s| s.hurt_other(t, "minecraft:arrow", owner, damage as f32)) {
             let pitch = 1.2 / (p.rng.next_float() * 0.2 + 0.9);
-            if !p.silent {
+            if !p.kept.silent {
                 self.world_sound(p.hit_sound, 6, p.pos, 1.0, pitch);
             }
             if p.pierce == 0 {
@@ -1041,7 +1057,7 @@ impl Server {
             PKind::XpBottle => {
                 let bp = p.block_pos();
                 self.level_event(2002, bp, -13083194);
-                if !p.silent {
+                if !p.kept.silent {
                     self.level_event(1053, bp, 0);
                 }
                 let n = 3 + p.rng.next_int_bound(5) + p.rng.next_int_bound(5);
@@ -1250,12 +1266,12 @@ impl Server {
         let color = potion_color(&item);
         if instant {
             self.level_event(2007, bp, color);
-            if !p.silent {
+            if !p.kept.silent {
                 self.level_event(1054, bp, 0);
             }
         } else {
             self.level_event(2002, bp, color);
-            if !p.silent {
+            if !p.kept.silent {
                 self.level_event(1053, bp, 0);
             }
         }
@@ -1304,7 +1320,7 @@ impl Server {
             }
             (dist < 16.0).then(|| 1.0 - dist.sqrt() / 4.0)
         };
-        let splash = Splash { effects: &effects, duration_scale: scale_d, water: is_water(item), origin: p.pos };
+        let splash = Splash { potion: p, effects: &effects, duration_scale: scale_d, water: is_water(item), origin: p.pos };
         let by = self.proj_owner(p);
         for (e, _) in self.living_in(&area) {
             let Some(scale) = self.living_box(e).and_then(share) else { continue };
@@ -1339,7 +1355,7 @@ impl Server {
                     n.dur = (scale * f64::from(eff.dur) * f64::from(splash.duration_scale) + 0.5) as i32;
                 }
                 if n.infinite() || n.dur > 20 {
-                    self.give_ent_effect(e, n, 1.0);
+                    self.give_ent_effect(e, n, 1.0, Some(self.effect_source(splash.potion)));
                 }
             }
         }

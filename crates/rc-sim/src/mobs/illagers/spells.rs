@@ -27,6 +27,14 @@ pub struct Fangs {
     pub rank: u64,
     /// Announced to the client (L9-TICK: false again once the player has left their world).
     pub seen: bool,
+    pub(crate) kept: crate::common_fields::Kept,
+}
+
+impl Fangs {
+    /// Made from their identifier: these fangs are never saved.
+    pub(crate) fn uuid(&self) -> u128 {
+        (self.id as u128) << 64 | 0x4600_0000_0000_0000
+    }
 }
 
 impl Server {
@@ -205,6 +213,7 @@ impl Server {
             removed: false,
             rank: crate::walk::next_rank(),
             seen: false,
+            kept: Default::default(),
         };
         self.fangs_pair(&mut f);
         self.mobs.ill.fangs.push(f);
@@ -218,7 +227,7 @@ impl Server {
     fn fangs_pair(&mut self, f: &mut Fangs) {
         let add = AddEntity {
             id: f.id,
-            uuid: (f.id as u128) << 64 | 0x4600_0000_0000_0000,
+            uuid: f.uuid(),
             kind: self.entity_kind_id("minecraft:evoker_fangs"),
             pos: f.pos,
             velocity: [0.0; 3],
@@ -228,6 +237,10 @@ impl Server {
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
+        let values = f.kept.announced_data(f.kept.shared_flags(0));
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: f.id, values }));
+        }
         f.seen = true;
     }
 
@@ -291,9 +304,9 @@ impl Server {
         if !self.mobs.ill.fangs.iter().any(|f| f.removed) {
             return;
         }
-        let gone: Vec<i32> = self.mobs.ill.fangs.iter().filter(|f| f.removed).map(|f| f.id).collect();
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        self.mobs.ill.fangs.retain(|f| !f.removed);
+        let gone: Vec<Fangs> = self.mobs.ill.fangs.extract_if(.., |f| f.removed).collect();
+        gone.iter().for_each(|f| self.entity_scores_removed(f.uuid()));
+        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|f| f.id).collect())));
     }
 
     /// 6 magic (indirect if the caster lives), the caster's allies and invulnerable mobs spared;

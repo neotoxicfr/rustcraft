@@ -72,8 +72,16 @@ impl Server {
     /// The current player's bobber leaves this world without a word to the clients (they forget
     /// it with the world); its slot stays, emptied, until the end of the walk.
     pub(crate) fn drop_own_hook(&mut self) {
-        if let Some(slot) = self.own_hook_slot() {
-            self.proj.hooks[slot] = None;
+        if let Some(h) = self.own_hook_slot().and_then(|slot| self.proj.hooks[slot].take()) {
+            self.entity_scores_removed(h.p.uuid);
+        }
+    }
+
+    /// `kill` of the bobber `id`, whoever cast it; its slot stays, emptied, until the end of the walk.
+    pub(crate) fn hook_kill(&mut self, id: i32) {
+        let mut slots = self.proj.hooks.iter_mut();
+        if let Some(h) = slots.find(|h| h.as_ref().is_some_and(|h| h.p.id == id)).and_then(Option::take) {
+            self.hook_gone(&h);
         }
     }
 
@@ -199,7 +207,8 @@ impl Server {
     }
 
     /// The clients are told the bobber `h` (already out of its slot) is gone.
-    fn hook_gone(&self, h: &Hook) {
+    fn hook_gone(&mut self, h: &Hook) {
+        self.entity_scores_removed(h.p.uuid);
         let _ = self.send(Event::Entity(EntityEvent::Remove(vec![h.p.id])));
     }
 

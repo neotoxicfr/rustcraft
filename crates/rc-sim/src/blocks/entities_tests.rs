@@ -204,9 +204,9 @@ fn concrete_powder_landing_beside_water_solidifies() {
     // Placed without a shape update: only the landing can harden it.
     p.s.set_block([120, -59, 120], s, flag::CLIENTS | flag::KNOWN_SHAPE);
     assert_eq!(name_at(&p, [120, -59, 120]), "minecraft:white_concrete_powder", "hardened before landing");
-    p.s.on_land([120, -59, 120], s, air);
+    p.s.on_land([120, -59, 120], s, air, false);
     assert_eq!(name_at(&p, [120, -59, 120]), "minecraft:white_concrete");
-    p.s.on_land([124, -59, 120], s, air);
+    p.s.on_land([124, -59, 120], s, air, false);
     assert_eq!(name_at(&p, [124, -59, 120]), "minecraft:white_concrete_powder");
     drop(p);
     let _ = std::fs::remove_dir_all(dir);

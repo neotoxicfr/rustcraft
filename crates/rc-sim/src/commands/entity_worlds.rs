@@ -15,10 +15,12 @@ use super::kept_entity_index::KeptEntityIndex;
 use super::select::{Sel, parse};
 use super::select_candidates::{Record, record_in};
 use super::src::{Fail, Src};
+use crate::blocks::entities::SimEntity;
 use crate::dims::World;
 use crate::drops::{ItemEnt, Orb};
 use crate::minecart::Carts;
 use crate::mobs::Mobs;
+use crate::projectiles::Projs;
 use crate::server::{DIMENSIONS, Server};
 use crate::tr;
 
@@ -31,13 +33,13 @@ pub(crate) struct WorldEntityLists<'a> {
     pub(super) kept: &'a HashMap<(i32, i32), Vec<(i32, Nbt)>>,
     pub(super) kept_index: &'a KeptEntityIndex,
     pub(super) carts: &'a Carts,
-    /// The entity exploding right now, out of its list.
-    pub(super) exploding: Option<&'a (i32, Nbt)>,
+    /// Falling blocks and primed TNT.
+    pub(super) sims: &'a [SimEntity],
+    pub(super) projs: &'a Projs,
 }
 
 impl WorldEntityLists<'_> {
-    /// Whether this world holds entity `e`; never the player, who is the server's own. A
-    /// lightning bolt still alive counts, though no selector lists one.
+    /// Whether this world holds entity `e`; never the player, who is the server's own.
     pub(crate) fn holds(&self, e: E) -> bool {
         record_in(self, e).is_some()
     }
@@ -51,7 +53,8 @@ impl WorldEntityLists<'_> {
             || self.kept.values().any(|list| !list.is_empty())
             || !self.mobs.end.snapshots.is_empty()
             || self.carts.list.iter().any(Option::is_some)
-            || self.exploding.is_some()
+            || self.projs.blast_ent.is_some()
+            || self.loose().next().is_some()
     }
 }
 
@@ -75,7 +78,8 @@ impl World {
             kept: &self.entities,
             kept_index: &self.kept_index,
             carts: &self.carts,
-            exploding: self.proj.blast_ent.as_ref(),
+            sims: &self.bs.entities.list,
+            projs: &self.proj,
         }
     }
 }
@@ -133,7 +137,8 @@ impl Server {
             kept: &self.entities,
             kept_index: &self.kept_index,
             carts: &self.carts,
-            exploding: self.proj.blast_ent.as_ref(),
+            sims: &self.bs.entities.list,
+            projs: &self.proj,
         }
     }
 

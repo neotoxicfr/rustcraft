@@ -1080,27 +1080,10 @@ impl Server {
         // (`update_mob_observers`), once the guest's chunks have reached it.
         self.send_personal(Event::PlayerInfo(InfoUpdate { actions: INFO_ADD, entries }));
         // Items (broadcast afterwards to everyone).
-        let drops: Vec<(i32, [f64; 3], Stack)> =
-            self.life.drops.iter().map(|d| (d.id, d.pos, d.stack.clone())).collect();
-        let item_kind = self.entity_kind_id("minecraft:item");
-        for (id, pos, st) in drops {
-            let add = rc_proto_v777::entity::AddEntity {
-                id,
-                uuid: 0x5332_0000_0000_0000_0000_0000_0000_0000 | id as u32 as u128,
-                kind: item_kind,
-                pos,
-                velocity: [0.0; 3],
-                pitch: 0.0,
-                yaw: 0.0,
-                head_yaw: 0.0,
-                data: 0,
-            };
-            self.send_personal(Event::Entity(EntityEvent::Add(Box::new(add))));
-            let net = self.net(Some(&st));
-            self.send_personal(Event::Entity(EntityEvent::Data {
-                id,
-                values: vec![(8, rc_proto_v777::entity::Meta::Item(net))],
-            }));
+        for d in &self.life.drops {
+            for e in self.item_announcement(d) {
+                self.send_personal(e);
+            }
         }
     }
 

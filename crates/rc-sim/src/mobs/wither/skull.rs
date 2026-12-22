@@ -38,7 +38,7 @@ impl Server {
     }
 
     /// The impact of a wither head against an entity.
-    pub(crate) fn wither_skull_hit_entity(&mut self, t: Ent, owner: Option<Ent>, kb: (f64, f64)) {
+    pub(crate) fn wither_skull_hit_entity(&mut self, p: &Proj, t: Ent, owner: Option<Ent>, kb: (f64, f64)) {
         let hurt = match owner {
             Some(o) => {
                 let hurt = self.proj_damage(t, "minecraft:wither_skull", 8.0, Some(o), kb);
@@ -64,7 +64,7 @@ impl Server {
         if secs > 0 {
             match t {
                 Ent::Player => {
-                    self.give_player_effect("minecraft:wither", 20 * secs, 1);
+                    self.give_player_effect_by("minecraft:wither", 20 * secs, 1, Some(self.effect_source(p)));
                 }
                 Ent::Mob(id) => {
                     if let Some(i) = self.mob_index(id)
