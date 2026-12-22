@@ -488,8 +488,15 @@ pub fn sound_source(m: &Mob) -> Option<i32> {
 
 /// Before the common tick (`tick` overridden before `super.tick`).
 pub fn pre_tick(m: &mut Mob) {
-    if m.kind == Kind::Parrot {
-        m.surf.ride_cd += 1;
+    match m.kind {
+        Kind::Parrot => m.surf.ride_cd += 1,
+        // Known before the first tick ages it: a baby read back one tick from growing up drops
+        // its scute too.
+        Kind::Turtle => {
+            let baby = m.is_baby();
+            m.surf.prev_baby.get_or_insert(baby);
+        }
+        _ => {}
     }
 }
 
