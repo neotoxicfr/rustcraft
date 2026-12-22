@@ -531,6 +531,29 @@ fn paused_tick_releases_ended_music() {
     check_counts(&e);
 }
 
+/// Subtitles drained every frame: same events as the taken list, and the queue keeps its buffer,
+/// so the next bursts of the same size do not allocate.
+#[test]
+fn drained_subtitles_keep_the_queue_buffer() {
+    let (mut e, _m) = headless(Opt::NEW, "drained-subtitles");
+    assert_eq!(e.drain_subtitles().count(), 0, "subtitles off");
+    e.set_subtitles(true);
+    let burst = |e: &mut AudioEngine| {
+        for i in 0..5 {
+            e.play_request(mono_at([f64::from(i), 64.0, 0.0], i64::from(i))).expect("sound launched");
+        }
+    };
+    burst(&mut e);
+    let buffer = e.subtitles.as_ref().map(|l| (l.as_ptr(), l.capacity()));
+    for round in 0..3 {
+        let seen: Vec<f64> = e.drain_subtitles().map(|s| s.pos[0]).collect();
+        assert_eq!(seen, [0.0, 1.0, 2.0, 3.0, 4.0], "round {round}");
+        assert_eq!(e.drain_subtitles().count(), 0, "round {round}: queue not emptied");
+        burst(&mut e);
+        assert_eq!(e.subtitles.as_ref().map(|l| (l.as_ptr(), l.capacity())), buffer, "round {round}: buffer lost");
+    }
+}
+
 /// Mixed scenario: direct launches and requests (loops, repeated with delay, deferred),
 /// stops, subtitles. Returns the mixer output (bits), the subtitles and the channel state.
 fn ids_run(opt: Opt, name: &str) -> (Vec<u32>, Vec<String>, Vec<String>) {
