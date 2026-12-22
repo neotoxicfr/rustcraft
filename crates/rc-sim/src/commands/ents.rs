@@ -337,7 +337,9 @@ impl Server {
             let mut full = n.clone();
             nbtio::set(&mut full, "UUID", nbtio::uuid_nbt(c.uuid));
             nbtio::remove(&mut full, "Passengers");
+            let before = self.cart_non_default(&c);
             c.load(self, &full);
+            self.cart_common_data_changed(&mut c, &before);
             self.cart_put(k, c);
             return;
         }

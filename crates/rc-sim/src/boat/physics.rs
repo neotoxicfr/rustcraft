@@ -110,7 +110,7 @@ impl Server {
 
     /// The shared "on fire" flag (data 0): burning or kept burning for show (`HasVisualFire`), next
     /// to the glowing flag kept in the boat's fields.
-    fn boat_sync_fire_flag(c: &mut Cart) {
+    pub(crate) fn boat_sync_fire_flag(c: &mut Cart) {
         let flag = |key: &str| crate::nbtio::int(&c.nbt, key).is_some_and(|v| v != 0);
         let on_fire = c.fire > 0 || flag("HasVisualFire");
         let flags = i8::from(on_fire) | if flag("Glowing") { 0x40 } else { 0 };
