@@ -34,14 +34,18 @@ has RCON (port 25581, random local password in its `server.properties`):
 ## Test pack (`tools/testmap/rustcraft-test`)
 
 Our own content (command functions). Builds the map on first start
-(score marker), freezes time and weather, turns off monster spawning and random ticks.
+(score marker), freezes time and weather (noon, clear), turns off monster spawning and random ticks.
 To rebuild: delete the `rustcraft-test` world from the test server.
+
+Pitfall: the pack sets the difficulty to easy, but the server puts back that of its
+`server.properties` at each start, and peaceful removes the zombie, the skeleton and the creeper
+for good: keep `difficulty=easy` there.
 
 Ground: grass at y = −60, you walk at y = −59, spawn point (0, −59, −8).
 
 | Zone | Location | Contents | Checks |
 |---|---|---|---|
-| Friction | x 0..77, z 0..7 | ice, packed ice, blue ice, soul sand, honey, slime, dirt, soul soil; tower above the slime; bed | sliding, slowdown, reduced jump, bounces |
+| Friction | x 0..77, z 0..7; bed at x 54, z 10..11 | ice, packed ice, blue ice, soul sand, honey, slime, dirt, soul soil; tower above the slime; bed | sliding, slowdown, reduced jump, bounces |
 | Steps | x 0..44, z 12..20 | slabs, stairs, carpet, path, snow 1/4/7/8, fences, walls, fence gate, farmland, tall slabs, walkway above a pit | step-up, support, stopping at the edge when sneaking |
 | Climbables | x 0..16, z 24..25 | ladder, vines, scaffolding, twisting vines, open trapdoor on a ladder | climbing, descending, hanging on |
 | Slowing blocks | x 0..21, z 34..39 | cobwebs, sweet berries, powder snow | slowdown multipliers |
