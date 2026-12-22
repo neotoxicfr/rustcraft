@@ -598,8 +598,9 @@ struct Builder<'a> {
     rules: Vec<Rule>,
     conds: Vec<Cond>,
     ores: Vec<OreRule>,
-    named_rules: HashMap<String, RuleId>,
-    named_conds: HashMap<String, CondId>,
+    /// Named rules and conditions met so far, `None` while their own file is being compiled.
+    named_rules: HashMap<String, Option<RuleId>>,
+    named_conds: HashMap<String, Option<CondId>>,
     noise_slots: Vec<(u32, bool)>,
     biome_slots: u32,
 }
@@ -617,12 +618,13 @@ impl Builder<'_> {
     fn rule(&mut self, j: &Json) -> Result<RuleId, Error> {
         if let Some(name) = j.as_str() {
             let id = full_id(name);
-            if let Some(r) = self.named_rules.get(&id) {
-                return Ok(*r);
+            if let Some(known) = self.named_rules.get(&id) {
+                return known.ok_or_else(|| bad(&format!("{id} refers to itself")));
             }
             let inner = self.pack.json("material_rule", &id)?;
+            self.named_rules.insert(id.clone(), None);
             let r = self.rule(&inner)?;
-            self.named_rules.insert(id, r);
+            self.named_rules.insert(id, Some(r));
             return Ok(r);
         }
         let r = match ty(j) {
@@ -684,12 +686,13 @@ impl Builder<'_> {
     fn cond(&mut self, j: &Json) -> Result<CondId, Error> {
         if let Some(name) = j.as_str() {
             let id = full_id(name);
-            if let Some(c) = self.named_conds.get(&id) {
-                return Ok(*c);
+            if let Some(known) = self.named_conds.get(&id) {
+                return known.ok_or_else(|| bad(&format!("condition {id} refers to itself")));
             }
             let inner = self.pack.json("material_condition", &id)?;
+            self.named_conds.insert(id.clone(), None);
             let c = self.cond(&inner)?;
-            self.named_conds.insert(id, c);
+            self.named_conds.insert(id, Some(c));
             return Ok(c);
         }
         let int = |k: &str| j.get(k).and_then(Json::as_i32).ok_or_else(|| bad(k));
@@ -827,7 +830,9 @@ pub enum BiomeView<'a> {
     Source { src: &'a BiomeSource, zoom_seed: i64, searcher: Searcher },
     /// What `Source` returns, read from the 3 × 3 chunks already computed by the same source
     /// (`RUSTCRAFT_OPT_CAVE_TOP_FROM_CHUNK_BIOMES`, carved caves): no climate recomputed. A quart
-    /// outside them in y (never clamped, unlike `Region`) asks the source.
+    /// outside them in y (never clamped, unlike `Region`) asks the source. Where a climate is tied
+    /// between biomes the two may differ: the last leaf searched decides, which the game keeps per
+    /// thread, so that its own answer depends on what the thread did before (docs/perf.md).
     ChunkThenSource {
         chunks: [&'a ChunkBiomes; 9],
         cx: i32,
@@ -1224,7 +1229,8 @@ impl MaterialSystem {
     }
 
     /// "Compiled" context for an expected volume: vein pre-filling (game order) and
-    /// shortcut of the biome conditions (`possible` = biomes present around, `None` = none).
+    /// shortcut of the biome conditions (`possible` = biomes present around, `None` = none). The
+    /// step of `expected` is 1, as in the two walks of the game (a chunk, one block of a cave).
     pub fn compile(&self, env: &mut Env, expected: Volume, possible: Option<&[bool]>) -> MatState {
         let mut st = MatState::empty(self.opts);
         self.compile_into(env, expected, possible, false, None, &mut st);
@@ -2316,4 +2322,84 @@ pub fn possible_biomes(n: usize, chunks: &[&ChunkBiomes]) -> Vec<bool> {
         }
     }
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `f` on a rule compiler over `files` (registry key, text), without game data.
+    fn with_builder<R>(files: &[(&str, &str)], f: impl FnOnce(&mut Builder) -> R) -> R {
+        let router = crate::generator::ROUTER_FIELDS.map(|k| format!("\"{k}\": 0.0")).join(", ");
+        let settings =
+            format!(r#"{{"noise": {{"min_y": 0, "height": 16}}, "sea_level": 0, "noise_router": {{{router}}}}}"#);
+        let mut pack = DataPack::default();
+        pack.insert("noise_settings/minecraft:constant", settings);
+        for (key, text) in files {
+            pack.insert(key, (*text).to_owned());
+        }
+        let mut g = Generator::new(&pack, "minecraft:constant", 0).expect("generator of constants");
+        let mut blocks = BlockTable::new(&pack);
+        f(&mut Builder {
+            pack: &pack,
+            g: &mut g,
+            blocks: &mut blocks,
+            biomes: &HashMap::new(),
+            n_biomes: 0,
+            gc: GenContext { min_y: 0, depth: 16, sea: 0 },
+            rules: Vec::new(),
+            conds: Vec::new(),
+            ores: Vec::new(),
+            named_rules: HashMap::new(),
+            named_conds: HashMap::new(),
+            noise_slots: Vec::new(),
+            biome_slots: 0,
+        })
+    }
+
+    /// A rule or a condition whose file leads back to itself is an error of the pack, not a stack
+    /// overflow of the process.
+    #[test]
+    fn named_references_in_a_circle_are_refused() {
+        let files = [
+            ("material_rule/minecraft:own", r#""minecraft:own""#),
+            ("material_rule/minecraft:a", r#"{"type": "sequence", "sequence": [{"type": "bandlands"}, "b"]}"#),
+            ("material_rule/minecraft:b", r#"{"type": "condition", "if_true": {"type": "hole"}, "then_run": "a"}"#),
+            ("material_condition/minecraft:c", r#"{"type": "not", "invert": "d"}"#),
+            ("material_condition/minecraft:d", r#"{"type": "not", "invert": "c"}"#),
+            (
+                "material_rule/minecraft:e",
+                r#"{"type": "condition", "if_true": "c", "then_run": {"type": "bandlands"}}"#,
+            ),
+        ];
+        for (rule, culprit) in
+            [("own", "minecraft:own"), ("a", "minecraft:a"), ("b", "minecraft:b"), ("e", "minecraft:c")]
+        {
+            let error = with_builder(&files, |b| b.rule(&Json::Str(rule.into()))).expect_err(rule).to_string();
+            assert!(error.contains(&format!("{culprit} refers to itself")), "{rule}: {error}");
+        }
+    }
+
+    /// Named several times without a circle, a rule or a condition is compiled once and shared.
+    #[test]
+    fn repeated_named_references_share_one_compilation() {
+        let files = [
+            ("material_condition/minecraft:c", r#"{"type": "hole"}"#),
+            (
+                "material_rule/minecraft:a",
+                r#"{"type": "condition", "if_true": "c", "then_run": {"type": "bandlands"}}"#,
+            ),
+            (
+                "material_rule/minecraft:root",
+                r#"{"type": "sequence", "sequence": ["a", "minecraft:a", {"type": "condition", "if_true": "c", "then_run": "a"}]}"#,
+            ),
+        ];
+        with_builder(&files, |b| {
+            let root = b.rule(&Json::Str("root".into())).expect("rules without a circle");
+            let Rule::Sequence(v) = &b.rules[root as usize] else { panic!("sequence expected") };
+            assert_eq!(v[0], v[1]);
+            assert!(matches!(b.rules[v[2] as usize], Rule::Condition(_, r) if r == v[0]));
+            assert_eq!((b.rules.len(), b.conds.len()), (4, 1));
+        });
+    }
 }
