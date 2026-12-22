@@ -58,10 +58,13 @@ const LOOK_AGAIN: u64 = 200;
 /// that gets loaded is read from memory from then on, and nothing else changes its starts.
 #[derive(Default)]
 pub struct StartsOnDisk {
-    by_dimension: std::cell::RefCell<hashbrown::HashMap<String, hashbrown::HashMap<(i32, i32), OnDisk>>>,
+    by_dimension: std::cell::RefCell<hashbrown::HashMap<String, ReadChunks>>,
     #[cfg(test)]
     pub(crate) reads: std::cell::Cell<usize>,
 }
+
+/// What was found on disk for the chunks of a dimension.
+type ReadChunks = hashbrown::HashMap<(i32, i32), OnDisk>;
 
 /// The `starts` compound of a chunk, or the tick to look for it again.
 #[derive(Clone)]
