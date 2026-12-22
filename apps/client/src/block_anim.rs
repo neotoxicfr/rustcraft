@@ -1661,8 +1661,8 @@ pub fn stalactite_fluid(
     let r = root?;
     let above = [r[0], r[1] + 1, r[2]];
     let a = state(above);
-    let fluid =
-        if data.state(a).map(|x| x.block) == Some(mud) && !evaporates_at(above) { Fluid::Water } else { phys.fluids.fluid(a) };
+    let wet_mud = data.state(a).map(|x| x.block) == Some(mud) && !evaporates_at(above);
+    let fluid = if wet_mud { Fluid::Water } else { phys.fluids.fluid(a) };
     Some(match fluid {
         Fluid::Lava => (K::DrippingDripstoneLava, true),
         Fluid::Water => (K::DrippingDripstoneWater, true),
