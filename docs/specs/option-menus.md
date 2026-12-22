@@ -370,7 +370,9 @@ Dialog rendering: out of scope for this document.
   `y_content + top_margin`; entry height = `top_margin + 18`, `top_margin` = 0 for the
   first entry of the list, 18 otherwise.
 - Closing (Done or Esc): applies the pending deferred sliders, goes back to the previous
-  screen, **writes `options.txt`** (and therefore sends the client information if changed).
+  screen, **writes `options.txt`** (and therefore sends the client information if changed). Language:
+  Esc leaves without applying the highlighted one, only Done (or a double click) applies it.
+- A screen built again keeps its focus; only a newly opened one gets its initial focus.
 
 ### 3.4 Video (`options.videoTitle`)
 
@@ -875,7 +877,7 @@ translation of the name, otherwise the `key.mouse` fallback "Button %s".
 6. Language list: built from the packs' metadata (the jar contains only
    `en_us.json`, the others come from the asset index) — to be confirmed at implementation.
 7. "Friends" button and screens tied to the Microsoft account (friends, presence, Xbox, Realms, telemetry):
-   exact behavior not followed; to be hidden on the Rustcraft side.
+   exact behavior not followed; the button is shown inactive, its key does nothing.
 8. Repetition of the background textures (`menu_background`, `menu_list_background`, separators)
    beyond their size: assumed to use the sampler's "repeat" mode (UV > 1).
 9. `title-screen-servers.md` § 1.1 describes **two** blur passes; `post_effect/blur.json`

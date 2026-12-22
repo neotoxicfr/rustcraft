@@ -760,6 +760,8 @@ fn opt_label(lang: &rc_text::Lang, o: &Options, opt: &Opt, pending: Option<&Val>
 const OPT_BASE: u32 = 100;
 const BIND: u32 = 1000;
 const RESET: u32 = 2000;
+/// Titles of the key list, one id per category (the focus is found again by its id).
+const CATEGORY: u32 = 900;
 const DONE: u32 = 50;
 const RESET_ALL: u32 = 51;
 const SEARCH: u32 = 52;
@@ -1328,6 +1330,13 @@ impl Menus {
                     }
                     _ => {}
                 },
+                Some(Id::Language) => {
+                    // Left without confirming: the language highlighted is not applied.
+                    if let Some(l) = self.stack.last_mut().and_then(|s| s.panel.list.as_mut()) {
+                        l.selected = None;
+                    }
+                    self.pop(o, &mut out);
+                }
                 _ => self.pop(o, &mut out),
             }
         }
@@ -1418,7 +1427,7 @@ impl Menus {
             for wd in s.panel.widgets.iter().filter(|wd| (BIND..RESET).contains(&wd.id) && !wd.tooltip.is_empty()) {
                 let (x, y, _, hh) = s.panel.rect(wd);
                 let (x, mid) = (x - 6, y + hh / 2);
-                gui.fill(x as f32, (mid - 9) as f32, (x + 3) as f32, (mid + 9) as f32, 0xffff_ff00);
+                gui.fill(x as f32, (mid - 9) as f32, (x + 3) as f32, (mid + 8) as f32, 0xffff_ff00);
             }
             gui.set_clip(None);
         }
@@ -1694,9 +1703,10 @@ fn row_layout(row: &Row, top: i32, first: bool) -> (i32, i32) {
     }
 }
 
-/// The friends list can be opened: neither a demo launch nor `--offlineDeveloperMode`.
+/// The friends list of the Microsoft account cannot be opened: no screen of ours shows it, so its
+/// buttons are inactive, as the game's are in a demo or with `--offlineDeveloperMode`.
 pub(crate) fn friends_available() -> bool {
-    !rc_sim::demo::launch_demo() && !rc_client::session::offline_developer_mode()
+    false
 }
 
 /// Friends button of the pause and title screens: message of the game; when the friends list is
@@ -1749,8 +1759,7 @@ fn build(
                 b(ADVANCEMENTS, 4, 74, 98, "gui.advancements"),
                 b(STATS, 110, 74, 98, "gui.stats"),
                 // Icons: report a bug and give feedback (confirmed link), friends list of the
-                // Microsoft account (active outside demo, like the game; the offline developer
-                // mode is not supported), social interactions.
+                // Microsoft account (inactive: `friends_available`), social interactions.
                 icon(REPORT_BUGS, 60, "pause_menu/bug", "menu.reportBugs"),
                 icon(FEEDBACK, 84, "pause_menu/social_interactions", "menu.sendFeedback"),
             ];
@@ -1832,18 +1841,10 @@ fn build(
             for &i in &order {
                 if cat != Some(KEYS[i].2) {
                     cat = Some(KEYS[i].2);
-                    let label = chars(&format!("§l§n{}", t(KEYS[i].2.key())));
-                    let mut lw = Widget::new(
-                        0,
-                        Kind::Label { color: 0xffff_ffff, centered: true },
-                        0,
-                        2 + top + 10,
-                        w,
-                        9,
-                        label,
-                    );
-                    lw.in_list = true;
-                    widgets.push(lw);
+                    let (id, text) = (CATEGORY + KEYS[i].2 as u32, chars(&t(KEYS[i].2.key())));
+                    let mut title = Widget::new(id, Kind::Title, l.x, 2 + top + 1, w, 17, text);
+                    title.in_list = true;
+                    widgets.push(title);
                     top += 20;
                 }
                 let key = bound(i);
@@ -1851,7 +1852,7 @@ fn build(
                     0,
                     Kind::Label { color: 0xffff_ffff, centered: false },
                     left + 2,
-                    2 + top + 8,
+                    2 + top + 6,
                     150,
                     9,
                     chars(&name(i)),
