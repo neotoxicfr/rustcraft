@@ -354,3 +354,55 @@ fn drowned_breaks_doors() {
     super::variants::save_extra(&d, &mut out);
     assert_eq!(crate::nbtio::int(&out, "CanBreakDoors"), Some(1));
 }
+
+// ---------- With a generated flat world ----------
+
+/// Air a creeper (a mob that drowns, unlike the undead) has left after `ticks` ticks sunk at the
+/// bottom of a pool, `helmet` on its head. The mob's own random generator is seeded, the AI off: nothing else draws from it.
+fn air_after_sinking(tag: &str, helmet: Option<Stack>, ticks: u32) -> i32 {
+    let (mut p, _dir) = crate::tests_g3f13::open(tag);
+    crate::bench_kit::cmd(&mut p, "fill 40 -60 40 44 -48 44 minecraft:water");
+    let mut m = p.s.new_mob(Kind::Creeper, [42.5, -60.0, 42.5], 0.0);
+    m.rng = JRand::new(7);
+    m.no_ai = true;
+    m.persistent = true;
+    m.equipment[5] = helmet;
+    let id = m.id;
+    p.s.add_mob(m);
+    for _ in 0..ticks {
+        p.s.game_tick();
+        p.s.tick += 1;
+    }
+    p.s.mob_ref(id).expect("the creeper").air
+}
+
+/// Respiration on a mob's helmet is a chance, at each tick under water, to keep the point of
+/// air; the same helmet without the enchantment loses one point at every tick, and draws
+/// nothing. Fails on the code before (a mob lost a point every tick whatever it wore).
+#[test]
+fn respiration_keeps_a_mobs_air() {
+    let helmet = Stack { id: "minecraft:iron_helmet".into(), count: 1, components: None };
+    let mut respiring = helmet.clone();
+    let level = Nbt::Compound(vec![("minecraft:respiration".into(), Nbt::Int(3))]);
+    crate::items::set_component(&mut respiring, "minecraft:enchantments", level);
+    let plain = air_after_sinking("mob-air-plain", Some(helmet), 100);
+    let kept = air_after_sinking("mob-air-respiration", Some(respiring), 100);
+    // Under water from the first tick on: every one of the hundred costs a point.
+    assert!(plain <= 205, "the plain helmet's wearer lost too little air: {plain}");
+    // Respiration III keeps three points in four: about 75 of the 100 (seeded draws).
+    assert!(kept >= plain + 50, "Respiration III left {kept} of the air, the plain helmet {plain}");
+}
+
+/// The oxygen bonus is a modeled attribute of a mob: set by a command, saved, read back.
+#[test]
+fn oxygen_bonus_is_kept_by_a_mob() {
+    let mut m = Mob::new(Kind::Zombie, 1, 7, [0.0; 3], 0.0, JRand::new(1));
+    assert_eq!(m.attrs.oxygen.value(), 0.0);
+    m.attrs.by_name_mut("minecraft:oxygen_bonus").expect("modeled").base = 2.0;
+    m.attrs.oxygen.saved = true;
+    let saved = m.save();
+    let mut n = Mob::new(Kind::Zombie, 2, 8, [0.0; 3], 0.0, JRand::new(1));
+    n.load(&saved);
+    assert_eq!(n.attrs.oxygen.value(), 2.0);
+    assert!(n.attrs.extra.is_empty(), "the oxygen bonus was kept as an unmodeled attribute");
+}
