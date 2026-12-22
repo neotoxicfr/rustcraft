@@ -413,6 +413,7 @@ impl App {
             rules: &rules,
             creative: true,
             trade: None,
+            disabled: 0,
         };
         let mut hotbar = |b: i8| match b {
             0..=8 => Some(36 + b as usize),
@@ -540,6 +541,7 @@ impl App {
             rules: &rules,
             creative: true,
             trade: None,
+            disabled: 0,
         };
         m.drag_end(slots, kind);
         if self.creative_ui.kind(&self.data) == CreativeKind::Inventory {
@@ -616,6 +618,7 @@ impl App {
             rules: &rules,
             creative: true,
             trade: None,
+            disabled: 0,
         };
         if mm.drag_accepts(i, kind, taken, true)
             && let Some((_, s)) = &mut self.creative_ui.drag

@@ -194,10 +194,6 @@ impl ApplicationHandler for App {
                     self.close_screen();
                     return;
                 }
-                // Crafter: disabled slot re-enabled by the swap key (before the swap).
-                if let (Some(d), Some(m)) = (digit, self.gui_mouse()) {
-                    self.crafter_swap_key(m, d);
-                }
                 let click = match (&self.renderer, self.gui_mouse()) {
                     (Some(r), Some(m)) if digit.is_some() || drop.is_some() => {
                         self.screens.key(&r.gui, &self.inventory, m, digit, drop)

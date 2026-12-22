@@ -298,7 +298,9 @@ Any other click while a drag is in progress on the menu side resets the drag.
 ### 2.8 Mode 6 "pickup all" (left double-click)
 
 Triggered on **release** of the 2nd left click on the same slot, less than 250 ms after the
-1st (same screen, same button). Without shift: send mode 6, button 0, hovered slot. Logic: carried
+1st (same screen, same button). The 1st is the last press of any kind: another button, an empty
+slot or a press outside in between breaks the pair. The release of a double click is not itself
+forgotten: a third press in time makes a new one. Without shift: send mode 6, button 0, hovered slot. Logic: carried
 non-empty and (slot empty or cannot be taken) — in practice the 1st click already picked up the stack —: two
 passes over all the slots (button 0: from first to last; 1: in reverse), as long as
 `|P| < max(P)`: each slot containing the same stack, that can be taken, gives
@@ -316,7 +318,7 @@ slot (one packet each).
 | left/right press, carried empty | on a slot | 0 (or 1 if shift), 0/1, slot |
 | left/right press, carried empty | outside the screen | 4, 0/1, −999 |
 | middle press, creative, carried empty | on a slot | 3, 2, slot |
-| left/right release, carried non-empty, no drag | on a slot / outside the screen | 0 (1 if shift on a slot), 0/1, slot / −999 |
+| left/right release, carried non-empty, no drag | where the button comes up: slot / outside the screen / image background | 0 (1 if shift, except outside), 0/1, slot / −999 / −1 |
 | middle release, carried non-empty | — | 3, 2, slot |
 | keys 1-9 / F (or assigned mouse button) | hover, carried empty | 2, 0..8 / 40, slot |
 | Q / Ctrl+Q | hover on a non-empty slot | 4, 0 / 1, slot |
@@ -328,7 +330,8 @@ slot (one packet each).
 "Outside the screen" = cursor outside `[gx, gx + width) × [gy, gy + height)` (with the recipe book
 open, also outside the book). A press that lands neither on a slot nor outside the screen
 (image background, between two slots) does nothing. After a handled press, the next release
-is ignored (no double sending).
+is ignored (no double sending). Another button released during a drag gives the drag up, and the
+release of the drag's own button does nothing either.
 
 ---
 

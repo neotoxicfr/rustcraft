@@ -463,6 +463,11 @@ struct GuiTest {
     release_use: u32,
 }
 
+/// Keys that activate the button that has the focus.
+pub(crate) fn activates_button(k: KeyCode) -> bool {
+    matches!(k, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
+}
+
 fn key_code(name: &str) -> Option<KeyCode> {
     Some(match name {
         "Escape" => KeyCode::Escape,
@@ -547,15 +552,10 @@ impl crate::App {
         let Some(m) = self.gui_mouse() else { return false };
         match event {
             WindowEvent::MouseInput { state, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return false,
-                };
                 if *state == ElementState::Pressed {
-                    self.special_press(s, m, b)
+                    crate::keys::mouse_index(*button).is_some_and(|b| self.special_press(s, m, b))
                 } else {
-                    self.special_release(s, m, b)
+                    self.special_release(s)
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -595,11 +595,11 @@ impl crate::App {
         }
     }
 
-    fn special_release(&mut self, s: Sp, m: (f32, f32), b: u8) -> bool {
+    fn special_release(&mut self, s: Sp) -> bool {
         match s {
-            Sp::Merchant => self.trade_release(m, b),
+            Sp::Merchant => self.trade_release(),
             Sp::Mount(_) => false,
-            _ => self.work_release(s, m, b),
+            _ => self.work_release(),
         }
     }
 
@@ -622,6 +622,8 @@ impl crate::App {
     fn special_key(&mut self, s: Sp, k: KeyCode, text: Option<&str>) -> bool {
         match s {
             Sp::Anvil => self.anvil_key(k, text),
+            Sp::Merchant if activates_button(k) => self.trade_button(),
+            Sp::Beacon if activates_button(k) => self.beacon_button(),
             _ => false,
         }
     }
@@ -889,7 +891,7 @@ impl crate::App {
         if let Some(Kind::Special(s)) = self.inventory.container.as_ref().map(|c| c.kind)
             && self.special_press(s, m, b)
         {
-            self.special_release(s, m, b);
+            self.special_release(s);
             return;
         }
         let Some(r) = &self.renderer else { return };

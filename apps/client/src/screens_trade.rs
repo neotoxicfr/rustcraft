@@ -25,6 +25,8 @@ pub struct Trade {
     pub selected: usize,
     pub scroll: usize,
     dragging: bool,
+    /// Offer button (row 0 to 6) last clicked: it keeps the focus, whatever offer it then shows.
+    focused: Option<usize>,
     /// Experience of the predicted offer.
     pub future_xp: i32,
     /// Payment slots at the last computation.
@@ -171,6 +173,37 @@ fn pay(o: &Offer, slots: &mut [Option<ItemStack>], a: usize, b: usize, rules: &d
     true
 }
 
+/// Payment slots put back into the inventory, one after the other: only a slot nothing could leave
+/// stops it, a partly emptied one keeps the rest. True if both are empty at the end.
+fn put_payment_back(m: &mut Menu<'_>) -> bool {
+    let end = m.slots.len();
+    for s in 0..2 {
+        if let Some(mut st) = m.slots[s].clone() {
+            if !m.move_to(&mut st, 3, end, true) {
+                break;
+            }
+            m.slots[s] = (st.count > 0).then_some(st);
+        }
+    }
+    m.slots[0].is_none() && m.slots[1].is_none()
+}
+
+/// Rectangle of the offer button of row `i`.
+fn offer_button(i: usize, gx: i32, gy: i32) -> (i32, i32, i32, i32) {
+    (gx + 5, gy + 18 + 20 * i as i32, 88, 20)
+}
+
+/// The button of row `i` is drawn highlighted: under the mouse, or keeping the focus of a click.
+fn offer_highlighted(t: &Trade, i: usize, gx: i32, gy: i32, mouse: Option<(f32, f32)>) -> bool {
+    let (x, y, w, h) = offer_button(i, gx, gy);
+    inside(mouse, x, y, w, h) || t.focused == Some(i)
+}
+
+/// Mouse over the arrow of a sold-out offer, one pixel wider than the arrow on each side.
+fn over_sold_out_arrow(gx: i32, gy: i32, m: (f32, f32)) -> bool {
+    inside(Some(m), gx + 185, gy + 34, 24, 23)
+}
+
 /// Payment slots other than at the last computation.
 fn payment_changed(t: &Trade, slots: &[Option<ItemStack>]) -> bool {
     slots.len() >= 2 && (&slots[0], &slots[1]) != (&t.last.0, &t.last.1)
@@ -241,11 +274,11 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     let inv = g.translated("container.inventory");
     g.text(cx.queue, &inv, f(gx + 107), f(gy + 72), TITLE_COLOR, false, 0);
     // Offer buttons.
-    for i in 0..7.min(n) as i32 {
-        let (bx, by) = (gx + 5, gy + 18 + 20 * i);
-        let hl = inside(cx.mouse, bx, by, 88, 20);
+    for i in 0..7.min(n) {
+        let (bx, by, w, h) = offer_button(i, gx, gy);
+        let hl = offer_highlighted(t, i, gx, gy, cx.mouse);
         let s = if hl { "widget/button_highlighted" } else { "widget/button" };
-        g.sprite(s, f(bx), f(by), 88.0, 20.0, 0xffff_ffff);
+        g.sprite(s, f(bx), f(by), f(w), f(h), 0xffff_ffff);
     }
     // Scrolling.
     let steps = n as i32 - 6;
@@ -292,24 +325,21 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     cx.gui.next_layer();
 }
 
-/// Tooltips of the offer buttons and of the sold-out offer.
+/// Tooltips of the offer buttons and of the sold-out offer, shown even with an item in hand.
 pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
     let Some(m) = cx.mouse else { return };
-    if cx.inv.carried.is_some() {
-        return;
-    }
     let (gx, gy) = (cx.gx, cx.gy);
     let t = &c.extra.trade;
     let n = t.offers.len();
     let first = if n <= 7 { 0 } else { t.scroll };
     let rules = crate::screens::ItemRules { infos: cx.it.infos, names: cx.it.names, ids: cx.it.ids, data: cx.it.data };
     for i in 0..7.min(n) {
-        let (bx, by) = (gx + 5, gy + 18 + 20 * i as i32);
-        if !inside(Some(m), bx, by, 88, 20) {
+        let (bx, by, w, h) = offer_button(i, gx, gy);
+        if !inside(Some(m), bx, by, w, h) {
             continue;
         }
         let Some(o) = t.offers.get(first + i) else { continue };
-        let x = m.0;
+        let x = m.0.floor();
         let st = if x < (bx + 20) as f32 {
             Some(adjusted_a(o, &rules))
         } else if x > (bx + 30) as f32 && x < (bx + 50) as f32 {
@@ -324,8 +354,7 @@ pub fn draw_front(cx: &mut Ctx<'_, '_>, c: &Container) {
         }
         return;
     }
-    if t.can_restock && t.offers.get(t.selected).is_some_and(out_of_stock) && inside(Some(m), gx + 186, gy + 35, 22, 21)
-    {
+    if t.can_restock && t.offers.get(t.selected).is_some_and(out_of_stock) && over_sold_out_arrow(gx, gy, m) {
         // A single line, never cut (plain text, no component tooltip with width).
         let line = crate::special::tr(cx.gui, "merchant.deprecated");
         crate::special::text_tooltip(cx.gui, cx.queue, &[line], m);
@@ -365,29 +394,36 @@ impl crate::App {
         let Some(c) = &mut self.inventory.container else { return false };
         let t = &mut c.extra.trade;
         let n = t.offers.len();
-        if b != 0 {
-            return false;
-        }
-        // Scrollbar: held, the list follows the mouse once it moves (not at the press).
-        if n > 7
+        // Scrollbar, whatever the button: held, the list follows the mouse once it moves (not at
+        // the press), and the press goes on to the slots (nothing underneath).
+        t.dragging |= n > 7
             && m.0 > (gx + 94) as f32
             && m.0 < (gx + 100) as f32
             && m.1 > (gy + 18) as f32
-            && m.1 <= (gy + 158) as f32
-        {
-            t.dragging = true;
-            return true;
+            && m.1 <= (gy + 158) as f32;
+        let over = |i: &usize| {
+            let (x, y, w, h) = offer_button(*i, gx, gy);
+            inside(Some(m), x, y, w, h)
+        };
+        let Some(i) = (0..7.min(n)).find(over) else { return false };
+        if b == 0 {
+            t.focused = Some(i);
+            self.trade_button();
         }
-        for i in 0..7.min(n) {
-            if inside(Some(m), gx + 5, gy + 18 + 20 * i as i32, 88, 20) {
-                let first = if n <= 7 { 0 } else { t.scroll };
-                let index = i + first;
-                self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
-                self.trade_select(index);
-                return true;
-            }
-        }
-        false
+        true
+    }
+
+    /// The offer button that has the focus is activated: by the click that gave it the focus, then by
+    /// Enter or Space. False if there is none.
+    pub(crate) fn trade_button(&mut self) -> bool {
+        let Some(c) = &self.inventory.container else { return false };
+        let t = &c.extra.trade;
+        let n = t.offers.len();
+        let Some(i) = t.focused.filter(|&i| i < n) else { return false };
+        let index = i + if n <= 7 { 0 } else { t.scroll };
+        self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+        self.trade_select(index);
+        true
     }
 
     /// Choice of an offer: selection, predicted payment filling, `select_trade` (§ 1.3).
@@ -404,19 +440,10 @@ impl crate::App {
         let offer = c.extra.trade.offers.get(index).cloned();
         let n = c.slots.len();
         let mut carried = None;
-        let mut m = Menu { kind: c.kind, slots: &mut c.slots, carried: &mut carried, rules: &rules, creative, trade: None };
-        let mut emptied = true;
-        for s in 0..2 {
-            if let Some(mut st) = m.slots[s].clone() {
-                m.move_to(&mut st, 3, n, true);
-                m.slots[s] = (st.count > 0).then_some(st.clone());
-                if st.count > 0 {
-                    emptied = false;
-                    break;
-                }
-            }
-        }
-        if emptied && let Some(o) = &offer {
+        let mut m = Menu { kind: c.kind, slots: &mut c.slots, carried: &mut carried, rules: &rules, creative, trade: None, disabled: 0 };
+        if put_payment_back(&mut m)
+            && let Some(o) = &offer
+        {
             let a = adjusted_a(o, &rules);
             for (target, cost) in [(0usize, Some(a)), (1, o.cost_b.clone())] {
                 let Some(cost) = cost else { continue };
@@ -447,9 +474,12 @@ impl crate::App {
         let _ = link.send_raw(link.ids.select_trade, |w| rc_proto_v777::special::write_select_trade(w, index as i32));
     }
 
-    pub(crate) fn trade_release(&mut self, _m: (f32, f32), _b: u8) -> bool {
-        let Some(c) = &mut self.inventory.container else { return false };
-        std::mem::take(&mut c.extra.trade.dragging)
+    /// Any button coming up lets the scrollbar go; the release then reaches the slots.
+    pub(crate) fn trade_release(&mut self) -> bool {
+        if let Some(c) = &mut self.inventory.container {
+            c.extra.trade.dragging = false;
+        }
+        false
     }
 
     pub(crate) fn trade_motion(&mut self, m: (f32, f32)) {
@@ -572,6 +602,53 @@ mod tests {
         assert_eq!(adjusted_a(&o, &R).count, 1, "clamped to 1");
     }
 
+    /// Click on an offer with a nearly full inventory: 4 of the 64 paying items fit, the slot keeps
+    /// 60, and the second slot is emptied all the same. Only a slot nothing leaves stops the rest.
+    #[test]
+    fn payment_goes_back_as_far_as_it_fits() {
+        let mut slots = vec![Some(st(7, 64)); 39];
+        (slots[0], slots[1], slots[2]) = (Some(st(1, 64)), Some(st(2, 1)), None);
+        (slots[10], slots[20]) = (Some(st(1, 60)), Some(st(2, 10)));
+        let put_back = |slots: &mut Vec<Option<ItemStack>>| {
+            let (mut carried, kind) = (None, Kind::Special(Sp::Merchant));
+            put_payment_back(&mut Menu {
+                kind,
+                slots,
+                carried: &mut carried,
+                rules: &R,
+                creative: false,
+                trade: None,
+                disabled: 0,
+            })
+        };
+        assert!(!put_back(&mut slots), "something is left");
+        assert_eq!((slots[0].clone(), slots[1].clone()), (Some(st(1, 60)), None));
+        assert_eq!((slots[10].clone(), slots[20].clone()), (Some(st(1, 64)), Some(st(2, 11))));
+        // Nothing of the first slot fits any more: the second one is not looked at.
+        slots[1] = Some(st(2, 1));
+        assert!(!put_back(&mut slots));
+        assert_eq!((slots[0].clone(), slots[1].clone()), (Some(st(1, 60)), Some(st(2, 1))));
+        slots[0] = None;
+        assert!(put_back(&mut slots));
+    }
+
+    /// The button of the last offer clicked stays highlighted once the mouse is gone, at the same
+    /// place whatever the scroll; the sold-out arrow answers one pixel around it.
+    #[test]
+    fn clicked_offer_keeps_the_highlight() {
+        let mut t = Trade { offers: vec![offer(st(1, 3), None, 9); 9], ..Default::default() };
+        let over_third = Some((10.0, 18.0 + 45.0));
+        assert!(offer_highlighted(&t, 2, 0, 0, over_third));
+        assert!(!offer_highlighted(&t, 1, 0, 0, over_third));
+        t.focused = Some(1);
+        t.scroll = 2;
+        let lit: Vec<usize> = (0..7).filter(|&i| offer_highlighted(&t, i, 0, 0, None)).collect();
+        assert_eq!(lit, [1]);
+        let over = |x, y| over_sold_out_arrow(0, 0, (x, y));
+        assert!(over(185.0, 34.0) && over(208.9, 56.9));
+        assert!(!over(184.9, 34.0) && !over(185.0, 33.9) && !over(209.0, 40.0) && !over(190.0, 57.0));
+    }
+
     #[test]
     fn prediction_tries_swapped_inputs_and_skips_out_of_stock() {
         let mut t =
@@ -590,7 +667,7 @@ mod tests {
     fn click(t: &mut Trade, slots: &mut [Option<ItemStack>], slot: i16, mode: i32) -> Option<ItemStack> {
         let mut carried = None;
         let kind = Kind::Special(Sp::Merchant);
-        let mut m = Menu { kind, slots, carried: &mut carried, rules: &R, creative: false, trade: Some(t) };
+        let mut m = Menu { kind, slots, carried: &mut carried, rules: &R, creative: false, trade: Some(t), disabled: 0 };
         m.click(slot, 0, mode, &mut |_| None);
         carried
     }
@@ -647,6 +724,7 @@ mod tests {
             rules: &R,
             creative: false,
             trade: Some(&mut t),
+            disabled: 0,
         };
         m.click(2, 1, 0, &mut |_| None);
         assert_eq!(carried, Some(st(9, 2)), "right click: whole result");

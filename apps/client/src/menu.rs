@@ -237,6 +237,8 @@ pub struct Menu<'a> {
     pub creative: bool,
     /// Trading state of a merchant menu (offers, experience), updated when its result is taken.
     pub trade: Option<&'a mut crate::screens_trade::Trade>,
+    /// Cells of the crafter grid switched off (bit = slot): nothing can be placed in them.
+    pub disabled: u16,
 }
 
 impl Menu<'_> {
@@ -249,6 +251,9 @@ impl Menu<'_> {
     }
 
     fn may_place(&self, i: usize, s: &ItemStack) -> bool {
+        if i < 9 && self.disabled & (1 << i) != 0 {
+            return false;
+        }
         match self.def(i).accept {
             Accept::Any => true,
             Accept::Nothing => false,
@@ -816,7 +821,7 @@ mod tests {
     }
 
     fn run(kind: Kind, slots: &mut Vec<Option<ItemStack>>, carried: &mut Option<ItemStack>, s: i16, b: i8, m: i32) {
-        let mut menu = Menu { kind, slots, carried, rules: &R, creative: false, trade: None };
+        let mut menu = Menu { kind, slots, carried, rules: &R, creative: false, trade: None, disabled: 0 };
         let mut hot = |b: i8| (0..9).contains(&b).then(|| 36 + b as usize);
         menu.click(s, b, m, &mut hot);
     }
@@ -979,7 +984,7 @@ mod tests {
     fn drag_splits_evenly() {
         let mut slots = vec![None; 46];
         let mut carried = st(1, 10);
-        let mut m = Menu { kind: Kind::Player, slots: &mut slots, carried: &mut carried, rules: &R, creative: false, trade: None };
+        let mut m = Menu { kind: Kind::Player, slots: &mut slots, carried: &mut carried, rules: &R, creative: false, trade: None, disabled: 0 };
         m.drag_end(&[9, 10, 11], 0);
         assert_eq!(slots[9].as_ref().unwrap().count, 3);
         assert_eq!(slots[11].as_ref().unwrap().count, 3);
