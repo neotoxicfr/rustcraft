@@ -635,12 +635,16 @@ impl Server {
         let me = self.player_passenger();
         let rank = v.mount.passengers.iter().position(|q| *q == me).unwrap_or(0);
         let seat = self.seat_of(v, rank, None);
+        let vehicle_pos = v.pos();
         let key = Self::riding_stat_key(v.kind);
         let before = self.pos;
         if self.teleport.is_none() {
             self.pos = seat;
             self.last_good = seat;
         }
+        // Each tick the server takes the mount's position as the last good one of its pilot: a rider
+        // who takes over from the one who left, or the pilot of a teleported mount, starts there.
+        self.mobs.mounts.riding.last_good = vehicle_pos;
         // G5-F06: travel statistic.
         self.riding_stats(before, key);
     }
