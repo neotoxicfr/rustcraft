@@ -117,7 +117,7 @@ mod tests_explosion_rays;
 #[cfg(test)]
 mod tests_visible_part;
 #[cfg(test)]
-mod tests_w10;
+mod tests_ai_rules;
 #[cfg(test)]
 mod tests_g4f03;
 #[cfg(test)]

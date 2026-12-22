@@ -1,4 +1,4 @@
-//! Singleplayer AI (wave W10): attribute bounds, visibility, pursuit without a path, zombie goals,
+//! Singleplayer AI: attribute bounds, visibility, pursuit without a path, zombie goals,
 //! flee, cats, enderman, villager raids, jockeys, melee range.
 //! The "world" tests require the test world (`RUSTCRAFT_SOLO_WORLD`, zone 200..231).
 
@@ -103,7 +103,7 @@ fn villager_raid_packages() {
 /// head: ×0.5 for the piglin, no effect on the zombie.
 #[test]
 fn visibility_invisible_and_heads() {
-    let Some(mut p) = probe("w10vis", "normal") else { return };
+    let Some(mut p) = probe("mob-visibility", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [216.5, -59.0, 212.5]);
     let (i, mut zm) = take(&mut p, z);
     assert!(p.s.targeting_ok(&mut zm, Ent::Player, true, 35.0, false, true), "spotted without effect");
@@ -137,7 +137,7 @@ fn visibility_invisible_and_heads() {
 /// Pursuit of an entity without a path: the old path stays followed.
 #[test]
 fn pursuit_without_path_keeps_the_trail() {
-    let Some(mut p) = probe("w10nav", "normal") else { return };
+    let Some(mut p) = probe("pursuit-trail", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [205.5, -59.0, 205.5]);
     let (i, mut zm) = take(&mut p, z);
     zm.on_ground = true;
@@ -153,7 +153,7 @@ fn pursuit_without_path_keeps_the_trail() {
 /// Sulfur spike: caution like the stalactite (speleothem tag).
 #[test]
 fn sulfur_spike_is_cautious() {
-    let Some(mut p) = probe("w10spike", "normal") else { return };
+    let Some(mut p) = probe("spike-caution", "normal") else { return };
     p.run("setblock 210 -59 210 minecraft:sulfur_spike\nsetblock 212 -59 210 minecraft:pointed_dripstone\n");
     let z = spawn(&mut p, Kind::Zombie, [205.5, -59.0, 205.5]);
     let (i, zm) = take(&mut p, z);
@@ -169,7 +169,7 @@ fn sulfur_spike_is_cautious() {
 /// In Peaceful, the wild cat does not flee the player (combat conditions).
 #[test]
 fn wild_cat_does_not_flee_in_peaceful() {
-    let Some(mut p) = probe("w10peace", "peaceful") else { return };
+    let Some(mut p) = probe("peaceful-cat", "peaceful") else { return };
     let c = spawn(&mut p, Kind::Cat, [216.5, -59.0, 206.5]);
     let (i, mut cm) = take(&mut p, c);
     cm.on_ground = true;
@@ -179,7 +179,7 @@ fn wild_cat_does_not_flee_in_peaceful() {
     }
     p.s.mobs.list.put(i, cm);
     // Control: in Normal, the same flee starts.
-    let Some(mut p) = probe("w10peace2", "normal") else { return };
+    let Some(mut p) = probe("normal-cat", "normal") else { return };
     let c = spawn(&mut p, Kind::Cat, [216.5, -59.0, 206.5]);
     let (_, mut cm) = take(&mut p, c);
     cm.on_ground = true;
@@ -190,7 +190,7 @@ fn wild_cat_does_not_flee_in_peaceful() {
 /// Following the owner: water costs nothing during the goal, then its penalty returns.
 #[test]
 fn owner_following_swims() {
-    let Some(mut p) = probe("w10follow", "normal") else { return };
+    let Some(mut p) = probe("owner-follow", "normal") else { return };
     let w = spawn(&mut p, Kind::Wolf, [216.5, -59.0, 220.5]);
     let (i, mut wm) = take(&mut p, w);
     let before = super::nav::mob_malus(&wm, PathType::Water);
@@ -206,7 +206,7 @@ fn owner_following_swims() {
 /// Tamed cat: sits on a lit furnace (not an unlit one).
 #[test]
 fn cat_sits_on_lit_furnace() {
-    let Some(mut p) = probe("w10cat", "normal") else { return };
+    let Some(mut p) = probe("cat-goals", "normal") else { return };
     p.run("setblock 212 -59 210 minecraft:furnace[lit=false]\n");
     let c = spawn(&mut p, Kind::Cat, [210.5, -59.0, 210.5]);
     let (i, mut cm) = take(&mut p, c);
@@ -227,7 +227,7 @@ fn cat_sits_on_lit_furnace() {
 /// is written and read back.
 #[test]
 fn enderman_takes_and_places() {
-    let Some(mut p) = probe("w10ender", "normal") else { return };
+    let Some(mut p) = probe("enderman-goals", "normal") else { return };
     p.run("fill 210 -60 210 214 -60 214 minecraft:grass_block\n");
     let e = spawn(&mut p, Kind::Enderman, [212.5, -59.0, 212.5]);
     let (i, mut em) = take(&mut p, e);
@@ -261,7 +261,7 @@ fn enderman_takes_and_places() {
 /// Jockeys: skeleton on spider; new chicken under a baby zombie.
 #[test]
 fn jockeys() {
-    let Some(mut p) = probe("w10jockey", "normal") else { return };
+    let Some(mut p) = probe("jockeys", "normal") else { return };
     let mut sp = p.s.new_mob(Kind::Spider, [210.5, -59.0, 210.5], 0.0);
     p.s.spider_skeleton_jockey(&mut sp, super::spawn::Reason::SpawnEgg);
     let rider = sp.mount.passengers.first().copied();
@@ -286,7 +286,7 @@ fn jockeys() {
 /// Melee range of the held item (`attack_range`): 2..4 blocks for the mob.
 #[test]
 fn item_melee_range() {
-    let Some(mut p) = probe("w10reach", "normal") else { return };
+    let Some(mut p) = probe("melee-range", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [216.5, -59.0, 205.5]);
     let (i, mut zm) = take(&mut p, z);
     let comps = Nbt::Compound(vec![(
@@ -308,7 +308,7 @@ fn item_melee_range() {
 /// trader (7 flees), creeper (ocelot then cat).
 #[test]
 fn goal_lists() {
-    let Some(mut p) = probe("w10goals", "normal") else { return };
+    let Some(mut p) = probe("goal-lists", "normal") else { return };
     let z = spawn(&mut p, Kind::Zombie, [210.5, -59.0, 210.5]);
     let zm = p.s.mob_ref(z).unwrap();
     let g: Vec<(i32, &Goal)> = zm.goals.goals.iter().map(|w| (w.prio, &w.goal)).collect();
