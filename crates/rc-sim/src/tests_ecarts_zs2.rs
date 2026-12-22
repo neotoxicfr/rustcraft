@@ -43,11 +43,19 @@ fn until_loaded(p: &mut Probe, mut turn: impl FnMut(&mut Probe)) {
 /// Loop turns of the server until everything is loaded. The game is paused (the chunks load all the
 /// same): the state of the world does not depend on the number of turns.
 fn load_paused(p: &mut Probe) {
+    load_paused_checking(p, |_| ());
+}
+
+/// The same, `check` after each turn.
+fn load_paused_checking(p: &mut Probe, mut check: impl FnMut(&Server)) {
     p.s.paused.store(true, Ordering::Release);
     p.s.turn_without_sleep = true;
     p.s.autosave = u64::MAX;
     let (mut clock, mut last) = (Schedule::new(Instant::now()), Instant::now());
-    until_loaded(p, |p| assert!(p.s.run_turn(&mut clock, &mut last), "world closed"));
+    until_loaded(p, |p| {
+        assert!(p.s.run_turn(&mut clock, &mut last), "world closed");
+        check(&p.s);
+    });
 }
 
 /// The square of chunks within `r` of `center`.
@@ -93,15 +101,19 @@ fn the_corners_come_after_the_view_and_are_not_sent() {
     p.s.on_view_request(7);
     let _ = p.take_events();
     let mut center = (0, 0);
-    for step in [0, 3] {
+    for step in [0, 3, 50] {
         center.0 += step;
         p.s.pos[0] += f64::from(16 * step);
         crate::loader::ADOPTED.with(|a| a.borrow_mut().clear());
-        load_paused(&mut p);
         let shown = |c: &Pos| in_sent_view(center, 7, *c);
-        let asked = crate::loader::ADOPTED.with(|a| a.borrow().clone());
-        let corners = asked.iter().position(|c| !shown(c)).expect("corners asked for");
-        assert!(asked[corners..].iter().all(|c| !shown(c)), "a corner asked for before a chunk to show");
+        let mut corners = 0;
+        load_paused_checking(&mut p, |s| {
+            let asked = crate::loader::ADOPTED.with(|a| a.borrow().iter().filter(|c| !shown(c)).count());
+            assert!(asked - corners <= 16, "{} corners asked for in one turn", asked - corners);
+            assert!(asked == corners || s.queue.is_empty(), "corners asked for before the view has arrived");
+            corners = asked;
+        });
+        assert!(corners > 0, "no corner asked for around {center:?}");
         assert!(square(center, 9).all(|c| loaded(&p.s, c)), "square not loaded around {center:?}");
         let sent: HashSet<Pos> = p.s.sent.iter().copied().collect();
         assert_eq!(sent, square(center, 9).filter(shown).collect(), "chunks the client holds");
@@ -111,19 +123,9 @@ fn the_corners_come_after_the_view_and_are_not_sent() {
             }
         }
     }
-    // The square and no more: 19 × 19 chunks, then 3 columns further, and what `open` loaded.
-    let around = |c: &Pos| square((0, 0), 9).any(|q| q == *c) || square((3, 0), 9).any(|q| q == *c);
-    assert_eq!(p.s.chunks.keys().filter(|c| !around(c)).count(), 0, "chunks loaded out of the square");
-    // One turn asks for few of them.
-    p.s.pos[0] += 16.0 * 50.0;
-    let (mut clock, mut last) = (Schedule::new(Instant::now()), Instant::now());
-    crate::loader::ADOPTED.with(|a| a.borrow_mut().clear());
-    until_loaded(&mut p, |p| {
-        let asked = || crate::loader::ADOPTED.with(|a| a.borrow().iter().filter(|c| !in_sent_view((53, 0), 7, **c)).count());
-        let before = asked();
-        assert!(p.s.run_turn(&mut clock, &mut last), "world closed");
-        assert!(asked() - before <= 16, "{} corners read in one turn", asked() - before);
-    });
+    // The squares and no more (`open` loads less around the first one).
+    let around = |c: &Pos| [0, 3, 53].iter().any(|&x| (c.0 - x).abs() <= 9 && c.1.abs() <= 9);
+    assert_eq!(p.s.chunks.keys().filter(|c| !around(c)).count(), 0, "chunks loaded out of the squares");
     finish(p, dir);
 }
 
