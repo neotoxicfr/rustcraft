@@ -523,7 +523,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
         return false;
     }
     let Some(pi) = s.mob_index(partner) else { return true };
-    let Some(p) = s.mobs.list.take(pi) else { return true };
+    let Some(mut p) = s.mobs.list.take(pi) else { return true };
     let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
     match m.kind {
         Kind::Fox => {
@@ -531,7 +531,7 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
             fox::trust_the_feeders(s, &mut baby, m, &p);
         }
         Kind::Panda => {
-            panda::genes_from_parents(&mut baby, m, Some(&p));
+            panda::genes_from_parents(&mut baby, m, Some(&mut p));
             panda::set_attributes(&mut baby);
         }
         _ => {}

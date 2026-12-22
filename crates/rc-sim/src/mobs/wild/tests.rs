@@ -72,7 +72,7 @@ fn panda_heredity() {
     let mut agg = 0;
     for seed in 0..200 {
         let mut baby = Mob::new(Kind::Panda, 9, 2, [0.0; 3], 0.0, JRand::new(seed));
-        panda::genes_from_parents(&mut baby, &mut a, Some(&b));
+        panda::genes_from_parents(&mut baby, &mut a, Some(&mut b));
         let g = [baby.wild.main_gene, baby.wild.hidden_gene];
         // One gene from each parent, except mutation (1 in 32).
         if g.contains(&panda::AGGRESSIVE) && g.contains(&panda::PLAYFUL) {
@@ -80,6 +80,24 @@ fn panda_heredity() {
         }
     }
     assert!(agg > 150, "heredity: {agg}");
+}
+
+/// A birth draws one gene from each parent on that parent's own random: the partner's moves on
+/// too. Sabotage verified (failure): the gene drawn on a copy of the partner, as before.
+#[test]
+fn panda_birth_draws_on_both_parents_random() {
+    let (mut p, dir) = crate::tests_g3f13::open("panda-birth");
+    let s = &mut p.s;
+    let mut m = s.new_mob(Kind::Panda, [0.5, -60.0, 0.5], 0.0);
+    let partner = s.new_mob(Kind::Panda, [2.5, -60.0, 0.5], 0.0);
+    let id = partner.id;
+    s.add_mob(partner);
+    let mut expected = s.mob_ref(id).expect("partner").rng;
+    expected.next_bool();
+    s.breed(&mut m, id);
+    let mut after = s.mob_ref(id).expect("partner").rng;
+    assert_eq!(after.next_long(), expected.next_long(), "one draw on the partner's random");
+    crate::tests_g3f13::finish(p, dir);
 }
 
 #[test]
