@@ -322,11 +322,9 @@ pub fn load(m: &mut Mob, e: &Nbt) {
             m.can_pickup = true;
         }
         Kind::Vindicator => {
+            // The flag alone, like the game: a vindicator loaded or summoned with the name "Johnny"
+            // and without the flag is not Johnny (naming it is what sets the flag).
             m.ill.johnny = flag("Johnny", false);
-            // The custom name choice (read back with the entity): a "Johnny" name makes it Johnny forever.
-            if m.custom_name.as_ref().map(plain_name).as_deref() == Some("Johnny") {
-                m.ill.johnny = true;
-            }
         }
         Kind::Evoker | Kind::Illusioner => m.ill.spell_ticks = int(e, "SpellTicks").unwrap_or(0) as i32,
         Kind::Vex => {
