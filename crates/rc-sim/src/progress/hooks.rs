@@ -145,15 +145,14 @@ impl Server {
         self.trig_consume(s);
     }
 
-    /// Item used (thrown, bucket, spawn egg…): "used" statistic.
-    /// Bottles taken from a brewing stand: contained potion (`potion_contents.potion`).
+    /// Bottles taken from a brewing stand: `brewed_potion`.
     pub(crate) fn s9_brewed(&mut self, taken: &[Stack]) {
         for s in taken {
-            let potion = crate::potions::potion_of(s);
-            self.trig_brewed_potion(potion.as_deref());
+            self.trig_brewed_potion(s);
         }
     }
 
+    /// Item used (thrown, bucket, spawn egg…): "used" statistic.
     #[allow(dead_code)] // generic item use: no entry point yet
     pub(crate) fn s9_item_used(&mut self, s: &Stack) {
         self.award_stat("minecraft:used", &s.id, 1);

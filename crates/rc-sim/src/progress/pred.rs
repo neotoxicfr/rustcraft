@@ -116,6 +116,9 @@ pub struct Ctx<'a> {
     /// The conditions reading `this` already answered in the world holding it
     /// ([`Server::answers_about_this`]); empty almost always.
     pub answers_about_this: &'a [AnswerAboutThis],
+    /// Answers the entity predicates about a `this` no longer held as an entity (a lightning bolt,
+    /// the vanished cause of an explosion), of which the caller knows a few facts.
+    pub this_known_by: Option<&'a dyn Fn(&Value) -> bool>,
 }
 
 impl<'a> Ctx<'a> {
@@ -775,7 +778,7 @@ impl Server {
             return false;
         }
         let s = self.get(p);
-        if !self.p_block_state(b, s) {
+        if !self.p_block_state(b.get("blocks"), b.get("state"), s) {
             return false;
         }
         if let Some(n) = b.get("nbt") {
@@ -788,15 +791,15 @@ impl Server {
         true
     }
 
-    /// "State" part of a block predicate.
-    pub(crate) fn p_block_state(&self, b: &Value, s: u32) -> bool {
+    /// "State" part of a block predicate: its block set and its state properties.
+    pub(crate) fn p_block_state(&self, blocks: Option<&Value>, state: Option<&Value>, s: u32) -> bool {
         let name = self.data.block_of(s).map_or("", |b| b.name.as_str());
-        if let Some(set) = b.get("blocks")
+        if let Some(set) = blocks
             && !self.p_set("minecraft:block", set, name)
         {
             return false;
         }
-        if let Some(Value::Object(props)) = b.get("state") {
+        if let Some(Value::Object(props)) = state {
             let v = self.view();
             for (k, want) in props {
                 let Some(have) = v.get_named(s, k) else { return false };
@@ -1469,7 +1472,7 @@ impl Server {
             Value::Null => true,
             Value::Array(list) => list.iter().all(|c| self.p_condition(c, ctx)),
             Value::Object(o) if !o.contains_key("type") && !o.contains_key("condition") => {
-                self.p_entity(v, ctx.this, ctx.origin)
+                ctx.this_known_by.map_or_else(|| self.p_entity(v, ctx.this, ctx.origin), |known| known(v))
             }
             o => self.p_condition(o, ctx),
         }
@@ -1503,9 +1506,10 @@ impl Server {
             }
             "minecraft:entity_properties" => {
                 let who = target(v["entity"].as_str());
-                match v.get("predicate") {
-                    Some(p) => ctx.origin.is_some() && self.p_entity(p, who, ctx.origin),
-                    None => true,
+                match (v.get("predicate"), ctx.this_known_by) {
+                    (Some(p), Some(known)) if v["entity"].as_str().unwrap_or("this") == "this" => known(p),
+                    (Some(p), _) => ctx.origin.is_some() && self.p_entity(p, who, ctx.origin),
+                    (None, _) => true,
                 }
             }
             "minecraft:location_check" => {
@@ -1530,18 +1534,8 @@ impl Server {
             },
             "minecraft:match_block" => match ctx.block {
                 Some(s) => {
-                    let mut b = v.clone();
-                    if let Some(o) = b.as_object_mut()
-                        && let Some(bl) = o.remove("block")
-                    {
-                        o.insert("blocks".into(), bl);
-                    }
-                    if let Some(o) = b.as_object_mut()
-                        && let Some(pr) = o.remove("properties")
-                    {
-                        o.insert("state".into(), pr);
-                    }
-                    self.p_block_state(&b, s)
+                    let blocks = v.get("block").or_else(|| v.get("blocks"));
+                    self.p_block_state(blocks, v.get("properties").or_else(|| v.get("state")), s)
                 }
                 None => false,
             },
