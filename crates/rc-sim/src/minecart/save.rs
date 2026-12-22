@@ -193,6 +193,7 @@ impl Server {
                     && let Some(i) = self.mob_index(mid)
                     && let Some(m) = self.mobs.list.get_mut(i)
                 {
+                    crate::mobs::end::shulker::asked_to_ride(m);
                     m.mount.vehicle = Some(c.id);
                     c.passengers.push(Passenger::Mob(mid));
                 }

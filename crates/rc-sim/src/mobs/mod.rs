@@ -456,6 +456,7 @@ impl Server {
             brains::reassess_weapon(self, &mut m);
         }
         if let Some(v) = vehicle {
+            end::shulker::asked_to_ride(&mut m);
             m.mount.vehicle = Some(v.id);
             v.mount.passengers.push(mob::Passenger::Mob(m.id));
             if kind.non_controlling_rider() {

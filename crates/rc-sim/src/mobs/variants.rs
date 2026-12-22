@@ -723,6 +723,7 @@ impl Server {
                 }
                 Passenger::Mob(pid) => {
                     if let Some(p) = self.mobs.get_mut(pid) {
+                        super::end::shulker::asked_to_ride(p);
                         p.mount.vehicle = Some(n.id);
                         p.mount.boarding_cooldown = 0;
                         if p.kind.non_controlling_rider() {
@@ -745,6 +746,7 @@ impl Server {
                 Passenger::Mob(pid) => {
                     if let Some(p) = self.mobs.get_mut(pid) {
                         p.mount.vehicle = None;
+                        super::end::shulker::got_off(p);
                     }
                 }
             }

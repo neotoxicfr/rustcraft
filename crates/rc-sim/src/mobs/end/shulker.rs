@@ -72,6 +72,20 @@ pub fn snap(p: [f64; 3]) -> [f64; 3] {
     [p[0].floor() + 0.5, (p[1] + 0.5).floor(), p[2].floor() + 0.5]
 }
 
+/// `m` is asked to ride something, accepted or not: a shulker lets go of its face (down again).
+pub fn asked_to_ride(m: &mut Mob) {
+    if m.kind == Kind::Shulker {
+        m.end.attach = 0;
+    }
+}
+
+/// `m` rides nothing any more: the body of a shulker, turned by its vehicle, faces south again.
+pub fn got_off(m: &mut Mob) {
+    if m.kind == Kind::Shulker {
+        m.body_yaw = 0.0;
+    }
+}
+
 pub fn register_goals(m: &mut Mob) {
     let g = &mut m.goals;
     let t = &mut m.targets;
@@ -81,7 +95,18 @@ pub fn register_goals(m: &mut Mob) {
     g.add(8, super::super::surface::look_around());
     t.add(1, Goal::HurtBy { base: TBase::new(true, false), alert: true, stamp: 0 });
     t.add(2, super::super::surface::nearest(Who::Player, true, 10));
-    // Shulker defense goal: only in a team (never here).
+    t.add(3, super::super::surface::nearest(Who::Enemy, true, 10)); // only in a team (`defends`)
+}
+
+/// Its third target goal, the nearest enemy of any species, plays only for a shulker of a team.
+pub fn defends(s: &Server, m: &Mob) -> bool {
+    m.kind != Kind::Shulker || s.team_name_of(m.uuid).is_some()
+}
+
+/// How far around its box it looks for that enemy: `follow` along its face, 4 away from it.
+pub fn defense_reach(m: &Mob, follow: f64) -> [f64; 3] {
+    let axis = Dir::from_index(m.end.attach as usize).step().map(|s| s != 0);
+    axis.map(|away| if away { 4.0 } else { follow })
 }
 
 /// "Forward" and "right" vectors of the attach face plane (rotation of the opposite face
@@ -169,8 +194,10 @@ impl Server {
         if amount == 0 {
             m.attrs.armor.set_perm_mod("minecraft:covered", 20.0, 0);
             self.mob_sound(m, "minecraft:entity.shulker.close", 1.0, 1.0);
+            self.mob_game_event(m, "minecraft:container_close");
         } else {
             self.mob_sound(m, "minecraft:entity.shulker.open", 1.0, 1.0);
+            self.mob_game_event(m, "minecraft:container_open");
         }
         m.end.peek = amount;
     }
@@ -207,19 +234,20 @@ impl Server {
     }
 
     /// Entities whose box touches `area`, moved by `d` with their collisions (an ordinary
-    /// movement, not a piston one): mobs except shulkers, those without physics (vex, dragon)
-    /// and those riding the same root vehicle as the shulker, dying ones included; minecarts
+    /// movement, not a piston one): mobs except shulkers, the dragon (without physics) and those
+    /// riding the same root vehicle as the shulker, dying ones included; minecarts
     /// (their own move: stuck slowdown, collisions, block effects) except the one the shulker
-    /// rides; items, orbs, primed TNT and falling blocks; decorations (what hangs falls with its
-    /// item, armor stands and mannequins move). The player is pushed by their own client, which
-    /// opens the shulker too (`entity_motion.rs`). Projectiles: not yet, as for the piston.
+    /// rides; projectiles and fishing bobbers, except those without physics; items, orbs, primed
+    /// TNT and falling blocks; decorations (what hangs falls with its item, armor stands and
+    /// mannequins move). The player is pushed by their own client, which opens the shulker too
+    /// (`entity_motion.rs`).
     pub(crate) fn shulker_shove(&mut self, m: &Mob, area: &rc_physics::Aabb, d: [f64; 3]) {
         use rc_physics::body::Heft;
         for i in 0..self.mobs.list.len() {
             let hit = self.mobs.list.get(i).is_some_and(|o| {
                 !o.removed
                     && o.id != m.id
-                    && !matches!(o.kind, Kind::Shulker | Kind::EnderDragon)
+                    && o.kind != Kind::Shulker
                     && !crate::mobs::illagers::no_physics(o)
                     && o.touches(area)
                     && !self.same_root(m, o)
@@ -243,6 +271,21 @@ impl Server {
                 self.cart_move(&mut c, d);
                 self.carts.list[i] = Some(c);
             }
+        }
+        let lid = bbox(m);
+        for i in 0..self.proj.list.len() {
+            let p = &self.proj.list[i];
+            if !p.removed && !p.without_physics() && p.bbox().intersects(area) {
+                self.with_projectile_out_of_slot(i, |s, p| s.proj_shove(p, d, &lid));
+            }
+        }
+        for i in 0..self.proj.hooks.len() {
+            if !self.proj.hooks[i].as_ref().is_some_and(|h| !h.p.removed && h.p.bbox().intersects(area)) {
+                continue;
+            }
+            let Some(mut h) = self.proj.hooks[i].take() else { continue };
+            self.proj_shove(&mut h.p, d, &lid);
+            self.proj.hooks[i] = Some(h);
         }
         let mut ents = std::mem::take(&mut self.bs.entities.list);
         let mut drops = std::mem::take(&mut self.life.drops);
@@ -304,10 +347,11 @@ impl Server {
             if self.tag_id(crate::tag_bits::TagId::ShulkerDoesNotTeleportTo, self.view().block(self.get(support))) {
                 continue;
             }
-            m.mount.vehicle = None;
+            self.eject_passengers(m);
+            self.shulker_gets_off(m);
             m.end.attach = d;
             self.mob_sound(m, "minecraft:entity.shulker.teleport", 1.0, 1.0);
-            m.set_pos(snap([f64::from(t[0]) + 0.5, f64::from(t[1]), f64::from(t[2]) + 0.5]));
+            m.set_pos([f64::from(t[0]) + 0.5, f64::from(t[1]), f64::from(t[2]) + 0.5]);
             self.game_event_block("minecraft:teleport", old, Some(Ent::Mob(m.id)), None);
             let n = m.block_pos();
             let packed =
@@ -319,6 +363,23 @@ impl Server {
             return true;
         }
         false
+    }
+
+    /// `m` leaves what it rides, if anything (its vehicle forgets it too).
+    fn shulker_gets_off(&mut self, m: &mut Mob) {
+        let Some(vehicle) = m.mount.vehicle else { return };
+        if let Some((i, mut c)) = self.cart_take(vehicle) {
+            self.cart_mob_dismount(&mut c, m);
+            self.cart_put(i, c);
+        } else if let Some(i) = self.mob_index(vehicle)
+            && let Some(mut v) = self.mobs.list.take(i)
+        {
+            self.mob_dismount_from(m, &mut v);
+            self.mobs.list.put(i, v);
+        } else {
+            m.mount.vehicle = None;
+            got_off(m);
+        }
     }
 
     /// Before damage: closed, immune to arrows.
@@ -357,7 +418,7 @@ impl Server {
         if self.mobs.rng.next_float() < failure {
             return;
         }
-        let mut baby = self.new_mob(Kind::Shulker, snap(old_pos), 0.0);
+        let mut baby = self.new_mob(Kind::Shulker, old_pos, 0.0);
         baby.end.color = m.end.color;
         self.add_mob(baby);
     }

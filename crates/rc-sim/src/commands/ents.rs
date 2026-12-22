@@ -565,14 +565,17 @@ impl Server {
             }
             E::Mob(i) => {
                 if let Some(m) = self.mobs.get_mut(i) {
-                    m.set_pos(pos);
-                    m.old = pos;
+                    m.place(pos);
+                    m.old = m.pos();
                     m.inside.clear(); // like the game: nothing is swept until arrival
                     if let Some([y, p]) = rot {
                         m.yaw = y;
                         m.pitch = p;
                         m.head_yaw = y;
-                        m.body_yaw = y;
+                        // The body follows by itself, except a shulker's: it never turns.
+                        if m.kind != crate::mobs::species::Kind::Shulker {
+                            m.body_yaw = y;
+                        }
                     }
                     m.needs_sync = true;
                 }

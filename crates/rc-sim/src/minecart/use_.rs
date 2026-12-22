@@ -474,7 +474,11 @@ impl Server {
 
     /// A mob gets into the minecart or the boat.
     pub(crate) fn cart_mob_start_riding(&mut self, c: &mut Cart, m: &mut Mob) -> bool {
-        if m.mount.vehicle == Some(c.id) || m.mount.boarding_cooldown > 0 || !self.vehicle_can_add_passenger(c) {
+        if m.mount.vehicle == Some(c.id) || !self.vehicle_can_add_passenger(c) {
+            return false;
+        }
+        crate::mobs::end::shulker::asked_to_ride(m);
+        if m.mount.boarding_cooldown > 0 {
             return false;
         }
         m.mount.vehicle = Some(c.id);
@@ -507,6 +511,7 @@ impl Server {
             }
             E::Mob(r) => match self.mob_index(r).and_then(|i| self.mobs.list.take(i).map(|m| (i, m))) {
                 Some((i, mut m)) => {
+                    crate::mobs::end::shulker::asked_to_ride(&mut m);
                     m.mount.vehicle = Some(c.id);
                     c.passengers.push(Passenger::Mob(m.id));
                     m.set_pos(Self::cart_seat(&c, Passenger::Mob(m.id), Some(&m)));
@@ -536,10 +541,11 @@ impl Server {
     }
 
     /// A mob gets off the minecart.
-    fn cart_mob_dismount(&mut self, c: &mut Cart, m: &mut Mob) {
+    pub(crate) fn cart_mob_dismount(&mut self, c: &mut Cart, m: &mut Mob) {
         c.passengers.retain(|p| *p != Passenger::Mob(m.id));
         m.mount.vehicle = None;
         m.mount.boarding_cooldown = 60;
+        crate::mobs::end::shulker::got_off(m);
         // Emitted by the mob at the vehicle, before it is set down (dead or alive, as in the game).
         self.game_event_src("minecraft:entity_dismount", c.pos, Some(Src::Living(Ent::Mob(m.id))), None);
         let (w, h) = (m.width(), m.height());
@@ -553,8 +559,8 @@ impl Server {
         } else {
             self.cart_dismount_location(c, &poses)
         };
-        m.set_pos(t);
-        m.old = t;
+        m.place(t);
+        m.old = m.pos();
         m.needs_sync = true;
     }
 

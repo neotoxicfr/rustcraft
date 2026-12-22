@@ -1670,8 +1670,8 @@ impl Server {
             };
             let Some(mut m) = self.mobs.list.take(i) else { continue };
             self.unpair(&mut m);
-            m.set_pos(t.pos);
-            m.old = t.pos;
+            m.place(t.pos);
+            m.old = m.pos();
             let (vel, yaw, pitch) = transition_motion(&t, m.vel, m.yaw, m.pitch);
             if t.relative & rel::Y_ROT != 0 {
                 m.body_yaw += t.yaw;

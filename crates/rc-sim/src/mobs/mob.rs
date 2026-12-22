@@ -839,11 +839,37 @@ impl Mob {
         self.last_hit.as_ref().filter(|h| game_time - h.tick as i64 <= HIT_MEMORY_TICKS)
     }
 
-    /// The only write of the position (the forms below go through it): a spatial index of the
-    /// mobs can follow every move, teleport and placement from here.
+    /// The only write of the position with [`Mob::place`] (the forms below go through it): a
+    /// spatial index of the mobs can follow every move, teleport and placement from here. A
+    /// shulker stays on the block grid.
     #[inline]
     pub fn set_pos(&mut self, p: [f64; 3]) {
+        if self.kind == Kind::Shulker {
+            self.put_on_grid(p, self.block_pos());
+            return;
+        }
         self.pos = p;
+    }
+
+    /// Position set from outside its movements (teleport, dismount, load). Same thing as
+    /// `set_pos`, except for a shulker: it closes only when the grid moves it to another block
+    /// than the one asked for, not because it left its old one.
+    pub fn place(&mut self, p: [f64; 3]) {
+        if self.kind == Kind::Shulker {
+            self.put_on_grid(p, super::mth::block_of(p));
+            return;
+        }
+        self.pos = p;
+    }
+
+    /// Position of a shulker: on the grid unless it rides something. Once it has ticked, ending in
+    /// another block than `from` closes it at once (no sound, no armor) and sends its position.
+    fn put_on_grid(&mut self, p: [f64; 3], from: [i32; 3]) {
+        self.pos = if self.mount.vehicle.is_some() { p } else { super::end::shulker::snap(p) };
+        if self.tick_count != 0 && self.block_pos() != from {
+            self.end.peek = 0;
+            self.needs_sync = true;
+        }
     }
 
     /// Position moved by `d` (each coordinate rounded as `pos[i] += d[i]`).
@@ -871,6 +897,7 @@ impl Mob {
 
     pub fn new(kind: Kind, id: i32, uuid: u128, pos: [f64; 3], yaw: f32, rng: JRand) -> Mob {
         let i = kind.info();
+        let pos = if kind == Kind::Shulker { super::end::shulker::snap(pos) } else { pos };
         let attrs = Attrs {
             // Bounds of the official attribute registry.
             max_health: Attr::ranged(i.health, 1.0, 1024.0),
@@ -1731,8 +1758,8 @@ impl Mob {
     /// Fields read from a world entity (`entities/`).
     pub fn load(&mut self, e: &Nbt) {
         if let Some(p) = nbtio::f64s::<3>(e.get("Pos")) {
-            self.set_pos(p);
-            self.old = p;
+            self.place(p);
+            self.old = self.pos;
         }
         if let Some(v) = nbtio::motion(e.get("Motion")) {
             self.vel = v;

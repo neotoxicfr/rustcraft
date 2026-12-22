@@ -979,7 +979,7 @@ impl Server {
             return;
         }
         let from = p.pos;
-        if p.no_physics {
+        if p.without_physics() {
             p.pos = [p.pos[0] + d[0], p.pos[1] + d[1], p.pos[2] + d[2]];
         } else {
             let d = p.piston_deltas.limit(self.time, d);
@@ -991,6 +991,21 @@ impl Server {
             arrow_start_falling(p);
         }
         self.proj_blocks_effects_from(p, from);
+    }
+
+    /// Push by the lid of an opening shulker, whose box is already grown (`lid`): an ordinary
+    /// movement with collisions, without the cap of the pistons nor the effects of the blocks
+    /// crossed. A stuck arrow whose tip is freed starts falling, unless the lid holds it: the
+    /// shulker is out of the mob list during its tick, the common test cannot see it.
+    pub(crate) fn proj_shove(&mut self, p: &mut Proj, d: [f64; 3], lid: &Aabb) {
+        self.proj_move_collide(p, d);
+        if p.kind.arrow_like() && p.in_ground {
+            let tip = Aabb { min: p.pos.map(|v| v - 0.06), max: p.pos.map(|v| v + 0.06) };
+            let held = rc_physics::entity_search_zone(&tip).is_some_and(|zone| lid.intersects(&zone));
+            if !held && self.arrow_should_fall(p) {
+                arrow_start_falling(p);
+            }
+        }
     }
 
     // ---------- Fireball ----------

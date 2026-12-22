@@ -287,6 +287,7 @@ impl Server {
 
     /// Mob that mounts another (forced or not); true if mounted.
     pub(crate) fn mob_start_riding(&mut self, rider: &mut Mob, v: &mut Mob, force: bool) -> bool {
+        super::super::end::shulker::asked_to_ride(rider);
         if rider.mount.vehicle == Some(v.id) {
             return false;
         }
@@ -496,10 +497,11 @@ impl Server {
         super::super::recent::happy_ghast::on_passenger_removed(self, v);
         rider.mount.vehicle = None;
         rider.mount.boarding_cooldown = 60;
+        super::super::end::shulker::got_off(rider);
         let poses = [(rider.width(), rider.height())];
         let t = if v.removed || rider.removed { rider.pos() } else { self.dismount_location(v, rider.width(), &poses) };
-        rider.set_pos(t);
-        rider.old = t;
+        rider.place(t);
+        rider.old = rider.pos();
         rider.needs_sync = true;
     }
 
@@ -548,6 +550,7 @@ impl Server {
             self.mobs.list.put(i, v);
         } else {
             m.mount.vehicle = None;
+            super::super::end::shulker::got_off(m);
         }
         false
     }
