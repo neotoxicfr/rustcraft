@@ -1,5 +1,6 @@
-//! Features placed in a hand-filled region: the cases the game's own features do not reach. Game
-//! data required (jar 26.3 and rc-data cache); absent: tests skipped.
+//! Features loaded from hand-written data and placed in a hand-filled region: what the game
+//! refuses at loading, and the cases its own features do not reach. Game data required (jar 26.3
+//! and rc-data cache); absent: tests skipped.
 
 use std::sync::OnceLock;
 
@@ -7,8 +8,21 @@ use super::*;
 use crate::chunkgen::WorldData;
 use crate::decor::Decorator;
 use crate::decor_blocks::Blocks;
+use crate::decor_data::DecorData;
 use crate::decor_region::{DecoChunk, Region, Retro};
 use crate::structure::tests::world_data;
+
+/// Loads the feature written in `json` with `reg`, its references read from `data`.
+fn load_in(reg: &mut Registry, b: &Blocks, data: &DecorData, json: &str) -> Result<Feature, Error> {
+    let biome_index = Default::default();
+    let mut c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default() };
+    let id = reg.feature_ref(&crate::json::parse(json).expect("json"), &mut c)?;
+    Ok(reg.features[id.0 as usize].clone())
+}
+
+fn load(w: &WorldData, json: &str) -> Result<Feature, Error> {
+    load_in(&mut Registry::default(), &w.blocks, &w.decor, json)
+}
 
 /// 3×3 chunks around chunk (0, 0), from y = −64 to 319, filled by height.
 fn chunks(fill: impl Fn(i32) -> State) -> Vec<DecoChunk> {
@@ -36,6 +50,105 @@ fn state(b: &Blocks, name: &str) -> State {
 
 fn blocks_named(b: &Blocks, name: &str) -> Pred {
     Pred::Blocks([0; 3], Blockset::parse(&Json::Str(format!("minecraft:{name}")), b).expect("block"))
+}
+
+/// A cycle of references, through both registries, is an error naming it (it used to recurse until
+/// the stack overflowed), and leaves nothing behind: the same reference fails the same way again.
+#[test]
+fn reference_cycles_are_errors() {
+    let Some(w) = world_data() else { return };
+    let mut data = w.decor.clone();
+    data.insert(
+        "feature/minecraft:loop_a",
+        r#"{"type": "minecraft:sequence", "features": ["minecraft:loop_b"]}"#.into(),
+    );
+    data.insert("placed_feature/minecraft:loop_b", r#"{"feature": "minecraft:loop_a", "placement": []}"#.into());
+    let mut reg = Registry::default();
+    for _ in 0..2 {
+        let e = load_in(&mut reg, &w.blocks, &data, r#""minecraft:loop_a""#).expect_err("cycle").to_string();
+        let cycle = "feature/minecraft:loop_a -> placed_feature/minecraft:loop_b -> feature/minecraft:loop_a";
+        assert!(e.contains(cycle), "{e}");
+    }
+    // Twice the same reference, one after the other, is no cycle.
+    let twice =
+        r#"{"type": "minecraft:sequence", "features": ["minecraft:lake_lava_surface", "minecraft:lake_lava_surface"]}"#;
+    load_in(&mut reg, &w.blocks, &data, twice).expect("no cycle");
+}
+
+/// An inline placed feature has both `feature` and `placement`: a bare configured feature is not
+/// one, whether it has a `feature` field of its own (taken for a placed feature's, it was looked up
+/// in the wrong registry) or not.
+#[test]
+fn inline_placed_feature_needs_its_placement() {
+    let Some(w) = world_data() else { return };
+    let nested = |inner: &str| load(w, &format!(r#"{{"type": "minecraft:coral_tree", "feature": {inner}}}"#));
+    nested(r#"{"feature": {"type": "minecraft:no_op"}, "placement": []}"#).expect("placed feature");
+    for bare in [
+        r#"{"type": "minecraft:no_op"}"#,
+        r#"{"type": "minecraft:coral_claw", "feature": "minecraft:lake_lava_surface"}"#,
+        r#"{"feature": {"type": "minecraft:no_op"}}"#,
+    ] {
+        assert!(nested(bare).is_err(), "{bare}");
+    }
+}
+
+/// The lists of placed features are never empty: a random choice in an empty one used to panic at
+/// its first placement.
+#[test]
+fn empty_feature_lists_are_refused() {
+    let Some(w) = world_data() else { return };
+    for t in ["simple_random_selector", "sequence", "overlay"] {
+        let with = |list: &str| load(w, &format!(r#"{{"type": "minecraft:{t}", "features": {list}}}"#));
+        with(r#"["minecraft:lake_lava_surface"]"#).expect(t);
+        assert!(with("[]").is_err(), "{t}");
+    }
+}
+
+/// `replaceable_blocks` is a set of blocks (name, tag or list). A predicate used to load, then to
+/// match no block at all.
+#[test]
+fn replaceable_blocks_is_a_block_set() {
+    let Some(w) = world_data() else { return };
+    let with = |set: &str| {
+        load(
+            w,
+            &format!(
+                r#"{{"type": "minecraft:speleothem", "base_block": {{"id": "minecraft:dripstone_block"}},
+                    "pointed_block": {{"id": "minecraft:pointed_dripstone"}}, "replaceable_blocks": {set}}}"#
+            ),
+        )
+    };
+    let stone = w.blocks.block_id("stone").expect("stone");
+    for set in [r#""minecraft:stone""#, r#"["minecraft:stone"]"#, r##""#minecraft:base_stone_overworld""##] {
+        let Feature::Speleothem(s) = with(set).expect(set) else { panic!("not a speleothem") };
+        assert!(s.replaceable.contains(stone), "{set}");
+    }
+    let predicate = r#"{"type": "minecraft:matching_block_tag", "tag": "minecraft:base_stone_overworld"}"#;
+    assert!(with(predicate).is_err());
+}
+
+/// The radius of a large dripstone goes from 1 to 16: past 16, the shift allowed to the wind was
+/// negative and the first anchoring panicked.
+#[test]
+fn large_dripstone_radius_is_bounded() {
+    let Some(w) = world_data() else { return };
+    let with = |radius: &str| {
+        load(
+            w,
+            &format!(
+                r#"{{"type": "minecraft:large_dripstone", "replaceable_blocks": "minecraft:stone",
+                    "column_radius": {radius}, "height_scale": 1.0, "max_column_radius_to_cave_height_ratio": 0.5,
+                    "stalactite_bluntness": 1.0, "stalagmite_bluntness": 1.0, "wind_speed": 0.5,
+                    "min_radius_for_wind": 1, "min_bluntness_for_wind": 0.0}}"#
+            ),
+        )
+    };
+    for radius in ["1", "16", r#"{"type": "minecraft:uniform", "min_inclusive": 3, "max_inclusive": 16}"#] {
+        with(radius).expect(radius);
+    }
+    for radius in ["0", "17", r#"{"type": "minecraft:uniform", "min_inclusive": 3, "max_inclusive": 19}"#] {
+        assert!(with(radius).is_err(), "{radius}");
+    }
 }
 
 /// A block column takes any number of layers (the ninth used to panic).
