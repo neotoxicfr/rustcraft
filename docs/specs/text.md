@@ -159,7 +159,9 @@ On the network: an anonymous NBT tag (`chunks.md` format). Decoding:
 Content: if the `type` field is present, it chooses: `text`, `translatable`, `keybind`,
 `score`, `selector`, `nbt`, `object`. Otherwise, detection by field present: `text` (string),
 `translate`, `keybind`, `score`, `selector`, `nbt`, then `object`; first that decodes
-**[not verified: exact order, no effect on a well-formed component]**.
+**[not verified: exact order, no effect on a well-formed component]**. Unknown `type`, or no content
+that decodes (style alone, head with an invalid profile): the whole component is refused, children
+included.
 
 | Content | Fields | Client-side display |
 |---|---|---|

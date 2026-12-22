@@ -452,7 +452,7 @@ pub fn from_nbt(v: &Nbt) -> Option<Component> {
             let get = |k: &str| v.get(k);
             let kind = get("type").and_then(Nbt::as_str);
             let content = if kind == Some("text") || (kind.is_none() && get("text").is_some()) {
-                Content::Text(get("text").and_then(nbt_text).unwrap_or_default())
+                Content::Text(get("text").and_then(nbt_text)?)
             } else if kind == Some("translatable") || (kind.is_none() && get("translate").is_some()) {
                 let with = match get("with") {
                     Some(Nbt::List(a)) => a
@@ -473,18 +473,19 @@ pub fn from_nbt(v: &Nbt) -> Option<Component> {
                 Content::Keybind(get("keybind").and_then(Nbt::as_str)?.to_owned())
             } else if kind == Some("selector") || (kind.is_none() && get("selector").is_some()) {
                 Content::Selector(get("selector").and_then(Nbt::as_str)?.to_owned())
-            } else if (kind == Some("object") || kind.is_none())
-                && let Some(info) = object_info(v)
-            {
+            } else if ["score", "nbt"].iter().any(|&k| kind.is_none_or(|t| t == k) && get(k).is_some()) {
+                Content::Nothing
+            } else if kind.is_none_or(|t| t == "object") {
+                // Last kind the game tries: with no other content and an object it refuses (or none
+                // at all), the whole component is refused.
+                let info = object_info(v)?;
                 let fallback = match get("fallback") {
                     Some(f) => Some(Box::new(from_nbt(f)?)),
                     None => None,
                 };
                 Content::Object { info, fallback }
-            } else if kind == Some("object") {
-                return None;
             } else {
-                Content::Nothing
+                return None;
             };
             let flag = |k: &str| get(k).and_then(nbt_bool);
             let color = match get("color").and_then(Nbt::as_str) {
@@ -1956,6 +1957,26 @@ mod tests {
         assert!(head(obj(&[("model", Nbt::String("large".into()))])).is_none());
         assert!(head(Nbt::String("é".into())).is_none());
         assert!(head(Nbt::String("Steve".into())).is_some());
+    }
+
+    /// Without a `type`, the game tries every kind of content; when none can be read, the whole
+    /// component is refused, siblings included.
+    #[test]
+    fn component_without_readable_content_is_refused() {
+        let s = |x: &str| Nbt::String(x.into());
+        let extra = || ("extra", Nbt::List(vec![s("kept?")]));
+        let bad_head = || ("player", obj(&[("name", s("a b"))]));
+        assert!(from_nbt(&obj(&[bad_head(), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("object")), bad_head(), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("color", s("red")), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("unknown")), ("text", s("a"))])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("text")), extra()])).is_none());
+        assert!(from_nbt(&obj(&[("type", s("score")), extra()])).is_none());
+        // Score and NBT contents are resolved by the server: here they only hold their siblings.
+        let score = from_nbt(&obj(&[("score", obj(&[("name", s("a")), ("objective", s("b"))])), extra()])).unwrap();
+        assert_eq!(plain_string(&score, &Lang::default()), "kept?");
+        let head = from_nbt(&obj(&[("player", obj(&[("name", s("Steve"))])), extra()])).unwrap();
+        assert_eq!(plain_string(&head, &Lang::default()), "[Steve head]kept?");
     }
 
     /// Numbers given as arguments of a translation read like Java writes them.
