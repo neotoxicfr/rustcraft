@@ -399,6 +399,7 @@ pub fn read_commands(r: &mut Reader<'_>) -> Result<Commands> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerSuggestions {
     pub id: i32,
+    /// In UTF-16 units, like `length`.
     pub start: i32,
     pub length: i32,
     /// Text and tooltip (NBT Component).
