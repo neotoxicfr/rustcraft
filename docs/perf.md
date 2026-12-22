@@ -16318,16 +16318,19 @@ the official game (structure placed as air, starts rejected), so there is no old
   terrain stage; only the scattered pieces were written again after placement. Now every piece
   whose placement changes it is: shipwreck (`TPY`, `BB` at the placed height, `height_adjusted`),
   stronghold chest corridor and portal room (`Chest`, `Mob`), fortress turns and throne (`Chest`,
-  `Mob`), mineshaft corridor (`hps`); after each decoration for the chunks of the region, and once
-  more when the chunk leaves as a full chunk. A shipwreck's recorded height is read back after a
-  restart, like a pyramid's (`restore_placement_state`), which closes the restart gap noted in
+  `Mob`), mineshaft corridor (`hps`), buried treasure (`BB` at its chest); after each decoration
+  for the chunks of the region, and once more when the chunk leaves as a full chunk. A shipwreck's
+  recorded height and a corridor's `hps` are read back after a restart, like a pyramid's height
+  (`restore_placement_state`), which closes the restart gap noted in
   the spawn generator reuse entry above. The rewrite only happens for a piece past its generation
   state, so a start computed again after a cache clear never overwrites a recorded state. Not done
   at a proto-chunk write: that moment depends on evictions (tried: the saved regions then differ
   between the map variants of `all_regions`).
   Remaining gaps (A3, file only): a starting chunk already handed to the server as a full chunk
-  keeps the flags it had then (the game writes its live start at each save of that chunk; the
-  chest or spawner sits in one chunk, decorated once, so nothing placed differs); ocean ruins and
+  keeps the flags it had then (the game writes its live start at each save of that chunk): a chest
+  or a stronghold or fortress spawner sits in one chunk, decorated once, so nothing placed differs,
+  but a spider corridor crossing chunks can receive a second spawner if the world is reopened
+  between two of them; ocean ruins and
   igloos keep their generation `TPY` / `BB` where the game writes the last placed height (its
   reader computes both again at placement).
   Cost: the rewrite reads the start only for a compound holding such a piece (micro-bench
