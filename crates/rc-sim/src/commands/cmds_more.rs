@@ -7,6 +7,7 @@ use rc_text::Component;
 
 use super::cmds_basic::Track;
 use super::ents::E;
+use super::hash_order::string_hash;
 use super::src::{Fail, Src};
 use super::text::{self, lit};
 use super::{Parsed, R, Seg, args};
@@ -86,8 +87,37 @@ impl Bar {
     }
 }
 
+/// Slots the game's table of boss bars starts with.
+const FIRST_BAR_SLOTS: usize = 16;
+
+/// Adds `b` to `bars`, kept in the order the game walks them (`bossbar list`, and what a player
+/// entering is sent): by slot of its hash table, whose `slots` double past three quarters full and
+/// never go down; bars of the same slot in the order they came.
+fn file_bar(bars: &mut Vec<Bar>, slots: &mut usize, b: Bar) {
+    bars.push(b);
+    *slots = (*slots).max(FIRST_BAR_SLOTS);
+    while bars.len() * 4 > *slots * 3 {
+        *slots *= 2;
+    }
+    let mask = *slots - 1;
+    bars.sort_by_key(|b| {
+        let (ns, path) = b.id.split_once(':').unwrap_or(("minecraft", &b.id));
+        let h = string_hash(ns).wrapping_mul(31).wrapping_add(string_hash(path)) as u32;
+        (h ^ (h >> 16)) as usize & mask
+    });
+}
+
+/// The saved bars, in the order the game walks them, and the slots of its table.
+pub(crate) fn load_bars(world: &std::path::Path) -> (Vec<Bar>, usize) {
+    let (mut bars, mut slots) = (Vec::new(), FIRST_BAR_SLOTS);
+    for b in read_bars(world) {
+        file_bar(&mut bars, &mut slots, b);
+    }
+    (bars, slots)
+}
+
 /// Bars read from `data/minecraft/custom_boss_events.dat`.
-pub fn read_bars(world: &std::path::Path) -> Vec<Bar> {
+fn read_bars(world: &std::path::Path) -> Vec<Bar> {
     let p = world.join("data").join("minecraft").join("custom_boss_events.dat");
     let Some(Nbt::Compound(f)) = crate::nbtio::read_dat(&p).ok().and_then(|r| r.get("data").cloned()) else {
         return Vec::new();
@@ -362,7 +392,7 @@ impl Server {
                     fog: false,
                 };
                 let d = b.display();
-                self.cmd.bars.push(b);
+                file_bar(&mut self.cmd.bars, &mut self.cmd.bar_slots, b);
                 self.ok_with(s, |_| tr!("commands.bossbar.create.success", d));
                 Ok(self.cmd.bars.len() as i32)
             }
