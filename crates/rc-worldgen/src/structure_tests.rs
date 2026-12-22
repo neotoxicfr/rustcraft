@@ -639,6 +639,50 @@ fn a_shipwreck_saved_during_its_height_adjustment_is_never_half_written() {
     }
 }
 
+/// Desert pyramid placed chunk by chunk: its 83 positions of buried sand are kept once, not once
+/// more for each chunk it covers (the start stays in the cache for the session).
+#[test]
+fn a_pyramid_keeps_its_sand_positions_once() {
+    use crate::decor_region::DecoChunk;
+    use crate::structure::Piece;
+    use crate::structure_coded::CodedPiece;
+    use crate::structure_scattered::SKind;
+    let Some(w) = world_data() else { return };
+    let dg = single_biome(w, SEEDS[0], "minecraft:desert");
+    let defs = &dg.structures.as_ref().unwrap().defs;
+    let start = (-100..100)
+        .flat_map(|x| (-100..100).map(move |z| (x, z)))
+        .find_map(|(x, z)| {
+            dg.structure_starts(x, z).iter().find(|s| defs[s.structure].id == "minecraft:desert_pyramid").cloned()
+        })
+        .expect("a desert pyramid in a desert world");
+    let (min, max) = (start.bbox.min, start.bbox.max);
+    let (x0, z0, x1, z1) = (min[0] >> 4, min[2] >> 4, max[0] >> 4, max[2] >> 4);
+    let around: Vec<(i32, i32)> = (x0 - 1..=x1 + 1).flat_map(|x| (z0 - 1..=z1 + 1).map(move |z| (x, z))).collect();
+    let mut cache = crate::terrain::BiomeCache::default();
+    dg.prepare_biomes(&mut cache, &around);
+    let mut chunks: hashbrown::HashMap<(i32, i32), DecoChunk> =
+        around.iter().map(|&(x, z)| ((x, z), dg.terrain(x, z, &cache, None))).collect();
+    let mut covered = 0;
+    for x in x0..=x1 {
+        for z in z0..=z1 {
+            let mut region: Vec<DecoChunk> =
+                (0..9).map(|i| chunks.remove(&(x + i % 3 - 1, z + i / 3 - 1)).expect("neighbouring terrain")).collect();
+            let mut each = region.iter_mut();
+            dg.decorate(std::array::from_fn(|_| each.next().unwrap()));
+            chunks.extend(region.into_iter().map(|c| ((c.cx, c.cz), c)));
+            covered += 1;
+        }
+    }
+    assert!(covered > 1, "a pyramid in one chunk only: pointless check");
+    let Some(Piece::Coded { data, .. }) = start.pieces.first() else { panic!("pyramid piece") };
+    let CodedPiece::Scattered(piece) = &**data else { panic!("pyramid piece") };
+    let state = piece.state.lock().unwrap();
+    let SKind::Pyramid { sand, .. } = &state.kind else { panic!("pyramid piece") };
+    assert!(state.hpos >= 0, "pyramid not placed");
+    assert_eq!(sand.len(), 83, "positions kept after {covered} chunks");
+}
+
 /// Stable form of the references of a chunk.
 pub(crate) fn refs_stable(r: &super::References) -> String {
     r.iter().map(|(s, l)| format!("{s}:{}", l.iter().map(|v| stable(v)).collect::<Vec<_>>().join("|"))).collect()
