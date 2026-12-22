@@ -182,8 +182,8 @@ fn passes_through(e: &crate::entities::Entity) -> bool {
 }
 
 /// Height `e` steps up in a movement it is given: its attribute, or its type's own when the server
-/// never sent it (`names`: the attribute registry); at least 1 with a player at the reins
-/// (`piloted`); none for a sulfur cube carrying a block, nor for what is not alive.
+/// never sent it (`names`: the attribute registry); at least 1 while a player steers it
+/// (`piloted`: a mere passenger does not count); none for a sulfur cube carrying a block, nor for what is not alive.
 fn step_height(e: &crate::entities::Entity, names: &[String], piloted: bool) -> f64 {
     if e.class == crate::entities::Kind::Other || (e.kind == "sulfur_cube" && e.equipment[6].is_some()) {
         return 0.0;
@@ -392,8 +392,9 @@ impl App {
                 palette_prefilter: crate::grid_world::palette_prefilter(),
             };
             let piloted_here = self.riding.simulated_root() == Some(id);
-            let driver = self.entities.map.get(&id).and_then(|e| self.entities.map.get(e.passengers.first()?));
-            let piloted = piloted_here || driver.is_some_and(|p| p.kind == "player");
+            let piloted = self.local_authority(id)
+                || (self.entities.map.get(&id))
+                    .is_some_and(|e| crate::riding::steered_by_other_player(&self.entities, e, &self.item_names));
             let Some(e) = self.entities.map.get_mut(&id) else { continue };
             let step = step_height(e, &self.attr_names, piloted);
             let support = if dragged {
@@ -575,6 +576,63 @@ mod tests {
             let want = if climbs { [0.85, 64.0 + ledge] } else { [0.55, 64.0] };
             assert!((pos[0] - want[0]).abs() < 1e-6 && (pos[1] - want[1]).abs() < 1e-6, "{kind} at {ledge}: {pos:?}");
         }
+    }
+
+    /// Another player on a mount only counts for its step when they steer it: a saddled pig pushed
+    /// against a full block stays below it unless its rider holds a carrot on a stick. Before: any
+    /// player sitting on it made it climb here, while the server stopped it.
+    #[test]
+    fn a_mere_passenger_does_not_raise_the_step() {
+        let names = ["saddle", "carrot_on_a_stick", "warped_fungus_on_a_stick", "white_harness", "stone"]
+            .map(|n| format!("minecraft:{n}"));
+        let stack = |name: &str| {
+            let item = names.iter().position(|n| n.ends_with(name)).expect("item") as i32;
+            Some(rc_proto_v777::item::ItemStack { item, count: 1, added: vec![], removed: vec![] })
+        };
+        // Kind, worn piece and its slot, what the rider holds (hand, item), step height.
+        type Case = (&'static str, Option<(usize, &'static str)>, Option<(usize, &'static str)>, f64);
+        let saddle = Some((7, "saddle"));
+        let cases: [Case; 9] = [
+            ("pig", saddle, None, 0.6),
+            ("pig", saddle, Some((0, "stone")), 0.6),
+            ("pig", None, Some((0, "carrot_on_a_stick")), 0.6),
+            ("pig", saddle, Some((0, "carrot_on_a_stick")), 1.0),
+            ("pig", saddle, Some((1, "carrot_on_a_stick")), 1.0),
+            ("strider", saddle, Some((0, "carrot_on_a_stick")), 0.6),
+            ("strider", saddle, Some((0, "warped_fungus_on_a_stick")), 1.0),
+            ("happy_ghast", None, None, 0.6),
+            ("happy_ghast", Some((6, "white_harness")), None, 1.0),
+        ];
+        for (kind, worn, held, want) in cases {
+            let mut all = Entities::default();
+            let mut mount = spawn(kind, [0.0; 3]);
+            let mut rider = spawn("player", [0.0; 3]);
+            mount.passengers = vec![2];
+            mount.set_synced_attribute(0, 0.6);
+            if let Some((slot, name)) = worn {
+                mount.equipment[slot] = stack(name);
+            }
+            if let Some((hand, name)) = held {
+                rider.equipment[hand] = stack(name);
+            }
+            all.map.insert(1, mount);
+            all.map.insert(2, rider);
+            let mount = &all.map[&1];
+            let piloted = crate::riding::steered_by_other_player(&all, mount, &names);
+            let step = step_height(mount, &["minecraft:step_height".to_owned()], piloted);
+            assert!((step - want).abs() < 1e-6, "{kind} wearing {worn:?}, rider holding {held:?}: {step}");
+        }
+    }
+
+    /// The lid of a shulker box moves what is shown here without the pistons' cap.
+    #[test]
+    fn a_lid_moves_a_tracked_entity_without_a_cap() {
+        let mut pig = spawn("pig", [0.0, 64.0, 0.5]);
+        for _ in 0..6 {
+            TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time: 1, piloted_here: false, step: 0.6, support: None }
+                .shove([0.0, 0.11, 0.0]);
+        }
+        assert!((pig.pos[1] - 64.66).abs() < 1e-9, "lifted by each step: {}", pig.pos[1]);
     }
 
     /// The attribute the server sent goes before the kind's own height.

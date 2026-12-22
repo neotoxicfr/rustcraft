@@ -12,6 +12,7 @@ use rc_client::link::Move;
 use rc_physics::mounts::{Controls, Kind as MountKind, Mount, Pilot};
 use rc_physics::{FallRule, World as _};
 use rc_proto_v777::entity::Meta;
+use rc_proto_v777::item::ItemStack;
 
 use crate::App;
 use crate::entities::{Entity, Kind};
@@ -260,6 +261,41 @@ impl RidePaths {
     }
 }
 
+/// Name of an item without its namespace (empty: no stack, or an unknown item).
+fn short_item_name<'a>(names: &'a [String], stack: Option<&ItemStack>) -> &'a str {
+    stack
+        .and_then(|s| usize::try_from(s.item).ok())
+        .and_then(|i| names.get(i))
+        .map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n))
+}
+
+/// Does a player sitting first on `v`, `hands` being what they hold, steer it (§ 2)? Everyone
+/// steers a boat; a mount wants its saddle or harness, the pig and the strider their bait in a hand
+/// too. `names`: the item names.
+fn steered_with(v: &Entity, hands: [Option<&ItemStack>; 2], names: &[String]) -> bool {
+    let saddled = !short_item_name(names, v.equipment[7].as_ref()).is_empty();
+    let holds = |name: &str| hands.into_iter().any(|s| short_item_name(names, s) == name);
+    match v.kind.as_str() {
+        k if is_boat(k) => true,
+        "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk" | "nautilus"
+        | "zombie_nautilus" => saddled,
+        "pig" => saddled && holds("carrot_on_a_stick"),
+        "strider" => saddled && holds("warped_fungus_on_a_stick"),
+        // Harness ("body" slot) and not standing still (meta 19).
+        "happy_ghast" => v.equipment[6].is_some() && !v.meta_bool(19),
+        _ => false,
+    }
+}
+
+/// Is `v` steered by another player: the one sitting first on it, with what their client was shown
+/// to hold?
+pub(crate) fn steered_by_other_player(ents: &crate::entities::Entities, v: &Entity, names: &[String]) -> bool {
+    v.passengers
+        .first()
+        .and_then(|p| ents.map.get(p))
+        .is_some_and(|p| p.kind == "player" && steered_with(v, [p.equipment[0].as_ref(), p.equipment[1].as_ref()], names))
+}
+
 /// Does the local player `player` pilot the root vehicle `id`? It rides it (even through other
 /// passengers) and `authority` grants the client its control (§ 2).
 fn piloted_by_player(
@@ -396,38 +432,13 @@ impl App {
         self.riding.reset_world();
     }
 
-    fn stack_item_name(&self, stack: Option<&rc_proto_v777::item::ItemStack>) -> &str {
-        stack
-            .and_then(|s| usize::try_from(s.item).ok())
-            .and_then(|i| self.item_names.get(i))
-            .map_or("", |n| n.strip_prefix("minecraft:").unwrap_or(n))
-    }
-
     /// Does the client pilot this root vehicle (§ 2, local authority)?
-    fn local_authority(&self, root: i32) -> bool {
+    pub(crate) fn local_authority(&self, root: i32) -> bool {
         let Some(v) = self.entities.map.get(&root) else { return false };
         if v.passengers.first() != Some(&self.player_id) {
             return false;
         }
-        let saddled = !self.stack_item_name(v.equipment[7].as_ref()).is_empty();
-        let holds = |name: &str| {
-            [self.inventory.hotbar(self.hud.selected), self.inventory.offhand()]
-                .into_iter()
-                .any(|s| self.stack_item_name(s) == name)
-        };
-        let k = v.kind.as_str();
-        if is_boat(k) {
-            return true;
-        }
-        match k {
-            "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk" | "nautilus"
-            | "zombie_nautilus" => saddled,
-            "pig" => saddled && holds("carrot_on_a_stick"),
-            "strider" => saddled && holds("warped_fungus_on_a_stick"),
-            // Harness ("body" slot) and not standing still (meta 19).
-            "happy_ghast" => v.equipment[6].is_some() && !v.meta_bool(19),
-            _ => false,
-        }
+        steered_with(v, [self.inventory.hotbar(self.hud.selected), self.inventory.offhand()], &self.item_names)
     }
 
     /// Do the normal physics and position sending apply this tick? No if the camera follows
