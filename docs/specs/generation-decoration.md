@@ -836,7 +836,8 @@ for each i with r_i ≥ 0 (increasing order):
     for x, then y, then z within the bounds (x outer), with successive tests
       xd² < 1, xd² + yd² < 1, xd² + yd² + zd² < 1 (d = (coord + 0.5 − c)/r) and y within the height:
       index = (x−xs) + (y−ys)·L + (z−zs)·L·Hy ; if already tested → next ; mark tested
-      if the position is within the write area (3×3) and its section exists:
+      if the position is within the write area (3×3, and the band of § 1.2 around a converted
+      chunk; otherwise neither draw nor count) and its section exists:
         b = current block ; for each target in order:
           if target.test(b, pos, random) AND (air check ignored OR none of the 6 neighbours is air):
              write `state` DIRECTLY into the section (without updating the heightmaps,
@@ -984,7 +985,8 @@ Safe placement here = unless the current block is in `features_cannot_replace`.
 #### 6.4.1 Reorienting a chest
 
 Go through north, east, south, west: if a neighbour is a chest → keep the state; count the
-"full opaque" neighbours: if there is exactly one (direction d) → face = opposite(d).
+"full opaque" neighbours, stopping at the second one (a chest in a later direction is not seen):
+if there is exactly one (direction d) → face = opposite(d).
 Otherwise start from the current face f (north by default): if neighbour f is opaque → f =
 opposite(f); if neighbour f is opaque → f = clockwise(f); if neighbour f is opaque → f =
 opposite(f).

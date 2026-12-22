@@ -177,7 +177,7 @@ pub struct Pillar {
 pub struct Speleothem {
     pub base: State,
     pub pointed: BlockId,
-    pub replaceable: Pred,
+    pub replaceable: Blockset,
     pub taller: f32,
     pub directional: f32,
     pub r2: f32,
@@ -188,7 +188,7 @@ pub struct Speleothem {
 pub struct SpeleothemCluster {
     pub base: State,
     pub pointed: BlockId,
-    pub replaceable: Pred,
+    pub replaceable: Blockset,
     pub search_range: i32,
     pub height: IntP,
     pub radius: IntP,
@@ -204,7 +204,7 @@ pub struct SpeleothemCluster {
 
 #[derive(Debug, Clone)]
 pub struct LargeDripstone {
-    pub replaceable: Pred,
+    pub replaceable: Blockset,
     pub search_range: i32,
     pub column_radius: IntP,
     pub height_scale: FloatP,
@@ -288,7 +288,7 @@ pub enum Feature {
     NeighborSpread(Box<crate::feature_nether::NeighborSpread>),
     ReplaceBlobs(Box<crate::feature_nether::ReplaceBlobs>),
     SteppedColumns(Box<crate::feature_nether::SteppedColumns>),
-    EndSpike(Vec<crate::feature_end::Spike>),
+    EndSpike(crate::feature_end::EndSpikes),
     /// Gateway: known exit (`exit`, `exact`) noted in its block entity.
     EndGateway {
         exit: Option<[i32; 3]>,
@@ -322,10 +322,20 @@ pub struct Registry {
     pub placed: Vec<Placed>,
     feature_by_name: HashMap<String, FeatureId>,
     placed_by_name: HashMap<String, PlacedId>,
+    /// References being loaded (kind, name), outermost first: one met again closes a cycle.
+    loading: Vec<(&'static str, String)>,
 }
 
 fn bad(w: impl Into<String>) -> Error {
     Error::Format(w.into())
+}
+
+/// Optional block position (`[x, y, z]`).
+fn opt_pos(j: &Json, key: &str) -> Result<Option<[i32; 3]>, Error> {
+    let Some(v) = j.get(key) else { return Ok(None) };
+    let Some([x, y, z]) = v.as_array() else { return Err(bad(key)) };
+    let axis = |v: &Json| v.as_i32().ok_or_else(|| bad(key));
+    Ok(Some([axis(x)?, axis(y)?, axis(z)?]))
 }
 
 fn ty(j: &Json) -> Result<&str, Error> {
@@ -355,31 +365,47 @@ impl Registry {
         self.placed[id.0 as usize].name.as_deref().unwrap_or("<inline>")
     }
 
-    /// Placed feature: registry identifier or inline object.
+    /// Loads the file `kind`/`full` with `parse`, unless its loading is already under way: following
+    /// a cycle of references would never end.
+    fn load_named<T>(
+        &mut self,
+        kind: &'static str,
+        full: &str,
+        c: &mut ParseCtx,
+        parse: impl FnOnce(&mut Self, &Json, &mut ParseCtx) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        if let Some(start) = self.loading.iter().position(|(k, n)| *k == kind && n == full) {
+            let path: String = self.loading[start..].iter().map(|(k, n)| format!("{k}/{n} -> ")).collect();
+            return Err(bad(format!("reference cycle: {path}{kind}/{full}")));
+        }
+        let j = c.data.json(kind, full)?;
+        self.loading.push((kind, full.to_owned()));
+        let parsed = parse(self, &j, c);
+        self.loading.pop();
+        parsed
+    }
+
+    /// Placed feature: registry identifier or inline object (`feature` and `placement`, both
+    /// required, as in the game: a bare configured feature is not a placed one).
     pub fn placed_ref(&mut self, j: &Json, c: &mut ParseCtx) -> Result<PlacedId, Error> {
         if let Json::Str(s) = j {
             let full = crate::data::full_id(s);
             if let Some(&id) = self.placed_by_name.get(&full) {
                 return Ok(id);
             }
-            let pj = c.data.json("placed_feature", &full)?;
-            let id = self.parse_placed(&pj, c, Some(full.clone()))?;
+            let id =
+                self.load_named("placed_feature", &full, c, |reg, pj, c| reg.parse_placed(pj, c, Some(full.clone())))?;
             self.placed_by_name.insert(full, id);
             return Ok(id);
-        }
-        // A bare configured feature (without "placement") equals a placed feature without modifier.
-        if j.get("feature").is_none() {
-            let f = self.feature_ref(j, c)?;
-            self.placed.push(Placed { feature: f, placement: Vec::new(), name: None });
-            return Ok(PlacedId(self.placed.len() as u32 - 1));
         }
         self.parse_placed(j, c, None)
     }
 
     fn parse_placed(&mut self, j: &Json, c: &mut ParseCtx, name: Option<String>) -> Result<PlacedId, Error> {
+        let modifiers = j.get("placement").and_then(Json::as_array).ok_or_else(|| bad("placement"))?;
         let feature = self.feature_ref(j.get("feature").ok_or_else(|| bad("feature"))?, c)?;
         let mut placement = Vec::new();
-        for m in j.get("placement").and_then(Json::as_array).unwrap_or(&[]) {
+        for m in modifiers {
             placement.push(Modifier::parse(m, c)?);
         }
         self.placed.push(Placed { feature, placement, name });
@@ -392,8 +418,9 @@ impl Registry {
             if let Some(&id) = self.feature_by_name.get(&full) {
                 return Ok(id);
             }
-            let fj = c.data.json("feature", &full)?;
-            let f = self.parse_feature(&fj, c).map_err(|e| bad(format!("{full} : {e}")))?;
+            let f = self.load_named("feature", &full, c, |reg, fj, c| {
+                reg.parse_feature(fj, c).map_err(|e| bad(format!("{full} : {e}")))
+            })?;
             self.features.push(f);
             self.feature_names.push(Some(full.clone()));
             let id = FeatureId(self.features.len() as u32 - 1);
@@ -407,9 +434,10 @@ impl Registry {
     }
 
     /// Set of placed features: a list, or a single feature written without a list (a form the
-    /// game accepts, used by `nylium_bonemeal`).
+    /// game accepts, used by `nylium_bonemeal`). Never empty, as in the game.
     fn placed_list(&mut self, j: Option<&Json>, c: &mut ParseCtx) -> Result<Vec<PlacedId>, Error> {
         match j.ok_or_else(|| bad("feature list"))? {
+            Json::Arr(a) if a.is_empty() => Err(bad("empty feature list")),
             Json::Arr(a) => a.iter().map(|x| self.placed_ref(x, c)).collect(),
             one => Ok(vec![self.placed_ref(one, c)?]),
         }
@@ -419,10 +447,7 @@ impl Registry {
         let t = ty(j)?;
         let b = c.b;
         let pred = |k: &str, c: &ParseCtx| Pred::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?, c);
-        let pred_or_set = |k: &str, c: &ParseCtx| -> Result<Pred, Error> {
-            let v = j.get(k).ok_or_else(|| bad(k.to_owned()))?;
-            if v.get("type").is_some() { Pred::parse(v, c) } else { Ok(Pred::Blocks([0; 3], Blockset::parse(v, b)?)) }
-        };
+        let block_set = |k: &str| Blockset::parse(j.get(k).ok_or_else(|| bad(k.to_owned()))?, b);
         let tag_of = |k: &str| -> Result<u16, Error> {
             let n = j.get(k).and_then(Json::as_str).ok_or_else(|| bad(k.to_owned()))?;
             b.tag(n).ok_or_else(|| Error::Missing(format!("tag {n}")))
@@ -623,7 +648,7 @@ impl Registry {
             "speleothem" => Feature::Speleothem(Box::new(Speleothem {
                 base: b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?,
                 pointed: b.block(b.parse_state(j.get("pointed_block").ok_or_else(|| bad("pointed_block"))?)?),
-                replaceable: pred_or_set("replaceable_blocks", c)?,
+                replaceable: block_set("replaceable_blocks")?,
                 taller: opt_f32(j, "chance_of_taller_generation", 0.2),
                 directional: opt_f32(j, "chance_of_directional_spread", 0.7),
                 r2: opt_f32(j, "chance_of_spread_radius2", 0.5),
@@ -632,7 +657,7 @@ impl Registry {
             "speleothem_cluster" => Feature::SpeleothemCluster(Box::new(SpeleothemCluster {
                 base: b.parse_state(j.get("base_block").ok_or_else(|| bad("base_block"))?)?,
                 pointed: b.block(b.parse_state(j.get("pointed_block").ok_or_else(|| bad("pointed_block"))?)?),
-                replaceable: pred_or_set("replaceable_blocks", c)?,
+                replaceable: block_set("replaceable_blocks")?,
                 search_range: get_i32(j, "floor_to_ceiling_search_range")?,
                 height: IntP::parse(j.get("height").ok_or_else(|| bad("height"))?)?,
                 radius: IntP::parse(j.get("radius").ok_or_else(|| bad("radius"))?)?,
@@ -648,9 +673,16 @@ impl Registry {
                 max_center: get_i32(j, "max_distance_from_center_affecting_height_bias")?,
             })),
             "large_dripstone" => Feature::LargeDripstone(Box::new(LargeDripstone {
-                replaceable: pred_or_set("replaceable_blocks", c)?,
+                replaceable: block_set("replaceable_blocks")?,
                 search_range: opt_i32(j, "floor_to_ceiling_search_range", 30),
-                column_radius: IntP::parse(j.get("column_radius").ok_or_else(|| bad("column_radius"))?)?,
+                column_radius: {
+                    let r = IntP::parse(j.get("column_radius").ok_or_else(|| bad("column_radius"))?)?;
+                    // The wind may shift a column by 16 blocks less its radius.
+                    if r.min_value() < 1 || r.max_value() > 16 {
+                        return Err(bad("column_radius outside 1..=16"));
+                    }
+                    r
+                },
                 height_scale: FloatP::parse(j.get("height_scale").ok_or_else(|| bad("height_scale"))?)?,
                 ratio: get_f32(j, "max_column_radius_to_cave_height_ratio")?,
                 stalactite_bluntness: FloatP::parse(
@@ -682,19 +714,12 @@ impl Registry {
             "random_neighbor_spread" => Feature::NeighborSpread(Box::new(crate::feature_nether::parse_spread(j, c)?)),
             "netherrack_replace_blobs" => Feature::ReplaceBlobs(Box::new(crate::feature_nether::parse_blobs(j, c)?)),
             "stepped_column_cluster" => Feature::SteppedColumns(Box::new(crate::feature_nether::parse_columns(j, c)?)),
-            "end_spike" => Feature::EndSpike(crate::feature_end::parse_spikes(j)?),
-            "end_gateway" => Feature::EndGateway {
-                exit: match j.get("exit").and_then(Json::as_array) {
-                    Some([x, y, z]) => Some([
-                        x.as_i32().ok_or_else(|| bad("exit"))?,
-                        y.as_i32().ok_or_else(|| bad("exit"))?,
-                        z.as_i32().ok_or_else(|| bad("exit"))?,
-                    ]),
-                    Some(_) => return Err(bad("exit")),
-                    None => None,
-                },
-                exact: opt_bool(j, "exact", false),
-            },
+            "end_spike" => Feature::EndSpike(crate::feature_end::EndSpikes {
+                spikes: crate::feature_end::parse_spikes(j)?,
+                crystal_invulnerable: opt_bool(j, "crystal_invulnerable", false),
+                crystal_beam_target: opt_pos(j, "crystal_beam_target")?,
+            }),
+            "end_gateway" => Feature::EndGateway { exit: opt_pos(j, "exit")?, exact: opt_bool(j, "exact", false) },
             "end_island" => Feature::EndIsland,
             "end_platform" => Feature::EndPlatform,
             "chorus_plant" => Feature::ChorusPlant,
@@ -823,3 +848,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         }
     }
 }
+
+#[cfg(test)]
+#[path = "feature_tests.rs"]
+mod tests;

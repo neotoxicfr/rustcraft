@@ -1,0 +1,304 @@
+//! Features loaded from hand-written data and placed in a hand-filled region: what the game
+//! refuses at loading, and the cases its own features do not reach. Game data required (jar 26.3
+//! and rc-data cache); absent: tests skipped.
+
+use std::sync::OnceLock;
+
+use super::*;
+use crate::chunkgen::WorldData;
+use crate::decor::Decorator;
+use crate::decor_blocks::Blocks;
+use crate::decor_data::DecorData;
+use crate::decor_region::{DecoChunk, Region, Retro};
+use crate::structure::tests::world_data;
+use rc_proto::nbt::Nbt;
+
+/// Loads the feature written in `json` with `reg`, its references read from `data`.
+fn load_in(reg: &mut Registry, b: &Blocks, data: &DecorData, json: &str) -> Result<Feature, Error> {
+    let biome_index = Default::default();
+    let mut c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default() };
+    let id = reg.feature_ref(&crate::json::parse(json).expect("json"), &mut c)?;
+    Ok(reg.features[id.0 as usize].clone())
+}
+
+fn load(w: &WorldData, json: &str) -> Result<Feature, Error> {
+    load_in(&mut Registry::default(), &w.blocks, &w.decor, json)
+}
+
+/// 3×3 chunks around chunk (0, 0), from y = −64 to 319, filled by height.
+fn chunks(fill: impl Fn(i32) -> State) -> Vec<DecoChunk> {
+    let blocks: Vec<State> = (-64..320).flat_map(|y| std::iter::repeat_n(fill(y), 256)).collect();
+    let chunk = |k: i32| DecoChunk::with_blocks(k % 3 - 1, k / 3 - 1, -64, 384, blocks.clone());
+    (0..9).map(chunk).collect()
+}
+
+fn region<'a>(chunks: &'a mut [DecoChunk], b: &'a Blocks) -> Region<'a> {
+    let mut it = chunks.iter_mut();
+    Region::new(std::array::from_fn(|_| it.next().expect("nine chunks")), b, 63, 1)
+}
+
+/// Runs `f` with a placement context on `chunks`.
+fn place<T>(w: &WorldData, chunks: &mut [DecoChunk], f: impl FnOnce(&mut Ctx) -> T) -> T {
+    static D: OnceLock<Decorator> = OnceLock::new();
+    let d = D.get_or_init(|| Decorator::new(&w.decor, &w.blocks, &["minecraft:plains".into()], 1).expect("decorator"));
+    let mut r = region(chunks, &w.blocks);
+    f(&mut Ctx::new(&mut r, d))
+}
+
+fn state(b: &Blocks, name: &str) -> State {
+    b.state_from_str(&format!("minecraft:{name}")).expect("state")
+}
+
+fn blocks_named(b: &Blocks, name: &str) -> Pred {
+    Pred::Blocks([0; 3], Blockset::parse(&Json::Str(format!("minecraft:{name}")), b).expect("block"))
+}
+
+/// A cycle of references, through both registries, is an error naming it (it used to recurse until
+/// the stack overflowed), and leaves nothing behind: the same reference fails the same way again.
+#[test]
+fn reference_cycles_are_errors() {
+    let Some(w) = world_data() else { return };
+    let mut data = w.decor.clone();
+    data.insert(
+        "feature/minecraft:loop_a",
+        r#"{"type": "minecraft:sequence", "features": ["minecraft:loop_b"]}"#.into(),
+    );
+    data.insert("placed_feature/minecraft:loop_b", r#"{"feature": "minecraft:loop_a", "placement": []}"#.into());
+    let mut reg = Registry::default();
+    for _ in 0..2 {
+        let e = load_in(&mut reg, &w.blocks, &data, r#""minecraft:loop_a""#).expect_err("cycle").to_string();
+        let cycle = "feature/minecraft:loop_a -> placed_feature/minecraft:loop_b -> feature/minecraft:loop_a";
+        assert!(e.contains(cycle), "{e}");
+    }
+    // Twice the same reference, one after the other, is no cycle.
+    let twice =
+        r#"{"type": "minecraft:sequence", "features": ["minecraft:lake_lava_surface", "minecraft:lake_lava_surface"]}"#;
+    load_in(&mut reg, &w.blocks, &data, twice).expect("no cycle");
+}
+
+/// An inline placed feature has both `feature` and `placement`: a bare configured feature is not
+/// one, whether it has a `feature` field of its own (taken for a placed feature's, it was looked up
+/// in the wrong registry) or not.
+#[test]
+fn inline_placed_feature_needs_its_placement() {
+    let Some(w) = world_data() else { return };
+    let nested = |inner: &str| load(w, &format!(r#"{{"type": "minecraft:coral_tree", "feature": {inner}}}"#));
+    nested(r#"{"feature": {"type": "minecraft:no_op"}, "placement": []}"#).expect("placed feature");
+    for bare in [
+        r#"{"type": "minecraft:no_op"}"#,
+        r#"{"type": "minecraft:coral_claw", "feature": "minecraft:lake_lava_surface"}"#,
+        r#"{"feature": {"type": "minecraft:no_op"}}"#,
+    ] {
+        assert!(nested(bare).is_err(), "{bare}");
+    }
+}
+
+/// The lists of placed features are never empty: a random choice in an empty one used to panic at
+/// its first placement.
+#[test]
+fn empty_feature_lists_are_refused() {
+    let Some(w) = world_data() else { return };
+    for t in ["simple_random_selector", "sequence", "overlay"] {
+        let with = |list: &str| load(w, &format!(r#"{{"type": "minecraft:{t}", "features": {list}}}"#));
+        with(r#"["minecraft:lake_lava_surface"]"#).expect(t);
+        assert!(with("[]").is_err(), "{t}");
+    }
+}
+
+/// `replaceable_blocks` is a set of blocks (name, tag or list). A predicate used to load, then to
+/// match no block at all.
+#[test]
+fn replaceable_blocks_is_a_block_set() {
+    let Some(w) = world_data() else { return };
+    let with = |set: &str| {
+        load(
+            w,
+            &format!(
+                r#"{{"type": "minecraft:speleothem", "base_block": {{"id": "minecraft:dripstone_block"}},
+                    "pointed_block": {{"id": "minecraft:pointed_dripstone"}}, "replaceable_blocks": {set}}}"#
+            ),
+        )
+    };
+    let stone = w.blocks.block_id("stone").expect("stone");
+    for set in [r#""minecraft:stone""#, r#"["minecraft:stone"]"#, r##""#minecraft:base_stone_overworld""##] {
+        let Feature::Speleothem(s) = with(set).expect(set) else { panic!("not a speleothem") };
+        assert!(s.replaceable.contains(stone), "{set}");
+    }
+    let predicate = r#"{"type": "minecraft:matching_block_tag", "tag": "minecraft:base_stone_overworld"}"#;
+    assert!(with(predicate).is_err());
+}
+
+/// The radius of a large dripstone goes from 1 to 16: past 16, the shift allowed to the wind was
+/// negative and the first anchoring panicked.
+#[test]
+fn large_dripstone_radius_is_bounded() {
+    let Some(w) = world_data() else { return };
+    let with = |radius: &str| {
+        load(
+            w,
+            &format!(
+                r#"{{"type": "minecraft:large_dripstone", "replaceable_blocks": "minecraft:stone",
+                    "column_radius": {radius}, "height_scale": 1.0, "max_column_radius_to_cave_height_ratio": 0.5,
+                    "stalactite_bluntness": 1.0, "stalagmite_bluntness": 1.0, "wind_speed": 0.5,
+                    "min_radius_for_wind": 1, "min_bluntness_for_wind": 0.0}}"#
+            ),
+        )
+    };
+    for radius in ["1", "16", r#"{"type": "minecraft:uniform", "min_inclusive": 3, "max_inclusive": 16}"#] {
+        with(radius).expect(radius);
+    }
+    for radius in ["0", "17", r#"{"type": "minecraft:uniform", "min_inclusive": 3, "max_inclusive": 19}"#] {
+        assert!(with(radius).is_err(), "{radius}");
+    }
+}
+
+/// The crystal of a pillar takes the invulnerability and the beam target of its feature, and by
+/// default neither.
+#[test]
+fn end_crystal_takes_the_settings_of_its_feature() {
+    let Some(w) = world_data() else { return };
+    let crystal = |settings: &str| {
+        let f = load(
+            w,
+            &format!(
+                r#"{{"type": "minecraft:end_spike",
+                    "spikes": [{{"centerX": 8, "centerZ": 8, "radius": 1, "height": 70}}]{settings}}}"#
+            ),
+        );
+        let Feature::EndSpike(c) = f.expect(settings) else { panic!("not a pillar feature") };
+        let mut ch = chunks(|_| 0);
+        place(w, &mut ch, |cx| crate::feature_end::end_spike(cx, &c, &mut DecoRng::xoroshiro(1), [0, 0, 0]));
+        assert_eq!(ch[4].entities.len(), 1);
+        ch[4].entities.remove(0)
+    };
+    let e = crystal(r#", "crystal_invulnerable": true, "crystal_beam_target": [0, 128, 0]"#);
+    assert_eq!(e.get("Invulnerable"), Some(&Nbt::Byte(1)));
+    assert_eq!(e.get("beam_target"), Some(&Nbt::IntArray(vec![0, 128, 0])));
+    let e = crystal("");
+    assert_eq!(e.get("Invulnerable"), Some(&Nbt::Byte(0)));
+    assert_eq!(e.get("beam_target"), None);
+}
+
+/// A block column takes any number of layers (the ninth used to panic).
+#[test]
+fn block_column_of_nine_layers() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let names = ["stone", "dirt", "sand", "gravel", "clay", "tuff", "calcite", "andesite", "diorite"];
+    let c = BlockColumn {
+        layers: names
+            .iter()
+            .map(|n| BlockColumnLayer { height: IntP::Const(1), provider: Provider::Simple(state(b, n)) })
+            .collect(),
+        dir: Dir::Up,
+        allowed: Pred::True,
+        prioritize_tip: false,
+    };
+    let mut ch = chunks(|_| 0);
+    assert!(place(w, &mut ch, |cx| {
+        crate::feature_basic::block_column(cx, &c, &mut DecoRng::xoroshiro(1), [5, 70, 9])
+    }));
+    for (y, n) in (70..).zip(names) {
+        assert_eq!(ch[4].blocks[ch[4].index(5, y, 9)], state(b, n), "y = {y}");
+    }
+}
+
+/// A column that meets an obstacle loses the blocks of its last layers, or of its first ones when
+/// its tip has priority.
+#[test]
+fn block_column_cut_short_by_an_obstacle() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let (stone, dirt, bedrock) = (state(b, "stone"), state(b, "dirt"), state(b, "bedrock"));
+    let layer = |height, s| BlockColumnLayer { height: IntP::Const(height), provider: Provider::Simple(s) };
+    for (prioritize_tip, left) in [(false, stone), (true, dirt)] {
+        let c = BlockColumn {
+            layers: vec![layer(2, stone), layer(3, dirt)],
+            dir: Dir::Up,
+            allowed: blocks_named(b, "air"),
+            prioritize_tip,
+        };
+        let mut ch = chunks(|y| if y == 73 { bedrock } else { 0 });
+        assert!(place(w, &mut ch, |cx| {
+            crate::feature_basic::block_column(cx, &c, &mut DecoRng::xoroshiro(1), [5, 70, 9])
+        }));
+        let column: Vec<State> = (70..74).map(|y| ch[4].blocks[ch[4].index(5, y, 9)]).collect();
+        assert_eq!(column, [left, left, 0, bedrock], "prioritize_tip = {prioritize_tip}");
+    }
+}
+
+/// Around a converted chunk, a vein only sees the cells of the band under regeneration: those above
+/// are refused before any target test, so they neither count nor draw. The vein then comes out, and
+/// leaves its randomness, as where nothing above y = 0 is a target. They used to be counted, and to
+/// shift the draws of the feature's next veins.
+#[test]
+fn vein_ignores_the_cells_outside_the_regenerated_band() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let (stone, dirt, ore) = (state(b, "stone"), state(b, "dirt"), state(b, "diamond_ore"));
+    let vein =
+        Ore { targets: vec![OreTarget { rule: Rule::Block(b.block(stone)), state: ore }], size: 33, discard: 0.5 };
+    let run = |fill: &dyn Fn(i32) -> State, y: i32, seed: i64| {
+        let mut ch = chunks(fill);
+        for c in &mut ch {
+            c.heights = [[320; 256]; 6];
+        }
+        ch[4].retro = Some(Retro::default());
+        let mut rng = DecoRng::xoroshiro(seed);
+        let placed = place(w, &mut ch, |cx| crate::feature_basic::ore(cx, &vein, &mut rng, [8, y, 8]));
+        let written = |c: &DecoChunk| -> Vec<usize> { (0..c.blocks.len()).filter(|&i| c.blocks[i] == ore).collect() };
+        (placed, rng.next_long(), ch.iter().map(written).collect::<Vec<_>>())
+    };
+    for seed in 0..8 {
+        let above = run(&|_| stone, 20, seed);
+        assert!(!above.0, "vein above the band, seed {seed}");
+        assert_eq!(above, run(&|_| dirt, 20, seed), "vein above the band, seed {seed}");
+        let across = run(&|_| stone, 0, seed);
+        assert!(across.0, "vein across the top of the band, seed {seed}");
+        let below = |y| if y < 0 { stone } else { dirt };
+        assert_eq!(across, run(&below, 0, seed), "vein across the top of the band, seed {seed}");
+    }
+}
+
+/// Quirk of the game: only a cell off the target ends a run of the disk. The block placed under a
+/// cell for which the provider gives nothing does not mark what is above that cell.
+#[test]
+fn disk_run_goes_on_through_a_cell_without_state() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let (stone, gravel, dirt) = (state(b, "stone"), state(b, "gravel"), state(b, "dirt"));
+    let c = Disk {
+        provider: Provider::RuleBased {
+            rules: vec![(blocks_named(b, "stone"), Provider::Simple(dirt))],
+            fallback: None,
+        },
+        target: Pred::True,
+        radius: IntP::Const(0),
+        half_height: 1,
+    };
+    let mut ch = chunks(|y| if y == 69 { gravel } else { stone });
+    assert!(place(w, &mut ch, |cx| crate::feature_basic::disk(cx, &c, &mut DecoRng::xoroshiro(1), [5, 69, 9])));
+    let column: Vec<State> = (67..72).map(|y| ch[4].blocks[ch[4].index(5, y, 9)]).collect();
+    assert_eq!(column, [stone, dirt, gravel, dirt, stone]);
+    assert_eq!(ch[4].post_process, [[5, 71, 9], [5, 72, 9]]);
+}
+
+/// Quirk of the game: the walk around a chest ends at the second opaque neighbour, before a chest
+/// in a later direction is seen. Met first, the chest keeps the state as it is.
+#[test]
+fn chest_reorientation_stops_at_the_second_opaque_neighbour() {
+    let Some(w) = world_data() else { return };
+    let b = &*w.blocks;
+    let (stone, chest) = (state(b, "stone"), state(b, "chest[facing=north]"));
+    let p = [5, 70, 9];
+    let turned = |around: [State; 4]| {
+        let mut ch = chunks(|_| 0);
+        let mut r = region(&mut ch, b);
+        for (d, s) in Dir::NESW.into_iter().zip(around) {
+            r.set_p(crate::decor_region::add(p, d), s, 2);
+        }
+        crate::feature_basic::reorient_chest(&r, p, chest)
+    };
+    assert_eq!(turned([stone, stone, 0, chest]), state(b, "chest[facing=south]"));
+    assert_eq!(turned([stone, chest, stone, 0]), chest);
+}
