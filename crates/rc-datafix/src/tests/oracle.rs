@@ -421,22 +421,34 @@ fn check(input: &Path) -> Result<Option<String>, ()> {
     Ok(match outcome {
         Outcome::TooOld(_) => return Err(()),
         Outcome::Failed(_) if ours != original => Some(" failed, but its data changed".to_owned()),
-        Outcome::Failed(_) if failure_expected => None,
+        Outcome::Failed(failure) if failure_expected => {
+            // A case says that the game fails, not where: to look at when the case is new.
+            eprintln!("{name}: fails like the game, at {}.{}, {}", failure.version, failure.step, failure.reason);
+            None
+        }
         Outcome::Failed(failure) => Some(format!(": not converted, {failure:?}")),
         _ if failure_expected => Some(": converted, but the game fails".to_owned()),
         _ => difference(&sorted(&without_version(&nbt(&expected))), &sorted(&without_version(&ours))),
     })
 }
 
-/// Every case of `tests/oracle/<step>/` converts as the game converts it.
+/// How many cases there are at least: fewer read would mean that some were not looked at.
+const CASES: usize = 1254;
+
+/// Every case of `tests/oracle/<step>/` converts as the game converts it. `RUSTCRAFT_DATAFIX_CASES`:
+/// another folder to compare instead, of cases that stay out of the repository.
 #[test]
 fn files_convert_like_the_games() {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle");
+    let other = std::env::var_os("RUSTCRAFT_DATAFIX_CASES").map(PathBuf::from);
+    let at_least = if other.is_some() { 1 } else { CASES };
+    let folder = other.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle"));
     let mut found = Vec::new();
     inputs(&folder, &mut found);
+    assert!(found.len() >= at_least, "only {} cases found under {}", found.len(), folder.display());
     let (mut wrong, mut skipped) = (Vec::new(), 0);
     for input in &found {
-        match check(input) {
+        // A case that panics does not hide the others.
+        match std::panic::catch_unwind(|| check(input)).unwrap_or_else(|_| Ok(Some(": panicked".to_owned()))) {
             Ok(None) => {}
             Ok(Some(what)) => {
                 wrong.push(format!("{}{what}", input.strip_prefix(&folder).unwrap_or(input).display()));

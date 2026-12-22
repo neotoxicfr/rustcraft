@@ -48,7 +48,7 @@ fn value(c: &[char], at: &mut usize) -> Nbt {
         }
         '[' => {
             *at += 1;
-            let array = (c.get(*at + 1) == Some(&';')).then(|| c[*at]);
+            let array = (c[*at].is_alphabetic() && c.get(*at + 1) == Some(&';')).then(|| c[*at]);
             if array.is_some() {
                 *at += 2;
             }
@@ -134,6 +134,8 @@ fn scalar(text: &str) -> Nbt {
     };
     parsed
         .or_else(|| text.parse().ok().map(Nbt::Int))
+        // In an array of longs, which has no suffixes.
+        .or_else(|| text.parse().ok().map(Nbt::Long))
         .or_else(|| text.contains('.').then(|| text.parse().ok().map(Nbt::Double)).flatten())
         .unwrap_or_else(|| match text {
             "true" => Nbt::Byte(1),
@@ -160,35 +162,40 @@ pub(crate) fn sorted(value: &Nbt) -> Nbt {
     }
 }
 
-/// The first difference between two [`sorted`] values, with where it is.
+/// The differences between two [`sorted`] values, one per line, each with where it is.
 pub(crate) fn difference(game: &Nbt, ours: &Nbt) -> Option<String> {
+    let mut found = Vec::new();
+    differences("", game, ours, &mut found);
+    (!found.is_empty()).then(|| found.join("\n    "))
+}
+
+fn differences(place: &str, game: &Nbt, ours: &Nbt, found: &mut Vec<String>) {
     if game == ours {
-        return None;
+        return;
     }
-    let inside = |step: String, game: &Nbt, ours: &Nbt| difference(game, ours).map(|d| format!("{step}{d}"));
     match (game, ours) {
         (Nbt::Compound(g), Nbt::Compound(o)) => {
-            let names = |of: &[(String, Nbt)]| of.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>();
-            if names(g) == names(o) {
-                g.iter().zip(o).find_map(|((k, g), (_, o))| inside(format!(".{k}"), g, o))
-            } else {
-                let only = |of: &Nbt, other: &Nbt| match of {
-                    Nbt::Compound(f) => {
-                        Nbt::Compound(f.iter().filter(|(k, _)| other.get(k).is_none()).cloned().collect())
-                    }
-                    _ => Nbt::Compound(Vec::new()),
-                };
-                Some(format!(
-                    ": only in the game's {}, only in ours {}",
-                    show(&only(game, ours)),
-                    show(&only(ours, game))
-                ))
+            let only = |of: &[(String, Nbt)], other: &Nbt| {
+                Nbt::Compound(of.iter().filter(|(k, _)| other.get(k).is_none()).cloned().collect())
+            };
+            let (of_game, of_ours) = (only(g, ours), only(o, game));
+            let empty = Nbt::Compound(Vec::new());
+            if of_game != empty || of_ours != empty {
+                let (of_game, of_ours) = (show(&of_game), show(&of_ours));
+                found.push(format!("{place}: only in the game's {of_game}, only in ours {of_ours}"));
+            }
+            for (k, v) in g {
+                if let Some(ours) = ours.get(k) {
+                    differences(&format!("{place}.{k}"), v, ours, found);
+                }
             }
         }
         (Nbt::List(g), Nbt::List(o)) if g.len() == o.len() => {
-            g.iter().zip(o).enumerate().find_map(|(i, (g, o))| inside(format!("[{i}]"), g, o))
+            for (i, (g, o)) in g.iter().zip(o).enumerate() {
+                differences(&format!("{place}[{i}]"), g, o, found);
+            }
         }
-        _ => Some(format!(": the game's {}, ours {}", show(game), show(ours))),
+        _ => found.push(format!("{place}: the game's {}, ours {}", show(game), show(ours))),
     }
 }
 
@@ -227,6 +234,13 @@ fn stray_characters_are_refused() {
     nbt("[1 # 2]");
 }
 
+/// Only a letter makes an array: a text may start with `;`. Longs have no suffix in theirs.
+#[test]
+fn arrays_and_lists() {
+    assert_eq!(nbt(r#"[";a"]"#), Nbt::List(vec![Nbt::String(";a".to_owned())]));
+    assert_eq!(nbt("[L; 1, -4294967296]"), Nbt::LongArray(vec![1, -4294967296]));
+}
+
 /// Two values that differ are told apart where they do.
 #[test]
 fn differences_are_located() {
@@ -237,4 +251,5 @@ fn differences_are_located() {
         at("{a: [1, {c: 2b}]}").as_deref(),
         Some(r#".a[1]: only in the game's {"b":2b}, only in ours {"c":2b}"#)
     );
+    assert_eq!(at("{a: [2, {b: 3b}]}").map(|found| found.lines().count()), Some(2), "all of them");
 }

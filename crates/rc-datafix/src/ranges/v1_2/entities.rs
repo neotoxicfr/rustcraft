@@ -399,11 +399,10 @@ mod tests {
                 r#"{{id: "{pig}", Passengers: [{{id: "{id}", Potion: {{id: "stone"}}}}, {{id: "{id}", inTile: {{}}, Potion: {{}}}}]}}"#
             )
         };
-        let structure = |entity: &str| format!("{{entities: [{{nbt: {entity}}}]}}");
-        let entity_chunk = |entity: &str| format!("{{Entities: [{entity}]}}");
-        let files: [(Kind, &dyn Fn(&str) -> String); 2] =
-            [(Kind::Structure, &structure), (Kind::EntityChunk, &entity_chunk)];
-        for (kind, file) in files {
+        for (kind, before, after) in
+            [(Kind::Structure, "{entities: [{nbt: ", "}]}"), (Kind::EntityChunk, "{Entities: [", "]}")]
+        {
+            let file = |entity: &str| format!("{before}{entity}{after}");
             let done = converted(kind, &file(&pig("ThrownPotion", "Pig")), 704, 1452);
             assert_eq!(done, Ok(sorted(&nbt(&file(&pig("minecraft:potion", "minecraft:pig"))))));
             let block = file(r#"{id: "ThrownPotion", inTile: 1b, Potion: {id: "stone"}}"#);

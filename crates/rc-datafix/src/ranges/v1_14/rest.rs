@@ -320,7 +320,6 @@ fn turn_shulker(shulker: &mut Nbt, _: &Step<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::tests::snbt::{nbt, sorted};
     use crate::{Context, FileKind, Outcome, convert};
 

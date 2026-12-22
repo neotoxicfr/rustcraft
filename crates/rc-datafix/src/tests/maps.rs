@@ -8,6 +8,9 @@ use crate::kind::Kind;
 use crate::map::{self, Layouts, Node, Schema};
 use crate::{CURRENT_VERSION, SavedData, walk};
 
+/// Steps (version, step) with the layout in force from each.
+type Steps = &'static [(i32, i32, &'static str)];
+
 /// The layout of every kind, as [`digest`] shortens it, from each step (version, step) that
 /// changes it until the next one listed. A kind that the game does not know from the start begins
 /// at its first step.
@@ -17,7 +20,7 @@ use crate::{CURRENT_VERSION, SavedData, walk};
 /// The converter's print does not say which identifiers are completed with their namespace (`~`):
 /// that comes from reading the game, like in the sheets.
 #[rustfmt::skip]
-const LAYOUTS: &[(Kind, &[(i32, i32, &str)])] = &[
+const LAYOUTS: &[(Kind, Steps)] = &[
     (Kind::Level, &[
         (99, 0, "{&LevelSummary, CustomBossEvents?: {*=> {Name?: TextComponent}}}"), (4771, 0, "LevelSummary"),
     ]),

@@ -434,7 +434,8 @@ fn note_block(entity: &Nbt) -> Nbt {
 
 fn flower_pot(entity: &Nbt) -> Nbt {
     let plant = potted(text_or(entity, "Item", ""), int_or(entity, "Data", 0));
-    block_state(plant.map_or("minecraft:flower_pot".to_owned(), |plant| format!("minecraft:potted_{plant}")), &[])
+    let pot = plant.map_or_else(|| "minecraft:flower_pot".to_owned(), |plant| format!("minecraft:potted_{plant}"));
+    block_state(pot, &[])
 }
 
 /// The name in a pot of an old item and its data.
