@@ -3,8 +3,6 @@
 //! armadillo that rolls up on hit, axolotl in a bucket. Then rules on a fresh flat world (no test
 //! world required).
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
@@ -230,7 +228,10 @@ fn axolotl_bucket() {
 #[test]
 #[ignore]
 fn prep_f10_world() {
-    let Ok(out) = std::env::var("RUSTCRAFT_F10_PREP") else { return };
+    let Some(out) = std::env::var_os("RUSTCRAFT_F10_PREP").map(std::path::PathBuf::from) else { return };
+    // An existing world is never replaced: deleted first, it would be lost if the move below fails
+    // (another volume).
+    assert!(!out.exists(), "RUSTCRAFT_F10_PREP: {} already exists, name a new folder", out.display());
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = brainy_prep(&world, "f10prep", 1, &[("water_bucket", 1), ("slime_ball", 16), ("amethyst_shard", 4)]);
     let data = std::sync::Arc::new(data);
@@ -258,11 +259,10 @@ fn prep_f10_world() {
         );
     }
     cmd(&s, &format!("tp @s {} {} {} -90 30", f64::from(x) - 3.5, f64::from(y), f64::from(z) + 0.5));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Every command above handled, then the scene settled, whatever the load of the machine.
+    run_ticks(&s, 30, |_| {});
     s.link.disconnect();
     handle.wait();
-    let out = std::path::PathBuf::from(out);
-    let _ = std::fs::remove_dir_all(&out);
     std::fs::rename(&dir, &out).unwrap();
     eprintln!("world prepared: {}", out.display());
 }
