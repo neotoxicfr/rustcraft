@@ -1,12 +1,16 @@
 //! Sounds the acting player's own client plays (landing on honey or powder snow, axe, wax,
-//! flint and steel, eating): the server sends them to the other LAN players only.
+//! flint and steel, clicks on mobs, eating): the server sends them to the other LAN players only.
 
 use rc_client::Event;
 
 use super::tests_g3f05::{
-    G, T, drain, feet, guest_packets, guest_ready, hold_one, host_ready, host_sound_ids, join, open, publish,
-    server_tick, sound_id, sounds_in,
+    G, T, body, drain, feet, guest_packets, guest_ready, hold_one, host_ready, host_sound_ids, id_of, ids, join, open,
+    publish, server_tick, sound_id, sounds_in,
 };
+use crate::mobs::mob::Mob;
+use crate::mobs::species::Kind;
+use crate::player::Stack;
+use crate::server::Server;
 
 const FLOOR: i32 = 199;
 
@@ -26,9 +30,16 @@ fn host_beside_acting_guest(tag: &str, blocks: &[([i32; 3], &str)]) -> (T, G) {
     (t, g)
 }
 
+/// Sounds the guest was sent, at a place or attached to an entity (registry ids).
+fn guest_sound_ids(t: &T, g: &G) -> Vec<i32> {
+    let ids = ids(t);
+    let sounds = guest_packets(g).into_iter().filter(|p| [ids.sound, ids.sound_entity].contains(&id_of(p)));
+    sounds.map(|p| rc_proto::varint::read_varint(&mut rc_proto::Reader::new(body(&p))).unwrap() - 1).collect()
+}
+
 /// The guest's own client plays sound `name`: the host hears it once, the guest gets nothing.
 fn heard_by_the_host_only(t: &T, g: &G, name: &str) {
-    assert!(sounds_in(t, &guest_packets(g)).is_empty(), "{name}: sent back to the guest");
+    assert!(guest_sound_ids(t, g).is_empty(), "{name}: sent back to the guest");
     assert_eq!(host_sound_ids(t), [sound_id(t, name)], "{name}: host near the guest");
 }
 
@@ -94,6 +105,61 @@ fn flint_and_steel_sound_reaches_the_other_players() {
         assert!(sv.use_igniter(slot, "minecraft:flint_and_steel", [0, FLOOR, 5], crate::blocks::Dir::Up));
     });
     heard_by_the_host_only(&t, &g, "minecraft:item.flintandsteel.use");
+}
+
+/// Right clicks on mobs whose sound the clicking player's own client plays: a cow, a mooshroom
+/// and a goat milked, a creeper lit, a sheep dyed, an allay given an item, its item taken back, an
+/// allay duplicated. Whether the guest or the host clicks, the other one hears it once and the
+/// server sends nothing back to the one who clicked. Fails on the code before for each of them:
+/// it was sent to everyone, so the player who clicked heard it twice.
+#[test]
+fn click_sounds_on_mobs_reach_the_other_players_only() {
+    let (mut t, g) = host_beside_acting_guest("mobclicks", &[]);
+    let one = |item: &str| Stack { id: item.into(), count: 1, components: None };
+    type Setup = fn(&mut Mob);
+    let as_spawned: Setup = |_| ();
+    let cases: [(Kind, Setup, &str, &str); 8] = [
+        (Kind::Cow, as_spawned, "minecraft:bucket", "minecraft:entity.cow.milk"),
+        (Kind::Mooshroom, as_spawned, "minecraft:bucket", "minecraft:entity.cow.milk"),
+        (Kind::Goat, |m| m.bm.screaming = false, "minecraft:bucket", "minecraft:entity.goat.milk"),
+        (Kind::Creeper, as_spawned, "minecraft:flint_and_steel", "minecraft:item.flintandsteel.use"),
+        (Kind::Sheep, |m| m.wool = 0, "minecraft:red_dye", "minecraft:item.dye.use"),
+        (Kind::Allay, as_spawned, "minecraft:apple", "minecraft:entity.allay.item_given"),
+        (
+            Kind::Allay,
+            |m| m.equipment[0] = Some(Stack { id: "minecraft:apple".into(), count: 1, components: None }),
+            "",
+            "minecraft:entity.allay.item_taken",
+        ),
+        (Kind::Allay, |m| m.bm.dancing = true, "minecraft:amethyst_shard", "minecraft:block.amethyst_block.chime"),
+    ];
+    let mut wrong = Vec::new();
+    for (kind, setup, item, sound) in cases {
+        for guest_clicks in [true, false] {
+            let mut m = t.s.new_mob(kind, feet([2, FLOOR + 1, 1]), 0.0);
+            setup(&mut m);
+            let id = m.id;
+            t.s.add_mob(m);
+            let _ = guest_packets(&g);
+            drain(&t);
+            let click = |sv: &mut Server| {
+                let slot = 36 + sv.held as usize;
+                sv.slots[slot] = (!item.is_empty()).then(|| one(item));
+                assert!(sv.player_interact(id, 0), "{item} on {kind:?} refused");
+            };
+            if guest_clicks {
+                t.s.as_guest(0, click);
+            } else {
+                click(&mut t.s);
+            }
+            let (host, guest) = (host_sound_ids(&t), guest_sound_ids(&t, &g));
+            let (sent_back, heard) = if guest_clicks { (guest, host) } else { (host, guest) };
+            if !sent_back.is_empty() || heard != [sound_id(&t, sound)] {
+                wrong.push(format!("{sound} (guest clicks: {guest_clicks}): sent back {sent_back:?}, heard {heard:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Bread eaten by the guest: 6 chewing sounds (every 4 ticks once 21.875 % of the 32 ticks have
