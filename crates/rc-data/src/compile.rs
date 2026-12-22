@@ -637,13 +637,14 @@ pub(crate) fn prep_par() -> bool {
 
 /// Bytes written as hexadecimal pairs by the creative extractor: whole ASCII pairs only.
 fn hex_bytes(h: &str) -> Result<Vec<u8>> {
-    if !h.len().is_multiple_of(2) {
+    let (pairs, rest) = h.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
         return Err(bad("creative: odd hexadecimal length"));
     }
     let digit = |c: u8| char::from(c).to_digit(16);
-    h.as_bytes()
-        .chunks_exact(2)
-        .map(|p| match (digit(p[0]), digit(p[1])) {
+    pairs
+        .iter()
+        .map(|&[hi, lo]| match (digit(hi), digit(lo)) {
             (Some(hi), Some(lo)) => Ok((hi * 16 + lo) as u8),
             _ => Err(bad("creative: invalid hexadecimal")),
         })
@@ -762,7 +763,12 @@ mod tests {
                 "blocks": [{{"name": "minecraft:a", "first": {first}, "count": {count}, "default": {id}}}]}}"#
         );
         let report = format!(r#"{{"minecraft:a": {{"states": [{{"id": {id}, "default": true}}]}}}}"#);
-        for (file, text) in [("facts.json", facts.as_str()), ("blocks.json", &report), ("packets.json", "{}"), ("registries.json", "{}")] {
+        for (file, text) in [
+            ("facts.json", facts.as_str()),
+            ("blocks.json", &report),
+            ("packets.json", "{}"),
+            ("registries.json", "{}"),
+        ] {
             std::fs::write(dir.join(file), text).unwrap();
         }
         compile(&dir.join("facts.json"), &dir, 777)
