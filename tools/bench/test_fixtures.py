@@ -69,16 +69,19 @@ class Servers(unittest.TestCase):
         return status
 
     def test_status_answered(self):
-        with fixtures.StatusServers(2, TEST_PORT):
-            first, second = self.query(TEST_PORT), self.query(TEST_PORT + 1)
-            again = self.query(TEST_PORT)
+        # Ports chosen by the system: two runs of these tests at once never share a server.
+        with fixtures.StatusServers(2, 0) as servers:
+            ports = servers.ports
+            first, second = self.query(ports[0]), self.query(ports[1])
+            again = self.query(ports[0])
         self.assertEqual(first["version"]["protocol"], 777)
         self.assertEqual((first["players"]["online"], second["players"]["online"]), (3, 4))
         self.assertEqual(first, again)
         icon = base64.b64decode(first["favicon"].split(",", 1)[1])
         self.assertEqual(png_size(icon), (64, 64))
+        self.assertEqual(len(set(ports)), 2)
         with self.assertRaises(OSError):
-            socket.create_connection(("127.0.0.1", TEST_PORT), timeout=1).close()
+            socket.create_connection(("127.0.0.1", ports[0]), timeout=1).close()
 
     def test_connection_left_half_way_is_cut_when_the_servers_stop(self):
         # A client that read the status and never sent its ping held its server thread in a read,

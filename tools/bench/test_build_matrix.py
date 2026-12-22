@@ -116,12 +116,19 @@ class Variants(unittest.TestCase):
 
     def test_every_variant_builds_in_the_same_folder_with_the_release_path_config(self):
         # A folder named after the variant would change the length of the paths written into the
-        # executable, so its layout: the variants would differ by more than their settings.
-        with tempfile.TemporaryDirectory() as out:
+        # executable, so its layout: the variants would differ by more than their settings. The
+        # argument lists are read as built (a space in the folder would split the printed line).
+        with tempfile.TemporaryDirectory(prefix="bench temp ") as out:
             args = mock.Mock(cargo=["cargo"], out=out, variant=None, dry_run=True)
-            with isolated(), mock.patch("builtins.print") as printed:
+            commands, real = [], build_matrix.cargo_command
+
+            def recorded(*a, **kw):
+                commands.append(real(*a, **kw))
+                return commands[-1]
+
+            recording = mock.patch.object(build_matrix, "cargo_command", recorded)
+            with isolated(), mock.patch("builtins.print"), recording:
                 build_matrix.build(args)
-            commands = [call.args[-1].split() for call in printed.call_args_list]
             self.assertEqual(len(commands), len(build_matrix.VARIANTS))
             target_dirs = {c[c.index("--target-dir") + 1] for c in commands}
             self.assertEqual(target_dirs, {os.path.join(out, "target")})
@@ -323,8 +330,8 @@ class Environment(unittest.TestCase):
             self.assertEqual(env["RUSTCRAFT_LAN_BIND"], "127.0.0.1")
             self.assertEqual(env["SOURCE_DATE_EPOCH"], "1700000000")
             self.assertEqual(env["PATH"], "p")
-            chosen = build_matrix.cargo_environment({"RUSTCRAFT_LAN_BIND": "10.0.0.2"}, out, "0")
-            self.assertEqual(chosen["RUSTCRAFT_LAN_BIND"], "10.0.0.2")
+            chosen = build_matrix.cargo_environment({"RUSTCRAFT_LAN_BIND": "192.0.2.2"}, out, "0")
+            self.assertEqual(chosen["RUSTCRAFT_LAN_BIND"], "192.0.2.2")
 
     def test_cargo_config_outside_the_project_is_refused(self):
         # A `[profile.dist] lto = "fat"` in the cargo home would build `shipped` with fat LTO:
