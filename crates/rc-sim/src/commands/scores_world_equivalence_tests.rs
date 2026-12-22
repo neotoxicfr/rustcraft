@@ -36,12 +36,13 @@ fn record_events(p: &Probe, trace: &mut String) {
     }
 }
 
-fn run_command(p: &mut Probe, c: &str, trace: &mut String) {
+fn run_command(p: &mut Probe, c: &str, trace: &mut String) -> (bool, i32) {
     let mut src = p.s.player_source();
     src.level = 4;
     let (ok, result) = p.s.perform(src, c);
     writeln!(trace, "{c} -> {ok} {result}").expect("trace");
     record_events(p, trace);
+    (ok, result)
 }
 
 fn team_of_every_pig(p: &Probe, trace: &mut String) {
@@ -162,8 +163,14 @@ fn script(paths: BoardPaths) -> String {
     }
     let _ = p.take_events();
     let (_, scored) = fixed_uuid(2, 17);
-    run_command(&mut p, &format!("scoreboard players set {} o 5", uuid_text(scored)), &mut trace);
-    run_command(&mut p, "kill @e[type=marker]", &mut trace);
+    let holder = uuid_text(scored);
+    run_command(&mut p, &format!("scoreboard players set {holder} o 5"), &mut trace);
+    assert_eq!(p.s.cmd.scores.get(&holder, "o"), Some(5), "the marker's score was not written");
+    let killed = run_command(&mut p, "kill @e[type=marker]", &mut trace);
+    assert_eq!(killed, (true, MARKERS as i32), "not every marker was killed");
+    let mut src = p.s.player_source();
+    src.level = 4;
+    assert!(!p.s.perform(src, "execute if entity @e[type=marker]").0, "a marker is left");
     board_state(&p, &mut trace);
     crate::tests_g3f13::finish(p, dir);
     FORCED_PATHS.with(|f| f.set(None));

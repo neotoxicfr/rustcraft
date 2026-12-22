@@ -429,7 +429,7 @@ impl Server {
             return true;
         }
         let name = self.record_name(prep, c);
-        s.names.iter().all(|(neg, n)| (name == *n) != *neg)
+        s.names.iter().all(|(neg, n)| (*name == **n) != *neg)
     }
 
     /// Advancements, NBT and data pack predicates: rare and costly, read through the identifier.
@@ -556,29 +556,34 @@ impl Server {
         rc_physics::Aabb { min: [p[0] - hw, p[1], p[2] - hw], max: [p[0] + hw, p[1] + f64::from(h), p[2] + hw] }
     }
 
-    /// Simple name flattened: player, custom name, carried item, or translated type.
-    fn record_name<'a>(&'a self, prep: &mut Prepared<'a>, c: &Candidate<'a>) -> String {
+    /// Simple name flattened: player, custom name, carried item, or translated type (borrowed
+    /// from the search's names made once per type).
+    fn record_name<'a, 'p>(&'a self, prep: &'p mut Prepared<'a>, c: &Candidate<'a>) -> Cow<'p, str> {
         use super::cmds_ents::plain;
         let custom = match c.record {
-            Record::Player => return self.name.clone(),
-            Record::OtherPlayer(p) => return p.name.clone(),
+            Record::Player => return Cow::Borrowed(&self.name),
+            Record::OtherPlayer(p) => return Cow::Borrowed(&p.name),
             Record::Mob(m) => m.custom_name.as_ref(),
             Record::Kept(_) | Record::Cart(_) => self.record_compound(c.record).and_then(|n| n.get("CustomName")),
             Record::Item(_) | Record::Orb(_) => None,
         };
         if let Some(name) = custom.and_then(rc_text::from_nbt) {
-            return plain(&name);
+            return Cow::Owned(plain(&name));
         }
         if let Record::Item(d) = c.record {
-            return plain(&self.stack_name(&d.stack));
+            return Cow::Owned(plain(&self.stack_name(&d.stack)));
         }
         let ty = self.record_type(c.record);
-        if let Some((_, name)) = prep.default_names.iter().find(|(t, _)| *t == ty) {
-            return name.clone();
-        }
-        let name = plain(&rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new()));
-        prep.default_names.push((ty, name.clone()));
-        name
+        let i = match prep.default_names.iter().position(|(t, _)| *t == ty) {
+            Some(i) => i,
+            None => {
+                let name =
+                    plain(&rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new()));
+                prep.default_names.push((ty, name));
+                prep.default_names.len() - 1
+            }
+        };
+        Cow::Borrowed(&prep.default_names[i].1)
     }
 
     // ---- Tests: every search checked against the former one. ----
