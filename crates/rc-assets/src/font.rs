@@ -437,13 +437,9 @@ pub struct FontOptions {
     pub jp: bool,
 }
 
-/// Number read like the game: a boolean is 1 or 0.
+/// Number read like the game, which refuses a boolean in its place.
 fn num(v: &Value) -> Option<f64> {
-    match v {
-        Value::Number(n) => n.as_f64(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        _ => None,
-    }
+    v.as_f64()
 }
 
 /// Integer read like the game: truncated number.
@@ -451,13 +447,9 @@ fn int(v: &Value) -> Option<i32> {
     num(v).map(|x| x as i32)
 }
 
-/// Boolean read like the game: a number is true if its low byte is not zero.
+/// Boolean read like the game, which refuses a number in its place.
 fn boolean(v: &Value) -> Option<bool> {
-    match v {
-        Value::Bool(b) => Some(*b),
-        Value::Number(n) => n.as_f64().map(|x| x as i64 as i8 != 0),
-        _ => None,
-    }
+    v.as_bool()
 }
 
 /// Valid identifier: `[namespace:]path`, lowercase, digits, `_-.`, and `/` in the path.
@@ -1264,6 +1256,11 @@ mod tests {
             ("filter", r#"{"type":"space","advances":{"b":1},"filter":{"other":true}}"#),
             ("codepoint", r#"{"type":"space","advances":{"bc":1}}"#),
             ("id", r#"{"type":"reference","id":"Uppercase"}"#),
+            // A boolean is not a number, nor a number a boolean.
+            ("advance", r#"{"type":"space","advances":{"b":true}}"#),
+            ("size", r#"{"type":"ttf","file":"minecraft:x.ttf","size":true}"#),
+            ("shift", r#"{"type":"ttf","file":"minecraft:x.ttf","shift":[true,0]}"#),
+            ("option", r#"{"type":"space","advances":{"b":1},"filter":{"jp":0}}"#),
         ] {
             let def = format!(r#"{{"providers":[{{"type":"space","advances":{{"a":9}}}},{bad}]}}"#);
             let pack = dir(&format!("fnt-codec-{name}"), &[(DEFAULT, def.as_bytes())]);

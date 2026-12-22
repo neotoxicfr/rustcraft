@@ -3,8 +3,9 @@
 
 fn setup() -> Option<(rc_data::VersionData, rc_assets::Assets)> {
     let data = rc_testdata::version_data()?;
-    let install = rc_data::locate("26.3").ok()?;
-    let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).ok()?;
+    // Only an absent jar skips the check: one that is there but cannot be opened is a failure.
+    let install = rc_data::locate("26.3").ok().filter(|i| i.client_jar.is_file())?;
+    let assets = rc_assets::Assets::for_install(&install.client_jar, &[], None).expect("jar 26.3 unreadable");
     Some((data, assets))
 }
 
@@ -31,7 +32,7 @@ fn vanilla_particles_come_from_each_state_model() {
     assert_eq!(m.particle(off), Some("minecraft:block/furnace_front"));
     // No state of the base game without a resolved particle.
     let missing: Vec<&str> = (0..data.states.len() as u32)
-        .filter(|&s| m.particle(s) == Some(rc_assets::model::MISSING_TEXTURE))
+        .filter(|&s| m.particle(s).is_none_or(|p| p == rc_assets::model::MISSING_TEXTURE))
         .map(|s| data.blocks[data.states[s as usize].block as usize].name.as_str())
         .collect();
     assert!(missing.is_empty(), "{} states: {:?}", missing.len(), &missing[..missing.len().min(8)]);
