@@ -44,7 +44,13 @@ pub struct Subtitles {
     lines: Vec<Line>,
     /// Widths of "<", ">" and " " and the font set they were measured with.
     marks: Option<(FontKey, [i32; 3])>,
+    /// Indices of the lines drawn this frame, kept so that a steady frame allocates nothing.
+    selection: Vec<(usize, usize)>,
 }
+
+/// Direction arrows ">" and "<" as styled characters, which depend on nothing: built once.
+static ARROWS: std::sync::LazyLock<[Vec<StyledChar>; 2]> =
+    std::sync::LazyLock::new(|| [crate::gui::plain(">"), crate::gui::plain("<")]);
 
 /// Text of a subtitle line: its key translated (no arguments), then the § codes.
 fn line_chars(key: &str, lang: &Lang) -> Vec<StyledChar> {
@@ -95,17 +101,15 @@ impl Subtitles {
     /// then the farthest strictly within range; the first one on a tie). Expired
     /// instances are purged; a line is never removed and keeps its rank of first
     /// appearance.
-    /// Returned as (line, instance) indices.
-    fn visible(&mut self, now: Instant, cam: [f64; 3], life: f64) -> Vec<(usize, usize)> {
+    /// Written to `out` (cleared first) as (line, instance) indices.
+    fn visible(&mut self, now: Instant, cam: [f64; 3], life: f64, out: &mut Vec<(usize, usize)>) {
+        out.clear();
         for l in &mut self.lines {
             l.instances.retain(|i| (now - i.at).as_millis() as f64 <= life);
         }
         let d2 = |p: [f64; 3]| (p[0] - cam[0]).powi(2) + (p[1] - cam[1]).powi(2) + (p[2] - cam[2]).powi(2);
         let near = |i: &Instance| d2(i.pos) < f64::from(i.range) * f64::from(i.range);
-        self.lines
-            .iter()
-            .enumerate()
-            .filter_map(|(n, l)| {
+        out.extend(self.lines.iter().enumerate().filter_map(|(n, l)| {
                 let (k, best) = if l.instances.len() == 1 {
                     (0, &l.instances[0])
                 } else {
@@ -120,8 +124,7 @@ impl Subtitles {
                     )?
                 };
                 (best.range.is_infinite() || near(best)).then_some((n, k))
-            })
-            .collect()
+            }));
     }
 
     /// Widths of "<", ">" and " " (kept per font set with `SUBTITLE_INTERNED`).
@@ -140,17 +143,32 @@ impl Subtitles {
     /// Drawing (last element of the HUD, separate layer). `cam`: camera position.
     pub fn draw(&mut self, gui: &mut Gui, queue: &wgpu::Queue, cam: [f64; 3], yaw: f32, pitch: f32, style: &Style) {
         let now = Instant::now();
-        let visible = self.visible(now, cam, 3000.0 * style.duration);
-        if visible.is_empty() {
-            return;
+        let mut visible = std::mem::take(&mut self.selection);
+        self.visible(now, cam, 3000.0 * style.duration, &mut visible);
+        if !visible.is_empty() {
+            self.draw_lines(gui, queue, &visible, now, cam, (yaw, pitch), style);
         }
+        self.selection = visible;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_lines(
+        &mut self,
+        gui: &mut Gui,
+        queue: &wgpu::Queue,
+        visible: &[(usize, usize)],
+        now: Instant,
+        cam: [f64; 3],
+        (yaw, pitch): (f32, f32),
+        style: &Style,
+    ) {
         gui.next_layer();
         let kept = rc_audio::subtitle_interned_enabled();
         let fonts = (gui.font_generation(), gui.filter_fishy.get());
         let [lt, gt, sp] = self.mark_widths(gui, kept, fonts);
         // Old path: translated, flattened and measured at every frame.
         let fresh: Vec<(Vec<StyledChar>, i32)> = if kept {
-            for &(l, _) in &visible {
+            for &(l, _) in visible {
                 self.lines[l].refresh_text(&gui.lang, &*gui, fonts);
             }
             Vec::new()
@@ -164,22 +182,20 @@ impl Subtitles {
                 })
                 .collect()
         };
-        let texts: Vec<(&[StyledChar], i32)> = if kept {
-            visible
-                .iter()
-                .map(|&(l, _)| self.lines[l].text.as_ref().map_or((&[][..], 0), |t| (&t.chars[..], t.width)))
-                .collect()
-        } else {
-            fresh.iter().map(|(c, w)| (&c[..], *w)).collect()
+        // Text and width of the line drawn at rank `i`: kept in the line, or made for this frame.
+        let text_of = |i: usize| match (kept, fresh.get(i)) {
+            (false, Some((c, w))) => (&c[..], *w),
+            _ => self.lines[visible[i].0].text.as_ref().map_or((&[][..], 0), |t| (&t.chars[..], t.width)),
         };
-        let max = texts.iter().map(|t| t.1).max().unwrap_or(0);
+        let max = (0..visible.len()).map(|i| text_of(i).1).max().unwrap_or(0);
         let w = (max + lt + sp + gt + sp) / 2;
         let h = 4;
         let (gw, gh) = (gui.width.floor() as i32, gui.height.floor() as i32);
         let forward = crate::camera::forward(yaw, pitch);
         let yr = yaw.to_radians();
         let right = Vec3::new(-yr.cos(), 0.0, -yr.sin());
-        for (i, (&(l, k), &(text, tw))) in visible.iter().zip(&texts).enumerate() {
+        for (i, &(l, k)) in visible.iter().enumerate() {
+            let (text, tw) = text_of(i);
             let (line, inst) = (&self.lines[l], &self.lines[l].instances[k]);
             let ox = (gw - w - 2) as f32;
             let oy = (gh - 35 - i as i32 * 10) as f32;
@@ -201,9 +217,9 @@ impl Subtitles {
             if forward.dot(u) <= 0.5 {
                 let r = right.dot(u);
                 if r > 0.0 {
-                    gui.text(queue, &crate::gui::plain(">"), ox + (w - gt) as f32, oy - h as f32, color, true, 0);
+                    gui.text(queue, &ARROWS[0], ox + (w - gt) as f32, oy - h as f32, color, true, 0);
                 } else if r < 0.0 {
-                    gui.text(queue, &crate::gui::plain("<"), ox - w as f32, oy - h as f32, color, true, 0);
+                    gui.text(queue, &ARROWS[1], ox - w as f32, oy - h as f32, color, true, 0);
                 }
             }
             gui.text(queue, text, ox - (tw / 2) as f32, oy - h as f32, color, true, 0);
@@ -220,6 +236,12 @@ mod tests {
         SubtitleEvent { key: key.into(), pos: [1.0, 0.0, 0.0], range: 16.0, repeated }
     }
 
+    fn visible_of(s: &mut Subtitles, now: Instant, life: f64) -> Vec<(usize, usize)> {
+        let mut out = Vec::new();
+        s.visible(now, [0.0; 3], life, &mut out);
+        out
+    }
+
     #[test]
     fn lines_keep_first_appearance_rank_and_loop_flag() {
         let t0 = Instant::now();
@@ -228,10 +250,10 @@ mod tests {
         s.notify(ev("b", false), t0);
         // "a" expires, then comes back: it stays first.
         let later = t0 + Duration::from_secs(4);
-        assert_eq!(s.visible(later, [0.0; 3], 3000.0).len(), 0);
+        assert_eq!(visible_of(&mut s, later, 3000.0).len(), 0);
         s.notify(ev("b", false), later);
         s.notify(ev("a", false), later);
-        let v = s.visible(later, [0.0; 3], 3000.0);
+        let v = visible_of(&mut s, later, 3000.0);
         let keys: Vec<&str> = v.iter().map(|&(l, _)| &*s.lines[l].key).collect();
         assert_eq!(keys, ["a", "b"]);
         assert!(s.lines[v[0].0].repeated, "loop flag of the first appearance kept");
@@ -295,10 +317,16 @@ mod tests {
     }
 
     #[test]
+    fn kept_arrows_are_the_ones_made_each_frame() {
+        assert_eq!(ARROWS[0], crate::gui::plain(">"));
+        assert_eq!(ARROWS[1], crate::gui::plain("<"));
+    }
+
+    #[test]
     fn range_is_strict() {
         let mut s = Subtitles::default();
         let t0 = Instant::now();
         s.notify(SubtitleEvent { key: "x".into(), pos: [16.0, 0.0, 0.0], range: 16.0, repeated: false }, t0);
-        assert!(s.visible(t0, [0.0; 3], 3000.0).is_empty());
+        assert!(visible_of(&mut s, t0, 3000.0).is_empty());
     }
 }
