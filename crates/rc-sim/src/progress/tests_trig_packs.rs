@@ -258,3 +258,41 @@ fn named_predicates_about_a_blast_and_a_lightning_bolt() {
     assert!(typed_cause_ok(&p.s, None, None) && typed_cause_ok(&p.s, Some(&Value::Null), None), "no condition");
     finish(p, dir);
 }
+
+/// Block conditions read in place: the set under either name, the state properties, neither.
+#[test]
+fn block_conditions_read_the_set_and_the_state() {
+    let (p, dir) = open("block-conditions");
+    let state = |name: &str| p.s.data.default_state_of(name).expect("state");
+    let (honey, hive) = (state("minecraft:honey_block"), state("minecraft:beehive"));
+    // Condition, met by honey, met by an empty hive.
+    let cases = [
+        (json!({}), true, true),
+        (json!({ "blocks": "minecraft:honey_block" }), true, false),
+        (json!({ "block": "minecraft:beehive", "blocks": "minecraft:honey_block" }), false, true),
+        (json!({ "blocks": "#minecraft:beehives", "state": { "honey_level": "0" } }), false, true),
+        (json!({ "blocks": "#minecraft:beehives", "state": { "honey_level": "5" } }), false, false),
+        (json!({ "state": { "honey_level": "0" } }), false, true),
+    ];
+    for (c, met_by_honey, met_by_hive) in cases {
+        assert_eq!((block_cond(&p.s, &c, honey), block_cond(&p.s, &c, hive)), (met_by_honey, met_by_hive), "{c}");
+    }
+    finish(p, dir);
+}
+
+/// `using_item` reads the item of the hand in use, either hand.
+#[test]
+fn using_item_reads_the_hand_in_use() {
+    let (mut p, dir) = open("using-item");
+    let criterion = criterion("minecraft:using_item", json!({ "item": { "items": "minecraft:shield" } }));
+    p.s.held = 3;
+    for (slot, hand, met) in [(39, 0, true), (39, 1, false), (45, 1, true), (45, 0, false)] {
+        only(&mut p, &[("t:using", criterion.clone())]);
+        p.s.slots.iter_mut().for_each(|s| *s = None);
+        p.s.slots[slot] = Some(stack("minecraft:shield", &[]));
+        p.s.life.vit.using = Some((hand, 100));
+        p.s.trig_tick();
+        assert_eq!(!done(&p).is_empty(), met, "slot {slot}, hand {hand}");
+    }
+    finish(p, dir);
+}

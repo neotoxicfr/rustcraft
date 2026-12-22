@@ -764,7 +764,7 @@ impl Server {
             return false;
         }
         let s = self.get(p);
-        if !self.p_block_state(b, s) {
+        if !self.p_block_state(b.get("blocks"), b.get("state"), s) {
             return false;
         }
         if let Some(n) = b.get("nbt") {
@@ -777,15 +777,15 @@ impl Server {
         true
     }
 
-    /// "State" part of a block predicate.
-    pub(crate) fn p_block_state(&self, b: &Value, s: u32) -> bool {
+    /// "State" part of a block predicate: its block set and its state properties.
+    pub(crate) fn p_block_state(&self, blocks: Option<&Value>, state: Option<&Value>, s: u32) -> bool {
         let name = self.data.block_of(s).map_or("", |b| b.name.as_str());
-        if let Some(set) = b.get("blocks")
+        if let Some(set) = blocks
             && !self.p_set("minecraft:block", set, name)
         {
             return false;
         }
-        if let Some(Value::Object(props)) = b.get("state") {
+        if let Some(Value::Object(props)) = state {
             let v = self.view();
             for (k, want) in props {
                 let Some(have) = v.get_named(s, k) else { return false };
@@ -1523,18 +1523,8 @@ impl Server {
             },
             "minecraft:match_block" => match ctx.block {
                 Some(s) => {
-                    let mut b = v.clone();
-                    if let Some(o) = b.as_object_mut()
-                        && let Some(bl) = o.remove("block")
-                    {
-                        o.insert("blocks".into(), bl);
-                    }
-                    if let Some(o) = b.as_object_mut()
-                        && let Some(pr) = o.remove("properties")
-                    {
-                        o.insert("state".into(), pr);
-                    }
-                    self.p_block_state(&b, s)
+                    let blocks = v.get("block").or_else(|| v.get("blocks"));
+                    self.p_block_state(blocks, v.get("properties").or_else(|| v.get("state")), s)
                 }
                 None => false,
             },

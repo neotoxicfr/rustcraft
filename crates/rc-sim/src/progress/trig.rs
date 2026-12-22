@@ -184,8 +184,8 @@ impl Server {
         // Item in use (`using_item`, each tick of use).
         if self.life.vit.using.is_some() && self.trig_active("minecraft:using_item") {
             let hand = self.life.vit.using.map_or(0, |u| u.0);
-            let s = if hand == 1 { self.slots[45].clone() } else { self.slots[36 + self.held as usize].clone() };
-            self.trigger("minecraft:using_item", &|sv, c| sv.item_ok(c.get("item"), s.as_ref()));
+            let slot = if hand == 1 { 45 } else { 36 + self.held as usize };
+            self.trigger("minecraft:using_item", &|sv, c| sv.item_ok(c.get("item"), sv.slots[slot].as_ref()));
         }
     }
 
@@ -815,14 +815,7 @@ pub(super) fn all_items_found<'a>(
 
 /// `block` / `state` conditions (block triggers).
 fn block_cond(sv: &Server, c: &Value, s: u32) -> bool {
-    let mut b = serde_json::Map::new();
-    if let Some(x) = c.get("block").or_else(|| c.get("blocks")) {
-        b.insert("blocks".into(), x.clone());
-    }
-    if let Some(x) = c.get("state") {
-        b.insert("state".into(), x.clone());
-    }
-    sv.p_block_state(&Value::Object(b), s)
+    sv.p_block_state(c.get("block").or_else(|| c.get("blocks")), c.get("state"), s)
 }
 
 /// `start_position` and `distance`.
