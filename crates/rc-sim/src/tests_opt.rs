@@ -123,7 +123,11 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// back 74565695…35d2, 888), the fire spread radius measured to the block's corner from the players
 /// of its world (with the block's centre put back 365e1ee2…c325, 880). The value below has the
 /// three; the three taken out give 243859cf…a7a1, 890 back (measured).
-const EXPECTED_NEW: (&str, usize) = ("d44a5ddd0283d9007290ecadb14790eb6e1102aa569432f29b03806f55d01d28", 880);
+/// Then the enderman saves its anger, its end and whom it is at: d44a5ddd…1d28, 880 before, and
+/// 5bd677da…716d, 880 with those two fields; the end saved for a mob that was never angry is 0 but
+/// for the wolf and the bee: the value below. The other fixes of the same work (goals, camel,
+/// careful steps, day cycle) leave this world's files unchanged, each on alone (measured).
+const EXPECTED_NEW: (&str, usize) = ("195b0d8466273d5166d62400d4a4361f5180d0ec88fb03c6144ec674914f5866", 880);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -310,7 +314,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// attempts (the tag name was wrong); alone on the value before it gave 0536f49d…c7e0, 381;
 /// both together give the value below, measured right after their merge (the same after the
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
-const EXPECTED_MECH: (&str, usize) = ("fe3f94df9b9e77ac31790b1f391223280263711dbd245a7e4ec4bfdd5eec027e", 381);
+/// The anger saved by the enderman, then its end 0 when never angry (see `EXPECTED_NEW`):
+/// fe3f94df…027e, 381 before, cc5c3192…0224, 381 with the first alone, the value below with both.
+const EXPECTED_MECH: (&str, usize) = ("19a2a15f2a1554a1bba1753f8f8de8bfc9868f4a66ab824010ac3d068ac6d5a2", 381);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -511,7 +517,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// `EXPECTED_NEW`: the value below has the three. Taken out one at a time: the corridors
 /// 6aee8153…3959, 1290; the darkness rule b0c6174a…cb44, 1283; the radius f5e3d9ef…7bc8, 1290. The
 /// three taken out give 27678a26…845c, 1283 back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("d7f7123b013f3f78be2a58bac9d3651203888b68697230b54cb3e0883cc50792", 1290);
+/// Then the anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`): with
+/// those two alone taken out, d7f7123b…0792, 1290 comes back (measured), as do the former values of
+/// `EXPECTED_NEW` and `EXPECTED_MECH`.
+const EXPECTED_REGIONS: (&str, usize) = ("28aafd9570fce522a4e899756f6e410a8201ba6070d3c5bc1bf46b65f825623d", 1290);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

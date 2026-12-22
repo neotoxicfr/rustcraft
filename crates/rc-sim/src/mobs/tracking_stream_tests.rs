@@ -275,10 +275,15 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// only) and L18-P2-29 81a6606d…3c7a, 325,232, unchanged by the later merges of the wave
 /// (L18-P2-04, v12). Then a species with its own required path length (villager, fox, bee…) gets
 /// the search budget of the game, from that length and its follow range, no longer the common one:
-/// the value below; with the common budget put back 81a6606d…3c7a, 325,232 comes back (measured).
+/// e7dbac0b…8366, 326,697; with the common budget put back 81a6606d…3c7a, 325,232 comes back
+/// (measured).
+/// Then four rules of the game: the enderman's lasting anger, the camel's head held within 30
+/// degrees of its body, its body still while it sits or changes its pose, the careful steps of a
+/// crouching cat. Each alone gives 6250fb61…, 328,758, bcc500a7…, 326,597, e07e06c9…, 326,682 and
+/// 85add582…, 330,528; the four together the value below; none of them e7dbac0b…8366 again (measured).
 /// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("e7dbac0b256f2c66ac5fa10d2a208cb59fbcf8812f0f6e975b225caf43908366", 326_697);
+    ("6ae16d2b78663d362de684603dc04507f53fd57d8f93e160a8e686e79e3cf0c3", 327_782);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).
