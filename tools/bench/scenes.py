@@ -653,6 +653,10 @@ SCENES.update({
     "first-nether-trip": {"at": "plains", "rd": 12, "secs": 50, "from": 25,
                           "cmd": cmd_of((600, "execute in minecraft:the_nether run tp @s {view:nether}"),
                                         (200, "execute in minecraft:overworld run tp @s {view:plains}"))},
+    # Terrain explored in an earlier session, met for the first time in this one: its chunks are read
+    # from the disk by the tick (`@disk-reads`).
+    **{f"teleport-explored-{v}": {"at": "plains", **STANDARD, "cmd": cmd_of((600, f"tp @s {{view:{v}}}"))}
+       for v in ("forest", "village")},
     # Rendering (C3): culling, maps, arenas, improved transparency.
     "maps-1": {"site": "crowd", "d": [0.5, 11.0, -14.5], "rot": [0.0, 0.0], "rd": 12, "secs": 50, "from": 30,
                "cmd": FUNCTION("maps_wall")},
@@ -788,6 +792,9 @@ SCENE_GROUPS = {
                   "structure-show-air", "packs-20", "reload-f3t"],
     "off-world": ["multiplayer", "world-list", "world-create"],
     "disk": ["world-create-play", "open-from-list", "long-flight-save", "save"],
+    # Reads of saved chunks: entry, flights in explored then new terrain, teleports, other dimension.
+    "disk-reads": ["plains32", "flight", "fresh-village-rd16", "fresh-forest-rd16", "teleport-explored-forest",
+                   "teleport-explored-village", "first-nether-trip"],
     "server": ["save", "flight", "long-flight", "hoppers-1", "smelter-1", "sculk-1", "carts-1", "items-merge-1",
                "redstone-dense", "tnt-cannon"],
     "lan": ["crowd-1000-lan-1", "tnt-lan-1", "lan-4-spread", "lan-1-join", "redstone-published", "lan-1", "lan-2", "lan-4"],
