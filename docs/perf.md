@@ -10154,8 +10154,8 @@ the fix closes the question. The model must be prepared again: two more views of
 | silent account services | `title-services-down`, `join-lan-services-down` | frame max, in game | none |
 | packets of a join: deciphered, then read on the pool | `join-lan-32` | in game, packet wait for the pool | `RUSTCRAFT_OPT_CFB8_DECRYPT_ON_CALLER`; none for the reads: decides whether to move them |
 | "Optimize World" cancelled | `world-optimize-cancel` | frame max after the last click | `RUSTCRAFT_OPT_WORLD_OPTIMIZE_CANCEL` |
-| F3 at the first arrival | `f3-first-nether` against `first-nether-trip` | tick max | (being written) |
-| saves | `save`, `long-flight-save` | frame max after a save | none: decides whether to spread them |
+| F3 at the first arrival | `f3-first-nether` against `first-nether-trip` | tick max | `RUSTCRAFT_OPT_F3_GENERATOR_NO_WAIT` |
+| saves | `save`, `long-flight-save`, `long-flight` | frame max after a save | see FL-M10: decides whether to spread them |
 | simulation distance | `@simulation-distance` (12 everywhere, plus `plains32-sim32`, `plains8-sim8`) | tick med., p99, max | the mission's own |
 
 What a long frame or tick was made of: one more run with `--env RUSTCRAFT_PERFLOG_STAGES=1` (columns
@@ -17611,3 +17611,31 @@ To be measured on the quiet bench; nothing below has been timed yet.
   - To run: redstone, flight, plains32, and blocks placed during a flight with generation (scene to
     write). A reordering of the queue is only worth writing if `flight` shows changes after 3 frames
     or more, or visible sets late by 3 or more, much more often than plains32.
+
+## FL-M10: small waits of the server's tick, and what a save costs around it
+
+To be measured on the quiet bench; nothing below has been timed yet.
+
+- `RUSTCRAFT_OPT_F3_GENERATOR_NO_WAIT` (`=0` restores the old path): F3's generator lines (an entry the
+  player has to switch on) no longer make the tick wait for the generation thread of a dimension
+  just reached to build its generator (12-13 ms, 74-120 without shared data): the lines before stay
+  until the next tick that finds it built. Small on purpose: the client asks after its arrival, so
+  the construction is often over by then. Scene `f3-first-nether`, tick max; it used to leave that
+  entry off and measured nothing.
+- No switch: `weather.dat`, `random_sequences.dat` and `chunk_tickets.dat` are written from memory.
+  The tick of a save read each of them again to keep fields the game does not write.
+- Prepared, not decided: what an autosave costs. Every chunk made since the last one is encoded on
+  the tick, then compressed on the save pool, one thread per core at normal priority, above the
+  common pool and beside the frame thread.
+
+      python -I tools/bench/scenes.py run --exe <exe> --scenes save,long-flight-save,long-flight \
+        --matrix RUSTCRAFT_OPT_PARALLEL_SAVE_COMPRESSION=0 --matrix RUSTCRAFT_OPT_PARALLEL_SAVE_ENCODE=0
+
+  `long-flight` keeps the game's interval (5 minutes: thousands of new chunks at once), the two
+  others shorten it. One more run with `--env RUSTCRAFT_SAVE_TIMINGS=1` for the phases.
+  1. `frame_max_after_save_ms` well above the scene's own p99.9, and back to it with the compression
+     on one thread: the save pool takes the cores from the frame thread. Lower its priority.
+  2. The same, but only with the encoding on one thread: the burst is the encoding's; as in 3.
+  3. `save_snapshot_max_ms` above 25 ms (half a tick) in `long-flight`: spread the encoding over the
+     ticks, 20 chunks each at most, as the game does between two full saves.
+  4. Neither: closed, nothing to write.
