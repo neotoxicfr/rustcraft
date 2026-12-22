@@ -473,7 +473,7 @@ impl Server {
     }
 
     /// The mob, minecart or boat the installed player rides.
-    fn player_vehicle_id(&self) -> Option<i32> {
+    pub(crate) fn player_vehicle_id(&self) -> Option<i32> {
         self.mobs.mounts.riding.vehicle.or(self.pcart.vehicle)
     }
 

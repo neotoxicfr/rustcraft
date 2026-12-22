@@ -338,6 +338,40 @@ fn spear_charge_spares_the_riders_own_mount() {
     assert!(charge(&mut p, &mut husk).contains(&Ent::Mob(camel)), "setup: the tip misses the mount");
 }
 
+/// A zombie charging from the back seat of a boat spares the player on its front seat, whose box
+/// the tip starts in (before: only a ridden mob counted as a shared vehicle, the player was pushed
+/// back at each charge while the boat moved).
+#[test]
+fn spear_charge_spares_the_player_in_the_same_boat() {
+    let (mut p, _dir) = new_world("pig-spear-boat");
+    assert_ne!(p.s.level.difficulty_id(), 0, "setup: monsters need a difficulty");
+    p.s.game_mode = 0;
+    let oak = crate::boat::BoatType::from_name("minecraft:oak_boat").expect("a boat type");
+    let mut boat = crate::minecart::Cart::new(crate::minecart::CKind::Boat(oak), 900_920, [0.5, -60.0, 0.5]);
+    let mut zombie = p.s.new_mob(Kind::Zombie, [0.5, -60.0, 0.5], 0.0);
+    zombie.equipment[0] = spear_stack(None);
+    assert!(p.s.cart_mob_start_riding(&mut boat, &mut zombie), "setup: the zombie boards");
+    assert!(p.s.player_start_riding_cart(&mut boat), "setup: the player boards");
+    // The player took the front seat: the zombie moves to the back one, facing the bow.
+    p.s.boat_seat_mob(&boat, &mut zombie);
+    p.s.cart_add(boat);
+    zombie.yaw = 0.0;
+    zombie.head_yaw = 0.0;
+    zombie.pitch = 0.0;
+    zombie.pig.known_speed = [0.0, 0.0, 0.1];
+    // One tick of use past the delay, well within the contact windows.
+    let charge_touches_player = |p: &mut Probe, zombie: &mut Mob| {
+        zombie.pig.stabbed.clear();
+        zombie.use_ticks = super::spear::main_kin(zombie).expect("spear").use_duration() - 200;
+        p.s.spear_use_tick(zombie);
+        zombie.pig.stabbed.iter().any(|&(e, _)| e == Ent::Player)
+    };
+    assert!(!charge_touches_player(&mut p, &mut zombie), "the player in the same boat was touched");
+    // Control: from the same place without riding the boat, the player is touched.
+    p.s.pcart.vehicle = None;
+    assert!(charge_touches_player(&mut p, &mut zombie), "setup: the player is out of reach");
+}
+
 #[test]
 fn brute_brain_has_no_hunted_recently_slot() {
     // The brute's brain does not register the memory: read ignored, never written.
