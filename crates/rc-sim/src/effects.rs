@@ -319,6 +319,19 @@ pub(crate) fn saved(e: &Nbt) -> Vec<Inst> {
     list(e.get("active_effects")).iter().filter_map(Inst::from_nbt).collect()
 }
 
+/// Takes out of the attributes of the player file `root` the modifiers its active effects gave:
+/// the game saves them with the attributes, here the effects themselves give them.
+pub(crate) fn take_saved_modifiers(root: &mut Nbt) {
+    let given: Vec<Attr> = saved(root).iter().filter_map(|e| def(&e.id)).flat_map(|d| d.attrs).copied().collect();
+    let Some(Nbt::List(attributes)) = crate::nbtio::get_mut(root, "attributes") else { return };
+    for a in attributes {
+        let Some(name) = a.get("id").and_then(Nbt::as_str).map(str::to_owned) else { continue };
+        if let Some(Nbt::List(mods)) = crate::nbtio::get_mut(a, "modifiers") {
+            mods.retain(|m| !given.iter().any(|g| g.0 == name && m.get("id").and_then(Nbt::as_str) == Some(g.1)));
+        }
+    }
+}
+
 /// Active effects `effects` saved in the compound `e` of a living entity: no field without any.
 pub(crate) fn save(effects: &[Inst], e: &mut Nbt) {
     if effects.is_empty() {
@@ -494,14 +507,6 @@ impl Server {
         out
     }
 
-    /// Maximum health of the entity the end credits just made, when it takes the health kept:
-    /// the base and the modifiers saved with the player (`/attribute`), its effects and
-    /// equipment not handed over yet.
-    fn max_health_before_effects(&self) -> f32 {
-        let name = "minecraft:max_health";
-        attribute_value(self.base_attr(name), &self.stored_mods(name)).clamp(1.0, 1024.0) as f32
-    }
-
     fn max_absorption(&self) -> f32 {
         attribute_value(self.base_attr("minecraft:max_absorption"), &self.player_mods("minecraft:max_absorption"))
             .clamp(0.0, 2048.0) as f32
@@ -531,6 +536,29 @@ impl Server {
             }
         }
         player_base(name)
+    }
+
+    /// Writes the modifiers of the effects with the attributes of the player file `root`, like the
+    /// game, which does not work them out again when it reads the file.
+    pub(crate) fn write_effect_modifiers(&self, root: &mut Nbt) {
+        let mut names: Vec<&str> =
+            self.life.fx.list.iter().filter_map(|e| def(&e.id)).flat_map(|d| d.attrs).map(|m| m.0).collect();
+        names.sort_unstable();
+        names.dedup();
+        for name in names {
+            let mut mods = self.stored_mods(name);
+            self.life.fx.for_each_modifier(name, |id, amount, op| {
+                mods.retain(|m| m.0 != id);
+                mods.push((id.to_owned(), amount, op));
+            });
+            let entry = crate::commands::cmds_s9b::attribute_entry(name, self.base_attr(name), &mods);
+            let mut attributes = list(root.get("attributes")).to_vec();
+            match attributes.iter_mut().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name)) {
+                Some(a) => *a = entry,
+                None => attributes.push(entry),
+            }
+            crate::nbtio::set(root, "attributes", Nbt::List(attributes));
+        }
     }
 
     fn effect_index(&self, id: &str) -> Option<i32> {
@@ -649,6 +677,9 @@ impl Server {
 
     /// The absorption reserve brought down to the maximum absorption when it is above.
     pub(crate) fn cap_absorption_to_maximum(&mut self) {
+        if self.life.fx.absorption <= 0.0 {
+            return; // asked at every player tick: nearly always there is no reserve
+        }
         let max = self.max_absorption();
         if self.life.fx.absorption > max {
             self.life.fx.absorption = max;
@@ -857,16 +888,17 @@ impl Server {
 
     /// The player entity was replaced while keeping its health and effects (after the end
     /// credits), in the game's order: the new entity takes the attribute bases and the modifiers
-    /// saved with the player, then the health kept (capped by that maximum: neither the effects
-    /// nor the equipment count yet), then every effect again, then the inventory (whose
+    /// saved with the player, those of its effects among them, then the health kept (capped by
+    /// that maximum: the equipment does not count yet), then every effect again, which puts back
+    /// the modifiers `/attribute` had taken from them, then the inventory (whose
     /// modifiers come back at its first tick: the caller has the equipment spotted afresh). Its
     /// absorption starts at 0: the reserve left is not carried over, the absorption effect fills
     /// it back to its full amount, capped by the maximum without the equipment. The new entity's
     /// values start from the defaults, so the next effect pass tells its particle list, ambient
     /// flag and absorption again, to its own client and to the other players.
     pub(crate) fn carry_health_and_effects_to_new_entity(&mut self) {
-        let max_health = self.max_health_before_effects();
-        self.life.vit.health = self.life.vit.health.min(max_health);
+        self.life.vit.health = self.life.vit.health.min(self.max_health());
+        self.life.fx.removed_modifiers.clear();
         let absorption_effects = self.life.fx.list.iter().filter(|e| e.id == "minecraft:absorption");
         let refilled = absorption_effects.map(|e| absorption_amount(e.amp)).fold(0.0, f32::max);
         let max = self.max_absorption();

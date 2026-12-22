@@ -137,6 +137,24 @@ pub(crate) fn type_default(ty: &str, name: &str) -> Option<f64> {
     }
 }
 
+/// Modifiers of an attribute: identifier, amount, operation.
+pub(crate) type Mods = Vec<(String, f64, i32)>;
+
+/// Saved entry of attribute `name` in an `attributes` list: base (`None` if left out) and
+/// modifiers.
+pub(crate) fn saved_entry(list: &[Nbt], name: &str) -> Option<(Option<f64>, Mods)> {
+    let a = list.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name))?;
+    let mods = crate::nbtio::list(a.get("modifiers"))
+        .iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?.to_owned();
+            let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
+            Some((id, amount, op_of(m.get("operation").and_then(Nbt::as_str))))
+        })
+        .collect();
+    Some((a.get("base").and_then(crate::mobs::mob::f64_of), mods))
+}
+
 /// Whether mobs of species `kind` have an attribute outside the table common to every mob (the
 /// one of the living entities and the follow range): `None` when `name` is not such an attribute.
 fn species_attribute(kind: Kind, name: &str) -> Option<bool> {
@@ -176,7 +194,8 @@ fn species_attribute(kind: Kind, name: &str) -> Option<bool> {
 fn flying_speed_default(kind: Kind) -> Option<f64> {
     Some(match kind {
         Kind::Allay => f64::from(0.1f32),
-        Kind::Bee | Kind::Wither => f64::from(0.6f32),
+        Kind::Bee => f64::from(0.6f32),
+        Kind::Wither => crate::mobs::wither::FLYING_SPEED,
         Kind::Parrot => f64::from(0.4f32),
         Kind::Ghast => 0.06,
         Kind::HappyGhast => 0.05,
@@ -284,24 +303,6 @@ pub(crate) fn kept_value(m: &Mob, name: &str) -> Option<f64> {
 /// a species that does not have it).
 pub(crate) fn flying_speed(m: &Mob) -> f64 {
     kept_value(m, "minecraft:flying_speed").or_else(|| flying_speed_default(m.kind)).unwrap_or(0.0)
-}
-
-/// Modifiers of an attribute: identifier, amount, operation.
-pub(crate) type Mods = Vec<(String, f64, i32)>;
-
-/// Saved entry of attribute `name` in an `attributes` list: base (`None` if left out) and
-/// modifiers.
-pub(crate) fn saved_entry(list: &[Nbt], name: &str) -> Option<(Option<f64>, Mods)> {
-    let a = list.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name))?;
-    let mods = crate::nbtio::list(a.get("modifiers"))
-        .iter()
-        .filter_map(|m| {
-            let id = m.get("id")?.as_str()?.to_owned();
-            let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
-            Some((id, amount, op_of(m.get("operation").and_then(Nbt::as_str))))
-        })
-        .collect();
-    Some((a.get("base").and_then(crate::mobs::mob::f64_of), mods))
 }
 
 /// Equipment slots of an entity compound, in the game's order.
@@ -594,7 +595,6 @@ impl Server {
                 }
             }
         }
-        let modifiers_changed = !changed.is_empty();
         for k in changed {
             let Some(cur) = self.life.attrs.last[k].clone() else { continue };
             if self.stack_broken(&cur) {
@@ -605,11 +605,11 @@ impl Server {
                 self.life.attrs.mods.push(m);
             }
         }
-        // A lowered maximum absorption caps the reserve at once, like every attribute update of
-        // the game (the health is capped by the vitals' own tick).
-        if modifiers_changed {
-            self.cap_absorption_to_maximum();
-        }
+        // A maximum absorption lowered since the last tick, by the equipment or by `/attribute`,
+        // caps the reserve now, like the game's attribute update of the player's tick: a command
+        // that lowers it and one that raises it again in the same tick cost nothing (the health
+        // is capped by the vitals' own tick).
+        self.cap_absorption_to_maximum();
     }
 
     /// Each modifier of player attribute `name`: registered (`/attribute`), creative mode (ranges),

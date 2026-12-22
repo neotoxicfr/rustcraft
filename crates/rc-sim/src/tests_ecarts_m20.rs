@@ -229,6 +229,15 @@ fn the_slot_of_a_projectile() {
         assert!(p.s.slot_set(slot, None));
         assert_eq!(p.s.slot_get(slot), Some(stack("fire_charge", 1)));
     }
+    // The projectile being resolved is out of the list: a loot table still reads its slot.
+    shoot(&mut p, "arrow");
+    let flying = p.s.proj.list.pop().expect("arrow");
+    let ctx = crate::progress::pred::Ctx {
+        direct_attacker: Some(crate::progress::pred::Who::Proj(&flying)),
+        ..Default::default()
+    };
+    let read = crate::loot::LootWorld::slots(&p.s.loot_world(ctx), "direct_attacker", "contents");
+    assert_eq!(read, Some(vec![Some(stack("arrow", 1))]));
     for kind in ["snowball", "wither_skull"] {
         let thrown = shoot(&mut p, kind);
         assert!(p.s.entity_slot_range(thrown, "contents").is_empty(), "{kind} has a slot");
@@ -517,6 +526,102 @@ fn a_modifier_given_by_equipment_effect_or_mode_is_removed() {
     assert_eq!(result(&mut p, &range("get 10")), 45);
     p.s.equipment_tick();
     assert_eq!(result(&mut p, &range("get 10")), 50, "the mode puts it on again every tick");
+}
+
+/// The absorption reserve follows its maximum down at the player's next tick, however a command
+/// lowered it: modifier of the effect or of a worn piece taken away, base, saved modifier. Lowered
+/// and raised again before that tick, nothing is lost. Before: the hearts stayed.
+#[test]
+fn a_command_lowering_the_maximum_absorption_takes_the_reserve() {
+    let (mut p, _dir) = new_world("m20-absorption-cap");
+    let max = |op: &str| format!("attribute @s minecraft:max_absorption {op}");
+    let absorb = |p: &mut Probe| {
+        p.s.remove_effect("minecraft:absorption");
+        p.s.add_effect(crate::effects::Inst::new("minecraft:absorption", 600, 0));
+        assert_eq!(p.s.life.fx.absorption, 4.0);
+    };
+    absorb(&mut p);
+    result(&mut p, &max("modifier remove minecraft:effect.absorption"));
+    ticks(&mut p, 1);
+    assert_eq!(p.s.life.fx.absorption, 0.0, "modifier of the effect");
+
+    absorb(&mut p);
+    result(&mut p, &max("base set -3"));
+    ticks(&mut p, 1);
+    assert_eq!(p.s.life.fx.absorption, 1.0, "base");
+    result(&mut p, &max("base reset"));
+
+    result(&mut p, &max("modifier add t:a 8 add_value"));
+    absorb(&mut p);
+    p.s.life.fx.absorption = 12.0;
+    result(&mut p, &max("modifier remove t:a"));
+    result(&mut p, &max("modifier add t:a 8 add_value"));
+    ticks(&mut p, 1);
+    assert_eq!(p.s.life.fx.absorption, 12.0, "raised again before the tick");
+    result(&mut p, &max("modifier remove t:a"));
+    ticks(&mut p, 1);
+    assert_eq!(p.s.life.fx.absorption, 4.0, "saved modifier");
+    p.s.remove_effect("minecraft:absorption");
+
+    let modifier = compound(&[
+        ("type", Nbt::String("minecraft:max_absorption".into())),
+        ("id", Nbt::String("t:helmet".into())),
+        ("amount", Nbt::Double(6.0)),
+        ("operation", Nbt::String("add_value".into())),
+    ]);
+    p.s.slots[5] = Some(with(stack("iron_helmet", 1), "attribute_modifiers", Nbt::List(vec![modifier])));
+    ticks(&mut p, 1);
+    p.s.life.fx.absorption = 6.0;
+    result(&mut p, &max("modifier remove t:helmet"));
+    ticks(&mut p, 1);
+    assert_eq!(p.s.life.fx.absorption, 0.0, "modifier of the helmet");
+}
+
+/// Back through the end credits, the new entity is given its effects again: the modifiers a command
+/// had taken from them are back, and the absorption fills its reserve. Before: they stayed away.
+#[test]
+fn the_end_credits_give_the_effects_their_modifiers_back() {
+    let (mut p, _dir) = new_world("m20-credits");
+    let speed = |op: &str| format!("attribute @s minecraft:movement_speed {op}");
+    p.s.add_effect(crate::effects::Inst::new("minecraft:speed", 600, 0));
+    p.s.add_effect(crate::effects::Inst::new("minecraft:absorption", 600, 0));
+    result(&mut p, &speed("modifier remove minecraft:effect.speed"));
+    result(&mut p, "attribute @s minecraft:max_absorption modifier remove minecraft:effect.absorption");
+    assert_eq!(result(&mut p, &speed("get 1000")), 100);
+    p.s.dims.won_game = true;
+    p.s.respawn_after_credits();
+    assert_eq!(result(&mut p, &speed("get 1000")), 120);
+    assert_eq!(p.s.life.fx.absorption, 4.0);
+}
+
+/// The player file holds the modifiers of the effects with the attributes, as the game writes and
+/// expects them: read back, they count once and leave with their effect. Before: missing from our
+/// files (an effect without its bonus in the game), counted twice from the game's and kept for good.
+#[test]
+fn the_player_file_holds_the_modifiers_of_the_effects() {
+    let (mut p, _dir) = new_world("m20-player-file");
+    result(&mut p, "attribute @s minecraft:movement_speed modifier add t:a 0.1 add_value");
+    p.s.add_effect(crate::effects::Inst::new("minecraft:speed", 600, 1));
+    p.s.add_effect(crate::effects::Inst::new("minecraft:health_boost", 600, 0));
+    let file = p.s.player_nbt();
+    let saved = |file: &Nbt, name: &str| {
+        crate::attrs::saved_entry(crate::nbtio::list(file.get("attributes")), name).unwrap_or_default()
+    };
+    let by_command = ("t:a".to_owned(), 0.1, 0);
+    let by_effect = ("minecraft:effect.speed".to_owned(), f64::from(0.2f32) * 2.0, 2);
+    let base = f64::from(0.1f32);
+    assert_eq!(saved(&file, "minecraft:movement_speed"), (Some(base), vec![by_command.clone(), by_effect]));
+    let boost = ("minecraft:effect.health_boost".to_owned(), 4.0, 0);
+    assert_eq!(saved(&file, "minecraft:max_health"), (Some(20.0), vec![boost]));
+
+    let path = p.s.pdata.path.clone();
+    std::fs::create_dir_all(path.parent().expect("folder")).expect("player folder");
+    let world = path.ancestors().nth(3).expect("world").to_owned();
+    std::fs::write(&path, crate::nbtio::encode_root(&file)).expect("player file");
+    let read = crate::player::PlayerData::read(&world, p.s.uuid);
+    assert_eq!(saved(&read.root, "minecraft:movement_speed"), (Some(base), vec![by_command]));
+    assert_eq!(saved(&read.root, "minecraft:max_health"), (Some(20.0), vec![]));
+    assert_eq!(crate::effects::saved(&read.root).len(), 2, "the effects themselves are kept");
 }
 
 /// A command that must succeed, whose events are left to [`told`].

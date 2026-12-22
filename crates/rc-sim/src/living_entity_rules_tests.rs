@@ -527,11 +527,11 @@ fn an_emptied_mob_bucket_gives_off_the_placed_mob_only() {
 }
 
 /// After the end credits the new player entity takes its kept health and its effects before its
-/// inventory, like the game: the health is capped by the maximum of the bases and the saved
-/// modifiers alone (a health boost does not hold it up), and the absorption effect fills its
-/// reserve under a maximum the worn equipment does not lower until the new entity's first tick
-/// spots that equipment again. Fails on the code before (health 28 kept; the reserve held at 0 by
-/// the helmet).
+/// inventory, like the game: the health is capped by the maximum of the bases and of the modifiers
+/// saved with them (those of the effects are: a health boost holds it up, a worn piece does not),
+/// and the absorption effect fills its reserve under a maximum the worn equipment does not lower
+/// until the new entity's first tick spots that equipment again. Fails on the code before (health
+/// brought down to 20; the reserve held at 0 by the helmet).
 #[test]
 fn after_the_end_credits_health_and_effects_come_before_the_equipment() {
     let (mut p, _dir) = new_world("credits-order");
@@ -545,7 +545,7 @@ fn after_the_end_credits_health_and_effects_come_before_the_equipment() {
     assert_eq!(p.s.life.fx.absorption, 0.0, "the helmet holds the maximum absorption at 0");
     p.s.dims.won_game = true;
     p.s.respawn_after_credits();
-    assert_eq!(p.s.life.vit.health, 20.0, "the kept health under the bare maximum");
+    assert_eq!(p.s.life.vit.health, 28.0, "the kept health under the boosted maximum");
     assert_eq!(p.s.life.fx.absorption, 4.0, "the effect's reserve, the helmet not counted yet");
     p.s.equipment_tick();
     assert_eq!(p.s.life.fx.absorption, 0.0, "the helmet spotted again caps the reserve");

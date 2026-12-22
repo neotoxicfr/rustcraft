@@ -132,6 +132,7 @@ impl PlayerData {
         if exists {
             rc_datafix::upgrade(rc_datafix::FileKind::Player, &mut root, &rc_datafix::Context::default());
         }
+        crate::effects::take_saved_modifiers(&mut root);
         let mut slots = vec![None; MENU_SLOTS];
         for s in list(root.get("Inventory")) {
             if let (Some(i), Some(st)) = (int(s, "Slot").and_then(|i| menu_slot(i as i32)), Stack::from_nbt(s)) {

@@ -1586,7 +1586,7 @@ enum AttrFail {
 }
 
 /// Entry of an attribute as an entity saves it: base, then its modifiers if any.
-fn attribute_entry(attr: &str, base: f64, mods: &[(String, f64, i32)]) -> Nbt {
+pub(crate) fn attribute_entry(attr: &str, base: f64, mods: &[(String, f64, i32)]) -> Nbt {
     let mut entry = vec![("id".into(), Nbt::String(attr.into())), ("base".into(), Nbt::Double(base))];
     if !mods.is_empty() {
         let list = mods.iter().map(|(id, v, op)| {

@@ -791,6 +791,7 @@ impl Server {
         use crate::nbtio::set;
         self.life.vit.write(root);
         self.life.fx.write(root); // S7
+        self.write_effect_modifiers(root);
         let strings = |s: &BTreeSet<String>| Nbt::List(s.iter().map(|x| Nbt::String(x.clone())).collect());
         let mut book = root.get("recipeBook").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         set(&mut book, "recipes", strings(&self.life.known));
