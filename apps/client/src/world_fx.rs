@@ -89,6 +89,34 @@ pub fn hsv_rgb(hue: f32, sat: f32, val: f32) -> u32 {
     c(r) << 16 | c(g) << 8 | c(b)
 }
 
+/// Safety bound, not the game's, on the particles one loop of a level event asks for when the
+/// server gives their number (smash attack, bone meal, growth, sculk charge): the game loops over the
+/// whole count, so a count near `i32::MAX` would hold the frame for minutes (`SECURITY.md`). The particle queue
+/// refuses every quad past 65,536 asked in a tick (`docs/specs/particles.md` § 2.1); four times as
+/// many asks fill it even at the "reduced" setting (two in three go through), so past the bound
+/// almost nothing would be kept anyway. A smash asks for 750.
+const SERVER_COUNT_MAX: i32 = 4 * 65_536;
+
+/// Number of turns of a level event loop whose integer index, compared as a float, stays below
+/// `limit` (the smash attack's `i < count / 3`), bounded by [`SERVER_COUNT_MAX`]. Up to 2^24 every
+/// index is exact as a float, so the loop stops at the first integer not below `limit`.
+fn asks_below(limit: f32) -> i32 {
+    if limit > 0.0 { limit.ceil().min(SERVER_COUNT_MAX as f32) as i32 } else { 0 }
+}
+
+/// Charges asked for on one face by a sculk charge of `count`: 0 to `count` for a draw `r` in
+/// `[0, 1)`, bounded by [`SERVER_COUNT_MAX`] (a packet can carry a count of 2^25 - 1).
+fn charges_on_face(count: i32, r: f64) -> i32 {
+    ((r * (f64::from(count) + 1.0)) as i32).min(SERVER_COUNT_MAX)
+}
+
+/// Volume of a sculk charge of `count` for a draw `r`: multiplied as floats from left to right, as
+/// the game does (the square of a large count does not fit an `i32`).
+fn charge_volume(count: i32, r: f32) -> f32 {
+    let c = count as f32;
+    0.15 + 0.02 * c * c * r
+}
+
 impl crate::App {
     fn fx_r(&mut self) -> f64 {
         f64::from(self.world_random.f())
@@ -128,7 +156,7 @@ impl crate::App {
     /// Scatter of `n` particles in/around a block (width `w`, height `h`); without
     /// `floating`, only above a block that is not air.
     fn fx_seed(&mut self, kind: PKind, p: [i32; 3], n: i32, w: f64, h: f64, floating: bool) {
-        for _ in 0..n {
+        for _ in 0..n.min(SERVER_COUNT_MAX) {
             let v = [self.fx_g() * 0.02, self.fx_g() * 0.02, self.fx_g() * 0.02];
             let x = f64::from(p[0]) + 0.5 - w + self.fx_r() * w * 2.0;
             let y = f64::from(p[1]) + self.fx_r() * h;
@@ -309,21 +337,17 @@ impl crate::App {
                 let o = POptions { state, ..Default::default() };
                 let c = [b[0] + 0.5, b[1] + 1.0, b[2] + 0.5];
                 let n = data as f32;
-                let mut i = 0;
-                while (i as f32) < n / 3.0 {
+                for _ in 0..asks_below(n / 3.0) {
                     let pos = [c[0] + self.fx_g() / 2.0, c[1], c[2] + self.fx_g() / 2.0];
                     let v = [self.fx_g() * 0.2, self.fx_g() * 0.2, self.fx_g() * 0.2];
                     self.particles.spawn(PKind::DustPillar, &o, pos, v);
-                    i += 1;
                 }
-                i = 0;
-                while (i as f32) < n / 1.5 {
+                for i in 0..asks_below(n / 1.5) {
                     let k = f64::from(i);
                     let pos =
                         [c[0] + 3.5 * k.cos() + self.fx_g() / 2.0, c[1], c[2] + 3.5 * k.sin() + self.fx_g() / 2.0];
                     let v = [self.fx_g() * 0.05, self.fx_g() * 0.05, self.fx_g() * 0.05];
                     self.particles.spawn(PKind::DustPillar, &o, pos, v);
-                    i += 1;
                 }
             }
             2015 => self.fx_teleport(p, data, [16, 8, 16], (0.0, 0.0)),
@@ -363,7 +387,7 @@ impl crate::App {
                 if count > 0 {
                     let r = self.world_random.f();
                     if r < 0.3 + count as f32 * 0.1 {
-                        let v = 0.15 + 0.02 * (count * count) as f32 * self.world_random.f();
+                        let v = charge_volume(count, self.world_random.f());
                         let pitch = 0.4 + 0.3 * count as f32 * self.world_random.f();
                         self.fx_sound("minecraft:block.sculk.charge", Category::Block, p, v, pitch);
                     }
@@ -378,7 +402,7 @@ impl crate::App {
                         } else {
                             continue;
                         };
-                        let n = (self.fx_r() * f64::from(count + 1)) as i32;
+                        let n = charges_on_face(count, self.fx_r());
                         for _ in 0..n {
                             let speed = [
                                 (self.fx_r() * 2.0 - 1.0) * 0.005,
@@ -592,10 +616,11 @@ impl crate::App {
             block.as_str(),
             "grass_block" | "netherrack" | "crimson_nylium" | "warped_nylium" | "moss_block" | "pale_moss_block"
         );
+        // Three asks per unit of the count, wrapped on overflow like the game's integers.
         if spreader {
-            self.fx_seed(PKind::HappyVillager, [p[0], p[1] + 1, p[2]], n * 3, 3.0, 1.0, false);
+            self.fx_seed(PKind::HappyVillager, [p[0], p[1] + 1, p[2]], n.wrapping_mul(3), 3.0, 1.0, false);
         } else if block == "water" {
-            self.fx_seed(PKind::HappyVillager, p, n * 3, 3.0, 1.0, false);
+            self.fx_seed(PKind::HappyVillager, p, n.wrapping_mul(3), 3.0, 1.0, false);
         } else if !block.is_empty() && block != "air" {
             let at =
                 if matches!(block.as_str(), "mangrove_leaves" | "rooted_dirt") { [p[0], p[1] - 1, p[2]] } else { p };
@@ -727,6 +752,9 @@ pub struct MusicToast {
     note_tick: i32,
     note_ms: f64,
     note_color: u32,
+    /// Title of the song and width of the notification, kept between frames until the song or the
+    /// interface's texts change.
+    title: crate::kept_text::Kept<(Vec<rc_text::StyledChar>, i32)>,
 }
 
 impl Default for MusicToast {
@@ -746,6 +774,7 @@ impl Default for MusicToast {
             note_tick: 0,
             note_ms: 0.0,
             note_color: 0xffff_ffff,
+            title: Default::default(),
         }
     }
 }
@@ -789,7 +818,11 @@ impl MusicToast {
             }
             self.current = h;
         }
-        self.key = if h.is_some() { key } else { None };
+        let key = if h.is_some() { key } else { None };
+        if key != self.key {
+            self.title.forget();
+        }
+        self.key = key;
     }
 
     fn tick_notes(&mut self, now: f64) {
@@ -844,11 +877,22 @@ impl MusicToast {
         }
     }
 
+    /// Title of the song and width of the notification, built once for the interface's text
+    /// context (every frame when translated texts are not kept, the old path).
+    fn title(&mut self, gui: &Gui) -> Option<&(Vec<rc_text::StyledChar>, i32)> {
+        let key = self.key.as_deref()?;
+        Some(self.title.get(gui, gui.keeps_translated_texts(), |gui| {
+            let title = rc_text::styled_chars(&rc_text::flatten(&Component::translate(key, vec![]), &gui.lang));
+            let w = 30 + rc_text::width(gui, &title) + 7;
+            (title, w)
+        }))
+    }
+
     /// Drawing at `(x, 0)`: background, colored notes, song title in light gray.
-    fn draw_at(&self, gui: &mut Gui, queue: &wgpu::Queue, x: f32) {
-        let Some(key) = &self.key else { return };
-        let title = rc_text::styled_chars(&rc_text::flatten(&Component::translate(key.clone(), vec![]), &gui.lang));
-        let w = 30 + rc_text::width(gui, &title) + 7;
+    fn draw_at(&mut self, gui: &mut Gui, queue: &wgpu::Queue, x: f32) {
+        let note_color = self.note_color;
+        let Some((title, w)) = self.title(gui) else { return };
+        let w = *w;
         gui.next_layer();
         gui.sprite("toast/now_playing", x, 0.0, w as f32, 30.0, 0xffff_ffff);
         // Animated notes (8 frames, 2 ticks each, `.png.mcmeta`) on the atlas clock.
@@ -863,18 +907,16 @@ impl MusicToast {
             "icon/music_notes#7",
         ];
         let notes = NOTES[crate::sprite_anim::gui_frame(8, 2) as usize];
-        gui.sprite(notes, x + 7.0, 7.0, 16.0, 16.0, self.note_color);
-        gui.text(queue, &title, x + 30.0, 11.0, 0xFFD3_D3D3, true, 0);
+        gui.sprite(notes, x + 7.0, 7.0, 16.0, 16.0, note_color);
+        gui.text(queue, title, x + 30.0, 11.0, 0xFFD3_D3D3, true, 0);
     }
 
-    fn width(&self, gui: &Gui) -> f32 {
-        let Some(key) = &self.key else { return 0.0 };
-        let title = rc_text::styled_chars(&rc_text::flatten(&Component::translate(key.clone(), vec![]), &gui.lang));
-        (30 + rc_text::width(gui, &title) + 7) as f32
+    fn width(&mut self, gui: &Gui) -> f32 {
+        self.title(gui).map_or(0.0, |&(_, w)| w as f32)
     }
 
     /// Sliding notification ("pause and notification" setting), outside the pause menu.
-    pub fn draw_toast(&self, gui: &mut Gui, queue: &wgpu::Queue) {
+    pub fn draw_toast(&mut self, gui: &mut Gui, queue: &wgpu::Queue) {
         if self.finished {
             return;
         }
@@ -915,7 +957,83 @@ fn unsecure_due(seen: &mut bool, enforces_secure_chat: bool, solo: bool) -> bool
 
 #[cfg(test)]
 mod tests {
-    use super::unsecure_due;
+    use super::{MusicToast, SERVER_COUNT_MAX, asks_below, charge_volume, charges_on_face, unsecure_due};
+
+    /// The notification keeps the song title it built from frame to frame and builds it again for
+    /// another song, even on the same sound handle: always what a fresh build gives. Without an
+    /// installed game or a GPU: skipped.
+    #[test]
+    fn music_toast_keeps_its_title_until_the_song_changes() {
+        let Some(e) = crate::gui::tests_opt::env() else { return };
+        let gui = crate::gui::tests_opt::gui(&e, crate::gui::tests_opt::ALL);
+        let fresh = |key: &str| {
+            let title =
+                rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::translate(key, vec![]), &gui.lang));
+            let w = 30 + rc_text::width(&gui, &title) + 7;
+            (title, w)
+        };
+        let h = Some(rc_audio::SoundHandle(1));
+        let mut toast = MusicToast::default();
+        assert!(toast.title(&gui).is_none(), "no song");
+        toast.observe(h, Some("music.game.sweden".into()), true, 1.0);
+        let first = toast.title(&gui).map(|t| (t.clone(), t.0.as_ptr()));
+        let (sweden, at) = first.expect("a title");
+        assert_eq!(sweden, fresh("music.game.sweden"));
+        toast.observe(h, Some("music.game.sweden".into()), true, 1.0);
+        assert_eq!(toast.title(&gui).map(|t| t.0.as_ptr()), Some(at), "same song: kept");
+        toast.observe(h, Some("music.game.mice_on_venus".into()), true, 1.0);
+        assert_eq!(toast.title(&gui).cloned(), Some(fresh("music.game.mice_on_venus")), "another song");
+        toast.observe(None, None, true, 1.0);
+        assert!(toast.title(&gui).is_none(), "song over");
+    }
+
+    /// A smash attack's loops over the server count turn like the game's (integer index compared as
+    /// a float to `count / 3`, then `count / 1.5`) up to the safety bound, and stop there for a
+    /// hostile count instead of turning 2 × 10⁹ times.
+    #[test]
+    fn level_event_loops_follow_the_count_up_to_the_bound() {
+        let game_loop = |limit: f32| {
+            let mut i = 0i64;
+            while (i as f32) < limit {
+                i += 1;
+            }
+            i
+        };
+        let counts = (-3..=3000).chain([99_999, 786_431, 786_432, 786_433, 1_000_000]);
+        for count in counts {
+            for limit in [count as f32 / 3.0, count as f32 / 1.5] {
+                let want = game_loop(limit).min(i64::from(SERVER_COUNT_MAX));
+                assert_eq!(i64::from(asks_below(limit)), want, "count {count}, limit {limit}");
+            }
+        }
+        assert_eq!((asks_below(750.0 / 3.0), asks_below(750.0 / 1.5)), (250, 500), "a smash");
+        assert_eq!(asks_below(i32::MAX as f32 / 3.0), SERVER_COUNT_MAX);
+        assert_eq!(asks_below(i32::MAX as f32 / 1.5), SERVER_COUNT_MAX);
+    }
+
+    /// A sculk charge puts 0 to `count` charges on a face, both ends included, up to the safety bound,
+    /// and its volume stays right for the largest count a packet can carry (its square overflows an
+    /// `i32`).
+    #[test]
+    fn sculk_charge_follows_the_count_up_to_the_bound() {
+        let last = f64::from(1.0f32.next_down());
+        for count in (1..=1000).chain([46_341, SERVER_COUNT_MAX - 1, SERVER_COUNT_MAX]) {
+            assert_eq!(charges_on_face(count, 0.0), 0, "count {count}");
+            assert_eq!(charges_on_face(count, last), count, "count {count}");
+        }
+        assert_eq!([0.0, 0.3, 0.6, 0.9].map(|r| charges_on_face(3, r)), [0, 1, 2, 3], "even shares");
+        let largest = i32::MAX >> 6;
+        for r in [0.01, 0.5, last] {
+            assert_eq!(charges_on_face(largest, r), SERVER_COUNT_MAX, "draw {r}");
+        }
+        assert_eq!(charge_volume(5, 0.0), 0.15);
+        assert!((charge_volume(5, 0.5) - 0.4).abs() < 1e-6);
+        for count in [46_341, largest] {
+            let want = 0.15 + 0.01 * f64::from(count) * f64::from(count);
+            let got = f64::from(charge_volume(count, 0.5));
+            assert!((got / want - 1.0).abs() < 1e-6, "count {count}: {got}, not {want}");
+        }
+    }
 
     /// Shown at the first connection packet, not after a reconfiguration (same connection),
     /// again after a new connection or a transfer (flag reset to false).
