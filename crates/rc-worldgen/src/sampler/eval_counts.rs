@@ -89,6 +89,31 @@ pub fn count_evaluations(on: bool) {
     }
 }
 
+/// Turns the evaluation counts on until the guard is dropped, even by a panic: a test that fails
+/// halfway leaves the other tests of its process with the counts off, as they were.
+#[doc(hidden)]
+#[must_use = "the counts stay on only while the guard lives"]
+pub struct CountingGuard(&'static AtomicUsize);
+
+impl CountingGuard {
+    fn on(counter: &'static AtomicUsize) -> Self {
+        counter.fetch_add(1, Relaxed);
+        CountingGuard(counter)
+    }
+}
+
+impl Drop for CountingGuard {
+    fn drop(&mut self) {
+        let _ = self.0.try_update(Relaxed, Relaxed, |n| n.checked_sub(1));
+    }
+}
+
+/// [`count_evaluations`]`(true)` given back when the returned guard is dropped.
+#[doc(hidden)]
+pub fn counting_evaluations() -> CountingGuard {
+    CountingGuard::on(&COUNTING)
+}
+
 /// Counts gathered by this thread since the last call, then zeroed.
 #[doc(hidden)]
 pub fn take_eval_counts() -> EvalCounts {
@@ -110,4 +135,26 @@ fn bump(add: impl FnOnce(&mut EvalCounts)) {
         add(&mut n);
         c.set(n);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic under the guard gives the count back (a counter of its own: the others tests'
+    /// counts are not read).
+    #[test]
+    fn guard_gives_the_count_back_when_the_measure_panics() {
+        static OWN: AtomicUsize = AtomicUsize::new(0);
+        let outer = CountingGuard::on(&OWN);
+        let unwound = std::panic::catch_unwind(|| {
+            let _inner = CountingGuard::on(&OWN);
+            assert_eq!(OWN.load(Relaxed), 2);
+            panic!("measure failed");
+        });
+        assert!(unwound.is_err());
+        assert_eq!(OWN.load(Relaxed), 1, "the panicking measure gave its count back");
+        drop(outer);
+        assert_eq!(OWN.load(Relaxed), 0);
+    }
 }
