@@ -17539,3 +17539,14 @@ been timed yet.
   for again 5, 10… 320 min after a failure, as in the game. The skins thread used to ask again
   for every player as long as it had none. With `RUSTCRAFT_PERFLOG`, each skin prints the time
   since its request: 30 players joining at once tell whether one thread is enough.
+
+## M32: water contact of the fish, once per tick
+
+To be measured on the quiet bench; nothing below has been timed yet.
+
+- No switch (a fidelity fix): fish, tadpoles, squids, axolotls and pandas joined the kinds that read
+  the water in their whole box before each tick (frogs, turtles, equines, guardians, dolphins,
+  nautiluses); a school of fish costs that many more box readings per tick.
+- To measure: `water_track` on 1,000 cod, then 1,000 squids, in deep water and on land, against the
+  same number of cows (which read nothing). If it shows in the tick, keep the answer of an entity
+  whose position and surrounding section have not changed.
