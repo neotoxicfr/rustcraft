@@ -133,6 +133,28 @@ pub struct DataPack {
     block_tables: Mutex<Vec<Option<Option<Arc<Value>>>>>,
 }
 
+thread_local! {
+    /// Named definitions this thread is evaluating, the outermost first ([`DataPack::enter`]).
+    static EVALUATED: std::cell::RefCell<Vec<*const Value>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A named definition being evaluated, until it is dropped ([`DataPack::enter`]).
+pub(crate) struct Entered(Arc<Value>);
+
+impl std::ops::Deref for Entered {
+    type Target = Value;
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        let at = Arc::as_ptr(&self.0);
+        EVALUATED.with_borrow_mut(|stack| stack.retain(|&e| e != at));
+    }
+}
+
 /// Resolved tags of one registry folder: tag name (`ns:path`) → members (`ns:path`), in order.
 pub(crate) type FolderTags = BTreeMap<String, Arc<[String]>>;
 
@@ -185,6 +207,21 @@ impl DataPack {
         let v = self.files.get(&Self::key(dir, id)).and_then(|b| serde_json::from_slice::<Value>(b).ok()).map(Arc::new);
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(q.owned(), v.clone());
         v
+    }
+
+    /// Definition `dir/<id>` to evaluate; `None` when the pack has none, or when this thread is
+    /// already evaluating it: a predicate, a provider, an item modifier or a slot source reaching itself
+    /// has no result, and following it would overflow the stack. The game refuses to load a data
+    /// pack holding one; here only the loop is cut.
+    pub(crate) fn enter(&self, dir: &str, id: &str) -> Option<Entered> {
+        let definition = self.get(dir, id)?;
+        EVALUATED.with_borrow_mut(|stack| {
+            let at = Arc::as_ptr(&definition);
+            (!stack.contains(&at)).then(|| {
+                stack.push(at);
+                Entered(definition)
+            })
+        })
     }
 
     /// Loot table `table_key` of block `block_id` (the key the game gives the block, `None` for
