@@ -386,6 +386,7 @@ impl App {
                 me: self.player.pos,
                 me_uuid: self.local_uuid,
                 entity: &entity,
+                styles: &r.gui.waypoint_styles,
             });
             self.hud.draw(&mut r.gui, &q, self.env.game_mode, max_health, armor, Some(&items));
             for s in self.hud.more.take_sounds() {

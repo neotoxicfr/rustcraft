@@ -93,6 +93,7 @@ pub struct LocateIn<'a> {
     pub me_uuid: u128,
     /// Entity known by UUID: (feet position, eyes), interpolated.
     pub entity: &'a dyn Fn(u128) -> Option<([f64; 3], [f64; 3])>,
+    pub styles: &'a crate::waypoint_styles::WaypointStyles,
 }
 
 /// Tracked waypoint (`waypoint` packet).
@@ -105,49 +106,10 @@ struct Tracked {
 
 /// Point to draw on the bar: sprite, horizontal offset, colour, arrow (−1 down, 1 up).
 struct Dot {
-    sprite: &'static str,
+    sprite: std::sync::Arc<str>,
     offset: i32,
     color: u32,
     arrow: i8,
-}
-
-/// Waypoint styles of the game (`waypoint_style/*.json`): near and far distances, sprites.
-fn waypoint_style(style: &str) -> (f32, f32, &'static [&'static str]) {
-    const DEFAULT: [&str; 4] = [
-        "hud/locator_bar_dot/default_0",
-        "hud/locator_bar_dot/default_1",
-        "hud/locator_bar_dot/default_2",
-        "hud/locator_bar_dot/default_3",
-    ];
-    const BOWTIE: [&str; 5] = [
-        "hud/locator_bar_dot/bowtie",
-        "hud/locator_bar_dot/default_0",
-        "hud/locator_bar_dot/default_1",
-        "hud/locator_bar_dot/default_2",
-        "hud/locator_bar_dot/default_3",
-    ];
-    match style {
-        "minecraft:bowtie" => (64.0, 332.0, &BOWTIE),
-        _ => (128.0, 332.0, &DEFAULT),
-    }
-}
-
-/// Sprite according to distance: first one below "near", last one beyond "far",
-/// otherwise interpolated over the intermediate sprites.
-fn style_sprite(style: &str, d: f32) -> &'static str {
-    let (near, far, s) = waypoint_style(style);
-    if d < near {
-        s[0]
-    } else if d >= far {
-        s[s.len() - 1]
-    } else if s.len() == 1 {
-        s[0]
-    } else if s.len() == 3 {
-        s[1]
-    } else {
-        let t = (d - near) / (far - near);
-        s[(1 + (t * (s.len() - 2) as f32).floor() as usize).min(s.len() - 1)]
-    }
 }
 
 /// Colour of a waypoint without colour: tint drawn from the hash (UUID or name), brightness 0.9.
@@ -775,7 +737,7 @@ impl HudMore {
             let d = (d2 as f32).sqrt();
             let color = w.color.map_or_else(|| hash_color(&w.id), |c| 0xff00_0000 | c);
             let offset = (angle * 173.0 / 2.0 / 60.0).floor() as i32;
-            list.push((d2, Dot { sprite: style_sprite(&w.style, d), offset, color, arrow }));
+            list.push((d2, Dot { sprite: l.styles.sprite(&w.style, d).clone(), offset, color, arrow }));
         }
         list.sort_by(|a, b| b.0.total_cmp(&a.0));
         self.dots.extend(list.drain(..).map(|(_, d)| d));
@@ -792,7 +754,7 @@ impl HudMore {
         let frame = self.ticks.rem_euclid(14) >= 10;
         for d in &self.dots {
             let x = middle + d.offset;
-            gui.sprite(d.sprite, x as f32, (top - 2) as f32, 9.0, 9.0, d.color);
+            gui.sprite(&d.sprite, x as f32, (top - 2) as f32, 9.0, 9.0, d.color);
             if d.arrow != 0 {
                 let (dy, name) = if d.arrow < 0 {
                     (6, if frame { "hud/locator_bar_arrow_down#1" } else { "hud/locator_bar_arrow_down" })
@@ -1075,18 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn waypoint_sprites_by_distance() {
-        let d = "minecraft:default";
-        assert_eq!(style_sprite(d, 127.9), "hud/locator_bar_dot/default_0");
-        assert_eq!(style_sprite(d, 128.0), "hud/locator_bar_dot/default_1");
-        assert_eq!(style_sprite(d, 230.0), "hud/locator_bar_dot/default_2");
-        assert_eq!(style_sprite(d, 332.0), "hud/locator_bar_dot/default_3");
-        assert_eq!(style_sprite(d, f32::INFINITY), "hud/locator_bar_dot/default_3");
-        let b = "minecraft:bowtie";
-        assert_eq!(style_sprite(b, 63.0), "hud/locator_bar_dot/bowtie");
-        assert_eq!(style_sprite(b, 64.0), "hud/locator_bar_dot/default_0");
-        assert_eq!(style_sprite(b, 300.0), "hud/locator_bar_dot/default_2");
-        // Pure grey: brightness only.
+    fn brightness_of_a_pure_grey() {
         assert_eq!(set_brightness(0x808080, 0.9), 0xffe6_e6e6);
     }
 

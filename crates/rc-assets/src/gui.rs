@@ -75,7 +75,8 @@ pub struct Sprite {
 
 pub struct GuiAtlas {
     pub image: Image,
-    /// Name without namespace or extension, e.g. `hud/crosshair`.
+    /// Name without extension, e.g. `hud/crosshair`; those of another namespace than the game's
+    /// keep it: `pack:hud/crosshair`.
     pub sprites: HashMap<String, Sprite>,
 }
 
@@ -252,7 +253,7 @@ impl GuiAtlas {
 
     /// Loads and packs all the sprites (shelves by decreasing height, 1 pixel gap).
     pub fn load(assets: &Assets) -> GuiAtlas {
-        const PREFIX: &str = "assets/minecraft/textures/gui/sprites/";
+        const SPRITES: &str = "/textures/gui/sprites/";
         // Effect icons: directory added with the prefix `mob_effect/`.
         const EFFECTS: &str = "assets/minecraft/textures/mob_effect/";
         const BANNERS: &str = "assets/minecraft/textures/entity/banner/";
@@ -322,7 +323,7 @@ impl GuiAtlas {
             "misc/credits_vignette",
         ];
         let mut items: Vec<Item> = assets
-            .list(PREFIX, ".png")
+            .list(&format!("assets/*{SPRITES}"), ".png")
             .into_iter()
             .chain(assets.list(EFFECTS, ".png"))
             .chain(BACKGROUNDS.iter().map(|n| format!("{CONTAINERS}{n}.png")))
@@ -346,8 +347,10 @@ impl GuiAtlas {
                     Some(animation) => crate::texture::animation_frames(img, animation),
                     None => vec![img],
                 };
-                let name = if let Some(n) = path.strip_prefix(PREFIX) {
-                    n.strip_suffix(".png")?.to_owned()
+                let sprite = path.strip_prefix("assets/").and_then(|p| p.split_once(SPRITES));
+                let name = if let Some((ns, n)) = sprite.filter(|s| !s.0.contains('/')) {
+                    let n = n.strip_suffix(".png")?;
+                    if ns == "minecraft" { n.to_owned() } else { format!("{ns}:{n}") }
                 } else if let Some(n) = path.strip_prefix(CONTAINERS) {
                     format!("container_bg/{}", n.strip_suffix(".png")?)
                 } else if let Some(n) = path.strip_prefix(BANNERS) {

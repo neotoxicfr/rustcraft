@@ -2,7 +2,7 @@
 
 use crate::blockstate::{Block, Definition, Drawn, drawn};
 use crate::font::{Font, FontOptions};
-use crate::gui::atlas_sprite;
+use crate::gui::{GuiAtlas, atlas_sprite};
 use crate::source::testkit::{dir, stack};
 
 const DEFAULT: &str = "assets/minecraft/font/default.json";
@@ -421,4 +421,19 @@ fn atlas_definitions_stack_over_the_lower_packs() {
     let corner = atlas_sprite(&a, "minecraft:blocks", "mod:corner").expect("corner");
     assert_eq!((corner.width, corner.height, corner.rgba[0]), (2, 2, 30));
     assert!(atlas_sprite(&a, "minecraft:blocks", "mod:out").is_none());
+}
+
+/// The interface atlas takes the sprites of every namespace: `pack:…`, without the namespace for
+/// those of the game.
+#[test]
+fn interface_sprites_of_every_namespace_are_in_the_atlas() {
+    let base = dir("m40-gui-base", &[("assets/minecraft/textures/gui/sprites/hud/dot.png", &flat(4, 1))]);
+    let pack = dir("m40-gui", &[("assets/mod/textures/gui/sprites/hud/dot.png", &flat(6, 2))]);
+    let atlas = GuiAtlas::load(&stack(&[&pack], &base));
+    let first = |name: &str| {
+        let s = atlas.sprites.get(name).unwrap_or_else(|| panic!("{name} absent"));
+        (s.width, atlas.image.rgba[((s.y * atlas.image.width + s.x) * 4) as usize])
+    };
+    assert_eq!(first("hud/dot"), (4, 1));
+    assert_eq!(first("mod:hud/dot"), (6, 2));
 }
