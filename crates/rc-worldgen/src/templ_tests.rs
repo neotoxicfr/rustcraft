@@ -16,7 +16,7 @@ use crate::decor_blocks::State;
 use crate::opt::TablesThread;
 use crate::template::{StateTransforms, TableBuild, Templates, TransformTables};
 
-const ALL: [&str; 10] = opt::C1M11;
+const ALL: [&str; 10] = opt::TEMPLATE_AND_PLACEMENT_SWITCHES;
 /// Switches of the assembly work savings (failed-element memo, expansion memo, free space test,
 /// buffers); a static, so that a mode can hold a slice of it.
 static ASSEMBLY: [&str; 6] = opt::JIGSAW_ASSEMBLY;

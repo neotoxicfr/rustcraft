@@ -575,9 +575,10 @@ fn forced(name: &str) -> Option<bool> {
     FORCED.with(|f| f.borrow().iter().find(|(n, _)| *n == name).map(|(_, v)| *v))
 }
 
-/// Switches of C1-M11, in track order (names without the `RUSTCRAFT_OPT_` prefix).
+/// Switches of the templates, of the first assembly tracks and of the placement, in track order
+/// (names without the `RUSTCRAFT_OPT_` prefix; C1-M11 in `docs/perf.md`).
 #[cfg(test)]
-pub(crate) const C1M11: [&str; 10] = [
+pub(crate) const TEMPLATE_AND_PLACEMENT_SWITCHES: [&str; 10] = [
     "TEMPL_TABLE",
     "ELEM_ONCE",
     "POOLS_TABLE",
