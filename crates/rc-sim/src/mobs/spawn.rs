@@ -1547,17 +1547,18 @@ impl Server {
     }
 
     /// Chance of one more group of animals placed with a new chunk: an environment attribute,
-    /// read on the stored biome cell of the chunk's corner block, without the block zoom. Like the
-    /// attribute's range, the value stays within 0 to 0.9999999: the groups' loop, drawn until a
-    /// float reaches it, always ends (a value of 1 from a data pack would never end it).
+    /// read on the stored biome cell of the chunk's corner block, without the block zoom. A
+    /// biome file may only give 0 to 0.9999999: the game refuses a file with any other value, so
+    /// here such a value (a data pack's 1 would add groups without end) counts as not given, and
+    /// the attribute keeps its default, 0.1.
     pub(super) fn creature_generation_spawn_probability(&self, corner: [i32; 3]) -> f32 {
-        let read = self
-            .life
+        self.life
             .pack
             .get("worldgen/biome", self.stored_biome_str(corner))
             .and_then(|def| def["attributes"]["minecraft:gameplay/creature_world_gen_spawn_probability"].as_f64())
-            .unwrap_or(0.1) as f32;
-        read.clamp(0.0, 0.999_999_9)
+            .map(|read| read as f32)
+            .filter(|chance| (0.0..=0.999_999_9).contains(chance))
+            .unwrap_or(0.1)
     }
 
     /// Biome (registry index) of the corner block of a chunk just generated, read through the

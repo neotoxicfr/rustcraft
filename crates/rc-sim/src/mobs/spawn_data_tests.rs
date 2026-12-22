@@ -139,18 +139,40 @@ fn variant_choice_with_a_clock_before_day_zero() {
     assert!(s.select_variant("cow", p).is_some(), "a cow variant chosen at clock -24000");
 }
 
-/// A data pack's chance of 1 for the animals placed with a new chunk is held below 1, like the
-/// attribute's range: the groups' loop ends.
+/// A biome's chance of animals with a new chunk outside 0 to 0.9999999 (a data pack's 1, or a
+/// value a float rounds to 1) counts as not given: the default, 0.1. The groups of new chunks
+/// then end after a few animals, where a chance brought down to 0.9999999 adds millions of them
+/// in each chunk.
 #[test]
-fn creature_generation_chance_stays_below_one() {
-    let Some((mut s, _dir)) = crate::portal_tests::open_new_world("creature-chance-below-one", 1) else { return };
+fn creature_generation_chance_out_of_range_falls_back_on_the_default() {
+    let mut p = crate::solid_entities_tests::open("creature-chance-out-of-range");
+    // A flat world places no animals with its chunks; the rule is the same for every generator.
+    p.s.generator.as_mut().expect("the flat world's generator").mob_gen = true;
+    cmd(&mut p, "gamerule minecraft:spawn_mobs true");
     let corner = [0, 64, 0];
-    let biome = s.stored_biome_str(corner).to_owned();
+    let biome = p.s.stored_biome_str(corner).to_owned();
     let path = biome.strip_prefix("minecraft:").unwrap_or(&biome);
-    let def = r#"{"attributes":{"minecraft:gameplay/creature_world_gen_spawn_probability":1.0}}"#;
-    s.life.pack.insert_test_file(&format!("worldgen/biome/{path}"), def);
-    let chance = s.creature_generation_spawn_probability(corner);
-    assert!((0.999_999..1.0).contains(&chance), "{biome}: chance {chance}");
+    let game_biome = (*p.s.life.pack.get("worldgen/biome", &biome).expect("the biome's file")).clone();
+    let set_chance = |p: &mut Probe, chance: f64| {
+        let mut def = game_biome.clone();
+        def["attributes"]["minecraft:gameplay/creature_world_gen_spawn_probability"] = chance.into();
+        p.s.life.pack.insert_test_file(&format!("worldgen/biome/{path}"), &def.to_string());
+    };
+    for (given, read) in
+        [(0.0, 0.0), (0.5, 0.5), (0.999_999_9, 0.999_999_9), (1.0, 0.1), (0.999_999_99, 0.1), (7.0, 0.1), (-0.5, 0.1)]
+    {
+        set_chance(&mut p, given);
+        assert_eq!(p.s.creature_generation_spawn_probability(corner), read, "{biome}: {given} given");
+    }
+    // The generation itself ends: nothing else than this chance bounds the animals of a chunk.
+    set_chance(&mut p, 1.0);
+    let before = p.s.mobs.list.len();
+    let chunks = 25;
+    for c in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))) {
+        p.s.spawn_original_mobs(c);
+    }
+    let added = p.s.mobs.list.len() - before;
+    assert!((1..=chunks * 4).contains(&added), "{added} animals in {chunks} chunks");
 }
 
 /// In a world ticked without the player (here visited by `in_world`), the player measures no

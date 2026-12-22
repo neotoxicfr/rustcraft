@@ -393,7 +393,8 @@ During generation ("spawns" step of a new chunk), if `spawn_mobs`:
   world ceiling; its biome goes through the block zoom, and a chosen cell in a neighbour chunk
   that has not arrived yet is asked to the world generator, never replaced by the block's own
   cell) and the probability `minecraft:gameplay/creature_world_gen_spawn_probability` (0.1 by
-  default; an environment attribute, read on the stored cell of that block);
+  default; an environment attribute, read on the stored cell of that block; the game refuses
+  a biome file giving a value outside 0 to 0.9999999, here the default is used instead);
 - while `next_float() < probability` (dedicated generation random generator): draw of an entry;
   number = `count` draw; starting point (x, z) random in the chunk; for each
   individual, up to 4 attempts: y = height of the heightmap of the type's placement (in
