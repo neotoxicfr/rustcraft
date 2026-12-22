@@ -10,6 +10,7 @@ use super::CKind;
 use crate::blocks::probe::Probe;
 use crate::commands::ents::E;
 use crate::mobs::jrand::JRand;
+use crate::mobs::mob::Passenger;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -1047,4 +1048,46 @@ fn a_rider_is_seated_once_the_client_knows_it() {
         );
         assert!(seated, "{vehicle}: the client is never told that the pig rides it");
     }
+}
+
+/// Passengers the server does not simulate (an armor stand, an item) keep their place among the
+/// others when the vehicle is saved; a mob that boards later comes last. The order is the order of
+/// the seats: the first passenger steers a boat.
+#[test]
+fn saved_passengers_keep_their_order() {
+    let mut p = flat("cart-seat-order");
+    let s = &mut p.s;
+    let saved = |s: &Server, c: &super::Cart| -> Vec<String> {
+        let e = s.cart_to_nbt(c);
+        let ids = crate::nbtio::list(e.get("Passengers")).iter().filter_map(|p| p.get("id").and_then(Nbt::as_str));
+        ids.map(|id| id.trim_start_matches("minecraft:").to_owned()).collect()
+    };
+    let mut boat = bare("oak_boat");
+    let riders = ["armor_stand", "pig", "item", "cow"];
+    crate::nbtio::set(&mut boat, "Passengers", Nbt::List(riders.map(bare).to_vec()));
+    let mut c = s.cart_from_nbt(&boat).expect("boat read");
+    assert_eq!(c.passengers.len(), 2, "the pig and the cow are simulated");
+    assert_eq!(saved(s, &c), riders);
+    // The pig gets off, a chicken boards.
+    c.passengers.remove(0);
+    let chicken = s.adopt_with_passengers(900_401, &bare("chicken"), None).expect("chicken read");
+    c.passengers.push(Passenger::Mob(chicken));
+    assert_eq!(saved(s, &c), ["armor_stand", "item", "cow", "chicken"]);
+}
+
+/// A vehicle read with a chunk while one of the same UUID is live (it came back with the player) is
+/// ignored with the mobs it carries: none is left behind, to be simulated and saved on its own.
+#[test]
+fn a_duplicate_vehicle_leaves_no_passenger_behind() {
+    let mut p = flat("cart-duplicate");
+    let s = &mut p.s;
+    cmd(s, "summon minecraft:minecart 3.5 -60 3.5");
+    let mut copy = s.cart_to_nbt(last_vehicle(s));
+    crate::nbtio::set(&mut copy, "Passengers", Nbt::List(vec![bare("pig")]));
+    s.entities.entry((0, 0)).or_default().push((900_501, copy));
+    s.carts.adopted.remove(&(0, 0));
+    let pigs = |s: &Server| s.mobs.list.iter().filter(|m| m.kind == crate::mobs::species::Kind::Pig).count();
+    assert_eq!((s.carts.list.len(), pigs(s)), (1, 0), "before the read");
+    s.adopt_carts(&[(0, 0)]);
+    assert_eq!((s.carts.list.len(), pigs(s)), (1, 0), "vehicles, pigs");
 }

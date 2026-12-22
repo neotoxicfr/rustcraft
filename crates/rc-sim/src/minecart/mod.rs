@@ -204,8 +204,8 @@ pub struct Cart {
     pub boat: crate::boat::BoatState,
     // --- Passengers. ---
     pub passengers: Vec<Passenger>,
-    /// Passengers not simulated (NBT kept as is).
-    pub foreign: Vec<Nbt>,
+    /// Passengers not simulated, in the order read.
+    pub foreign: Vec<KeptPassenger>,
     /// Fields kept as is (name, tags, spawner, command…), simulated keys removed.
     pub nbt: Nbt,
     pub rng: JRand,
@@ -218,6 +218,15 @@ pub struct Cart {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// Rank in the entity walk (`walk::next_rank`), stamped when it enters the list.
     pub(crate) rank: u64,
+}
+
+/// Passenger not simulated.
+#[derive(Debug, Clone)]
+pub struct KeptPassenger {
+    /// Its compound, kept as read.
+    pub nbt: Nbt,
+    /// Simulated passengers seated before it when it was read (entity ids): the order is saved.
+    pub after: Vec<i32>,
 }
 
 /// Minecarts of the open world (exchanged with the dimension, like projectiles).
