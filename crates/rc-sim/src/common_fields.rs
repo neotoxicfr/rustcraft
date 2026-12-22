@@ -33,6 +33,9 @@ pub(crate) struct KeptFields {
     pub data: Option<Nbt>,
     /// Ground item only: the one player allowed to pick it up (`Owner`).
     pub reserved_for: Option<u128>,
+    /// Ground item only: who threw it (`Thrower`), kept as read whether or not that entity is
+    /// in the world; looked up only where it matters ([`Server::living_owner`]).
+    pub thrown_by: Option<u128>,
 }
 
 /// [`KeptFields`] of an entity, absent while they all have their default value.
@@ -51,6 +54,7 @@ static NONE: KeptFields = KeptFields {
     tags: None,
     data: None,
     reserved_for: None,
+    thrown_by: None,
 };
 
 impl std::ops::Deref for Kept {
@@ -87,6 +91,7 @@ impl Kept {
             tags: tag_list(nbtio::list(n.get("Tags")).iter().filter_map(|t| nbtio::unwrap_hetero(t).as_str())),
             data: n.get("data").filter(|d| matches!(d, Nbt::Compound(f) if !f.is_empty())).cloned(),
             reserved_for: None,
+            thrown_by: None,
         })
     }
 

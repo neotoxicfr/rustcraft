@@ -764,7 +764,13 @@ impl Server {
 
     /// Resolved owner (player or living mob).
     pub(crate) fn proj_owner(&self, p: &Proj) -> Option<Ent> {
-        let u = p.owner?;
+        self.living_owner(p.owner)
+    }
+
+    /// The installed player or the mob of this world whose UUID an entity keeps as its owner
+    /// (projectile, primed TNT, thrown item); one that has left the world no longer answers.
+    pub(crate) fn living_owner(&self, owner: Option<u128>) -> Option<Ent> {
+        let u = owner?;
         if u == self.uuid {
             return Some(Ent::Player);
         }

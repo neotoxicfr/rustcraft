@@ -12,7 +12,6 @@ use crate::blocks::entities::SimEntity;
 use crate::common_fields::Kept;
 use crate::drops::Part;
 use crate::mobs::illagers::spells::Fangs;
-use crate::mobs::mob::Ent;
 use crate::mobs::mounts::llama::Spit;
 use crate::mobs::mounts::trap::{Bolt, LIGHTNING_BOLT};
 use crate::mobs::recent::vibration::Src;
@@ -337,10 +336,7 @@ impl Server {
     pub(crate) fn loose_owner(&self, l: Loose<'_>) -> Option<u128> {
         let mob = |id: i32| self.mobs.mob_ref_any(id).map(|m| m.uuid);
         match l {
-            Loose::Sim(e) => match e.owner? {
-                Ent::Player => Some(self.uuid),
-                Ent::Mob(id) => mob(id),
-            },
+            Loose::Sim(e) => e.owner,
             Loose::Proj(p) => p.owner,
             Loose::Hook(h) => h.p.owner,
             Loose::Cloud(c) => c.owner,
@@ -376,8 +372,8 @@ impl Server {
             values.insert(0, (0, Meta::Byte(kept.shared_flags(0))));
         }
         *e.kept = kept;
-        let pos = nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
-        let [yaw, pitch] = nbtio::f32s::<2>(n.get("Rotation")).unwrap_or_default();
+        let pos = nbtio::entity_pos(n);
+        let [yaw, pitch] = nbtio::entity_rot(n);
         let mut moved = std::mem::replace(e.pos, pos) != pos;
         if let Some(old) = e.old_pos {
             *old = pos;
@@ -426,7 +422,8 @@ impl Server {
     }
 
     /// Moves (and turns) the entity `id` of one of these families; false when there is none. A
-    /// family with its own tracking follows at its own pace, the others are announced at once.
+    /// family with its own tracking follows at its own pace, the others are announced at once,
+    /// except a lightning bolt and an ominous item spawner: the game never sends their moves.
     pub(crate) fn loose_teleport(&mut self, id: i32, pos: [f64; 3], rot: Option<[f32; 2]>) -> bool {
         let Some(e) = self.loose_mut(id) else { return false };
         *e.pos = pos;
@@ -441,9 +438,12 @@ impl Server {
                 *p = pitch;
             }
         }
-        if !e.tracked {
-            let rot = self.loose_ent(id).map_or([0.0; 2], Loose::rot);
-            self.announce_still_move(id, pos, rot, false);
+        let tracked = e.tracked;
+        if let Some(l) = self.loose_ent(id)
+            && !tracked
+            && !matches!(l, Loose::Bolt(_) | Loose::Ominous(_))
+        {
+            self.announce_still_move(id, pos, l.rot(), false);
         }
         true
     }
@@ -465,11 +465,18 @@ impl Server {
         true
     }
 
-    /// `kill` of the entity `id` of one of these families: it leaves the world at once, or with the
-    /// walk's removals during the entity walk (the lists keep their slots); then its game event.
+    /// `kill` of the entity `id` of one of these families: it leaves the world, then its game event.
     /// False when there is none.
     pub(crate) fn loose_kill(&mut self, id: i32) -> bool {
-        let Some(l) = self.loose_ent(id) else { return false };
+        let Some(pos) = self.loose_discard(id) else { return false };
+        self.game_event_src("minecraft:entity_die", pos, Some(Src::Other), None);
+        true
+    }
+
+    /// The entity `id` of one of these families leaves the world at once, or with the walk's
+    /// removals during the entity walk (the lists keep their slots). Returns where it was.
+    pub(crate) fn loose_discard(&mut self, id: i32) -> Option<[f64; 3]> {
+        let l = self.loose_ent(id)?;
         let pos = l.pos();
         let leave: fn(&mut Server) = match l {
             Loose::Sim(_) => Self::sim_post,
@@ -492,8 +499,7 @@ impl Server {
         if !self.walk.on() {
             leave(self);
         }
-        self.game_event_src("minecraft:entity_die", pos, Some(Src::Other), None);
-        true
+        Some(pos)
     }
 
     /// An entity without continuous tracking has moved or turned: told to the clients.

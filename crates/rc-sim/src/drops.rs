@@ -160,9 +160,6 @@ pub struct ItemEnt {
     pub health: i32,
     /// Physics shared with the client (`rc_physics::body`).
     pub body: Box<Body>,
-    /// W8c: thrower (`Owner`: the player who threw it, the allay who threw it) — triggers
-    /// `thrown_item_picked_up_by_*`.
-    pub thrower: Option<crate::mobs::mob::Ent>,
     /// Yaw drawn at creation (random, never changed afterwards): it rotates the velocity at the
     /// passage of an End portal.
     pub yaw: f32,
@@ -176,7 +173,8 @@ pub struct ItemEnt {
     /// L10-ENT: entity fields kept and saved like the game's (`Air`, `Invulnerable`).
     pub common: Common,
     pub uuid: u128,
-    /// Name, tags, silence… and the player the item is reserved for (`common_fields.rs`).
+    /// Name, tags, silence… who threw the item and the player it is reserved for
+    /// (`common_fields.rs`).
     pub(crate) kept: Kept,
 }
 
@@ -268,7 +266,6 @@ impl ItemEnt {
             removed: true,
             health: 0,
             body: server_body([0.0; 3], [0.0; 3], ITEM_SIZE, 0.2125),
-            thrower: None,
             yaw: 0.0,
             fire: 0,
             flags_sent: 0,
@@ -628,7 +625,6 @@ impl Server {
             removed: false,
             health: 5,
             body,
-            thrower: None,
             yaw,
             fire: 0,
             flags_sent: 0,
@@ -671,24 +667,33 @@ impl Server {
         [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(EntityEvent::Data { id: d.id, values })]
     }
 
-    /// W8c: thrower of the last item placed on the ground.
-    pub(crate) fn set_last_thrower(&mut self, who: crate::mobs::mob::Ent) {
+    /// W8c: thrower (UUID) of the last item placed on the ground.
+    pub(crate) fn set_last_thrower(&mut self, who: u128) {
         if let Some(d) = self.life.drops.last_mut() {
-            d.thrower = Some(who);
+            d.kept.update(|k| k.thrown_by = Some(who));
         }
     }
 
-    /// W8c: a mob picks up an item: thrown by the player →
+    /// Item `d` at the origin of a vibration, with who threw it: a shrieker answers a player,
+    /// whichever of the game's players it is.
+    pub(crate) fn item_source(&self, d: &ItemEnt) -> Src {
+        let owner = d.kept.thrown_by.and_then(|u| match self.player_with_uuid(u) {
+            Some(_) => Some(Ent::Player),
+            None => self.living_owner(Some(u)),
+        });
+        Src::Item { owner, dampens: dampens_vibrations(&d.stack.id) }
+    }
+
+    /// W8c: a mob picks up an item: thrown by a player (the host or a guest) →
     /// `thrown_item_picked_up_by_entity` (whole stack from before the pickup).
     pub(crate) fn thrown_pickup_by_mob(&mut self, item: i32, m: &crate::mobs::mob::Mob) {
         let Some(d) = self.life.drops.iter().find(|d| d.id == item && !d.removed) else { return };
-        if d.thrower == Some(crate::mobs::mob::Ent::Player) {
+        if let Some(player) = d.kept.thrown_by.and_then(|u| self.player_with_uuid(u)) {
             let s = d.stack.clone();
-            self.trig_picked_up(
-                "minecraft:thrown_item_picked_up_by_entity",
-                &s,
-                Some(crate::progress::pred::Who::Mob(m)),
-            );
+            let m = crate::progress::pred::Who::Mob(m);
+            let _ = self.on_player(player, |sv| {
+                sv.trig_picked_up("minecraft:thrown_item_picked_up_by_entity", &s, Some(m));
+            });
         }
     }
 
@@ -755,7 +760,7 @@ impl Server {
         };
         self.spawn_item(pos, vel, stack, 40);
         if !randomly {
-            self.set_last_thrower(crate::mobs::mob::Ent::Player); // W8c: thrown by hand
+            self.set_last_thrower(self.uuid); // W8c: thrown by hand
         }
     }
 
@@ -964,12 +969,7 @@ impl Server {
         f.push(("Health".into(), Nbt::Short(d.health as i16)));
         f.push(("Age".into(), Nbt::Short(d.age as i16)));
         f.push(("PickupDelay".into(), Nbt::Short(d.pickup_delay as i16)));
-        let thrower = match d.thrower {
-            Some(Ent::Player) => Some(self.uuid), // W8c
-            Some(Ent::Mob(id)) => self.mobs.get(id).map(|m| m.uuid),
-            None => None,
-        };
-        for (key, who) in [("Thrower", thrower), ("Owner", d.kept.reserved_for)] {
+        for (key, who) in [("Thrower", d.kept.thrown_by), ("Owner", d.kept.reserved_for)] {
             if let Some(uuid) = who {
                 f.push((key.into(), crate::nbtio::uuid_nbt(uuid)));
             }
@@ -996,19 +996,14 @@ impl Server {
     /// `data`): velocity, rotation, common entity part, health, age, pickup delay, thrower and
     /// reservation; the portal delay is restored under its identifier. Its UUID stays.
     fn item_read_nbt(&mut self, k: usize, n: &Nbt) {
-        let thrower = crate::nbtio::uuid(n.get("Thrower")).and_then(|u| {
-            if u == self.uuid {
-                return Some(Ent::Player);
-            }
-            self.mobs.find_uuid_where(u, |_| true).map(|m| Ent::Mob(m.id))
-        });
         let Some(d) = self.life.drops.get_mut(k) else { return };
         let (fire, on_ground, fall, common) = read_common(n);
-        d.thrower = thrower;
-        d.yaw = crate::nbtio::f32s::<2>(n.get("Rotation")).map_or(0.0, |r| r[0]);
+        d.yaw = crate::nbtio::entity_rot(n)[0];
         d.kept = Kept::read(n);
-        if let Some(owner) = crate::nbtio::uuid(n.get("Owner")) {
-            d.kept.update(|k| k.reserved_for = Some(owner));
+        let who = |key: &str| crate::nbtio::uuid(n.get(key));
+        let (thrown_by, reserved_for) = (who("Thrower"), who("Owner"));
+        if thrown_by.is_some() || reserved_for.is_some() {
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (thrown_by, reserved_for));
         }
         d.body.no_gravity = d.kept.no_gravity;
         d.vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
@@ -1026,7 +1021,7 @@ impl Server {
         let was = self.life.drops[k].clone();
         self.item_read_nbt(k, n);
         let d = &mut self.life.drops[k];
-        d.pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
+        d.pos = crate::nbtio::entity_pos(n);
         d.track.needs_sync = true;
         match n.get("Item").and_then(Stack::from_nbt).filter(|s| s.count > 0) {
             Some(s) => d.stack = s,
@@ -1054,7 +1049,7 @@ impl Server {
         let (fire, on_ground, fall, common) = read_common(n);
         (o.fire, o.on_ground, o.body.fall, o.common) = (fire, on_ground, fall, common);
         o.vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-        o.pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
+        o.pos = crate::nbtio::entity_pos(n);
         o.track.needs_sync = true;
         o.health = int(n, "Health").unwrap_or(5) as i16 as i32;
         o.age = int(n, "Age").unwrap_or(0) as i16 as i32;
@@ -1336,8 +1331,8 @@ impl Server {
             // The block it rests on (step effect), before the blocks it is in, like the game: a
             // shrieker answers its thrower.
             if let Some(under) = d.body.stepped_on {
-                let src = || Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
-                self.object_step_on(under, d.pos, src);
+                let src = self.item_source(d);
+                self.object_step_on(under, d.pos, || src);
             }
             // Blocks passed through (or, at rest, those it rests in): a hopper takes it at once.
             self.hopper_item_inside(old, d);
@@ -1350,7 +1345,7 @@ impl Server {
                 return;
             }
             // G5-F02e: plates and tripwire right after its movement (the following ones not moved yet).
-            let src = Src::Item { owner: d.thrower, dampens: dampens_vibrations(&d.stack.id) };
+            let src = self.item_source(d);
             self.contact_triggers(old, d.pos, ITEM_SIZE / 2.0, ITEM_SIZE, d.on_ground, src);
             // Merge with its neighbours in its own tick, before its age moves (every 2 ticks
             // when it changed block, otherwise 40).
@@ -1621,26 +1616,25 @@ impl Server {
     /// pickup packet, and the item removed.
     fn item_picked_up(&mut self, d: &mut ItemEnt, before: i32) {
         self.s9_picked_up(&d.stack.id, before); // S9
-        // W8c: the reaction to the pickup of a player item, the stack seen whole: player thrower
-        // → `…_by_entity` (the player), any thrower → `…_by_player`.
-        let seen = d.stack.clone();
-        if let Some(t) = d.thrower {
+        // W8c: the reaction to the pickup of a thrown item, the stack seen whole: `…_by_entity`
+        // for the player who threw it (this one, the host or a guest), then `…_by_player` for this
+        // one, whoever threw it.
+        if let Some(u) = d.kept.thrown_by {
             use crate::progress::pred::Who;
-            let me = Who::E(crate::commands::ents::E::Player);
-            if t == crate::mobs::mob::Ent::Player {
-                self.trig_picked_up("minecraft:thrown_item_picked_up_by_entity", &seen, Some(me));
+            let seen = d.stack.clone();
+            let player = self.player_with_uuid(u);
+            if let Some(e) = player {
+                let me = Who::E(self.seen_from_player(E::Player, e));
+                let _ = self.on_player(e, |sv| {
+                    sv.trig_picked_up("minecraft:thrown_item_picked_up_by_entity", &seen, Some(me));
+                });
             }
-            let mob = match t {
-                crate::mobs::mob::Ent::Mob(id) => self.mob_ref(id).map(|m| (*m).clone()),
-                crate::mobs::mob::Ent::Player => None,
+            let mob = match self.living_owner(Some(u)) {
+                Some(Ent::Mob(id)) => self.mob_ref(id).map(|m| (*m).clone()),
+                _ => None,
             };
-            let who = match &mob {
-                Some(m) => Some(Who::Mob(m)),
-                None if t == crate::mobs::mob::Ent::Player => Some(me),
-                None => None,
-            };
-            if who.is_some() {
-                self.trig_picked_up("minecraft:thrown_item_picked_up_by_player", &seen, who);
+            if let Some(who) = player.map(Who::E).or_else(|| mob.as_ref().map(Who::Mob)) {
+                self.trig_picked_up("minecraft:thrown_item_picked_up_by_player", &seen, Some(who));
             }
         }
         let _ =

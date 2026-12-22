@@ -230,6 +230,20 @@ pub fn motion(v: Option<&Nbt>) -> Option<[f64; 3]> {
     f64s::<3>(v).map(|m| m.map(|c| if c.abs() > 10.0 { 0.0 } else { c }))
 }
 
+/// `Pos` of an entity read like the game: the origin without it, held inside the world's limits.
+pub fn entity_pos(n: &Nbt) -> [f64; 3] {
+    const LIMIT: [f64; 3] = [3.000_051_2e7, 2.0e7, 3.000_051_2e7];
+    let p = f64s::<3>(n.get("Pos")).unwrap_or_default();
+    std::array::from_fn(|i| p[i].clamp(-LIMIT[i], LIMIT[i]))
+}
+
+/// `Rotation` of an entity (yaw, pitch) read like the game: 0 without it, the yaw within one
+/// turn, the pitch between straight up and straight down.
+pub fn entity_rot(n: &Nbt) -> [f32; 2] {
+    let [yaw, pitch] = f32s::<2>(n.get("Rotation")).unwrap_or_default();
+    [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)]
+}
+
 /// [`f64s`] for the lists of floats (`Rotation`).
 pub fn f32s<const N: usize>(v: Option<&Nbt>) -> Option<[f32; N]> {
     f64s::<N>(v).map(|a| a.map(|x| x as f32))

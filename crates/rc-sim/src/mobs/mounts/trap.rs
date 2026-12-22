@@ -27,7 +27,7 @@ pub struct Bolt {
     flashes: i32,
     rng: JRand,
     pub(crate) pos: [f64; 3],
-    /// Yaw, pitch and kept fields (tags, name…): only commands set and read them.
+    /// Yaw, pitch and kept fields (tags, name…): from the compound of `/summon` or a command.
     pub(crate) rot: [f32; 2],
     pub(crate) kept: crate::common_fields::Kept,
     visual: bool,
@@ -96,7 +96,7 @@ impl Server {
             self.add_mob(h);
         }
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
-        self.add_bolt(at, trap, None);
+        self.add_bolt(at, trap, None, None);
     }
 
     /// Closest lightning rod (128 blocks, top of its
@@ -169,35 +169,52 @@ impl Server {
 
     /// Visual lightning (skeleton horse trap).
     pub(crate) fn spawn_bolt(&mut self, pos: [f64; 3]) {
-        self.add_bolt(pos, true, None);
+        self.add_bolt(pos, true, None, None);
     }
 
-    /// Real lightning (channeling: `cause` = thrown by the installed player; `/summon`: no cause).
-    /// Returns its entity identifier.
+    /// Real lightning (channeling: `cause` = thrown by the installed player). Returns its entity
+    /// identifier.
     pub(crate) fn spawn_lightning(&mut self, pos: [f64; 3], cause: bool) -> i32 {
-        self.add_bolt(pos, false, cause.then_some(self.player_id))
+        self.add_bolt(pos, false, cause.then_some(self.player_id), None)
+    }
+
+    /// `/summon` of a lightning bolt: struck like a thunderstorm's (no one caused it), with what
+    /// every entity reads of its compound `n` (UUID, rotation, name, tags, silence…). It has no
+    /// field of its own there, and is never saved. Returns its entity identifier.
+    pub(crate) fn summon_lightning(&mut self, pos: [f64; 3], n: Option<&Nbt>) -> i32 {
+        self.add_bolt(pos, false, None, n)
     }
 
     /// Lightning entity sent to the client, ticked by `bolts_tick`, removed at end of life.
-    fn add_bolt(&mut self, pos: [f64; 3], visual: bool, cause: Option<i32>) -> i32 {
+    fn add_bolt(&mut self, pos: [f64; 3], visual: bool, cause: Option<i32>, n: Option<&Nbt>) -> i32 {
         self.next_entity += 1;
         let id = self.next_entity;
         let mut rng = JRand::from_time(i64::from(id));
         let _seed = rng.next_long();
         let flashes = rng.next_int_bound(3) + 1;
-        let uuid = (id as u128) << 64 | 0x4200_0000_0000_0000;
+        let drawn = (id as u128) << 64 | 0x4200_0000_0000_0000;
+        let uuid = n.and_then(|n| crate::nbtio::uuid(n.get("UUID"))).unwrap_or(drawn);
+        let rot = n.map(crate::nbtio::entity_rot).unwrap_or_default();
+        let kept = n.map(crate::common_fields::Kept::read).unwrap_or_default();
+        if let Some(n) = n {
+            self.load_portal_cooldown(id, n);
+        }
         let add = AddEntity {
             id,
             uuid,
             kind: self.entity_kind_id("minecraft:lightning_bolt"),
             pos,
             velocity: [0.0; 3],
-            pitch: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
+            pitch: rot[1],
+            yaw: rot[0],
+            head_yaw: rot[0],
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
+        let values = kept.announced_data(kept.shared_flags(0));
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+        }
         self.mobs.mounts.bolts.push(Bolt {
             id,
             uuid,
@@ -205,8 +222,8 @@ impl Server {
             flashes,
             rng,
             pos,
-            rot: [0.0; 2],
-            kept: Default::default(),
+            rot,
+            kept,
             visual,
             cause,
             fires: 0,

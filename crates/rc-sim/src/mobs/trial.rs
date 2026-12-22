@@ -921,6 +921,11 @@ impl Server {
         let t = &mut tick.data;
         for u in std::mem::take(&mut t.tracked_entities) {
             let Some(i) = self.mobs.index_of_uuid(u) else {
+                // Not a mob: it goes too, like any entity the spawner follows.
+                if let Some(e) = self.ent_by_uuid(u) {
+                    self.level_event(3012, block_of(self.e_pos(e)), 0);
+                    self.ent_discard(e);
+                }
                 continue;
             };
             let Some(mut m) = self.mobs.list.take(i) else { continue };
@@ -1188,7 +1193,7 @@ impl Server {
 
     // ---------- Ominous item spawner ----------
 
-    fn ominous_item_add(&mut self, pos: [f64; 3], item: Stack) {
+    pub(crate) fn ominous_item_add(&mut self, pos: [f64; 3], item: Stack) {
         let after = i64::from(self.mobs.rng.next_int_bound(61) + 60);
         self.next_entity += 1;
         let id = self.next_entity;

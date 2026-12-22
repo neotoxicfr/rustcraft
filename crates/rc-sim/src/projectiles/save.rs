@@ -179,7 +179,8 @@ impl Server {
     /// Projectile `id` read from its compound.
     fn proj_read(&mut self, id: i32, e: &Nbt) -> Option<Proj> {
         let kind = PKind::from_name(e.get("id").and_then(Nbt::as_str)?)?;
-        let pos = f64s::<3>(e.get("Pos"))?;
+        f64s::<3>(e.get("Pos"))?;
+        let pos = crate::nbtio::entity_pos(e);
         self.load_portal_cooldown(id, e);
         let item_key = match kind {
             k if k.arrow_like() => "item",
@@ -193,10 +194,7 @@ impl Server {
         });
         let mut p = Proj::new(kind, id, pos, item);
         p.vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
-        if let Some([yaw, pitch]) = crate::nbtio::f32s::<2>(e.get("Rotation")) {
-            p.yaw = yaw;
-            p.pitch = pitch;
-        }
+        [p.yaw, p.pitch] = crate::nbtio::entity_rot(e);
         if let Some(u) = uuid_of(e.get("UUID")) {
             p.uuid = u;
         }

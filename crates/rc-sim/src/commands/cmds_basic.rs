@@ -977,11 +977,11 @@ impl Server {
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            d.thrower = None;
             d.pickup_delay = pickup_delay;
-            match age {
-                Some(a) => d.age = a,
-                None => d.kept.update(|k| k.reserved_for = Some(self.uuid)),
+            let reserved_for = age.is_none().then_some(self.uuid);
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, reserved_for));
+            if let Some(a) = age {
+                d.age = a;
             }
         }
     }

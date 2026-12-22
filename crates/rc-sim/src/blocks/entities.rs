@@ -214,8 +214,9 @@ pub(crate) struct SimEntity {
     pub cancel_drop: bool,
     /// Falling block: damage per block of fall and cap (`HurtEntities`, anvil).
     pub hurt: Option<(f32, i32)>,
-    /// Primed TNT: who primed it (the explosion is attributed to them).
-    pub owner: Option<crate::mobs::mob::Ent>,
+    /// Primed TNT: who primed it (`owner`), kept as read whether or not that entity is in the
+    /// world; the explosion is attributed to them if they still are.
+    pub owner: Option<u128>,
     /// Primed TNT that went through a portal ("took a portal" flag, not saved): its explosion does not
     /// break the Nether portal and loses no power there.
     pub used_portal: bool,
@@ -550,7 +551,7 @@ impl Server {
         let pos = [f64::from(p[0]) + 0.5, f64::from(p[1]), f64::from(p[2]) + 0.5];
         let vel = [-rot.sin() * 0.02, 0.2f32 as f64, -rot.cos() * 0.02];
         let mut e = SimEntity::new(id, EntKind::Tnt(fuse), pos, vel);
-        e.owner = owner;
+        e.owner = self.blast_owner_uuid(owner, None);
         self.announce_sim_entity(&e);
         self.bs.entities.list.push(e);
     }
@@ -585,7 +586,7 @@ impl Server {
         use crate::nbtio::int;
         self.load_portal_cooldown(e.id, n);
         e.vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-        e.rot = crate::nbtio::f32s::<2>(n.get("Rotation")).unwrap_or_default();
+        e.rot = crate::nbtio::entity_rot(n);
         (e.fire, e.on_ground, e.fall, e.common) = crate::drops::read_common(n);
         e.kept = Kept::read(n);
         match e.kind {
@@ -614,7 +615,7 @@ impl Server {
                 let tnt = self.default_state("minecraft:tnt");
                 let block = n.get("block_state").and_then(|b| self.states.state_of(&self.data, b));
                 e.block = block.filter(|&s| s != tnt);
-                e.owner = crate::nbtio::uuid(n.get("owner")).and_then(|u| self.ent_of_uuid(u));
+                e.owner = crate::nbtio::uuid(n.get("owner"));
             }
         }
     }
@@ -627,7 +628,7 @@ impl Server {
         let mut e = was.clone();
         e.body = self.bs.entities.list[i].body.take();
         self.read_sim_entity(&mut e, n);
-        e.pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
+        e.pos = crate::nbtio::entity_pos(n);
         e.old = e.pos;
         e.track.needs_sync = true;
         let mut values = e.kept.data_changes(&was.kept);
@@ -1148,10 +1149,20 @@ impl Server {
                 // `explode` event emitted by the primed TNT (non-living entity), then
                 // the common explosion: damage, knockback, loot, packet (particles and sound).
                 self.game_event_src("minecraft:explode", c, Some(crate::mobs::recent::vibration::Src::Other), None);
-                let owner = self.tnt_owner_still_present(e.owner);
+                // Local network: primed by another player of this world, it explodes with them
+                // installed, like a projectile of theirs (its owner is "the player").
+                let walk_player = self.installed_seat();
+                let seat = self.other_owner_seat_here(e.owner);
+                if let Some(seat) = seat {
+                    self.switch_installed_player(seat);
+                }
+                let owner = self.living_owner(e.owner);
                 self.blast_direct_next(owner, e.id, |s| s.sim_entity_nbt(e)); // L10-COMBAT
                 // In water: state at the end of the previous tick, like the game.
                 self.tnt_explode(e.id, c, e.power, owner, wet, e.used_portal);
+                if seat.is_some() {
+                    self.switch_installed_player(walk_player);
+                }
             }
         }
     }
@@ -1240,7 +1251,7 @@ impl Server {
                 if e.power != 4.0 {
                     f.push(("explosion_power".into(), Nbt::Float(e.power)));
                 }
-                if let Some(u) = e.owner.and_then(|o| self.ent_uuid_of(o)) {
+                if let Some(u) = e.owner {
                     f.push(("owner".into(), crate::nbtio::uuid_nbt(u)));
                 }
             }
@@ -1265,17 +1276,6 @@ impl Server {
             let r = self.bs.rng.next_int_bound(80 / 4) + 80 / 8;
             self.spawn_tnt(p, r, owner);
         }
-    }
-
-    /// The owner of a primed TNT as the game reads it when the TNT explodes: a mob that has
-    /// left the world (a creeper discards itself right after its own blast) no longer answers,
-    /// so the TNT it chained explodes without an author.
-    pub(super) fn tnt_owner_still_present(&self, owner: Option<crate::mobs::mob::Ent>) -> Option<crate::mobs::mob::Ent> {
-        use crate::mobs::mob::Ent;
-        owner.filter(|&o| match o {
-            Ent::Player => true,
-            Ent::Mob(id) => self.mob_ref(id).is_some_and(|m| !m.removed),
-        })
     }
 
     /// Blast of an explosion on non-living entities:

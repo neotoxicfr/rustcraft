@@ -154,10 +154,9 @@ impl Server {
             self.join_teams_of_compound(n);
         }
         self.summon_uuids_free(nbt.as_ref())?;
-        // A real lightning bolt, struck like a thunderstorm's (no one caused it); it reads nothing
-        // from the compound and is never saved.
+        // A real lightning bolt, which reads what every entity does from the compound.
         if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
-            return Ok(E::Other(self.spawn_lightning(pos, false)));
+            return Ok(E::Other(self.summon_lightning(pos, nbt.as_ref())));
         }
         // F15: crystal, cloud, dragon fireball, shulker bullet simulated.
         if let Some(id) = self.end_summon(ty, pos, nbt.as_ref()) {

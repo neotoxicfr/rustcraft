@@ -954,8 +954,7 @@ impl Server {
             && let Some(d) = self.life.drops.last_mut()
         {
             d.pickup_delay = 0;
-            d.thrower = None;
-            d.kept.update(|k| k.reserved_for = Some(self.uuid));
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, Some(self.uuid)));
         }
     }
 

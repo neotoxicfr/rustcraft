@@ -176,11 +176,10 @@ impl Cloud {
     }
 
     pub fn from_nbt(id: i32, e: &Nbt) -> Cloud {
-        let pos = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let mut c = Cloud::new(id, pos);
+        let mut c = Cloud::new(id, crate::nbtio::entity_pos(e));
         c.vel = crate::nbtio::motion(e.get("Motion")).unwrap_or_default();
         c.sent_vel = c.vel;
-        c.rot = crate::nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
+        c.rot = crate::nbtio::entity_rot(e);
         (c.fire, c.on_ground, c.fall, c.common) = crate::drops::read_common(e);
         c.kept = Kept::read(e);
         let i = |k: &str, d: i32| crate::nbtio::int(e, k).map_or(d, |v| v as i32);
