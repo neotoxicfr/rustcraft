@@ -115,19 +115,28 @@ fn snap(e: &mut Entity) {
     e.bob_o = e.bob;
 }
 
+thread_local! {
+    /// Ids of the entities kept by the last frozen tick: a frozen world with a remote player
+    /// allocates nothing per tick once this has grown to its size.
+    static KEPT: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Entity tick: all if the world advances, otherwise only players and their mounts.
 pub fn tick_entities(ents: &mut Entities, runs: bool) {
     if runs {
         ents.tick();
         return;
     }
-    let keep: Vec<i32> = ents.map.iter().filter(|(_, e)| carries_player(ents, e, 0)).map(|(id, _)| *id).collect();
+    let mut keep = KEPT.take();
+    keep.clear();
+    keep.extend(ents.map.iter().filter(|(_, e)| carries_player(ents, e, 0)).map(|(id, _)| *id));
     for (id, e) in ents.map.iter_mut() {
         if !keep.contains(id) {
             snap(e);
         }
     }
     ents.tick_some(&keep);
+    KEPT.set(keep);
 }
 
 #[cfg(test)]
