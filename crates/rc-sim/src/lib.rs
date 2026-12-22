@@ -354,6 +354,8 @@ mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, sta
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
+mod tests_ecarts_m20; // commands on items and attributes, credited recipes, components of the stack
+#[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
 mod world_clock_tests; // world clocks: registry clocks, pace steps, save file, time packets, wake-up
