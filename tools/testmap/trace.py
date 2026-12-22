@@ -5,16 +5,19 @@ import sys
 
 segs, cur = [], None
 for line in open(sys.argv[1], encoding='utf-8'):
+    if not line.endswith('\n'):
+        break  # last line, cut when the client was closed
     f = line.split()
     if f and f[0] == 'tp':
         cur = {'tp': tuple(map(float, f[1:4])), 'ticks': []}
         segs.append(cur)
-    elif cur is not None and len(f) == 7:  # the last line may be truncated
+    elif cur is not None and len(f) == 7:
         cur['ticks'].append(tuple(map(float, f)))
 
 for s in segs:
     t = s['ticks']
-    if not t:
+    if not t:  # e.g. a correction received just before the client was closed
+        print(f"tp {s['tp']}  no tick recorded")
         continue
     hs = sum(math.hypot(a[3], a[5]) for a in t) / len(t) * 20
     ys = [a[1] for a in t]
