@@ -91,7 +91,7 @@ impl BlockTickPaths {
 }
 
 /// The 3 × 3 chunks centred on `ch`.
-fn chunk_and_neighbours(ch: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
+pub(crate) fn chunk_and_neighbours(ch: (i32, i32)) -> impl Iterator<Item = (i32, i32)> {
     (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (ch.0 + dx, ch.1 + dz)))
 }
 

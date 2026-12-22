@@ -276,6 +276,8 @@ pub struct Server {
     pub(crate) center: Option<(i32, i32)>,
     pub(crate) sent: HashSet<(i32, i32)>,
     pub(crate) queue: Vec<(i32, i32)>,
+    /// Chunks the current player's tickets hold beyond those it is sent (`zone_loading.rs`).
+    pub(crate) zone_loading: crate::zone_loading::ZoneLoading,
     /// Loading landmarks of the chunk sending (`RUSTCRAFT_PERFLOG` only).
     send_landmarks: Option<ChunkSendLandmarks>,
     /// Stages of each tick and the slowest tick of every window (`RUSTCRAFT_PERFLOG_STAGES` only).
@@ -637,6 +639,7 @@ impl Server {
             center: None,
             sent: HashSet::new(),
             queue: Vec::new(),
+            zone_loading: Default::default(),
             send_landmarks: crate::mem_stats::enabled().then(|| ChunkSendLandmarks::new(opened)),
             stage_log: crate::tick_stages::TickStageLog::default(),
             loader: None,
@@ -1257,8 +1260,15 @@ impl Server {
 
     /// The current player loads and generates chunks (false for a spectator under the
     /// `spectators_generate_chunks` rule false, and for a player removed after its death).
-    fn loads_chunks(&self) -> bool {
+    pub(crate) fn loads_chunks(&self) -> bool {
         self.current_player_holds_tickets()
+    }
+
+    /// Chunk `p` cannot be sent to the current player yet: it is being generated or, for a player
+    /// who does not load chunks (`loads`), nobody loaded it.
+    pub(crate) fn waits_to_be_sent(&self, p: (i32, i32), loads: bool) -> bool {
+        self.generator.as_ref().is_some_and(|g| g.pending.contains(&p))
+            || (!loads && !self.chunks.get(&p).is_some_and(Option::is_some))
     }
 
     /// Sends the loaded chunks of `list`; those being generated or read stay in the queue.
@@ -1266,9 +1276,7 @@ impl Server {
         let loads = self.loads_chunks();
         for &p in list {
             // Being generated: stays in the queue until it arrives.
-            if self.generator.as_ref().is_some_and(|g| g.pending.contains(&p))
-                || (!loads && !self.chunks.get(&p).is_some_and(Option::is_some))
-            {
+            if self.waits_to_be_sent(p, loads) {
                 self.queue.push(p);
                 continue;
             }
@@ -1628,6 +1636,7 @@ impl Server {
                 eprintln!("{line}");
             }
         }
+        self.load_zone();
         self.stage_log.lap(TickStage::ChunkSend);
         self.prep_tick(); // loading screen: progress and map
         self.stage_log.lap(TickStage::LoadingScreen);
@@ -1642,7 +1651,11 @@ impl Server {
         self.stage_log.lap(TickStage::Save);
         let tick_time = work.elapsed();
         self.cmd.ticking.record_tick_time(tick_time);
-        perf_tick_report(&self.cmd.ticking);
+        if perf_tick_report(&self.cmd.ticking) {
+            let [blocks, random, entities] = self.living_chunks();
+            let loaded = self.chunks.values().flatten().count();
+            eprintln!("[perf] server: {loaded} chunks loaded, living {blocks} (blocks) {random} (random ticks) {entities} (entities)");
+        }
         crate::mobs::move_stats::report_every_100_ticks(self.tick);
         self.stage_log.end_tick(tick_number, self.time, tick_time);
         // Memory readout (`RUSTCRAFT_PERFLOG`, bounded batch) AFTER the tick measurement: counted
@@ -1962,14 +1975,15 @@ mod autosave_tests {
 
 /// Measurements (`RUSTCRAFT_PERFLOG`, `docs/perf.md`): every 100 ticks, median,
 /// 95th and 99th percentiles and mean of the work of the last 100 ticks of the integrated server.
-fn perf_tick_report(t: &crate::tickrate::TickRate) {
+/// True when written.
+fn perf_tick_report(t: &crate::tickrate::TickRate) -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if !*ON.get_or_init(|| rc_data::env_flag!("RUSTCRAFT_PERFLOG")) {
-        return;
+        return false;
     }
     if !(N.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(100) {
-        return;
+        return false;
     }
     let (p50, p95, p99, _) = t.percentiles();
     let ms = |ns: u64| ns as f64 / 1e6;
@@ -1980,6 +1994,7 @@ fn perf_tick_report(t: &crate::tickrate::TickRate) {
         ms(p99),
         ms(t.average_tick_nanos())
     );
+    true
 }
 
 /// Loading landmarks of the chunk sending, once per world opening, in ms since the opening began

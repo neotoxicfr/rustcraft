@@ -1679,7 +1679,7 @@ impl Server {
     }
 
     /// Chunks (Chebyshev) around a player whose blocks tick: one more than its mobs.
-    fn block_ticking_radius(&self) -> i32 {
+    pub(crate) fn block_ticking_radius(&self) -> i32 {
         self.ticket_view().min(self.ticket_simulation()) + 1
     }
 

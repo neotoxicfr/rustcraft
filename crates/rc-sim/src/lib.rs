@@ -90,6 +90,7 @@ mod tick_stages; // composition of the slowest ticks (`RUSTCRAFT_PERFLOG_STAGES`
 mod helper_pool; // short parallel jobs of the server, on threads kept apart from chunk generation
 // Mobs (S4).
 pub mod mobs;
+mod zone_loading; // chunks loaded around the players without being sent to them
 mod walk; // L10-ORDER: one entity walk for every family, in list order
 pub(crate) mod decoration;
 // Dimensions and portals (S6).
@@ -289,6 +290,8 @@ mod tests_g3f13;
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
 #[cfg(test)]
 mod tests_ecarts_zs1; // living zone around the players on every view and simulation distance
+#[cfg(test)]
+mod tests_ecarts_zs2; // the whole square loaded around the players, sent or not
 #[cfg(test)]
 mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
 #[cfg(test)]
