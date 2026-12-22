@@ -1627,6 +1627,11 @@ code agree within 1.5 %, so the gaps below are not build noise):
   exchanges, 7,201 -> 6,801 allocations per command, 238 -> 201/208 µs best (-13 to -15 %);
   `at @s run …` 404 -> 204 exchanges, 10,809 -> 10,409 allocations, 350-356 -> 316-334 µs best
   (-5 to -10 %, three passes); one world unchanged (127-130 µs).
+- Switch `RUSTCRAFT_OPT_OWN_RECORD_IN_PLACE` (audit AUDIT-136, `=0` visits the source's world as
+  before the lead above; the search across worlds does not depend on it): the exchange counts
+  above are deterministic (test `reading_the_own_entity_in_place_matches_a_visit_of_its_world`
+  checks the same answers on both paths and fewer exchanges in place); the timings to be measured
+  on the quiet bench.
 - Lead not taken, figures above to re-measure: one visit for a run of consecutive sources of the
   same world (the final command of each `at @s` source still visits its world: 2 exchanges per
   source; needs the step loop of `run_parsed` regrouped). Multi-core and GPU: not applicable
