@@ -12,7 +12,7 @@ use super::tests_g3f05::{T, drain, join, open, publish};
 
 const FLOOR: i32 = 199;
 
-fn run(t: &mut T, c: &str) -> (bool, i32) {
+pub(super) fn run(t: &mut T, c: &str) -> (bool, i32) {
     let mut src = t.s.player_source();
     src.level = 4;
     t.s.perform(src, c)
@@ -30,7 +30,7 @@ fn guest_waypoints(t: &T, from: &crossbeam_channel::Receiver<Vec<u8>>) -> Vec<Wa
 }
 
 /// Waypoint events the host received.
-fn host_waypoints(t: &T) -> Vec<Waypoint> {
+pub(super) fn host_waypoints(t: &T) -> Vec<Waypoint> {
     drain(t).into_iter().filter_map(|e| if let Event::Waypoint(w) = e { Some(*w) } else { None }).collect()
 }
 

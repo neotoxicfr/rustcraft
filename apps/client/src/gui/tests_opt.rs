@@ -68,8 +68,10 @@ pub(crate) fn gui_with_item_models(e: &Env, opts: GuiOpts, item_models: Option<r
         crate::resources::FONT_IDS.iter().map(|id| ((*id).to_owned(), Font::load(a, id, Default::default()))).collect();
     let english = rc_text::Lang::load(&a.read("assets/minecraft/lang/en_us.json").unwrap_or_default(), None, None);
     let lang = std::sync::Arc::new(english);
+    let atlas = GuiAtlas::load(a);
     let assets = GuiAssets {
-        atlas: GuiAtlas::load(a),
+        waypoint_styles: crate::waypoint_styles::WaypointStyles::load(a, &atlas),
+        atlas,
         fonts,
         lang,
         vignette: rc_assets::texture::load(a, "minecraft:misc/vignette"),

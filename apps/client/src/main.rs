@@ -142,6 +142,7 @@ mod gpu_time;
 #[allow(dead_code)]
 mod widgets;
 mod world_sounds;
+mod waypoint_styles;
 // Special screens (`special-screens.md`).
 mod book;
 mod menu_special;

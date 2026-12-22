@@ -62,7 +62,7 @@ function additions at the end of the file: several missions can write there, eas
 | Online (Realms notifications, server list) | DONE (M3) | friends inactive (Microsoft account) | — |
 | Telemetry (info) | DONE (M3) | button inactive + tooltip, like the game without telemetry | — |
 | Credits and attributions | DONE (M3, W6b) | `credits_roll.rs`: Space speed-up (×5) / Ctrl (+15 each), Up arrow rewind, credits vignette (W6b, 18/10); code still separate from `win_screen.rs` | — |
-| Resource packs (+ drag and drop) | DONE (differences G1-F06) | `pack_screen.rs`, `reload.rs`; load failure (default font): player packs then server packs removed, `resourcePack.load_fail` toast (`resources.rs` `load_recovering`). Differences: second failure with server packs without disconnection or return to the title screen; OpenType fonts with CFF outlines not read (empty provider, the game reads them through FreeType) | S |
+| Resource packs (+ drag and drop) | DONE (differences G1-F06) | `pack_screen.rs`, `reload.rs`; load failure (default font): player packs then server packs removed, `resourcePack.load_fail` toast (`resources.rs` `load_recovering`). Differences: second failure with server packs without disconnection or return to the title screen | S |
 | Server pack (request, download) | DONE | `server_packs.rs` | — |
 | Server dialogs | DONE | `dialog.rs` | — |
 | Death screen | DONE (M6) | `death.rs`: real score, "Spectate World" in hardcore mode, confirmation of "Title Screen" | — |
