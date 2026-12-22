@@ -1,0 +1,42 @@
+{
+    DataVersion: 500,
+    Level: {
+        Entities: [
+            {
+                id: "EntityHorse",
+                Type: 1,
+                Items: [{id: "minecraft:totem"}],
+                ArmorItem: {id: "minecraft:totem"},
+                SaddleItem: {id: "minecraft:totem"}
+            },
+            {
+                id: "EntityHorse",
+                Type: 0,
+                Items: [{id: "minecraft:totem"}],
+                ArmorItem: {id: "minecraft:totem"},
+                SaddleItem: {id: "minecraft:totem"}
+            },
+            {
+                id: "EntityHorse",
+                Type: 3,
+                Items: [{id: "minecraft:totem"}],
+                ArmorItem: {id: "minecraft:totem"},
+                SaddleItem: {id: "minecraft:totem"}
+            },
+            {
+                id: "Zombie",
+                ZombieType: 2,
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:totem"},
+                            buyB: {id: "minecraft:totem"},
+                            sell: {id: "minecraft:totem"}
+                        }
+                    ]
+                }
+            },
+            {id: "Zombie", ZombieType: 0, Offers: {Recipes: [{buy: {id: "minecraft:totem"}}]}}
+        ]
+    }
+}

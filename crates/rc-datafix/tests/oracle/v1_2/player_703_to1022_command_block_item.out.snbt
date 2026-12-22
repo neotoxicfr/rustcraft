@@ -1,0 +1,14 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:command_block",
+            Count: 1b,
+            tag: {BlockEntityTag: {Command: "say a", id: "minecraft:command_block"}}
+        },
+        {
+            id: "minecraft:chest",
+            tag: {BlockEntityTag: {Items: [{id: "minecraft:totem_of_undying"}], id: "minecraft:chest"}}
+        }
+    ],
+    DataVersion: 703
+}

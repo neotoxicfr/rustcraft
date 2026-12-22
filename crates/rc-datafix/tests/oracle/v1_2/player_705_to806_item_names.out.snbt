@@ -1,0 +1,717 @@
+{
+    Inventory: [
+        {id: "minecraft:furnace", tag: {BlockEntityTag: {id: "minecraft:furnace"}, EntityTag: {}}},
+        {
+            id: "minecraft:lit_furnace",
+            tag: {BlockEntityTag: {id: "minecraft:furnace"}, EntityTag: {}}
+        },
+        {id: "minecraft:chest", tag: {BlockEntityTag: {id: "minecraft:chest"}, EntityTag: {}}},
+        {
+            id: "minecraft:trapped_chest",
+            tag: {BlockEntityTag: {id: "minecraft:chest"}, EntityTag: {}}
+        },
+        {id: "minecraft:sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {
+            id: "minecraft:standing_sign",
+            tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}
+        },
+        {id: "minecraft:wall_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {id: "minecraft:oak_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {id: "minecraft:spruce_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {id: "minecraft:birch_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {id: "minecraft:jungle_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {id: "minecraft:acacia_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {
+            id: "minecraft:dark_oak_sign",
+            tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}
+        },
+        {id: "minecraft:crimson_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {id: "minecraft:warped_sign", tag: {BlockEntityTag: {id: "minecraft:sign"}, EntityTag: {}}},
+        {
+            id: "minecraft:mob_spawner",
+            tag: {BlockEntityTag: {id: "minecraft:mob_spawner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:spawner",
+            tag: {BlockEntityTag: {id: "minecraft:mob_spawner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:enhanting_table",
+            tag: {BlockEntityTag: {id: "minecraft:enchanting_table"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:command_block",
+            tag: {BlockEntityTag: {id: "minecraft:command_block"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:repeating_command_block",
+            tag: {BlockEntityTag: {id: "minecraft:command_block"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:chain_command_block",
+            tag: {BlockEntityTag: {id: "minecraft:command_block"}, EntityTag: {}}
+        },
+        {id: "minecraft:skull", tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}},
+        {
+            id: "minecraft:skeleton_skull",
+            tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:wither_skeleton_skull",
+            tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}
+        },
+        {id: "minecraft:zombie_head", tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}},
+        {id: "minecraft:player_head", tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}},
+        {
+            id: "minecraft:creeper_head",
+            tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}
+        },
+        {id: "minecraft:dragon_head", tag: {BlockEntityTag: {id: "minecraft:skull"}, EntityTag: {}}},
+        {
+            id: "minecraft:daylight_detector",
+            tag: {BlockEntityTag: {id: "minecraft:daylight_detector"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:daylight_detector_inverted",
+            tag: {BlockEntityTag: {id: "minecraft:daylight_detector"}, EntityTag: {}}
+        },
+        {id: "minecraft:banner", tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}},
+        {
+            id: "minecraft:wall_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:standing_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {id: "minecraft:shield", tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}},
+        {
+            id: "minecraft:white_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:orange_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:magenta_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:light_blue_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:yellow_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:lime_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:pink_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:gray_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:silver_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:light_gray_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:cyan_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:purple_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:blue_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:brown_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:green_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {id: "minecraft:red_banner", tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}},
+        {
+            id: "minecraft:black_banner",
+            tag: {BlockEntityTag: {id: "minecraft:banner"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:white_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:orange_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:magenta_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:light_blue_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:yellow_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:lime_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:pink_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:gray_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:silver_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:light_gray_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:cyan_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:purple_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:blue_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:brown_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:green_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:red_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:black_shulker_box",
+            tag: {BlockEntityTag: {id: "minecraft:shulker_box"}, EntityTag: {}}
+        },
+        {id: "minecraft:bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:white_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:orange_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:magenta_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {
+            id: "minecraft:light_blue_bed",
+            tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}
+        },
+        {id: "minecraft:yellow_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:lime_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:pink_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:gray_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:silver_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {
+            id: "minecraft:light_gray_bed",
+            tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}
+        },
+        {id: "minecraft:cyan_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:purple_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:blue_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:brown_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:green_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:red_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {id: "minecraft:black_bed", tag: {BlockEntityTag: {id: "minecraft:bed"}, EntityTag: {}}},
+        {
+            id: "minecraft:piston_head",
+            tag: {BlockEntityTag: {id: "minecraft:piston"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:unpowered_comparator",
+            tag: {BlockEntityTag: {id: "minecraft:comparator"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:powered_comparator",
+            tag: {BlockEntityTag: {id: "minecraft:comparator"}, EntityTag: {}}
+        },
+        {id: "minecraft:bee_nest", tag: {BlockEntityTag: {id: "minecraft:beehive"}, EntityTag: {}}},
+        {id: "minecraft:beehive", tag: {BlockEntityTag: {id: "minecraft:beehive"}, EntityTag: {}}},
+        {
+            id: "minecraft:ender_chest",
+            tag: {BlockEntityTag: {id: "minecraft:ender_chest"}, EntityTag: {}}
+        },
+        {id: "minecraft:jukebox", tag: {BlockEntityTag: {id: "minecraft:jukebox"}, EntityTag: {}}},
+        {
+            id: "minecraft:dispenser",
+            tag: {BlockEntityTag: {id: "minecraft:dispenser"}, EntityTag: {}}
+        },
+        {id: "minecraft:dropper", tag: {BlockEntityTag: {id: "minecraft:dropper"}, EntityTag: {}}},
+        {
+            id: "minecraft:noteblock",
+            tag: {BlockEntityTag: {id: "minecraft:noteblock"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:brewing_stand",
+            tag: {BlockEntityTag: {id: "minecraft:brewing_stand"}, EntityTag: {}}
+        },
+        {id: "minecraft:beacon", tag: {BlockEntityTag: {id: "minecraft:beacon"}, EntityTag: {}}},
+        {id: "minecraft:hopper", tag: {BlockEntityTag: {id: "minecraft:hopper"}, EntityTag: {}}},
+        {
+            id: "minecraft:flower_pot",
+            tag: {BlockEntityTag: {id: "minecraft:flower_pot"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:structure_block",
+            tag: {BlockEntityTag: {id: "minecraft:structure_block"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:end_portal",
+            tag: {BlockEntityTag: {id: "minecraft:end_portal"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:end_gateway",
+            tag: {BlockEntityTag: {id: "minecraft:end_gateway"}, EntityTag: {}}
+        },
+        {id: "minecraft:barrel", tag: {BlockEntityTag: {id: "minecraft:barrel"}, EntityTag: {}}},
+        {id: "minecraft:conduit", tag: {BlockEntityTag: {id: "minecraft:conduit"}, EntityTag: {}}},
+        {id: "minecraft:smoker", tag: {BlockEntityTag: {id: "minecraft:smoker"}, EntityTag: {}}},
+        {
+            id: "minecraft:blast_furnace",
+            tag: {BlockEntityTag: {id: "minecraft:blast_furnace"}, EntityTag: {}}
+        },
+        {id: "minecraft:lectern", tag: {BlockEntityTag: {id: "minecraft:lectern"}, EntityTag: {}}},
+        {id: "minecraft:bell", tag: {BlockEntityTag: {id: "minecraft:bell"}, EntityTag: {}}},
+        {id: "minecraft:jigsaw", tag: {BlockEntityTag: {id: "minecraft:jigsaw"}, EntityTag: {}}},
+        {id: "minecraft:campfire", tag: {BlockEntityTag: {id: "minecraft:campfire"}, EntityTag: {}}},
+        {
+            id: "minecraft:sculk_sensor",
+            tag: {BlockEntityTag: {id: "minecraft:sculk_sensor"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:decorated_pot",
+            tag: {BlockEntityTag: {id: "minecraft:decorated_pot"}, EntityTag: {}}
+        },
+        {id: "minecraft:crafter", tag: {BlockEntityTag: {id: "minecraft:crafter"}, EntityTag: {}}},
+        {
+            id: "minecraft:armor_stand",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:armor_stand"}}
+        },
+        {id: "minecraft:painting", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:painting"}}},
+        {
+            id: "minecraft:item_frame",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:item_frame"}}
+        },
+        {id: "minecraft:minecart", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:minecart"}}},
+        {
+            id: "minecraft:chest_minecart",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:chest_minecart"}}
+        },
+        {
+            id: "minecraft:furnace_minecart",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:furnace_minecart"}}
+        },
+        {
+            id: "minecraft:tnt_minecart",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:tnt_minecart"}}
+        },
+        {
+            id: "minecraft:hopper_minecart",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:hopper_minecart"}}
+        },
+        {id: "minecraft:oak_boat", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:oak_boat"}}},
+        {
+            id: "minecraft:oak_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:oak_chest_boat"}}
+        },
+        {
+            id: "minecraft:spruce_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:spruce_boat"}}
+        },
+        {
+            id: "minecraft:spruce_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:spruce_chest_boat"}}
+        },
+        {
+            id: "minecraft:birch_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:birch_boat"}}
+        },
+        {
+            id: "minecraft:birch_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:birch_chest_boat"}}
+        },
+        {
+            id: "minecraft:jungle_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:jungle_boat"}}
+        },
+        {
+            id: "minecraft:jungle_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:jungle_chest_boat"}}
+        },
+        {
+            id: "minecraft:acacia_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:acacia_boat"}}
+        },
+        {
+            id: "minecraft:acacia_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:acacia_chest_boat"}}
+        },
+        {
+            id: "minecraft:cherry_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:cherry_boat"}}
+        },
+        {
+            id: "minecraft:cherry_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:cherry_chest_boat"}}
+        },
+        {
+            id: "minecraft:dark_oak_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:dark_oak_boat"}}
+        },
+        {
+            id: "minecraft:dark_oak_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:dark_oak_chest_boat"}}
+        },
+        {
+            id: "minecraft:mangrove_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:mangrove_boat"}}
+        },
+        {
+            id: "minecraft:mangrove_chest_boat",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:mangrove_chest_boat"}}
+        },
+        {
+            id: "minecraft:bamboo_raft",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:bamboo_raft"}}
+        },
+        {
+            id: "minecraft:bamboo_chest_raft",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:bamboo_chest_raft"}}
+        },
+        {id: "minecraft:boat", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:oak_boat"}}},
+        {
+            id: "minecraft:armadillo_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:armadillo"}}
+        },
+        {
+            id: "minecraft:allay_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:allay"}}
+        },
+        {
+            id: "minecraft:axolotl_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:axolotl"}}
+        },
+        {id: "minecraft:bat_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:bat"}}},
+        {id: "minecraft:bee_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:bee"}}},
+        {
+            id: "minecraft:blaze_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:blaze"}}
+        },
+        {
+            id: "minecraft:bogged_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:bogged"}}
+        },
+        {
+            id: "minecraft:breeze_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:breeze"}}
+        },
+        {id: "minecraft:cat_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:cat"}}},
+        {
+            id: "minecraft:camel_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:camel"}}
+        },
+        {
+            id: "minecraft:cave_spider_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:cave_spider"}}
+        },
+        {
+            id: "minecraft:chicken_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:chicken"}}
+        },
+        {id: "minecraft:cod_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:cod"}}},
+        {id: "minecraft:cow_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:cow"}}},
+        {
+            id: "minecraft:creeper_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:creeper"}}
+        },
+        {
+            id: "minecraft:dolphin_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:dolphin"}}
+        },
+        {
+            id: "minecraft:donkey_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:donkey"}}
+        },
+        {
+            id: "minecraft:drowned_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:drowned"}}
+        },
+        {
+            id: "minecraft:elder_guardian_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:elder_guardian"}}
+        },
+        {
+            id: "minecraft:ender_dragon_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:ender_dragon"}}
+        },
+        {
+            id: "minecraft:enderman_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:enderman"}}
+        },
+        {
+            id: "minecraft:endermite_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:endermite"}}
+        },
+        {
+            id: "minecraft:evoker_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:evoker"}}
+        },
+        {id: "minecraft:fox_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:fox"}}},
+        {
+            id: "minecraft:frog_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:frog"}}
+        },
+        {
+            id: "minecraft:ghast_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:ghast"}}
+        },
+        {
+            id: "minecraft:glow_squid_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:glow_squid"}}
+        },
+        {
+            id: "minecraft:goat_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:goat"}}
+        },
+        {
+            id: "minecraft:guardian_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:guardian"}}
+        },
+        {
+            id: "minecraft:hoglin_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:hoglin"}}
+        },
+        {
+            id: "minecraft:horse_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:horse"}}
+        },
+        {
+            id: "minecraft:husk_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:husk"}}
+        },
+        {
+            id: "minecraft:iron_golem_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:iron_golem"}}
+        },
+        {
+            id: "minecraft:llama_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:llama"}}
+        },
+        {
+            id: "minecraft:magma_cube_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:magma_cube"}}
+        },
+        {
+            id: "minecraft:mooshroom_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:mooshroom"}}
+        },
+        {
+            id: "minecraft:mule_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:mule"}}
+        },
+        {
+            id: "minecraft:ocelot_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:ocelot"}}
+        },
+        {
+            id: "minecraft:panda_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:panda"}}
+        },
+        {
+            id: "minecraft:parrot_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:parrot"}}
+        },
+        {
+            id: "minecraft:phantom_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:phantom"}}
+        },
+        {id: "minecraft:pig_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:pig"}}},
+        {
+            id: "minecraft:piglin_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:piglin"}}
+        },
+        {
+            id: "minecraft:piglin_brute_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:piglin_brute"}}
+        },
+        {
+            id: "minecraft:pillager_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:pillager"}}
+        },
+        {
+            id: "minecraft:polar_bear_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:polar_bear"}}
+        },
+        {
+            id: "minecraft:pufferfish_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:pufferfish"}}
+        },
+        {
+            id: "minecraft:rabbit_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:rabbit"}}
+        },
+        {
+            id: "minecraft:ravager_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:ravager"}}
+        },
+        {
+            id: "minecraft:salmon_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:salmon"}}
+        },
+        {
+            id: "minecraft:sheep_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:sheep"}}
+        },
+        {
+            id: "minecraft:shulker_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:shulker"}}
+        },
+        {
+            id: "minecraft:silverfish_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:silverfish"}}
+        },
+        {
+            id: "minecraft:skeleton_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:skeleton"}}
+        },
+        {
+            id: "minecraft:skeleton_horse_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:skeleton_horse"}}
+        },
+        {
+            id: "minecraft:slime_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:slime"}}
+        },
+        {
+            id: "minecraft:sniffer_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:sniffer"}}
+        },
+        {
+            id: "minecraft:snow_golem_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:snow_golem"}}
+        },
+        {
+            id: "minecraft:spider_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:spider"}}
+        },
+        {
+            id: "minecraft:squid_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:squid"}}
+        },
+        {
+            id: "minecraft:stray_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:stray"}}
+        },
+        {
+            id: "minecraft:strider_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:strider"}}
+        },
+        {
+            id: "minecraft:tadpole_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:tadpole"}}
+        },
+        {
+            id: "minecraft:trader_llama_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:trader_llama"}}
+        },
+        {
+            id: "minecraft:tropical_fish_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:tropical_fish"}}
+        },
+        {
+            id: "minecraft:turtle_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:turtle"}}
+        },
+        {id: "minecraft:vex_spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:vex"}}},
+        {
+            id: "minecraft:villager_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:villager"}}
+        },
+        {
+            id: "minecraft:vindicator_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:vindicator"}}
+        },
+        {
+            id: "minecraft:wandering_trader_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:wandering_trader"}}
+        },
+        {
+            id: "minecraft:warden_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:warden"}}
+        },
+        {
+            id: "minecraft:witch_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:witch"}}
+        },
+        {
+            id: "minecraft:wither_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:wither"}}
+        },
+        {
+            id: "minecraft:wither_skeleton_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:wither_skeleton"}}
+        },
+        {
+            id: "minecraft:wolf_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:wolf"}}
+        },
+        {
+            id: "minecraft:zoglin_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:zoglin"}}
+        },
+        {
+            id: "minecraft:zombie_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:zombie"}}
+        },
+        {
+            id: "minecraft:zombie_horse_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:zombie_horse"}}
+        },
+        {
+            id: "minecraft:zombie_villager_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:zombie_villager"}}
+        },
+        {
+            id: "minecraft:zombified_piglin_spawn_egg",
+            tag: {BlockEntityTag: {}, EntityTag: {id: "minecraft:zombified_piglin"}}
+        },
+        {id: "minecraft:enchanting_table", tag: {BlockEntityTag: {}, EntityTag: {}}},
+        {id: "minecraft:spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {}}},
+        {id: "minecraft:command_block_minecart", tag: {BlockEntityTag: {}, EntityTag: {}}},
+        {id: "minecraft:stone", tag: {BlockEntityTag: {}, EntityTag: {}}}
+    ],
+    DataVersion: 705
+}
