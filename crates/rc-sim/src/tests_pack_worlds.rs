@@ -301,11 +301,12 @@ fn fast_lava_sent(p: &Probe) -> bool {
 }
 
 /// Lava, broken ice and drying mud follow the dimension's type, or the biome of the place, never
-/// the name of the dimension; the server and its players agree on the lava.
+/// the name of the dimension; the server and its players agree on the lava. The type and the
+/// generator of the pack's dimension are named without their namespace.
 #[test]
 fn lava_and_water_follow_the_type_and_the_place() {
     let ground = r#""layers":[{"block":"minecraft:bedrock","height":2}]"#;
-    let flat = |biome: &str| format!(r#"{{"type":"minecraft:the_nether","generator":{{"type":"minecraft:flat","settings":{{"biome":"{biome}",{ground}}}}}}}"#);
+    let flat = |biome: &str| format!(r#"{{"type":"the_nether","generator":{{"type":"flat","settings":{{"biome":"{biome}",{ground}}}}}}}"#);
     let wet = r##"{"temperature":0.8,"downfall":0.4,"has_precipitation":false,"effects":{"water_color":"#0000ff"},
         "attributes":{"minecraft:gameplay/water_evaporates":{"modifier":"and","argument":false}},
         "carvers":[],"features":[],"spawners":{},"spawn_costs":{}}"##;
@@ -325,6 +326,8 @@ fn lava_and_water_follow_the_type_and_the_place() {
     let expect = |delay: i32, ice: &str, mud: &str| (delay, ice.to_owned(), mud.to_owned());
     assert_eq!(rules(&mut p, "minecraft:overworld"), expect(30, "water", "clay"));
     assert_eq!(rules(&mut p, "t:hot"), expect(10, "air", "mud"), "the Nether's type");
+    assert!(p.s.flat(), "generator named without its namespace");
+    assert_eq!(p.s.dim.height, Height { min_y: 0, sections: 16 }, "type named without its namespace");
     assert_eq!(rules(&mut p, "t:wet"), expect(10, "water", "clay"), "a biome where water stays");
     drop(p);
 
@@ -337,4 +340,52 @@ fn lava_and_water_follow_the_type_and_the_place() {
     }
     let cold = World::new("cold", Preset::Flat, &[("data/minecraft/dimension_type/the_nether.json", &nether.to_string())]);
     assert_eq!(rules(&mut cold.open(), NETHER), expect(30, "water", "clay"), "a Nether without the rules");
+}
+
+/// A pack's dimension whose noise settings are a copy, written in place, of the overworld's: their
+/// numbers arrive as written, and the ground is the one the named settings make.
+#[test]
+fn a_pack_dimension_with_settings_in_place_has_the_exact_ground() {
+    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let settings = overworld_settings(&data);
+    let dimension = |settings: &str| {
+        format!(
+            r#"{{"type":"minecraft:overworld","generator":{{"type":"minecraft:noise","settings":{settings},
+                "biome_source":{{"type":"minecraft:fixed","biome":"minecraft:desert"}}}}}}"#
+        )
+    };
+    let w = World::new("in-place", Preset::Flat, &[
+        ("data/t/dimension/named.json", &dimension(r#""minecraft:overworld""#)),
+        ("data/t/dimension/written.json", &dimension(&settings)),
+    ]);
+    let mut p = w.open();
+    let Some((GenSpec::Noise { settings: read, .. }, _)) = p.s.wgs.spec("t:written") else { panic!("settings lost") };
+    let numbers = |text: &str| {
+        let mut found = Vec::new();
+        fn walk(j: &rc_worldgen::json::Json, found: &mut Vec<u64>) {
+            use rc_worldgen::json::Json;
+            match j {
+                Json::Num(n) => found.push(n.parse::<f64>().expect("number").to_bits()),
+                Json::Arr(a) => a.iter().for_each(|j| walk(j, found)),
+                Json::Obj(o) => o.iter().for_each(|(_, j)| walk(j, found)),
+                _ => {}
+            }
+        }
+        walk(&rc_worldgen::json::parse(text).expect("JSON"), &mut found);
+        found
+    };
+    let (own, read) = (numbers(&settings), numbers(&read));
+    let short = |v: &u64| f64::from(f64::from_bits(*v) as f32).to_bits() == *v;
+    assert!(own.iter().any(|v| !short(v)), "no number of the settings needs the double precision");
+    // Booleans become numbers in the world's settings: every number of the file is found again.
+    assert!(own.iter().all(|v| read.contains(v)), "a number of the settings changed");
+
+    let mut ground = |world: &str| -> Vec<u32> {
+        p.s.enter_world(world);
+        p.s.load_now(&[(0, 0)]);
+        (0..16 * 16 * 384).map(|i| p.s.get([i % 16, i / 256 - 64, i / 16 % 16])).collect()
+    };
+    let (named, written) = (ground("t:named"), ground("t:written"));
+    assert!(named.iter().any(|&s| s != 0), "no ground");
+    assert!(named == written, "another ground");
 }

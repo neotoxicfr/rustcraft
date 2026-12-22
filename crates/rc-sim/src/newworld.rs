@@ -109,7 +109,7 @@ pub fn seed_from_text(text: &str) -> i64 {
     i64::from(h)
 }
 
-fn json_to_nbt(j: &Json) -> Nbt {
+pub(crate) fn json_to_nbt(j: &Json) -> Nbt {
     match j {
         Json::Null => Nbt::Compound(Vec::new()),
         Json::Bool(b) => Nbt::Byte(i8::from(*b)),

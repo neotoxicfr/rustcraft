@@ -121,6 +121,24 @@ pub(crate) struct GenSettings {
     pub packs: std::sync::Arc<rc_worldgen::PackOverlay>,
 }
 
+/// Definition of a dimension from its file `text` (`None`: unreadable). The numbers keep the
+/// double precision the terrain is computed with, and the names of its type and of its generator
+/// get the namespace the file may leave out.
+fn declared_dimension(text: &[u8]) -> Option<Nbt> {
+    let json = rc_worldgen::json::parse(std::str::from_utf8(text).ok()?).ok()?;
+    let mut definition = crate::newworld::json_to_nbt(&json);
+    let complete = |n: &mut Nbt| {
+        if let Some(name) = n.get("type").and_then(Nbt::as_str).map(crate::commands::args::id) {
+            nbtio::set(n, "type", Nbt::String(name));
+        }
+    };
+    complete(&mut definition);
+    if let Some(generator) = nbtio::get_mut(&mut definition, "generator") {
+        complete(generator);
+    }
+    Some(definition)
+}
+
 /// Attribute `key` (`minecraft:<name>`) of a dimension type or biome file, whose namespace the
 /// file may leave out.
 pub(crate) fn attribute<'a>(file: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
@@ -143,7 +161,7 @@ impl GenSettings {
     /// in, as the game builds a world's dimensions when it opens: a pack's definition replaces the
     /// saved one of the same name, a new one adds a dimension.
     pub fn with_pack_dimensions(mut self, pack: &crate::datapack::DataPack) -> GenSettings {
-        let declared = pack.all("dimension");
+        let declared = pack.texts("dimension");
         if declared.is_empty() {
             return self;
         }
@@ -156,8 +174,10 @@ impl GenSettings {
             nbtio::set(data, "dimensions", Nbt::Compound(Vec::new()));
         }
         if let Some(dimensions) = nbtio::get_mut(data, "dimensions") {
-            for (name, definition) in declared {
-                nbtio::set(dimensions, &name, crate::recipes::json_to_nbt(&definition));
+            for (name, text) in declared {
+                if let Some(definition) = declared_dimension(text) {
+                    nbtio::set(dimensions, &name, definition);
+                }
             }
         }
         self

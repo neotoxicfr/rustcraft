@@ -1002,10 +1002,12 @@ impl NormalNoise {
             .filter(|a| (f64::from(1.0e-5f32)..=LARGEST).contains(a))
             .ok_or_else(|| bad("base_amplitude (from 0.00001 to 1000000)"))?;
         let normalize = match j.get("normalize") {
-            None | Some(Json::Bool(true)) => Normalize::Enabled,
-            Some(Json::Bool(false)) => Normalize::Disabled,
+            None => Normalize::Enabled,
             Some(Json::Str(s)) if s == "legacy" => Normalize::Legacy,
-            Some(_) => return Err(bad("normalize")),
+            Some(v) => match v.as_bool().ok_or_else(|| bad("normalize"))? {
+                true => Normalize::Enabled,
+                false => Normalize::Disabled,
+            },
         };
         let modifiers: Vec<f64> = match j.get("amplitude_modifiers") {
             None => Vec::new(),
