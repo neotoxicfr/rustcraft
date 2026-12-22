@@ -50,8 +50,11 @@ fn load(base: &str) -> Reference {
     Reference { names, blocks, ws: ints[..256].to_vec(), of: ints[256..].to_vec(), pp }
 }
 
-/// Differences (blocks, surface map, floor map, marks); prints the first ones.
+/// Differences (blocks, surface map, floor map, marks); prints the first ones. The probe writes
+/// the marks as a sorted set without duplicates, so only which marks are present is compared.
 fn compare(label: &str, t: &TerrainGenerator, c: &ProtoTerrain, r: &Reference) -> usize {
+    // `zip` stops at the shorter side: a truncated reference (or chunk) would hide the rest.
+    assert_eq!(c.blocks.len(), r.blocks.len(), "{label}: reference blocks incomplete or chunk height differs");
     let mut bad = 0usize;
     let mut kinds: HashMap<(String, String), usize> = HashMap::new();
     for (i, (&a, &b)) in c.blocks.iter().zip(&r.blocks).enumerate() {
@@ -122,6 +125,7 @@ fn terrain_matches_game() {
         total += errs;
         n += 1;
     }
+    assert!(n > 0, "no chunk selected (RUSTCRAFT_TERRAIN_FILTER={filter:?})");
     eprintln!("{n} chunks, {total} differences; {over_surface_tiles} generations read shared surface tiles");
     assert_eq!(total, 0, "differences from the game");
 }
