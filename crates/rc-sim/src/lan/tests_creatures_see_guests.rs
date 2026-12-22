@@ -276,3 +276,32 @@ fn a_slime_touching_the_guest_hurts_it() {
     assert!(hurt.is_some(), "the slime never hurt the guest it touches");
     assert_eq!(t.s.life.vit.health, 20.0, "the host far away was untouched");
 }
+
+/// A wolf tamed by the guest counts the guest's team as its own while the host is installed: it
+/// is allied to a zombie of the guest's team, not to one of no team, and not to anyone once its
+/// owner stands in another world (the game finds an owner among the players of the wolf's world
+/// only). Fails on the code before (only the installed player was recognised as the owner: the
+/// wolf was allied to nobody, so its targeting took the zombie); sabotage verified (failure):
+/// the owner searched among the players of every world.
+#[test]
+fn a_wolf_of_a_guest_is_allied_to_the_guests_team() {
+    use crate::mobs::allies::Party;
+    let (mut t, _g) = host_and_guest("wolf-guest-team", feet([-5, FLOOR + 1, -5]), feet([5, FLOOR + 1, 5]));
+    let (guest_uuid, guest_name) = (guest(&t).uuid, guest(&t).name.clone());
+    let wolf = spawn(&mut t, Kind::Wolf, feet([0, FLOOR + 1, 0]));
+    let mate = spawn(&mut t, Kind::Zombie, feet([1, FLOOR + 1, 0]));
+    let stranger = spawn(&mut t, Kind::Zombie, feet([2, FLOOR + 1, 0]));
+    let m = mob_mut(&mut t, wolf);
+    (m.tame, m.owner) = (true, Some(guest_uuid));
+    let src = t.s.server_source();
+    assert!(t.s.perform(src, "team add red").0);
+    let mate_uuid = mob(&t, mate).uuid;
+    t.s.cmd.scores.join_team(&guest_name, "red");
+    t.s.cmd.scores.join_team(&crate::nbtio::uuid_text(mate_uuid), "red");
+    assert_eq!(t.s.installed_seat(), None, "the host is installed");
+    let allied = |t: &T, other: i32| t.s.allied(Party::Mob(mob(t, wolf)), Party::Mob(mob(t, other)));
+    assert!(allied(&t, mate), "the wolf of a guest is not allied to the guest's team");
+    assert!(!allied(&t, stranger), "allied to a mob of no team");
+    guest_mut(&mut t).client_world = "minecraft:the_nether".to_owned();
+    assert!(!allied(&t, mate), "allied through an owner who stands in another world");
+}
