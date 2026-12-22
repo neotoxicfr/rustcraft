@@ -131,3 +131,61 @@ fn framed_map_waits_while_its_chunk_does_not_tick_entities() {
     next_frame_tick(&mut p);
     assert_eq!(p.s.deco.frame_maps_due.len(), 1, "framed map not due ten counted ticks after the first");
 }
+
+/// Two stone blocks with a frame holding map `map` on the east side of each (z 8 and z 10): their
+/// entity identifiers, in that order.
+fn two_framed_maps(p: &mut Probe, map: i32) -> [i32; 2] {
+    for z in [8, 10] {
+        p.run(&format!("setblock 7 -59 {z} minecraft:stone\n"));
+        run(
+            p,
+            &format!(
+                "summon minecraft:item_frame 8 -59 {z} {{Facing:5b,Item:{{id:\"minecraft:filled_map\",count:1,components:{{\"minecraft:map_id\":{map}}}}}}}"
+            ),
+        );
+    }
+    let at = |p: &Probe, z: f64| {
+        (p.s.entities.values().flatten())
+            .find(|(_, n)| {
+                n.get("id").and_then(Nbt::as_str) == Some("minecraft:item_frame")
+                    && crate::nbtio::f64s::<3>(n.get("Pos")).is_some_and(|q| (q[2] - (z + 0.5)).abs() < 0.6)
+            })
+            .map(|(id, _)| *id)
+            .expect("frame kept")
+    };
+    [at(p, 8.0), at(p, 10.0)]
+}
+
+/// With `entity_drops` off, damage from no one empties a frame and its map forgets it, like the
+/// game; damage from a player does not. Before: neither forgot it.
+#[test]
+fn frame_emptied_by_no_one_without_drops_frees_its_map() {
+    let (mut p, _dir) = open("emptied-no-drops");
+    let map = p.s.map_create(8.0, 8.0, 0, true, false);
+    let [anonymous, by_player] = two_framed_maps(&mut p, map);
+    run(&mut p, "gamerule entity_drops false");
+    next_frame_tick(&mut p);
+    assert_eq!(p.s.maps.maps.get(&map).expect("map loaded").frames.len(), 2, "both frames known to the map");
+    let player = Some(crate::mobs::mob::Ent::Player);
+    assert_eq!(p.s.deco_hurt(by_player, "minecraft:player_attack", 1.0, player, None), Some(true));
+    assert_eq!(p.s.maps.maps.get(&map).expect("map loaded").frames.len(), 2, "forgotten after a player's hit");
+    assert_eq!(p.s.deco_hurt(anonymous, "minecraft:cactus", 1.0, None, None), Some(true));
+    let m = p.s.maps.maps.get(&map).expect("map loaded");
+    assert_eq!(m.frames.iter().map(|f| f.entity_id).collect::<Vec<_>>(), vec![by_player], "frame entry kept");
+    assert!(!m.decorations.iter().any(|(k, _)| *k == format!("frame-{anonymous}")), "frame marker kept");
+}
+
+/// A frame emptied after the maps due were drawn up (a LAN guest reads them later in the tick)
+/// leaves the list: the guest does not mark a frame that holds nothing; the other frames stay.
+/// Before: the stale entry stayed.
+#[test]
+fn frame_emptied_leaves_the_maps_due() {
+    let (mut p, _dir) = open("emptied-due");
+    let map = p.s.map_create(8.0, 8.0, 0, true, false);
+    let [first, second] = two_framed_maps(&mut p, map);
+    next_frame_tick(&mut p);
+    let due = |p: &Probe| p.s.deco.frame_maps_due.iter().map(|f| f.frame.entity_id).collect::<Vec<_>>();
+    assert_eq!(due(&p).len(), 2, "both frames due");
+    assert_eq!(p.s.deco_hurt(first, "minecraft:cactus", 1.0, None, None), Some(true));
+    assert_eq!(due(&p), vec![second], "the emptied frame is still due");
+}
