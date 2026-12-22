@@ -52,10 +52,10 @@ mod tests {
     }
 
     /// The file of game rules after the rule, when it held these.
-    fn game_rules(level: Nbt, before: Option<Nbt>) -> Option<Nbt> {
+    fn game_rules(tag: &str, level: Nbt, before: Option<Nbt>) -> Option<Nbt> {
         // `beside` is lost when the file is written.
         let file = before.map(|data| (GAME_RULES, compound(&[("beside", Nbt::Int(1)), ("data", data), VERSION])));
-        let tree = after("hardcore", spectators_generate_chunks, 4899, level, file.as_slice()).unwrap();
+        let tree = after(tag, spectators_generate_chunks, 4899, level, file.as_slice()).unwrap();
         content(&tree, GAME_RULES)
     }
 
@@ -63,10 +63,10 @@ mod tests {
     fn spectators_generate_chunks_again_when_the_world_is_hardcore() {
         let written = |data: Nbt| Some(compound(&[("data", data), VERSION]));
         let hardcore = || level(true, Nbt::Byte(1));
-        assert_eq!(game_rules(hardcore(), Some(rules(Some(0)))), written(rules(Some(1))));
+        assert_eq!(game_rules("hardcore", hardcore(), Some(rules(Some(0)))), written(rules(Some(1))));
         // The rule is not made up, but the file is written all the same.
-        assert_eq!(game_rules(hardcore(), Some(rules(None))), written(rules(None)));
-        assert_eq!(game_rules(hardcore(), None), None);
+        assert_eq!(game_rules("hardcore", hardcore(), Some(rules(None))), written(rules(None)));
+        assert_eq!(game_rules("hardcore", hardcore(), None), None);
     }
 
     #[test]
@@ -76,7 +76,7 @@ mod tests {
         let unreadable = level(true, Nbt::String("true".into()));
         for level in [not_hardcore, of_a_server, unreadable, compound(&[VERSION])] {
             let kept = compound(&[("beside", Nbt::Int(1)), ("data", rules(Some(0))), VERSION]);
-            assert_eq!(game_rules(level, Some(rules(Some(0)))), Some(kept));
+            assert_eq!(game_rules("not-hardcore", level, Some(rules(Some(0)))), Some(kept));
         }
     }
 }

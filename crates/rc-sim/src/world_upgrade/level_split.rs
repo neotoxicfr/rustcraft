@@ -211,6 +211,116 @@ pub(super) mod tests {
         assert_eq!(content(&tree, "level.dat"), level_with(&[("LevelName", Nbt::String("w".into()))]));
     }
 
+    /// With the fields of every compound in the order of their names.
+    fn sorted(value: Nbt) -> Nbt {
+        match value {
+            Nbt::Compound(mut fields) => {
+                fields.sort_by(|a, b| a.0.cmp(&b.0));
+                Nbt::Compound(fields.into_iter().map(|(name, value)| (name, sorted(value))).collect())
+            }
+            Nbt::List(values) => Nbt::List(values.into_iter().map(sorted).collect()),
+            other => other,
+        }
+    }
+
+    const LEVEL_2230: &str = r#"{
+        DataVersion: 2230, LevelName: "old", GameType: 0, hardcore: 1b, Difficulty: 3b,
+        RandomSeed: 7L, generatorName: "default", generatorVersion: 1, MapFeatures: 0b,
+        SpawnX: 1, SpawnY: 64, SpawnZ: -1, Time: 24000L, DayTime: 6000L, rainTime: 100,
+        BorderCenterX: 800d, BorderCenterZ: -160d, BorderSize: 1000d, BorderWarningTime: 15d,
+        GameRules: {keepInventory: "true"},
+        Player: {DataVersion: 2225, Dimension: -1, UUIDMost: 0L, UUIDLeast: 2L}
+    }"#;
+
+    /// Structures were off in this world: `generate_features` says so to nobody, and they are back.
+    const FILES_2230: &[(&str, &str)] = &[
+        (
+            "level.dat",
+            r#"{Data: {
+                DataVersion: 4772, LevelName: "old", GameType: 0, Time: 24000L, singleplayer_uuid: [I; 0, 0, 0, 0],
+                spawn: {dimension: "minecraft:overworld", pos: [I; 1, 64, -1], yaw: 0f, pitch: 0f},
+                difficulty_settings: {difficulty: "hard", hardcore: 1b, locked: 0b}
+            }}"#,
+        ),
+        (
+            UNKNOWN_PLAYER,
+            r#"{DataVersion: 4772, Dimension: "minecraft:the_nether", UUIDMost: 0L, UUIDLeast: 2L, equipment: {}}"#,
+        ),
+        ("data/minecraft/game_rules.dat", r#"{DataVersion: 4772, data: {"minecraft:keep_inventory": 1b}}"#),
+        ("dimensions/minecraft/the_end/data/minecraft/ender_dragon_fight.dat", "{DataVersion: 4772, data: {}}"),
+        (
+            "dimensions/minecraft/the_nether/data/minecraft/world_border.dat",
+            "{DataVersion: 4772, data: {
+                center_x: 100d, center_z: -20d, size: 1000d, lerp_time: 0L, lerp_target: 0d, safe_zone: 5d,
+                damage_per_block: 0.2d, warning_blocks: 5, warning_time: 15
+            }}",
+        ),
+        (
+            "data/minecraft/world_gen_settings.dat",
+            r#"{DataVersion: 4772, data: {bonus_chest: 0b, seed: 7L, generate_features: 0b, dimensions: {
+                "minecraft:overworld": {type: "minecraft:overworld", generator: {
+                    type: "minecraft:noise", settings: "minecraft:overworld", seed: 7L,
+                    biome_source: {type: "minecraft:multi_noise", preset: "minecraft:overworld"}
+                }},
+                "minecraft:the_nether": {type: "minecraft:the_nether", generator: {
+                    type: "minecraft:noise", settings: "minecraft:nether", seed: 7L,
+                    biome_source: {type: "minecraft:multi_noise", preset: "minecraft:nether", seed: 7L}
+                }},
+                "minecraft:the_end": {type: "minecraft:the_end", generator: {
+                    type: "minecraft:noise", settings: "minecraft:end", seed: 7L,
+                    biome_source: {type: "minecraft:the_end", seed: 7L}
+                }}
+            }}}"#,
+        ),
+    ];
+
+    const LEVEL_4543: &str = r#"{
+        DataVersion: 4543, LevelName: "new", hardcore: 1b, Difficulty: 3b, SpawnX: 1, SpawnY: 64, SpawnZ: -1,
+        BorderCenterX: 800d, BorderCenterZ: -160d, BorderWarningTime: 15d,
+        GameRules: {spectatorsGenerateChunks: "false"}, DragonFight: {DragonKilled: 1b, Gateways: [I; 3, 1]},
+        CustomBossEvents: {"a:b": {Name: {text: "B"}, Max: 10}},
+        Player: {DataVersion: 4400, UUID: [I; 1, 2, 3, 4]},
+        WorldGenSettings: {seed: 7L, generate_features: 0b, bonus_chest: 0b, dimensions: {}}
+    }"#;
+
+    const FILES_4543: &[(&str, &str)] = &[
+        (
+            "level.dat",
+            r#"{Data: {
+                DataVersion: 4772, LevelName: "new", singleplayer_uuid: [I; 1, 2, 3, 4],
+                spawn: {dimension: "minecraft:overworld", pos: [I; 1, 64, -1], yaw: 0f, pitch: 0f},
+                difficulty_settings: {difficulty: "hard", hardcore: 1b, locked: 0b}
+            }}"#,
+        ),
+        (
+            "data/minecraft/world_gen_settings.dat",
+            "{DataVersion: 4772, data: {bonus_chest: 0b, seed: 7L, generate_structures: 0b, dimensions: {}}}",
+        ),
+        ("data/minecraft/game_rules.dat", r#"{DataVersion: 4772, data: {"minecraft:spectators_generate_chunks": 0b}}"#),
+        (
+            "data/minecraft/custom_boss_events.dat",
+            r#"{DataVersion: 4772, data: {"a:b": {Name: {text: "B"}, Max: 10}}}"#,
+        ),
+    ];
+
+    /// What the game's own converter makes at 4772 of `Data`, of its player and of its generation
+    /// settings, each in its file. Refused as long as the rules in between are not all there.
+    #[test]
+    fn older_worlds_are_converted_as_they_are_split() {
+        let parse = |text: &str| crate::commands::snbt::parse(text).unwrap();
+        for (version, level, files) in [(2230, LEVEL_2230, FILES_2230), (4543, LEVEL_4543, FILES_4543)] {
+            let result = after("split-older", split_level, 4772, parse(level), &[]);
+            if version < rc_datafix::OLDEST_CONVERTIBLE {
+                assert!(matches!(result, Err(UpgradeError::Unsupported(_))), "{version}");
+                continue;
+            }
+            let tree = result.unwrap();
+            for (file, expected) in files {
+                assert_eq!(content(&tree, file).map(sorted), Some(sorted(parse(expected))), "{version}, {file}");
+            }
+        }
+    }
+
     #[test]
     fn border_centres_become_doubles() {
         let given = compound(&[("center_x", Nbt::Int(-20)), ("center_z", Nbt::String("8".into()))]);
