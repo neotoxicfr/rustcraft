@@ -21,10 +21,12 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     let dir = super::tests::prep(&world, tag, 0, "normal", &[]);
     let mut p = Probe::open(&dir, std::sync::Arc::new(data));
     p.run("fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -40 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n");
-    if state_string(&p.s, p.s.get([216, -60, 216])) != "minecraft:stone" {
-        eprintln!("zone 200..231 missing from the copy");
-        return None;
-    }
+    // The world is there (checked above): a zone that cannot be prepared is a failure, not a skip.
+    assert_eq!(
+        state_string(&p.s, p.s.get([216, -60, 216])),
+        "minecraft:stone",
+        "zone 200..231 (chunk 13,13) could not be prepared in the copy of the test world"
+    );
     p.s.game_mode = 0;
     p.s.loaded = true;
     p.s.life.vit.health = 20.0;
@@ -317,7 +319,11 @@ fn wolf_armor_break() {
     p.s.mobs.list.put(i, m);
     let ev = p.take_events();
     let broke = ev.iter().position(|e| matches!(e, Event::Entity(EntityEvent::Event { id: x, event: 65 }) if *x == id));
-    let empty = ev.iter().position(|e| matches!(e, Event::Entity(EntityEvent::Equipment { id: x, .. }) if *x == id));
+    // The packet that empties the body slot (an equipment packet still showing the armour does not count).
+    let body = super::mounts::BODY as u8;
+    let empty = ev.iter().position(|e| {
+        matches!(e, Event::Entity(EntityEvent::Equipment { id: x, slots }) if *x == id && slots.iter().any(|(s, st)| *s == body && st.is_none()))
+    });
     let (Some(broke), Some(empty)) = (broke, empty) else { panic!("event 65 or equipment missing") };
     // The client plays the break of the item still in the slot: the event comes first.
     assert!(broke < empty, "empty equipment sent before the break event");

@@ -433,7 +433,8 @@ fn dispenser_shears_cut_leads() {
     assert!(leash::holder(w.mob(cow)).is_none(), "player's leads not cut");
 }
 
-/// Sulfur cube whose fuse runs out: the lead falls (item, null link) before the explosion.
+/// Sulfur cube whose fuse runs out: the lead falls (item, null link); explosions are off here so that
+/// the dropped lead can be counted (the order against the blast is `sulfur_cube_detaches_its_lead_before_the_blast`).
 #[test]
 fn sulfur_cube_drops_its_lead_before_exploding() {
     let mut w = world("cube");
@@ -452,6 +453,29 @@ fn sulfur_cube_drops_its_lead_before_exploding() {
     assert_eq!(W::links(&evs), vec![(c, 0)], "null link not sent");
     w.p.s.mobs.list.put(i, m);
     assert_eq!(w.leads_dropped(), 1, "lead not dropped on the ground");
+}
+
+/// Same cube with explosions on: the null link reaches the client before the blast (the blast
+/// then also takes the dropped lead with it, so only the order of the packets is checked).
+#[test]
+fn sulfur_cube_detaches_its_lead_before_the_blast() {
+    let mut w = world("cube-blast");
+    crate::nbtio::set(&mut w.p.s.rules, "minecraft:tnt_explodes", rc_proto::nbt::Nbt::Byte(1));
+    let c = w.spawn(Kind::SulfurCube, [3.5, f64::from(Y), 0.5]);
+    let pu = w.p.s.uuid;
+    w.tie(c, Holder::Player, Anchor::Uuid(pu));
+    let _ = w.p.take_events();
+    let i = w.p.s.mob_index(c).unwrap();
+    let mut m = w.p.s.mobs.list.take(i).unwrap();
+    m.cube.explosion = Some((1, false, 1));
+    m.cube.fuse = 1;
+    assert!(w.p.s.cube_pre_tick(&mut m), "cube did not explode");
+    let evs = w.p.take_events();
+    w.p.s.mobs.list.put(i, m);
+    let link = evs.iter().position(|e| matches!(e, Event::Misc(rc_client::misc::Misc::Link { held, holder: 0 }) if *held == c));
+    let blast = evs.iter().position(|e| matches!(e, Event::Explode(_)));
+    let (Some(link), Some(blast)) = (link, blast) else { panic!("null link or explosion missing: {} events", evs.len()) };
+    assert!(link < blast, "the lead is detached after the explosion");
 }
 
 /// Lead home saved (`home_pos`, `home_radius`); reloaded with a missing holder, the animal
