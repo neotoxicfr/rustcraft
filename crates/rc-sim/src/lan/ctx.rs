@@ -35,6 +35,8 @@ pub struct PlayerCtx {
     pub center: Option<(i32, i32)>,
     pub sent: HashSet<(i32, i32)>,
     pub queue: Vec<(i32, i32)>,
+    /// Chunks its tickets hold beyond those it is sent.
+    pub(crate) zone_loading: crate::zone_loading::ZoneLoading,
     pub ack: Option<i32>,
     pub mining: Option<crate::play::Mining>,
     /// Displayed skin parts and main arm (`client_information`).
@@ -149,6 +151,7 @@ impl Server {
         swap(&mut self.center, &mut c.center);
         swap(&mut self.sent, &mut c.sent);
         swap(&mut self.queue, &mut c.queue);
+        swap(&mut self.zone_loading, &mut c.zone_loading);
         swap(&mut self.ack, &mut c.ack);
         swap(&mut self.mining, &mut c.mining);
         swap(&mut self.model, &mut c.model);
@@ -263,6 +266,7 @@ impl Server {
             center: None,
             sent: HashSet::new(),
             queue: Vec::new(),
+            zone_loading: Default::default(),
             ack: None,
             mining: None,
             model: (0x7f, 1),

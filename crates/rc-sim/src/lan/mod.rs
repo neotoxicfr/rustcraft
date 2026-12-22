@@ -1483,6 +1483,7 @@ impl Server {
         }
         self.update_tracking();
         self.send_chunks();
+        self.load_zone();
         // Speed check: new starting point and packet count of the next tick.
         let pos = self.pos;
         if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
@@ -1890,7 +1891,8 @@ impl Server {
 
     /// Sending of the pending chunks of the current guest `i`, like a network connection of the
     /// game: a batch (start, nearest chunks, end with their count) capped by the rate
-    /// the client acknowledges; a chunk being generated stays pending.
+    /// the client acknowledges, the nearest among those that are there; a chunk being generated
+    /// stays pending and holds back none of the others.
     pub(crate) fn lan_send_chunks(&mut self, i: usize) {
         let Some(n) = self.lan.as_mut().and_then(|l| l.guests.get_mut(i)).map(|g| g.chunks.batch()) else { return };
         if n == 0 || self.queue.is_empty() {
@@ -1899,12 +1901,16 @@ impl Server {
         let (cx, cz) = self.chunk_pos();
         let mut q = std::mem::take(&mut self.queue);
         q.sort_by_key(|&(x, z)| (x - cx) * (x - cx) + (z - cz) * (z - cz));
-        let rest = q.split_off(n.min(q.len()));
-        self.ensure_loaded(&q);
+        // A spectator may load nothing (`spectators_generate_chunks` false): like the host's, its
+        // client only gets the chunks already there.
+        let loads = self.loads_chunks();
+        if loads {
+            self.ensure_loaded(&q[..n.min(q.len())]);
+        }
         let mut chunks = Vec::new();
         let mut shown = Vec::new();
         for p in q {
-            if self.generator.as_ref().is_some_and(|g| g.pending.contains(&p)) {
+            if chunks.len() == n || !self.chunks.contains_key(&p) || self.waits_to_be_sent(p, loads) {
                 self.queue.push(p);
                 continue;
             }
@@ -1913,7 +1919,6 @@ impl Server {
             chunks.push(self.chunk_packet(c));
             shown.push(p);
         }
-        self.queue.extend(rest);
         if chunks.is_empty() {
             return;
         }

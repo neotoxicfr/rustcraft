@@ -178,6 +178,24 @@ Each modified block is recorded per section. During the "chunk source" phase of 
 2. per section: a single block ⇒ `block_update`; several ⇒ `section_blocks_update`; then, for
    each block that carries a block entity, `block_entity_data`.
 
+### 3.4 Loaded without being sent
+- What is loaded does not depend on what is sent. Around each player that holds tickets (not a
+  spectator under `spectators_generate_chunks` false, nor a dead player removed from the world), a
+  whole square is loaded by the **server's** view distance, whatever view the client asked for and
+  however slow its connection; the client only gets the disc of § 3.1. The corners of the square
+  must live like the rest: ranges in `server-mobs.md`, "Ranges (chunk tickets)".
+- The game loads up to view + 2 chunks (Chebyshev), the nearest first, four at a time. Here the
+  square stops at min(view, simulation) + 2: the chunks whose blocks tick, and the neighbours they
+  need. Nothing lives between the two squares.
+- Order here (`zone_loading.rs`): the chunks to show first, then the square, the nearest first,
+  sixteen a tick at most and none while the last ones asked for are being generated, so that a
+  chunk to show never waits behind more than those. For a guest, "to show" counts for the chunks of
+  its next batch only: its zone does not wait for its connection.
+- At 12 and 12: 637 chunks sent, 841 loaded.
+- A batch for a guest takes the nearest chunks **among those that are ready**: a near one still
+  being generated does not hold back the others. A guest who loads nothing is only sent the chunks
+  another player loaded.
+
 ---
 
 ## 4. The player in the tick

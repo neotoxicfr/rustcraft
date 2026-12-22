@@ -10157,6 +10157,9 @@ the fix closes the question. The model must be prepared again: two more views of
 | F3 at the first arrival | `f3-first-nether` against `first-nether-trip` | tick max | `RUSTCRAFT_OPT_F3_GENERATOR_NO_WAIT` |
 | saves | `save`, `long-flight-save`, `long-flight` | frame max after a save | see FL-M10: decides whether to spread them |
 | simulation distance | `@simulation-distance` (12 everywhere, plus `plains32-sim32`, `plains8-sim8`) | tick med., p99, max | the mission's own |
+| F3 at the first arrival | `f3-first-nether` against `first-nether-trip` | tick max | (being written) |
+| saves | `save`, `long-flight-save` | frame max after a save | none: decides whether to spread them |
+| simulation distance | `@simulation-distance` (12 everywhere, plus `plains32-sim32`, `plains8-sim8`) | tick med., p99, max | `RUSTCRAFT_OPT_LOADED_SQUARE` |
 
 What a long frame or tick was made of: one more run with `--env RUSTCRAFT_PERFLOG_STAGES=1` (columns
 `worst frame:`, `worst tick:`; the client keeps the stages of a frame in a world only, so `worst
@@ -17639,3 +17642,21 @@ To be measured on the quiet bench; nothing below has been timed yet.
   3. `save_snapshot_max_ms` above 25 ms (half a tick) in `long-flight`: spread the encoding over the
      ticks, 20 chunks each at most, as the game does between two full saves.
   4. Neither: closed, nothing to write.
+## ZS-2: the whole square of living chunks, loaded without being sent
+
+To be measured on the quiet bench; nothing below has been timed yet. This is a cost, not a gain: the
+corners of the square around each player were not loaded, so nothing lived there.
+
+- `RUSTCRAFT_OPT_LOADED_SQUARE` (`=0` restores the old path): 204 more chunks loaded at view and simulation
+  12 (841 instead of 637), read or generated once the view has arrived, sixteen a tick at most. Then
+  729 chunks tick their blocks instead of 533, 625 get random ticks instead of 533, and 625 tick
+  their entities instead of 585.
+- To run: `scenes.py run --exe <exe> --scenes @simulation-distance --matrix RUSTCRAFT_OPT_LOADED_SQUARE=0`, then
+  `flight` for the terrain shown in flight. With `RUSTCRAFT_PERFLOG`, a line after each tick report
+  gives the chunks loaded and living: a run whose line does not read 729, 625 and 625 at 12 and 12
+  measured something else.
+- Proposed limits: at most 0.5 ms more on the median tick, the last chunk shown and the slowest tick
+  unchanged beyond the noise. Over them, lower the lot (`LOT`, `zone_loading.rs`) before anything
+  else for the slowest tick; the median is the price of what now lives.
+- A guest in another world than the host makes the server list the square again at each tick (one
+  table lookup per chunk of it, nothing to load): only worth a memo per world if it shows.
