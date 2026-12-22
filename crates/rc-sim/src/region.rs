@@ -873,7 +873,12 @@ impl SharedRegion {
 /// Open region files kept by a dimension between loads (`RUSTCRAFT_OPT_REGION_HANDLE_CACHE`).
 /// At most as many as the game keeps open; dropped with the dimension or on closing the world.
 #[derive(Default)]
-pub(crate) struct SharedRegions(Mutex<HashMap<PathBuf, Arc<SharedRegion>>>);
+pub(crate) struct SharedRegions(
+    Mutex<HashMap<PathBuf, Arc<SharedRegion>>>,
+    /// Tests: names of the threads that opened or read the dimension's files.
+    #[cfg(test)]
+    Mutex<std::collections::BTreeSet<String>>,
+);
 
 /// The game keeps up to 256 region files open per folder kind.
 const MAX_OPEN_REGIONS: usize = 256;
@@ -906,6 +911,19 @@ impl SharedRegions {
     #[cfg(test)]
     pub(crate) fn open_count(&self) -> usize {
         self.files().len()
+    }
+
+    /// Tests: the calling thread opens or reads files of the dimension.
+    #[cfg(test)]
+    pub(crate) fn note_thread(&self) {
+        let name = std::thread::current().name().unwrap_or("unnamed").to_owned();
+        self.1.lock().unwrap_or_else(|e| e.into_inner()).insert(name);
+    }
+
+    /// Tests: the threads noted since the last call.
+    #[cfg(test)]
+    pub(crate) fn take_threads(&self) -> std::collections::BTreeSet<String> {
+        std::mem::take(&mut *self.1.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
