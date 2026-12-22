@@ -538,7 +538,8 @@ server does with them.
     each effect;
   - `remove_effects` (list of effects); `clear_all_effects` (milk);
   - `teleport_randomly` (`diameter` default 16): 16 attempts, `x, y, z ± diameter/2` (y clamped to
-    the logical height), valid random teleport (floor under the feet, not in
+    the logical height), `x, z` brought back inside the world border (a point drawn outside is
+    not refused), valid random teleport (floor under the feet, not in
     `consumable_does_not_teleport_to`), dismounts; sound and game event if it succeeds;
     cooldown of 20 ticks (player);
   - `play_sound`.

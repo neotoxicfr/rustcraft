@@ -6,6 +6,10 @@ use rc_client::{EntityEvent, Event};
 
 use crate::server::Server;
 
+#[cfg(test)]
+#[path = "chorus_tests.rs"]
+mod tests;
+
 impl Server {
     /// Vertical bounds of the attempts: from the world bottom to the dimension's logical height.
     fn chorus_bounds(&self) -> (f64, f64) {
@@ -83,8 +87,18 @@ impl Server {
         false
     }
 
+    /// Destination of a random teleport brought back inside the world border (1e-5 short of its
+    /// high sides), height unchanged: one drawn outside is not refused.
+    pub(crate) fn random_teleport_inside_border(&self, to: [f64; 3]) -> [f64; 3] {
+        let [west, east, north, south] = self.border_bounds();
+        let e = f64::from(1.0e-5f32);
+        let bring = |v: f64, lo: f64, hi: f64| if v < lo { lo } else { v.min(hi) };
+        [bring(to[0], west, east - e), to[1], bring(to[2], north, south - e)]
+    }
+
     /// The random teleportation of a mob for the player.
     fn random_teleport(&mut self, xx: f64, yy: f64, zz: f64) -> bool {
+        let [xx, yy, zz] = self.random_teleport_inside_border([xx, yy, zz]);
         let mut y = yy;
         let mut p = [xx.floor() as i32, yy.floor() as i32, zz.floor() as i32];
         let c = (p[0] >> 4, p[2] >> 4);

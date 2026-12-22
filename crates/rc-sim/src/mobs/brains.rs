@@ -1320,6 +1320,7 @@ impl Server {
     /// free box with no liquid, no forbidden block (tag `avoid`) under or in the
     /// box. True if the mob moved.
     pub(crate) fn mob_random_teleport(&mut self, m: &mut Mob, to: [f64; 3], avoid: &str) -> bool {
+        let to = self.random_teleport_inside_border(to);
         let mut y = to[1];
         let mut p = to.map(|v| v.floor() as i32);
         if !self.chunks.get(&(p[0] >> 4, p[2] >> 4)).is_some_and(Option::is_some) {
