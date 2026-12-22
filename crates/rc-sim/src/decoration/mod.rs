@@ -504,6 +504,7 @@ impl Server {
                     self.deco.live.push(Live::new(*id, kind, *p, slot, e));
                 }
             }
+            self.loaded_frame_sounds(*p);
         }
     }
 

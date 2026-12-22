@@ -226,6 +226,7 @@ impl Server {
         let n = n.unwrap_or(Nbt::Compound(Vec::new()));
         self.deco_announce(id, &n);
         self.deco_register(id, &n);
+        self.frame_read_sound(&n);
         self.drop_interpolation_start(id);
         Ok(E::Other(id))
     }

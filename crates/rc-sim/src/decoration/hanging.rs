@@ -92,14 +92,16 @@ impl Server {
         self.variant_size(name).unwrap_or((1, 1))
     }
 
-    /// Box colliding with a block or outside the border.
+    /// Box of a painting or frame colliding with a block or with the border, which counts only
+    /// close to it and from the inside: one hung well beyond the border stays up.
     pub(super) fn box_hits_level(&self, b: &Aabb) -> bool {
-        let k = self.border_bounds();
-        if b.min[0] < k[0] || b.max[0] > k[1] || b.min[2] < k[2] || b.max[2] > k[3] {
-            return true;
-        }
+        let world = self.world();
         let mut boxes = Vec::new();
-        rc_physics::collide::collect(&self.world(), b, &mut boxes);
+        rc_physics::collide::collect(&world, b, &mut boxes);
+        if let Some(border) = rc_physics::World::border(&world) {
+            let [x, _, z] = center(b);
+            border.collision([x, z], b, &mut boxes);
+        }
         boxes.iter().any(|s| s.intersects(b))
     }
 
@@ -258,6 +260,7 @@ impl Server {
         };
         // Stack settings: name, variant, entity data.
         self.apply_stack_config(&mut e, st);
+        self.frame_read_sound(&e);
         if k == DKind::Painting && let Some(v) = crate::items::component(st, "minecraft:painting/variant") {
             if let Some(v) = v.as_str() {
                 nbtio::set(&mut e, "variant", Nbt::String(v.to_owned()));
@@ -437,12 +440,16 @@ impl Server {
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         if e.get("Item").and_then(Stack::from_nbt).is_none() {
             let Some(held) = self.slots[slot].clone() else { return false };
+            // The map's number is enough, whatever item carries it.
+            let map = crate::items::component(&held, "minecraft:map_id").and_then(Nbt::as_i64);
+            if map.is_some_and(|map| self.map_get(map as i32).is_some_and(|m| m.too_many_markers())) {
+                return false;
+            }
             let one = Stack { count: 1, ..held };
             let nbt = one.to_nbt(None);
             self.deco_edit(id, |n| nbtio::set(n, "Item", nbt));
             self.deco_data(id, vec![(9, Meta::Item(self.net(Some(&one))))]);
-            let s = if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
-            self.deco_sound(&e, s, 6, 1.0, 1.0);
+            self.add_item_sound(k, &e);
             self.frame_signal_changed(k, &e);
             self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
             self.consume_held(slot);
@@ -457,6 +464,41 @@ impl Server {
         self.frame_signal_changed(k, &e);
         self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
         true
+    }
+
+    fn add_item_sound(&mut self, k: DKind, e: &Nbt) {
+        let glow = k == DKind::GlowFrame;
+        let s = if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
+        self.deco_sound(e, s, 6, 1.0, 1.0);
+    }
+
+    /// Sound of the item a frame's compound `e` holds, made again every time the game reads one: it
+    /// puts the item back into the frame. Nothing for an empty frame or another entity.
+    pub(crate) fn frame_read_sound(&mut self, e: &Nbt) {
+        if let Some(k) = kind_of(e).filter(|k| k.frame())
+            && e.get("Item").is_some_and(holds_stack)
+        {
+            self.add_item_sound(k, e);
+        }
+    }
+
+    /// The same for the frames read with chunk `p`, as far as a player of this world hears them;
+    /// silent while a world opens, the player joins once its surroundings are read.
+    pub(super) fn loaded_frame_sounds(&mut self, p: (i32, i32)) {
+        if self.prep.is_some() {
+            return;
+        }
+        let heard = |e: &Nbt| {
+            let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+            let near = |q: [f64; 3]| (0..3).map(|i| (q[i] - at[i]).powi(2)).sum::<f64>() < 16.0 * 16.0;
+            near(self.pos) || self.lan_others_here().any(|c| near(c.pos))
+        };
+        let garnished = |e: &Nbt| kind_of(e).is_some_and(DKind::frame) && e.get("Item").is_some_and(holds_stack);
+        let list = self.entities.get(&p).into_iter().flatten();
+        let frames: Vec<Nbt> = list.map(|(_, e)| e).filter(|e| garnished(e) && heard(e)).cloned().collect();
+        for e in &frames {
+            self.frame_read_sound(e);
+        }
     }
 
     /// Item or rotation of a frame changed: neighbouring comparators notified
