@@ -1223,7 +1223,12 @@ impl Server {
                 ticket: None,
                 missing_respawn: false,
             };
-            self.in_players_world(|sv| sv.teleport_player(transition));
+            self.in_players_world(|sv| {
+                // A spectator's camera comes back to them before they leave, as in
+                // `command_teleport`: kept, it would pull them back onto the watched entity.
+                sv.set_camera(None);
+                sv.teleport_player(transition);
+            });
             look_after(self);
             // Named when the reply is built, right after its own teleport for a single
             // target, as before (a player sent to another dimension included).
