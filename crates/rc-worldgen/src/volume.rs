@@ -25,12 +25,17 @@ impl Volume {
     pub fn stepped(sx: i32, sy: i32, sz: i32, x0: i32, y0: i32, z0: i32, stx: i32, sty: i32, stz: i32) -> Self {
         assert!(sx > 0 && sy > 0 && sz > 0, "positive size required");
         assert!(stx > 0 && sty > 0 && stz > 0, "positive step required");
+        // The buffer is sized and indexed in `usize`: a grid whose cell count does not fit is refused here.
+        assert!(
+            (sx as usize).checked_mul(sy as usize).and_then(|n| n.checked_mul(sz as usize)).is_some(),
+            "grid too large"
+        );
         Volume { sx, sy, sz, x0, y0, z0, stx, sty, stz }
     }
 
     #[inline]
     pub fn index(&self, ix: i32, iy: i32, iz: i32) -> usize {
-        (iy + (ix + iz * self.sx) * self.sy) as usize
+        iy as usize + (ix as usize + iz as usize * self.sx as usize) * self.sy as usize
     }
 
     #[inline]
@@ -61,7 +66,7 @@ impl Volume {
     }
 
     pub fn size(&self) -> usize {
-        (self.sx * self.sy * self.sz) as usize
+        self.sx as usize * self.sy as usize * self.sz as usize
     }
 
     /// Index of the block in the volume, if it is part of it (`RUSTCRAFT_OPT_VOL_POW2=0`: divisions
@@ -102,15 +107,57 @@ impl Volume {
         } else if rx >= 0
             && ry >= 0
             && rz >= 0
-            && rx < self.sx * self.stx
-            && ry < self.sy * self.sty
-            && rz < self.sz * self.stz
             && floor_mod(rx, self.stx) == 0
             && floor_mod(ry, self.sty) == 0
             && floor_mod(rz, self.stz) == 0
         {
-            return Some(self.index(floor_div(rx, self.stx), floor_div(ry, self.sty), floor_div(rz, self.stz)));
+            // The quotients against the sizes: `size × step` may not fit in an i32.
+            let (ix, iy, iz) = (floor_div(rx, self.stx), floor_div(ry, self.sty), floor_div(rz, self.stz));
+            if ix < self.sx && iy < self.sy && iz < self.sz {
+                return Some(self.index(ix, iy, iz));
+            }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Volume;
+
+    /// Two cells of step 2^30 in x: `size × step` is 2^31, past an i32. The origin and the second
+    /// cell are still found, through the divisions and through the shifts.
+    #[test]
+    fn extent_beyond_i32_is_still_indexed() {
+        let v = Volume::stepped(2, 1, 1, 0, 0, 0, 1 << 30, 1, 1);
+        for pow2 in [false, true] {
+            assert_eq!(v.index_of_block_with(pow2, 0, 0, 0), Some(0), "pow2 {pow2}");
+            assert_eq!(v.index_of_block_with(pow2, 1 << 30, 0, 0), Some(1), "pow2 {pow2}");
+            assert_eq!(v.index_of_block_with(pow2, 1 << 29, 0, 0), None, "pow2 {pow2}");
+            assert_eq!(v.index_of_block_with(pow2, i32::MAX, 0, 0), None, "pow2 {pow2}");
+        }
+        // Not a power of two: only the division path exists.
+        let v = Volume::stepped(3, 1, 1, 0, 0, 0, 715_827_883, 1, 1);
+        assert_eq!(v.index_of_block_with(false, 0, 0, 0), Some(0));
+        assert_eq!(v.index_of_block_with(false, 2 * 715_827_883, 0, 0), Some(2));
+        assert_eq!(v.index_of_block_with(false, 2 * 715_827_883 + 1, 0, 0), None);
+        assert_eq!(v.index_of_block_with(false, 715_827_883, 0, 0), Some(1));
+    }
+
+    /// 65 536 × 65 536 × 1 cells: 2^32, which only a 64-bit size holds.
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn size_and_index_are_computed_as_usize() {
+        let v = Volume::new(65_536, 65_536, 1, 0, 0, 0);
+        assert_eq!(v.size(), 1 << 32);
+        assert_eq!(v.index(65_535, 65_535, 0), (1 << 32) - 1);
+        let v = Volume::new(1, 65_536, 65_536, 0, 0, 0);
+        assert_eq!(v.index(0, 65_535, 65_535), (1 << 32) - 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "grid too large")]
+    fn a_grid_beyond_usize_is_refused() {
+        let _ = Volume::new(i32::MAX, i32::MAX, i32::MAX, 0, 0, 0);
     }
 }

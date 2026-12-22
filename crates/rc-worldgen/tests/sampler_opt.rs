@@ -516,7 +516,7 @@ fn nested_reads(g: &Generator, o: Opts, root: Sid, caches: &[Sid], (first, secon
 #[test]
 fn sublattice_reads_match_old_code() {
     let Some(pack) = common::data_pack() else { return };
-    rc_worldgen::sampler::count_evaluations(true);
+    let counting = rc_worldgen::sampler::counting_evaluations();
     rc_worldgen::sampler::take_eval_counts();
     let mut failures = Vec::new();
     for preset in ["overworld", "amplified", "nether", "end"] {
@@ -547,7 +547,7 @@ fn sublattice_reads_match_old_code() {
         }
     }
     let served = rc_worldgen::sampler::take_eval_counts().cache_volume_sublattice;
-    rc_worldgen::sampler::count_evaluations(false);
+    drop(counting);
     eprintln!("{served} cache reads served by a sub-lattice");
     assert!(served > 0, "no cache read went through a sub-lattice: the test proves nothing");
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.join("\n"));
@@ -632,7 +632,7 @@ fn back_to_a_point_after_its_volume(g: &Generator, ctx: &mut Ctx, roots: &[Sid],
 #[test]
 fn column_memo_reads_match_old_code() {
     let Some(pack) = common::data_pack() else { return };
-    rc_worldgen::sampler::count_evaluations(true);
+    let counting = rc_worldgen::sampler::counting_evaluations();
     let mut failures = Vec::new();
     let (mut old_computed, mut memo_computed) = (0, 0);
     for (preset, folder) in [("overworld", "overworld"), ("large_biomes", "overworld_large_biomes"), ("amplified", "overworld_amplified")] {
@@ -658,7 +658,7 @@ fn column_memo_reads_match_old_code() {
             }
         }
     }
-    rc_worldgen::sampler::count_evaluations(false);
+    drop(counting);
     eprintln!("cache points computed: old {old_computed}, memo {memo_computed}");
     assert!(memo_computed < old_computed, "no cache answered from its column: the test proves nothing");
     assert!(failures.is_empty(), "{} differences:\n{}", failures.len(), failures.join("\n"));
@@ -713,7 +713,7 @@ fn counted(f: impl FnOnce() + Send) -> EvalCounts {
 #[ignore = "benchmark"]
 fn point_evaluation_census() {
     let Some(pack) = common::data_pack() else { return };
-    rc_worldgen::sampler::count_evaluations(true);
+    let counting = rc_worldgen::sampler::counting_evaluations();
     let targets: Vec<(i32, i32)> = (0..8).flat_map(|x| (0..8).map(move |z| (x - 4, z - 4))).collect();
     let n = targets.len();
     let sources = [
@@ -758,7 +758,7 @@ fn point_evaluation_census() {
         eprintln!("{}", census_line("  caves", carvers - surface, n));
         eprintln!("{}", census_line("  16 base heights", heights, n));
     }
-    rc_worldgen::sampler::count_evaluations(false);
+    drop(counting);
 }
 
 /// Function built so that a stale cache cell shows (no 26.3 cache is read this way): a cache over

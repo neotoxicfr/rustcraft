@@ -9,7 +9,7 @@ use crate::volume::Volume;
 mod eval_counts;
 
 use eval_counts::count;
-pub use eval_counts::{EvalCounts, count_evaluations, take_eval_counts};
+pub use eval_counts::{CountingGuard, EvalCounts, count_evaluations, counting_evaluations, take_eval_counts};
 
 /// Index of a sampler in the generator's table.
 pub type Sid = u32;
