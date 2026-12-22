@@ -1,0 +1,18 @@
+{
+    DataVersion: 2558,
+    Inventory: [{id: "minecraft:grass_path", Count: 1b}],
+    EnderItems: [{id: "minecraft:grass_path", Count: 1b}],
+    RootVehicle: {
+        Entity: {
+            id: "minecraft:chest_minecart",
+            Items: [{id: "minecraft:grass_path", Count: 1b}],
+            Passengers: [{id: "minecraft:arrow", player: 0b}]
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    ShoulderEntityLeft: {id: "minecraft:arrow", player: 0b},
+    ShoulderEntityRight: {id: "minecraft:arrow", player: 0b},
+    ender_pearls: [{id: "minecraft:arrow", player: 0b}],
+    SelectedItem: {id: "minecraft:grass_path", Count: 1b},
+    recipeBook: {recipes: ["grass_path"], toBeDisplayed: ["minecraft:grass_path"]}
+}

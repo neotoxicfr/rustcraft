@@ -1,0 +1,19 @@
+{
+    DataVersion: 2558,
+    stats: {
+        "minecraft:mined": {
+            "minecraft:dirt_path": 3,
+            "minecraft:cave_vines": 2,
+            "minecraft:weathered_copper": 1,
+            "minecraft:cauldron": 4
+        },
+        "minecraft:used": {"minecraft:deepslate": 8, "minecraft:dirt_path": 6, "minecraft:cave_vines_head": 2},
+        "minecraft:crafted": {"minecraft:waxed_copper_block": 2},
+        "minecraft:broken": {"minecraft:dirt_path": 1},
+        "minecraft:dropped": {"minecraft:flowering_azalea_leaves": 1},
+        "minecraft:picked_up": {"minecraft:grass_path": 1, "minecraft:stone": "2"},
+        "minecraft:killed": {"minecraft:cow": 1},
+        "minecraft:killed_by": {"minecraft:goat": 1},
+        "minecraft:custom": {"minecraft:jump": 9, "minecraft:play_time": 1200}
+    }
+}

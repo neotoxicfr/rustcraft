@@ -1,0 +1,19 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Heightmaps: {
+            WORLD_SURFACE: "x",
+            OCEAN_FLOOR: [1L, 2L],
+            MOTION_BLOCKING: [L; -1, -9223372036854775808],
+            WORLD_SURFACE_WG: [I; -1],
+            OCEAN_FLOOR_WG: [B; 5]
+        },
+        LiquidsToBeTicked: "x",
+        PostProcessing: [I; 1, 2],
+        ToBeTicked: {},
+        CarvingMasks: 5,
+        UpgradeData: {Indices: [I; 1]},
+        Status: "empty"
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

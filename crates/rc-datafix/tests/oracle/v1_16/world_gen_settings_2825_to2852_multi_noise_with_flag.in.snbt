@@ -1,0 +1,22 @@
+{
+    seed: 5L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    has_increased_height_already: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                seed: 5L,
+                settings: "minecraft:overworld",
+                biome_source: {
+                    type: "minecraft:multi_noise",
+                    seed: 5L,
+                    large_biomes: 1b,
+                    biomes: [{biome: "minecraft:mountains", parameters: {offset: 0.0f}}]
+                }
+            }
+        }
+    }
+}

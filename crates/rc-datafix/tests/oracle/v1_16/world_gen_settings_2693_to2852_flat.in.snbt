@@ -1,0 +1,24 @@
+{
+    seed: 5L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:flat",
+                settings: {
+                    biome: "minecraft:snowy_tundra",
+                    features: 0b,
+                    lakes: 0b,
+                    layers: [
+                        {height: 1, block: "minecraft:bedrock"},
+                        {height: 2, block: "minecraft:dirt"},
+                        {height: 1, block: "grass_path"}
+                    ],
+                    structures: {structures: {}}
+                }
+            }
+        }
+    }
+}
