@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 
 use super::CKind;
 use crate::commands::ents::E;
+use crate::mobs::jrand::JRand;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -758,6 +759,11 @@ fn block_effects() {
     let fp = [f64::from(f[0]) + 0.5, f64::from(f[1]) + 0.1, f64::from(f[2]) + 0.5];
     cmd(&mut s, &format!("summon minecraft:tnt_minecart {} {} {} {{NoGravity:1b}}", fp[0], fp[1], fp[2]));
     let E::Other(tnt) = last_of(&s, "minecraft:tnt_minecart") else { panic!() };
+    // Fuse of a minecart primed by damage: two draws of its own random, long enough to be seen.
+    let mut rng = JRand::new(7);
+    s.cart_mut(tnt).expect("minecart").rng = rng;
+    let fuse = rng.next_int_bound(20) + rng.next_int_bound(20);
+    assert!(fuse > 2, "the seed gives a fuse of {fuse}");
     step(&mut s, 1);
     // Tick 1: movement of 0.2 then drag 0.95; tick 2: 0.19 × 0.25, zero speed.
     let c = s.cart_ref(web).expect("minecart");
@@ -768,8 +774,8 @@ fn block_effects() {
     assert!((c.pos[0] - want).abs() < 1.0e-9, "stuck: x {} expected {want}", c.pos[0]);
     assert_eq!(c.vel, [0.0; 3], "speed reset to zero");
     assert_eq!(s.cart_ref(plain).map(|c| c.fire), Some(0), "out of fire: back to 0 (only the player has −20)");
-    let lit = s.cart_ref(tnt).is_none_or(|c| c.fuse >= 0);
-    assert!(lit, "fire primes the TNT minecart");
+    // One less in each of the two ticks, the one that primes it included.
+    assert_eq!(s.cart_ref(tnt).map(|c| c.fuse), Some(fuse - 2), "the fire primes the TNT minecart");
 }
 
 /// Minecart removed under the player: raised to the minecart's height (free spot), not left
@@ -937,7 +943,13 @@ fn minecart_bench() {
     use std::time::Instant;
     let Some(mut s) = open("cart-bench") else { return };
     let o = origin(&s);
+    // The track is longer than the 3 × 3 chunks `open` loads: a `fill` in a missing chunk fails.
+    let row: Vec<(i32, i32)> = ((o[0] - 2) >> 4..=(o[0] + 72) >> 4)
+        .flat_map(|x| ((o[2] - 2) >> 4..=(o[2] + 2) >> 4).map(move |z| (x, z)))
+        .collect();
+    s.load_now(&row);
     track(&mut s, o, 70);
+    assert!((0..70).all(|i| s.rail_shape_at([o[0] + i, o[1], o[2]]).is_some()), "the track is laid");
     for i in 0..64 {
         let x = f64::from(o[0] + i) + 0.5;
         cmd(&mut s, &format!("summon minecraft:chest_minecart {} {} {} {{Motion:[0.3d,0d,0d]}}", x, o[1], f64::from(o[2]) + 0.5));
