@@ -278,11 +278,11 @@ fn a_slime_touching_the_guest_hurts_it() {
 }
 
 /// A wolf tamed by the guest counts the guest's team as its own while the host is installed: it
-/// is allied to a zombie of the guest's team, not to one of no team, and not to anyone once its
-/// owner stands in another world (the game finds an owner among the players of the wolf's world
-/// only). Fails on the code before (only the installed player was recognised as the owner: the
+/// is allied to a zombie of the guest's team, not to one of no team, and stays so once its owner
+/// stands in another world (the game looks for an owner in the wolf's world, then in every other
+/// one). Fails on the code before (only the installed player was recognised as the owner: the
 /// wolf was allied to nobody, so its targeting took the zombie); sabotage verified (failure):
-/// the owner searched among the players of every world.
+/// the owner searched among the players of the wolf's world only.
 #[test]
 fn a_wolf_of_a_guest_is_allied_to_the_guests_team() {
     use crate::mobs::allies::Party;
@@ -303,5 +303,6 @@ fn a_wolf_of_a_guest_is_allied_to_the_guests_team() {
     assert!(allied(&t, mate), "the wolf of a guest is not allied to the guest's team");
     assert!(!allied(&t, stranger), "allied to a mob of no team");
     guest_mut(&mut t).client_world = "minecraft:the_nether".to_owned();
-    assert!(!allied(&t, mate), "allied through an owner who stands in another world");
+    assert!(allied(&t, mate), "the owner is forgotten once in another world");
+    assert!(!allied(&t, stranger), "allied to a mob of no team, its owner in another world");
 }
