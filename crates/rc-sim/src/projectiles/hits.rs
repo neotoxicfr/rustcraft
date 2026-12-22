@@ -56,6 +56,14 @@ fn is_water(s: &Stack) -> bool {
     crate::potions::potion_of(s).as_deref() == Some("minecraft:water")
 }
 
+impl super::Proj {
+    /// Its slot 0, for the kinds that have one ([`Server::proj_item`]).
+    pub(crate) fn slot_item(&self) -> Option<&Stack> {
+        let held = self.kind.arrow_like() || matches!(self.kind, PKind::SmallFireball | PKind::LargeFireball);
+        held.then_some(&self.item)
+    }
+}
+
 /// Push of an arrow's punch: horizontal velocity normalized like the game
 /// (zero vector below 1e-5 in single precision), scaled by `scale`, 0.1 upward;
 /// `None` if nothing is pushed.
@@ -80,8 +88,7 @@ impl Server {
     /// The stack in slot 0 of projectile `id`, for the kinds that have one: what an arrow or a
     /// trident is picked up as, what a small or large fireball looks like.
     pub(crate) fn proj_item(&self, id: i32) -> Option<&Stack> {
-        let p = self.proj.list.iter().find(|p| p.id == id && !p.removed)?;
-        (p.kind.arrow_like() || matches!(p.kind, PKind::SmallFireball | PKind::LargeFireball)).then_some(&p.item)
+        self.proj.list.iter().find(|p| p.id == id && !p.removed)?.slot_item()
     }
 
     /// Writes that slot: nothing puts the default item of the kind back, a fireball takes one item

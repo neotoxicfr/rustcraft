@@ -201,7 +201,7 @@ impl crate::loot::LootWorld for LootView<'_> {
         let e = match self.ctx.target_of(target)? {
             Who::E(e) => e,
             Who::Mob(m) => E::Mob(m.id),
-            Who::Proj(_) => return Some(Vec::new()),
+            who @ Who::Proj(_) => return Some(self.sv.w_slots(who, range)),
         };
         Some(self.sv.entity_slot_range(e, range).into_iter().map(|s| self.sv.slot_get_of(Some(e), s)).collect())
     }
@@ -1247,6 +1247,11 @@ impl Server {
 
     /// Slots of a named range (`container.*`, `hotbar.*`, `armor.*`, `weapon.*`…).
     fn w_slots(&self, w: Who<'_>, range: &str) -> Vec<Option<Stack>> {
+        // Read on the projectile itself: it is out of the list while it is resolved.
+        if let Who::Proj(p) = w {
+            let slot_0 = crate::commands::cmds_data::slot_ids(range).into_iter().filter(|&id| id == 0);
+            return slot_0.filter_map(|_| p.slot_item().cloned().map(Some)).collect();
+        }
         let (base, idx) = match range.split_once('.') {
             Some((b, i)) => (b, i),
             None => (range, "*"),
