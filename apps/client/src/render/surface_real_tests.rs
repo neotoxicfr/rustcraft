@@ -93,20 +93,23 @@ impl RealSurface {
         self.presented += 1;
     }
 
-    /// Frames until `count` of them are presented: a frame the surface gives no image to (a
-    /// timeout, which the driver may return at any time) is tried again, as the client's next
-    /// frame would; only a surface that presents nothing for two minutes fails.
+    /// Frames until `count` of them are presented and, with `acquire_next`, the last presentation
+    /// left the next image out. The driver may answer any acquisition with a timeout (a busy
+    /// graphics card is enough): the frame it gives no image to is tried again, and a last
+    /// presentation it leaves without the next image is followed by one more frame, as in the
+    /// client. The image is never acquired here in place of the presentation, which would hide a
+    /// presentation that no longer acquires ahead. Only two minutes without getting there fail.
     fn frames(&mut self, count: u32, acquire_next: bool, when: &str) {
         let (before, started) = (self.presented, std::time::Instant::now());
-        while self.presented - before < count {
+        while self.presented - before < count || (acquire_next && !self.holds_an_image()) {
             assert!(
                 started.elapsed() < Duration::from_secs(120),
-                "frames presented {when}: {} of {count} in two minutes",
-                self.presented - before
+                "two minutes {when}: {} frames presented for {count}, next image out: {}",
+                self.presented - before,
+                self.holds_an_image()
             );
             self.frame(acquire_next);
         }
-        assert_eq!(self.presented - before, count, "frames presented {when}");
     }
 
     /// An image of the surface is out, held for the next frame.
@@ -201,8 +204,9 @@ fn a_real_surface_is_reconfigured_and_handed_over_with_an_image_acquired_ahead()
             let Some(gpu) = rc_testdata::need(gpu, &format!("hardware {name} adapter")) else { break };
             let surface = RealSurface::of_a_new_renderer(gpu, window);
             let presented = session(surface, &mut event_loop, &mut windows, acquire_next);
-            assert_eq!(presented, 11, "{name}, next image acquired ahead: {acquire_next}");
-            eprintln!("{name}: 11 frames presented, next image acquired ahead: {acquire_next}");
+            // More than 11 only when a timeout left a last presentation without the next image.
+            assert!(presented >= 11, "{name}, next image acquired ahead: {acquire_next}, {presented} presented");
+            eprintln!("{name}: {presented} frames presented, next image acquired ahead: {acquire_next}");
         }
     }
 }
