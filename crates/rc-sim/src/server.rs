@@ -496,19 +496,26 @@ impl Server {
         // The player's dimension is known from here: its generation thread builds its generator
         // while the registries, tables and survival data load.
         let pdata = PlayerData::read(&world, uuid);
+        let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
+        let mut wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
+        wgs.packs = jar.generation.clone();
         let dim_name = pdata
             .dimension
             .clone()
-            .filter(|d| DIMENSIONS.contains(&d.as_str()))
+            .filter(|d| wgs.dimension_names().contains(d))
             .unwrap_or_else(|| level.spawn_dimension.clone());
         // Its height, decided once for the world and its generator (data packs included).
-        let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
-        let wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
         let height = wgs.height(&data, &dimension_pack, &dim_name);
-        let early_generator = crate::generation::command_generators::early_generator_start()
-            .then(|| crate::generation::start_before_registries(&data, &world, &dim_name, height));
+        // A pack's own dimension types are only read with the registries: the thread starts then.
+        let types_of_the_game = !jar.origins.keys().any(|k| k.contains("/dimension_type/"));
+        let early_generator = (types_of_the_game && crate::generation::command_generators::early_generator_start())
+            .then(|| crate::generation::start_before_registries(&data, &world, &wgs, &dim_name, height));
         let mut regs = crate::registries::load_jar(&jar, &data);
         regs.known_packs = crate::packs::known_pack_ids(&builtin_packs, &packs.enabled);
+        let data = match crate::pack_types::in_force(data, &mut regs) {
+            Ok(data) => data,
+            Err(e) => return fail(peer, e),
+        };
         let block_tags = block_tag_map(&regs.tags);
         let tag_bits = crate::tag_bits::TagBits::new(&block_tags, &data);
         let mut phys = rc_physics::Tables::new(&data);
@@ -543,7 +550,7 @@ impl Server {
         step("player, survival and language");
         let generator = match early_generator {
             Some(started) => started,
-            None => crate::generation::start_for(&data, &world, &dim_name, height, &regs),
+            None => crate::generation::start_for(&data, &world, &wgs, &dim_name, height, &regs),
         };
         step("generator started");
         let mut cmd = Box::new(crate::commands::Cmds::new(
@@ -556,6 +563,7 @@ impl Server {
             level.allow_commands,
         )); // S5
         cmd.builtin_packs = builtin_packs;
+        cmd.data.dimensions = wgs.dimension_names();
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
@@ -721,7 +729,7 @@ impl Server {
         self.peer.send(e)
     }
 
-    fn dimension_type_index(&self) -> i32 {
+    pub(crate) fn dimension_type_index(&self) -> i32 {
         let t = self.dimension_type_of(&self.dim.name); // S6
         self.regs.entries("minecraft:dimension_type").iter().position(|n| *n == t).unwrap_or(0) as i32
     }
@@ -801,6 +809,7 @@ impl Server {
             login: Box::new(login),
             height,
             biomes: self.states.biome_names.clone(),
+            types: self.regs.types.clone(),
             dimension: self.dim.name.clone(),
             flat,
         });

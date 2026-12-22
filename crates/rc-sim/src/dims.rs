@@ -116,6 +116,9 @@ pub(crate) struct GenSettings {
     root: Option<Nbt>,
     /// Hashed seed of the biome zoom (the one the client receives), computed once.
     pub zoom_seed: i64,
+    /// Generation files of the world's data packs, as read at the opening (`/reload` changes the
+    /// structure templates and the block tags alone).
+    pub packs: std::sync::Arc<rc_worldgen::PackOverlay>,
 }
 
 impl GenSettings {
@@ -123,6 +126,7 @@ impl GenSettings {
         let mut g = GenSettings {
             root: nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok(),
             zoom_seed: 0,
+            packs: Default::default(),
         };
         g.zoom_seed = crate::server::sha256_seed(g.seed());
         g
@@ -150,6 +154,12 @@ impl GenSettings {
             }
         }
         self
+    }
+
+    /// Generator of dimension `name` and the seed (`None`: none the settings describe).
+    pub fn spec(&self, name: &str) -> Option<(rc_worldgen::chunkgen::GenSpec, i64)> {
+        let spec = crate::generation::spec_from_nbt(self.dimension(name)?.get("generator")?)?;
+        Some((spec, self.data()?.get("seed")?.as_i64()?))
     }
 
     /// `data` compound.
@@ -608,6 +618,13 @@ impl Server {
         self.wgs.dimension_type(name).to_owned()
     }
 
+    /// Default clock of dimension `name`: its type's (`None`: a type without one).
+    pub(crate) fn default_clock_of(&self, name: &str) -> Option<&str> {
+        let kind = self.wgs.dimension_type(name);
+        let clock = self.data.dimension_types.iter().find(|t| t.name == kind)?.default_clock.as_str();
+        Some(clock).filter(|c| !c.is_empty())
+    }
+
     /// Dimension type file (jar pack).
     pub(crate) fn dim_type_json(&self, name: &str) -> Option<std::sync::Arc<serde_json::Value>> {
         self.life.pack.get("dimension_type", self.wgs.dimension_type(name))
@@ -650,7 +667,7 @@ impl Server {
             forced,
             forced_dirty: false,
             sleep: (0, 0),
-            generator: crate::generation::start_for(&self.data, &self.world, name, height, &self.regs),
+            generator: crate::generation::start_for(&self.data, &self.world, &self.wgs, name, height, &self.regs),
             chunks: HashMap::new(),
             entities: HashMap::new(),
             kept_index: Default::default(),
@@ -1416,8 +1433,9 @@ impl Server {
         }
         let flat = self.spawn_info_flat();
         let height = self.current_height();
-        let dimension = self.dimension_type_of(&self.dim.name);
-        let _ = self.send(Event::Respawn { height, dimension, flat, keep, last_death: self.life.vit.last_death.clone() });
+        let (dimension_type, dimension) = (self.dimension_type_index(), self.dim.name.clone());
+        let last_death = self.life.vit.last_death.clone();
+        let _ = self.send(Event::Respawn { height, dimension_type, dimension, flat, keep, last_death });
         let _ = self.send(Event::Difficulty { id: self.level.difficulty_id(), locked: self.level.difficulty_locked });
         let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: crate::lan::op_event(self.cmd.op) }));
         if from == OVERWORLD && t.dim == NETHER {

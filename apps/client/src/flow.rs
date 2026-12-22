@@ -633,7 +633,6 @@ impl App {
                 // "player loaded" to the server; the position remains to be received.
                 let died = self.hud.dead() || self.death.is_some();
                 let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, dimension);
-                self.dimension = dimension.clone();
                 self.front.respawn_loading(reason);
                 self.cooldowns.clear();
                 self.menus.close_all();

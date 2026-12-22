@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rc_worldgen::chunkgen::{DimGen, WorldData};
+use rc_worldgen::chunkgen::DimGen;
 use rc_worldgen::decor_rng::DecoRng;
 use rc_worldgen::structure::Placement;
 
@@ -202,10 +202,8 @@ impl Server {
         {
             return Some(g.clone());
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
-        let jar = crate::registries::client_jar(&self.data)?;
-        let reports = crate::generation::reports_dir(&self.data);
-        let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
+        let wd = crate::generation::world_data(&self.data, &self.wgs.packs).ok()?;
         let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, self.dim.height.bottom_and_blocks(), seed).ok()?;
         if crate::generation::structures_enabled(&self.world) {
             dg.enable_structures(&wd).ok()?;

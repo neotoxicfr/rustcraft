@@ -399,6 +399,30 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Options of a particle written in JSON (ambient particles of a biome): colours and sizes.
+    pub fn from_json(p: &Value) -> Options {
+        let color = |key: &str| -> Option<u32> {
+            match &p[key] {
+                Value::Array(a) => {
+                    let byte = |i: usize| a.get(i).and_then(Value::as_f64).map(|c| (c * 255.0).floor() as u32 & 255);
+                    let alpha = byte(3).unwrap_or(255);
+                    Some(alpha << 24 | byte(0)? << 16 | byte(1)? << 8 | byte(2)?)
+                }
+                v => v.as_i64().map(|c| c as u32),
+            }
+        };
+        let number = |key: &str| p[key].as_f64().map(|v| v as f32);
+        let base = Options::default();
+        Options {
+            rgb: color("color").or_else(|| color("from_color")).map_or(base.rgb, rgb_of),
+            rgb2: color("to_color").map_or(base.rgb2, rgb_of),
+            argb: color("color").unwrap_or(base.argb),
+            scale: number("scale").unwrap_or(base.scale),
+            power: number("power").unwrap_or(base.power),
+            ..base
+        }
+    }
+
     /// Options of a protocol particle (`level_particles` packet, entity metadata).
     pub fn from_net(p: &rc_proto_v777::entity::Particle, force: bool) -> Options {
         let c = p.color;

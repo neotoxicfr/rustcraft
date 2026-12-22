@@ -10,6 +10,15 @@ pub struct Filter {
     patterns: Vec<(Option<fancy_regex::Regex>, Option<fancy_regex::Regex>)>,
 }
 
+/// Same patterns, in the same order.
+impl PartialEq for Filter {
+    fn eq(&self, other: &Filter) -> bool {
+        let text = |r: &Option<fancy_regex::Regex>| r.as_ref().map(|r| r.as_str().to_owned());
+        let texts = |f: &Filter| f.patterns.iter().map(|(a, b)| (text(a), text(b))).collect::<Vec<_>>();
+        texts(self) == texts(other)
+    }
+}
+
 impl Filter {
     /// The game tests the namespace and the path separately: the filter applies to a
     /// namespace if ONE pattern accepts it, and hides a path there if ONE pattern (perhaps another) accepts it.

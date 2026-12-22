@@ -62,6 +62,17 @@ fn classify(entry: &str) -> Option<String> {
     Some(format!("{kind}/{ns}:{name}"))
 }
 
+/// Entry of the jar behind a key of [`classify`] (`None`: a report, which is no file of a pack).
+fn entry_of(key: &str) -> Option<String> {
+    let (kind, name) = key.split_once(':')?;
+    let (kind, ns) = kind.rsplit_once('/')?;
+    match kind {
+        "biome_parameters" => None,
+        "tags/block" => Some(format!("data/{ns}/tags/block/{name}.json")),
+        _ => Some(format!("data/{ns}/worldgen/{kind}/{name}.json")),
+    }
+}
+
 impl DataPack {
     /// Reads the generation JSON of the client (or server) jar: from the process's shared index
     /// (default), or by re-reading the jar (`RUSTCRAFT_OPT_JARINDEX=0`).
@@ -169,6 +180,21 @@ impl DataPack {
     pub fn insert(&mut self, key: &str, text: String) {
         self.files.insert(key.to_owned(), PackFile::new(Arc::from(text)));
         self.generator_defs = Default::default();
+    }
+
+    /// These data under a world's data packs: the game's files their filters hide are left out,
+    /// their own files put in place.
+    pub fn apply(&mut self, packs: &crate::PackOverlay) -> Result<(), Error> {
+        if !packs.filters.is_empty() {
+            self.files.retain(|key, _| entry_of(key).is_none_or(|entry| !packs.hides(&entry)));
+        }
+        for (entry, bytes) in &packs.files {
+            let Some(key) = classify(entry) else { continue };
+            let text = std::str::from_utf8(bytes).map_err(|e| Error::Format(format!("{entry}: {e}")))?;
+            self.files.insert(key, PackFile::new(Arc::from(text)));
+        }
+        self.generator_defs = Default::default();
+        Ok(())
     }
 
     /// Named density functions and noise parameters of the pack, parsed once and then shared by

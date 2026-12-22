@@ -1007,6 +1007,7 @@ fn dec_misc(b: &[u8]) -> Result<Misc> {
             default_clock: r.str()?,
             ambient_light: r.f32()?,
             audio: dec_audio(&mut r)?,
+            ambient_particles: None,
         });
     }
     let n = r.len()?;
@@ -1041,6 +1042,7 @@ fn dec_misc(b: &[u8]) -> Result<Misc> {
             has_precipitation: false,
             frozen: false,
             audio: Default::default(),
+            ambient_particles: None,
         });
         let b = biomes.last_mut().expect("added above");
         let flags = r.u8()?;

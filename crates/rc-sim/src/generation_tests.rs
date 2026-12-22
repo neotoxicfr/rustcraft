@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use rc_data::VersionData;
 
-use super::{Out, Setup, Worker};
+use super::{Out, Worker};
 
 const DIM: &str = "minecraft:overworld";
 
@@ -139,17 +139,10 @@ pub(super) fn worker_in(
     let wgs = ["data", "minecraft", "world_gen_settings.dat"].iter().collect::<PathBuf>();
     std::fs::create_dir_all(dir.join("data").join("minecraft")).unwrap();
     std::fs::copy(template.join(&wgs), dir.join(&wgs)).unwrap();
-    let (spec, seed) = super::read_spec(dir, DIM).expect("settings");
     let (tx, rx) = crossbeam_channel::unbounded();
-    let setup = Setup {
-        data: data.clone(),
-        world: dir.to_owned(),
-        dimension: DIM.into(),
-        height: crate::dimension_height(data, DIM),
-        biome_registry: biomes.to_vec(),
-        spec,
-        seed,
-    };
+    let height = crate::dimension_height(data, DIM);
+    let wgs = crate::dims::GenSettings::read(dir);
+    let setup = super::setup_for(data, dir, &wgs, DIM, height, biomes.to_vec()).expect("settings");
     (Worker::new(setup, tx).expect("generator"), rx)
 }
 
@@ -610,18 +603,10 @@ fn mushroom_walk(
     checked: bool,
     batches: &[Vec<(i32, i32)>],
 ) -> MushroomWalk {
-    let (spec, seed) = super::read_spec(world, dim).expect("settings");
     let (tx, rx) = crossbeam_channel::unbounded();
     let height = crate::dimension_height(data, dim);
-    let setup = Setup {
-        data: data.clone(),
-        world: world.to_owned(),
-        dimension: dim.into(),
-        height,
-        biome_registry: biomes.clone(),
-        spec,
-        seed,
-    };
+    let wgs = crate::dims::GenSettings::read(world);
+    let setup = super::setup_for(data, world, &wgs, dim, height, biomes.clone()).expect("settings");
     let mut w = Worker::new(setup, tx).expect("generator");
     w.mushroom_light_decision = path != MushroomPath::AllLit;
     w.mushroom_light_nearby_search = path == MushroomPath::BlocksThenNearby;

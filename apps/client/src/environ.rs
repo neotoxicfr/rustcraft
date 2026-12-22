@@ -447,13 +447,21 @@ impl EnvState {
         self.plains
     }
 
-    /// Entering a world (login or respawn).
-    pub fn join(&mut self, d: &rc_data::VersionData, dimension: &str, biomes: &[String], flat: bool) {
-        self.env = Env::new(d, dimension, biomes);
+    /// Entering the world `world` (login or respawn), of dimension type `dimension_type` in `types`.
+    pub fn join(
+        &mut self,
+        d: &rc_data::VersionData,
+        types: &rc_data::WorldTypes,
+        dimension_type: i32,
+        world: &str,
+        biomes: &[String],
+        flat: bool,
+    ) {
+        let dt = usize::try_from(dimension_type).ok().and_then(|i| types.dimension_types.get(i));
+        self.env = Env::new(types, dt.map_or("", |t| &t.name), world, biomes);
         self.probe.reset();
         self.rain_fog = 0.0;
         self.flat = flat;
-        let dt = d.dimension_types.iter().find(|t| t.name == dimension);
         self.skybox = dt.map_or(1, |t| t.skybox);
         self.default_clock = dt.map_or(String::new(), |t| t.default_clock.clone());
         self.flash = EndFlash::default();
@@ -463,6 +471,22 @@ impl EnvState {
         self.plains = biomes.iter().position(|b| b == "minecraft:plains").unwrap_or(0) as u32;
         self.powder_snow = d.blocks.iter().position(|b| b.name == "minecraft:powder_snow").map(|i| i as u16);
         self.cache = ViewCache { on: self.cache.on, ..ViewCache::default() };
+    }
+
+    /// Whether water evaporates at `pos` (`gameplay/water_evaporates`).
+    pub fn water_evaporates_at(&mut self, w: &WorldView<'_>, pos: [f64; 3]) -> bool {
+        let biome = self.biome_at(w, pos);
+        self.env.eval_in_biome(Attr::WaterEvaporates, biome)[0] > 0.5
+    }
+
+    /// Whether water evaporates in the dimension, biomes aside.
+    pub fn water_evaporates(&mut self) -> bool {
+        self.env.eval_global(Attr::WaterEvaporates)[0] > 0.5
+    }
+
+    /// Whether lava flows and pushes fast in this dimension (`gameplay/fast_lava`).
+    pub fn fast_lava(&mut self) -> bool {
+        self.env.eval_global(Attr::FastLava)[0] > 0.5
     }
 
     /// Tick of the client world: clocks, underwater vision, biome probe.

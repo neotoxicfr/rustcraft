@@ -17022,7 +17022,7 @@ it may not know (`lan/conn.rs`). Micro-bench `registries::tag_bench::synced_regi
   comes back): `TRACKED_CROWD_STREAM` and `CROWD_ON_COURSE` (snowflake draws on the course's
   powder snow), `SERVER_TRACE_FINGERPRINT` (chest recount signals).
 - Differences from the game left (A3): portal tickets not saved with the world; data pack
-  dimensions not written back to `world_gen_settings.dat` and generated only with FORMATS-09; a
+  dimensions not written back to `world_gen_settings.dat`; a
   LAN guest's container reach taken as its game mode's base (4.5, 5 in creative) for the golem
   search box; the spin attack's touch search (box before and after the move, every living
   entity) left to the living-entity slice.

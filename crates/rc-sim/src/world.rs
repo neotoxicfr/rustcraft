@@ -82,7 +82,7 @@ pub(crate) struct DimKind {
     pub sky: bool,
     /// Ceiling (first type of that name; absent: false).
     pub ceiling: bool,
-    /// Sky without "nether" lighting (first type of that name; absent: true): weather exists.
+    /// Sky without a ceiling (first type of that name; absent: true): weather exists.
     pub weather: bool,
     /// Ambient light (first type of that name; absent: 0): how far the mobs' brightness curve
     /// is raised towards full light.
@@ -95,7 +95,7 @@ impl DimKind {
         DimKind {
             sky: t.is_none_or(|t| t.has_skylight),
             ceiling: t.is_some_and(|t| t.has_ceiling),
-            weather: t.is_none_or(|t| t.has_skylight && !t.nether_light),
+            weather: t.is_none_or(|t| t.has_skylight && !t.has_ceiling),
             ambient_light: t.map_or(0.0, |t| t.ambient_light),
         }
     }

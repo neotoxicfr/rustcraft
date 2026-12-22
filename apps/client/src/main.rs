@@ -417,6 +417,8 @@ struct App {
     env: environ::EnvState,
     /// Biomes of the current world, in network order.
     biome_names: Vec<String>,
+    /// Dimension types, biomes and timelines of the server, its data packs included.
+    world_types: Arc<rc_data::WorldTypes>,
     world: World,
     renderer: Option<Renderer>,
     /// GPU being opened in the background until the window exists (`gpu_backend::EarlyGpuOpen`).

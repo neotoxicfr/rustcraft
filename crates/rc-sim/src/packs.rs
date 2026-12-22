@@ -6,7 +6,7 @@
 //! a tag is added to it (except `replace`). Everything that reads the jar afterwards (registries and
 //! tags, recipes and loot, functions, advancements) therefore sees the stack.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -397,9 +397,17 @@ pub fn write_config(data: &mut Nbt, sel: &Selection) {
 
 /// Full opening of a world: built-in packs, selection, stack placed on `jar`.
 pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>) -> (Vec<Pack>, Selection) {
+    open_configured(jar, world, config_of(data))
+}
+
+/// [`open`] with the packs enabled, disabled and the feature flags given instead of read.
+pub(crate) fn open_configured(
+    jar: &mut Jar,
+    world: &Path,
+    (enabled, disabled, flags): (Vec<String>, Vec<String>, Vec<String>),
+) -> (Vec<Pack>, Selection) {
     let builtin = builtin(jar);
     let avail = with_world(&builtin, world);
-    let (enabled, disabled, flags) = config_of(data);
     let sel = select(&avail, &enabled, &disabled, &flags);
     stack(jar, &avail, &sel);
     (builtin, sel)
@@ -439,6 +447,8 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
     // The pack of every file the base pack did not place (registry entries tell the clients
     // whether they may know it); a file placed again by the base pack is the base pack's.
     let mut origins: hashbrown::HashMap<String, StackedFrom> = hashbrown::HashMap::new();
+    let mut generation = rc_worldgen::PackOverlay::default();
+    let mut generation_files: BTreeSet<String> = BTreeSet::new();
     for id in &sel.enabled {
         let Some(p) = avail.iter().find(|p| p.id == *id) else { continue };
         let files: Vec<(String, Arc<[u8]>)> = match &p.loc {
@@ -460,9 +470,15 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
         if let Some(f) = p.filter.as_ref().and_then(rc_data::pack_filter::filter) {
             out.retain(|k, _| !f.hides_file(k));
             origins.retain(|k, _| out.contains_key(k));
+            if base.is_none() {
+                generation.filters.push(f);
+            }
         }
         let from = stacked_from(p);
         for (k, v) in files {
+            if from.is_some() && rc_worldgen::PackOverlay::concerns(&k) {
+                generation_files.insert(k.clone());
+            }
             match &from {
                 Some(from) if !is_tag(&k) => {
                     origins.insert(k.clone(), from.clone());
@@ -474,8 +490,12 @@ pub(crate) fn stack(jar: &mut Jar, avail: &[Pack], sel: &Selection) {
             put(&mut out, k, v);
         }
     }
+    generation.files = generation_files.into_iter().filter_map(|k| Some((k.clone(), out.get(&k)?.clone()))).collect();
+    out.retain(|k, _| !k.ends_with(".nbt"));
+    origins.retain(|k, _| !k.ends_with(".nbt"));
     jar.files = out;
     jar.origins = origins;
+    jar.generation = Arc::new(generation);
 }
 
 /// The pack behind the files `p` places, unless it is the game's base pack.
@@ -524,13 +544,20 @@ fn layered(p: &Pack, files: impl Iterator<Item = (String, Arc<[u8]>)>) -> Vec<(S
     merged.into_iter().filter(|(k, _)| keep(k)).collect()
 }
 
-/// File kept in the stack: `data/<namespace>/<path>.json|.mcfunction`, valid id.
+/// File of a pack worth reading: JSON, functions and structure templates.
+fn read_in_packs(name: &str) -> bool {
+    name.ends_with(".json") || name.ends_with(".mcfunction") || (name.ends_with(".nbt") && name.contains("/structure/"))
+}
+
+/// File kept in the stack: `data/<namespace>/<path>.json|.mcfunction`, or a structure template,
+/// valid id.
 fn keep(key: &str) -> bool {
     let Some(rest) = key.strip_prefix("data/") else { return false };
     let Some((ns, path)) = rest.split_once('/') else { return false };
     let ns_ok = !ns.is_empty() && ns.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-".contains(&c));
     let path_ok = path.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_.-/".contains(&c));
-    ns_ok && path_ok && (path.ends_with(".json") || path.ends_with(".mcfunction"))
+    let template = path.starts_with("structure/") && path.ends_with(".nbt");
+    ns_ok && path_ok && (path.ends_with(".json") || path.ends_with(".mcfunction") || template)
 }
 
 /// Content of a valid tag file: `values` list of valid entries, `replace`
@@ -616,7 +643,7 @@ fn dir_files(root: &Path, overlays: &[String]) -> std::vec::IntoIter<(String, Ar
             if kind.is_dir() || (kind.is_symlink() && above_listed(&r, overlays) && path.is_dir()) {
                 stack.push((path, format!("{r}/")));
             } else if kind.is_file()
-                && (r.ends_with(".json") || r.ends_with(".mcfunction"))
+                && read_in_packs(&r)
                 && let Ok(b) = std::fs::read(&path)
             {
                 out.push((r, b.into()));
@@ -633,7 +660,7 @@ fn zip_files(path: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
     for i in 0..z.len() {
         let Ok(mut e) = z.by_index(i) else { continue };
         let Ok(name) = e.name().map(|n| n.into_owned()) else { continue };
-        if !(name.ends_with(".json") || name.ends_with(".mcfunction")) {
+        if !read_in_packs(&name) {
             continue;
         }
         // The size the archive declares is not trusted: the reservation stays small, reading
@@ -1228,6 +1255,7 @@ mod tests {
             .map(|(k, v)| ((*k).to_owned(), Arc::from(v.as_bytes())))
             .collect(),
             origins: Default::default(),
+            generation: Default::default(),
         };
         let mut tr = pack("trade_rebalance", Source::Feature, &["minecraft:trade_rebalance"]);
         tr.loc = Loc::Jar(format!("{BUILTIN_DIR}trade_rebalance/"));
@@ -1248,7 +1276,7 @@ mod tests {
         assert_eq!(jar.origins.get("data/minecraft/tags/block/t.json"), None);
         assert_eq!(jar.origins.len(), 2, "only the files the feature pack placed: {:?}", jar.origins);
         // Reverse order: the base pack goes on top, and the file is the base pack's again.
-        let mut jar2 = Jar { files: [("data/minecraft/datapacks/trade_rebalance/data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":1}"#[..])), ("data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":0}"#[..]))].into_iter().collect(), origins: Default::default() };
+        let mut jar2 = Jar { files: [("data/minecraft/datapacks/trade_rebalance/data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":1}"#[..])), ("data/minecraft/recipe/a.json".to_owned(), Arc::from(&br#"{"v":0}"#[..]))].into_iter().collect(), origins: Default::default(), generation: Default::default() };
         let sel = Selection { enabled: s(&["trade_rebalance", "vanilla"]), disabled: Vec::new(), features: Vec::new() };
         stack(&mut jar2, &avail, &sel);
         assert_eq!(serde_json::from_slice::<Value>(&jar2.files["data/minecraft/recipe/a.json"]).unwrap()["v"], 0);

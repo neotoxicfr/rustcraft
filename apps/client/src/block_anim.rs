@@ -341,15 +341,21 @@ fn default_tags(name: &str) -> u16 {
     t
 }
 
-/// Ambient particles of the biome (environment attribute of the base game's biomes).
-fn biome_ambient(name: &str) -> &'static [(K, f32)] {
-    match name.strip_prefix("minecraft:").unwrap_or(name) {
-        "soul_sand_valley" => &[(K::Ash, 0.00625)],
-        "basalt_deltas" => &[(K::WhiteAsh, 0.118_093_334)],
-        "crimson_forest" => &[(K::CrimsonSpore, 0.025)],
-        "warped_forest" => &[(K::WarpedSpore, 0.01428)],
-        _ => &[],
-    }
+/// Ambient particle: its kind, its options and its probability.
+type Ambient = (K, Options, f32);
+
+/// Ambient particles of a biome in a dimension: the biome's list replaces the dimension's, or is
+/// added to it. A particle this client does not draw is left out.
+fn ambient_list(
+    dimension: Option<&rc_data::AirParticles>,
+    biome: Option<&rc_data::AirParticles>,
+) -> Vec<Ambient> {
+    let below = dimension.filter(|_| biome.is_none_or(|b| b.append));
+    let one = |a: &rc_data::AirParticle| {
+        let kind = K::from_name(a.particle["type"].as_str()?)?;
+        Some((kind, Options::from_json(&a.particle), a.probability))
+    };
+    below.into_iter().chain(biome).flat_map(|l| &l.list).filter_map(one).collect()
 }
 
 /// Redstone dust colours by power (0 to 15), integers like the game.
@@ -490,8 +496,8 @@ pub struct BlockAnim {
     anim: Vec<A>,
     /// Tags per block (`T_*` bits).
     tags: Vec<u16>,
-    /// Ambient particles per biome of the received registry.
-    ambient: Vec<&'static [(K, f32)]>,
+    /// Ambient particles per biome of the received registry, in the current dimension.
+    ambient: Vec<Vec<Ambient>>,
     /// At least one biome has ambient particles.
     any_ambient: bool,
     /// World generator and animation generator.
@@ -575,9 +581,11 @@ impl BlockAnim {
         (lo..hi).rev().find(|&y| blocks(w.state(x, y, z).unwrap_or(0))).map_or(lo, |y| y + 1)
     }
 
-    /// Biome registry received (on entering a world).
-    pub fn set_biomes(&mut self, names: &[String]) {
-        self.ambient = names.iter().map(|n| biome_ambient(n)).collect();
+    /// Biomes and dimension type of the world entered.
+    pub fn enter_world(&mut self, types: &rc_data::WorldTypes, dimension_type: i32) {
+        let dimension = usize::try_from(dimension_type).ok().and_then(|i| types.dimension_types.get(i));
+        let dimension = dimension.and_then(|t| t.ambient_particles.as_ref());
+        self.ambient = types.biomes.iter().map(|b| ambient_list(dimension, b.ambient_particles.as_ref())).collect();
         self.any_ambient = self.ambient.iter().any(|a| !a.is_empty());
     }
 
@@ -655,15 +663,15 @@ impl BlockAnim {
             ps.spawn(K::BlockMarker, &o, f3(p).map(|v| v + 0.5), [0.0; 3]);
         }
         if self.any_ambient && !c.flag(s, flags::FULL_COLLISION) {
-            let list = self.ambient.get((c.biome)(p) as usize).copied().unwrap_or(&[]);
-            for &(k, prob) in list {
-                if self.world.f() <= prob {
+            let list = self.ambient.get((c.biome)(p) as usize).map_or(&[][..], |l| l);
+            for (k, options, prob) in list {
+                if self.world.f() <= *prob {
                     let at = [
                         f64::from(p[0]) + self.world.d(),
                         f64::from(p[1]) + self.world.d(),
                         f64::from(p[2]) + self.world.d(),
                     ];
-                    ps.spawn(k, &Options::default(), at, [0.0; 3]);
+                    ps.spawn(*k, options, at, [0.0; 3]);
                 }
             }
         }
@@ -1544,6 +1552,12 @@ impl BlockAnim {
 }
 
 impl crate::App {
+    /// Visual environment and ambient particles of the world entered (login or respawn).
+    pub(crate) fn enter_environment(&mut self, dimension_type: i32, world: &str, flat: bool) {
+        self.env.join(&self.data, &self.world_types, dimension_type, world, &self.biome_names, flat);
+        self.block_anim.enter_world(&self.world_types, dimension_type);
+    }
+
     /// Block animation for one tick (world not frozen, player placed), after the world tick
     /// and before the particle one; sounds played immediately.
     pub(crate) fn tick_block_anim(&mut self) {
@@ -1557,7 +1571,8 @@ impl crate::App {
             player: None,
             scope: None,
         };
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
+        let weather_ok = self.env.env.has_weather();
+        let evaporates = self.env.water_evaporates();
         let rain = weather_ok && self.env.env.weather.rain > 0.2;
         let thundering = weather_ok && self.env.env.weather.thunder() > 0.9;
         let night = self.env.env.eval_global(rc_env::Attr::FireflyBushSounds)[0] > 0.5;
@@ -1593,7 +1608,7 @@ impl crate::App {
             brightness: &brightness,
             biome: &biome,
             foliage: &foliage,
-            evaporates: self.dimension.ends_with("the_nether"),
+            evaporates,
         };
         self.block_anim.tick(&ctx, &mut self.particles);
         let sounds = self.block_anim.take_sounds();

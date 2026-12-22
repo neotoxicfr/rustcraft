@@ -205,7 +205,6 @@ struct Connection<'a> {
     phase: Phase,
     uuid: u128,
     dims: Vec<Option<DimensionHeight>>,
-    dim_names: Vec<String>,
     biome_names: Vec<String>,
     clock_names: Vec<String>,
     chat_types: Vec<rc_proto_v777::play::Decoration>,
@@ -222,9 +221,10 @@ struct Connection<'a> {
     batch_start: Instant,
     rate: ChunkBatchRate,
     states: u32,
-    /// Known packs: the version, and whether our data holds the dimension types.
-    version: &'a str,
-    dimension_types: &'a [rc_data::DimensionType],
+    /// The game's own data: known packs, contents of the entries the server omits.
+    data: &'a VersionData,
+    /// Dimension types, biomes and timelines received.
+    received: rc_data::WorldEntries,
 }
 
 impl<'a> Connection<'a> {
@@ -250,7 +250,6 @@ impl<'a> Connection<'a> {
             phase: Phase::Login,
             uuid: cfg.uuid.unwrap_or_else(|| crate::offline_uuid(&cfg.name)),
             dims: Vec::new(),
-            dim_names: Vec::new(),
             biome_names: Vec::new(),
             clock_names: Vec::new(),
             chat_types: Vec::new(),
@@ -264,8 +263,8 @@ impl<'a> Connection<'a> {
             batch_start: Instant::now(),
             rate: ChunkBatchRate::default(),
             states: data.states.len() as u32,
-            version: &data.version,
-            dimension_types: &data.dimension_types,
+            data,
+            received: rc_data::WorldEntries::default(),
         }
     }
 
@@ -537,7 +536,7 @@ impl<'a> Connection<'a> {
                 self.phase = Phase::Play;
                 link.names.set_phase(rc_data::Phase::Play);
             }
-            C::Tags => out.push(Event::Tags(play::read_update_tags(r)?)),
+            C::Tags => out.push(self.update_tags(r)?),
             C::CustomPayload => link.stats.custom_payload(r)?,
             C::Disconnect => {
                 if let Some(c) = rc_proto::nbt::read(r).ok().flatten().as_ref().and_then(rc_text::from_nbt) {
@@ -558,7 +557,7 @@ impl<'a> Connection<'a> {
         let known: Vec<_> = offered
             .into_iter()
             .filter(|(ns, id, v)| {
-                ns == "minecraft" && id == "core" && v == self.version && !self.dimension_types.is_empty()
+                ns == "minecraft" && id == "core" && *v == self.data.version && !self.data.dimension_types.is_empty()
             })
             .collect();
         self.link.send(self.link.ids.cfg_select_known_packs_out, |w| {
@@ -572,12 +571,18 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
+    fn update_tags(&mut self, r: &mut Reader<'_>) -> Result<Event, Error> {
+        let tags = play::read_update_tags(r)?;
+        crate::world_types::keep_tags(&mut self.received, &tags);
+        Ok(Event::Tags(tags))
+    }
+
     fn registry_data(&mut self, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         let reg = read_registry_data(r)?;
+        crate::world_types::keep_registry(&mut self.received, &reg.registry, &reg.entries);
         match reg.registry.as_str() {
             "minecraft:dimension_type" => {
-                self.dim_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
-                let types = self.dimension_types;
+                let types = &self.data.dimension_types;
                 self.dims = reg
                     .entries
                     .iter()
@@ -594,6 +599,10 @@ impl<'a> Connection<'a> {
             }
             "minecraft:worldgen/biome" => {
                 self.biome_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
+            }
+            // An invalid timeline refuses the connection, like the game: it is never repaired.
+            "minecraft:timeline" => {
+                rc_data::resolve_timelines(&self.received.timelines, self.data).map_err(|e| invalid(e.to_string()))?;
             }
             "minecraft:world_clock" => {
                 self.clock_names = reg.entries.iter().map(|(n, _)| n.clone()).collect();
@@ -698,7 +707,7 @@ impl<'a> Connection<'a> {
                 self.phase = Phase::Configuration;
                 link.names.set_phase(rc_data::Phase::Configuration);
             }
-            SessionPacket::Tags => out.push(Event::Tags(play::read_update_tags(r)?)),
+            SessionPacket::Tags => out.push(self.update_tags(r)?),
             SessionPacket::CustomPayload => link.stats.custom_payload(r)?,
             SessionPacket::PongResponse => link.stats.pong(r)?,
             SessionPacket::DebugSample => link.stats.debug_sample(r)?,
@@ -717,7 +726,7 @@ impl<'a> Connection<'a> {
     fn enter_world(&mut self, first: bool, r: &mut Reader<'_>, out: &mut Emit<'_>) -> Result<(), Error> {
         let link = self.link;
         let mut keep = 0u8;
-        let (dim_type, flat, joined, last_death) = if first {
+        let (dim_type, dimension, flat, joined, last_death) = if first {
             let l = read_login(r)?;
             link.set_player_id(l.player_id);
             // New play session: chat reset; chat keys requested
@@ -733,14 +742,13 @@ impl<'a> Connection<'a> {
             {
                 crate::signing::spawn_key_task(Arc::downgrade(link), t.clone(), generation);
             }
-            (l.spawn.dimension_type, l.spawn.flat, Some(l), None)
+            (l.spawn.dimension_type, l.spawn.dimension.clone(), l.spawn.flat, Some(l), None)
         } else {
             let s = read_spawn_info(r)?;
             keep = r.u8()?;
             let death = s.last_death.map(|(d, p)| (d, [p.x, p.y, p.z]));
-            (s.dimension_type, s.flat, None, death)
+            (s.dimension_type, s.dimension, s.flat, None, death)
         };
-        let dimension = self.dim_names.get(dim_type as usize).cloned().unwrap_or_default();
         let height = self
             .dims
             .get(dim_type as usize)
@@ -750,9 +758,12 @@ impl<'a> Connection<'a> {
         self.ctx = Some(ChunkContext::new(height.sections(), self.states, self.biome_names.len() as u32));
         out.push(match joined {
             Some(login) => {
-                Event::Joined { login: Box::new(login), height, biomes: self.biome_names.clone(), dimension, flat }
+                // The registries and their tags are complete by now.
+                let types = Arc::new(self.received.resolve(self.data).map_err(|e| invalid(e.to_string()))?);
+                let biomes = self.biome_names.clone();
+                Event::Joined { login: Box::new(login), height, biomes, types, dimension, flat }
             }
-            None => Event::Respawn { height, dimension, flat, keep, last_death },
+            None => Event::Respawn { height, dimension_type: dim_type, dimension, flat, keep, last_death },
         });
         Ok(())
     }
@@ -1340,7 +1351,7 @@ mod network_thread_tests {
     }
 
     /// Link to an in-memory sink, and the published events.
-    fn memory_link(data: &VersionData) -> (Arc<Link>, Arc<Sequencer<Event>>, crossbeam_channel::Receiver<Event>) {
+    pub(super) fn memory_link(data: &VersionData) -> (Arc<Link>, Arc<Sequencer<Event>>, crossbeam_channel::Receiver<Event>) {
         let ids = Ids::resolve(data).expect("packet identifiers");
         let (sink, _sent) = crossbeam_channel::unbounded();
         let names = crate::protolog::Names::new(data);
@@ -1350,7 +1361,7 @@ mod network_thread_tests {
     }
 
     /// Play phase with a world entered: large packets may then be left compressed.
-    fn in_play<'a>(cfg: &'a Config, link: &'a Arc<Link>, data: &'a VersionData) -> Connection<'a> {
+    pub(super) fn in_play<'a>(cfg: &'a Config, link: &'a Arc<Link>, data: &'a VersionData) -> Connection<'a> {
         let mut conn = Connection::new(cfg, link, data, true, no_keys);
         conn.phase = Phase::Play;
         conn.ctx = Some(ChunkContext::new(24, data.states.len() as u32, 64));
@@ -1414,3 +1425,7 @@ mod network_thread_tests {
 #[cfg(test)]
 #[path = "conn_replay_tests.rs"]
 mod replay_tests;
+
+#[cfg(test)]
+#[path = "conn_world_types_tests.rs"]
+mod world_types_tests;

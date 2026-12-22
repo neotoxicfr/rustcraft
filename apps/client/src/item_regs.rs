@@ -164,23 +164,6 @@ pub fn load(assets: &Arc<Assets>) {
     *REGS.write().unwrap_or_else(|p| p.into_inner()) = g;
 }
 
-fn nbt_json(n: &Nbt) -> Value {
-    match n {
-        Nbt::Byte(v) => Value::from(*v),
-        Nbt::Short(v) => Value::from(*v),
-        Nbt::Int(v) => Value::from(*v),
-        Nbt::Long(v) => Value::from(*v),
-        Nbt::Float(v) => Value::from(*v),
-        Nbt::Double(v) => Value::from(*v),
-        Nbt::String(s) => Value::from(s.as_str()),
-        Nbt::List(l) => Value::Array(l.iter().map(nbt_json).collect()),
-        Nbt::Compound(c) => Value::Object(c.iter().map(|(k, v)| (k.clone(), nbt_json(v))).collect()),
-        Nbt::ByteArray(a) => Value::Array(a.iter().map(|&b| Value::from(b as i8)).collect()),
-        Nbt::IntArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
-        Nbt::LongArray(a) => Value::Array(a.iter().map(|&b| Value::from(b)).collect()),
-    }
-}
-
 /// Synchronized registry received from the server.
 pub fn set_registry(name: &str, entries: &rc_client::RegistryEntries) {
     let mut g = REGS.write().unwrap_or_else(|p| p.into_inner());
@@ -222,7 +205,7 @@ pub fn set_registry(name: &str, entries: &rc_client::RegistryEntries) {
             g.enchants = entries
                 .iter()
                 .map(|(id, n)| match n {
-                    Some(n) => n.get("effects").and_then(|e| e.get("minecraft:crossbow_charge_time")).map(nbt_json),
+                    Some(n) => n.get("effects").and_then(|e| e.get("minecraft:crossbow_charge_time")).map(rc_client::world_types::nbt_json),
                     None => g.def_charge.get(id).cloned(),
                 })
                 .collect();

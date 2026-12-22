@@ -94,6 +94,7 @@ impl App {
             self.paused_tick();
             return;
         }
+        self.player.fast_lava = self.env.fast_lava();
         // What this tick's clicks and mining aim at: taken before anything moves, where the last
         // tick left the player and the entities.
         let miss = crate::gaze::Aim { hit: crate::pick::Hit::Miss, feet: None };
@@ -130,8 +131,7 @@ impl App {
         self.tick_audio();
         entity_render::set_game_time(self.env.env.clocks.game_time);
         // World thunderstorm: world with weather, thunder > 0.9.
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
-        entity_render::set_thundering(weather_ok && self.env.env.weather.thunder() > 0.9);
+        entity_render::set_thundering(self.env.env.has_weather() && self.env.env.weather.thunder() > 0.9);
         profiler::pop_push("entities");
         {
             let view =

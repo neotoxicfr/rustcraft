@@ -1,0 +1,138 @@
+//! Registries of a server or of a data pack: which timelines are refused, what the entries sent
+//! with their contents become, and what the entries sent by name alone keep.
+
+use serde_json::{Value, json};
+
+use crate::prepare::timeline_from_json;
+use crate::{EnvOp, VersionData, WorldEntries, resolve_timelines};
+
+const CLOCK: &str = "minecraft:overworld";
+
+fn keys(ticks: &[u32]) -> Value {
+    ticks.iter().map(|t| json!({ "ticks": t, "value": 1.0 })).collect()
+}
+
+fn with_track(period: Option<u32>, track: Value) -> Value {
+    let mut v = json!({ "clock": CLOCK, "tracks": { "minecraft:visual/star_brightness": track } });
+    if let Some(period) = period {
+        v["period_ticks"] = json!(period);
+    }
+    v
+}
+
+fn read(period: Option<u32>, ticks: &[u32]) -> bool {
+    timeline_from_json("t:x", &with_track(period, json!({ "keyframes": keys(ticks) }))).is_ok()
+}
+
+/// The rules on the keys of a track, limit cases included.
+#[test]
+fn the_keys_of_a_track_are_checked() {
+    assert!(read(Some(24000), &[0, 6000, 12000]));
+    assert!(read(Some(24000), &[0, 24000]), "a key may stand on the period");
+    assert!(!read(Some(24000), &[0, 24001]), "outside the period");
+    assert!(read(None, &[0, 1_000_000]), "no period: no bound");
+    assert!(!read(Some(24000), &[6000, 0]), "not ordered");
+    assert!(!read(Some(24000), &[]), "no key");
+    assert!(read(None, &[0, 100, 100, 100, 200]), "three keys on one tick");
+    assert!(!read(None, &[0, 100, 100, 100, 100]), "four keys on one tick");
+    // Counted from the last key's tick: a track holding one tick alone allows only two.
+    assert!(read(None, &[100, 100]));
+    assert!(!read(None, &[100, 100, 100]), "three keys, all on one tick");
+}
+
+/// Curves, period and time markers.
+#[test]
+fn curves_period_and_markers_are_checked() {
+    let curve = |ease: Value| {
+        timeline_from_json("t:x", &with_track(None, json!({ "keyframes": keys(&[0, 10]), "ease": ease }))).is_ok()
+    };
+    assert!(curve(json!("in_back")) && curve(json!("constant")) && curve(json!("linear")));
+    assert!(!curve(json!("in_bakc")), "unknown name");
+    assert!(curve(json!({ "cubic_bezier": [0.0, -3.0, 1.0, 4.0] })), "the ordinates are free");
+    assert!(!curve(json!({ "cubic_bezier": [1.5, 0.0, 1.0, 1.0] })), "abscissa out of range");
+    assert!(!curve(json!({ "cubic_bezier": [0.0, 0.0, 1.0] })), "three numbers");
+
+    let marked = |ticks: u32| {
+        timeline_from_json("t:x", &json!({ "clock": CLOCK, "period_ticks": 100, "time_markers": { "t:m": ticks } }))
+            .is_ok()
+    };
+    assert!(marked(99) && !marked(100), "a marker stays before the period");
+    assert!(timeline_from_json("t:x", &json!({ "clock": CLOCK, "period_ticks": 0 })).is_err());
+    assert!(timeline_from_json("t:x", &json!({ "period_ticks": 10 })).is_err(), "no clock");
+}
+
+/// One marker given two times of the same clock refuses the registry; on two clocks it does not.
+#[test]
+fn a_marker_is_defined_once_per_clock() {
+    let timeline = |clock: &str| Some(json!({ "clock": clock, "time_markers": { "t:noon": 5 } }));
+    let base = VersionData::default();
+    let entries = |second: &str| vec![("t:a".to_owned(), timeline("t:c")), ("t:b".to_owned(), timeline(second))];
+    assert!(resolve_timelines(&entries("t:c"), &base).is_err());
+    assert_eq!(resolve_timelines(&entries("t:d"), &base).unwrap().len(), 2);
+}
+
+/// Contents sent are read, whatever the entry's name; an entry sent by name alone is the game's.
+#[test]
+fn contents_received_replace_the_games() {
+    let Some(base) = rc_testdata_version() else { return };
+    let own = base.world_types();
+    let plains = own.biomes.iter().find(|b| b.name == "minecraft:plains").unwrap().clone();
+    let entries = WorldEntries {
+        dimension_types: vec![
+            ("minecraft:the_nether".into(), None),
+            (
+                "t:void".into(),
+                Some(json!({ "min_y": 0, "height": 256, "skybox": "end", "has_skylight": 0, "has_ceiling": 1,
+                    "ambient_light": 0.5, "timelines": "#t:mine", "default_clock": "t:clock",
+                    "attributes": { "minecraft:gameplay/water_evaporates": 1 } })),
+            ),
+        ],
+        biomes: vec![
+            ("minecraft:desert".into(), None),
+            (
+                "minecraft:plains".into(),
+                Some(json!({ "temperature": 2.0, "downfall": 0.0, "has_precipitation": 0,
+                    "effects": { "water_color": "#00ff00", "grass_color": "#ff0000" } })),
+            ),
+        ],
+        timelines: vec![("t:one".into(), Some(json!({ "clock": "t:clock" }))), ("t:two".into(), Some(json!({ "clock": "t:clock" })))],
+        timeline_tags: vec![("t:mine".into(), vec![1])],
+    };
+    let types = entries.resolve(&base).expect("valid registries");
+
+    let nether = own.dimension_types.iter().find(|t| t.name == "minecraft:the_nether");
+    assert_eq!(types.dimension_types.first(), nether);
+    let void = &types.dimension_types[1];
+    assert_eq!((void.min_y, void.height, void.skybox), (0, 256, 2));
+    assert!(!void.has_skylight && void.has_ceiling);
+    assert_eq!((void.ambient_light, void.default_clock.as_str()), (0.5, "t:clock"));
+    assert_eq!(void.timelines, ["t:two"]);
+    let evaporates = void.attributes.iter().find(|e| e.attr == "gameplay/water_evaporates").expect("attribute read");
+    assert_eq!((evaporates.op, evaporates.arg[0]), (EnvOp::Override, 1.0));
+
+    assert_eq!(Some(&types.biomes[0]), own.biomes.iter().find(|b| b.name == "minecraft:desert"));
+    let changed = &types.biomes[1];
+    assert_eq!((changed.grass_color, changed.water_color), (Some(0xff_0000), 0x00_ff00));
+    assert!(!changed.has_precipitation && plains.has_precipitation);
+    assert_eq!(types.timelines.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["t:one", "t:two"]);
+}
+
+/// Every entry sent by name alone: the world of the game itself.
+#[test]
+fn known_entries_alone_give_the_games_own_types() {
+    let Some(base) = rc_testdata_version() else { return };
+    let own = base.world_types();
+    let named = |names: Vec<&String>| names.into_iter().map(|n| (n.clone(), None)).collect();
+    let entries = WorldEntries {
+        dimension_types: named(own.dimension_types.iter().map(|t| &t.name).collect()),
+        biomes: named(own.biomes.iter().map(|b| &b.name).collect()),
+        timelines: named(own.timelines.iter().map(|t| &t.name).collect()),
+        timeline_tags: Vec::new(),
+    };
+    assert!(entries.resolve(&base).unwrap() == own);
+}
+
+/// Data of the target version, absent from a machine without the game.
+fn rc_testdata_version() -> Option<VersionData> {
+    crate::load_cached("26.3")
+}

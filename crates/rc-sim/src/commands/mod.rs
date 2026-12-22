@@ -358,7 +358,8 @@ impl Border {
     }
 }
 
-/// Time markers of the jar timelines (`data/*/timeline/*.json`).
+/// Time markers of the timelines on the pack stack (`data/*/timeline/*.json`), valid since the
+/// opening (`pack_types`).
 fn load_markers(jar: &crate::registries::Jar) -> Vec<Marker> {
     let mut out = Vec::new();
     for (k, bytes) in &jar.files {
@@ -368,7 +369,7 @@ fn load_markers(jar: &crate::registries::Jar) -> Vec<Marker> {
             continue;
         }
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(bytes) else { continue };
-        let clock = v.get("clock").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
+        let clock = args::id(v.get("clock").and_then(serde_json::Value::as_str).unwrap_or(""));
         let period = v.get("period_ticks").and_then(serde_json::Value::as_u64).map(|p| p as u32);
         let Some(m) = v.get("time_markers").and_then(serde_json::Value::as_object) else { continue };
         for (id, mv) in m {

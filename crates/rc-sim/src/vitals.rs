@@ -1758,7 +1758,8 @@ impl Server {
         let flat = self.spawn_info_flat();
         let last_death = self.life.vit.last_death.clone();
         self.renew_player_entity();
-        let _ = self.send(Event::Respawn { height, dimension: self.dim.name.clone(), flat, keep: 0, last_death });
+        let (dimension_type, dimension) = (self.dimension_type_index(), self.dim.name.clone());
+        let _ = self.send(Event::Respawn { height, dimension_type, dimension, flat, keep: 0, last_death });
         // The new entity is created with the player's skin parts and main arm.
         self.send_model_data();
         self.yaw = yaw;

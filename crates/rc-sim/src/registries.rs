@@ -68,6 +68,8 @@ pub struct Registries {
     /// The known packs the server asks its clients about: those of the current selection (the
     /// entries stay those of the opening, the selection follows `/datapack` and `/reload`).
     pub known_packs: Vec<String>,
+    /// Dimension types, biomes and timelines in force (`pack_types`; empty before the opening).
+    pub types: std::sync::Arc<rc_data::WorldTypes>,
 }
 
 impl Registries {
@@ -134,6 +136,9 @@ pub(crate) struct Jar {
     /// The pack behind each file that the game's base pack did not place (empty for the jar
     /// alone): what the sending of the registries asks.
     pub(crate) origins: HashMap<String, StackedFrom>,
+    /// What the stacked packs change of the generation data, structure templates included (they
+    /// are not among `files`).
+    pub(crate) generation: std::sync::Arc<rc_worldgen::PackOverlay>,
 }
 
 impl Jar {
@@ -149,7 +154,7 @@ impl Jar {
             rc_data::jar::JarError::Zip(e) => Error::Format(format!("{}: {e}", path.display())),
         })?;
         let files = i.with_prefix("data/").filter(|(k, _)| kept(k)).map(|(k, v)| (k.clone(), v.bytes())).collect();
-        Ok(Jar { files, origins: HashMap::new() })
+        Ok(Jar { files, origins: HashMap::new(), generation: Default::default() })
     }
 
     /// Old path: the jar read again, each entry opened.
@@ -168,7 +173,7 @@ impl Jar {
                 files.insert(name, v.into());
             }
         }
-        Ok(Jar { files, origins: HashMap::new() })
+        Ok(Jar { files, origins: HashMap::new(), generation: Default::default() })
     }
 
     /// Identifiers of the resources of a folder (`worldgen/biome`), sorted.
@@ -238,7 +243,7 @@ pub(crate) fn load_jar(jar: &Jar, data: &VersionData) -> Registries {
     let (synced, contents) = synced_registries(jar, data);
     let tags = tags_for(jar, data, &synced);
     let painting_sizes = painting_sizes(&synced, &contents);
-    Registries { synced, tags, contents, painting_sizes, known_packs: vec![CORE_PACK.to_owned()] }
+    Registries { synced, tags, contents, painting_sizes, known_packs: vec![CORE_PACK.to_owned()], types: Default::default() }
 }
 
 /// The synchronised registries' entries and their sources. Each registry folder is listed once,

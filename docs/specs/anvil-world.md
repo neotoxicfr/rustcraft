@@ -432,9 +432,10 @@ closing: same, then closing the regions (padding, § 3.3.6), then releasing the 
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
 - Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
   4899 on; an older one is treated as not loadable (empty), never rewritten.
-- World data pack other than `vanilla` that adds registries (biomes, dimensions…):
-  at milestone 1, open read-only or refuse (unknown palette ids would be
-  lost). Packs that only add functions (the case of the test map) have no effect.
+- World data pack other than `vanilla` that adds registries (biomes, dimensions…): taken at the
+  opening, terrain included (`integrated-server.md`, "Data packs and terrain"). The dimensions a
+  pack declares are not written back to `world_gen_settings.dat`, unlike the game: a world whose
+  pack is removed loses them here, and keeps them in the game.
 - Never write `WasModded = 1` nor add a brand other than `vanilla` to `ServerBrands` without an
   explicit decision: the official game would flag the world as modded.
 

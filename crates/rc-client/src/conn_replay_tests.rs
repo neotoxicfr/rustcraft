@@ -15,8 +15,10 @@ const REFERENCE_CAPTURE_LEN: usize = 53_361_964;
 /// Recorded with the code before the table (the comparison chain of `run`, fed the capture then
 /// the tail through a loopback socket: compressed frames, heavy packets decoded on the pool):
 /// events, their kinds, replies. The capture alone gave 39 374 events and 118 replies.
+/// The digest of the events changed once since: entering a world carries the types in force and the
+/// world's own name; with these two events written as before, the first value came back.
 const FROZEN: Digests = Digests {
-    events: 0xc5a9_23ba_bdbf_396e,
+    events: 0x8fdd_4e33_fd6e_0678,
     kinds: 0x4a24_44c5_d0c9_389f,
     replies: 0x2bc8_4ac0_9c65_9150,
     event_count: 39_413,

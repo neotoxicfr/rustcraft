@@ -42,7 +42,7 @@ impl App {
     pub(crate) fn apply(&mut self, ev: Event) {
         let air = |s: u32, t: &Tables| t.is_air(s);
         match ev {
-            Event::Joined { login, height, biomes, dimension, flat } => {
+            Event::Joined { login, height, biomes, types, dimension, flat } => {
                 self.player_id = login.player_id;
                 self.debug.logs.subscribed = false; // F3+2 subscriptions sent back to the server
                 self.unsecure_toast(login.enforces_secure_chat);
@@ -60,8 +60,10 @@ impl App {
                 self.ev.totem.reset();
                 self.ev.reset_world();
                 self.act.reset_world();
-                self.palette = Arc::new(blocks::biome_palette(&self.data, &self.colormaps, &biomes));
-                self.env.join(&self.data, &dimension, &biomes, flat);
+                self.world_types = types;
+                self.palette = Arc::new(blocks::biome_palette(&self.world_types, &self.colormaps, &biomes));
+                self.biome_names = biomes;
+                self.enter_environment(login.spawn.dimension_type, &dimension, flat);
                 crate::environ::set_biome_zoom_seed(login.spawn.hashed_seed);
                 self.world_sounds.join(self.audio.get());
                 self.dimension = dimension.clone();
@@ -89,15 +91,13 @@ impl App {
                 self.show_death_screen = login.show_death_screen;
                 self.death = None;
                 (self.win, self.world_sounds.screen_music) = (None, None);
-                self.block_anim.set_biomes(&biomes);
-                self.biome_names = biomes;
                 self.world.grid = level_grid(login.view_distance);
                 self.block_entities.clear();
                 self.tech.clear();
                 self.world.min_y = height.min_y;
                 self.world.height = height.height;
                 let sea = Some(login.spawn.sea_level);
-                self.weather.join(&self.data, &self.biome_names, sea, height.min_y, height.height);
+                self.weather.join(&self.world_types, &self.biome_names, sea, height.min_y, height.height);
                 self.set_shade(height.nether_light);
                 if let Some(r) = &self.renderer
                     && let Some(e) = &r.entities
@@ -110,7 +110,7 @@ impl App {
                     r.clear();
                 }
             }
-            Event::Respawn { height, dimension, flat, keep, last_death } => {
+            Event::Respawn { height, dimension_type, dimension, flat, keep, last_death } => {
                 self.last_death = last_death;
                 self.hud.respawn(keep & 2 != 0);
                 // New player: no effect until the server sends some back.
@@ -131,9 +131,7 @@ impl App {
                 if self.death.take().is_some() && !self.front.is_open() {
                     self.grab(true);
                 }
-                let names = std::mem::take(&mut self.biome_names);
-                self.env.join(&self.data, &dimension, &names, flat);
-                self.biome_names = names;
+                self.enter_environment(dimension_type, &dimension, flat);
                 self.world_sounds.respawn(self.audio.get(), dimension != self.dimension);
                 // Current dimension (music, compass, thunderstorm): remained that of the connection.
                 self.dimension = dimension;
@@ -145,7 +143,7 @@ impl App {
                 self.tech.clear();
                 self.world.min_y = height.min_y;
                 self.world.height = height.height;
-                self.weather.join(&self.data, &self.biome_names, None, height.min_y, height.height);
+                self.weather.join(&self.world_types, &self.biome_names, None, height.min_y, height.height);
                 self.set_shade(height.nether_light);
                 if let Some(r) = &self.renderer
                     && let Some(e) = &r.entities

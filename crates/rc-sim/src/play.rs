@@ -1333,10 +1333,14 @@ impl Server {
     /// Flags of the active dimension's type (read once, see [`LightOpts::misc`]).
     pub(crate) fn dim_kind(&self) -> crate::world::DimKind {
         if self.light_opts.misc {
-            *self.dim.kind.get_or_init(|| crate::world::DimKind::of(&self.data, &self.dim.name))
+            *self.dim.kind.get_or_init(|| self.dim_kind_now())
         } else {
-            crate::world::DimKind::of(&self.data, &self.dim.name)
+            self.dim_kind_now()
         }
+    }
+
+    fn dim_kind_now(&self) -> crate::world::DimKind {
+        crate::world::DimKind::of(&self.data, self.wgs.dimension_type(&self.dim.name))
     }
 
     /// Light recomputation around the tick's changes (`sky`: those that touch the sky)

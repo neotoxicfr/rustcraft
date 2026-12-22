@@ -568,10 +568,10 @@ impl crate::App {
         // Fluid read ABOVE the root of the column (same rule as the block animation).
         let mud = self.data.blocks.iter().position(|b| b.name == "minecraft:mud").map_or(u16::MAX, |i| i as u16);
         let top = self.world.min_y + self.world.height;
-        let nether = self.dimension.ends_with("the_nether");
+        let evaporates = self.env.water_evaporates();
         let state = |q: [i32; 3]| self.fx_state(q);
         let Some((kind, _)) =
-            crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, nether)
+            crate::block_anim::stalactite_fluid(&self.data, &state, &self.phys, top, mud, p, s, evaporates)
         else {
             return;
         };

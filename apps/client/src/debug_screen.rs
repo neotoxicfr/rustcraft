@@ -1223,7 +1223,7 @@ impl crate::App {
                     }
                 }
                 "day_count" => {
-                    if let Some(tl) = self.data.timelines.iter().find(|t| t.name == "minecraft:overworld_day")
+                    if let Some(tl) = self.world_types.timelines.iter().find(|t| t.name == "minecraft:day")
                         && tl.period > 0
                     {
                         let ticks = self.env.env.clocks.total_of(&tl.clock);

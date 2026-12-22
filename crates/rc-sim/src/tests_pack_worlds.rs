@@ -1,0 +1,254 @@
+//! Data packs that change the worlds: generator settings, dimensions, dimension types, biomes and
+//! timelines of a pack, from the creation of the world to `/reload`. The 26.3 data cache and the
+//! client jar are required (absent: FAILURE).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use rc_client::Event;
+use rc_proto::nbt::Nbt;
+use rc_worldgen::chunkgen::{GenSpec, SourceSpec};
+
+use crate::blocks::probe::{Probe, state_string};
+use crate::chunk::Height;
+use crate::dims::NETHER;
+use crate::newworld::{ChosenPacks, NewWorld, Preset, create_world_with_packs};
+
+const PACK_META: &str = r#"{"pack":{"description":"pack world tests","min_format":121,"max_format":121}}"#;
+/// A type of the pack: low, dark, closed by a ceiling, with a clock and a timeline of its own.
+const LOW_TYPE: &str = r##"{"min_y":16,"height":64,"logical_height":64,"coordinate_scale":1.0,"has_skylight":false,
+    "has_ceiling":true,"ambient_light":0.25,"skybox":"end","default_clock":"t:clock","timelines":"#t:mine"}"##;
+/// A flat dimension of that type.
+const LOW_DIMENSION: &str = r#"{"type":"t:low","generator":{"type":"minecraft:flat","settings":{
+    "biome":"minecraft:desert","layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:gold_block","height":3}]}}}"#;
+
+struct World {
+    data: Arc<rc_data::VersionData>,
+    dir: PathBuf,
+}
+
+impl World {
+    /// World created with the pack `file/t` holding `files` chosen on the creation screen.
+    fn new(tag: &str, preset: Preset, files: &[(&str, &str)]) -> World {
+        let data = Arc::new(rc_testdata::version_data().expect("pack world tests: 26.3 data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "26.3 client jar missing");
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-{tag}-{}", std::process::id())));
+        let world = World { data, dir };
+        world.write("pack.mcmeta", PACK_META.as_bytes());
+        for (path, text) in files {
+            world.write(path, text.as_bytes());
+        }
+        let mut w = NewWorld::new(tag);
+        w.seed = 1;
+        w.preset = preset;
+        let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
+        create_world_with_packs(&world.dir, &world.data, &w, packs).expect("world creation");
+        world
+    }
+
+    /// Writes a file of the pack.
+    fn write(&self, path: &str, bytes: &[u8]) {
+        let file = self.dir.join("datapacks").join("t").join(path);
+        std::fs::create_dir_all(file.parent().expect("folder")).expect("folder made");
+        std::fs::write(file, bytes).expect("pack file written");
+    }
+
+    fn open(&self) -> Probe {
+        Probe::open(&self.dir, self.data.clone())
+    }
+}
+
+fn run(p: &mut Probe, command: &str) -> bool {
+    let src = p.s.server_source();
+    p.s.perform(src, command).0
+}
+
+fn block(p: &Probe, at: [i32; 3]) -> String {
+    state_string(&p.s, p.s.get(at))
+}
+
+/// The game's noise settings of the overworld, from its jar.
+fn overworld_settings(data: &rc_data::VersionData) -> String {
+    let jar = crate::registries::client_jar(data).expect("client jar");
+    let pack = rc_worldgen::data::DataPack::from_jar(&jar).expect("generation data");
+    pack.raw("noise_settings", "minecraft:overworld").expect("noise settings").to_owned()
+}
+
+/// Noise settings of a pack whose default block is sandstone: the ground of the world is made of
+/// it, from its creation on.
+#[test]
+fn a_pack_noise_setting_changes_the_ground() {
+    let data = rc_testdata::version_data().expect("26.3 data cache missing");
+    let settings = overworld_settings(&data).replacen("minecraft:stone", "minecraft:sandstone", 1);
+    let w = World::new("ground", Preset::Normal, &[("data/minecraft/worldgen/noise_settings/overworld.json", &settings)]);
+    let mut p = w.open();
+    p.s.load_now(&[(0, 0)]);
+    let (mut stone, mut sandstone) = (0, 0);
+    for i in 0..16 * 16 * 24 {
+        match block(&p, [i % 16, 10 + i / 256, i / 16 % 16]).as_str() {
+            "minecraft:stone" => stone += 1,
+            "minecraft:sandstone" => sandstone += 1,
+            _ => {}
+        }
+    }
+    // A few blocks of stone come from the surface rules, which name it themselves.
+    assert!(sandstone > 2000 && stone < 100, "{sandstone} blocks of sandstone, {stone} of stone");
+}
+
+/// A dimension and a type of the pack: its ground, its height, its sky and ceiling, its default
+/// clock; the player who left the game there comes back there, and the types reach the client.
+#[test]
+fn a_pack_dimension_has_its_ground_and_its_type() {
+    let w = World::new("dimension", Preset::Flat, &[
+        ("data/t/dimension/flat.json", LOW_DIMENSION),
+        ("data/t/dimension_type/low.json", LOW_TYPE),
+        ("data/t/world_clock/clock.json", "{}"),
+        ("data/t/timeline/pulse.json", r#"{"clock":"t:clock"}"#),
+        ("data/t/tags/timeline/mine.json", r#"{"values":["t:pulse"]}"#),
+    ]);
+    let mut p = w.open();
+    assert_eq!(p.s.default_clock_of("t:flat"), Some("t:clock"));
+    assert_eq!(p.s.default_clock_of("minecraft:overworld"), Some("minecraft:overworld"));
+    assert_eq!(p.s.default_clock_of(NETHER), None);
+
+    p.s.loaded = true;
+    p.s.teleport = None;
+    let mut src = p.s.player_source();
+    src.level = 4;
+    assert!(p.s.perform(src, "execute in t:flat run tp @s 8 20 8").0, "teleport refused");
+    p.s.load_now(&[(0, 0)]);
+    assert_eq!((p.s.dim.name.as_str(), p.s.dim.height), ("t:flat", Height { min_y: 16, sections: 4 }));
+    let column: Vec<String> = (16..=20).map(|y| block(&p, [8, y, 8])).collect();
+    assert_eq!(column, ["minecraft:bedrock", "minecraft:gold_block", "minecraft:gold_block", "minecraft:gold_block", "minecraft:air"]);
+    let kind = p.s.dim_kind();
+    assert_eq!((kind.sky, kind.ceiling, kind.weather, kind.ambient_light), (false, true, false, 0.25));
+    p.s.save(true);
+    drop(p);
+
+    let mut p = w.open();
+    assert_eq!(p.s.dim.name, "t:flat", "world opened first");
+    p.s.join();
+    let joined = p.take_events().into_iter().find_map(|e| match e {
+        Event::Joined { login, types, dimension, .. } => Some((login.spawn.dimension_type, types, dimension)),
+        _ => None,
+    });
+    let (dimension_type, types, dimension) = joined.expect("join sent");
+    assert_eq!(dimension, "t:flat");
+    let low = &types.dimension_types[dimension_type as usize];
+    assert_eq!((low.name.as_str(), low.skybox, low.default_clock.as_str()), ("t:low", 2, "t:clock"));
+    assert_eq!(low.timelines, ["t:pulse"]);
+    assert!(types.timelines.iter().any(|t| t.name == "t:pulse" && t.clock == "t:clock"));
+}
+
+/// The timelines and the biomes of the game placed again by a pack are what the client draws with,
+/// and a timeline the game would refuse refuses the world.
+#[test]
+fn pack_biomes_and_timelines_reach_the_client() {
+    let w = World::new("looks", Preset::Flat, &[
+        (
+            "data/minecraft/worldgen/biome/plains.json",
+            r##"{"temperature":0.8,"downfall":0.4,"has_precipitation":false,"effects":{"water_color":"#0000ff",
+                "grass_color":"#ff0000"},"carvers":[],"features":[],"spawners":{},"spawn_costs":{}}"##,
+        ),
+        ("data/t/timeline/extra.json", r#"{"clock":"minecraft:overworld"}"#),
+        ("data/minecraft/tags/timeline/in_overworld.json", r#"{"values":["t:extra"]}"#),
+    ]);
+    let mut p = w.open();
+    p.s.join();
+    let types = p.take_events().into_iter().find_map(|e| match e {
+        Event::Joined { types, .. } => Some(types),
+        _ => None,
+    });
+    let types = types.expect("join sent");
+    let plains = types.biomes.iter().find(|b| b.name == "minecraft:plains").expect("plains");
+    assert_eq!((plains.grass_color, plains.water_color, plains.has_precipitation), (Some(0xff_0000), 0x00_00ff, false));
+    let overworld = types.dimension_types.iter().find(|t| t.name == "minecraft:overworld").expect("overworld type");
+    assert!(overworld.timelines.contains(&"t:extra".to_owned()), "timeline added to the tag of the game's type");
+    assert!(overworld.timelines.len() > 1, "the game's own timelines stay");
+    drop(p);
+
+    w.write("data/t/timeline/extra.json", br#"{"clock":"minecraft:overworld","period_ticks":0}"#);
+    let data = w.data.clone();
+    let uuid = rc_client::offline_uuid("S3");
+    let (_session, peer) = rc_client::memory::session(data.clone(), uuid).expect("session");
+    let opts = crate::Options {
+        world: w.dir.clone(),
+        name: "S3".into(),
+        uuid,
+        info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
+        sim_distance: 12,
+    };
+    match crate::server::Server::open(opts, uuid, data, peer, Arc::default()) {
+        Ok(_) => panic!("world opened with a broken timeline"),
+        Err((_, e)) => assert!(e.to_string().contains("t:extra"), "{e}"),
+    }
+}
+
+/// A structure template of one block.
+fn one_block(name: &str) -> Vec<u8> {
+    let ints = |v: [i32; 3]| Nbt::List(v.map(Nbt::Int).to_vec());
+    let compound = |f: Vec<(&str, Nbt)>| Nbt::Compound(f.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+    let template = compound(vec![
+        ("DataVersion", Nbt::Int(crate::chunk::DATA_VERSION)),
+        ("size", ints([1, 1, 1])),
+        ("palette", Nbt::List(vec![compound(vec![("Name", Nbt::String(name.into()))])])),
+        ("blocks", Nbt::List(vec![compound(vec![("pos", ints([0, 0, 0])), ("state", Nbt::Int(0))])])),
+        ("entities", Nbt::List(Vec::new())),
+    ]);
+    crate::nbtio::gzip(&crate::nbtio::encode_root(&template))
+}
+
+/// A template of a pack is placed; written again, it serves after `/reload`, while the noise
+/// settings the pack gains meanwhile wait for the next opening.
+#[test]
+fn a_reload_brings_the_templates_of_the_packs() {
+    let w = World::new("reload", Preset::Flat, &[]);
+    w.write("data/t/structure/dot.nbt", &one_block("minecraft:gold_block"));
+    let mut p = w.open();
+    p.s.load_now(&[(-1, -1), (-1, 0), (0, -1), (0, 0)]);
+    assert!(run(&mut p, "place template t:dot 4 100 4"), "template not found");
+    assert_eq!(block(&p, [4, 100, 4]), "minecraft:gold_block");
+    let opened_with = p.s.wgs.packs.clone();
+    w.write("data/t/structure/dot.nbt", &one_block("minecraft:diamond_block"));
+    w.write("data/t/worldgen/noise_settings/late.json", b"{}");
+    assert!(run(&mut p, "reload"), "reload refused");
+    assert!(run(&mut p, "place template t:dot 5 100 4"), "template not found after the reload");
+    assert_eq!(block(&p, [5, 100, 4]), "minecraft:diamond_block");
+    let now: Vec<&String> = p.s.wgs.packs.files.keys().collect();
+    assert_eq!(now, opened_with.files.keys().collect::<Vec<_>>(), "nothing but templates and block tags is read again");
+}
+
+/// Generators whose parts are written in the world's file instead of being named.
+#[test]
+fn a_generator_written_in_place_is_read() {
+    let read = |text: &str| {
+        let json: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        crate::generation::spec_from_nbt(&crate::recipes::json_to_nbt(&json))
+    };
+    let climate = r#""biome_source":{"type":"minecraft:multi_noise","biomes":[{"biome":"minecraft:desert","parameters":{
+        "temperature":0.0,"humidity":0.0,"continentalness":0.0,"erosion":0.0,"weirdness":0.0,"depth":0.0,"offset":0.0}}]}"#;
+    let named = read(&format!(r#"{{"type":"minecraft:noise","settings":"minecraft:overworld",{climate}}}"#));
+    let Some(GenSpec::Noise { settings, source: SourceSpec::MultiNoiseList(_) }) = named else {
+        panic!("climate list lost: {named:?}")
+    };
+    assert_eq!(settings, "minecraft:overworld");
+    let written = read(&format!(r#"{{"type":"minecraft:noise","settings":{{"sea_level":12}},{climate}}}"#));
+    let Some(GenSpec::Noise { settings, .. }) = written else { panic!("settings in place lost: {written:?}") };
+    assert!(settings.starts_with('{') && settings.contains("sea_level"), "{settings}");
+}
+
+/// The folder of a world whose creation failed under its packs says why.
+#[test]
+fn an_unreadable_generator_refuses_the_creation() {
+    let data = Arc::new(rc_testdata::version_data().expect("26.3 data cache missing"));
+    let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-pack-worlds-refused-{}", std::process::id())));
+    let write = |path: &Path, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder made");
+        std::fs::write(path, text).expect("file written");
+    };
+    let pack = dir.join("datapacks").join("t");
+    write(&pack.join("pack.mcmeta"), PACK_META);
+    write(&pack.join("data/minecraft/worldgen/noise_settings/overworld.json"), "{}");
+    let packs = ChosenPacks { enabled: vec!["vanilla".into(), "file/t".into()], ..Default::default() };
+    assert!(create_world_with_packs(&dir, &data, &NewWorld::new("refused"), packs).is_err());
+}

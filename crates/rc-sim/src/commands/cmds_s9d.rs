@@ -62,10 +62,8 @@ impl Server {
         {
             return Some((p.wd.clone(), p.dg.clone()));
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
-        let jar = crate::registries::client_jar(&self.data)?;
-        let reports = crate::generation::reports_dir(&self.data);
-        let wd = WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &self.data).ok()?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
+        let wd = crate::generation::world_data(&self.data, &self.wgs.packs).ok()?;
         let height = self.dim.height.bottom_and_blocks();
         let dg = Arc::new(DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?);
         self.prog.place =
@@ -83,7 +81,7 @@ impl Server {
         if let Some(g) = self.prog.place.as_ref().and_then(|p| p.structured.clone()) {
             return Some((wd, g));
         }
-        let (spec, seed) = crate::generation::read_spec(&self.world, &self.dim.name)?;
+        let (spec, seed) = self.wgs.spec(&self.dim.name)?;
         let height = self.dim.height.bottom_and_blocks();
         let mut dg = DimGen::with_height(&wd, &spec, &self.dim.name, height, seed).ok()?;
         dg.enable_structures(&wd).ok()?;

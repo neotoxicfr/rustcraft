@@ -13,6 +13,7 @@ use serde_json::Value;
 use sha1::{Digest, Sha1};
 
 use crate::model::VersionData;
+use crate::world_types::full_id;
 use crate::{Error, Result, bin, compile};
 
 /// Extractor source, embedded in the binary and written into the cache on use.
@@ -516,69 +517,103 @@ fn read_dimension_types(jar: &Path) -> Result<Vec<crate::DimensionType>> {
     let tags: hashbrown::HashMap<String, Value> = data_jsons(jar, "tags/timeline")?.into_iter().collect();
     data_jsons(jar, "dimension_type")?
         .into_iter()
-        .map(|(name, v)| match (v["min_y"].as_i64(), v["height"].as_i64()) {
-            (Some(min_y), Some(height)) => {
-                let nether_light = v["cardinal_light"].as_str() == Some("nether");
-                let mut timelines = Vec::new();
-                match &v["timelines"] {
-                    Value::String(s) => resolve_tag(s, &tags, &mut timelines, 0),
-                    Value::Array(a) => {
-                        for e in a.iter().filter_map(Value::as_str) {
-                            resolve_tag(e, &tags, &mut timelines, 0);
-                        }
-                    }
-                    _ => {}
-                }
-                Ok(crate::DimensionType {
-                    name,
-                    min_y: min_y as i32,
-                    height: height as i32,
-                    nether_light,
-                    attributes: env_entries(&v["attributes"]),
-                    timelines,
-                    skybox: match v["skybox"].as_str() {
-                        Some("none") => 0,
-                        Some("end") => 2,
-                        _ => 1,
-                    },
-                    has_skylight: v["has_skylight"].as_bool().unwrap_or(true),
-                    has_ceiling: v["has_ceiling"].as_bool().unwrap_or(false),
-                    default_clock: v["default_clock"].as_str().unwrap_or_default().to_owned(),
-                    ambient_light: v["ambient_light"].as_f64().unwrap_or(0.0) as f32,
-                    audio: audio_attrs(&v["attributes"]),
-                })
-            }
-            _ => Err(Error::Format(format!("{name}: min_y or height absent"))),
-        })
+        .map(|(name, v)| dimension_type_from_json(&name, &v, &mut |tag, out| resolve_tag(&format!("#{tag}"), &tags, out, 0)))
         .collect()
+}
+
+/// A boolean field: a JSON boolean, or the 0/1 byte the network writes.
+fn flag(v: &Value) -> Option<bool> {
+    v.as_bool().or_else(|| v.as_f64().map(|n| n != 0.0))
+}
+
+/// Dimension type `name` from its JSON (a pack's file, or the contents a server sends). `tag`
+/// adds the timelines of a timeline tag, given by its full name.
+pub fn dimension_type_from_json(
+    name: &str,
+    v: &Value,
+    tag: &mut dyn FnMut(&str, &mut Vec<String>),
+) -> Result<crate::DimensionType> {
+    let (Some(min_y), Some(height)) = (v["min_y"].as_i64(), v["height"].as_i64()) else {
+        return Err(Error::Format(format!("{name}: min_y or height absent")));
+    };
+    let mut timelines = Vec::new();
+    let mut add = |e: &str| match e.strip_prefix('#') {
+        Some(t) => tag(&full_id(t), &mut timelines),
+        None => {
+            let id = full_id(e);
+            if !timelines.contains(&id) {
+                timelines.push(id);
+            }
+        }
+    };
+    match &v["timelines"] {
+        Value::String(s) => add(s),
+        Value::Array(a) => a.iter().filter_map(Value::as_str).for_each(add),
+        _ => {}
+    }
+    Ok(crate::DimensionType {
+        name: name.to_owned(),
+        min_y: min_y as i32,
+        height: height as i32,
+        nether_light: v["cardinal_light"].as_str() == Some("nether"),
+        attributes: env_entries(&v["attributes"]),
+        timelines,
+        skybox: match v["skybox"].as_str() {
+            Some("none") => 0,
+            Some("end") => 2,
+            _ => 1,
+        },
+        has_skylight: flag(&v["has_skylight"]).unwrap_or(true),
+        has_ceiling: flag(&v["has_ceiling"]).unwrap_or(false),
+        default_clock: v["default_clock"].as_str().map(full_id).unwrap_or_default(),
+        ambient_light: v["ambient_light"].as_f64().unwrap_or(0.0) as f32,
+        audio: audio_attrs(&v["attributes"]),
+        ambient_particles: ambient_particles(&v["attributes"]),
+    })
+}
+
+/// Ambient particles of a layer (`visual/ambient_particles`): a bare list replaces those of the
+/// layers below, an `append` modifier adds to them.
+fn ambient_particles(attrs: &Value) -> Option<crate::AirParticles> {
+    let v = attribute(attrs, "visual/ambient_particles")?;
+    let (append, list) = match v.get("modifier").and_then(Value::as_str) {
+        Some(m) => (m == "append", v.get("argument")?),
+        None => (false, v),
+    };
+    let one = |p: &Value| {
+        let particle = p.get("particle")?.clone();
+        Some(crate::AirParticle { particle, probability: p["probability"].as_f64()? as f32 })
+    };
+    Some(crate::AirParticles { append, list: list.as_array()?.iter().filter_map(one).collect() })
 }
 
 /// Tag element (`#ns:tag` expanded recursively, otherwise identifier), without duplicates.
 fn resolve_tag(e: &str, tags: &hashbrown::HashMap<String, Value>, out: &mut Vec<String>, depth: u32) {
-    let full = |s: &str| if s.contains(':') { s.to_owned() } else { format!("minecraft:{s}") };
     if let Some(t) = e.strip_prefix('#') {
         if depth > 8 {
             return;
         }
-        let values = tags.get(&full(t)).and_then(|v| v["values"].as_array()).cloned().unwrap_or_default();
+        let values = tags.get(&full_id(t)).and_then(|v| v["values"].as_array()).cloned().unwrap_or_default();
         for v in &values {
             let id = v.as_str().or_else(|| v["id"].as_str()).unwrap_or_default();
             resolve_tag(id, tags, out, depth + 1);
         }
     } else {
-        let id = full(e);
+        let id = full_id(e);
         if !out.contains(&id) {
             out.push(id);
         }
     }
 }
 
-/// Retained environment attribute (visuals, sky light level; fire that goes out faster
-/// for the integrated server).
+/// Retained environment attribute (visuals, sky light level, lava and water of the Nether; fire
+/// that goes out faster for the integrated server).
 fn env_attr(key: &str) -> Option<&str> {
     let k = key.strip_prefix("minecraft:").unwrap_or(key);
-    (k.starts_with("visual/")
+    ((k.starts_with("visual/") && k != "visual/ambient_particles" && k != "visual/default_dripstone_particle")
         || k == "gameplay/sky_light_level"
+        || k == "gameplay/fast_lava"
+        || k == "gameplay/water_evaporates"
         || k == "gameplay/increased_fire_burnout"
         || k == "audio/music_volume"
         || k == "audio/firefly_bush_sounds")
@@ -590,9 +625,14 @@ fn sound_id(v: &Value) -> Option<String> {
     v.as_str().or_else(|| v["sound_id"].as_str()).map(str::to_owned)
 }
 
+/// Entry of attribute `minecraft:<name>`, whose namespace a pack's file may leave out.
+fn attribute<'a>(attrs: &'a Value, name: &str) -> Option<&'a Value> {
+    attrs.get(format!("minecraft:{name}")).or_else(|| attrs.get(name))
+}
+
 /// Value of a discrete attribute: raw, or argument of an `override` modifier.
-fn discrete<'a>(attrs: &'a Value, key: &str) -> Option<&'a Value> {
-    let v = attrs.get(key)?;
+fn discrete<'a>(attrs: &'a Value, name: &str) -> Option<&'a Value> {
+    let v = attribute(attrs, name)?;
     match v.get("modifier").and_then(Value::as_str) {
         Some("override") => v.get("argument"),
         Some(_) => None,
@@ -607,15 +647,15 @@ fn audio_attrs(attrs: &Value) -> crate::AudioAttrs {
             sound: sound_id(&v["sound"])?,
             min_delay: v["min_delay"].as_i64().unwrap_or(0) as i32,
             max_delay: v["max_delay"].as_i64().unwrap_or(0) as i32,
-            replace: v["replace_current_music"].as_bool().unwrap_or(false),
+            replace: flag(&v["replace_current_music"]).unwrap_or(false),
         })
     };
-    let music = discrete(attrs, "minecraft:audio/background_music").map(|m| crate::BackgroundMusic {
+    let music = discrete(attrs, "audio/background_music").map(|m| crate::BackgroundMusic {
         default: m.get("default").and_then(track),
         creative: m.get("creative").and_then(track),
         underwater: m.get("underwater").and_then(track),
     });
-    let ambient = discrete(attrs, "minecraft:audio/ambient_sounds").map(|a| {
+    let ambient = discrete(attrs, "audio/ambient_sounds").map(|a| {
         let addition = |v: &Value| Some((sound_id(&v["sound"])?, v["tick_chance"].as_f64()?));
         let additions = match &a["additions"] {
             Value::Array(l) => l.iter().filter_map(addition).collect(),
@@ -657,6 +697,12 @@ fn env_color(v: &Value) -> Option<[f32; 4]> {
     }
 }
 
+/// Whether the colours of attribute `attr` under `op` carry an opacity. The others are opaque
+/// whatever the top byte of their integer form says.
+fn has_opacity(attr: &str, op: crate::EnvOp) -> bool {
+    op == crate::EnvOp::AlphaBlend || matches!(attr, "visual/sunrise_sunset_color" | "visual/cloud_color")
+}
+
 /// Modifier argument according to the attribute type and the operation.
 fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
     let num = |v: &Value| v.as_f64().map(|x| x as f32);
@@ -666,7 +712,9 @@ fn env_arg(attr: &str, op: crate::EnvOp, v: &Value) -> Option<[f32; 4]> {
             Value::Object(_) => Some([num(&v["value"])?, v.get("alpha").and_then(num).unwrap_or(1.0), 0.0, 0.0]),
             _ => Some([num(v)?, 1.0, 0.0, 0.0]),
         },
-        _ if crate::env_is_color(attr) => env_color(v),
+        _ if crate::env_is_color(attr) => {
+            env_color(v).map(|c| if has_opacity(attr, op) { c } else { [c[0], c[1], c[2], 1.0] })
+        }
         _ => match v {
             Value::Bool(b) => Some([f32::from(u8::from(*b)), 0.0, 0.0, 0.0]),
             // Moon phase: index in the game's order.
@@ -708,88 +756,143 @@ fn env_entries(attrs: &Value) -> Vec<crate::EnvEntry> {
     out
 }
 
-/// Curve of a track: `constant`, a named curve, `{"cubic_bezier": [x1, y1, x2, y2]}`, otherwise
-/// linear (`linear` or absent).
-fn read_ease(v: &Value) -> crate::Ease {
-    match v {
+/// Curve of a track: `constant`, a named curve or `{"cubic_bezier": [x1, y1, x2, y2]}`, linear
+/// when absent. An unknown name or a curve without its four numbers is an error.
+fn read_ease(v: &Value) -> Option<crate::Ease> {
+    Some(match v {
+        Value::Null => crate::Ease::Linear,
+        Value::String(s) if s == "linear" => crate::Ease::Linear,
         Value::String(s) if s == "constant" => crate::Ease::Constant,
-        Value::String(s) => {
-            crate::EASE_NAMES.iter().position(|n| n == s).map_or(crate::Ease::Linear, |i| crate::Ease::Named(i as u8))
+        Value::String(s) => crate::Ease::Named(crate::EASE_NAMES.iter().position(|n| n == s)? as u8),
+        _ => {
+            let c: Vec<f32> =
+                v.get("cubic_bezier")?.as_array()?.iter().map(|n| n.as_f64().map(|n| n as f32)).collect::<Option<_>>()?;
+            let c: [f32; 4] = c.try_into().ok()?;
+            // The abscissas stay between the two keys, the ordinates are free.
+            ([c[0], c[2]].iter().all(|x| (0.0..=1.0).contains(x))).then_some(crate::Ease::Bezier(c))?
         }
-        Value::Object(o) => match o.get("cubic_bezier").and_then(Value::as_array) {
-            Some(c) if c.len() == 4 => {
-                let f = |i: usize| c[i].as_f64().unwrap_or(0.0) as f32;
-                crate::Ease::Bezier([f(0), f(1), f(2), f(3)])
-            }
-            _ => crate::Ease::Linear,
-        },
-        _ => crate::Ease::Linear,
-    }
+    })
 }
 
-/// Timelines of the base pack: tracks of the retained attributes only.
+/// Timelines of the base pack, without the timeline tags the folder filter picks up besides.
 fn read_timelines(jar: &Path) -> Result<Vec<crate::Timeline>> {
-    Ok(data_jsons(jar, "timeline")?
-        .into_iter()
-        .map(|(name, v)| {
-            let mut tracks = Vec::new();
-            if let Some(map) = v["tracks"].as_object() {
-                for (key, t) in map {
-                    let Some(attr) = env_attr(key) else { continue };
-                    let op = t["modifier"].as_str().and_then(crate::EnvOp::parse).unwrap_or(crate::EnvOp::Override);
-                    let ease = read_ease(&t["ease"]);
-                    let keys = t["keyframes"]
-                        .as_array()
-                        .map(|k| {
-                            k.iter()
-                                .filter_map(|k| Some((k["ticks"].as_u64()? as u32, env_arg(attr, op, &k["value"])?)))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    tracks.push(crate::Track { attr: attr.to_owned(), op, ease, keys });
-                }
-            }
-            let clock = v["clock"].as_str().unwrap_or("minecraft:overworld").to_owned();
-            crate::Timeline { name, clock, period: v["period_ticks"].as_u64().unwrap_or(0) as u32, tracks }
-        })
-        .collect())
+    let own = data_jsons(jar, "timeline")?.into_iter().filter(|(name, _)| !name.starts_with("minecraft/tags:"));
+    own.map(|(name, v)| timeline_from_json(&name, &v)).collect()
 }
 
+/// Non-negative tick (32-bit integer) of a keyframe or a time marker.
+fn tick(v: &Value) -> Option<u32> {
+    v.as_i64().and_then(|t| i32::try_from(t).ok()).and_then(|t| u32::try_from(t).ok())
+}
+
+/// Timeline `name` from its JSON (a pack's file, or the contents a server sends), refused whole
+/// on the first mistake, like the game: it is never repaired. Only the tracks of the retained
+/// attributes are kept; the others have their keys and their curve checked, but neither their
+/// values nor their name.
+pub fn timeline_from_json(name: &str, v: &Value) -> Result<crate::Timeline> {
+    let bad = |what: &str| Error::Format(format!("timeline {name}: {what}"));
+    let clock = full_id(v["clock"].as_str().ok_or_else(|| bad("no clock"))?);
+    let period = match &v["period_ticks"] {
+        Value::Null => 0,
+        p => tick(p).filter(|&p| p > 0).ok_or_else(|| bad("period_ticks must be positive"))?,
+    };
+    let mut tracks = Vec::new();
+    for (key, t) in v["tracks"].as_object().into_iter().flatten() {
+        let op = match &t["modifier"] {
+            Value::Null => Some(crate::EnvOp::Override),
+            m => m.as_str().and_then(crate::EnvOp::parse),
+        };
+        let ease = read_ease(&t["ease"]).ok_or_else(|| bad(&format!("unknown curve of {key}")))?;
+        let keys = t["keyframes"].as_array().ok_or_else(|| bad(&format!("no keyframes for {key}")))?;
+        let ticks: Vec<u32> = keys
+            .iter()
+            .map(|k| tick(&k["ticks"]))
+            .collect::<Option<_>>()
+            .ok_or_else(|| bad(&format!("unreadable keyframe tick of {key}")))?;
+        check_keyframe_ticks(&ticks, period).map_err(|what| bad(&format!("{key}: {what}")))?;
+        let Some(attr) = env_attr(key) else { continue };
+        let op = op.ok_or_else(|| bad(&format!("unknown modifier of {key}")))?;
+        let values: Vec<[f32; 4]> = keys
+            .iter()
+            .map(|k| env_arg(attr, op, &k["value"]))
+            .collect::<Option<_>>()
+            .ok_or_else(|| bad(&format!("unreadable keyframe value of {key}")))?;
+        let keys = ticks.into_iter().zip(values).collect();
+        tracks.push(crate::Track { attr: attr.to_owned(), op, ease, keys });
+    }
+    for (marker, m) in v["time_markers"].as_object().into_iter().flatten() {
+        let at = tick(if m.is_object() { &m["ticks"] } else { m });
+        // The period itself is refused here, where a keyframe may stand on it.
+        if at.is_none_or(|at| period > 0 && at >= period) {
+            return Err(bad(&format!("time marker {marker} out of range")));
+        }
+    }
+    Ok(crate::Timeline { name: name.to_owned(), clock, period, tracks })
+}
+
+/// The rules on the ticks of a track: at least one key, in increasing order, within the period
+/// (bounds included), at most three on one tick. The count of the keys sharing a tick starts from
+/// the LAST key's tick: a track whose keys all share one tick is refused from the third already.
+fn check_keyframe_ticks(ticks: &[u32], period: u32) -> std::result::Result<(), &'static str> {
+    let Some(&last) = ticks.last() else { return Err("no keyframe") };
+    if !ticks.is_sorted() {
+        return Err("keyframes not ordered by tick");
+    }
+    let (mut before, mut same) = (last, 0);
+    for &t in ticks {
+        same = if t == before { same + 1 } else { 0 };
+        if same > 2 {
+            return Err("too many keyframes on one tick");
+        }
+        before = t;
+    }
+    if period > 0 && last > period {
+        return Err("keyframe outside the period");
+    }
+    Ok(())
+}
+
+/// Opaque colour as RGB: `#RRGGBB`, an integer (its top byte ignored) or three floats.
 fn hex_color(v: &Value) -> Option<u32> {
     match v {
         Value::String(s) => u32::from_str_radix(s.trim_start_matches('#'), 16).ok(),
-        Value::Number(n) => n.as_u64().map(|n| n as u32 & 0xff_ffff),
+        Value::Number(n) => n.as_i64().map(|n| n as u32 & 0xff_ffff),
+        Value::Array(_) => {
+            let channel = |c: f32| (c * 255.0).floor() as u32 & 0xff;
+            env_color(v).map(|c| channel(c[0]) << 16 | channel(c[1]) << 8 | channel(c[2]))
+        }
         _ => None,
     }
 }
 
 /// Biomes of the base pack.
 fn read_biomes(jar: &Path) -> Result<Vec<crate::Biome>> {
-    Ok(data_jsons(jar, "worldgen/biome")?
-        .into_iter()
-        .map(|(name, v)| {
-            let fx = &v["effects"];
-            crate::Biome {
-                name,
-                temperature: v["temperature"].as_f64().unwrap_or(0.5) as f32,
-                downfall: v["downfall"].as_f64().unwrap_or(0.5) as f32,
-                grass_color: fx.get("grass_color").and_then(hex_color),
-                foliage_color: fx.get("foliage_color").and_then(hex_color),
-                dry_foliage_color: fx.get("dry_foliage_color").and_then(hex_color),
-                water_color: fx.get("water_color").and_then(hex_color).unwrap_or(0x3f76e4),
-                grass_modifier: match fx.get("grass_color_modifier").and_then(Value::as_str) {
-                    Some("dark_forest") => 1,
-                    Some("swamp") => 2,
-                    _ => 0,
-                },
-                sky_color: v["attributes"].get("minecraft:visual/sky_color").and_then(hex_color),
-                attributes: env_entries(&v["attributes"]),
-                has_precipitation: v["has_precipitation"].as_bool().unwrap_or(true),
-                frozen: v["temperature_modifier"].as_str() == Some("frozen"),
-                audio: audio_attrs(&v["attributes"]),
-            }
-        })
-        .collect())
+    Ok(data_jsons(jar, "worldgen/biome")?.into_iter().map(|(name, v)| biome_from_json(&name, &v)).collect())
+}
+
+/// Biome `name` from its JSON (a pack's file, or the contents a server sends).
+pub fn biome_from_json(name: &str, v: &Value) -> crate::Biome {
+    let fx = &v["effects"];
+    crate::Biome {
+        name: name.to_owned(),
+        temperature: v["temperature"].as_f64().unwrap_or(0.5) as f32,
+        downfall: v["downfall"].as_f64().unwrap_or(0.5) as f32,
+        grass_color: fx.get("grass_color").and_then(hex_color),
+        foliage_color: fx.get("foliage_color").and_then(hex_color),
+        dry_foliage_color: fx.get("dry_foliage_color").and_then(hex_color),
+        water_color: fx.get("water_color").and_then(hex_color).unwrap_or(0x3f76e4),
+        grass_modifier: match fx.get("grass_color_modifier").and_then(Value::as_str) {
+            Some("dark_forest") => 1,
+            Some("swamp") => 2,
+            _ => 0,
+        },
+        sky_color: attribute(&v["attributes"], "visual/sky_color").and_then(hex_color),
+        attributes: env_entries(&v["attributes"]),
+        has_precipitation: flag(&v["has_precipitation"]).unwrap_or(true),
+        frozen: v["temperature_modifier"].as_str() == Some("frozen"),
+        audio: audio_attrs(&v["attributes"]),
+        ambient_particles: ambient_particles(&v["attributes"]),
+    }
 }
 
 /// `version.json` embedded in a jar, parsed.
@@ -860,15 +963,15 @@ mod tests {
     #[test]
     fn track_curves_keep_the_named_ones() {
         let s = |v: &str| Value::String(v.to_owned());
-        assert_eq!(read_ease(&s("constant")), crate::Ease::Constant);
-        assert_eq!(read_ease(&s("linear")), crate::Ease::Linear);
-        assert_eq!(read_ease(&s("in_back")), crate::Ease::Named(0));
-        assert_eq!(read_ease(&s("in_out_sine")), crate::Ease::Named(19));
-        assert_eq!(read_ease(&s("out_sine")), crate::Ease::Named(29));
-        assert_eq!(read_ease(&s("wobble")), crate::Ease::Linear);
-        assert_eq!(read_ease(&Value::Null), crate::Ease::Linear);
+        assert_eq!(read_ease(&s("constant")), Some(crate::Ease::Constant));
+        assert_eq!(read_ease(&s("linear")), Some(crate::Ease::Linear));
+        assert_eq!(read_ease(&s("in_back")), Some(crate::Ease::Named(0)));
+        assert_eq!(read_ease(&s("in_out_sine")), Some(crate::Ease::Named(19)));
+        assert_eq!(read_ease(&s("out_sine")), Some(crate::Ease::Named(29)));
+        assert_eq!(read_ease(&s("wobble")), None);
+        assert_eq!(read_ease(&Value::Null), Some(crate::Ease::Linear));
         let b = serde_json::json!({ "cubic_bezier": [0.25, 0.1, 0.25, 1.0] });
-        assert_eq!(read_ease(&b), crate::Ease::Bezier([0.25, 0.1, 0.25, 1.0]));
+        assert_eq!(read_ease(&b), Some(crate::Ease::Bezier([0.25, 0.1, 0.25, 1.0])));
     }
 
     /// Native libraries: each system retains only its own (otherwise, on Linux, Windows-specific

@@ -1508,10 +1508,9 @@ impl Server {
         let (clock, rest) = if w.get(1) == Some(&"of") {
             (args::id(&p.arg(seg, "clock").unwrap_or_default()), &w[3..])
         } else {
-            let def = self.data.dimension_types.iter().find(|t| t.name == s.dim).map(|t| t.default_clock.clone());
-            match def.filter(|c| !c.is_empty()) {
-                Some(c) => (c, &w[1..]),
-                None => return Err(Fail(tr!("commands.time.no_default_clock", s.dim.clone()))),
+            match self.default_clock_of(&s.dim) {
+                Some(c) => (c.to_owned(), &w[1..]),
+                None => return Err(Fail(tr!("commands.time.no_default_clock", self.dimension_type_of(&s.dim)))),
             }
         };
         let ticks = self.clock_total(&clock);
