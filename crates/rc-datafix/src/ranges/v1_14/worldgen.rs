@@ -185,11 +185,7 @@ fn flat_structures(options: Option<&Nbt>) -> Nbt {
     for &(id, name, spacing, separation, salt, least) in STRUCTURES {
         let option = |key: &str| of(name).and_then(|options| options.get(key));
         let spacing = match name {
-            // The game writes the separation of monuments over their spacing.
-            "oceanmonument" => match option("separation") {
-                Some(value) => Some(int_in_text(value, separation, least)),
-                None => option("spacing").map(|value| int_in_text(value, spacing, least)),
-            },
+            "oceanmonument" => of(name).and_then(|options| monument_spacing(options, spacing, separation, least)),
             "village" if options.is_none() => Some(spacing),
             _ => option("distance").map(|value| int_in_text(value, spacing, least)),
         };
@@ -212,11 +208,40 @@ fn flat_structures(options: Option<&Nbt>) -> Nbt {
     result
 }
 
-/// An int written as a text, `usual` when it is not one, raised to `least`. The game also takes the
-/// digits of other scripts; this does not.
-fn int_in_text(value: &Nbt, usual: i32, least: i32) -> i32 {
-    value.as_str().and_then(|digits| digits.parse::<i32>().ok()).unwrap_or(usual).max(least)
+/// The spacing of monuments, which the game writes their separation over: of the two options, the
+/// last one it walks decides.
+fn monument_spacing(options: &Nbt, spacing: i32, separation: i32, least: i32) -> Option<i32> {
+    let Nbt::Compound(options) = options else { return None };
+    let mut options = options.clone();
+    sort_like_the_game(&mut options, 16);
+    options.iter().fold(None, |found, (key, value)| match key.as_str() {
+        "spacing" => Some(int_in_text(value, found.unwrap_or(spacing), least)),
+        "separation" => Some(int_in_text(value, separation, least)),
+        _ => found,
+    })
 }
+
+/// An int written as a text, `usual` when it is not one, raised to `least`.
+fn int_in_text(value: &Nbt, usual: i32, least: i32) -> i32 {
+    value.as_str().and_then(parse_int).unwrap_or(usual).max(least)
+}
+
+/// A text as the game reads an int: the decimal digits of every script are digits.
+fn parse_int(text: &str) -> Option<i32> {
+    let ascii = |c: char| {
+        let digit = DIGIT_ZEROS.iter().map(|&zero| u32::from(c).wrapping_sub(zero)).find(|&digit| digit < 10);
+        digit.and_then(|digit| char::from_digit(digit, 10)).unwrap_or(c)
+    };
+    text.chars().map(ascii).collect::<String>().parse().ok()
+}
+
+/// The digit zero of each script, which the nine others follow. To the game, a character of two
+/// UTF-16 units is no digit: those are left out.
+const DIGIT_ZEROS: [u32; 36] = [
+    0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6, 0x0D66, 0x0DE6, 0x0E50,
+    0x0ED0, 0x0F20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50,
+    0xA620, 0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
+];
 
 // ---- Dimensions read one by one ----
 
