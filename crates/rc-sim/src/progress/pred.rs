@@ -6,6 +6,7 @@ use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
 use crate::commands::ents::E;
+use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
 use crate::player::Stack;
 use crate::projectiles::Proj;
@@ -935,22 +936,14 @@ impl Server {
         }
     }
 
-    /// Active effects: (id, amplifier, duration, ambient, visible).
-    fn w_effects(&self, w: Who<'_>) -> Vec<(String, i32, i32, bool, bool)> {
+    /// Active effects: the player's, a mob's, or those of a living entity kept as its compound.
+    fn w_effects(&self, w: Who<'_>) -> Vec<Inst> {
         match w {
-            Who::E(E::Player) => {
-                self.life.fx.list.iter().map(|i| (i.id.clone(), i.amp, i.dur, i.ambient, i.visible)).collect()
-            }
-            _ => {
-                let id = self.w_id(w);
-                self.cmd
-                    .mob_effects
-                    .get(&id)
-                    .map(|l| {
-                        l.iter().map(|e| (e.id.clone(), e.amplifier, e.duration, e.ambient, e.particles)).collect()
-                    })
-                    .unwrap_or_default()
-            }
+            Who::E(E::Player) => self.life.fx.list.clone(),
+            _ => match self.w_mob(w) {
+                Some(m) => m.x.effects.clone(),
+                None => self.other(self.w_id(w)).map(crate::effects::saved).unwrap_or_default(),
+            },
         }
     }
 
@@ -984,7 +977,10 @@ impl Server {
                     let n = self.w_nbt(w);
                     match flag {
                         "on_ground" => n.get("OnGround").and_then(Nbt::as_i64).is_some_and(|v| v != 0),
-                        "on_fire" => n.get("Fire").and_then(Nbt::as_i64).is_some_and(|v| v > 0),
+                        "on_fire" => {
+                            n.get("Fire").and_then(Nbt::as_i64).is_some_and(|v| v > 0)
+                                || self.living_deco_burns(self.w_id(w))
+                        }
                         "baby" => n.get("Age").and_then(Nbt::as_i64).is_some_and(|v| v < 0),
                         _ => false,
                     }
@@ -1085,11 +1081,11 @@ impl Server {
                 }
                 let Value::Object(want) = v else { return true };
                 want.iter().all(|(id, pr)| {
-                    have.iter().find(|e| id_eq(id, &e.0)).is_some_and(|e| {
-                        ints(pr.get("amplifier"), i64::from(e.1))
-                            && ints(pr.get("duration"), i64::from(e.2))
-                            && opt_bool(pr, "ambient").is_none_or(|b| b == e.3)
-                            && opt_bool(pr, "visible").is_none_or(|b| b == e.4)
+                    have.iter().find(|e| id_eq(id, &e.id)).is_some_and(|e| {
+                        ints(pr.get("amplifier"), i64::from(e.amp))
+                            && ints(pr.get("duration"), i64::from(e.dur))
+                            && opt_bool(pr, "ambient").is_none_or(|b| b == e.ambient)
+                            && opt_bool(pr, "visible").is_none_or(|b| b == e.visible)
                     })
                 })
             }

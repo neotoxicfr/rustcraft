@@ -1963,7 +1963,10 @@ impl Server {
         }
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         let mut values: Vec<(u8, Meta)> = Vec::new();
-        let shared = shared_flags(e, int(e, "Fire").is_some_and(|f| f > 0));
+        // A living decoration's fire can outlast what its saved short holds.
+        let on_fire = int(e, "Fire").is_some_and(|f| f > 0)
+            || (crate::decoration::tracked_position(e).is_some() && self.living_deco_burns(id));
+        let shared = shared_flags(e, on_fire);
         if shared != 0 {
             values.push((0, Meta::Byte(shared)));
         }

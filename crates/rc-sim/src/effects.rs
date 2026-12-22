@@ -314,6 +314,20 @@ impl Inst {
     }
 }
 
+/// Active effects saved in the compound `e` of a living entity.
+pub(crate) fn saved(e: &Nbt) -> Vec<Inst> {
+    list(e.get("active_effects")).iter().filter_map(Inst::from_nbt).collect()
+}
+
+/// Active effects `effects` saved in the compound `e` of a living entity: no field without any.
+pub(crate) fn save(effects: &[Inst], e: &mut Nbt) {
+    if effects.is_empty() {
+        crate::nbtio::remove(e, "active_effects");
+    } else {
+        crate::nbtio::set(e, "active_effects", Nbt::List(effects.iter().map(Inst::to_nbt).collect()));
+    }
+}
+
 /// Effects of the player.
 #[derive(Debug, Clone, Default)]
 pub struct Effects {
@@ -333,17 +347,12 @@ pub struct Effects {
 
 impl Effects {
     pub fn read(p: &Nbt) -> Effects {
-        let list = list(p.get("active_effects")).iter().filter_map(Inst::from_nbt).collect();
         let absorption = crate::nbtio::float(p, "AbsorptionAmount").unwrap_or(0.0);
-        Effects { list, absorption, dirty: true, ..Default::default() }
+        Effects { list: saved(p), absorption, dirty: true, ..Default::default() }
     }
 
     pub fn write(&self, root: &mut Nbt) {
-        if self.list.is_empty() {
-            crate::nbtio::remove(root, "active_effects");
-        } else {
-            crate::nbtio::set(root, "active_effects", Nbt::List(self.list.iter().map(Inst::to_nbt).collect()));
-        }
+        save(&self.list, root);
         crate::nbtio::set(root, "AbsorptionAmount", Nbt::Float(self.absorption));
     }
 

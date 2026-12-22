@@ -507,7 +507,7 @@ impl Server {
             return false;
         }
         if self.dmg_tag(ty, "minecraft:ignites_armor_stands") {
-            if super::mannequin::fire_ticks(e) > 0 {
+            if self.living_deco_burns(id) {
                 self.stand_burn(id, e, by, 0.15);
             } else {
                 self.deco_ignite(id, 100);

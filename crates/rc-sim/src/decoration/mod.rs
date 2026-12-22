@@ -8,6 +8,8 @@
 
 pub(crate) mod cushion;
 mod hanging;
+#[cfg(test)]
+mod living_attribute_and_effect_tests;
 mod living_blocks;
 #[cfg(test)]
 mod living_tests;
@@ -198,6 +200,10 @@ struct Live {
     /// Armor stand, mannequin: shown burning to the clients (its fire counter was above 0 at its
     /// last tick, or it has the visual fire).
     shown_burning: bool,
+    /// Armor stand, mannequin: its fire counter as last written. The compound holds the game's
+    /// saved form, cut to a short: too narrow for the lava or the lightning of a large burning
+    /// time (read through `deco_fire_at`).
+    fire: i32,
     /// Ticks since it entered the world: a frame shows its map every 10 (0 included), like the
     /// game's tracking of a frame.
     clock: u32,
@@ -215,6 +221,7 @@ struct Live {
 impl Live {
     /// Registry entry of decoration `id` kept as compound `e`.
     fn new(id: i32, kind: DKind, chunk: (i32, i32), slot: usize, e: &Nbt) -> Live {
+        let fire = mannequin::fire_ticks(e);
         Live {
             id,
             kind,
@@ -229,7 +236,8 @@ impl Live {
             piston: Default::default(),
             rank: crate::walk::next_rank(),
             ticked: false,
-            shown_burning: mannequin::shown_burning(e, mannequin::fire_ticks(e)),
+            shown_burning: mannequin::shown_burning(e, fire),
+            fire,
             clock: 0,
             tick_count: 0,
             was_in_water: false,
@@ -392,6 +400,19 @@ pub(crate) fn frame_box(pos: P, d: Dir, map: bool) -> Aabb {
 
 fn dbl(v: [f64; 3]) -> Nbt {
     Nbt::List(v.iter().map(|&x| Nbt::Double(x)).collect())
+}
+
+/// Field `key` of `n` set to the vector `v`: written over the three numbers it holds (a moving
+/// decoration does so every tick: no list rebuilt), or as a new list when it holds none.
+fn set_dbl(n: &mut Nbt, key: &str, v: [f64; 3]) {
+    if let Nbt::Compound(fields) = n
+        && let Some((_, Nbt::List(l))) = fields.iter_mut().find(|(k, _)| k == key)
+        && let [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] = l.as_mut_slice()
+    {
+        [*x, *y, *z] = v;
+        return;
+    }
+    nbtio::set(n, key, dbl(v));
 }
 
 /// Common fields of a new entity in the game's order (writing without identifier):

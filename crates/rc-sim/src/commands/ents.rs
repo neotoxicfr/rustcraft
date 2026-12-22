@@ -36,42 +36,6 @@ impl E {
     }
 }
 
-/// Active effect: identifier (`minecraft:speed`), amplifier, duration (−1 infinite), flags.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Effect {
-    pub id: String,
-    pub amplifier: i32,
-    pub duration: i32,
-    pub ambient: bool,
-    pub particles: bool,
-    pub icon: bool,
-}
-
-impl Effect {
-    pub fn to_nbt(&self) -> Nbt {
-        Nbt::Compound(vec![
-            ("id".into(), Nbt::String(self.id.clone())),
-            ("amplifier".into(), Nbt::Byte(self.amplifier as i8)),
-            ("duration".into(), Nbt::Int(self.duration)),
-            ("ambient".into(), Nbt::Byte(i8::from(self.ambient))),
-            ("show_particles".into(), Nbt::Byte(i8::from(self.particles))),
-            ("show_icon".into(), Nbt::Byte(i8::from(self.icon))),
-        ])
-    }
-
-    pub fn from_nbt(v: &Nbt) -> Option<Effect> {
-        let b = |k: &str, d: bool| nbtio::int(v, k).map_or(d, |x| x != 0);
-        Some(Effect {
-            id: v.get("id")?.as_str()?.to_owned(),
-            amplifier: nbtio::int(v, "amplifier").unwrap_or(0) as i32,
-            duration: nbtio::int(v, "duration").unwrap_or(0) as i32,
-            ambient: b("ambient", false),
-            particles: b("show_particles", true),
-            icon: b("show_icon", true),
-        })
-    }
-}
-
 impl Server {
     /// All living entities of the open world, in order of addition (identifiers).
     pub fn all_ents(&self) -> Vec<E> {
