@@ -402,8 +402,9 @@ fn icon_decoding_all(
 }
 
 /// Same choice decoding only the image retained: the names announce the sides, so the candidates
-/// are tried narrowest first among those wide enough, then largest first. An image whose real side
-/// differs from its name makes the choice on every decoded image, as before.
+/// are tried narrowest first among those wide enough, then largest first. A candidate whose real side
+/// differs from its name makes the choice on every decoded image, as before; the images not tried
+/// are taken at their name's word, which the official asset index keeps for the five.
 fn icon_decoding_one(
     want: u32,
     load: impl Fn(&str) -> Option<rc_assets::texture::Image>,
