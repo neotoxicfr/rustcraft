@@ -185,7 +185,12 @@ pub fn long_jump_tick(s: &mut Server, m: &mut Mob, b: &mut Brain, j: &mut LongJu
             super::set_discard_friction(m, true);
             let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             let boost = len + f64::from(jump_boost(m));
-            m.vel = v.map(|x| x * (boost / len));
+            let launch = v.map(|x| x * (boost / len));
+            // A zero vector (no gravity, target half a block away) gives NaN here: the game ignores
+            // a motion that is not finite, the mob keeps its own.
+            if launch.iter().all(|x| x.is_finite()) {
+                m.vel = launch;
+            }
             m.needs_sync = true;
             b.mem.lj_mid.set(true);
             let snd = jump_sound(m);
@@ -210,6 +215,8 @@ fn jump_boost(m: &Mob) -> f32 {
     m.x.effects.iter().find(|e| e.id == "minecraft:jump_boost").map_or(0.0, |e| 0.1 * (e.amp as f32 + 1.0))
 }
 
+/// Only the main list keeps the search going, as in the game: once it is empty, a frog that wanted
+/// preferred blocks tries the first position set aside and gives up if it does not suit.
 fn pick_candidate(s: &mut Server, m: &mut Mob, b: &mut Brain, j: &mut LongJump, t: i64) {
     let mut view = DrawView::new(s, m);
     while !j.candidates.is_empty() {
@@ -316,7 +323,9 @@ fn jump_vector(s: &Server, m: &Mob, target: [f64; 3], max_v: f32, angle: i32) ->
     }
     let v0r = v0 * cos_a;
     let v0y = v0 * sin_a;
-    let samples = (r / v0r).ceil() as i32 * 2;
+    // Zero speed: infinite quotient, saturated then doubled with the wrap of a Java integer (no
+    // sample, trajectory accepted).
+    let samples = ((r / v0r).ceil() as i32).wrapping_mul(2);
     let mut ri = 0.0;
     let mut prev: Option<[f64; 3]> = None;
     let (w, h, _) = super::pose_dims_for(m, super::POSE_LONG_JUMPING);
@@ -427,6 +436,7 @@ pub fn prepare_ram_start(s: &mut Server, m: &mut Mob, b: &mut Brain, p: &mut Pre
         }
     }
     let _ = f;
+    // No target seen: the candidate of the previous attempt stays, as in the game.
     if let Some(e) = chosen {
         choose_ram_position(s, m, p, e);
     }

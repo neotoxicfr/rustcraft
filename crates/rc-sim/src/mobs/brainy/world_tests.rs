@@ -9,9 +9,11 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
+use super::super::super::mob::Mob;
 use super::super::super::species::Kind;
 use super::super::super::tests::{drain_until, kind_id, prep, run_ticks, saved};
 use super::super::brain::{Act, Brain};
+use super::super::goat;
 use crate::blocks::probe::Probe;
 use crate::tests::{start_test, test_world};
 use crate::tests_g3f13::{finish, open};
@@ -291,6 +293,24 @@ fn game_tick(p: &mut Probe) {
     p.s.tick += 1;
 }
 
+/// Identifiers of the mobs of `kind`, in the order of the list.
+fn ids(p: &Probe, kind: Kind) -> Vec<i32> {
+    p.s.mobs.of_kind(kind).map(|m| m.id).collect()
+}
+
+/// Mob `id` taken out of the list with its brain apart, as during its AI step.
+fn take_with_brain(p: &mut Probe, id: i32) -> (usize, Box<Mob>, Box<Brain>) {
+    let slot = p.s.mob_index(id).expect("mob");
+    let mut m = p.s.mobs.list.take(slot).expect("mob");
+    let b = m.bm.brain.take().expect("brain");
+    (slot, m, b)
+}
+
+fn put_back(p: &mut Probe, (slot, mut m, b): (usize, Box<Mob>, Box<Brain>)) {
+    m.bm.brain = Some(b);
+    p.s.mobs.list.put(slot, m);
+}
+
 /// Two frogs in love: the one that ends the breeding carries the spawn and turns to laying it.
 /// Before: the memory was written to the brain the frog does not hold during its own AI step, so no
 /// frog bred by the player ever laid.
@@ -315,5 +335,31 @@ fn bred_frog_is_pregnant_and_turns_to_laying() {
     let pregnant: Vec<&&Brain> = brains.iter().filter(|b| b.mem.pregnant.has()).collect();
     assert_eq!((brains.len(), pregnant.len()), (2, 1), "one of the two frogs carries the spawn");
     assert_eq!(pregnant[0].act, Act::LaySpawn, "activity of the pregnant frog");
+    finish(p, dir);
+}
+
+/// Without gravity every trajectory has zero speed: the goat still prepares its jump, but the
+/// launch vector (0 / 0) is not a number and is ignored like by the game, the goat keeps its motion.
+/// Before: its velocity, then its position, became NaN.
+#[test]
+fn long_jump_without_gravity_keeps_a_finite_velocity() {
+    const MOTION: [f64; 3] = [0.0, -0.0784, 0.0];
+    let (mut p, dir) = open("goatweightless");
+    // Three blocks high: the goat cannot walk to the top.
+    run(&mut p, "fill 133 -60 0 133 -58 0 minecraft:stone");
+    run(&mut p, "summon minecraft:goat 130.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    let goat_id = ids(&p, Kind::Goat)[0];
+    let (slot, mut m, mut b) = take_with_brain(&mut p, goat_id);
+    m.attrs.gravity.base = 0.0;
+    m.on_ground = true;
+    m.vel = MOTION;
+    let mut jump = goat::long_jump(600, 1200, 5, 5, false);
+    jump.candidates = vec![([133, -57, 0], 1)];
+    goat::long_jump_tick(&mut p.s, &mut m, &mut b, &mut jump, 0);
+    assert_eq!(jump.chosen, Some([0.0; 3]), "zero-speed trajectory kept, as in the game");
+    goat::long_jump_tick(&mut p.s, &mut m, &mut b, &mut jump, 40);
+    assert!(b.mem.lj_mid.has(), "jump not launched");
+    assert_eq!(m.vel, MOTION);
+    put_back(&mut p, (slot, m, b));
     finish(p, dir);
 }
