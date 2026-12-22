@@ -996,7 +996,7 @@ impl Server {
                 removed.get("id").and_then(rc_proto::nbt::Nbt::as_str),
                 Some("minecraft:chest" | "minecraft:trapped_chest")
             ) {
-                self.golem_chest_removed(p);
+                self.golem_chest_removed(p, removed);
             }
         }
     }

@@ -77,11 +77,23 @@ impl Server {
     /// Loot container opened (`by_player`: player's luck) or broken: table drawn, contents
     /// written, table forgotten. Returns false if there was no table.
     pub(crate) fn unpack_loot(&mut self, p: [i32; 3], by_player: bool) -> bool {
-        let Some(be) = self.block_entity(p) else { return false };
+        let sealed = self.block_entity(p).filter(|be| be.get("LootTable").is_some());
+        let Some(mut be) = sealed.cloned() else { return false };
+        let Some(table) = self.unpack_loot_of(&mut be, p, by_player) else { return false };
+        if let Some(old) = self.be_get_mut(p) {
+            *old = be;
+        }
+        if by_player {
+            self.s9_container_loot(&table); // S9
+        }
+        true
+    }
+
+    /// `unpack_loot` on the block entity itself, in place at `p` or taken away from there. Returns
+    /// the table drawn.
+    pub(crate) fn unpack_loot_of(&mut self, be: &mut Nbt, p: [i32; 3], by_player: bool) -> Option<String> {
         // Identifier read like the game (`chests/x` → `minecraft:chests/x`).
-        let Some(table) = be.get("LootTable").and_then(Nbt::as_str).map(crate::commands::args::id) else {
-            return false;
-        };
+        let table = be.get("LootTable").and_then(Nbt::as_str).map(crate::commands::args::id)?;
         let seed = be.get("LootTableSeed").and_then(Nbt::as_i64).unwrap_or(0);
         let id = be.get("id").and_then(Nbt::as_str).unwrap_or("").to_owned();
         // Decorated pot: a single slot, kept under the key `item` (no `Items` list).
@@ -89,25 +101,20 @@ impl Server {
         let size = if pot { 1 } else { loot_size(&id).unwrap_or(27) };
         let mut items = if pot { vec![be.get("item").and_then(Stack::from_nbt)] } else { read_items(be, size) };
         self.fill_loot(&table, seed, by_player, &mut items, p);
-        if let Some(be) = self.block_entity_mut(p, &id) {
-            crate::nbtio::remove(be, "LootTable");
-            crate::nbtio::remove(be, "LootTableSeed");
-            if pot {
-                match items.first().cloned().flatten() {
-                    Some(s) => crate::nbtio::set(be, "item", s.to_nbt(None)),
-                    None => crate::nbtio::remove(be, "item"),
-                }
-            } else {
-                write_items(be, &items);
+        crate::nbtio::remove(be, "LootTable");
+        crate::nbtio::remove(be, "LootTableSeed");
+        if pot {
+            match items.first().cloned().flatten() {
+                Some(s) => crate::nbtio::set(be, "item", s.to_nbt(None)),
+                None => crate::nbtio::remove(be, "item"),
             }
+        } else {
+            write_items(be, &items);
         }
         if crate::life::s2log() {
             eprintln!("singleplayer: loot {table} (seed {seed}) at {p:?}");
         }
-        if by_player {
-            self.s9_container_loot(&table); // S9
-        }
-        true
+        Some(table)
     }
 
     /// Draw of a loot table into `items`: fixed seed, otherwise the table's sequence,

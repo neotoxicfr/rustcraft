@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::blocks::flag;
 use crate::blocks::probe::{Probe, state_string};
 use crate::mobs::leash::{Anchor, Holder, Leash};
 use crate::mobs::villager::brain::DimKey;
@@ -62,15 +63,16 @@ impl World {
     }
 
     fn put(&mut self, at: P, slot: usize, n: i32) {
-        let mut items = self.p.s.half_items(at);
+        let half = Half::Here(at);
+        let mut items = self.p.s.half_items(&half);
         items[slot] = Some(cobble(n));
-        self.p.s.write_half(at, &items);
+        self.p.s.write_half(&half, &items);
     }
 
     /// Counts per slot of cobblestone in the half at `at` (0: empty or something else).
     fn cobble_in(&self, at: P) -> Vec<i32> {
         let count = |s: Option<Stack>| s.filter(|s| s.id == COBBLE).map_or(0, |s| s.count);
-        self.p.s.half_items(at).into_iter().map(count).collect()
+        self.p.s.half_items(&Half::Here(at)).into_iter().map(count).collect()
     }
 
     fn seal(&mut self, at: P) {
@@ -92,16 +94,23 @@ impl World {
         m
     }
 
-    /// Blocks set while the golem is in the world's list, like between two of its ticks.
-    fn set_around(&mut self, mut m: Mob, blocks: &[(P, &str)]) -> Mob {
+    /// `act` done while the golem is in the world's list, like between two of its ticks.
+    fn between_ticks(&mut self, mut m: Mob, act: impl FnOnce(&mut Self)) -> Mob {
         let id = m.id;
         m.persistent = true;
         self.p.s.add_mob(m);
-        for (at, state) in blocks {
-            self.set(*at, state);
-        }
+        act(self);
         let slot = self.p.s.mobs.index_of(id).expect("golem in the list");
         *self.p.s.mobs.list.take(slot).expect("golem in its slot")
+    }
+
+    /// Blocks set (without side effects) between two ticks of the golem.
+    fn set_around(&mut self, m: Mob, blocks: &[(P, &str)]) -> Mob {
+        self.between_ticks(m, |w| {
+            for (at, state) in blocks {
+                w.set(*at, state);
+            }
+        })
     }
 
     fn transport(&mut self, m: &mut Mob, ticks: i32) {
@@ -325,7 +334,8 @@ fn replaced_chest_is_not_the_chosen_one() {
 }
 
 /// The other half replaced during the exchange by another container, or by another chest: the
-/// golem neither takes from it nor puts anything into it.
+/// golem neither takes from it nor puts anything into it. `setblock` does not throw the contents:
+/// like the game, the golem still takes from the half taken away.
 #[test]
 fn block_replacing_the_other_half_is_left_alone() {
     let mut w = world("otherhalf");
@@ -344,11 +354,118 @@ fn block_replacing_the_other_half_is_left_alone() {
             let before = w.p.s.block_entity(RIGHT).cloned();
             w.transport(&mut m, EXCHANGE - 10);
             assert_eq!(w.p.s.block_entity(RIGHT), before.as_ref(), "{block} touched, hand {hand}");
-            assert_eq!(held(&m), 0, "{block}, hand {hand}");
+            assert_eq!(held(&m), 16 - hand, "{block}, hand {hand}");
             w.set(RIGHT, "minecraft:air");
             w.set(LEFT, "minecraft:air");
         }
     }
+}
+
+/// The other half really broken during the exchange: its contents are on the ground, nothing is
+/// left to take from it.
+#[test]
+fn broken_other_half_is_empty() {
+    let mut w = world("brokenhalf");
+    w.double_chest("minecraft:copper_chest");
+    w.put(RIGHT, 0, 20);
+    let mut m = w.golem(0);
+    w.transport(&mut m, 10);
+    let mut m = w.between_ticks(m, |w| assert!(w.p.s.destroy_block(RIGHT, true, 512)));
+    w.transport(&mut m, EXCHANGE - 10);
+    assert_eq!((held(&m), w.cobble_in(LEFT)[0]), (0, 0));
+}
+
+/// The other half taken away with its contents by `setblock` still decides the drop-off: with
+/// another item in it the golem keeps its stack, full of the same item it sends the stack to the
+/// remaining half.
+#[test]
+fn contents_of_the_removed_half_count_for_the_drop_off() {
+    let mut w = world("removedhalf");
+    let dirt = Stack { id: "minecraft:dirt".into(), count: 1, components: None };
+    for (contents, left) in [(vec![Some(dirt)], (16, 0)), (vec![Some(cobble(64)); HALF], (0, 16))] {
+        w.double_chest("minecraft:chest");
+        w.p.s.write_half(&Half::Here(RIGHT), &contents);
+        let mut m = w.golem(16);
+        w.transport(&mut m, 10);
+        let mut m = w.set_around(m, &[(RIGHT, "minecraft:air")]);
+        w.transport(&mut m, EXCHANGE - 10);
+        assert_eq!((held(&m), w.cobble_in(LEFT)[0]), left);
+        w.set(LEFT, "minecraft:air");
+    }
+}
+
+/// Two golems chose the same chest: the half taken away is the same for both, its stacks are not
+/// taken twice.
+#[test]
+fn removed_half_is_shared_by_the_golems() {
+    let mut w = world("sharedhalf");
+    w.double_chest("minecraft:copper_chest");
+    w.put(RIGHT, 0, 20);
+    let (mut first, mut second) = (w.golem(0), w.golem(0));
+    w.transport(&mut first, 1);
+    w.transport(&mut second, 1);
+    assert_eq!((target(&first), target(&second)), (Some(LEFT), Some(LEFT)));
+    let mut second = Some(second);
+    let mut first = w.between_ticks(first, |w| {
+        second = second.take().map(|m| w.set_around(m, &[(RIGHT, "minecraft:air")]));
+    });
+    let mut second = second.expect("second golem");
+    w.transport(&mut first, EXCHANGE - 1);
+    w.transport(&mut second, EXCHANGE - 1);
+    assert_eq!((held(&first), held(&second)), (16, 4));
+}
+
+/// Loot still sealed in the half taken away is drawn when the golem looks into it, the same as in
+/// a half in place.
+#[test]
+fn sealed_loot_of_the_removed_half_is_drawn() {
+    let mut w = world("sealedhalf");
+    let mut hands = Vec::new();
+    for removed in [false, true] {
+        w.double_chest("minecraft:copper_chest");
+        w.seal(RIGHT);
+        let mut m = w.golem(0);
+        w.transport(&mut m, 1);
+        assert_eq!(target(&m), Some(LEFT));
+        assert!(w.sealed(RIGHT), "loot drawn before the golem looks into the chest");
+        let blocks = [(RIGHT, "minecraft:air")];
+        let mut m = w.set_around(m, if removed { &blocks } else { &[] });
+        w.transport(&mut m, EXCHANGE - 1);
+        hands.push(m.equipment[0].take());
+        w.set(RIGHT, "minecraft:air");
+        w.set(LEFT, "minecraft:air");
+    }
+    assert!(hands[0].is_some(), "nothing picked up from the loot");
+    assert_eq!(hands[0], hands[1]);
+}
+
+/// Like the game, the end of the exchange also tells the comparators around the removed half: one
+/// that a strict `setblock` left on reads again.
+#[test]
+fn exchange_updates_the_comparators_of_the_removed_half() {
+    let mut w = world("removedcomparator");
+    let comparator = [RIGHT[0] + 1, Y, RIGHT[2]];
+    let powered = |w: &mut World| {
+        for _ in 0..5 {
+            w.p.tick();
+        }
+        state_string(&w.p.s, w.p.s.get(comparator)).contains("powered=true")
+    };
+    w.double_chest("minecraft:copper_chest");
+    w.put(RIGHT, 0, 20);
+    w.set(comparator, "minecraft:comparator[facing=west]");
+    w.p.s.container_changed(RIGHT);
+    assert!(powered(&mut w));
+    let mut m = w.golem(0);
+    w.transport(&mut m, 10);
+    let mut m = w.between_ticks(m, |w| {
+        let air = w.p.s.air();
+        assert!(w.p.s.set_block(RIGHT, air, flag::CLIENTS | 816));
+    });
+    assert!(powered(&mut w), "comparator told by the strict removal");
+    w.transport(&mut m, EXCHANGE - 10);
+    assert_eq!(held(&m), 16);
+    assert!(!powered(&mut w), "comparator not told about the exchange");
 }
 
 /// A copper chest that oxidises is still the same chest: the exchange goes on.
