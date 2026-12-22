@@ -7,10 +7,14 @@ use rc_client::Event;
 use rc_proto_v777::play::SoundRef;
 
 use super::super::jrand::JRand;
-use super::super::mob::{Ent, Mob};
+use super::super::leash::{Anchor, Holder, Leash};
+use super::super::mob::{Ent, Mob, Passenger};
 use super::super::species::Kind;
+use super::llama::Spit;
 use super::{BODY, SADDLE};
 use crate::blocks::probe::Probe;
+use crate::dims::{NETHER, OVERWORLD};
+use crate::lan::ctx::PlayerCtx;
 use crate::other_dimension_send_tests::new_world;
 use crate::server::Server;
 
@@ -24,6 +28,14 @@ fn world(tag: &str) -> Probe {
     p.s.load_now(&around);
     let _ = p.take_events();
     p
+}
+
+fn guest(s: &Server) -> &PlayerCtx {
+    s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_deref()).expect("guest state")
+}
+
+fn guest_mut(s: &mut Server) -> &mut PlayerCtx {
+    s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_deref_mut()).expect("guest state")
 }
 
 /// Puts a mob without AI in the world, `setup` applied first.
@@ -43,6 +55,83 @@ fn with_mob<T>(s: &mut Server, id: i32, f: impl FnOnce(&mut Server, &mut Mob) ->
     let r = f(s, &mut m);
     s.mobs.list.put(i, m);
     r
+}
+
+// ---------- Llama spit and the other players ----------
+
+/// A spit of llama `owner` flying east, through a player standing at x = 2.5, z = 0.5.
+fn spit_at_the_guest(owner: i32, left_owner: bool) -> Spit {
+    Spit {
+        id: 990_000,
+        owner,
+        pos: [1.0, GROUND + 1.0, 0.5],
+        vel: [3.0, 0.0, 0.0],
+        yaw: 0.0,
+        pitch: 0.0,
+        rng: JRand::new(7),
+        removed: false,
+        left_owner,
+        tick: 5,
+        rank: 0,
+    }
+}
+
+/// World with a guest at x = 2.5 and a llama; the host 10 blocks aside.
+fn guest_and_llama(tag: &str) -> (Probe, i32) {
+    let mut p = world(tag);
+    let _link = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [2.5, GROUND, 0.5]);
+    guest_mut(&mut p.s).game_mode = 0;
+    p.s.pos = [0.5, GROUND, 10.5];
+    let llama = put(&mut p, Kind::Llama, [-6.5, GROUND, 0.5], |_| {});
+    (p, llama)
+}
+
+/// A spit crossing a guest hurts it by 1, the host untouched. Before: only the player installed
+/// for the walk of the entities could be hit, the spit flew through the others.
+#[test]
+fn a_spit_hits_another_player() {
+    let (mut p, llama) = guest_and_llama("spit-guest");
+    let before = guest(&p.s).vit.health;
+    p.s.mobs.mounts.spits.push(spit_at_the_guest(llama, true));
+    p.s.spits_tick();
+    assert_eq!(guest(&p.s).vit.health, before - 1.0, "guest crossed by the spit");
+    assert_eq!(p.s.life.vit.health, 20.0, "host aside");
+    p.s.lan_close();
+}
+
+/// Neither a guest in another world, nor a spectator, nor a dead one stops a spit at the same place.
+#[test]
+fn a_spit_flies_through_guests_it_cannot_meet() {
+    let (mut p, llama) = guest_and_llama("spit-guest-elsewhere");
+    for (what, world, game_mode, dead) in
+        [("in the Nether", NETHER, 0, false), ("spectator", OVERWORLD, 3, false), ("dead", OVERWORLD, 0, true)]
+    {
+        let c = guest_mut(&mut p.s);
+        c.client_world = world.into();
+        c.game_mode = game_mode;
+        c.vit.dead = dead;
+        let before = guest(&p.s).vit.health;
+        p.s.mobs.mounts.spits.clear();
+        p.s.mobs.mounts.spits.push(spit_at_the_guest(llama, true));
+        p.s.spits_tick();
+        assert_eq!(guest(&p.s).vit.health, before, "guest hit: {what}");
+        assert!(!p.s.mobs.mounts.spits.first().expect("spit").removed, "spit stopped: {what}");
+    }
+    p.s.lan_close();
+}
+
+/// Until its spit has left it, the llama does not hit the guest riding it.
+#[test]
+fn a_spit_spares_the_guest_riding_the_llama() {
+    let (mut p, llama) = guest_and_llama("spit-guest-rider");
+    let rider = Passenger::Player(guest(&p.s).player_id);
+    with_mob(&mut p.s, llama, |_, m| m.mount.passengers.push(rider));
+    let before = guest(&p.s).vit.health;
+    p.s.mobs.mounts.spits.push(spit_at_the_guest(llama, false));
+    p.s.spits_tick();
+    assert_eq!(guest(&p.s).vit.health, before, "rider hit by its own llama");
+    assert!(!p.s.mobs.mounts.spits.first().expect("spit").left_owner, "left the llama while on its rider");
+    p.s.lan_close();
 }
 
 // ---------- Targets of the trader's llama ----------
@@ -72,6 +161,53 @@ fn a_trader_llama_ignores_zombified_piglins() {
     assert_eq!(target_within(&mut p, llama, 400), None, "target taken with only zombified piglin {piglin} around");
     let zombie = put(&mut p, Kind::Zombie, [0.5, GROUND, 4.5], |_| {});
     assert_eq!(target_within(&mut p, llama, 400), Some(Ent::Mob(zombie)), "zombie not aimed at");
+}
+
+// ---------- Caravan ----------
+
+fn hold_on_a_lead(m: &mut Mob) {
+    let leash = Leash { holder: Some(Holder::Player), anchor: Anchor::Uuid(1), angular: 0.0, home: None };
+    m.leash = Some(Box::new(leash));
+}
+
+/// Head of the caravan that llama `id` joins, if it joins one.
+fn joins(p: &mut Probe, id: i32) -> Option<i32> {
+    with_mob(&mut p.s, id, |s, m| s.caravan_can_use(m).then(|| m.mount.caravan_head.expect("head")))
+}
+
+/// Among leashed llamas, the nearest is followed (the last met at equal distance), without
+/// allocating; the last llama of a caravan is preferred even farther; one already followed never.
+#[test]
+fn a_llama_joins_the_end_of_a_caravan_before_a_leashed_one() {
+    let mut p = world("caravan-choice");
+    let at = |x: f64, z: f64| [x, GROUND, z];
+    let lone = put(&mut p, Kind::Llama, at(0.5, 0.5), |_| {});
+    let far = put(&mut p, Kind::Llama, at(-5.5, 0.5), hold_on_a_lead);
+    let _first_met = put(&mut p, Kind::Llama, at(4.5, 0.5), hold_on_a_lead);
+    let last_met = put(&mut p, Kind::Llama, at(0.5, 4.5), hold_on_a_lead);
+    let _cow = put(&mut p, Kind::Cow, at(3.5, 0.5), hold_on_a_lead);
+
+    let leave = |p: &mut Probe, head: i32| {
+        with_mob(&mut p.s, lone, |_, m| m.mount.caravan_head = None);
+        with_mob(&mut p.s, head, |_, m| m.mount.caravan_tail = None);
+    };
+    assert_eq!(joins(&mut p, lone), Some(last_met), "nearest leashed llama");
+    leave(&mut p, last_met);
+
+    // A second llama follows the far one: it ends a caravan, and wins although farther.
+    let end = put(&mut p, Kind::Llama, at(-7.5, 0.5), |m| m.mount.caravan_head = Some(far));
+    with_mob(&mut p.s, far, |_, m| m.mount.caravan_tail = Some(end));
+    assert_eq!(joins(&mut p, lone), Some(end), "end of the caravan");
+    leave(&mut p, end);
+
+    // Too near to start walking: the search alone.
+    let _close = put(&mut p, Kind::Llama, at(0.5, 2.0), |m| m.mount.caravan_head = Some(far));
+    let (joined, allocations) = with_mob(&mut p.s, lone, |s, m| {
+        let before = crate::test_alloc::allocations();
+        (s.caravan_can_use(m), crate::test_alloc::allocations() - before)
+    });
+    assert!(!joined, "a llama within 2 blocks is not followed");
+    assert_eq!(allocations, 0, "allocations of a caravan search");
 }
 
 // ---------- Save ----------
