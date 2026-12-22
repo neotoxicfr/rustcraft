@@ -2013,6 +2013,10 @@ impl Server {
             6 => {
                 let main = 36 + self.held as usize;
                 self.slots.swap(main, 45);
+                // Each hand reacts to what it receives: a shield sounds in the off hand.
+                let (off, held) = (self.slots[45].clone(), self.slots[main].clone());
+                self.on_equip_item(45, held.as_ref(), off.as_ref());
+                self.on_equip_item(main, off.as_ref(), held.as_ref());
                 self.stop_using();
             }
             _ => {}

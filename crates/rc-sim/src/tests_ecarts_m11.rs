@@ -102,3 +102,25 @@ fn a_hardcore_death_makes_a_spectator() {
     p.s.perform_respawn();
     assert_eq!(p.s.game_mode, 0, "an ordinary world keeps the mode");
 }
+
+/// The swap key equips each hand with what it receives: a shield sounds as it reaches the off
+/// hand, not as it comes back. Over a slot of the inventory, the off hand is filled silently.
+/// Before: no sound in the first case, one in the last.
+#[test]
+fn the_swap_key_sounds_a_shield_reaching_the_off_hand() {
+    let (mut p, _dir) = new_world("m11-shield");
+    p.s.slots[36] = shield();
+    p.s.held = 0;
+    let _ = p.take_events();
+    p.s.on_hand_action(6);
+    assert_eq!((&p.s.slots[36], &p.s.slots[45]), (&None, &shield()));
+    assert_eq!(equip_sounds(&p), 1, "shield in the off hand");
+    p.s.on_hand_action(6);
+    assert_eq!((&p.s.slots[36], &p.s.slots[45]), (&shield(), &None));
+    assert_eq!(equip_sounds(&p), 0, "shield back in the main hand");
+
+    p.s.slots.swap(36, 9);
+    p.s.on_click(0, 0, 9, 40, crate::menus::mode::SWAP, Vec::new(), None);
+    assert_eq!((&p.s.slots[9], &p.s.slots[45]), (&None, &shield()), "swapped from the inventory");
+    assert_eq!(equip_sounds(&p), 0, "swapped over a slot");
+}
