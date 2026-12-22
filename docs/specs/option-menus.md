@@ -143,7 +143,8 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
 - Text wrapped to **170** wide. Box height = `10 × lines − 2` (no extra space
   after the 1st line, unlike items); box and text: `inventories.md`
   § 4.7. Drawn last, in a separate layer.
-- Shown if hovered, or if focused and the last input was the keyboard. Appearance delay: 0 by
+- Shown if hovered, or if focused and the last input was the keyboard; each component decides for
+  itself, and the focused one wins if two are to be shown. Appearance delay: 0 by
   default.
 - Position (mouse `(sx, sy)`, component rectangle `R`, box `w × h`):
   - **hover (normal case)**: `x = sx + 12`; if `x + w > W − 5`: `x = max(sx − 12 − w, 9)`.
