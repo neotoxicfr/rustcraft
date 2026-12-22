@@ -135,12 +135,13 @@ impl Server {
             self.riding_player_tick();
             self.mount_menu_tick();
         }
+        // Frozen too: a function run by the player's own tick may have killed one.
+        self.bolts_post();
         if runs {
             // Arrows and bolts of mobs, witch potions, golem snowballs, drowned tridents,
             // fireballs, wind charges: common projectile engine.
             self.fangs_post();
             self.spits_post();
-            self.bolts_post();
             self.end_world_post(); // Crystals
             self.ominous_items_post(); // Ominous item spawners
             if with_player {

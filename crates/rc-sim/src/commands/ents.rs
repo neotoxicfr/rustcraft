@@ -187,7 +187,11 @@ impl Server {
             E::Player => [self.yaw, self.pitch],
             E::Mob(i) => self.mobs.mob_ref_any(i).map_or([0.0; 2], |m| [m.yaw, m.pitch]),
             E::Item(_) | E::Orb(_) => [0.0; 2],
-            E::Other(i) => self.other(i).and_then(|n| nbtio::f32s::<2>(n.get("Rotation"))).unwrap_or_default(),
+            E::Other(i) => self
+                .other(i)
+                .and_then(|n| nbtio::f32s::<2>(n.get("Rotation")))
+                .or_else(|| self.live_bolt(i).map(|b| b.rot))
+                .unwrap_or_default(),
             E::OtherPlayer(id) => self.other_player(id).map_or([0.0; 2], |c| [c.yaw, c.pitch]),
         }
     }
@@ -421,7 +425,10 @@ impl Server {
             E::Player => self.pdata.root.get("Tags").cloned(),
             E::OtherPlayer(id) => self.other_player(id).and_then(|c| c.pdata.root.get("Tags").cloned()),
             E::Mob(i) => self.mobs.mob_ref_any(i).and_then(|m| m.nbt.as_ref()?.get("Tags").cloned()),
-            E::Other(i) => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            E::Other(i) => match self.live_bolt(i) {
+                Some(b) => Some(b.tags.clone()),
+                None => self.other(i).and_then(|n| n.get("Tags").cloned()),
+            },
             _ => None,
         };
         nbtio::list(n.as_ref()).iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()
@@ -440,6 +447,8 @@ impl Server {
             E::Other(i) => {
                 if let Some(o) = self.other_mut(i) {
                     nbtio::set(o, "Tags", v);
+                } else if let Some(b) = self.live_bolt_mut(i) {
+                    b.tags = v;
                 }
             }
             E::OtherPlayer(_) => {
@@ -584,6 +593,9 @@ impl Server {
                     if let Some([y, p]) = rot {
                         nbtio::set(o, "Rotation", Nbt::List(vec![Nbt::Float(y), Nbt::Float(p)]));
                     }
+                } else if let Some(b) = self.live_bolt_mut(i) {
+                    b.pos = pos;
+                    b.rot = rot.unwrap_or(b.rot);
                 }
                 let moved = self.refile_kept_entity(i);
                 if matches!(moved, KeptEntityMove::OutOfView | KeptEntityMove::ViewChanged) {
@@ -839,6 +851,7 @@ impl Server {
             }
             // F15: crystal (fight notified), cloud, ball, bullet.
             E::Other(i) if self.end_kill_other(i) => {}
+            E::Other(i) if self.bolt_kill(i) => {}
             // G5-F06: minecart killed (the contents drop), removed on the next minecart tick.
             E::Other(i) if self.cart_ref(i).is_some() => {
                 if let Some((k, mut c)) = self.cart_take(i) {
@@ -1124,8 +1137,8 @@ mod entity_access_tests {
         let (mut p, _dir) = crate::other_dimension_send_tests::new_world("uuid-guest");
         let u = rc_client::offline_uuid("Guest");
         let [a, b, c, d] = [96, 64, 32, 0].map(|k| (u >> k) as u32 as i32);
+        // Before the guest joins: `summon` refuses the UUID of a player of the world.
         cmd(&mut p, &format!("summon minecraft:marker 0.5 -60 0.5 {{UUID:[I;{a},{b},{c},{d}]}}"));
-        // The guest comes after: the summons refuses a UUID already in the world, a guest's included.
         let _keep = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
         let marker = first_of(&p, "minecraft:marker");
         assert_eq!(p.s.ent_uuid(marker), u, "marker UUID");
