@@ -886,7 +886,19 @@ impl StructureGen {
     /// all such chunks, is then not handed out. The reference walk mostly meets such chunks, and
     /// each handle taken on that list writes its count, a memory line every thread would fight for.
     fn starts_if_any(&self, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks) -> Option<Starts> {
-        let (or_insert, empty_arc) = (starts_or_insert(), starts_empty_arc());
+        self.starts_if_any_with(cx, cz, t, b, starts_or_insert(), starts_empty_arc())
+    }
+
+    /// [`Self::starts_if_any`] with the two start-cache switches given (see [`Self::starts_with`]).
+    fn starts_if_any_with(
+        &self,
+        cx: i32,
+        cz: i32,
+        t: &TerrainGenerator,
+        b: &Blocks,
+        or_insert: bool,
+        empty_arc: bool,
+    ) -> Option<Starts> {
         self.cached_starts(cx, cz, t, b, or_insert, empty_arc, |list| (!list.is_empty()).then(|| list.clone()))
     }
 

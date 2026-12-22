@@ -140,7 +140,7 @@ impl Spread {
     /// The game requires 0 ≤ separation < spacing; anything else is asked chunk by chunk, like
     /// the old path (which fails the same way the game's data check would).
     fn is_well_formed(&self) -> bool {
-        self.spacing >= 1 && self.offset_bound >= 1
+        self.spacing >= 1 && (1..=self.spacing).contains(&self.offset_bound)
     }
 
     /// The one chunk of region (gx, gz) where the set may place a structure.
