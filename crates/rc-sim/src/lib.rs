@@ -334,6 +334,8 @@ mod bench_player_effect_data; // player effect data: sync of the particle list a
 #[cfg(test)]
 mod tests_perf_pack; // the scene bench's `perf` data pack compiles with our command parser
 #[cfg(test)]
+mod tests_test_map; // the test map's data pack builds a complete, lasting map (docs/test-map.md)
+#[cfg(test)]
 mod tests_g4f08; // G4-F08: shulker push, TNT, sulfur cube, creaking, warden, smaller mob gaps
 #[cfg(test)]
 mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, loot targets

@@ -428,6 +428,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   `respawn` not displayed.
 - Forced chunks (`forceload`): `forceload add` loads each forced chunk with every chunk within two
   of it (read or generated), like the game's forced ticket, so it ticks wherever the player stands.
+  The command ends once the forced chunks themselves are there: the next command of the same
+  function can place blocks in them.
   On opening, every dimension other than the player's whose saved forced chunks are not empty is
   opened and those chunks loaded (they tick from the first tick). Gap still to close (listed in
   `docs/gaps-audit2.md`, G3-F13), not an accepted difference: the forced chunks saved in the

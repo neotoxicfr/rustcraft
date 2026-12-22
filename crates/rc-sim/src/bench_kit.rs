@@ -67,7 +67,7 @@ pub(crate) fn perf_pack_dir() -> PathBuf {
     dir
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(crate) fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("pack folder");
     for e in std::fs::read_dir(from).expect("pack read").flatten() {
         let target = to.join(e.file_name());
