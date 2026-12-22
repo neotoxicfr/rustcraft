@@ -1436,7 +1436,15 @@ impl Server {
             self.mob_knockback(m, f64::from(knockback), f64::from(s), f64::from(-c), Some(Ent::Player), swing.total(), true);
             self.life.vit.sprinting = false;
         }
+        // Struck mob out of the list: still found by id during the sweep (raid bar of a neighbor of
+        // the same raid).
+        if swing.sweep {
+            self.ghost_push(m);
+        }
         self.player_swing_feedback(&swing, m.id, &m.bbox());
+        if swing.sweep {
+            self.ghost_pop();
+        }
         // Hit dealt to a dragon part: non-living target, the memory is cleared.
         self.set_last_hurt_mob(Some(Ent::Player), (!self.mobs.end.part_attack).then_some(Ent::Mob(m.id)));
         // G5-F04: the weapon's own effect (mace smash), the after-hit effects (the victim's
