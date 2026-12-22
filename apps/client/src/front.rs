@@ -1384,7 +1384,7 @@ fn portal_frames() -> &'static [String; 32] {
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
-/// the pause menu (active with its tooltip unless the friends list is unavailable).
+/// the pause menu (greyed without a tooltip as long as the friends list is unavailable).
 fn title_friends(m: &dyn rc_text::Metrics, t: &dyn Fn(&str) -> String, (w, h): (i32, i32), available: bool) -> Widget {
     let x = w / 2 - (3 * 20 + 2 * 4) / 2;
     crate::menus::friends_button(m, t, FRIENDS, (x, h / 4 + 48 + 72), available)
@@ -1633,9 +1633,8 @@ mod tests {
         }
     }
 
-    /// Title friends button: active with the game's tooltip like the pause one, first icon of the
-    /// row; inactive without a tooltip when the friends list is unavailable (demo, offline
-    /// developer mode).
+    /// Title friends button, first icon of the row: greyed without a tooltip while the friends list is
+    /// unavailable (always for now), active with the game's tooltip otherwise, like the pause one.
     #[test]
     fn title_friends_button_follows_availability() {
         struct Fixed;
