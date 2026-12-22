@@ -208,3 +208,48 @@ fn the_fangs_bite_the_guests() {
     assert_eq!(after(&mut p, Some(evoker), 0), (14.0, 14.0), "both in the box");
     finish(p, dir);
 }
+
+/// `/data` giving a vex another summoner: it is resolved at once, the former one still loaded;
+/// none once the field is removed. Fails on the code before (the first summoner resolved stayed).
+#[test]
+fn a_vex_follows_the_summoner_its_data_names() {
+    let (mut p, dir) = open("vex-owner");
+    let first = stand(&mut p, Kind::Evoker, [4.5, -60.0, 4.5]);
+    let second = stand(&mut p, Kind::Evoker, [8.5, -60.0, 4.5]);
+    let vex = stand(&mut p, Kind::Vex, [6.5, -58.0, 4.5]);
+    let owner = |p: &mut Probe| {
+        let i = p.s.mob_index(vex).expect("vex");
+        let mut m = p.s.mobs.list.take(i).expect("vex");
+        let found = p.s.vex_owner(&mut m);
+        p.s.mobs.list.put(i, m);
+        found
+    };
+    let vex_uuid = crate::nbtio::uuid_text(p.s.mob_ref(vex).expect("vex").uuid);
+    for summoner in [first, second] {
+        let Nbt::IntArray(u) = crate::nbtio::uuid_nbt(p.s.mob_ref(summoner).expect("evoker").uuid) else {
+            panic!("uuid")
+        };
+        run(&mut p, &format!("data merge entity {vex_uuid} {{owner:[I;{},{},{},{}]}}", u[0], u[1], u[2], u[3]));
+        assert_eq!(owner(&mut p), Some(summoner));
+    }
+    run(&mut p, &format!("data remove entity {vex_uuid} owner"));
+    assert_eq!(owner(&mut p), None, "no summoner any more");
+    finish(p, dir);
+}
+
+/// The limited life of a vex: at 1 the tick hurts it and sets 20 ticks again; the lowest value a
+/// save can hold wraps around to the highest one, without a hit (a panic before in a build that
+/// checks overflows).
+#[test]
+fn the_life_of_a_vex_wraps_around() {
+    let (mut p, dir) = open("vex-life");
+    let mut m = p.s.new_mob(Kind::Vex, [4.5, -58.0, 4.5], 0.0);
+    let full = m.health;
+    m.ill.life = Some(i32::MIN);
+    p.s.vex_post_tick(&mut m);
+    assert_eq!((m.ill.life, m.health), (Some(i32::MAX), full));
+    m.ill.life = Some(1);
+    p.s.vex_post_tick(&mut m);
+    assert_eq!((m.ill.life, m.health), (Some(20), full - 1.0));
+    finish(p, dir);
+}
