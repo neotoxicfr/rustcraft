@@ -957,6 +957,9 @@ impl Server {
         for (x, z) in gone {
             self.forget_chunk(x, z);
         }
+        if host && self.sent.is_empty() && let Some(marks) = &mut self.send_landmarks {
+            marks.moved_far(Instant::now());
+        }
         self.generation_follows_players();
     }
 
@@ -1637,7 +1640,10 @@ impl Server {
         self.stage_log.lap(TickStage::ChunkAdoption);
         self.send_chunks();
         if let Some(marks) = &mut self.send_landmarks {
-            for line in marks.after_sending(self.sent.len(), self.queue.is_empty(), Instant::now()) {
+            let (x, z) = self.center.unwrap_or_default();
+            let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
+            let around = around.filter(|p| self.sent.contains(p)).count();
+            for line in marks.after_sending(self.sent.len(), around, self.queue.is_empty(), Instant::now()) {
                 eprintln!("{line}");
             }
         }
@@ -2004,20 +2010,31 @@ fn perf_tick_report(t: &crate::tickrate::TickRate) {
 /// Loading landmarks of the chunk sending, once per world opening, in ms since the opening began
 /// (the origin of `singleplayer: opened in`): first chunk sent, then first tick that ends with an
 /// empty send queue. The generation itself has its own line (`singleplayer: generated`).
+/// After a move that leaves nothing of the view (teleport), since that move: first chunk sent, then
+/// the 3 × 3 around the player.
 struct ChunkSendLandmarks {
     opened: Instant,
     first_sent: bool,
     queue_emptied: bool,
+    /// Last far move whose 3 × 3 is not sent yet; its first chunk already logged.
+    far_move: Option<(Instant, bool)>,
 }
 
 impl ChunkSendLandmarks {
     fn new(opened: Instant) -> Self {
-        ChunkSendLandmarks { opened, first_sent: false, queue_emptied: false }
+        ChunkSendLandmarks { opened, first_sent: false, queue_emptied: false, far_move: None }
     }
 
-    /// Lines to log after a tick's sending (`sent`: chunks sent so far); at most one of each per
-    /// opening. The queue only counts as emptied once something has been sent.
-    fn after_sending(&mut self, sent: usize, queue_empty: bool, now: Instant) -> Vec<String> {
+    /// Nothing the client was sent is left in the player's view (never before the first sending:
+    /// that wait is the opening's).
+    fn moved_far(&mut self, now: Instant) {
+        self.far_move = self.first_sent.then_some((now, false));
+    }
+
+    /// Lines to log after a tick's sending (`sent`: chunks the client holds, `around` of them in the
+    /// 3 × 3 of the player); at most one of each per opening and per far move. The queue only counts
+    /// as emptied once something has been sent.
+    fn after_sending(&mut self, sent: usize, around: usize, queue_empty: bool, now: Instant) -> Vec<String> {
         let ms = now.duration_since(self.opened).as_secs_f64() * 1e3;
         let mut lines = Vec::new();
         if sent > 0 && !self.first_sent {
@@ -2027,6 +2044,16 @@ impl ChunkSendLandmarks {
         if self.first_sent && queue_empty && !self.queue_emptied {
             self.queue_emptied = true;
             lines.push(format!("singleplayer: chunk queue empty {ms:.0} ms after opening ({sent} chunks sent)"));
+        }
+        if let Some((moved, first_logged)) = &mut self.far_move {
+            let ms = now.duration_since(*moved).as_secs_f64() * 1e3;
+            if sent > 0 && !std::mem::replace(first_logged, true) {
+                lines.push(format!("singleplayer: first chunk sent {ms:.0} ms after a far move"));
+            }
+            if around == 9 {
+                self.far_move = None;
+                lines.push(format!("singleplayer: 3x3 around the player sent {ms:.0} ms after a far move"));
+            }
         }
         lines
     }
@@ -2043,18 +2070,38 @@ mod send_landmark_tests {
         let opened = Instant::now();
         let at = |ms: u64| opened + std::time::Duration::from_millis(ms);
         let mut marks = ChunkSendLandmarks::new(opened);
-        assert!(marks.after_sending(0, true, at(50)).is_empty());
-        assert_eq!(marks.after_sending(9, false, at(120)), ["singleplayer: first chunk sent 120 ms after opening"]);
-        assert!(marks.after_sending(30, false, at(170)).is_empty());
+        assert!(marks.after_sending(0, 0, true, at(50)).is_empty());
+        assert_eq!(marks.after_sending(9, 9, false, at(120)), ["singleplayer: first chunk sent 120 ms after opening"]);
+        assert!(marks.after_sending(30, 9, false, at(170)).is_empty());
         assert_eq!(
-            marks.after_sending(49, true, at(220)),
+            marks.after_sending(49, 9, true, at(220)),
             ["singleplayer: chunk queue empty 220 ms after opening (49 chunks sent)"]
         );
-        assert!(marks.after_sending(60, false, at(400)).is_empty());
-        assert!(marks.after_sending(60, true, at(450)).is_empty());
+        assert!(marks.after_sending(60, 9, false, at(400)).is_empty());
+        assert!(marks.after_sending(60, 9, true, at(450)).is_empty());
         // Everything sent within one tick: both lines in that tick.
         let mut marks = ChunkSendLandmarks::new(opened);
-        assert_eq!(marks.after_sending(4, true, at(80)).len(), 2);
+        assert_eq!(marks.after_sending(4, 0, true, at(80)).len(), 2);
+    }
+
+    /// After a teleport out of the view: its first chunk, then the nine around the player, each
+    /// once; a teleport before anything was sent belongs to the opening.
+    #[test]
+    fn a_far_move_has_its_own_landmarks() {
+        let opened = Instant::now();
+        let at = |ms: u64| opened + std::time::Duration::from_millis(ms);
+        let mut marks = ChunkSendLandmarks::new(opened);
+        marks.moved_far(at(10));
+        assert_eq!(marks.after_sending(9, 9, true, at(100)).len(), 2, "the opening's two lines only");
+        marks.moved_far(at(1000));
+        assert!(marks.after_sending(0, 0, false, at(1000)).is_empty());
+        assert_eq!(marks.after_sending(3, 3, false, at(1100)), ["singleplayer: first chunk sent 100 ms after a far move"]);
+        assert!(marks.after_sending(8, 8, false, at(1150)).is_empty());
+        assert_eq!(
+            marks.after_sending(20, 9, false, at(1250)),
+            ["singleplayer: 3x3 around the player sent 250 ms after a far move"]
+        );
+        assert!(marks.after_sending(25, 9, true, at(1300)).is_empty());
     }
 }
 

@@ -572,6 +572,13 @@ SCENES.update({
     # Generation alone: world without regions, all cores then a single thread.
     "generation": {"at": "plains", "rd": 12, "secs": 40, "from": 20, "world": "fresh"},
     "generation-1thread": {"at": "plains", "rd": 12, "secs": 60, "from": 40, "world": "fresh", "env": {"RUSTCRAFT_THREADS": "1"}},
+    # Request list of the generation: world left 2 s after entering (read `generation_stop_ms`; the
+    # window of the frames stays empty), then a teleport out of the view 2 s after entering, thousands
+    # of chunks still waiting (also with `--env RUSTCRAFT_THREADS=4`, then 1).
+    "leave-while-loading": {"at": "plains", "rd": 32, "secs": 30, "from": 20, "world": "fresh",
+                            "env": {"RUSTCRAFT_ACTTEST": "wait:40;shot"}},
+    "teleport-while-loading": {"at": "plains", "rd": 32, "secs": 25, "from": 3, "world": "fresh",
+                               "cmd": cmd_of((40, "tp @s ~6000 ~ ~6000"))},
     # Integrated server: local network (host + 1, 2, 4 windowless guests), close-together saves.
     **{f"lan-{n}": {"at": "plains", "rd": 12, "secs": 50, "from": 25, "guests": n,
                     "cmd": cmd_of(*PUBLISH), "env": {"RUSTCRAFT_LAN_AUTH": "0"}} for n in (1, 2, 4)},
@@ -776,6 +783,7 @@ SCENE_GROUPS = {
                    "fresh-village-rd16", "fresh-forest-rd16", "fresh-ocean-rd16", "fresh-mountain-rd16"],
     # Generation measured end to end (profile with `--samply`, then `tools/hot_map.py`): the
     # 1-thread run gives clean self times, the fresh flights steady generation inside the window.
+    "generation-requests": ["leave-while-loading", "teleport-while-loading"],
     "generation-zone": ["generation", "generation-1thread", "fresh-village-rd16", "fresh-ocean-rd16",
                         "fresh-mountain-rd16", "crowd"],
     "first-use": ["first-locate", "first-place", "first-bonemeal", "first-ender-eye", "first-nether-trip",
@@ -1005,6 +1013,9 @@ FIRST_CHUNK = re.compile(r"\[perf\] first chunk received at (\d+) ms")
 CAUGHT_UP = re.compile(r"\[perf\] meshing caught up at (\d+) ms")
 SERVER_FIRST_CHUNK = re.compile(r"singleplayer: first chunk sent (\d+) ms after opening")
 SERVER_QUEUE_EMPTY = re.compile(r"singleplayer: chunk queue empty (\d+) ms after opening")
+FAR_MOVE_FIRST = re.compile(r"singleplayer: first chunk sent (\d+) ms after a far move")
+FAR_MOVE_AROUND = re.compile(r"singleplayer: 3x3 around the player sent (\d+) ms after a far move")
+GEN_STOP = re.compile(r"singleplayer: generation stopped in (\d+) ms, (\d+) chunks left in the queue")
 FIRST = re.compile(r"first frame: (\d+) ms")
 GEN = re.compile(r"singleplayer: generated (\d+) chunks in ([\d.]+) ms")
 # Phases of a generation batch and steps of the generator setup (`rc-sim/src/generation_timing.rs`).
@@ -1149,7 +1160,8 @@ def loading_landmarks(lines):
         return float(x.group(1)) if x else float("nan")
 
     m = {"first_chunk_ms": first(FIRST_CHUNK), "caught_up_ms": first(CAUGHT_UP), "stable_ms": first(STABLE),
-         "server_first_chunk_ms": first(SERVER_FIRST_CHUNK), "server_queue_empty_ms": first(SERVER_QUEUE_EMPTY)}
+         "server_first_chunk_ms": first(SERVER_FIRST_CHUNK), "server_queue_empty_ms": first(SERVER_QUEUE_EMPTY),
+         "far_move_first_chunk_ms": first(FAR_MOVE_FIRST), "far_move_around_ms": first(FAR_MOVE_AROUND)}
     m["meshing_after_last_column_ms"] = m["caught_up_ms"] - m["stable_ms"]
     return m
 
@@ -1234,6 +1246,8 @@ def analyse(log_path, frames_path, frm, secs):
     m["open_ms"] = first(OPENING)
     m["generator_ms"] = first(GEN_READY)
     m["closing_total_ms"] = first(SAVE_END, 3)
+    # Before that save, not counted in it: the generation threads ending.
+    m["generation_stop_ms"], m["generation_left"] = first(GEN_STOP), first(GEN_STOP, 2)
     for x in (STARTUP.search(l) for l in lines):
         if x:
             m.setdefault(f"startup:{x.group(1)}", float(x.group(2)))
@@ -1310,7 +1324,8 @@ SCENE_VARS = ("RUSTCRAFT_CMDTEST", "RUSTCRAFT_KEYTEST", "RUSTCRAFT_MENUTEST", "R
               "RUSTCRAFT_CREATIVETEST", "RUSTCRAFT_PARTICLES_BENCH", "RUSTCRAFT_THREADS",
               "RUSTCRAFT_AUTOSAVE_TICKS", "RUSTCRAFT_LAN_AUTH", "RUSTCRAFT_INVTEST", "RUSTCRAFT_INVCLICKS",
               "RUSTCRAFT_INVMOUSE", "RUSTCRAFT_BOOKTEST", "RUSTCRAFT_TABTEST", "RUSTCRAFT_DEBUGTEST",
-              "RUSTCRAFT_PACKSCREEN", "RUSTCRAFT_RELOADTEST", "RUSTCRAFT_BENCH_TURN", "RUSTCRAFT_FPSLIMIT")
+              "RUSTCRAFT_PACKSCREEN", "RUSTCRAFT_RELOADTEST", "RUSTCRAFT_BENCH_TURN", "RUSTCRAFT_FPSLIMIT",
+              "RUSTCRAFT_ACTTEST")
 # Variables of every launch (with the folders of the launch, set in `launch_env`).
 FIXED_ENV = {
     "RUSTCRAFT_BACKGROUND": "1", "RUSTCRAFT_LAN_BIND": "127.0.0.1", "RUSTCRAFT_SOLO": "perf",
@@ -1562,6 +1577,9 @@ KEYS = [
     ("meshing_after_last_column_ms", "meshing after last column ms", ".0f"),
     ("server_first_chunk_ms", "server first chunk sent ms", ".0f"),
     ("server_queue_empty_ms", "server chunk queue empty ms", ".0f"),
+    ("far_move_first_chunk_ms", "first chunk after a far move ms", ".0f"),
+    ("far_move_around_ms", "3x3 after a far move ms", ".0f"),
+    ("generation_stop_ms", "generation stop ms", ".0f"), ("generation_left", "chunks given up at closing", ".0f"),
     ("last_mesh_ms", "last mesh ms", ".0f"), ("receive_load_ms", "receive 0-5 s ms", ".0f"),
     ("audio_ready_ms", "audio ready ms", ".0f"), ("audio_joined_ms", "audio joined ms", ".0f"),
     ("audio_wait_ms", "audio wait ms", ".0f"), ("open_ms", "world opening ms", ".0f"),
