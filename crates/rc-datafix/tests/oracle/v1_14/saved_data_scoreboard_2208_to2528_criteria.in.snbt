@@ -1,0 +1,25 @@
+{
+    DataVersion: 2208,
+    data: {
+        Objectives: [
+            {
+                Name: "a",
+                CriteriaName: "minecraft.mined:minecraft.bee_hive",
+                DisplayName: "{\"text\":\"a\"}",
+                RenderType: "integer"
+            },
+            {Name: "b", CriteriaName: "minecraft.used:minecraft.soul_fire_torch"},
+            {Name: "c", CriteriaName: "minecraft.crafted:minecraft.warped_fungi"},
+            {Name: "d", CriteriaName: "minecraft.killed:minecraft.zombie_pigman"},
+            {Name: "e", CriteriaName: "minecraft.killed_by:minecraft.zombie_pigman"},
+            {Name: "f", CriteriaName: "minecraft.broken:minecraft.bee_hive"},
+            {Name: "g", CriteriaName: "minecraft.picked_up:minecraft.bee_hive"},
+            {Name: "h", CriteriaName: "minecraft.dropped:minecraft.zombie_pigman_spawn_egg"},
+            {Name: "i", CriteriaName: "minecraft.custom:minecraft.jump"},
+            {Name: "j", CriteriaName: "dummy"},
+            {Name: "k", CriteriaName: "minecraft.mined:minecraft.soul_fire_wall_torch"}
+        ],
+        Teams: [{Name: "t", DisplayName: "{\"text\":\"t\"}", MemberNamePrefix: "{\"text\":\"\"}"}],
+        PlayerScores: [{Name: "p", Objective: "a", Score: 1}]
+    }
+}

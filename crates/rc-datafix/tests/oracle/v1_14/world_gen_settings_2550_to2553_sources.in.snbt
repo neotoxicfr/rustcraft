@@ -1,0 +1,73 @@
+{
+    seed: 1L,
+    dimensions: {
+        overworld: {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:flat",
+                settings: {biome: "nether", layers: [{height: 1, block: "stone"}, {height: 2}]}
+            }
+        },
+        "mymod:a": {
+            type: "a",
+            generator: {
+                type: "minecraft:noise",
+                settings: "overworld",
+                biome_source: {type: "minecraft:fixed", biome: "mutated_mesa"}
+            }
+        },
+        "mymod:b": {
+            generator: {
+                type: "minecraft:noise",
+                settings: {default_block: "stone", default_fluid: "minecraft:water"},
+                biome_source: {
+                    type: "minecraft:checkerboard",
+                    biomes: ["hell", "minecraft:nether", "minecraft:plains", "void"],
+                    scale: 2
+                }
+            }
+        },
+        "mymod:c": {
+            generator: {
+                type: "minecraft:noise",
+                settings: {default_block: {Name: "stone"}, default_fluid: "water"},
+                biome_source: {
+                    type: "minecraft:multi_noise",
+                    seed: 1L,
+                    biomes: [{biome: "minecraft:nether", parameters: {}}]
+                }
+            }
+        },
+        "mymod:d": {
+            generator: {
+                type: "minecraft:noise",
+                settings: "x",
+                biome_source: {type: "minecraft:checkerboard", options: {biomes: ["minecraft:nether"]}}
+            }
+        },
+        "mymod:e": {
+            generator: {type: "minecraft:noise", settings: "x", biome_source: {type: "minecraft:fixed"}}
+        },
+        "mymod:f": {
+            generator: {
+                type: "minecraft:noise",
+                settings: "x",
+                biome_source: {type: "minecraft:vanilla_layered", biome: "minecraft:nether"}
+            }
+        },
+        "mymod:g": {generator: {type: "minecraft:debug", biome: "minecraft:nether"}},
+        "mymod:h": {
+            generator: {
+                type: "minecraft:flat",
+                settings: {biome: "minecraft:swampland", layers: [{height: 1, block: "stone"}, 5]}
+            }
+        },
+        "mymod:i": {
+            generator: {
+                type: "minecraft:noise",
+                settings: "x",
+                biome_source: {type: "minecraft:the_end", biome: "minecraft:nether"}
+            }
+        }
+    }
+}

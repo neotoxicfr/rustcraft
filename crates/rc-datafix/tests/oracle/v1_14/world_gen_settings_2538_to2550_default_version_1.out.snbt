@@ -1,0 +1,34 @@
+{
+    bonus_chest: 0b,
+    seed: 42L,
+    generate_features: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            generator: {
+                settings: "minecraft:overworld",
+                seed: 42L,
+                biome_source: {seed: 42L, large_biomes: 0b, type: "minecraft:vanilla_layered"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:overworld"
+        },
+        "minecraft:the_nether": {
+            generator: {
+                settings: "minecraft:nether",
+                seed: 42L,
+                biome_source: {seed: 42L, preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_nether"
+        },
+        "minecraft:the_end": {
+            generator: {
+                settings: "minecraft:end",
+                seed: 42L,
+                biome_source: {seed: 42L, type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            },
+            type: "minecraft:the_end"
+        }
+    }
+}

@@ -1,0 +1,38 @@
+{
+    CustomBossEvents: {"a:b": {Name: {text: "a"}, Players: [[I; 0, 1, 0, 2]]}},
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    Player: {UUIDMost: 1L, UUIDLeast: 2L, Dimension: 1},
+    game_rules: {"minecraft:keep_inventory": 1b},
+    DimensionData: {
+        1: {
+            DragonFight: {DragonKilled: 0b, PreviouslyKilled: 0b, Dragon: [I; 0, 1, 0, 2], Gateways: [1, 2]}
+        }
+    },
+    GameType: 0,
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; 0, 0, 0], yaw: 0.0f},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: []},
+    world_gen_settings: {
+        generatorOptions: {},
+        RandomSeed: 42L,
+        generatorName: "default",
+        generatorVersion: 1,
+        MapFeatures: 1b
+    },
+    dragon_fight: {gateways: [1, 2], dragon_uuid: [I; 0, 1, 0, 2], dragon_killed: 0b, previously_killed: 0b},
+    LevelName: "a",
+    world_clocks: {"minecraft:overworld": {total_ticks: 0L, paused: 0b}},
+    DataVersion: 2230,
+    world_border: {
+        center_z: 0.0d,
+        damage_per_block: 0.2d,
+        size: 60000000.0d,
+        warning_time: 15,
+        safe_zone: 5.0d,
+        warning_blocks: 5,
+        lerp_target: 0.0d,
+        lerp_time: 0L,
+        center_x: 0.0d
+    }
+}

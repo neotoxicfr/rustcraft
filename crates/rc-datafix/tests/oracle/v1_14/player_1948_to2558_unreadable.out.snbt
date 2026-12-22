@@ -1,0 +1,11 @@
+{
+    ShoulderEntityLeft: {},
+    RootVehicle: {Entity: {UUIDMost: 1L, UUIDLeast: 2L, id: "mymod:beast"}, Attach: [I; 0, 1, 0, 2]},
+    recipeBook: {recipes: ["sugar", 5], toBeDisplayed: ["minecraft:sugar_from_sugar_cane"]},
+    Attributes: [],
+    EnderItems: 5,
+    DataVersion: 1948,
+    Dimension: "minecraft:overworld",
+    Inventory: [{id: "bee_hive", Count: 1b}, "bee_hive"],
+    ShoulderEntityRight: "x"
+}

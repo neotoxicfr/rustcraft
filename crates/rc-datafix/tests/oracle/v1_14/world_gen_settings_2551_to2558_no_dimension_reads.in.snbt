@@ -1,0 +1,11 @@
+{
+    seed: 99L,
+    generate_features: 1b,
+    bonus_chest: 0b,
+    dimensions: {
+        "minecraft:the_nether": {type: "old"},
+        overworld: {type: "old", generator: {type: "flat"}},
+        "mymod:void": {generator: {type: "mymod:void"}},
+        a: 5
+    }
+}

@@ -1,0 +1,112 @@
+{
+    Level: {
+        TileEntities: [
+            {Target: [I; 0, 1, 0, 2], id: "minecraft:conduit"},
+            {Target: 5, target_uuid: {M: 1L}, id: "minecraft:conduit"},
+            {
+                SkullOwner: {Name: "Steve", Id: [I; 305419896, -1698935313, -2128394905, -1985229329]},
+                id: "minecraft:skull"
+            },
+            {SkullOwner: {Id: "not-a-uuid", Name: "Steve"}, id: "minecraft:skull"},
+            {SkullOwner: "Steve", id: "minecraft:skull"},
+            {id: "minecraft:skull"},
+            {
+                Items: [
+                    {
+                        id: "minecraft:player_head",
+                        Count: 1b,
+                        tag: {SkullOwner: {Name: "Steve", Id: [I; 0, 0, 0, 1]}}
+                    },
+                    {id: "minecraft:player_head", Count: 1b, tag: {SkullOwner: "Steve"}},
+                    {
+                        id: "minecraft:skeleton_skull",
+                        Count: 1b,
+                        tag: {SkullOwner: {Id: "0-0-0-0-1"}}
+                    },
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            AttributeModifiers: [{UUID: [I; 0, 1, 0, 2]}, {UUIDMost: 1L, UUIDLeast: 0L}, 5]
+                        }
+                    },
+                    {id: "minecraft:stone", Count: 1b, tag: {AttributeModifiers: []}},
+                    {id: "minecraft:stone", Count: 1b, tag: 5}
+                ],
+                id: "minecraft:chest"
+            }
+        ],
+        Entities: [
+            {
+                Owner: [I; 305419896, -1698935313, -2128394905, -1985229329],
+                Leash: {UUID: [I; 0, 7, 0, 8]},
+                Attributes: [
+                    {
+                        Base: 20.0d,
+                        Modifiers: [{UUID: [I; 0, 5, 0, 6], Amount: 1.0d}, {UUIDMost: 5L}, 7],
+                        Name: "generic.maxHealth"
+                    },
+                    {Modifiers: []},
+                    {Modifiers: []},
+                    {Name: "a"},
+                    5
+                ],
+                id: "minecraft:wolf",
+                UUID: [I; 0, 1, -1, -1],
+                LoveCause: [I; 0, 3, 0, 4]
+            },
+            {
+                Owner: [I; 305419896, -1698935313, -2128394905, -1985229329],
+                Leash: {X: 1, Y: 2, Z: 3},
+                id: "minecraft:wolf",
+                UUID: [I; 19088743, -1985229329, -19088744, 1985229328]
+            },
+            {Owner: [I; 0, 0, 0, 0], Leash: 5, id: "minecraft:wolf", UUID: [I; 0, 1, 0, 2]},
+            {OwnerUUID: "Steve", UUIDMost: "1", UUIDLeast: 2L, id: "minecraft:wolf"},
+            {OwnerUUID: "", UUIDLeast: 2L, id: "minecraft:wolf"},
+            {OwnerUUID: 5, id: "minecraft:wolf"},
+            {OwnerUUID: "1-2-3-4", id: "minecraft:wolf"},
+            {OwnerUUID: "1-2-3-4-", id: "minecraft:wolf"},
+            {OwnerUUID: "-1-2-3-4-5", id: "minecraft:wolf"},
+            {Owner: [I; 1, 131075, 262144, 5], id: "minecraft:wolf"},
+            {Owner: [I; -1, 591724545, 65536, 1], id: "minecraft:wolf"},
+            {OwnerUUID: "8000000000000000-1-1-1-1", id: "minecraft:wolf"},
+            {OwnerUUID: "012345678-9abc-4def-8123-456789abcdef", id: "minecraft:wolf"},
+            {OwnerUUID: "g-1-2-3-4", id: "minecraft:wolf"},
+            {HurtBy: [I; 0, 0, 0, 1], id: "minecraft:bee"},
+            {HurtBy: "", id: "minecraft:zombified_piglin"},
+            {HurtBy: "0-0-0-0-1", id: "minecraft:pig"},
+            {
+                UUIDMost: 0L,
+                UUIDLeast: 9L,
+                id: "minecraft:fox",
+                Trusted: [[I; 0, 1, 0, 2], {L: 0L, M: 0L}, 5]
+            },
+            {id: "minecraft:fox", Trusted: []},
+            {id: "minecraft:fox", Trusted: []},
+            {id: "minecraft:fox"},
+            {Owner: [I; 0, 1, 0, 2], id: "minecraft:item", Thrower: [I; 0, 3, 0, 4]},
+            {Owner: {L: 0L, M: 1L}, id: "minecraft:item", Thrower: "a"},
+            {Owner: [I; 0, 1, 0, 2], Target: [I; 0, 3, 0, 4], id: "minecraft:shulker_bullet"},
+            {Owner: [I; 0, 1, 0, 2], id: "minecraft:area_effect_cloud"},
+            {Owner: [I; 0, 1, 0, 2], id: "minecraft:evoker_fangs"},
+            {ConversionPlayer: [I; 0, 1, 0, 2], id: "minecraft:zombie_villager"},
+            {ConversionPlayerMost: 0L, ConversionPlayerLeast: 0L, id: "minecraft:zombie_villager"},
+            {
+                Brain: {
+                    memories: {
+                        "minecraft:angry_at": {ttl: 5L, value: [I; 0, 0, 0, 1]},
+                        "minecraft:other": {value: "0-0-0-0-1"}
+                    }
+                },
+                id: "minecraft:piglin"
+            },
+            {Brain: {memories: {"minecraft:angry_at": {value: "x"}}}, id: "minecraft:piglin"},
+            {Brain: {memories: {angry_at: {value: "0-0-0-0-1"}}}, id: "minecraft:piglin"},
+            {Owner: [I; 1, 2, 3, 4], id: "minecraft:arrow"},
+            {Owner: "x", id: "minecraft:snowball"},
+            {Owner: 5, id: "minecraft:snowball"}
+        ]
+    },
+    DataVersion: 2513
+}
