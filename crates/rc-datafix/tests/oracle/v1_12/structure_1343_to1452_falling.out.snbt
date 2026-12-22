@@ -1,0 +1,51 @@
+{
+    size: [1, 1, 1],
+    entities: [],
+    blocks: [
+        {
+            nbt: {
+                x: 1,
+                y: 1,
+                z: 1,
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {id: "minecraft:flower_pot"},
+                            Items: [
+                                {
+                                    id: "minecraft:stone",
+                                    Count: 1b,
+                                    tag: {
+                                        BlockEntityTag: {
+                                            Items: [
+                                                {
+                                                    id: "minecraft:stone",
+                                                    Count: 1b,
+                                                    tag: {
+                                                        EntityTag: {
+                                                            Block: "minecraft:sand",
+                                                            id: "minecraft:falling_block",
+                                                            TileEntityData: {id: "minecraft:flower_pot"}
+                                                        }
+                                                    }
+                                                }
+                                            ],
+                                            id: "minecraft:trapped_chest"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        }
+    ],
+    palette: [{Name: "minecraft:chest"}],
+    DataVersion: 1343
+}

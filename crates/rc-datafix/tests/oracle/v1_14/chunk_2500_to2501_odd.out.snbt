@@ -1,0 +1,34 @@
+{
+    Level: {
+        TileEntities: [
+            {
+                RecipeLocation01: "minecraft:zero_one",
+                RecipeLocation: "minecraft:nothing",
+                RecipeAmount01: 1,
+                id: "minecraft:furnace",
+                n: "size too large",
+                RecipeLocation+1: "minecraft:plus",
+                RecipesUsed: {"minecraft:a": 7, "minecraft:b": 2}
+            },
+            {
+                id: "minecraft:furnace",
+                n: "amounts",
+                RecipesUsed: {"a:b:c": 1, UPPER: 1, "minecraft:long": 2, "minecraft:": 1}
+            },
+            {
+                RecipeLocation1: "minecraft:b",
+                RecipeAmount1: 1,
+                id: "minecraft:furnace",
+                n: "size as a double",
+                RecipesUsed: {"minecraft:a": 1}
+            },
+            {
+                id: "minecraft:furnace",
+                n: "same recipe twice",
+                RecipesUsed: {"minecraft:y": 3, "minecraft:x": 1}
+            },
+            {id: "minecraft:furnace", n: "short name", RecipesUsed: {"minecraft:a": 1}}
+        ]
+    },
+    DataVersion: 2500
+}

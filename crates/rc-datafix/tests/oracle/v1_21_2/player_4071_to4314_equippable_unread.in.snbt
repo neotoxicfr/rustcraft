@@ -1,0 +1,1 @@
+{DataVersion: 4071, Inventory: [{Slot: 0b, id: "stone", count: 1, components: {"minecraft:equippable": {model: 5, allowed_entities: 5}, "minecraft:lock": {components: {"minecraft:custom_name": "\"\"", x: 1}}}}]}

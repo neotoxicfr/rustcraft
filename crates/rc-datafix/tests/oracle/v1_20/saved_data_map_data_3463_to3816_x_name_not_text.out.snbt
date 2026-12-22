@@ -1,0 +1,7 @@
+{
+    data: {
+        frames: [{pos: 1}, {entity_id: "x", pos: "x", rotation: 1}],
+        banners: [{name: 5, pos: [I; 1, 2, 3]}, {color: 1, name: "a"}]
+    },
+    DataVersion: 3463
+}

@@ -1,0 +1,10 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {id: "minecraft:zombie", HandItems: ["stick"], equipment: {Foo: 1, FallDistance: 4.0f, SleepingX: 7, SleepingY: 8, SleepingZ: 9}, FallDistance: 1.0f, SleepingX: 1, SleepingY: 2, SleepingZ: 3},
+        {id: "minecraft:vex", ArmorItems: ["stick"], FallDistance: 2.0f, LifeTicks: 1, BoundX: 1, BoundY: 2, BoundZ: 3},
+        {id: "minecraft:cow", equipment: {FallDistance: 4.0f, SleepingX: 7, SleepingY: 8, SleepingZ: 9}, FallDistance: 1.0f, SleepingX: 1, SleepingY: 2, SleepingZ: 3},
+        {id: "minecraft:allay", HandItems: ["stick"], Inventory: ["stone"], FallDistance: 1.0f},
+        {id: "minecraft:potion", Item: "lingering_potion", FallDistance: 1.0f, HandItems: ["stick"], SleepingX: 1, SleepingY: 2, SleepingZ: 3}
+    ]
+}
