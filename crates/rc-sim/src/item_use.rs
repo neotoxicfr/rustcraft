@@ -121,10 +121,7 @@ impl Server {
     /// Effective component of a stack, in the reports' format: the stack's, otherwise the item's
     /// (unless it is removed from the stack).
     pub(crate) fn comp_json(&self, s: &Stack, name: &str) -> Option<Value> {
-        if let Some(n) = crate::items::component(s, name) {
-            return Some(crate::commands::cmds_s9b::nbt_to_json(n));
-        }
-        self.life.items.default_component(s, name)
+        self.life.items.stack_component(s, name)
     }
 
     /// The stack's `consumable` component: its patch when it carries one, none when the patch

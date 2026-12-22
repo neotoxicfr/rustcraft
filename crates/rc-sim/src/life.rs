@@ -247,7 +247,7 @@ impl Env for MenuEnv<'_> {
         self.pending.grid = g.iter().flatten().cloned().collect(); // S9
     }
     fn is_fuel(&self, s: &Stack) -> bool {
-        self.items.default_component(s, "minecraft:cooking_fuel").is_some()
+        self.items.stack_component(s, "minecraft:cooking_fuel").is_some()
     }
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool {
         let k = match kind {

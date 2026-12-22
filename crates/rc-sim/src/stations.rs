@@ -868,9 +868,9 @@ fn set_damage(items: &Items, s: &mut Stack, d: i32) {
     crate::lootfn::set_damage(s, d.clamp(0, max.max(0)));
 }
 
-/// Valid repair material (`repairable` of the item).
+/// Valid repair material (`repairable` component of the stack).
 pub(crate) fn valid_repair(items: &Items, input: &Stack, add: &Stack) -> bool {
-    let Some(r) = items.default_component(input, "minecraft:repairable") else { return false };
+    let Some(r) = items.stack_component(input, "minecraft:repairable") else { return false };
     match &r["items"] {
         Value::String(t) => match t.strip_prefix('#') {
             Some(tag) => items.has_tag(tag, &add.id),

@@ -1027,7 +1027,7 @@ impl Server {
                 return Some(true);
             }
             if food(self, m, item) && m.health < m.max_health() {
-                let nutrition = self.food_nutrition(item);
+                let nutrition = self.slots[slot].as_ref().and_then(|s| self.life.items.food(s)).map(|f| f.0);
                 self.nautilus_use_item(slot, item);
                 let heal = nutrition.map_or(1.0, |n| 2.0 * n as f32);
                 m.health = (m.health + heal).min(m.max_health());
@@ -1102,13 +1102,6 @@ impl Server {
             return;
         }
         self.consume_held(slot);
-    }
-
-    /// Nutritional value of an item (component `food`).
-    fn food_nutrition(&self, item: &str) -> Option<i32> {
-        let s = Stack { id: item.to_owned(), count: 1, components: None };
-        let v = self.life.items.default_component(&s, "minecraft:food")?;
-        v["nutrition"].as_i64().map(|n| n as i32)
     }
 
     /// Saddle or armor placed on right click: tamed, adult.

@@ -948,7 +948,7 @@ impl Server {
     /// Burn time and multiplier of the fuel (`cooking_fuel` component).
     fn fuel_values(&mut self, fuel: Option<&Stack>, kind: u8) -> (i32, f32) {
         let Some(fuel) = fuel else { return (0, 1.0) };
-        let Some(c) = self.life.items.default_component(fuel, "minecraft:cooking_fuel") else { return (0, 1.0) };
+        let Some(c) = self.life.items.stack_component(fuel, "minecraft:cooking_fuel") else { return (0, 1.0) };
         let block = match kind {
             0 => "minecraft:furnace",
             1 => "minecraft:blast_furnace",

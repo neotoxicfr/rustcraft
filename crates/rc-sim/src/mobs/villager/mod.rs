@@ -377,9 +377,11 @@ impl Server {
         })
     }
 
-    /// Nutritional value for a villager (default component `villager_food`, unless the stack's
-    /// patch removes it).
+    /// Nutritional value for a villager (`villager_food` component of the stack).
     pub(crate) fn villager_food(&self, s: &Stack) -> Option<i32> {
+        if let Some(own) = crate::items::component(s, "minecraft:villager_food") {
+            return Some(food_value(&crate::commands::cmds_s9b::nbt_to_json(own)));
+        }
         if !switches::food_cache() {
             let v = self.life.items.default_component(s, "minecraft:villager_food")?;
             return Some(food_value(&v));

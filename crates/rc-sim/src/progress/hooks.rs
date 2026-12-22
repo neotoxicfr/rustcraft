@@ -171,7 +171,7 @@ impl Server {
             self.award_custom("damage_dealt", (dealt * 10.0).round() as i32);
         }
         if let Some(w) = weapon
-            && self.life.items.default_component(w, "minecraft:weapon").is_some()
+            && self.life.items.stack_component(w, "minecraft:weapon").is_some()
         {
             self.award_stat("minecraft:used", &w.id, 1);
         }
