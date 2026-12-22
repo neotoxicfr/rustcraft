@@ -937,9 +937,15 @@ impl Server {
             if homes > 4 && cats_in(self, 48.0) < 5 {
                 self.spawn_cat_at(p, false);
             }
-        } else if self.in_structure_piece(p, "minecraft:swamp_hut") && cats_in(self, 16.0) == 0 {
+        } else if self.in_cat_spawn_structure(p) && cats_in(self, 16.0) == 0 {
             self.spawn_cat_at(p, true);
         }
+    }
+
+    /// A piece of a structure of the tag `#minecraft:cats_spawn_in` (the witch hut, unless the
+    /// data says otherwise) contains `p`.
+    pub(crate) fn in_cat_spawn_structure(&self, p: [i32; 3]) -> bool {
+        self.structure_tag_members("#minecraft:cats_spawn_in").iter().any(|id| self.in_structure_piece(p, id))
     }
 
     fn spawn_cat_at(&mut self, p: [i32; 3], persistent: bool) {

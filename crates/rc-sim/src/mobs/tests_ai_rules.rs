@@ -406,3 +406,34 @@ fn oxygen_bonus_is_kept_by_a_mob() {
     assert_eq!(n.attrs.oxygen.value(), 2.0);
     assert!(n.attrs.extra.is_empty(), "the oxygen bonus was kept as an unmodeled attribute");
 }
+
+/// Writes a structure `id` of one piece covering `bb` into the chunk of its first corner.
+fn put_structure(p: &mut Probe, id: &str, bb: [i32; 6]) {
+    let (cx, cz) = (bb[0] >> 4, bb[2] >> 4);
+    let key = i64::from(cx) & 0xFFFF_FFFF | i64::from(cz) << 32;
+    let c = p.s.chunks.get_mut(&(cx, cz)).and_then(|c| c.as_mut()).expect("chunk loaded");
+    let piece = Nbt::Compound(vec![("BB".into(), Nbt::IntArray(bb.to_vec()))]);
+    let start = Nbt::Compound(vec![("id".into(), Nbt::String(id.into())), ("Children".into(), Nbt::List(vec![piece]))]);
+    let structures = Nbt::Compound(vec![
+        ("References".into(), Nbt::Compound(vec![(id.into(), Nbt::LongArray(vec![key]))])),
+        ("starts".into(), Nbt::Compound(vec![(id.into(), start)])),
+    ]);
+    crate::nbtio::set(&mut c.root, "structures", structures);
+}
+
+/// The cat spawner's second case reads the structure tag `cats_spawn_in` (the witch hut in the
+/// game's data), not one fixed structure: a data set that moves a structure in or out of the
+/// tag moves its cats with it. Fails on the code before (only the witch hut was ever accepted).
+#[test]
+fn cats_spawn_in_the_structures_of_the_tag() {
+    let (mut p, _dir) = crate::tests_g3f13::open("cat-spawn-structures");
+    put_structure(&mut p, "minecraft:swamp_hut", [16, -60, 0, 24, -50, 8]);
+    put_structure(&mut p, "minecraft:igloo", [32, -60, 0, 40, -50, 8]);
+    let (hut, igloo) = ([20, -55, 4], [36, -55, 4]);
+    assert!(p.s.in_cat_spawn_structure(hut), "the witch hut is in the tag of the game's data");
+    assert!(!p.s.in_cat_spawn_structure(igloo));
+    assert!(!p.s.in_cat_spawn_structure([28, -55, 4]), "between the two: no piece");
+    p.s.cmd.locate.tags.insert("minecraft:cats_spawn_in".into(), vec!["minecraft:igloo".into()]);
+    assert!(!p.s.in_cat_spawn_structure(hut), "the hut left the tag");
+    assert!(p.s.in_cat_spawn_structure(igloo), "the igloo joined it");
+}
