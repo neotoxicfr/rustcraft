@@ -108,7 +108,7 @@ impl Server {
             *cat_tick = m.tick_count + 20;
             let b = m.bbox();
             let area = rc_physics::Aabb { min: b.min.map(|v| v - 16.0), max: b.max.map(|v| v + 16.0) };
-            let cats: Vec<i32> = self
+            let cats: smallvec::SmallVec<[i32; 8]> = self
                 .mobs
                 .list
                 .iter()
@@ -117,7 +117,7 @@ impl Server {
                 .collect();
             for id in &cats {
                 if let Some(i) = self.mob_index(*id) {
-                    let mut c = self.mobs.list.take(i).expect("chat");
+                    let mut c = self.mobs.list.take(i).expect("cat");
                     let hiss =
                         self.variant_sound(&c, "hiss_sound").unwrap_or_else(|| "minecraft:entity.cat.hiss".into());
                     self.make_sound(&mut c, &hiss);
