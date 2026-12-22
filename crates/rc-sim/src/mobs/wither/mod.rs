@@ -163,6 +163,7 @@ pub fn init_nav(m: &mut Mob) {
 }
 
 pub fn define_data(m: &mut Mob) {
+    // Always written; an entry already there keeps its own base and modifiers.
     // Data of the three targets and the invulnerability time.
     for i in 16..=19 {
         m.define(i, Meta::Int(0));
@@ -193,9 +194,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         nbtio::remove(e, "NoGravity");
     }
     if let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes") {
-        for (id, base) in [("minecraft:flying_speed", FLYING_SPEED), ("minecraft:armor", m.attrs.armor.base)] {
-            list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some(id));
-            list.push(Nbt::Compound(vec![("id".into(), Nbt::String(id.into())), ("base".into(), Nbt::Double(base))]));
+        for (name, base) in [("flying_speed", FLYING_SPEED), ("armor", m.attrs.armor.base)] {
+            let is_it = |id: &str| id.strip_prefix("minecraft:").unwrap_or(id) == name;
+            if !list.iter().any(|a| a.get("id").and_then(Nbt::as_str).is_some_and(is_it)) {
+                let id = Nbt::String(format!("minecraft:{name}"));
+                list.push(Nbt::Compound(vec![("id".into(), id), ("base".into(), Nbt::Double(base))]));
+            }
         }
     }
 }

@@ -72,6 +72,50 @@ fn nbt_invul_and_attributes() {
     assert!(attrs.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:flying_speed")));
     let mut b = wither();
     b.load(&e);
+/// Armor and flying speed given by the data (`/summon`, `/data merge`) are written back with their
+/// own base and permanent modifiers, once each, under a full or a short id. Before: both replaced
+/// by a bare entry, the modifiers and the flying speed lost at each save.
+#[test]
+fn saved_attributes_keep_what_the_data_gave() {
+    let modifier = Nbt::Compound(vec![
+        ("id".into(), Nbt::String("test:plate".into())),
+        ("amount".into(), Nbt::Double(6.0)),
+        ("operation".into(), Nbt::String("add_value".into())),
+    ]);
+    let entry = |id: &str, base: f64, modifiers: Vec<Nbt>| {
+        let mut fields = vec![("id".into(), Nbt::String(id.into())), ("base".into(), Nbt::Double(base))];
+        if !modifiers.is_empty() {
+            fields.push(("modifiers".into(), Nbt::List(modifiers)));
+        }
+        Nbt::Compound(fields)
+    };
+    for prefix in ["minecraft:", ""] {
+        let given = vec![
+            entry(&format!("{prefix}armor"), 7.0, vec![modifier.clone()]),
+            entry(&format!("{prefix}flying_speed"), 0.9, vec![modifier.clone()]),
+        ];
+        let mut data = wither().save();
+        nbtio::set(&mut data, "attributes", Nbt::List(given));
+        let mut m = wither();
+        m.load(&data);
+        let saved = m.save();
+        for (name, base) in [("armor", 7.0), ("flying_speed", 0.9)] {
+            let of_name = |a: &&Nbt| {
+                a.get("id").and_then(Nbt::as_str).is_some_and(|id| id.trim_start_matches("minecraft:") == name)
+            };
+            let found: Vec<&Nbt> = nbtio::list(saved.get("attributes")).iter().filter(of_name).collect();
+            assert_eq!(found.len(), 1, "{prefix}{name}: written once");
+            assert!(
+                matches!(found[0].get("base"), Some(Nbt::Double(b)) if *b == base),
+                "{prefix}{name}: {:?}",
+                found[0]
+            );
+            let modifiers = nbtio::list(found[0].get("modifiers"));
+            assert_eq!(modifiers, std::slice::from_ref(&modifier), "{prefix}{name}: its modifier");
+        }
+    }
+}
+
     assert_eq!(b.wither.inv, 123);
 }
 
