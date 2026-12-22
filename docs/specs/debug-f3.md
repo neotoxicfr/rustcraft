@@ -405,8 +405,8 @@ The "server" states (development flag) are not concerned.
   truncated; the line only exists if the `overworld_day` timeline exists in the received
   registries.
 - `sound_mood`: `Sounds: <a>/<A> + <b>/<B> (Mood <m>%)`: point sources used/max,
-  streaming sources used/max (`sounds.md` § 3.5, e.g. 247 and 8; a sound holds its channel 20
-  ticks at least), ambient mood × 100 rounded (0 if the dimension has no biome ambience handler);
+  streaming sources used/max (`sounds.md` § 3.5, e.g. 247 and 8; a sound gives its source back at
+  the tick after its end), ambient mood × 100 rounded (0 if the dimension has no biome ambience handler);
   without an audio output `0/0 + 0/0`.
 - `sound_cache`: `Sound cache: <n> buffers, <t> MiB` (decoded buffers in cache, size rounded
   **up** to the MiB).

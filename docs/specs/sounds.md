@@ -308,8 +308,11 @@ Two source pools:
 - streams: `clamp(⌊√N⌋, 2, 8)`; normal: `clamp(N − streams, 8, 255)`.
   (OpenAL Soft default: N = 255 → 8 streams, 247 normal.)
 
-Pool full → the new sound is simply **dropped** (no eviction). A finished sound
-keeps its entry at least 20 ticks after its start before being cleaned up.
+Pool full → the new sound is simply **dropped** (no eviction). The source of a finished or
+stopped sound goes back to its pool at the end of the next engine tick, even during the
+singleplayer pause; its entry (is it still active? repeats, subtitles) stays at least 20 ticks
+after its start. A deferred sound due at that same tick is started before the sources go back: it
+does not benefit from them.
 
 ### 3.6 Variant choice
 
@@ -511,7 +514,7 @@ Tick-specific generator: seed `gameTime × 312987231`.
 - Volume slider moved outside a game: preview of the category (record: note block
   guitar, weather: thunder, block: grass placed, hostile: zombie, neutral: cow,
   player: eating, ambient: `ambient.cave`, ui: click), category ui, volume = the slider's
-  value; no new preview as long as the previous one's channel is not released (at least
+  value; no new preview as long as the previous one is still followed (§ 3.5: at least
   20 ticks after its launch); changing slider cuts the preview in progress; general, music
   and voice: no sound.
 - Various screens: book page, loom pattern selection, stonecutter recipe
@@ -586,7 +589,7 @@ Track stop: cuts, hides the toast, `nextDelay = nextDelayFor(situation) + 100`.
 
 Details: when a track is launched the current gain `g` is kept (after a fade-out
 it is 0 and the next track rises by +0.0005, +0.001, +0.002… per tick; the category's
-internal gain stays at its last value until then). "No longer plays" = channel released by the
+internal gain stays at its last value until then). "No longer plays" = entry (§ 3.5) forgotten by the
 engine, which only happens at the engine tick following the stop and never less than 20 ticks after
 launch: a replaced track therefore stays "in progress" for a tick or more, and the
 replacement delay is redrawn at each tick until then. Delay generator: random seed.
