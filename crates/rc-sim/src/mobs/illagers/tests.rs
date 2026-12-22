@@ -68,8 +68,8 @@ fn raid_wave_counts() {
 fn potion_colors() {
     // Single color: the effect's color, opaque (common projectile color).
     let color = |p: &str| crate::projectiles::hits::potion_color(&witch::potion_stack("minecraft:splash_potion", p));
-    let c = color("minecraft:poison");
-    assert_eq!(c as u32 >> 24, 0xFF);
+    assert_eq!(color("minecraft:poison") as u32, 0xFF87_A363);
+    // Without effect: the default colour.
     assert_eq!(color("minecraft:water"), -13_083_194);
 }
 
