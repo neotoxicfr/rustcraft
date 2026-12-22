@@ -248,6 +248,15 @@ fn launcher_gives_the_fullscreen_size() {
     assert!(wanted_mode("", None).is_none());
     let of_options = VideoMode { width: 1920, height: 1080, bits: [8; 3], refresh: 75.0 };
     assert_eq!(wanted_mode(&of_options.write(), Some((1280, 720))), Some(of_options));
+    assert_eq!(wanted_mode("1280x720", Some((1280, 720))), Some(of_launcher), "unreadable setting");
+    // It becomes the setting itself: "Current", chosen later, is no longer the launcher's mode.
+    let launch =
+        crate::launch::Launch { fullscreen_width: Some(1280), fullscreen_height: Some(720), ..Default::default() };
+    let mut o = Options::default();
+    crate::launch::set_window_size(&launch, &mut o);
+    assert_eq!(o.s("fullscreenResolution"), of_launcher.write());
+    crate::launch::set_window_size(&Default::default(), &mut o);
+    assert_eq!(o.s("fullscreenResolution"), of_launcher.write());
 }
 
 /// "Current" fullscreen mode: the one of the screen's own rate, not the first of its size.
@@ -347,13 +356,99 @@ fn rebuilt_screen_keeps_its_focus() {
     assert!(m.is_open(), "the search field takes the letter");
 }
 
+/// Focus of the pause menu once the screen over it is closed: none after the mouse, the first button
+/// after the keyboard, never the button that opened that screen. A resize follows the same rule.
+#[test]
+fn pause_menu_starts_over_on_return() {
+    let Some((_e, mut gui)) = interface() else { return };
+    let mut o = Options::default();
+    let mut m = menus(&[Id::Pause]);
+    let focus = |m: &Menus| {
+        let p = &m.stack.last().expect("screen").panel;
+        p.focus.map(|i| p.widgets[i].id)
+    };
+    // Mouse: click on "Options...", Escape.
+    m.layout(&gui, &o);
+    let (x, y, ..) = m.stack[0].panel.get(OPTIONS).map(|w| m.stack[0].panel.rect(w)).expect("options");
+    let at = ((x + 5) as f32, (y + 5) as f32);
+    m.motion(&gui, &mut o, at);
+    m.press(&gui, &mut o, at, 0, false);
+    m.release(&gui, &mut o);
+    assert_eq!(m.top(), Some(Id::Options));
+    m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+    m.layout(&gui, &o);
+    assert_eq!((m.top(), focus(&m)), (Some(Id::Pause), None));
+    // Keyboard: Options opened from its focused button, a control reached with Tab, Escape.
+    m.key(&gui, &mut o, KeyCode::Tab, NO_MOD);
+    m.stack[0].panel.focus_widget(OPTIONS);
+    m.key(&gui, &mut o, KeyCode::Enter, NO_MOD);
+    assert_eq!(m.top(), Some(Id::Options));
+    m.key(&gui, &mut o, KeyCode::Tab, NO_MOD);
+    m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+    // A change of the world state meanwhile does not lose the rule.
+    m.rebuild();
+    m.layout(&gui, &o);
+    assert_eq!((m.top(), focus(&m)), (Some(Id::Pause), Some(RETURN)));
+    // Built again in place: the focus stays. Resized: back to the first button.
+    m.stack[0].panel.focus_widget(OPTIONS);
+    m.rebuild();
+    m.layout(&gui, &o);
+    assert_eq!(focus(&m), Some(OPTIONS));
+    gui.begin(1000, 700);
+    m.layout(&gui, &o);
+    assert_eq!(focus(&m), Some(RETURN));
+}
+
+/// Every other screen comes back without any focus, whatever the last input; the statistics and the
+/// advancements, drawn over the menus, leave the pause menu like any other screen.
+#[test]
+fn option_screens_come_back_without_focus() {
+    let Some((_e, gui)) = interface() else { return };
+    let mut o = Options::default();
+    for (under, over) in [
+        (Id::Options, Id::Sounds),
+        (Id::Controls, Id::Mouse),
+        (Id::Language, Id::Font),
+        (Id::Social, Id::Confirm(Confirm::Link)),
+    ] {
+        let mut m = Menus::default();
+        m.open(under, true);
+        m.layout(&gui, &o);
+        assert!(m.stack[0].panel.focus.is_some(), "{under:?}: initial focus");
+        m.open(over, true);
+        m.layout(&gui, &o);
+        m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+        m.layout(&gui, &o);
+        assert_eq!((m.top(), m.stack[0].panel.focus), (Some(under), None));
+    }
+    let mut m = Menus::default();
+    m.open(Id::Pause, true);
+    m.layout(&gui, &o);
+    m.stack[0].panel.focus_widget(STATS);
+    m.returned(true);
+    m.layout(&gui, &o);
+    assert_eq!(m.stack[0].panel.focus, Some(0));
+}
+
+/// A fullscreen mode the screen does not offer (launcher's 60 Hz) reads "Current", like its slider.
+#[test]
+fn mode_not_offered_reads_current() {
+    use crate::video::{VideoMode, label_args};
+    let of_launcher = VideoMode { width: 1920, height: 1080, bits: [8; 3], refresh: 60.0 };
+    let offered = [VideoMode { refresh: 59.94, ..of_launcher }];
+    assert_eq!(label_args(&offered, &of_launcher.write()), None);
+    assert_eq!(label_args(&offered, &offered[0].write()).map(|a| a[2].clone()), Some("59.94".into()));
+}
+
 /// Buttons of a social row: the tooltip waits for half a second under the mouse.
 #[test]
 fn social_tooltip_waits_half_a_second() {
     let Some((e, mut gui)) = interface() else { return };
     let o = Options::default();
     let mut m = menus(&[Id::Social]);
-    m.world.set_players(vec![crate::world_options::Player { uuid: 7, name: "Amy".into() }]);
+    // Identifier of this test only: the hidden players are shared by the whole process.
+    let uuid = 0x4d33_3601_0000_4000_8000_0000_0000_0000;
+    m.world.set_players(vec![crate::world_options::Player { uuid, name: "Amy".into() }]);
     m.layout(&gui, &o);
     let p = &mut m.stack[0].panel;
     // Out of the search field, whose cursor blinks.
@@ -369,6 +464,20 @@ fn social_tooltip_waits_half_a_second() {
     let first = frame(10.0);
     assert!(frame(10.45) == first, "too early");
     assert!(frame(10.55) != first, "tooltip shown");
+    // Clicked, the button gives way to the other one of the pair, whose own half second starts.
+    let mut o = Options::default();
+    let id = m.stack[0].panel.widgets.iter().find(|w| w.tooltip_delay > 0.0).map(|w| w.id).expect("button of the row");
+    m.handle(&gui, &mut o, vec![Event::Press(id)]);
+    let mut frame = |time: f64| {
+        gui.begin(1280, 720);
+        m.draw(&mut gui, &e.queue, &o, mouse, time, &mut |_, _, _, _| {});
+        crate::gui::tests_opt::layer_bytes(&gui)
+    };
+    let first = frame(20.0);
+    let early = frame(20.45) == first;
+    let late = frame(20.55) != first;
+    rc_client::chat::set_hidden(uuid, false);
+    assert!(early && late, "waits again: {early}, then shown: {late}");
 }
 
 // ---------- Demo ----------
@@ -386,6 +495,51 @@ fn demo_shows_the_time_left() {
     }
     assert_eq!(crate::hud_extra::effect_rows(false), (1.0, 27.0));
     assert_eq!(crate::hud_extra::effect_rows(true), (16.0, 42.0), "under the time left");
+}
+
+/// Welcome received while the world still loads: it takes the place of the loading screen, which would
+/// otherwise stay for good over the game it pauses. The loading goes on unseen and its end, told to the
+/// server, still waits for the terrain and for the delay of a new world.
+#[test]
+fn demo_welcome_replaces_the_loading_screen() {
+    use crate::pause::{Top, paused};
+    assert!(paused(true, false, Top::Menu { social: false }), "the welcome pauses the game");
+    let hour = std::time::Duration::from_secs(3600);
+    let mut f = crate::front::Front::new(Vec::new(), "x".into());
+    f.close_delay = hour;
+    f.enter_world();
+    f.leave_loading();
+    assert!(!f.is_open(), "the welcome is seen and gets the input");
+    // Welcome closed, game running again.
+    assert!(!f.loading_done(true), "chunks not announced yet");
+    f.chunks_started();
+    assert!(!f.loading_done(false), "terrain not ready");
+    assert!(!f.loading_done(true), "delay of a new world");
+    f.close_delay = std::time::Duration::ZERO;
+    assert!(f.loading_done(false), "ready once and for all");
+    assert!(!f.is_open());
+    // Over: what follows is the state of the terrain alone, as without a loading.
+    assert!(!f.loading_done(false) && f.loading_done(true));
+    f.leave_loading();
+    assert!(!f.back_to_loading(), "nothing to go back to");
+}
+
+/// A dialog also replaces the loading screen, which comes back if it closes before the end.
+#[test]
+fn dialog_gives_the_loading_screen_back() {
+    let mut f = crate::front::Front::new(Vec::new(), "x".into());
+    f.enter_world();
+    f.leave_loading();
+    assert!(!f.is_open());
+    assert!(f.back_to_loading() && f.is_open());
+    f.chunks_started();
+    assert!(f.loading_done(true) && !f.is_open());
+    // The next loading never mixes with one left unseen.
+    f.enter_world();
+    f.chunks_started();
+    f.leave_loading();
+    f.respawn_loading(crate::front::LoadReason::Other);
+    assert!(f.is_open() && !f.loading_done(true), "chunks of the new world not announced");
 }
 
 /// Welcome of the demo: title, controls with the keys of the player, presentation, two buttons; "buy"
