@@ -232,9 +232,9 @@ enum RecreatedGenerator<'a> {
 }
 
 /// Overworld generator among the dimensions of a world to re-create. Like the game, the dimensions
-/// are read all or nothing: one without its type, or whose generator is unknown or lacks its
-/// settings, refuses the whole re-creation, as does a missing overworld. (The names the settings
-/// refer to are not checked against the packs.)
+/// are read all or nothing: one without its type, or whose generator or biome source is unknown or
+/// lacks its settings, refuses the whole re-creation, as does a missing overworld. (The names the
+/// settings refer to are not checked against the packs.)
 fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_>, String> {
     let Some(Nbt::Compound(dimensions)) = dimensions else { return Err("world_gen_settings without dimensions".into()) };
     let mut overworld = None;
@@ -246,7 +246,15 @@ fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator<'_
         let read = match generator.get("type").and_then(Nbt::as_str) {
             Some("minecraft:noise") => {
                 settings?;
-                generator.get("biome_source").ok_or_else(|| missing("biome source"))?;
+                let source = generator.get("biome_source").ok_or_else(|| missing("biome source"))?;
+                let kind = source.get("type").and_then(Nbt::as_str).ok_or_else(|| missing("biome source type"))?;
+                // Closed list of the game (no pack adds to it), whose namespace may be left out.
+                if !matches!(
+                    kind.strip_prefix("minecraft:").unwrap_or(kind),
+                    "fixed" | "multi_noise" | "checkerboard" | "the_end"
+                ) {
+                    return Err(format!("dimension {name}: unknown biome source {kind:?}"));
+                }
                 RecreatedGenerator::Noise
             }
             Some("minecraft:flat") => RecreatedGenerator::Flat(settings?),
@@ -2494,6 +2502,14 @@ mod tests {
         ])
     }
 
+    /// Biome source of the default overworld, under the given type.
+    fn source(kind: &str) -> Nbt {
+        Nbt::Compound(vec![
+            ("type".into(), Nbt::String(kind.into())),
+            ("preset".into(), Nbt::String("minecraft:overworld".into())),
+        ])
+    }
+
     /// Re-creation: every noise generator goes back to a fresh "Default" (quirk of the
     /// game), flat keeps its layers.
     #[test]
@@ -2509,7 +2525,12 @@ mod tests {
             ("type".into(), Nbt::String("minecraft:fixed".into())),
             ("biome".into(), Nbt::String("minecraft:desert".into())),
         ]);
-        for g in [noise("minecraft:amplified", Nbt::Compound(vec![])), noise("minecraft:overworld", fixed)] {
+        // The game reads an id without its namespace as one of its own.
+        for g in [
+            noise("minecraft:amplified", source("minecraft:multi_noise")),
+            noise("minecraft:overworld", source("multi_noise")),
+            noise("minecraft:overworld", fixed),
+        ] {
             recreate(&mut c, g);
             assert_eq!(c.preset, 0);
             assert_eq!(c.new_world().preset, Preset::Normal);
@@ -2544,8 +2565,10 @@ mod tests {
             CreateWorld::recreate(Arc::new(VersionData::default()), &root)
         };
         let dimension = |generator: &Nbt| compound(&[("type", s("minecraft:overworld")), ("generator", generator.clone())]);
-        let normal = noise("minecraft:overworld", Nbt::Compound(vec![]));
+        let normal = noise("minecraft:overworld", source("minecraft:multi_noise"));
         let other = compound(&[("type", s("mod:other"))]);
+        let other_source = noise("minecraft:overworld", source("mod:source"));
+        let untyped_source = noise("minecraft:overworld", compound(&[("preset", s("minecraft:overworld"))]));
         let seed = ("seed", Nbt::Long(42));
         let with = |dims: &[(&str, Nbt)]| recreate(&[seed.clone(), ("dimensions", compound(dims))]);
 
@@ -2553,7 +2576,7 @@ mod tests {
         assert_eq!((c.name.as_str(), c.seed.as_str()), ("Old", "42"));
         assert_eq!(c.new_world().preset, Preset::Normal);
 
-        let refused: [(&str, Vec<(&str, Nbt)>); 7] = [
+        let refused: [(&str, Vec<(&str, Nbt)>); 10] = [
             ("unknown generator", vec![("minecraft:overworld", dimension(&other))]),
             (
                 "unknown generator in another dimension",
@@ -2564,6 +2587,12 @@ mod tests {
             ("no dimension type", vec![("minecraft:overworld", compound(&[("generator", normal.clone())]))]),
             ("flat without settings", vec![("minecraft:overworld", dimension(&compound(&[("type", s("minecraft:flat"))])))]),
             ("noise without settings", vec![("minecraft:overworld", dimension(&compound(&[("type", s("minecraft:noise"))])))]),
+            ("unknown biome source", vec![("minecraft:overworld", dimension(&other_source))]),
+            ("biome source without type", vec![("minecraft:overworld", dimension(&untyped_source))]),
+            (
+                "unknown biome source in another dimension",
+                vec![("minecraft:overworld", dimension(&normal)), ("mod:place", dimension(&other_source))],
+            ),
         ];
         let accepted: Vec<&str> = refused.iter().filter(|(_, dims)| with(dims).is_ok()).map(|(case, _)| *case).collect();
         assert!(accepted.is_empty(), "{accepted:?}");
