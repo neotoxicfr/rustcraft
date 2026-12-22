@@ -27,14 +27,19 @@ CHECKOUT_AS = "/src"
 
 
 def cargo_home(environ=os.environ):
-    return environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo")
+    """The absolute folder cargo uses: like cargo, a relative CARGO_HOME starts from the current folder."""
+    return os.path.abspath(environ.get("CARGO_HOME") or os.path.join(os.path.expanduser("~"), ".cargo"))
+
+
+def renames(cargo_home_dir, checkout_dir):
+    """[(folder, its fixed name)], the longest folder last. rustc, gcc and gas all apply the last rule
+    that matches: with the cargo home inside the checkout, the checkout's rule placed last would leave
+    the name of that folder in the binary (`/src/<folder>/registry/...`)."""
+    return sorted([(cargo_home_dir, CARGO_HOME_AS), (checkout_dir, CHECKOUT_AS)], key=lambda rule: len(rule[0]))
 
 
 def remap_flags(cargo_home_dir, checkout_dir):
-    return [
-        f"--remap-path-prefix={cargo_home_dir}={CARGO_HOME_AS}",
-        f"--remap-path-prefix={checkout_dir}={CHECKOUT_AS}",
-    ]
+    return [f"--remap-path-prefix={folder}={name}" for folder, name in renames(cargo_home_dir, checkout_dir)]
 
 
 def c_remap_flags(cargo_home_dir, checkout_dir, os_name=os.name):
@@ -43,18 +48,18 @@ def c_remap_flags(cargo_home_dir, checkout_dir, os_name=os.name):
     the C objects names the cargo home and the target folder, and so does the GNU build id that the
     linker computes over the whole file: `strip` removes the first, never the second.
     The assembly sources (ring's pregenerated `.S` files) are assembled by gas, which writes their
-    folders in its own line tables and does not get the compiler's map: `-Wa,--debug-prefix-map` hands
-    it the same renames (the v0.0.7 rehearsal differed by the build id only, through those folders).
+    folders in its own line tables and does not get the compiler's map: `--debug-prefix-map` hands it
+    the same renames (the v0.0.7 rehearsal differed by the build id only, through those folders). It goes
+    through `-Xassembler`, one whole argument, because gcc cuts what follows `-Wa,` at every comma.
     GNU toolchain only: clang's integrated assembler takes the compiler's map and refuses this one.
     None on Windows: cl.exe has no such option and writes its debug info to the .pdb, not the executable."""
     if os_name == "nt":
         return []
-    return [
-        f"-ffile-prefix-map={cargo_home_dir}={CARGO_HOME_AS}",
-        f"-ffile-prefix-map={checkout_dir}={CHECKOUT_AS}",
-        f"-Wa,--debug-prefix-map={cargo_home_dir}={CARGO_HOME_AS}",
-        f"-Wa,--debug-prefix-map={checkout_dir}={CHECKOUT_AS}",
-    ]
+    rules = renames(cargo_home_dir, checkout_dir)
+    flags = [f"-ffile-prefix-map={folder}={name}" for folder, name in rules]
+    for folder, name in rules:
+        flags += ["-Xassembler", f"--debug-prefix-map={folder}={name}"]
+    return flags
 
 
 def refuse_unquotable(flags, forbidden):
@@ -102,7 +107,9 @@ def find_leaks(data, paths):
 
 def main(argv):
     if len(argv) == 3 and argv[1] == "config":
-        home = os.path.normpath(cargo_home())
+        home = cargo_home()
+        # A fresh checkout has no target/ yet, and the local recipe writes there before the first build.
+        os.makedirs(os.path.dirname(os.path.abspath(argv[2])), exist_ok=True)
         with open(argv[2], "w", newline="\n") as f:
             f.write(config_text(remap_flags(home, ROOT), c_remap_flags(home, ROOT)))
     elif len(argv) == 3 and argv[1] == "check":
