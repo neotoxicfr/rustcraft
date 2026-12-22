@@ -46,14 +46,22 @@ BREAKDOWN_DEPTH = 3
 
 
 def load_map(path):
+    """Function names and addresses of a linker map (`-C link-arg=/MAP:<file>`), shared with
+    `cpu_profile.py`: the "Rva+Base" column minus the image base stated at the top of the file."""
+    base = 0x140000000  # the linker's default for a 64-bit exe (map cut down to its symbol lines)
     rows = []
-    for line in open(path, encoding='utf-8', errors='replace'):
-        f = line.split()
-        if len(f) >= 4 and ':' in f[0] and len(f[2]) == 16:
-            try:
-                rows.append((int(f[2], 16) - 0x140000000, f[1]))
-            except ValueError:
-                pass
+    with open(path, encoding='utf-8', errors='replace') as lines:
+        for line in lines:
+            m = re.match(r'\s*Preferred load address is ([0-9A-Fa-f]+)', line)
+            if m:
+                base = int(m.group(1), 16)
+                continue
+            f = line.split()
+            if len(f) >= 4 and ':' in f[0] and len(f[2]) == 16:
+                try:
+                    rows.append((int(f[2], 16) - base, f[1]))
+                except ValueError:
+                    pass
     rows.sort()
     return [r[0] for r in rows], rows
 

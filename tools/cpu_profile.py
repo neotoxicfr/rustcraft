@@ -16,6 +16,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import hot_map  # noqa: E402
 import window  # noqa: E402
 
 argv, everything = window.strip_flag(sys.argv)
@@ -39,18 +40,7 @@ for lib in syms['data']:
 
 # .map file of the MSVC linker (`-C link-arg=/MAP:<file>`): names of our functions when the .pdb
 # only gives addresses (rva = "Rva+Base" column minus the image base).
-mapped = None
-if len(argv) > 3:
-    rows = []
-    for line in open(argv[3], encoding='utf-8', errors='replace'):
-        f = line.split()
-        if len(f) >= 4 and ':' in f[0] and len(f[2]) == 16:
-            try:
-                rows.append((int(f[2], 16) - 0x140000000, f[1]))
-            except ValueError:
-                pass
-    rows.sort()
-    mapped = ([r[0] for r in rows], rows)
+mapped = hot_map.load_map(argv[3]) if len(argv) > 3 else None
 
 
 def demangle(name):
