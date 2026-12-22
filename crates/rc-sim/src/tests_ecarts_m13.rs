@@ -423,6 +423,163 @@ fn riders_tell_when_they_mount_and_dismount() {
     assert_eq!(told_by_mobs(&mut p, MOUNT).len(), 4, "the four riders of the trap");
 }
 
+/// `/ride` onto a boat or a minecart gives off the same event as onto a mob, for a creature, the host
+/// and a guest; the player who comes back in its saved boat makes none. Fails on the code before (a
+/// sculk sensor heard nothing).
+#[test]
+fn the_ride_command_is_heard_on_boats_and_minecarts() {
+    let mut p = world("m13-ride-carts");
+    let _packets = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [-8.5, G, -8.5]);
+    let guest = p.s.lan.as_ref().expect("open game").guests[0].ctx.as_ref().expect("guest").player_id;
+    let host = p.s.player_id;
+    let zombie = spawn(&mut p, Kind::Zombie, CARRIER);
+    let at = [4.5, G, 4.5];
+    for (i, vehicle) in ["oak_boat", "minecart"].into_iter().enumerate() {
+        let kind = if i == 0 { boat_at(0, at).kind } else { CKind::Rideable };
+        for (j, (who, id)) in [("@e[type=minecraft:zombie,limit=1]", zombie), ("Guest", guest), ("@a[name=!Guest,limit=1]", host)]
+            .into_iter()
+            .enumerate()
+        {
+            let cart = 900_920 + (10 * i + j) as i32;
+            p.s.cart_add(Cart::new(kind, cart, at));
+            p.s.mobs.rec.vib.log.clear();
+            run(&mut p, &format!("ride {who} mount @e[type=minecraft:{vehicle},limit=1]"));
+            assert_eq!(p.s.cart_ref(cart).expect("vehicle").passengers.len(), 1, "{who} on a {vehicle}");
+            let log = std::mem::take(&mut p.s.mobs.rec.vib.log);
+            let told: Vec<_> = log.into_iter().filter(|e| e.0 == MOUNT).map(|e| (e.1, e.2)).collect();
+            let author = if id == zombie { Ent::Mob(zombie) } else { Ent::Player };
+            assert_eq!(told, [(at, Some(Src::Living(author)))], "{who} on a {vehicle}");
+            if (i, j) == (0, 2) {
+                // The host leaves the game in the boat, then comes back.
+                p.s.pdata.root = p.s.player_nbt();
+                p.s.player_stop_riding_cart();
+                p.s.carts.list.clear();
+                p.s.mobs.rec.vib.log.clear();
+                p.s.load_root_vehicle();
+                assert!(p.s.pcart.vehicle.is_some(), "setup: back in the boat");
+                assert_eq!(logged(&p, MOUNT).len(), 0, "a silent return");
+            }
+            run(&mut p, &format!("ride {who} dismount"));
+            p.s.carts.list.clear();
+        }
+    }
+    p.s.lan_close();
+}
+
+/// Game events of a rider, in order: mounted or not, where, by whom.
+fn ride_events(p: &mut Probe) -> Vec<(bool, [f64; 3], i32)> {
+    let host = p.s.player_id;
+    let log = std::mem::take(&mut p.s.mobs.rec.vib.log);
+    log.into_iter()
+        .filter(|e| e.0 == MOUNT || e.0 == DISMOUNT)
+        .map(|e| match e.2 {
+            Some(Src::Living(Ent::Mob(id))) => (e.0 == MOUNT, e.1, id),
+            Some(Src::Living(Ent::Player)) => (e.0 == MOUNT, e.1, host),
+            _ => panic!("{} without a living author", e.0),
+        })
+        .collect()
+}
+
+/// A mob that changes form gets off its vehicle with the event and its new form takes the seat
+/// without one, on a chicken or in a boat (which keeps no rider that is gone). Its first rider gets
+/// off then on the new form, both told, and the others get off. Fails on the code before (no event at
+/// all; the new form fell out of the boat).
+#[test]
+fn a_change_of_form_moves_the_riders_like_the_game() {
+    let mut p = world("m13-convert");
+    let at = [4.5, G, 4.5];
+    let chicken = spawn(&mut p, Kind::Chicken, at);
+    let mut baby = mob(&mut p, Kind::Zombie, at);
+    crate::mobs::interact::set_baby(&mut baby);
+    with_mob(&mut p, chicken, |s, c| assert!(s.mob_start_riding(&mut baby, c, true), "setup: on the chicken"));
+    p.s.mobs.rec.vib.log.clear();
+    let drowned = p.s.converted(&mut baby, Kind::Drowned, true, true);
+    assert_eq!(ride_events(&mut p), [(false, at, baby.id)], "off the chicken");
+    assert_eq!((baby.mount.vehicle, drowned.mount.vehicle), (None, Some(chicken)));
+    assert_eq!(p.s.mob_ref(chicken).expect("chicken").mount.passengers, [Passenger::Mob(drowned.id)]);
+
+    let mut boat = boat_at(900_940, at);
+    let mut sick = mob(&mut p, Kind::ZombieVillager, at);
+    assert!(p.s.cart_mob_start_riding(&mut boat, &mut sick), "setup: in the boat");
+    p.s.cart_add(boat);
+    p.s.mobs.rec.vib.log.clear();
+    let cured = p.s.converted(&mut sick, Kind::Villager, false, false);
+    assert_eq!(ride_events(&mut p), [(false, at, sick.id)], "out of the boat");
+    assert_eq!(cured.mount.vehicle, Some(900_940));
+    assert_eq!(p.s.cart_ref(900_940).expect("boat").passengers, [Passenger::Mob(cured.id)]);
+
+    // Two piglins on a hoglin.
+    let mut hoglin = mob(&mut p, Kind::Hoglin, at);
+    let (first, second) = (spawn(&mut p, Kind::Piglin, at), spawn(&mut p, Kind::Piglin, at));
+    for id in [first, second] {
+        with_mob(&mut p, id, |s, r| assert!(s.mob_start_riding(r, &mut hoglin, true), "setup: on the hoglin"));
+    }
+    p.s.mobs.rec.vib.log.clear();
+    let zoglin = p.s.converted(&mut hoglin, Kind::Zoglin, true, false);
+    assert_eq!(ride_events(&mut p), [(false, at, first), (true, at, first), (false, at, second)]);
+    assert_eq!(zoglin.mount.passengers, [Passenger::Mob(first)]);
+    let vehicle = |id: i32| p.s.mob_ref(id).expect("piglin").mount.vehicle;
+    assert_eq!((vehicle(first), vehicle(second)), (Some(zoglin.id), None));
+
+    // The player on a pig that lightning turns.
+    let mut pig = mob(&mut p, Kind::Pig, at);
+    p.s.pos = at;
+    assert!(p.s.player_start_riding(&mut pig), "setup: on the pig");
+    p.s.mobs.rec.vib.log.clear();
+    let piglin = p.s.converted(&mut pig, Kind::ZombifiedPiglin, false, true);
+    let host = p.s.player_id;
+    assert_eq!(ride_events(&mut p), [(false, at, host), (true, at, host)]);
+    assert_eq!(p.s.mobs.mounts.riding.vehicle, Some(piglin.id));
+}
+
+/// A shulker that teleports gets off its boat first, which is told at the boat and leaves the seat
+/// free. Fails on the code before (no event, the boat kept its passenger).
+#[test]
+fn a_teleporting_shulker_leaves_its_boat() {
+    let mut p = world("m13-shulker");
+    let at = [4.5, G, 4.5];
+    let mut boat = boat_at(900_950, at);
+    let mut shulker = mob(&mut p, Kind::Shulker, at);
+    assert!(p.s.cart_mob_start_riding(&mut boat, &mut shulker), "setup: in the boat");
+    p.s.cart_add(boat);
+    p.s.mobs.rec.vib.log.clear();
+    assert!((0..200).any(|_| p.s.shulker_teleport(&mut shulker)), "setup: never teleports");
+    assert_eq!(ride_events(&mut p), [(false, at, shulker.id)]);
+    assert!(p.s.cart_ref(900_950).expect("boat").passengers.is_empty() && shulker.mount.vehicle.is_none());
+}
+
+/// The spear of a mob takes the player off a cushion, and a guest out of a boat, each in its own
+/// state.
+#[test]
+fn a_mob_spear_unseats_from_a_cushion_and_a_guest_from_a_boat() {
+    let ahead = [0.5, G, 2.0];
+    let mut p = world("m13-uncushion");
+    run(&mut p, "summon minecraft:cushion 0.5 -60 2.0 {color:\"red\"}");
+    let is_cushion = |n: &Nbt| n.get("id").and_then(Nbt::as_str) == Some("minecraft:cushion");
+    let cushion = p.s.entities.values().flatten().find(|(_, n)| is_cushion(n)).map(|(id, _)| *id).expect("cushion");
+    p.s.pos = ahead;
+    assert!(p.s.deco_interact(cushion, 0, [0.0; 3], false) && p.s.deco.seat.is_some(), "setup: seated");
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+    m.pitch = 15.0; // seated low
+    p.s.mobs.rec.vib.log.clear();
+    p.s.spear_use_tick(&mut m);
+    assert_eq!(p.s.deco.seat, None, "off the cushion");
+    assert_eq!(ride_events(&mut p), [(false, ahead, p.s.player_id)]);
+
+    let mut p = world("m13-unboat-guest");
+    let _packets = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", ahead);
+    let mut boat = boat_at(900_960, ahead);
+    assert!(p.s.as_player(Some(0), |s| s.player_start_riding_cart(&mut boat)), "setup: the guest boards");
+    p.s.cart_add(boat);
+    let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.5);
+    m.pitch = 15.0; // seated low
+    p.s.spear_use_tick(&mut m);
+    let seat = p.s.as_player(Some(0), |s| s.pcart.vehicle);
+    assert_eq!(seat, None, "the guest out of the boat");
+    assert!(p.s.cart_ref(900_960).expect("boat").passengers.is_empty());
+    p.s.lan_close();
+}
+
 // ---------- What the spear touches, and how hard ----------
 
 /// The carrier of a spear goal turns its body toward the target at once, by 30 degrees at most a
@@ -566,4 +723,24 @@ fn a_mob_spear_touches_the_guests_too() {
     p.s.spear_use_tick(&mut m);
     assert!(guest_health(&p) < full, "the guest untouched");
     p.s.lan_close();
+}
+
+/// The Ender dragon is touched by its parts only: its own large box is no target. The code before hit
+/// that box.
+#[test]
+fn a_mob_spear_touches_the_dragon_by_its_parts() {
+    use crate::mobs::end::dragon::HEAD;
+    let mut p = world("m13-dragon");
+    let ahead = [0.5, G, 2.0];
+    for (part_at, touched) in [([60.5, G, 60.5], false), ([0.5, G + 1.0, 2.0], true)] {
+        let mut dragon = mob(&mut p, Kind::EnderDragon, ahead);
+        let parts = &mut dragon.end.dragon.as_mut().expect("dragon").parts;
+        *parts = [[60.5, G, 60.5]; 8];
+        parts[HEAD] = part_at;
+        let id = add(&mut p, dragon);
+        let mut m = charger(&mut p, stack("minecraft:iron_spear"), 0.1);
+        p.s.spear_use_tick(&mut m);
+        assert_eq!(m.pig.stabbed.iter().any(|&(o, _)| o == id), touched, "head at {part_at:?}");
+        p.s.mobs.get_mut(id).expect("dragon").removed = true;
+    }
 }

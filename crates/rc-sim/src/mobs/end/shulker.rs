@@ -304,7 +304,9 @@ impl Server {
             if self.tag_id(crate::tag_bits::TagId::ShulkerDoesNotTeleportTo, self.view().block(self.get(support))) {
                 continue;
             }
-            m.mount.vehicle = None;
+            // Off its vehicle, and its own riders off it, before it goes.
+            self.eject_passengers(m);
+            self.mob_leave_vehicle(m);
             m.end.attach = d;
             self.mob_sound(m, "minecraft:entity.shulker.teleport", 1.0, 1.0);
             m.set_pos(snap([f64::from(t[0]) + 0.5, f64::from(t[1]), f64::from(t[2]) + 0.5]));

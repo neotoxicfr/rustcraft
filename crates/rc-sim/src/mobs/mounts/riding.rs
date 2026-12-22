@@ -148,6 +148,16 @@ pub fn camel_anchor(v: &Mob, front: bool, game_time: i64, height: f32, scale: f3
     base
 }
 
+/// Room for one more passenger on mob `v`: three on a camel, four on a happy ghast, one elsewhere.
+pub(crate) fn mount_has_room(v: &Mob) -> bool {
+    let riders = v.mount.passengers.len();
+    if is_camel(v.kind) {
+        riders <= 2
+    } else {
+        riders < super::super::recent::happy_ghast::max_passengers(v).unwrap_or(1)
+    }
+}
+
 impl Server {
     /// Attachment point of the passenger of rank `rank`, rotated.
     pub(crate) fn passenger_point(&self, v: &Mob, rank: usize, rider_animal: bool) -> [f64; 3] {
@@ -250,14 +260,7 @@ impl Server {
         {
             return false;
         }
-        let room = if is_camel(m.kind) {
-            m.mount.passengers.len() <= 2
-        } else if let Some(n) = super::super::recent::happy_ghast::max_passengers(m) {
-            m.mount.passengers.len() < n
-        } else {
-            m.mount.passengers.is_empty()
-        };
-        if !room {
+        if !mount_has_room(m) {
             return false;
         }
         if self.mobs.mounts.riding.vehicle.is_some() {
@@ -290,17 +293,8 @@ impl Server {
         if rider.mount.vehicle == Some(v.id) {
             return false;
         }
-        if !force {
-            let room = if is_camel(v.kind) {
-                v.mount.passengers.len() <= 2
-            } else if let Some(n) = super::super::recent::happy_ghast::max_passengers(v) {
-                v.mount.passengers.len() < n
-            } else {
-                v.mount.passengers.is_empty()
-            };
-            if rider.mount.boarding_cooldown > 0 || !room {
-                return false;
-            }
+        if !force && (rider.mount.boarding_cooldown > 0 || !mount_has_room(v)) {
+            return false;
         }
         rider.mount.vehicle = Some(v.id);
         v.mount.passengers.push(Passenger::Mob(rider.id));
@@ -766,7 +760,7 @@ impl Server {
     }
 
     /// Place in the mob list of the mount `rider` steers.
-    fn steered_mount_index(&self, rider: &Mob) -> Option<usize> {
+    pub(crate) fn steered_mount_index(&self, rider: &Mob) -> Option<usize> {
         let i = self.mob_index(rider.mount.vehicle?)?;
         let steered = Self::mob_controller(self.mobs.list.get(i)?) == Some(rider.id);
         steered.then_some(i)

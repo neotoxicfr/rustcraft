@@ -695,70 +695,81 @@ impl Server {
         }
     }
 
-    /// The installed player, riding mount `old` that converts, now rides its new form `new`; false
-    /// when it was not riding `old`.
-    fn player_moves_to_converted_mount(&mut self, old: i32, new: i32) -> bool {
+    /// The installed player, riding mount `old` that converts at `at`, gets off it and onto its new
+    /// form `new` (both game events); false when it was not riding `old`.
+    fn player_moves_to_converted_mount(&mut self, old: i32, new: i32, at: [f64; 3]) -> bool {
         if self.mobs.mounts.riding.vehicle != Some(old) {
             return false;
         }
+        self.game_event_at("minecraft:entity_dismount", at, Some(Ent::Player));
         self.mobs.mounts.riding.vehicle = Some(new);
         self.player_stands_up_to_ride();
+        self.prog.ride_started = true;
+        self.game_event_at("minecraft:entity_mount", at, Some(Ent::Player));
         true
     }
 
-    /// Conversion: the first passenger mounts the new form (the others dismount), which
-    /// also takes the place of the old one on its vehicle (last).
+    /// Conversion: the first passenger gets off the old form and onto the new one; the old form
+    /// leaves its own vehicle, where the new one takes a seat without a game event; the other
+    /// passengers get off when the old form goes.
     fn convert_mounts(&mut self, from: &mut Mob, n: &mut Mob) {
-        let mut riders = std::mem::take(&mut from.mount.passengers).into_iter();
-        from.mount.passive_riders.clear();
-        let (old_id, new_id) = (from.id, n.id);
-        if let Some(root) = riders.next() {
-            match root {
-                // The first player rides the new form, in its own state.
-                Passenger::Player(id) => {
-                    let moved = self.on_player_by_id(id, |sv| sv.player_moves_to_converted_mount(old_id, new_id));
-                    if moved == Some(true) {
-                        n.mount.passengers.push(root);
-                    }
-                }
-                Passenger::Mob(pid) => {
-                    if let Some(p) = self.mobs.get_mut(pid) {
-                        p.mount.vehicle = Some(n.id);
-                        p.mount.boarding_cooldown = 0;
-                        if p.kind.non_controlling_rider() {
-                            n.mount.passive_riders.push(pid);
-                        }
-                        n.mount.passengers.push(root);
-                    }
+        match from.mount.passengers.first().copied() {
+            // A player moves in its own state.
+            Some(root @ Passenger::Player(id)) => {
+                from.mount.passengers.remove(0);
+                let (old, new, at) = (from.id, n.id, from.pos());
+                if self.on_player_by_id(id, |sv| sv.player_moves_to_converted_mount(old, new, at)) == Some(true) {
+                    n.mount.passengers.push(root);
                 }
             }
-        }
-        for r in riders {
-            match r {
-                Passenger::Player(id) => {
-                    let _ = self.on_player_by_id(id, |sv| {
-                        if sv.mobs.mounts.riding.vehicle == Some(old_id) {
-                            sv.mobs.mounts.riding.vehicle = None;
-                        }
-                    });
-                }
-                Passenger::Mob(pid) => {
-                    if let Some(p) = self.mobs.get_mut(pid) {
-                        p.mount.vehicle = None;
+            Some(Passenger::Mob(id)) => {
+                if let Some(i) = self.mob_index(id)
+                    && let Some(mut rider) = self.mobs.list.take(i)
+                {
+                    self.mob_dismount_from(&mut rider, from);
+                    rider.mount.boarding_cooldown = 0;
+                    if self.mob_start_riding(&mut rider, n, false) {
+                        self.mob_mount_event(id, n);
                     }
+                    self.mobs.list.put(i, rider);
+                } else {
+                    from.mount.passengers.remove(0);
                 }
             }
+            None => {}
         }
-        if let Some(vid) = from.mount.vehicle.take()
-            && let Some(v) = self.mobs.get_mut(vid)
-        {
-            v.mount.passengers.retain(|e| *e != Passenger::Mob(from.id));
-            v.mount.passive_riders.retain(|&id| id != from.id);
+        if let Some(vid) = from.mount.vehicle {
+            if self.mob_leave_vehicle(from) {
+                self.converted_takes_seat(n, vid);
+            }
+            from.mount.vehicle = None;
+        }
+        if !from.mount.passengers.is_empty() {
+            // A vehicle that is gone sets nobody down beside it.
+            let removed = std::mem::replace(&mut from.removed, true);
+            self.eject_passengers(from);
+            from.removed = removed;
+        }
+    }
+
+    /// The new form `n` of a mob that has just left vehicle `vid` (a mob, a minecart or a boat) gets
+    /// in behind the other passengers if there is room, without a game event.
+    fn converted_takes_seat(&mut self, n: &mut Mob, vid: i32) {
+        if let Some(v) = self.mobs.get_mut(vid) {
+            if !super::mounts::riding::mount_has_room(v) {
+                return;
+            }
             v.mount.passengers.push(Passenger::Mob(n.id));
             if n.kind.non_controlling_rider() {
                 v.mount.passive_riders.push(n.id);
             }
             n.mount.vehicle = Some(vid);
+        } else if let Some((i, mut c)) = self.cart_take(vid) {
+            if self.vehicle_can_add_passenger(&c) {
+                c.passengers.push(Passenger::Mob(n.id));
+                n.mount.vehicle = Some(vid);
+            }
+            self.cart_put(i, c);
         }
     }
 
