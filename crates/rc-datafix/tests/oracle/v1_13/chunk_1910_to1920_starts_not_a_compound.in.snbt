@@ -1,0 +1,7 @@
+{
+    DataVersion: 1910,
+    Level: {
+        Status: "biomes",
+        Structures: {Starts: 5, References: {New_Village: 1, Buried_Treasure: [L; 1]}}
+    }
+}

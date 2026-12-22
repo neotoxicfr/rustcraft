@@ -1,0 +1,10 @@
+{
+    Sections: {
+        0: {Records: [1, 2]},
+        1: {Records: {type: "minecraft:bee_hive"}},
+        2: 5,
+        3: [{Valid: 1b}],
+        x: {Records: [{type: "minecraft:beehive"}, {type: "minecraft:bee_nest"}, 5, {type: 5}]}
+    },
+    DataVersion: 2208
+}

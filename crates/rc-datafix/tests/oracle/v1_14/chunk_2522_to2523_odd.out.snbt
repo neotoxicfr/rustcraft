@@ -1,0 +1,34 @@
+{
+    Level: {
+        Entities: [
+            {Attributes: [1, 2], id: "minecraft:pig"},
+            {Attributes: [], id: "minecraft:pig"},
+            {Attributes: {Name: "Max Health"}, id: "minecraft:pig"},
+            {
+                Attributes: [
+                    {Name: "minecraft:generic.maxHealth"},
+                    {Name: "max health"},
+                    {Name: "Attack Damage"},
+                    {Name: "generic.armor"},
+                    {Name: "minecraft:generic.attack_knockback"},
+                    5
+                ],
+                id: "minecraft:pig"
+            },
+            {
+                Item: {id: "minecraft:stone", Count: 1b, tag: {AttributeModifiers: [1b, 2b]}},
+                id: "minecraft:item"
+            },
+            {
+                Item: {
+                    id: "minecraft:stone",
+                    Count: 1b,
+                    tag: {AttributeModifiers: {AttributeName: "Max Health"}}
+                },
+                id: "minecraft:item"
+            },
+            {Item: {id: "minecraft:stone", Count: 1b, tag: 5}, id: "minecraft:item"}
+        ]
+    },
+    DataVersion: 2522
+}

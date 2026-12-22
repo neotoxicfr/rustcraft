@@ -1,0 +1,61 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            body_armor_item: {id: "minecraft:turtle_scute", tag: {CustomPotionEffects: 1}},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:horse",
+            ArmorItems: [{id: "minecraft:scute"}, {}, {}, {id: "minecraft:grass"}]
+        },
+        {
+            body_armor_item: {id: "minecraft:turtle_scute"},
+            body_armor_drop_chance: 2.0f,
+            SaddleItem: 5,
+            id: "minecraft:horse",
+            CustomName: 5,
+            ArmorItems: [{id: "scute"}, {}, {}, 5]
+        },
+        {
+            ArmorDropChances: [1.0f, 2.0f, 0.085f],
+            body_armor_item: {id: "minecraft:turtle_scute"},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:horse",
+            Passengers: [{ArmorItem: {id: "grass"}, id: "horse"}, {id: "othermod:x"}],
+            HandItems: {a: 1}
+        },
+        {
+            body_armor_item: {id: "minecraft:turtle_scute"},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:horse",
+            Passengers: [
+                {
+                    body_armor_item: {id: "minecraft:short_grass"},
+                    body_armor_drop_chance: 2.0f,
+                    id: "minecraft:llama",
+                    ArmorItems: [{}, {}, {id: "minecraft:short_grass"}, {}]
+                }
+            ]
+        },
+        {
+            body_armor_item: 5,
+            body_armor_drop_chance: 2.0f,
+            ArmorItems: 5,
+            Items: [{Slot: 1b, id: "minecraft:turtle_scute"}],
+            id: "minecraft:llama"
+        },
+        {ArmorItem: {id: "scute"}, Items: [{Slot: 3b, id: "scute"}, 5], id: "minecraft:llama"},
+        {
+            ArmorItem: {id: "scute"},
+            body_armor_item: {},
+            body_armor_drop_chance: 2.0f,
+            id: "minecraft:trader_llama"
+        },
+        {body_armor_item: {id: "minecraft:turtle_scute"}, id: "minecraft:trader_llama"},
+        {
+            ArmorItem: {id: "scute"},
+            SaddleItem: {id: "minecraft:turtle_scute"},
+            id: "minecraft:zombie_horse"
+        }
+    ]
+}

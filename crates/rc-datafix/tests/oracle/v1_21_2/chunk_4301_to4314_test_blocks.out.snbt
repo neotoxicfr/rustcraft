@@ -1,0 +1,24 @@
+{
+    block_entities: [
+        {
+            data: {
+                error_message: {
+                    text: "m",
+                    hover_event: {components: {"minecraft:hide_tooltip": {}}, action: "show_item", id: "stone"}
+                }
+            },
+            id: "minecraft:test_instance_block",
+            errors: [
+                {
+                    pos: [I; 0, 0, 0],
+                    text: {
+                        extra: [{text: "b", hover_event: {action: "show_item", id: "stone"}}],
+                        text: "a"
+                    }
+                }
+            ]
+        },
+        {mode: "log", id: "test_block"}
+    ],
+    DataVersion: 4301
+}

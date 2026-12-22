@@ -1,0 +1,13 @@
+{
+    generatorOptions: {
+        biome: "minecraft:plains",
+        layers: [
+            {block: "minecraft:bedrock", height: 1},
+            {block: "minecraft:dirt", height: 2},
+            {block: "minecraft:grass_block", height: 1}
+        ],
+        structures: {village: {}}
+    },
+    generatorName: "FLAT",
+    DataVersion: 1343
+}

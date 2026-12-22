@@ -1,0 +1,76 @@
+{
+    block_entities: [
+        {CustomName: ["184467440737095516160"], id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", n: ["184467440737095516160", 1.8446744e+19f, "1844674407370955161600"]},
+            id: "minecraft:banner"
+        },
+        {CustomName: "null x", id: "minecraft:banner"},
+        {CustomName: "NULL{", id: "minecraft:banner"},
+        {CustomName: "null", id: "minecraft:banner"},
+        {CustomName: {text: "a", n: [0.0f, 1e+39d]}, id: "minecraft:banner"},
+        {CustomName: "{\"text\":\"a\",\"n\":1e10000}", id: "minecraft:banner"},
+        {CustomName: "{\"text\":\"a\",\"n\":1e-10000}", id: "minecraft:banner"},
+        {CustomName: "{\"text\":\"a\",\"n\":1e99999999999}", id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", n: [10b, 100b, 15b, 0b, 0b, 0b, -129s, 32768, -2147483649L]},
+            id: "minecraft:banner"
+        },
+        {
+            CustomName: {text: "a", n: [1.4e-45d, 5e-324d, 3.4028235e+38d, 16777217.5d, 0.1d, 1e-46d]},
+            id: "minecraft:banner"
+        },
+        {CustomName: {text: "a", n: 0.1111111111111111d}, id: "minecraft:banner"},
+        {
+            CustomName: {
+                text: "a",
+                n: "0.11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111"
+            },
+            id: "minecraft:banner"
+        },
+        {CustomName: "{\"text\":\"a\",\"a\":1,\"a\":null}", id: "minecraft:banner"},
+        {CustomName: {a: 1b, text: "a"}, id: "minecraft:banner"},
+        {CustomName: "{text:a}/", id: "minecraft:banner"},
+        {CustomName: "{text:a\u000c}", id: "minecraft:banner"},
+        {CustomName: "{text:a} \u000c", id: "minecraft:banner"},
+        {CustomName: {c: "é", text: "a b"}, id: "minecraft:banner"},
+        {CustomName: {b: [1b, 0b, "truex", "tru"], text: "a"}, id: "minecraft:banner"},
+        {CustomName: {b: "nullx", text: "a"}, id: "minecraft:banner"},
+        {CustomName: "{text:a,b:null;c:1}", id: "minecraft:banner"},
+        {CustomName: {b: 1b, c: 2b, text: "a"}, id: "minecraft:banner"},
+        {CustomName: "{text:a,,b:1}", id: "minecraft:banner"},
+        {CustomName: "{,text:a}", id: "minecraft:banner"},
+        {CustomName: ["a", "b"], id: "minecraft:banner"},
+        {CustomName: "['a' 'b']", id: "minecraft:banner"},
+        {CustomName: "{text:a\\,b}", id: "minecraft:banner"},
+        {CustomName: "{te\\\"xt:a}", id: "minecraft:banner"},
+        {CustomName: "aé\u0000😀", id: "minecraft:banner"},
+        {CustomName: "a\nb", id: "minecraft:banner"},
+        {CustomName: "﻿'a'", id: "minecraft:banner"},
+        {CustomName: "a", id: "minecraft:banner"},
+        {CustomName: {text: "b"}, id: "minecraft:banner"},
+        {CustomName: ")]}'x", id: "minecraft:banner"},
+        {CustomName: "/*/ 'a'", id: "minecraft:banner"},
+        {CustomName: "a", id: "minecraft:banner"},
+        {CustomName: "/'a'", id: "minecraft:banner"},
+        {CustomName: "a", id: "minecraft:banner"},
+        {CustomName: "# x 'a'", id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: "['a'/]", id: "minecraft:banner"},
+        {CustomName: {text: "a", n: "-"}, id: "minecraft:banner"},
+        {
+            CustomName: {text: "a", n: ["1.", ".5", "1e", "+1", "00", "01", "-01", "1e+", "0x1"]},
+            id: "minecraft:banner"
+        },
+        {CustomName: {"\u0001x": 1b, text: "a"}, id: "minecraft:banner"},
+        {CustomName: {text: "a"}, id: "minecraft:banner"},
+        {CustomName: "{text:a}\u000b", id: "minecraft:banner"},
+        {CustomName: "{:a}", id: "minecraft:banner"},
+        {CustomName: {"": "a", text: "b"}, id: "minecraft:banner"},
+        {CustomName: [], id: "minecraft:banner"},
+        {CustomName: {}, id: "minecraft:banner"},
+        {CustomName: [[], {}], id: "minecraft:banner"},
+        {CustomName: {b: [1b, 2b, "c"], text: "a"}, id: "minecraft:banner"}
+    ],
+    DataVersion: 4289
+}

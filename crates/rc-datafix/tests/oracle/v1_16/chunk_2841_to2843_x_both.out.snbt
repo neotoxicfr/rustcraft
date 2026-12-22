@@ -1,0 +1,6 @@
+{
+    Level2: 1,
+    structures: {starts: {}},
+    block_entities: [],
+    sections: [{biomes: {palette: ["minecraft:warm_ocean", "minecraft:warm_ocean"]}}]
+}

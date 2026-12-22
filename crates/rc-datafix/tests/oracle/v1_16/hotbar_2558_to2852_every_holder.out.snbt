@@ -1,0 +1,12 @@
+{
+    0: [{id: "minecraft:dirt_path", Count: 1b}, {}],
+    8: [
+        {
+            id: "minecraft:item_frame",
+            Count: 1b,
+            tag: {EntityTag: {Item: {id: "minecraft:dirt_path", Count: 1b}, id: "minecraft:item_frame"}}
+        }
+    ],
+    1: [],
+    DataVersion: 2558
+}

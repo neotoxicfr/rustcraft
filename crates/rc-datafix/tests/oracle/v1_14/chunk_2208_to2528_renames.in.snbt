@@ -1,0 +1,64 @@
+{
+    DataVersion: 2208,
+    Level: {
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [
+                    {Name: "minecraft:bee_hive", Properties: {facing: "north", honey_level: "0"}},
+                    {Name: "bee_hive"},
+                    {Name: "stone"},
+                    {Name: 5},
+                    {},
+                    {Name: "minecraft:warped_fungi"},
+                    {Name: "crimson_fungi"},
+                    {Name: "minecraft:soul_fire_torch"},
+                    {Name: "minecraft:soul_fire_wall_torch", Properties: {facing: "west"}},
+                    {Name: "minecraft:soul_fire_lantern", Properties: {hanging: "true"}},
+                    {Name: "Soul_fire_torch"}
+                ]
+            }
+        ],
+        TileTicks: [
+            {i: "bee_hive"},
+            {i: "minecraft:soul_fire_wall_torch"},
+            {i: "stone"},
+            {i: "minecraft:warped_fungi"}
+        ],
+        TileEntities: [
+            {id: "minecraft:jigsaw", final_state: "bee_hive[facing=north]{}"},
+            {id: "minecraft:jigsaw", final_state: "minecraft:soul_fire_lantern{a:\"[\"}"},
+            {id: "minecraft:jigsaw", final_state: "minecraft:warped_fungi"},
+            {id: "minecraft:jigsaw", final_state: "[bee_hive]"},
+            {id: "minecraft:jigsaw", final_state: "bee_hive [facing=north]"},
+            {id: "minecraft:jigsaw", final_state: 5},
+            {
+                id: "minecraft:beehive",
+                Bees: [
+                    {
+                        EntityData: {id: "bee", ArmorItems: [{id: "bee_hive", Count: 1b}]},
+                        TicksInHive: 1
+                    }
+                ]
+            },
+            {
+                id: "minecraft:chest",
+                Items: [
+                    {
+                        id: "bee_hive",
+                        Count: 1b,
+                        tag: {
+                            CanPlaceOn: ["bee_hive", "minecraft:bee_hive[facing=north]", "#minecraft:logs"],
+                            CanDestroy: ["minecraft:soul_fire_lantern", "minecraft:soul_fire_wall_torch"]
+                        }
+                    },
+                    {id: "minecraft:crimson_fungi", Count: 3b},
+                    {id: "warped_fungi", Count: 3b},
+                    {id: "minecraft:soul_fire_torch", Count: 1b},
+                    {id: "minecraft:soul_fire_lantern", Count: 1b},
+                    {id: "minecraft:soul_fire_wall_torch", Count: 1b}
+                ]
+            }
+        ]
+    }
+}

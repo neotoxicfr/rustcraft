@@ -1,0 +1,16 @@
+{
+    DataVersion: 2513,
+    WanderingTraderId: "12345678-9abc-4def-8123-456789abcdef",
+    DimensionData: {
+        1: {DragonFight: {DragonUUIDMost: 1L, DragonUUIDLeast: 2L, DragonKilled: 0b}},
+        0: {DragonFight: {DragonUUIDMost: 1L, DragonUUIDLeast: 0L}},
+        2: {DragonFight: 5},
+        3: 5
+    },
+    CustomBossEvents: {
+        "a:b": {Name: "{\"text\":\"a\"}", Players: [{M: 1L, L: 2L}, {M: 0L, L: 2L}, 5]},
+        "a:c": {Players: 5},
+        "a:d": {}
+    },
+    Player: {UUIDMost: 1L, UUIDLeast: 2L}
+}

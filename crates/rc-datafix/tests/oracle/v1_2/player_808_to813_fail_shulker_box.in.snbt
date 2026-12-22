@@ -1,0 +1,4 @@
+{
+    DataVersion: 808,
+    Inventory: [{id: "minecraft:shulker_box", Count: 1b, tag: {BlockEntityTag: {Color: 10, Items: []}}}]
+}

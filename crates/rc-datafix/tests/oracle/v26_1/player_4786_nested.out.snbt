@@ -1,0 +1,100 @@
+{
+    ShoulderEntityLeft: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"},
+    RootVehicle: {
+        Entity: {
+            Passengers: [{attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}],
+            id: "minecraft:oak_boat"
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {recipes: ["minecraft:stick"], toBeDisplayed: ["minecraft:stick"]},
+    ender_pearls: [{attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}],
+    EnderItems: [{count: 1, id: "minecraft:swamp_hut_map"}],
+    equipment: {head: {count: 1, id: "minecraft:swamp_hut_map"}},
+    attributes: [{id: "minecraft:name_tag_distance", base: 32.0d}, {id: "minecraft:max_health", base: 20.0d}],
+    DataVersion: 4786,
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:bundle_contents": [
+                    {count: 1, id: "minecraft:swamp_hut_map"},
+                    {count: 1, id: "minecraft:swamp_hut_map"}
+                ],
+                "minecraft:equippable": {allowed_entities: "minecraft:pig"},
+                "minecraft:lore": [
+                    {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                    "plain",
+                    [{hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}]
+                ],
+                "minecraft:bees": [
+                    {
+                        entity_data: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}
+                    }
+                ],
+                "minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}],
+                "minecraft:can_place_on": [{blocks: "minecraft:stone"}, {blocks: ["minecraft:dirt"]}],
+                "minecraft:container": [
+                    {
+                        item: {
+                            components: {
+                                "minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}]
+                            },
+                            id: "minecraft:swamp_hut_map"
+                        },
+                        slot: 0
+                    }
+                ],
+                "minecraft:can_break": {blocks: ["minecraft:stone", "#minecraft:logs"]},
+                "minecraft:sulfur_cube_content": {count: 1, id: "minecraft:swamp_hut_map"},
+                "minecraft:charged_projectiles": [{count: 1, id: "minecraft:swamp_hut_map"}],
+                "minecraft:entity_data": {
+                    Passengers: [{attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}],
+                    id: "minecraft:pig"
+                },
+                "minecraft:use_remainder": {count: 1, id: "minecraft:swamp_hut_map"},
+                "minecraft:item_name": {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                "minecraft:food": {using_converts_to: {count: 1, id: "swamp_explorer_map"}},
+                "minecraft:written_book_content": {
+                    pages: [
+                        {
+                            filtered: {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            },
+                            raw: {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            }
+                        },
+                        {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+                        [
+                            {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            }
+                        ],
+                        "plain"
+                    ]
+                },
+                "minecraft:custom_name": {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+                "minecraft:pot_decorations": {
+                    back: {id: "minecraft:brick"},
+                    right: {id: "minecraft:brick"},
+                    front: {id: "minecraft:brick"},
+                    left: {id: "minecraft:angler_pottery_sherd"}
+                },
+                "minecraft:block_entity_data": {components: {}, allow_op_features: 1b, id: "minecraft:sign"}
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {"minecraft:equippable": {allowed_entities: ["minecraft:pig", "#a:b"]}},
+            id: "minecraft:stick"
+        }
+    ],
+    ShoulderEntityRight: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}
+}

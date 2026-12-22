@@ -1,0 +1,21 @@
+{
+    Level: {
+        Status: "carved",
+        Structures: {
+            Starts: {
+                A: {id: "A", Children: [1, 2]},
+                B: {id: "Igloo"},
+                C: {id: "C", Children: [3L]},
+                D: {id: "D", Children: {}},
+                E: {id: "Igloo"},
+                F: 5,
+                G: [{Children: []}],
+                H: {id: "H", Children: "x"},
+                I: {id: "I", Children: [{id: "iglu"}, [], {}]},
+                J: {id: "J", Children: [1b]}
+            }
+        },
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1465
+}

@@ -1,0 +1,49 @@
+{
+    DataVersion: 500,
+    Level: {
+        Entities: [
+            {id: "Zombie", IsVillager: 1b, VillagerProfession: 3},
+            {id: "Zombie", IsVillager: 1b, VillagerProfession: 0},
+            {id: "Zombie", IsVillager: 1b, VillagerProfession: 5b},
+            {id: "Zombie", IsVillager: 1b, ZombieType: 6},
+            {id: "Zombie", IsVillager: 1b, ZombieType: "x"},
+            {id: "Zombie", IsVillager: 0b, VillagerProfession: 3},
+            {
+                id: "Zombie",
+                ZombieType: 4,
+                VillagerProfession: 3,
+                Profession: 9b,
+                Offers: {Recipes: [{buy: {id: "stone"}, sell: {id: "dirt"}}]}
+            },
+            {id: "Zombie", ZombieType: 1b},
+            {id: "Zombie", ZombieType: 6},
+            {id: "Zombie", ZombieType: 7, Offers: {Recipes: [{buy: {id: "stone"}}]}},
+            {id: "Zombie", ZombieType: 0},
+            {id: "Zombie", ZombieType: -1},
+            {id: "Creeper", ZombieType: 1, IsVillager: 1b},
+            {id: "Guardian", Elder: 1b},
+            {id: "Guardian", Elder: 0b},
+            {id: "Skeleton", SkeletonType: 1b},
+            {id: "Skeleton", SkeletonType: 2},
+            {id: "Skeleton", SkeletonType: 7},
+            {
+                id: "EntityHorse",
+                Type: 1,
+                ChestedHorse: 1b,
+                Items: [{Slot: 2b, id: "banner", Count: 1b}],
+                ArmorItem: {id: "totem", Count: 1b}
+            },
+            {id: "EntityHorse", Type: 2, Items: [{id: "stone"}], SaddleItem: {id: "saddle"}},
+            {id: "EntityHorse", Type: 3, Items: [{id: "stone"}], SaddleItem: {id: "saddle"}},
+            {id: "EntityHorse", Type: 4},
+            {
+                id: "EntityHorse",
+                Type: 9,
+                Variant: 3,
+                Items: [{id: "stone"}],
+                ArmorItem: {id: "iron_horse_armor"}
+            },
+            {id: "EntityHorse", Type: -1, Passengers: [{id: "EntityHorse", Type: 1}]}
+        ]
+    }
+}

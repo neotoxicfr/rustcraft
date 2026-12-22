@@ -1,0 +1,12 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Sections: [
+            {Y: -5b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: -4b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 19b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]},
+            {Y: 20b, Palette: [{Name: "minecraft:stone"}], BlockStates: [L;]}
+        ]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

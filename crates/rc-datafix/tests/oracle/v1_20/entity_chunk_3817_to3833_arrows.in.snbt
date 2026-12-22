@@ -1,0 +1,8 @@
+{DataVersion: 3817, Position: [I; 0, 0], Entities: [
+    {id: "minecraft:arrow", item: {id: "minecraft:tipped_arrow", Count: 1b}, Potion: "minecraft:poison", Color: 5},
+    {id: "minecraft:arrow", item: {id: "minecraft:arrow", Count: 1b, tag: {Damage: 0, Potion: "minecraft:water"}}, custom_potion_effects: [{id: "minecraft:speed", duration: 100, amplifier: 1b}]},
+    {id: "minecraft:arrow", Potion: "minecraft:poison"},
+    {id: "minecraft:arrow", item: 5, Potion: "minecraft:poison"},
+    {id: "minecraft:arrow", item: {id: "minecraft:tipped_arrow", Count: 1b, tag: 5}, Color: "x"},
+    {id: "minecraft:arrow", item: {id: "tipped_arrow"}, Color: 5},
+    {id: "minecraft:spectral_arrow", item: {id: "minecraft:spectral_arrow", Count: 1b}, Potion: "minecraft:poison", Color: 5}]}

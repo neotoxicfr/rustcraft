@@ -1,0 +1,13 @@
+{
+    DataVersion: 2504,
+    Level: {
+        Entities: [
+            {id: "minecraft:villager", Brain: {memories: [{a: 1}]}},
+            {id: "minecraft:villager", Brain: {memories: 5}},
+            {id: "minecraft:villager", Brain: {memories: {}}},
+            {id: "minecraft:villager", Brain: {memories: {"minecraft:home": 5, "Not An Id": [I; 1], "minecraft:a": {value: 1, ttl: 2L}}}},
+            {id: "minecraft:villager", Brain: [{memories: {a: 1}}]},
+            {id: "minecraft:pig", Brain: {memories: {a: 1}}}
+        ]
+    }
+}

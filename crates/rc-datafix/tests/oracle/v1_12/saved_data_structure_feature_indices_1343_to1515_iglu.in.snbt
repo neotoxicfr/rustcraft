@@ -1,0 +1,7 @@
+{
+    DataVersion: 1343,
+    data: {Features: {
+        "[1,2]": {id: "Temple", ChunkX: 1, ChunkZ: 2, Children: [{id: "Iglu"}]}, "[3,4]": {id: "Temple", ChunkX: 3, ChunkZ: 4, Children: [{id: "TeJP"}, {id: "Iglu"}]},
+        "[5,6]": {id: "EndCity", Children: [{id: "ECP", Template: "third_floor_c"}]}
+    }}
+}

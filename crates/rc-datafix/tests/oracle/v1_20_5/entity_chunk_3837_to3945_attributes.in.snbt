@@ -1,0 +1,26 @@
+{
+DataVersion: 3837,
+Position: [I; 0, 0],
+Entities: [
+  {id: "minecraft:zombie", Attributes: [{Name: "minecraft:generic.follow_range", Base: 35.0d, Modifiers: [
+    {Name: "Random spawn bonus", Amount: 0.01d, Operation: 1, UUID: [I; 1, 2, 3, 4]},
+    {Name: "Random spawn bonus", Amount: 0.02d, Operation: 1, UUID: [I; 5, 6, 7, 8]},
+    {Name: "x", Amount: 1.0d, Operation: 9, UUID: [I; 0, 1, -1, 2]}]}]},
+  {id: "minecraft:husk", attributes: "old", Attributes: [{Name: "generic.armor", id: "old", Base: 1, base: 2, Modifiers: [
+    {Name: "Random zombie-spawn bonus", Amount: 2, Operation: 0b, UUID: [1, 2, 3, 4], extra: 1b},
+    {Name: "Leader zombie bonus", Amount: "3", Operation: 2.9d},
+    {Name: "Leader zombie bonus", Amount: 1.5f, Operation: "1"},
+    {Name: "Leader zombie bonus"},
+    {Name: "Zombie reinforcement callee charge", UUID: [I; 1, 2, 3]},
+    {Name: "Zombie reinforcement caller charge", UUID: [L; 0L, 0L, 0L, 0L]}]}]},
+  {id: "minecraft:drowned", Attributes: [{Name: "generic.luck", Modifiers: [
+    {Name: "Leader zombie bonus", name: "replaced", UUID: 5, uuid: [I; 0, 0, 0, 1], Amount: 1.0d, amount: 9.0d},
+    {name: "Leader zombie bonus", amount: 4.0d, operation: "add_value"},
+    {UUID: [I; 34475515, -2018621869, -1789492464, 283283872], Amount: 3.0d, Operation: 2},
+    {Name: 5, Amount: 4.0d}, 5, "text", {Name: "last without a UUID"}]}]},
+  {id: "minecraft:pig", Attributes: [{Name: "a", Modifiers: "x"}, {Base: 2.0d}, 5, "text", {Name: "b", Modifiers: []}, {Modifiers: [I; 1, 2]}]},
+  {id: "minecraft:cow", Attributes: "x", Passengers: [{id: "minecraft:bat", Attributes: [{Name: "a"}]}]},
+  {id: "minecraft:sheep", Attributes: [I; 1, 2], attributes: [{Name: "replaced"}]},
+  {id: "minecraft:goat", attributes: [{Name: "not read", Modifiers: [{Name: "a"}]}]}
+]
+}

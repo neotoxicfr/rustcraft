@@ -1,0 +1,26 @@
+{
+    seed: 1L,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {preset: "minecraft:overworld", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:void": {
+            type: "mymod:void",
+            generator: {
+                type: "mymod:void",
+                settings: {
+                    structures: {
+                        "minecraft:village": {type: "minecraft:random_spread", spacing: 1},
+                        "minecraft:stronghold": {count: 1, type: "minecraft:concentric_rings"}
+                    }
+                },
+                biome_source: {preset: "minecraft:overworld_update_1_20", type: "minecraft:multi_noise"}
+            }
+        }
+    }
+}

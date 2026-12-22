@@ -1,0 +1,5 @@
+{DataVersion: 3833,
+"minecraft:adventure/adventuring_time": {criteria: {"plains": "2024-01-01 00:00:00 +0000"}, done: false},
+"minecraft:adventure/kill_a_mob": {criteria: {"zombie": "a"}},
+"minecraft:adventure/kill_all_mobs": {criteria: {"zombie": "a"}},
+"minecraft:husbandry/bred_all_animals": {criteria: {"cow": "a", "boat": "b"}}}

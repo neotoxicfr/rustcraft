@@ -1,0 +1,8 @@
+{
+    "minecraft:nether/ride_strider_in_overworld_lava": {criteria: {a: "a"}, done: true},
+    "adventure/root": {done: false},
+    "minecraft:story/root": {done: false},
+    "minecraft:recipes/misc/stick": {criteria: {has_planks: "a"}, done: true},
+    "minecraft:adventure/play_jukebox_in_meadows": {criteria: {play_jukebox_in_meadows: "a"}, done: true},
+    "minecraft:adventure/fall_from_world_height": {criteria: {a: "a"}, done: true}
+}

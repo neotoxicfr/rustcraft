@@ -1,0 +1,4 @@
+{
+    Level: {Structures: {Starts: {a: {id: "minecraft:village"}, b: {id: "mymod:new_village"}, c: {}}}},
+    DataVersion: 1919
+}

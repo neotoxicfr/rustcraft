@@ -1,0 +1,37 @@
+{
+    data: {
+        PlayerScores: [{Objective: "a", Score: 1, display: {text: "a"}, Name: "x"}],
+        Objectives: [
+            {
+                DisplayName: {text: "a"},
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.short_grass",
+                Name: "a"
+            },
+            {
+                DisplayName: {text: "b"},
+                CriteriaName: "minecraft.crafted:minecraft.turtle_scute",
+                Name: "b"
+            },
+            {CriteriaName: "minecraft.used:minecraft.turtle_scute", Name: "c"},
+            {CriteriaName: "minecraft.broken:minecraft.turtle_scute", Name: "d"},
+            {CriteriaName: "minecraft.picked_up:minecraft.turtle_scute", Name: "e"},
+            {CriteriaName: "minecraft.dropped:minecraft.turtle_scute", Name: "f"},
+            {CriteriaName: "minecraft.killed:minecraft.potion", Name: "g"},
+            {CriteriaName: "minecraft.killed_by:minecraft.boat", Name: "h"},
+            {CriteriaName: "minecraft.custom:minecraft.jump", Name: "i"},
+            {CriteriaName: "dummy", Name: "j"}
+        ],
+        Teams: [
+            {
+                DisplayName: {text: "c"},
+                MemberNameSuffix: {text: "b"},
+                MemberNamePrefix: {text: "a"},
+                Name: "t",
+                Players: ["x"]
+            }
+        ],
+        DisplaySlots: {sidebar: "b", list: "a"}
+    },
+    DataVersion: 3459
+}

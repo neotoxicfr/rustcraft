@@ -1,0 +1,3 @@
+{DataVersion: 4419, Entities: [
+  {id: "minecraft:area_effect_cloud", Radius: 1.0f, Particle: {type: "minecraft:item", item: "minecraft:chain"}, locator_bar_icon: {color: 1}}
+]}

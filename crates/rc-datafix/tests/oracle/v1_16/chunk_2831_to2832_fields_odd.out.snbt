@@ -1,0 +1,18 @@
+{
+    Level: {
+        Status: "empty",
+        UpgradeData: {Indices: {}},
+        PostProcessing: [[], [], [], [], 1, 2, [], [], [], []],
+        CarvingMasks: 5,
+        Heightmaps: {
+            OCEAN_FLOOR: [L; 65, 66],
+            WORLD_SURFACE: [L;],
+            OCEAN_FLOOR_WG: [L; 69],
+            MOTION_BLOCKING: [L; 9223372036854775807, 0],
+            WORLD_SURFACE_WG: [L; 9223372036854775807]
+        },
+        LiquidsToBeTicked: [[], [], [], [], [], [], [], []],
+        ToBeTicked: [[], [], [], [], [], [], [], []]
+    },
+    DataVersion: 2831
+}

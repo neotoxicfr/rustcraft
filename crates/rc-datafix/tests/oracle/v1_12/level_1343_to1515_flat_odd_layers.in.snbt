@@ -1,0 +1,4 @@
+{
+    DataVersion: 1343, generatorName: "flat",
+    generatorOptions: "3;5*minecraft:planks:3,mymod:ore,minecraft:stone:1:2,dirt,,2*,x*minecraft:stone,+4*minecraft:wool:17,1*glass,minecraft:grass;12;village(size=2 distance=9),decoration;a;b"
+}

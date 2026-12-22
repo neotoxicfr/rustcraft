@@ -1,0 +1,12 @@
+{
+    data: {
+        zCenter: 0,
+        frames: [{entity_id: 7, pos: [I; 1, 2, 3], rotation: 90}],
+        scale: 0b,
+        dimension: "minecraft:overworld",
+        banners: [{color: "red", name: {text: "a"}, pos: [I; 1, 2, 3]}],
+        xCenter: 0,
+        colors: [B; 1, 2]
+    },
+    DataVersion: 3459
+}

@@ -1,0 +1,22 @@
+{
+    dimensions: {
+        "minecraft:a": {
+            generator: {
+                biome_source: {
+                    biomes: [
+                        "Hell",
+                        "minecraft:nether_wastes",
+                        "othermod:hell",
+                        "minecraft:nether_wastes",
+                        "minecraft:",
+                        "hell[a=b]",
+                        "minecraft:nether_wastes"
+                    ],
+                    type: "minecraft:checkerboard"
+                },
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:b": {generator: {settings: {biome: "minecraft:nether_wastes"}, type: "minecraft:flat"}}
+    }
+}

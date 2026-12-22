@@ -1,0 +1,16 @@
+{
+    entities: [
+        {nbt: {id: "PolarBear"}},
+        {nbt: {id: "Stray"}},
+        {nbt: {Item: {id: "stone"}, id: "Husk"}},
+        {nbt: {SaddleItem: {id: "stone"}, id: "Horse"}},
+        {nbt: {id: "minecraft:pig"}},
+        {nbt: {Passengers: [{id: "PolarBear"}], id: "minecraft:pig"}},
+        {nbt: {id: "TippedArrow"}}
+    ],
+    blocks: [
+        {nbt: {Color: 3, id: "minecraft:shulker_box"}},
+        {nbt: {Items: [{id: "stone"}], id: "minecraft:chest"}}
+    ],
+    DataVersion: 500
+}

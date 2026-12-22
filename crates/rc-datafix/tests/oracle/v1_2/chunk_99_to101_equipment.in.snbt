@@ -1,0 +1,52 @@
+{
+    DataVersion: 99,
+    Level: {
+        Entities: [
+            {
+                id: "Zombie",
+                Equipment: [
+                    {id: 267s, Count: 1b, Damage: 5s},
+                    {},
+                    {},
+                    {id: "minecraft:iron_chestplate", Count: 1b, Damage: 0s},
+                    {}
+                ],
+                DropChances: [0.085f, 0.5f, 0.0f, 1.0f, 2.0f]
+            },
+            {
+                id: "Skeleton",
+                Equipment: [{id: "bow", Count: 1b}],
+                DropChances: [],
+                HandDropChances: [1.0f, 1.0f]
+            },
+            {id: "Zombie", Equipment: "broken", DropChances: 3b},
+            {id: "Zombie", Equipment: []},
+            {id: "Zombie", Equipment: [{id: "stone"}, 5], HandItems: [{id: "dirt"}]},
+            {
+                id: "Zombie",
+                Equipment: [{id: "s0"}, {id: "s1"}, {id: "s2"}, {id: "s3"}, {id: "s4"}, {id: "s5"}],
+                DropChances: [0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f]
+            },
+            {
+                id: "Creeper",
+                Equipment: [{id: "stone"}],
+                HandItems: [{id: "dirt"}],
+                ArmorItems: 5,
+                body_armor_item: {id: "dirt"}
+            },
+            {
+                id: "Creeper",
+                Equipment: [{}, {id: "stone"}],
+                HandItems: 5,
+                ArmorItems: [{id: "dirt"}],
+                saddle: {id: "dirt"}
+            },
+            {id: "ArmorStand", DropChances: [1, "x", 0.5d]},
+            {id: "Item", Item: {id: "stone"}, DropChances: [1b], HandDropChances: 5},
+            {id: "Pig", DropChances: [I; 1, 2, 3], ArmorDropChances: "x"},
+            {id: "Villager", CanPickUpLoot: 0b, Profession: 2},
+            {id: "Villager"},
+            {id: "Zombie", CanPickUpLoot: 0b}
+        ]
+    }
+}

@@ -1,0 +1,17 @@
+{
+DataVersion: 3837, xPos: 0, yPos: -4, zPos: 0, Status: "minecraft:full",
+block_entities: [
+  {id: "minecraft:banner", x: 0, y: 0, z: 0, components: {"minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}", "minecraft:rarity": "epic", "minecraft:hide_additional_tooltip": {}}},
+  {id: "minecraft:banner", x: 1, y: 0, z: 0, components: {"minecraft:item_name": "{translate:block.minecraft.ominous_banner}"}},
+  {id: "minecraft:banner", x: 2, y: 0, z: 0, components: {"minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}x"}},
+  {id: "minecraft:banner", x: 3, y: 0, z: 0, components: {"minecraft:item_name": "[{\"translate\":\"block.minecraft.ominous_banner\"}]"}},
+  {id: "minecraft:banner", x: 4, y: 0, z: 0, CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"},
+  {id: "minecraft:sign", x: 5, y: 0, z: 0, components: {"minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"}},
+  {id: "minecraft:chest", x: 6, y: 0, z: 0, Items: [
+    {Slot: 0b, id: "minecraft:white_banner", count: 1, components: {"minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}", "minecraft:rarity": "epic"}},
+    {Slot: 1b, id: "white_banner", count: 1, components: {"minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}", "minecraft:block_entity_data": {id: "banner", components: {"minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"}}}},
+    {Slot: 2b, id: "minecraft:red_banner", count: 1, components: {"minecraft:item_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}"}},
+    {Slot: 3b, id: "minecraft:white_banner", count: 1, components: {"minecraft:custom_name": "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}", "minecraft:item_name": 5}},
+    {Slot: 4b, id: "minecraft:white_banner", count: 1}]}
+]
+}

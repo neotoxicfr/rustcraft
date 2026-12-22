@@ -1,0 +1,25 @@
+{
+    data: {
+        PlayerScores: [{Objective: "a", Score: 1, Name: "p"}],
+        Objectives: [
+            {
+                DisplayName: "{\"text\":\"a\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.beehive",
+                Name: "a"
+            },
+            {CriteriaName: "minecraft.used:minecraft.soul_torch", Name: "b"},
+            {CriteriaName: "minecraft.crafted:minecraft.warped_fungus", Name: "c"},
+            {CriteriaName: "minecraft.killed:minecraft.zombified_piglin", Name: "d"},
+            {CriteriaName: "minecraft.killed_by:minecraft.zombified_piglin", Name: "e"},
+            {CriteriaName: "minecraft.broken:minecraft.beehive", Name: "f"},
+            {CriteriaName: "minecraft.picked_up:minecraft.beehive", Name: "g"},
+            {CriteriaName: "minecraft.dropped:minecraft.zombified_piglin_spawn_egg", Name: "h"},
+            {CriteriaName: "minecraft.custom:minecraft.jump", Name: "i"},
+            {CriteriaName: "dummy", Name: "j"},
+            {CriteriaName: "minecraft.mined:minecraft.soul_wall_torch", Name: "k"}
+        ],
+        Teams: [{MemberNamePrefix: "{\"text\":\"\"}", DisplayName: "{\"text\":\"t\"}", Name: "t"}]
+    },
+    DataVersion: 2208
+}

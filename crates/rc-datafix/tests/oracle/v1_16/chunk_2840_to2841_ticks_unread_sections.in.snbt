@@ -1,0 +1,5 @@
+{
+    DataVersion: 2840,
+    Level: {Sections: 5, ToBeTicked: [[5s]], LiquidsToBeTicked: [[5s]], yPos: 5},
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

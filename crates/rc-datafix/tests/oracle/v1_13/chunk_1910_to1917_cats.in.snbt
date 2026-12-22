@@ -1,0 +1,16 @@
+{
+    DataVersion: 1910,
+    Level: {
+        Status: "lighted",
+        Entities: [
+            {id: "minecraft:cat", CatType: 9, CollarColor: 1b},
+            {id: "cat", CatType: 9b},
+            {id: "minecraft:cat", CatType: 9.9f},
+            {id: "minecraft:cat", CatType: 10},
+            {id: "minecraft:cat", CatType: 8b},
+            {id: "minecraft:cat"},
+            {id: "minecraft:cat", CatType: "9"},
+            {id: "minecraft:ocelot", CatType: 9}
+        ]
+    }
+}

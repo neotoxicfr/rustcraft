@@ -1,0 +1,174 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 4786,
+    Entities: [
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:acacia_chest_boat"},
+        {
+            listener: {event: {game_event: "minecraft:step"}},
+            id: "minecraft:allay",
+            Inventory: [{count: 1, id: "minecraft:swamp_hut_map"}]
+        },
+        {
+            custom_particle: {
+                type: "minecraft:item",
+                block_state: {properties: {a: "b"}, id: "minecraft:sand"},
+                item: {count: 1, id: "minecraft:swamp_hut_map"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            inBlockState: {properties: {a: "b"}, id: "minecraft:sand"},
+            weapon: {count: 1, id: "minecraft:swamp_hut_map"},
+            item: {count: 1, id: "minecraft:swamp_hut_map"},
+            id: "minecraft:arrow"
+        },
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:bamboo_chest_raft"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:birch_chest_boat"},
+        {block_state: {properties: {a: "b"}, id: "minecraft:sand"}, id: "minecraft:block_display"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:cherry_chest_boat"},
+        {
+            DisplayState: {properties: {a: "b"}, id: "minecraft:sand"},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:chest_minecart"
+        },
+        {
+            DisplayState: {properties: {a: "b"}, id: "minecraft:sand"},
+            id: "minecraft:command_block_minecart",
+            LastOutput: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:dark_oak_chest_boat"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:donkey"},
+        {id: "minecraft:enderman", carriedBlockState: {properties: {a: "b"}, id: "minecraft:sand"}},
+        {
+            BlockState: {properties: {a: "b"}, id: "minecraft:sand"},
+            id: "minecraft:falling_block",
+            TileEntityData: {components: {}, allow_op_features: 1b, id: "minecraft:sign"}
+        },
+        {FireworksItem: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:firework_rocket"},
+        {
+            DisplayState: {properties: {a: "b"}, id: "minecraft:sand"},
+            id: "minecraft:furnace_minecart"
+        },
+        {Item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:glow_item_frame"},
+        {
+            DisplayState: {properties: {a: "b"}, id: "minecraft:sand"},
+            Items: [{count: 1, id: "minecraft:swamp_hut_map"}],
+            id: "minecraft:hopper_minecart"
+        },
+        {Item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:item"},
+        {item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:item_display"},
+        {Item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:item_frame"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:jungle_chest_boat"},
+        {Item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:lingering_potion"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:llama"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:mangrove_chest_boat"},
+        {DisplayState: {properties: {a: "b"}, id: "minecraft:sand"}, id: "minecraft:minecart"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:mule"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:oak_chest_boat"},
+        {item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:ominous_item_spawner"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:pale_oak_chest_boat"},
+        {id: "minecraft:piglin", Inventory: [{count: 1, id: "minecraft:swamp_hut_map"}]},
+        {id: "minecraft:pillager", Inventory: [{count: 1, id: "minecraft:swamp_hut_map"}]},
+        {
+            DisplayState: {properties: {a: "b"}, id: "minecraft:sand"},
+            SpawnData: {entity: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}},
+            id: "minecraft:spawner_minecart",
+            SpawnPotentials: [
+                {
+                    data: {
+                        entity: {attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}
+                    },
+                    weight: 1
+                }
+            ]
+        },
+        {
+            inBlockState: {properties: {a: "b"}, id: "minecraft:sand"},
+            weapon: {count: 1, id: "minecraft:swamp_hut_map"},
+            item: {count: 1, id: "minecraft:swamp_hut_map"},
+            id: "minecraft:spectral_arrow"
+        },
+        {Item: {count: 1, id: "minecraft:swamp_hut_map"}, id: "minecraft:splash_potion"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:spruce_chest_boat"},
+        {
+            id: "minecraft:text_display",
+            text: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"}
+        },
+        {block_state: {properties: {a: "b"}, id: "minecraft:sand"}, id: "minecraft:tnt"},
+        {DisplayState: {properties: {a: "b"}, id: "minecraft:sand"}, id: "minecraft:tnt_minecart"},
+        {Items: [{count: 1, id: "minecraft:swamp_hut_map"}], id: "minecraft:trader_llama"},
+        {
+            inBlockState: {properties: {a: "b"}, id: "minecraft:sand"},
+            weapon: {count: 1, id: "swamp_explorer_map"},
+            item: {count: 1, id: "minecraft:swamp_hut_map"},
+            id: "minecraft:trident"
+        },
+        {
+            id: "minecraft:villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {count: 1, id: "minecraft:swamp_hut_map"},
+                        rewardExp: 1b,
+                        buy: {count: 1, id: "minecraft:swamp_hut_map"},
+                        sell: {count: 1, id: "minecraft:swamp_hut_map"}
+                    }
+                ]
+            },
+            Inventory: [{count: 1, id: "minecraft:swamp_hut_map"}]
+        },
+        {
+            id: "minecraft:wandering_trader",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {count: 1, id: "minecraft:swamp_hut_map"},
+                        rewardExp: 1b,
+                        buy: {count: 1, id: "minecraft:swamp_hut_map"},
+                        sell: {count: 1, id: "minecraft:swamp_hut_map"}
+                    }
+                ]
+            },
+            Inventory: [{count: 1, id: "minecraft:swamp_hut_map"}]
+        },
+        {listener: {event: {game_event: "minecraft:step"}}, id: "minecraft:warden"},
+        {
+            id: "minecraft:zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buyB: {count: 1, id: "minecraft:swamp_hut_map"},
+                        rewardExp: 1b,
+                        buy: {count: 1, id: "minecraft:swamp_hut_map"},
+                        sell: {count: 1, id: "minecraft:swamp_hut_map"}
+                    }
+                ]
+            }
+        },
+        {
+            equipment: {
+                mainhand: {count: 1, id: "minecraft:swamp_hut_map"},
+                head: {count: 1, id: "minecraft:swamp_hut_map"},
+                feet: {count: 1, id: "minecraft:swamp_hut_map"},
+                chest: {count: 1, id: "minecraft:swamp_hut_map"},
+                saddle: {count: 1, id: "minecraft:swamp_hut_map"},
+                tail: {count: 1, id: "swamp_explorer_map"},
+                legs: {count: 1, id: "minecraft:swamp_hut_map"},
+                body: {count: 1, id: "minecraft:swamp_hut_map"},
+                offhand: {count: 1, id: "minecraft:swamp_hut_map"}
+            },
+            attributes: [
+                {id: "minecraft:name_tag_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ],
+            id: "minecraft:zombie",
+            CustomName: {hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"}, text: "t"},
+            Passengers: [
+                {
+                    Passengers: [{attributes: [{id: "minecraft:name_tag_distance"}], id: "minecraft:zombie"}],
+                    id: "minecraft:spider"
+                }
+            ]
+        }
+    ]
+}

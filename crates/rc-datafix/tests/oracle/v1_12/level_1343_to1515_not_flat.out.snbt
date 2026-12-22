@@ -1,0 +1,8 @@
+{
+    generatorOptions: "2;7;1",
+    CustomBossEvents: {"mymod:boss": {Name: "{\"text\":\"Boss\"}", Players: []}},
+    generatorName: "default_1_1",
+    RandomSeed: 5L,
+    Player: {DataVersion: 922, Inventory: [{id: "minecraft:wool", Count: 1b, Damage: 3s}]},
+    DataVersion: 1343
+}

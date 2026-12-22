@@ -1,0 +1,12 @@
+{
+    Status: "full",
+    block_entities: [{id: "minecraft:chest"}, 5, {}],
+    rootOnly: 1b,
+    entities: [{id: "minecraft:cow"}],
+    block_ticks: [{x: 1, i: "minecraft:stone"}],
+    structures: {starts: {village: {id: "INVALID"}}, References: {village: [L; 1]}},
+    xPos: 1,
+    DataVersion: 2841,
+    sections: [{Y: 0b}],
+    unknown: {a: 1b}
+}

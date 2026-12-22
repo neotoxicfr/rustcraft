@@ -1,0 +1,9 @@
+{
+    data: {
+        sequences: {
+            "minecraft:entities/zombie": {source: [L; 1, 2]},
+            "minecraft:blocks/oak_leaves": {source: [L; 3, 4]}
+        }
+    },
+    DataVersion: 3463
+}

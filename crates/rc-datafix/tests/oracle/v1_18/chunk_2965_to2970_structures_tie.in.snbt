@@ -1,0 +1,11 @@
+{
+    DataVersion: 2965,
+    sections: [
+        {Y: 0b, biomes: {palette: ["minecraft:plains", "minecraft:savanna", "minecraft:desert"]}},
+        {Y: 1b, biomes: {palette: ["minecraft:desert", "minecraft:plains", "minecraft:savanna"]}}
+    ],
+    structures: {
+        starts: {Village: {id: "Village"}, Ruined_Portal: {id: "Ruined_Portal"}},
+        References: {village: [L; 1], ruined_portal: [L; 1]}
+    }
+}

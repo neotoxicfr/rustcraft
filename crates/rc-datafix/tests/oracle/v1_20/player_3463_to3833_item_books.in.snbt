@@ -1,0 +1,9 @@
+{DataVersion: 3463, Inventory: [
+    {id: "writable_book", Count: 1b, tag: {pages: ["one", "", "three"], filtered_pages: {"0": "***", "2": "x", "7": "lost"}}},
+    {id: "writable_book", Count: 1b, tag: {pages: [], filtered_pages: {"0": "x"}}},
+    {id: "writable_book", Count: 1b, tag: {pages: ["a", 5], filtered_pages: {"0": 5, "1": "x"}}},
+    {id: "writable_book", Count: 1b, tag: {pages: 5, title: "x"}},
+    {id: "written_book", Count: 1b, tag: {title: "t", filtered_title: "*", author: "a", generation: 1, resolved: 1b, pages: ['{"text":"p"}', '"q"'], filtered_pages: {"1": '"*"'}}},
+    {id: "written_book", Count: 1b},
+    {id: "written_book", Count: 1b, tag: {title: 5, filtered_title: 5, author: 5, generation: "x", resolved: "x", pages: []}},
+    {id: "stick", Count: 1b, tag: {pages: ["a"], title: "t"}}]}

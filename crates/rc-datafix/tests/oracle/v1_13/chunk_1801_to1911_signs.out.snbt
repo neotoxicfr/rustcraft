@@ -1,0 +1,33 @@
+{
+    Level: {
+        Status: "carvers",
+        zPos: 0,
+        TileTicks: [
+            {x: 1, i: "minecraft:oak_wall_sign"},
+            {x: 2, i: "minecraft:stone"},
+            {x: 3, i: "minecraft:oak_sign"}
+        ],
+        xPos: 0,
+        Sections: [
+            {
+                Palette: [
+                    {
+                        Properties: {waterlogged: "false", type: "double"},
+                        Name: "minecraft:smooth_stone_slab"
+                    },
+                    {Properties: {facing: "north"}, Name: "minecraft:oak_wall_sign"},
+                    {Extra: 1, Properties: {rotation: "3"}, Name: "minecraft:oak_sign"},
+                    {Name: "minecraft:cobblestone_slab"},
+                    {Name: "stone"},
+                    {Name: 5},
+                    {Properties: {Name: "minecraft:sign"}},
+                    5
+                ],
+                Y: 0b
+            },
+            {Palette: "minecraft:sign", Y: 1b}
+        ],
+        TileEntities: [{x: 0, y: 0, z: 0, id: "minecraft:sign", Text1: "{\"text\":\"a\"}"}]
+    },
+    DataVersion: 1801
+}

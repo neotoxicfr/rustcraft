@@ -1,0 +1,26 @@
+{
+    DataVersion: 3085,
+    Entities: [
+        {CatType: 4, variant: "minecraft:british_shorthair", id: "minecraft:cat"},
+        {variant: "minecraft:british_shorthair", id: "minecraft:cat"},
+        {variant: "british", id: "minecraft:cat"},
+        {variant: "minecraft:british", id: "minecraft:cow"},
+        {variant: "minecraft:kebab", facing: 2b, id: "minecraft:painting", TileX: 1},
+        {variant: "aztec", id: "minecraft:painting"},
+        {variant: "minecraft:wither", facing: 3b, id: "minecraft:painting"},
+        {Facing: 2b, id: "minecraft:item_frame"},
+        {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"},
+        {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"},
+        {
+            Passengers: [
+                {
+                    HasLeftHorn: 1b,
+                    id: "minecraft:goat",
+                    Passengers: [{CatType: 1, variant: "minecraft:black", id: "minecraft:cat"}],
+                    HasRightHorn: 1b
+                }
+            ],
+            id: "minecraft:horse"
+        }
+    ]
+}

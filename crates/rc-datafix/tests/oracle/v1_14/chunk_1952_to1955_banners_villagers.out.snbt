@@ -1,0 +1,158 @@
+{
+    Level: {
+        zPos: 0,
+        xPos: 0,
+        TileEntities: [
+            {
+                CustomName: "{\"translate\":\"block.minecraft.ominous_banner\"}",
+                x: 0,
+                id: "minecraft:banner"
+            },
+            {
+                CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\",\"extra\":[{\"translate\":\"block.minecraft.ominous_banner\"}]}",
+                x: 1,
+                id: "minecraft:banner"
+            },
+            {
+                CustomName: "{\"translate\": \"block.minecraft.illager_banner\"}",
+                x: 2,
+                id: "minecraft:banner"
+            },
+            {CustomName: 5, x: 3, id: "minecraft:banner"},
+            {x: 4, id: "minecraft:banner"},
+            {
+                CustomName: "{\"translate\":\"block.minecraft.illager_banner\"}",
+                x: 5,
+                Items: [
+                    {
+                        id: "minecraft:white_banner",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                CustomName: "{\"translate\":\"block.minecraft.ominous_banner\"}",
+                                id: "minecraft:banner"
+                            },
+                            display: {Name: "{\"translate\":\"block.minecraft.illager_banner\"}"}
+                        }
+                    },
+                    {
+                        id: "minecraft:shield",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                CustomName: "{\"translate\":\"block.minecraft.ominous_banner\"}",
+                                id: "minecraft:banner"
+                            }
+                        }
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        ],
+        Entities: [
+            {
+                id: "minecraft:falling_block",
+                TileEntityData: {
+                    CustomName: "{\"translate\":\"block.minecraft.ominous_banner\"}",
+                    id: "minecraft:banner"
+                }
+            },
+            {
+                Xp: 50,
+                VillagerData: {profession: "minecraft:farmer", type: "minecraft:plains", level: 3},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}, {}, {}, {}]},
+                n: "seven offers"
+            },
+            {
+                Xp: 150,
+                VillagerData: {level: 5},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}]},
+                n: "twelve offers"
+            },
+            {
+                Xp: 100,
+                VillagerData: {level: 4},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}, {}, {}, {}, {}]},
+                n: "eight offers"
+            },
+            {
+                Xp: 3,
+                VillagerData: {level: 2},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "own xp"
+            },
+            {
+                Xp: 0,
+                VillagerData: {level: 0},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}]},
+                n: "level stays 0"
+            },
+            {
+                Xp: 50,
+                VillagerData: {level: 3s},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}, {}, {}, {}, {}]},
+                n: "level 3"
+            },
+            {Xp: 150, VillagerData: {level: 9}, id: "minecraft:villager", n: "level 9"},
+            {
+                Xp: 0,
+                VillagerData: {level: -1},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "level -1"
+            },
+            {Xp: 10, id: "minecraft:villager", Offers: {Recipes: [{}, {}, {}, {}]}, n: "no data"},
+            {
+                Xp: 10,
+                VillagerData: 5,
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "data not a compound"
+            },
+            {
+                Xp: 10,
+                VillagerData: {level: 2},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "text level"
+            },
+            {
+                Xp: 0,
+                VillagerData: {level: 1},
+                id: "minecraft:villager",
+                Offers: {Recipes: [{}, {}, {}, {}, 5]},
+                n: "unread offers"
+            },
+            {Xp: 0b, VillagerData: {level: 5}, id: "minecraft:villager", n: "xp 0"},
+            {
+                Xp: 50,
+                VillagerData: {level: 3},
+                id: "minecraft:zombie_villager",
+                Offers: {Recipes: [{}]},
+                n: "level 3"
+            },
+            {
+                Xp: 0,
+                id: "minecraft:zombie_villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "nothing"
+            },
+            {
+                Xp: 0,
+                VillagerData: {level: 0},
+                id: "minecraft:zombie_villager",
+                Offers: {Recipes: [{}, {}, {}, {}]},
+                n: "level 0"
+            },
+            {Xp: 150, VillagerData: {level: 9b}, id: "minecraft:zombie_villager", n: "level 9"},
+            {Xp: 1.5d, VillagerData: {level: 4}, id: "minecraft:zombie_villager", n: "own xp"}
+        ]
+    },
+    DataVersion: 1952
+}

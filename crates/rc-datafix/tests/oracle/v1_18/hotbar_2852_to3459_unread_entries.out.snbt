@@ -1,0 +1,6 @@
+{
+    0: [{id: "minecraft:archer_pottery_sherd", Count: 1b}],
+    1: 5,
+    3: [{id: "minecraft:pottery_shard_archer", Count: 1b}, "x"],
+    DataVersion: 2852
+}

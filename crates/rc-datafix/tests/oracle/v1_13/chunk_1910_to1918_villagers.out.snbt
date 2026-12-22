@@ -1,0 +1,125 @@
+{
+    Level: {
+        Status: "spawn",
+        Entities: [
+            {
+                VillagerData: {profession: "minecraft:farmer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:farmer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:fisherman", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:shepherd", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:fletcher", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:farmer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:librarian", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:cartographer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:librarian", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:armorer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:weaponsmith", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:toolsmith", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:armorer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:butcher", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:leatherworker", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:butcher", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:nitwit", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:none", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:none", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:farmer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                Riches: 2,
+                VillagerData: {profession: "minecraft:toolsmith", level: 4, type: "minecraft:plains"},
+                id: "minecraft:villager",
+                Offers: {Recipes: []},
+                Willing: 1b
+            },
+            {
+                VillagerData: {profession: "minecraft:fisherman", level: 2b, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:armorer", level: 1, type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:farmer", level: "x", type: "minecraft:plains"},
+                id: "minecraft:villager"
+            },
+            {
+                ConversionTime: -1,
+                VillagerData: {profession: "minecraft:librarian", level: 1, type: "minecraft:plains"},
+                id: "minecraft:zombie_villager"
+            },
+            {
+                VillagerData: {profession: "minecraft:weaponsmith", level: 5L, type: "minecraft:plains"},
+                id: "minecraft:zombie_villager"
+            },
+            {Profession: 1, id: "minecraft:zombie", Career: 2}
+        ]
+    },
+    DataVersion: 1910
+}
