@@ -2722,6 +2722,9 @@ impl Server {
             if m.kind != Kind::Parrot && self.bname([p[0], p[1] - 1, p[2]]).ends_with("_leaves") {
                 continue;
             }
+            // Like the game, the box tested is the mob's own moved by the whole blocks between its
+            // block and the landing one: it keeps the mob's fraction within its block, not the
+            // landing spot's centre (a wall next to that fraction can refuse a free centre).
             let bp = m.block_pos();
             let b = m.bbox().offset(f64::from(p[0] - bp[0]), f64::from(p[1] - bp[1]), f64::from(p[2] - bp[2]));
             if !self.room_free(room, &b) {
