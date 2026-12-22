@@ -248,7 +248,9 @@ impl FrameDecoder {
 
     /// Like [`next_packet`](Self::next_packet), but a compressed frame whose announced
     /// size is at least `defer_from` bytes is returned **compressed** (size checks
-    /// done): its decompression can then go onto the pool, via [`inflate`].
+    /// done): its decompression can then go onto the pool, via [`inflate`]. Beyond
+    /// [`MAX_UNCOMPRESSED_LEN`] (client side only) it is decompressed here whatever `defer_from`:
+    /// one such packet at a time, never one per thread of the pool.
     pub fn next_or_deferred(&mut self, packet: &mut Vec<u8>, defer_from: usize) -> Result<Next> {
         let avail = &self.buf[self.head..];
         let Some((len, hdr)) = peek_frame_len(avail)? else {
@@ -286,7 +288,7 @@ impl FrameDecoder {
                         // we only avoid allocating for nothing.
                         return Err(Error::SizeMismatch { announced, actual: 0 });
                     }
-                    if announced >= defer_from {
+                    if announced >= defer_from && announced <= MAX_UNCOMPRESSED_LEN {
                         packet.extend_from_slice(data);
                         result = Next::Deferred { size: announced };
                     } else {
@@ -333,15 +335,27 @@ fn peek_frame_len(buf: &[u8]) -> Result<Option<(usize, usize)>> {
 }
 
 /// Decompression in one call into a buffer of the announced size (libdeflate): the size
-/// being known in advance, no loop or reallocation.
+/// being known in advance, no loop or reallocation. Beyond [`MAX_UNCOMPRESSED_LEN`] the
+/// announcement of a server is not taken at its word: the buffer starts there and doubles each time
+/// the data really fills it, so that a frame of nonsense cannot reserve 2 GiB. Memory refused by the
+/// system is an error of the connection, not the end of the process.
 fn inflate_exact(z: &mut Decompressor, input: &[u8], announced: usize, out: &mut Vec<u8>) -> Result<()> {
-    out.clear();
-    out.resize(announced, 0);
-    match z.zlib_decompress(input, out) {
-        Ok(n) if n == announced => Ok(()),
-        Ok(n) => Err(Error::SizeMismatch { announced, actual: n }),
-        Err(DecompressionError::InsufficientSpace) => Err(Error::Zlib("stream longer than announced".into())),
-        Err(DecompressionError::BadData) => Err(Error::Zlib("invalid or truncated data".into())),
+    let mut room = announced.min(MAX_UNCOMPRESSED_LEN);
+    loop {
+        out.clear();
+        let refused = |_| Error::PacketTooLarge { len: announced, max: MAX_UNCOMPRESSED_LEN };
+        out.try_reserve(room).map_err(refused)?;
+        out.resize(room, 0);
+        return match z.zlib_decompress(input, out) {
+            Ok(n) if n == announced => Ok(()),
+            Ok(n) => Err(Error::SizeMismatch { announced, actual: n }),
+            Err(DecompressionError::InsufficientSpace) if room < announced => {
+                room = room.saturating_mul(2).min(announced);
+                continue;
+            }
+            Err(DecompressionError::InsufficientSpace) => Err(Error::Zlib("stream longer than announced".into())),
+            Err(DecompressionError::BadData) => Err(Error::Zlib("invalid or truncated data".into())),
+        };
     }
 }
 
@@ -657,6 +671,39 @@ mod tests {
         d.set_compression_unvalidated(256);
         d.push(&frame);
         assert!(matches!(d.next_packet(&mut buf), Err(Error::SizeMismatch { .. })));
+    }
+
+    /// An announcement well beyond 8 MiB, several doublings of the first buffer away.
+    const OVERSIZED: usize = 5 * MAX_UNCOMPRESSED_LEN + 3;
+
+    /// Valid packet beyond 8 MiB (client side): decompressed on the spot even when the large packets
+    /// are deferred to the pool.
+    #[test]
+    fn oversized_packets_are_never_deferred() {
+        let big: Vec<u8> = (0..OVERSIZED).map(|i| (i >> 16) as u8).collect();
+        let mut buf = Vec::new();
+        let mut d = FrameDecoder::new();
+        d.set_compression_unvalidated(256);
+        d.push(&compressed_frame(&big));
+        assert_eq!(d.next_or_deferred(&mut buf, 1000).unwrap(), Next::Ready);
+        assert!(buf == big, "valid packet of {OVERSIZED} bytes");
+    }
+
+    /// Same announcement over random bytes, enough of them for the size to be reachable: refused
+    /// without a buffer of that size.
+    #[test]
+    fn oversized_nonsense_reserves_no_more_than_the_first_buffer() {
+        let mut content = Vec::new();
+        write_varint(&mut content, OVERSIZED as i32);
+        content.extend(crate::test_bytes::pseudo_random(OVERSIZED / MAX_DEFLATE_RATIO + 1, 23));
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &content).unwrap();
+        let mut buf = Vec::new();
+        let mut d = FrameDecoder::new();
+        d.set_compression_unvalidated(256);
+        d.push(&frame);
+        assert!(matches!(d.next_packet(&mut buf), Err(Error::Zlib(_))));
+        assert!(buf.capacity() <= MAX_UNCOMPRESSED_LEN, "{} bytes reserved for nonsense", buf.capacity());
     }
 
     #[test]
