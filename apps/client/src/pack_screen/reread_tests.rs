@@ -12,6 +12,8 @@ fn entry(id: &str, description: &str, compat: Compat) -> PackEntry {
         compat,
         path: PathBuf::from(id),
         required: false,
+        source: None,
+        bottom: false,
     }
 }
 
@@ -28,7 +30,7 @@ fn root(name: &str) -> PathBuf {
 }
 
 fn screen(stack: &PackStack, folder: PathBuf, now: Instant) -> PackScreen {
-    PackScreen::new(stack, FolderWatch::new(folder, now), false)
+    PackScreen::new(stack, FolderWatch::new(folder, now), "resourcePack.title", false)
 }
 
 /// What the screen shows of `a` then `b`: gray description and whether the pack is compatible.
@@ -95,10 +97,10 @@ fn accepted_drop_is_read_at_once() {
     let t = Instant::now();
     let mut s = screen(&stack("old", Compat::Compatible), folder.clone(), t);
     let lang = rc_text::Lang::default();
-    s.accept_drop(&lang, &folder, &[root.join("notes.txt")], t);
+    s.accept_drop(&lang, &[root.join("notes.txt")], t);
     assert!(!s.watch.due(t), "nothing copied");
     assert!(matches!(s.confirm, Some(Confirm::Notice(_))));
-    s.accept_drop(&lang, &folder, &[root.join("alpha")], t);
+    s.accept_drop(&lang, &[root.join("alpha")], t);
     assert!(folder.join("alpha").join("pack.mcmeta").is_file());
     assert!(s.confirm.is_none());
     assert!(s.watch.due(t), "waits for the watch");

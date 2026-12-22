@@ -265,6 +265,9 @@ impl App {
             self.packs.again = true;
             return;
         }
+        // Pack folder read again first, like the game: a pack gone since leaves the chosen ones, and
+        // the pack screen will show the others as they are now.
+        self.packs.stack.rescan();
         let (data, (server, player), lang) =
             (self.data.clone(), self.packs.stack.split_paths(), self.options.s("lang").to_owned());
         // Kept if the new translations fail, like the game.

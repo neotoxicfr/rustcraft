@@ -105,6 +105,7 @@ fn solo_join_and_ticks() {
         uuid: rc_client::offline_uuid("AgentSolo"),
         info: rc_proto_v777::play::ClientInformation { view_distance: 4, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     solo_slot();
     let (session, handle) = crate::start(opts, data).expect("solo");
@@ -292,6 +293,7 @@ pub(crate) fn start_test(
         uuid: rc_client::offline_uuid("AgentSolo"),
         info: rc_proto_v777::play::ClientInformation { view_distance: 3, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let (session, handle) = crate::start(opts, data).expect("solo");
     let t0 = Instant::now();

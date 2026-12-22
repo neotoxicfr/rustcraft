@@ -397,7 +397,7 @@ pub(crate) fn run() {
     // `RUSTCRAFT_SOLO=<saves folder>`: singleplayer world opened at startup (test scripts).
     if let Some(w) = rc_data::env_str!("RUSTCRAFT_SOLO") {
         app.front.direct = true;
-        app.open_world(&servers::game_dir().join("saves").join(w), false);
+        app.open_world(&servers::game_dir().join("saves").join(w), crate::world_list::Opening::Normal);
         boot::mark("singleplayer world opened");
     }
     present_watch::start();

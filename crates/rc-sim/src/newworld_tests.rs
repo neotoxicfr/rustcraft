@@ -58,6 +58,7 @@ fn new_world_regions_survive_two_sessions() {
             uuid: rc_client::offline_uuid("AgentX23"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 10, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         let (session, handle) = crate::start(opts, data.clone()).expect("solo");

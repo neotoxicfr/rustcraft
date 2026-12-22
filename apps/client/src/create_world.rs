@@ -11,16 +11,18 @@ use std::time::Instant;
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
 use rc_sim::newworld::{NewWorld, Preset};
+use rc_sim::packs::{self as data_packs, Pack as DataPack};
 use rc_sim::storage::CreationData;
 use rc_text::{Component, StyledChar};
 use winit::keyboard::KeyCode;
 
 use crate::gui::Gui;
 use crate::options::Options;
-use crate::pack_stack::FolderWatch;
+use crate::pack_screen::{self, PackScreen};
+use crate::pack_stack::{FolderWatch, PackEntry, PackStack, VANILLA};
 use crate::server_list::Column;
 use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
-use crate::world_list::{In, Job, Msg, background, colored, feed, italic, saves_dir, t};
+use crate::world_list::{In, Job, Message, Msg, Out, background, colored, feed, italic, saves_dir, t};
 use crate::world_options::{RulesEditor, RulesOut};
 
 // ---------- Shared data ----------
@@ -61,6 +63,7 @@ fn creation_data(data: &Arc<VersionData>) -> Option<Arc<CreationData>> {
 /// Data packs of the world to create.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Packs {
+    /// From the lowest priority to the highest, as the world keeps them.
     pub enabled: Vec<String>,
     pub disabled: Vec<String>,
     /// Features enabled (`minecraft:vanilla` + those of the experimental packs).
@@ -69,6 +72,25 @@ pub struct Packs {
     /// creation, then removed.
     pub folder: Option<PathBuf>,
 }
+
+impl Packs {
+    /// The packs `chosen` among `read`, all the others disabled, like the game: one of the folder
+    /// listed nowhere would be turned on at the first opening.
+    fn of(read: &[DataPack], chosen: &[String]) -> Packs {
+        Packs {
+            enabled: chosen.to_vec(),
+            disabled: read.iter().filter(|p| !chosen.contains(&p.id)).map(|p| p.id.clone()).collect(),
+            features: data_packs::chosen_features(read, chosen),
+            folder: None,
+        }
+    }
+
+    fn experimental(&self) -> bool {
+        self.features.iter().any(|f| f != VANILLA_FEATURE)
+    }
+}
+
+const VANILLA_FEATURE: &str = "minecraft:vanilla";
 
 /// Data pack folder of the creation screen, like the game's: a temporary `mcworld-…` folder made
 /// when the pack screen first needs it (or filled from the original world on a re-creation),
@@ -107,30 +129,57 @@ impl Drop for PackFolder {
     }
 }
 
-/// Copies the content of `from` into `to` (created), sub-folders included; a symbolic link is not
-/// followed (the game only follows allowed ones, none by default). A `to` that is `from` or lies
-/// inside it (the pack folder dropped on its own screen) is refused before anything is created:
-/// the copy would read its own output, one level deeper each time.
+/// Copies the content of `from` into `to` (created), stopping at the first failure. A `to` that is
+/// `from` or lies inside it is refused before anything is created: the copy would read its own
+/// output, one level deeper each time.
 pub(crate) fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
     if within(to, from) {
         return Err(into_itself());
     }
-    copy_tree(from, to)
-}
-
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)? {
         let e = e?;
-        let kind = e.file_type()?;
-        let target = to.join(e.file_name());
-        if kind.is_dir() {
-            copy_tree(&e.path(), &target)?;
-        } else if kind.is_file() {
-            std::fs::copy(e.path(), target)?;
-        }
+        copy_tree(&e.path(), &to.join(e.file_name()), &mut |_, e| Err(e))?;
     }
     Ok(())
+}
+
+/// Copies the file or folder `from` as `to`, like the game: the folders are walked without entering
+/// their links, and each entry met is copied as what it leads to. A link to a folder thus arrives as
+/// an empty folder, a link to a file as that file. Nothing already there is written over (a failure),
+/// except that an entry copied onto itself is left alone. `failed` gets each failure and says
+/// whether to go on.
+pub(crate) fn copy_tree(
+    from: &Path,
+    to: &Path,
+    failed: &mut dyn FnMut(&Path, std::io::Error) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let same = matches!((from.canonicalize(), to.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    let is_folder = std::fs::symlink_metadata(from).is_ok_and(|m| m.is_dir());
+    if !same {
+        if is_folder && within(to, from) {
+            return failed(from, into_itself());
+        }
+        if let Err(e) = copy_entry(from, to) {
+            failed(from, e)?;
+        }
+    }
+    if !is_folder {
+        return Ok(());
+    }
+    let entries = std::fs::read_dir(from).and_then(|rd| rd.collect::<std::io::Result<Vec<_>>>());
+    match entries {
+        Ok(entries) => entries.iter().try_for_each(|e| copy_tree(&e.path(), &to.join(e.file_name()), failed)),
+        Err(e) => failed(from, e),
+    }
+}
+
+/// One entry of [`copy_tree`]: a folder is created empty.
+fn copy_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    if std::fs::metadata(from)?.is_dir() { std::fs::create_dir(to) } else { std::fs::copy(from, to).map(|_| ()) }
 }
 
 fn into_itself() -> std::io::Error {
@@ -154,37 +203,47 @@ fn within(path: &Path, dir: &Path) -> bool {
     }
 }
 
-/// `file/…` ids of the packs a data pack folder holds.
-fn folder_pack_ids(folder: Option<&Path>) -> Vec<String> {
-    folder.map(rc_sim::packs::folder_packs).unwrap_or_default().into_iter().map(|p| p.id).collect()
-}
-
-/// Packs provided by the game: default, then experimental feature packs.
-const BUILTIN: [&str; 4] = ["vanilla", "minecart_improvements", "redstone_experiments", "trade_rebalance"];
+/// The game's experimental feature packs, in the order of the experiments screen.
 const FEATURE_PACKS: [&str; 3] = ["minecart_improvements", "redstone_experiments", "trade_rebalance"];
+
+/// Data packs on offer, sorted by id: the game's own and those `folder` now holds.
+fn read_packs(folder: Option<&Path>) -> Vec<DataPack> {
+    let mut packs = data_packs::builtin_cards();
+    if let Some(dir) = folder {
+        packs.extend(data_packs::folder_packs(dir, crate::servers::allowed_symlinks()));
+    }
+    packs.sort_by(|a, b| a.id.cmp(&b.id));
+    packs
+}
 
 /// Packs of a world created without the screen (the demo world): vanilla only.
 pub(crate) fn default_packs() -> Packs {
-    packs_of(&[BUILTIN[0].to_owned()])
+    Packs::of(&read_packs(None), &[VANILLA.to_owned()])
 }
 
-fn packs_of(selected: &[String]) -> Packs {
-    let enabled = selected.to_vec();
-    let disabled = BUILTIN.iter().filter(|p| !selected.iter().any(|s| s == *p)).map(|s| (*s).to_owned()).collect();
-    let mut features = vec!["minecraft:vanilla".to_owned()];
-    features.extend(selected.iter().filter(|s| FEATURE_PACKS.contains(&s.as_str())).map(|s| format!("minecraft:{s}")));
-    Packs { enabled, disabled, features, folder: None }
+/// Data packs as the pack screen shows them. Only `vanilla` has an icon among the game's own (that
+/// of its jar), and none of them is required.
+fn shown_packs(read: &[DataPack], selected: &[String]) -> PackStack {
+    let own_files = |p: &DataPack| match rc_data::locate("26.3") {
+        Ok(install) if p.id == VANILLA => install.client_jar,
+        _ => PathBuf::new(),
+    };
+    let entry = |p: &DataPack| PackEntry {
+        id: p.id.clone(),
+        title: p.title(),
+        description: p.description_text(),
+        compat: p.compat,
+        path: p.path().map_or_else(|| own_files(p), Path::to_owned),
+        required: false,
+        source: Some(p.source.key()),
+        bottom: p.id == VANILLA,
+    };
+    PackStack { known: read.iter().map(entry).collect(), selected: selected.to_vec(), ..Default::default() }
 }
 
-/// [`packs_of`] for a world created with the screen's pack folder: its packs left out are disabled
-/// too (the game disables every available pack not chosen; one listed nowhere would be turned on
-/// at the first opening), and the folder goes with them to be copied.
-fn packs_with_folder(selected: &[String], folder: &mut PackFolder) -> Packs {
-    let mut packs = packs_of(selected);
-    let unchosen = folder_pack_ids(folder.path()).into_iter().filter(|id| !selected.contains(id));
-    packs.disabled.extend(unchosen);
-    packs.folder = folder.take();
-    packs
+/// Notification (title, message) as an output of the screens.
+fn notify((title, message): (Component, Component)) -> Msg {
+    Msg::Out(Out::toast(title, Some(message)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -505,10 +564,16 @@ pub struct CreateWorld {
     structures: bool,
     bonus: bool,
     rules: Vec<(String, String)>,
-    packs: Vec<String>,
+    /// Data packs of the world, as last loaded (without the folder, which joins them at the
+    /// creation).
+    packs: Packs,
+    /// Data packs as last read.
+    read: Vec<DataPack>,
     /// Folder of the data packs offered besides the game's (`file/…`).
     pack_folder: PackFolder,
     recreated: bool,
+    /// Notifications of the re-creation, for the screen that asked for it.
+    pub(crate) notices: Vec<Msg>,
     /// Target folder (free name in `saves`).
     target: String,
     /// Origin of the tab grid layers (for the labels).
@@ -519,7 +584,7 @@ pub struct CreateWorld {
 enum Sub {
     Rules(Box<Rules>),
     Experiments(Box<Experiments>),
-    Packs(Box<PackSelect>),
+    Packs(Box<PackScreen>),
     Flat(Box<FlatEdit>),
     Presets(Box<FlatPresets>),
     Buffet(Box<Buffet>),
@@ -527,11 +592,34 @@ enum Sub {
     Confirm(Box<Column>, ConfirmKind),
     /// Packs chosen with experimental features: apply if "Continue".
     ExpConfirm(Box<ExpConfirm>),
+    /// Chosen packs being loaded, before they are kept.
+    Validating(Box<Validating>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConfirmKind {
-    /// Experimental re-created world: create if yes.
+    /// World with experimental settings: create if yes.
     Create,
+    /// Packs that cannot be loaded: chosen again from those kept so far if yes, otherwise from
+    /// `vanilla` alone.
+    Invalid(Chooser),
+    /// Re-creation of an old "customized" world, whose settings are lost: go on if yes, otherwise
+    /// back to the list as it was.
+    Customized,
+}
+
+/// Screen that chooses the data packs: it opens again when its choice is not kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Chooser {
+    Packs,
+    Experiments,
+}
+
+struct Validating {
+    message: Message,
+    loading: std::thread::JoinHandle<Result<(), String>>,
+    packs: Packs,
+    from: Chooser,
 }
 
 impl CreateWorld {
@@ -554,9 +642,11 @@ impl CreateWorld {
             structures: true,
             bonus: false,
             rules: Vec::new(),
-            packs: vec!["vanilla".into()],
+            packs: default_packs(),
+            read: read_packs(None),
             pack_folder: PackFolder::default(),
             recreated: false,
+            notices: Vec::new(),
             target: String::new(),
             origin: (0, 0),
         }
@@ -570,13 +660,16 @@ impl CreateWorld {
     /// Files dropped on the window: offered to the data pack screen when it is open.
     pub fn files_dropped(&mut self, gui: &Gui, files: Vec<PathBuf>) {
         if let Some(Sub::Packs(p)) = self.sub.last_mut() {
-            p.files_dropped(gui, files);
+            for f in &files {
+                p.drop_file(gui, f);
+            }
         }
     }
 
     /// "Re-Create": settings, rules, seed and generator taken from the world. An error (the list
-    /// shows its alert) when the generation settings cannot be read, like the game.
-    pub fn recreate(data: Arc<VersionData>, dir: &Path) -> Result<CreateWorld, String> {
+    /// shows its alert) when the generation settings cannot be read or the data packs cannot be
+    /// loaded, like the game.
+    pub fn recreate(lang: &rc_text::Lang, data: Arc<VersionData>, dir: &Path) -> Result<CreateWorld, String> {
         let level = rc_sim::level::Level::read(dir).map_err(|e| e.to_string())?;
         let mut c = CreateWorld::base(data);
         c.recreated = true;
@@ -611,22 +704,36 @@ impl CreateWorld {
                 })
                 .collect();
         }
-        let enabled: Vec<String> = level
-            .root
-            .get("Data")
-            .and_then(|d| d.get("DataPacks"))
-            .map(|p| rc_sim::nbtio::list(p.get("Enabled")).iter().filter_map(Nbt::as_str).map(str::to_owned).collect())
-            .unwrap_or_default();
-        // Like the game: the world's own packs go to the screen's folder (made only when there is
-        // one), and every enabled pack stays chosen.
-        if !enabled.is_empty() {
-            c.packs = enabled;
-        }
-        // A failed copy leaves the packs out, as the game does (it reports it in a notification).
-        if let Err(e) = c.fill_pack_folder(&dir.join("datapacks")) {
-            eprintln!("re-creation: {e}");
+        // Like the game: the packs its opening would choose stay chosen, and the world's own go to
+        // the screen's folder (made only when there is one).
+        let folder = dir.join("datapacks");
+        c.read = read_packs(Some(&folder));
+        let (enabled, disabled, flags) = data_packs::config_of(level.root.get("Data"));
+        let sel = data_packs::select(&c.read, &enabled, &disabled, &flags);
+        c.packs = Packs { enabled: sel.enabled, disabled: sel.disabled, features: sel.features, folder: None };
+        data_packs::check(&c.data, &c.read, &c.packs.enabled, false)?;
+        c.copy_world_packs(&folder);
+        if d.get("legacy_custom_options").is_some() {
+            let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
+            let col = Column::new(
+                Component::translate("selectWorld.recreate.customized.title", vec![]),
+                Component::translate("selectWorld.recreate.customized.text", vec![]),
+                vec![button(1, "gui.proceed"), button(2, "gui.cancel")],
+                20,
+                20,
+            );
+            c.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Customized));
         }
         Ok(c)
+    }
+
+    /// Re-creation: packs of the original world's `datapacks`. A failed copy leaves them out and
+    /// says so.
+    fn copy_world_packs(&mut self, source: &Path) {
+        if let Err(e) = self.fill_pack_folder(source) {
+            eprintln!("re-creation: {e}");
+            self.notices.push(notify(pack_screen::copy_failure(source.display().to_string())));
+        }
     }
 
     /// Re-creation: the original world's `datapacks` copied into the screen's pack folder, created
@@ -636,7 +743,7 @@ impl CreateWorld {
         if !has_entries {
             return Ok(());
         }
-        let Some(folder) = self.pack_folder.get_or_create() else { return Ok(()) };
+        let folder = self.pack_folder.get_or_create().ok_or("no temporary folder")?;
         copy_folder(source, &folder).map_err(|e| {
             // Like the game, a failed copy gives no folder at all: the packs copied before the
             // failure must not reach the creation (dropping the folder removes it).
@@ -679,6 +786,7 @@ impl CreateWorld {
             Some(Sub::Buffet(b)) => &mut b.panel,
             Some(Sub::Confirm(c, _)) => &mut c.panel,
             Some(Sub::ExpConfirm(e)) => e.panel_mut(),
+            Some(Sub::Validating(v)) => &mut v.message.panel,
         }
     }
 
@@ -938,11 +1046,10 @@ impl CreateWorld {
             return w;
         }
         // Rules chosen before the experiment they need was turned off are dropped, like the game.
-        let features = packs_of(&self.packs).features;
         w.game_rules = self
             .rules
             .iter()
-            .filter(|(k, _)| crate::world_options::rule_enabled(k, &features))
+            .filter(|(k, _)| crate::world_options::rule_enabled(k, &self.packs.features))
             .map(|(k, v)| {
                 let n = match v.as_str() {
                     "true" => Nbt::Byte(1),
@@ -959,19 +1066,116 @@ impl CreateWorld {
         self.update_target(gui);
         let dir = saves_dir().join(&self.target);
         let w = self.new_world();
-        // Debug world: default data configuration (chosen packs ignored).
-        let chosen = if self.debug() { vec!["vanilla".into()] } else { self.packs.clone() };
-        let packs = packs_with_folder(&chosen, &mut self.pack_folder);
-        vec![Msg::Job(Job::Create(dir, Box::new(w), Box::new(packs)))]
+        vec![Msg::Job(Job::Create(dir, Box::new(w), Box::new(self.packs_to_write())))]
     }
 
-    fn experimental(&self) -> bool {
-        self.packs.iter().any(|p| FEATURE_PACKS.contains(&p.as_str()))
+    /// Packs of the world created, with the screen's folder to copy.
+    fn packs_to_write(&mut self) -> Packs {
+        let folder = self.pack_folder.take();
+        if self.debug() {
+            // Debug world: the game's default configuration, whatever was chosen.
+            let vanilla = |s: &str| vec![s.to_owned()];
+            return Packs { enabled: vanilla(VANILLA), disabled: Vec::new(), features: vanilla(VANILLA_FEATURE), folder };
+        }
+        Packs { folder, ..self.packs.clone() }
     }
 
-    /// End of the sub-screens' background jobs (data read).
-    pub(crate) fn tick(&mut self) -> Vec<Msg> {
+    /// Opens the screen that chooses the data packs, `enabled` being those chosen.
+    fn open_chooser(&mut self, chooser: Chooser, enabled: &[String]) -> Vec<Msg> {
+        let dir = self.pack_folder.get_or_create();
+        self.open_chooser_on(dir, chooser, enabled)
+    }
+
+    /// [`open_chooser`](Self::open_chooser) on the folder the packs come from. It could not be made:
+    /// the game says so and leaves the creation.
+    fn open_chooser_on(&mut self, dir: Option<PathBuf>, chooser: Chooser, enabled: &[String]) -> Vec<Msg> {
+        let Some(dir) = dir else {
+            return vec![notify(pack_screen::copy_failure(self.target.clone())), Msg::Pop];
+        };
+        let sub = match chooser {
+            Chooser::Packs => {
+                let mut watch = FolderWatch::new(dir.clone(), Instant::now());
+                watch.blind = !rc_data::opt_switch!("RUSTCRAFT_OPT_PACK_FOLDER_WATCH");
+                let mut s = PackScreen::new(&shown_packs(&self.read, enabled), watch, "dataPack.title", false);
+                self.read = read_packs(Some(&dir));
+                s.reread(&shown_packs(&self.read, enabled));
+                Sub::Packs(Box::new(s))
+            }
+            Chooser::Experiments => {
+                self.read = read_packs(Some(&dir));
+                Sub::Experiments(Box::new(Experiments::new(enabled)))
+            }
+        };
+        self.sub.push(sub);
         Vec::new()
+    }
+
+    /// "Done" on a screen that chooses the data packs. The same packs in the same order: nothing
+    /// more to do. Others are loaded before they are kept, after a warning if they ask for
+    /// experimental features (never on the experiments screen, whose purpose it is).
+    fn choose_packs(&mut self, lang: &rc_text::Lang, chosen: &[String], from: Chooser) {
+        let packs = Packs::of(&self.read, chosen);
+        if packs.enabled == self.packs.enabled {
+            self.packs.disabled = packs.disabled;
+        } else if from == Chooser::Packs && packs.experimental() {
+            let rows = experimental_packs(&self.read, chosen);
+            self.sub.push(Sub::ExpConfirm(Box::new(ExpConfirm::new(packs, rows))));
+        } else {
+            self.validate(lang, packs, from);
+        }
+    }
+
+    /// Loads the chosen packs in the background, under the game's message.
+    fn validate(&mut self, lang: &rc_text::Lang, packs: Packs, from: Chooser) {
+        let (data, read, enabled) = (self.data.clone(), self.read.clone(), packs.enabled.clone());
+        let load = move || data_packs::check(&data, &read, &enabled, true);
+        match crate::world_list::spawn("data-pack-validation", load) {
+            Ok(loading) => {
+                let message = Message::new("dataPack.validation.working", None);
+                self.sub.push(Sub::Validating(Box::new(Validating { message, loading, packs, from })));
+            }
+            Err(e) => self.validated(lang, Err(e.to_string()), packs, from),
+        }
+    }
+
+    /// End of the loading: the packs are kept, or a question offers to choose again.
+    fn validated(&mut self, lang: &rc_text::Lang, loaded: Result<(), String>, packs: Packs, from: Chooser) {
+        let Err(e) = loaded else {
+            self.packs = packs;
+            return;
+        };
+        eprintln!("data packs refused: {e}");
+        let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
+        let col = Column::new(
+            Component::translate("dataPack.validation.failed", vec![]),
+            Component::text(""),
+            vec![button(1, "dataPack.validation.back"), button(2, "dataPack.validation.reset")],
+            20,
+            20,
+        );
+        self.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Invalid(from)));
+    }
+
+    /// Every frame: end of the loading of the chosen packs, folder of the pack screen read again
+    /// once changed.
+    pub(crate) fn tick(&mut self, lang: &rc_text::Lang) -> Vec<Msg> {
+        if matches!(self.sub.last(), Some(Sub::Validating(v)) if v.loading.is_finished())
+            && let Some(Sub::Validating(v)) = self.sub.pop()
+        {
+            let loaded = v.loading.join().unwrap_or_else(|_| Err("loading thread stopped".into()));
+            self.validated(lang, loaded, v.packs, v.from);
+        }
+        self.reread_packs(Instant::now());
+        Vec::new()
+    }
+
+    fn reread_packs(&mut self, now: Instant) {
+        if let Some(Sub::Packs(p)) = self.sub.last_mut()
+            && p.due(now)
+        {
+            self.read = read_packs(self.pack_folder.path());
+            p.reread(&shown_packs(&self.read, &[]));
+        }
     }
 
     pub(crate) fn input(&mut self, gui: &Gui, i: &In<'_>) -> Vec<Msg> {
@@ -1064,14 +1268,12 @@ impl CreateWorld {
                     _ => {}
                 },
                 Event::Press(RULES) => {
-                    let features = packs_of(&self.packs).features;
-                    self.sub.push(Sub::Rules(Box::new(Rules::new(&self.rules, &features))));
+                    self.sub.push(Sub::Rules(Box::new(Rules::new(&self.rules, &self.packs.features))));
                 }
-                Event::Press(EXPERIMENTS) => self.sub.push(Sub::Experiments(Box::new(Experiments::new(&self.packs)))),
-                Event::Press(DATA_PACKS) => {
-                    let folder = self.pack_folder.get_or_create();
-                    self.sub.push(Sub::Packs(Box::new(PackSelect::new(&self.packs, folder))));
+                Event::Press(EXPERIMENTS) => {
+                    out.extend(self.open_chooser(Chooser::Experiments, &self.packs.enabled.clone()));
                 }
+                Event::Press(DATA_PACKS) => out.extend(self.open_chooser(Chooser::Packs, &self.packs.enabled.clone())),
                 Event::Press(CREATE) => out.extend(self.on_create(gui)),
                 Event::Press(CANCEL) => out.push(Msg::Pop),
                 _ => {}
@@ -1096,9 +1298,16 @@ impl CreateWorld {
         (ev, key)
     }
 
-    /// "Create": warning if the re-created world uses experimental features.
+    /// Is the creation asked first? Packs that change what the world generates count for any world,
+    /// experimental features only for a re-created one: for the others the choice of the packs
+    /// has already warned.
+    fn asks_before_creating(&self) -> bool {
+        self.recreated && self.packs.experimental() || data_packs::unstable_data(&self.read, &self.packs.enabled)
+    }
+
+    /// "Create": question first for a world with experimental settings.
     fn on_create(&mut self, gui: &Gui) -> Vec<Msg> {
-        if self.recreated && self.experimental() {
+        if self.asks_before_creating() {
             let col = Column::new(
                 Component::translate("selectWorld.warning.experimental.title", vec![]),
                 Component::translate("selectWorld.warning.experimental.question", vec![]),
@@ -1117,10 +1326,15 @@ impl CreateWorld {
         let biomes = creation.as_deref().map_or(&[][..], |c| &c.biomes[..]);
         let presets = creation.as_deref().map_or(&[][..], |c| &c.flat_presets[..]);
         let Some(top) = self.sub.last_mut() else { return Vec::new() };
+        let mut out = Vec::new();
         let step = match top {
             Sub::Rules(r) => r.input(gui, i),
             Sub::Experiments(e) => e.input(gui, i),
-            Sub::Packs(p) => p.input(gui, i),
+            Sub::Packs(p) => {
+                let done = p.input(gui, i);
+                out.extend(p.take_copy_failure().map(|place| notify(pack_screen::copy_failure(place))));
+                if done { SubOut::Packs(p.chosen(), Chooser::Packs) } else { SubOut::None }
+            }
             Sub::Flat(f) => f.input(gui, i),
             Sub::Presets(p) => p.input(gui, i, biomes, presets),
             Sub::Buffet(b) => b.input(gui, i, biomes),
@@ -1135,29 +1349,19 @@ impl CreateWorld {
                 }
             }
             Sub::ExpConfirm(e) => e.input(gui, i),
+            // Nothing interrupts the loading.
+            Sub::Validating(_) => SubOut::None,
         };
         match step {
             SubOut::None => {}
-            SubOut::Close => {
-                self.sub.pop();
-            }
+            SubOut::Close => out.extend(self.close_sub()),
             SubOut::Rules(r) => {
                 self.sub.pop();
                 self.rules = r;
             }
-            SubOut::Packs(p) => {
+            SubOut::Packs(p, from) => {
                 self.sub.pop();
-                // Experimental packs added: warning before keeping them.
-                let new_exp = p.iter().any(|x| FEATURE_PACKS.contains(&x.as_str()) && !self.packs.contains(x));
-                if new_exp {
-                    self.sub.push(Sub::ExpConfirm(Box::new(ExpConfirm::new(p))));
-                } else {
-                    self.packs = p;
-                }
-            }
-            SubOut::PacksDirect(p) => {
-                self.sub.pop();
-                self.packs = p;
+                self.choose_packs(&gui.lang, &p, from);
             }
             SubOut::Flat(f) => {
                 self.sub.pop();
@@ -1177,12 +1381,26 @@ impl CreateWorld {
                 self.biome = b;
             }
             SubOut::Yes => match self.sub.pop() {
-                Some(Sub::Confirm(_, ConfirmKind::Create)) => return self.create(gui),
-                Some(Sub::ExpConfirm(e)) => self.packs = e.packs,
+                Some(Sub::Confirm(_, ConfirmKind::Create)) => out.extend(self.create(gui)),
+                Some(Sub::Confirm(_, ConfirmKind::Invalid(from))) => {
+                    out.extend(self.open_chooser(from, &self.packs.enabled.clone()));
+                }
+                Some(Sub::ExpConfirm(e)) => self.validate(&gui.lang, e.packs, Chooser::Packs),
                 _ => {}
             },
         }
-        Vec::new()
+        out
+    }
+
+    /// Sub-screen left without a choice. The packs refused by the player or by the loading are
+    /// chosen again.
+    fn close_sub(&mut self) -> Vec<Msg> {
+        match self.sub.pop() {
+            Some(Sub::Confirm(_, ConfirmKind::Invalid(from))) => self.open_chooser(from, &[VANILLA.to_owned()]),
+            Some(Sub::ExpConfirm(_)) => self.open_chooser(Chooser::Packs, &self.packs.enabled.clone()),
+            Some(Sub::Confirm(_, ConfirmKind::Customized)) => vec![Msg::Close],
+            _ => Vec::new(),
+        }
     }
 
     pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
@@ -1190,7 +1408,7 @@ impl CreateWorld {
         match self.sub.last_mut() {
             Some(Sub::Rules(r)) => return r.draw(gui, q, o, mouse, time),
             Some(Sub::Experiments(e)) => return e.draw(gui, q, o, mouse, time),
-            Some(Sub::Packs(p)) => return p.draw(gui, q, o, mouse, time),
+            Some(Sub::Packs(p)) => return p.draw(gui, q, o, mouse),
             Some(Sub::Flat(f)) => return f.draw(gui, q, o, mouse, time),
             Some(Sub::Presets(p)) => {
                 let c = creation_data(&data);
@@ -1202,6 +1420,7 @@ impl CreateWorld {
             }
             Some(Sub::Confirm(c, _)) => return c.draw(gui, q, o, mouse, time),
             Some(Sub::ExpConfirm(e)) => return e.draw(gui, q, o, mouse, time),
+            Some(Sub::Validating(v)) => return v.message.draw(gui, q, o),
             None => {}
         }
         self.layout(gui);
@@ -1289,10 +1508,8 @@ enum SubOut {
     None,
     Close,
     Rules(Vec<(String, String)>),
-    /// Packs chosen in the packs screen (warning if experimental ones added).
-    Packs(Vec<String>),
-    /// Packs chosen in the experiments screen (no warning).
-    PacksDirect(Vec<String>),
+    /// Packs chosen, from the lowest priority to the highest.
+    Packs(Vec<String>, Chooser),
     Flat(Nbt),
     OpenPresets(Nbt),
     Preset(Nbt),
@@ -1410,8 +1627,6 @@ impl Experiments {
         let gy = self.top + 9 * self.info.len() as i32 + 15 + 4;
         let mut v = Vec::new();
         for (k, on) in self.on.iter().enumerate() {
-            let desc = t(gui, &format!("dataPack.{}.description", FEATURE_PACKS[k]));
-            let _ = desc;
             v.push(Widget::new(
                 E_SWITCH + k as u32,
                 Kind::Cycle,
@@ -1453,7 +1668,7 @@ impl Experiments {
                             p.push(FEATURE_PACKS[k].to_owned());
                         }
                     }
-                    return SubOut::PacksDirect(p);
+                    return SubOut::Packs(p, Chooser::Experiments);
                 }
                 Event::Press(E_CANCEL) => return SubOut::Close,
                 _ => {}
@@ -1481,13 +1696,17 @@ impl Experiments {
             let ry = gy + 42 * k as i32;
             let title = chars(&t(gui, &format!("dataPack.{p}.name")));
             gui.text(q, &title, f(x0), f(ry + 5), 0xffff_ffff, true, 0);
-            let desc = colored(&t(gui, &format!("dataPack.{p}.description")), 0xaa_aaaa);
-            for (j, l) in rc_text::wrap(gui, &desc, 255.0).iter().take(2).enumerate() {
+            for (j, l) in experiment_info(gui, &gui.lang, p).iter().enumerate() {
                 gui.text(q, l, f(x0), f(ry + 20 + 9 * j as i32), 0xffff_ffff, true, 0);
             }
         }
         self.panel.draw(gui, q, mouse, time);
     }
+}
+
+/// Description of an experiment, on two lines at most: what does not fit ends with "...".
+fn experiment_info(m: &dyn rc_text::Metrics, lang: &rc_text::Lang, pack: &str) -> Vec<Vec<StyledChar>> {
+    pack_screen::desc_lines(m, &colored(&tr(lang, &format!("dataPack.{pack}.description"), &[]), 0xaa_aaaa), 255.0)
 }
 
 // ---------- Experimental features warning ----------
@@ -1527,9 +1746,15 @@ fn exp_grid(w: i32, h: i32, lines: i32) -> ExpGrid {
     }
 }
 
-/// Non-vanilla features requested by a pack (`minecraft:<id>` for a feature pack).
-fn pack_features(id: &str) -> Option<String> {
-    FEATURE_PACKS.contains(&id).then(|| format!("minecraft:{id}"))
+/// Chosen packs that ask for features besides the vanilla ones: title and those features.
+fn experimental_packs(read: &[DataPack], chosen: &[String]) -> Vec<(Component, String)> {
+    let more = |p: &DataPack| p.features.iter().filter(|f| *f != VANILLA_FEATURE).cloned().collect::<Vec<_>>().join(", ");
+    chosen
+        .iter()
+        .filter_map(|id| read.iter().find(|p| p.id == *id))
+        .map(|p| (p.title(), more(p)))
+        .filter(|(_, features)| !features.is_empty())
+        .collect()
 }
 
 /// "Experimental features": title, message (310 wide), "Details" (100), then
@@ -1539,7 +1764,10 @@ fn pack_features(id: &str) -> Option<String> {
 struct ExpConfirm {
     panel: Panel,
     size: (i32, i32),
-    packs: Vec<String>,
+    /// Packs to apply on "Continue".
+    packs: Packs,
+    /// See [`experimental_packs`].
+    rows: Vec<(Component, String)>,
     message: Vec<Vec<StyledChar>>,
     /// Top of the grid.
     top: i32,
@@ -1551,8 +1779,8 @@ struct ExpConfirm {
 type DetailRow = (Vec<StyledChar>, Vec<Vec<StyledChar>>);
 
 impl ExpConfirm {
-    fn new(packs: Vec<String>) -> ExpConfirm {
-        ExpConfirm { panel: Panel::default(), size: (-1, -1), packs, message: Vec::new(), top: 0, details: None }
+    fn new(packs: Packs, rows: Vec<(Component, String)>) -> ExpConfirm {
+        ExpConfirm { panel: Panel::default(), size: (-1, -1), packs, rows, message: Vec::new(), top: 0, details: None }
     }
 
     fn panel_mut(&mut self) -> &mut Panel {
@@ -1570,16 +1798,15 @@ impl ExpConfirm {
         if self.details.is_some() {
             let row_w = w * 3 / 4;
             let rows: Vec<_> = self
-                .packs
+                .rows
                 .iter()
-                .filter_map(|id| {
-                    let f = pack_features(id)?;
-                    let mut title = chars(&t(gui, &format!("dataPack.{id}.name")));
+                .map(|(title, features)| {
+                    let mut title = rc_text::styled_chars(&rc_text::flatten(title, &gui.lang));
                     for c in &mut title {
                         c.style.bold = true;
                     }
-                    let msg = chars(&tr(&gui.lang, "selectWorld.experimental.details.entry", &[f]));
-                    Some((title, rc_text::wrap(gui, &msg, row_w as f32)))
+                    let msg = chars(&tr(&gui.lang, "selectWorld.experimental.details.entry", std::slice::from_ref(features)));
+                    (title, rc_text::wrap(gui, &msg, row_w as f32))
                 })
                 .collect();
             let n = rows.len() as i32;
@@ -1669,339 +1896,6 @@ impl ExpConfirm {
     }
 }
 
-// ---------- Data packs ----------
-
-const P_FOLDER: u32 = 1;
-const P_DONE: u32 = 2;
-const P_HEADER: i32 = 49;
-const P_FOOTER: i32 = 33;
-const P_W: i32 = 200;
-const P_ENTRY: i32 = 36;
-/// Height of the list title row, scrolled with the entries.
-const P_TITLE: i32 = 13;
-
-struct PackSelect {
-    panel: Panel,
-    size: (i32, i32),
-    /// Scrolling of the available and selected lists (wheel: half an entry per notch).
-    scroll: [f32; 2],
-    selected: Vec<String>,
-    /// The creation's pack folder and the packs it holds, read again once `watch` saw it change
-    /// (the player may change it from the opened folder) and after a drop.
-    folder: Option<PathBuf>,
-    folder_packs: Vec<rc_sim::packs::Pack>,
-    watch: Option<FolderWatch>,
-    /// Files dropped on the screen, waiting for the confirmation that copies them.
-    drop_confirm: Option<(Vec<PathBuf>, Box<Column>)>,
-}
-
-const DROP_YES: u32 = 1;
-const DROP_NO: u32 = 2;
-
-impl PackSelect {
-    fn new(packs: &[String], folder: Option<PathBuf>) -> PackSelect {
-        let watch = folder.clone().map(|dir| {
-            let mut w = FolderWatch::new(dir, Instant::now());
-            w.blind = !rc_data::opt_switch!("RUSTCRAFT_OPT_PACK_FOLDER_WATCH");
-            w
-        });
-        let mut s = PackSelect {
-            panel: Panel::default(),
-            size: (-1, -1),
-            scroll: [0.0; 2],
-            selected: packs.to_vec(),
-            folder,
-            folder_packs: Vec::new(),
-            watch,
-            drop_confirm: None,
-        };
-        s.rescan();
-        s
-    }
-
-    /// Packs of the folder read again. Like in the game, a selected one still there stays as it was
-    /// shown: only the available ones take their new description.
-    fn rescan(&mut self) {
-        let shown = std::mem::take(&mut self.folder_packs);
-        self.folder_packs = self.folder.as_deref().map(rc_sim::packs::folder_packs).unwrap_or_default();
-        for old in shown.into_iter().filter(|p| self.selected.contains(&p.id)) {
-            if let Some(new) = self.folder_packs.iter_mut().find(|p| p.id == old.id) {
-                *new = old;
-            }
-        }
-    }
-
-    /// Every frame: packs read again if their folder changed.
-    fn refresh(&mut self, now: Instant) {
-        if self.watch.as_mut().is_some_and(|w| w.due(now)) {
-            self.rescan();
-        }
-    }
-
-    /// Packs not chosen, sorted by id like the game's list: the game's own and the folder's.
-    fn available(&self) -> Vec<String> {
-        let all = BUILTIN.iter().map(|s| (*s).to_owned()).chain(self.folder_packs.iter().map(|p| p.id.clone()));
-        let mut v: Vec<String> = all.filter(|p| !self.selected.contains(p)).collect();
-        v.sort();
-        v
-    }
-
-    fn folder_pack(&self, id: &str) -> Option<&rc_sim::packs::Pack> {
-        self.folder_packs.iter().find(|p| p.id == id)
-    }
-
-    /// Files dropped on the screen: asked first (names listed), like the game.
-    fn files_dropped(&mut self, gui: &Gui, mut files: Vec<PathBuf>) {
-        if let Some((pending, _)) = self.drop_confirm.take() {
-            files.splice(0..0, pending);
-        }
-        let names = files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>();
-        let buttons = vec![(DROP_YES, t(gui, "gui.yes"), 150), (DROP_NO, t(gui, "gui.no"), 150)];
-        let message = Component::text(names.join(", "));
-        let c = Column::new(Component::translate("pack.dropConfirm", vec![]), message, buttons, 20, 0);
-        self.drop_confirm = Some((files, Box::new(c)));
-    }
-
-    /// Confirmed drop: each pack (a folder or a zip file) copied into the pack folder, list read again.
-    fn copy_dropped(&mut self, files: &[PathBuf]) {
-        let Some(folder) = self.folder.clone() else { return };
-        for f in files {
-            let Some(name) = f.file_name() else { continue };
-            let target = folder.join(name);
-            let copied = if f.is_dir() {
-                copy_folder(f, &target)
-            } else if f.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
-                // A zip dragged out of the pack folder itself: copying it onto itself would empty it.
-                if within(&target, f) { Err(into_itself()) } else { std::fs::copy(f, &target).map(|_| ()) }
-            } else {
-                continue;
-            };
-            if let Err(e) = copied {
-                eprintln!("data pack {}: not copied ({e})", f.display());
-            }
-        }
-        if let Some(w) = &mut self.watch {
-            w.changed_here(Instant::now());
-        }
-    }
-
-    fn list_x(&self, right: bool) -> i32 {
-        if right { self.size.0 / 2 + 15 } else { self.size.0 / 2 - 15 - P_W }
-    }
-
-    /// Top of entry `i` (its icon) on screen, the list's scrolling applied.
-    fn entry_y(&self, right: bool, i: usize) -> i32 {
-        P_HEADER + 4 + P_TITLE - self.scroll[usize::from(right)] as i32 + i as i32 * P_ENTRY + 2
-    }
-
-    /// Bottom of the lists (top of the footer).
-    fn list_bottom(&self) -> i32 {
-        self.size.1 - P_FOOTER
-    }
-
-    fn max_scroll(&self, n: usize) -> f32 {
-        (4 + P_TITLE + n as i32 * P_ENTRY + 4 - (self.list_bottom() - P_HEADER)).max(0) as f32
-    }
-
-    fn len(&self, right: bool) -> usize {
-        if right { self.selected.len() } else { self.available().len() }
-    }
-
-    /// Wheel over a list: it scrolls by half an entry per notch, within its content.
-    fn wheel(&mut self, m: (f32, f32), dy: f64) -> bool {
-        if m.1 < P_HEADER as f32 || m.1 >= self.list_bottom() as f32 {
-            return false;
-        }
-        for right in [false, true] {
-            let x = self.list_x(right) as f32;
-            if m.0 >= x && m.0 < x + P_W as f32 {
-                let k = usize::from(right);
-                let max = self.max_scroll(self.len(right));
-                self.scroll[k] = ((f64::from(self.scroll[k]) - dy * f64::from(P_ENTRY) / 2.0) as f32).clamp(0.0, max);
-                return true;
-            }
-        }
-        false
-    }
-
-    fn layout(&mut self, gui: &Gui) {
-        let size = (gui.width as i32, gui.height as i32);
-        if self.size == size {
-            return;
-        }
-        self.size = size;
-        let (w, h) = size;
-        let x0 = (w - 308) / 2;
-        // The creation's pack folder (a temporary one, like the game's).
-        let mut folder = Widget::button(P_FOLDER, x0, h - 26, 150, &t(gui, "pack.openFolder"))
-            .with_tooltip(gui, &t(gui, "pack.folderInfo"));
-        folder.active = self.folder.is_some();
-        let keyboard = self.panel.keyboard;
-        self.panel = Panel::new(vec![folder, Widget::button(P_DONE, x0 + 158, h - 26, 150, &t(gui, "gui.done"))]);
-        self.panel.keyboard = keyboard;
-    }
-
-    /// Pack under the mouse: (selected?, rank); only within the lists' visible area.
-    fn hit(&self, m: (f32, f32)) -> Option<(bool, usize)> {
-        if m.1 < P_HEADER as f32 || m.1 >= self.list_bottom() as f32 {
-            return None;
-        }
-        for right in [false, true] {
-            let x = self.list_x(right) as f32;
-            if m.0 < x || m.0 >= x + P_W as f32 {
-                continue;
-            }
-            for i in 0..self.len(right) {
-                let y = self.entry_y(right, i) as f32;
-                if m.1 >= y - 2.0 && m.1 < y + 34.0 {
-                    return Some((right, i));
-                }
-            }
-        }
-        None
-    }
-
-    fn input(&mut self, gui: &Gui, i: &In<'_>) -> SubOut {
-        self.layout(gui);
-        if let Some((files, c)) = &mut self.drop_confirm {
-            c.layout(gui);
-            let (ev, escape) = feed(&mut c.panel, i);
-            if ev.contains(&Event::Press(DROP_YES)) {
-                let files = std::mem::take(files);
-                self.drop_confirm = None;
-                self.copy_dropped(&files);
-            } else if escape || ev.contains(&Event::Press(DROP_NO)) {
-                self.drop_confirm = None;
-            }
-            return SubOut::None;
-        }
-        if let In::Wheel(m, dy) = i
-            && self.wheel(*m, *dy)
-        {
-            return SubOut::None;
-        }
-        if let In::Press(m, 0, _) = i
-            && let Some((right, k)) = self.hit(*m)
-        {
-            // Click on the icon: choose / remove (the default pack stays).
-            let x = self.list_x(right) + 2;
-            if m.0 < (x + 32) as f32 {
-                if right {
-                    if self.selected[k] != "vanilla" {
-                        self.panel.clicks += 1;
-                        self.selected.remove(k);
-                    }
-                } else {
-                    let id = self.available()[k].clone();
-                    self.panel.clicks += 1;
-                    self.selected.insert(0, id);
-                }
-                return SubOut::None;
-            }
-        }
-        let (ev, escape) = feed(&mut self.panel, i);
-        if ev.contains(&Event::Press(P_FOLDER))
-            && let Some(dir) = &self.folder
-        {
-            crate::links::open_dir(dir);
-        }
-        if escape || ev.contains(&Event::Press(P_DONE)) {
-            return SubOut::Packs(self.selected.clone());
-        }
-        SubOut::None
-    }
-
-    fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
-        // The confirmation of a drop replaces the screen, like the game's.
-        if let Some((_, c)) = &mut self.drop_confirm {
-            return c.draw(gui, q, o, mouse, time);
-        }
-        self.refresh(Instant::now());
-        self.layout(gui);
-        background(gui, o);
-        let (w, h) = self.size;
-        let f = |v: i32| v as f32;
-        widgets::centered(gui, q, &chars(&t(gui, "dataPack.title")), w / 2, 4, 0xffff_ffff);
-        widgets::centered(gui, q, &chars(&t(gui, "pack.dropInfo")), w / 2, 17, 0xffaa_aaaa);
-        let bottom = self.list_bottom();
-        for right in [false, true] {
-            let x = self.list_x(right);
-            let k = usize::from(right);
-            let ids = if right { self.selected.clone() } else { self.available() };
-            // The content may have shrunk (a pack moved to the other list).
-            let max = self.max_scroll(ids.len());
-            self.scroll[k] = self.scroll[k].clamp(0.0, max);
-            let hover = mouse.and_then(|m| self.hit(m));
-            // Background pattern anchored at the list's bottom right and moving with the content.
-            let (fx0, fx1) = (f(x), f(x + P_W));
-            let scrolled = f(bottom) + self.scroll[k].floor();
-            gui.sprite_tiled("bg/menu_list_background", fx0, f(P_HEADER), fx1, f(bottom), 32.0, 32.0, fx1, scrolled);
-            gui.set_clip(Some([fx0, f(P_HEADER), fx1, f(bottom)]));
-            let key = if right { "pack.selected.title" } else { "pack.available.title" };
-            let mut tc = chars(&t(gui, key));
-            for c in &mut tc {
-                c.style.bold = true;
-                c.style.underlined = true;
-            }
-            let ty = P_HEADER + 4 - self.scroll[k] as i32 + (P_TITLE - 9) / 2 + 1;
-            widgets::centered(gui, q, &tc, x + P_W / 2, ty, 0xffff_ffff);
-            // Text narrower by the scrollbar when there is one, like the game.
-            let text_w = if max > 0.0 { 157 - 6 } else { 157 };
-            for (i, id) in ids.iter().enumerate() {
-                let (cx, cy) = (x + 2, self.entry_y(right, i));
-                if cy + P_ENTRY < P_HEADER || cy - 2 > bottom {
-                    continue;
-                }
-                gui.sprite("tex/misc/unknown_pack", f(cx), f(cy), 32.0, 32.0, 0xffff_ffff);
-                let hovered = hover == Some((right, i));
-                if hovered && !(right && id == "vanilla") {
-                    gui.fill(f(cx), f(cy), f(cx + 32), f(cy + 32), 0xa090_9090);
-                    let over = mouse.is_some_and(|m| m.0 < (cx + 32) as f32);
-                    let base = if right { "unselect" } else { "select" };
-                    let name = if over {
-                        format!("transferable_list/{base}_highlighted")
-                    } else {
-                        format!("transferable_list/{base}")
-                    };
-                    gui.sprite(&name, f(cx), f(cy), 32.0, 32.0, 0xffff_ffff);
-                }
-                let (name, mut desc) = match self.folder_pack(id) {
-                    // A pack of the folder: its name and the description of its `pack.mcmeta`.
-                    Some(p) => {
-                        let styled = |c: &Component| rc_text::styled_chars(&rc_text::flatten(c, &gui.lang));
-                        (styled(&p.title()), styled(&p.description_text()))
-                    }
-                    None => (
-                        chars(&t(gui, &format!("dataPack.{id}.name"))),
-                        chars(&t(gui, &format!("dataPack.{id}.description"))),
-                    ),
-                };
-                let title = crate::world_list::clamp_text(gui, &name, text_w);
-                gui.text(q, &title, f(cx + 34), f(cy + 1), 0xffff_ffff, true, 0);
-                if FEATURE_PACKS.contains(&id.as_str()) {
-                    desc = colored(&t(gui, &format!("dataPack.{id}.description")), 0x80_8080);
-                }
-                for (j, l) in rc_text::wrap(gui, &desc, f(text_w)).iter().take(2).enumerate() {
-                    gui.text(q, l, f(cx + 34), f(cy + 12 + 9 * j as i32), 0xff80_8080, true, 0);
-                }
-            }
-            gui.set_clip(None);
-            if max > 0.0 {
-                let lh = bottom - P_HEADER;
-                let content = (lh + max as i32).max(1);
-                let bar_h = (lh * lh / content).clamp(32, (lh - 8).max(32));
-                let bx = f(x + P_W - 6);
-                gui.sprite("widget/scroller_background", bx, f(P_HEADER), 6.0, f(lh), 0xffff_ffff);
-                let by = P_HEADER + (self.scroll[k] * (lh - bar_h) as f32 / max) as i32;
-                gui.sprite("widget/scroller", bx, f(by), 6.0, f(bar_h), 0xffff_ffff);
-            }
-        }
-        gui.sprite_tiled("bg/header_separator", 0.0, f(P_HEADER - 2), f(w), f(P_HEADER), 32.0, 2.0, 0.0, 0.0);
-        gui.sprite_tiled("bg/footer_separator", 0.0, f(h - P_FOOTER), f(w), f(h - P_FOOTER + 2), 32.0, 2.0, 0.0, 0.0);
-        self.panel.draw(gui, q, mouse, time);
-    }
-}
-
 // ---------- Flat world ----------
 
 const F_REMOVE: u32 = 1;
@@ -2065,8 +1959,6 @@ impl FlatEdit {
             Widget::button(F_CANCEL, x0 + 158, h - 30, 150, &t(gui, "gui.cancel")),
         ]);
         self.panel.list = Some(l);
-/// Flat presets list. Walking it with the arrows only outlines a preset: a click, Enter or Space
-/// takes its settings.
         self.panel.keyboard = keyboard;
     }
 
@@ -2098,7 +1990,6 @@ impl FlatEdit {
                         self.size = (-2, -2);
                     }
                 }
-        l.arrows_only_highlight = true;
                 Event::Press(F_PRESETS) => return SubOut::OpenPresets(self.flat.clone()),
                 Event::Press(F_DONE) => return SubOut::Flat(self.flat.clone()),
                 Event::Press(F_CANCEL) => return SubOut::Close,
@@ -2145,11 +2036,6 @@ impl FlatEdit {
                     let c = if focused { 0xffff_ffff } else { 0xff80_8080 };
                     gui.fill(f(rl), f(top), f(rl + rw), f(top + rh), c);
                     gui.fill(f(rl + 1), f(top + 1), f(rl + rw - 1), f(top + rh - 1), 0xff00_0000);
-            Event::Highlight(_) => {
-                if let Some(b) = self.panel.get_mut(PR_SELECT) {
-                    b.active = true;
-                }
-            }
                 }
                 let (cx, cy) = (rl + 2, top + 2);
                 gui.sprite("container/slot", f(cx + 1), f(cy + 1), 18.0, 18.0, 0xffff_ffff);
@@ -2179,6 +2065,8 @@ const PR_EXPORT: u32 = 1;
 const PR_SELECT: u32 = 2;
 const PR_CANCEL: u32 = 3;
 
+/// Flat presets list. Walking it with the arrows only outlines a preset: a click, Enter or Space
+/// takes its settings.
 struct FlatPresets {
     panel: Panel,
     size: (i32, i32),
@@ -2210,6 +2098,7 @@ impl FlatPresets {
         let mut l = List::new(0, 80, w, h - 117, 220, 24);
         l.inworld = false;
         l.custom_rows = true;
+        l.arrows_only_highlight = true;
         l.entries = (0..n as i32).map(|i| Entry { top: i * 24, h: 24, label: Vec::new() }).collect();
         l.content = n as i32 * 24 + 4;
         if let Some(o) = old {
@@ -2256,6 +2145,11 @@ impl FlatPresets {
                     self.size = (-2, -2);
                 }
             }
+            Event::Highlight(_) => {
+                if let Some(b) = self.panel.get_mut(PR_SELECT) {
+                    b.active = true;
+                }
+            }
             Event::Edit(PR_EXPORT) => {
                 if let Some(Widget { kind: Kind::Field(f), .. }) = self.panel.get(PR_EXPORT) {
                     self.text = f.value();
@@ -2274,8 +2168,6 @@ impl FlatPresets {
 
     /// Text read; invalid: default flat setting (like the game).
     fn chosen(&self, biomes: &[String]) -> Nbt {
-    /// Outlined row: that of `biome`, until the search changes the list, which then shows none.
-    highlighted: Option<String>,
         parse_flat(&self.text, &self.base, biomes).unwrap_or_else(default_flat)
     }
 
@@ -2382,6 +2274,8 @@ struct Buffet {
     panel: Panel,
     size: (i32, i32),
     biome: String,
+    /// Outlined row: that of `biome`, until the search changes the list, which then shows none.
+    highlighted: Option<String>,
     filter: String,
     /// Biomes shown (id, name), sorted by name.
     shown: Vec<(String, String)>,
@@ -2389,9 +2283,6 @@ struct Buffet {
 }
 
 impl Buffet {
-            Event::Press(B_DONE) => return SubOut::Biome(self.biome.clone()),
-            Event::Press(B_CANCEL) => return SubOut::Close,
-            _ => {}
     fn new(biome: String) -> Buffet {
         let highlighted = Some(biome.clone());
         let (panel, size) = (Panel::default(), (-1, -1));
@@ -2498,6 +2389,9 @@ impl Buffet {
                     b.active = true;
                 }
             }
+            Event::Press(B_DONE) => return SubOut::Biome(self.biome.clone()),
+            Event::Press(B_CANCEL) => return SubOut::Close,
+            _ => {}
         }
         SubOut::None
     }
@@ -2536,6 +2430,8 @@ impl Buffet {
     }
 }
 
+#[cfg(test)]
+mod ecarts_m31_tests;
 #[cfg(test)]
 mod pack_folder_tests;
 
@@ -2611,7 +2507,7 @@ mod tests {
         let recreate = |settings: &[(&str, Nbt)]| {
             let v = compound(&[("data", compound(settings))]);
             write(&root.join("data").join("minecraft").join("world_gen_settings.dat"), &v);
-            CreateWorld::recreate(Arc::new(VersionData::default()), &root)
+            CreateWorld::recreate(&rc_text::Lang::default(), Arc::new(VersionData::default()), &root)
         };
         let dimension = |generator: &Nbt| compound(&[("type", s("minecraft:overworld")), ("generator", generator.clone())]);
         let normal = noise("minecraft:overworld", source("minecraft:multi_noise"));
@@ -2699,21 +2595,24 @@ mod tests {
         let folder = root.join("mcworld-test");
         data_pack(&folder, "beta");
         data_pack(&folder, "alpha");
-        let s = PackSelect::new(&["vanilla".into()], Some(folder.clone()));
-        assert_eq!(s.available(), [
+        let mut c = CreateWorld::base(Arc::new(VersionData::default()));
+        c.pack_folder = PackFolder(Some(folder.clone()));
+        assert!(c.open_chooser(Chooser::Packs, &["vanilla".into()]).is_empty());
+        let Some(Sub::Packs(s)) = c.sub.pop() else { panic!("pack screen expected") };
+        assert_eq!(s.lists()[0], [
             "file/alpha",
             "file/beta",
             "minecart_improvements",
             "redstone_experiments",
             "trade_rebalance"
         ]);
-        let mut pack_folder = PackFolder(Some(folder.clone()));
-        let packs = packs_with_folder(&["vanilla".into(), "file/alpha".into()], &mut pack_folder);
+        c.packs = Packs::of(&c.read, &["vanilla".into(), "file/alpha".into()]);
+        let packs = c.packs_to_write();
         assert_eq!(packs.enabled, ["vanilla", "file/alpha"]);
         assert!(packs.disabled.contains(&"file/beta".to_owned()) && !packs.disabled.contains(&"file/alpha".to_owned()));
         assert_eq!(packs.folder.as_deref(), Some(folder.as_path()));
-        assert!(pack_folder.path().is_none(), "handed over: not removed by the screen");
-        drop(pack_folder);
+        assert!(c.pack_folder.path().is_none(), "handed over: not removed by the screen");
+        drop(c);
         assert!(folder.is_dir());
         let world = root.join("world");
         copy_folder(&folder, &world.join("datapacks")).unwrap();
@@ -2731,8 +2630,9 @@ mod tests {
         let folder = root.join("mcworld-test");
         data_pack(&folder, "alpha");
         std::fs::write(folder.join("extra.zip"), b"zip").unwrap();
-        let mut s = PackSelect::new(&["vanilla".into()], Some(folder.clone()));
-        s.copy_dropped(&[folder.clone(), folder.join("alpha"), folder.join("extra.zip")]);
+        for dropped in [folder.clone(), folder.join("alpha"), folder.join("extra.zip")] {
+            pack_screen::copy_pack(&dropped, &folder.join(dropped.file_name().unwrap()));
+        }
         assert!(!folder.join("mcworld-test").exists(), "no copy inside the source");
         assert!(folder.join("alpha").join("pack.mcmeta").is_file());
         assert_eq!(std::fs::read(folder.join("extra.zip")).unwrap(), b"zip", "not emptied");
@@ -2742,31 +2642,6 @@ mod tests {
         assert!(root.join("elsewhere").join("alpha").join("pack.mcmeta").is_file());
     }
 
-    /// Lists longer than the window scroll with the wheel (half an entry per notch, within the
-    /// content): an entry below the window comes into reach, the header and footer hit nothing.
-    #[test]
-    fn long_pack_lists_scroll() {
-        let ids: Vec<String> = (0..20).map(|i| format!("file/p{i:02}")).collect();
-        let mut s = PackSelect::new(&ids, None);
-        s.size = (854, 480);
-        let x = s.list_x(true) as f32 + 100.0;
-        let y = 400.0;
-        let first = s.hit((x, y)).expect("an entry under the mouse").1;
-        assert!(s.hit((x, 470.0)).is_none(), "footer");
-        assert!(s.hit((x, 40.0)).is_none(), "header");
-        assert!(s.wheel((x, y), -1.0));
-        assert_eq!(s.scroll[1], 18.0);
-        for _ in 0..100 {
-            s.wheel((x, y), -1.0);
-        }
-        // 20 entries: 4 + 13 + 20 × 36 + 4 = 741 of content in 398 of list.
-        assert_eq!(s.scroll[1], 343.0);
-        let last = s.hit((x, y)).expect("an entry under the mouse").1;
-        assert!(last > first && last >= 15, "{first} then {last}");
-        assert_eq!(s.hit((x, 430.0)).map(|h| h.1), Some(19), "last entry reachable");
-        assert_eq!(s.scroll[0], 0.0, "the other list did not move");
-        assert!(!s.wheel((10.0, y), -1.0), "outside the lists");
-    }
 
     /// Re-creation: the original world's packs fill the screen's folder; none: no folder made.
     #[test]
@@ -2781,7 +2656,7 @@ mod tests {
         c.pack_folder = PackFolder(Some(root.join("mcworld-recreate")));
         c.fill_pack_folder(&source).unwrap();
         let folder = c.pack_folder.path().unwrap().to_owned();
-        assert_eq!(folder_pack_ids(Some(&folder)), ["file/gamma"]);
+        assert!(read_packs(Some(&folder)).iter().any(|p| p.id == "file/gamma"));
     }
 
     /// Re-creation whose pack copy fails half way: no folder at all goes to the creation (the
@@ -2800,8 +2675,7 @@ mod tests {
         assert!(c.fill_pack_folder(&source).is_err());
         assert!(c.pack_folder.path().is_none(), "no folder handed to the creation");
         assert!(!folder.exists(), "the half-filled folder is removed");
-        let packs = packs_with_folder(&["vanilla".into()], &mut c.pack_folder);
-        assert!(packs.folder.is_none());
+        assert!(c.packs_to_write().folder.is_none());
     }
 
     /// Name and icon of a flat layer come from one block-to-item rule: a block's item is named after
@@ -2841,8 +2715,8 @@ mod tests {
     fn experimental_warning_has_details() {
         let g = exp_grid(427, 240, 3);
         assert_eq!(g, ExpGrid { top: 52, details: (163, 128), proceed: (58, 168), back: (218, 168) });
-        assert_eq!(pack_features("trade_rebalance").as_deref(), Some("minecraft:trade_rebalance"));
-        assert_eq!(pack_features("vanilla"), None);
+        let rows = experimental_packs(&read_packs(None), &["vanilla".into(), "trade_rebalance".into()]);
+        assert_eq!(rows, [(Component::text("trade_rebalance"), "minecraft:trade_rebalance".to_owned())]);
     }
 
     #[test]
@@ -2857,7 +2731,7 @@ mod tests {
 
     #[test]
     fn packs_from_selection() {
-        let p = packs_of(&["vanilla".into(), "trade_rebalance".into()]);
+        let p = Packs::of(&read_packs(None), &["vanilla".into(), "trade_rebalance".into()]);
         assert_eq!(p.disabled, ["minecart_improvements", "redstone_experiments"]);
         assert_eq!(p.features, ["minecraft:vanilla", "minecraft:trade_rebalance"]);
     }
@@ -2870,7 +2744,7 @@ mod tests {
         c.rules = vec![("minecraft:max_minecart_speed".into(), "20".into()), ("minecraft:pvp".into(), "false".into())];
         let pvp = ("minecraft:pvp".to_owned(), Nbt::Byte(0));
         assert_eq!(c.new_world().game_rules, std::slice::from_ref(&pvp));
-        c.packs.push("minecart_improvements".into());
+        c.packs = Packs::of(&c.read, &["vanilla".into(), "minecart_improvements".into()]);
         assert_eq!(c.new_world().game_rules, [("minecraft:max_minecart_speed".to_owned(), Nbt::Int(20)), pvp]);
     }
 

@@ -48,6 +48,7 @@ fn fetch_server_book() -> Option<ServerBook> {
         uuid: rc_client::offline_uuid(name),
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 2,
+        packs: Default::default(),
     };
     let (session, server) = rc_sim::start(opts, data.clone()).expect("integrated server");
     let (mut tags, mut asked) = (Vec::new(), false);
