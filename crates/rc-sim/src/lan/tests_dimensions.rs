@@ -120,22 +120,40 @@ fn host_to_nether(p: &mut Probe) {
     assert!(moved && p.s.dim.name == NETHER, "host not in the Nether");
 }
 
+/// The particle of the guest at its feet, `force`d so that the distance (the host stands 140
+/// blocks above it, in the Nether) cannot be what keeps it from the host: only the world can.
+const GUEST_PARTICLE: &str = "particle minecraft:flame 2.5 -60 0.5 0 0 0 0 1 force";
+
 /// A guest left in the overworld by the host's portal sets off no particle for the host, the only
-/// player shown the Nether (the world the server simulates). Before: the guest's `particle` at its
-/// feet reached the host, at the same coordinates in the Nether.
+/// player shown the Nether (the world the server simulates); with both in the overworld, the same
+/// command reaches the host. Before: the guest's `particle` at its feet reached the host, at the
+/// same coordinates in the Nether.
 #[test]
 fn a_guest_of_another_world_sets_off_no_particle_for_the_host() {
     let (mut p, _dir) = new_world("lan-guest-particle");
     let (_guest, _keep) = add_guest(&mut p, "Guest", [2.5, -60.0, 0.5]);
+    let guest_runs = |p: &mut Probe| {
+        p.s.as_player(Some(0), |s| {
+            let mut guest = s.player_source();
+            guest.level = 4;
+            s.perform(guest, GUEST_PARTICLE)
+        })
+    };
     host_to_nether(&mut p);
     let _ = p.take_events();
-    p.s.as_player(Some(0), |s| {
-        let mut guest = s.player_source();
-        guest.level = 4;
-        s.perform(guest, "particle minecraft:flame 2.5 -60 0.5")
-    });
+    // Only the guest itself is a viewer: the host, though in range, stands in another world.
+    assert_eq!(guest_runs(&mut p), (true, 1), "the guest alone sees its particle");
     let host = p.take_events();
     assert!(!host.iter().any(|e| matches!(e, Event::Particles(_))), "the guest's particle reached the host");
+    // Control: back in the same world, the same command reaches the host.
+    let host_name = p.s.name.clone();
+    run(&mut p, &format!("execute in minecraft:overworld run tp {host_name} 0.5 -60 0.5"));
+    let _ = p.take_events();
+    assert_eq!(guest_runs(&mut p), (true, 2), "the host and the guest see the particle");
+    assert!(
+        p.take_events().iter().any(|e| matches!(e, Event::Particles(_))),
+        "the guest's particle did not reach the host standing in its world"
+    );
     p.s.lan_close();
 }
 
@@ -160,14 +178,28 @@ fn players_whose_clients_show_different_worlds_stay_apart() {
     p.s.lan_broadcast_players();
     assert!(added_and_removed(&guest, &ids).1.contains(&host_id), "the guest still sees the host");
     let _ = p.take_events();
-    run(&mut p, "execute in minecraft:the_nether run particle minecraft:flame 0.5 80 0.5");
+    // At the guest's own coordinates, `force`d: only the world keeps it from the guest (the host,
+    // 140 blocks away in the Nether, is the viewer that makes the command succeed).
+    run(&mut p, "execute in minecraft:the_nether run particle minecraft:flame 2.5 -60 0.5 0 0 0 0 1 force");
     assert!(!guest.try_iter().any(|b| packet_id(&b) == ids.level_particles), "a Nether particle sent to the guest");
     run(&mut p, &format!("execute in minecraft:overworld run tp {host} 0.5 -60 0.5"));
     p.s.sent.insert((0, 0));
     let _ = added_and_removed(&guest, &ids);
     p.s.lan_broadcast_players();
     assert!(added_and_removed(&guest, &ids).0.contains(&host_id), "the guest no longer sees the host back");
+    // The host is not told the guest is gone, and is told about it again.
     let guest_id = p.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_ref()).map(|c| c.player_id);
-    assert!(!removed_for_host(&p.take_events()).iter().any(|id| Some(*id) == guest_id), "the host lost the guest");
+    let host_events = p.take_events();
+    assert!(!removed_for_host(&host_events).iter().any(|id| Some(*id) == guest_id), "the host lost the guest");
+    assert!(
+        host_events.iter().any(|e| matches!(e, Event::Entity(EntityEvent::Add(a)) if Some(a.id) == guest_id)),
+        "the host is not told about the guest again"
+    );
+    // Control: the same command in the overworld, where both stand, reaches the guest.
+    run(&mut p, "execute in minecraft:overworld run particle minecraft:flame 2.5 -60 0.5 0 0 0 0 1 force");
+    assert!(
+        guest.try_iter().any(|b| packet_id(&b) == ids.level_particles),
+        "an overworld particle not sent to the guest"
+    );
     p.s.lan_close();
 }
