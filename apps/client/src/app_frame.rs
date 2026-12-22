@@ -399,7 +399,7 @@ impl App {
             if let Some(a) = self.audio.get() {
                 a.set_subtitles(subs);
                 let now = std::time::Instant::now();
-                for s in a.take_subtitles() {
+                for s in a.drain_subtitles() {
                     self.misc.subtitles.notify(s, now);
                 }
             }
