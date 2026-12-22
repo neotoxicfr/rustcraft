@@ -634,6 +634,16 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
+                let m = self.gui_mouse();
+                if let (Some(m), Some(r), Some(Overlay::Op(op))) = (m, &self.renderer, &mut self.special.overlay) {
+                    op.motion(&r.gui, m);
+                }
+                true
+            }
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if let Some(Overlay::Op(op)) = &mut self.special.overlay {
+                    op.release();
+                }
                 true
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {

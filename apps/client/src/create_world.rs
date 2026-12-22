@@ -1685,6 +1685,8 @@ struct PackSelect {
     size: (i32, i32),
     /// Scrolling of the available and selected lists (wheel: half an entry per notch).
     scroll: [f32; 2],
+    /// Scroll bar held by the mouse: selected list or not, last ordinate of the mouse.
+    held_bar: Option<(bool, f32)>,
     selected: Vec<String>,
     /// The creation's pack folder and the packs it holds, read again once `watch` saw it change
     /// (the player may change it from the opened folder) and after a drop.
@@ -1709,6 +1711,7 @@ impl PackSelect {
             panel: Panel::default(),
             size: (-1, -1),
             scroll: [0.0; 2],
+            held_bar: None,
             selected: packs.to_vec(),
             folder,
             folder_packs: Vec::new(),
@@ -1803,6 +1806,36 @@ impl PackSelect {
         (4 + P_TITLE + n as i32 * P_ENTRY + 4 - (self.list_bottom() - P_HEADER)).max(0) as f32
     }
 
+    /// Scroll bar of a list.
+    fn bar(&self, right: bool) -> widgets::Bar {
+        let content = 4 + P_TITLE + self.len(right) as i32 * P_ENTRY + 4;
+        widgets::Bar { x: self.list_x(right) + P_W - 6, y: P_HEADER, h: self.list_bottom() - P_HEADER, content }
+    }
+
+    /// The scroll bars follow the mouse that holds them; true when `i` is the press on one of them.
+    fn bar_input(&mut self, i: &In<'_>) -> bool {
+        match *i {
+            In::Press(m, 0, _) => {
+                let hit = |&right: &bool| m.0 < (self.list_x(right) + P_W) as f32 && self.bar(right).over(m);
+                self.held_bar = [false, true].into_iter().find(hit).map(|right| (right, m.1));
+                self.held_bar.is_some()
+            }
+            In::Motion((_, my)) => {
+                if let Some((right, last)) = self.held_bar {
+                    self.held_bar = Some((right, my));
+                    let k = usize::from(right);
+                    self.scroll[k] = self.bar(right).dragged(f64::from(self.scroll[k]), last, my) as f32;
+                }
+                false
+            }
+            In::Release => {
+                self.held_bar = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn len(&self, right: bool) -> usize {
         if right { self.selected.len() } else { self.available().len() }
     }
@@ -1851,6 +1884,9 @@ impl PackSelect {
             if m.0 < x || m.0 >= x + P_W as f32 {
                 continue;
             }
+            if self.bar(right).over(m) {
+                return None;
+            }
             for i in 0..self.len(right) {
                 let y = self.entry_y(right, i) as f32;
                 if m.1 >= y - 2.0 && m.1 < y + 34.0 {
@@ -1878,6 +1914,10 @@ impl PackSelect {
         if let In::Wheel(m, dy) = i
             && self.wheel(*m, *dy)
         {
+            return SubOut::None;
+        }
+        if self.bar_input(i) {
+            self.panel.keyboard = false;
             return SubOut::None;
         }
         if let In::Press(m, 0, _) = i
@@ -1996,6 +2036,7 @@ impl PackSelect {
                 let by = P_HEADER + (self.scroll[k] * (lh - bar_h) as f32 / max) as i32;
                 gui.sprite("widget/scroller", bx, f(by), 6.0, f(bar_h), 0xffff_ffff);
             }
+            self.bar(right).cursor(mouse, self.held_bar.is_some_and(|(r, _)| r == right));
         }
         gui.sprite_tiled("bg/header_separator", 0.0, f(P_HEADER - 2), f(w), f(P_HEADER), 32.0, 2.0, 0.0, 0.0);
         gui.sprite_tiled("bg/footer_separator", 0.0, f(h - P_FOOTER), f(w), f(h - P_FOOTER + 2), 32.0, 2.0, 0.0, 0.0);
@@ -2741,6 +2782,29 @@ mod tests {
         assert_eq!(s.hit((x, 430.0)).map(|h| h.1), Some(19), "last entry reachable");
         assert_eq!(s.scroll[0], 0.0, "the other list did not move");
         assert!(!s.wheel((10.0, y), -1.0), "outside the lists");
+    }
+
+    /// The scroll bar of a list is taken by the mouse, without removing the pack drawn beside it, and
+    /// scrolls that list alone until the release.
+    #[test]
+    fn pack_list_scroll_bar_is_dragged() {
+        let ids: Vec<String> = (0..20).map(|i| format!("file/p{i:02}")).collect();
+        let mut s = PackSelect::new(&ids, None);
+        s.size = (854, 480);
+        let x = s.list_x(true) as f32 + P_W as f32 - 3.0;
+        assert!(!s.bar_input(&In::Press((x - 10.0, 100.0), 0, false)), "beside the bar");
+        assert!(!s.bar_input(&In::Press((x, 100.0), 1, false)), "right button");
+        assert_eq!(s.hit((x, 100.0)), None, "no pack under the bar");
+        assert!(s.bar_input(&In::Press((x, 100.0), 0, false)));
+        s.bar_input(&In::Motion((x, 150.0)));
+        // 741 of content in 398: a handle of 213, 343 of scroll for 185 of free height.
+        assert!((s.scroll[1] - 50.0 * 343.0 / 185.0).abs() < 1e-3, "{}", s.scroll[1]);
+        s.bar_input(&In::Motion((x, 470.0)));
+        assert_eq!(s.scroll, [0.0, 343.0]);
+        s.bar_input(&In::Release);
+        s.bar_input(&In::Motion((x, 100.0)));
+        assert_eq!(s.scroll[1], 343.0);
+        assert!(!s.bar_input(&In::Press((s.list_x(false) as f32 + 197.0, 100.0), 0, false)), "nothing to scroll");
     }
 
     /// Re-creation: the original world's packs fill the screen's folder; none: no folder made.
