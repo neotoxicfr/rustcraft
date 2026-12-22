@@ -324,7 +324,7 @@ fn still_pearl(s: &mut crate::server::Server, owner: u128, pos: [f64; 3]) {
     let id = s.proj_new_id();
     let mut pearl = Proj::new(PKind::EnderPearl, id, pos, stack("minecraft:ender_pearl"));
     pearl.owner = Some(owner);
-    pearl.no_gravity = true;
+    pearl.kept.update(|k| k.no_gravity = true);
     s.proj_add(pearl);
 }
 

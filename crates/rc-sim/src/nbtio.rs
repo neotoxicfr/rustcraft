@@ -206,9 +206,23 @@ pub fn unwrap_hetero(v: &Nbt) -> &Nbt {
     }
 }
 
+/// The first `N` numbers of a list, read like the game: any number type, mixed at will, typed
+/// arrays included; an element that is not a number is skipped. `None` when fewer than `N` remain.
 pub fn f64s<const N: usize>(v: Option<&Nbt>) -> Option<[f64; N]> {
-    let l = list(v);
-    (l.len() == N).then(|| std::array::from_fn(|i| if let Nbt::Double(d) = l[i] { d } else { 0.0 }))
+    fn first<const N: usize>(mut numbers: impl Iterator<Item = f64>) -> Option<[f64; N]> {
+        let mut out = [0.0; N];
+        for slot in &mut out {
+            *slot = numbers.next()?;
+        }
+        Some(out)
+    }
+    match v? {
+        Nbt::List(l) => first(l.iter().filter_map(|e| crate::mobs::mob::f64_of(unwrap_hetero(e)))),
+        Nbt::ByteArray(a) => first(a.iter().map(|&x| f64::from(x as i8))),
+        Nbt::IntArray(a) => first(a.iter().map(|&x| f64::from(x))),
+        Nbt::LongArray(a) => first(a.iter().map(|&x| x as f64)),
+        _ => None,
+    }
 }
 
 /// `Motion` velocity read like the game: a component beyond 10 (in absolute value) is 0.
@@ -216,9 +230,23 @@ pub fn motion(v: Option<&Nbt>) -> Option<[f64; 3]> {
     f64s::<3>(v).map(|m| m.map(|c| if c.abs() > 10.0 { 0.0 } else { c }))
 }
 
+/// `Pos` of an entity read like the game: the origin without it, held inside the world's limits.
+pub fn entity_pos(n: &Nbt) -> [f64; 3] {
+    const LIMIT: [f64; 3] = [3.000_051_2e7, 2.0e7, 3.000_051_2e7];
+    let p = f64s::<3>(n.get("Pos")).unwrap_or_default();
+    std::array::from_fn(|i| p[i].clamp(-LIMIT[i], LIMIT[i]))
+}
+
+/// `Rotation` of an entity (yaw, pitch) read like the game: 0 without it, the yaw within one
+/// turn, the pitch between straight up and straight down.
+pub fn entity_rot(n: &Nbt) -> [f32; 2] {
+    let [yaw, pitch] = f32s::<2>(n.get("Rotation")).unwrap_or_default();
+    [yaw % 360.0, (pitch % 360.0).clamp(-90.0, 90.0)]
+}
+
+/// [`f64s`] for the lists of floats (`Rotation`).
 pub fn f32s<const N: usize>(v: Option<&Nbt>) -> Option<[f32; N]> {
-    let l = list(v);
-    (l.len() == N).then(|| std::array::from_fn(|i| if let Nbt::Float(d) = l[i] { d } else { 0.0 }))
+    f64s::<N>(v).map(|a| a.map(|x| x as f32))
 }
 
 pub fn int(v: &Nbt, key: &str) -> Option<i64> {

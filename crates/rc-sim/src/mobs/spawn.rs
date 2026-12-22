@@ -950,6 +950,8 @@ impl Server {
         let mut merged = self.mob_nbt(m);
         crate::commands::cmds_data::merge(&mut merged, &extra);
         let uuid = m.uuid;
+        self.join_team_of_entity(uuid, &merged);
+        crate::nbtio::remove(&mut merged, "Team");
         self.load_mob(m, &merged);
         self.load_portal_cooldown(m.id, &merged);
         m.uuid = uuid;
@@ -2050,9 +2052,9 @@ impl Server {
                 draw_new_delay = true;
                 break;
             };
-            let pos = match crate::nbtio::list(compound.get("Pos")) {
-                [Nbt::Double(x), Nbt::Double(y), Nbt::Double(z)] => [*x, *y, *z],
-                _ => {
+            let pos = match crate::nbtio::f64s::<3>(compound.get("Pos")) {
+                Some(at) => at,
+                None => {
                     let r = &mut self.mobs.rng;
                     let x = f64::from(p[0]) + (r.next_double() - r.next_double()) * f64::from(spawn_range) + 0.5;
                     let y = f64::from(p[1] + r.next_int_bound(3) - 1);
@@ -2104,6 +2106,7 @@ impl Server {
         if !species_only {
             let mut full = spawn.compound.clone();
             crate::nbtio::set(&mut full, "Pos", Nbt::List(pos.iter().map(|&v| Nbt::Double(v)).collect()));
+            self.join_teams_of_compound(&mut full);
             self.load_mob(&mut m, &full);
             m.set_pos(pos);
             m.old = pos;

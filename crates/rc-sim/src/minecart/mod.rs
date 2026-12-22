@@ -598,6 +598,7 @@ impl Server {
         }
         self.carts.list.retain(Option::is_some);
         for c in removed {
+            self.entity_scores_removed(c.uuid);
             self.cart_release_passengers(&c);
         }
         if !gone.is_empty() {

@@ -724,17 +724,19 @@ impl Server {
     /// `execute on origin`: thrower of a thrown item, summoner of a vex, registered
     /// owner (`Owner`) of a projectile, a cloud or a TNT.
     fn relation_origin(&self, e: E) -> Option<E> {
-        use crate::mobs::mob::Ent;
         match e {
-            E::Item(i) => match self.life.drops.iter().find(|d| d.id == i)?.thrower? {
-                Ent::Player => Some(E::Player),
-                Ent::Mob(x) => Some(E::Mob(x)).filter(|m| self.ent_exists(*m)),
-            },
+            E::Item(i) => {
+                let u = self.life.drops.iter().find(|d| d.id == i)?.kept.thrown_by?;
+                self.player_with_uuid(u).or_else(|| self.ent_by_uuid(u))
+            }
             E::Mob(i) => {
                 let m = self.mobs.mob_ref_any(i)?;
                 self.ent_by_uuid(m.ill.owner?)
             }
-            E::Other(_) => {
+            E::Other(i) => {
+                if let Some(l) = self.loose_ent(i) {
+                    return self.ent_by_uuid(self.loose_owner(l)?);
+                }
                 let n = self.ent_nbt(e);
                 self.ent_by_uuid(crate::nbtio::uuid(n.get("Owner"))?)
             }

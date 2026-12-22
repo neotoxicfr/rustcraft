@@ -379,7 +379,7 @@ fn ticks(s: &mut Server, n: usize) {
 
 /// 4×5 frame X axis placed on the ground near `at` (surface), lit by fire: returns the low corner
 /// of the interior.
-fn build_lit_frame(s: &mut Server, at: P) -> P {
+pub(crate) fn build_lit_frame(s: &mut Server, at: P) -> P {
     s.load_now(&[(at[0] >> 4, at[2] >> 4), ((at[0] - 4) >> 4, at[2] >> 4)]);
     let mut y = s.top_y() - 1;
     while y > s.dim.height.min_y && s.view().is_air(s.get([at[0], y, at[2]])) {
@@ -782,6 +782,7 @@ fn projectiles_and_dismount_respect_the_world_border() {
         left_owner: true,
         tick: 0,
         rank: 0,
+        kept: Default::default(),
     };
     s.mobs.mounts.spits.push(spit);
     s.spits_tick();

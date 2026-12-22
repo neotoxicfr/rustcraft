@@ -10,6 +10,7 @@
 use super::mob::{Ent, Mob};
 use super::species::Kind;
 use crate::effects::{Inst, def};
+use crate::progress::pred::Who;
 use crate::randsrc::Rand;
 use crate::server::Server;
 
@@ -117,10 +118,15 @@ impl Server {
 
     /// Same with the mob that is the source of the effect (`effects_changed` trigger).
     pub(crate) fn give_player_effect_from(&mut self, id: &str, dur: i32, amp: i32, src: Option<&Mob>) -> bool {
+        self.give_player_effect_by(id, dur, amp, src.map(Who::Mob))
+    }
+
+    /// Same with any source.
+    pub(crate) fn give_player_effect_by(&mut self, id: &str, dur: i32, amp: i32, src: Option<Who<'_>>) -> bool {
         if self.game_mode == 1 || self.game_mode == 3 || self.life.vit.dead {
             return false;
         }
-        self.add_effect_from(Inst::new(id, dur, amp), src.map(crate::progress::pred::Who::Mob))
+        self.add_effect_from(Inst::new(id, dur, amp), src)
     }
 
     /// Effect applied to a mob; true if it was accepted and changed.

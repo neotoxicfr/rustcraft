@@ -31,6 +31,7 @@ pub mod functions;
 pub mod hash_order;
 pub mod itempred;
 pub mod kept_entity_index;
+pub(crate) mod loose_ents;
 pub mod other_players;
 pub mod parse_cache;
 pub mod paths;
@@ -217,8 +218,10 @@ pub struct Cmds {
     /// Generator for `locate` (built on demand) and structure data from the jar.
     pub locgen: Option<(String, std::sync::Arc<rc_worldgen::chunkgen::DimGen>)>,
     pub locate: cmds_locate::LocateData,
-    /// Custom boss bars.
+    /// Custom boss bars, in the order the game walks them ([`cmds_more::file_bar`]).
     pub bars: Vec<cmds_more::Bar>,
+    /// Slots of the table that order comes from.
+    pub bar_slots: usize,
     pub bars_dirty: bool,
     /// G6-F14: templates known to the server (world, game, structure block captures).
     pub templates: crate::tech_blocks::Templates,
@@ -540,6 +543,7 @@ impl Cmds {
         let levels = load_levels(&rc_data::commands_path(&data.version));
         exec::apply_pack_tags(jar, &mut d, &jar_tags);
         let paths = paths::CommandPaths::from_switches();
+        let (bars, bar_slots) = cmds_more::load_bars(world);
         let (functions, function_tags) = exec::load_functions(jar, &levels, &d, &paths);
         let mut c = Cmds {
             levels,
@@ -575,7 +579,8 @@ impl Cmds {
             other_borders: Vec::new(), // read once the world's dimensions are known
             locgen: None,
             locate: cmds_locate::LocateData::read(jar),
-            bars: cmds_more::read_bars(world),
+            bars,
+            bar_slots,
             bars_dirty: false,
             templates: Default::default(),
             tests: crate::gametest::GameTests::read(jar, regs),

@@ -117,7 +117,7 @@ impl Server {
 
     /// Creation of an entity: simulated living species,
     /// other frozen types (NBT only, visible).
-    pub fn summon_entity(&mut self, s: &Src, ty: &str, pos: [f64; 3], nbt: Option<Nbt>) -> Result<E, Fail> {
+    pub fn summon_entity(&mut self, s: &Src, ty: &str, pos: [f64; 3], mut nbt: Option<Nbt>) -> Result<E, Fail> {
         if pos[0].abs() >= 30_000_000.0 || pos[2].abs() >= 30_000_000.0 || pos[1].abs() >= 20_000_000.0 {
             return Err(Fail(tr!("commands.summon.invalidPosition")));
         }
@@ -125,6 +125,9 @@ impl Server {
         if let Some(kind) = Kind::from_name(ty) {
             if kind.info().not_in_peaceful && self.level.difficulty_id() == 0 {
                 return Err(Fail(tr!("commands.summon.failed.peaceful")));
+            }
+            if let Some(n) = &mut nbt {
+                self.join_teams_of_compound(n);
             }
             self.summon_uuids_free(nbt.as_ref())?;
             let mut riders = Vec::new();
@@ -147,25 +150,13 @@ impl Server {
         if ty == "minecraft:player" {
             return Err(Fail(tr!("commands.summon.failed")));
         }
-        self.summon_uuids_free(nbt.as_ref())?;
-        // A real lightning bolt, struck like a thunderstorm's (no one caused it); it reads nothing
-        // from the compound and is never saved.
-        if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
-            return Ok(E::Other(self.spawn_lightning(pos, false)));
+        if let Some(n) = &mut nbt {
+            self.join_teams_of_compound(n);
         }
-        // Item on the ground with its stack: simulated (pickup, merging, damage) like a dropped item.
-        if ty == "minecraft:item"
-            && let Some(n) = &nbt
-            && let Some(stack) = n.get("Item").and_then(crate::player::Stack::from_nbt)
-        {
-            let vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-            let delay = crate::nbtio::int(n, "PickupDelay").unwrap_or(0) as i32;
-            let before = self.life.drops.len();
-            self.spawn_item(pos, vel, stack, delay);
-            if self.life.drops.len() > before {
-                self.item_read_nbt(before, n); // L10-ENT: the game's load, common part included
-                return Ok(E::Item(self.life.drops[before].id));
-            }
+        self.summon_uuids_free(nbt.as_ref())?;
+        // A real lightning bolt, which reads what every entity does from the compound.
+        if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
+            return Ok(E::Other(self.summon_lightning(pos, nbt.as_ref())));
         }
         // F15: crystal, cloud, dragon fireball, shulker bullet simulated.
         if let Some(id) = self.end_summon(ty, pos, nbt.as_ref()) {
@@ -175,8 +166,12 @@ impl Server {
         if let Some(id) = self.cart_summon(ty, pos, nbt.as_ref()) {
             return Ok(E::Other(id));
         }
+        // Item on the ground: simulated (pickup, merging, damage) like a dropped one, read as at
+        // load time. Without a stack it is removed as soon as it is read and the add fails
+        // (duplicate id message, like the game).
         if ty == "minecraft:item" {
-            return self.summon_item(pos, nbt.as_ref());
+            let id = nbt.as_ref().and_then(|n| self.load_item(pos, n));
+            return id.map(E::Item).ok_or_else(|| Fail(tr!("commands.summon.failed.uuid")));
         }
         // Primed TNT, falling block, orb, projectiles: simulated, movement NBT included
         // (`Motion`, fuse, state, value…), as the game reads them at summon time.
@@ -285,26 +280,6 @@ impl Server {
         m
     }
 
-    /// Summoned item on the ground: a real simulated item entity (fall, merging, pickup by the
-    /// player and mobs, sensors), read as at load time (`Item`, `Motion`, `Age`,
-    /// `PickupDelay` at 0 by default). Without an item, the entity is removed as soon as it is read and
-    /// the add fails (duplicate id message, like the game).
-    fn summon_item(&mut self, pos: [f64; 3], nbt: Option<&Nbt>) -> Result<E, Fail> {
-        let Some(n) = nbt else { return Err(Fail(tr!("commands.summon.failed.uuid"))) };
-        let Some(stack) = n.get("Item").and_then(crate::player::Stack::from_nbt) else {
-            return Err(Fail(tr!("commands.summon.failed.uuid")));
-        };
-        let vel = crate::nbtio::motion(n.get("Motion")).unwrap_or_default();
-        let delay = crate::nbtio::int(n, "PickupDelay").unwrap_or(0) as i32;
-        let before = self.life.drops.len();
-        self.spawn_item(pos, vel, stack, delay);
-        if self.life.drops.len() == before {
-            return Err(Fail(tr!("commands.summon.failed")));
-        }
-        self.item_read_nbt(before, n); // L10-ENT: the game's load, common part included
-        Ok(E::Item(self.life.drops[before].id))
-    }
-
     /// `execute on attacker|target|owner`.
     pub fn relation_attacker(&self, e: E) -> Option<E> {
         match e {
@@ -348,12 +323,24 @@ impl Server {
     /// Adding an effect: the player's (S7, `effects.rs`), a simulated mob's (F01 + S7,
     /// `mobs/effects.rs`); another living entity (armor stand, mannequin) keeps its effects in its
     /// compound, where its damage, its breath and its save read them and its tick counts them down.
-    fn give_effect(&mut self, e: E, inst: Inst) -> bool {
+    /// `by`: the entity running the command, the source a player's criteria see.
+    fn give_effect(&mut self, e: E, inst: Inst, by: Option<E>) -> bool {
         if let E::OtherPlayer(_) = e {
-            return self.on_player(e, |sv| sv.give_effect(E::Player, inst)).unwrap_or(false);
+            let here = self.uuid;
+            return self
+                .on_player(e, |sv| {
+                    // On their side, they are the installed player.
+                    let by = match by {
+                        Some(E::Player) => sv.player_with_uuid(here),
+                        b if b == Some(e) => Some(E::Player),
+                        b => b,
+                    };
+                    sv.give_effect(E::Player, inst, by)
+                })
+                .unwrap_or(false);
         }
         if e == E::Player {
-            return self.add_effect(inst);
+            return self.add_effect_from(inst, by.map(crate::progress::pred::Who::E));
         }
         if let E::Mob(i) = e {
             let Some(k) = self.mob_index(i) else { return false };
@@ -483,7 +470,7 @@ impl Server {
                 }
                 // The game ties the icon to the particles: hidden particles hide the icon too.
                 let inst = Inst { visible: !hide, icon: !hide, ..Inst::new(&id, duration, amplifier) };
-                let r = self.give_effect(e, inst);
+                let r = self.give_effect(e, inst, s.entity);
                 t.track(self.touched(e), i32::from(r));
             }
             let d = duration / 20;
@@ -645,8 +632,8 @@ impl Server {
                 self.mobs.list.put(k, m);
                 r
             }
-            E::Item(i) => self.item_hurt(i, ty, amount, matches!(causing, Some(E::Mob(_)))),
-            E::Orb(i) => self.orb_hurt(i, ty, amount),
+            E::Item(i) => self.item_hurt(i, ty, amount, by),
+            E::Orb(i) => self.orb_hurt(i, ty, amount, by),
             E::Other(i) => self.other_entity_hurt(i, ty, amount, by, src),
         }
     }

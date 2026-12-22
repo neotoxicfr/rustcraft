@@ -187,12 +187,10 @@ fn damage_reaches_decorations_and_the_bullet() {
     assert!(!w.exists("@e[tag=p]"));
     assert!(!w.run("damage @e[tag=q,limit=1] 1").0, "an invulnerable painting refuses");
     assert!(w.exists("@e[tag=q]"));
-    // Shulker bullet: destroyed by any hit. Live projectiles are not selector candidates here
-    // yet, so the hit is dealt the way `damage` routes it.
+    // Shulker bullet: destroyed by any hit.
     w.cmd("summon minecraft:shulker_bullet 14 -58 2");
-    let bullet = w.p.s.proj.list.iter().find(|p| !p.removed).map(|p| p.id).expect("bullet summoned");
-    assert!(w.p.s.other_entity_hurt(bullet, "minecraft:generic", 1.0, None, None), "the bullet takes the hit");
-    assert!(w.p.s.proj.list.iter().all(|p| p.id != bullet || p.removed), "destroyed");
+    assert!(w.run("damage @e[type=minecraft:shulker_bullet,limit=1] 1").0, "the bullet takes the hit");
+    assert!(!w.exists("@e[type=minecraft:shulker_bullet]"), "destroyed");
     // A marker never takes damage.
     w.cmd("summon minecraft:marker 16 -60 2 {Tags:[\"k\"]}");
     assert!(!w.run("damage @e[tag=k,limit=1] 1").0);

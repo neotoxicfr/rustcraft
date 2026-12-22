@@ -969,16 +969,17 @@ impl Server {
         n
     }
 
-    /// Item dropped by `give`: in front of the player,
-    /// without a thrower, pickup delay and age imposed.
+    /// Item dropped by `give`: in front of the player, without a thrower, pickup delay and age
+    /// imposed; the surplus (no age imposed) is reserved to the player.
     fn give_drop(&mut self, stack: Stack, pickup_delay: i32, age: Option<i32>) {
         let before = self.life.drops.len();
         self.drop_from_player_with(stack, false);
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            d.thrower = None;
             d.pickup_delay = pickup_delay;
+            let reserved_for = age.is_none().then_some(self.uuid);
+            d.kept.update(|k| (k.thrown_by, k.reserved_for) = (None, reserved_for));
             if let Some(a) = age {
                 d.age = a;
             }

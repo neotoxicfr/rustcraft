@@ -378,12 +378,14 @@ impl Server {
     /// `kill` of an entity of the family that is not a mob; true if found.
     /// The crystal notifies the fight (without explosion).
     pub(crate) fn end_kill_other(&mut self, id: i32) -> bool {
-        if let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) {
-            c.removed = true;
-            self.fight_crystal_destroyed(id, None);
-            return true;
-        }
-        false
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        c.removed = true;
+        let (uuid, pos) = (c.uuid, c.pos);
+        self.fight_crystal_destroyed(id, None);
+        self.entity_scores_removed(uuid);
+        self.game_event_src("minecraft:entity_die", pos, Some(super::recent::vibration::Src::Other), None);
+        self.end_snapshot();
+        true
     }
 
     /// `kill` of the dragon: removed on the spot, fight notified (victory).
@@ -530,9 +532,7 @@ impl Server {
         // Persistent effect cloud: simulated (radius, wait, particle, effects), announced with its
         // metadata (8 radius, 9 wait, 10 particle).
         if ty == "minecraft:area_effect_cloud" {
-            let id = self.proj_new_id();
-            self.cloud_add(crate::projectiles::cloud::Cloud::from_nbt(id, &e));
-            return Some(id);
+            return Some(self.cloud_load(&e));
         }
         if ty == "minecraft:evoker_fangs" {
             return Some(self.fangs_summon(&e));
@@ -547,6 +547,8 @@ impl Server {
             c.uuid = self.end_uuid();
         }
         self.mobs.end.crystals.push(c);
+        // Seen by the commands that follow, the same tick.
+        self.end_snapshot();
         Some(id)
     }
 

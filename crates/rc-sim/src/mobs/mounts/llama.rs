@@ -26,6 +26,14 @@ pub struct Spit {
     pub tick: i32,
     /// Rank in the entity walk (`walk::next_rank`).
     pub rank: u64,
+    pub(crate) kept: crate::common_fields::Kept,
+}
+
+impl Spit {
+    /// Made from its identifier: a spit is never saved.
+    pub(crate) fn uuid(&self) -> u128 {
+        (self.id as u128) << 64 | 0x4C00_0000_0000_0000
+    }
 }
 
 /// Mounts world: mounted player, spits in flight, visual lightning.
@@ -122,10 +130,11 @@ impl Server {
             left_owner: false,
             tick: 0,
             rank: crate::walk::next_rank(),
+            kept: Default::default(),
         };
         let add = AddEntity {
             id,
-            uuid: (id as u128) << 64 | 0x4C00_0000_0000_0000,
+            uuid: s.uuid(),
             kind: self.entity_kind_id("minecraft:llama_spit"),
             pos: start,
             velocity: super::super::track::lp_quantize(v),
@@ -254,7 +263,9 @@ impl Server {
                 return;
             }
             s.vel = s.vel.map(|v| v * f64::from(0.99f32));
-            s.vel[1] -= 0.06;
+            if !s.kept.no_gravity {
+                s.vel[1] -= 0.06;
+            }
             s.pos = next;
             if s.tick % 10 == 0 {
                 let p = PositionSync {
@@ -277,9 +288,9 @@ impl Server {
         if !self.mobs.mounts.spits.iter().any(|s| s.removed) {
             return;
         }
-        let gone: Vec<i32> = self.mobs.mounts.spits.iter().filter(|s| s.removed).map(|s| s.id).collect();
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        self.mobs.mounts.spits.retain(|s| !s.removed);
+        let gone: Vec<Spit> = self.mobs.mounts.spits.extract_if(.., |s| s.removed).collect();
+        gone.iter().for_each(|s| self.entity_scores_removed(s.uuid()));
+        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|s| s.id).collect())));
     }
 
     /// Spit on an entity: 1 damage (`spit`), the spit continues on its way. A player takes it in

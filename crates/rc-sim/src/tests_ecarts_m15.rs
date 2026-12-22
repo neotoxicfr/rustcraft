@@ -19,6 +19,14 @@ fn cmd(p: &mut Probe, c: &str) {
     assert!(ok, "command refused: {c}");
 }
 
+/// Result of a command that must succeed.
+fn result(p: &mut Probe, c: &str) -> i32 {
+    let src = p.s.server_source();
+    let (ok, n) = p.s.perform(src, c);
+    assert!(ok, "command refused: {c}");
+    n
+}
+
 fn game_ticks(p: &mut Probe, n: i32) {
     for _ in 0..n {
         p.s.game_tick();
@@ -80,8 +88,8 @@ fn vex_is_hit_by_a_wind_charge_and_hurt_by_a_cactus() {
     finish(p, dir);
 }
 
-/// The lid of an opening shulker carries a stuck arrow and a weightless snowball like any other
-/// entity, but not a shulker's bullet. Before: projectiles never moved.
+/// The lid of an opening shulker carries a stuck arrow like any other entity. Before: projectiles
+/// never moved.
 #[test]
 fn shulker_push_moves_a_stuck_arrow() {
     let (mut p, dir) = open("m15-arrow");
@@ -330,8 +338,7 @@ fn evoker_fangs_summon_and_save() {
             hurt.get_or_insert(tick);
         }
         if tick == 30 {
-            let saved = p.s.mobs.ill.fangs[0].read_from.as_deref().and_then(|e| e.get("Tags")).cloned();
-            assert_eq!(saved, Some(Nbt::List(vec![Nbt::String("kept".into())])));
+            assert_eq!(result(&mut p, "execute if entity @e[type=evoker_fangs,tag=kept]"), 1, "tag not saved");
         }
     }
     assert_eq!((bite, hurt), (Some(41), Some(48)));
@@ -495,4 +502,30 @@ fn a_young_villager_plays_before_its_core_behaviors() {
     assert_eq!(young[..2], [Act::Play, Act::Core]);
     assert_eq!(adult[0], Act::Core);
     assert!(young[1..].iter().all(|a| *a != Act::Play));
+}
+
+/// Summoned fangs live on their own and the commands still reach them: named by `/summon`, found,
+/// tagged, read, changed, moved and killed. Before: nothing found them once they were live.
+#[test]
+fn commands_reach_summoned_fangs() {
+    use crate::commands::ents::E;
+    let (mut p, dir) = open("m15-fangs-commands");
+    cmd(&mut p, "summon minecraft:evoker_fangs 4.5 -60 0.5 {Warmup:40}");
+    let id = p.s.mobs.ill.fangs[0].id;
+    let name = format!("{:?}", p.s.ent_display(E::Other(id)));
+    assert!(name.contains("entity.minecraft.evoker_fangs"), "no name: {name}");
+    let fangs = "@e[type=minecraft:evoker_fangs,limit=1]";
+    assert_eq!(result(&mut p, &format!("execute if entity {fangs}")), 1);
+    assert_eq!(result(&mut p, &format!("data get entity {fangs} Warmup")), 40);
+    let owner = "[I;1,2,3,4]";
+    cmd(&mut p, &format!("data merge entity {fangs} {{Warmup:7,Owner:{owner}}}"));
+    cmd(&mut p, &format!("tp {fangs} 6.5 -60 0.5"));
+    cmd(&mut p, &format!("tag {fangs} add mine"));
+    let f = &p.s.mobs.ill.fangs[0];
+    assert_eq!((f.warmup, f.pos, f.owner), (7, [6.5, -60.0, 0.5], Some(0x1_0000_0002_0000_0003_0000_0004)));
+    cmd(&mut p, "execute summon minecraft:evoker_fangs run tag @s add second");
+    assert_eq!(result(&mut p, "execute if entity @e[type=minecraft:evoker_fangs,tag=second]"), 1);
+    assert_eq!(result(&mut p, "kill @e[type=minecraft:evoker_fangs]"), 2);
+    assert!(p.s.mobs.ill.fangs.is_empty(), "fangs not killed");
+    finish(p, dir);
 }

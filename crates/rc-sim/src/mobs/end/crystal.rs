@@ -90,8 +90,13 @@ impl Crystal {
         e
     }
 
-    /// Everything `save` reads besides the compound kept from the load (which never changes
-    /// after it). Floats are kept by their bits so that -0.0 against 0.0 or a NaN payload count
+    /// The fields a crystal shares with every entity (tags, name…), kept in its compound.
+    fn kept(&self) -> crate::common_fields::Kept {
+        crate::common_fields::Kept::read(&self.nbt)
+    }
+
+    /// Everything `save` reads besides the compound kept from the load (a command that changes
+    /// it has every compound rebuilt). Floats are kept by their bits so that -0.0 against 0.0 or a NaN payload count
     /// as a change, exactly like the saved doubles.
     pub(crate) fn saved_fields(&self) -> SavedFields {
         SavedFields {
@@ -241,6 +246,76 @@ impl Server {
         id
     }
 
+    /// A command changed the kept compound of a crystal: the compounds commands read are rebuilt.
+    fn crystal_compounds_changed(&mut self) {
+        self.mobs.end.snapshot_fields.clear();
+        self.mobs.end.snapshots.clear();
+        self.end_snapshot();
+    }
+
+    /// Field `key` of crystal `id` replaced (its tags); false when there is no such crystal.
+    pub(crate) fn end_crystal_set(&mut self, id: i32, key: &str, value: Nbt) -> bool {
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        nbtio::set(&mut c.nbt, key, value);
+        self.crystal_compounds_changed();
+        true
+    }
+
+    /// Crystal `id` moved (and turned). It has no position updates: its clients learn it from the
+    /// command that teleports it (`command`: its relative axes), at once.
+    pub(crate) fn end_crystal_moved(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        rot: Option<[f32; 2]>,
+        command: Option<[bool; 3]>,
+    ) -> bool {
+        let Some(c) = self.mobs.end.crystals.iter_mut().find(|c| c.id == id && !c.removed) else { return false };
+        c.pos = pos;
+        c.yaw = rot.map_or(c.yaw, |r| r[0]);
+        let (rot, seen) = ([c.yaw, rot.map_or(0.0, |r| r[1])], c.seen);
+        let told = command.map(|rel| crate::commands::loose_ents::kept_axes(c.vel, rel));
+        if let Some(vel) = told {
+            c.vel = [vel[0], 0.0, vel[2]];
+        }
+        self.crystal_compounds_changed();
+        if seen && let Some(vel) = told {
+            self.announce_still_move(id, pos, vel, rot, false);
+        }
+        true
+    }
+
+    /// `/data` on crystal `id`: read back from `n`, its UUID kept, and what changed sent.
+    pub(crate) fn end_crystal_modified(&mut self, id: i32, n: &Nbt) -> bool {
+        let Some(i) = self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed) else { return false };
+        self.load_portal_cooldown(id, n);
+        let was = &self.mobs.end.crystals[i];
+        let read = Crystal::load(id, n);
+        let c = Crystal { uuid: was.uuid, time: was.time, seen: was.seen, rank: was.rank, vel_dirty: true, ..read };
+        let (now, before) = (c.kept(), was.kept());
+        let mut values = now.data_changes(&before);
+        if now.shared_flags(0) != before.shared_flags(0) {
+            values.insert(0, (0, Meta::Byte(now.shared_flags(0))));
+        }
+        if c.beam != was.beam {
+            values.push((8, Meta::BlockPos(c.beam)));
+        }
+        if c.show_bottom != was.show_bottom {
+            values.push((9, Meta::Bool(c.show_bottom)));
+        }
+        let (moved, seen) = (c.pos != was.pos || c.yaw != was.yaw, c.seen);
+        let (pos, rot) = (c.pos, [c.yaw, 0.0]);
+        self.mobs.end.crystals[i] = c;
+        if seen && moved {
+            self.announce_still_move(id, pos, [0.0; 3], rot, false);
+        }
+        if seen && !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id, values }));
+        }
+        self.crystal_compounds_changed();
+        true
+    }
+
     /// Damage to a crystal; true if it lands.
     pub(crate) fn crystal_hurt(&mut self, id: i32, ty: &str, by: Option<Ent>, creative: bool) -> bool {
         let Some(i) = self.mobs.end.crystals.iter().position(|c| c.id == id && !c.removed) else { return false };
@@ -259,8 +334,9 @@ impl Server {
         {
             return false;
         }
-        let pos = c.pos;
+        let (pos, uuid) = (c.pos, c.uuid);
         self.mobs.end.crystals[i].removed = true;
+        self.entity_scores_removed(uuid);
         if !self.dmg_tag(ty, "minecraft:is_explosion") {
             let ety = if by.is_some() { "minecraft:player_explosion" } else { "minecraft:explosion" };
             self.game_event_src("minecraft:explode", pos, Some(crate::mobs::recent::vibration::Src::Other), None);
@@ -357,7 +433,8 @@ impl Server {
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        let mut values = Vec::new();
+        let kept = c.kept();
+        let mut values = kept.announced_data(kept.shared_flags(0));
         if c.beam.is_some() {
             values.push((8, Meta::BlockPos(c.beam)));
         }

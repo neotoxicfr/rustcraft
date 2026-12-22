@@ -188,7 +188,7 @@ impl Server {
         }
         let live = target.is_some_and(|t| self.ent_alive(t) && !(t == Ent::Player && self.game_mode == 3));
         if !live {
-            if !p.no_gravity {
+            if !p.kept.no_gravity {
                 p.vel[1] -= PKind::ShulkerBullet.gravity();
             }
         } else {
@@ -256,7 +256,7 @@ impl Server {
         }
         // A part of the dragon is not living (no effect).
         if ok && self.target_kind(t) != Some(super::super::species::Kind::EnderDragon) {
-            self.give_ent_effect(t, Inst::new("minecraft:levitation", 200, 0), 1.0);
+            self.give_ent_effect(t, Inst::new("minecraft:levitation", 200, 0), 1.0, Some(self.effect_source(p)));
         }
     }
 

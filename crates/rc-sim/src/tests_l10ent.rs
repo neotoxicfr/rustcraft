@@ -164,8 +164,8 @@ fn ground_items_and_orbs_keep_the_common_entity_fields() {
     };
     check(&p, "summoned", (2.5, 123, 40));
     let (item, orb) = (p.s.life.drops[0].id, p.s.life.orbs[0].id);
-    assert!(!p.s.item_hurt(item, "minecraft:on_fire", 1.0, false), "fire hurt an invulnerable item");
-    assert!(!p.s.orb_hurt(orb, "minecraft:on_fire", 1.0), "fire hurt an invulnerable orb");
+    assert!(!p.s.item_hurt(item, "minecraft:on_fire", 1.0, None), "fire hurt an invulnerable item");
+    assert!(!p.s.orb_hurt(orb, "minecraft:on_fire", 1.0, None), "fire hurt an invulnerable orb");
     assert_eq!((p.s.life.drops[0].health, p.s.life.orbs[0].health), (4, 5));
     p.s.save(true);
     let data = p.s.data.clone();
@@ -173,8 +173,8 @@ fn ground_items_and_orbs_keep_the_common_entity_fields() {
     let mut p = crate::tests_g3f13::reopen(&dir, data);
     check(&p, "read back", (2.5, 123, 40));
     let (item, orb) = (p.s.life.drops[0].id, p.s.life.orbs[0].id);
-    assert!(p.s.item_hurt(item, "minecraft:out_of_world", 1.0, false), "the void spared an invulnerable item");
-    assert!(p.s.orb_hurt(orb, "minecraft:out_of_world", 1.0), "the void spared an invulnerable orb");
+    assert!(p.s.item_hurt(item, "minecraft:out_of_world", 1.0, None), "the void spared an invulnerable item");
+    assert!(p.s.orb_hurt(orb, "minecraft:out_of_world", 1.0, None), "the void spared an invulnerable orb");
     assert_eq!((p.s.life.drops[0].health, p.s.life.orbs[0].health), (3, 4));
     finish(p, dir);
 }

@@ -513,7 +513,7 @@ fn clear_and_give_like_the_game() {
     assert_eq!(s.slots[9].as_ref().map(|x| x.count), Some(64));
     let d = s.life.drops.iter().skip(before).find(|d| d.stack.id == "minecraft:diamond").expect("surplus");
     assert_eq!((d.pickup_delay, d.stack.count), (0, 1));
-    assert_eq!(d.thrower, None);
+    assert_eq!(d.kept.thrown_by, None);
 }
 
 /// Small differences in the "commands" batch: `gamerule` compared by value with the short name,

@@ -297,8 +297,9 @@ pub struct Proj {
     pub horizontal_collision: bool,
     /// Piston pushes of the current game tick (cap of 0.51 per axis).
     pub piston_deltas: rc_physics::piston::PistonDeltas,
-    pub no_gravity: bool,
-    pub silent: bool,
+    /// Air, invulnerability, name, tags, silence, no gravity… (`common_fields.rs`).
+    pub common: crate::drops::Common,
+    pub(crate) kept: crate::common_fields::Kept,
     /// Immediate send at the next tracking.
     pub needs_sync: bool,
     /// Marked hurt (explosion): velocity sent as is after the next tracking.
@@ -349,12 +350,16 @@ pub struct Proj {
     /// Entity data (index, value, modified).
     meta: Vec<(u8, Meta, bool)>,
     pub track: PTrack,
+    /// Set in its slot while its tick works on a copy.
+    pub(crate) own_tick: crate::common_fields::OwnTick,
 }
 
 /// State of the open world's projectiles (exchanged with the dimension, like mobs).
 #[derive(Debug, Default)]
 pub struct Projs {
     pub list: Vec<Proj>,
+    /// Slot of the projectile whose own tick is running, or ran last.
+    own_tick_slot: usize,
     pub clouds: Vec<cloud::Cloud>,
     /// Fishing bobbers of this world's players, at most one per player (not saved). A slot is
     /// empty while its bobber ticks and once it is gone, until the end of the entity walk.
@@ -553,8 +558,8 @@ impl Proj {
             on_ground: false,
             horizontal_collision: false,
             piston_deltas: Default::default(),
-            no_gravity: false,
-            silent: false,
+            common: Default::default(),
+            kept: Default::default(),
             needs_sync: false,
             sync_velocity: false,
             in_ground: false,
@@ -594,6 +599,7 @@ impl Proj {
             ticket_timer: 0,
             meta: Vec::new(),
             track: PTrack::default(),
+            own_tick: Default::default(),
         };
         p.define_meta();
         p
@@ -702,9 +708,19 @@ impl Proj {
         self.set_meta(10, Meta::Bool(self.in_ground));
     }
 
-    /// Shared "on fire" flag (0, bit 0).
+    /// Shared flags (0): on fire, glowing.
     pub fn sync_fire_flag(&mut self) {
-        self.set_meta(0, Meta::Byte(i8::from(self.fire > 0)));
+        self.set_meta(0, Meta::Byte(self.kept.shared_flags(self.fire)));
+    }
+
+    /// The kept fields read from a compound: their entity data, a value back to its default
+    /// included.
+    fn set_kept(&mut self, kept: crate::common_fields::Kept) {
+        for (i, v) in kept.data_changes(&self.kept) {
+            self.set_meta(i, v);
+        }
+        self.kept = kept;
+        self.sync_fire_flag();
     }
 
     /// Moves the fields that hold heap data out, leaving empty ones (no allocation either way).
@@ -731,7 +747,8 @@ impl Proj {
 }
 
 /// The fields of a projectile that hold heap data: stacks, entity data, pierced lists, bullet
-/// state. Without them, a copy of the projectile allocates nothing.
+/// state. Without them, a copy of the projectile allocates nothing (its kept common fields, which
+/// the slot goes on showing to commands, hold heap data only when one is set).
 struct HeavyFields {
     item: Stack,
     weapon: Option<Stack>,
@@ -758,7 +775,13 @@ impl Server {
 
     /// Resolved owner (player or living mob).
     pub(crate) fn proj_owner(&self, p: &Proj) -> Option<Ent> {
-        let u = p.owner?;
+        self.living_owner(p.owner)
+    }
+
+    /// The installed player or the mob of this world whose UUID an entity keeps as its owner
+    /// (projectile, primed TNT, thrown item); one that has left the world no longer answers.
+    pub(crate) fn living_owner(&self, owner: Option<u128>) -> Option<Ent> {
+        let u = owner?;
         if u == self.uuid {
             return Some(Ent::Player);
         }
@@ -838,6 +861,9 @@ impl Server {
         for (i, v, _) in &p.meta {
             let default = match (p.kind, *i) {
                 (_, 0) => Meta::Byte(0),
+                (_, 2) => Meta::Text(None),
+                (_, 3..=5) => Meta::Bool(false),
+                (_, 7) => Meta::Int(0),
                 (k, 8) if k.arrow_like() => Meta::Byte(0),
                 (k, 9) if k.arrow_like() => Meta::Byte(0),
                 (k, 10) if k.arrow_like() => Meta::Bool(false),
@@ -1142,6 +1168,7 @@ impl Server {
         };
         // Destroyed by another during its own tick (explosion it caused).
         p.removed |= slot.removed;
+        self.proj_take_commanded(&mut p);
         // L9-TICK: a pearl still alive after its tick renews its ticket.
         if p.kind == PKind::EnderPearl && !p.removed {
             self.pearl_ticket_tick(&mut p, before);
@@ -1155,6 +1182,7 @@ impl Server {
         let mut p = self.take_for_tick(i, ProjectilePaths::current());
         let id = p.id;
         act(self, &mut p);
+        self.proj_take_commanded(&mut p);
         match self.proj.list.get(i).filter(|s| s.id == id) {
             Some(slot) => {
                 p.removed |= slot.removed;
@@ -1166,17 +1194,70 @@ impl Server {
 
     /// The projectile of slot `i`, out of its slot for its tick. With its heavy fields taken, the
     /// slot keeps a light copy (no stack, no data) that the others read during the tick
-    /// (identifier, position, kind, removed flag), as they read the full copy before.
+    /// (identifier, position, kind, removed flag, tags and name), as they read the full copy
+    /// before.
     fn take_for_tick(&mut self, i: usize, paths: ProjectilePaths) -> Proj {
+        use crate::common_fields::OwnTick;
+        self.proj.own_tick_slot = i;
         let slot = &mut self.proj.list[i];
         if !paths.take_heavy_fields {
-            return slot.clone();
+            let p = slot.clone();
+            slot.own_tick = OwnTick::DURING;
+            return p;
         }
         let heavy = slot.take_heavy_fields();
         // The slot holds no heap data any more: this copy allocates nothing.
         let mut p = slot.clone();
+        slot.own_tick = OwnTick::DURING;
         p.put_heavy_fields(heavy);
         p
+    }
+
+    /// Slot of `p` while its own tick works on the copy `p`.
+    fn proj_own_slot(&mut self, p: &Proj) -> Option<&mut Proj> {
+        let i = self.proj.own_tick_slot;
+        self.proj.list.get_mut(i).filter(|s| s.id == p.id && s.own_tick.is_on())
+    }
+
+    /// Part `f` of the tick of `p` that may earn an advancement, whose reward function runs at once:
+    /// its commands find `p` as it is now (position, stack), and what they change of it stays.
+    pub(crate) fn proj_shown_to_commands<T>(&mut self, p: &mut Proj, f: impl FnOnce(&mut Server, &mut Proj) -> T) -> T {
+        // Without a function, nothing runs a command there.
+        if self.cmd.functions.is_empty() {
+            return f(self, p);
+        }
+        self.proj_take_commanded(p);
+        if let Some(slot) = self.proj_own_slot(p) {
+            let own_tick = std::mem::take(&mut slot.own_tick);
+            let removed = slot.removed || p.removed;
+            *slot = Proj { own_tick, removed, ..p.clone() };
+        }
+        let r = f(self, p);
+        self.proj_take_commanded(p);
+        r
+    }
+
+    /// What commands changed of `p` in its slot since its tick began goes on with `p`.
+    fn proj_take_commanded(&mut self, p: &mut Proj) {
+        if let Some(c) = self.proj_own_slot(p).and_then(|s| s.own_tick.take()) {
+            self.proj_commanded(p, c);
+        }
+    }
+
+    fn proj_commanded(&mut self, p: &mut Proj, mut c: crate::common_fields::Commanded) {
+        if let Some(kept) = c.kept.take() {
+            p.set_kept(kept);
+        }
+        if let Some(at) = c.place {
+            (p.pos, p.old_pos, p.vel, p.on_ground) = (at.pos, at.pos, at.vel, at.on_ground);
+            [p.yaw, p.pitch] = at.rot;
+        }
+        if !c.data.is_empty() {
+            let n = c.over(self.proj_to_nbt(p));
+            if let Some(read) = self.proj_reread(p, &n) {
+                *p = read;
+            }
+        }
     }
 
     /// After a dimension change during its tick, the slot of `p` (parked with its world, or still
@@ -1184,6 +1265,11 @@ impl Server {
     /// stay the slot's: its tracking, which the dimension change cleared (otherwise the arrow
     /// would never be paired again), and a removal made by another during the tick.
     fn write_back_after_list_change(&mut self, mut p: Proj) {
+        let parked = self.dims.parked.iter_mut().flat_map(|w| w.proj.list.iter_mut());
+        let changes = self.proj.list.iter_mut().chain(parked).find(|s| s.id == p.id).and_then(|s| s.own_tick.take());
+        if let Some(c) = changes {
+            self.proj_commanded(&mut p, c);
+        }
         let parked = self.dims.parked.iter_mut().flat_map(|w| w.proj.list.iter_mut());
         if let Some(slot) = self.proj.list.iter_mut().chain(parked).find(|s| s.id == p.id) {
             std::mem::swap(&mut p.track, &mut slot.track);

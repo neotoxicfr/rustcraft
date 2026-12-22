@@ -11,6 +11,8 @@ use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, cos, dist2, sin};
 use super::super::species::Kind;
 use super::Spell;
+use crate::commands::loose_ents::Loose;
+use crate::common_fields::Kept;
 use crate::nbtio;
 use crate::server::Server;
 
@@ -33,8 +35,7 @@ pub struct Fangs {
     pub rank: u64,
     /// Announced to the client (L9-TICK: false again once the player has left their world).
     pub seen: bool,
-    /// Compound they were read from (its other tags are written back).
-    pub read_from: Option<Box<Nbt>>,
+    pub(crate) kept: Kept,
 }
 
 impl Fangs {
@@ -51,32 +52,18 @@ impl Fangs {
             removed: false,
             rank: crate::walk::next_rank(),
             seen: false,
-            read_from: None,
+            kept: Kept::default(),
         }
     }
 
     /// The life left after the bite is not saved: read back, they live it whole again.
     fn load(id: i32, e: &Nbt) -> Fangs {
-        let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let [yaw, _] = nbtio::f32s::<2>(e.get("Rotation")).unwrap_or_default();
+        let [yaw, _] = nbtio::entity_rot(e);
         let warmup = nbtio::int(e, "Warmup").unwrap_or(0) as i32;
         let uuid = nbtio::uuid(e.get("UUID")).unwrap_or(0);
-        let mut f = Fangs::new(id, uuid, pos, yaw, warmup, nbtio::uuid(e.get("Owner")));
-        f.read_from = Some(Box::new(e.clone()));
+        let mut f = Fangs::new(id, uuid, nbtio::entity_pos(e), yaw, warmup, nbtio::uuid(e.get("Owner")));
+        f.kept = Kept::read(e);
         f
-    }
-
-    fn save(&self) -> Nbt {
-        let mut e = self.read_from.as_deref().cloned().unwrap_or(Nbt::Compound(Vec::new()));
-        nbtio::set(&mut e, "id", Nbt::String(FANGS.into()));
-        nbtio::set(&mut e, "Pos", Nbt::List(self.pos.iter().map(|&v| Nbt::Double(v)).collect()));
-        nbtio::set(&mut e, "Rotation", Nbt::List(vec![Nbt::Float(self.yaw), Nbt::Float(0.0)]));
-        nbtio::set(&mut e, "UUID", nbtio::uuid_nbt(self.uuid));
-        nbtio::set(&mut e, "Warmup", Nbt::Int(self.warmup));
-        if let Some(owner) = self.owner {
-            nbtio::set(&mut e, "Owner", nbtio::uuid_nbt(owner));
-        }
-        e
     }
 }
 
@@ -255,6 +242,7 @@ impl Server {
     /// `/summon` of fangs whose compound `e` is complete (position, type); their identifier.
     pub(crate) fn fangs_summon(&mut self, e: &Nbt) -> i32 {
         self.next_entity += 1;
+        self.load_portal_cooldown(self.next_entity, e);
         let mut f = Fangs::load(self.next_entity, e);
         if e.get("UUID").is_none() {
             f.uuid = self.end_uuid();
@@ -274,7 +262,10 @@ impl Server {
             if !read.is_empty() {
                 self.life.drop_chunks.insert(*c); // rewritten: they are gone in the meantime
             }
-            self.mobs.ill.fangs.extend(read.iter().map(|(id, e)| Fangs::load(*id, e)));
+            for (id, e) in &read {
+                self.load_portal_cooldown(*id, e);
+                self.mobs.ill.fangs.push(Fangs::load(*id, e));
+            }
         }
     }
 
@@ -282,7 +273,7 @@ impl Server {
     pub(crate) fn fangs_into_chunks(&self, by_chunk: &mut std::collections::BTreeMap<(i32, i32), Vec<Nbt>>) {
         for f in self.mobs.ill.fangs.iter().filter(|f| !f.removed) {
             let b = block_of(f.pos);
-            by_chunk.entry((b[0] >> 4, b[2] >> 4)).or_default().push(f.save());
+            by_chunk.entry((b[0] >> 4, b[2] >> 4)).or_default().push(self.loose_nbt(Loose::Fang(f)));
         }
     }
 
@@ -302,9 +293,12 @@ impl Server {
             data: 0,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
+        let values = f.kept.announced_data(f.kept.shared_flags(0));
+        if !values.is_empty() {
+            let _ = self.send(Event::Entity(EntityEvent::Data { id: f.id, values }));
+        }
         f.seen = true;
     }
-
 
     /// Fangs of slot `i`, at their rank in the entity walk: delay, hit at −8, event 4,
     /// disappearance. The list is taken out during their tick (newcomers appended after).
@@ -354,9 +348,9 @@ impl Server {
         if !self.mobs.ill.fangs.iter().any(|f| f.removed) {
             return;
         }
-        let gone: Vec<i32> = self.mobs.ill.fangs.iter().filter(|f| f.removed).map(|f| f.id).collect();
-        let _ = self.send(Event::Entity(EntityEvent::Remove(gone)));
-        self.mobs.ill.fangs.retain(|f| !f.removed);
+        let gone: Vec<Fangs> = self.mobs.ill.fangs.extract_if(.., |f| f.removed).collect();
+        gone.iter().for_each(|f| self.entity_scores_removed(f.uuid));
+        let _ = self.send(Event::Entity(EntityEvent::Remove(gone.iter().map(|f| f.id).collect())));
     }
 
     /// 6 magic (indirect if the caster lives), the caster's allies and invulnerable mobs spared;
