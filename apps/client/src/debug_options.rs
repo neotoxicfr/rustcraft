@@ -24,6 +24,13 @@ pub struct OptionsScreen {
     pub panel: Panel,
     /// UI size, version of the active list and scale setting at the last mount.
     built: Option<(i32, i32, u64, i32, String)>,
+    /// Scale and language table the slider's text was written for.
+    label: Option<(i32, u64)>,
+}
+
+/// Handle position of the scale slider for the setting `v` (-1 unchanged, 0 auto, 1..=max).
+fn scale_pos(v: i32, max: i32) -> f64 {
+    f64::from(v.clamp(-1, max) + 1) / f64::from(max + 1)
 }
 
 /// Single-color text.
@@ -163,10 +170,9 @@ impl OptionsScreen {
         perf.active = d.profile != Some(Profile::Performance);
         let max = crate::gui::auto_scale((gui.width * gui.scale as f32) as u32, (gui.height * gui.scale as f32) as u32)
             as i32;
-        let pos = f64::from(scale.clamp(-1, max) + 1) / f64::from(max + 1);
         let sl = Widget::new(
             SCALE,
-            Kind::Slider { value: pos, steps: (max + 1) as u32, adjusting: false },
+            Kind::Slider { value: scale_pos(scale, max), steps: (max + 1) as u32, adjusting: false },
             fx + 248,
             fy,
             110,
@@ -181,6 +187,28 @@ impl OptionsScreen {
         self.panel.keyboard = keyboard;
         self.panel.focus = focus.or(Some(0));
         self.built = Some((w, h, d.version, 0, search));
+        self.label = Some((scale, lang.generation));
+    }
+
+    /// Keyboard step of the discrete scale slider: the screen computes the next value and moves
+    /// the handle onto it (the panel leaves a stepped slider's value alone).
+    fn step_scale(&mut self, current: i32, dir: i32, max: i32) -> i32 {
+        let v = (current + dir).clamp(-1, max);
+        if let Some(w) = self.panel.get_mut(SCALE)
+            && let Kind::Slider { value, .. } = &mut w.kind
+        {
+            *value = scale_pos(v, max);
+        }
+        v
+    }
+
+    /// The search field still holds the text the list was mounted for (compared without copying it).
+    fn same_search(&self, mounted: &str) -> bool {
+        let field = self.panel.widgets.iter().find_map(|w| match &w.kind {
+            Kind::Field(f) if w.id == FIELD => Some(f),
+            _ => None,
+        });
+        field.map_or(mounted.is_empty(), |f| f.text.iter().copied().eq(mounted.chars()))
     }
 }
 
@@ -193,17 +221,18 @@ impl DebugScreen {
     /// the scale or the search changed.
     pub fn draw_options(&mut self, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32, f32)>, scale: i32, time: f64) {
         let Some(mut s) = self.options_screen.take() else { return };
-        let search = s.panel.widgets.iter().find_map(|w| match &w.kind {
-            Kind::Field(f) if w.id == FIELD => Some(f.value()),
-            _ => None,
-        });
         // Scale excluded from the key: the slider updates in place (continuous drag).
-        let key = (gui.width as i32, gui.height as i32, self.version, 0, search.unwrap_or_default());
-        if s.built.as_ref() != Some(&key) {
+        let size = (gui.width as i32, gui.height as i32, self.version);
+        let mounted = s.built.as_ref().is_some_and(|b| (b.0, b.1, b.2) == size && s.same_search(&b.4));
+        if !mounted {
             s.build(gui, self, scale);
         }
-        if let Some(w) = s.panel.get_mut(SCALE) {
+        let label = (scale, gui.lang.generation);
+        if s.label != Some(label)
+            && let Some(w) = s.panel.get_mut(SCALE)
+        {
             w.msg = chars(&scale_label(&gui.lang, scale));
+            s.label = Some(label);
         }
         gui.next_layer();
         widgets::menu_background(gui, self.menu_blur, true);
@@ -223,11 +252,12 @@ impl crate::App {
         if self.menus.is_open() {
             self.menus.close_all();
         }
-        if self.screens.open {
+        // The creative inventory is not one of `screens`: closed (container_close) like the others.
+        if self.screens.open || self.creative_ui.open {
             self.close_screen();
         }
         self.debug.switcher = None;
-        let mut s = OptionsScreen { panel: Panel::default(), built: None };
+        let mut s = OptionsScreen { panel: Panel::default(), built: None, label: None };
         s.panel.keyboard = true;
         self.debug.options_screen = Some(s);
         self.keys.clear();
@@ -248,7 +278,8 @@ impl crate::App {
             return true;
         }
         let mut ev = Vec::new();
-        if let (Some(s), PhysicalKey::Code(k)) = (&mut self.debug.options_screen, event.physical_key) {
+        // Layout letter with Ctrl (Ctrl+A selects all on AZERTY too), like every input field.
+        if let (Some(s), Some(k)) = (&mut self.debug.options_screen, widgets::edit_key(event, self.mods)) {
             s.panel.key(k, self.mods, &mut ev);
             if let Some(t) = crate::widgets::typed_text(event, self.mods) {
                 s.panel.typed(t, &mut ev);
@@ -340,7 +371,11 @@ impl crate::App {
                     self.options.set("debugGuiScale", crate::options::Val::I(v));
                 }
                 Event::Step(SCALE, dir) => {
-                    let v = (self.options.i("debugGuiScale") + dir).clamp(-1, max);
+                    let current = self.options.i("debugGuiScale");
+                    let v = match &mut self.debug.options_screen {
+                        Some(s) => s.step_scale(current, dir, max),
+                        None => (current + dir).clamp(-1, max),
+                    };
                     self.options.set("debugGuiScale", crate::options::Val::I(v));
                     save = true;
                 }
@@ -351,5 +386,51 @@ impl crate::App {
         if save {
             self.save_options();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A keyboard step of the scale slider moves its handle onto the new value: the panel only
+    /// reports the step of a discrete slider, and the handle used to stay where it was.
+    #[test]
+    fn scale_step_moves_the_handle() {
+        let kind = Kind::Slider { value: scale_pos(0, 3), steps: 5, adjusting: true };
+        let mut s = OptionsScreen {
+            panel: Panel::new(vec![Widget::new(SCALE, kind, 0, 0, 110, 20, Vec::new())]),
+            built: None,
+            label: None,
+        };
+        s.panel.focus = Some(0);
+        let mut ev = Vec::new();
+        s.panel.key(KeyCode::ArrowRight, winit::keyboard::ModifiersState::empty(), &mut ev);
+        assert!(matches!(ev[..], [Event::Step(SCALE, 1)]));
+        let handle = |s: &OptionsScreen| match s.panel.get(SCALE).map(|w| &w.kind) {
+            Some(Kind::Slider { value, .. }) => *value,
+            _ => f64::NAN,
+        };
+        assert_eq!(s.step_scale(0, 1, 3), 1);
+        assert_eq!(handle(&s), scale_pos(1, 3));
+        assert_eq!(s.step_scale(3, 1, 3), 3);
+        assert_eq!(handle(&s), 1.0);
+        assert_eq!(s.step_scale(-1, -1, 3), -1);
+        assert_eq!(handle(&s), 0.0);
+    }
+
+    /// The mounted search is compared with the field's characters, an absent field reading as "".
+    #[test]
+    fn same_search_compares_the_field_text() {
+        let mut f = TextField::new(Vec::new());
+        f.text = "fps".chars().collect();
+        let field = Widget::new(FIELD, Kind::Field(Box::new(f)), 0, 0, 100, 20, Vec::new());
+        let s = OptionsScreen { panel: Panel::new(vec![field]), built: None, label: None };
+        assert!(s.same_search("fps"));
+        assert!(!s.same_search("fp"));
+        assert!(!s.same_search(""));
+        let s = OptionsScreen { panel: Panel::default(), built: None, label: None };
+        assert!(s.same_search(""));
+        assert!(!s.same_search("fps"));
     }
 }
