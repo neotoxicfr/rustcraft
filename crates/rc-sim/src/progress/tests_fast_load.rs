@@ -96,24 +96,37 @@ fn one_pass_reading_matches_the_key_search() {
     same_reading(&tree, &world, &odd, "unknown keys and a key written twice");
 }
 
-/// A key written with a space before its colon (not the game's own writing): the former search
-/// does not find it and places the advancement by its date, the one pass keeps the written order,
-/// as the game's ordered table does (difference faithful to the game).
+/// The file's advancements are taken up again by their earliest date (a criterion the pack no longer
+/// has counts), equal dates as written, those without a date last: the order the game writes them back
+/// in. The same on both readings, whether a key has a space before its colon or not (before: the
+/// written order in one pass, the dates of such keys only in the key search).
 #[test]
-fn one_pass_reading_keeps_the_written_order() {
+fn both_readings_take_the_advancements_by_date() {
     let Some(tree) = base_tree() else { return };
     let world = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-adv-order-{}", std::process::id())));
-    let (a, b) = (tree.get("minecraft:story/root").unwrap(), tree.get("minecraft:adventure/root").unwrap());
-    let (na, nb) = (&tree.list[a].criteria[0].name, &tree.list[b].criteria[0].name);
-    let text = format!(
-        "{{\n  \"minecraft:story/root\" : {{\"criteria\": {{\"{na}\": \"2025-10-09 08:53:20 +0000\"}}, \"done\": true}},\n  \
-         \"minecraft:adventure/root\": {{\"criteria\": {{\"{nb}\": \"2025-10-09 08:53:19 +0000\"}}, \"done\": true}},\n  \
-         \"DataVersion\": 4000\n}}"
-    );
-    std::fs::create_dir_all(file(&world).parent().unwrap()).unwrap();
-    std::fs::write(file(&world), text).unwrap();
-    assert_eq!(read(&tree, &world, ProgressPaths::NEW).order, [a, b], "written order");
-    assert_eq!(read(&tree, &world, ProgressPaths::OLD).order, [b, a], "former search (by date)");
+    let entry = |id: &str, colon: &str, criteria: &[(&str, u32)]| {
+        let dates: Vec<String> =
+            criteria.iter().map(|(name, s)| format!("\"{name}\": \"2025-10-09 08:53:{s} +0000\"")).collect();
+        format!("  \"{id}\"{colon}{{\"criteria\": {{{}}}, \"done\": false}},\n", dates.join(", "))
+    };
+    let index = |id: &str| tree.get(id).unwrap();
+    let name = |id: &str| tree.list[index(id)].criteria[0].name.as_str();
+    let [none, late, early, late_too, unknown] =
+        ["nether/root", "story/root", "adventure/root", "end/root", "husbandry/root"].map(|r| format!("minecraft:{r}"));
+    for colon in [": ", " : ", "\n:"] {
+        let text = [
+            entry(&none, colon, &[]),
+            entry(&late, colon, &[(name(&late), 20)]),
+            entry(&early, ": ", &[(name(&early), 19)]),
+            entry(&late_too, colon, &[(name(&late_too), 20)]),
+            entry(&unknown, ": ", &[(name(&unknown), 30), ("gone", 18)]),
+        ];
+        std::fs::create_dir_all(file(&world).parent().unwrap()).unwrap();
+        std::fs::write(file(&world), format!("{{\n{}  \"DataVersion\": 4000\n}}", text.concat())).unwrap();
+        let by_date = [&unknown, &early, &late, &late_too, &none].map(|id| index(id));
+        assert_eq!(read(&tree, &world, ProgressPaths::NEW).order, by_date, "one pass, colon {colon:?}");
+        assert_eq!(read(&tree, &world, ProgressPaths::OLD).order, by_date, "key search, colon {colon:?}");
+    }
 }
 
 /// The tree parsed on every core: same advancements, links, criteria, positions and indexes.

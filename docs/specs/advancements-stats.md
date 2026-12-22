@@ -429,7 +429,7 @@ Sound: `ui.toast.challenge_complete`. Key: `key.advancements` (L).
 - Conditions read outside a loot table (criteria, `execute if predicate`, selectors) have no named sequence: they draw on a source of their own, seeded from the clock, where the game draws on the level's, seeded from the clock too. Neither can be reproduced, so nothing tells them apart.
 - A predicate, a value provider, an item modifier or a slot source that reaches itself has no result: the reading stops there (`DataPack::enter`). The game refuses to load a data pack that holds one; the packs are not checked that way here yet.
 - Rewards on completion: experience, loot tables given to the player, unlocked recipes, executed function (level 2). Chat message `chat.type.advancement.<task|goal|challenge>` if `announce_to_chat` and the `show_advancement_messages` rule; toast only if `show_toast`.
-- Save `players/advancements/<uuid>.json`: object `{"<id>": {"criteria": {"<name>": "yyyy-MM-dd HH:mm:ss +zzzz"}, "done": bool}, …, "DataVersion": N}` sorted by id, without the advancements that have no obtained criterion.
+- Save `players/advancements/<uuid>.json`: object `{"<id>": {"criteria": {"<name>": "yyyy-MM-dd HH:mm:ss +zzzz"}, "done": bool}, …, "DataVersion": N}` in the order the advancements were started, without those that have no obtained criterion. A file read again starts them by their earliest date (equal dates as written).
 
 ## 8. Statistics on the integrated server (`rc-sim/src/stats.rs`)
 
