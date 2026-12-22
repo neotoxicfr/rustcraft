@@ -70,7 +70,9 @@ impl Server {
         if n <= 0 {
             return;
         }
-        let dmg = self.life.items.damage(&s) + n;
+        // 32-bit sum like the game: past the largest value it wraps, and the wear stored is then
+        // clamped to 0 (the piece is not broken, it comes out unworn), never negative or a panic.
+        let dmg = self.life.items.damage(&s).wrapping_add(n);
         let mut s = s;
         let max = self.life.items.max_damage(&s);
         if dmg >= max {
@@ -82,7 +84,7 @@ impl Server {
             let event = BREAK_EVENTS[k];
             let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Event { id: m.id, event }));
         } else {
-            crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg));
+            crate::items::set_component(&mut s, "minecraft:damage", rc_proto::nbt::Nbt::Int(dmg.max(0)));
             m.equipment[k] = Some(s);
         }
         self.send_mob_equipment(m, &[k]);
@@ -216,3 +218,38 @@ fn equip_sound(m: &Mob, k: usize, e: &super::mounts::feed::Equippable) -> String
 
 /// Break event of each slot (main hand, off hand, feet, legs, chest, head, body, saddle).
 pub(crate) const BREAK_EVENTS: [i8; 8] = [47, 48, 52, 51, 50, 49, 65, 68];
+
+#[cfg(test)]
+mod wear_tests {
+    use super::super::species::Kind;
+    use crate::player::Stack;
+    use crate::tests_g3f13::open;
+    use rc_proto::nbt::Nbt;
+
+    const BODY: usize = 6;
+
+    fn armor(max_damage: i32, damage: i32) -> Stack {
+        let components = Nbt::Compound(vec![
+            ("minecraft:max_damage".to_owned(), Nbt::Int(max_damage)),
+            ("minecraft:damage".to_owned(), Nbt::Int(damage)),
+        ]);
+        Stack { id: "minecraft:iron_horse_armor".into(), count: 1, components: Some(components) }
+    }
+
+    /// A custom body armor of the largest durability, one point from breaking: a hit of 2 points
+    /// of wear overflows the 32-bit sum, which wraps like the game's: the stored wear is clamped
+    /// to 0 and the piece stays on the horse, unworn. Before, the negative sum was stored (and a
+    /// build with overflow checks panicked); a hit of 1 still breaks it.
+    #[test]
+    fn wear_sum_wraps_like_the_game() {
+        let (mut p, _dir) = open("gear-wear-wrap");
+        let mut m = p.s.new_mob(Kind::Horse, [0.5, -60.0, 0.5], 0.0);
+        m.equipment[BODY] = Some(armor(i32::MAX, i32::MAX - 1));
+        p.s.mob_hurt_slot(&mut m, BODY, 2);
+        let worn = m.equipment[BODY].as_ref().expect("the armor did not break by wrapping");
+        assert_eq!(p.s.life.items.damage(worn), 0, "wear stored after the wrap");
+        m.equipment[BODY] = Some(armor(i32::MAX, i32::MAX - 1));
+        p.s.mob_hurt_slot(&mut m, BODY, 1);
+        assert!(m.equipment[BODY].is_none(), "the armor one point from breaking survived a hit of 1");
+    }
+}
