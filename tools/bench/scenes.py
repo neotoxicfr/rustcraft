@@ -1703,25 +1703,30 @@ def load_report(res, include_cold=False):
     return "\n".join(out)
 
 
-def parse_run_dir(d):
+def parse_run_dir(d, folders=()):
     """`scene-pass[-exe]` -> (scene, pass, exe or None), or None (warm-up, other folder).
-    Single-exe form tried first: `crowd-1000-1` is pass 1 of `crowd-1000`, not
-    pass 1000 of `crowd`."""
+    `crowd-1000-1` reads both ways: pass 1 of `crowd-1000`, or pass 1000 of `crowd` on exe 1. It is
+    the latter only if `folders` (those of the same bench) hold the pass before it, `crowd-999-1`:
+    `run` makes the folders of every pass in order."""
+    single = multi = None
     parts = d.rsplit("-", 1)
     if len(parts) == 2 and parts[0] in SCENES and parts[1].isdigit():
-        return parts[0], int(parts[1]), None
+        single = parts[0], int(parts[1]), None
     parts = d.rsplit("-", 2)
     if len(parts) == 3 and parts[0] in SCENES and parts[1].isdigit() and parts[2].isdigit():
-        return parts[0], int(parts[1]), int(parts[2])
-    return None
+        multi = parts[0], int(parts[1]), int(parts[2])
+    if single and multi:
+        return multi if f"{multi[0]}-{multi[1] - 1}-{multi[2]}" in folders else single
+    return single or multi
 
 
 def reanalyse(label):
     """Rereads the logs of a bench already run (`target/perf/<label>/<scene>-<pass>[-<exe>]`)
     with the current analysis (cold mark included)."""
     base = os.path.join(PERF, label)
-    runs = [r + (d,) for d in sorted(os.listdir(base))
-            if (r := parse_run_dir(d)) and os.path.exists(os.path.join(base, d, "client.log"))]
+    folders = set(os.listdir(base))
+    runs = [r + (d,) for d in sorted(folders)
+            if (r := parse_run_dir(d, folders)) and os.path.exists(os.path.join(base, d, "client.log"))]
     multi = any(e is not None for _, _, e, _ in runs)
     res = {}
     for n, _, e, d in sorted(runs, key=lambda t: (t[0], t[2] or 0, t[1])):
