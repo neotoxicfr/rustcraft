@@ -642,11 +642,9 @@ impl crate::App {
         }
         let o = self.item_shards(s);
         for _ in 0..5 {
-            let d = rot_xy([(self.ev_r() - 0.5) * 0.1, self.ev_r() * 0.1 + 0.1, 0.0], b.pitch, b.yaw);
-            let y = -self.ev_r() * 0.6 - 0.3;
-            let p = rot_xy([(self.ev_r() - 0.5) * 0.3, y, 0.6], b.pitch, b.yaw);
+            let (p, v) = crate::entity_fx::crumb(|| self.ev_r(), b.pitch, b.yaw);
             let p = [p[0] + b.pos[0], p[1] + b.pos[1] + b.eye, p[2] + b.pos[2]];
-            self.ev_spawn(PKind::Item, &o, p, [d[0], d[1] + 0.05, d[2]]);
+            self.ev_spawn(PKind::Item, &o, p, v);
         }
     }
 

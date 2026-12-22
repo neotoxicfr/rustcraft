@@ -351,6 +351,8 @@ pub struct Entity {
     pub on_ground: bool,
     pub meta: MetaMap,
     pub equipment: [Option<ItemStack>; 8],
+    /// Item being used, for its crumbs.
+    pub counted_use: Option<crate::entity_fx::CountedUse>,
     stepper: Stepper,
     linear: Option<([f64; 3], f32, f32, u32)>,
     head_target: Option<(f32, u32)>,
@@ -1598,6 +1600,7 @@ impl Entities {
                         on_ground: false,
                         meta: MetaMap::default(),
                         equipment: Default::default(),
+                        counted_use: None,
                         stepper: Stepper::default(),
                         linear: None,
                         head_target: None,

@@ -217,6 +217,7 @@ impl App {
         // Mob effect swirls and sprint dust: in a frozen world, players and their mounts still tick.
         self.tick_mob_effect_particles(runs);
         self.sprint_particles(runs);
+        self.tick_crumbs(runs);
         // Block entities also stopped when the world is frozen.
         profiler::pop_push("blockEntities");
         if runs {

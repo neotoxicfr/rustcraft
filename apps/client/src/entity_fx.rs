@@ -15,8 +15,11 @@ use crate::level_events::WorldRandom;
 use crate::particles::{ItemLook, Kind as PKind, Options as POptions};
 use crate::sky_mesh::{table_cos, table_sin};
 
+mod crumbs;
 mod effect_particles;
 
+pub use crumbs::CountedUse;
+pub(crate) use crumbs::{crumb, emits_crumbs};
 pub(crate) use effect_particles::{EFFECT_PARTICLE_LIST, effect_particle_list};
 
 /// Render options of a protocol particle (same conversion as `level_particles`).
