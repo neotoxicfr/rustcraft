@@ -387,10 +387,8 @@ impl Server {
             if m.kind == Kind::Pillager || m.kind == Kind::Piglin {
                 self.crossbow_use_tick(m);
             }
-            // Spear.
-            if matches!(m.kind, Kind::Piglin | Kind::ZombifiedPiglin) {
-                self.spear_use_tick(m);
-            }
+            // Spear: contacts of any mob using one (piglins, zombies and their variants).
+            self.spear_use_tick(m);
             m.use_ticks += 1;
         }
         // Equipment modifiers, then the hit list of a tamed animal (every 20 ticks).

@@ -389,11 +389,12 @@ pub fn save(m: &Mob, e: &mut Nbt) {
         Kind::ZombifiedPiglin => zombified::save(m, e),
         _ => {}
     }
-    // Base damage (hoglin: 0.5 baby / 6; baby zoglin: 0.5) registered with the attributes.
+    // Base damage (hoglin: 0.5 baby / 6; baby zoglin: 0.5) registered with the attributes. An
+    // entry already written by the attributes (same base, with its permanent modifiers) is kept.
     if matches!(m.kind, Kind::Hoglin | Kind::Zoglin)
         && let Some(Nbt::List(list)) = nbtio::get_mut(e, "attributes")
+        && !list.iter().any(|a| a.get("id").and_then(Nbt::as_str) == Some("minecraft:attack_damage"))
     {
-        list.retain(|a| a.get("id").and_then(Nbt::as_str) != Some("minecraft:attack_damage"));
         list.push(Nbt::Compound(vec![
             ("id".into(), Nbt::String("minecraft:attack_damage".into())),
             ("base".into(), Nbt::Double(m.attrs.attack.base)),
@@ -515,7 +516,12 @@ pub fn walk_target_value(s: &Server, m: &Mob, p: [i32; 3]) -> Option<f32> {
     if m.kind != Kind::Hoglin {
         return None;
     }
-    let near = m.bm.brain.as_ref().and_then(|b| b.mem.pig.nearest_repellent.get()).is_some_and(|r| {
+    // During the brain's tick the brain is out of the mob: the world's copy of the repellent is read.
+    let repellent = match m.bm.brain.as_ref() {
+        Some(b) => b.mem.pig.nearest_repellent.get(),
+        None => s.mobs.pig.ticking_repellent.and_then(|(id, r)| (id == m.id).then_some(r)),
+    };
+    let near = repellent.is_some_and(|r| {
         let d = [f64::from(r[0] - p[0]), f64::from(r[1] - p[1]), f64::from(r[2] - p[2])];
         d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 64.0
     });
@@ -645,6 +651,8 @@ pub fn custom_ai_step(s: &mut Server, m: &mut Mob) {
         }
     }
     let Some(mut b) = m.bm.brain.take() else { return };
+    // The hoglin's sensor refreshes this copy when it runs ([`walk_target_value`]).
+    s.mobs.pig.ticking_repellent = b.mem.pig.nearest_repellent.get().map(|r| (m.id, r));
     s.bz_brain_tick(m, &mut b);
     match m.kind {
         Kind::Piglin => s.piglin_update_activity(m, &mut b),
@@ -676,16 +684,23 @@ pub fn post_tick(_s: &mut Server, m: &mut Mob) {
     }
 }
 
-/// World state of the family: range of the targeting conditions shared by all the
-/// game's sensors (static: the last mob whose sensor ticked sets it).
+/// World state of the family.
 #[derive(Debug, Clone)]
 pub struct PigWorld {
+    /// Range of the targeting conditions shared by all the game's sensors (static: the last mob
+    /// whose sensor ticked sets it).
     pub sensor_range: f64,
+    /// The mob whose brain is ticking and the repellent that brain remembers: the brain is out
+    /// of the mob then, and the walk values of its position searches still need it. One for the
+    /// world, so that the other mobs do not carry it.
+    pub ticking_repellent: Option<(i32, [i32; 3])>,
+    /// Entities touched by the tip of the spear being used (buffer kept between uses).
+    pub spear_hits: Vec<Ent>,
 }
 
 impl Default for PigWorld {
     fn default() -> PigWorld {
-        PigWorld { sensor_range: 16.0 }
+        PigWorld { sensor_range: 16.0, ticking_repellent: None, spear_hits: Vec::new() }
     }
 }
 
@@ -843,11 +858,16 @@ impl Server {
                 if pacified && self.item_tag(item, "minecraft:hoglin_food") && m.age == 0 {
                     return Some(false);
                 }
-                let r = self.bz_animal_interact(m, slot, item);
-                if r == Some(true) {
+                // Then the common animal feeding (its food tag, love or growth): any interaction
+                // that uses the item makes the hoglin persistent.
+                let used = match self.bz_animal_interact(m, slot, item) {
+                    Some(r) => r,
+                    None => self.animal_food_interact(m, slot, item),
+                };
+                if used {
                     m.persistent = true;
                 }
-                r
+                Some(used)
             }
             _ => None,
         }

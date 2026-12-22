@@ -164,7 +164,7 @@ impl Server {
     }
 
     /// The stack's `attack_range` component: min, max, creative min and max reach, margin, mob factor.
-    fn attack_range(&self, s: &Stack) -> Option<[f32; 6]> {
+    pub(crate) fn attack_range(&self, s: &Stack) -> Option<[f32; 6]> {
         match Self::patched_component(s, "minecraft:attack_range") {
             Some(patch) => patch.map(|r| rc_data::attack_range_from_component(&r)),
             None => self.life.items.info(&s.id)?.attack_range,
