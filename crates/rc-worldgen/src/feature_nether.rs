@@ -631,3 +631,42 @@ pub fn block_pile(cx: &mut Ctx, pr: &Provider, rng: &mut DecoRng, o: [i32; 3]) -
     }
     true
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::decor_blocks::{Blocks, Dir};
+    use crate::decor_data::DecorData;
+    use crate::decor_pred::ParseCtx;
+    use crate::feature::{Feature, Registry};
+
+    /// A pillar only goes up or down, and says which: a horizontal one never meets the height
+    /// limit that ends its loop (it used to load, then loop forever). Game data absent: skipped.
+    #[test]
+    fn pillar_direction_must_be_vertical() {
+        let Some(jar) = rc_testdata::need(
+            rc_data::locate("26.3").ok().map(|i| i.client_jar).filter(|p| p.is_file()),
+            "jar client 26.3",
+        ) else {
+            return;
+        };
+        let Some(v) = rc_testdata::version_data() else { return };
+        let data = DecorData::from_jar(&jar).expect("decoration data");
+        let b = Blocks::new(&v, &data).expect("blocks");
+        let biome_index = Default::default();
+        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default() };
+        let mut reg = Registry::default();
+        let pillar = |direction: &str| {
+            let text =
+                format!(r#"{{"type": "minecraft:single_block_pillar", "block": {{"id": "minecraft:basalt"}}{direction}}}"#);
+            crate::json::parse(&text).expect("json")
+        };
+        for (direction, expected) in [(r#", "direction": "up""#, Dir::Up), (r#", "direction": "down""#, Dir::Down)] {
+            let id = reg.feature_ref(&pillar(direction), &mut c).expect(direction);
+            let Feature::Pillar(p) = &reg.features[id.0 as usize] else { panic!("not a pillar") };
+            assert_eq!(p.dir, expected);
+        }
+        for direction in [r#", "direction": "east""#, r#", "direction": "north""#, ""] {
+            assert!(reg.feature_ref(&pillar(direction), &mut c).is_err(), "{direction:?}");
+        }
+    }
+}

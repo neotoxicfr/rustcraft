@@ -588,8 +588,12 @@ impl Registry {
             "single_block_pillar" => Feature::Pillar(Box::new(Pillar {
                 block: Provider::parse(j.get("block").ok_or_else(|| bad("block"))?, c)?,
                 can_replace: j.get("can_replace").map_or(Ok(Pred::True), |p| Pred::parse(p, c))?,
-                dir: Dir::from_name(j.get("direction").and_then(Json::as_str).unwrap_or("up"))
-                    .ok_or_else(|| bad("direction"))?,
+                // Required and vertical only, as in the game: a horizontal pillar never meets
+                // the height limit that ends its loop.
+                dir: match j.get("direction").and_then(Json::as_str).and_then(Dir::from_name) {
+                    Some(d @ (Dir::Up | Dir::Down)) => d,
+                    _ => return Err(bad("single_block_pillar: direction must be up or down")),
+                },
                 chance: opt_f32(j, "chance_to_continue", 1.0),
                 cap: match j.get("cap_feature") {
                     Some(p) => Some(self.placed_ref(p, c)?),
