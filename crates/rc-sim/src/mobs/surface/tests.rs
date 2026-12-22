@@ -152,15 +152,30 @@ fn bear_anger_saved() {
     assert!(b2.save().get("angry_at").is_none());
 }
 
+/// Factor applied to the jump strength (0.42 by default): a rabbit at rest or strolling jumps with
+/// 0.2, a faster one with 0.3, one stopped by a block or whose leap aims more than half a block
+/// higher with 0.5; the other animals jump with the plain strength.
 #[test]
 fn rabbit_jump_power() {
+    let (p, dir) = crate::tests_g3f13::open("rabbitjump");
+    let mult = |m: &Mob| super::jump_mult(&p.s, m);
     let mut r = mob(Kind::Rabbit);
     // Requested speed zero (constructor): low jump.
     assert_eq!(r.move_ctl.speed_mod, 0.0);
+    assert_eq!(mult(&r), 0.2 / 0.42);
+    r.move_ctl.speed_mod = 0.6;
+    assert_eq!(mult(&r), 0.2 / 0.42);
     r.move_ctl.speed_mod = 2.2;
+    assert_eq!(mult(&r), 0.3 / 0.42);
+    r.horizontal_collision = true;
+    assert_eq!(mult(&r), 0.5 / 0.42);
     r.horizontal_collision = false;
-    r.jumping = false;
-    // 0.3 normalized by 0.42 then multiplied by the jump strength 0.42.
-    let base = 0.3f32;
-    assert!((base / 0.42 * 0.42 - 0.3).abs() < 1e-6);
+    r.move_ctl.wanted = [0.5, 65.0, 2.5];
+    assert_eq!(mult(&r), 0.3 / 0.42, "higher target, not leaping");
+    r.jumping = true;
+    assert_eq!(mult(&r), 0.5 / 0.42);
+    r.move_ctl.wanted[1] = 64.5;
+    assert_eq!(mult(&r), 0.3 / 0.42, "half a block higher, not more");
+    assert_eq!(mult(&mob(Kind::Turtle)), 1.0);
+    crate::tests_g3f13::finish(p, dir);
 }
