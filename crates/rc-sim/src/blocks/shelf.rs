@@ -11,6 +11,7 @@ use super::use_block::ItemOn;
 use super::{Dir, Kind, P, rel_n};
 use crate::blocks::rules::*;
 use crate::containers::{read_items, write_items};
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::server::Server;
@@ -294,9 +295,11 @@ impl Server {
                 self.block_sound(p, "minecraft:block.shelf.place_item", 1.0, 1.0);
             }
             self.broadcast_menus();
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
             return ItemOn::Done;
         }
         // Powered: the bar swapped with the whole chain.
+        self.mobs.interaction_swing = InteractSwing::None;
         let chain = self.shelf_chain(p);
         if chain.is_empty() {
             return ItemOn::Done;
@@ -326,6 +329,7 @@ impl Server {
         self.broadcast_menus();
         if any {
             self.block_sound(p, "minecraft:block.shelf.multi_swap", 1.0, 1.0);
+            self.mobs.interaction_swing = InteractSwing::ServerOnly;
         }
         ItemOn::Done
     }
@@ -376,6 +380,7 @@ impl Server {
         }
         let Some(hit) = hit_slot(p, face, at, self.view().facing(s), 2, 3) else { return false };
         if !self.bookshelf_slot_occupied(s, hit) {
+            self.mobs.interaction_swing = InteractSwing::None;
             return true;
         }
         let book = self.be_get(p).and_then(|b| read_items(b, 6).swap_remove(hit));

@@ -485,7 +485,7 @@ impl Server {
         if self.slots[slot].is_none() {
             self.slots[slot] = Some(map);
         } else if !self.proj_give(map.clone()) {
-            self.drop_from_player_with(map, false);
+            self.drop_from_player(map, false);
         }
         self.broadcast_menus();
         true

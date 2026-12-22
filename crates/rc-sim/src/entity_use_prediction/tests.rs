@@ -152,7 +152,7 @@ fn tags(item: &str, tag: &str) -> bool {
         "cow_food" | "sheep_food" | "goat_food" => item == "wheat",
         "horse_food" => matches!(item, "wheat" | "sugar" | "hay_block" | "apple" | "carrot" | "golden_carrot"),
         "llama_food" => matches!(item, "wheat" | "hay_block"),
-        "wolf_food" => matches!(item, "beef" | "bone"),
+        "wolf_food" => matches!(item, "beef" | "bone" | "rabbit_stew"),
         "creeper_igniters" => matches!(item, "flint_and_steel" | "fire_charge"),
         "fishes" => matches!(item, "cod" | "salmon"),
         "axolotl_food" => item == "tropical_fish_bucket",
@@ -459,6 +459,12 @@ fn pets() {
         m.health = 2.0;
     });
     assert_eq!(predict_with(&hurt, &held("minecraft:beef"), &player()).effects, vec![LocalEffect::ConsumeHeld]);
+    // A stew leaves its bowl in the hand, nothing in creative.
+    let bowl = vec![LocalEffect::FillHeld { result: "minecraft:bowl", creative_keeps: false }];
+    assert_eq!(predict_with(&hurt, &held("minecraft:rabbit_stew"), &player()).effects, bowl);
+    let creative = ActingPlayer { infinite_materials: true, ..player() };
+    let kept = predict_with(&hurt, &held("minecraft:rabbit_stew"), &creative).effects;
+    assert_eq!(kept, vec![LocalEffect::ConsumeHeld]);
     let theirs = Fake::mob(Kind::Wolf, |m| {
         m.tame = true;
         m.owner = Some(ME + 1);

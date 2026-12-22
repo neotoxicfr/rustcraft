@@ -117,9 +117,6 @@ pub struct Wild {
     pub angry_at: Option<u128>,
     // Fox.
     pub trusted: [Option<u128>; 2],
-    /// Profile of the player who last fed it for breeding, meaningful while `love_cause` is set
-    /// (boxed: few mobs have one).
-    pub fed_by: Option<Box<u128>>,
     pub since_eaten: i32,
     pub crouch: f32,
     // Panda.
@@ -525,23 +522,15 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
     }
     let Some(pi) = s.mob_index(partner) else { return true };
     let Some(mut p) = s.mobs.list.take(pi) else { return true };
-    let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
-    match m.kind {
-        Kind::Fox => {
-            baby.variant = if m.rng.next_bool() { m.variant } else { p.variant };
-            fox::trust_the_feeders(s, &mut baby, m, &p);
-        }
-        Kind::Panda => {
-            panda::genes_from_parents(&mut baby, m, Some(&mut p));
-            panda::set_attributes(&mut baby);
-        }
-        _ => {}
+    let mut baby = offspring(s, m, Some(&mut p));
+    if m.kind == Kind::Fox {
+        fox::trust_the_feeders(s, &mut baby, m, &p);
     }
     baby.age = -24000;
     baby.yaw = 0.0;
     baby.pitch = 0.0;
     s.mobs.list.put(pi, p);
-    // Breeding statistic and trigger (before love is forgotten, which erases its cause).
+    // Breeding statistic and trigger.
     s.s9_bred(m, partner, Some(&baby));
     m.age = 6000;
     m.reset_love();
@@ -552,10 +541,28 @@ pub fn breed(s: &mut Server, m: &mut Mob, partner: i32) -> bool {
     s.mob_event(m, 18);
     if s.rule("minecraft:mob_drops", true) {
         let xp = m.rng.next_int_bound(7) + 1;
-        s.spawn_orbs(m.pos(), xp);
+        s.add_orb(m.pos(), xp);
     }
     s.add_mob(baby);
     true
+}
+
+/// The young of `m` and `other` (`None`: `m` stands in for both), with what it takes from them (not
+/// yet a baby).
+pub fn offspring(s: &mut Server, m: &mut Mob, other: Option<&mut Mob>) -> Mob {
+    let mut baby = s.new_mob(m.kind, m.pos(), 0.0);
+    match m.kind {
+        Kind::Fox => {
+            let first = m.rng.next_bool();
+            baby.variant = other.filter(|_| !first).map_or(m.variant, |p| p.variant);
+        }
+        Kind::Panda => {
+            panda::genes_from_parents(&mut baby, m, other);
+            panda::set_attributes(&mut baby);
+        }
+        _ => {}
+    }
+    baby
 }
 
 /// `/summon` without NBT: the game first reads the `{id}` compound (the fox sets its targeting goals

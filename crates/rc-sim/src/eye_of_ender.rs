@@ -64,6 +64,7 @@ impl Server {
         let Some(found) = self.nearest_structure("minecraft:eye_of_ender_located", origin, 100) else {
             return true;
         };
+        self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::ServerOnly;
         let h = if self.sneaking { 1.5 } else { 1.8 };
         let at = [self.pos[0], self.pos[1] + h * 0.5, self.pos[2]];
         let id = self.proj_new_id();

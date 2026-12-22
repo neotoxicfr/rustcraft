@@ -948,7 +948,7 @@ impl Server {
     /// dropped item (not thrown by hand), pickable at once.
     fn drop_reward(&mut self, stack: Stack) {
         let n = self.life.drops.len();
-        self.drop_from_player_with(stack, false);
+        self.drop_from_player(stack, false);
         if self.life.drops.len() > n
             && let Some(d) = self.life.drops.last_mut()
         {

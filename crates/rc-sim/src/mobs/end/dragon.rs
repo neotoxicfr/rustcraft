@@ -749,13 +749,7 @@ impl Server {
         }
         let Some(mut m) = self.mobs.list.take(i) else { return true };
         let part = (id - m.id - 1) as usize;
-        let reach_ok = m.end.dragon.as_ref().is_some_and(|d| {
-            let b = part_box(d, part);
-            let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-            let c: [f64; 3] = std::array::from_fn(|k| eye[k].clamp(b.min[k], b.max[k]));
-            super::super::mth::dist2(eye, c) < 36.0
-        });
-        if reach_ok && m.alive() {
+        if m.end.dragon.is_some() && m.alive() {
             self.mobs.end.part = Some(part);
             self.mobs.end.part_attack = true;
             self.player_attack_mob(&mut m);

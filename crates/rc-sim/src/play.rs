@@ -13,6 +13,7 @@ use rc_proto::BlockPos;
 use rc_world::{LightLayer, Section, block_index};
 
 use crate::chunk::Chunk;
+use crate::mobs::brains::InteractSwing;
 use crate::server::Server;
 
 /// "Hat" bit of the skin parts.
@@ -1084,6 +1085,8 @@ impl Server {
             self.send_block(neighbor);
             return;
         }
+        let in_hand = self.slots[self.hand_slot(hand)].clone();
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         // Menu block or bed first (except when sneaking with an item in hand).
         let s9_before = (self.data.block_of(self.get(pos)).map(|b| b.name.clone()).unwrap_or_default(), self.life.menu.is_some());
         let used = hand == 0
@@ -1095,14 +1098,17 @@ impl Server {
         }
         // Spectator: a clicked portal makes them pass through (without a menu to open).
         let used = used || (self.game_mode == 3 && self.spectator_portal(pos));
-        let used = used || (self.game_mode != 3 && self.proj_use_on(hand, pos, face, at)); // Rocket placed
+        let mut used = used || (self.game_mode != 3 && self.proj_use_on(hand, pos, face, at)); // Rocket placed
         if !used && self.teleport.is_none() && self.game_mode != 3 {
             // W8c: buckets (including mob ones) act on use (`use_item`, server aim),
             // like the game: their use on a block goes through. Either hand: the off hand's
             // item is used when the main hand's did nothing (the client then sends that hand).
             self.hit_inside = inside;
-            self.use_hand_on_block(hand, pos, crate::blocks::Dir::from_index(face), at);
+            used = self.use_hand_on_block(hand, pos, crate::blocks::Dir::from_index(face), at);
             self.hit_inside = false;
+        }
+        if used && self.game_mode != 3 {
+            self.swing_after_block_use(hand, in_hand.as_ref());
         }
         // Always: true state of the clicked cell and its neighbor (fixes a prediction).
         self.send_block(pos);
@@ -1274,15 +1280,7 @@ impl Server {
             return;
         }
         let Some(e) = target.and_then(|id| self.e_of_net(id)) else { return };
-        let feet = self.e_pos(e).map(|v| v.floor() as i32);
-        if !Self::block_in_border(self.border_bounds(), feet) {
-            return;
-        }
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let bb = self.e_bbox(e);
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
-        let d2: f64 = (0..3).map(|a| (eye[a] - eye[a].clamp(bb.min[a], bb.max[a])).powi(2)).sum();
-        if d2 >= range * range {
+        if !self.click_in_reach(self.ent_id(e)) {
             return;
         }
         let ty = self.ent_type(e);

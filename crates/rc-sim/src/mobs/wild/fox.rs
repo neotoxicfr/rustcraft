@@ -48,7 +48,7 @@ pub fn trusts_player(s: &Server, m: &Mob) -> bool {
 
 /// The player who fed fox `m` for breeding, when still in the game (whatever their world).
 fn feeder(s: &Server, m: &Mob) -> Option<u128> {
-    m.wild.fed_by.as_deref().copied().filter(|&u| m.love_cause && s.seat_of_uuid(u).is_some())
+    m.love_cause.as_deref().copied().filter(|&u| s.seat_of_uuid(u).is_some())
 }
 
 /// A newborn trusts the player who fed its first parent, then the one who fed the other when it

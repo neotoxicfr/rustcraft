@@ -245,6 +245,12 @@ impl Server {
         m.head_yaw_o = m.head_yaw;
         m.tick_count += 1;
         self.mob_boots_tick_effects(m); // Soul Speed particles and sound
+        // A sleeper read back, or converted in its sleep, starts on top of its bed.
+        if m.tick_count == 1
+            && let Some(bed) = m.sleeping_in()
+        {
+            self.put_on_bed(m, bed);
+        }
         // Base tick of the entity (iron golem run particles first).
         self.golem_base_tick(m);
         m.was_eyes_in_water = m.eyes_in_water;
@@ -282,8 +288,12 @@ impl Server {
         if m.alive() {
             let eye = super::mth::block_of([m.pos()[0], m.eye_y(), m.pos()[2]]);
             // The vex passes through blocks (no physics: never "in a wall"). Only
-            // suffocating blocks count: a parrot against a pane does not suffocate.
-            if !super::illagers::no_physics(m) && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width()) {
+            // suffocating blocks count: a parrot against a pane does not suffocate. A sleeper never
+            // does, under a ceiling as low as it may be.
+            if !super::illagers::no_physics(m)
+                && self.in_wall([m.pos()[0], m.eye_y(), m.pos()[2]], m.width())
+                && m.sleeping_in().is_none()
+            {
                 self.mob_hurt(m, "minecraft:in_wall", 1.0, None, None);
             }
             if m.eyes_in_water && !self.is_bubble_column(eye) {
@@ -380,9 +390,7 @@ impl Server {
         // Air of aquatic mobs out of water (after the base tick).
         super::sealife::handle_air(self, m, air_before);
         super::brainy::handle_air(self, m, air_before); // Axolotl, tadpole
-        if m.swing_time > 0 {
-            m.swing_time -= 1;
-        }
+        m.arm_swing_tick();
         // Tick of the living entity: item in use, then the AI step.
         self.mob_use_tick(m);
         // Equipment modifiers, then the hit list of a tamed animal (every 20 ticks).
@@ -392,6 +400,7 @@ impl Server {
         {
             c.recheck(m.tick_count.max(0) as u64, m.health > 0.0 && !m.dead);
         }
+        self.wake_without_bed(m);
         if m.kind == Kind::Chicken {
             self.chicken_tick(m);
         }
@@ -418,6 +427,9 @@ impl Server {
         }
         // Body.
         self.body_rotation(m);
+        if m.sleeping_in().is_some() {
+            m.pitch = 0.0;
+        }
         if m.kind.base() == Kind::Spider {
             m.climbing = m.horizontal_collision;
         }

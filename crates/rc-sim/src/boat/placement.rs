@@ -44,6 +44,7 @@ impl Server {
             }
         }
         self.broadcast_menus();
+        self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::Predicted;
         self.award_stat("minecraft:used", &item.id, 1);
     }
 

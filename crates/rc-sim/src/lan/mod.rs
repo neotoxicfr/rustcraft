@@ -63,6 +63,8 @@ mod tests_ecarts_m28; // a guest's tamed animals
 #[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
+mod tests_ecarts_m14; // the arm swing of a player as the others see it
+#[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners
 
 use hashbrown::{HashMap, HashSet};

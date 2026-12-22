@@ -222,8 +222,7 @@ impl Server {
     }
 
     pub(crate) fn mob_swing(&self, m: &mut Mob) {
-        m.swing_time = 6;
-        let _ = self.send(Event::Entity(EntityEvent::Swing { id: m.id, hand: 0, kind: 1, duration: 6 }));
+        self.mob_swing_arm(m, 0, [1, 6]);
     }
 
     pub(crate) fn particles(&self, name: &str, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32) {
@@ -490,6 +489,7 @@ impl Server {
         if let Some(id) = m.ill.raid.filter(|&id| super::illagers::is_raider(m.kind) && self.raid_is_active(id)) {
             self.raid_update_bossbar_counting(id, &[&*m]);
         }
+        self.npc_wake(m); // any hit wakes a sleeper, even one that its cooldown swallows
         m.no_action_time = 0;
         let mut damage = amount.max(0.0);
         // Damage as received, before the extra freeze damage and the helmet (`player_hurt_entity`).
@@ -1382,7 +1382,7 @@ impl Server {
         self.player_attr("minecraft:attack_damage") as f32
     }
 
-    /// Player hit on a mob.
+    /// Player hit on a mob or on another player (the reach is that of the packet: `hit_in_reach`).
     pub(crate) fn player_attack(&mut self, id: i32) {
         if self.game_mode == 3 || self.life.vit.dead {
             return;
@@ -1395,14 +1395,7 @@ impl Server {
             return;
         };
         let mut m = self.mobs.list.take(i).expect("mob");
-        let reach_ok = {
-            let b = m.bbox();
-            let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-            let c =
-                [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
-            super::mth::dist2(eye, c) < (3.0 + 3.0) * (3.0 + 3.0)
-        };
-        if reach_ok && m.alive() {
+        if m.alive() {
             self.player_attack_mob(&mut m);
         }
         self.mobs.list.put(i, m);
@@ -1575,11 +1568,6 @@ impl Server {
     fn player_attack_player(&mut self, id: i32, target: crate::lan::OtherPlayer) {
         let (who, pos, b, dead, mode) = target;
         if dead || mode == 3 {
-            return;
-        }
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let c = [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
-        if super::mth::dist2(eye, c) >= (3.0 + 3.0) * (3.0 + 3.0) {
             return;
         }
         // A player is neither undead, nor arthropod, nor aquatic: sharpness only.

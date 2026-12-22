@@ -50,11 +50,13 @@ impl Server {
     pub(crate) fn boat_use(&mut self, c: &mut Cart) {
         let out_of_control = c.boat.float.out_of_control >= super::TIME_TO_EJECT;
         if !self.sneaking && !out_of_control && self.player_start_riding_cart(c) {
+            self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::Predicted;
             return;
         }
         if !c.kind.has_chest() || (self.boat_can_add_passenger(c) && !self.sneaking) {
             return;
         }
+        self.mobs.interaction_swing = crate::mobs::brains::InteractSwing::Predicted;
         if self.cart_open_menu(c) {
             self.game_event_src(
                 "minecraft:container_open",

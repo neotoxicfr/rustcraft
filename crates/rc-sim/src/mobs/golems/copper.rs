@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use rc_data::PropKey;
 use rc_proto::nbt::Nbt;
 
+use super::super::brains::InteractSwing;
 use super::super::brainy::nbt::{gpos, read_gpos};
 use super::super::jrand::JRand;
 use super::super::leash::is_leashed;
@@ -380,7 +381,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.level_event(3003, b, 0);
         s.world_sound("minecraft:item.honeycomb.wax_on", 4, center, 1.0, 1.0);
         m.golem.next_weather = -2;
-        s.consume_held(slot);
+        s.feed_from(slot);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     if axe && m.golem.next_weather == -2 {
@@ -388,6 +390,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.level_event(3004, b, 0);
         m.golem.next_weather = -1;
         s.hurt_item(slot, 1);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     if axe && m.golem.weather != 0 {
@@ -396,6 +399,7 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         m.golem.next_weather = -1;
         m.golem.weather -= 1;
         s.hurt_item(slot, 1);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     None

@@ -34,6 +34,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::{Dir, P};
+use crate::mobs::brains::InteractSwing;
 use crate::nbtio::{self, int};
 use crate::player::Stack;
 use crate::server::Server;
@@ -1515,6 +1516,9 @@ impl Server {
                 },
             },
         };
+        if r != Use::Success {
+            self.mobs.interaction_swing = InteractSwing::None;
+        }
         // "Used" statistic for a successful or consumed use.
         if r != Use::Fail {
             self.award_stat("minecraft:used", &st.id, 1);
@@ -1575,7 +1579,7 @@ impl Server {
         let Some(kind) = self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.kind) else {
             return false;
         };
-        if self.game_mode == 3 || self.life.vit.dead || !self.deco_in_reach(id) {
+        if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
         match kind {
@@ -1598,7 +1602,7 @@ impl Server {
         let Some(kind) = self.deco.live.iter().find(|l| l.id == id && !l.removed).map(|l| l.kind) else {
             return false;
         };
-        if self.life.vit.dead || !self.deco_in_reach(id) {
+        if self.life.vit.dead {
             return true;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
@@ -1609,6 +1613,12 @@ impl Server {
             DKind::Knot if self.game_mode != 3 => self.knot_interact(id, slot),
             _ => false,
         };
+        if used {
+            self.mobs.interaction_swing = match kind {
+                DKind::Stand | DKind::Cushion => InteractSwing::ServerOnly,
+                _ => InteractSwing::Predicted,
+            };
+        }
         // Unconsumed click on a living entity: the held item acts on it
         // (the interaction with a mob); only the name tag concerns stand and mannequin.
         if !used && self.game_mode != 3 && matches!(kind, DKind::Stand | DKind::Mannequin) {
@@ -1638,22 +1648,8 @@ impl Server {
         }
         self.consume_held(slot);
         self.send_slot(slot);
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.game_event_at("minecraft:entity_interact", pos, Some(crate::mobs::mob::Ent::Player));
-    }
-
-    /// Interaction range (margin of 3) from the eyes.
-    fn deco_in_reach(&self, id: i32) -> bool {
-        let Some(e) = self.deco_nbt(id) else { return false };
-        let Some(b) = self.deco_box(e) else { return false };
-        let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(crate::commands::ents::E::Player), self.pos[2]];
-        let d2: f64 = (0..3)
-            .map(|a| {
-                let c = eye[a].clamp(b.min[a], b.max[a]);
-                (eye[a] - c) * (eye[a] - c)
-            })
-            .sum();
-        d2 < range * range
     }
 
     /// Eye height of a decoration of kind `k` (what an explosion pushes from): 0.85 of the height of

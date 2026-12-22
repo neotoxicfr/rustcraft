@@ -11,6 +11,7 @@ use rc_proto::{BlockPos, Decode, Reader};
 
 use crate::commands::ents::E;
 use crate::items::{component, remove_component, set_component};
+use crate::mobs::brains::InteractSwing;
 use crate::player::Stack;
 use crate::server::Server;
 
@@ -504,6 +505,7 @@ impl Server {
             }
         }
         // Empty hand.
+        self.mobs.interaction_swing = InteractSwing::ServerOnly;
         let be = self.sign_be(p).cloned().unwrap_or(be);
         // Click events of the targeted face first (waxed or not).
         let executed = self.sign_click_actions(p, front, &be);
@@ -525,6 +527,7 @@ impl Server {
             self.open_sign_editor(p, front);
             return true;
         }
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         false
     }
 
@@ -771,6 +774,7 @@ impl Server {
             }
             let _ = self.send(Event::OpenBook(hand));
         }
+        self.mobs.interaction_swing = InteractSwing::Predicted;
         self.award_stat("minecraft:used", &st.id, 1);
         true
     }

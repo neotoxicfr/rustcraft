@@ -75,6 +75,8 @@ pub struct Extra {
     pub silent: bool,
     pub name_visible: bool,
     pub glowing: bool,
+    /// Lying pose of a mob without a trader's state, read back with a place in a bed.
+    pub lying: bool,
     /// Wolf: wet, shaking off, shake progress (previous, current).
     pub wet: bool,
     pub shaking: bool,
@@ -104,6 +106,7 @@ impl Default for Extra {
             silent: false,
             name_visible: false,
             glowing: false,
+            lying: false,
             wet: false,
             shaking: false,
             shake: [0.0; 2],
@@ -134,6 +137,16 @@ pub fn load_extra(m: &mut Mob, e: &Nbt) {
     if m.kind.zombie_like() {
         let doors = int(e, "CanBreakDoors").is_some_and(|v| v != 0);
         super::brains::set_can_break_doors(m, doors);
+    }
+    // A mob that is no villager but has a place in a bed (one converted in its sleep): it lies down
+    // once read back.
+    if !super::villager::is_npc(m.kind) {
+        let bed = match e.get("sleeping_pos") {
+            Some(Nbt::IntArray(p)) if p.len() == 3 => Some([p[0], p[1], p[2]]),
+            _ => None,
+        };
+        m.x.lying = bed.is_some();
+        m.set(14, rc_proto_v777::entity::Meta::BlockPos(bed));
     }
     let x = &mut m.x;
     let geti = |k: &str, d: i32| int(e, k).map_or(d, |v| v as i32);
@@ -208,6 +221,12 @@ pub fn save_extra(m: &Mob, e: &mut Nbt) {
             set(e, k, Nbt::Byte(1));
         } else {
             nbtio::remove(e, k);
+        }
+    }
+    if !super::villager::is_npc(m.kind) {
+        match m.sleeping_in() {
+            Some(bed) => set(e, "sleeping_pos", Nbt::IntArray(bed.to_vec())),
+            None => nbtio::remove(e, "sleeping_pos"),
         }
     }
     if m.kind.zombie_like() {
@@ -611,8 +630,13 @@ impl Server {
         n.last_hurt_by_player = from.last_hurt_by_player;
         n.hurt_time = from.hurt_time;
         n.body_yaw = from.body_yaw;
-        n.head_yaw = from.head_yaw;
+        // The head is not handed over: it keeps the small angle a mob is built with (quirk of the
+        // game, a draw in radians read as degrees) until the new mob turns it.
+        n.head_yaw = n.rng.next_float() * std::f32::consts::TAU;
         n.on_ground = from.on_ground;
+        // Converted in its sleep (a villager struck by lightning), it stands and walks, the bed
+        // stays occupied, and a hit, its death or the end of the bed wakes it (`npc_wake`).
+        n.set(14, rc_proto_v777::entity::Meta::BlockPos(self.npc_sleeping(from)));
         Self::copy_conversion_common(from, &mut n, keep_pickup);
         let team = self.team_name_of(from.uuid);
         self.conversion_join_team(team.as_deref(), from, &n);
@@ -660,7 +684,8 @@ impl Server {
         n.left_handed = from.left_handed;
         n.no_ai = from.no_ai;
         n.persistent |= from.persistent;
-        n.custom_name = from.custom_name.clone();        // Flags, invulnerability; absorption, portal delay, tags and custom
+        n.custom_name = from.custom_name.clone();
+        // Flags, invulnerability; absorption, portal delay, tags and custom
         // data (kept in the compound read).
         n.x.name_visible = from.x.name_visible;
         n.x.silent = from.x.silent;

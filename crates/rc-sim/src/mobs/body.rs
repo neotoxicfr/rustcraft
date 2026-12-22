@@ -1814,8 +1814,11 @@ impl Server {
         let mut other = self.mobs.list.take(slot).expect("mob");
         // The iron golem's push (sometimes targets the pushed enemy).
         self.golem_pushed(m, &other);
-        let (other_pushable, m_pushable) = (self.mob_pushable(&other), self.mob_pushable(m));
-        Self::push_pair(&mut other, m, other_pushable, m_pushable);
+        // A sleeper takes no push, nor gives one back to who pushes it.
+        if other.sleeping_in().is_none() {
+            let (other_pushable, m_pushable) = (self.mob_pushable(&other), self.mob_pushable(m));
+            Self::push_pair(&mut other, m, other_pushable, m_pushable);
+        }
         // A cube pushed by an iron golem is hurt by it (the cube's own reaction to a push).
         self.cube_pushed_by_golem(&mut other, m);
         // A sulfur cube with a burning archetype hurts every entity it pushes.
@@ -1941,6 +1944,7 @@ impl Server {
             let Some(mut o) = self.mobs.list.take(i) else { continue };
             if let Some((xa, za)) = Self::entity_push_amount(o.pos(), ppos)
                 && self.mob_pushable(&o)
+                && o.sleeping_in().is_none()
             {
                 o.vel[0] -= xa;
                 o.vel[2] -= za;

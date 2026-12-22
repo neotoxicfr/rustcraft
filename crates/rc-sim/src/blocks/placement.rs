@@ -8,6 +8,7 @@ use rc_data::{PropKey, flags, java_math};
 use super::use_block::ItemOn;
 use super::{Dir, Kind, P, above, below, flag, rel};
 use super::rules::*;
+use crate::mobs::brains::InteractSwing;
 use crate::server::Server;
 
 /// Own sound of the powder snow bucket when it places its block (by hand or by a dispenser),
@@ -174,7 +175,8 @@ impl Server {
     /// Right click on a block with hand `hand` (0 main, 1 off hand, § 6.2): the block reacts to
     /// the hand's item (cake, pot, composter, cauldrons, TNT, anchor, pumpkin…), then, for the
     /// main hand only, to the empty hand (levers, doors, berries…), then the item is used on it.
-    pub(crate) fn use_hand_on_block(&mut self, hand: i32, clicked: P, face: Dir, at: [f32; 3]) {
+    /// True if one of them took the action (`interaction_swing` then says who swings the arm).
+    pub(crate) fn use_hand_on_block(&mut self, hand: i32, clicked: P, face: Dir, at: [f32; 3]) -> bool {
         let slot = self.hand_slot(hand);
         let held = self.slots.get(slot).cloned().flatten();
         let state = self.get(clicked);
@@ -184,16 +186,18 @@ impl Server {
             || held.as_ref().is_some_and(|h| self.hanging_sign_chains(clicked, face, &h.id));
         if !suppress && self.game_mode != 3 {
             match self.block_use_item_on(slot, clicked, state, face, at) {
-                ItemOn::Done => return,
-                ItemOn::TryEmptyHand if hand == 0 && self.empty_hand_use(clicked, state, face, at) => return,
+                ItemOn::Done => return true,
+                ItemOn::TryEmptyHand if hand == 0 && self.empty_hand_use(clicked, state, face, at) => return true,
                 ItemOn::TryEmptyHand | ItemOn::Pass => {}
             }
         }
-        let Some(stack) = held else { return };
+        let Some(stack) = held else { return false };
         // A use that worked leaves the stack's remainder and cooldown, read before the use.
-        if self.use_stack_on_block(hand, &stack, clicked, face, at) {
+        let used = self.use_stack_on_block(hand, &stack, clicked, face, at);
+        if used {
             self.apply_after_use_effects(slot, &stack);
         }
+        used
     }
 
     /// The main hand's use of the block without an item (berry picking included); true if the
@@ -272,7 +276,9 @@ impl Server {
                 true
             }
             Kind::Button { .. } => {
-                self.button_press(p, s, Some(crate::mobs::mob::Ent::Player));
+                if !self.button_press(p, s, Some(crate::mobs::mob::Ent::Player)) {
+                    self.mobs.interaction_swing = InteractSwing::None;
+                }
                 true
             }
             Kind::Repeater if may_build => {

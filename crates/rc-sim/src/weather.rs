@@ -10,6 +10,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use crate::blocks::{Dir, P, rel};
+use crate::mobs::brains::InteractSwing;
 use crate::nbtio::{int, set};
 use crate::respawn::SleepRule;
 use crate::server::Server;
@@ -212,7 +213,9 @@ impl Server {
     /// Right click on a bed: dimension bed rule (destruction on use), occupied bed,
     /// then lying down.
     pub(crate) fn use_bed(&mut self, pos: P) -> bool {
+        self.mobs.interaction_swing = InteractSwing::None;
         let Some((head, facing)) = self.bed_head(pos) else { return true };
+        self.mobs.interaction_swing = InteractSwing::ServerOnly;
         let straw = self.bname(head) == "minecraft:straw_bed";
         let dim = self.dim.name.clone();
         let rule = self.bed_rule(&dim, straw);

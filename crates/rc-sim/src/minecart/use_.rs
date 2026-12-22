@@ -8,6 +8,7 @@ use smallvec::SmallVec;
 
 use super::{CKind, Cart, SEAT};
 use crate::menus::Menu;
+use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::{Ent, Mob, Passenger, add_player_passenger};
 use crate::mobs::recent::vibration::Src;
 use crate::player::Stack;
@@ -41,21 +42,10 @@ impl Server {
     /// Player interaction with entity `id`; true if it is a minecart (handled here).
     pub(crate) fn cart_interact(&mut self, id: i32, hand: i32) -> bool {
         let Some((i, mut c)) = self.cart_take(id) else { return false };
-        if self.cart_in_reach(&c) {
-            self.cart_use(&mut c, hand);
-        }
+        self.cart_use(&mut c, hand);
         self.cart_put(i, c);
         self.broadcast_menus();
         true
-    }
-
-    /// Interaction range (range test on the box, margin 3).
-    fn cart_in_reach(&self, c: &Cart) -> bool {
-        let b = c.bbox();
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let p = [eye[0].clamp(b.min[0], b.max[0]), eye[1].clamp(b.min[1], b.max[1]), eye[2].clamp(b.min[2], b.max[2])];
-        let r = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        crate::mobs::mth::dist2(eye, p) < r * r
     }
 
     /// `interact` of the kind (spectator: only the menu of a container opens).
@@ -69,11 +59,12 @@ impl Server {
         match c.kind {
             CKind::Boat(_) => self.boat_use(c),
             CKind::Rideable => {
-                if !self.sneaking && !c.is_vehicle() {
-                    self.player_start_riding_cart(c);
+                if !self.sneaking && !c.is_vehicle() && self.player_start_riding_cart(c) {
+                    self.mobs.interaction_swing = InteractSwing::ServerOnly;
                 }
             }
             CKind::Chest | CKind::Hopper => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 let opened = self.cart_open_menu(c);
                 if opened && c.kind == CKind::Chest {
                     self.game_event_src("minecraft:container_open", c.pos, Some(Src::Living(Ent::Player)), None);
@@ -81,6 +72,7 @@ impl Server {
                 }
             }
             CKind::Furnace => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
                 let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
                 let fuel = self.slots[slot].as_ref().is_some_and(|s| self.item_tag(&s.id, "minecraft:furnace_minecart_fuel"));
                 if fuel && c.fuel + 3600 <= 32000 {
@@ -99,6 +91,9 @@ impl Server {
                 }
             }
             // TNT, spawner: nothing; command block: screen on the client side only.
+            CKind::Command if self.can_use_game_master_blocks() => {
+                self.mobs.interaction_swing = InteractSwing::Predicted;
+            }
             CKind::Tnt | CKind::Spawner | CKind::Command => {}
         }
     }
@@ -109,7 +104,7 @@ impl Server {
     /// non-living entity: no critical hit, no weapon damage, knockback by push).
     pub(crate) fn cart_attacked(&mut self, id: i32) -> bool {
         let Some((i, mut c)) = self.cart_take(id) else { return false };
-        if self.game_mode != 3 && !self.life.vit.dead && self.cart_in_reach(&c) {
+        if self.game_mode != 3 && !self.life.vit.dead {
             self.player_attack_cart(&mut c);
         }
         self.cart_put(i, c);

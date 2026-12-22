@@ -1349,7 +1349,7 @@ impl Server {
         if m.is_baby() {
             if self.item_tag(&item, "minecraft:sulfur_cube_food") && !m.cube.age_locked {
                 let age = m.age;
-                self.sulfur_consume(slot);
+                self.feed_from(slot);
                 // `(int)(ticks / 20 * 0.1F)`: integer division then float product.
                 Self::sulfur_age_up(m, ((-age / 20) as f32 * 0.1f32) as i32);
                 self.make_sound(m, "minecraft:entity.small_sulfur_cube.eat");
@@ -1376,6 +1376,7 @@ impl Server {
             // charge, or a lighter that breaks, counts as air.
             let after = self.slots[slot].as_ref().map_or_else(|| "minecraft:air".to_owned(), |s| s.id.clone());
             self.award_stat("minecraft:used", &after, 1);
+            self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return Some(true);
         }
         if item == "minecraft:shears" && m.has_body_item() {
@@ -1399,6 +1400,9 @@ impl Server {
             m.drop_chance[BODY] = 2.0;
             self.cube_sound(m, "minecraft:entity.sulfur_cube.absorb", 1.0, 1.0);
             self.sulfur_consume(slot);
+            // Heard twice: once from the cube, once from the player like any click on a mob.
+            self.mob_game_event(m, "minecraft:entity_interact");
+            self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return Some(true);
         }
         if item == "minecraft:bucket" && m.alive() {

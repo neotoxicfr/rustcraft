@@ -77,7 +77,7 @@ pub(crate) fn fill_held(s: &mut Server, slot: usize, result: Stack, limit_creati
         return;
     }
     if let Some(rest) = s.pickup_into_inventory(result, creative, held) {
-        s.drop_from_player(rest, false);
+        s.drop_from_player(rest, true);
     }
 }
 

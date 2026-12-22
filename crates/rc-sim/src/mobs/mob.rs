@@ -23,6 +23,9 @@ pub(crate) fn dims_once() -> bool {
     opt_switch(&ON, "RUSTCRAFT_OPT_DIMSONCE")
 }
 
+/// Width, height and eye height of any mob asleep in a bed.
+const ASLEEP: f32 = 0.2;
+
 /// `RUSTCRAFT_OPT_PUSHFILTER=0`: no box prefilter (old path).
 pub(crate) fn push_filter() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -690,7 +693,8 @@ pub struct Mob {
     pub last_hurt_mob: Option<Ent>,
     pub last_hurt_by_player: i32,
     pub last_hit: Option<Hit>,
-    pub swing_time: i32,
+    /// Swing running on its arm (boxed: rare, and every mob pays for this field).
+    pub arm: Option<Box<crate::arm_swing::ArmSwing>>,
     /// Item in use (drawn bow, lowered spear, drink): ticks, −1 otherwise. Started and stopped by
     /// `mob_start_using` and `mob_stop_using` only.
     pub use_ticks: i32,
@@ -743,7 +747,9 @@ pub struct Mob {
     pub age: i32,
     pub baby: bool,
     pub in_love: i32,
-    pub love_cause: bool,
+    /// Profile of the player who last put it in love, credited for its young. Outlives the love
+    /// itself and is saved (boxed: few mobs have one).
+    pub love_cause: Option<Box<u128>>,
     // Particularities.
     pub swell: i32,
     pub old_swell: i32,
@@ -964,7 +970,7 @@ impl Mob {
             last_hurt_mob: None,
             last_hurt_by_player: 0,
             last_hit: None,
-            swing_time: 0,
+            arm: None,
             use_ticks: -1,
             use_item: -1,
             use_off_hand: false,
@@ -997,7 +1003,7 @@ impl Mob {
             age: 0,
             baby: false,
             in_love: 0,
-            love_cause: false,
+            love_cause: None,
             swell: 0,
             old_swell: 0,
             swell_dir: -1,
@@ -1149,7 +1155,16 @@ impl Mob {
         }
     }
 
+    /// In the sleeping pose: a place in a bed. Its box is the same small one for every species and
+    /// size.
+    fn lies_asleep(&self) -> bool {
+        self.x.lying || self.npc.as_ref().is_some_and(|n| n.sleeping.is_some())
+    }
+
     pub fn width(&self) -> f32 {
+        if self.lies_asleep() {
+            return ASLEEP;
+        }
         if self.kind.is_cube() {
             return self.cube_dims().0;
         }
@@ -1160,6 +1175,9 @@ impl Mob {
     }
 
     pub fn height(&self) -> f32 {
+        if self.lies_asleep() {
+            return ASLEEP;
+        }
         if self.kind.is_cube() {
             return self.cube_dims().1;
         }
@@ -1170,6 +1188,9 @@ impl Mob {
     }
 
     pub fn eye_height(&self) -> f64 {
+        if self.lies_asleep() {
+            return f64::from(ASLEEP);
+        }
         // F15: shulker eyes stretched by the opening.
         if self.kind == Kind::Shulker {
             return super::end::shulker::eye_height(self);
@@ -1189,6 +1210,9 @@ impl Mob {
 
     /// Width and height in one pass (same expressions as `width` then `height`).
     pub fn dims_wh(&self) -> (f32, f32) {
+        if self.lies_asleep() {
+            return (ASLEEP, ASLEEP);
+        }
         if self.kind.is_cube() {
             let d = self.cube_dims();
             return (d.0, d.1);
@@ -1304,6 +1328,15 @@ impl Mob {
         super::mth::block_of(self.pos)
     }
 
+    /// Place in a bed (head block): a villager's own state, the synced value of any other mob.
+    pub fn sleeping_in(&self) -> Option<[i32; 3]> {
+        match (&self.npc, self.get(14)) {
+            (Some(n), _) => n.sleeping,
+            (None, Some(&Meta::BlockPos(bed))) => bed,
+            _ => None,
+        }
+    }
+
     pub fn alive(&self) -> bool {
         !self.removed && self.health > 0.0
     }
@@ -1318,10 +1351,9 @@ impl Mob {
         self.x.effects.iter().any(|e| e.id == "minecraft:invisibility")
     }
 
-    /// Love and the player who caused it forgotten.
+    /// Love over; the player who caused it stays known.
     pub fn reset_love(&mut self) {
         self.in_love = 0;
-        self.love_cause = false;
     }
 
     pub fn max_health(&self) -> f32 {
@@ -1579,7 +1611,7 @@ impl Mob {
         if super::brainy::handles(self.kind) || super::recent::handles(self.kind) {
             return self.bm.pose;
         }
-        if self.npc.as_ref().is_some_and(|n| n.sleeping.is_some()) {
+        if self.lies_asleep() {
             return 2;
         }
         if super::mounts::is_camel(self.kind) {
@@ -1796,6 +1828,7 @@ impl Mob {
         self.age = int(e, "Age").unwrap_or(0) as i32;
         self.mount.age_locked = flag("AgeLocked");
         self.in_love = int(e, "InLove").unwrap_or(0) as i32;
+        self.love_cause = nbtio::uuid(e.get("LoveCause")).map(Box::new);
         self.baby = flag("IsBaby");
         if let Some(Nbt::Compound(eq)) = e.get("equipment") {
             for (k, v) in eq {
@@ -1965,6 +1998,9 @@ impl Mob {
             set(&mut e, "ForcedAge", Nbt::Int(self.x.forced_age));
             set(&mut e, "AgeLocked", Nbt::Byte(i8::from(self.mount.age_locked)));
             set(&mut e, "InLove", Nbt::Int(self.in_love));
+            if let Some(player) = self.love_cause.as_deref() {
+                set(&mut e, "LoveCause", nbtio::uuid_nbt(*player));
+            }
         }
         match self.kind {
             Kind::Zombie | Kind::Husk | Kind::ZombieVillager | Kind::Drowned => {

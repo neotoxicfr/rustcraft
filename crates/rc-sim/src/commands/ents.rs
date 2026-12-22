@@ -340,6 +340,9 @@ impl Server {
                     let uuid = m.uuid;
                     self.load_mob(&mut m, n);
                     m.uuid = uuid;
+                    if let Some(bed) = m.sleeping_in() {
+                        self.put_on_bed(&mut m, bed);
+                    }
                     if m.pos() != before {
                         m.needs_sync = true;
                     }

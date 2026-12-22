@@ -8,6 +8,7 @@
 
 mod blocks;
 mod fluid_use;
+mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
@@ -125,6 +126,8 @@ mod tests_g5f02c; // G5-F02c: fall (wind charge, per-block rules, multiplier, so
 mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
 #[cfg(test)]
 mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
+#[cfg(test)]
+mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
 mod tests_g5f05; // G5-F05: orbs, ground items, displays, interaction, marker

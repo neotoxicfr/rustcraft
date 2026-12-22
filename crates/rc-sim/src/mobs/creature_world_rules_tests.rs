@@ -172,6 +172,7 @@ fn a_successful_click_on_a_mob_swings_the_arm() {
     fn click(p: &mut Probe, id: i32, item: &str) -> (Vec<(i32, i32, i32)>, i32) {
         p.s.slots[36] = Some(Stack { id: item.into(), count: 1, components: None });
         p.s.mobs.attack_ticker = 50;
+        p.s.mobs.arm = None; // at rest: a busy arm does not start again
         let _ = own_swings(p);
         assert!(p.s.player_interact(id, 0), "{item} on mob {id} refused");
         (own_swings(p), p.s.mobs.attack_ticker)

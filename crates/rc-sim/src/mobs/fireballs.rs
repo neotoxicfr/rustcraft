@@ -72,13 +72,6 @@ impl Server {
         if self.game_mode == 3 || self.life.vit.dead {
             return true;
         }
-        // Interaction range (3 + margin 3), as for mobs.
-        let b = self.proj.list[i].bbox();
-        let eye = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        let c: [f64; 3] = std::array::from_fn(|k| eye[k].clamp(b.min[k], b.max[k]));
-        if dist2(eye, c) >= 36.0 {
-            return true;
-        }
         self.mobs.attack_ticker = 0;
         // A projectile that cannot be redirected takes the hit without any effect.
         if !self.deflect_by_player_hit(i) {

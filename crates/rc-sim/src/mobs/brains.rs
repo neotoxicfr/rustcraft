@@ -14,9 +14,8 @@ use super::species::Kind;
 use crate::blocks::rules::*;
 use crate::player::Stack;
 use crate::server::Server;
-use rc_client::{EntityEvent, Event};
 
-/// Who swings the arm after a successful right click on a mob (the game's three sources).
+/// Who swings the arm after a successful right click (the game's three sources).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InteractSwing {
     /// The player's client foresaw the success and swung: the server shows it to the others.
@@ -456,7 +455,7 @@ impl Server {
         let Some(pi) = self.mob_index(partner) else { return };
         let Some(p) = self.mobs.list.get(pi).map(|p| (p.variant, p.wool, p.collar)) else { return };
         let baby = self.breed_offspring(m, Some(p));
-        self.s9_bred(m, partner, Some(&baby)); // S9 (before love is forgotten, which erases its cause)
+        self.s9_bred(m, partner, Some(&baby)); // S9
         m.age = 6000;
         m.reset_love();
         if let Some(p) = self.mobs.list.get_mut(pi) {
@@ -466,7 +465,7 @@ impl Server {
         self.mob_event(m, 18);
         if self.rule("minecraft:mob_drops", true) {
             let xp = m.rng.next_int_bound(7) + 1;
-            self.spawn_orbs(m.pos(), xp);
+            self.add_orb(m.pos(), xp);
         }
         self.add_mob(baby);
     }
@@ -792,7 +791,7 @@ impl Server {
             return false;
         }
         m.mount.age_locked = !m.mount.age_locked;
-        m.age = -24000;
+        m.age = super::brainy::baby_start_age(m.kind);
         m.bm.lock_timer = 40;
         self.consume_held(slot);
         if m.mount.age_locked {
@@ -923,7 +922,7 @@ impl Server {
         if r {
             // S9; an action without an item (lead detached, animals handed over) triggers without a stack.
             self.s9_entity_interact(held_s9.as_ref().filter(|_| with_item), &m);
-            self.swing_after_interaction(hand, held_s9.as_ref());
+            self.swing_after_use(hand, held_s9.as_ref());
         }
         self.mobs.list.put(i, m);
         if r {
@@ -932,31 +931,15 @@ impl Server {
         r
     }
 
-    /// The arm swing after a successful right click on a mob, with the interact animation of the
-    /// stack used: shown to the players who see the current player, and to that player too when
-    /// their client could not foresee the success. The swing resets the attack charge.
-    fn swing_after_interaction(&mut self, hand: i32, used: Option<&Stack>) {
-        let source = std::mem::replace(&mut self.mobs.interaction_swing, InteractSwing::Predicted);
-        if source == InteractSwing::None {
-            return;
-        }
-        let [kind, duration] = self.interact_animation(used);
-        let swing = EntityEvent::Swing { id: self.player_id, hand, kind: i32::from(kind), duration: i32::from(duration) };
-        if source == InteractSwing::ServerOnly {
-            self.send_to_current(Event::Entity(swing.clone()));
-        }
-        self.send_to_observers_of_current_player(Event::Entity(swing));
-        self.mobs.attack_ticker = 0;
-    }
-
     /// (consumed, with the held item).
     fn interact_mob(&mut self, m: &mut Mob, slot: usize) -> (bool, bool) {
         let item = self.slots[slot].as_ref().map(|s| s.id.clone()).unwrap_or_default();
-        if !m.alive() || dist2(self.pos, m.pos()) > 64.0 {
+        if !m.alive() {
             return (false, false);
         }
         // Name tag, egg of the same species: before everything else.
         if self.important_interact(m, slot) {
+            self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
             return (true, true);
         }
         // G4-F07a: lead and shears, common to every entity, before the own interaction.
@@ -964,7 +947,11 @@ impl Server {
             return (true, with_item);
         }
         // Then the own interaction; if it does nothing, the item acts on the mob.
-        (self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot), true)
+        let used = self.mob_interact(m, slot, &item) || self.item_on_mob(m, slot);
+        if used {
+            self.game_event_at("minecraft:entity_interact", m.pos(), Some(Ent::Player));
+        }
+        (used, true)
     }
 
     fn mob_interact(&mut self, m: &mut Mob, slot: usize, item: &str) -> bool {
@@ -1034,7 +1021,12 @@ impl Server {
                 self.filled_result(slot, milk, true);
                 return true;
             }
-            Kind::Sheep if item == "minecraft:shears" && !m.sheared && !m.is_baby() => {
+            // Shears on a lamb or a shorn sheep: the click is spent, without a swing.
+            Kind::Sheep if item == "minecraft:shears" && (m.sheared || m.is_baby()) => {
+                self.mobs.interaction_swing = InteractSwing::None;
+                return true;
+            }
+            Kind::Sheep if item == "minecraft:shears" => {
                 self.sheep_shear(m, 7);
                 self.sheared_by_player(m);
                 self.hurt_item(slot, 1);
@@ -1054,9 +1046,12 @@ impl Server {
                 self.hurt_item(slot, 1);
                 return true;
             }
-            // Zombie villager: golden apple under weakness → cure.
+            // Zombie villager: golden apple under weakness → cure (the server swings); without
+            // weakness the click is spent for nothing, without a swing.
             Kind::ZombieVillager if item == "minecraft:golden_apple" => {
-                if m.x.effects.iter().any(|e| e.id == "minecraft:weakness") {
+                let weak = m.x.effects.iter().any(|e| e.id == "minecraft:weakness");
+                self.mobs.interaction_swing = if weak { InteractSwing::ServerOnly } else { InteractSwing::None };
+                if weak {
                     self.consume_held(slot);
                     let t = m.rng.next_int_bound(2401) + 3600;
                     let starter = Some(self.uuid);

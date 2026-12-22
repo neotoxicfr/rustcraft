@@ -2,6 +2,7 @@
 //! recessive: brown, weak), baby sneezing (slime ball), rolling, on its back, sitting
 //! to eat, unhappy without bamboo, fear of thunderstorms, bite.
 
+use super::super::brains::InteractSwing;
 use super::super::goals::{Goal, TBase};
 use super::super::ground_items;
 use super::super::mob::{Ent, Mob};
@@ -120,35 +121,14 @@ fn one_of(p: &mut Mob) -> u8 {
 }
 
 /// One gene from each parent (random which), 1 in 32 mutation
-/// for each; draws from the baby's and parents' random.
-pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, p2: Option<&mut Mob>) {
-    match p2 {
-        None => {
-            if baby.rng.next_bool() {
-                let g = one_of(p1);
-                set_gene(baby, true, g);
-                let r = random_gene(&mut baby.rng);
-                set_gene(baby, false, r);
-            } else {
-                let r = random_gene(&mut baby.rng);
-                set_gene(baby, true, r);
-                let g = one_of(p1);
-                set_gene(baby, false, g);
-            }
-        }
-        Some(p2) => {
-            if baby.rng.next_bool() {
-                let a = one_of(p1);
-                set_gene(baby, true, a);
-                let b = one_of(p2);
-                set_gene(baby, false, b);
-            } else {
-                let a = one_of(p2);
-                set_gene(baby, true, a);
-                let b = one_of(p1);
-                set_gene(baby, false, b);
-            }
-        }
+/// for each; draws from the baby's and parents' random. Without `p2`, `p1` is both parents.
+pub fn genes_from_parents(baby: &mut Mob, p1: &mut Mob, mut p2: Option<&mut Mob>) {
+    // The parent whose gene shows, then the one whose gene stays hidden.
+    let first_shows = baby.rng.next_bool();
+    for main in [true, false] {
+        let from_second = p2.as_deref_mut().filter(|_| main != first_shows);
+        let gene = one_of(from_second.unwrap_or(p1));
+        set_gene(baby, main, gene);
     }
     if baby.rng.next_int_bound(32) == 0 {
         let r = random_gene(&mut baby.rng);
@@ -481,19 +461,18 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         m.wild.got_bamboo = true;
     }
     if m.is_baby() && !m.mount.age_locked {
-        s.consume_held(slot);
+        s.feed_from(slot);
         let secs = super::super::mounts::feeding_secs(-m.age);
         super::super::mounts::age_up(m, secs, true);
+        s.mobs.interaction_swing = InteractSwing::ServerOnly;
         return Some(true);
     }
     if m.is_baby() {
         return Some(false);
     }
     if m.age == 0 && !m.is_in_love() {
-        s.consume_held(slot);
-        m.in_love = 600;
-        m.love_cause = true;
-        s.mob_event(m, 18);
+        s.feed_from(slot);
+        s.fall_in_love(m);
         return Some(true);
     }
     if m.wild.flag(SIT) || m.in_water {
@@ -507,7 +486,8 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
         s.spawn_at_location(m, old, 0.0);
     }
     s.mob_set_item_slot(m, 0, Some(Stack { id: item.to_owned(), count: 1, components: None }));
-    s.consume_held(slot);
+    s.feed_from(slot);
+    s.mobs.interaction_swing = InteractSwing::ServerOnly;
     Some(true)
 }
 

@@ -351,15 +351,17 @@ impl Server {
         }
     }
 
-    /// Breeding caused by the player: statistic and `bred_animals`.
+    /// Breeding: statistic and `bred_animals` for the player who fed the parent, otherwise for the
+    /// one who fed the partner; a player gone from the game counts as none.
     pub(crate) fn s9_bred(&mut self, parent: &Mob, partner_id: i32, child: Option<&Mob>) {
-        let partner_cause = self.mobs.mob_ref_any(partner_id).is_some_and(|p| p.love_cause);
-        if !parent.love_cause && !partner_cause {
-            return;
-        }
-        self.award_custom("animals_bred", 1);
-        let partner = Who::E(E::Mob(partner_id));
-        self.trig_bred(Who::Mob(parent), partner, child.map(Who::Mob));
+        let of_partner = self.mobs.mob_ref_any(partner_id).and_then(|p| p.love_cause.as_deref().copied());
+        let causes = [parent.love_cause.as_deref().copied(), of_partner];
+        let Some(seat) = causes.into_iter().flatten().find_map(|u| self.seat_of_uuid(u)) else { return };
+        self.as_player(seat, |s| {
+            s.award_custom("animals_bred", 1);
+            let partner = Who::E(E::Mob(partner_id));
+            s.trig_bred(Who::Mob(parent), partner, child.map(Who::Mob));
+        });
     }
 
     /// Trade completed with a merchant (result slot).

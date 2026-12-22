@@ -176,8 +176,10 @@ pub struct Mobs {
     pub player_ticks: i32,
     /// Attack strength of the player.
     pub attack_ticker: i32,
-    /// Who swings the arm after the right click on a mob being handled (set by the reactions
-    /// that differ from the usual case, read once the click succeeded).
+    /// The swing running on the player's arm.
+    pub arm: Option<crate::arm_swing::ArmSwing>,
+    /// Who swings the arm after the right click being handled (set by the reactions that differ
+    /// from the usual case, read once the click succeeded).
     pub(crate) interaction_swing: brains::InteractSwing,
     /// Kind of item last seen in the main hand (attack strength reset).
     pub last_main_hand: Option<String>,
@@ -268,6 +270,7 @@ impl Default for Mobs {
             player_hit_player: None,
             player_ticks: 0,
             attack_ticker: 0,
+            arm: None,
             interaction_swing: brains::InteractSwing::Predicted,
             last_main_hand: None,
             player_vel: [0.0; 3],
@@ -530,6 +533,7 @@ impl Server {
             // A piercing weapon stabs instead (`player_action` 8), and an item short of its
             // minimum attack charge does not attack: the packet is then ignored.
             if self.player_ready()
+                && self.hit_in_reach(e)
                 && !self.melee_attack_refused()
                 && !self.fireball_attacked(e)
                 && !self.end_attacked(e)
@@ -545,12 +549,19 @@ impl Server {
             // Point touched (relative to the entity) and sneaking.
             let at = rc_proto_v777::entity::read_lp_vec3(r).unwrap_or_default();
             let secondary = { use rc_proto::Decode; bool::decode(r).unwrap_or(false) };
-            // G5-F06: minecart; decorations. G5-F05: interaction entity.
-            if self.player_ready()
-                && !self.cart_interact(e, hand)
-                && !self.deco_interact(e, hand, at, secondary)
-                && !self.interaction_used(e, hand)
+            if !self.player_ready() || !self.click_in_reach(e) {
+                return true;
+            }
+            // G5-F06: minecart; decorations. G5-F05: interaction entity. They swing only where a
+            // click that worked says so.
+            let in_hand = self.slots[self.hand_slot(hand)].clone();
+            self.mobs.interaction_swing = brains::InteractSwing::None;
+            if self.cart_interact(e, hand)
+                || self.deco_interact(e, hand, at, secondary)
+                || self.interaction_used(e, hand)
             {
+                self.swing_after_use(hand, in_hand.as_ref());
+            } else {
                 self.player_interact(e, hand);
             }
             true
@@ -560,7 +571,7 @@ impl Server {
             self.merchant_select(i);
             true
         } else if id == ids.punch {
-            self.mobs.attack_ticker = 0;
+            self.punch();
             true
         } else if id == ids.use_item_on {
             self.egg_use_item_on(r)
@@ -589,12 +600,16 @@ impl Server {
             return false;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
-        let Some(item) = self.slots[slot].as_ref().map(|s| s.id.clone()) else { return false };
+        let Some(in_hand) = self.slots[slot].clone() else { return false };
+        let item = in_hand.id.clone();
+        self.mobs.interaction_swing = brains::InteractSwing::Predicted;
         // F03: sulfur cube bucket emptied on the targeted face.
         if item == "minecraft:sulfur_cube_bucket" && self.game_mode != 3 && self.player_ready() {
             self.acknowledge(seq);
             if self.sulfur_bucket_use(slot, [bp.x, bp.y, bp.z], face) {
                 self.broadcast_menus();
+                // The game empties a bucket by its use in the air: tried once, shown once.
+                self.swing_after_use(hand, Some(&in_hand));
             }
             return true;
         }
@@ -605,6 +620,7 @@ impl Server {
             && self.player_ready()
             && self.hive_use_item_on(slot, [bp.x, bp.y, bp.z], &item)
         {
+            self.swing_after_block_use(hand, Some(&in_hand));
             self.acknowledge(seq);
             return true;
         }
@@ -621,6 +637,7 @@ impl Server {
         if self.game_mode != 3 && self.player_ready() && item == "minecraft:end_crystal" {
             self.acknowledge(seq);
             self.end_use_item_on(slot, &item, [bp.x, bp.y, bp.z]);
+            self.swing_after_block_use(hand, Some(&in_hand));
             return true;
         }
         if !item.ends_with("_spawn_egg") {
@@ -632,14 +649,17 @@ impl Server {
         }
         self.acknowledge(seq);
         let pos = [bp.x, bp.y, bp.z];
-        if self.use_spawn_egg(&egg, pos, face) && self.game_mode != 1 {
-            if let Some(s) = &mut self.slots[slot] {
-                s.count -= 1;
-                if s.count <= 0 {
-                    self.slots[slot] = None;
+        if self.use_spawn_egg(&egg, pos, face) {
+            if self.game_mode != 1 {
+                if let Some(s) = &mut self.slots[slot] {
+                    s.count -= 1;
+                    if s.count <= 0 {
+                        self.slots[slot] = None;
+                    }
                 }
+                self.broadcast_menus();
             }
-            self.broadcast_menus();
+            self.swing_after_block_use(hand, Some(&in_hand));
         }
         true
     }
