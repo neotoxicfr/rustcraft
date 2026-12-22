@@ -11,6 +11,7 @@ use rc_client::Event;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::map::{MapDecoration, MapItemData, MapPatch};
 
+use crate::commands::snbt::{java_order_in, java_table_grown};
 use crate::items::{component, remove_component, set_component};
 use crate::player::Stack;
 use crate::server::Server;
@@ -52,6 +53,10 @@ pub use frames::MapFrame;
 #[cfg(test)]
 mod marker_tests;
 
+// Order of the banners and frames in the file, locked copy, clicks that count for nothing.
+#[cfg(test)]
+mod table_order_tests;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deco {
     pub kind: String,
@@ -66,6 +71,31 @@ pub struct Banner {
     pub pos: [i32; 3],
     pub color: String,
     pub name: Option<Nbt>,
+}
+
+/// What came of a map used on a block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BannerUse {
+    /// Not a banner: the click goes on.
+    NotABanner,
+    /// Banner noted or taken off, or map without data: the use counts.
+    Done,
+    /// Banner off the map, or too many markers: the click ends there and counts for nothing.
+    Refused,
+}
+
+/// Capacity of a new Java hash table.
+const NEW_TABLE: usize = 16;
+
+/// Capacity of a Java hash table created as the copy of one holding `len` keys.
+fn copied_table(len: usize) -> usize {
+    if len == 0 { NEW_TABLE } else { (len * 4).div_ceil(3).next_power_of_two() }
+}
+
+/// Order in which a Java hash table of capacity `cap` walks `keys`, given in the order they were
+/// added.
+fn table_order(keys: &[String], cap: usize) -> Vec<usize> {
+    java_order_in(&keys.iter().map(String::as_str).collect::<Vec<_>>(), cap)
 }
 
 impl Banner {
@@ -102,8 +132,13 @@ pub struct MapData {
     pub unlimited: bool,
     pub locked: bool,
     pub banners: Vec<Banner>,
-    /// Frames holding it (one per block), as its file lists them.
+    /// Frames holding it (one per block), in the order they were added.
     pub frames: Vec<MapFrame>,
+    /// Capacities of the game's hash tables of banners and of frames: with their keys, they give
+    /// the order of both lists in the file, which is the order their markers are read back in,
+    /// hence which of two overlapping markers is drawn on top.
+    banner_table: usize,
+    frame_table: usize,
     pub decorations: Vec<(String, Deco)>,
     pub tracked: i32,
     /// Players carrying it: UUID, sending state specific to each.
@@ -128,6 +163,8 @@ impl MapData {
             locked: false,
             banners: Vec::new(),
             frames: Vec::new(),
+            banner_table: NEW_TABLE,
+            frame_table: NEW_TABLE,
             decorations: Vec::new(),
             tracked: 0,
             holding: Vec::new(),
@@ -151,8 +188,22 @@ impl MapData {
         self.add_deco(&kind, game_time, &banner.id(), x, z, 180.0, banner.name.clone());
         match self.banners.iter().position(|b| b.pos == banner.pos) {
             Some(i) => self.banners[i] = banner,
-            None => self.banners.push(banner),
+            None => {
+                self.banners.push(banner);
+                self.banner_table = java_table_grown(self.banner_table, self.banners.len());
+            }
         }
+    }
+
+    /// The marker cap is passed: no banner is noted any more, no frame takes the map.
+    pub(crate) fn too_many_markers(&self) -> bool {
+        self.tracked > 256
+    }
+
+    /// The banners in the order the game's table walks them.
+    fn banners_in_table_order(&self) -> impl Iterator<Item = &Banner> {
+        let keys: Vec<String> = self.banners.iter().map(Banner::id).collect();
+        table_order(&keys, self.banner_table).into_iter().map(|i| &self.banners[i])
     }
 
     /// Sending state of the carrier `who` (created on first carry).
@@ -281,8 +332,7 @@ impl MapData {
 
     pub fn to_nbt(&self) -> Nbt {
         let banners: Vec<Nbt> = self
-            .banners
-            .iter()
+            .banners_in_table_order()
             .map(|b| {
                 let mut f =
                     vec![("pos".into(), Nbt::IntArray(b.pos.to_vec())), ("color".into(), Nbt::String(b.color.clone()))];
@@ -302,7 +352,7 @@ impl MapData {
             ("unlimitedTracking".into(), Nbt::Byte(i8::from(self.unlimited))),
             ("locked".into(), Nbt::Byte(i8::from(self.locked))),
             ("banners".into(), Nbt::List(banners)),
-            ("frames".into(), Nbt::List(self.frames.iter().map(|f| f.to_nbt()).collect())),
+            ("frames".into(), Nbt::List(self.frames_in_table_order().map(|f| f.to_nbt()).collect())),
         ]);
         Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), Nbt::Int(crate::chunk::DATA_VERSION))])
     }
@@ -322,6 +372,8 @@ impl MapData {
             locked: flag("locked", false),
             banners: Vec::new(),
             frames: Vec::new(),
+            banner_table: NEW_TABLE,
+            frame_table: NEW_TABLE,
             decorations: Vec::new(),
             tracked: 0,
             holding: Vec::new(),
@@ -491,14 +543,14 @@ impl Server {
         true
     }
 
-    /// Map clicked on a banner; true if handled.
-    pub(crate) fn map_use_on_banner(&mut self, slot: usize, p: [i32; 3]) -> bool {
-        let Some(s) = self.slots[slot].clone() else { return false };
-        let Some(id) = component(&s, "minecraft:map_id").and_then(Nbt::as_i64) else { return false };
+    /// Map of slot `slot` used on block `p`: a banner there is noted, or taken off if it was.
+    pub(crate) fn map_use_on_banner(&mut self, slot: usize, p: [i32; 3]) -> BannerUse {
         let name = self.state_name(self.st(p)).to_owned();
-        if !name.ends_with("_banner") {
-            return false;
+        if !self.block_tag_by_name("minecraft:banners", &name) {
+            return BannerUse::NotABanner;
         }
+        let map_id = self.slots[slot].as_ref().and_then(|s| component(s, "minecraft:map_id")).and_then(Nbt::as_i64);
+        let Some(id) = map_id else { return BannerUse::Done };
         let be = self.block_entity(p).cloned();
         let color = name
             .trim_start_matches("minecraft:")
@@ -507,24 +559,27 @@ impl Server {
             .to_owned();
         let cname = be.as_ref().and_then(|b| b.get("CustomName").cloned());
         let game_time = self.time;
-        let Some(m) = self.map_get(id as i32) else { return true };
+        let Some(m) = self.map_get(id as i32) else { return BannerUse::Done };
         let (x, z) = (f64::from(p[0]) + 0.5, f64::from(p[2]) + 0.5);
         let s = f64::from(1i32 << m.scale);
         let (xd, yd) = ((x - f64::from(m.cx)) / s, (z - f64::from(m.cz)) / s);
-        if (-63.0..=63.0).contains(&xd) && (-63.0..=63.0).contains(&yd) {
-            let b = Banner { pos: p, color, name: cname };
-            // The same banner clicked again comes off; one changed since (other name or colour)
-            // takes the place of the recorded one.
-            if let Some(i) = m.banners.iter().position(|o| *o == b) {
-                m.banners.remove(i);
-                m.remove_deco(&b.id());
-                m.dirty = true;
-            } else if m.tracked <= 256 {
-                m.put_banner(b, Some(game_time), x, z);
-                m.dirty = true;
-            }
+        // A block a data pack added to the banners is none: it has no banner to note.
+        if !(-63.0..=63.0).contains(&xd) || !(-63.0..=63.0).contains(&yd) || !name.ends_with("_banner") {
+            return BannerUse::Refused;
         }
-        true
+        let b = Banner { pos: p, color, name: cname };
+        // The same banner clicked again comes off; one changed since (other name or colour)
+        // takes the place of the recorded one.
+        if let Some(i) = m.banners.iter().position(|o| *o == b) {
+            m.banners.remove(i);
+            m.remove_deco(&b.id());
+        } else if m.too_many_markers() {
+            return BannerUse::Refused;
+        } else {
+            m.put_banner(b, Some(game_time), x, z);
+        }
+        m.dirty = true;
+        BannerUse::Done
     }
 
     // ---------- Tick ----------
@@ -860,7 +915,9 @@ impl Server {
             n.cx = m.cx;
             n.cz = m.cz;
             n.locked = true;
-            n.banners = m.banners.clone();
+            // Copied table to table: the copy receives them in the order the original walks them.
+            n.banners = m.banners_in_table_order().cloned().collect();
+            n.banner_table = copied_table(n.banners.len());
             n.decorations = m.decorations.clone();
             n.tracked = m.tracked;
             n.colors = m.colors.clone();
