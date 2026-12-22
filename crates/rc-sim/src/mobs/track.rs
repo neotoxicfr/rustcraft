@@ -344,12 +344,16 @@ impl Server {
     fn pair_or_unpair(&self, m: &mut Mob, to: Audience, pair: bool) {
         self.to_audience(to, || {
             if !pair {
+                super::wither::boss::bar_hidden(self, m); // F16: boss bar
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![m.id])));
-            } else if m.track.paired() {
+                return;
+            }
+            if m.track.paired() {
                 self.pair_one_more(m);
             } else {
                 self.pair(m);
             }
+            super::wither::boss::bar_shown(self, m); // F16: boss bar
         });
     }
 
@@ -469,6 +473,7 @@ impl Server {
     pub(crate) fn unpair(&self, m: &mut Mob) {
         if m.track.paired() {
             self.to_audience(Audience::observers_of(&m.track), || {
+                super::wither::boss::bar_hidden(self, m); // F16: boss bar
                 let _ = self.send(Event::Entity(EntityEvent::Remove(vec![m.id])));
             });
             m.track.forget_observers();
@@ -518,7 +523,6 @@ impl Server {
     /// of the tracking already did this tick (`refreshed_ahead`).
     fn send_changes_refreshing_unless(&self, m: &mut Mob, refreshed_ahead: bool) {
         self.update_mob_observers(m);
-        super::wither::boss::bar_track(self, m); // F16: boss bar
         if !refreshed_ahead {
             m.sync_data();
         }

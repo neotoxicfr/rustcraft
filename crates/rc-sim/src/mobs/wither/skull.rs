@@ -1,5 +1,5 @@
-//! Wither skulls (`WitherSkull`, "hurting" projectile): flight and tracking by the common
-//! projectile engine (kind `WitherSkull`); here the shot, the hit (8 with an author, heal of 5
+//! Wither skulls (`minecraft:wither_skull`, self-propelled projectile): flight and tracking by the common
+//! projectile engine (`PKind`); here the shot, the hit (8 with an author, heal of 5
 //! if it kills; magic 5 otherwise; wither effect depending on difficulty) and the power-1 explosion
 //! (blue skull: destructible blocks of resistance 0.8 at most).
 
@@ -13,8 +13,8 @@ use crate::server::Server;
 use crate::mobs::mth::normalize;
 
 impl Server {
-    /// Throws a skull (`new WitherSkull(level, owner, direction)` then the placement): velocity =
-    /// normalized direction × 0.1, rotation of the author.
+    /// Throws a skull from `pos` (the head that shoots): it leaves along `dir` at its acceleration
+    /// (0.1 block per tick), turned like its author (`rot`: yaw, pitch).
     pub(crate) fn shoot_wither_skull(
         &mut self,
         owner: u128,

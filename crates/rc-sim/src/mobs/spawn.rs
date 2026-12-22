@@ -373,6 +373,7 @@ impl Server {
         super::piglins::init_nav(m); // F13: piglin doors
         super::recent::init(m); // F14
         super::wither::init_nav(m); // F16: wither flight
+        super::wither::boss::refresh_bar_name(self, m); // F16: boss bar (built, or just read)
         if m.kind.base() == Kind::Spider {
             m.nav.climber = true;
         }
@@ -933,6 +934,7 @@ impl Server {
     pub(crate) fn apply_stack_to_placed_mob(&mut self, m: &mut Mob, stack: &Stack) {
         self.apply_species_components(m, stack);
         Self::apply_stack_name_and_data(m, stack);
+        super::wither::boss::refresh_bar_name(self, m); // F16: boss bar
         let Some(Nbt::Compound(fields)) = crate::items::component(stack, "minecraft:entity_data") else { return };
         let names_another_type = |(key, value): &(String, Nbt)| {
             key == "id" && value.as_str().is_none_or(|id| crate::resource_id::full_id(id) != m.kind.info().name)
