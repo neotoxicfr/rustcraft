@@ -61,7 +61,9 @@ pub struct Brain {
     walk: Option<WalkTarget>,
     path: bool,
     cant_reach: Option<i64>,
-    visible: Option<Vec<(Ent, Option<bool>)>>,
+    /// Living entities around, nearest first: entity, verdict of the targeting test once asked,
+    /// squared distance. Refilled in place.
+    visible: Option<Vec<(Ent, Option<bool>, f64)>>,
     // Behaviors.
     panic: B,
     look_sink: B,
@@ -393,13 +395,13 @@ impl Server {
     }
 
     fn naut_visible_contains(&self, m: &mut Mob, b: &mut Brain, e: Ent) -> bool {
-        let Some(i) = b.visible.as_ref().and_then(|v| v.iter().position(|(x, _)| *x == e)) else { return false };
+        let Some(i) = b.visible.as_ref().and_then(|v| v.iter().position(|(x, ..)| *x == e)) else { return false };
         self.naut_visible_at(m, b, i)
     }
 
     /// Verdict on the `i`-th visible entity: the targeting test, computed once then kept.
     fn naut_visible_at(&self, m: &mut Mob, b: &mut Brain, i: usize) -> bool {
-        let Some((e, kept)) = b.visible.as_ref().map(|v| v[i]) else { return false };
+        let Some((e, kept, _)) = b.visible.as_ref().map(|v| v[i]) else { return false };
         if let Some(r) = kept {
             return r;
         }
@@ -471,18 +473,14 @@ impl Server {
             b.sensors[0] = 20;
             let bb = m.bbox();
             let area = rc_physics::Aabb { min: bb.min.map(|v| v - 16.0), max: bb.max.map(|v| v + 16.0) };
-            let mut list: Vec<(f64, Ent)> = self
-                .mobs
-                .list
-                .iter()
-                .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
-                .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id)))
-                .collect();
+            let near = b.visible.get_or_insert_default();
+            near.clear();
+            let mobs = self.mobs.list.iter().filter(|o| o.id != m.id && o.alive() && o.touches(&area));
+            near.extend(mobs.map(|o| (Ent::Mob(o.id), None, dist2(m.pos(), o.pos()))));
             if self.ent_alive(Ent::Player) && self.player_aabb().intersects(&area) {
-                list.push((dist2(m.pos(), self.pos), Ent::Player));
+                near.push((Ent::Player, None, dist2(m.pos(), self.pos)));
             }
-            list.sort_by(|a, c| a.0.partial_cmp(&c.0).unwrap_or(std::cmp::Ordering::Equal));
-            b.visible = Some(list.into_iter().map(|x| (x.1, None)).collect());
+            near.sort_by(|a, c| a.2.partial_cmp(&c.2).unwrap_or(std::cmp::Ordering::Equal));
         }
         // Recent hurt (40 ticks).
         b.sensors[1] -= 1;
@@ -744,6 +742,8 @@ impl Server {
                 && t <= b.love_at
                 && !b.panicking;
             if t > b.love.end || !ok {
+                // Only its own reservation: like in the game, the partner keeps the one naming this
+                // mob until a birth, even if this mob is gone.
                 b.love.running = false;
                 b.breed = None;
                 b.walk = None;
@@ -1331,6 +1331,39 @@ mod tests {
             assert!((pushed - push).abs() < 1e-5, "{effect} {amp}: cow pushed at {pushed}, expected {push}");
             assert!((m.vel[2] - left).abs() < 1e-9, "{effect} {amp}: nautilus left at {}", m.vel[2]);
         }
+        finish(p, dir);
+    }
+
+    /// Proximity sensor: nearest first, list order at equal distance, verdicts forgotten at each
+    /// reading, and the same buffer refilled (no allocation once it is large enough). Fails on the
+    /// code before for the buffer (a new list at each reading).
+    #[test]
+    fn the_proximity_sensor_refills_its_list_in_place() {
+        let (mut p, dir) = open("naut-sensor");
+        let s = &mut p.s;
+        dig_pool(s);
+        let mut m = s.new_mob(Kind::Nautilus, [20.5, WATER_Y, 0.5], 0.0);
+        let far = put(s, Kind::Cod, [28.5, WATER_Y, 0.5]);
+        let east = put(s, Kind::Cod, [23.5, WATER_Y, 0.5]);
+        let west = put(s, Kind::Cod, [17.5, WATER_Y, 0.5]);
+        let _out_of_reach = put(s, Kind::Cod, [39.5, WATER_Y, 0.5]);
+        s.pos = [21.5, WATER_Y, 0.5];
+        let mut b = m.sea.brain.take().expect("nautilus brain");
+        let read = |s: &mut Server, m: &mut Mob, b: &mut Brain| {
+            b.sensors[0] = 1;
+            s.naut_sensors(m, b);
+            let near = b.visible.as_ref().expect("list");
+            assert!(near.iter().all(|x| x.1.is_none()), "verdicts kept from the reading before");
+            let who: Vec<Ent> = near.iter().map(|x| x.0).collect();
+            assert_eq!(who, [Ent::Player, Ent::Mob(east), Ent::Mob(west), Ent::Mob(far)]);
+            near.as_ptr()
+        };
+        let first = read(s, &mut m, &mut b);
+        for i in 0..4 {
+            s.naut_visible_at(&mut m, &mut b, i);
+        }
+        assert!(b.visible.as_ref().unwrap().iter().all(|x| x.1.is_some()));
+        assert_eq!(read(s, &mut m, &mut b), first, "another buffer");
         finish(p, dir);
     }
 }
