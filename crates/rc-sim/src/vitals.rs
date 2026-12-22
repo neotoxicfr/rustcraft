@@ -1801,6 +1801,11 @@ impl Server {
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
         self.update_sleeping_list(); // back among the world's players
+        // Hardcore world: the respawned player only watches from now on. Not after the end credits,
+        // which leave through `respawn_after_credits`.
+        if self.level.hardcore {
+            self.set_game_mode(3);
+        }
     }
 
     /// What a new player entity does not carry over from the old one, after a death as after the
