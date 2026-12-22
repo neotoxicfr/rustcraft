@@ -1099,11 +1099,49 @@ pub struct Segment {
 }
 
 /// Flattens a component for drawing (§ 3.3): content then children, inherited styles,
-/// translations resolved; an object becomes a carrier character in its reserved font.
+/// translations resolved; an object becomes a carrier character in its reserved font. A component
+/// beyond [`FLATTEN_LIMIT`] gives nothing.
 pub fn flatten(c: &Component, lang: &Lang) -> Vec<Segment> {
-    let mut out = Vec::new();
-    walk(c, &Style::default(), lang, Walk { plain: false, parts: lang_parts() }, &mut out);
-    out
+    flatten_as(c, lang, Walk { plain: false, parts: lang_parts() })
+}
+
+fn flatten_as(c: &Component, lang: &Lang, mode: Walk) -> Vec<Segment> {
+    let mut out = Flat { segments: Vec::new(), left: FLATTEN_LIMIT };
+    match walk(c, &Style::default(), lang, mode, &mut out) {
+        Some(()) => out.segments,
+        None => Vec::new(),
+    }
+}
+
+/// Memory one component may take once flattened and styled, in bytes. Translations nested in the
+/// arguments of others that repeat them double the text at each level: a message of a few hundred
+/// bytes would fill the memory (the game hangs on it). No message meant to be read comes near: this
+/// is more than a million characters.
+const FLATTEN_LIMIT: usize = 256 << 20;
+
+/// Segments gathered so far, and what is left of [`FLATTEN_LIMIT`].
+struct Flat {
+    segments: Vec<Segment>,
+    left: usize,
+}
+
+impl Flat {
+    /// Counts one style (a visited component, a segment) and `chars` bytes of text; `None` once the
+    /// limit is passed, which ends the walk.
+    fn spend(&mut self, style: &Style, chars: usize) -> Option<()> {
+        let font = style.font.as_ref().map_or(0, String::len);
+        let cost = chars.saturating_mul(size_of::<StyledChar>()).saturating_add(size_of::<Segment>() + font);
+        self.left = self.left.checked_sub(cost)?;
+        Some(())
+    }
+
+    fn push(&mut self, text: &str, style: &Style) -> Option<()> {
+        if !text.is_empty() {
+            self.spend(style, text.len())?;
+            self.segments.push(Segment { style: style.clone(), text: text.to_owned() });
+        }
+        Some(())
+    }
 }
 
 /// Way of flattening: plain text (objects replaced by their fallback), templates split without copying.
@@ -1116,32 +1154,27 @@ struct Walk {
 /// Plain text of a component (copy, search, comparisons): an object is worth its fallback
 /// text there, as in the game.
 pub fn plain_string(c: &Component, lang: &Lang) -> String {
-    let mut out = Vec::new();
-    walk(c, &Style::default(), lang, Walk { plain: true, parts: lang_parts() }, &mut out);
-    plain_text(&out)
+    plain_text(&flatten_as(c, lang, Walk { plain: true, parts: lang_parts() }))
 }
 
-fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Vec<Segment>) {
+/// `None`: stopped at the limit.
+fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Flat) -> Option<()> {
     let plain = mode.plain;
     let style = c.style.inherit(parent);
-    let push = |out: &mut Vec<Segment>, s: &str, st: &Style| {
-        if !s.is_empty() {
-            out.push(Segment { style: st.clone(), text: s.to_owned() });
-        }
-    };
+    out.spend(&style, 0)?;
     match &c.content {
-        Content::Text(s) | Content::Selector(s) => push(out, s, &style),
-        Content::Keybind(action) => push(out, &keybind_text(lang, action), &style),
+        Content::Text(s) | Content::Selector(s) => out.push(s, &style)?,
+        Content::Keybind(action) => out.push(&keybind_text(lang, action), &style)?,
         Content::Object { info, fallback } => {
             if plain {
                 match fallback {
-                    Some(f) => walk(f, &style, lang, mode, out),
-                    None => push(out, &info.default_fallback(), &style),
+                    Some(f) => walk(f, &style, lang, mode, out)?,
+                    None => out.push(&info.default_fallback(), &style)?,
                 }
             } else {
                 let mut st = style.clone();
                 st.font = Some(info.font());
-                push(out, &OBJECT_CHAR.to_string(), &st);
+                out.push(&OBJECT_CHAR.to_string(), &st)?;
             }
         }
         Content::Translate { key, fallback, with } if mode.parts => {
@@ -1150,15 +1183,15 @@ fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Vec<Se
                 Some(parts) => {
                     for p in parts {
                         match p {
-                            PartRef::Lit(s) => push(out, &s, &style),
+                            PartRef::Lit(s) => out.push(&s, &style)?,
                             PartRef::Arg(i) => match &with[i] {
-                                Arg::Component(a) => walk(a, &style, lang, mode, out),
-                                Arg::Text(s) => push(out, s, &style),
+                                Arg::Component(a) => walk(a, &style, lang, mode, out)?,
+                                Arg::Text(s) => out.push(s, &style)?,
                             },
                         }
                     }
                 }
-                None => push(out, template, &style),
+                None => out.push(template, &style)?,
             }
         }
         Content::Translate { key, fallback, with } => {
@@ -1167,22 +1200,23 @@ fn walk(c: &Component, parent: &Style, lang: &Lang, mode: Walk, out: &mut Vec<Se
                 Some(parts) => {
                     for p in parts {
                         match p {
-                            Part::Lit(s) => push(out, &s, &style),
+                            Part::Lit(s) => out.push(&s, &style)?,
                             Part::Arg(i) => match &with[i] {
-                                Arg::Component(a) => walk(a, &style, lang, mode, out),
-                                Arg::Text(s) => push(out, s, &style),
+                                Arg::Component(a) => walk(a, &style, lang, mode, out)?,
+                                Arg::Text(s) => out.push(s, &style)?,
                             },
                         }
                     }
                 }
-                None => push(out, &template, &style),
+                None => out.push(&template, &style)?,
             }
         }
         Content::Nothing => {}
     }
     for e in &c.extra {
-        walk(e, &style, lang, mode, out);
+        walk(e, &style, lang, mode, out)?;
     }
+    Some(())
 }
 
 /// Styled character after applying the § codes of its segment (§ 3.4).
@@ -1633,8 +1667,7 @@ mod tests {
                 const N: u32 = 200_000;
                 let t = std::time::Instant::now();
                 for _ in 0..N {
-                    let mut out = Vec::new();
-                    walk(std::hint::black_box(c), &Style::default(), &l, Walk { plain: false, parts }, &mut out);
+                    let out = flatten_as(std::hint::black_box(c), &l, Walk { plain: false, parts });
                     std::hint::black_box(styled_chars(&out));
                 }
                 let ns = t.elapsed().as_secs_f64() * 1e9 / f64::from(N);
@@ -1677,9 +1710,7 @@ mod tests {
         for _ in 0..10_000 {
             let c = component(&mut r, 3);
             for plain in [false, true] {
-                let (mut old, mut new) = (Vec::new(), Vec::new());
-                walk(&c, &Style::default(), &l, Walk { plain, parts: false }, &mut old);
-                walk(&c, &Style::default(), &l, Walk { plain, parts: true }, &mut new);
+                let [old, new] = [false, true].map(|parts| flatten_as(&c, &l, Walk { plain, parts }));
                 assert_eq!(old, new, "{c:?}");
                 assert_eq!(styled_chars(&old), styled_chars(&new));
             }
@@ -2047,6 +2078,24 @@ mod tests {
         assert_eq!(resource_id("..:entity/a"), None);
         // Readable by the game too; the folder packs find no file under such a path.
         assert_eq!(resource_id("a:../b"), Some("a:../b".into()));
+    }
+
+    /// A message of a few hundred bytes whose nested translations double the text at each level:
+    /// the walk stops at the limit instead of filling the memory. Repetitions stay whole below it.
+    #[test]
+    fn nested_repeated_translations_stay_bounded() {
+        let l = lang(&[("twice", "%1$s%1$s")]);
+        let nested = |depth: usize| {
+            (0..depth).fold(Component::text("abcd"), |c, _| Component::translate("twice", vec![Arg::Component(c)]))
+        };
+        for parts in [false, true] {
+            for plain in [false, true] {
+                let mode = Walk { plain, parts };
+                assert_eq!(plain_text(&flatten_as(&nested(10), &l, mode)), "abcd".repeat(1 << 10));
+                assert!(flatten_as(&nested(23), &l, mode).is_empty());
+            }
+        }
+        assert_eq!(plain_string(&nested(23), &l), "");
     }
 
     struct Fixed;

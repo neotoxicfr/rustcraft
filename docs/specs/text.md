@@ -192,6 +192,10 @@ Depth-first walk: the node's content, then its `extra` children in order. A node
 = each field of the node if defined, otherwise that of the parent (root = empty style).
 The result is a sequence of segments (style, string). An absent font is `minecraft:default`.
 
+Deliberate gap: translations nested in the arguments of others that repeat them double the text at
+each level, and the game hangs or runs out of memory on such a message. Here a component whose
+flattened form would take more than 256 MB (over a million characters) gives an empty text.
+
 ### 3.4 § codes (legacy)
 
 Always interpreted at render time and in width computations, inside **each segment**:
