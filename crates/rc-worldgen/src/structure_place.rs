@@ -778,7 +778,13 @@ pub fn place_step<S: std::borrow::Borrow<Start>>(
     deco_seed: i64,
 ) {
     let (x0, z0) = (cx.r.cx * 16, cx.r.cz * 16);
-    let zone = BBox::new([x0, cx.r.min_y + 1, z0], [x0 + 15, cx.r.max_y(), z0 + 15]);
+    // A converted chunk only offers its regenerated band, like in the game: a piece of a normal
+    // neighbour neither writes, draws nor marks anything as placed above it.
+    let (bottom, top) = match cx.r.write_band {
+        Some((lo, hi)) => (lo, hi - 1),
+        None => (cx.r.min_y, cx.r.max_y()),
+    };
+    let zone = BBox::new([x0, bottom + 1, z0], [x0 + 15, top, z0 + 15]);
     for (k, &s) in sg.by_step[step].iter().enumerate() {
         rng.set_feature_seed(deco_seed, k as i32, step as i32);
         let Some((_, starts)) = refs.iter().find(|(id, _)| *id == s) else { continue };

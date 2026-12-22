@@ -647,3 +647,7 @@ pub fn saved_starts(structures: &Nbt) -> Option<Vec<String>> {
 #[cfg(test)]
 #[path = "structure_save_tests.rs"]
 mod save_tests;
+
+#[cfg(test)]
+#[path = "structure_placement_tests.rs"]
+mod placement_tests;
