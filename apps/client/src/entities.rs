@@ -346,6 +346,8 @@ pub struct Entity {
     pub head: f32,
     pub head_o: f32,
     pub velocity: [f64; 3],
+    /// Velocity received for another player, and the ticks left to reach it.
+    velocity_target: Option<([f64; 3], u32)>,
     pub on_ground: bool,
     pub meta: MetaMap,
     pub equipment: [Option<ItemStack>; 8],
@@ -1055,6 +1057,21 @@ impl Entity {
         }
     }
 
+    /// Velocity known of a player: none while it rides, then a share of the way to the last one
+    /// received (the others take theirs at once). It never comes from its movement: the server
+    /// tells it only on a knockback, a launch…
+    fn step_velocity(&mut self) {
+        if self.vehicle.is_some() && self.kind == "player" {
+            self.velocity = [0.0; 3];
+        }
+        if let Some((target, n)) = self.velocity_target {
+            for (v, t) in self.velocity.iter_mut().zip(target) {
+                *v += (t - *v) / f64::from(n);
+            }
+            self.velocity_target = (n > 1).then(|| (target, n - 1));
+        }
+    }
+
     /// One client tick (§ 1.1 of part 3).
     fn tick(&mut self) {
         self.age += 1;
@@ -1069,6 +1086,7 @@ impl Entity {
             self.head = rot_lerp(1.0 / n as f32, self.head, target);
             self.head_target = (n > 1).then(|| (target, n - 1));
         }
+        self.step_velocity();
         let (dx, dz) = (self.pos[0] - self.pos_o[0], self.pos[2] - self.pos_o[2]);
         let d2 = dx * dx + dz * dz;
         match self.class {
@@ -1148,12 +1166,18 @@ impl Entity {
         }
         if self.kind == "player" {
             self.bob_o = self.bob;
-            let target = if self.on_ground && self.death_time == 0 && self.pose() != 3 {
-                (d2.sqrt() as f32).min(0.1)
+            // From the velocity known, not the movement: someone else's walk does not swing.
+            let swimming = self.flags() & 0x10 != 0;
+            let target = if self.on_ground && self.death_time == 0 && !swimming {
+                (self.velocity[0].hypot(self.velocity[2]) as f32).min(0.1)
             } else {
                 0.0
             };
             self.bob += (target - self.bob) * 0.4;
+            if self.vehicle.is_some() {
+                self.bob_o = self.bob;
+                self.bob = 0.0;
+            }
         }
         if self.shake > 0 {
             self.shake -= 1;
@@ -1570,6 +1594,7 @@ impl Entities {
                         head: a.head_yaw,
                         head_o: a.head_yaw,
                         velocity: a.velocity,
+                        velocity_target: None,
                         on_ground: false,
                         meta: MetaMap::default(),
                         equipment: Default::default(),
@@ -1716,7 +1741,12 @@ impl Entities {
             }
             EntityEvent::Motion { id, velocity } => {
                 if let Some(e) = self.map.get_mut(&id) {
-                    e.velocity = velocity;
+                    if e.kind == "player" {
+                        // Reached over the player's update interval (2 ticks) and one more.
+                        e.velocity_target = Some((velocity, 3));
+                    } else {
+                        e.velocity = velocity;
+                    }
                     // Stuck arrow launched again (non-zero speed): it is no longer stuck.
                     let moving = velocity.iter().any(|v| *v != 0.0);
                     if moving && matches!(e.kind.as_str(), "arrow" | "spectral_arrow" | "trident") && e.meta_bool(10) {

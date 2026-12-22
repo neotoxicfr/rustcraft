@@ -141,10 +141,12 @@ fn shake_through(e: &Entity, pt: f32) -> Shake {
     if e.class == Kind::Other {
         return Shake::default();
     }
+    // Only a player remembers where a wound came from.
+    let player = e.kind == "player";
     Shake {
-        hurt: (e.hurt_time > 0).then_some((e.hurt_time as f32 - pt, e.hurt_dir)),
+        hurt: (e.hurt_time > 0).then_some((e.hurt_time as f32 - pt, if player { e.hurt_dir } else { 0.0 })),
         death: (e.death_time > 0).then_some(e.death_time as f32 + pt),
-        stride: (e.kind == "player").then_some((0.0, e.bob_o + (e.bob - e.bob_o) * pt)),
+        stride: player.then_some((0.0, e.bob_o + (e.bob - e.bob_o) * pt)),
     }
 }
 

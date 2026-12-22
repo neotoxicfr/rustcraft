@@ -252,18 +252,20 @@ fn pull_back_of_the_followed_entity() {
     assert_eq!(of(&s, 0, None), 15.0, "value sent by the server");
 }
 
-/// The view shakes with the wounds and the death of the followed entity; only a player's swings,
-/// and a boat's never moves.
+/// The view shakes with the wounds and the death of the followed entity; only a player's swings
+/// and leans to the side of the wound, and a boat's never moves.
 #[test]
 fn view_shakes_with_the_followed_entity() {
     let mut s = Scene::new();
     let e = s.spawn(1, "zombie", [0.0; 3], 0);
     assert_eq!(shake_through(e, 0.25), Shake::default());
     (e.hurt_time, e.hurt_dir, e.death_time) = (7, 30.0, 3);
-    assert_eq!(shake_through(e, 0.25), Shake { hurt: Some((6.75, 30.0)), death: Some(3.25), stride: None });
+    assert_eq!(shake_through(e, 0.25), Shake { hurt: Some((6.75, 0.0)), death: Some(3.25), stride: None });
     let e = s.spawn(2, "player", [0.0; 3], 0);
     (e.bob_o, e.bob) = (0.0, 0.1);
-    assert_eq!(shake_through(e, 0.5).stride, Some((0.0, 0.05)));
+    (e.hurt_time, e.hurt_dir) = (7, 30.0);
+    let shake = shake_through(e, 0.5);
+    assert_eq!((shake.stride, shake.hurt), (Some((0.0, 0.05)), Some((6.5, 30.0))));
     let e = s.spawn(3, "oak_boat", [0.0; 3], 0);
     e.hurt_time = 5;
     assert_eq!(shake_through(e, 0.0), Shake::default());
@@ -369,4 +371,43 @@ fn hit_point_on_a_frame_is_relative_to_its_middle() {
     let aim = Aim::of(s.aim(EYE, None), &s.ents, |e| e.bounding_box(&table, &|_| None, false).0);
     let offset = aim.offset().expect("frame");
     assert!(close(offset, [0.0, 0.12, -0.031_25]), "{offset:?}");
+}
+
+/// The view swings with the velocity the server tells of a followed player, reached over three
+/// ticks: walking alone, which it never tells, leaves the view still. A mount stops it at once.
+#[test]
+fn followed_player_swings_with_its_known_velocity() {
+    let mut s = Scene::new();
+    s.spawn(1, "player", [0.0, 64.0, 0.0], 0).on_ground = true;
+    for step in 1..=10 {
+        s.ents.map.get_mut(&1).expect("player").pos[0] = 0.2 * f64::from(step);
+        s.ents.tick();
+        let e = &s.ents.map[&1];
+        assert_eq!((e.bob_o, e.bob), (0.0, 0.0), "step {step}");
+    }
+    s.ents.apply(EntityEvent::Motion { id: 1, velocity: [0.15, 0.0, 0.0] });
+    let mut bobs = Vec::new();
+    for _ in 0..4 {
+        s.ents.tick();
+        bobs.push(s.ents.map[&1].bob);
+    }
+    // Velocity 0.05, then 0.1 and 0.15 (0.1 at most) kept afterwards.
+    let mut expected = 0.0f32;
+    for (bob, target) in bobs.iter().zip([0.05f32, 0.1, 0.1, 0.1]) {
+        expected += (target - expected) * 0.4;
+        assert!((bob - expected).abs() < 1e-6, "{bobs:?}");
+    }
+    // Swimming stops it; crawling (same pose, without the flag) does not.
+    let settle = |s: &mut Scene, flags: i8| {
+        s.ents.apply(EntityEvent::Data { id: 1, values: vec![(0, Meta::Byte(flags)), (6, Meta::Pose(3))] });
+        (0..60).for_each(|_| s.ents.tick());
+        s.ents.map[&1].bob
+    };
+    assert!(settle(&mut s, 0x10) < 1e-6);
+    assert!((settle(&mut s, 0) - 0.1).abs() < 1e-4);
+    s.ents.map.get_mut(&1).expect("player").vehicle = Some(9);
+    s.ents.tick();
+    let e = &s.ents.map[&1];
+    assert!((e.bob_o - 0.06).abs() < 1e-4 && e.bob == 0.0, "{} {}", e.bob_o, e.bob);
+    assert_eq!(e.velocity, [0.0; 3]);
 }
