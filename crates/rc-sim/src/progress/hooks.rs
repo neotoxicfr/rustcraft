@@ -133,8 +133,9 @@ impl Server {
             self.trig_recipe_crafted("minecraft:recipe_crafted", &id, grid);
         }
         for ev in station {
-            if let crate::stations::Ev::Smithed(Some(r)) = ev {
-                self.trig_recipe_crafted("minecraft:recipe_crafted", r, grid);
+            use crate::stations::Ev::{Smithed, StoneCut};
+            if let Smithed(Some(r), inputs) | StoneCut(Some(r), inputs) = ev {
+                self.trig_recipe_crafted("minecraft:recipe_crafted", r, inputs);
             }
         }
     }

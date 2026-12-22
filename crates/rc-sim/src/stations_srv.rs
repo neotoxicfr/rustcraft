@@ -282,7 +282,7 @@ impl Server {
                         self.level_event(1042, p, 0);
                     }
                 }
-                Ev::Smithed(recipe) => {
+                Ev::Smithed(recipe, _) => {
                     if let Some(r) = recipe {
                         self.award_recipes(&[r]);
                     }
@@ -290,7 +290,7 @@ impl Server {
                         self.level_event(1044, p, 0);
                     }
                 }
-                Ev::StoneCut(recipe) => {
+                Ev::StoneCut(recipe, _) => {
                     if let Some(r) = recipe {
                         self.award_recipes(&[r]);
                     }

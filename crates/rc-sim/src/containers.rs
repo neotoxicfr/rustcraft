@@ -970,9 +970,12 @@ impl Server {
         (burn, speed)
     }
 
-    /// Experience of the cooked recipes given back to the player who takes the result.
+    /// Recipes cooked since the last result taken, credited to the player who takes one: their
+    /// experience, their unlocking, then `recipe_crafted` for each, with what the furnace holds.
     pub(crate) fn furnace_xp(&mut self) {
-        let Some(p) = self.life.menu.as_ref().and_then(|m| m.block) else { return };
+        let Some(menu) = self.life.menu.as_ref() else { return };
+        let Some(p) = menu.block else { return };
+        let held: Vec<Stack> = menu.own.iter().take(3).flatten().cloned().collect();
         let Some(f) = self.life.furnaces.get_mut(&p) else { return };
         let used = std::mem::take(&mut f.used);
         f.dirty = true;
@@ -992,6 +995,9 @@ impl Server {
             }
         }
         self.award_recipes(&ids);
+        for id in &ids {
+            self.trig_recipe_crafted("minecraft:recipe_crafted", id, &held);
+        }
         if total > 0 {
             self.spawn_orbs(self.pos, total);
         }
