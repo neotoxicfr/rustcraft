@@ -967,7 +967,8 @@ mod tests {
         let Some(e) = crate::gui::tests_opt::env() else { return };
         let gui = crate::gui::tests_opt::gui(&e, crate::gui::tests_opt::ALL);
         let fresh = |key: &str| {
-            let title = rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::translate(key, vec![]), &gui.lang));
+            let title =
+                rc_text::styled_chars(&rc_text::flatten(&rc_text::Component::translate(key, vec![]), &gui.lang));
             let w = 30 + rc_text::width(&gui, &title) + 7;
             (title, w)
         };
