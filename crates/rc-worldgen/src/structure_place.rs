@@ -696,7 +696,7 @@ pub fn place_template(
         });
     }
     if !s.known_shape {
-        crate::shape_update::after_template(r, &placed);
+        crate::shape_update::after_template(r, &placed, flags);
     }
     if let Some(fin) = &s.entities {
         place_entities(r, t, pos, s, fin.as_deref());

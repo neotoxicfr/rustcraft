@@ -533,6 +533,9 @@ impl<'a> Region<'a> {
     }
 
     /// Placement of a block by the region (game flags; only 16 "no post-processing" counts).
+    /// Outside the build height nothing is written: world generation answers `true` all the same,
+    /// the live world `false`, as the game does (a template then leaves the cell out of its shape
+    /// pass).
     pub fn set(&mut self, x: i32, y: i32, z: i32, s: State, flags: u32) -> bool {
         if let Some(l) = &mut self.set_log {
             l.push(([x, y, z], s));
@@ -542,7 +545,7 @@ impl<'a> Region<'a> {
             return false;
         }
         if self.outside_height(y) {
-            return true;
+            return self.live_log.is_none();
         }
         if let Some(l) = &mut self.live_log {
             l.push(LiveOp::Set([x, y, z], s, flags));
