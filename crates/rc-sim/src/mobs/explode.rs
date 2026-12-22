@@ -575,7 +575,8 @@ impl Server {
         id.unwrap_or(0) as i32
     }
 
-    /// The explosion reaching the installed player (spectators excluded): impact point and cause
+    /// The explosion reaching the installed player (spectators excluded, and a player standing in
+    /// another world than the explosion's, `execute in`): impact point and cause
     /// (`fall_after_explosion`), impulse grace cancelled, damage (from its author when a mob is
     /// behind it), then its knockback added to its server velocity; returned for its packet
     /// unless it flies in creative mode. `double`: twice the radius. A player `author` is refused
@@ -594,7 +595,7 @@ impl Server {
         author: Option<&PlayerAuthor>,
     ) -> (Option<[f64; 3]>, AuthorHit) {
         let none = (None, None);
-        if self.game_mode == 3 {
+        if self.game_mode == 3 || !self.player_stands_here() {
             return none;
         }
         let t = Ent::Player;
@@ -676,7 +677,7 @@ impl Server {
         Some(PlayerAuthor { id, name: name.clone(), display: self.ent_display(e), named_item })
     }
 
-    /// Explosion packet to each player within 64 blocks of its centre, carrying that player's
+    /// Explosion packet to each player of its world within 64 blocks of its centre, carrying that player's
     /// own knockback (`own`: the current player's; `peers`: those of other players by seat,
     /// none for the others), like the game sends one per player.
     pub(crate) fn send_explosion(
@@ -696,14 +697,15 @@ impl Server {
             }
             return;
         }
-        if dist2(self.pos, center) < 4096.0 {
+        // Only the players standing in the explosion's world get the packet (the game sends it to
+        // the players of the level). The current player may stand elsewhere (`execute in`).
+        if self.player_stands_here() && dist2(self.pos, center) < 4096.0 {
             let mut mine = ex.clone();
             mine.knockback = own;
             let _ = self.send_to_current(Event::Explode(Box::new(mine)));
         }
-        // Only the players standing in the explosion's world get the packet (the game sends it to
-        // the players of the level): `as_player` would carry the test below into the guest's own
-        // world, where the same coordinates may well be in range.
+        // The others are chosen before `as_player`, which would carry the range test into the
+        // guest's own world, where the same coordinates may well be in range.
         let mut seats: Vec<Option<usize>> =
             self.kept_players().filter(|(_, c)| self.stands_here(&c.client_world)).map(|(seat, _)| seat).collect();
         // Stable: the host first, the guests in their arrival order (`other_player_seats`).

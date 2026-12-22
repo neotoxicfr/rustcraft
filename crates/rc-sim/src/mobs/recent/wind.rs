@@ -325,11 +325,11 @@ impl Server {
         cells
     }
 
-    /// The burst reaching the installed player (spectators and the dead excluded): impact point
-    /// and cause, fall grace of a player's wind charge; its knockback, unless it flies in
+    /// The burst reaching the installed player (spectators, the dead and a player standing in
+    /// another world than the burst's excluded): impact point and cause, fall grace of a player's wind charge; its knockback, unless it flies in
     /// creative mode (the packet then carries none).
     fn wind_burst_player(&mut self, center: [f64; 3], double: f64, kb_mult: f64, cause: Option<&'static str>) -> Option<[f64; 3]> {
-        if self.game_mode == 3 || !self.ent_alive(Ent::Player) {
+        if self.game_mode == 3 || !self.ent_alive(Ent::Player) || !self.player_stands_here() {
             return None;
         }
         let (Some(pos), Some(eye), Some(bb)) = (self.ent_pos(Ent::Player), self.ent_eye(Ent::Player), self.ent_bbox(Ent::Player))
