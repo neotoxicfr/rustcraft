@@ -1,0 +1,23 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            hive_pos: [I; 1, 2, 3],
+            flower_pos: {X: 4, Y: 5},
+            id: "minecraft:bee",
+            leash: {UUID: [I; 1, 2, 3, 4]}
+        },
+        {hive_pos: [I; 1, 2, 3], flower_pos: [I; 1, -1, 1], id: "minecraft:bee"},
+        {id: "minecraft:cow", leash: [I; -10, 64, 20], HivePos: {X: 1, Y: 2, Z: 3}},
+        {beam_target: [I; 1, 2, 3], id: "minecraft:end_crystal"},
+        {wander_target: [I; 1, 2, 3], id: "minecraft:wandering_trader", leash: 5},
+        {patrol_target: [I; 1, 2, 3], id: "minecraft:witch"},
+        {patrol_target: [I; 1, 2, 3], id: "minecraft:ravager"},
+        {patrol_target: [I; 1, 2, 3], id: "minecraft:pillager"},
+        {patrol_target: [I; 1, 2, 3], id: "minecraft:illusioner"},
+        {patrol_target: {X: 1, Y: 2, Z: "3"}, id: "minecraft:evoker"},
+        {patrol_target: [I; 1, 2, 3], id: "minecraft:vindicator"},
+        {id: "minecraft:vex", PatrolTarget: {X: 1, Y: 2, Z: 3}}
+    ]
+}

@@ -1,0 +1,14 @@
+{
+    DataVersion: 3459,
+    stats: {
+        "minecraft:mined": {"minecraft:short_grass": 12, "minecraft:iron_chain": 1},
+        "minecraft:used": {"minecraft:turtle_scute": 4},
+        "minecraft:broken": {"minecraft:turtle_scute": 2},
+        "minecraft:crafted": {"minecraft:turtle_scute": 1},
+        "minecraft:picked_up": {"minecraft:turtle_scute": 1},
+        "minecraft:dropped": {"minecraft:turtle_scute": 1},
+        "minecraft:killed": {"minecraft:potion": 1},
+        "minecraft:killed_by": {"minecraft:potion": 1},
+        "minecraft:custom": {"minecraft:jump": 1}
+    }
+}

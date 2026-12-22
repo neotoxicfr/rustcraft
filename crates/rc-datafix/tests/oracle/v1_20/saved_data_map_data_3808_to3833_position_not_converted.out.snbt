@@ -1,0 +1,4 @@
+{
+    data: {frames: [{pos: [I; 1, 2, 3]}], banners: [{color: "white", pos: {X: 10, Y: 64, Z: -3}}]},
+    DataVersion: 3808
+}
