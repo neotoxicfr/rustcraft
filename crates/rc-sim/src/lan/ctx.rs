@@ -71,7 +71,7 @@ pub struct PlayerCtx {
     pub player_hit: Option<(crate::mobs::mob::Ent, i32)>,
     pub player_ticks: i32,
     pub attack_ticker: i32,
-    pub last_main_hand: Option<(String, i32)>,
+    pub last_main_hand: Option<String>,
     pub player_vel: [f64; 3],
     // Player body as seen by mobs: parrots, swimming, stingers, mount, cube contact.
     pub shoulder: [Option<rc_proto::nbt::Nbt>; 2],

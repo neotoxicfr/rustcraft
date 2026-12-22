@@ -288,9 +288,14 @@ fn items_refused_by_the_comparison_cost_no_allocation() {
         }
     };
     pick_up(&mut p); // lazily built tables and switches
-    let counter_check = crate::test_alloc::allocations();
-    drop(std::hint::black_box(Box::new(0u64)));
-    assert!(crate::test_alloc::allocations() > counter_check, "the test allocator does not count (memstats feature?)");
+    // The `memstats` build installs the whole-binary counter instead of the per-thread one: the
+    // allocation count is then not this test's, only the refusals are checked.
+    let per_thread_count = !cfg!(feature = "memstats");
+    if per_thread_count {
+        let counter_check = crate::test_alloc::allocations();
+        drop(std::hint::black_box(Box::new(0u64)));
+        assert!(crate::test_alloc::allocations() > counter_check, "the per-thread allocation counter does not count");
+    }
     let before = crate::test_alloc::allocations();
     for _ in 0..10 {
         pick_up(&mut p);
@@ -298,7 +303,9 @@ fn items_refused_by_the_comparison_cost_no_allocation() {
     let allocations = crate::test_alloc::allocations() - before;
     assert_eq!((on_ground(&p, flesh), on_ground(&p, leather)), (Some(3), Some(1)), "both refused");
     assert_eq!(held(&p, helmeted, HEAD).as_deref(), Some("minecraft:diamond_helmet"));
-    assert_eq!(allocations, 0, "allocations of 10 pickups of two mobs by refused items");
+    if per_thread_count {
+        assert_eq!(allocations, 0, "allocations of 10 pickups of two mobs by refused items");
+    }
     finish(p, dir);
 }
 
@@ -397,8 +404,8 @@ fn summoned_lightning_strikes_and_vanishes() {
 /// pick up, per tick, with no item in the world, with 500 items out of everyone's reach, with 500
 /// items of which a hundred lie in the mobs' reach but are refused by the species (glow ink sacs),
 /// and with a hundred in reach wanted but refused by the comparison (rotten flesh by zombies holding
-/// an iron sword). The count of reach tests (mobs × items listed) and of allocations per tick are
-/// printed too (deterministic).
+/// an iron sword). The count of reach tests (mobs × items listed) and of allocations per tick
+/// (without the `memstats` feature) are printed too (deterministic).
 #[test]
 #[ignore]
 fn bench_common_pickup_scan() {
@@ -422,7 +429,10 @@ fn bench_common_pickup_scan() {
             allocations = (crate::test_alloc::allocations() - before) / u64::from(rounds);
         }
         let tests = mobs.len() * p.s.life.drops.len();
-        println!("{label}: best {best:.1} µs per tick for {} mobs, {tests} reach tests, {allocations} allocations per tick", mobs.len());
+        // Per-thread count only: the `memstats` build replaces that counter (it would read 0).
+        let allocations =
+            if cfg!(feature = "memstats") { String::new() } else { format!(", {allocations} allocations per tick") };
+        println!("{label}: best {best:.1} µs per tick for {} mobs, {tests} reach tests{allocations}", mobs.len());
     };
     measure(&mut p, "no item");
     for k in 0..500 {
