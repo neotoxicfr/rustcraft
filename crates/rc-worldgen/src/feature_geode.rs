@@ -259,7 +259,7 @@ mod tests {
         let data = DecorData::from_jar(&jar).expect("decoration data");
         let b = Blocks::new(&v, &data).expect("blocks");
         let biome_index = Default::default();
-        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default() };
+        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
         let geode = |crystals: &str| {
             let text = format!(
                 r##"{{"blocks": {{"filling_provider": {{"id": "minecraft:air"}},

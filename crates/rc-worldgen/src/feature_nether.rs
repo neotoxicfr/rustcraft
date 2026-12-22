@@ -653,7 +653,7 @@ mod tests {
         let data = DecorData::from_jar(&jar).expect("decoration data");
         let b = Blocks::new(&v, &data).expect("blocks");
         let biome_index = Default::default();
-        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default() };
+        let mut c = ParseCtx { b: &b, data: &data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
         let mut reg = Registry::default();
         let pillar = |direction: &str| {
             let text =

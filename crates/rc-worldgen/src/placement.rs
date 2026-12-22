@@ -370,7 +370,7 @@ mod tests {
     fn modifiers_outside_the_bounds_of_the_game_are_refused_at_load() {
         let Some(w) = world_data() else { return };
         let biome_index = HashMap::new();
-        let c = ParseCtx { b: &w.blocks, data: &w.decor, biome_index: &biome_index, providers: HashMap::new() };
+        let c = ParseCtx { b: &w.blocks, data: &w.decor, biome_index: &biome_index, providers: HashMap::new(), resolving: Vec::new() };
         let accepted = |text: &str| Modifier::parse(&crate::json::parse(text).expect("JSON"), &c).is_ok();
         for (text, want) in [
             (r#"{"type":"cuboid","xz_size":1,"y_size":16}"#, true),

@@ -12,7 +12,7 @@ use rc_proto_v777::entity::Meta;
 use super::riding::player_pilots;
 use super::{BUBBLE_TIME, TIME_TO_EJECT};
 use crate::minecart::Cart;
-use crate::mobs::mob::Passenger;
+use crate::mobs::mob::{Ent, Passenger};
 use crate::mobs::recent::vibration::Src;
 use crate::server::Server;
 
@@ -177,7 +177,7 @@ impl Server {
     /// steers). A LAN guest, whom the mob code cannot name, gives no source rather than the host.
     fn boat_pilot_source(&self, c: &Cart) -> Option<Src> {
         let pilot = c.passengers.first().filter(|_| player_pilots(c))?;
-        self.passenger_ent(*pilot).map(Src::Living)
+        matches!(pilot, Passenger::Player(id) if *id == self.player_id).then_some(Src::Living(Ent::Player))
     }
 
     /// The delayed effect of a bubble column under the boat: after 60 ticks over it, a column that

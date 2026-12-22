@@ -16,7 +16,7 @@ use rc_proto::nbt::Nbt;
 /// Loads the feature written in `json` with `reg`, its references read from `data`.
 fn load_in(reg: &mut Registry, b: &Blocks, data: &DecorData, json: &str) -> Result<Feature, Error> {
     let biome_index = Default::default();
-    let mut c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default() };
+    let mut c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
     let id = reg.feature_ref(&crate::json::parse(json).expect("json"), &mut c)?;
     Ok(reg.features[id.0 as usize].clone())
 }

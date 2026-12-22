@@ -82,7 +82,7 @@ fn pieces_in_a_converted_chunk_only_reach_the_regenerated_band() {
             spider_placed: spider_placed.clone(),
         };
         let chest_corridor = Arc::new(ShPiece {
-            kind: ShKind::ChestCorridor,
+            kind: ShKind::ChestHall,
             orient: Dir::South,
             door: Door::Opening,
             depth: 1,
