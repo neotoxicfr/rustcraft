@@ -11,6 +11,7 @@ use rc_data::flags;
 use rc_proto_v777::item::ItemStack;
 
 use crate::crack::CrackedBlock;
+use crate::gaze::Aim;
 use crate::item_use::{BlockTags, ItemView, UseIds, tool_speed};
 use crate::particles::{Kind as PKind, Options as POptions};
 use crate::pick::Hit;
@@ -1228,10 +1229,10 @@ impl crate::App {
     }
 
     /// Interaction with an entity (§ 4.2): the packet, then the entity's local reaction as the
-    /// game's client runs it (`entity_use.rs`); only a success stops the click.
-    fn interact_entity(&mut self, hand: usize, id: i32, at: [f64; 3]) -> UseRes {
-        let Some((e, feet)) = self.entities.aimed(id) else { return UseRes::Pass };
-        let rel = [at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]];
+    /// game's client runs it (`entity_use.rs`); only a success stops the click. `rel`: hit point
+    /// relative to the entity when it was aimed at.
+    fn interact_entity(&mut self, hand: usize, id: i32, rel: [f64; 3]) -> UseRes {
+        let Some((e, _)) = self.entities.aimed(id) else { return UseRes::Pass };
         let kind = e.kind.clone();
         let occupied = !e.passengers.is_empty();
         let dragon_part = e.id != id;
@@ -1787,7 +1788,8 @@ impl crate::App {
     }
 
     /// Right click (§ 3.1).
-    fn start_use(&mut self, hit: Hit) {
+    fn start_use(&mut self, aimed: Aim) {
+        let hit = aimed.hit;
         if self.act.mining {
             return;
         }
@@ -1803,15 +1805,12 @@ impl crate::App {
             let anim =
                 self.hand_stack(hand).map_or([1, 6], |s| ItemView::new(s, &self.data, &self.act.ids).interact_anim());
             // Entity whose block is outside the border: right click abandoned (no hand).
-            if let Hit::Entity { id, .. } = hit
-                && self.entities.aimed(id).is_some_and(|(_, feet)| {
-                    !self.weather.border.block_within(feet.map(|v| v.floor() as i32))
-                })
-            {
+            if aimed.feet.is_some_and(|feet| !self.weather.border.block_within(feet.map(|v| v.floor() as i32))) {
                 return;
             }
-            if let Hit::Entity { id, at } = hit
-                && let UseRes::Success { swing } = self.interact_entity(hand, id, at)
+            if let Hit::Entity { id, .. } = hit
+                && let Some(rel) = aimed.offset()
+                && let UseRes::Success { swing } = self.interact_entity(hand, id, rel)
             {
                 if swing {
                     self.act_swing(hand, anim);
@@ -1876,7 +1875,7 @@ impl crate::App {
 
     /// Interaction tick, before the player physics (§ 1.3, 3.1, 6); `aimed`: what the crosshair
     /// aimed at when the tick started.
-    pub fn act_tick(&mut self, aimed: Hit) {
+    pub(crate) fn act_tick(&mut self, aimed: Aim) {
         self.act.tick += 1;
         // Tooltip context: peaceful difficulty, operator, server tick rate.
         crate::tooltips::set_context(self.exact.difficulty.0 == 0, self.debug.op_level >= 2, self.exact.rate.rate);
@@ -1905,7 +1904,8 @@ impl crate::App {
             self.act.release_all();
         }
         // The demonstration script has just turned the view: it aims again.
-        let hit = if self.act.script.is_some() { self.pick_at(1.0) } else { aimed };
+        let aimed = if self.act.script.is_some() { self.aim() } else { aimed };
+        let hit = aimed.hit;
         // Action keys (§ 6): swap hands, then drop.
         let (swap, drop) = (std::mem::take(&mut self.act.swap), self.act.drop.take());
         if !blocked && self.env.game_mode != 3 {
@@ -1933,14 +1933,14 @@ impl crate::App {
         }
         while self.act.presses[1] > 0 {
             self.act.presses[1] -= 1;
-            self.start_use(hit);
+            self.start_use(aimed);
         }
         while self.act.presses[2] > 0 {
             self.act.presses[2] -= 1;
             self.pick_block(hit);
         }
         if self.act.held[1] && grabbed && !blocked && self.act.right_delay == 0 && self.act.using.is_none() {
-            self.start_use(hit);
+            self.start_use(aimed);
         }
         let down = !blocked && !instant && self.act.held[0] && grabbed;
         self.continue_attack(down, hit);

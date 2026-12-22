@@ -328,3 +328,45 @@ fn relative_teleport_moves_the_previous_position_too() {
     let previous = previous_position(&p, [5.8, 64.0, 0.25]);
     assert!(close(previous, [10.8, 70.0, 5.0]), "{previous:?}");
 }
+
+/// The hit point sent for a click is relative to where the entity stood when it was aimed at, at
+/// the start of the tick, not to where the tick has moved it since. Same for a dragon part.
+#[test]
+fn hit_point_is_relative_to_the_entity_aimed_at() {
+    let mut s = Scene::new();
+    s.spawn(1, "zombie", [0.5, 64.0, 2.5], 0);
+    let aim = |s: &Scene| Aim::of(s.aim(EYE, None), &s.ents, |e| e.pos);
+    let aimed = aim(&s);
+    let expected = aimed.offset().expect("zombie");
+    assert!(close(expected, [0.0, 1.62, -0.3]), "{expected:?}");
+    let path = rc_proto_v777::entity::PositionSync {
+        id: 1,
+        path: rc_proto_v777::entity::PositionPath { linear: true, steps: vec![([0.8, 64.0, 2.5], 0)] },
+        yaw: 0.0,
+        pitch: 0.0,
+        on_ground: true,
+    };
+    s.ents.apply(EntityEvent::Sync(path));
+    for _ in 0..4 {
+        s.ents.tick();
+    }
+    assert!((s.ents.map[&1].pos[0] - 0.8).abs() < 1e-6, "the zombie walked");
+    assert_eq!(aimed.feet, Some([0.5, 64.0, 2.5]));
+    assert_eq!(aimed.offset(), Some(expected));
+    let mut s = Scene::new();
+    s.dragon([0.5, 65.0, 9.0]);
+    let head = aim(&s);
+    s.ents.map.get_mut(&1).expect("dragon").pos[0] += 0.3;
+    assert!(close(head.offset().expect("head"), [0.0, 0.62, -0.5]), "{head:?}");
+}
+
+/// A frame stands at the middle of its box, not at the corner of the block its packet names.
+#[test]
+fn hit_point_on_a_frame_is_relative_to_its_middle() {
+    let mut s = Scene::new();
+    s.spawn(1, "item_frame", [0.0, 65.0, 2.0], 2);
+    let table = s.data.entity_dims.clone();
+    let aim = Aim::of(s.aim(EYE, None), &s.ents, |e| e.bounding_box(&table, &|_| None, false).0);
+    let offset = aim.offset().expect("frame");
+    assert!(close(offset, [0.0, 0.12, -0.031_25]), "{offset:?}");
+}

@@ -4,7 +4,8 @@
 
 use crate::App;
 use crate::camera::{Shake, UseFov};
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entities, Entity, Kind};
+use crate::pick::Hit;
 
 #[cfg(test)]
 #[path = "tests_ecarts_m35.rs"]
@@ -28,6 +29,39 @@ pub(crate) struct Gaze {
     pub root: i32,
     /// The entity looked through, `None` for the local player.
     pub followed: Option<i32>,
+}
+
+/// What the clicks of a tick aim at, with the position the entity had then (its own or its
+/// part's): the entities move before the clicks are handled, and the server is told where on the
+/// entity the hit point was.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Aim {
+    pub hit: Hit,
+    /// `None` when no entity is aimed at.
+    pub feet: Option<[f64; 3]>,
+}
+
+impl Aim {
+    /// `placed`: position of an entity as the client works it out (attached to a block or not).
+    pub fn of(hit: Hit, ents: &Entities, placed: impl Fn(&Entity) -> [f64; 3]) -> Aim {
+        let feet = match hit {
+            Hit::Entity { id, .. } => feet_of(id, ents, placed),
+            _ => None,
+        };
+        Aim { hit, feet }
+    }
+
+    /// Hit point relative to the entity aimed at.
+    pub fn offset(&self) -> Option<[f64; 3]> {
+        let Hit::Entity { at, .. } = self.hit else { return None };
+        self.feet.map(|feet| [at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]])
+    }
+}
+
+/// Position of the entity or dragon part `id`.
+fn feet_of(id: i32, ents: &Entities, placed: impl Fn(&Entity) -> [f64; 3]) -> Option<[f64; 3]> {
+    let (e, feet) = ents.aimed(id)?;
+    Some(if e.id == id { placed(e) } else { feet })
 }
 
 /// Entities attached to a block: their position is worked out from it, like their box, and does
@@ -132,6 +166,16 @@ impl App {
         let ents = self.renderer.as_ref().and_then(|r| r.entities.as_ref());
         let painting = |v: i32| ents.and_then(|r| r.painting_size(v));
         e.bounding_box(self.dims_table(), &painting, crate::debug_render::framed_map(e, &self.component_ids))
+    }
+
+    /// What the clicks of the tick aim at.
+    pub(crate) fn aim(&self) -> Aim {
+        Aim::of(self.pick_at(1.0), &self.entities, |e| self.placed_box(e).0)
+    }
+
+    /// Position of the entity or dragon part `id`.
+    pub(crate) fn aimed_feet(&self, id: i32) -> Option<[f64; 3]> {
+        feet_of(id, &self.entities, |e| self.placed_box(e).0)
     }
 
     /// Feet at the fraction `pt` of the entity looked through.

@@ -688,7 +688,7 @@ impl crate::App {
                 self.feedback("debug.inspect.client.block");
             }
             crate::pick::Hit::Entity { id, .. } => {
-                let Some((e, pos)) = self.entities.aimed(id) else { return };
+                let (Some((e, _)), Some(pos)) = (self.entities.aimed(id), self.aimed_feet(id)) else { return };
                 let kind = format!("minecraft:{}", e.kind);
                 if add_nbt && pull {
                     let t = self.next_query(Pending::Entity { id: kind, pos });
