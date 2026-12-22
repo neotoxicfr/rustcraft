@@ -1023,9 +1023,9 @@ impl Server {
         ra == rb
     }
 
-    /// Do the player and the mob share a root vehicle?
+    /// Do the player and the mob share a root vehicle (a mob, a minecart or a boat)?
     pub(crate) fn player_same_root(&self, m: &Mob) -> bool {
-        let Some(pv) = self.mobs.mounts.riding.vehicle else { return false };
+        let Some(pv) = self.player_vehicle_id() else { return false };
         self.root_of(-1, Some(pv)) == self.root_of(m.id, m.mount.vehicle)
     }
 
