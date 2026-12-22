@@ -607,6 +607,7 @@ fn be_type(block: &str) -> Option<String> {
         "bee_nest" => "beehive",
         "soul_campfire" => "campfire",
         "trapped_chest" => "trapped_chest",
+        n if n.ends_with("copper_chest") => "chest",
         n if n.ends_with("shulker_box") => "shulker_box",
         n if n.ends_with("_hanging_sign") => "hanging_sign",
         n if n.ends_with("_sign") => "sign",
