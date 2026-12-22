@@ -20,10 +20,7 @@ fn probe(tag: &str) -> Option<(Probe, std::path::PathBuf)> {
     p.run(
         "fill 200 -60 200 231 -60 231 minecraft:stone\nfill 200 -59 200 231 -50 231 minecraft:air\nplayer 216.5 -59 202.5 0 0\n",
     );
-    if name_at(&p, [216, -60, 216]) != "minecraft:stone" {
-        eprintln!("area 200..231 missing from the copy");
-        return None;
-    }
+    assert_eq!(name_at(&p, [216, -60, 216]), "minecraft:stone", "area 200..231 missing from the copy");
     p.s.game_mode = 0;
     p.s.view = 8;
     // Player ready (damage taken).
