@@ -360,18 +360,16 @@ impl Effects {
         self.get(id).map(|e| e.amp)
     }
 
-    /// Modifiers of the effects on an attribute: (additions, base multiplier, total multiplier).
-    pub fn modifiers(&self, attr: &str) -> Vec<(String, f64, i32)> {
-        let mut out = Vec::new();
+    /// Each modifier of the effects on an attribute, in their order: identifier, amount, operation.
+    pub(crate) fn for_each_modifier(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {
                 if *a == attr {
-                    out.push(((*id).to_owned(), amount * f64::from(e.amp + 1), *op));
+                    visit(id, amount * f64::from(e.amp + 1), *op);
                 }
             }
         }
-        out
     }
 
     /// Absorption and shared flags go out again. Not the particle list nor the ambient flag: a
@@ -429,36 +427,32 @@ impl Server {
 
     /// Registered modifiers of a player attribute (set by `/attribute`).
     pub(crate) fn stored_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        list(self.pdata.root.get("attributes"))
-            .iter()
-            .find(|a| a.get("id").and_then(Nbt::as_str) == Some(name))
-            .map(|a| {
-                list(a.get("modifiers"))
-                    .iter()
-                    .filter_map(|m| {
-                        let id = m.get("id")?.as_str()?.to_owned();
-                        let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
-                        let op = match m.get("operation").and_then(Nbt::as_str) {
-                            Some("add_multiplied_base") => 1,
-                            Some("add_multiplied_total") => 2,
-                            _ => 0,
-                        };
-                        Some((id, amount, op))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        let mut out = Vec::new();
+        self.for_each_stored_mod(name, |id, amount, op| out.push((id.to_owned(), amount, op)));
+        out
     }
 
-    /// Modifiers of a player attribute: registered, creative mode, crouching, worn equipment
-    /// (W8a, `attrs.rs`), then effects.
+    /// Each registered modifier of a player attribute, in their order, read in place.
+    pub(crate) fn for_each_stored_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
+        let registered = list(self.pdata.root.get("attributes"));
+        let Some(a) = registered.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name)) else { return };
+        for m in list(a.get("modifiers")) {
+            let Some(id) = m.get("id").and_then(Nbt::as_str) else { continue };
+            let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
+            let op = match m.get("operation").and_then(Nbt::as_str) {
+                Some("add_multiplied_base") => 1,
+                Some("add_multiplied_total") => 2,
+                _ => 0,
+            };
+            visit(id, amount, op);
+        }
+    }
+
+    /// Modifiers of a player attribute, in the order of [`Server::for_each_player_mod`].
     pub(crate) fn player_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        let mut m = self.stored_mods(name);
-        m.extend(self.creative_mods(name));
-        m.extend(self.crouch_mods(name));
-        m.extend(self.equip_mods(name));
-        m.extend(self.life.fx.modifiers(name));
-        m
+        let mut out = Vec::new();
+        self.for_each_player_mod(name, |id, amount, op| out.push((id.to_owned(), amount, op)));
+        out
     }
 
     /// Maximum health of the entity the end credits just made, when it takes the health kept:
