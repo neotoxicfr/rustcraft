@@ -729,3 +729,53 @@ fn a_saved_block_far_away_falls_back_to_the_position() {
     assert_eq!(at([-0.5; 3], [i32::MAX; 3]), [-1; 3]);
     assert_eq!(at([-3.0e9; 3], [i32::MAX; 3]), [i32::MIN; 3]);
 }
+
+/// An armor stand is not placed where another player of the same world stands, and its item is
+/// kept; a spectator or a player of another world does not matter. Before, only the placing player
+/// was looked at.
+#[test]
+fn an_armor_stand_is_not_placed_inside_another_player() {
+    let (mut p, _dir) = crate::other_dimension_send_tests::new_world("deco-stand-guest");
+    p.s.pos = [0.5, -60.0, 0.5];
+    p.s.game_mode = 0;
+    let _guest = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [2.5, -60.0, 0.5]);
+    let set_guest = |p: &mut Probe, world: &str, game_mode: i32| {
+        let c = p.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()).expect("guest");
+        c.client_world = world.into();
+        c.game_mode = game_mode;
+    };
+    let here = p.s.dim.name.clone();
+    for (world, game_mode, stands) in [(here.as_str(), 0, 0), (here.as_str(), 3, 1), (crate::dims::NETHER, 0, 1)] {
+        set_guest(&mut p, world, game_mode);
+        assert_eq!(stands_placed(&mut p), stands, "guest in {world}, game mode {game_mode}");
+    }
+    p.s.lan_close();
+}
+
+/// Any entity keeps an armor stand from being placed: an arrow, primed TNT and a falling block too.
+/// Before, these three were not looked at.
+#[test]
+fn an_armor_stand_is_not_placed_on_a_moving_object() {
+    let (mut p, dir) = open("deco-stand-objects");
+    for what in ["arrow", "tnt", "falling_block"] {
+        run(&mut p, &format!("summon minecraft:{what} 2.5 -59.5 0.5"));
+        assert_eq!(stands_placed(&mut p), 0, "placed on {what}");
+        p.s.proj.list.clear();
+        p.s.bs.entities.list.clear();
+        assert_eq!(stands_placed(&mut p), 1, "{what} gone");
+    }
+    finish(p, dir);
+}
+
+/// Armor stands placed by one click on the ground at (2, 0) (0 or 1), the item kept if refused;
+/// the stand is taken away again.
+fn stands_placed(p: &mut Probe) -> usize {
+    hold(p, "minecraft:armor_stand", 1);
+    p.s.use_item_on_block([2, -61, 0], Dir::Up, [0.5, 1.0, 0.5]);
+    let placed = decos(p, DKind::Stand);
+    assert_eq!(p.s.slots[36 + p.s.held as usize].is_none(), !placed.is_empty(), "item consumed only if placed");
+    for (id, _) in &placed {
+        p.s.deco_remove(*id);
+    }
+    placed.len()
+}

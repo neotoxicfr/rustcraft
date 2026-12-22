@@ -287,13 +287,18 @@ impl Server {
         self.room_free(crate::solid_entities::RoomFor::NoEntity, b)
     }
 
-    /// An entity (spectator excluded) whose box overlaps `b`.
+    /// An entity of any family (spectators excluded) whose box overlaps `b`. The entity list of the
+    /// commands leaves out the other players, and the projectiles, falling blocks and primed TNT,
+    /// which `entities_in` counts.
     pub(super) fn any_entity_in(&self, b: &Aabb) -> bool {
         use crate::commands::ents::E;
-        self.all_ents()
-            .into_iter()
-            .filter(|e| !(*e == E::Player && self.game_mode == 3))
-            .any(|e| self.e_bbox(e).intersects(b))
+        self.lan_others_here().any(|c| c.game_mode != 3 && crate::mobs::guest_box(c).intersects(b))
+            || self.entities_in(b, false, None, false) > 0
+            || self
+                .all_ents()
+                .into_iter()
+                .filter(|e| !(*e == E::Player && self.game_mode == 3))
+                .any(|e| self.e_bbox(e).intersects(b))
     }
 
     /// Right click on a stand; true if the equipment changed.
