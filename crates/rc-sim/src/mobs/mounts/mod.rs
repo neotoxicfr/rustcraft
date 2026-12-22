@@ -13,6 +13,8 @@ pub(crate) mod trap;
 pub use llama::World;
 
 #[cfg(test)]
+mod shared_mount_tests;
+#[cfg(test)]
 mod steering_rider_tests;
 #[cfg(test)]
 mod tests;
@@ -687,9 +689,6 @@ impl Server {
         if !handles(m.kind) {
             return false;
         }
-        let state = self.st(on);
-        let (mut vol, mut pitch, mut step, liquid) = self.sound_type_of(state);
-        let above = [on[0], on[1] + 1, on[2]];
         match m.kind {
             Kind::Llama | Kind::TraderLlama => {
                 self.mount_sound(m, "minecraft:entity.llama.step", 0.15, 1.0);
@@ -708,25 +707,15 @@ impl Server {
             }
             _ => {}
         }
-        if liquid {
+        let state = self.st(on);
+        if self.data.state(state).is_some_and(|i| i.fluid != 0) {
             return true;
         }
-        if self.bname(above) == "minecraft:snow" {
-            (vol, pitch, step) = {
-                let (v, p, s, _) = self.sound_type_of(self.st(above));
-                (v, p, s)
-            };
-        }
+        let above = [on[0], on[1] + 1, on[2]];
+        let snow = self.bname(above) == "minecraft:snow";
+        let (vol, pitch, wood) = self.hoof_sound_of(if snow { self.st(above) } else { state });
         let vehicle = !m.mount.passengers.is_empty();
         let can_gallop = !chested(m.kind);
-        let wood = matches!(
-            step.as_str(),
-            "minecraft:block.wood.step"
-                | "minecraft:block.nether_wood.step"
-                | "minecraft:block.stem.step"
-                | "minecraft:block.cherry_wood.step"
-                | "minecraft:block.bamboo_wood.step"
-        );
         if vehicle && can_gallop {
             m.mount.gallop_counter += 1;
             if m.mount.gallop_counter > 5 && m.mount.gallop_counter % 3 == 0 {
@@ -751,17 +740,19 @@ impl Server {
         true
     }
 
-    /// Sound set of a state: volume, pitch, step sound, liquid.
-    fn sound_type_of(&self, state: u32) -> (f32, f32, String, bool) {
-        let liquid = self.data.states.get(state as usize).is_some_and(|i| i.fluid != 0);
-        let t = self
-            .data
-            .states
-            .get(state as usize)
-            .and_then(|i| self.data.sound_types.get(usize::from(i.sound)))
-            .cloned()
-            .unwrap_or_default();
-        (t.volume, t.pitch, t.step, liquid)
+    /// Volume and pitch of a state's sound set, and whether a hoof rings on it (wood).
+    fn hoof_sound_of(&self, state: u32) -> (f32, f32, bool) {
+        let sounds = self.data.state(state).and_then(|i| self.data.sound_types.get(usize::from(i.sound)));
+        let Some(t) = sounds else { return (0.0, 0.0, false) };
+        let wood = matches!(
+            t.step.as_str(),
+            "minecraft:block.wood.step"
+                | "minecraft:block.nether_wood.step"
+                | "minecraft:block.stem.step"
+                | "minecraft:block.cherry_wood.step"
+                | "minecraft:block.bamboo_wood.step"
+        );
+        (t.volume, t.pitch, wood)
     }
 
     /// Equine fall; true if handled.

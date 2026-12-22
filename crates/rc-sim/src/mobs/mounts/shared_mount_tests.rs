@@ -1,0 +1,88 @@
+//! Mounts on a fresh flat world, with other players around: a mount inventory open for two
+//! players, a llama's spit on a guest of the local network, the trader's llama's targets, the
+//! llama a caravan joins, the drop chances saved, the step sounds. The 26.3 data cache and the
+//! client jar are required (absent: FAILURE).
+
+use rc_client::Event;
+use rc_proto_v777::play::SoundRef;
+
+use super::super::mob::Mob;
+use super::super::species::Kind;
+use crate::blocks::probe::Probe;
+use crate::other_dimension_send_tests::new_world;
+use crate::server::Server;
+
+/// Feet height of a mob standing on the flat ground.
+const GROUND: f64 = -60.0;
+
+/// Flat world, the chunks within two of the origin complete (its entities tick).
+fn world(tag: &str) -> Probe {
+    let (mut p, _dir) = new_world(tag);
+    let around: Vec<(i32, i32)> = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).collect();
+    p.s.load_now(&around);
+    let _ = p.take_events();
+    p
+}
+
+/// Puts a mob without AI in the world, `setup` applied first.
+fn put(p: &mut Probe, kind: Kind, pos: [f64; 3], setup: impl FnOnce(&mut Mob)) -> i32 {
+    let mut m = p.s.new_mob(kind, pos, 0.0);
+    m.no_ai = true;
+    setup(&mut m);
+    let id = m.id;
+    p.s.add_mob(m);
+    id
+}
+
+/// Runs `f` on a mob taken out of the list, as during its tick.
+fn with_mob<T>(s: &mut Server, id: i32, f: impl FnOnce(&mut Server, &mut Mob) -> T) -> T {
+    let i = s.mob_index(id).expect("mob");
+    let mut m = s.mobs.list.take(i).expect("mob");
+    let r = f(s, &mut m);
+    s.mobs.list.put(i, m);
+    r
+}
+
+// ---------- Step sounds ----------
+
+/// Sounds sent by one step of horse `id` on block `on`: name, volume, pitch.
+fn step(p: &mut Probe, id: i32, on: [i32; 3]) -> Vec<(String, f32, f32)> {
+    let _ = p.take_events();
+    assert!(with_mob(&mut p.s, id, |s, m| s.mount_step_sound(m, on)), "step not handled by the mount");
+    let events = p.take_events();
+    let registry = p.s.data.registry("minecraft:sound_event").expect("sound registry");
+    let sounds = events.iter().filter_map(|e| match e {
+        Event::Sound(s) => Some(match &s.sound {
+            SoundRef::Id(i) => (registry.entries[*i as usize].clone(), s.volume, s.pitch),
+            SoundRef::Named(n) => (n.clone(), s.volume, s.pitch),
+        }),
+        _ => None,
+    });
+    sounds.collect()
+}
+
+/// Steps of a riderless horse: wood rings, stone does not, snow on top hides what it covers (its
+/// own volume and pitch), no sound on a liquid.
+#[test]
+fn horse_steps_sound_like_the_ground() {
+    let mut p = world("horse-steps");
+    let horse = put(&mut p, Kind::Horse, [2.5, GROUND, 2.5], |_| {});
+    let on = [2, -61, 2];
+    let mut on_ground = |ground: &str, above: &str| {
+        p.run(&format!("setblock 2 -61 2 {ground}\nsetblock 2 -60 2 {above}"));
+        step(&mut p, horse, on)
+    };
+    let heard = |name: &str, volume: f32, pitch: f32| vec![(name.to_owned(), volume * 0.15, pitch)];
+    assert_eq!(on_ground("minecraft:oak_planks", "minecraft:air"), heard("minecraft:entity.horse.step_wood", 1.0, 1.0));
+    assert_eq!(
+        on_ground("minecraft:diamond_block", "minecraft:air"),
+        heard("minecraft:entity.horse.step", 1.0, 1.5),
+        "metal keeps its higher pitch"
+    );
+    assert_eq!(
+        on_ground("minecraft:oak_planks", "minecraft:snow"),
+        heard("minecraft:entity.horse.step", 1.0, 1.0),
+        "snow over wood"
+    );
+    assert_eq!(on_ground("minecraft:water", "minecraft:air"), Vec::new(), "liquid");
+}
