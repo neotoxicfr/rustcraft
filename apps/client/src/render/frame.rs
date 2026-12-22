@@ -182,7 +182,7 @@ impl Renderer {
         let last_pass = blur_radius.is_none();
         self.gui.encode_items(&self.queue, &mut self.up, &mut enc, self.timer.as_ref());
         // Screen effects of the frame, and the pass that draws the hand and the interface.
-        let effects = std::mem::take(&mut self.post_effects);
+        let mut effects = std::mem::take(&mut self.post_effects);
         let post = !effects.is_empty() && self.can_capture;
         let glow = self.entities.as_ref().is_some_and(|e| e.has_glow());
         // A world icon is copied between the hand and the interface: their own passes then.
@@ -462,6 +462,9 @@ impl Renderer {
                 self.timer.as_ref(),
             );
         }
+        // Consumed: the emptied list goes back for the next frame.
+        effects.clear();
+        self.post_effects = effects;
         let world_icon_copied = world_icon.is_some();
         if hand_pass == HandPass::Own {
             // First-person hand (`hand-camera.md` § 1.2): depth cleared (the hand is

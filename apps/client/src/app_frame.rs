@@ -212,8 +212,8 @@ impl App {
             let done = self.world.mesh_done(d);
             let t_send = Instant::now();
             t_done += t_send - t;
-            if let Some(remesh::Done { mesh, prep, in_place, .. }) = done {
-                self.misc.column_meshed(mesh.x, mesh.z);
+            if let Some(remesh::Done { mesh, prep, in_place, remeshed, .. }) = done {
+                self.misc.column_meshed((mesh.x, mesh.z), mesh.version, remeshed, self.world.min_y);
                 r.upload(&mesh, prep, in_place);
                 // Large arrays freed on the pool, not on the frame thread.
                 if o.pack == remesh::PackAt::Pool {
@@ -611,7 +611,7 @@ impl App {
         r.leash.verts.clear();
         // Screen effects (§ 6.2): server list then observed entity, only with a player.
         let cam_kind = self.exact.camera.and_then(|id| self.entities.map.get(&id)).map(|e| e.kind.as_str());
-        r.post_effects = self.misc.effects(self.exact.camera, cam_kind, self.camera.view.detached());
+        self.misc.effects(self.exact.camera, cam_kind, self.camera.view.detached(), &mut r.post_effects);
         r.post_blur = self.options.i("menuBackgroundBlurriness");
         let win_size = r.size();
         // Filled again below by the block entities drawn this frame.
@@ -690,8 +690,6 @@ impl App {
             );
             let me = self.entities.me.as_ref().filter(|_| shown);
             let hidden = self.exact.camera.filter(|_| !self.camera.view.detached());
-            // Flying copies of the picked-up items, drawn like their entity (`misc.rs`).
-            let pickups = self.misc.pickup_copies(pt);
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
@@ -728,7 +726,8 @@ impl App {
                     .filter(|(id, _)| Some(**id) != hidden)
                     .map(|(_, e)| e)
                     .chain(me)
-                    .chain(&pickups),
+                    // Flying copies of the picked-up items, drawn like their entity (`misc.rs`).
+                    .chain(self.misc.pickup_copies(pt)),
                 pt,
                 origin,
                 shot.pos,
@@ -777,8 +776,8 @@ impl App {
                 local_left: self.options.s("mainHand") == "left",
                 first_person: !self.camera.view.detached(),
             };
-            r.leash.verts =
-                misc::leash_vertices(&self.misc, &self.entities, &ctx, origin, shot.pos, &light, &in_view);
+            let ropes = &mut r.leash.verts;
+            misc::leash_vertices(&self.misc, &self.entities, &ctx, origin, shot.pos, &light, &in_view, ropes);
             // First-person hand: stack = inverse view × shake and sway × tilt.
             if r.view.hand
                 && self.ev.totem.show_hand

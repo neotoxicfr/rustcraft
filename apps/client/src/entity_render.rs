@@ -4996,27 +4996,16 @@ impl EntityRenderer {
         };
         // Light at the eyes' block, block at 15 if the entity is burning.
         let (b, s) = self.eye_light(e, world, light);
-        // Glow squid: 15 falling back to 0 over the last 10 ticks of darkness (index 17).
-        let glow_squid = || {
-            let dark = e.meta_int(17).unwrap_or(0);
-            let g = ((1.0 - dark as f32 / 10.0).clamp(0.0, 1.0) * 15.0) as u8;
-            if g == 15 { 15 } else { g.max(b) }
-        };
         let block = if new {
             if e.flags() & 1 != 0 || ki.has(K_SELF_LIT) {
                 15
             } else if ki.has(K_GLOW_SQUID) {
-                glow_squid()
+                glow_squid_light(e, b)
             } else {
                 b
             }
         } else {
-            match e.kind.as_str() {
-                _ if e.flags() & 1 != 0 => 15,
-                "vex" | "magma_cube" | "wither" | "blaze" | "allay" => 15,
-                "glow_squid" => glow_squid(),
-                _ => b,
-            }
+            block_light(e, b)
         };
         let packed = (u32::from(block) * 16) | ((u32::from(s) * 16) << 8);
         let red = red_overlay(e);
@@ -7104,6 +7093,25 @@ fn pulse_alpha(e: &Entity, id: u8, pt: f32) -> f32 {
         5 => f32::from(u8::from(e.meta_bool(17))),
         _ => 1.0,
     }
+}
+
+/// Block light a mob is drawn with, `world` being the one at the block of its eyes: 15 while it burns
+/// and for the kinds that light themselves. Its leash rope uses the same value at that end.
+pub(crate) fn block_light(e: &Entity, world: u8) -> u8 {
+    match e.kind.as_str() {
+        _ if e.flags() & 1 != 0 => 15,
+        "vex" | "magma_cube" | "wither" | "blaze" | "allay" => 15,
+        "glow_squid" => glow_squid_light(e, world),
+        _ => world,
+    }
+}
+
+/// Glow squid: 15 falling back to 0 over the last 10 ticks of darkness (index 17), never under the
+/// world's.
+fn glow_squid_light(e: &Entity, world: u8) -> u8 {
+    let dark = e.meta_int(17).unwrap_or(0);
+    let glow = ((1.0 - dark as f32 / 10.0).clamp(0.0, 1.0) * 15.0) as u8;
+    glow.max(world)
 }
 
 /// Red overlay on injury or death. The dragon is not a living-entity render: damage only;
