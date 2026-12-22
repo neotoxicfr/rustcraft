@@ -546,6 +546,10 @@ impl Server {
     }
 
     pub(crate) fn on_climbable(&self, m: &Mob) -> bool {
+        // Horses, llamas, camels and these flyers never climb.
+        if super::mounts::handles(m.kind) || matches!(m.kind, Kind::Ghast | Kind::HappyGhast | Kind::Phantom) {
+            return false;
+        }
         if m.kind.base() == Kind::Spider {
             return m.climbing;
         }
@@ -1519,19 +1523,19 @@ impl Server {
     }
 
     /// Pushable. Not in a chunk whose entities are frozen, where the pushes of every tick would
-    /// add up until the chunk lives again; horses and parrots have a rule of their own, without
-    /// that condition.
+    /// add up until the chunk lives again, nor on a climbable block; horses and parrots have a
+    /// rule of their own, without these conditions.
     pub(crate) fn mob_pushable(&self, m: &Mob) -> bool {
         let lives_here = || {
             let feet = m.block_pos();
             self.entities_tick_in((feet[0] >> 4, feet[2] >> 4))
         };
+        let own_rule = m.kind == Kind::Parrot || super::mounts::handles(m.kind);
         m.alive()
-            && !self.on_climbable(m)
             && super::surface::pushable(m)
             && super::mounts::pushable(m)
             && super::recent::pushable(m)
-            && (m.kind == Kind::Parrot || super::mounts::handles(m.kind) || lives_here())
+            && (own_rule || !self.on_climbable(m) && lives_here())
     }
 
     /// Push at the end of the AI step (§ 1.4): crowding then mutual push.

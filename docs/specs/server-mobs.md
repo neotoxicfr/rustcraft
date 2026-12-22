@@ -44,7 +44,8 @@ computes its own movement each tick. The path is the player's
    player controls the mount: speed × 0.1F.
 5. **Ladders**: like the player (clamping to ±0.15, fall ≥ −0.15), but a mob can
    never "hold" the ladder (holding while sneaking is specific to the player). A mob on a
-   climbable block is **not pushable**.
+   climbable block is **not pushable**. Horses, llamas, camels, ghasts, happy ghasts and phantoms
+   never climb.
 6. **Jump from the ground**: the player's formula without the sprint bonus (a mob that
    "sprints" in the sense of the flag gets one, but mobs do not set that flag
    except in special cases). 10-tick delay between jumps like the player.
@@ -127,7 +128,8 @@ the list:
   passes through blocks (entity without physics). A sleeping entity is never pushed.
 - Pushable: living, not a spectator, not on a climbable block, and in an area where
   entities tick (except "always active" entities). Some mobs are not
-  pushable (shulker, warden while emerging, attached mobs…): § 4.
+  pushable (shulker, warden while emerging, attached mobs…): § 4. Horses, llamas and camels are
+  pushable whenever nobody rides them, parrots always, on a climbable block or in a frozen chunk too.
 
 ### 1.5 Falling and fall damage
 
@@ -3339,6 +3341,10 @@ server and an instrumented reference model.
   | Mobs counted by the caps | 33 | - | V + 2 |
 
   Horses, llamas, camels and parrots are pushable even in a frozen chunk (their own rule).
+- Zombified piglin of a Nether portal (random tick): a player must be close to the portal's chunk.
+  Within 5 chunks (Chebyshev), any player holding tickets will do, a spectator included as long as
+  `spectators_generate_chunks` is true; farther, only a non-spectator within 128 blocks
+  (horizontal) of the chunk's centre.
 - The game unloads what no loading ticket holds. Nothing is unloaded here: a chunk already
   visited stays in memory, and it is the rules above that keep it still, its mobs neither
   ticking, nor despawning, nor counted.

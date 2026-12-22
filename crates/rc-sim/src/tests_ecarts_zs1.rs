@@ -293,3 +293,59 @@ fn block_events_ignore_the_view() {
         finish(p, dir);
     }
 }
+
+/// The zombified piglins of a Nether portal: a spectator (host or guest) within 5 chunks counts as
+/// long as it holds tickets, one chunk farther it no longer does, while another player counts up to
+/// 128 blocks. Before: a spectator never counted.
+#[test]
+fn a_spectator_near_a_portal_counts() {
+    let (mut p, dir) = open("zs1-portal");
+    // Portal in chunk (0, 0), of center (8, 8).
+    let portal = [3, -60, 12];
+    let near = [("8 blocks away", [16.5, -60.0, 8.5]), ("5 chunks away in a corner", [95.9, -60.0, -79.9])];
+    let six_chunks = [96.1, -60.0, 8.5];
+    let check = |p: &mut Probe, place: &dyn Fn(&mut Probe, i32, [f64; 3])| {
+        for rule in [false, true] {
+            cmd(p, &format!("gamerule minecraft:spectators_generate_chunks {rule}"));
+            for (label, pos) in near {
+                place(p, 3, pos);
+                assert_eq!(p.s.player_close_for_spawning(portal), rule, "spectator {label}, rule {rule}");
+            }
+            place(p, 3, six_chunks);
+            assert!(!p.s.player_close_for_spawning(portal), "spectator 6 chunks away, rule {rule}");
+            place(p, 0, six_chunks);
+            assert!(p.s.player_close_for_spawning(portal), "player 6 chunks away, rule {rule}");
+        }
+    };
+    check(&mut p, &|p, mode, pos| (p.s.game_mode, p.s.pos) = (mode, pos));
+    (p.s.game_mode, p.s.pos) = (0, [1000.5, -60.0, 8.5]);
+    let _keep = add_guest(&mut p.s, "Guest", six_chunks);
+    check(&mut p, &|p, mode, pos| {
+        let guest = p.s.lan.as_mut().and_then(|l| l.guests.last_mut()?.ctx.as_mut()).expect("guest");
+        (guest.game_mode, guest.pos) = (mode, pos);
+    });
+    p.s.lan_close();
+    finish(p, dir);
+}
+
+/// Feet on a ladder: a cow holds on and is not pushable; horses, llamas and camels never climb and,
+/// like the parrot, stay pushable. Before: none was pushable and the horses climbed.
+#[test]
+fn horses_and_parrots_on_a_ladder_stay_pushable() {
+    let (mut p, dir) = open("zs1-ladder");
+    cmd(&mut p, "setblock 8 -60 8 minecraft:ladder");
+    for (kind, climbs, pushable) in [
+        (Kind::Cow, true, false),
+        (Kind::Parrot, true, true),
+        (Kind::Horse, false, true),
+        (Kind::Llama, false, true),
+        (Kind::Camel, false, true),
+        (Kind::Phantom, false, true),
+        (Kind::Ghast, false, true),
+        (Kind::HappyGhast, false, true),
+    ] {
+        let m = p.s.new_mob(kind, [8.5, -60.0, 8.5], 0.0);
+        assert_eq!((p.s.on_climbable(&m), p.s.mob_pushable(&m)), (climbs, pushable), "{kind:?}");
+    }
+    finish(p, dir);
+}
