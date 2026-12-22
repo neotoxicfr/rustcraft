@@ -1324,6 +1324,12 @@ impl Mob {
         super::surface::gravity(self, self.attrs.gravity.value())
     }
 
+    /// Gravity of its movement: capped at 0.01 while it descends under slow falling.
+    pub fn effective_gravity(&self) -> f64 {
+        let g = self.gravity();
+        if self.vel[1] <= 0.0 && super::recent::has_effect(self, "minecraft:slow_falling") { g.min(0.01) } else { g }
+    }
+
     pub fn step_height(&self) -> f64 {
         if self.kind == Kind::SulfurCube && self.has_body_item() {
             return 0.0;

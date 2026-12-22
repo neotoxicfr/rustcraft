@@ -55,6 +55,8 @@ pub struct Vitals {
     pub sent_frozen: Option<i32>,
     pub fire: i32,
     pub fall: f64,
+    /// In water when its fluids were last read (own tick, then each movement out of water).
+    pub in_water: bool,
     /// Impulse context (wind charge jump): impact point whose height bounds the next fall, and
     /// grace ticks before a landing can forget it.
     pub impulse_impact: Option<[f64; 3]>,
@@ -227,6 +229,7 @@ impl Vitals {
             },
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
+            in_water: false,
             cooldown: 0,
             last_hurt: 0.0,
             dead: health <= 0.0,
@@ -1410,7 +1413,9 @@ impl Server {
         let eye_water = self.eye_in_water();
         let invul = self.abilities().invulnerable;
         // Lava touching the player's box, not only at its feet.
-        let in_lava = self.player_fluids().1 > 0.0;
+        let (water, lava, _) = self.player_fluids();
+        let in_lava = lava > 0.0;
+        self.life.vit.in_water = water > 0.0;
         // Game order: entity fire, lava that cushions the fall, void; then suffocation and
         // drowning; finally the crossed-block pass (water puts out there, lava and fire ignite
         // there) and freezing.
@@ -1538,7 +1543,7 @@ impl Server {
         }
         // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…) within
         // this move restarts the fall from zero, before the landing.
-        if self.life.vit.fall != 0.0 && self.move_resets_fall(before, d) {
+        if self.life.vit.fall != 0.0 && self.player_move_resets_fall(before, d) {
             self.life.vit.fall = 0.0;
         }
         self.movement_exhaustion(was_on_ground, d);
@@ -1556,6 +1561,16 @@ impl Server {
             self.life.combat.climbable = Some(crate::mobs::mth::block_of(self.pos));
         }
         self.impulse_after_move(d[1]);
+    }
+
+    /// [`Server::move_resets_fall`] for the player: the End's portals forget its fall too, and a
+    /// Nether portal when the rules make it act at once.
+    pub(crate) fn player_move_resets_fall(&self, before: [f64; 3], d: [f64; 3]) -> bool {
+        self.move_resets_fall(before, d, |s| {
+            self.phys.is_end_portal(s)
+                || (self.state_name(s) == "minecraft:nether_portal"
+                    && self.mob_rule_int("minecraft:players_nether_portal_default_delay", 80) == 0)
+        })
     }
 
     /// After a movement: the impulse context is forgotten (once the grace has elapsed) on the
@@ -1622,12 +1637,16 @@ impl Server {
     }
 
     /// The fall after a movement of `dy`: its descent added (converted to 32-bit float like in the
-    /// game) unless the player touches water, which forgets the fall; then the landing.
-    fn fall_after_move(&mut self, dy: f64) {
+    /// game) unless the player touches water, which forgets the fall, or was in water until this
+    /// movement; then the landing.
+    pub(crate) fn fall_after_move(&mut self, dy: f64) {
         if self.life.vit.fall == 0.0 && dy >= 0.0 {
             return; // nothing fallen, nothing to add
         }
-        if self.player_fluids().0 > 0.0 {
+        if !self.life.vit.in_water && self.player_fluids().0 > 0.0 {
+            self.life.vit.in_water = true;
+        }
+        if self.life.vit.in_water {
             self.life.vit.fall = 0.0;
             return;
         }

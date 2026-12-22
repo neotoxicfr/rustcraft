@@ -1007,8 +1007,13 @@ impl Server {
         v.yaw = super::super::mth::wrap(yaw);
         v.pitch = super::super::mth::wrap(pitch);
         v.on_ground = on_ground;
+        v.support = if on_ground { v.support.or_else(|| rc_physics::support_of(&room, &v.bbox(), to)) } else { None };
         self.mobs.mounts.riding.last_good = v.pos();
-        self.note_known_movement([to[0] - old[0], to[1] - old[1], to[2] - old[2]]);
+        let moved = [to[0] - old[0], to[1] - old[1], to[2] - old[2]];
+        self.note_known_movement(moved);
+        // Its fall and its landing are those its client tells, like the player's own.
+        let effect_pos = self.mob_below(&v, 0.2);
+        self.land_and_fall(&mut v, moved, effect_pos);
         self.mobs.list.put(i, v);
     }
 

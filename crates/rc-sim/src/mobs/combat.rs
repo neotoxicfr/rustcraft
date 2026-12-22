@@ -1498,14 +1498,16 @@ impl Server {
         Some(PlayerSwing { weapon, base, scale, magic, full, sprint_knockback, fall, smash, ty, crit: false, sweep: false })
     }
 
-    /// The critical hit (× 1.5: full charge, falling, in the air, not sprinting, not climbing)
+    /// The critical hit (× 1.5: full charge, falling, in the air, not sprinting, not climbing nor
+    /// blinded)
     /// and whether the swing sweeps, once the mace's bonus is in.
     pub(crate) fn player_swing_aim(&self, swing: &mut PlayerSwing) {
         swing.crit = swing.full
             && self.life.vit.fall > 0.0
             && !self.on_ground
             && !self.life.vit.sprinting
-            && !self.phys.climbable(self.st(super::mth::block_of(self.pos)));
+            && !self.player_on_climbable()
+            && !self.life.fx.has("minecraft:blindness");
         if swing.crit {
             swing.base *= 1.5;
         }

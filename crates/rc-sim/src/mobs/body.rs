@@ -472,6 +472,12 @@ impl Server {
         }
     }
 
+    /// The mob touches water where it is now (nothing recorded, no current).
+    fn touches_water(&self, m: &Mob) -> bool {
+        let (w, b, pos) = (self.world(), m.bbox(), m.pos());
+        rc_physics::scan_fluids_entity(&w, &self.phys, &b, pos, pos[1], false, false, &mut [0.0; 3]).0 > 0.0
+    }
+
     /// Block under the feet that acts on movement.
     pub(crate) fn mob_below(&self, m: &Mob, off: f32) -> [i32; 3] {
         self.on_pos(m.pos(), m.support, off)
@@ -545,9 +551,14 @@ impl Server {
         if here == 1.0 { below } else { here }
     }
 
+    /// The mob climbs where it is: a spider wherever it climbs a wall; the equines, both ghasts and
+    /// the phantom never.
     pub(crate) fn on_climbable(&self, m: &Mob) -> bool {
         if m.kind.base() == Kind::Spider {
             return m.climbing;
+        }
+        if super::mounts::handles(m.kind) || matches!(m.kind, Kind::Ghast | Kind::HappyGhast | Kind::Phantom) {
+            return false;
         }
         self.climbs_at(m.block_pos())
     }
@@ -610,7 +621,10 @@ impl Server {
         let moved = self.move_and_collide(m, delta);
         let effect_pos = self.mob_below(m, 0.2);
         m.body_fx.effect = Some((m.tick_count, m.pos(), m.support, effect_pos));
-        self.land_and_fall(m, moved.allowed, effect_pos);
+        // The server works out no landing of a mount a player pilots by itself: its client tells.
+        if !Self::player_controls(m) {
+            self.land_and_fall(m, moved.allowed, effect_pos);
+        }
         self.bounce(m, delta, &moved, effect_pos);
         self.accumulate_steps(m, moved.allowed, effect_pos);
         let f = self.speed_factor(m);
@@ -641,7 +655,7 @@ impl Server {
                 let from = m.pos();
                 // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…)
                 // within this move restarts the fall from zero, before the landing.
-                if m.fall_distance != 0.0 && self.move_resets_fall(from, allowed) {
+                if m.fall_distance != 0.0 && self.move_resets_fall(from, allowed, |_| false) {
                     m.fall_distance = 0.0;
                 }
                 m.add_pos(allowed);
@@ -724,14 +738,22 @@ impl Server {
     }
 
     /// Fall distance and landing: the strider in lava resets it, the flyers skip it all.
-    fn land_and_fall(&mut self, m: &mut Mob, allowed: [f64; 3], effect_pos: [i32; 3]) {
+    pub(crate) fn land_and_fall(&mut self, m: &mut Mob, allowed: [f64; 3], effect_pos: [i32; 3]) {
         let lava_reset = super::nether::strider::fall_reset(m);
         if lava_reset {
             m.fall_distance = 0.0;
         }
         let falls = !ignores_falls(m.kind);
+        // Out of water until then, a mob that lands reads the water again where it is.
+        let mut in_water = m.in_water;
+        if falls && !in_water && m.on_ground && (m.fall_distance > 0.0 || allowed[1] < 0.0) {
+            in_water = self.touches_water(m);
+            if in_water {
+                m.fall_distance = 0.0;
+            }
+        }
         let before = m.fall_distance;
-        if falls && !m.in_water && allowed[1] < 0.0 && !lava_reset {
+        if falls && !in_water && allowed[1] < 0.0 && !lava_reset {
             m.fall_distance -= f64::from(allowed[1] as f32);
         }
         // Landing dust: before the block's rule, on the fall from before this movement (none for
@@ -790,7 +812,7 @@ impl Server {
                         self.btag_id(effect_pos, crate::tag_bits::TagId::SuppressesBounce)
                     }
                 };
-                r = if -cur[1] > m.gravity() && !suppressed() {
+                r = if -cur[1] > m.effective_gravity() && !suppressed() {
                     r.max(block_bounce)
                 } else {
                     0.0
@@ -799,7 +821,7 @@ impl Server {
             v[1] = if r > 0.0 {
                 bounced = true;
                 let portion = moved.allowed[1] / cur[1];
-                let comp = portion * m.gravity();
+                let comp = portion * m.effective_gravity();
                 let air = if m.omnidirectional_air() { 0.91f32 } else { 0.98f32 };
                 let air = f64::from(corrected(air, m.air_drag_modifier()));
                 let drag = 1.0 + (air - 1.0) * portion;
@@ -1300,7 +1322,7 @@ impl Server {
         if super::sealife::travel(self, m) {
             return;
         }
-        let gravity = m.gravity();
+        let gravity = m.effective_gravity();
         let falling = m.vel[1] <= 0.0;
         // The strider whose cell holds lava walks on it like on the ground.
         if (m.in_water || m.lava_height > 0.0) && !super::nether::strider::stands_on_fluid(self, m) {
@@ -1388,8 +1410,11 @@ impl Server {
             Some(read) => read.is_some(),
             None => self.state_at(below).is_some(),
         };
-        if below_loaded {
-            my -= gravity;
+        // Levitation: towards 0.05 × (amplifier + 1) instead of the gravity.
+        if let Some(e) = m.x.effects.iter().find(|e| e.id == "minecraft:levitation") {
+            my += (0.05 * f64::from(e.amp + 1) - my) * 0.2;
+        } else if below_loaded {
+            my -= m.effective_gravity();
         } else {
             my = if m.pos()[1] > f64::from(self.dim.height.min_y) { -0.1 } else { 0.0 };
         }

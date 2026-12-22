@@ -50,6 +50,7 @@ fn place(p: &mut Probe, at: [f64; 3]) {
     s.life.vit.cooldown = 0;
     s.life.vit.last_damage = None;
     s.life.vit.fall = 0.0;
+    s.life.vit.in_water = false;
     s.proj_player.known_move = [0.0; 3];
     s.inside_forget_player();
 }
@@ -618,4 +619,189 @@ fn a_mob_climbs_through_a_trapdoor_over_a_ladder() {
         set(&mut p, [5, Y + 1, 5], &format!("minecraft:oak_trapdoor[half=top,{trapdoor}]"));
         assert_eq!(p.s.on_climbable(&z), climbs, "{trapdoor}");
     }
+}
+
+/// The equines, both ghasts and the phantom climb nothing: neither a ladder nor a trapdoor over it.
+#[test]
+fn equines_ghasts_and_phantoms_never_climb() {
+    let mut p = world("m01-no-climb");
+    set(&mut p, [5, Y, 5], "minecraft:ladder[facing=north]");
+    set(&mut p, [5, Y + 1, 5], "minecraft:oak_trapdoor[half=top,facing=north,open=true]");
+    let never = [
+        Kind::Horse,
+        Kind::Donkey,
+        Kind::Mule,
+        Kind::Llama,
+        Kind::TraderLlama,
+        Kind::SkeletonHorse,
+        Kind::ZombieHorse,
+        Kind::Camel,
+        Kind::CamelHusk,
+        Kind::Ghast,
+        Kind::HappyGhast,
+        Kind::Phantom,
+    ];
+    for dy in [0.1, 1.3] {
+        for (kinds, climbs) in [(&never[..], false), (&[Kind::Zombie, Kind::Pig, Kind::Strider][..], true)] {
+            for &kind in kinds {
+                let m = mob(&mut p, kind, [5.5, G + dy, 5.5]);
+                assert_eq!(p.s.on_climbable(&m), climbs, "{kind:?} at {dy}");
+            }
+        }
+    }
+}
+
+/// The wither is stuck in nothing, the spiders not in a web; any other mob everywhere.
+#[test]
+fn who_is_stuck_in_a_block() {
+    let mut p = world("m01-stuck");
+    for block in ["minecraft:powder_snow", "minecraft:sweet_berry_bush[age=0]", "minecraft:cobweb"] {
+        set(&mut p, [5, Y, 5], block);
+        for kind in [Kind::Zombie, Kind::Spider, Kind::CaveSpider, Kind::Wither] {
+            let mut m = mob(&mut p, kind, [5.5, G + 0.1, 5.5]);
+            m.fall_distance = 10.0;
+            p.s.tick_mob(&mut m);
+            let free = kind == Kind::Wither || (kind != Kind::Zombie && block == "minecraft:cobweb");
+            assert_eq!((m.stuck == [0.0; 3], m.fall_distance != 0.0), (free, free), "{kind:?} in {block}");
+        }
+    }
+}
+
+/// Slow falling and levitation forget a mob's fall at every tick; the first lets it sink by a
+/// hundredth of a block more each tick, the second lifts it.
+#[test]
+fn mobs_float_under_slow_falling_and_levitation() {
+    let mut p = world("m01-float");
+    for (effect, gained) in
+        [(None, -0.08), (Some("minecraft:slow_falling"), -0.01), (Some("minecraft:levitation"), 0.05 * 3.0 * 0.2)]
+    {
+        let mut z = mob(&mut p, Kind::Zombie, [5.5, G + 20.0, 5.5]);
+        z.no_ai = false;
+        z.fall_distance = 10.0;
+        if let Some(id) = effect {
+            p.s.give_mob_effect(&mut z, id, 200, 2);
+        }
+        p.s.tick_mob(&mut z);
+        assert_eq!(z.fall_distance == 0.0, effect.is_some(), "{effect:?}: fall of {}", z.fall_distance);
+        assert!((z.vel[1] - gained * f64::from(0.98f32)).abs() < 1.0e-9, "{effect:?}: {}", z.vel[1]);
+    }
+}
+
+/// A mob reaching shallow water by less than a block a tick reads it where it lands: unhurt.
+#[test]
+fn a_mob_landing_in_shallow_water_is_unhurt() {
+    let mut p = world("m01-shallow");
+    for (block, hurt) in [("minecraft:water", false), ("minecraft:air", true)] {
+        set(&mut p, [5, Y, 5], block);
+        let mut z = mob(&mut p, Kind::Zombie, [5.5, G + 0.92, 5.5]);
+        z.fall_distance = 10.0;
+        p.s.mob_move(&mut z, [0.0, -0.95, 0.0]);
+        assert!(z.on_ground && z.fall_distance == 0.0, "setup: landed in {block}");
+        assert_eq!(z.health < z.max_health(), hurt, "{block}");
+    }
+}
+
+/// A mount lands when its pilot's client says so, even exactly on the ground (no collision in the
+/// replay): its rider is hurt by that very packet. Still in the air for the client, it does not.
+#[test]
+fn a_piloted_mount_lands_when_its_client_says() {
+    let mut p = world("m01-pilot-lands");
+    let mut camel = p.s.new_mob(Kind::Camel, [5.5, G + 0.5, 5.5], 0.0);
+    camel.equipment[SADDLE] = stack("minecraft:saddle");
+    let id = camel.id;
+    p.s.add_mob(camel);
+    assert!(with_mob(&mut p, id, |s, m| s.player_start_riding(m)), "setup: mounted");
+    p.s.tick_passengers(id);
+    for on_ground in [false, true] {
+        p.s.teleport = None;
+        p.s.life.vit.health = 20.0;
+        p.s.mobs.mounts.riding.last_good = [5.5, G + 0.5, 5.5];
+        with_mob(&mut p, id, |_, m| {
+            m.set_pos([5.5, G + 0.5, 5.5]);
+            (m.on_ground, m.fall_distance) = (false, 12.0);
+        });
+        p.s.move_vehicle([5.5, G, 5.5], 0.0, 0.0, on_ground);
+        assert_eq!(p.s.life.vit.health < 20.0, on_ground, "on the ground: {on_ground}");
+        let fall = p.s.mob_ref(id).expect("camel").fall_distance;
+        assert_eq!(fall, if on_ground { 0.0 } else { 12.5 });
+    }
+}
+
+/// A refused movement sends the player back, but it still lands if it said it was on the ground.
+#[test]
+fn a_refused_movement_still_lands() {
+    let mut p = world("m01-refused");
+    p.s.loaded = true;
+    let at = [5.5, G + 0.5, 5.5];
+    for (on_ground, health) in [(false, 20.0), (true, 13.0)] {
+        place(&mut p, at);
+        p.s.teleport = None;
+        p.s.life.vit.fall = 10.0;
+        p.s.on_move(Some([5.5, G - 1.5, 5.5]), None, on_ground, false);
+        assert!(p.s.teleport.is_some() && p.s.pos == at, "setup: refused");
+        assert_eq!((p.s.life.vit.health, p.s.on_ground), (health, false), "said on the ground: {on_ground}");
+    }
+}
+
+/// The movement that leaves the water does not count in the fall, the next one does.
+#[test]
+fn leaving_the_water_starts_the_fall_afterwards() {
+    let mut p = world("m01-out-of-water");
+    set(&mut p, [5, Y + 3, 5], "minecraft:water");
+    // The head in the water, then just under it.
+    place(&mut p, [5.5, G + 1.3, 5.5]);
+    p.s.vitals_tick();
+    for (down, fall) in [(0.3, 0.0), (0.25, 0.25)] {
+        let before = p.s.pos;
+        p.s.pos[1] -= down;
+        p.s.after_move(before, false);
+        assert_eq!(p.s.life.vit.fall, fall, "after going down by {down}");
+        p.s.vitals_tick();
+    }
+}
+
+/// A fast fall through an End portal is forgotten, through a Nether portal only when it acts at
+/// once.
+#[test]
+fn portals_forget_a_fast_fall() {
+    let mut p = world("m01-portals");
+    let (from, d) = ([5.5, G + 1.5, 5.5], [0.0, -1.5, 0.0]);
+    let forgets = |p: &mut Probe, block: &str| {
+        set(p, [5, Y, 5], block);
+        p.s.player_move_resets_fall(from, d)
+    };
+    assert!(forgets(&mut p, "minecraft:end_portal"));
+    assert!(forgets(&mut p, "minecraft:end_gateway"));
+    assert!(!forgets(&mut p, "minecraft:air"));
+    assert!(!forgets(&mut p, "minecraft:nether_portal"));
+    run(&mut p, "gamerule players_nether_portal_default_delay 0");
+    assert!(p.s.player_move_resets_fall(from, d));
+}
+
+/// No critical hit from a trapdoor that serves as a ladder, nor blinded; one while gliding through
+/// vines.
+#[test]
+fn what_prevents_a_critical_hit() {
+    let mut p = world("m01-crit");
+    let crit = |p: &mut Probe| {
+        p.s.life.vit.fall = 1.0;
+        p.s.mobs.attack_ticker = 100;
+        let mut swing = p.s.player_swing_start(|_, _| 0.0).expect("swing");
+        p.s.player_swing_aim(&mut swing);
+        swing.crit
+    };
+    let at = [5.5, G + 1.3, 5.5];
+    place(&mut p, at);
+    assert!(crit(&mut p), "in the open");
+    set(&mut p, [5, Y, 5], "minecraft:ladder[facing=north]");
+    set(&mut p, [5, Y + 1, 5], "minecraft:oak_trapdoor[half=top,facing=north,open=true]");
+    assert!(!crit(&mut p), "on a trapdoor over a ladder");
+    set(&mut p, [5, Y + 1, 5], "minecraft:vine[south=true]");
+    assert!(!crit(&mut p), "on vines");
+    gliding(&mut p, at, [0.0, -0.8, 0.0]);
+    assert!(crit(&mut p), "gliding through vines");
+    p.s.proj_player.fall_flying = false;
+    set(&mut p, [5, Y + 1, 5], "minecraft:air");
+    assert!(p.s.give_player_effect("minecraft:blindness", 200, 0));
+    assert!(!crit(&mut p), "blinded");
 }

@@ -559,6 +559,12 @@ impl Server {
         } else if !m.no_ai && !ridden {
             self.server_ai_step(m);
         }
+        // Slow falling or levitation: the fall distance restarts from zero.
+        if m.fall_distance != 0.0
+            && m.x.effects.iter().any(|e| matches!(&*e.id, "minecraft:slow_falling" | "minecraft:levitation"))
+        {
+            m.fall_distance = 0.0;
+        }
         if ridden {
             // Turned by its pilot (the first passenger): gaze and keys read in that player's state.
             match m.mount.passengers.first() {
