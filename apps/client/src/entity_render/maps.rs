@@ -36,6 +36,9 @@ pub(crate) fn map_label_matrix(anchor: Mat4, width: f32) -> Mat4 {
     anchor * t(-width * scale / 2.0, 0.0, 0.0) * s(scale, scale, -1.0) * t(0.0, 0.0, 0.1)
 }
 
+/// A decoration copied out of the map store: type, position, rotation, name.
+pub(super) type DecorationRow = (i32, i8, i8, u8, Option<rc_proto::nbt::Nbt>);
+
 impl EntityRenderer {
     /// Name `text` of a map decoration at frame `anchor`: white, no shadow, half-transparent
     /// black background, drawn by the text renderers (hand camera if `hand`).
@@ -81,10 +84,12 @@ impl EntityRenderer {
         let Some(rect) = self.map_tex.texture(&mut self.atlas, &mut store, id) else { return false };
         self.push_flat(m * t(0.0, 0.0, -0.01) * s(128.0, 128.0, 1.0), rect, light, back);
         let Some(data) = store.get(id) else { return true };
-        let decos: Vec<_> = data.decorations.iter().map(|d| (d.kind, d.x, d.y, d.rot, d.name.clone())).collect();
+        // The copy lives in a kept buffer (emptied below, even when a row is skipped).
+        let mut decos = std::mem::take(&mut self.objects.map_decorations);
+        decos.extend(data.decorations.iter().map(|d| (d.kind, d.x, d.y, d.rot, d.name.clone())));
         drop(store);
         let mut n = 0;
-        for (kind, x, y, rot, name) in decos {
+        for (kind, x, y, rot, name) in decos.drain(..) {
             // Type outside the registry: ignored.
             let Some(&(sprite, in_frame)) = usize::try_from(kind).ok().and_then(|k| crate::maps::DECORATIONS.get(k))
             else {
@@ -95,7 +100,11 @@ impl EntityRenderer {
             }
             let (px, py) = (f32::from(x) / 2.0 + 64.0, f32::from(y) / 2.0 + 64.0);
             // Sprite missing: nothing in its place, but the name and the depth rank remain.
-            if let Some(r) = self.atlas.rect(&format!("map/decorations/{sprite}")) {
+            let path = &mut self.objects.decoration_path;
+            path.clear();
+            path.push_str("map/decorations/");
+            path.push_str(sprite);
+            if let Some(r) = self.atlas.rect(&self.objects.decoration_path) {
                 let d = m
                     * t(px, py, -0.02)
                     * Mat4::from_rotation_z((f32::from(rot) * 22.5).to_radians())
@@ -112,6 +121,7 @@ impl EntityRenderer {
             }
             n += 1;
         }
+        self.objects.map_decorations = decos;
         true
     }
 
