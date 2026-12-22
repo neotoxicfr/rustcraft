@@ -591,11 +591,12 @@ fn valid_player_name(n: &str) -> bool {
     n.encode_utf16().count() <= 16 && n.chars().all(|c| ('!'..='~').contains(&c))
 }
 
-/// Valid resource identifier (optional namespace); returned complete.
+/// Valid resource identifier (optional namespace); returned complete. The namespace `..` is refused
+/// but a path may hold `..`, like in the game, whose folder packs then find no file.
 fn resource_id(s: &str) -> Option<String> {
     let (ns, path) = s.split_once(':').unwrap_or(("minecraft", s));
     let ok = |s: &str, slash: bool| s.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-') || (slash && b == b'/'));
-    (ok(ns, false) && ok(path, true)).then(|| format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
+    (ns != ".." && ok(ns, false) && ok(path, true)).then(|| format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
 }
 
 /// Sequence of 4 integers (array of ints, bytes, longs, or list of numbers), like the game's
@@ -1912,6 +1913,14 @@ mod tests {
         ] {
             assert_eq!(nbt_text(&v).as_deref(), Some(want));
         }
+    }
+
+    #[test]
+    fn resource_ids_refuse_a_parent_namespace_only() {
+        assert_eq!(resource_id("entity/a"), Some("minecraft:entity/a".into()));
+        assert_eq!(resource_id("..:entity/a"), None);
+        // Readable by the game too; the folder packs find no file under such a path.
+        assert_eq!(resource_id("a:../b"), Some("a:../b".into()));
     }
 
     struct Fixed;
