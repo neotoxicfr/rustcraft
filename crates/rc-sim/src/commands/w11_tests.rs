@@ -46,7 +46,8 @@ scoreboard players set #rm w 1
     ),
     (
         "retexc",
-        "return run execute in minecraft:nope run say a
+        "scoreboard players set #rb w 1
+return run execute in minecraft:nope run say a
 scoreboard players set #re w 1
 ",
     ),
@@ -386,7 +387,11 @@ fn particle_options_like_the_game() {
         run(&mut s, "particle block{block_state:{Name:\"minecraft:oak_log\",Properties:{axis:\"x\"}}} ~ ~ ~ 0 0 0 0 1")
             .0
     );
-    assert_ne!(part(&session).unwrap().particle.state, 0);
+    // The state sent is the log lying along x, not the block's default one.
+    let log = s.default_state("minecraft:oak_log");
+    let log_x = s.view().set_named(log, "axis", "x");
+    assert_ne!(log_x, log, "the default axis is not x");
+    assert_eq!(part(&session).unwrap().particle.state, log_x as i32);
     assert!(run(&mut s, "particle item{item:\"minecraft:diamond\"} ~ ~ ~ 0 0 0 0 1").0);
     assert!(part(&session).unwrap().particle.item > 0);
     assert!(run(&mut s, "particle entity_effect{color:[1.0,0.0,0.0,0.5]} ~ ~ ~ 0 0 0 0 1").0);
@@ -574,6 +579,7 @@ fn functions_and_tp_like_the_game_2() {
 
         // Exception after `return run`: the function stops.
         run(&mut s, "function t:retexc");
+        assert_eq!(score(&s, "#rb"), Some(1), "the function loaded and ran up to `return run`");
         assert_eq!(score(&s, "#re"), None);
 
         // Invalid particle options: refused at parse time.
