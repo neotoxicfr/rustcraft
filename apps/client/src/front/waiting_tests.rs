@@ -43,6 +43,69 @@ fn title_is_laid_out_before_the_account_is_read() {
     t.layout(&gui, size, true, || panic!("asked again"));
 }
 
+/// Loading through a portal: the panorama, hidden by the opaque background, is not asked for; every
+/// other out-of-world screen keeps it, and so does the same loading screen once its reason changes.
+#[test]
+fn portal_loading_asks_for_no_panorama() {
+    let mut front = Front::new(Vec::new(), "x".into());
+    assert!(!front.shows_panorama(), "in game");
+    for (reason, shown) in [
+        (LoadReason::NetherPortal, false),
+        (LoadReason::Other, true),
+        (LoadReason::EndPortal, false),
+        (LoadReason::for_respawn(true, "minecraft:the_nether", "minecraft:overworld"), true),
+        (LoadReason::for_respawn(false, "minecraft:overworld", "minecraft:the_nether"), false),
+    ] {
+        front.respawn_loading(reason);
+        assert!(front.is_open());
+        assert_eq!(front.shows_panorama(), shown, "{reason:?}");
+    }
+    front.open_reconfig();
+    assert!(front.shows_panorama(), "reconfiguration");
+    front.open_title(&Options::default(), false);
+    assert!(front.shows_panorama(), "title screen");
+}
+
+/// The portal backgrounds hide every pixel under them, whatever the image of the animation: the
+/// same frame over red and over green, also with a pack whose portal has five images or a single
+/// one (the images the pack lacks drew nothing and let what is under show). The ordinary loading
+/// screen, translucent, tells the two apart.
+#[test]
+fn portal_backgrounds_hide_all_that_is_under() {
+    let Some(e) = tests_opt::env() else { return };
+    let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+    gui.scale_option = 3;
+    let mut uploader = crate::render::upload::Uploader::new(&e.device, true);
+    let o = Options::default();
+    let mut front = Front::new(Vec::new(), "x".into());
+    let mut same_over_both = |gui: &mut Gui, reason: LoadReason, tick: u32| {
+        front.respawn_loading(reason);
+        let [red, green] = [0xffff_0000, 0xff00_ff00].map(|under| {
+            gui.begin(tests_opt::W, tests_opt::H);
+            gui.fill(0.0, 0.0, gui.width, gui.height, under);
+            front.draw(gui, &e.queue, &o, None, (f64::from(tick) + 0.5) / 20.0);
+            gui.overlays_here();
+            gui.models_here();
+            tests_opt::render(&e, gui, &mut uploader)
+        });
+        red == green
+    };
+    assert!(!same_over_both(&mut gui, LoadReason::Other, 0), "the ordinary background is translucent");
+    assert!(same_over_both(&mut gui, LoadReason::EndPortal, 0), "End portal");
+    for tick in [0, 7, 31] {
+        assert!(same_over_both(&mut gui, LoadReason::NetherPortal, tick), "Nether portal, tick {tick}");
+    }
+    for images in [5, 1] {
+        for name in &portal_frames()[images..] {
+            tests_opt::forget_sprite(&mut gui, name);
+        }
+        for tick in [0, 7, 31] {
+            let same = same_over_both(&mut gui, LoadReason::NetherPortal, tick);
+            assert!(same, "Nether portal of {images} image(s), tick {tick}");
+        }
+    }
+}
+
 /// Frame outside a world: finished jobs looked for once, after the drawing, whether a tick is due
 /// or not (most frames have none, and a finished job waited for the next one).
 #[test]

@@ -991,13 +991,13 @@ impl App {
             &self.component_ids,
             &mut self.below_line_keys,
         );
-        r.show_panorama = self.front.is_open();
+        r.show_panorama = self.front.shows_panorama();
         if r.show_panorama && r.panorama.is_none() {
             if let Some(p) = panorama::PanoramaAssets::load(&self.assets) {
                 r.enable_panorama(&p);
             }
         } else if !r.show_panorama && r.panorama.is_some() {
-            // In a game the panorama is not used: its VRAM (24 MB) is given back.
+            // In a game or under a portal the panorama is not used: its VRAM (24 MB) is given back.
             r.panorama = None;
         }
         profiler::pop_push("render");

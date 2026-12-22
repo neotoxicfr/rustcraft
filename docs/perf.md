@@ -17407,3 +17407,22 @@ task), to be confirmed on the quiet bench of the release with the other figures.
   and the random-tick chunks reuse buffers kept in the block state instead of three fresh
   vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
   12). To be measured on the quiet bench.
+## FL-M5: what the screens outside a world no longer wait for
+
+To be measured on the quiet bench; nothing below has been timed yet.
+
+- `RUSTCRAFT_OPT_PORTAL_NO_PANORAMA` (`=0` restores the old path): a loading screen through a Nether or
+  End portal no longer loads the title panorama, which its opaque background hides whole: 24 MB of
+  images read from the cache and sent to the GPU, and two pipelines created, in the first frame of
+  that screen. It shortens the crossing, it is not a hitch: the image is already a still screen. To
+  measure: `slowest frame` around a real crossing of each portal. Death and the return to the title
+  screen still load it.
+- `RUSTCRAFT_OPT_MENU_JOBS_EACH_FRAME` (`=0` restores the old path): the finished background steps of the
+  world screens (questions before opening, creation, world pack, copy, end of "Saving world") are
+  looked for after each frame instead of on the next menu tick, 0 to 50 ms later (25 ms on average
+  per step, computed). Looked for after the drawing, so a waiting screen still shows for one frame
+  at least, like in the game. To measure: world-create-play and open-from-list, click to world.
+- No switch: the title screen no longer holds the window until the account services answer. Its
+  multiplayer buttons are laid out without the answer, then again once it is in. No change when the
+  services answer within the first second (the title is still hidden then); to measure with
+  unreachable services.

@@ -709,6 +709,14 @@ impl Front {
         !self.stack.is_empty() || self.save.is_some()
     }
 
+    /// Whether the panorama shows under the top screen: always, except on a loading screen through
+    /// a portal, whose opaque background covers it (its 24 MB are then not loaded for nothing;
+    /// `RUSTCRAFT_OPT_PORTAL_NO_PANORAMA=0`: loaded, the old path).
+    pub fn shows_panorama(&self) -> bool {
+        let covered = matches!(self.stack.last(), Some(Screen::Loading(l)) if l.reason != LoadReason::Other);
+        self.is_open() && !(covered && self.save.is_none() && rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_NO_PANORAMA"))
+    }
+
     /// Title screen alone (at startup or on return from a server); `fading`: opening fade.
     pub fn open_title(&mut self, o: &Options, fading: bool) {
         let splash = if o.b("hideSplashTexts") {
@@ -724,6 +732,7 @@ impl Front {
             panel: Panel::default(),
             size: (-1, -1),
             built_for: None,
+            account_read: false,
             splash: splash.map(|s| widgets::chars(&s)),
             texts: Kept::default(),
             keep_texts: rc_data::opt_switch!("RUSTCRAFT_OPT_TITLE_TEXT_CACHE"),
@@ -732,7 +741,6 @@ impl Front {
             fade_start: None,
             keep_logo: onboarding,
         }));
-            account_read: false,
         if onboarding {
             self.stack.push(Screen::Onboarding(Box::default()));
         }
@@ -1280,8 +1288,10 @@ impl Front {
                 let (w, h) = (gui.width, gui.height);
                 match l.reason {
                     LoadReason::NetherPortal => {
-                        // Portal texture stretched over the whole screen, animated (one image per tick).
-                        let frame = ((time * 20.0) as usize) % 32;
+                        // Portal texture stretched over the whole screen, animated (one image per
+                        // tick); a pack's may have fewer images than the game's 32, or a single one.
+                        let images = portal_frames().iter().take_while(|n| gui.has_sprite(n)).count();
+                        let frame = ((time * 20.0) as usize) % images.max(1);
                         // Written without blending: solid colours despite the texture's alpha.
                         gui.stratum(crate::gui::Blend::Opaque);
                         gui.sprite(&portal_frames()[frame], 0.0, 0.0, w, h, 0xffff_ffff);
@@ -1354,13 +1364,13 @@ fn title_play_buttons(
     t: &dyn Fn(&str) -> String,
     (x, y0): (i32, i32),
     demo: Option<bool>,
+    refusal: Option<&str>,
 ) -> (Vec<Widget>, i32) {
     if let Some(present) = demo {
         // "Play Demo" opens or creates the demo world; "Reset Demo" needs one to delete.
         let mut reset = Widget::button(RESET_DEMO, x, y0 + 24, 200, &t("menu.resetdemo"));
         reset.active = present;
         return (vec![Widget::button(PLAY_DEMO, x, y0, 200, &t("menu.playdemo")), reset], y0 + 24);
-    refusal: Option<&str>,
     }
     // Rustcraft: singleplayer through the integrated server, no Realms.
     let mut multiplayer = Widget::button(MULTIPLAYER, x, y0 + 24, 200, &t("menu.multiplayer"));
@@ -1458,14 +1468,14 @@ fn draw_title(t: &mut Title, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32,
 }
 
 #[cfg(test)]
+mod waiting_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     /// Out-of-world screens whose labels are kept between frames: title screen, connection,
     /// loading, online play warning, reconfiguration; each its own stack, top drawn.
-#[cfg(test)]
-mod waiting_tests;
-
     fn screens_with_kept_texts(o: &Options, keep: bool) -> Vec<Front> {
         let open = |setup: &dyn Fn(&mut Front)| {
             let mut front = Front::new(Vec::new(), "Player".into());
