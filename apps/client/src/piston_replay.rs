@@ -78,8 +78,8 @@ impl Push<'_> {
 }
 
 /// An entity the client shows without simulating it as a body: it keeps no velocity of its own
-/// here (a projectile excepted, which moves itself on this side), no supporting block, and its
-/// interpolation follows the push. The vehicle the local player pilots is simulated here: like a
+/// here (a projectile excepted, which moves itself on this side), and its interpolation follows the
+/// push. The vehicle the local player pilots is simulated here: like a
 /// projectile, its blocked axes lose their speed and a slime block launches it.
 struct TrackedTarget<'a> {
     e: &'a mut crate::entities::Entity,
@@ -87,6 +87,10 @@ struct TrackedTarget<'a> {
     w: &'a dyn rc_physics::World,
     time: i64,
     piloted_here: bool,
+    /// Step height of its movements ([`step_height`]).
+    step: f64,
+    /// Block it rests on (only looked for when honey may drag it).
+    support: Option<[i32; 3]>,
 }
 
 impl PistonTarget for TrackedTarget<'_> {
@@ -99,9 +103,8 @@ impl PistonTarget for TrackedTarget<'_> {
     fn grounded(&self) -> bool {
         self.e.on_ground
     }
-    // No supporting block known here: only the centred test of the honey drag applies.
-    fn supported_by(&self, _: [i32; 3]) -> bool {
-        false
+    fn supported_by(&self, p: [i32; 3]) -> bool {
+        self.support == Some(p)
     }
     // Only what simulates its own movement on this side bounces off a slime block here.
     fn launch(&mut self, axis: usize, v: f64) {
@@ -110,14 +113,24 @@ impl PistonTarget for TrackedTarget<'_> {
         }
     }
     fn piston_push(&mut self, d: [f64; 3]) {
-        let d = self.e.piston_deltas.limit(self.time, d);
-        if d == [0.0; 3] {
+        let through = passes_through(self.e);
+        let d = if through { d } else { self.e.piston_deltas.limit(self.time, d) };
+        if d != [0.0; 3] {
+            self.shove(d);
+        }
+    }
+}
+
+impl TrackedTarget<'_> {
+    /// A movement by `d` that something else gives it (a piston, once capped),
+    /// with its collisions; what has no physics is placed as is.
+    fn shove(&mut self, d: [f64; 3]) {
+        let start = self.bbox();
+        if passes_through(self.e) {
+            self.move_by(start, d);
             return;
         }
-        let start = self.bbox();
-        // Living entities step up like their own movement (default step height).
-        let step = if self.e.class == crate::entities::Kind::Other { 0.0 } else { 0.6 };
-        let moved = rc_physics::collide::resolve(self.w, &start, d, self.e.on_ground, step);
+        let moved = rc_physics::collide::resolve(self.w, &start, d, self.e.on_ground, self.step);
         let length = |v: [f64; 3]| v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
         // Fully blocked: the game skips only the position change; the ground flag and the blocked
         // axes' speed below still follow the collision.
@@ -133,9 +146,7 @@ impl PistonTarget for TrackedTarget<'_> {
             (0..3).filter(|&i| (moved[i] - d[i]).abs() > 1.0e-5).for_each(|i| self.e.velocity[i] = 0.0);
         }
     }
-}
 
-impl TrackedTarget<'_> {
     /// A projectile or the piloted vehicle: simulated on this side.
     fn moves_itself(&self) -> bool {
         self.piloted_here || moves_itself(self.e)
@@ -158,6 +169,41 @@ impl TrackedTarget<'_> {
 /// A projectile: it moves itself on this side (`projectile_sim`).
 fn moves_itself(e: &crate::entities::Entity) -> bool {
     e.facts.motion != crate::entities::MotionFamily::None
+}
+
+/// Without physics: nothing stops it, no cap holds its pushes (dragon, shulker bullet, weightless
+/// armor stand).
+fn passes_through(e: &crate::entities::Entity) -> bool {
+    match e.kind.as_str() {
+        "ender_dragon" | "shulker_bullet" => true,
+        "armor_stand" => e.meta_bool(5),
+        _ => false,
+    }
+}
+
+/// Height `e` steps up in a movement it is given: its attribute, or its type's own when the server
+/// never sent it (`names`: the attribute registry); at least 1 with a player at the reins
+/// (`piloted`); none for a sulfur cube carrying a block, nor for what is not alive.
+fn step_height(e: &crate::entities::Entity, names: &[String], piloted: bool) -> f64 {
+    if e.class == crate::entities::Kind::Other || (e.kind == "sulfur_cube" && e.equipment[6].is_some()) {
+        return 0.0;
+    }
+    let own = e
+        .synced_attribute(names, "minecraft:step_height")
+        .unwrap_or_else(|| rc_sim::attrs::default_step_height(&format!("minecraft:{}", e.kind)));
+    let own = f64::from(own as f32);
+    if piloted { own.max(1.0) } else { own }
+}
+
+/// Block that `e`, on the ground, rests on in `w` (the moving blocks included, whichever way they
+/// go).
+fn resting_on(
+    e: &crate::entities::Entity,
+    dims: &[[f32; 4]],
+    w: &dyn rc_physics::World,
+) -> Option<[i32; 3]> {
+    let b = e.cached_box(dims, &|_| None, &|_| false);
+    if e.on_ground { rc_physics::support_of(w, &b, e.pos) } else { None }
 }
 
 /// Pushed here without being a simulated body: not riding, not hanging on a block (only the
@@ -236,7 +282,8 @@ impl App {
         }
         let push = Push { pos, m, sweep: sweep.as_ref(), carry: carry.as_ref(), time };
         self.push_bodies(&push);
-        self.push_tracked(&push);
+        let dragged = push.carry.is_some();
+        self.push_tracked(Some(m.movement()), dragged, time, |b| push.touches(b), |e| push.apply(e));
     }
 
     /// Items, orbs, TNT and falling blocks simulated here, pushed by the block at `push.pos`.
@@ -270,18 +317,26 @@ impl App {
         }
     }
 
-    /// Entities the client does not simulate as bodies, pushed by the block at `push.pos` like the
-    /// game moves them on its side too: with collisions under their own cap of the tick, the push
-    /// added to their interpolation. The list is gathered first: each one collides with the solid
-    /// entities but itself.
-    fn push_tracked(&mut self, push: &Push) {
+    /// Entities the client does not simulate as bodies, whose box `touches` what pushes them, moved
+    /// by `push` like the game moves them on its side too: with collisions, the push added to their
+    /// interpolation. The list is gathered first: each one collides with the solid entities but
+    /// itself. `noclip`: direction in which the moving blocks do not stop them; `dragged`: honey is
+    /// there, which looks at the block each one rests on; `time`: game tick of a piston's push.
+    fn push_tracked(
+        &mut self,
+        noclip: Option<u8>,
+        dragged: bool,
+        time: i64,
+        touches: impl Fn(&Aabb) -> bool,
+        push: impl Fn(&mut TrackedTarget),
+    ) {
         let dims = &self.entities.dims;
         // Cheap flags first, then the area test (the entity's cached box; never for an item frame,
         // whose box depends on its map and which is not pushed here anyway), the kind rules only
         // for the few inside.
         let inside = (self.entities.map.iter())
             .filter(|(_, e)| e.motion.is_none() && e.vehicle.is_none() && !e.facts.item_frame)
-            .filter(|(_, e)| push.touches(&e.cached_box(dims, &|_| None, &|_| false)))
+            .filter(|(_, e)| touches(&e.cached_box(dims, &|_| None, &|_| false)))
             .filter(|(_, e)| pushed_as_tracked(e))
             .map(|(&id, _)| id);
         let mut touched = TOUCHED.take();
@@ -297,14 +352,22 @@ impl App {
                 border: &self.weather.border,
                 colliders: &colliders,
                 movers: Some(&self.block_entities),
-                noclip: Some(push.m.movement()),
+                noclip,
                 palette_prefilter: crate::grid_world::palette_prefilter(),
             };
+            let piloted_here = self.riding.simulated_root() == Some(id);
+            let driver = self.entities.map.get(&id).and_then(|e| self.entities.map.get(e.passengers.first()?));
+            let piloted = piloted_here || driver.is_some_and(|p| p.kind == "player");
             let Some(e) = self.entities.map.get_mut(&id) else { continue };
+            let step = step_height(e, &self.attr_names, piloted);
+            let support = if dragged {
+                resting_on(e, &self.entities.dims, &GridWorld { noclip: None, ..world })
+            } else {
+                None
+            };
             // The piloted vehicle's position is read back from the entity at its next tick (the
             // push is kept and sent with it); its physics also takes the speed and ground flag.
-            let piloted_here = self.riding.simulated_root() == Some(id);
-            push.apply(&mut TrackedTarget { e, dims: &self.entities.dims, w: &world, time: push.time, piloted_here });
+            push(&mut TrackedTarget { e, dims: &self.entities.dims, w: &world, time, piloted_here, step, support });
             if piloted_here {
                 self.riding.pushed_by_piston(id, e.velocity, e.on_ground);
             }
@@ -405,11 +468,11 @@ mod tests {
     fn tracked_entity_push_is_capped_and_collides() {
         let mut pig = spawn("pig", [0.0, 64.0, 0.5]);
         for _ in 0..2 {
-            TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time: 1, piloted_here: false }.piston_push([0.4, 0.0, 0.0]);
+            TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time: 1, piloted_here: false, step: 0.6, support: None }.piston_push([0.4, 0.0, 0.0]);
         }
         assert!((pig.pos[0] - 0.51).abs() < 1e-9, "capped within the tick: {}", pig.pos[0]);
         for time in 2..=5 {
-            TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time, piloted_here: false }.piston_push([0.4, 0.0, 0.0]);
+            TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &WallFromX2, time, piloted_here: false, step: 0.6, support: None }.piston_push([0.4, 0.0, 0.0]);
         }
         assert!((pig.pos[0] - 1.55).abs() < 1e-6, "stopped by the wall: {}", pig.pos[0]);
     }
@@ -422,13 +485,98 @@ mod tests {
         let blocked_push = |kind: &str, piloted_here: bool| {
             let mut e = spawn(kind, [1.55, 64.0, 0.5]);
             e.velocity = [0.3, 0.0, 0.0];
-            TrackedTarget { e: &mut e, dims: &PIG_SIZE, w: &WallFromX2, time: 1, piloted_here }.piston_push([0.4, 0.0, 0.0]);
+            TrackedTarget { e: &mut e, dims: &PIG_SIZE, w: &WallFromX2, time: 1, piloted_here, step: 0.6, support: None }.piston_push([0.4, 0.0, 0.0]);
             assert_eq!(e.pos[0], 1.55, "{kind}: blocked, not moved");
             e.velocity[0]
         };
         assert_eq!(blocked_push("snowball", false), 0.0, "projectile");
         assert_eq!(blocked_push("pig", true), 0.0, "piloted vehicle");
         assert_eq!(blocked_push("pig", false), 0.3, "mob shown here");
+    }
+
+    /// A slab one block and more high from x = 1 on, over a floor at 64.
+    struct Ledge(f64);
+
+    impl rc_physics::World for Ledge {
+        fn state(&self, _: i32, _: i32, _: i32) -> Option<u32> {
+            Some(0)
+        }
+        fn collision(&self, x: i32, y: i32, _: i32, out: &mut Vec<Aabb>) -> bool {
+            if y == 63 {
+                out.push(Aabb { min: [0.0; 3], max: [1.0; 3] });
+            } else if y == 64 && x >= 1 {
+                out.push(Aabb { min: [0.0; 3], max: [1.0, self.0, 1.0] });
+            }
+            false
+        }
+    }
+
+    /// Where an entity of kind `kind`, on the ground at x = 0.5, is after a push of 0.3 towards a
+    /// ledge `ledge` high right in front of it.
+    fn pushed_to_a_ledge(kind: &str, ledge: f64, piloted: bool) -> [f64; 3] {
+        let mut e = spawn(kind, [0.55, 64.0, 0.5]);
+        e.on_ground = true;
+        let step = step_height(&e, &[], piloted);
+        let world = Ledge(ledge);
+        TrackedTarget { e: &mut e, dims: &PIG_SIZE, w: &world, time: 1, piloted_here: false, step, support: None }
+            .piston_push([0.3, 0.0, 0.0]);
+        e.pos
+    }
+
+    /// A pushed entity steps up as high as its own kind does, at least one block with a player at
+    /// the reins. Before: 0.6 for all.
+    #[test]
+    fn a_pushed_horse_steps_one_block_a_pig_does_not() {
+        for (kind, ledge, piloted, climbs) in [
+            ("horse", 1.0, false, true),
+            ("enderman", 1.0, false, true),
+            ("pig", 1.0, false, false),
+            ("pig", 1.0, true, true),
+            ("pig", 0.5, false, true),
+            ("armor_stand", 0.5, false, false),
+        ] {
+            let pos = pushed_to_a_ledge(kind, ledge, piloted);
+            let want = if climbs { [0.85, 64.0 + ledge] } else { [0.55, 64.0] };
+            assert!((pos[0] - want[0]).abs() < 1e-6 && (pos[1] - want[1]).abs() < 1e-6, "{kind} at {ledge}: {pos:?}");
+        }
+    }
+
+    /// The attribute the server sent goes before the kind's own height.
+    #[test]
+    fn the_sent_step_height_wins() {
+        let mut pig = spawn("pig", [0.0; 3]);
+        pig.set_synced_attribute(0, 2.0);
+        let names = ["minecraft:step_height".to_owned()];
+        assert_eq!(step_height(&pig, &names, false), 2.0);
+        assert_eq!(step_height(&spawn("snowball", [0.0; 3]), &names, false), 0.0);
+    }
+
+    /// Honey drags what rests on it even off its centre, and only that.
+    #[test]
+    fn honey_drags_an_entity_resting_off_center() {
+        /// One block at (0, 63, 0), nothing else.
+        struct OneBlock;
+        impl rc_physics::World for OneBlock {
+            fn state(&self, _: i32, _: i32, _: i32) -> Option<u32> {
+                Some(0)
+            }
+            fn collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
+                if [x, y, z] == [0, 63, 0] {
+                    out.push(Aabb { min: [0.0; 3], max: [1.0; 3] });
+                }
+                false
+            }
+        }
+        let carry = (Aabb { min: [0.0, 64.0, 0.0], max: [1.0, 64.5, 1.0] }, 5, 0.5);
+        for (on_ground, want) in [(true, 1.7), (false, 1.2)] {
+            let mut pig = spawn("pig", [1.2, 64.0, 0.5]);
+            pig.on_ground = on_ground;
+            let support = resting_on(&pig, &PIG_SIZE, &OneBlock);
+            let mut target =
+                TrackedTarget { e: &mut pig, dims: &PIG_SIZE, w: &OneBlock, time: 1, piloted_here: false, step: 0.6, support };
+            carry_stuck(&carry, [0, 63, 0], &mut target);
+            assert!((pig.pos[0] - want).abs() < 1e-6, "on the ground {on_ground}: {}", pig.pos[0]);
+        }
     }
 
     /// What the client pushes besides its simulated bodies: mobs and projectiles, not a painting

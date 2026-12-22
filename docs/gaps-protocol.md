@@ -83,13 +83,12 @@ projectile, which moves itself here, also bounces off a slime block. The vehicle
 pilots is pushed the same way: its position is read back by its next tick (so the push is kept and
 sent with it, as the game's local vehicle sends it), and like a projectile its blocked axes lose
 their speed and a slime block launches it. A push the wall stops entirely still sets the ground
-flag and the blocked axes' speed, as the game's movement does. Remaining differences:
+flag and the blocked axes' speed, as the game's movement does. Each living entity steps up by its own
+attribute (its type's default when the server never sent it), at least one block with a player at the
+reins, and honey drags what rests on it even off its centre. Remaining difference:
 
 - player on the server side (its client pushes it and sends back its position, like the game; the
-  server does not replay the push for the movement check);
-- on the client, a pushed entity steps up with the default step height of living entities (0.6)
-  instead of its own attribute (a horse or a camel pushed against a block higher than that), and
-  the honey drag tests only the centred position (no supporting block is known there).
+  server does not replay the push for the movement check).
 
 The push of an opening shulker (G4-F08) moves the same entities, with an ordinary movement
 (slowdown of the tick applied, no caution at the edge), minecarts included (their own move, block
