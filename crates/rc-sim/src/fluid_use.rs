@@ -25,7 +25,11 @@ pub(crate) struct SimRay<'a>(pub &'a Server, pub bool);
 
 impl RayWorld for SimRay<'_> {
     fn outline(&self, p: P) -> &[rc_data::Aabb] {
-        let info = self.0.view().info(self.0.get(p));
+        let state = self.0.get(p);
+        if let Some(lid) = rc_physics::lid::raised_at(&self.0.bs.lids, state, p) {
+            return std::slice::from_ref(&lid.shape);
+        }
+        let info = self.0.view().info(state);
         self.0.data.shape(if self.1 { info.collision } else { info.outline })
     }
 

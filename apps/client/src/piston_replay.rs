@@ -122,7 +122,7 @@ impl PistonTarget for TrackedTarget<'_> {
 }
 
 impl TrackedTarget<'_> {
-    /// A movement by `d` that something else gives it (a piston, once capped),
+    /// A movement by `d` that something else gives it (piston, once capped; opening shulker box),
     /// with its collisions; what has no physics is placed as is.
     fn shove(&mut self, d: [f64; 3]) {
         let start = self.bbox();
@@ -265,11 +265,47 @@ impl App {
         if !std::mem::take(&mut self.pistons_due) {
             return;
         }
+        self.tick_lids();
         let mut list = MOVING_BLOCKS.take();
         list.clear();
         self.block_entities.tick_pistons(&mut list);
         self.piston_ticks(&list);
         MOVING_BLOCKS.set(list);
+    }
+
+    /// Lids of the shulker boxes after this tick's step: an opening one pushes what it sweeps on
+    /// this side too, the local player first (the server leaves that to their client), then the
+    /// bodies simulated here and the tracked entities, by an ordinary movement (no cap).
+    fn tick_lids(&mut self) {
+        let zones = self.block_entities.tick_lids();
+        if zones.is_empty() {
+            return;
+        }
+        let pushable = self.positioned && self.env.game_mode != 3 && self.moves_freely();
+        let mine = entity_motion::colliders(&self.entities, None, Some(self.player.pos[1]));
+        let colliders = entity_motion::colliders(&self.entities, None, None);
+        let world = GridWorld {
+            grid: &self.world.grid,
+            min_y: self.world.min_y,
+            height: self.world.height,
+            t: &self.phys,
+            border: &self.weather.border,
+            colliders: &colliders,
+            movers: Some(&self.block_entities),
+            noclip: None,
+            palette_prefilter: crate::grid_world::palette_prefilter(),
+        };
+        let own_world = GridWorld { colliders: &mine, ..world };
+        let me = pushable.then_some((&mut self.player, &own_world as &dyn rc_physics::World));
+        entity_motion::shulker_push(&mut self.entities, &zones, me, &world, &self.phys);
+        for (area, d) in zones {
+            self.push_tracked(None, false, 0, |b| area.intersects(b), |e| {
+                // The server alone has a shulker teleport out of the way.
+                if e.e.kind != "shulker" {
+                    e.shove(d);
+                }
+            });
+        }
     }
 
     /// Entities pushed by the block at `pos` on this side: the bodies simulated here, then the

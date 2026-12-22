@@ -15,6 +15,7 @@ pub mod border;
 pub mod collide;
 mod fall;
 mod flow;
+pub mod lid;
 pub mod mounts;
 pub mod piston;
 pub mod ray;
@@ -112,6 +113,11 @@ pub trait World {
     /// Cell on two edges of the searched zone: only a piston moving block counts there;
     /// its shape goes into `out` (returns true if there is one). None by default.
     fn moving_collision(&self, _x: i32, _y: i32, _z: i32, _out: &mut Vec<Aabb>) -> bool {
+        false
+    }
+    /// A shulker box that is not closed at (x, y, z): from its opening on, it no longer
+    /// suffocates. None by default.
+    fn open_lid(&self, _x: i32, _y: i32, _z: i32) -> bool {
         false
     }
     /// Bottom of the dimension's world (−64 by default).
@@ -234,6 +240,10 @@ impl World for CtxWorld<'_> {
 
     fn moving_collision(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) -> bool {
         self.w.moving_collision(x, y, z, out)
+    }
+
+    fn open_lid(&self, x: i32, y: i32, z: i32) -> bool {
+        self.w.open_lid(x, y, z)
     }
 
     fn min_y(&self) -> i32 {
@@ -2094,7 +2104,7 @@ impl Player {
                 for cz in lo[2]..=hi[2] {
                     for cx in lo[0]..=hi[0] {
                         let Some(s) = w.state(cx, y, cz) else { continue };
-                        if !t.suffocating(s) {
+                        if !t.suffocating(s) || w.open_lid(cx, y, cz) {
                             continue;
                         }
                         cell.clear();

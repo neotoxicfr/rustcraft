@@ -1306,9 +1306,9 @@ impl crate::App {
         let data = &self.data;
         // Outline shape seen by the camera entity (held item, block offset), like the aiming.
         let (full, held) = (self.act.full_shape, self.aiming_item());
+        let lids = self.block_entities.raised_lids();
         let shape = |x: i32, y: i32, z: i32| -> crate::pick::Shape<'_> {
-            crate::aim_shape(data, full, held, view.state(x, y, z), [x, y, z])
-                .map_or_else(|| crate::pick::plain(&[]), |(i, shift)| (data.shape(i), shift))
+            crate::grid_world::aimed_boxes(data, lids, full, held, view.state(x, y, z), [x, y, z])
         };
         let hit = if fluid {
             // Fluid entries: also the fluid's own shape, as high as the fluid (full under the

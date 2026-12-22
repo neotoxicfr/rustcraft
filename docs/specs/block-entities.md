@@ -222,7 +222,14 @@ Angle `a` = `seg × 22.5` (on the ground / on the ceiling) or `rot_y(facing)` (o
 - Animation: `p` = progress, **linear**, +0.1/tick when opening, −0.1/tick when closing
   (10 ticks), interpolated by `pt`. Lid: position `(0, 24 − 8p, 0)` px,
   `rot_y = 270° × p` (it rises by half a block while turning three quarters of a turn).
-- Note: the open box also has a collision that pushes entities (physics, out of scope).
+- Physics (`rc_physics::lid`; server `BlockReader::lid_progress`, client `block_entities/lids.rs`):
+  the collision and outline shape is the unit cube, `0.5 × p` longer on the lid's side; each opening
+  tick then pushes the entities found in the part between the old and the new `p` (a full block over
+  the whole opening) by its thickness + 0.01, closing pushes nothing. From the opening event until
+  `p` is back to 0, the box is "not closed": it suffocates nobody and hides no view, and it only
+  supports (centre, rigid or full support face) on the side opposite its lid. While the lid is
+  raised, its shape is no full cube: it conducts no redstone, and only its two faces on the lid's
+  axis are full. The neighbours are told at the first and at the last step of the lid.
 
 ### 4.3 Bell (`bell`)
 

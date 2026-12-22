@@ -1,5 +1,6 @@
-//! End crystals pushed by pistons, blocks met by a pushed armor stand. Fresh flat world, grass top
-//! at −60 (26.3 version data mandatory).
+//! Shulker boxes whose lid opens (entities pushed, supports, redstone, suffocation), End crystals
+//! pushed by pistons, blocks met by a pushed armor stand. Fresh flat world, grass top at −60
+//! (26.3 version data mandatory).
 
 use rc_client::{EntityEvent, Event};
 use rc_data::PropKey;
@@ -7,6 +8,8 @@ use rc_data::PropKey;
 use crate::blocks::probe::Probe;
 use crate::decoration::{DKind, kind_of};
 use crate::mobs::species::Kind;
+use crate::player::Stack;
+use crate::projectiles::{PKind, Proj};
 use crate::tests_g3f13::{finish, open};
 
 type P = [i32; 3];
@@ -28,6 +31,20 @@ fn close(got: f64, want: f64, what: &str) {
     assert!((got - want).abs() < 1.0e-5, "{what}: {got} instead of {want}");
 }
 
+/// A shulker box at `at`, its lid towards `facing`.
+fn shulker_box(p: &mut Probe, at: P, facing: &str) {
+    cmd(p, &format!("setblock {} {} {} minecraft:white_shulker_box[facing={facing}]", at[0], at[1], at[2]));
+}
+
+/// A viewer opens (`true`) or closes the box at `at`.
+fn lid(p: &mut Probe, at: P, open: bool) {
+    p.s.shulker_lid_event(at, i32::from(open));
+}
+
+fn block_name(p: &Probe, at: P) -> String {
+    p.s.state_name(p.s.get(at)).to_owned()
+}
+
 fn powered(p: &Probe, at: P) -> bool {
     p.s.view().get_bool(p.s.get(at), PropKey::Powered)
 }
@@ -46,6 +63,170 @@ fn stand(p: &Probe, z: f64) -> (i32, [f64; 3]) {
 fn powered_piston(p: &mut Probe, z: i32) {
     cmd(p, &format!("setblock 60 -60 {z} minecraft:piston[facing=east]"));
     cmd(p, &format!("setblock 59 -60 {z} minecraft:redstone_block"));
+}
+
+/// The lid lifts what stands on it, 0.11 per tick over the ten ticks of its opening, twice as fast
+/// as its own shape rises: a motionless cow, a crystal and a minecart without weight end 1.1
+/// higher; what falls back rests on the open lid, half a block above the box. Before: the opening
+/// moved nothing, and nothing was held above the closed box.
+#[test]
+fn an_opening_box_lifts_what_stands_on_it() {
+    let (mut p, dir) = open("m18-lift");
+    let boxes: Vec<P> = [20, 24, 28, 32, 36].map(|x| [x, -60, 0]).to_vec();
+    for &b in &boxes {
+        shulker_box(&mut p, b, "up");
+    }
+    cmd(&mut p, "summon minecraft:cow 20.5 -59 0.5 {NoAI:1b,PersistenceRequired:1b}");
+    cmd(&mut p, "summon minecraft:end_crystal 24.5 -59 0.5");
+    cmd(&mut p, "summon minecraft:minecart 28.5 -59 0.5 {NoGravity:1b}");
+    cmd(&mut p, "summon minecraft:armor_stand 32.5 -59 0.5");
+    cmd(&mut p, "summon minecraft:item 36.5 -59 0.5 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767}");
+    game_ticks(&mut p, 2);
+    for &b in &boxes {
+        lid(&mut p, b, true);
+    }
+    game_ticks(&mut p, 1);
+    // Too low to stay in the way of the lid, which overtakes it later, as in the game.
+    close(p.s.life.drops[0].pos[1], -58.89, "item, at the first step");
+    game_ticks(&mut p, 40);
+    close(p.s.mobs.of_kind(Kind::Cow).next().expect("cow").pos()[1], -57.9, "cow");
+    close(p.s.mobs.end.crystals[0].pos[1], -57.9, "crystal");
+    close(p.s.carts.list.iter().flatten().next().expect("minecart").pos[1], -57.9, "minecart");
+    close(stand(&p, 0.5).1[1], -58.5, "armor stand on the open lid");
+    // Closed again: the shape goes back to the block alone.
+    lid(&mut p, boxes[3], false);
+    game_ticks(&mut p, 40);
+    close(stand(&p, 0.5).1[1], -59.0, "armor stand on the closed box");
+    finish(p, dir);
+}
+
+/// What ignores collisions is placed as is and what hangs falls: a weightless stand goes through
+/// the ceiling its neighbour stops at, a painting drops, a marker stand stays. An arrow stuck in
+/// the way falls once pushed. A shulker is never lifted, it teleports.
+#[test]
+fn an_opening_box_follows_each_entity_s_own_rule() {
+    let (mut p, dir) = open("m18-rules");
+    for x in [20, 24, 28, 32, 36] {
+        shulker_box(&mut p, [x, -60, 0], "up");
+    }
+    for x in [20, 24] {
+        // Just above a small stand's head: 0.0125 of room.
+        cmd(&mut p, &format!("setblock {x} -58 0 minecraft:stone"));
+    }
+    cmd(&mut p, "summon minecraft:armor_stand 20.5 -59 0.5 {NoGravity:1b,Small:1b}");
+    cmd(&mut p, "summon minecraft:armor_stand 24.5 -59 0.5 {Small:1b}");
+    cmd(&mut p, "summon minecraft:armor_stand 28.5 -59 0.5 {Marker:1b,NoGravity:1b}");
+    cmd(&mut p, "summon minecraft:shulker 32.5 -59 0.5 {PersistenceRequired:1b}");
+    let id = p.s.proj_new_id();
+    let item = Stack { id: "minecraft:arrow".into(), count: 1, components: None };
+    let mut arrow = Proj::new(PKind::Arrow, id, [36.5, -58.95, 0.5], item);
+    (arrow.no_gravity, arrow.in_ground, arrow.last_state) = (true, true, Some(p.s.air()));
+    p.s.proj_add(arrow);
+    let height = |p: &Probe, x: f64| {
+        let at = |e: &rc_proto::nbt::Nbt| crate::nbtio::f64s::<3>(e.get("Pos")).filter(|q| (q[0] - x).abs() < 0.01);
+        p.s.entities.values().flat_map(|l| l.iter()).find_map(|(_, e)| at(e)).expect("armor stand")[1]
+    };
+    for x in [20, 24, 28, 32, 36] {
+        lid(&mut p, [x, -60, 0], true);
+    }
+    game_ticks(&mut p, 10);
+    close(height(&p, 20.5), -57.9, "weightless stand, through the ceiling");
+    assert!(height(&p, 24.5) < -58.98, "stand stopped by the ceiling: {}", height(&p, 24.5));
+    close(height(&p, 28.5), -59.0, "marker stand");
+    let y = p.s.mobs.of_kind(Kind::Shulker).next().expect("shulker").pos()[1];
+    assert_eq!(y, y.floor(), "a shulker is not lifted");
+    let arrow = p.s.proj.list.iter().find(|q| q.id == id).expect("arrow");
+    assert!(!arrow.in_ground && arrow.pos[1] > -58.9, "the pushed arrow comes loose: {}", arrow.pos[1]);
+    finish(p, dir);
+}
+
+/// Open, a box only supports on the face opposite its lid: at the first step of the lid the torch
+/// on top, the ladder on its side and the repeater fall, while the lantern under it and the carpet
+/// on top (which wants no face) stay; closed again, it supports as before. Before: everything
+/// stayed.
+#[test]
+fn an_open_box_only_supports_behind_its_lid() {
+    let (mut p, dir) = open("m18-support");
+    let set = |p: &mut Probe, at: P, block: &str| {
+        cmd(p, &format!("setblock {} {} {} minecraft:{block}", at[0], at[1], at[2]));
+    };
+    let (torch, carpet, repeater) = ([20, -56, 0], [24, -56, 0], [28, -56, 0]);
+    for x in [20, 24, 28] {
+        shulker_box(&mut p, [x, -57, 0], "up");
+    }
+    set(&mut p, torch, "torch");
+    set(&mut p, [21, -57, 0], "ladder[facing=east]");
+    set(&mut p, [20, -58, 0], "lantern[hanging=true]");
+    set(&mut p, carpet, "white_carpet");
+    set(&mut p, repeater, "repeater");
+    // The lid on a side: snow above loses its full face, a torch behind the box keeps it.
+    shulker_box(&mut p, [32, -57, 0], "east");
+    set(&mut p, [32, -56, 0], "snow");
+    set(&mut p, [31, -57, 0], "wall_torch[facing=west]");
+    for x in [20, 24, 28, 32] {
+        lid(&mut p, [x, -57, 0], true);
+    }
+    game_ticks(&mut p, 1);
+    for (at, name) in [(torch, "torch"), ([21, -57, 0], "ladder"), (repeater, "repeater"), ([32, -56, 0], "snow")] {
+        assert_eq!(block_name(&p, at), "minecraft:air", "{name}");
+    }
+    assert_eq!(block_name(&p, [20, -58, 0]), "minecraft:lantern");
+    assert_eq!(block_name(&p, carpet), "minecraft:white_carpet");
+    assert_eq!(block_name(&p, [31, -57, 0]), "minecraft:wall_torch");
+    lid(&mut p, [20, -57, 0], false);
+    game_ticks(&mut p, 10);
+    set(&mut p, torch, "torch");
+    game_ticks(&mut p, 1);
+    assert_eq!(block_name(&p, torch), "minecraft:torch", "closed, the box supports again");
+    finish(p, dir);
+}
+
+/// An open box is no longer a full block: the power of a repeater stops at it, and comes back when
+/// it is closed. Before: the lamp behind it stayed lit.
+#[test]
+fn an_open_box_does_not_conduct_redstone() {
+    let (mut p, dir) = open("m18-conduct");
+    let (at, lamp) = ([40, -60, 0], [41, -60, 0]);
+    shulker_box(&mut p, at, "up");
+    cmd(&mut p, "setblock 41 -60 0 minecraft:redstone_lamp");
+    cmd(&mut p, "setblock 39 -60 0 minecraft:repeater[facing=west]");
+    cmd(&mut p, "setblock 38 -60 0 minecraft:redstone_block");
+    let lit = |p: &Probe| p.s.view().get_bool(p.s.get(lamp), PropKey::Lit);
+    game_ticks(&mut p, 10);
+    assert!(lit(&p), "lamp powered through the closed box");
+    lid(&mut p, at, true);
+    game_ticks(&mut p, 20);
+    assert!(!lit(&p), "lamp powered through the open box");
+    lid(&mut p, at, false);
+    game_ticks(&mut p, 20);
+    assert!(lit(&p), "lamp powered again through the box closed again");
+    finish(p, dir);
+}
+
+/// From its opening event until it is closed again, a box suffocates nobody.
+#[test]
+fn only_a_closed_box_suffocates() {
+    let (mut p, dir) = open("m18-suffocate");
+    let at = [40, -60, 0];
+    shulker_box(&mut p, at, "up");
+    let inside = |p: &Probe| p.s.in_wall([40.5, -59.5, 0.5], 0.6);
+    assert!(inside(&p), "closed");
+    lid(&mut p, at, true);
+    assert!(!inside(&p), "opening, before the lid moves");
+    game_ticks(&mut p, 12);
+    assert!(!inside(&p), "open");
+    lid(&mut p, at, false);
+    game_ticks(&mut p, 5);
+    assert!(!inside(&p), "closing");
+    game_ticks(&mut p, 6);
+    assert!(inside(&p), "closed again");
+    // Broken while open, then placed again: closed.
+    lid(&mut p, at, true);
+    game_ticks(&mut p, 3);
+    cmd(&mut p, "setblock 40 -60 0 minecraft:air");
+    shulker_box(&mut p, at, "up");
+    assert!(inside(&p) && p.s.bs.lids.is_empty(), "a new box starts closed");
+    finish(p, dir);
 }
 
 /// Packets that tell the crystal's position, and those that tell its velocity.

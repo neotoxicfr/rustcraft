@@ -94,11 +94,18 @@ The push of an opening shulker (G4-F08) moves the same entities, with an ordinar
 (slowdown of the tick applied, no caution at the edge), minecarts included (their own move, block
 effects after it; never the one the shulker rides, L10-ENT), and the decorations: what hangs falls
 with its item (fixed frame excepted), armor stands and mannequins move with their collisions
-(markers and weightless stands have no physics). Same missing cases (projectiles, boats on the
-client side, player on the server side, interpolated entities on the client side). The server does not model the scale
+(markers and weightless stands have no physics), projectiles, bobbers and End crystals. Same missing
+cases (player on the server side, interpolated entities on the client side). The server does not model the scale
 attribute of the shulker (size 1 there; the client scales its push). Every armor stand and mannequin
 runs its tracking at each tick, still ones included (L10-ENT): a pushed immovable mannequin reaches
 the client.
+
+The lid of an opening shulker box pushes the same way, on both sides (`rc_physics::lid`): the zone it
+sweeps is a full block high over the ten ticks, twice what its shape gains, and what it finds there
+moves by that tick's thickness plus 0.01. Unlike the living shulker's, it places as is what has no
+physics (dragon, shulker bullet, weightless stand), and a shulker found there teleports instead of
+moving. The rest of what an open box changes (shape, support, redstone, suffocation) is in
+`specs/block-entities.md` § 4.2. Not pushed: evoker fangs and a thrown eye of ender.
 
 ## G. Vehicles and mob pushes (G4-F08, 02/11/2026)
 

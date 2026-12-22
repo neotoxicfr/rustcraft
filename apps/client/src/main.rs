@@ -192,7 +192,7 @@ mod startup;
 
 // Moved out of this file; other modules still reach them as `crate::...`.
 pub(crate) use app_entity_sets::holder_name;
-pub(crate) use grid_world::{GridWorld, aim_shape};
+pub(crate) use grid_world::GridWorld;
 
 use hashbrown::{HashMap, HashSet};
 use std::sync::Arc;

@@ -121,7 +121,7 @@ impl Server {
 
     /// All cells of the box suffocating.
     fn covered_by_suffocating(&self, b: &Aabb) -> bool {
-        cells(&next_deflated(b)).all(|p| self.suffocating(self.get(p)))
+        cells(&next_deflated(b)).all(|p| self.suffocating_at(p))
     }
 
     /// The low slice of the cushion entirely taken up by collisions.

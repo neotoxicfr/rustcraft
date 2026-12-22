@@ -2,6 +2,8 @@
 //! data received with the chunk or through `block_entity_data`, local animations (`block_event`,
 //! client tick). Only the types that have their own rendering (§ 2) are tracked.
 
+mod lids;
+
 use hashbrown::HashMap;
 
 use rc_data::VersionData;
@@ -675,6 +677,7 @@ pub struct BlockEntities {
     /// were gathered at: every addition or removal of an entity moves the version.
     ticking_columns: Vec<(i32, i32)>,
     ticking_columns_version: Option<u64>,
+    lids: lids::Lids,
     switches: Switches,
 }
 
@@ -775,6 +778,7 @@ impl BlockEntities {
             lists: TickerLists::default(),
             ticking_columns: Vec::new(),
             ticking_columns_version: None,
+            lids: Default::default(),
             switches: Switches::from_env(),
         }
     }
@@ -845,6 +849,7 @@ impl BlockEntities {
         self.chunks.clear();
         self.lists.tickers.clear();
         self.lists.movers.clear();
+        self.clear_lids();
         self.version += 1;
     }
 
@@ -1112,6 +1117,9 @@ impl BlockEntities {
 
     /// `block_event` (§ 1.4).
     pub fn on_event(&mut self, pos: [i32; 3], b0: u8, b1: u8, game_time: i64) {
+        if b0 == 1 && b1 > 0 && self.get(pos).is_some_and(|e| e.kind == Kind::ShulkerBox) {
+            self.follow_lid(pos);
+        }
         let Some(e) = self.get_mut(pos) else { return };
         // Any event on potent sulfur, whatever its bytes (the server sends 0/0 when an eruption
         // starts), restarts the eruption rhythm: first geyser and active sound on this tick.

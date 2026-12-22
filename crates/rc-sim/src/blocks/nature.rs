@@ -320,7 +320,7 @@ impl Server {
             return v.default_state(self.bs.t.id.soul_fire);
         }
         let mut s = v.default_state(self.bs.t.id.fire);
-        if !self.can_burn(b) && !v.sturdy(b, Dir::Up) {
+        if !self.can_burn(b) && !(v.sturdy(b, Dir::Up) && self.lid_bears(below(p), Dir::Up)) {
             for d in Dir::ALL {
                 if d != Dir::Down {
                     s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
@@ -396,7 +396,9 @@ impl Server {
         }
         if !infinite {
             if !self.fire_valid_location(p) {
-                if !self.view().sturdy(self.get(below(p)), Dir::Up) || age > 3 {
+                let held =
+                    self.view().sturdy(self.get(below(p)), Dir::Up) && self.lid_bears(below(p), Dir::Up);
+                if !held || age > 3 {
                     self.remove_block(p, false);
                 }
                 return;

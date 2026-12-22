@@ -255,7 +255,7 @@ impl Server {
         // Obstruction: the two cells above the bed must not suffocate.
         let blocked = [head, foot_pos].iter().any(|b| {
             let above = [b[0], b[1] + 1, b[2]];
-            self.state_at(above).is_some_and(|s| self.suffocating(s))
+            self.state_at(above).is_some() && self.suffocating_at(above)
         });
         if blocked {
             self.overlay_key("block.minecraft.bed.obstructed");

@@ -348,7 +348,7 @@ mod tests_g4f08; // G4-F08: shulker push, TNT, sulfur cube, creaking, warden, sm
 #[cfg(test)]
 mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, loot targets
 #[cfg(test)]
-mod tests_ecarts_m18; // End crystals and armor stands pushed
+mod tests_ecarts_m18; // shulker box lids, End crystals and armor stands pushed
 #[cfg(test)]
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]

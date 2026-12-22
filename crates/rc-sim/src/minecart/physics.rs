@@ -7,6 +7,7 @@ use rc_data::PropKey;
 use rc_physics::collide;
 
 use super::{CKind, Cart};
+use crate::blocks::rules::BlockReader;
 use crate::mobs::mob::Passenger;
 use crate::mobs::mth::{atan2, wrap};
 use crate::mobs::recent::vibration::Src;
@@ -139,7 +140,7 @@ impl Server {
 
     /// Redstone conductive block.
     fn cart_conductor(&self, p: [i32; 3]) -> bool {
-        self.view().conductor(self.st(p))
+        self.conducts(p)
     }
 
     /// Maximum speed: 0.4, 0.2 in water; furnace × 0.5 (× 0.75 in water).

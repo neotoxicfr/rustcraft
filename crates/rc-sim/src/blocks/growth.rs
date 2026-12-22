@@ -196,7 +196,10 @@ impl Server {
     fn bone_meal_use(&mut self, slot: usize, p: P, face: Dir) -> bool {
         let p = if self.grow_with_bone_meal(p) {
             p
-        } else if self.view().sturdy(self.get(p), face) && self.grow_water_plant(rel(p, face), Some(face)) {
+        } else if self.view().sturdy(self.get(p), face)
+            && self.lid_bears(p, face)
+            && self.grow_water_plant(rel(p, face), Some(face))
+        {
             rel(p, face)
         } else {
             return false;

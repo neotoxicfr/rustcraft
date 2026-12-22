@@ -94,7 +94,7 @@ impl Server {
 
     pub(crate) fn wire_update_shape(&self, s: u32, p: P, dir: Dir, ns: u32) -> u32 {
         if dir == Dir::Down {
-            return if self.wire_can_survive_on(ns) { s } else { self.air() };
+            return if self.wire_can_survive_on(ns, below(p)) { s } else { self.air() };
         }
         if dir == Dir::Up {
             return self.wire_connection_state(s, p);
@@ -147,16 +147,16 @@ impl Server {
     /// Strongest power of the neighbour dusts reaching `p` (sides, above a side block when
     /// nothing covers `p`, below a side gap) less one, each read by `power(position, state)`.
     pub(super) fn wire_incoming_read(&self, p: P, power: impl Fn(P, u32) -> i32) -> i32 {
-        let v = self.view();
-        let covered = v.conductor(self.get(above(p)));
+        let covered = self.conducts(above(p));
         let mut w = 0;
         for d in Dir::HORIZONTAL {
             let np = rel(p, d);
             let ns = self.get(np);
             w = w.max(power(np, ns));
-            let beyond = if v.conductor(ns) && !covered {
+            let conducts = self.conducts(np);
+            let beyond = if conducts && !covered {
                 Some(above(np))
-            } else if !v.conductor(ns) {
+            } else if !conducts {
                 Some(below(np))
             } else {
                 None
@@ -215,7 +215,7 @@ impl Server {
         }
         for d in Dir::HORIZONTAL {
             let t = rel(p, d);
-            if self.view().conductor(self.get(t)) {
+            if self.conducts(t) {
                 self.wire_check_corner(above(t));
             } else {
                 self.wire_check_corner(below(t));
@@ -247,7 +247,7 @@ impl Server {
         if self.redstone_experiments && from == self.bs.t.id.wire {
             return;
         }
-        if self.wire_can_survive_on(self.get(below(p))) {
+        if self.wire_can_survive_on(self.get(below(p)), below(p)) {
             self.wire_update_power_any(p, state, orientation, false);
         } else {
             // Loot dropped before removal.
@@ -278,7 +278,7 @@ impl Server {
         for d in Dir::HORIZONTAL {
             let rp = rel(p, d);
             if self.wire_get(state, d).connected() != self.wire_get(ns, d).connected()
-                && self.view().conductor(self.get(rp))
+                && self.conducts(rp)
             {
                 self.update_neighbors_except(rp, wire, d.opposite(), orientation.map(|o| o.with_front(d)));
             }
@@ -307,7 +307,7 @@ impl Server {
         let ts = self.get(tp);
         if self.view().has_analog(ts) {
             r = self.analog_output(ts, tp, d.opposite());
-        } else if r < 15 && self.view().conductor(ts) {
+        } else if r < 15 && self.conducts(tp) {
             tp = rel(tp, d);
             let ts = self.get(tp);
             // The strongest of the frame turned towards the comparator and of the analog block.
@@ -372,7 +372,7 @@ impl Server {
         if self.view().block(self.get(p)) != b {
             return;
         }
-        if self.view().rigid_up(self.get(below(p))) {
+        if self.view().rigid_up(self.get(below(p))) && self.lid_bears(below(p), Dir::Up) {
             self.diode_check_tick(p, s);
         } else {
             // Loot dropped before removal (comparator block entity included).
@@ -1348,7 +1348,7 @@ pub(crate) trait SignalRules: BlockReader {
     fn signal(&self, q: P, d: Dir) -> i32 {
         let s = self.get(q);
         let w = self.weak(s, q, d);
-        if self.view().conductor(s) { w.max(self.direct_signal_to(q)) } else { w }
+        if self.conducts(q) { w.max(self.direct_signal_to(q)) } else { w }
     }
 
     fn has_signal(&self, q: P, d: Dir) -> bool {
@@ -1413,21 +1413,23 @@ pub(crate) trait SignalRules: BlockReader {
         }
     }
 
-    fn wire_can_survive_on(&self, s: u32) -> bool {
-        self.view().sturdy(s, Dir::Up) || self.view().block(s) == self.table().id.hopper
+    /// Dust holds on the block of state `s` at `q`.
+    fn wire_can_survive_on(&self, s: u32, q: P) -> bool {
+        self.view().sturdy(s, Dir::Up) && self.lid_bears(q, Dir::Up) || self.view().block(s) == self.table().id.hopper
     }
 
     fn wire_side(&self, p: P, d: Dir, can_up: bool) -> Side {
         let rp = rel(p, d);
         let rs = self.get(rp);
         if can_up {
-            let placeable = matches!(self.view().kind(rs), Kind::Trapdoor { .. }) || self.wire_can_survive_on(rs);
+            let placeable = matches!(self.view().kind(rs), Kind::Trapdoor { .. }) || self.wire_can_survive_on(rs, rp);
             if placeable && self.should_wire_connect(self.get(above(rp)), None) {
-                return if self.view().sturdy(rs, d.opposite()) { Side::Up } else { Side::Side };
+                let climbs = self.view().sturdy(rs, d.opposite()) && self.lid_bears(rp, d.opposite());
+                return if climbs { Side::Up } else { Side::Side };
             }
         }
         if !self.should_wire_connect(rs, Some(d))
-            && (self.view().conductor(rs) || !self.should_wire_connect(self.get(below(rp)), None))
+            && (self.conducts(rp) || !self.should_wire_connect(self.get(below(rp)), None))
         {
             Side::None
         } else {
