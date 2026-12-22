@@ -26,7 +26,7 @@ const LIFETIME: i32 = 6000;
 #[cfg(test)]
 thread_local! {
     /// Tests: forces `RUSTCRAFT_OPT_ITEM_RUNS=0` in this thread (equivalence of the two ways,
-    /// `tests_l10order`), without touching the environment.
+    /// `tests_entity_tick_order`), without touching the environment.
     pub(crate) static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tests: the switches of the ground items used by this thread (every combination of the
     /// equivalence proofs), without touching the environment.
