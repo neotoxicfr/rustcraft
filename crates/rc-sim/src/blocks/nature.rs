@@ -728,6 +728,7 @@ impl Server {
             Kind::Snow => {
                 if self.light_at(p, false) > 11 {
                     self.remove_block(p, false);
+                    self.game_event_block("minecraft:block_destroy", p, None, Some(s));
                 }
             }
             Kind::Farmland => {

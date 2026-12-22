@@ -228,7 +228,7 @@ impl Server {
             if v.block(st) != block {
                 let a = above(q);
                 let at = self.get(a);
-                let fluid = if v.block(at) == self.bs.t.id.mud && self.dim.name != "minecraft:the_nether" {
+                let fluid = if v.block(at) == self.bs.t.id.mud && !self.water_evaporates_at(a) {
                     1
                 } else {
                     match self.fluid_of(at) {

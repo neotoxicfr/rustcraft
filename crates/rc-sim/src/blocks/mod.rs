@@ -101,6 +101,8 @@ mod crafter_craft_tests;
 #[cfg(test)]
 mod bubble_column_tests;
 #[cfg(test)]
+mod melting_tests; // snow melted by light, broken ice and stalactite drops where water evaporates
+#[cfg(test)]
 mod use_on_block_tests; // off hand, entities in the way, concrete, candles, block entity data after its block
 #[cfg(test)]
 mod placement_fidelity_tests; // rails in a current, calibrated sensor, creaking heart, grindstone, plate source
