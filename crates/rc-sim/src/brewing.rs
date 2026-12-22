@@ -91,7 +91,7 @@ impl Server {
         self.life.brewers.insert(pos, b);
     }
 
-    pub(crate) fn block_name_s7(&self, p: [i32; 3]) -> Option<String> {
+    pub(crate) fn block_id_at(&self, p: [i32; 3]) -> Option<String> {
         self.state_at(p).and_then(|s| self.data.block_of(s)).map(|b| b.name.clone())
     }
 
