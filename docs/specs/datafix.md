@@ -75,10 +75,10 @@ map says which fields hold which other kind, with the fields an entity or block 
 identifier. It changes with the versions, and a rule reads its input with the map the data has at
 that moment: a rule that changes the layout of a kind reads it with the map in force just before its
 own step, a rule that only edits values with the map of its own step (what the step adds is visited).
-`tests/maps.rs` compares the map with the game's at every step. Differences above 4899: 4996 (pot decorations as four item stacks;
-`can_break` and `can_place_on` back to the layout with a `predicates` list: the game's own map of
-the components starts again from an older one there), 4996.1 (the pot's sherds), 4997 and 5000
-(new entities).
+`src/tests/maps.rs` compares the map with the game's at every step. Differences above 4899: 4996
+(pot decorations as four item stacks; `can_break` and `can_place_on` back to the layout with a
+`predicates` list: the game's own map of the components starts again from an older one there),
+4996.1 (the pot's sherds), 4997 and 5000 (new entities).
 
 ## Reading as the game reads
 
