@@ -733,8 +733,14 @@ impl Server {
                 )
             })
         };
-        let new: Vec<String> =
-            ids.iter().filter(|id| !self.life.known.contains(*id) && !special(id)).cloned().collect();
+        // One occurrence of each recipe (a list may name one twice): the game learns it at the
+        // first one and finds it known at the second.
+        let mut new: Vec<String> = Vec::new();
+        for id in ids {
+            if !self.life.known.contains(id) && !special(id) && !new.contains(id) {
+                new.push(id.clone());
+            }
+        }
         if new.is_empty() {
             return 0;
         }
@@ -819,5 +825,40 @@ impl Server {
         if self.life.menu.is_some() && !self.menu_valid() {
             self.close_menu(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::blocks::probe::Probe;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    /// A list naming a recipe twice teaches it once: one trigger, one set of book entries, one
+    /// count (the game finds it known at the second occurrence). Before, the list was filtered
+    /// before anything was learned, so both occurrences went on and the figures came out doubled.
+    #[test]
+    fn a_recipe_named_twice_is_learned_once() {
+        let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
+        if crate::registries::client_jar(&data).is_none() {
+            eprintln!("missing data: 26.3 client jar, test skipped");
+            return;
+        }
+        let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-life-recipe-twice-{}", std::process::id())));
+        let mut w = NewWorld::new("recipe-twice");
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        create_world(&dir, &data, &w).expect("world creation");
+        let mut p = Probe::open(&dir, data);
+        p.s.loaded = true;
+        p.s.teleport = None;
+        let stick = "minecraft:stick".to_owned();
+        let once = p.s.award_recipes(std::slice::from_ref(&stick));
+        assert!(once > 0, "the stick recipe shows in the book");
+        p.s.life.known.remove(&stick);
+        p.s.life.highlight.remove(&stick);
+        let twice = p.s.award_recipes(&[stick.clone(), stick]);
+        assert_eq!(twice, once, "same entries whether the recipe is named once or twice");
     }
 }
