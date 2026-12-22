@@ -796,7 +796,8 @@ SCENES.update({
 # made of comes from one more run with `--env RUSTCRAFT_PERFLOG_STAGES=1`. Extra keys: `data_packs`
 # (zipped data packs of the first world), `services_down` (account services that never answer),
 # `host` (a world opened to the local network by a second client of the same exe, that many
-# seconds before the measured client joins it).
+# seconds before the measured client joins it), `dimension_changes` (how many the player makes: a
+# portal missed, on another relief than the one the scene was tried on, leaves the pass out).
 WORLD_LIST_EDIT, WORLD_LIST_RECREATE = "147:282", "305:282"
 CREATE_MORE_TAB, CREATE_DATA_PACKS = "390:12", "266:117"
 OPTIONS_RESOURCE_PACKS = "187:173"
@@ -830,9 +831,9 @@ SCENES.update({
     "portal-items": {"at": "portal", **STANDARD, "cmd": cmd_of((100, PORTAL_ITEM), (380, PORTAL_ITEM), *[(17, PORTAL_ITEM)] * 11)},
     # Real crossings (the teleports of first-nether-trip show another loading screen): through, out
     # of the portal long enough to be let in again, back.
-    "nether-portal-crossing": {"at": "portal", "rd": 12, "secs": 65, "from": 25, "cmd": cmd_of(
+    "nether-portal-crossing": {"at": "portal", "rd": 12, "secs": 65, "from": 25, "dimension_changes": 3, "cmd": cmd_of(
         (500, "tp @s ~ ~ ~6"), (200, "tp @s ~ ~ ~4"), (60, "tp @s ~ ~ ~-4"), (200, "tp @s ~ ~ ~-4"), (60, "tp @s ~ ~ ~4"))},
-    "end-portal-crossing": {"at": "plains", "rd": 12, "secs": 60, "from": 25, "cmd": cmd_of(
+    "end-portal-crossing": {"at": "plains", "rd": 12, "secs": 60, "from": 25, "dimension_changes": 3, "cmd": cmd_of(
         (100, "setblock ~ ~ ~3 minecraft:end_portal"), (400, "tp @s ~ ~ ~3"),
         (200, "execute in minecraft:overworld run tp @s {view:plains}"), (60, "tp @s ~ ~ ~3"))},
     # Two gateways without a known exit, over the void: each looks for its island chunk by chunk.
@@ -1541,6 +1542,12 @@ def guests_missing(sc, m):
     return max(0, min(sc["guests"], LAN_GUEST_SEATS) - m.get("guests_joined", 0))
 
 
+def crossings_missed(sc, m):
+    """Changes of dimension of the scene that did not happen: such a pass measured other work, it is
+    left out."""
+    return max(0, sc.get("dimension_changes", 0) - m.get("dimension_changes", 0))
+
+
 def host_refused(sc, m):
     """Client of a scene with a host that never got into its world (name already held by the world's
     owner, port taken): nothing was measured, the pass is left out."""
@@ -1589,8 +1596,10 @@ HOST_NAME, HOST_FPS = "PerfHost", 30
 
 def scene_args(sc):
     """Launcher arguments of the scene. `services_down`: an account whose token is no token (the
-    launcher's are never read) and the launcher's proxy set to the fixture that never answers, so no
-    request leaves the machine. The identifier is the offline one: same player file."""
+    launcher's are never read) and the launcher's proxy set to the fixture that never answers: no
+    request leaves the machine but the name lookups, which the client makes itself before it asks
+    the proxy. Without a name server they fail at once, and the scene no longer shows silent
+    services. The identifier is the offline one: same player file."""
     args = ["--quickPlayMultiplayer", f"127.0.0.1:{LAN_PORT}"] if sc.get("host") else []
     if sc.get("services_down"):
         args += ["--uuid", offline_uuid(NAME), "--accessToken", "no-account-this-is-the-bench",
@@ -1712,6 +1721,9 @@ def run_one(a, name, sc, info, pass_no, exe_no=0, warm=False):
     if host_refused(sc, m):
         print(f"  {name}: the client never got into the hosted world, pass left out")
         return {}
+    if not warm and (missed := crossings_missed(sc, m)):
+        print(f"  {name}: {missed} change(s) of dimension missed, pass left out")
+        return {}
     if sc.get("guests"):
         m.update(guest_stats(out, sc["guests"]))
         if missing := guests_missing(sc, m):
@@ -1760,6 +1772,7 @@ KEYS = [
     ("block_entities_drawn", "block entities drawn", ".0f"), ("allocator_mb", "allocator MB", ".0f"),
     ("allocator_growth_mb", "allocator growth MB", ".1f"), ("server_chunks", "server chunks", ".0f"),
     ("server_mem_mb", "server chunk data MB", ".1f"), ("server_mem_growth_mb", "server chunk data growth MB", ".1f"),
+    ("dimension_changes", "changes of dimension", ".0f"),
     ("pool_packets", "packets read on the pool", ".0f"), ("pool_wait_ms", "packet wait for the pool ms", ".3f"),
     ("pool_wait_max_ms", "packet wait for the pool max ms", ".3f"), ("pool_read_ms", "packet reading ms", ".3f"),
 ]
@@ -2001,7 +2014,7 @@ def reanalyse(label):
     for n, _, e, d in sorted(runs, key=lambda t: (t[0], t[2] or 0, t[1])):
         sc = SCENES[n]
         m = analyse(os.path.join(base, d, "client.log"), os.path.join(base, d, "images.txt"), sc["from"], sc["secs"])
-        if host_refused(sc, m):
+        if host_refused(sc, m) or crossings_missed(sc, m):
             continue  # left out, as by `run`
         if sc.get("guests"):
             m.update(guest_stats(os.path.join(base, d), sc["guests"]))

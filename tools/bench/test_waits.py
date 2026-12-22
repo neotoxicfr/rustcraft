@@ -93,6 +93,24 @@ class Readings(unittest.TestCase):
         for k in ("click_to_world_ms", "click_to_game_ms", "frame_max_after_click_ms"):
             self.assertTrue(math.isnan(m[k]), k)
 
+    def test_a_freeze_longer_than_the_range(self):
+        # Dated at its end, half a second after the last second looked at; so is the one of a save.
+        click = "demo outside a world at 21000 ms: 266:235"
+        m = waits.metrics([click], [(20.9, 5.0), (23.5, 2500.0), (26.0, 2900.0)], window)
+        self.assertEqual(m["frame_max_after_click_ms"], 2500.0)
+        after_save = [(33.2, 5.0), (37.0, 2100.0), (39.0, 2000.0)]
+        self.assertEqual(waits.metrics(LOG, after_save, window)["frame_max_after_save_ms"], 2100.0)
+        # The window still decides what counts.
+        self.assertEqual(waits.metrics(LOG, after_save, lambda t: t <= 36)["frame_max_after_save_ms"], 5.0)
+
+    def test_changes_of_dimension(self):
+        change = "singleplayer: minecraft:the_nether → minecraft:overworld at 800.5 71.0 -1600.5"
+        self.assertEqual(waits.metrics(LOG + [change] * 2, [], window)["dimension_changes"], 2)
+        for name in ("nether-portal-crossing", "end-portal-crossing"):
+            sc = scenes.SCENES[name]
+            self.assertEqual([scenes.crossings_missed(sc, {"dimension_changes": n}) for n in (3, 2, 0)], [0, 1, 3], name)
+        self.assertEqual(scenes.crossings_missed(scenes.SCENES["plains12"], {"dimension_changes": 0}), 0)
+
     def test_packets_read_on_the_pool(self):
         m = waits.metrics(LOG, [], window)
         self.assertEqual([m[k] for k in ("pool_packets", "pool_wait_ms", "pool_wait_max_ms", "pool_read_ms")], [12.0, 0.25, 1.5, 0.7])
@@ -117,11 +135,22 @@ class Readings(unittest.TestCase):
             ("apps", "client", "src", "flow.rs"): ["demo outside a world at {:.0} ms: {step}"],
             ("crates", "rc-sim", "src", "tick_stages.rs"): ["s] server slowest tick {} (game time {}", '"{:.3} ms = {}, light {:.3}"'],
             ("crates", "rc-sim", "src", "save.rs"): [
-                "singleplayer: save snapshot ms: {} (chunks of every dimension: prepare {:.2}, encode {:.2})", '"{name} {:.2}"'],
+                '"singleplayer: {}save: {written} chunks, snapshot {:.2} ms{}"', "singleplayer: save snapshot ms: {} (chunks of every dimension: prepare {:.2}, encode {:.2})", '"{name} {:.2}"'],
+            ("crates", "rc-sim", "src", "dims.rs"): ['"singleplayer: {} → {} at {:.1} {:.1} {:.1}"'],
+            # The connection closed before the exit: the network thread writes its line at its end.
+            ("apps", "client", "src", "app_frame.rs"): ["self.close_connection();\n            std::process::exit(0);"],
         }.items():
             text = source(*path)
             for t in texts:
                 self.assertIn(t, text, path[-1])
+
+
+    def test_the_client_still_writes_the_line_of_the_pool(self):
+        if "## FL-M8" not in source("docs", "perf.md"):
+            self.skipTest("the network thread does not count its packets yet (FL-M8)")
+        for t in ("network: {packets} large packets read on the pool, waited {:.3} ms on average and {:.3} ms at \\\n",
+                  "most, read in {:.3} ms on average"):
+            self.assertIn(t, source("crates", "rc-client", "src", "netstats.rs"))
 
 
 def command_ticks(script):

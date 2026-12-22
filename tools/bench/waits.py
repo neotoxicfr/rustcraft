@@ -8,7 +8,7 @@ once.
 import re
 
 # Lines of the client and of its integrated server (`frame_stages.rs`, `tick_stages.rs`, `save.rs`,
-# `perf_log.rs`, `flow.rs`, `netstats.rs` of rc-client); the bench parses them, so they change together.
+# `perf_log.rs`, `flow.rs`, `dims.rs`, `netstats.rs` of rc-client); the bench parses them, so they change together.
 DATED = re.compile(r"\[\s*([\d.]+) s\]")
 SLOWEST_FRAME = re.compile(r"\[perf\] \[\s*([\d.]+) s\] slowest frame ([\d.]+) ms = (.*), client relight ([\d.]+)")
 SLOWEST_TICK = re.compile(r"\[perf\] \[\s*([\d.]+) s\] server slowest tick \d+ \([^)]*\): ([\d.]+) ms = (.*?), light ([\d.]+)")
@@ -20,6 +20,7 @@ WORLD_ENTERED = re.compile(r"\[perf\] world entered at (\d+) ms")
 IN_GAME = re.compile(r"\[perf\] in game at (\d+) ms")
 POOL_WAIT = re.compile(r"network: (\d+) large packets read on the pool, waited ([\d.]+) ms on average and ([\d.]+) ms at most, "
                        r"read in ([\d.]+) ms on average")
+DIMENSION_CHANGE = re.compile(r"singleplayer: minecraft:\S+ → minecraft:\S+ at ")
 
 # Columns these readings add under a changing name (stages and phases), printed by the table of
 # `scenes.py` as they come.
@@ -77,8 +78,9 @@ def save_ranges(lines):
 
 
 def longest_in(frames, ranges):
-    """Longest of `frames` ((date in s, interval in ms)) dated inside one of `ranges`, or NaN."""
-    ms = [v for t, v in frames if any(a <= t <= b for a, b in ranges)]
+    """Longest of `frames` ((date in s, interval in ms)) with a part inside one of `ranges`, or NaN.
+    A frame is dated at its end: a freeze longer than the range ends after it."""
+    ms = [v for t, v in frames if any(a <= t and t - v / 1e3 <= b for a, b in ranges)]
     return max(ms) if ms else float("nan")
 
 
@@ -105,8 +107,14 @@ def click_to_world(lines):
     return {"click_to_world_ms": nan, "click_to_game_ms": nan, **m}
 
 
+def dimension_changes(lines):
+    """Changes of dimension of the whole launch (their line carries no date)."""
+    return {"dimension_changes": sum(DIMENSION_CHANGE.match(l) is not None for l in lines)}
+
+
 def pool_wait(lines):
-    """Large packets of the connection read on the shared pool (written when it ends)."""
+    """Large packets of the connection read on the shared pool (written when it ends: the client
+    closes it before it exits)."""
     x = next((x for x in (POOL_WAIT.search(l) for l in lines) if x), None)
     return {k: float(x.group(i)) for i, k in enumerate(("pool_packets", "pool_wait_ms", "pool_wait_max_ms", "pool_read_ms"), 1)} if x else {}
 
@@ -117,4 +125,5 @@ def metrics(lines, frames, win):
     return {**worst(lines, SLOWEST_FRAME, win, "worst frame:", "client relight"),
             **worst(lines, SLOWEST_TICK, win, "worst tick:", "light"),
             **save_phases(lines), "frame_max_after_save_ms": longest_in(in_window, save_ranges(lines)),
-            **after_last_click(lines, frames), **click_to_world(lines), **pool_wait(lines)}
+            **after_last_click(lines, frames), **click_to_world(lines), **pool_wait(lines),
+            **dimension_changes(lines)}
