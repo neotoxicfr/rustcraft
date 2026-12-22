@@ -282,8 +282,9 @@ fn write_oracle_inputs() {
         rc_proto::nbt::write_named(&mut bytes, "", &nbt(case.input));
         std::fs::write(&input, bytes).unwrap();
         let from = crate::data_version(&nbt(case.input), case.kind);
+        // Tabs: the paths may contain spaces.
         batch.push_str(&format!(
-            "{} {from} {} {} {}\n",
+            "{}\t{from}\t{}\t{}\t{}\n",
             case.oracle_kind,
             input.display(),
             expected_path(&case).display(),
