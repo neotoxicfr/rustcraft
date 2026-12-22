@@ -274,7 +274,7 @@ fn display(item: &str, stack: &mut Parts, hidden_dye: bool) {
 /// The blocks an item can break, or be placed on, in adventure mode: one predicate each.
 fn adventure_mode(stack: &mut Parts, field: &str, component: &str, hidden: bool) -> Fixed {
     if let Some(blocks) = stack.take(field) {
-        let predicates = elements(Some(blocks)).iter().map(block_predicate).collect::<Result<_, _>>()?;
+        let predicates = elements(Some(blocks)).iter().map(block_predicate).collect::<Result<Vec<_>, _>>()?;
         stack.put(component, in_tooltip(compound([("predicates", Nbt::List(predicates))]), hidden));
     }
     Ok(())
@@ -580,6 +580,52 @@ fn move_fields(from: &mut Nbt, to: &mut Nbt, names: &[(&str, &str)]) {
     for (old, new) in names {
         if let Some(value) = remove(from, old) {
             set(to, new, value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::snbt::nbt;
+    use crate::{Context, Failure, FileKind, Outcome, convert};
+
+    /// What the game's converter writes for a block state's numbers.
+    #[test]
+    fn numbers_are_written_like_java_writes_them() {
+        let double = |v: f64| number_text(&Nbt::Double(v));
+        assert_eq!([1.0, -0.0, 1e-3, 9999999.0].map(double), ["1.0", "0.0", "0.001", "9999999.0"]);
+        assert_eq!([1e-4, 1e7, 123456789.0].map(double), ["1.0E-4", "1.0E7", "1.23456789E8"]);
+        assert_eq!([-5e-5, 1e23, f64::MAX].map(double), ["-5.0E-5", "1.0E23", "1.7976931348623157E308"]);
+        assert_eq!([1, 2, 4].map(|bits| double(f64::from_bits(bits))), ["4.9E-324", "9.9E-324", "2.0E-323"]);
+        let float = |v: f32| number_text(&Nbt::Float(v));
+        assert_eq!([0.1, 1e-3, 16777216.0].map(float), ["0.1", "0.001", "1.6777216E7"]);
+        assert_eq!([1, 2].map(|bits| float(f32::from_bits(bits))), ["1.4E-45", "2.8E-45"]);
+        assert_eq!([Nbt::Byte(-1), Nbt::Long(i64::MAX)].map(|v| number_text(&v)), ["-1", "9223372036854775807"]);
+    }
+
+    /// The malformed values that stop the game's conversion stop ours, at this rule; the ones close
+    /// to them do not.
+    #[test]
+    fn malformed_values_stop_the_conversion_where_the_games_stops() {
+        let outcome = |item: &str, tag: &str| {
+            let player = format!(r#"{{Inventory: [{{id: "{item}", Count: 1b, tag: {tag}}}]}}"#);
+            convert(FileKind::Player, &mut nbt(&player), 3818, 3819, &Context::default())
+        };
+        for (item, tag) in [
+            ("stick", r#"{CanDestroy: ["stone]a[b"]}"#),
+            ("stick", r#"{CanDestroy: ["stone]["]}"#),
+            ("stick", r#"{CanPlaceOn: ["stone}a{b"]}"#),
+            ("filled_map", "{Decorations: [{id: 5}]}"),
+        ] {
+            let outcome = outcome(item, tag);
+            let here = matches!(outcome, Outcome::Failed(Failure { version: 3818, step: 5, .. }));
+            assert!(here, "{item} {tag}: {outcome:?}");
+        }
+        for (item, tag) in
+            [("stick", r#"{CanPlaceOn: ["stone}{", "a[b", "a]"]}"#), ("stick", "{Decorations: [{id: 5}]}")]
+        {
+            assert_eq!(outcome(item, tag), Outcome::Upgraded(3818), "{item} {tag}");
         }
     }
 }
