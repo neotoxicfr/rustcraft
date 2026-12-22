@@ -1771,7 +1771,7 @@ impl Server {
                 self.bz_lock_gaze(m, b, pid, *speed, *close);
                 let pp = self.mob_ref(pid).map(|p| p.pos());
                 if pp.is_some_and(|pp| dist2(m.pos(), pp) < 9.0) && t >= *at {
-                    super::spawn_child(self, m, pid);
+                    super::spawn_child(self, m, b, pid);
                     b.mem.breed.erase();
                     self.bz_with_brain(pid, |_, ob| ob.mem.breed.erase());
                 }

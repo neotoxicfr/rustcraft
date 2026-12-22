@@ -1,6 +1,7 @@
 //! Family F10 end to end on a copy of the test world (`RUSTCRAFT_SOLO_WORLD`, flat map): goat
 //! (memories and horns saved), tadpole that becomes a frog, frog that swallows a small slime,
-//! armadillo that rolls up on hit, axolotl in a bucket.
+//! armadillo that rolls up on hit, axolotl in a bucket. Then rules on a fresh flat world (no test
+//! world required).
 
 use std::time::Duration;
 
@@ -8,8 +9,12 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
+use super::super::super::species::Kind;
 use super::super::super::tests::{drain_until, kind_id, prep, run_ticks, saved};
+use super::super::brain::{Act, Brain};
+use crate::blocks::probe::Probe;
 use crate::tests::{start_test, test_world};
+use crate::tests_g3f13::{finish, open};
 
 fn brainy_prep(world: &std::path::Path, tag: &str, mode: i32, items: &[(&str, i32)]) -> std::path::PathBuf {
     let dir = prep(world, tag, mode, "normal", items);
@@ -271,4 +276,44 @@ fn diag_f10_messages() {
     s.link.disconnect();
     handle.wait();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------- Fresh flat world ----------
+
+fn run(p: &mut Probe, c: &str) {
+    let src = p.s.server_source();
+    let (ok, _) = p.s.perform(src, c);
+    assert!(ok, "command refused: {c}");
+}
+
+fn game_tick(p: &mut Probe) {
+    p.s.game_tick();
+    p.s.tick += 1;
+}
+
+/// Two frogs in love: the one that ends the breeding carries the spawn and turns to laying it.
+/// Before: the memory was written to the brain the frog does not hold during its own AI step, so no
+/// frog bred by the player ever laid.
+#[test]
+fn bred_frog_is_pregnant_and_turns_to_laying() {
+    let (mut p, dir) = open("frogbreed");
+    run(&mut p, "summon minecraft:frog 20.5 -60 0.5 {PersistenceRequired:1b}");
+    run(&mut p, "summon minecraft:frog 21.5 -60 0.5 {PersistenceRequired:1b}");
+    for m in p.s.mobs.list.iter_mut().filter(|m| m.kind == Kind::Frog) {
+        m.in_love = 600;
+    }
+    // They breed 60 to 109 ticks after they see each other, well within the 600 ticks of love.
+    let bred = |p: &Probe| p.s.mobs.of_kind(Kind::Frog).all(|m| m.age > 0);
+    for _ in 0..600 {
+        if bred(&p) {
+            break;
+        }
+        game_tick(&mut p);
+    }
+    assert!(bred(&p), "the frogs did not breed");
+    let brains: Vec<&Brain> = p.s.mobs.of_kind(Kind::Frog).map(|m| m.bm.brain.as_deref().expect("brain")).collect();
+    let pregnant: Vec<&&Brain> = brains.iter().filter(|b| b.mem.pregnant.has()).collect();
+    assert_eq!((brains.len(), pregnant.len()), (2, 1), "one of the two frogs carries the spawn");
+    assert_eq!(pregnant[0].act, Act::LaySpawn, "activity of the pregnant frog");
+    finish(p, dir);
 }

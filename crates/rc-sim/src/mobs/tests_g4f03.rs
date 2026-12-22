@@ -520,7 +520,11 @@ fn breeding_counts_everywhere() {
         am.in_love = 600;
         am.love_cause = true;
         match k {
-            Kind::Goat => super::brainy::spawn_child(&mut p.s, &mut am, b),
+            Kind::Goat => {
+                let mut brain = am.bm.brain.take().expect("brain");
+                super::brainy::spawn_child(&mut p.s, &mut am, &mut brain, b);
+                am.bm.brain = Some(brain);
+            }
             Kind::Nautilus => p.s.nautilus_breed(&mut am, b),
             _ => p.s.breed(&mut am, b),
         }
