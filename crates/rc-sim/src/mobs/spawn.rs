@@ -239,6 +239,59 @@ pub struct CustomSpawners {
     pub blocks: super::trial::SpawnerBlocks,
     /// Reason of the spawn rules being evaluated (spawners).
     pub rule_reason: Option<Reason>,
+    /// Monster darkness rule of each dimension that asked for it, by dimension name (read once
+    /// from its dimension type, which a session never changes).
+    pub(crate) monster_light: Vec<(String, MonsterLight)>,
+}
+
+/// Monster darkness rule of a dimension type: the block light above which no monster spawns
+/// (15: none) and the brightness a spawn point may reach. Surface: 0 and a draw from 0 to 7;
+/// Nether: 15 and 7, no draw; End: 0 and 15, no draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MonsterLight {
+    block_limit: i32,
+    level: LightLevel,
+}
+
+/// The brightness bound: a fixed value, or drawn between two inclusive bounds (one draw of the
+/// world's random source, equal bounds included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LightLevel {
+    Fixed(i32),
+    Uniform(i32, i32),
+}
+
+impl MonsterLight {
+    /// The surface's rule, also kept for a dimension type that cannot be read and for a level
+    /// given by another kind of integer provider (the game's dimension types use none).
+    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: LightLevel::Uniform(0, 7) };
+
+    fn of(def: Option<&serde_json::Value>) -> MonsterLight {
+        let Some(def) = def else { return Self::SURFACE };
+        let int = |v: &serde_json::Value| v.as_i64().map(|v| v as i32);
+        let level = &def["monster_spawn_light_level"];
+        let kind = level["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
+        let level = match (int(level), kind) {
+            (Some(v), _) => Some(LightLevel::Fixed(v)),
+            (None, Some("constant")) => int(&level["value"]).map(LightLevel::Fixed),
+            (None, Some("uniform")) => {
+                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| LightLevel::Uniform(a, b))
+            }
+            _ => None,
+        };
+        MonsterLight {
+            block_limit: int(&def["monster_spawn_block_light_limit"]).unwrap_or(Self::SURFACE.block_limit),
+            level: level.unwrap_or(Self::SURFACE.level),
+        }
+    }
+
+    /// The brightness bound for one spawn test.
+    fn draw_level(self, rng: &mut JRand) -> i32 {
+        match self.level {
+            LightLevel::Fixed(v) => v,
+            LightLevel::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
+        }
+    }
 }
 
 impl Server {
@@ -330,9 +383,7 @@ impl Server {
         }
         self.variant_init(m);
         self.npc_init(m); // F05
-        let max = (m.follow_range().max(f64::from(m.nav.required_length)) * 16.0).floor() as i32;
-        m.nav.max_visited = (m.attrs.follow.base * 16.0).floor() as i32;
-        let _ = max;
+        m.nav.max_visited = construction_search_budget(m);
     }
 
     /// Addition to the world.
@@ -628,7 +679,8 @@ impl Server {
         let entries: Vec<String> =
             rc_data::ids::with_key(&["minecraft:", reg, "_variant"], |k| self.regs.entries(k).to_vec());
         let mut unpacked: Vec<(i32, i32, bool)> = Vec::new();
-        let moon = MOON[(self.day_index() % 8) as usize];
+        // Phase of the eight-day cycle, counted from the cycle's start before day 0 as well.
+        let moon = MOON[self.day_index().rem_euclid(8) as usize];
         // Read once: every biome condition of every variant asks for the same block.
         let biome = self.biome_str(p);
         for (i, name) in entries.iter().enumerate() {
@@ -1497,13 +1549,18 @@ impl Server {
     }
 
     /// Chance of one more group of animals placed with a new chunk: an environment attribute,
-    /// read on the stored biome cell of the chunk's corner block, without the block zoom.
+    /// read on the stored biome cell of the chunk's corner block, without the block zoom. A
+    /// biome file may only give 0 to 0.9999999: the game refuses a file with any other value, so
+    /// here such a value (a data pack's 1 would add groups without end) counts as not given, and
+    /// the attribute keeps its default, 0.1.
     pub(super) fn creature_generation_spawn_probability(&self, corner: [i32; 3]) -> f32 {
         self.life
             .pack
             .get("worldgen/biome", self.stored_biome_str(corner))
             .and_then(|def| def["attributes"]["minecraft:gameplay/creature_world_gen_spawn_probability"].as_f64())
-            .unwrap_or(0.1) as f32
+            .map(|read| read as f32)
+            .filter(|chance| (0.0..=0.999_999_9).contains(chance))
+            .unwrap_or(0.1)
     }
 
     /// Biome (registry index) of the corner block of a chunk just generated, read through the
@@ -1554,9 +1611,9 @@ impl Server {
     }
 
     /// Players in the world (connected, not removed after their death): position and spectator
-    /// state.
-    pub(crate) fn spawn_players(&self) -> Vec<([f64; 3], bool)> {
-        let mut out = Vec::with_capacity(1);
+    /// state. Read every tick: up to four players, no allocation.
+    pub(crate) fn spawn_players(&self) -> PerPlayer<([f64; 3], bool)> {
+        let mut out = PerPlayer::new();
         if !self.life.vit.removed_after_death() {
             out.push((self.pos, self.game_mode == 3));
         }
@@ -1579,9 +1636,10 @@ impl Server {
     }
 
     /// Center chunks of the simulation: those of the players (host and guests) holding tickets
-    /// in the world the server works in.
-    pub(crate) fn sim_centers(&self) -> Vec<(i32, i32)> {
-        let mut out = Vec::with_capacity(1);
+    /// in the world the server works in. Read several times a tick: up to four players, no
+    /// allocation.
+    pub(crate) fn sim_centers(&self) -> PerPlayer<(i32, i32)> {
+        let mut out = PerPlayer::new();
         if self.current_player_holds_tickets() && self.player_stands_here() {
             out.push(self.chunk_pos());
         }
@@ -1829,10 +1887,12 @@ impl Server {
     /// Squared distance from `at` to the nearest player who is not a spectator, dead or alive but
     /// still in the world (host and the joined guests standing in this world; a dead player
     /// leaves it 20 ticks after its death); `None` when there is none. Natural groups and
-    /// despawns measure from that player.
+    /// despawns measure from that player. The installed player counts only while it stands in
+    /// this world: in a world ticked without it (a force-loaded chunk elsewhere), it is out of
+    /// reach and nothing despawns because of it.
     pub(crate) fn nearest_player_distance_sqr(&self, at: [f64; 3]) -> Option<f64> {
         let counted = |game_mode: i32, vit: &crate::vitals::Vitals| game_mode != 3 && !vit.removed_after_death();
-        let host = counted(self.game_mode, &self.life.vit).then(|| dist2(self.pos, at));
+        let host = (counted(self.game_mode, &self.life.vit) && self.player_stands_here()).then(|| dist2(self.pos, at));
         let guests =
             self.joined_guests_here().filter(|(_, c)| counted(c.game_mode, &c.vit)).map(|(_, c)| dist2(c.pos, at));
         host.into_iter().chain(guests).reduce(f64::min)
@@ -2455,8 +2515,9 @@ impl Server {
         }
     }
 
-    /// The spawn brightness test (pillager: block light at most 8).
-    fn monster_dark_enough(&mut self, kind: Kind, p: [i32; 3]) -> bool {
+    /// The spawn brightness test (pillager: block light at most 8), with the darkness rule of
+    /// the dimension's type.
+    pub(super) fn monster_dark_enough(&mut self, kind: Kind, p: [i32; 3]) -> bool {
         if kind == Kind::Pillager {
             return self.light(p).1 <= 8;
         }
@@ -2464,8 +2525,9 @@ impl Server {
         if i32::from(sky) > self.mobs.rng.next_int_bound(32) {
             return false;
         }
-        // Light limit block (0 at the surface), tested before the brightness draw.
-        if i32::from(block) > 0 {
+        let rule = self.monster_light();
+        // Block light limit (0 at the surface, 15: none), tested before the brightness draw.
+        if rule.block_limit < 15 && i32::from(block) > rule.block_limit {
             return false;
         }
         // Thunderstorm (effective thunderstorm above 0.9): sky light reduced by 10.
@@ -2475,8 +2537,18 @@ impl Server {
         } else {
             self.mob_brightness(p)
         };
-        let limit = self.mobs.rng.next_int_bound(8);
-        raw <= limit
+        raw <= rule.draw_level(&mut self.mobs.rng)
+    }
+
+    /// The monster darkness rule of the dimension the server works in.
+    fn monster_light(&mut self) -> MonsterLight {
+        let known = &self.mobs.spawners.monster_light;
+        if let Some((_, rule)) = known.iter().find(|(dim, _)| *dim == self.dim.name) {
+            return *rule;
+        }
+        let rule = MonsterLight::of(self.dim_type_json(&self.dim.name).as_deref());
+        self.mobs.spawners.monster_light.push((self.dim.name.clone(), rule));
+        rule
     }
 
     /// Last mob and last player who hurt the player (each forgotten after 100 ticks), player's clock.
@@ -2671,6 +2743,20 @@ struct KnownCost {
     biome: usize,
     kind: Kind,
     cost: Option<(f64, f64)>,
+}
+
+/// One entry per player in the world, kept inline up to four players (the per-tick lists of
+/// players and simulation centres allocate nothing then).
+pub(crate) type PerPlayer<T> = smallvec::SmallVec<[T; 4]>;
+
+/// Path search budget (nodes visited) of a navigation made for `m`: its follow range base × 16;
+/// a species that sets its own required path length (16 by default) raises it then, from the
+/// larger of that length and the follow range's value, in single precision (a villager: 768).
+pub(crate) fn construction_search_budget(m: &Mob) -> i32 {
+    if m.nav.required_length == 16.0 {
+        return (m.attrs.follow.base * 16.0).floor() as i32;
+    }
+    ((m.follow_range() as f32).max(m.nav.required_length) * 16.0).floor() as i32
 }
 
 /// Chunk `c` lies in the 17 × 17 square around `center`.

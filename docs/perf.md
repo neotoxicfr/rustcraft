@@ -7135,6 +7135,11 @@ list was read twice at the drawing position). Switches, default = new, `=0` = ol
   `/place structure` or a start chunk loaded later is seen by the next pass), pieces grouped by
   chunk column on the first piece query (pieces wider than 32 chunks per axis tested apart), the
   list not read again at the position the entry was drawn from.
+- `RUSTCRAFT_OPT_FEW_PIECES_DIRECT` (default on; to be measured on the quiet bench): a start of at
+  most 16 pieces (a witch hut) is searched box by box instead of building its column index, a table
+  and its lists rebuilt for every pass that meets it. Same answer for every block around a small
+  and a large start (`structure_spawn::tests::few_pieces_are_searched_without_the_column_index`).
+  The starts themselves are still decoded again each pass (exactness without invalidation).
 - `RUSTCRAFT_OPT_SPAWN_PLACEMENT_FIRST`, OFF by default: placement tested before the list. With
   decoded lists the list is the cheaper test away from structures (the placement test allocates a
   block name): +7 allocations per pass on the flat world (deterministic count). Kept behind its
