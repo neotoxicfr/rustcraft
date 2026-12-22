@@ -632,7 +632,7 @@ impl Server {
     pub(crate) fn after_rule_change(&mut self, key: &str) {
         match key {
             "minecraft:advance_time" => self.send_time(true),
-            "minecraft:spectators_generate_chunks" => self.in_players_world(Server::generation_follows_players),
+            "minecraft:spectators_generate_chunks" => self.generation_follows_players_everywhere(),
             "minecraft:reduced_debug_info" => {
                 // Each player receives the event on their own entity (guests included).
                 let ev = if self.rule(key, false) { 22 } else { 23 };

@@ -4,8 +4,8 @@
 //! time. Like the game, whose generation follows the tickets of its chunks: the chunks the server's
 //! thread waits for ahead of all; then those a ticket of their own holds (forced chunk, portal
 //! arrival, flying pearl, dragon fight), which in the game start at once while the players' views go
-//! through a queue sorted by distance, a few chunks at a time; then the views, the nearest to a
-//! player first. A chunk not started is given up once no player's view and no ticket holds it any
+//! through a queue sorted by distance, a few chunks at a time; then the views, by square rings from
+//! the nearest to a player. A chunk not started is given up once no player's view and no ticket holds it any
 //! more, and at closing nothing but the work under way is finished.
 
 use std::collections::VecDeque;
@@ -21,6 +21,10 @@ type Pos = (i32, i32);
 
 /// Level up to which a ticket keeps a chunk loaded complete, hence generated.
 const LOADED_LEVEL: i32 = 33;
+
+/// Making a chunk relies on those up to this many chunks away on each axis: 8 for the structure
+/// starts, then 1 each for the terrain, the decoration and the light.
+const WORK_RADIUS: u32 = 11;
 
 /// Switches of the request list, read when a dimension's generator starts.
 #[derive(Debug, Clone, Copy)]
@@ -69,7 +73,7 @@ struct Waiting {
     /// Held by a ticket, in the order asked: however far from the players and however fast these
     /// move, each one's turn comes.
     ticketed: VecDeque<Pos>,
-    /// The others, in the order asked or, once a player moved, by distance.
+    /// The others, in the order asked or, once the players are known, by distance.
     others: VecDeque<Pos>,
     /// Chunks of the players of that world, noted when they move.
     players: PerPlayer<Pos>,
@@ -81,10 +85,9 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Squared distance of chunk `p` to the nearest player.
-    fn distance(players: &[Pos], p: Pos) -> i64 {
-        let squared = |a: i32, b: i32| (i64::from(a) - i64::from(b)).pow(2);
-        players.iter().map(|c| squared(p.0, c.0) + squared(p.1, c.1)).min().unwrap_or(0)
+    /// Square ring of chunk `p` around the nearest player.
+    fn ring(players: &[Pos], p: Pos) -> u32 {
+        players.iter().map(|c| p.0.abs_diff(c.0).max(p.1.abs_diff(c.1))).min().unwrap_or(0)
     }
 
     /// The next chunks to make, `most` at most, out of the list.
@@ -98,12 +101,12 @@ impl Waiting {
         let mut batch: Vec<Pos> = self.ticketed.drain(..ticketed).collect();
         let players = &self.players;
         if batch.len() < most && std::mem::take(&mut self.unsorted) && !players.is_empty() {
-            // Stable: at equal distance, the order asked.
-            self.others.make_contiguous().sort_by_cached_key(|&p| Waiting::distance(players, p));
+            // Stable: within a ring, the order asked.
+            self.others.make_contiguous().sort_by_cached_key(|&p| Waiting::ring(players, p));
         }
         let mut n = self.others.len().min(most - ticketed);
         if paths.player_square_apart && !players.is_empty() {
-            let square = self.others.iter().take(n).take_while(|&&p| Waiting::distance(players, p) <= 2).count();
+            let square = self.others.iter().take(n).take_while(|&&p| Waiting::ring(players, p) <= 1).count();
             if square > 0 {
                 n = square;
             }
@@ -139,8 +142,7 @@ impl Requests {
             Rank::Awaited => w.awaited.extend(list),
             Rank::Ticket => w.ticketed.extend(list),
             Rank::View => {
-                // Alone, a request keeps its own order: it was made from the nearest to the farthest.
-                w.unsorted |= !w.others.is_empty();
+                w.unsorted = true;
                 w.others.extend(list);
             }
         }
@@ -209,6 +211,19 @@ impl Gen {
         self.given_up.contains(&p)
     }
 
+    /// Chunks are being made, or a ticket had them asked for, whose making relies on chunk `c`: in the
+    /// game a ticket at `c` does not count down meanwhile, so it never ends before its own chunks are
+    /// made. Those only a view asked for do not count until they start, as in the game, where they
+    /// have no ticket yet.
+    pub(crate) fn works_around(&self, c: Pos) -> bool {
+        let near = |p: &&Pos| p.0.abs_diff(c.0).max(p.1.abs_diff(c.1)) <= WORK_RADIUS;
+        let asked = self.pending.iter().filter(near).count();
+        // Every waiting request is pending, and the thread can only take some of them meanwhile. The
+        // old path does not tell the tickets' from the views': all count.
+        let not_started = || self.requests.lock().others.iter().filter(near).count();
+        asked > 0 && (!self.paths.follow_players || asked > not_started())
+    }
+
     /// Closing: the requests not started are given up and the thread told to end, without waiting for
     /// it (`Gen::stop` does); returns their number.
     fn abandon(&mut self) -> usize {
@@ -264,7 +279,9 @@ impl Server {
         let mut views = PerPlayer::new();
         // The world each client shows, not `stands_here`, which says nobody does during a muted visit.
         if self.current_player_holds_tickets() && self.client_world == self.dim.name {
-            views.push((self.chunk_pos(), self.view));
+            // Hidden from the tick of a world a command brought it to: its real place.
+            let pos = self.dims.hidden_player.as_ref().map_or(self.pos, |h| h.pos);
+            views.push((((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), self.view));
         }
         let others = self.kept_players().map(|(_, c)| c);
         views.extend(
@@ -284,8 +301,8 @@ impl Server {
             || self.ticket_level(p) <= LOADED_LEVEL
     }
 
-    /// A player of this world changed chunk, view distance, game mode or world, or left, or a ticket
-    /// ended: the requests not started that nobody sees any more and no ticket holds are given up,
+    /// A player of this world changed chunk, view distance, game mode or world, or left, or a forced
+    /// chunk or the dragon fight ended: the requests not started that nobody sees any more and no ticket holds are given up,
     /// those a ticket holds come first, the others are taken by distance to the players. A chunk
     /// already started is finished.
     pub(crate) fn generation_follows_players(&mut self) {
@@ -323,6 +340,16 @@ impl Server {
         // Most of the time nothing waits there: the worlds are not swapped for that.
         if generator.is_some_and(|g| g.paths.follow_players && !g.requests.is_empty()) {
             self.in_world(name, Server::generation_follows_players);
+        }
+    }
+
+    /// Like [`Server::generation_follows_players`] in every world: what changed concerns players
+    /// wherever they stand.
+    pub(crate) fn generation_follows_players_everywhere(&mut self) {
+        let parked = self.dims.parked.iter().map(|w| w.dim.name.clone());
+        let worlds: Vec<String> = parked.chain([self.dim.name.clone()]).collect();
+        for name in worlds {
+            self.generation_follows_players_left_in(&name);
         }
     }
 

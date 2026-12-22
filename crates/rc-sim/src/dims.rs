@@ -277,21 +277,19 @@ impl PortalTickets {
     }
 
     /// Purge of the chunk source (once per ticking tick of the world, `now`: game time): one tick
-    /// less, except where the ticket's own chunk is still being made (`pending`), expired ones
-    /// removed; true if there were any.
-    pub(crate) fn purge(&mut self, now: i64, pending: impl Fn((i32, i32)) -> bool) -> bool {
+    /// less, except where generation still works around the ticket's chunk (`busy`), expired ones
+    /// removed.
+    pub(crate) fn purge(&mut self, now: i64, busy: impl Fn((i32, i32)) -> bool) {
         if self.purged.replace(now) == Some(now) {
-            return false;
+            return;
         }
-        let before = self.list.len();
         self.list.retain_mut(|t| {
-            if pending(t.chunk) {
+            if busy(t.chunk) {
                 return true;
             }
             t.left -= 1;
             t.left >= 0
         });
-        self.list.len() < before
     }
 
     /// Lowest level of the applied tickets at chunk `c` (`i32::MAX` without any).
@@ -497,7 +495,7 @@ pub(crate) struct PlayerLeftDuringTick {
 
 /// The installed player's fields that [`Server::hide_player`] changes, to put back.
 pub(crate) struct HiddenPlayer {
-    pos: [f64; 3],
+    pub(crate) pos: [f64; 3],
     loaded: bool,
     joined_tick: u64,
 }
@@ -1091,7 +1089,7 @@ impl Server {
     /// Runs `f` with the installed player absent from the world the server works in: moved out
     /// of reach, not loaded, just joined (nothing of that world targets, loads around or reaches
     /// it), restored afterwards.
-    fn with_player_absent(&mut self, f: impl FnOnce(&mut Server)) {
+    pub(crate) fn with_player_absent(&mut self, f: impl FnOnce(&mut Server)) {
         let hid_the_player = self.hide_player();
         f(self);
         if hid_the_player {

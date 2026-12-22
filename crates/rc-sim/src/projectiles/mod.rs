@@ -425,21 +425,18 @@ impl Projs {
     }
 
     /// Purge of the chunk source (once per ticking tick, `now`: game time): one tick less, except
-    /// where the ticket's own chunk is still being made (`pending`), expired ones removed; true if
-    /// there were any.
-    pub(crate) fn pearl_tickets_purge(&mut self, now: i64, pending: impl Fn((i32, i32)) -> bool) -> bool {
+    /// where generation still works around the ticket's chunk (`busy`), expired ones removed.
+    pub(crate) fn pearl_tickets_purge(&mut self, now: i64, busy: impl Fn((i32, i32)) -> bool) {
         if self.purged.replace(now) == Some(now) {
-            return false;
+            return;
         }
-        let before = self.tickets.len();
         self.tickets.retain_mut(|t| {
-            if pending(t.chunk) {
+            if busy(t.chunk) {
                 return true;
             }
             t.left -= 1;
             t.left >= 0
         });
-        self.tickets.len() < before
     }
 
     /// A pearl's ticket keeps chunk `c` loaded (two chunks around it), one placed this very tick

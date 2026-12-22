@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::dims::{NETHER, PORTAL_TICKET_LOADED_RADIUS};
+use crate::dims::{END, NETHER, PORTAL_TICKET_LOADED_RADIUS};
 use crate::generation::{Out, start_before_registries};
 use crate::mobs::tests_spawn_paths::add_guest;
 
@@ -125,6 +125,24 @@ fn a_moved_player_gets_the_nearest_chunks_first() {
     // A later request nearer than what waits passes before it.
     list.add(vec![(30, 1), (30, 40)], Rank::View);
     assert_eq!(list.next_batch(3, ALL_ON), [(30, 1), (27, 0), (33, 0)]);
+}
+
+/// The game queues the views by square rings around the player, not by true distance: the corner of
+/// a ring comes before the middle of the next one's side. Within a ring, the order asked.
+#[test]
+fn a_view_is_made_ring_by_ring() {
+    let list = Requests::default();
+    list.follow(PerPlayer::from_slice(&[(5, 5)]), |_| Some(Rank::View));
+    let mut asked = square((5, 5), 6);
+    asked.sort_by_key(|p| (p.0 - 5).pow(2) + (p.1 - 5).pow(2));
+    list.add(asked.clone(), Rank::View);
+    let mut taken = Vec::new();
+    while !list.is_empty() {
+        taken.extend(list.next_batch(24, ALL_ON));
+    }
+    let mut rings = asked;
+    rings.sort_by_key(|p| (p.0 - 5).abs().max((p.1 - 5).abs()));
+    assert_eq!(taken, rings);
 }
 
 #[test]
@@ -329,33 +347,140 @@ fn a_ticket_placed_in_a_waiting_view_does_not_wait_for_it() {
     end(s, &dir, release);
 }
 
-/// Like the game's, a pearl's or a portal's ticket does not count down while its own chunk is being
-/// made; once it ends, what it alone kept waiting is given up without any player moving.
+/// The chunks of `list` come back from the generation thread.
+fn made(s: &mut Server, list: &[Pos]) {
+    let g = s.generator.as_mut().expect("generator");
+    g.requests.pass_ahead(list);
+    while !g.requests.lock().awaited.is_empty() {
+        g.requests.next_batch(24, ALL_ON);
+    }
+    for c in list {
+        assert!(g.pending.remove(c), "{c:?} was not asked for");
+    }
+}
+
+/// Like the game's, a pearl's or a portal's ticket does not count down while generation works
+/// around its chunk: until every chunk it had asked for is made, not its own or its nearest ones
+/// alone, and while another chunk whose making relies on it is under way.
 #[test]
-fn a_ticket_lasts_until_its_chunk_is_made_then_lets_go_of_the_rest() {
+fn a_ticket_does_not_count_down_while_generation_works_around_it() {
     let (mut s, dir, release) = held_world("ticket-end");
     let (portal, pearl) = ((0, 400), (-400, 0));
     let world = s.dim.name.clone();
     s.place_portal_ticket(&world, middle_of(portal));
     s.proj.pearl_ticket(pearl, true);
     s.ensure_loaded(&square(pearl, 2));
-    let count = others(generator(&s)).len();
-    // Longer than both tickets last.
-    for now in 0..400 {
-        s.purge_tickets(now);
-    }
-    assert_eq!(others(generator(&s)).len(), count, "a ticket ended before its chunk was made");
-    // Their own chunks arrive, the ring around them still waits.
-    let g = s.generator.as_mut().expect("generator");
-    g.requests.pass_ahead(&[portal, pearl]);
-    assert_eq!(g.requests.next_batch(24, ALL_ON).len(), 2);
-    for c in [portal, pearl] {
-        g.pending.remove(&c);
-    }
-    for now in 400..800 {
-        s.purge_tickets(now);
-    }
-    assert!(others(generator(&s)).is_empty(), "still waiting although the tickets ended");
+    let mut now = 0;
+    let mut purge = |s: &mut Server, times: usize| {
+        for _ in 0..times {
+            s.purge_tickets(now);
+            now += 1;
+        }
+        (!s.portal_tickets.is_empty(), !s.proj.tickets.is_empty())
+    };
+    // Longer than both tickets last, each time.
+    assert_eq!(purge(&mut s, 400), (true, true), "ended before anything was made");
+    made(&mut s, &square(portal, 2));
+    made(&mut s, &square(pearl, 1));
+    assert_eq!(purge(&mut s, 400), (true, true), "ended before their last ring was made");
+    let ring = |c: Pos, r: i32| -> Vec<Pos> {
+        square(c, r).into_iter().filter(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs()) == r).collect()
+    };
+    made(&mut s, &ring(portal, 3));
+    made(&mut s, &ring(pearl, 2));
+    // Forced chunks being made: eleven chunks away their making relies on the pearl's, twelve not.
+    let (near_pearl, off_portal) = ((pearl.0 + 11, 0), (portal.0 + 12, portal.1));
+    s.cmd.forced.extend([near_pearl, off_portal]);
+    s.ensure_loaded(&[near_pearl, off_portal]);
+    // Asked for by a view alone and not started: no ticket in the game yet.
+    let of_a_view = (portal.0 + 5, portal.1);
+    s.ensure_loaded(&[of_a_view]);
+    assert_eq!(others(generator(&s)).last(), Some(&of_a_view));
+    assert_eq!(purge(&mut s, 200), (true, true), "the pearl's ticket ended beside a chunk under way");
+    // Started: it counts.
+    s.generator.as_mut().expect("generator").requests.pass_ahead(&[of_a_view]);
+    assert_eq!(purge(&mut s, 400), (true, true), "the portal's ticket ended beside a chunk under way");
+    made(&mut s, &[of_a_view]);
+    // What was left of each: 300 - 200 and 40, then the purge that removes it.
+    assert_eq!(purge(&mut s, 100), (true, true), "counted down meanwhile");
+    assert_eq!(purge(&mut s, 1), (false, true), "the portal's ticket does not end");
+    made(&mut s, &[near_pearl]);
+    assert_eq!(purge(&mut s, 40), (false, true), "counted down meanwhile");
+    assert_eq!(purge(&mut s, 1), (false, false), "the pearl's ticket does not end");
+    end(s, &dir, release);
+}
+
+/// The dragon fight starts under a player who does not move, once its view was asked for at the
+/// arrival: the arena no longer waits for that view. It stays asked for while another player fights
+/// on, and is given up with the end of the fight, nobody changing chunk.
+#[test]
+fn the_dragon_fight_takes_its_arena_out_of_the_waiting_view() {
+    let (mut s, dir, home_release) = held_world("dragon");
+    s.move_current_player_to_world(END);
+    let release = hold_generator(&mut s);
+    s.view = 16;
+    let fight_ticks = |s: &mut Server| {
+        for _ in 0..20 {
+            s.fight_tick();
+        }
+    };
+    stand_in(&mut s, (6, 0));
+    let arena: HashSet<Pos> = square((0, 0), 9).into_iter().collect();
+    let asked: HashSet<Pos> = others(generator(&s)).into_iter().collect();
+    assert!(arena.is_subset(&asked) && asked.len() > arena.len(), "the view asks for the arena");
+    assert!(ticketed(generator(&s)).is_empty(), "a view alone holds no ticket");
+    fight_ticks(&mut s);
+    assert!(s.mobs.end.fight.as_ref().is_some_and(|f| f.has_players()), "no fight");
+    assert_eq!(ticketed(generator(&s)), arena, "the arena waits behind the view");
+    let _connection = add_guest(&mut s, "Guest", middle_of((0, 0)));
+    s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest").client_world = END.into();
+    fight_ticks(&mut s);
+    stand_in(&mut s, FAR);
+    fight_ticks(&mut s);
+    assert_eq!(ticketed(generator(&s)), arena, "given up although the guest fights on");
+    s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest").pos = middle_of((0, -400));
+    fight_ticks(&mut s);
+    let left = others(generator(&s));
+    assert!(ticketed(generator(&s)).is_empty() && !left.is_empty(), "the fight ended, the host's view stays");
+    assert!(left.iter().all(|p| !arena.contains(p)), "the arena is still made after the fight");
+    drop(home_release);
+    end(s, &dir, release);
+}
+
+/// The rule that lets spectators generate, changed by the host while a guest spectates another
+/// world: what waited there for that guest alone is given up at once.
+#[test]
+fn a_changed_spectator_rule_reaches_every_world() {
+    let (mut s, dir, release) = held_world("rule-worlds");
+    s.game_mode = 0;
+    stand_in(&mut s, FAR);
+    let hosts = others(generator(&s)).len();
+    let release_nether = s.in_world(NETHER, hold_generator);
+    let _connection = add_guest(&mut s, "Guest", middle_of((0, -400)));
+    let guest = s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest");
+    guest.client_world = NETHER.into();
+    guest.game_mode = 3;
+    s.in_world(NETHER, |s| s.ensure_loaded(&square((0, -400), 1)));
+    let nether = |s: &mut Server| s.in_world(NETHER, |s| others(generator(s)).len());
+    s.generation_follows_players_everywhere();
+    assert_eq!(nether(&mut s), 9, "the guest's view is held");
+    command(&mut s, "gamerule minecraft:spectators_generate_chunks false");
+    assert_eq!(nether(&mut s), 0, "still made for a spectator who generates nothing");
+    assert_eq!(others(generator(&s)).len(), hosts, "the host is no spectator");
+    drop(release_nether);
+    end(s, &dir, release);
+}
+
+/// A command brought the player into a world during that world's tick: hidden until its end, the
+/// player keeps what it sees from its real place.
+#[test]
+fn a_hidden_player_keeps_its_view() {
+    let (mut s, dir, release) = held_world("hidden");
+    stand_in(&mut s, FAR);
+    let asked = others(generator(&s)).len();
+    assert!(asked > 0);
+    s.with_player_absent(Server::generation_follows_players);
+    assert_eq!(others(generator(&s)).len(), asked, "given up from the place the player is hidden at");
     end(s, &dir, release);
 }
 
