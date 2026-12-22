@@ -886,11 +886,9 @@ pub(crate) fn loot(s: &mut Server, table: &str, ctx: &crate::loot::Ctx<'_>) -> V
 }
 
 impl Server {
-    /// Player in water (feet or eyes cell).
+    /// Player touching water.
     pub(crate) fn player_in_water(&self) -> bool {
-        let feet = super::mth::block_of(self.pos);
-        let eye = super::mth::block_of([self.pos[0], self.player_eye_y(), self.pos[2]]);
-        self.mob_fluid(feet) == super::env::Fluid::Water || self.mob_fluid(eye) == super::env::Fluid::Water
+        self.player_fluids().0 > 0.0
     }
 
     /// Player in powder snow.

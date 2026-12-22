@@ -10,6 +10,7 @@ use rc_client::Event;
 use serde_json::Value;
 
 use crate::server::Server;
+use crate::vitals::TravelKind;
 
 /// Statistic types in the order of the `stat_type` registry.
 pub const TYPES: [&str; 9] = [
@@ -343,43 +344,19 @@ impl Server {
         if d != [0.0; 3] {
             let full = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32 * 100.0).round() as i32;
             let horiz = ((d[0] * d[0] + d[2] * d[2]).sqrt() as f32 * 100.0).round() as i32;
-            let feet = crate::mobs::mth::block_of(self.pos);
-            let eyes = [self.pos[0], self.pos[1] + self.ent_eye_height(crate::commands::ents::E::Player), self.pos[2]];
-            let eye_water = self.fluid_at(crate::mobs::mth::block_of(eyes)).kind == 1;
-            let in_water = self.fluid_at(feet).kind == 1;
-            let feet_name = self.data.block_of(self.get(feet)).map_or("", |b| b.name.as_str()).to_owned();
-            let climbable = self.p_tag("minecraft:block", "minecraft:climbable", &feet_name);
-            if self.life.vit.sprinting && in_water && eye_water {
-                if full > 0 {
-                    self.award_custom("swim_one_cm", full);
-                }
-            } else if eye_water {
-                if full > 0 {
-                    self.award_custom("walk_under_water_one_cm", full);
-                }
-            } else if in_water {
-                if horiz > 0 {
-                    self.award_custom("walk_on_water_one_cm", horiz);
-                }
-            } else if climbable {
-                if d[1] > 0.0 {
-                    self.award_custom("climb_one_cm", (d[1] * 100.0).round() as i32);
-                }
-            } else if self.on_ground {
-                if horiz > 0 {
-                    let k = if self.life.vit.sprinting {
-                        "sprint_one_cm"
-                    } else if self.sneaking {
-                        "crouch_one_cm"
-                    } else {
-                        "walk_one_cm"
-                    };
-                    self.award_custom(k, horiz);
-                }
-            } else if self.proj_player.fall_flying {
-                self.award_custom("aviate_one_cm", full);
-            } else if horiz > 25 {
-                self.award_custom("fly_one_cm", horiz);
+            let (key, n) = match self.travel_kind() {
+                TravelKind::Swim => ("swim_one_cm", full),
+                TravelKind::UnderWater => ("walk_under_water_one_cm", full),
+                TravelKind::InWater => ("walk_on_water_one_cm", horiz),
+                TravelKind::Climb => ("climb_one_cm", (d[1].max(0.0) * 100.0).round() as i32),
+                TravelKind::Ground if self.life.vit.sprinting => ("sprint_one_cm", horiz),
+                TravelKind::Ground if self.sneaking => ("crouch_one_cm", horiz),
+                TravelKind::Ground => ("walk_one_cm", horiz),
+                TravelKind::Glide => ("aviate_one_cm", full),
+                TravelKind::Air => ("fly_one_cm", if horiz > 25 { horiz } else { 0 }),
+            };
+            if n > 0 {
+                self.award_custom(key, n);
             }
         }
     }

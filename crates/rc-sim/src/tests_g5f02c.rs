@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rc_client::Event;
+use rc_physics::FallRule;
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::play::SoundRef;
 
@@ -193,16 +194,22 @@ fn fall_rules_per_block() {
         w.p.run(&format!("setblock 3 {Y} 3 {b}\n"));
         w.p.s.st([3, Y, 3])
     };
+    let rule = |w: &W, st: u32, shift: bool| w.p.s.phys.fall_rule(st, 10.0, shift);
     let honey = st(&mut w, "minecraft:honey_block");
-    assert_eq!(w.p.s.fall_rule(honey, 10.0, false), Some((10.0, f64::from(0.2f32), "minecraft:fall")));
+    assert_eq!(rule(&w, honey, false), FallRule::Damage(10.0, f64::from(0.2f32), "minecraft:fall"));
     let tip = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=up,thickness=tip]");
-    assert_eq!(w.p.s.fall_rule(tip, 10.0, false), Some((12.5, 2.0, "minecraft:stalagmite")));
+    assert_eq!(rule(&w, tip, false), FallRule::Damage(12.5, 2.0, "minecraft:stalagmite"));
     let down = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=down,thickness=tip]");
-    assert_eq!(w.p.s.fall_rule(down, 10.0, false), Some((10.0, 1.0, "minecraft:fall")));
+    assert_eq!(rule(&w, down, false), FallRule::Damage(10.0, 1.0, "minecraft:fall"));
     let frustum = st(&mut w, "minecraft:pointed_dripstone[vertical_direction=up,thickness=frustum]");
-    assert_eq!(w.p.s.fall_rule(frustum, 10.0, false), Some((10.0, 1.0, "minecraft:fall")));
+    assert_eq!(rule(&w, frustum, false), FallRule::Damage(10.0, 1.0, "minecraft:fall"));
+    let bed = st(&mut w, "minecraft:red_bed");
+    assert_eq!(rule(&w, bed, false), FallRule::Damage(5.0, 1.0, "minecraft:fall"));
+    let slime = st(&mut w, "minecraft:slime_block");
+    assert_eq!(rule(&w, slime, false), FallRule::Damage(10.0, 0.0, "minecraft:fall"));
+    assert_eq!(rule(&w, slime, true), FallRule::Nothing);
     let snow = st(&mut w, "minecraft:powder_snow");
-    assert_eq!(w.p.s.fall_rule(snow, 10.0, false), None);
+    assert_eq!(rule(&w, snow, false), FallRule::Snow);
 }
 
 /// Player: honey (10 blocks → 1), stalagmite tip (5 blocks → 9, stalagmite type), downward tip
@@ -275,7 +282,8 @@ fn player_block_sound_and_dust() {
     land(&mut w, 4.0, 1.0);
     let evs = w.p.take_events();
     assert_eq!(w.p.s.life.vit.health, 18.0);
-    assert_eq!(sounds(&w, &evs, "minecraft:block.grass.fall"), vec![(0.5, 0.75)], "block sound missing");
+    // The player's own client plays its fall sounds: the server tells only the others.
+    assert_eq!(sounds(&w, &evs, "minecraft:block.grass.fall"), vec![], "block sound sent back to the player");
     let d = dust(&w, &evs);
     assert_eq!(d, vec![(grass as i32, 40, [8.5, f64::from(Y), 8.5], [0.15; 3])], "dust missing or wrong");
     land(&mut w, 0.0, 5.0);

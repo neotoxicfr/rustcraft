@@ -924,7 +924,7 @@ impl Server {
         };
         let on = self.get(below);
         // Distance passed on by the block hit (the damage factor is ignored here).
-        let Some((fall, ..)) = self.fall_rule(on, e.fall, false) else { return };
+        let rc_physics::FallRule::Damage(fall, ..) = self.phys.fall_rule(on, e.fall, false) else { return };
         let Some((per, max)) = e.hurt else { return };
         let n = (fall - 1.0).ceil() as i32;
         if n < 0 {
