@@ -17426,6 +17426,7 @@ task), to be confirmed on the quiet bench of the release with the other figures.
   and the random-tick chunks reuse buffers kept in the block state instead of three fresh
   vectors per tick and per dimension (the ticking list is 625 entries at simulation distance
   12). To be measured on the quiet bench.
+
 ## FL-M5: what the screens outside a world no longer wait for
 
 To be measured on the quiet bench; nothing below has been timed yet.
