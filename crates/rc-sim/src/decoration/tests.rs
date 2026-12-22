@@ -689,3 +689,25 @@ fn a_fixed_frame_yields_only_to_a_creative_players_blast() {
         finish(p, dir);
     }
 }
+
+/// A painting read with its block up to 16 blocks from its position is felt where it hangs: saved
+/// in chunk 0, hung in chunk 1, it reaches into chunk 2. Before, its position's chunk set it aside.
+#[test]
+fn a_painting_hung_far_from_its_position_is_felt_where_it_hangs() {
+    let (mut p, dir) = open("deco-far-anchor");
+    p.s.deco_spawn(Nbt::Compound(vec![
+        ("id".into(), Nbt::String("minecraft:painting".into())),
+        ("Pos".into(), super::dbl([15.5, -59.5, 6.5])),
+        ("facing".into(), Nbt::Byte(0)),
+        ("block_pos".into(), Nbt::IntArray(vec![30, -60, 6])),
+        ("variant".into(), Nbt::String("minecraft:fighters".into())),
+    ]));
+    let felt = |x: f64, living: bool| {
+        let cell = rc_physics::Aabb { min: [x, -60.0, 6.0], max: [x + 1.0, -59.0, 7.0] };
+        p.s.deco_trigger_count(&cell, living)
+    };
+    // Four blocks wide, turned south: x 29 to 33.
+    assert_eq!([28.0, 29.0, 32.0, 33.0].map(|x| felt(x, false)), [0, 1, 1, 0]);
+    assert_eq!(felt(32.0, true), 0, "a painting is not living");
+    finish(p, dir);
+}

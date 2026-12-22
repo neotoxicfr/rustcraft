@@ -1269,11 +1269,14 @@ impl Server {
     /// unless `living_only`, what is hung or laid too (paintings, frames, cushions, knots). A
     /// count, without allocation: plates ask it on every check.
     pub(crate) fn deco_trigger_count(&self, area: &Aabb, living_only: bool) -> usize {
-        // No decoration box reaches past the next chunk (a painting is at most 4 blocks wide): the
-        // ones filed farther away are skipped before their compound is looked up.
+        // No decoration box reaches past two chunks from the one it is filed under (the chunk of its
+        // position): what hangs is boxed around its saved block, up to 16 blocks from that position,
+        // and reaches 9 blocks from it at most (a painting is at most 16 blocks wide). The ones
+        // filed farther away are skipped before their compound is looked up.
+        const REACH: i32 = 2;
         let chunk = |v: f64| (v.floor() as i32) >> 4;
-        let (x0, x1) = (chunk(area.min[0]) - 1, chunk(area.max[0]) + 1);
-        let (z0, z1) = (chunk(area.min[2]) - 1, chunk(area.max[2]) + 1);
+        let (x0, x1) = (chunk(area.min[0]) - REACH, chunk(area.max[0]) + REACH);
+        let (z0, z1) = (chunk(area.min[2]) - REACH, chunk(area.max[2]) + REACH);
         (0..self.deco.live.len())
             .filter(|&i| {
                 let l = &self.deco.live[i];
