@@ -199,6 +199,17 @@ fn face_key(front: bool) -> &'static str {
     if front { "front_text" } else { "back_text" }
 }
 
+/// Faces of a sign written by a command in the form the game keeps them: a plain line as a string,
+/// colour and glow always there. One the game would refuse stays as written, it shows nothing.
+fn settle_sign(n: &mut Nbt) {
+    let Nbt::Compound(fields) = n else { return };
+    for (_, face) in fields.iter_mut().filter(|(k, _)| k == "front_text" || k == "back_text") {
+        if let Some(kept) = crate::items::canonical("minecraft:sign_text_front", face) {
+            *face = kept;
+        }
+    }
+}
+
 /// Angle of a horizontal direction.
 fn facing_yrot(f: &str) -> f32 {
     match f {
@@ -597,7 +608,11 @@ impl Server {
     /// Nothing at the reading of a chunk: the data then is resolved already.
     pub(crate) fn resolve_sign(&mut self, p: [i32; 3], n: &mut Nbt) {
         let sign = matches!(n.get("id").and_then(Nbt::as_str), Some("minecraft:sign" | "minecraft:hanging_sign"));
-        if !sign || n.get("allow_op_features").and_then(Nbt::as_i64).unwrap_or(0) == 0 {
+        if !sign {
+            return;
+        }
+        if n.get("allow_op_features").and_then(Nbt::as_i64).unwrap_or(0) == 0 {
+            settle_sign(n);
             return;
         }
         let src = crate::commands::src::Src {
@@ -616,6 +631,7 @@ impl Server {
             }
             crate::nbtio::set(n, face_key(front), face);
         }
+        settle_sign(n);
     }
 
     fn sign_applicator(&self, s: &Stack) -> Option<Applicator> {

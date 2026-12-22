@@ -587,9 +587,10 @@ impl Server {
         }
         match n {
             Nbt::List(l) => {
+                // The first text of a list carries the others as its children.
                 let mut out = Vec::new();
-                for e in l {
-                    out.push(self.resolve_component(src, e, target, depth + 1)?);
+                for (i, e) in l.iter().enumerate() {
+                    out.push(self.resolve_component(src, e, target, depth + u32::from(i > 0))?);
                 }
                 Ok(Nbt::List(out))
             }
@@ -597,8 +598,12 @@ impl Server {
                 let mut f = f.clone();
                 for key in ["extra", "with"] {
                     if let Some(i) = f.iter().position(|(k, _)| k == key) {
-                        let v = self.resolve_component(src, &f[i].1, target, depth + 1)?;
-                        f[i].1 = v;
+                        // Each child or argument is one level down, the list itself is none.
+                        if let Nbt::List(texts) = &mut f[i].1 {
+                            for t in texts {
+                                *t = self.resolve_component(src, t, target, depth + 1)?;
+                            }
+                        }
                     }
                 }
                 if let Some(i) = f.iter().position(|(k, _)| k == "hover_event")
