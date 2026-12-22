@@ -185,7 +185,8 @@ fn corridor(p: &mut P, m: &Mat, rng: &mut DecoRng, rails: bool, spider: bool, se
             minecart_chest(p, rng, 0, 0, z + 1);
         }
         // Flag of the piece (not of the chunk): a single placement per corridor, and no more draws
-        // in the chunks decorated after the one that placed it.
+        // in the chunks decorated after the one that placed it. Never two chunks of a corridor at
+        // once: it is 20 blocks long at most, and the regions decorated together share no chunk.
         if spider && !placed.load(Ordering::Relaxed) {
             let nz = z - 1 + rng.next_int_bounded(3);
             let w = p.world(1, 0, nz);
