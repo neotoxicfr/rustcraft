@@ -119,7 +119,9 @@ fn framed_map_waits_while_its_chunk_does_not_tick_entities() {
     p.s.pos = [near[0] + 16.0 * 64.0, near[1], near[2]];
     assert!(p.s.chunks.contains_key(&(0, 0)), "the frame's chunk was unloaded");
     assert!(!p.s.entities_tick_in((0, 0)), "the frame's chunk still ticks entities");
-    for _ in 0..30 {
+    // 31 ticks away, not 30: a clock that went on counting while away (32 on the way back) is due
+    // at the ninth tick back, while a stopped one (1) waits for the tenth; after 30 both wait for it.
+    for _ in 0..31 {
         next_frame_tick(&mut p);
         assert!(p.s.deco.frame_maps_due.is_empty(), "framed map shown from a chunk that does not tick entities");
     }
@@ -213,4 +215,50 @@ fn frame_killed_or_emptied_by_a_command_leaves_the_maps_due() {
     assert_eq!(left(&mut p), (vec![second], vec![second], [false, true]), "the killed frame is shown again");
     run(&mut p, &format!("data remove entity {} Item", nearest(10.5)));
     assert_eq!(left(&mut p), (vec![], vec![], [false, false]), "the emptied frame is shown again");
+}
+
+/// A map held by a frame at the block of a world, and the frame's entity number.
+fn framed(p: &mut Probe) -> (i32, i32) {
+    let map = p.s.map_create(8.0, 8.0, 0, true, false);
+    p.run("setblock 7 -59 8 minecraft:stone\n");
+    run(
+        p,
+        &format!(
+            "summon minecraft:item_frame 8 -59 8 {{Facing:5b,Item:{{id:\"minecraft:filled_map\",count:1,components:{{\"minecraft:map_id\":{map}}}}}}}"
+        ),
+    );
+    let frame_id = p
+        .s
+        .entities
+        .values()
+        .flatten()
+        .find(|(_, n)| n.get("id").and_then(Nbt::as_str) == Some("minecraft:item_frame"))
+        .map(|(id, _)| *id)
+        .expect("frame kept");
+    (map, frame_id)
+}
+
+/// The list of due maps is drawn up once per world tick, then each player of the world shows it
+/// in turn: a frame that is gone (or holds no map any more) by the time a player's turn comes
+/// leaves no marker and no entry, and its map is not marked for saving.
+#[test]
+fn a_frame_gone_since_the_list_was_drawn_up_leaves_no_marker() {
+    for kill in [true, false] {
+        let (mut p, _dir) = open(if kill { "gone-killed" } else { "gone-emptied" });
+        let (map, frame_id) = framed(&mut p);
+        p.s.tick += 1;
+        p.s.frames_of_world_tick();
+        assert_eq!(p.s.deco.frame_maps_due.len(), 1, "the frame is due on its first tick");
+        if kill {
+            run(&mut p, "kill @e[type=minecraft:item_frame]");
+        } else {
+            p.s.deco_edit(frame_id, |e| crate::nbtio::remove(e, "Item"));
+        }
+        p.s.maps.maps.get_mut(&map).expect("map loaded").dirty = false;
+        p.s.frame_maps_for_player();
+        let m = p.s.maps.maps.get(&map).expect("map loaded");
+        assert!(!m.decorations.iter().any(|(k, _)| k.starts_with("frame-")), "marker of a frame that is gone");
+        assert!(m.frames.is_empty(), "entry of a frame that is gone");
+        assert!(!m.dirty, "the map marked for saving for a frame that is gone");
+    }
 }

@@ -6,12 +6,13 @@
 
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
-use rc_proto_v777::play::BossOp;
 
 use super::tests_g3f05::{
     FLOOR, G, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
     server_tick, sound_id, sounds_in,
 };
+use rc_proto_v777::play::{BossEvent, BossOp, read_boss_event};
+
 use crate::mobs::end::fight::{Fight, Stage};
 use crate::mobs::jrand::JRand;
 use crate::mobs::species::Kind;
@@ -22,9 +23,28 @@ fn guest(t: &T) -> &super::ctx::PlayerCtx {
     t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap()
 }
 
-/// Boss bar packets among the guest's packets.
-fn boss_packets(t: &T, packets: &[Vec<u8>]) -> usize {
-    packets.iter().filter(|p| id_of(p) == ids(t).boss_event).count()
+/// Boss bar events among the guest's packets, decoded: the bar and the operation of each.
+fn boss_events(t: &T, packets: &[Vec<u8>]) -> Vec<BossEvent> {
+    let wanted = ids(t).boss_event;
+    packets
+        .iter()
+        .filter(|p| id_of(p) == wanted)
+        .map(|p| read_boss_event(&mut rc_proto::Reader::new(body(p))).expect("boss bar packet"))
+        .collect()
+}
+
+/// The one bar the guest was just shown: a single `Add` operation, the bar returned.
+fn bar_shown(t: &T, packets: &[Vec<u8>]) -> u128 {
+    match boss_events(t, packets).as_slice() {
+        [BossEvent { id, op: BossOp::Add { .. } }] => *id,
+        other => panic!("one bar added expected, got {other:?}"),
+    }
+}
+
+/// The guest was just told to drop the bar `bar`: a single `Remove` operation for that same bar
+/// (an update would leave the bar on its screen).
+fn assert_bar_removed(t: &T, packets: &[Vec<u8>], bar: u128) {
+    assert_eq!(boss_events(t, packets), vec![BossEvent { id: bar, op: BossOp::Remove }], "the guest's bar removed");
 }
 
 /// Boss bar events the host's client received.
@@ -149,7 +169,7 @@ fn the_dragon_fight_registers_a_guest_near_the_portal() {
     let f = t.s.mobs.end.fight.as_ref().unwrap();
     assert_eq!(f.viewers.profiles(), &[guest(&t).uuid], "the guest alone registered");
     assert!(f.has_players(), "the fight goes on for the guest");
-    assert_eq!(boss_packets(&t, &guest_packets(&g)), 1, "the guest gets the bar");
+    let fight_bar = bar_shown(&t, &guest_packets(&g));
     assert_eq!(host_bars(&t), 0, "the host far away gets nothing");
     t.s.fight_set_stage(Stage::End);
     assert_eq!(advancement_done(&t, "minecraft:end/respawn_dragon"), (false, true), "summoned for the guest alone");
@@ -159,7 +179,7 @@ fn the_dragon_fight_registers_a_guest_near_the_portal() {
     let _ = (drain(&t), guest_packets(&g));
     t.s.fbar_update_players();
     assert!(!t.s.mobs.end.fight.as_ref().unwrap().has_players(), "nobody left in the fight");
-    assert_eq!(boss_packets(&t, &guest_packets(&g)), 1, "the guest's bar removed");
+    assert_bar_removed(&t, &guest_packets(&g), fight_bar);
     assert_eq!(host_bars(&t), 0);
 }
 
@@ -180,16 +200,19 @@ fn a_raid_reaches_the_guests_in_it() {
     t.s.raid_update_players(id);
     let viewers = t.s.mobs.ill.raids.list[0].viewers.clone();
     assert_eq!(viewers.profiles(), &[guest(&t).uuid], "the guest alone registered");
-    assert_eq!(boss_packets(&t, &guest_packets(&g)), 1, "the guest gets the bar");
+    let _ = bar_shown(&t, &guest_packets(&g));
     assert_eq!(host_bars(&t), 0, "the host far away gets nothing");
     t.s.raid_horn(id, [0, FLOOR + 1, 0]);
     let horn = sound_id(&t, "minecraft:event.raid.horn");
     assert!(sounds_in(&t, &guest_packets(&g)).contains(&horn), "the guest hears the horn");
     assert!(!drain(&t).iter().any(|e| matches!(e, Event::Sound(_))), "the host 300 blocks away does not");
     let heroes = vec![guest(&t).uuid];
+    let wins = |t: &T| (t.s.stat_value("minecraft:custom", "minecraft:raid_win"), guest(t).prog.stats.get("minecraft:custom", "minecraft:raid_win"));
+    assert_eq!(wins(&t), (0, 0), "no raid won yet");
     t.s.reward_raid_heroes(&heroes, 1);
     assert!(guest(&t).fx.has("minecraft:hero_of_the_village"), "hero effect for the guest");
     assert!(!t.s.life.fx.has("minecraft:hero_of_the_village"), "none for the host");
+    assert_eq!(wins(&t), (0, 1), "the `raid_win` statistic goes up by one for the guest alone");
 }
 
 /// The ravager's roar next to the guest, an armor stand and a mannequin: the guest is hurt (not

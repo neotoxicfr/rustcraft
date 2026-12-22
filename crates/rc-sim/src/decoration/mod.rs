@@ -917,9 +917,8 @@ impl Server {
 
     /// The frames due to show their map this tick: the clock of each frame in an entity-ticking
     /// chunk moves on (elsewhere it stands still, like the game's tracker), those at a multiple of
-    /// 10 that hold a map are listed (a frame holding none costs one compare).
-    pub(crate) fn frames_with_maps_due(&mut self) -> Vec<crate::maps::FramedMap> {
-        let mut due = Vec::new();
+    /// 10 that hold a map are added to `due` (a frame holding none costs one compare).
+    pub(crate) fn frames_with_maps_due(&mut self, due: &mut Vec<crate::maps::FramedMap>) {
         for i in 0..self.deco.live.len() {
             let l = &self.deco.live[i];
             if l.removed || !l.kind.frame() {
@@ -941,7 +940,6 @@ impl Server {
                 due.push(framed);
             }
         }
-        due
     }
 
     /// Removed decorations, after the entity walk.
