@@ -448,9 +448,22 @@ order is part of the result. The Java hash set must be reproduced:
 - spreading: `h' = h XOR (h >>> 16)`; bucket = `h' AND (capacity − 1)`;
 - initial capacity 16, threshold 0.75: when the size exceeds `0.75 × capacity` AFTER an
   insertion, the capacity doubles (splitting a bucket keeps the relative order);
-- iteration: buckets by increasing index; within a bucket, insertion order (buckets
-  turned into trees — 8 elements and capacity ≥ 64 — do not happen in practice;
-  to be flagged if a verification fails);
+- iteration: buckets by increasing index; within a bucket, the order of its linked list, which
+  is the insertion order while the bucket stays a list;
+- a bucket that comes to hold MORE than 8 elements turns into a red-black tree when the table
+  has at least 64 buckets (below that the table doubles instead, then the usual threshold
+  applies). The tree is built by taking the list in order and descending by signed spread
+  hash (an equal hash goes to the left), with the usual red-black rebalancing; the linked list
+  is kept, but the root of the tree moves to the head of it, and each element added later is
+  placed right behind its parent in the list (root put back at the head again). A removal
+  through the iterator (taking the first element) rebalances the tree and leaves the root
+  where it is. When the table doubles, each half of a tree becomes a list again at 6 elements
+  or fewer, and is rebuilt as a tree otherwise (a tree whose other half is empty is kept as
+  is). Implemented and checked against a real Java hash set (`tests/jset_java`);
+- equal full hashes in the same tree: the game breaks the tie by object address, so the order
+  cannot be reproduced from one run to the next; we always go left. Two positions have the
+  same hash when `Δx + 31·Δy + 961·Δz = 0`, e.g. `[100, 100, 100]` and `[100, 69, 101]`, so it
+  takes a spread of at least 31 blocks along x or y (with one block on the next axis);
 - re-inserting a position already present changes nothing.
 The "by y" sort that follows (§ 5.1.6) is STABLE: at equal y, the hash order is kept.
 
@@ -3136,8 +3149,10 @@ Decoration and features:
 2. **`_WG` maps frozen during decoration**: deduced from the code (only the maps of the current
    status are kept up to date); to be confirmed by a test (lake then tree at the same spot).
 3. **Java hash sets** (trees, fallen trunks, vegetation patches): iteration
-   model described in § 5.0; the "tree" buckets (≥ 8 collisions) are not modelled;
-   to be confirmed by comparison on trees with vines / bees.
+   model described in § 5.0, tree buckets included (proved against a real Java hash set);
+   the only point not reproducible is the order of two positions with the same full hash in
+   one tree (the game: object address); to be confirmed by comparison on trees with
+   vines / bees.
 4. **Order of the references** (open-addressing set of longs, § 7.4): model of the
    fastutil 8.5.18 library (mixing, probing, decreasing iteration, key 0 first)
    re-read in the decompiled library; exact growth threshold (size ≥ 24 for 32
