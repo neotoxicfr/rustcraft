@@ -223,9 +223,18 @@ fn a_map_with_too_many_markers_is_not_framed() {
     }
 }
 
-fn sounds(p: &mut Probe, name: &str) -> usize {
+/// Where sound `name` was made since the last look.
+fn sounds_at(p: &mut Probe, name: &str) -> Vec<[f64; 3]> {
     let id = p.s.sound_id(name).expect("known sound");
-    p.take_events().iter().filter(|e| matches!(e, Event::Sound(s) if s.sound == SoundRef::Id(id))).count()
+    let made = |e: &Event| match e {
+        Event::Sound(s) if s.sound == SoundRef::Id(id) => s.pos,
+        _ => None,
+    };
+    p.take_events().iter().filter_map(made).collect()
+}
+
+fn sounds(p: &mut Probe, name: &str) -> usize {
+    sounds_at(p, name).len()
 }
 
 /// Reading a frame that holds something makes the sound of the item again: summoned, changed by a
@@ -249,7 +258,7 @@ fn a_frame_read_again_makes_its_sound() {
     cmd(&mut p, &format!("data merge entity {frame} {{Silent:1b}}"));
     assert_eq!(sounds(&mut p, ADDED), 0, "silent frame");
     cmd(&mut p, &format!("summon minecraft:glow_item_frame 4 -60 1 {{Facing:3b,Fixed:1b,{stick}}}"));
-    assert_eq!(sounds(&mut p, "minecraft:entity.glow_item_frame.add_item"), 1, "glow frame summoned with an item");
+    let _ = p.take_events();
 
     // The chunk of a loaded frame, 24 blocks away then 8, while a world opens then in the game.
     let loaded = kept(&p, "minecraft:glow_item_frame")[0].clone();
@@ -267,6 +276,74 @@ fn a_frame_read_again_makes_its_sound() {
     assert_eq!(load(&mut p, 640.5), 1, "8 blocks away");
     p.s.prep_open(Default::default());
     assert_eq!(load(&mut p, 640.5), 0, "world still opening");
+}
+
+/// A frame summoned with an item makes its sound where it is read, before it is placed: at the
+/// `Pos` of its data, at the world's origin without one, in the block's middle against its north
+/// side whatever its `Facing`. Fails on the code before: the sound came from the summoned frame.
+#[test]
+fn a_summoned_frame_sounds_where_its_data_puts_it() {
+    const ADDED: &str = "minecraft:entity.item_frame.add_item";
+    let (mut p, _dir) = open("m23-frame-summon");
+    let mut summoned = |near: [f64; 3], pos: &str| {
+        p.s.pos = near;
+        let _ = p.take_events();
+        let fields = format!("Facing:4b,Fixed:1b,{pos}Item:{{id:\"minecraft:stick\",count:1}}");
+        cmd(&mut p, &format!("summon minecraft:item_frame 4 -60 1 {{{fields}}}"));
+        sounds_at(&mut p, ADDED)
+    };
+    assert_eq!(summoned([4.5, -60.0, 1.5], ""), [[0.0; 3]; 0], "next to the frame, far from the origin");
+    assert_eq!(summoned([8.5, 0.0, 0.5], ""), [[0.5, 0.5, 0.031_25]], "near the origin");
+    let there = "Pos:[4.5d,-59.5d,1.5d],";
+    assert_eq!(summoned([4.5, -60.0, 1.5], there), [[4.5, -59.5, 1.031_25]], "position in the data");
+    assert_eq!(summoned([8.5, 0.0, 0.5], there), [[0.0; 3]; 0], "far from the position in the data");
+    let block = "Pos:[4.5d,-59.5d,1.5d],block_pos:[I;6,-60,3],";
+    assert_eq!(summoned([4.5, -60.0, 1.5], block), [[6.5, -59.5, 3.031_25]], "block in the data");
+}
+
+/// The frame a new structure hangs with its item (elytra of an end ship) makes its sound too, from
+/// its place. Fails on the code before: silent.
+#[test]
+fn a_frame_hung_by_a_structure_makes_its_sound() {
+    let (mut p, _dir) = open("m23-frame-structure");
+    p.s.pos = [4.5, -60.0, 4.5];
+    cmd(&mut p, "summon minecraft:item_frame 4 -60 1 {Facing:3b,Fixed:1b,Item:{id:\"minecraft:elytra\",count:1}}");
+    let hung = kept(&p, "minecraft:item_frame")[0].clone();
+    let _ = p.take_events();
+    p.s.gen_arrived(vec![((0, 0), vec![hung])], Vec::new(), Vec::new());
+    assert_eq!(sounds_at(&mut p, "minecraft:entity.item_frame.add_item"), [[4.5, -59.5, 1.031_25]]);
+}
+
+// ---------- Items used on a block ----------
+
+/// A map noting a banner and a rocket launched from a block are uses of an item on a block for the
+/// advancements; a map refused by the banner is not. Fails on the code before for both uses.
+#[test]
+fn a_map_or_a_rocket_used_on_a_block_counts_for_the_advancements() {
+    let (mut p, _dir) = open("m23-used-on-block");
+    cmd(&mut p, "setblock 3 -60 3 minecraft:red_banner");
+    let near = p.s.map_create(0.0, 0.0, 0, true, false);
+    let far = p.s.map_create(1000.0, 0.0, 0, true, false);
+    let map = |id: i32| {
+        let mut held = stack("minecraft:filled_map", 1);
+        set_component(&mut held, "minecraft:map_id", Nbt::Int(id));
+        held
+    };
+    let uses = [
+        (map(far), [3, -60, 3], false),
+        (map(near), [3, -60, 3], true),
+        (stack("minecraft:firework_rocket", 1), [5, -61, 5], true),
+    ];
+    for (held, at, counts) in uses {
+        let used = "test:used";
+        let criterion = serde_json::json!({"criteria": {"c": {"trigger": "minecraft:item_used_on_block"}}});
+        let tree = crate::progress::Tree::build([(used.to_owned(), criterion)].into());
+        p.s.prog.reload(std::sync::Arc::new(tree));
+        let label = format!("{} at {at:?}", held.id);
+        hold(&mut p, held);
+        assert!(p.s.proj_use_on(0, at, 1, [0.5; 3]), "{label}: click lost");
+        assert_eq!(p.s.prog.done(p.s.prog.tree.index[used]), counts, "{label}");
+    }
 }
 
 // ---------- Hives ----------

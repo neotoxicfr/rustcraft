@@ -59,6 +59,8 @@ mod tests_sounds_for_others;
 #[cfg(test)]
 mod tests_waypoints;
 #[cfg(test)]
+mod tests_ecarts_m23; // frames read with their chunk as a guest arrives
+#[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners
@@ -168,6 +170,8 @@ pub struct GuestNet {
     pub pending: Option<i64>,
     /// The player's choice to appear in server lists.
     pub allow_listing: bool,
+    /// World where the guest arrived and the chunks around it whose entities were not read yet.
+    pub arrival: (String, Vec<(i32, i32)>),
 }
 
 /// Player-list actions on a player's arrival (like those of the host, `join`).
@@ -942,6 +946,7 @@ impl Server {
         eprintln!("lan: {} joined the game (entity {id})", j.name);
         // Guest enters the game: like the host, then the other players and entities.
         self.as_guest(i, |sv| {
+            sv.note_arrival();
             sv.join_player();
             sv.lan_show_others();
         });
@@ -953,6 +958,34 @@ impl Server {
         self.lan_announce_player(i);
         // One more player in its world: that world's sleepers list refreshed.
         self.as_guest(i, Server::update_sleeping_list);
+    }
+
+    /// The installed guest arrives: the game reads the chunks around it (7 × 7) before it is in the
+    /// world, so it hears nothing of their reading. Ours come in the next ticks: remembered here
+    /// until each one is read.
+    fn note_arrival(&mut self) {
+        let (x, z) = self.chunk_pos();
+        let around = (x - 3..=x + 3).flat_map(|x| (z - 3..=z + 3).map(move |z| (x, z)));
+        let unread = around.filter(|p| !self.deco.adopted.contains(p)).collect();
+        let world = self.dim.name.clone();
+        if let Some(g) = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i))) {
+            g.net.arrival = (world, unread);
+        }
+    }
+
+    /// Whether chunk `p` of this world is one player `seat` (`None`: the host) waits for to arrive.
+    pub(crate) fn arrives_with_chunk(&self, seat: Option<usize>, p: (i32, i32)) -> bool {
+        let guest = self.lan.as_ref().and_then(|l| l.guests.get(seat?));
+        guest.is_some_and(|g| g.net.arrival.0 == self.dim.name && g.net.arrival.1.contains(&p))
+    }
+
+    /// The entities of chunk `p` of this world are read: no arrival waits for it any more.
+    pub(crate) fn arrival_chunk_read(&mut self, p: (i32, i32)) {
+        for g in self.lan.iter_mut().flat_map(|l| &mut l.guests) {
+            if g.net.arrival.0 == self.dim.name {
+                g.net.arrival.1.retain(|q| *q != p);
+            }
+        }
     }
 
     /// A profile back while the save of its departure may still be queued on the write thread

@@ -192,9 +192,8 @@ fn explosion_scene(p: &mut Probe, trace: &mut Vec<String>) {
 }
 
 // L18-P2-29: the far stands lifted by the wind bursts count their fall in single precision. The
-// fixed frames in reach of the two ordinary blasts stay, with their items. The frames summoned with
-// an item make its sound (that sound left out gives the former fingerprint; same for the other two).
-const EXPLOSION_FINGERPRINT: u64 = 0x6329_1017_d42f_3c2b;
+// fixed frames in reach of the two ordinary blasts stay, with their items.
+const EXPLOSION_FINGERPRINT: u64 = 0x7c9e_3a76_34a0_e140;
 
 /// The explosion reads the compounds in place: same events, drops and compounds as the former
 /// copy of every compound, and the wind bursts (sharing its reach reckoning) keep their stored
@@ -258,8 +257,8 @@ fn tick_scene(p: &mut Probe, trace: &mut Vec<String>) {
 }
 
 // The landing stands send their landing dust (any living entity's), counted on the fall from
-// before their last move: 50 shards each. Sound of the frames summoned with an item.
-const TICK_FINGERPRINT: u64 = 0x3190_6b89_b276_2442;
+// before their last move: 50 shards each.
+const TICK_FINGERPRINT: u64 = 0xb797_6c76_64b9_c739;
 
 /// The lookups by registry index and by remembered slot find the same compounds as the walks by
 /// identifier: same packets and same entity lists over 400 ticks, each lead alone and together.
@@ -381,9 +380,8 @@ fn still_scene(p: &mut Probe, trace: &mut Vec<String>) {
 }
 
 /// Changed when the kept displays, markers and interactions started holding the fields the game
-/// writes (their `Motion` now always present in the trace, zero until pushed), then with the sound
-/// of the frames summoned with an item.
-const STILL_FINGERPRINT: u64 = 0x7a1d_8dfe_0c42_4b18;
+/// writes (their `Motion` now always present in the trace, zero until pushed).
+const STILL_FINGERPRINT: u64 = 0x5b90_a398_b129_8c49;
 
 /// The still compounds' blast pass tests the distance before or after the type: same motions
 /// and packets. Sabotage seen failing: the reach halved on the distance-first path.

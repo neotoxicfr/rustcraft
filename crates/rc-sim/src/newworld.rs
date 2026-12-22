@@ -591,7 +591,7 @@ impl Sink {
 }
 
 /// Structure entities of the full chunks: `entities/` files of the dimension.
-fn write_entities(dir: &Path, dimension: &str, ents: &[((i32, i32), Vec<rc_proto::nbt::Nbt>)]) -> Result<(), Error> {
+pub(crate) fn write_entities(dir: &Path, dimension: &str, ents: &[((i32, i32), Vec<rc_proto::nbt::Nbt>)]) -> Result<(), Error> {
     use rc_proto::nbt::Nbt;
     if ents.is_empty() {
         return Ok(());

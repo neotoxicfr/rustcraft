@@ -35,6 +35,11 @@ fn holds_stack(item: &Nbt) -> bool {
         && int(item, "count").unwrap_or(1) as i32 > 0
 }
 
+/// The kind of a frame's compound that holds an item (`None`: empty frame, other entity).
+fn garnished_frame(e: &Nbt) -> Option<DKind> {
+    kind_of(e).filter(|k| k.frame() && e.get("Item").is_some_and(holds_stack))
+}
+
 fn center(b: &Aabb) -> [f64; 3] {
     std::array::from_fn(|i| (b.min[i] + b.max[i]) / 2.0)
 }
@@ -449,7 +454,7 @@ impl Server {
             let nbt = one.to_nbt(None);
             self.deco_edit(id, |n| nbtio::set(n, "Item", nbt));
             self.deco_data(id, vec![(9, Meta::Item(self.net(Some(&one))))]);
-            self.add_item_sound(k, &e);
+            self.add_item_sound(k, &e, at);
             self.frame_signal_changed(k, &e);
             self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
             self.consume_held(slot);
@@ -466,38 +471,63 @@ impl Server {
         true
     }
 
-    fn add_item_sound(&mut self, k: DKind, e: &Nbt) {
+    fn add_item_sound(&mut self, k: DKind, e: &Nbt, at: [f64; 3]) {
         let glow = k == DKind::GlowFrame;
         let s = if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
-        self.deco_sound(e, s, 6, 1.0, 1.0);
-    }
-
-    /// Sound of the item a frame's compound `e` holds, made again every time the game reads one: it
-    /// puts the item back into the frame. Nothing for an empty frame or another entity.
-    pub(crate) fn frame_read_sound(&mut self, e: &Nbt) {
-        if let Some(k) = kind_of(e).filter(|k| k.frame())
-            && e.get("Item").is_some_and(holds_stack)
-        {
-            self.add_item_sound(k, e);
+        if !flag(e, "Silent") {
+            self.world_sound(s, 6, at, 1.0, 1.0);
         }
     }
 
-    /// The same for the frames read with chunk `p`, as far as a player of this world hears them;
-    /// silent while a world opens, the player joins once its surroundings are read.
+    /// Sound of the item a frame's compound `e` holds, made again every time the game reads one: it
+    /// puts the item back into the frame. Nothing for an empty frame or another entity. For a frame
+    /// already hung; see `new_frame_sound` for one built from its compound.
+    pub(crate) fn frame_read_sound(&mut self, e: &Nbt) {
+        if let Some(k) = garnished_frame(e) {
+            self.add_item_sound(k, e, nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default());
+        }
+    }
+
+    /// The same for a frame built from its compound `e`: the item goes in before the frame is turned
+    /// (it still faces south) and, summoned, before it is placed: the sound is made where `e` says,
+    /// at the world's origin if it says nothing. Only when a player of this world hears it.
+    pub(crate) fn new_frame_sound(&mut self, e: &Nbt) {
+        self.new_frame_sound_facing(e, Dir::South, None);
+    }
+
+    /// The same for a frame a structure hangs with its item, turned from the start.
+    pub(crate) fn structure_frame_sound(&mut self, e: &Nbt) {
+        if let Some(k) = garnished_frame(e) {
+            self.new_frame_sound_facing(e, self.hang_place(k, e).1, None);
+        }
+    }
+
+    /// `chunk`: the one the frame is read with, silent for a guest who arrives with it.
+    fn new_frame_sound_facing(&mut self, e: &Nbt, facing: Dir, chunk: Option<(i32, i32)>) {
+        let Some(k) = garnished_frame(e) else { return };
+        let at = center(&frame_box(block_pos_of(e), facing, false));
+        let hears = |seat: Option<usize>, client_world: &str, pos: [f64; 3]| {
+            self.stands_here(client_world)
+                && (0..3).map(|i| (pos[i] - at[i]).powi(2)).sum::<f64>() < 16.0 * 16.0
+                && !chunk.is_some_and(|c| self.arrives_with_chunk(seat, c))
+        };
+        if hears(self.installed_seat(), &self.client_world, self.pos)
+            || self.kept_players().any(|(seat, c)| hears(seat, &c.client_world, c.pos))
+        {
+            self.add_item_sound(k, e, at);
+        }
+    }
+
+    /// Sounds of the frames read with chunk `p`; silent while a world opens, the player joins once
+    /// its surroundings are read.
     pub(super) fn loaded_frame_sounds(&mut self, p: (i32, i32)) {
         if self.prep.is_some() {
             return;
         }
-        let heard = |e: &Nbt| {
-            let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-            let near = |q: [f64; 3]| (0..3).map(|i| (q[i] - at[i]).powi(2)).sum::<f64>() < 16.0 * 16.0;
-            near(self.pos) || self.lan_others_here().any(|c| near(c.pos))
-        };
-        let garnished = |e: &Nbt| kind_of(e).is_some_and(DKind::frame) && e.get("Item").is_some_and(holds_stack);
         let list = self.entities.get(&p).into_iter().flatten();
-        let frames: Vec<Nbt> = list.map(|(_, e)| e).filter(|e| garnished(e) && heard(e)).cloned().collect();
+        let frames: Vec<Nbt> = list.map(|(_, e)| e).filter(|e| garnished_frame(e).is_some()).cloned().collect();
         for e in &frames {
-            self.frame_read_sound(e);
+            self.new_frame_sound_facing(e, Dir::South, Some(p));
         }
     }
 

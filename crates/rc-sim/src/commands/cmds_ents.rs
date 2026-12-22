@@ -205,6 +205,7 @@ impl Server {
         // text from the position written in the compound (origin if none).
         let load_pos = crate::nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default();
         crate::nbtio::set(&mut n, "id", Nbt::String(ty.to_owned()));
+        self.new_frame_sound(&n); // likewise: not where the frame is summoned
         crate::nbtio::set(&mut n, "Pos", Nbt::List(pos.iter().map(|&x| Nbt::Double(x)).collect()));
         if n.get("UUID").is_none() {
             crate::nbtio::set(&mut n, "UUID", crate::nbtio::uuid_nbt(uuid));
@@ -226,7 +227,6 @@ impl Server {
         let n = n.unwrap_or(Nbt::Compound(Vec::new()));
         self.deco_announce(id, &n);
         self.deco_register(id, &n);
-        self.frame_read_sound(&n);
         self.drop_interpolation_start(id);
         Ok(E::Other(id))
     }

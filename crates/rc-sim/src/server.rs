@@ -1138,6 +1138,7 @@ impl Server {
         self.adopt_projectiles(&one); // S8: arrows, tridents, clouds
         self.adopt_carts(&one); // G5-F06: minecarts
         self.deco_adopt(&one); // paintings, frames, stands, cushions
+        self.arrival_chunk_read(p);
     }
 
     /// Batches of the read thread (`RUSTCRAFT_OPT_ASYNC_LOAD`), picked up at the start of the tick and adopted
