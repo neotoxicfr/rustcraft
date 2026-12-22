@@ -84,7 +84,7 @@ pub struct World {
     /// Error of the port field (translation key, bounds 1024–65535); `None`: valid port.
     port_err: Option<&'static str>,
     // Modified rules: full id, entered text.
-    edits: Vec<(String, String)>,
+    pub(crate) edits: Vec<(String, String)>,
     // Social interactions: tab (0 all, 1 hidden, 2 blocked), players shown.
     social_page: u8,
     shown: Vec<u128>,

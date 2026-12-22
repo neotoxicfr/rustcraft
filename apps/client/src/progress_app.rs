@@ -260,7 +260,7 @@ impl App {
         };
         match step[0].as_str() {
             "progadv" => self.open_advancements(false, false),
-            "progpause" => self.open_pause(false),
+            "progpause" => self.open_pause(),
             "progmouse" => put(self, n(1), n(2)),
             "progclick" | "progdrag" => {
                 put(self, n(1), n(2));

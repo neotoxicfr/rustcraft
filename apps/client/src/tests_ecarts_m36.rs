@@ -184,6 +184,9 @@ fn stepped_values_follow_the_game_grid() {
     assert_eq!(read("maxFps", "125").i("maxFps"), 120);
     assert_eq!(read("chatDelay", "0.37").f("chatDelay"), 0.3);
     assert_eq!(read("chunkSectionFadeInTime", "0.76").f("chunkSectionFadeInTime"), 0.75);
+    assert_eq!(read("notificationDisplayTime", "2.37").f("notificationDisplayTime"), 2.3);
+    let wheel = read("mouseWheelSensitivity", "1.05").f("mouseWheelSensitivity");
+    assert!((wheel - 10f64.powf(0.02)).abs() < 1e-12, "a power of ten by hundredths, the one below: {wheel}");
     let mut o = Options::default();
     o.set("maxFps", Val::I(125));
     assert_eq!(o.i("maxFps"), 120);
@@ -227,6 +230,54 @@ fn directional_audio_restarts_the_sound_at_each_change() {
     assert_eq!(directional_audio_tooltip(&o), "options.directionalAudio.off.tooltip");
     o.set(DIRECTIONAL_AUDIO, Val::B(true));
     assert_eq!(directional_audio_tooltip(&o), "options.directionalAudio.on.tooltip");
+}
+
+/// Sound option changed with its button, from the press to the tick of the menus: the engine is redone
+/// and a single click is heard, with the mouse and with the keyboard.
+#[test]
+fn sound_rebuilt_from_its_button_clicks_once() {
+    use crate::audio_slot::{Audio, apply_sound, build, play_clicks, tests as audio, volumes};
+    let Some((_e, gui)) = interface() else { return };
+    let assets = audio::assets("one-click");
+    for (key, input) in [
+        (DIRECTIONAL_AUDIO, "mouse"),
+        (DIRECTIONAL_AUDIO, "keyboard"),
+        ("soundDevice", "mouse"),
+        ("showSubtitles", "mouse"),
+    ] {
+        let mut o = Options::default();
+        let mut video = crate::video::VideoState::default();
+        video.directional_audio_toggled(o.b(DIRECTIONAL_AUDIO), true);
+        let mut sound = Audio::ready(build(assets.clone(), "", &volumes(&o), true, audio::headless));
+        let mut m = menus(&[Id::Sounds]);
+        m.layout(&gui, &o);
+        let s = &mut m.stack[0];
+        let at = s.opts.iter().position(|opt| match opt {
+            Opt::Bool(k, _) => *k == key,
+            Opt::Device => key == "soundDevice",
+            _ => false,
+        });
+        let id = OPT_BASE + at.unwrap_or_else(|| panic!("{key} not on the screen")) as u32;
+        s.panel.focus_widget(id);
+        let (x, y, ..) = s.panel.get(id).map(|w| s.panel.rect(w)).expect("button");
+        let at = ((x + 5) as f32, (y + 5) as f32);
+        let out = match input {
+            "mouse" => m.press(&gui, &mut o, at, 0, false),
+            _ => m.key(&gui, &mut o, KeyCode::Enter, NO_MOD),
+        };
+        assert!(out.iter().any(|a| matches!(a, Action::Changed)), "{key}, {input}");
+        if key == "soundDevice" {
+            // The devices of the machine are not those of the test.
+            o.set(key, Val::S("Headphones".into()));
+        }
+        let toggled = video.directional_audio_toggled(o.b(DIRECTIONAL_AUDIO), false);
+        let device = o.s("soundDevice").to_owned();
+        let v = volumes(&o);
+        let rebuilt = apply_sound(&mut sound, &assets, &v, &device, (toggled, false), &mut m.clicks);
+        assert_eq!(rebuilt, key != "showSubtitles", "{key}, {input}");
+        play_clicks(&mut sound, &mut m.clicks);
+        assert_eq!(sound.get().expect("engine").active(), 1, "{key}, {input}: clicks heard");
+    }
 }
 
 // ---------- Window at launch ----------
@@ -397,6 +448,57 @@ fn pause_menu_starts_over_on_return() {
     gui.begin(1000, 700);
     m.layout(&gui, &o);
     assert_eq!(focus(&m), Some(RETURN));
+}
+
+/// Escape in the game opens the pause menu without any focus, and is not a use of the keyboard: a
+/// screen opened with the mouse and left with Escape gives none either. Tab, then the first button.
+#[test]
+fn escape_in_the_game_gives_no_focus() {
+    let Some((_e, gui)) = interface() else { return };
+    let mut o = Options::default();
+    let mut m = Menus::default();
+    let focus = |m: &Menus| {
+        let p = &m.stack.last().expect("screen").panel;
+        p.focus.map(|i| p.widgets[i].id)
+    };
+    m.open_over_game(Id::Pause);
+    m.layout(&gui, &o);
+    assert_eq!(focus(&m), None);
+    for k in [KeyCode::Enter, KeyCode::Space] {
+        let out = m.key(&gui, &mut o, k, NO_MOD);
+        assert!(m.top() == Some(Id::Pause) && out.is_empty(), "{k:?} presses nothing");
+    }
+    m.handle(&gui, &mut o, vec![Event::Press(OPTIONS)]);
+    m.layout(&gui, &o);
+    assert_eq!((m.top(), focus(&m)), (Some(Id::Options), None));
+    m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+    m.layout(&gui, &o);
+    assert_eq!((m.top(), focus(&m)), (Some(Id::Pause), None));
+    m.key(&gui, &mut o, KeyCode::Tab, NO_MOD);
+    assert_eq!(focus(&m), Some(RETURN));
+    m.handle(&gui, &mut o, vec![Event::Press(OPTIONS)]);
+    m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+    m.layout(&gui, &o);
+    assert_eq!((m.top(), focus(&m)), (Some(Id::Pause), Some(RETURN)));
+}
+
+/// Game rules changed then left with Escape: the question has a focus after Tab or an arrow only.
+#[test]
+fn escape_from_the_rules_is_not_a_navigation() {
+    let Some((_e, gui)) = interface() else { return };
+    for tab in [false, true] {
+        let mut o = Options::default();
+        let mut m = menus(&[Id::GameRules]);
+        m.world.edits.push(("minecraft:keep_inventory".into(), "true".into()));
+        m.layout(&gui, &o);
+        if tab {
+            m.key(&gui, &mut o, KeyCode::Tab, NO_MOD);
+        }
+        m.key(&gui, &mut o, KeyCode::Escape, NO_MOD);
+        m.layout(&gui, &o);
+        assert_eq!(m.top(), Some(Id::Confirm(Confirm::DiscardRules)));
+        assert_eq!(m.stack.last().expect("screen").panel.focus.is_some(), tab);
+    }
 }
 
 /// Every other screen comes back without any focus, whatever the last input; the statistics and the

@@ -965,6 +965,12 @@ impl Menus {
         self.stack.clear();
     }
 
+    /// Opens a screen over the game itself: no key pressed out of a screen counts as the last input,
+    /// Escape included, so nothing has the focus until Tab or an arrow.
+    pub(crate) fn open_over_game(&mut self, id: Id) {
+        self.open(id, false);
+    }
+
     /// Opens a screen over the others; `keyboard`: opened by keyboard (initial focus).
     pub fn open(&mut self, id: Id, keyboard: bool) {
         if id == Id::Social {
@@ -1346,9 +1352,10 @@ impl Menus {
         };
         let mut out = self.handle(gui, o, ev);
         if !used && k == KeyCode::Escape {
+            let keyboard = self.stack.last().is_some_and(|s| s.panel.keyboard);
             match self.stack.last().map(|s| s.id) {
                 Some(id) if crate::world_options::owns(id) => match crate::world_options::escape(id, &mut self.world) {
-                    crate::world_options::Step::Open(target) => self.open(target, true),
+                    crate::world_options::Step::Open(target) => self.open(target, keyboard),
                     crate::world_options::Step::Pop(n) => {
                         for _ in 0..n {
                             self.pop(o, &mut out);

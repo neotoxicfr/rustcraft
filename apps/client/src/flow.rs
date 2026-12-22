@@ -390,7 +390,7 @@ impl App {
             // Wait of n ticks before the next step.
             ["wait", n] => self.front.test_next = self.menutest.1 + n.trim().parse::<u32>().unwrap_or(0),
             ["pause"] => {
-                self.open_pause(false);
+                self.open_pause();
             }
             [x, y] if x != "k" && x != "t" => {
                 let m = (f(x), f(y));

@@ -213,21 +213,21 @@ impl App {
     }
 
     /// Pause menu (`option-menus.md` § 2.1): mouse released, game keys released.
-    pub(crate) fn open_pause(&mut self, keyboard: bool) {
-        self.open_pause_screen(keyboard, menus::Id::Pause);
+    pub(crate) fn open_pause(&mut self) {
+        self.open_pause_screen(menus::Id::Pause);
     }
 
     /// Escape in the game: pause menu, or the bare pause when the debug modifier is held.
     pub(crate) fn escape_to_pause(&mut self) {
         let (solo, published) = (self.solo.is_some(), self.menus.world.published.is_some());
-        self.open_pause_screen(true, menus::pause_screen(self.debug.modifier_down, solo, published));
+        self.open_pause_screen(menus::pause_screen(self.debug.modifier_down, solo, published));
     }
 
-    fn open_pause_screen(&mut self, keyboard: bool, screen: menus::Id) {
+    fn open_pause_screen(&mut self, screen: menus::Id) {
         if self.menus.is_open() {
             return;
         }
-        self.menus.open(screen, keyboard);
+        self.menus.open_over_game(screen);
         self.keys.clear();
         self.grab(false);
         // Opening a screen releases every key, the debug modifier included.
@@ -244,7 +244,7 @@ impl App {
         }
         self.refresh_social_players();
         self.menus.world.local = self.local_uuid;
-        self.menus.open(menus::Id::Social, false);
+        self.menus.open_over_game(menus::Id::Social);
         self.keys.clear();
         self.grab(false);
         self.debug.modifier_down = false;
@@ -360,19 +360,14 @@ impl App {
         if lost && self.positioned && self.capture.is_none() && !self.quit_after_capture && !launch::background() {
             self.unfocused_at = None;
             if !self.screens.open && self.death.is_none() && self.chat.input.is_none() {
-                self.open_pause(false);
+                self.open_pause();
             }
         }
         self.progress_tick();
         self.world_menus_tick();
         let deferred = self.menus.tick(&mut self.options);
         self.menu_actions(deferred);
-        let clicks = std::mem::take(&mut self.menus.clicks);
-        if let Some(a) = self.audio.get() {
-            for _ in 0..clicks {
-                a.play(widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
-            }
-        }
+        audio_slot::play_clicks(&mut self.audio, &mut self.menus.clicks);
         self.menutest_tick();
     }
 
@@ -396,7 +391,7 @@ impl App {
         }
         let Some(r) = &self.renderer else { return };
         if self.menutest.0 == 0 {
-            self.open_pause(false);
+            self.open_pause();
             if let Some(id) = menus::Id::test_path(test) {
                 for s in id {
                     self.menus.open(s, false);
