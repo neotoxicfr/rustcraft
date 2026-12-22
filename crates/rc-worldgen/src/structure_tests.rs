@@ -565,6 +565,27 @@ fn starts_parallel_share_one_arc() {
     assert_eq!((h, n), (EXPECTED_STARTS[0].1, EXPECTED_STARTS[0].2));
 }
 
+/// A start computation that panics leaves its thread free to try again: the second list goes to
+/// the cache, where every later request finds it. (The computing thread kept its name after the
+/// panic: it took its own new request for one nested in the failed computation, and never stored
+/// the list.)
+#[test]
+fn a_failed_start_computation_is_stored_once_its_thread_retries() {
+    let Some(w) = world_data() else { return };
+    let mut dg = dim(w, Some(SEEDS[0]));
+    Arc::get_mut(dg.structures.as_mut().unwrap()).unwrap().starts_computed_once = true;
+    let sg = parts(&dg).0;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sg.computed_once(7, 7, || panic!("computation failed (expected by the test)"), Arc::clone)
+    }));
+    assert!(failed.is_err(), "the failed computation did not propagate");
+    let list: super::Starts = Arc::new(Vec::new());
+    let got = sg.computed_once(7, 7, || list.clone(), Arc::clone);
+    assert!(Arc::ptr_eq(&got, &list), "another list than the one computed");
+    let kept = sg.computed_once(7, 7, || unreachable!("already in the cache"), Arc::clone);
+    assert!(Arc::ptr_eq(&kept, &list), "the cache did not keep the list of the second try");
+}
+
 /// A shipwreck saved while another thread adjusts its height: the compound holds the piece as it
 /// was before or after, never the old height next to the flag saying it is the final one (read
 /// back after a restart, the rest of the wreck would be placed at that height).
