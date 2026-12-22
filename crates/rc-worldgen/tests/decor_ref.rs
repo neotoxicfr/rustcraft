@@ -730,16 +730,13 @@ fn rng_trace() {
         })
         .collect();
     eprintln!("draws: us {}, game {}", ours.len(), theirs.len());
-    // Labels: 1 leaf skip, 2 hanging extension, 0 other.
-    let cat = |c: &str| {
-        if c.contains("shouldSkipLocation") {
-            1
-        } else if c.contains("tryPlaceExtension") {
-            2
-        } else {
-            0
-        }
-    };
+    // Categories: 1 leaf skip, 2 hanging extension, 0 other. The probe labels a draw with the game's
+    // own names, which stay outside the repository: `<category> <text of the label>` lines beside the
+    // captures, the first one found in the label wins.
+    let texts = std::fs::read_to_string(path.with_file_name("rng-labels.txt")).expect("rng-labels.txt");
+    let categories: Vec<(u32, &str)> =
+        texts.lines().filter_map(|l| l.split_once(' ')).map(|(n, text)| (n.parse().expect("category"), text)).collect();
+    let cat = |c: &str| categories.iter().find(|(_, text)| c.contains(text)).map_or(0, |&(n, _)| n);
     for (i, t) in theirs.iter().enumerate() {
         let Some(o) = ours.get(i) else { break };
         let (oc, tc) = (o.0 / 100, cat(&t.2));
