@@ -72,6 +72,10 @@
 //!   reads whole, for the rules that demand it. Reading again where the game does not is a mistake
 //!   too: it uncovers what the game leaves.
 //!
+//!   Entries are read again in the order they are in. It only matters for the `dimensions` of the
+//!   world generation settings (2551, 2832, 2967): the readable ones that come after one that does
+//!   not read are lost, so the rule sorts them first, [`sort_like_the_game`].
+//!
 //! Do not go through the keys of a compound that was not written out unless keys that start with
 //! `\u{1}` are left alone: they are the conversion's own.
 //!
@@ -115,7 +119,7 @@ use rc_proto::nbt::Nbt;
 
 pub(crate) use crate::chain::{Fixed, Rule, Step, fallible_rule, rule};
 pub(crate) use crate::kind::Kind;
-pub(crate) use crate::walk::{left_alone, namespaced_id, remove_unread, set_aside, unread};
+pub(crate) use crate::walk::{left_alone, namespaced_id, remove_unread, set_aside, sort_like_the_game, unread};
 
 /// The rules of every file.
 pub(crate) const ALL: &[&[Rule]] = &[

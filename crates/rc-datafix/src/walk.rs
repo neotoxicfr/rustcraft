@@ -45,16 +45,14 @@ pub(crate) struct Place<'a> {
     node: Node,
     schema: Schema,
     layouts: Layouts<'a>,
-    /// Entries of compounds are walked in the order of the file (JSON files), not in the one of
-    /// the game's tables.
-    in_file_order: bool,
+    /// Entries of compounds are read in the order they are in, not in the one of the game's tables.
+    in_order: bool,
 }
 
 impl<'a> Place<'a> {
     /// Data of `kind`.
     pub(crate) fn of(kind: Kind, layouts: Layouts<'a>) -> Place<'a> {
-        let in_file_order = matches!(kind, Kind::Stats | Kind::Advancements);
-        Place { node: Node::Of(kind), schema: layouts.schema(kind), layouts, in_file_order }
+        Place { node: Node::Of(kind), schema: layouts.schema(kind), layouts, in_order: true }
     }
 
     /// Another node of the same layout.
@@ -238,8 +236,8 @@ impl<'a> Place<'a> {
     /// while one that reads in part is put aside as well.
     fn entries(self, value: &mut Nbt, whole: bool) {
         let Nbt::Compound(entries) = value else { return };
-        if !self.in_file_order {
-            sort_like_the_game(entries);
+        if !self.in_order {
+            sort_like_the_game(entries, 16);
         }
         let mut broken = false;
         entries.retain_mut(|(key, v)| {
@@ -365,7 +363,9 @@ impl<'a> Place<'a> {
 /// Reads a file's data of `kind` before the rules. `false` when they do not read at all: they are
 /// left as they are, and no rule applies.
 pub(crate) fn read(kind: Kind, value: &mut Nbt, layouts: Layouts<'_>) -> bool {
-    let place = Place::of(kind, layouts);
+    // Statistics and advancements are JSON files, which keep the order of their entries.
+    let in_order = matches!(kind, Kind::Stats | Kind::Advancements);
+    let place = Place { in_order, ..Place::of(kind, layouts) };
     let grade = place.grade(value);
     if grade > Grade::Nothing {
         escape_marked_keys(value);
@@ -392,8 +392,8 @@ pub(crate) fn writes(kind: Kind, value: &Nbt, layouts: Layouts<'_>) -> bool {
 
 /// Gives every field put aside in the part of `holder` (of `kind`) at `path` its name back, as
 /// when the game writes a value before a rule changes it and reads it again. A field of the same
-/// name set since wins. `false` when the game cannot write it; nothing happens when it is not
-/// there.
+/// name set since wins. The entries given back come first, like in the game. `false` when the game
+/// cannot write it; nothing happens when it is not there.
 pub(crate) fn write_out(kind: Kind, holder: &mut Nbt, path: &[&str], layouts: Layouts<'_>) -> bool {
     let Some((place, part)) = Place::of(kind, layouts).part(holder, path) else { return true };
     let writes = place.writes(part);
@@ -427,6 +427,7 @@ fn give_back(value: &mut Nbt, only: Option<Kind>, last: bool) {
         Nbt::Compound(entries) => {
             if entries.iter().any(|(key, _)| key.starts_with(MARK)) {
                 entries.retain(|(key, _)| key != LEFT_ALONE);
+                entries.sort_by_key(|(key, _)| !key.strip_prefix(HIDDEN).is_some_and(owned));
                 let mut at = 0;
                 while let Some((key, _)) = entries.get(at) {
                     let Some(name) = key.strip_prefix(HIDDEN).filter(|name| owned(name)).map(str::to_owned) else {
@@ -608,9 +609,10 @@ fn keep_last_of_each_key(entries: &mut Vec<(String, Nbt)>) {
 }
 
 /// Puts the entries of a compound in the order the game walks them: its tables are Java hash
-/// tables, which start with 16 places and double past three quarters full.
-fn sort_like_the_game(entries: &mut [(String, Nbt)]) {
-    let mut places = 16;
+/// tables, which double past three quarters full. They start with 16 `places` when read from a
+/// file or filled one by one, with as few as the entries need (from 1) when copied at once. The
+/// entries of one place keep their order.
+pub(crate) fn sort_like_the_game(entries: &mut [(String, Nbt)], mut places: usize) {
     while entries.len() * 4 > places * 3 {
         places *= 2;
     }

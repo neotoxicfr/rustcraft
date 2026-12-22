@@ -369,3 +369,38 @@ fn an_entity_is_read_again_without_its_passengers() {
     assert!(walk::read_again(Kind::Entity, &mut pig, &[], at(4950)));
     assert_eq!(pig, before);
 }
+
+/// The game's order depends on the size of its table, which depends on how the table was made: read
+/// from a file, `minecraft:overworld` comes first; copied from three entries, the nether does.
+#[test]
+fn entries_are_walked_like_the_games() {
+    let order = |names: &[&str], places: usize| {
+        let mut entries: Vec<_> = names.iter().map(|name| (format!("minecraft:{name}"), Nbt::Byte(0))).collect();
+        walk::sort_like_the_game(&mut entries, places);
+        entries.iter().map(|(name, _)| name["minecraft:".len()..].to_owned()).collect::<Vec<_>>()
+    };
+    let dimensions = ["the_end", "the_nether", "overworld"];
+    assert_eq!(order(&dimensions, 16), ["overworld", "the_nether", "the_end"]);
+    assert_eq!(order(&dimensions, 1), ["the_nether", "overworld", "the_end"]);
+}
+
+/// A dimension that does not read makes the game lose others, again each time they are read. Given
+/// back, it comes before the converted ones.
+#[test]
+fn dimensions_after_an_unreadable_one_are_lost() {
+    let saved = r#"{dimensions: {
+        "minecraft:the_end": {generator: {type: "minecraft:debug"}},
+        "minecraft:the_nether": {generator: {type: "minecraft:gone"}},
+        "minecraft:overworld": {generator: {type: "minecraft:debug"}}}}"#;
+    let names = |settings: &Nbt| match settings.get("dimensions") {
+        Some(Nbt::Compound(entries)) => entries.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let mut settings = read(Kind::WorldGenSettings, 4950, saved);
+    let path = &["dimensions"];
+    assert!(walk::write_out(Kind::WorldGenSettings, &mut settings, path, at(4950)));
+    assert_eq!(names(&settings), ["minecraft:the_nether", "minecraft:overworld"], "the end was walked last");
+    assert!(walk::read_again(Kind::WorldGenSettings, &mut settings, path, at(4950)));
+    walk::restore(&mut settings);
+    assert_eq!(names(&settings), ["minecraft:the_nether"], "read again in the order given");
+}
