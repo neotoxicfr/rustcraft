@@ -37,8 +37,8 @@ struct Entry {
     /// Tick of the last access and repetition score at that tick.
     tick: u64,
     score: f32,
-    /// Short or `preload`: never forgotten.
-    keep: bool,
+    /// `preload`: never forgotten.
+    pin: bool,
 }
 
 impl Entry {
@@ -92,10 +92,10 @@ impl PcmCache {
     pub(crate) fn put(&mut self, key: Arc<str>, pcm: Arc<Pcm>, now: u64, pin: bool) {
         self.seq += 1;
         let bytes = pcm_bytes(&pcm);
-        // A replacement keeps the protection already there: two loaders decoding the same file, a
-        // plain load finishing after a `preload` one must not unpin it.
-        let keep = pin || is_short(&pcm) || self.map.get(&*key).is_some_and(|e| e.keep);
-        let e = Entry { pcm, bytes, seq: self.seq, tick: now, score: 1.0, keep };
+        // A replacement stays pinned: two loaders decoding the same file, a plain load finishing
+        // after a `preload` one must not unpin it.
+        let pin = pin || self.map.get(&*key).is_some_and(|e| e.pin);
+        let e = Entry { pcm, bytes, seq: self.seq, tick: now, score: 1.0, pin };
         if let Some(old) = self.map.insert(key.clone(), e) {
             self.bytes -= old.bytes;
         }
@@ -120,7 +120,7 @@ impl PcmCache {
         let mut cand: Vec<(f32, u64, Arc<str>)> = self
             .map
             .iter()
-            .filter(|(k, e)| !e.keep && &***k != fresh && Arc::strong_count(&e.pcm) == 1)
+            .filter(|(k, e)| !e.pin && !is_short(&e.pcm) && &***k != fresh && Arc::strong_count(&e.pcm) == 1)
             .map(|(k, e)| (e.score_at(now), e.seq, k.clone()))
             .filter(|c| c.0 < HOT_SCORE)
             .collect();
@@ -211,14 +211,18 @@ mod tests {
     }
 
     /// Same file decoded twice: the plain load that lands after the `preload` one keeps it pinned.
+    /// Only the pin carries over: a long sound replacing a short one can be forgotten.
     #[test]
     fn replacement_keeps_the_pin() {
         let mut c = PcmCache::new(Some(1));
         c.put("pin".into(), pcm(3.0, 7), 0, true);
         c.put("pin".into(), pcm(3.0, 7), 1, false);
+        c.put("was-short".into(), pcm(0.5, 5), 1, false);
+        c.put("was-short".into(), pcm(2.0, 5), 1, false);
         c.put("x".into(), pcm(2.0, 13), 2, false);
         c.put("y".into(), pcm(2.0, 17), 3, false);
         assert!(c.contains("pin"), "preloaded sound unpinned by a plain replacement");
+        assert!(!c.contains("was-short"), "long sound protected by the short one it replaced");
         assert!(!c.contains("x"), "x forgotten when y came in");
         assert_eq!(c.bytes(), recount(&c));
     }
