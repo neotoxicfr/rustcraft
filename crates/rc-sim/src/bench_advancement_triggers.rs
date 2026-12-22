@@ -178,16 +178,24 @@ struct GlobalPoolBusy(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
 impl GlobalPoolBusy {
     fn start() -> GlobalPoolBusy {
-        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        for _ in 0..rayon::current_num_threads() {
-            let stop = stop.clone();
+        let busy = GlobalPoolBusy(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let threads = rayon::current_num_threads();
+        let (started, seen) = std::sync::mpsc::channel();
+        for _ in 0..threads {
+            let (stop, started) = (busy.0.clone(), started.clone());
             rayon::spawn(move || {
+                let _ = started.send(());
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                     std::hint::spin_loop();
                 }
             });
         }
-        GlobalPoolBusy(stop)
+        // `spawn` only queues: the first measures would find threads still free.
+        for _ in 0..threads {
+            let limit = std::time::Duration::from_secs(120);
+            seen.recv_timeout(limit).expect("a thread of the global pool did not start spinning within 120 s");
+        }
+        busy
     }
 }
 

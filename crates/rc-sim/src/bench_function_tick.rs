@@ -253,18 +253,40 @@ fn parse_case(no_alloc: bool) {
     }
 }
 
+/// Lines of the 100,000-line function: `WORK` 5,000 times, as it is (a generated pack), or
+/// `distinct`: another objective and storage in each copy, and each of its `#lines` counters on
+/// its own, so that no two lines are alike.
+fn big_function_lines(distinct: bool) -> Vec<String> {
+    let line = |copy: usize, rank: usize, l: &str| {
+        if !distinct {
+            return l.to_owned();
+        }
+        l.replace(" bw", &format!(" bw{copy}"))
+            .replace("bench:s", &format!("bench:s{copy}"))
+            .replace("#lines", &format!("#lines{rank}"))
+    };
+    (0..5_000).flat_map(|copy| WORK.lines().enumerate().map(move |(rank, l)| line(copy, rank, l))).collect()
+}
+
+/// The `distinct` function of the memory bench shares no line, or its bytes per line and load time
+/// would be those of a partly repeated one; the generated pack's repeats its 18 different lines.
+#[test]
+fn the_distinct_function_repeats_no_line() {
+    let different = |lines: &[String]| lines.iter().collect::<hashbrown::HashSet<_>>().len();
+    let (distinct, repeated) = (big_function_lines(true), big_function_lines(false));
+    assert_eq!((distinct.len(), different(&distinct)), (100_000, 100_000));
+    assert_eq!((repeated.len(), different(&repeated)), (100_000, 18));
+}
+
 /// Memory of a 100,000-line function, bytes per line (text, kept parse, counted once when
-/// shared), and its load time; compiled on `paths` straight from the lines. `distinct`: the
-/// `WORK` lines with a different objective in each copy (no two lines alike), otherwise the same
-/// 20 lines 5,000 times (a generated pack).
+/// shared), and its load time; compiled on `paths` straight from the lines
+/// ([`big_function_lines`]).
 fn memory_case(variant: &str, paths: CommandPaths, distinct: bool) {
     use crate::commands::functions::{ReadyLine, SharedLines, compile_with};
     let data = rc_testdata::version_data().expect("26.3 version data missing");
     let levels = crate::commands::load_levels(&rc_data::commands_path(&data.version));
     let d = rc_commands::Data::from_version(&data);
-    let owned: Vec<String> = (0..5_000)
-        .flat_map(|k| WORK.lines().map(move |l| if distinct { l.replace(" bw", &format!(" bw{k}")) } else { l.to_owned() }))
-        .collect();
+    let owned = big_function_lines(distinct);
     let raw: Vec<&str> = owned.iter().map(String::as_str).collect();
     let start = std::time::Instant::now();
     let f = compile_with(&raw, levels.get(2), &d, &paths, &mut SharedLines::default()).expect("big function");
