@@ -16,6 +16,7 @@ mod block_text;
 mod cache_key;
 mod capseq;
 mod disconnect_report;
+mod display_delay;
 mod entity_loops;
 mod entity_motion;
 mod blur;
@@ -524,6 +525,8 @@ struct App {
     riding: riding::Riding,
     /// Leashes, pickup, screen effects, subtitles, isolated packets (`misc.rs`).
     misc: misc::Misc,
+    /// Block changes not drawn yet (perf log only, `display_delay.rs`).
+    change_delays: display_delay::ChangeDelays,
     /// Special screens outside containers, 3D interface models (`special.rs`).
     special: special::Special,
 }

@@ -414,7 +414,11 @@ impl App {
             // The old renderer is released before the new one is built: one swap chain per window
             // (DXGI, and Vulkan refuses a second surface in use on the same window), and its video
             // memory given back first. A kept context reuses the same surface and device.
-            let old = self.renderer.take();
+            let mut old = self.renderer.take();
+            // Its device may go with it: the screenshots it still holds are read first.
+            if let Some(r) = &mut old {
+                r.finish_screenshots();
+            }
             let kept_gpu = old.filter(|_| keep_gpu_on_reload()).map(crate::Renderer::into_gpu_context);
             if let Some(gpu) = &kept_gpu {
                 crate::render::wait_for_released_gpu_memory(&gpu.device);

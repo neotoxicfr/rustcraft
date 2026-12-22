@@ -583,6 +583,8 @@ pub struct Renderer {
     /// Walks launched so far, and the rank of the one in use.
     walk_launches: u64,
     applied_walk_launch: u64,
+    /// Age of the walk in use (perf log only).
+    visible_set_age: crate::display_delay::VisibleSetAge<WalkKey>,
     /// Reached sections the terrain draw lists read: without those the fog hides whole.
     drawn_sections: fog_cull::DrawnSections,
     /// Every reached section is drawn whatever the fog cull's switches say
@@ -602,7 +604,9 @@ pub struct Renderer {
     timer: Option<crate::gpu_time::GpuTimer>,
     pub adapter_name: String,
     pub wireframe: bool,
-    capture: Option<std::path::PathBuf>,
+    /// Captures asked for the next frame, then the screenshots the GPU has not finished copying.
+    capture: Vec<capture::CaptureTo>,
+    screenshots: capture::ScreenshotsInFlight,
     /// World icon asked for the next frame (`world_icon.rs`), then its copy waiting for the GPU.
     world_icon_request: Option<std::path::PathBuf>,
     world_icon: Option<capture::PendingWorldIcon>,
@@ -905,6 +909,7 @@ impl Renderer {
             reached_eye: [0.0; 3],
             walk_launches: 0,
             applied_walk_launch: 0,
+            visible_set_age: Default::default(),
             drawn_sections: Default::default(),
             fog_cull_suspended: false,
             columns_rev: 0,
@@ -973,7 +978,8 @@ impl Renderer {
             timer,
             adapter_name: format!("{} ({:?})", info.name, info.backend),
             wireframe,
-            capture: None,
+            capture: Vec::new(),
+            screenshots: Default::default(),
             world_icon_request: None,
             world_icon: None,
             can_capture,

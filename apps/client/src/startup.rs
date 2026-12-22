@@ -356,6 +356,7 @@ pub(crate) fn run() {
         exact: Default::default(),
         riding: riding::Riding::new(),
         misc: Default::default(),
+        change_delays: Default::default(),
         front,
         debug: debug_screen::DebugScreen::new(Some(servers::game_dir())),
         tick_acc: 0.0,
@@ -405,6 +406,7 @@ pub(crate) fn run() {
     el.set_control_flow(ControlFlow::Poll);
     el.run_app(&mut app).expect("run");
     app.close_solo();
+    app.finish_screenshots();
     rc_assets::cache::wait_writer();
 }
 
