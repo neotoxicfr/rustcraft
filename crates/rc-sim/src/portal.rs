@@ -110,6 +110,12 @@ fn gateway_lookup_without_copy_enabled() -> bool {
     rc_data::opt_switch!("RUSTCRAFT_OPT_GATEWAY_LOOKUP_WITHOUT_COPY")
 }
 
+/// `RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY=0`: every entity that crosses a portal reads again from disk
+/// the chunks of the search that are not in memory.
+fn portal_search_memory_enabled() -> bool {
+    rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY")
+}
+
 /// Borrowed form of a gateway cooldown key (dimension, position): hashes and compares like the
 /// owned `(String, P)`, so a lookup needs no copy of the name.
 #[derive(Hash)]
@@ -405,37 +411,58 @@ impl Server {
     }
 
     /// Nearest existing portal: square of radius 16 (towards
-    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest.
+    /// the Nether) or 128, present chunks read without generation; the nearest then the lowest, then
+    /// the first in the game's walk of the chunks (row by row along z, each row along x).
     pub(crate) fn find_closest_portal(&mut self, approx: P, to_nether: bool) -> Option<P> {
+        self.find_closest_portal_with(approx, to_nether, portal_search_memory_enabled())
+    }
+
+    /// `find_closest_portal`; `remember`: the portal blocks of a chunk read from disk are kept for
+    /// the next searches (the game too checks a chunk once per session). A portal block only appears
+    /// or goes in a chunk of the table, which a chunk never leaves and where it is read live: what is
+    /// remembered of a chunk still out of it stays true.
+    pub(crate) fn find_closest_portal_with(&mut self, approx: P, to_nether: bool, remember: bool) -> Option<P> {
         let radius: i32 = if to_nether { 16 } else { 128 };
         let (cx, cz) = (approx[0] >> 4, approx[2] >> 4);
         let load_r = radius.div_euclid(16);
         let scan_r = load_r + 1;
         let mut found = Vec::new();
         let mut from_disk = Vec::new();
+        // Out of the server for the time of the reads below.
+        let mut known = self.dims.saved_portals.remove(&self.dim.name).unwrap_or_default();
         for x in cx - scan_r..=cx + scan_r {
             for z in cz - scan_r..=cz + scan_r {
                 match self.chunks.get(&(x, z)) {
                     Some(Some(c)) => self.portal_blocks_in(c, &mut found),
                     Some(None) => {}
-                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => from_disk.push((x, z)),
+                    None if (x - cx).abs() <= load_r && (z - cz).abs() <= load_r => match known.get(&(x, z)) {
+                        Some(blocks) if remember => found.extend_from_slice(blocks),
+                        _ => from_disk.push((x, z)),
+                    },
                     None => {}
                 }
             }
         }
         if !from_disk.is_empty() {
-            for (_, l) in self.dim.load(&from_disk, &self.data, &self.states) {
-                if let crate::world::Load::Loaded(c) = l {
-                    self.portal_blocks_in(&c, &mut found);
+            for (p, l) in self.dim.load(&from_disk, &self.data, &self.states) {
+                let mut blocks = Vec::new();
+                match l {
+                    crate::world::Load::Loaded(c) => self.portal_blocks_in(&c, &mut blocks),
+                    // Read again next time: the error may pass.
+                    crate::world::Load::Unreadable(_) => continue,
+                    crate::world::Load::Absent | crate::world::Load::Skipped(_) => {}
                 }
+                found.extend_from_slice(&blocks);
+                known.insert(p, blocks.into_boxed_slice());
             }
         }
+        self.dims.saved_portals.insert(self.dim.name.clone(), known);
         let bounds = self.border_bounds();
         let best = found
             .into_iter()
             .filter(|p| (p[0] - approx[0]).abs() <= radius && (p[2] - approx[2]).abs() <= radius)
             .filter(|p| Self::block_in_border(bounds, *p))
-            .min_by_key(|p| (dist_sqr(*p, approx), p[1]))?;
+            .min_by_key(|p| (dist_sqr(*p, approx), p[1], p[2] >> 4, p[0] >> 4))?;
         // Block re-read in the world (loaded chunk): it must still have an axis.
         self.load_now(&Self::chunks_around(best, 21));
         let s = self.get(best);

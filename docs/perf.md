@@ -17527,6 +17527,18 @@ To be measured on the quiet bench; nothing below has been timed yet.
   list (resource pack screen opened, folder changed). To measure: `slowest frame` when that screen
   opens for the first time. The reading at startup stays; its cost is in the "options" boot mark.
 
+## FL-M3: portals that no longer read or generate their chunks one entity or one chunk at a time
+
+To be measured on the quiet bench; the only times below come from a test on the loaded machine.
+
+- `RUSTCRAFT_OPT_PORTAL_SEARCH_MEMORY` (`=0` restores the old path): the portal blocks of a chunk read
+  from disk by a portal search (17 x 17 chunks back from the Nether) are kept for the session.
+  Every item, mob or minecart that crossed read the same chunks again, all but the 7 x 7 of the
+  arrival's ticket: 20 to 45 ms per entity (computed). A chunk in memory is still read live. To
+  measure: scene `portal-items`, `tick_max_ms` over the window of the twelve items. The first
+  crossing still decodes the whole chunks; reading their palettes only is worth writing if the tick of
+  the first item stands out.
+
 ## FL-M5: what the screens outside a world no longer wait for
 
 To be measured on the quiet bench; nothing below has been timed yet.

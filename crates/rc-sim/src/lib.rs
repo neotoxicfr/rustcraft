@@ -246,6 +246,8 @@ mod disk_read_threads_tests; // which threads read the saved chunks: never the s
 #[cfg(test)]
 mod portal_tests;
 #[cfg(test)]
+mod portal_search_tests; // the portal chosen without reading chunks again, the exit of an End gateway
+#[cfg(test)]
 mod portal_site_tests;
 #[cfg(test)]
 mod tests_s7;
