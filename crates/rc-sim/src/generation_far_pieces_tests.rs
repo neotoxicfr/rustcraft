@@ -51,7 +51,7 @@ fn far_chest_corridor(dg: &DimGen) -> Option<FarCorridor> {
         st.pieces.iter().enumerate().find_map(|(index, p)| {
             let Piece::Coded { data, .. } = p else { return None };
             let CodedPiece::Stronghold(sp) = &**data else { return None };
-            if !matches!(sp.kind, ShKind::ChestCorridor) {
+            if !matches!(sp.kind, ShKind::ChestHall) {
                 return None;
             }
             let b = p.bbox();

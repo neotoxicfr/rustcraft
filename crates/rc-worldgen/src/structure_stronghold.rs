@@ -23,17 +23,17 @@ pub enum Door {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShKind {
-    Straight { left: bool, right: bool },
-    PrisonHall,
-    LeftTurn,
-    RightTurn,
-    RoomCrossing(i32),
-    StraightStairsDown,
-    StairsDown { source: bool },
-    FiveCrossing { left_low: bool, left_high: bool, right_low: bool, right_high: bool },
-    ChestCorridor,
-    Library { tall: bool },
-    PortalRoom,
+    StraightHall { left: bool, right: bool },
+    Cells,
+    BendLeft,
+    BendRight,
+    Crossroads(i32),
+    StairFlight,
+    SpiralStairs { source: bool },
+    FiveWay { left_low: bool, left_high: bool, right_low: bool, right_high: bool },
+    ChestHall,
+    BookRoom { tall: bool },
+    PortalChamber,
     Filler { steps: i32 },
 }
 
@@ -117,11 +117,11 @@ impl Builder {
                     }
                 }
                 let door = random_door(r);
-                return Some((b, ShKind::Library { tall: b.span(1) > 6 }, dir, door, depth));
+                return Some((b, ShKind::BookRoom { tall: b.span(1) > 6 }, dir, door, depth));
             }
             _ => {
                 let b = orient_box(f, [-4, -1, 0], 11, 8, 16, dir);
-                return free(&b, self).then_some((b, ShKind::PortalRoom, dir, Door::Opening, depth));
+                return free(&b, self).then_some((b, ShKind::PortalChamber, dir, Door::Opening, depth));
             }
         };
         let b = orient_box(f, off, w, h, d, dir);
@@ -133,22 +133,22 @@ impl Builder {
             0 => {
                 let left = r.next_int_bounded(2) == 0;
                 let right = r.next_int_bounded(2) == 0;
-                ShKind::Straight { left, right }
+                ShKind::StraightHall { left, right }
             }
-            1 => ShKind::PrisonHall,
-            2 => ShKind::LeftTurn,
-            3 => ShKind::RightTurn,
-            4 => ShKind::RoomCrossing(r.next_int_bounded(5)),
-            5 => ShKind::StraightStairsDown,
-            6 => ShKind::StairsDown { source: false },
+            1 => ShKind::Cells,
+            2 => ShKind::BendLeft,
+            3 => ShKind::BendRight,
+            4 => ShKind::Crossroads(r.next_int_bounded(5)),
+            5 => ShKind::StairFlight,
+            6 => ShKind::SpiralStairs { source: false },
             7 => {
                 let left_low = r.next_bool();
                 let left_high = r.next_bool();
                 let right_low = r.next_bool();
                 let right_high = r.next_int_bounded(3) > 0;
-                ShKind::FiveCrossing { left_low, left_high, right_low, right_high }
+                ShKind::FiveWay { left_low, left_high, right_low, right_high }
             }
-            _ => ShKind::ChestCorridor,
+            _ => ShKind::ChestHall,
         };
         Some((b, kind, dir, door, depth))
     }
@@ -270,7 +270,7 @@ impl Builder {
     fn children(&mut self, i: usize, r: &mut DecoRng) {
         let (_, kind, o, _, _) = self.pieces[i];
         match kind {
-            ShKind::Straight { left, right } => {
+            ShKind::StraightHall { left, right } => {
                 self.forward(i, r, 1, 1);
                 if left {
                     self.left(i, r, 1, 2);
@@ -279,33 +279,33 @@ impl Builder {
                     self.right(i, r, 1, 2);
                 }
             }
-            ShKind::PrisonHall | ShKind::ChestCorridor | ShKind::StraightStairsDown => self.forward(i, r, 1, 1),
-            ShKind::LeftTurn => {
+            ShKind::Cells | ShKind::ChestHall | ShKind::StairFlight => self.forward(i, r, 1, 1),
+            ShKind::BendLeft => {
                 if o != Dir::North && o != Dir::East {
                     self.right(i, r, 1, 1)
                 } else {
                     self.left(i, r, 1, 1)
                 }
             }
-            ShKind::RightTurn => {
+            ShKind::BendRight => {
                 if o != Dir::North && o != Dir::East {
                     self.left(i, r, 1, 1)
                 } else {
                     self.right(i, r, 1, 1)
                 }
             }
-            ShKind::RoomCrossing(_) => {
+            ShKind::Crossroads(_) => {
                 self.forward(i, r, 4, 1);
                 self.left(i, r, 1, 4);
                 self.right(i, r, 1, 4);
             }
-            ShKind::StairsDown { source } => {
+            ShKind::SpiralStairs { source } => {
                 if source {
                     self.imposed = Some(7);
                 }
                 self.forward(i, r, 1, 1);
             }
-            ShKind::FiveCrossing { left_low, left_high, right_low, right_high } => {
+            ShKind::FiveWay { left_low, left_high, right_low, right_high } => {
                 let (mut a, mut b) = (3, 5);
                 if o == Dir::West || o == Dir::North {
                     a = 8 - a;
@@ -325,8 +325,8 @@ impl Builder {
                     self.right(i, r, b, 7);
                 }
             }
-            ShKind::PortalRoom => self.portal = true,
-            ShKind::Library { .. } | ShKind::Filler { .. } => {}
+            ShKind::PortalChamber => self.portal = true,
+            ShKind::BookRoom { .. } | ShKind::Filler { .. } => {}
         }
     }
 }
@@ -345,7 +345,7 @@ pub fn stronghold(g: &mut GenStart) -> Option<([i32; 3], Vec<Piece>)> {
         // Starting stairs 5 × 11 × 5 (square: same box in all orientations).
         let sb = BBox::new([x0, 64, z0], [x0 + 4, 74, z0 + 4]);
         let mut b = Builder {
-            pieces: vec![(sb, ShKind::StairsDown { source: true }, dir, Door::Opening, 0)],
+            pieces: vec![(sb, ShKind::SpiralStairs { source: true }, dir, Door::Opening, 0)],
             weights: WEIGHTS.iter().enumerate().map(|(i, &(w, m))| (i, w, 0, m)).collect(),
             imposed: None,
             previous: None,
@@ -476,7 +476,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
     let sb = p.state("stone_bricks");
     let slab = p.state("smooth_stone_slab");
     match sp.kind {
-        ShKind::ChestCorridor => {
+        ShKind::ChestHall => {
             bricks(&mut p, rng, 0, 0, 0, 4, 4, 6, true);
             small_door(&mut p, sp.door, 1, 1, 0);
             small_door(&mut p, Door::Opening, 1, 1, 6);
@@ -512,7 +512,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
                 }
             }
         }
-        ShKind::FiveCrossing { left_low, left_high, right_low, right_high } => {
+        ShKind::FiveWay { left_low, left_high, right_low, right_high } => {
             bricks(&mut p, rng, 0, 0, 0, 9, 8, 10, true);
             small_door(&mut p, sp.door, 4, 3, 0);
             if left_low {
@@ -545,21 +545,21 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
             let t = facing(&p, "wall_torch", Dir::South);
             p.place(t, 6, 5, 6);
         }
-        ShKind::LeftTurn | ShKind::RightTurn => {
+        ShKind::BendLeft | ShKind::BendRight => {
             bricks(&mut p, rng, 0, 0, 0, 4, 4, 4, true);
             small_door(&mut p, sp.door, 1, 1, 0);
             let o = sp.orient;
             let other = o != Dir::North && o != Dir::East;
-            let east_side = (sp.kind == ShKind::LeftTurn) == other;
+            let east_side = (sp.kind == ShKind::BendLeft) == other;
             if east_side {
                 p.fill(4, 1, 1, 4, 3, 3, air, air, false);
             } else {
                 p.fill(0, 1, 1, 0, 3, 3, air, air, false);
             }
         }
-        ShKind::Library { tall } => library(&mut p, sp, rng, tall),
-        ShKind::PortalRoom => portal_room(&mut p, sp, rng),
-        ShKind::PrisonHall => {
+        ShKind::BookRoom { tall } => book_room(&mut p, sp, rng, tall),
+        ShKind::PortalChamber => portal_chamber(&mut p, sp, rng),
+        ShKind::Cells => {
             bricks(&mut p, rng, 0, 0, 0, 8, 4, 10, true);
             small_door(&mut p, sp.door, 1, 1, 0);
             p.fill(1, 1, 10, 3, 3, 10, air, air, false);
@@ -587,8 +587,8 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
             p.place(db, 4, 1, 8);
             p.place(dt, 4, 2, 8);
         }
-        ShKind::RoomCrossing(t) => room_crossing(&mut p, sp, rng, t),
-        ShKind::StairsDown { .. } => {
+        ShKind::Crossroads(t) => crossroads(&mut p, sp, rng, t),
+        ShKind::SpiralStairs { .. } => {
             bricks(&mut p, rng, 0, 0, 0, 4, 10, 4, true);
             small_door(&mut p, sp.door, 1, 7, 0);
             small_door(&mut p, Door::Opening, 1, 1, 4);
@@ -614,7 +614,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
                 p.place(s, x, y, z);
             }
         }
-        ShKind::Straight { left, right } => {
+        ShKind::StraightHall { left, right } => {
             bricks(&mut p, rng, 0, 0, 0, 4, 4, 6, true);
             small_door(&mut p, sp.door, 1, 1, 0);
             small_door(&mut p, Door::Opening, 1, 1, 6);
@@ -631,7 +631,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
                 p.fill(4, 1, 2, 4, 3, 4, air, air, false);
             }
         }
-        ShKind::StraightStairsDown => {
+        ShKind::StairFlight => {
             bricks(&mut p, rng, 0, 0, 0, 4, 10, 7, true);
             small_door(&mut p, sp.door, 1, 7, 0);
             small_door(&mut p, Door::Opening, 1, 1, 7);
@@ -650,7 +650,7 @@ pub fn place(cx: &mut Ctx, sg: &StructureGen, sp: &ShPiece, bbox: BBox, rng: &mu
     }
 }
 
-fn library(p: &mut P, sp: &ShPiece, rng: &mut DecoRng, tall: bool) {
+fn book_room(p: &mut P, sp: &ShPiece, rng: &mut DecoRng, tall: bool) {
     let h = if tall { 11 } else { 6 };
     bricks(p, rng, 0, 0, 0, 13, h - 1, 14, true);
     small_door(p, sp.door, 4, 1, 0);
@@ -754,7 +754,7 @@ fn library(p: &mut P, sp: &ShPiece, rng: &mut DecoRng, tall: bool) {
     }
 }
 
-fn portal_room(p: &mut P, sp: &ShPiece, rng: &mut DecoRng) {
+fn portal_chamber(p: &mut P, sp: &ShPiece, rng: &mut DecoRng) {
     bricks(p, rng, 0, 0, 0, 10, 7, 15, false);
     small_door(p, Door::Grates, 4, 1, 0);
     bricks(p, rng, 1, 6, 1, 1, 6, 14, false);
@@ -837,7 +837,7 @@ fn portal_room(p: &mut P, sp: &ShPiece, rng: &mut DecoRng) {
     }
 }
 
-fn room_crossing(p: &mut P, sp: &ShPiece, rng: &mut DecoRng, t: i32) {
+fn crossroads(p: &mut P, sp: &ShPiece, rng: &mut DecoRng, t: i32) {
     let air = p.state("cave_air");
     let sb = p.state("stone_bricks");
     let slab = p.state("smooth_stone_slab");

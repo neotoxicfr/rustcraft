@@ -122,18 +122,18 @@ fn fortress_id(k: FKind) -> &'static str {
 
 fn stronghold_id(k: ShKind, depth: i32) -> &'static str {
     match k {
-        ShKind::StairsDown { .. } if depth == 0 => "shstart",
-        ShKind::Straight { .. } => "shs",
-        ShKind::PrisonHall => "shph",
-        ShKind::LeftTurn => "shlt",
-        ShKind::RightTurn => "shrt",
-        ShKind::RoomCrossing(_) => "shrc",
-        ShKind::StraightStairsDown => "shssd",
-        ShKind::StairsDown { .. } => "shsd",
-        ShKind::FiveCrossing { .. } => "sh5c",
-        ShKind::ChestCorridor => "shcc",
-        ShKind::Library { .. } => "shli",
-        ShKind::PortalRoom => "shpr",
+        ShKind::SpiralStairs { .. } if depth == 0 => "shstart",
+        ShKind::StraightHall { .. } => "shs",
+        ShKind::Cells => "shph",
+        ShKind::BendLeft => "shlt",
+        ShKind::BendRight => "shrt",
+        ShKind::Crossroads(_) => "shrc",
+        ShKind::StairFlight => "shssd",
+        ShKind::SpiralStairs { .. } => "shsd",
+        ShKind::FiveWay { .. } => "sh5c",
+        ShKind::ChestHall => "shcc",
+        ShKind::BookRoom { .. } => "shli",
+        ShKind::PortalChamber => "shpr",
         ShKind::Filler { .. } => "shfc",
     }
 }
@@ -152,20 +152,20 @@ fn door_name(d: Door) -> &'static str {
 fn stronghold_fields(sp: &ShPiece, extra: &mut Fields) {
     extra.push(text("EntryDoor", door_name(sp.door)));
     match sp.kind {
-        ShKind::Straight { left, right } => extra.extend([flag("Left", left), flag("Right", right)]),
-        ShKind::RoomCrossing(kind) => extra.push(("Type".into(), Nbt::Int(kind))),
-        ShKind::StairsDown { source } => extra.push(flag("Source", source)),
-        ShKind::FiveCrossing { left_low, left_high, right_low, right_high } => extra.extend([
+        ShKind::StraightHall { left, right } => extra.extend([flag("Left", left), flag("Right", right)]),
+        ShKind::Crossroads(kind) => extra.push(("Type".into(), Nbt::Int(kind))),
+        ShKind::SpiralStairs { source } => extra.push(flag("Source", source)),
+        ShKind::FiveWay { left_low, left_high, right_low, right_high } => extra.extend([
             flag("leftLow", left_low),
             flag("leftHigh", left_high),
             flag("rightLow", right_low),
             flag("rightHigh", right_high),
         ]),
-        ShKind::ChestCorridor => extra.push(flag("Chest", live(&sp.placed))),
-        ShKind::Library { tall } => extra.push(flag("Tall", tall)),
-        ShKind::PortalRoom => extra.push(flag("Mob", live(&sp.placed))),
+        ShKind::ChestHall => extra.push(flag("Chest", live(&sp.placed))),
+        ShKind::BookRoom { tall } => extra.push(flag("Tall", tall)),
+        ShKind::PortalChamber => extra.push(flag("Mob", live(&sp.placed))),
         ShKind::Filler { steps } => extra.push(("Steps".into(), Nbt::Int(steps))),
-        ShKind::PrisonHall | ShKind::LeftTurn | ShKind::RightTurn | ShKind::StraightStairsDown => {}
+        ShKind::Cells | ShKind::BendLeft | ShKind::BendRight | ShKind::StairFlight => {}
     }
 }
 
