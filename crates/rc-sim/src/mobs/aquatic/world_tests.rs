@@ -1,7 +1,7 @@
 //! Drowned and guardians end to end on a copy of the test world (`RUSTCRAFT_SOLO_WORLD`,
 //! area 200..231) driven by the probe: guardian swimming and beam, elder guardian fatigue,
 //! drowned that swims toward the player at night, that reaches the water by day, that throws its trident,
-//! converted drowned zombie, monument spawn list. Loyalty return of a thrown trident on
+//! converted drowned zombie, monument spawn list. Loyalty return and glint of a thrown trident on
 //! a fresh flat world (no test world needed).
 
 use rc_proto::nbt::Nbt;
@@ -473,6 +473,62 @@ fn loyalty_trident_returns_to_owner() {
     assert!(gone, "the Loyalty trident never disappears: {back:?}");
     let reach = f64::from(owner.width()) + 1.0;
     assert!(back.last().is_some_and(|d| *d < reach), "disappeared out of reach ({reach}): {back:?}");
+}
+
+/// Is the only projectile created since the last read announced with the glint (data 12, sent
+/// only when it is on)?
+fn announced_glint(p: &Probe) -> bool {
+    use rc_client::{EntityEvent, Event};
+    let events = p.take_events();
+    let created = events.iter().filter(|e| matches!(e, Event::Entity(EntityEvent::Add(_)))).count();
+    assert_eq!(created, 1, "one projectile announced");
+    events.iter().any(|e| {
+        matches!(e, Event::Entity(EntityEvent::Data { values, .. })
+            if values.contains(&(12, rc_proto_v777::entity::Meta::Bool(true))))
+    })
+}
+
+/// Glint of a trident thrown by a drowned and by the player: the item's glint override decides
+/// when it is there, off included; without it, the item's own enchantments (those an enchanted
+/// book stores do not count). Fails on the code before: an enchanted trident with the override
+/// off still glinted.
+#[test]
+fn thrown_trident_glint_follows_the_override() {
+    let (mut p, dir) = crate::tests_g3f13::open("f08glint");
+    p.s.sent.insert((0, 0));
+    let owner = p.s.new_mob(Kind::Drowned, [4.5, -60.0, 4.5], 0.0);
+    let enchanted = enchanted_trident("minecraft:loyalty", 2);
+    let plain = crate::player::Stack { components: None, ..enchanted.clone() };
+    let mut stored = plain.clone();
+    let ench = Nbt::Compound(vec![("minecraft:loyalty".into(), Nbt::Int(2))]);
+    crate::items::set_component(&mut stored, "minecraft:stored_enchantments", ench);
+    let hand = 36 + p.s.held as usize;
+    for (name, item, forced, glints) in [
+        ("enchanted", &enchanted, None, true),
+        ("enchanted", &enchanted, Some(false), false),
+        ("enchanted", &enchanted, Some(true), true),
+        ("plain", &plain, None, false),
+        ("plain", &plain, Some(false), false),
+        ("plain", &plain, Some(true), true),
+        ("stored", &stored, None, false),
+    ] {
+        let mut item = item.clone();
+        if let Some(on) = forced {
+            let value = Nbt::Byte(i8::from(on));
+            crate::items::set_component(&mut item, "minecraft:enchantment_glint_override", value);
+        }
+        let _ = p.take_events();
+        p.s.spawn_trident(&owner, [4.5, -58.5, 4.5], [1.0, 0.0, 0.0], 0.0, item.clone());
+        assert_eq!(announced_glint(&p), glints, "{name}, override {forced:?}, thrown by a drowned");
+        p.s.slots[hand] = Some(item);
+        assert!(p.s.proj_use_item(0), "{name}: trident not raised");
+        p.s.life.vit.using = Some((0, crate::projectiles::weapons::USE_DURATION - 20));
+        let _ = p.take_events();
+        assert!(p.s.proj_release(), "{name}: trident not thrown");
+        assert_eq!(announced_glint(&p), glints, "{name}, override {forced:?}, thrown by the player");
+    }
+    drop(p);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Trident without Loyalty: stays embedded (removed after 1,200 ticks only).
