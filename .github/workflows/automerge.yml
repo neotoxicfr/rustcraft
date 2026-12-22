@@ -55,9 +55,11 @@ jobs:
           head=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
           # Until the checks end (the job timeout bounds a CI that never ends).
           while :; do
-            now=$(gh pr view "$PR" --json state,headRefOid --jq '.state + " " + .headRefOid')
-            # Merged, closed, or a newer commit (its own run takes over).
-            if [ "$now" != "OPEN $head" ]; then exit 0; fi
+            now=$(gh pr view "$PR" --json state,headRefOid,baseRefName --jq '.state + " " + .headRefOid + " " + .baseRefName')
+            # Merged, closed, a newer commit (its own run takes over), or a base moved off dev: the
+            # run of that `edited` event is skipped by the job condition and, being skipped, does not
+            # cancel this one, so this loop stops by itself (nothing merges into main on its own).
+            if [ "$now" != "OPEN $head dev" ]; then exit 0; fi
             checks=$(gh pr checks "$PR" --required --json bucket --jq '
               if any(.[]; .bucket == "fail" or .bucket == "cancel") then "fail"
               elif length > 0 and all(.[]; .bucket == "pass" or .bucket == "skipping") then "pass"
@@ -80,7 +82,12 @@ jobs:
                 }' --jq '.data.repository.pullRequest.reviewThreads
                   | if .pageInfo.hasNextPage then 1
                     else [.nodes[] | select(.isResolved | not)] | length end' || echo 1)
-              if [ "$open" -eq 0 ]; then gh pr merge "$PR" --merge --match-head-commit "$head"; fi
+              if [ "$open" -eq 0 ]; then
+                # The base read at the top of this pass is several requests old, and
+                # `--match-head-commit` guards the head only.
+                if [ "$(gh pr view "$PR" --json baseRefName --jq .baseRefName)" != dev ]; then exit 0; fi
+                gh pr merge "$PR" --merge --match-head-commit "$head"
+              fi
               exit 0
             fi
             sleep 30
