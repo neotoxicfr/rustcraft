@@ -75,7 +75,8 @@ def mobs_function(x, y, z):
     out = [f"fill {x - 12} {y + 1} {z - 12} {x + 12} {y + 1} {z + 12} minecraft:oak_fence hollow"]
     for i in range(100):
         gx, gz = i % 10, i // 10
-        out.append(f"summon minecraft:{FARM_ANIMALS[i % 4]} {x - 9 + gx * 2}.5 {y + 1} {z - 9 + gz * 2}.5 {{PersistenceRequired:1b}}")
+        # Block centres: "-1" + ".5" would be -1.5, a block too far on the negative side.
+        out.append(f"summon minecraft:{FARM_ANIMALS[i % 4]} {x - 8.5 + gx * 2} {y + 1} {z - 8.5 + gz * 2} {{PersistenceRequired:1b}}")
     return lines(*out)
 
 
@@ -275,26 +276,33 @@ def minecarts_function(x, y, z):
 
 
 def items_merge_function(x, y, z):
-    """2,000 items of 4 kinds falling in layers (they merge as they land), dropped again every 5 s."""
+    """2,000 items of 4 kinds falling in layers (they merge as they land), dropped again every 5 s.
+    One kind per row of 50: neighbours of a kind are 0.4 apart, within the merge reach (boxes
+    crossing once one is widened by 0.5, centres less than 0.75 apart); a kind cycling along the row
+    put them 0.8 apart, and nothing merged."""
     kinds = ["cobblestone", "dirt", "oak_log", "wheat_seeds"]
     out = ["kill @e[type=minecraft:item,tag=perf_merge]"]
     for i, (gx, gz) in enumerate(grid(2000, 50, 0.4, x - 10, z - 8)):
         out.append(f'summon minecraft:item {gx:.2f} {y + 6 + i % 5} {gz:.2f} '
-                   f'{{Item:{{id:"minecraft:{kinds[i % 4]}",count:1}},Tags:["perf_merge"],Motion:[0.0d,0.0d,0.0d]}}')
+                   f'{{Item:{{id:"minecraft:{kinds[i // 50 % 4]}",count:1}},Tags:["perf_merge"],Motion:[0.0d,0.0d,0.0d]}}')
     return lines(*out, "schedule function perf:items_merge 100t")
 
 
 def redstone_dense_function(x, y, z):
     """Wire-heavy circuit: 15 rows of 43 dust over lamps, a repeater every 15, a comparator and
-    a lamp at the end, each row driven by an observer clock placed last."""
+    a lamp at the end, each row driven by an observer clock placed last. The stone runs under the
+    input dust (x - 22) and the comparator (x + 22) too: without a block below, both break at
+    their first neighbour update and the row never powers. The second repeater waits 2 redstone
+    ticks: the clock's pulses last 2 game ticks, and a comparator lets none of that length
+    through (the repeater feeding it turns off before its own update), so the last lamp never lit."""
     out = []
     for r in range(15):
         bz = z - 21 + r * 3
-        out += [f"fill {x - 21} {y + 1} {bz} {x + 21} {y + 1} {bz} minecraft:stone"]
+        out += [f"fill {x - 22} {y + 1} {bz} {x + 22} {y + 1} {bz} minecraft:stone"]
         out += [f"setblock {bx} {y + 1} {bz} minecraft:redstone_lamp" for bx in range(x - 21, x + 22, 2)]
         out += [f"fill {x - 21} {y + 2} {bz} {x + 21} {y + 2} {bz} minecraft:redstone_wire[east=side,west=side]",
                 f"setblock {x - 7} {y + 2} {bz} minecraft:repeater[facing=west]",
-                f"setblock {x + 8} {y + 2} {bz} minecraft:repeater[facing=west]",
+                f"setblock {x + 8} {y + 2} {bz} minecraft:repeater[facing=west,delay=2]",
                 f"setblock {x + 22} {y + 2} {bz} minecraft:comparator[facing=west]",
                 f"setblock {x + 23} {y + 2} {bz} minecraft:redstone_lamp",
                 f"setblock {x - 24} {y + 2} {bz} minecraft:observer[facing=east]",

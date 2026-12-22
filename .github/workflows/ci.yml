@@ -133,6 +133,8 @@ jobs:
       - run: python -I tools/bench/test_perf_pack.py
       - run: python -I tools/bench/test_fixtures.py
       - run: python -I tools/bench/test_build_matrix.py
+      - run: python -I tools/bench/test_nbt.py
+      - run: python -I tools/bench/test_official_compare.py
       - run: python -I tools/release/test_release.py
 
   # The one check dev requires. A skipped matrix job reports under its unexpanded name
