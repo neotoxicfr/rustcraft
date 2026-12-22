@@ -350,25 +350,39 @@ fn recreation_takes_the_packs_the_opening_would() {
 /// leads nowhere fails.
 #[test]
 fn copied_links_become_what_they_lead_to() {
+    // Folder: a junction where Windows does not allow links, which counts as a link here.
     #[cfg(windows)]
-    let link = |to: &Path, at: &Path| {
-        if to.is_dir() { std::os::windows::fs::symlink_dir(to, at) } else { std::os::windows::fs::symlink_file(to, at) }
+    let link_dir = |to: &Path, at: &Path| {
+        let native = |p: &Path| p.to_string_lossy().replace('/', "\\");
+        std::os::windows::fs::symlink_dir(to, at).is_ok()
+            || std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J", &native(at), &native(to)])
+                .output()
+                .is_ok_and(|o| o.status.success())
     };
+    #[cfg(windows)]
+    let link = |to: &Path, at: &Path| std::os::windows::fs::symlink_file(to, at);
     #[cfg(unix)]
     let link = |to: &Path, at: &Path| std::os::unix::fs::symlink(to, at);
+    #[cfg(unix)]
+    let link_dir = |to: &Path, at: &Path| link(to, at).is_ok();
     let root = root("test-m31-links");
     let (from, outside) = (root.join("from"), root.join("outside"));
     std::fs::create_dir_all(from.join("inner")).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("note.txt"), b"note").unwrap();
-    if link(&outside, &from.join("folder")).is_err() || link(&outside.join("note.txt"), &from.join("inner/note.txt")).is_err() {
-        eprintln!("symbolic links not allowed here: test skipped");
+    assert!(link_dir(&outside, &from.join("folder")), "link to a folder");
+    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink());
+    let first = root.join("first");
+    copy_folder(&from, &first).unwrap();
+    let folder = first.join("folder");
+    assert!(real(&folder) && std::fs::read_dir(&folder).unwrap().next().is_none(), "empty folder");
+    if link(&outside.join("note.txt"), &from.join("inner/note.txt")).is_err() {
+        eprintln!("symbolic links not allowed here: linked files not tested");
         return;
     }
     let to = root.join("to");
     copy_folder(&from, &to).unwrap();
-    let real = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink());
-    assert!(real(&to.join("folder")) && std::fs::read_dir(to.join("folder")).unwrap().next().is_none(), "empty folder");
     assert!(real(&to.join("inner/note.txt")));
     assert_eq!(std::fs::read(to.join("inner/note.txt")).unwrap(), b"note");
     link(&outside.join("gone.txt"), &from.join("broken.txt")).unwrap();

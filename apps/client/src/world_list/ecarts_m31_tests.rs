@@ -65,7 +65,14 @@ fn a_world_open_elsewhere_gives_the_access_failure() {
     let out = s.apply(&lang(), SelectWorld::join(&lang(), &w));
     assert!(is_toast(&out[0], "selectWorld.access_failure"));
     assert!(s.stack.is_empty() && matches!(out[1..], [Out::Back]));
+    // The same without the list (quick play).
+    let direct = || Solo::opening(&lang(), Arc::new(VersionData::default()), dir.clone());
+    let (s, out) = direct();
+    assert!(is_toast(&out[0], "selectWorld.access_failure"));
+    assert!(s.stack.is_empty() && matches!(out[1..], [Out::Back]));
     held.release();
+    let (_, out) = direct();
+    assert!(!out.iter().any(|o| is_toast(o, "selectWorld.access_failure")), "free again");
 }
 
 /// Creation whose folder cannot be made (a file is in the way): the game's notification, and back to

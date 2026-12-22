@@ -595,13 +595,13 @@ impl Solo {
 
     /// Direct opening of a world (quick launch): opening steps without the list
     /// underneath; an abandon goes back to the title screen.
-    pub fn opening(gui: &Gui, data: Arc<VersionData>, dir: PathBuf) -> (Solo, Vec<Out>) {
+    pub fn opening(lang: &rc_text::Lang, data: Arc<VersionData>, dir: PathBuf) -> (Solo, Vec<Out>) {
         crate::create_world::set_shared_data(data.clone());
         let mut s = Solo::empty(data);
         s.direct = true;
         // Links in the folder checked first, then its lock, as from the list.
         let first = if world_refused(&dir) {
-            vec![Msg::Push(symlink_refused(&gui.lang))]
+            vec![Msg::Push(symlink_refused(lang))]
         } else {
             match take_world(&dir) {
                 Ok(lock) => {
@@ -611,7 +611,7 @@ impl Solo {
                 Err(failure) => failure,
             }
         };
-        let out = s.apply(&gui.lang, first);
+        let out = s.apply(lang, first);
         (s, out)
     }
 

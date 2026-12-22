@@ -1118,7 +1118,7 @@ impl Front {
     /// (copy of the experimental settings, world pack, disk space), a cancel goes back to
     /// the title screen like the game.
     pub fn open_solo_world(&mut self, gui: &Gui, data: std::sync::Arc<rc_data::VersionData>, dir: std::path::PathBuf) -> Vec<Action> {
-        let (s, outs) = crate::world_list::Solo::opening(gui, data, dir);
+        let (s, outs) = crate::world_list::Solo::opening(&gui.lang, data, dir);
         self.stack.push(Screen::Solo(Box::new(s)));
         self.solo_outs(outs)
     }

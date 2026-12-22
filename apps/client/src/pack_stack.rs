@@ -330,8 +330,10 @@ impl PackStack {
     /// Rereads the folder (screen open, folder modified, resources reloaded): choices kept if they
     /// still exist.
     pub fn rescan(&mut self) {
-        self.known = scan();
-        let known = std::mem::take(&mut self.known);
+        self.set_known(scan());
+    }
+
+    fn set_known(&mut self, known: Vec<PackEntry>) {
         self.selected.retain(|id| known.iter().any(|p| p.id == *id));
         self.known = known;
     }
@@ -364,6 +366,21 @@ mod tests {
         };
         let p: Vec<String> = s.paths().iter().map(|p| p.display().to_string()).collect();
         assert_eq!(p, ["s2", "s1", "file/b", "file/a"]);
+    }
+
+    /// Folder read again when the resources reload (F3+T): a pack gone from it leaves the chosen ones and
+    /// the paths to load, a new one is only known.
+    #[test]
+    fn a_pack_gone_from_the_folder_is_no_longer_loaded() {
+        let mut s = PackStack {
+            known: vec![entry("file/a"), entry("file/b"), entry(VANILLA)],
+            selected: vec![VANILLA.into(), "file/a".into(), "file/b".into()],
+            ..Default::default()
+        };
+        s.set_known(vec![entry("file/b"), entry("file/c"), entry(VANILLA)]);
+        assert_eq!(s.selected, [VANILLA, "file/b"]);
+        assert_eq!(s.paths(), [PathBuf::from("file/b")]);
+        assert!(s.get("file/c").is_some());
     }
 
     #[test]
