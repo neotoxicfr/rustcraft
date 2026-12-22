@@ -912,17 +912,28 @@ struct DebugViewpoint {
     speed: [f64; 3],
     yaw: f32,
     pitch: f32,
+    /// Eyes and view (yaw, pitch) at the start of the tick: the targeted block and fluid are read
+    /// from there, one tick behind the crosshair.
     eye: [f64; 3],
+    look: (f32, f32),
 }
 
 impl DebugViewpoint {
-    fn new(feet: [f64; 3], prev_feet: [f64; 3], (yaw, pitch): (f32, f32), eye_height: f64) -> DebugViewpoint {
+    /// Feet now and at the previous tick, rotation, view at the previous tick, eye height.
+    fn new(
+        feet: [f64; 3],
+        prev_feet: [f64; 3],
+        (yaw, pitch): (f32, f32),
+        look: (f32, f32),
+        eye_height: f64,
+    ) -> DebugViewpoint {
         DebugViewpoint {
             feet,
             speed: std::array::from_fn(|a| feet[a] - prev_feet[a]),
             yaw,
             pitch,
-            eye: [feet[0], feet[1] + eye_height, feet[2]],
+            eye: [prev_feet[0], prev_feet[1] + eye_height, prev_feet[2]],
+            look,
         }
     }
 
@@ -1165,7 +1176,7 @@ impl crate::App {
                 "looking_at_entity" | "looking_at_entity_tags" => {
                     let g = c.group("looking_at_entity");
                     let crate::pick::Hit::Entity { id, .. } = hit else { continue };
-                    let Some(ent) = self.entities.map.get(&id) else { continue };
+                    let Some((ent, _)) = self.entities.aimed(id) else { continue };
                     if e.id == "looking_at_entity" {
                         g.push("§nTargeted Entity".into());
                         g.push(format!("minecraft:{}", ent.kind));
@@ -1271,9 +1282,18 @@ impl crate::App {
     /// What the F3 entries are measured on: the entity the camera follows (`set_camera`), taken
     /// as the camera rendering takes it, otherwise the player.
     fn debug_viewpoint(&self) -> DebugViewpoint {
-        let player = DebugViewpoint::new(self.player.pos, self.prev_pos, (self.yaw, self.pitch), self.player.eye_height());
-        let followed = self.camera_entity().zip(self.camera_eye_height());
-        followed.map_or(player, |(e, eye_height)| DebugViewpoint::new(e.pos, e.pos_o, (e.yaw, e.pitch), eye_height))
+        match self.camera_entity().zip(self.camera_eye_height()) {
+            Some((e, eye_height)) => {
+                let (feet, prev_feet) = (self.followed_feet(e, 1.0), self.followed_feet(e, 0.0));
+                DebugViewpoint::new(feet, prev_feet, (e.yaw, e.pitch), e.view_rotation(0.0), eye_height)
+            }
+            None => {
+                let rotation = (self.yaw, self.pitch);
+                // The mouse turns the view at once; only a boat turns it over the tick.
+                let look = (self.yaw - self.riding.turn, self.pitch);
+                DebugViewpoint::new(self.player.pos, self.prev_pos, rotation, look, self.player.eye_height())
+            }
+        }
     }
 
     /// Block (or fluid) targeted at 20 blocks from the viewpoint's eyes (§ 3.10).
@@ -1281,11 +1301,11 @@ impl crate::App {
         let view =
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let eye = viewpoint.eye;
-        let dir = crate::camera::forward(viewpoint.yaw, viewpoint.pitch);
-        let to = [eye[0] + f64::from(dir.x) * 20.0, eye[1] + f64::from(dir.y) * 20.0, eye[2] + f64::from(dir.z) * 20.0];
+        let dir = rc_physics::view_vector(viewpoint.look.1, viewpoint.look.0);
+        let to = [eye[0] + dir[0] * 20.0, eye[1] + dir[1] * 20.0, eye[2] + dir[2] * 20.0];
         let data = &self.data;
-        // Outline shape seen by the player (held item, block offset), like the aiming.
-        let (full, held) = (self.act.full_shape, self.held_name());
+        // Outline shape seen by the camera entity (held item, block offset), like the aiming.
+        let (full, held) = (self.act.full_shape, self.aiming_item());
         let shape = |x: i32, y: i32, z: i32| -> crate::pick::Shape<'_> {
             crate::aim_shape(data, full, held, view.state(x, y, z), [x, y, z])
                 .map_or_else(|| crate::pick::plain(&[]), |(i, shift)| (data.shape(i), shift))
@@ -1345,9 +1365,10 @@ mod tests {
     /// west), speed over the tick and eyes for the targeting.
     #[test]
     fn viewpoint_lines_describe_the_given_entity() {
-        let vp = DebugViewpoint::new([-20.25, 70.5, 33.75], [-20.25, 70.0, 33.75], (90.0, -12.5), 1.5);
+        let vp = DebugViewpoint::new([-20.25, 70.5, 33.75], [-20.25, 70.0, 33.75], (90.0, -12.5), (80.0, -10.0), 1.5);
         assert_eq!(vp.block(), [-21, 70, 33]);
-        assert_eq!(vp.eye, [-20.25, 72.0, 33.75]);
+        // Targeting: from the previous tick, eyes and view alike.
+        assert_eq!((vp.eye, vp.look), ([-20.25, 71.5, 33.75], (80.0, -10.0)));
         let lines = position_lines(&vp, "minecraft:overworld", 2);
         assert_eq!(lines[0], "XYZ: -20.250 / 70.50000 / 33.750");
         assert_eq!(lines[1], "Block: -21 70 33");

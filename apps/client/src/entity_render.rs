@@ -290,6 +290,12 @@ impl PoseAnim {
     }
 }
 
+/// Hand of the item a living entity is using and ticks since it started, `None` without use.
+pub(crate) fn item_in_use(e: &Entity) -> Option<(usize, i32)> {
+    let flags = e.meta_byte(8);
+    (flags & 1 != 0).then_some((usize::from(flags & 2 != 0), e.pose_anim.use_ticks))
+}
+
 /// World context read at render for the poses: bed (step x, step z, yaw in degrees of the
 /// bed direction) and water contact.
 #[derive(Clone, Copy, Debug, Default)]

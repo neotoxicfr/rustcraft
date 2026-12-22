@@ -34,6 +34,12 @@ pub(crate) fn draws_local_player(detached: bool, sleeping: bool, free_cam: bool,
     (detached || sleeping) && !free_cam && !other_camera
 }
 
+/// Entity the camera is on hidden: in first person, unless it lies down (the camera is then over
+/// its bed, like the local player's).
+pub(crate) fn hides_followed(detached: bool, sleeping: bool) -> bool {
+    !detached && !sleeping
+}
+
 /// Column grid of a joined world (connection, respawn, dimension change):
 /// server view radius, at least 2.
 pub(crate) fn level_grid(server_view: i32) -> ChunkGrid {

@@ -151,16 +151,21 @@ Fields: `from: varint` (0 feet, 1 eyes), `x, y, z: f64`, `to_entity: bool`, then
 
 Field: `entity: varint`.
 
-- Entity unknown on the client side → ignored. Otherwise the camera follows this entity (position at the eyes,
-  the entity's rotation, interpolated). `entity` = local player → back to normal.
+- Entity unknown on the client side → ignored. Otherwise the camera follows this entity: position at the
+  eyes (at its scale) and its view, interpolated: yaw of the head of a living entity, attachment
+  direction of a frame or painting (seen from the middle of its box), own rotation otherwise.
+  `entity` = local player → back to normal.
 - The server sends it when a spectator enters an entity (click) and to leave it; it also
   teleports the player onto the entity every tick and takes them out when the client signals
   "sneaking" in `player_input` (or on the entity's death).
 - Rendering: image effect in first-person view: creeper → `creeper`, spider → `spider`,
   enderman → `invert` (`post_effect` shaders); other entity or third person → none; re-evaluated on every
-  F5 change. The followed entity is not drawn in first person; the local player is only drawn
-  if they are the camera. Aiming ray cast (aimed block/entity) from the camera. F3
-  (position, biome, light…) reads the camera entity.
+  F5 change. The followed entity is not drawn in first person unless it sleeps (the camera is then
+  over its bed, `hand-camera.md` § 3); the local player is only drawn if they are the camera.
+  Aiming ray cast from the camera entity's eyes (`targeting.md` § 1), which is never its own
+  target; block outline only through the eyes of a player, then on every block. Field of view,
+  bobbing, wounds and death are those of the camera entity (`hand-camera.md` § 4 and 5): no
+  effect of the local player remains. F3 (position, biome, light…) reads the camera entity.
 - Controls when the camera is not the player: movement keys are **not**
   applied to the player (no movement), the player's position sending is **suppressed**;
   `player_input` is still sent on every change (this is how "sneaking" makes them exit);

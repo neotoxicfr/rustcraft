@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use rc_physics::Aabb;
 
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entity, Kind, dragon_parts};
 use crate::nametag::Glyph;
 use crate::render::FrameVisibility;
 use crate::render::upload::Uploader;
@@ -1131,7 +1131,7 @@ fn hitbox(
         lines.cuboid(Layer::Depth, a, b, 0xFFFF_0000, 2.5);
     }
     if e.kind == "ender_dragon" {
-        for (p, w, h) in dragon_parts(e, s.pt) {
+        for (p, w, h) in dragon_parts::interpolated(e, s.pt) {
             let r = f64::from(w) / 2.0;
             let (a, b) =
                 rel.b(&Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + f64::from(h), p[2] + r] });
@@ -1143,72 +1143,6 @@ fn hitbox(
     let eye = [current[0], current[1] + f64::from(size.eye), current[2]];
     let end = [eye[0] + v[0] * 2.0, eye[1] + v[1] * 2.0, eye[2] + v[2] * 2.0];
     arrow(lines, rel.p(eye), rel.p(end), 0xFF00_00FF, 2.5);
-}
-
-/// Ring of the dragon's flight history (`entity_render::dragon`).
-const RING: usize = 64;
-
-/// Dragon parts (head, neck, body, three tails, two wings): position interpolated between
-/// the previous and the current tick, width, height. Placed as the game's client places them on
-/// each tick from the flight history; never placed (no AI from the spawn): at
-/// the world origin.
-fn dragon_parts(e: &Entity, pt: f32) -> [([f64; 3], f32, f32); 8] {
-    const SIZES: [(f32, f32); 8] =
-        [(1.0, 1.0), (3.0, 3.0), (5.0, 3.0), (2.0, 2.0), (2.0, 2.0), (2.0, 2.0), (4.0, 2.0), (4.0, 2.0)];
-    if e.history.len() < RING {
-        return SIZES.map(|(w, h)| ([0.0; 3], w, h));
-    }
-    let head = e.extra[0] as usize;
-    let sitting = matches!(e.meta_int(16), Some(5 | 6 | 7 | 10));
-    let now = place_parts(e, head, 0, e.pos, sitting);
-    let old = place_parts(e, head, 1, e.pos_o, sitting);
-    let t = f64::from(pt);
-    std::array::from_fn(|i| (std::array::from_fn(|a| old[i][a] + (now[i][a] - old[i][a]) * t), SIZES[i].0, SIZES[i].1))
-}
-
-/// Positions of the parts at the tick `shift` ticks before the last (dragon feet `pos`).
-fn place_parts(e: &Entity, head: usize, shift: usize, pos: [f64; 3], sitting: bool) -> [[f64; 3]; 8] {
-    use rc_physics::{cos_t, sin_t};
-    const DEG: f32 = std::f32::consts::PI / 180.0;
-    let get = |k: usize| e.history[(head + RING - ((k + shift) & (RING - 1))) & (RING - 1)];
-    let yaw = get(0)[1] as f32;
-    let tilt = ((get(5)[0] - get(10)[0]) as f32) * 10.0 * DEG;
-    let (cc_tilt, ss_tilt) = (cos_t(tilt), sin_t(tilt));
-    let rot1 = yaw * DEG;
-    let (ss1, cc1) = (sin_t(rot1), cos_t(rot1));
-    let at = |x: f32, y: f64, z: f32| [pos[0] + f64::from(x), pos[1] + y, pos[2] + f64::from(z)];
-    let y_off = if sitting { -1.0 } else { (get(5)[0] - get(0)[0]) as f32 };
-    let mut out = [[0.0; 3]; 8];
-    out[2] = at(ss1 * 0.5, 0.0, -cc1 * 0.5);
-    out[6] = at(cc1 * 4.5, 2.0, ss1 * 4.5);
-    out[7] = at(cc1 * -4.5, 2.0, ss1 * -4.5);
-    out[0] = at(ss1 * 6.5 * cc_tilt, f64::from(y_off + ss_tilt * 6.5), -cc1 * 6.5 * cc_tilt);
-    out[1] = at(ss1 * 5.5 * cc_tilt, f64::from(y_off + ss_tilt * 5.5), -cc1 * 5.5 * cc_tilt);
-    let p1 = get(5);
-    for i in 0..3 {
-        let p0 = get(12 + i * 2);
-        let rot = rot1 + wrap_degrees(p0[1] - p1[1]) * DEG;
-        let (ss, cc) = (sin_t(rot), cos_t(rot));
-        let dd = (i + 1) as f32 * 2.0;
-        out[3 + i] = at(
-            -(ss1 * 1.5 + ss * dd) * cc_tilt,
-            p0[0] - p1[0] - f64::from((dd + 1.5) * ss_tilt) + 1.5,
-            (cc1 * 1.5 + cc * dd) * cc_tilt,
-        );
-    }
-    out
-}
-
-/// Angle brought into [−180, 180[ (degrees).
-fn wrap_degrees(a: f64) -> f32 {
-    let mut v = a % 360.0;
-    if v >= 180.0 {
-        v -= 360.0;
-    }
-    if v < -180.0 {
-        v += 360.0;
-    }
-    v as f32
 }
 
 /// Borders of the camera entity's chunk (§ 8.2).
@@ -1936,7 +1870,7 @@ pub(crate) mod tests {
     #[test]
     fn dragon_parts_at_origin_before_any_tick() {
         let e = test_entity("ender_dragon");
-        let parts = dragon_parts(&e, 0.5);
+        let parts = dragon_parts::interpolated(&e, 0.5);
         assert!(parts.iter().all(|p| p.0 == [0.0; 3]));
         assert_eq!(parts[2].1, 5.0);
     }
@@ -1947,9 +1881,9 @@ pub(crate) mod tests {
         e.pos = [10.0, 70.0, -4.0];
         e.pos_o = e.pos;
         // Horizontal flight, yaw 0: constant history.
-        e.history = vec![[70.0, 0.0, 0.0]; RING];
+        e.history = vec![[70.0, 0.0, 0.0]; 64];
         e.extra[0] = 0.0;
-        let parts = dragon_parts(&e, 1.0);
+        let parts = dragon_parts::interpolated(&e, 1.0);
         // Body: (sin 0 × 0.5; 0; −cos 0 × 0.5); head 6.5 in front (−z), same height.
         assert!((parts[2].0[2] - (-4.5)).abs() < 1e-6, "{:?}", parts[2].0);
         assert!((parts[0].0[2] - (-10.5)).abs() < 1e-6 && (parts[0].0[1] - 70.0).abs() < 1e-6);

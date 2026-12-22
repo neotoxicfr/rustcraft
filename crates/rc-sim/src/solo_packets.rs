@@ -900,13 +900,14 @@ impl Server {
     }
 
     fn pick_from_entity(&mut self, id: i32) {
-        let Some(e) = self.e_of_net(id) else { return };
+        // A dragon part gives what the dragon gives, reached by its own box.
+        let part = || self.dragon_part_box(id).map(|(dragon, bb)| (E::Mob(dragon), bb));
+        let Some((e, bb)) = self.e_of_net(id).map(|e| (e, self.e_bbox(e))).or_else(part) else { return };
         if e == E::Player {
             return;
         }
         // Entity range + 3 from the eyes to the box.
         let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
-        let bb = self.e_bbox(e);
         let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
         let d2: f64 = (0..3)
             .map(|a| {

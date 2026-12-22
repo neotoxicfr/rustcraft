@@ -792,8 +792,8 @@ impl crate::App {
         match verb {
             "use" => match self.pick() {
                 crate::pick::Hit::Entity { id, at } => {
-                    let Some(e) = self.entities.map.get(&id) else { return };
-                    let rel = [at[0] - e.pos[0], at[1] - e.pos[1], at[2] - e.pos[2]];
+                    let Some((e, feet)) = self.entities.aimed(id) else { return };
+                    let rel = [at[0] - feet[0], at[1] - feet[1], at[2] - feet[2]];
                     let kind = e.kind.clone();
                     let _ = self.session.link.send_interact(id, 0, rel, false);
                     if kind == "command_block_minecart" {

@@ -3,7 +3,7 @@
 use crate::grid_world::aim_shape;
 use rc_proto_v777::item::ItemStack;
 
-use crate::{App, camera, environ, hand, item_use, pick, pick_targets};
+use crate::{App, bed, camera, environ, hand, item_use, pick, pick_targets};
 
 /// `slot = source`, cloning the stack (its components are boxed and listed) only when it differs
 /// from the one the slot holds: an unchanged inventory costs no allocation per tick.
@@ -31,6 +31,7 @@ impl App {
             speed: p.vel[0].hypot(p.vel[2]),
             yaw: self.yaw,
             pitch: self.pitch,
+            followed_fov: self.followed_fov_modifier(),
         });
         self.entities.tick_me(p.pos, self.yaw, self.pitch, p.on_ground, dead);
         // Equipment of the local player: hands and armor taken from the inventory.
@@ -63,6 +64,21 @@ impl App {
         if self.free_cam || !self.positioned {
             return camera::Shot { pos: self.eye, yaw: self.yaw, pitch: self.pitch };
         }
+        // Camera on another entity (`set_camera`): its feet, its view (that of its head) and its
+        // pull-back; lying down, the camera is over its bed in first person.
+        if let Some(e) = self.camera_entity() {
+            let (feet, (yaw, pitch)) = (self.followed_feet(e, pt), e.view_rotation(pt));
+            let distance = self.followed_pull_back(e);
+            let bed_yaw = e.sleeping_pos().filter(|_| !self.camera.view.detached()).map(|bed| self.bed_view_yaw(bed));
+            let shot = self.shot_from(pt, feet, (yaw, pitch), distance);
+            return match bed_yaw {
+                Some(yaw) => {
+                    let [x, y, z] = shot.pos;
+                    camera::Shot { pos: [x, y + bed::BED_VIEW_RAISE, z], yaw, pitch: 0.0 }
+                }
+                None => shot,
+            };
+        }
         if let Some(s) = self.bed_shot() {
             return s;
         }
@@ -75,22 +91,30 @@ impl App {
             let own = scale * self.player.attribute("minecraft:camera_distance").unwrap_or(4.0).clamp(0.0, 32.0);
             own.max(self.vehicle_camera_distance())
         };
-        // Camera on another entity (`set_camera`): its feet and rotation. Boat rotation
-        // added to the view: smoothed over the tick (`riding.rs`).
+        // Boat rotation added to the view: smoothed over the tick (`riding.rs`).
         let yaw = self.yaw - self.riding.turn * (1.0 - pt);
-        let (feet, yaw, pitch) = self.camera_pose(pt).unwrap_or((feet, yaw, self.pitch));
+        self.shot_from(pt, feet, (yaw, self.pitch), distance)
+    }
+
+    /// Camera over `feet`, pulled back by `distance` in third person.
+    fn shot_from(&mut self, pt: f32, feet: [f64; 3], (yaw, pitch): (f32, f32), distance: f64) -> camera::Shot {
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         self.camera.place(&self.data, pt, feet, yaw, pitch, distance, &|x, y, z| view.state(x, y, z))
     }
 
-    /// Crosshair aiming (`targeting.md` § 1) from the camera's eyes.
+    /// Crosshair aiming of the frame.
     pub(crate) fn pick(&self) -> pick::Hit {
+        self.pick_at(self.partial())
+    }
+
+    /// Crosshair aiming (`targeting.md` § 1) at the fraction `pt` of the tick, from the eyes of the
+    /// entity the camera is on; the actions of a tick aim at fraction 1.
+    pub(crate) fn pick_at(&self, pt: f64) -> pick::Hit {
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
-        let (yr, pr) = (self.yaw.to_radians(), self.pitch.to_radians());
-        let dir = [f64::from(-yr.sin() * pr.cos()), f64::from(-pr.sin()), f64::from(yr.cos() * pr.cos())];
+        let gaze = self.gaze(pt);
         let block_range = self.player.attribute("minecraft:block_interaction_range").unwrap_or(4.5);
         let entity_range = self.player.attribute("minecraft:entity_interaction_range").unwrap_or(3.0);
-        let (data, full, held) = (&self.data, self.act.full_shape, self.held_name());
+        let (data, full, held) = (&self.data, self.act.full_shape, self.aiming_item());
         let shape = |x: i32, y: i32, z: i32| -> pick::Shape<'_> {
             aim_shape(data, full, held, view.state(x, y, z), [x, y, z])
                 .map_or_else(|| pick::plain(&[]), |(i, shift)| (data.shape(i), shift))
@@ -98,40 +122,50 @@ impl App {
         // Interaction shape (cauldrons, composter, hopper, scaffolding): aimed face.
         let interaction = |x: i32, y: i32, z: i32| rc_physics::ray::interaction_shape(data, view.state(x, y, z));
         // Active item (in use, otherwise main hand; nothing in spectator) within
-        // attack reach: its aiming goes first, player movement included along the gaze.
+        // attack reach: its aiming goes first, along the head from the eyes at the end of the tick,
+        // movement included.
         let attack = (self.env.game_mode != 3).then(|| self.attack_reach()).flatten();
-        let along: f64 = (0..3).map(|i| self.player.vel[i] * dir[i]).sum();
-        let camera_box = self.camera_box();
+        let along: f64 = (0..3).map(|i| gaze.velocity[i] * gaze.head_dir[i]).sum();
         // Widest search box of the frame: normal targeting over its whole reach, attack-range
         // targeting over its whole segment; each one keeps the entities of its own box, shortened
         // to the block hit.
-        let mut widest = pick::gaze_search_box(&camera_box, dir, block_range.max(entity_range));
+        let mut widest = pick::gaze_search_box(&gaze.body, gaze.dir, block_range.max(entity_range));
         if let Some(a) = attack {
-            let at = |k: f64| -> [f64; 3] { std::array::from_fn(|i| self.eye[i] + dir[i] * k) };
+            let at = |k: f64| -> [f64; 3] { std::array::from_fn(|i| gaze.tick_eye[i] + gaze.head_dir[i] * k) };
             let attack_box = pick::attack_search_box(at(a.min), at(a.max + along.max(0.0)), a.margin);
             widest = pick::hull(&widest, &attack_box);
         }
-        let area = pick_targets::TargetArea::of(&widest, self.camera_root());
+        let mut area = pick_targets::TargetArea::of(&widest, gaze.root);
+        area.followed = gaze.followed;
         let candidates = || self.pick_candidates(area);
         if let Some(a) = attack {
             let border = self.weather.border.bounds();
-            let hit =
-                pick::pick_attack(self.eye, dir, a, along, block_range, border, &shape, &interaction, candidates());
+            let hit = pick::pick_attack(
+                gaze.tick_eye,
+                gaze.eye,
+                gaze.head_dir,
+                a,
+                along,
+                block_range,
+                border,
+                &shape,
+                &interaction,
+                candidates(),
+            );
             if hit != pick::Hit::Miss {
                 return hit;
             }
         }
-        pick::pick(self.eye, dir, &camera_box, block_range, entity_range, &shape, &interaction, candidates())
+        pick::pick(gaze.eye, gaze.dir, &gaze.body, block_range, entity_range, &shape, &interaction, candidates())
     }
 
-    /// Current box of the camera entity (the local player): the game's entity searches start
-    /// from it.
+    /// Current box of the local player: the entity searches made from their eyes start from it.
     pub(crate) fn camera_box(&self) -> rc_data::Aabb {
         let b = self.player.bounding_box();
         rc_data::Aabb { min: b.min, max: b.max }
     }
 
-    /// Root vehicle of the camera entity: the local player's, or the player when riding nothing.
+    /// Root vehicle of the local player, or the player when riding nothing.
     pub(crate) fn camera_root(&self) -> i32 {
         self.player_vehicle().map_or(self.player_id, |v| self.root_vehicle(v))
     }
@@ -151,14 +185,19 @@ impl App {
     }
 
     /// Attack reach of the active item (`attack_range`): the one in use, otherwise the main
-    /// hand; ranges of creative mode or of the other modes.
+    /// hand; ranges of creative mode or of the other modes, as the entity the camera is on has it
+    /// (one that is not a player: the other modes', times the item's factor for mobs).
     fn attack_reach(&self) -> Option<pick::AttackReach> {
         let stack = match self.act.using.as_ref() {
             Some(u) if u.hand == 1 => self.inventory.offhand(),
             _ => self.inventory.hotbar(self.hud.selected),
         }?;
         let r = item_use::ItemView::new(stack, &self.data, &self.act.ids).attack_range()?;
-        let (min, max) = if self.env.game_mode == 1 { (r[2], r[3]) } else { (r[0], r[1]) };
+        let (min, max) = match self.creative_looker() {
+            Some(true) => (r[2], r[3]),
+            Some(false) => (r[0], r[1]),
+            None => (r[0] * r[5], r[1] * r[5]),
+        };
         Some(pick::AttackReach { min: f64::from(min), max: f64::from(max), margin: f64::from(r[4]) })
     }
 
@@ -179,13 +218,15 @@ impl App {
         let pick::Hit::Block { pos, .. } = hit else { return None };
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         let state = view.state(pos[0], pos[1], pos[2]);
-        let (shape, shift) = aim_shape(&self.data, self.act.full_shape, self.held_name(), state, pos)?;
+        let (shape, shift) = aim_shape(&self.data, self.act.full_shape, self.aiming_item(), state, pos)?;
         let boxes = self.data.shape(shape);
         // Spectator: same test as the crosshair; adventure:
-        // predicates `can_break` / `can_place_on` of the main hand's item.
-        let allowed = match self.env.game_mode {
-            0 | 1 => true,
-            3 => self.hud.spectator_aim,
+        // predicates `can_break` / `can_place_on` of the main hand's item. Through the eyes of
+        // another entity: always through a player's, never through the others'.
+        let allowed = match (self.looked_through(), self.env.game_mode) {
+            (Some(e), _) => e.kind == "player",
+            (None, 0 | 1) => true,
+            (None, 3) => self.hud.spectator_aim,
             _ => self.inventory.hotbar(self.hud.selected).is_some_and(|s| {
                 let v = item_use::ItemView::new(s, &self.data, &self.act.ids);
                 v.can_break(&self.data, &self.act.tags, state) || v.can_place_on(&self.data, &self.act.tags, state)

@@ -94,6 +94,10 @@ impl App {
             self.paused_tick();
             return;
         }
+        // What this tick's clicks and mining aim at: taken before anything moves, where the last
+        // tick left the player and the entities.
+        let miss = crate::gaze::Aim { hit: crate::pick::Hit::Miss, feet: None };
+        let aimed = if self.positioned { self.aim() } else { miss };
         // Frozen world (`/tick freeze`): entities, textures, particles, weather and clocks stopped.
         let runs = self.exact.rate.begin_tick();
         self.chat.tick();
@@ -252,7 +256,7 @@ impl App {
         }
         self.bundle_sound();
         self.social_toast_tick();
-        self.tutorial_tick();
+        self.tutorial_tick(aimed.hit);
         // Animation of the blocks around the player (`block_anim.rs`), before the particles tick.
         profiler::pop_push("animateTick");
         if runs && self.positioned {
@@ -373,7 +377,7 @@ impl App {
             }
         }
         // Clicks, mining, use and action keys (`interactions.md`), before the physics.
-        self.act_tick();
+        self.act_tick(aimed);
         let k = |i: usize| self.grabbed && self.binds.down(i);
         let input = Input {
             forward: k(keys::FORWARD),

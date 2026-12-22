@@ -5,6 +5,7 @@ use rc_mesh::blocks::{self, Tables};
 use rc_world::Column;
 use std::sync::Arc;
 
+use crate::gaze::previous_position;
 use crate::grid_world::level_grid;
 use crate::{
     App, environ, hud_more, interact, item_regs, light_engine, maps, menu, menu_special, particles, player_env,
@@ -342,7 +343,8 @@ impl App {
                     };
                     let (pos, vel, yaw, pitch) =
                         resolve_teleport(&p, self.player.pos, self.player.vel, self.yaw, self.pitch);
-                    (self.player.pos, self.player.vel, self.prev_pos) = (pos, vel, pos);
+                    self.prev_pos = previous_position(&p, self.prev_pos);
+                    (self.player.pos, self.player.vel) = (pos, vel);
                     (self.yaw, self.pitch) = (yaw, pitch);
                 }
                 // Locally piloted vehicle: only `move_vehicle` moves it (`riding.rs`).
@@ -530,7 +532,7 @@ impl App {
                 if !passenger {
                     self.player.pos = pos;
                     self.player.vel = vel;
-                    self.prev_pos = pos;
+                    self.prev_pos = previous_position(&p, self.prev_pos);
                 }
                 let _ = self.session.link.send_accept_teleport(p.id, pos, yaw, pitch);
                 self.act.teleported();

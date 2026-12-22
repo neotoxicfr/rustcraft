@@ -251,7 +251,7 @@ impl Scene {
         let reach = pick::AttackReach { min: 2.0, max: 4.5, margin: 0.125 };
         let open = [-3.0e7, 3.0e7, -3.0e7, 3.0e7];
         let attack =
-            pick::pick_attack(self.eye, self.dir, reach, 0.0, 4.5, open, &shape, &pick::no_interaction, rebuild(list));
+            pick::pick_attack(self.eye, self.eye, self.dir, reach, 0.0, 4.5, open, &shape, &pick::no_interaction, rebuild(list));
         [normal, attack]
     }
 }
@@ -264,22 +264,23 @@ fn camera_box(eye: [f64; 3]) -> Aabb {
     Aabb { min: [eye[0] - 0.3, eye[1] - 1.62, eye[2] - 0.3], max: [eye[0] + 0.3, eye[1] + 0.18, eye[2] + 0.3] }
 }
 
-/// A candidate as bits: id, box, radius, same vehicle as the camera, section.
-type Snapshot = (i32, [u64; 6], u64, bool, [i32; 3]);
+/// A candidate as bits: id, box, radius, same vehicle as the camera, aimed at from inside, section.
+type Snapshot = (i32, [u64; 6], u64, [bool; 2], Option<[i32; 3]>);
 
 fn snapshot(c: &Candidate) -> Snapshot {
     let b = [c.bb.min[0], c.bb.min[1], c.bb.min[2], c.bb.max[0], c.bb.max[1], c.bb.max[2]];
-    (c.id, b.map(f64::to_bits), c.radius.to_bits(), c.same_vehicle, c.section)
+    (c.id, b.map(f64::to_bits), c.radius.to_bits(), [c.same_vehicle, c.from_inside], c.section)
 }
 
 fn rebuild(list: &[Snapshot]) -> impl Iterator<Item = Candidate> + '_ {
-    list.iter().map(|&(id, b, r, same_vehicle, section)| {
+    list.iter().map(|&(id, b, r, [same_vehicle, from_inside], section)| {
         let b = b.map(f64::from_bits);
         Candidate {
             id,
             bb: Aabb { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] },
             radius: f64::from_bits(r),
             same_vehicle,
+            from_inside,
             section,
         }
     })

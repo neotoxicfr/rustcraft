@@ -29,7 +29,8 @@ pub(crate) fn kind_id_filters_on() -> bool {
 /// Whether the crosshair may aim at an entity of this type (`targeting.md` § 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PickRule {
-    /// Never aimed at (non-living types outside the game's list, arrows and tridents).
+    /// Never aimed at (non-living types outside the game's list, arrows and tridents, and the
+    /// ender dragon, whose parts are).
     #[default]
     Never,
     /// Always aimed at (living types, hanging entities, vehicles, a few objects).
@@ -127,6 +128,8 @@ fn pick_rule(name: &str, living: bool, vehicle_like: bool) -> PickRule {
         "armor_stand" => PickRule::UnlessMarker,
         // Outside the `redirectable_projectile` tag: never aimed at, in flight or stuck.
         "arrow" | "spectral_arrow" | "trident" => PickRule::Never,
+        // Aimed at by its parts only (`dragon_parts`).
+        "ender_dragon" => PickRule::Never,
         // Hanging entities and the few objects the game lets the crosshair hit.
         "painting" | "item_frame" | "glow_item_frame" | "leash_knot" | "end_crystal" | "interaction"
         | "falling_block" | "tnt" | "shulker_bullet" | "fireball" | "wind_charge" | "breeze_wind_charge" => {
