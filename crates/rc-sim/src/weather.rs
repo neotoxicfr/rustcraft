@@ -11,7 +11,7 @@ use rc_proto_v777::entity::Meta;
 
 use crate::blocks::{Dir, P, rel};
 use crate::mobs::brains::InteractSwing;
-use crate::nbtio::{int, set};
+use crate::nbtio::int;
 use crate::respawn::SleepRule;
 use crate::server::Server;
 
@@ -64,23 +64,22 @@ impl Weather {
         (self.raining, self.thundering, self.rain_time, self.thunder_time, self.clear_time)
     }
 
-    /// `weather.dat` to write if it changed.
+    /// `weather.dat` to write if it changed: these fields and the data version, whatever else the
+    /// file held, like the game, which never reads it again.
     pub fn to_nbt(&mut self, world: &Path) -> Option<(PathBuf, Nbt)> {
         if self.state() == self.loaded {
             return None;
         }
         self.loaded = self.state();
-        let p = path(world);
-        let mut root = crate::nbtio::read_dat(&p).unwrap_or(Nbt::Compound(Vec::new()));
-        let mut d = root.get("data").cloned().unwrap_or(Nbt::Compound(Vec::new()));
-        set(&mut d, "raining", Nbt::Byte(i8::from(self.raining)));
-        set(&mut d, "thundering", Nbt::Byte(i8::from(self.thundering)));
-        set(&mut d, "rain_time", Nbt::Int(self.rain_time));
-        set(&mut d, "thunder_time", Nbt::Int(self.thunder_time));
-        set(&mut d, "clear_weather_time", Nbt::Int(self.clear_time));
-        set(&mut root, "data", d);
-        set(&mut root, "DataVersion", Nbt::Int(crate::chunk::DATA_VERSION));
-        Some((p, root))
+        let data = Nbt::Compound(vec![
+            ("raining".into(), Nbt::Byte(i8::from(self.raining))),
+            ("thundering".into(), Nbt::Byte(i8::from(self.thundering))),
+            ("rain_time".into(), Nbt::Int(self.rain_time)),
+            ("thunder_time".into(), Nbt::Int(self.thunder_time)),
+            ("clear_weather_time".into(), Nbt::Int(self.clear_time)),
+        ]);
+        let version = Nbt::Int(crate::chunk::DATA_VERSION);
+        Some((path(world), Nbt::Compound(vec![("data".into(), data), ("DataVersion".into(), version)])))
     }
 }
 
