@@ -439,7 +439,7 @@ const CASES: usize = 1255;
 /// another folder to compare instead, of cases that stay out of the repository.
 #[test]
 fn files_convert_like_the_games() {
-    let other = std::env::var_os("RUSTCRAFT_DATAFIX_CASES").map(PathBuf::from);
+    let other = rc_data::env_os!("RUSTCRAFT_DATAFIX_CASES").map(PathBuf::from);
     let at_least = if other.is_some() { 1 } else { CASES };
     let folder = other.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("oracle"));
     let mut found = Vec::new();
