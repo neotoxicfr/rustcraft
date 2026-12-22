@@ -1142,14 +1142,12 @@ pub fn melee_hit(s: &mut Server, m: &mut Mob, target: Ent) {
     }
 }
 
-/// Birth by species.
-pub fn spawn_child(s: &mut Server, m: &mut Mob, partner: i32) {
+/// Birth by species. `b`: the brain of `m`, which does not hold it during its own AI step.
+pub fn spawn_child(s: &mut Server, m: &mut Mob, b: &mut Brain, partner: i32) {
     match m.kind {
         Kind::Frog => {
             finalize_breeding(s, m, partner, None);
-            if let Some(b) = m.bm.brain.as_mut() {
-                b.mem.pregnant.set(());
-            }
+            b.mem.pregnant.set(());
         }
         Kind::Sniffer => sniffer::spawn_egg(s, m, partner),
         _ => {
