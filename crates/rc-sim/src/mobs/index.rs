@@ -103,8 +103,8 @@ pub struct MobIndex {
     missed_addition: bool,
     /// A search found by scanning what the hint did not give.
     stale: AtomicBool,
-    /// Value seen twice (two living slots): searches of this kind by scan
-    /// until the next rebuild without a duplicate (first slot guaranteed).
+    /// Value seen twice (two living slots), or possibly so (an addition the index missed): searches
+    /// of this kind by scan until the next rebuild without a duplicate (first slot guaranteed).
     dup_id: bool,
     dup_uuid: bool,
 }
@@ -123,6 +123,12 @@ impl MobIndex {
             }
         } else {
             self.missed_addition = true;
+        }
+        if self.missed_addition {
+            // A mob the index never saw may carry this one's identifier or UUID: the entries cannot
+            // tell a duplicate any more, so the searches scan (first slot) until the rebuild.
+            self.dup_id = true;
+            self.dup_uuid = true;
         }
         if !on() {
             return;
@@ -469,5 +475,40 @@ pub(crate) mod stats {
     /// Refreshes after a removal or a sort on this thread so far: (tail re-index, whole rebuild).
     pub(crate) fn refreshes() -> (u64, u64) {
         REFRESHES.with(Cell::get)
+    }
+}
+
+#[cfg(test)]
+mod missed_addition_tests {
+    use super::super::Mobs;
+    use super::super::jrand::JRand;
+    use super::super::mob::Mob;
+    use super::super::species::Kind;
+    use super::scan_id;
+
+    fn cow(id: i32, uuid: u128) -> Box<Mob> {
+        Box::new(Mob::new(Kind::Cow, id, uuid, [0.5, 64.0, 0.5], 0.0, JRand::new(i64::from(id))))
+    }
+
+    /// A mob put straight into the list (the index not told), then one with the same identifier
+    /// and UUID added by `Mobs::push` before any refresh: both searches give the first, like the
+    /// scan, and no shortcut takes the values as unique. Fails on the code before (the second mob
+    /// was indexed as unique and served by both searches).
+    #[test]
+    fn duplicate_pushed_after_a_missed_addition_is_not_served() {
+        let mut mobs = Mobs::default();
+        for i in 0..4 {
+            mobs.push(cow(100 + i, 0x100 + i as u128));
+        }
+        mobs.list.push_unindexed(Some(cow(7, 0x77)));
+        mobs.push(cow(7, 0x77));
+        assert_eq!(scan_id(mobs.list.slots(), 7), Some(4));
+        assert!(!mobs.index.unique_ids() && !mobs.index.unique_uuids(), "values taken as unique");
+        assert_eq!(mobs.index_of(7), Some(4), "identifier: the mob the index never saw comes first");
+        assert_eq!(mobs.index_of_uuid(0x77), Some(4), "UUID: the mob the index never saw comes first");
+        // The end of tick rebuilds the index, which then knows the duplicate.
+        mobs.drop_empty_slots();
+        assert_eq!(mobs.index_of(7), Some(4));
+        assert_eq!(mobs.index_of_uuid(0x77), Some(4));
     }
 }
