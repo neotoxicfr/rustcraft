@@ -370,7 +370,8 @@ skin. Top at `y − 1`, shadow offset by 1, advance 8
 (+1 if bold, a single draw).
 Head profile, read and rewritten like the game: bare username (16 UTF-16 units at most, characters
 33 to 126), or compound `name`, `id` (4 integers; a string is refused), `properties` (list
-`{name, value, signature}` or table `{name: [values]}`, 16 at most, rendered as a list), `texture`,
+`{name, value, signature}`, 16 at most, or table `{name: [values]}`, 16 names at most without limit on
+their values, rendered as a list), `texture`,
 `cape`, `elytra` (identifiers), `model` (`wide`, `slim`). Known field invalid: component
 refused; unknown fields removed; name and identifier present: `id` written first.
 Plain text (creative and recipe book search, copy): the object's fallback text.
