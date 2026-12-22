@@ -130,6 +130,7 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -I tools/bench/test_scenes.py
+      - run: python -I tools/test_hot_map.py
       - run: python -I tools/bench/test_perf_pack.py
       - run: python -I tools/bench/test_fixtures.py
       - run: python -I tools/bench/test_build_matrix.py
