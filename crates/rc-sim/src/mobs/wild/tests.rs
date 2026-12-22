@@ -110,6 +110,20 @@ fn manhattan_traversal() {
     assert_eq!(l.len(), 27);
 }
 
+/// A hive at the other end of the integers (edited or damaged save) is far, not near: the squared
+/// distance wrapped to a negative number. The limit itself stays excluded.
+#[test]
+fn a_hive_at_the_end_of_the_integers_is_far() {
+    let m = mob(Kind::Bee);
+    assert_eq!(m.block_pos(), [0, 64, 0]);
+    for far in [[i32::MIN, 64, i32::MIN], [i32::MIN, i32::MIN, i32::MIN], [i32::MAX, 64, i32::MIN]] {
+        assert!(!bee::closer_than(&m, far, 48), "{far:?} seen as near");
+        assert!(bee::too_far(&m, far));
+    }
+    assert!(bee::closer_than(&m, [47, 64, 9], 48));
+    assert!(!bee::closer_than(&m, [48, 64, 0], 48), "48 blocks away: not closer than 48");
+}
+
 #[test]
 fn construction_and_metadata() {
     let mut b = mob(Kind::Bee);

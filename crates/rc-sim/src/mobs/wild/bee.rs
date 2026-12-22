@@ -37,11 +37,10 @@ pub fn is_angry(s: &Server, m: &Mob) -> bool {
     m.anger_end > 0 && m.anger_end - s.time > 0
 }
 
-/// The proximity test between positions (distance² between block positions).
+/// The proximity test between positions (distance² between block positions), in doubles: a hive or
+/// a flower read from a save may be anywhere, integers would wrap.
 pub fn closer_than(m: &Mob, p: [i32; 3], d: i32) -> bool {
-    let b = m.block_pos();
-    let (dx, dy, dz) = (i64::from(b[0] - p[0]), i64::from(b[1] - p[1]), i64::from(b[2] - p[2]));
-    dx * dx + dy * dy + dz * dz < i64::from(d) * i64::from(d)
+    dist2(m.block_pos().map(f64::from), p.map(f64::from)) < f64::from(d) * f64::from(d)
 }
 
 /// Block center within `d` of the position.
