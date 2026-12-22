@@ -39,12 +39,7 @@ impl WorldEntityLists<'_> {
     /// Whether this world holds entity `e`; never the player, who is the server's own. A
     /// lightning bolt still alive counts, though no selector lists one.
     pub(crate) fn holds(&self, e: E) -> bool {
-        record_in(self, e).is_some() || self.holds_a_live_bolt(e)
-    }
-
-    fn holds_a_live_bolt(&self, e: E) -> bool {
-        let E::Other(id) = e else { return false };
-        self.mobs.mounts.bolts.iter().any(|b| b.id == id && b.lives())
+        record_in(self, e).is_some()
     }
 
     /// Whether this world may hold any entity at all: a search of every world does not visit a
@@ -357,27 +352,26 @@ impl Server {
             return self.select_in_every_world(s, src, first_only);
         };
         let found = match &world {
-            Some(w) if s.world_limited => self.search_loaded_in(w, s, src, first_only),
-            Some(w) => self.in_world(w, |sv| sv.search_here(s, src, first_only)),
-            None => self.search_here(s, src, first_only),
+            Some(w) => self.in_world(w, |sv| sv.search_loaded_here(s, src, first_only)),
+            None => self.search_loaded_here(s, src, first_only),
         };
         FoundEntities::OneWorld(world, found)
     }
 
-    /// A world-limited selector searched in the open world `world` of the source: in a world nobody
-    /// stands in, only the entities of the chunks a ticket holds count, as in a search of every
-    /// world (the game's world has unloaded the others), chosen before the sort and the limit.
-    fn search_loaded_in(&mut self, world: &str, s: &Sel, src: &Src, first_only: bool) -> Vec<E> {
+    /// `@s` or a world-limited selector, searched in the world the server works in (the source's,
+    /// visited or not). In a world nobody stands in, a world-limited selector only counts the
+    /// entities of the chunks a ticket holds, as in a search of every world (the game's world has
+    /// unloaded the others), chosen before the sort and the limit. `@s` tests the source's entity
+    /// alone, wherever it is, even with an option that limits a search to one world.
+    fn search_loaded_here(&mut self, s: &Sel, src: &Src, first_only: bool) -> Vec<E> {
+        if s.current || self.someone_stands_in(&self.dim.name) {
+            return self.search_here(s, src, first_only);
+        }
         let base = super::select::selector_base(s, src);
         let stop_at_first = first_only && self.cmd.paths.execute_if_entity_first_match;
         let budget = super::select_candidates::match_budget(s, stop_at_first);
-        self.in_world(world, |sv| {
-            if sv.someone_stands_in(&sv.dim.name) {
-                return sv.search_here(s, src, first_only);
-            }
-            let matches = sv.matches_before_sort(s, src, base, budget);
-            sv.order_and_limit(s, matches)
-        })
+        let matches = self.matches_before_sort(s, src, base, budget);
+        self.order_and_limit(s, matches)
     }
 
     /// The entity carrying UUID `u`, among the entities the game would have loaded: the world the
@@ -476,8 +470,8 @@ mod tests {
 
     /// An open Nether holding two pigs, none in a chunk any ticket holds: one at chunk (0, 0), one
     /// ten chunks away (UUIDs [`NEAR_UUID`] and [`FAR_UUID`]).
-    fn nether_with_two_unheld_pigs(tag: &str) -> Probe {
-        let (mut p, _dir) = new_world(tag);
+    fn nether_with_two_unheld_pigs(tag: &str) -> (Probe, std::path::PathBuf) {
+        let (mut p, dir) = new_world(tag);
         run(&mut p, "execute in minecraft:the_nether run forceload query");
         p.s.in_world(NETHER, |s| s.load_now(&[(0, 0), (10, 0)]));
         let pig = |at: u32, uuid: &str| {
@@ -487,7 +481,7 @@ mod tests {
         };
         run(&mut p, &pig(2, "[I;1,2,3,4]"));
         run(&mut p, &pig(162, "[I;5,6,7,8]"));
-        p
+        (p, dir)
     }
 
     /// A world only a portal arrival's ticket holds is searched (by selector and by UUID), and only
@@ -495,7 +489,7 @@ mod tests {
     /// no ticket, and the pig that came through the portal could not be found.
     #[test]
     fn a_portal_ticket_alone_keeps_a_world_in_the_search() {
-        let mut p = nether_with_two_unheld_pigs("portal-ticket-search");
+        let (mut p, _dir) = nether_with_two_unheld_pigs("portal-ticket-search");
         assert_eq!(count(&mut p, "execute if entity @e[type=minecraft:pig]"), 0, "setup: no ticket yet");
         p.s.in_world(NETHER, |s| {
             s.portal_tickets.place((0, 0));
@@ -511,7 +505,7 @@ mod tests {
     /// chunk nothing holds (kept in memory by our parked world, unloaded in the game) was found.
     #[test]
     fn a_world_limited_selector_skips_the_chunks_nothing_holds() {
-        let mut p = nether_with_two_unheld_pigs("limited-held-chunks");
+        let (mut p, _dir) = nether_with_two_unheld_pigs("limited-held-chunks");
         let near_far =
             "execute in minecraft:the_nether positioned 162 70 0 if entity @e[type=minecraft:pig,distance=..5]";
         assert_eq!(count(&mut p, near_far), 0, "a chunk nothing holds");
@@ -522,6 +516,70 @@ mod tests {
         assert_eq!(count(&mut p, nearest), 1, "the held pig is taken");
         run(&mut p, "execute in minecraft:the_nether run forceload remove all");
         assert_eq!(count(&mut p, nearest), 0, "nothing held");
+    }
+
+    /// The same rule when the server already works in the world nobody stands in, as for the lines
+    /// of a function run there or a command block of a forced chunk. Before: the rule only applied
+    /// to a world visited for the search, so the answer depended on where the line was run from.
+    #[test]
+    fn the_chunks_nothing_holds_are_skipped_from_within_their_world() {
+        let (mut p, dir) = nether_with_two_unheld_pigs("limited-held-from-within");
+        let pack = dir.join("datapacks").join("t");
+        let functions = pack.join("data").join("t").join("function");
+        std::fs::create_dir_all(&functions).expect("pack folder");
+        std::fs::write(pack.join("pack.mcmeta"), r#"{"pack":{"min_format":121,"max_format":121,"description":"t"}}"#)
+            .expect("pack");
+        let within = |p: &mut Probe, text: &str| {
+            let mut src = p.s.server_source();
+            src.dim = NETHER.to_owned();
+            p.s.in_world(NETHER, |s| {
+                let (done, value) = s.perform(src, text);
+                if done { value } else { 0 }
+            })
+        };
+        let near_far = "execute positioned 162 70 0 if entity @e[type=minecraft:pig,distance=..5]";
+        assert_eq!(within(&mut p, near_far), 0, "a chunk nothing holds");
+        run(&mut p, "execute in minecraft:the_nether run forceload add 160 0");
+        assert_eq!(within(&mut p, near_far), 1, "once forced");
+        let nearest = "execute positioned 0 70 0 if entity @e[type=minecraft:pig,sort=nearest,limit=1,distance=..5]";
+        assert_eq!(within(&mut p, nearest), 0, "the pig beside is in a chunk nothing holds");
+        // The same lines through a function, which runs in the world the chain names.
+        for (name, line) in [("far", near_far), ("nearest", nearest)] {
+            std::fs::write(functions.join(format!("{name}.mcfunction")), format!("return run {line}\n")).expect("pack");
+        }
+        run(&mut p, "reload");
+        assert_eq!(count(&mut p, "execute in minecraft:the_nether run function t:far"), 1, "function, forced");
+        assert_eq!(count(&mut p, "execute in minecraft:the_nether run function t:nearest"), 0, "function, not held");
+    }
+
+    /// `@s` with a position option tests the source's entity alone, never another entity that
+    /// would pass, and whether or not a ticket holds its chunk. Before: in a world nobody stands
+    /// in, such an `@s` searched the whole world and gave another entity.
+    #[test]
+    fn at_s_with_a_position_tests_the_source_alone() {
+        let (mut p, _dir) = nether_with_two_unheld_pigs("at-s-position");
+        run(&mut p, "execute in minecraft:the_nether run forceload add 160 0");
+        run(
+            &mut p,
+            "execute in minecraft:the_nether run summon minecraft:pig 164 70 0 {NoAI:1b,NoGravity:1b,Tags:[\"beside\"]}",
+        );
+        // From beside the pig at x = 164: the one at x = 162 is not within 1 block, the other is.
+        let from = "execute in minecraft:the_nether positioned 164 70 0";
+        let far = format!("{from} as {FAR_UUID}");
+        for candidate_view in [true, false] {
+            p.s.cmd.paths.selector_candidate_view = candidate_view;
+            assert_eq!(count(&mut p, &format!("{far} if entity @s[distance=..1]")), 0, "another pig is within 1");
+            assert_eq!(count(&mut p, &format!("{far} if entity @s[distance=..5]")), 1, "itself within 5");
+            let kept = format!("{far} as @s[distance=..5] if entity @s[tag=!beside]");
+            assert_eq!(count(&mut p, &kept), 1, "`as` keeps the source");
+            let boxed = format!("{far} if entity @s[dx=0,dy=0,dz=0]");
+            assert_eq!(count(&mut p, &boxed), 0, "the box holds another pig");
+        }
+        p.s.cmd.paths.selector_candidate_view = true;
+        // Just summoned in a chunk nothing holds: the source's entity all the same.
+        let summoned =
+            "execute in minecraft:the_nether positioned 2 70 0 summon minecraft:pig if entity @s[distance=..2]";
+        assert_eq!(count(&mut p, summoned), 1, "a source no ticket holds");
     }
 
     /// `@s` of a LAN guest standing in another world than the host's, on a mount of that world:
@@ -560,15 +618,39 @@ mod tests {
     }
 
     /// A lightning bolt summoned by the chain is the source's entity: `@s` finds it while it
-    /// lives, in the world it was summoned in. Before: the lists searched held no bolt and the
-    /// chain stopped.
+    /// lives, in the world it was summoned in, with or without options and by both searches.
+    /// Before: the lists searched held no bolt and the chain stopped.
     #[test]
     fn a_summoned_bolt_is_found_by_at_s() {
         let (mut p, _dir) = new_world("bolt-at-s");
-        assert_eq!(count(&mut p, "execute summon minecraft:lightning_bolt if entity @s"), 1, "the world's own bolt");
         run(&mut p, "execute in minecraft:the_nether run forceload query");
-        let in_nether = "execute in minecraft:the_nether summon minecraft:lightning_bolt if entity @s";
-        assert_eq!(count(&mut p, in_nether), 1, "a bolt of an open world");
+        let selectors = [
+            ("@s", 1),
+            ("@s[type=minecraft:lightning_bolt]", 1),
+            ("@s[type=!minecraft:lightning_bolt]", 0),
+            ("@s[distance=..5]", 1),
+            ("@s[distance=5..]", 0),
+            ("@s[x=1,y=69,z=1,dx=1,dy=1,dz=1]", 1),
+            ("@s[tag=]", 1),
+            ("@s[name=nobody]", 0),
+        ];
+        for candidate_view in [true, false] {
+            p.s.cmd.paths.selector_candidate_view = candidate_view;
+            for world in ["overworld", "the_nether"] {
+                for (selector, found) in selectors {
+                    let text = format!(
+                        "execute in minecraft:{world} positioned 2 70 2 summon minecraft:lightning_bolt if entity {selector}"
+                    );
+                    assert_eq!(count(&mut p, &text), found, "candidate view {candidate_view}: {text}");
+                }
+                // Where it stands, read in place in a parked world or by a visit.
+                let text = format!(
+                    "execute in minecraft:{world} positioned 2 70 2 summon minecraft:lightning_bolt \
+                     positioned 90 70 90 at @s if entity @s[distance=..1]"
+                );
+                assert_eq!(count(&mut p, &text), 1, "{text}");
+            }
+        }
     }
 
     /// The source's entity of a parked world read in place gives what a visit of that world gives,

@@ -23,6 +23,7 @@ use crate::drops::{ItemEnt, Orb};
 use crate::lan::ctx::PlayerCtx;
 use crate::minecart::Cart;
 use crate::mobs::mob::Mob;
+use crate::mobs::mounts::trap::{Bolt, LIGHTNING_BOLT};
 use crate::mobs::species::Kind;
 use crate::nbtio;
 use crate::server::Server;
@@ -39,6 +40,8 @@ pub(super) enum Record<'a> {
     /// Kept compound: chunk lists, End family snapshots, the entity exploding right now.
     Kept(&'a Nbt),
     Cart(&'a Cart),
+    /// A lightning bolt still alive: only the source's own entity is one, no search lists it.
+    Bolt(&'a Bolt),
 }
 
 /// One entity a selector may return, with its record.
@@ -453,6 +456,7 @@ impl Server {
             Record::Orb(_) => "minecraft:experience_orb",
             Record::Kept(n) => kept_type(n),
             Record::Cart(c) => c.kind.name(),
+            Record::Bolt(_) => LIGHTNING_BOLT,
         }
     }
 
@@ -465,6 +469,7 @@ impl Server {
             Record::Orb(o) => o.pos,
             Record::Kept(n) => nbtio::f64s::<3>(n.get("Pos")).unwrap_or_default(),
             Record::Cart(c) => c.pos,
+            Record::Bolt(b) => b.pos,
         }
     }
 
@@ -474,7 +479,7 @@ impl Server {
             Record::Player => [self.yaw, self.pitch],
             Record::OtherPlayer(p) => [p.yaw, p.pitch],
             Record::Mob(m) => [m.yaw, m.pitch],
-            Record::Item(_) | Record::Orb(_) => [0.0; 2],
+            Record::Item(_) | Record::Orb(_) | Record::Bolt(_) => [0.0; 2],
             Record::Kept(n) => nbtio::f32s::<2>(n.get("Rotation")).unwrap_or_default(),
             Record::Cart(c) => [c.yaw, c.pitch],
         }
@@ -489,6 +494,7 @@ impl Server {
             Record::Orb(o) => crate::drops::ground_uuid(o.id),
             Record::Kept(n) => nbtio::uuid(n.get("UUID")).unwrap_or(0),
             Record::Cart(c) => c.uuid,
+            Record::Bolt(b) => b.uuid,
         }
     }
 
@@ -506,7 +512,7 @@ impl Server {
             Record::Player => self.pdata.root.get("Tags"),
             Record::OtherPlayer(p) => p.pdata.root.get("Tags"),
             Record::Mob(m) => m.nbt.as_ref()?.get("Tags"),
-            Record::Item(_) | Record::Orb(_) => None,
+            Record::Item(_) | Record::Orb(_) | Record::Bolt(_) => None,
             Record::Kept(_) | Record::Cart(_) => self.record_compound(r)?.get("Tags"),
         }
     }
@@ -561,7 +567,7 @@ impl Server {
             Record::OtherPlayer(p) => return p.name.clone(),
             Record::Mob(m) => m.custom_name.as_ref(),
             Record::Kept(_) | Record::Cart(_) => self.record_compound(c.record).and_then(|n| n.get("CustomName")),
-            Record::Item(_) | Record::Orb(_) => None,
+            Record::Item(_) | Record::Orb(_) | Record::Bolt(_) => None,
         };
         if let Some(name) = custom.and_then(rc_text::from_nbt) {
             return plain(&name);
@@ -637,7 +643,8 @@ pub(super) fn record_in<'a>(lists: &WorldEntityLists<'a>, e: E) -> Option<Record
         E::Mob(i) => Record::Mob(mobs.get(i).filter(|m| m.alive())?),
         E::Item(i) => Record::Item(lists.drops.iter().find(|d| d.id == i)?),
         E::Orb(i) => Record::Orb(lists.orbs.iter().find(|o| o.id == i)?),
-        // The order of `Server::other`: chunk lists, End family, minecarts, the exploding entity.
+        // The order of `Server::other`: chunk lists, End family, minecarts, the exploding entity;
+        // then the bolts, which it does not hold.
         E::Other(i) => match lists.kept_index.find(kept, i) {
             Some((c, k)) => Record::Kept(&kept[&c][k].1),
             None => {
@@ -646,7 +653,10 @@ pub(super) fn record_in<'a>(lists: &WorldEntityLists<'a>, e: E) -> Option<Record
                 match (end_family, cart) {
                     (Some((_, n)), _) => Record::Kept(n),
                     (None, Some(c)) => Record::Cart(c),
-                    (None, None) => Record::Kept(lists.exploding.filter(|(x, _)| *x == i).map(|(_, n)| n)?),
+                    (None, None) => match lists.exploding.filter(|(x, _)| *x == i) {
+                        Some((_, n)) => Record::Kept(n),
+                        None => Record::Bolt(mobs.mounts.bolts.iter().find(|b| b.id == i && b.lives())?),
+                    },
                 }
             }
         },
