@@ -175,3 +175,40 @@ fn recipe_and_loot_table_tags_select_their_members() {
     }
     finish(p, dir);
 }
+
+/// `brewed_potion` reads its `potion` as the component predicate (potions, effects, custom ones
+/// included), and an empty bottle taken back from the stand is no brewed potion. Old code: the
+/// predicate never met, the brewing advancement given by a glass bottle.
+#[test]
+fn brewed_potion_reads_the_potion_contents() {
+    let (mut p, dir) = open("brewed-potion");
+    let brewed = |potion: Value| criterion("minecraft:brewed_potion", json!({ "potion": potion }));
+    let poison = json!({ "contains": [{ "minecraft:poison": { "amplifier": { "min": 1 } } }] });
+    let list = [
+        ("t:any", json!({ "trigger": "minecraft:brewed_potion" })),
+        ("t:healing", brewed(json!({ "potions": "minecraft:healing" }))),
+        ("t:healing_and_poison", brewed(json!({ "potions": ["minecraft:healing"], "effects": poison }))),
+        ("t:old_form", brewed(json!("minecraft:healing"))),
+    ];
+    let bottle = |contents: Nbt| stack("minecraft:potion", &[("minecraft:potion_contents", contents)]);
+    let of = |potion: &str| ("potion".to_owned(), Nbt::String(potion.into()));
+    let strong_poison = Nbt::Compound(vec![
+        ("id".into(), Nbt::String("minecraft:poison".into())),
+        ("amplifier".into(), Nbt::Byte(1)),
+        ("duration".into(), Nbt::Int(100)),
+    ]);
+    let mixed = Nbt::Compound(vec![of("minecraft:healing"), ("custom_effects".into(), Nbt::List(vec![strong_poison]))]);
+    let cases: [(Stack, &[&str]); 5] = [
+        (stack("minecraft:glass_bottle", &[]), &[]),
+        (stack("minecraft:potion", &[]), &["t:any"]),
+        (bottle(Nbt::Compound(vec![of("minecraft:poison")])), &["t:any"]),
+        (bottle(Nbt::Compound(vec![of("minecraft:healing")])), &["t:any", "t:healing"]),
+        (bottle(mixed), &["t:any", "t:healing", "t:healing_and_poison"]),
+    ];
+    for (taken, met) in cases {
+        only(&mut p, &list);
+        p.s.s9_brewed(std::slice::from_ref(&taken));
+        assert_eq!(done(&p), met, "{taken:?}");
+    }
+    finish(p, dir);
+}

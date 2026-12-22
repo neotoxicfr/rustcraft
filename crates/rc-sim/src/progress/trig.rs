@@ -499,12 +499,14 @@ impl Server {
         }
     }
 
-    /// `brewed_potion`: potion taken from a brewing stand.
-    pub(crate) fn trig_brewed_potion(&mut self, potion: Option<&str>) {
-        if self.trig_active("minecraft:brewed_potion") {
-            self.trigger("minecraft:brewed_potion", &|_, c| match c.get("potion") {
+    /// `brewed_potion`: bottle taken from a brewing stand (an empty one, without potion contents,
+    /// fires nothing); `potion` is the component predicate (`potions`, `effects`).
+    pub(crate) fn trig_brewed_potion(&mut self, s: &Stack) {
+        const CONTENTS: &str = "minecraft:potion_contents";
+        if self.trig_active("minecraft:brewed_potion") && self.p_component(s, CONTENTS).is_some() {
+            self.trigger("minecraft:brewed_potion", &|sv, c| match c.get("potion") {
                 None | Some(Value::Null) => true,
-                Some(p) => potion.is_some_and(|x| p.as_str().is_some_and(|w| id_eq(w, x))),
+                Some(p) => p.is_object() && sv.p_partial(CONTENTS, p, s),
             });
         }
     }
