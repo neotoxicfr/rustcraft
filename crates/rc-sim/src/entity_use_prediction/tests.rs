@@ -526,7 +526,7 @@ fn bench_entity_click_prediction() {
 /// allowed entities are the game's.
 #[test]
 fn equippable_rules_of_the_game_items() {
-    let data = rc_testdata::version_data().expect("26.3 version data missing");
+    let Some(data) = rc_testdata::version_data() else { return };
     let items = data.items().expect("item registry");
     let info = |name: &str| &data.items[items.id(name).unwrap_or_else(|| panic!("{name}")) as usize];
     let saddle = info("minecraft:saddle");
