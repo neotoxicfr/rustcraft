@@ -329,6 +329,9 @@ pub fn json_eq_nbt(j: &Value, n: &Nbt) -> bool {
                 Nbt::Float(f) => f64::from(*f),
                 Nbt::Double(d) => *d,
                 o => match o.as_i64() {
+                    // An integer against an integer tag: exact (the margin below is for reals;
+                    // it let 1000000 equal 1000001).
+                    Some(i) if a.is_i64() => return a.as_i64() == Some(i),
                     Some(i) => i as f64,
                     None => return false,
                 },

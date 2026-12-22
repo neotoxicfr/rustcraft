@@ -1112,8 +1112,7 @@ enum ItemSugg {
 
 /// Component value checked by its format (error at the start of the value, like the game).
 fn check_component(r: &mut Reader<'_>, at: usize, id: &str, v: &crate::snbt::Value) -> Result<(), CmdError> {
-    let text = r.slice(at, r.cursor);
-    crate::components::check(id, v, &text).map_err(|msg| {
+    crate::components::check(id, v).map_err(|msg| {
         r.cursor = at;
         r.err("arguments.item.component.malformed", vec![id.to_owned(), msg])
     })
@@ -1251,6 +1250,9 @@ impl<'a, 'r> ItemParser<'a, 'r> {
 // ---------------------------------------------------------------------------------------------
 // Item predicate: `type[conditions]` grammar; suggestions at the furthest failure point.
 
+/// Quantity of the stack, tested like a component (`count=`) or a predicate (`count~`).
+const COUNT: &str = "minecraft:count";
+
 struct ItemPredParser<'a, 'r> {
     r: &'r mut Reader<'a>,
     data: &'r Data,
@@ -1267,6 +1269,8 @@ enum Expect {
     Tags,
     Components,
     Predicates,
+    /// Refusal of a value read in full: nothing to suggest.
+    Nothing,
 }
 
 impl<'a, 'r> ItemPredParser<'a, 'r> {
@@ -1418,11 +1422,11 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         let s = self.r.cursor;
         // Pseudo-component `count`; components with no saved form refused.
         let comp = |d: &Data, id: &str| {
-            id == "minecraft:count"
+            id == COUNT
                 || ((!d.has_registry(COMPONENT) || d.contains(COMPONENT, id)) && !crate::components::is_transient(id))
         };
         let pred = |d: &Data, id: &str| {
-            id == "minecraft:count"
+            id == COUNT
                 || !d.has_registry(ITEM_PREDICATE)
                 || d.contains(ITEM_PREDICATE, id)
                 || d.contains(COMPONENT, id)
@@ -1431,30 +1435,18 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
             let after = self.r.cursor;
             let id = full_id(self.r.slice(s, after).trim_start());
             if self.ch('=') {
-                let at = self.r.cursor;
-                return match crate::snbt::value(self.r) {
-                    Ok(v) => {
-                        let at = (at..self.r.cursor).find(|&i| self.r.slice(i, i + 1).trim() != "").unwrap_or(at);
-                        match check_component(self.r, at, &id, &v) {
-                            Ok(()) => true,
-                            Err(e) => {
-                                self.fail(at, Expect::Char('{'), Some(e));
-                                false
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let c = e.cursor.unwrap_or(at);
-                        self.fail(c, Expect::Char('{'), Some(e));
-                        false
-                    }
-                };
+                return self.tag(&id, "arguments.item.component.malformed", |v| crate::components::check(&id, v));
             }
             self.r.cursor = after;
         }
         self.r.cursor = s;
-        if self.id_in(Expect::Predicates, pred, "arguments.item.predicate.unknown") && self.ch('~') {
-            return self.tag();
+        if self.id_in(Expect::Predicates, pred, "arguments.item.predicate.unknown") {
+            let id = full_id(self.r.slice(s, self.r.cursor).trim_start());
+            if self.ch('~') {
+                return self.tag(&id, "arguments.item.predicate.malformed", |v| {
+                    if id == COUNT { crate::components::check(&id, v) } else { Ok(()) }
+                });
+            }
         }
         self.r.cursor = s;
         if self.id_in(Expect::Components, comp, "arguments.item.component.unknown") {
@@ -1464,10 +1456,21 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         false
     }
 
-    fn tag(&mut self) -> bool {
+    /// Value of the test `id`, then its check: a refusal is reported at the end of the value.
+    fn tag(
+        &mut self,
+        id: &str,
+        malformed: &'static str,
+        check: impl Fn(&crate::snbt::Value) -> Result<(), String>,
+    ) -> bool {
         let at = self.r.cursor;
         match crate::snbt::value(self.r) {
-            Ok(_) => true,
+            Ok(v) => {
+                let Err(msg) = check(&v) else { return true };
+                let e = self.r.err(malformed, vec![id.to_owned(), msg]);
+                self.fail(self.r.cursor, Expect::Nothing, Some(e));
+                false
+            }
             Err(e) => {
                 let c = e.cursor.unwrap_or(at);
                 self.fail(c, Expect::Char('{'), Some(e));
@@ -1488,6 +1491,7 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
                 Expect::Tags => s.suggest_resources(self.data.tag_names(ITEM)),
                 Expect::Components => s.suggest_resources(self.data.registry(COMPONENT).unwrap_or(&[])),
                 Expect::Predicates => s.suggest_resources(self.data.registry(ITEM_PREDICATE).unwrap_or(&[])),
+                Expect::Nothing => {}
             }
         }
         b.add(s);
@@ -1793,6 +1797,68 @@ mod tests {
         assert_eq!(run(&ArgType::ItemPredicate, "#swords", &d), Ok(7));
         assert_eq!(run(&ArgType::ItemPredicate, "stick[enchantments~[{levels:{min:1}}]]", &d), Ok(38));
         assert!(run(&ArgType::ItemPredicate, "stick[", &d).is_err());
+    }
+
+    /// The quantity of a predicate is a number or bounds of numbers: anything else is refused at
+    /// the end of the value, like the reference game's parser (messages and cursors measured on
+    /// it; before: accepted as no bound at all, `clear @s *[count="1"]` emptied the inventory).
+    #[test]
+    fn item_predicate_refuses_malformed_counts() {
+        let d = Data::default();
+        let either = |tag: &str| format!("Failed to parse either. First: Not a map: {tag}; Second: Not a number");
+        let nan = || "Not a number".to_owned();
+        let swapped =
+            |min: i32, max: i32| format!("Swapped bounds in range: Optional[{min}] is higher than Optional[{max}]");
+        for (test, message) in [
+            (r#"count="1""#, either(r#""1""#)),
+            (r#"!count="1""#, either(r#""1""#)),
+            (r#"count=5|count="1""#, either(r#""1""#)),
+            ("count=abc", either(r#""abc""#)),
+            ("count=[I;1,2]", either("[I;1,2]")),
+            ("count=[B;0xFF,2]", either("[B;-1B,2B]")),
+            ("count=[1.5f,2d,1e10,3L,4s,true]", either("[1.5f,2.0d,1.0E10d,3L,4s,1b]")),
+            (r#"count=[1,"a",{b:1,a:"x",'c d':[]}]"#, either(r#"[1,"a",{a:"x",b:1,"c d":[]}]"#)),
+            ("count~[1]", either("[1]")),
+            (r#"minecraft:count~"1""#, either(r#""1""#)),
+            (r#"count~{min:"2"}"#, nan()),
+            (r#"count~{min:"2",max:3}"#, nan()),
+            ("count~{max:[1]}", nan()),
+            (r#"count~{min:"2",max:"3"}"#, "Not a number; Not a number".to_owned()),
+            (r#"count={min:1,min:"x"}"#, nan()),
+            ("count~{min:5,max:1}", swapped(5, 1)),
+            ("count={min:3.0,max:2}", swapped(3, 2)),
+        ] {
+            let text = format!("*[{test}]");
+            let c: Vec<char> = text.chars().collect();
+            let mut r = Reader::new(&c, 0);
+            let source = Source { restricted: true, selectors: true };
+            let e = parse(&ArgType::ItemPredicate, &mut r, &d, source).unwrap_err();
+            let key = if test.contains('~') {
+                "arguments.item.predicate.malformed"
+            } else {
+                "arguments.item.component.malformed"
+            };
+            assert_eq!((e.key, e.args), (key, vec![COUNT.to_owned(), message]), "{text}");
+            assert_eq!(e.cursor, Some(c.len() - 1), "{text}");
+        }
+        for test in [
+            "count",
+            "count=1b",
+            "count=true",
+            "count=1.5e3",
+            "count={}",
+            r#"count={foo:"x"}"#,
+            r#"count={min:"x",min:1}"#,
+            "count~{min:true}",
+            "count~{min:2.9,max:2}",
+            "count~{min:5,max:5}",
+            "count~{min:4294967296L,max:0}",
+            "count~{min:bool(0),max:0}",
+        ] {
+            let text = format!("*[{test}]");
+            assert_eq!(run(&ArgType::ItemPredicate, &text, &d), Ok(text.len()), "{text}");
+        }
+        assert_eq!(run(&ArgType::ItemPredicate, "*[count=5000000000]", &d), Err(crate::LITERAL_INCORRECT));
     }
 
     #[test]

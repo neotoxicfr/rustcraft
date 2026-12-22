@@ -130,9 +130,13 @@ impl KeptEntityIndex {
         scan(lists, id)
     }
 
-    /// Kept compound `id` now sits at slot `k` of `chunk` (pushed there by a move).
+    /// Kept compound `id` now sits at slot `k` of `chunk` (pushed there by a move). Nothing kept
+    /// before the first build (the build finds the slot in the lists), so nothing at all while
+    /// the index is off (never built: the old path fills no table).
     pub(crate) fn placed(&self, id: i32, chunk: Chunk, k: usize) {
-        self.slots.borrow_mut().insert(id, (chunk, k as u32));
+        if self.built.get() {
+            self.slots.borrow_mut().insert(id, (chunk, k as u32));
+        }
     }
 
     /// Kept compound `id`, carrying `uuid`, left the lists (killed): its entries go too, so the
@@ -187,4 +191,28 @@ fn uuid_map(lists: &Lists) -> hashbrown::HashMap<u128, i32> {
 
 fn compound_uuid(n: &Nbt) -> Option<u128> {
     crate::nbtio::uuid(n.get("UUID"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A move heard before the first read fills no table (before: one entry per move, kept even
+    /// with the index off); the first read builds from the lists, later moves are kept.
+    #[test]
+    fn a_move_before_the_first_read_fills_nothing() {
+        let index = KeptEntityIndex::default();
+        index.placed(7, (1, 2), 0);
+        assert_eq!(index.raw_hint(7), None, "table filled before any read");
+        if !on() {
+            return;
+        }
+        let mut lists = Lists::new();
+        lists.insert((1, 2), vec![(7, Nbt::Compound(Vec::new()))]);
+        assert_eq!(index.find(&lists, 7), Some(((1, 2), 0)), "the first read finds the moved compound");
+        lists.clear();
+        lists.insert((3, 4), vec![(7, Nbt::Compound(Vec::new()))]);
+        index.placed(7, (3, 4), 0);
+        assert_eq!(index.raw_hint(7), Some(((3, 4), 0)), "a move after the build is kept");
+    }
 }

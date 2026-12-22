@@ -5,7 +5,9 @@
 //! from a compound or a list refuse a plain value (string, number, boolean); the contents of a
 //! compound or list given to them stay accepted.
 
-use crate::snbt::Value;
+use std::collections::BTreeMap;
+
+use crate::snbt::{Num, Value};
 
 /// Components with no saved form: refused as unknown in commands.
 pub const TRANSIENT: [&str; 3] =
@@ -79,127 +81,83 @@ fn quoted_tag_text(s: &str) -> String {
     out
 }
 
-/// A number written `text` as the game prints its tag: integer types by their suffix (`b`, `s`,
-/// `L`, none for an int), reals as a float (`f`) or a double (`d`).
-fn number_tag_text(text: &str) -> Option<String> {
-    let lower: String = text.trim().chars().filter(|&c| c != '_').collect::<String>().to_ascii_lowercase();
-    Some(match number_text(text)? {
-        Num::Real(f) if lower.ends_with('f') => format!("{}f", crate::javafmt::jf(f as f32)),
-        Num::Real(f) => format!("{}d", crate::javafmt::jd(f)),
-        Num::Int(i) => {
-            let suffix = match lower.chars().last() {
-                Some('b') => "b",
-                Some('s') => "s",
-                Some('l') => "L",
-                _ => "",
-            };
-            format!("{i}{suffix}")
-        }
-    })
+/// A key as the game prints it in a compound: quoted unless it is a plain word.
+fn key_text(k: &str) -> String {
+    let word = k.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '.' | '_'))
+        && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'));
+    if word && !k.eq_ignore_ascii_case("true") && !k.eq_ignore_ascii_case("false") {
+        k.to_owned()
+    } else {
+        quoted_tag_text(k)
+    }
 }
 
-/// A plain value (string, number, boolean) as the game prints its tag; `None` for a compound,
-/// a list or an array.
-fn plain_tag_text(v: &Value, text: &str) -> Option<String> {
+/// A value as the game prints its tag (numbers by the suffix of their type, compound sorted by key).
+fn tag_text(v: &Value) -> String {
     match v {
-        Value::Str(s) => Some(quoted_tag_text(s)),
-        Value::Bool(b) => Some(format!("{}b", u8::from(*b))),
-        Value::Number | Value::Float => number_tag_text(text),
-        _ => None,
+        Value::Str(s) => quoted_tag_text(s),
+        Value::Bool(b) => format!("{}b", u8::from(*b)),
+        Value::Number(n) => match *n {
+            Num::Byte(i) => format!("{i}b"),
+            Num::Short(i) => format!("{i}s"),
+            Num::Int(i) => i.to_string(),
+            Num::Long(i) => format!("{i}L"),
+            Num::Float(f) => format!("{}f", crate::javafmt::jf(f)),
+            Num::Double(f) => format!("{}d", crate::javafmt::jd(f)),
+        },
+        Value::List(items) => format!("[{}]", items.iter().map(tag_text).collect::<Vec<_>>().join(",")),
+        Value::Array(t, items) => {
+            let suffix = if *t == 'I' { String::new() } else { t.to_string() };
+            let items: Vec<String> = items.iter().map(|i| format!("{i}{suffix}")).collect();
+            format!("[{t};{}]", items.join(","))
+        }
+        Value::Compound(fields) => {
+            let sorted: BTreeMap<&str, &Value> = fields.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            let fields: Vec<String> = sorted.iter().map(|(k, v)| format!("{}:{}", key_text(k), tag_text(v))).collect();
+            format!("{{{}}}", fields.join(","))
+        }
     }
 }
 
 /// The decoder's first step for a compound- or list-valued component: a plain value is refused
 /// (`expected`: "map" or "list").
-fn shaped(v: &Value, text: &str, expected: &str) -> Result<(), String> {
-    match plain_tag_text(v, text) {
-        Some(tag) => Err(format!("Not a {expected}: {tag}")),
-        None => Ok(()),
+fn shaped(v: &Value, expected: &str) -> Result<(), String> {
+    match v {
+        Value::Compound(_) | Value::List(_) | Value::Array(..) => Ok(()),
+        v => Err(format!("Not a {expected}: {}", tag_text(v))),
     }
-}
-
-/// SNBT number read from its text (sign, base 16 or 2, `_`, type suffixes).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Num {
-    Int(i64),
-    Real(f64),
-}
-
-fn number_text(t: &str) -> Option<Num> {
-    let t: String = t.trim().chars().filter(|&c| c != '_').collect();
-    let lower = t.to_ascii_lowercase();
-    let (neg, body) = match lower.strip_prefix('-') {
-        Some(b) => (true, b),
-        None => (false, lower.strip_prefix('+').unwrap_or(&lower)),
-    };
-    let int_suffix = |s: &str| -> (String, Option<char>, bool) {
-        for (suf, ty, unsigned) in
-            [("ub", 'b', true), ("us", 's', true), ("ui", 'i', true), ("ul", 'l', true)]
-                .into_iter()
-                .chain([("sb", 'b', false), ("ss", 's', false), ("si", 'i', false), ("sl", 'l', false)])
-        {
-            if let Some(d) = s.strip_suffix(suf) {
-                return (d.to_owned(), Some(ty), unsigned);
-            }
-        }
-        match s.chars().last() {
-            Some(c @ ('b' | 's' | 'i' | 'l')) => (s[..s.len() - 1].to_owned(), Some(c), false),
-            _ => (s.to_owned(), None, false),
-        }
-    };
-    let as_int = |digits: &str, radix: u32| -> Option<Num> {
-        let (d, ty, unsigned) = int_suffix(digits);
-        let v = i128::from_str_radix(&d, radix).ok()?;
-        let v = if neg { -v } else { v };
-        let v = match (ty, unsigned) {
-            (Some('b'), true) => i64::from(v as u8 as i8),
-            (Some('b'), false) => i64::from(v as i8),
-            (Some('s'), true) => i64::from(v as u16 as i16),
-            (Some('s'), false) => i64::from(v as i16),
-            (Some('l'), _) => v as i64,
-            (_, true) => i64::from(v as u32 as i32),
-            _ => i64::from(v as i32),
-        };
-        Some(Num::Int(v))
-    };
-    if let Some(h) = body.strip_prefix("0x") {
-        return as_int(h, 16);
-    }
-    if let Some(b) = body.strip_prefix("0b")
-        && b.starts_with(['0', '1'])
-    {
-        return as_int(b, 2);
-    }
-    if body.contains(['.', 'e', 'f', 'd']) && !body.ends_with(['b', 's', 'i', 'l']) {
-        let f: f64 = body.trim_end_matches(['f', 'd']).parse().ok()?;
-        let f = if neg { -f } else { f };
-        // Simple real (`f`) rounded to f32 like the game's tag.
-        return Some(Num::Real(if body.ends_with('f') { f64::from(f as f32) } else { f }));
-    }
-    as_int(body, 10)
 }
 
 /// Numeric reading of a tag by the decoder (booleans' bytes included).
-fn number(v: &Value, text: &str) -> Result<Num, String> {
+fn number(v: &Value) -> Result<Num, String> {
     match v {
-        Value::Bool(b) => Ok(Num::Int(i64::from(*b))),
-        Value::Number | Value::Float => number_text(text).ok_or_else(|| "Not a number".to_owned()),
+        Value::Bool(b) => Ok(Num::Byte(i8::from(*b))),
+        Value::Number(n) => Ok(*n),
         _ => Err("Not a number".to_owned()),
     }
 }
 
-/// Integer value of a number (Java's integer conversion: truncation, saturation of reals).
-fn int_of(n: Num) -> i32 {
-    match n {
-        Num::Int(i) => i as i32,
-        Num::Real(f) => f as i32,
-    }
-}
-
-fn float_of(n: Num) -> f32 {
-    match n {
-        Num::Int(i) => i as f32,
-        Num::Real(f) => f as f32,
+/// Quantity bounds of an item predicate (`count=`, `count~`): a number, or a compound whose
+/// `min` and `max` are optional numbers, `min` not above `max`; its other keys are ignored.
+fn count_bounds(v: &Value) -> Result<(), String> {
+    let Value::Compound(fields) = v else {
+        return match number(v) {
+            Ok(_) => Ok(()),
+            Err(e) => Err(format!("Failed to parse either. First: Not a map: {}; Second: {e}", tag_text(v))),
+        };
+    };
+    // A repeated key keeps its last value.
+    let bound = |key: &str| {
+        let last = fields.iter().rev().find(|(k, _)| k == key);
+        last.map(|(_, v)| number(v).map(Num::as_i32)).transpose()
+    };
+    match (bound("min"), bound("max")) {
+        (Ok(Some(min)), Ok(Some(max))) if min > max => {
+            Err(format!("Swapped bounds in range: Optional[{min}] is higher than Optional[{max}]"))
+        }
+        (Ok(_), Ok(_)) => Ok(()),
+        (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+        (Err(e), _) | (_, Err(e)) => Err(e),
     }
 }
 
@@ -210,8 +168,8 @@ fn string(v: &Value) -> Result<&str, String> {
     }
 }
 
-fn int_range(v: &Value, text: &str, min: i32, max: i32, msg: impl Fn(i32) -> String) -> Result<(), String> {
-    let n = int_of(number(v, text)?);
+fn int_range(v: &Value, min: i32, max: i32, msg: impl Fn(i32) -> String) -> Result<(), String> {
+    let n = number(v)?.as_i32();
     if (min..=max).contains(&n) { Ok(()) } else { Err(msg(n)) }
 }
 
@@ -248,18 +206,19 @@ fn enumerated(v: &Value, names: &[&str]) -> Result<(), String> {
     if names.contains(&s) { Ok(()) } else { Err(format!("Unknown element name:{s}")) }
 }
 
-/// Check of a component value (`text`: its written form); `Err` = decoder message.
-pub fn check(id: &str, v: &Value, text: &str) -> Result<(), String> {
+/// Check of a component value; `Err` = decoder message.
+pub fn check(id: &str, v: &Value) -> Result<(), String> {
     let short = id.strip_prefix("minecraft:").unwrap_or(id);
     let non_negative = |n: i32| format!("Value must be non-negative: {n}");
     match short {
-        "max_stack_size" => int_range(v, text, 1, 99, |n| format!("Value must be within range [1;99]: {n}")),
-        "max_damage" => int_range(v, text, 1, i32::MAX, |n| format!("Value must be positive: {n}")),
-        "damage" | "repair_cost" => int_range(v, text, 0, i32::MAX, non_negative),
-        "map_id" => number(v, text).map(|_| ()),
-        "enchantment_glint_override" => number(v, text).map(|_| ()),
+        "max_stack_size" => int_range(v, 1, 99, |n| format!("Value must be within range [1;99]: {n}")),
+        "max_damage" => int_range(v, 1, i32::MAX, |n| format!("Value must be positive: {n}")),
+        "damage" | "repair_cost" => int_range(v, 0, i32::MAX, non_negative),
+        "count" => count_bounds(v),
+        "map_id" => number(v).map(|_| ()),
+        "enchantment_glint_override" => number(v).map(|_| ()),
         "minimum_attack_charge" => {
-            let f = float_of(number(v, text)?);
+            let f = number(v)?.as_f32();
             if (0.0..=1.0).contains(&f) {
                 Ok(())
             } else {
@@ -267,7 +226,7 @@ pub fn check(id: &str, v: &Value, text: &str) -> Result<(), String> {
             }
         }
         "potion_duration_scale" => {
-            let f = float_of(number(v, text)?);
+            let f = number(v)?.as_f32();
             if (0.0..=f32::MAX).contains(&f) {
                 Ok(())
             } else {
@@ -279,68 +238,56 @@ pub fn check(id: &str, v: &Value, text: &str) -> Result<(), String> {
             enumerated(v, &DYES)
         }
         "item_model" | "tooltip_style" | "note_block_sound" => identifier(string(v)?),
-        s if COMPOUND_VALUED.contains(&s) => shaped(v, text, "map"),
-        s if LIST_VALUED.contains(&s) => shaped(v, text, "list"),
+        s if COMPOUND_VALUED.contains(&s) => shaped(v, "map"),
+        s if LIST_VALUED.contains(&s) => shaped(v, "list"),
         _ => Ok(()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn snbt_numbers() {
-        assert_eq!(number_text("5"), Some(Num::Int(5)));
-        assert_eq!(number_text("-1b"), Some(Num::Int(-1)));
-        assert_eq!(number_text("255ub"), Some(Num::Int(-1)));
-        assert_eq!(number_text("0x1F"), Some(Num::Int(31)));
-        assert_eq!(number_text("1_000"), Some(Num::Int(1000)));
-        assert_eq!(number_text("1.5f"), Some(Num::Real(1.5)));
-        assert_eq!(number_text("2d"), Some(Num::Real(2.0)));
+    /// Check of a value given by its text.
+    fn check(id: &str, text: &str) -> Result<(), String> {
+        let c: Vec<char> = text.chars().collect();
+        super::check(id, &crate::snbt::value(&mut crate::reader::Reader::new(&c, 0)).unwrap())
     }
 
     #[test]
     fn decoder_messages() {
-        let s = |t: &str| Value::Str(t.to_owned());
-        assert_eq!(check("minecraft:damage", &s("x"), "\"x\""), Err("Not a number".into()));
-        assert_eq!(check("minecraft:damage", &Value::Number, "-1"), Err("Value must be non-negative: -1".into()));
-        assert_eq!(check("minecraft:damage", &Value::Number, "3"), Ok(()));
+        assert_eq!(check("minecraft:damage", "'x'"), Err("Not a number".into()));
+        assert_eq!(check("minecraft:damage", "-1"), Err("Value must be non-negative: -1".into()));
+        assert_eq!(check("minecraft:damage", "3"), Ok(()));
+        assert_eq!(check("minecraft:max_stack_size", "100"), Err("Value must be within range [1;99]: 100".into()));
+        assert_eq!(check("minecraft:max_damage", "0"), Err("Value must be positive: 0".into()));
         assert_eq!(
-            check("minecraft:max_stack_size", &Value::Number, "100"),
-            Err("Value must be within range [1;99]: 100".into())
-        );
-        assert_eq!(check("minecraft:max_damage", &Value::Number, "0"), Err("Value must be positive: 0".into()));
-        assert_eq!(
-            check("minecraft:minimum_attack_charge", &Value::Float, "1.5f"),
+            check("minecraft:minimum_attack_charge", "1.5f"),
             Err("Value must be within range [0.0;1.0]: 1.5".into())
         );
-        assert_eq!(check("minecraft:rarity", &s("legendary"), ""), Err("Unknown element name:legendary".into()));
-        assert_eq!(check("minecraft:rarity", &Value::Number, "1"), Err("Not a string".into()));
-        assert_eq!(check("minecraft:dye", &s("red"), ""), Ok(()));
+        assert_eq!(check("minecraft:rarity", "'legendary'"), Err("Unknown element name:legendary".into()));
+        assert_eq!(check("minecraft:rarity", "1"), Err("Not a string".into()));
+        assert_eq!(check("minecraft:dye", "'red'"), Ok(()));
         assert_eq!(
-            check("minecraft:item_model", &s("Diamond"), ""),
+            check("minecraft:item_model", "'Diamond'"),
             Err("Not a valid resource location: Diamond Non [a-z0-9/._-] character in path of location: minecraft:Diamond"
                 .into())
         );
-        assert_eq!(check("minecraft:custom_data", &s("x"), ""), Ok(()));
+        assert_eq!(check("minecraft:custom_data", "'x'"), Ok(()));
     }
 
     /// Saved components decoded from a compound or a list refuse a plain value, the tag printed
     /// as the game prints it; a compound or list is left to the rest of the reading.
     #[test]
     fn compound_and_list_components_refuse_plain_values() {
-        let s = |t: &str| Value::Str(t.to_owned());
-        assert_eq!(check("minecraft:enchantments", &s("x"), "\"x\""), Err("Not a map: \"x\"".into()));
-        assert_eq!(check("minecraft:food", &Value::Number, "5"), Err("Not a map: 5".into()));
-        assert_eq!(check("minecraft:trim", &Value::Number, "3b"), Err("Not a map: 3b".into()));
-        assert_eq!(check("minecraft:fireworks", &Value::Number, "7L"), Err("Not a map: 7L".into()));
-        assert_eq!(check("minecraft:lore", &Value::Float, "1.5f"), Err("Not a list: 1.5f".into()));
-        assert_eq!(check("minecraft:container", &Value::Float, "2.0"), Err("Not a list: 2.0d".into()));
-        assert_eq!(check("minecraft:bundle_contents", &Value::Bool(true), "true"), Err("Not a list: 1b".into()));
-        assert_eq!(check("minecraft:lore", &s("say \"hi\""), ""), Err("Not a list: 'say \"hi\"'".into()));
-        assert_eq!(check("minecraft:lore", &s("it's"), ""), Err("Not a list: \"it's\"".into()));
-        assert_eq!(check("minecraft:enchantments", &Value::Compound(Vec::new()), "{}"), Ok(()));
-        assert_eq!(check("minecraft:lore", &Value::List(Vec::new()), "[]"), Ok(()));
+        assert_eq!(check("minecraft:enchantments", "'x'"), Err("Not a map: \"x\"".into()));
+        assert_eq!(check("minecraft:food", "5"), Err("Not a map: 5".into()));
+        assert_eq!(check("minecraft:trim", "3b"), Err("Not a map: 3b".into()));
+        assert_eq!(check("minecraft:fireworks", "7L"), Err("Not a map: 7L".into()));
+        assert_eq!(check("minecraft:lore", "1.5f"), Err("Not a list: 1.5f".into()));
+        assert_eq!(check("minecraft:container", "2.0"), Err("Not a list: 2.0d".into()));
+        assert_eq!(check("minecraft:bundle_contents", "true"), Err("Not a list: 1b".into()));
+        assert_eq!(check("minecraft:lore", r#"'say "hi"'"#), Err("Not a list: 'say \"hi\"'".into()));
+        assert_eq!(check("minecraft:lore", r#""it's""#), Err("Not a list: \"it's\"".into()));
+        assert_eq!(check("minecraft:enchantments", "{}"), Ok(()));
+        assert_eq!(check("minecraft:lore", "[]"), Ok(()));
     }
 }
