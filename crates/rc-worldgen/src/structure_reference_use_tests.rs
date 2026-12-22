@@ -112,7 +112,9 @@ fn terrain_with_structures_matches_terrain_then_compound() {
             }
         }
         let new = new_generator(make(w), ReferenceUse::NEW);
-        let saved = rc_proto::nbt::Nbt::Compound(vec![("starts".into(), rc_proto::nbt::Nbt::Compound(Vec::new()))]);
+        // Saved after its reference step: `References` recorded, here none.
+        let none = || rc_proto::nbt::Nbt::Compound(Vec::new());
+        let saved = rc_proto::nbt::Nbt::Compound(vec![("References".into(), none()), ("starts".into(), none())]);
         let (c, _) = new.terrain_with_structures(center.0, center.1, &biomes_of(&new, &chunks), Some(saved.clone()));
         assert_eq!(c.structures.as_ref(), Some(&saved), "{world}: compound read from disk replaced");
     }
