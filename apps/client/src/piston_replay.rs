@@ -285,10 +285,14 @@ impl App {
 
     /// The same entities moved by the lid of a shulker opening on this side, as the game does
     /// before the server's position comes: not another shulker, not what carries it in the end (what
-    /// rides is never moved here), nor its bullet (which has no physics).
+    /// rides is never moved here), nor what has no physics (`lid_touches`) or a spectator.
     pub(crate) fn push_tracked_by_lid(&mut self, lid: &entity_motion::LidPush) {
         let carrier = lid.vehicle.map(|v| self.root_vehicle(v));
-        let touches = |id: i32, e: &crate::entities::Entity, b: &Aabb| lid_touches(lid, carrier, id, &e.kind, b);
+        let spectators: Vec<u128> =
+            self.players.map.iter().filter(|(_, p)| p.game_mode == 3).map(|(&uuid, _)| uuid).collect();
+        let touches = |id: i32, e: &crate::entities::Entity, b: &Aabb| {
+            lid_touches(lid, carrier, id, e, b) && !spectators.contains(&e.uuid)
+        };
         self.move_tracked(touches, None, 0, |target| target.shove(lid.by));
     }
 
@@ -392,9 +396,21 @@ impl App {
 }
 
 /// Whether the push of `lid`, the lid of a shulker carried in the end by `carrier`, moves entity
-/// `id` of box `b`.
-fn lid_touches(lid: &entity_motion::LidPush, carrier: Option<i32>, id: i32, kind: &str, b: &Aabb) -> bool {
-    lid.area.intersects(b) && carrier != Some(id) && !matches!(kind, "shulker" | "shulker_bullet")
+/// `e` (`id`) of box `b`: neither another shulker nor what has no physics (a bullet, the dragon, a
+/// trident on its way back).
+fn lid_touches(
+    lid: &entity_motion::LidPush,
+    carrier: Option<i32>,
+    id: i32,
+    e: &crate::entities::Entity,
+    b: &Aabb,
+) -> bool {
+    let spared = match e.kind.as_str() {
+        "shulker" | "shulker_bullet" | "ender_dragon" => true,
+        "trident" => e.meta_byte(8) & 2 != 0,
+        _ => false,
+    };
+    lid.area.intersects(b) && carrier != Some(id) && !spared
 }
 
 #[cfg(test)]
@@ -445,17 +461,21 @@ mod tests {
         assert!((pig.pos[0] - 1.55).abs() < 1e-6, "stopped by the wall: {}", pig.pos[0]);
     }
 
-    /// A lid spares what carries its shulker, another shulker and a bullet; it moves the rest of
-    /// what it meets.
+    /// A lid spares what carries its shulker, another shulker and what has no physics (its bullet,
+    /// the dragon, a trident on its way back); it moves the rest of what it meets.
     #[test]
-    fn a_lid_spares_its_carrier_and_bullets() {
+    fn a_lid_spares_its_carrier_and_what_has_no_physics() {
         let area = Aabb { min: [0.0; 3], max: [1.0; 3] };
         let lid = entity_motion::LidPush { area, by: [0.0, 0.1, 0.0], vehicle: Some(5) };
-        let touched = |id: i32, kind: &str| lid_touches(&lid, Some(9), id, kind, &area);
+        let touched = |id: i32, kind: &str| lid_touches(&lid, Some(9), id, &spawn(kind, [0.0; 3]), &area);
         assert!(touched(5, "pig") && touched(1, "arrow"));
         assert!(!touched(9, "oak_boat") && !touched(1, "shulker") && !touched(1, "shulker_bullet"));
+        let mut trident = spawn("trident", [0.0; 3]);
+        assert!(!touched(1, "ender_dragon") && lid_touches(&lid, None, 1, &trident, &area));
+        trident.meta.insert(8, Meta::Byte(2));
+        assert!(!lid_touches(&lid, None, 1, &trident, &area), "coming back to its owner");
         let aside = Aabb { min: [3.0; 3], max: [4.0; 3] };
-        assert!(!lid_touches(&lid, None, 1, "pig", &aside));
+        assert!(!lid_touches(&lid, None, 1, &spawn("pig", [0.0; 3]), &aside));
     }
 
     /// The lid of a shulker moves an entity shown here by the whole push, without a piston's cap,
