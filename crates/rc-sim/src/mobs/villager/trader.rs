@@ -93,15 +93,11 @@ fn closer_center(p: [i32; 3], pos: [f64; 3], d: f64) -> bool {
 }
 
 impl Server {
-    fn dark_outside(&self) -> bool {
-        self.dim.name == "minecraft:overworld" && self.mob_sky_darken() >= 4
-    }
-
     pub(crate) fn tgoal_can_use(&mut self, g: &mut TGoal, m: &mut Mob) -> bool {
         match g {
             TGoal::UseItem { potion } => {
                 if *potion {
-                    self.dark_outside() && !m.invisible()
+                    self.is_dark_outside() && !m.invisible()
                 } else {
                     self.bright_outside() && m.invisible()
                 }

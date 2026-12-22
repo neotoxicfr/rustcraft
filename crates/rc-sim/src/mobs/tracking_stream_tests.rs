@@ -276,11 +276,18 @@ fn tracked_crowd_stream(world: &str) -> StreamPrint {
 /// (L18-P2-04, v12). Then a species with its own required path length (villager, fox, bee…) gets
 /// the search budget of the game, from that length and its follow range, no longer the common one:
 /// e7dbac0b…8366, 326,697; with the common budget put back 81a6606d…3c7a, 325,232 comes back
-/// (measured). Then ECART-M01: a mob with its feet in the course's powder snow is slowed and
-/// forgets its fall, like the game's: the value below; with that slowing alone taken out
-/// e7dbac0b…8366, 326,697 comes back (measured). Every path of this module gives it alike.
+/// (measured).
+/// Then four rules of the game: the enderman's lasting anger, the camel's head held within 30
+/// degrees of its body, its body still while it sits or changes its pose, the careful steps of a
+/// crouching cat. Each alone gives 6250fb61…, 328,758, bcc500a7…, 326,597, e07e06c9…, 326,682 and
+/// 85add582…, 330,528; the four together 6ae16d2b…f0c3, 327,782; none of them e7dbac0b…8366 again
+/// (measured).
+/// Then ECART-M01: a mob with its feet in the course's powder snow is slowed and forgets its fall,
+/// like the game's: the value below; with that slowing alone taken out 6ae16d2b…f0c3, 327,782 comes
+/// back (measured); without the four rules M01 gave 7824fe4a…df68, 340,397.
+/// Every path of this module gives it alike.
 const TRACKED_CROWD_STREAM: (&str, usize) =
-    ("7824fe4a1d7a10dc8f2360c54fbd7393c8fa7a8336f0039042a54a709e99df68", 340_397);
+    ("2cdc5ac7cfc01b735746f3d0fc51a703cfd89dec2b27083f36039e7d74f2d6bc", 335_293);
 
 /// The scenario in a fresh thread (the per-thread test seed restarts there) refreshing its
 /// synced data as `refresh` says (`None`: the game's rule).

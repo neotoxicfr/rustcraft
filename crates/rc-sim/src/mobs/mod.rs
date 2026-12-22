@@ -87,6 +87,8 @@ mod goal_search_tests; // neighbour searches, melee reach, goal selector and blo
 #[cfg(test)]
 mod enderman_stare_tests; // staring at an enderman makes it hostile
 #[cfg(test)]
+mod tests_ecarts_m28; // goals, anger and attachment of creatures
+#[cfg(test)]
 mod tag_tests;
 #[cfg(test)]
 mod tests;
@@ -162,7 +164,14 @@ pub struct Mobs {
     /// Player: last player who hurt it (entity id, timestamp), credited with its death for 100
     /// ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
     pub player_hurt_by_player: Option<(i32, i32)>,
+    /// The player of `player_hurt_by_player` died in this player's world since the hit: no longer
+    /// its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
+    /// with its death.
+    pub player_attacker_died: bool,
     pub player_hit: Option<(Ent, i32)>,
+    /// Player: last victim when it is another player (entity id, timestamp; `player_hit` empty
+    /// then): the owner's wolves turn on them.
+    pub player_hit_player: Option<(i32, i32)>,
     pub player_ticks: i32,
     /// Attack strength of the player.
     pub attack_ticker: i32,
@@ -253,7 +262,9 @@ impl Default for Mobs {
             rng: jrand::JRand::from_time(0x5345_4153),
             player_hurt_by: None,
             player_hurt_by_player: None,
+            player_attacker_died: false,
             player_hit: None,
+            player_hit_player: None,
             player_ticks: 0,
             attack_ticker: 0,
             interaction_swing: brains::InteractSwing::Predicted,
@@ -435,6 +446,7 @@ impl Server {
         let mut e = e.clone();
         let passengers = mounts::riding::take_passengers(&mut e);
         m.load(&e);
+        persistent_anger::load_ticks_left(&mut m, &e, self.time);
         self.enderman_load_carried(&mut m, &e);
         // UUID already present (vehicle returned with the player): duplicate ignored.
         if m.uuid != 0 && self.mobs.index_of_uuid(m.uuid).is_some() {

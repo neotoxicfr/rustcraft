@@ -59,6 +59,8 @@ mod tests_sounds_for_others;
 #[cfg(test)]
 mod tests_waypoints;
 #[cfg(test)]
+mod tests_ecarts_m28; // a guest's tamed animals
+#[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners

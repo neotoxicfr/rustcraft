@@ -125,8 +125,12 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// d44a5ddd…1d28, 880; the three taken out give 243859cf…a7a1, 890 back (measured).
 /// Then ECART-ZS-1: what lives around the player is bounded by its view too (these runs open with
 /// a view of 2 for a simulation distance of 4), so fewer chunks tick, spawn and are written again:
-/// the value below; with the former radii put back d44a5ddd…1d28, 880 comes back (measured).
-const EXPECTED_NEW: (&str, usize) = ("107d8a9709e4ec46ade39b1d458add735911a09663c6bc2cf438c071ee34ef88", 708);
+/// 107d8a97…ef88, 708; with the former radii put back d44a5ddd…1d28, 880 comes back (measured).
+/// Then the enderman saves its anger, its end and whom it is at, and the end saved for a mob that
+/// was never angry is 0 but for the wolf and the bee: the value below; with those two alone taken
+/// out 107d8a97…ef88, 708 comes back (measured). The other fixes of the same work (goals, camel,
+/// careful steps, day cycle) leave this world's files unchanged.
+const EXPECTED_NEW: (&str, usize) = ("ec04ebcb6f5658cd8a89245ff40fe3be5e4f0e3815b13ad67ea6af6aacd8f8b7", 708);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -319,6 +323,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
 /// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`), the only cause of the
 /// change (with the former radii put back: fe3f94df…027e, 381 again, measured).
+/// The anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`) changed the
+/// former value to 19a2a15f…d5a2, 381; within the bounded zone they leave the value below as it was
+/// (measured).
 const EXPECTED_MECH: (&str, usize) = ("dc8003eb1684d1038bcfe919fbd3ab1c0992232af4b1f0dc64405f9dde235729", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
@@ -520,10 +527,13 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// `EXPECTED_NEW`: d7f7123b…0792, 1290 has the three. Taken out one at a time: the corridors
 /// 6aee8153…3959, 1290; the darkness rule b0c6174a…cb44, 1283; the radius f5e3d9ef…7bc8, 1290. The
 /// three taken out give 27678a26…845c, 1283 back (measured).
-/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`): the value below, the
-/// same under the six variants; with the former radii put back d7f7123b…0792, 1290 comes back
+/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`): 20bc1c48…8e51, 1237,
+/// the same under the six variants; with the former radii put back d7f7123b…0792, 1290 comes back
 /// (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("20bc1c4885bfeb931f05840a25bce0f957492b8e2ab0ed018a7488623f1b8e51", 1237);
+/// Then the anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`): the
+/// value below, the same under the six variants; with those two alone taken out 20bc1c48…8e51, 1237
+/// comes back (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("030c72a3c9f72f5251eeb01b88de64ae1e8ab7e113686a33f882c69f83bd45d4", 1237);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

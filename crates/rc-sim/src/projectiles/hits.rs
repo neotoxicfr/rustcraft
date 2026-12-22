@@ -322,7 +322,10 @@ impl Server {
     /// its tick counter: goals "my owner's enemy" (wolf), fox that trusts.
     pub(crate) fn set_last_hurt_mob(&mut self, owner: Option<Ent>, t: Option<Ent>) {
         match owner {
-            Some(Ent::Player) => self.mobs.player_hit = t.map(|e| (e, self.mobs.player_ticks)),
+            Some(Ent::Player) => {
+                self.mobs.player_hit = t.map(|e| (e, self.mobs.player_ticks));
+                self.mobs.player_hit_player = None;
+            }
             Some(Ent::Mob(oid)) => {
                 if let Some(o) = self.mobs.get_mut(oid) {
                     o.last_hurt_mob = t;
@@ -330,6 +333,12 @@ impl Server {
             }
             None => {}
         }
+    }
+
+    /// `set_last_hurt_mob` for the installed player whose victim is the other player of entity `id`.
+    pub(crate) fn set_last_hurt_player(&mut self, id: i32) {
+        self.mobs.player_hit = None;
+        self.mobs.player_hit_player = Some((id, self.mobs.player_ticks));
     }
 
     /// Does the projectile undergo the aftermath of an impact (bounce, fire returned, sound)? The enderman

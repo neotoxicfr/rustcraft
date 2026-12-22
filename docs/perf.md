@@ -10828,9 +10828,10 @@ every landing also compares the shared support with the walk (`body.rs`, off in 
   when the mob is in snow or frozen; `RUSTCRAFT_OPT_FREEZESHARE`: the cell 0.2 under the feet of
   this tick's movement reused for the same position and support. The removal of the modifier
   stays (it has to run before the new one).
-- Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`): overworld and Nether decided when the dimension is
-  created (sky darkening, magic light; for C6-M08: goals and brains). Tests rename a dimension
-  through `Dimension::rename` (a direct name write panics in the tests).
+- Dimension flags (`RUSTCRAFT_OPT_DIMFLAGS`): the day cycle of the dimension (time standing still,
+  day timeline, weather) read from its type once, at first use (sky darkening; for C6-M08: goals and
+  brains). It was the name of the overworld, decided at the creation. Tests rename a dimension
+  through `Dimension::rename`, which reads it again.
 - Step sound (`RUSTCRAFT_OPT_STEPSOUNDREF`): a fixed own step sound borrowed instead of copied;
   the sound variants (pig, cow, chicken, wolf) still build their name.
 - Dead work removed: a yaw difference of 0 and 0 computed and dropped at every body rotation.
@@ -12640,7 +12641,7 @@ exists, and compared block names. Switches, default = new, `=0` = old path (read
 - `RUSTCRAFT_OPT_BLOCKIDS` (existing): grass block (walk value of animals, grazing), water, turtle
   egg, powder snow, bedrock compared by identifier (`GoalBlock`).
 - `RUSTCRAFT_OPT_DIMFLAGS` (existing): `bright_outside`, sun burning, cat gift chance read the
-  overworld flag.
+  kept day cycle.
 
 Faithful difference (A3), `RUSTCRAFT_OPT_RIDING_SEAT_DIRECT`: in a LAN game, a mounted guest is
 written as "the player" among the passengers of its mount (the player state is swapped per human).

@@ -341,7 +341,9 @@ impl Server {
             let dealt = match e {
                 Ent::Player => {
                     let kb = (m.pos()[0] - self.pos[0], m.pos()[2] - self.pos[2]);
-                    self.player_hurt_by_mob(m, ty, dmg, Some(kb))
+                    let r = self.player_hurt_by_mob(m, ty, dmg, Some(kb));
+                    self.forgive_player_it_killed(m);
+                    r
                 }
                 Ent::Mob(id) => {
                     let Some(i) = self.mob_index(id) else { return false };

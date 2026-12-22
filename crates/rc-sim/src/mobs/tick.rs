@@ -412,6 +412,13 @@ impl Server {
         if m.kind == Kind::Wolf {
             super::persistent_anger::relink(self, m);
         }
+        if m.kind == Kind::Enderman {
+            // Its anger is updated before its step, on the target the last one left it.
+            let had = m.target;
+            super::persistent_anger::relink(self, m);
+            super::persistent_anger::update(self, m);
+            Self::enderman_target_changed(m, had);
+        }
         self.ai_step(m);
         if m.kind == Kind::Wolf {
             self.wolf_shake_start(m);
@@ -728,9 +735,8 @@ impl Server {
         {
             self.move_control(m);
         }
-        // The steered camel does not turn its head alone; head bounded to 30°.
-        let camel = super::mounts::is_camel(m.kind);
-        if (camel && Self::mob_controller(m).is_some())
+        // The steered camel does not turn its head alone.
+        if (super::mounts::is_camel(m.kind) && Self::mob_controller(m).is_some())
             || super::sealife::look_control(m)
             || super::brainy::look_control(self, m)
             || self.wild_look_control(m)
@@ -739,9 +745,6 @@ impl Server {
         {
         } else if !self.sulfur_look_control(m) {
             self.look_control(m);
-            if camel && !m.nav.is_done() {
-                m.head_yaw = super::mth::rotate_if_necessary(m.head_yaw, m.body_yaw, 30.0);
-            }
         }
     }
 
@@ -859,9 +862,13 @@ impl Server {
     }
 
     /// Client-side body rotation (called by the end-of-tick rotation).
-    fn body_rotation(&self, m: &mut Mob) {
-        // The curled-up armadillo does not turn its body.
-        if super::brainy::freezes_body(m) || super::end::immobile(m) {
+    pub(super) fn body_rotation(&self, m: &mut Mob) {
+        // The curled-up armadillo does not turn its body, nor does a camel that sits or changes
+        // its pose.
+        if super::brainy::freezes_body(m)
+            || super::end::immobile(m)
+            || (super::mounts::is_camel(m.kind) && super::mounts::camel::refuse_to_move(self, m))
+        {
             return;
         }
         // Frozen creaking; mounted happy ghast (head and body on the yaw).

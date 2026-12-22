@@ -369,7 +369,17 @@ pub(crate) fn breed_goal(speed: f64) -> Goal {
 }
 
 pub(crate) fn tempt(speed: f64, food: &'static str, scare: bool) -> Goal {
-    Goal::Tempt { speed, food: Food::Tag(food), scare, stop: 2.5, calm: 0, p: [0.0; 3], prot: [0.0; 2], on: false }
+    Goal::Tempt {
+        speed,
+        food: Food::Tag(food),
+        scare,
+        stop: 2.5,
+        calm: 0,
+        p: [0.0; 3],
+        prot: [0.0; 2],
+        on: false,
+        selected: None,
+    }
 }
 
 pub(crate) fn follow_parent(speed: f64) -> Goal {
@@ -852,11 +862,14 @@ pub fn panic_tag(m: &Mob, tag: &'static str) -> &'static str {
     }
 }
 
-/// Panic in progress (tick): rabbit speed, parrot teleportation to its owner.
+/// Panic in progress (tick): rabbit speed, tamed animal's teleportation to its owner.
 pub fn panic_tick(s: &mut Server, m: &mut Mob, speed: f64) {
     match m.kind {
         Kind::Rabbit => rabbit::set_speed_modifier(m, speed),
-        Kind::Parrot => parrot::panic_tick(s, m),
+        Kind::Parrot | Kind::Wolf | Kind::Cat => match s.seat_of_owner_not_installed(m) {
+            Some(owner) => s.with_owner_installed(m, owner, parrot::panic_tick),
+            None => parrot::panic_tick(s, m),
+        },
         _ => {}
     }
 }

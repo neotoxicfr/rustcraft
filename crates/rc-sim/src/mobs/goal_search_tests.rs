@@ -569,7 +569,7 @@ fn nearest_by_whole_list_walk(s: &Server, m: &mut Mob, who: Who, inflate: [f64; 
     let area = inflated(m.bbox(), inflate);
     let mut candidates: Vec<Ent> = Vec::new();
     if who == Who::Player {
-        candidates.push(Ent::Player);
+        candidates.extend(s.player_aabb().intersects(&area).then_some(Ent::Player));
     } else {
         candidates.extend(s.mobs.list.iter().filter(|o| who_fits(who, o) && o.touches(&area)).map(|o| Ent::Mob(o.id)));
         if who == Who::WitherPrey && s.player_aabb().intersects(&area) {
