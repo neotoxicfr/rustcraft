@@ -159,7 +159,9 @@ On the network: an anonymous NBT tag (`chunks.md` format). Decoding:
 Content: if the `type` field is present, it chooses: `text`, `translatable`, `keybind`,
 `score`, `selector`, `nbt`, `object`. Otherwise, detection by field present: `text` (string),
 `translate`, `keybind`, `score`, `selector`, `nbt`, then `object`; first that decodes
-**[not verified: exact order, no effect on a well-formed component]**.
+**[not verified: exact order, no effect on a well-formed component]**. Unknown `type`, or no content
+that decodes (style alone, head with an invalid profile): the whole component is refused, children
+included.
 
 | Content | Fields | Client-side display |
 |---|---|---|
@@ -190,6 +192,11 @@ Depth-first walk: the node's content, then its `extra` children in order. A node
 = each field of the node if defined, otherwise that of the parent (root = empty style).
 The result is a sequence of segments (style, string). An absent font is `minecraft:default`.
 
+Deliberate gap: translations nested in the arguments of others that repeat them double the text at
+each level, and the game hangs or runs out of memory on such a message. Here a component whose
+flattened form would take more than 256 MB (over a million characters in an ordinary font) gives an
+empty text. The font name counts for each character, and a repeated piece counts even when it is empty.
+
 ### 3.4 § codes (legacy)
 
 Always interpreted at render time and in width computations, inside **each segment**:
@@ -209,13 +216,16 @@ Always interpreted at render time and in width computations, inside **each segme
   packs into account. Then `deprecated.json`: `removed` keys deleted; for each `renamed` old →
   new, the old key's value is removed and put under the new one (if the old one
   does not exist, the new one is deleted too).
+- Bytes that are not UTF-8: each invalid sequence becomes U+FFFD, an encoded surrogate (`ED A0 80`)
+  counting as one sequence.
 - On loading, any sequence `%[n$][digits/dots]d` or `…f` is rewritten as `%[n$]s`.
 - Template = translation of the key; if absent: `fallback` if it exists, otherwise **the key itself**.
 - Splitting: `%s` = next argument (sequential counter), `%n$s` = argument n (1-based, does not
   change the counter), `%%` = `%`. Any other `%` (non-`s` format, isolated `%`, trailing `%`),
   or argument index out of bounds → the whole template is displayed as is.
 - Argument: component (displayed with its style inherited from the translation), otherwise number/boolean/string
-  converted to text (`null` → "null"). A purely textual argument component without style is
+  converted to text (`null` → "null"; reals as Java writes them: `2.0`, `1.0E7`, `1.4E-45`, the even
+  digit when two are as close). A purely textual argument component without style is
   reduced to its string. NBT boolean received as a byte → "1"? **[not verified]**
 - The template pieces are text to which the § codes apply.
 
@@ -223,8 +233,9 @@ Always interpreted at render time and in width computations, inside **each segme
 
 These three fields are inherited like the others and survive § codes (colour, `r`).
 
-- `click_event` = `{action, …}`. Actions accepted from a server: `open_url` (`url`, scheme
-  `http`/`https` required), `run_command` and `suggest_command` (`command`, characters allowed in
+- `click_event` = `{action, …}`. Actions accepted from a server: `open_url` (`url`: strict generic
+  URI, RFC 2396 with bracketed IPv6 hosts, scheme `http`/`https`; spaces, `|`, a lone `%`… are
+  refused, a missing host is not: `https:///a` and `http:a` pass, `https://` does not), `run_command` and `suggest_command` (`command`, characters allowed in
   chat), `change_page` (`page` > 0), `copy_to_clipboard` (`value`), `show_dialog` (`dialog`:
   identifier or content), `custom` (`id`, optional NBT `payload`). `open_file` is refused.
 - `hover_event` = `{action, …}`: `show_text` (`value`: component), `show_item` (`id`, `count`,
@@ -330,9 +341,20 @@ section); English is not. Component drawn (always, whatever the language):
    "letters" option: each Arabic letter takes its presentation form (isolated, final,
    initial, medial) according to its neighbours, lam + alef become a ligature (the text gets shorter);
 2. Unicode bidirectional algorithm, paragraph direction = first strong letter, otherwise right
-   to left in a bidirectional language, left to right elsewhere;
-3. runs laid out in visual order; a right-to-left run is read backwards, each
-   character replaced by its mirror (`(` ↔ `)`, `[` ↔ `]`…).
+   to left in a bidirectional language, left to right elsewhere. A separator inside the line (U+0085,
+   U+2029, U+001C…) starts another paragraph, with its own direction, but a number met there before
+   any letter follows the direction of the paragraph before (quirk reproduced: `A`, U+0085, `12 / 34`
+   is not turned round in a bidirectional language);
+3. runs laid out in visual order, over the whole line (of two right-to-left paragraphs, the first is
+   on the right); a right-to-left run is read backwards, each
+   character replaced by its mirror (`(` ↔ `)`, `[` ↔ `]`…). Characters the algorithm leaves out
+   (embedding controls, joiners, soft hyphen) are placed with the character that follows them.
+
+Known gaps, only in a line of several paragraphs: a pair of brackets in a paragraph after one of the
+other direction (the game's library resolves it with the direction of the former), and explicit
+direction controls (U+202A–U+202E, U+2066–U+2069) beside a separator (the library may then see the
+whole line as one direction).
+
 Style of an output character = style of the input character of the same UTF-16 rank: after a
 ligature, the following styles are shifted by one rank (quirk reproduced).
 Plain string (not a component): same processing, but only in a bidirectional
@@ -354,11 +376,14 @@ shulker boxes, celestial bodies), sprite looked up in the sources of `atlases/<a
 absent: missing texture; unknown atlas: missing glyph (advance of that glyph). Whole image
 stretched over 8 × 8 (no nine-slice). Head: face (8, 8, 8 × 8) of the profile's skin, then
 hat (40, 8) on top if `hat`; default skin of the identifier (otherwise of the offline
-identifier of the name) while waiting for the profile's skin. Top at `y − 1`, shadow offset by 1, advance 8
+identifier of the name) while waiting for the profile's skin. That skin belongs to the property
+asked for, never to the player of that identifier: a head may carry any identifier and an unsigned
+skin. Top at `y − 1`, shadow offset by 1, advance 8
 (+1 if bold, a single draw).
 Head profile, read and rewritten like the game: bare username (16 UTF-16 units at most, characters
 33 to 126), or compound `name`, `id` (4 integers; a string is refused), `properties` (list
-`{name, value, signature}` or table `{name: [values]}`, 16 at most, rendered as a list), `texture`,
+`{name, value, signature}`, 16 at most, or table `{name: [values]}`, 16 names at most without limit on
+their values, rendered as a list), `texture`,
 `cape`, `elytra` (identifiers), `model` (`wide`, `slim`). Known field invalid: component
 refused; unknown fields removed; name and identifier present: `id` written first.
 Plain text (creative and recipe book search, copy): the object's fallback text.
