@@ -100,6 +100,9 @@ impl App {
         if self.positioned {
             self.cooldowns.tick();
         }
+        if let Some(r) = &self.renderer {
+            crate::commands::set_language(&r.gui.lang);
+        }
         self.commands_tick();
         self.hud_extra.tick();
         self.front.loading_tick(); // loading screen: smoothed progress

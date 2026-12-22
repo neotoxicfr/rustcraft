@@ -253,7 +253,8 @@ fn to_network(ty: &str, v: &Nbt, n: &Names<'_>) -> Option<Vec<u8>> {
             if v.get("explosions").is_some_and(|e| !matches!(e, Nbt::List(l) if l.is_empty())) {
                 return None;
             }
-            write_varint(&mut w, v.get("flight_duration").and_then(int).unwrap_or(0));
+            // A byte without sign: 200 is saved as -56.
+            write_varint(&mut w, v.get("flight_duration").and_then(int).unwrap_or(0) & 0xFF);
             write_varint(&mut w, 0);
         }
         "block_state" => {
