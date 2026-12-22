@@ -761,11 +761,15 @@ impl Server {
     }
 
     /// Trade data (experience, offers, reputation) passed from one villager form to the other;
-    /// offers and reputation only live in the compound read.
+    /// a zombie villager keeps its offers and reputation in its compound only.
     pub(super) fn copy_trade_data(from: &Mob, to: &mut Mob) {
         to.x.villager_xp = from.x.villager_xp;
         // F05: live offers and gossip of the villager, then taken over by the new one.
         super::villager::copy_trade(from, to);
+        if from.npc.is_some() {
+            // Its compound only holds those of its last load.
+            return;
+        }
         let Some(src) = &from.nbt else { return };
         for key in ["Offers", "Gossips"] {
             if let Some(v) = src.get(key) {
@@ -824,7 +828,17 @@ impl Server {
         amount
     }
 
-    /// End of the cure: becomes a villager (data kept, nausea, event 1027).
+    /// Seat (as `as_player` expects it) of the player `uuid` if it stands in the world the server
+    /// works in, whichever player is installed: the game looks a mob's player up in the mob's
+    /// world only.
+    fn seat_in_this_world(&self, uuid: u128) -> Option<Option<usize>> {
+        if self.uuid == uuid {
+            return self.player_stands_here().then(|| self.installed_seat());
+        }
+        self.kept_players().find(|(_, c)| c.uuid == uuid && self.stands_here(&c.client_world)).map(|(seat, _)| seat)
+    }
+
+    /// End of the cure: becomes a villager (data kept, nausea, event 1027), its player credited.
     fn finish_cure(&mut self, m: &mut Mob) {
         let mut v = self.converted(m, Kind::Villager, false, false);
         // The zombie lets go of its preserved equipment through the common routine (a guaranteed
@@ -847,11 +861,12 @@ impl Server {
         Self::copy_trade_data(m, &mut v);
         let mut g = Group::default();
         self.finalize_spawn(&mut v, Reason::Conversion, &mut g);
-        self.villager_cured(&mut v, m.x.cure_starter); // F05: reputation
-        if m.x.cure_starter == Some(self.uuid) {
-            // W8c: `cured_zombie_villager` (Zombie Doctor).
+        if let Some(seat) = m.x.cure_starter.and_then(|starter| self.seat_in_this_world(starter)) {
             use crate::progress::pred::Who;
-            self.trig_cured(Who::Mob(m), Who::Mob(&v));
+            self.as_player(seat, |s| {
+                s.trig_cured(Who::Mob(m), Who::Mob(&v)); // W8c: `cured_zombie_villager` (Zombie Doctor)
+                s.villager_cured(&mut v, m.x.cure_starter); // F05: reputation
+            });
         }
         self.give_mob_effect(&mut v, "minecraft:nausea", 200, 0);
         let _ = self.send(rc_client::Event::LevelEvent { kind: 1027, pos: m.block_pos(), data: 0, global: false });
@@ -1115,5 +1130,93 @@ pub fn zombie_attributes(m: &mut Mob, special: f32, conversion: bool) {
             m.health = m.max_health();
         }
         super::brains::set_can_break_doors(m, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests_spawn_paths::add_guest;
+    use super::super::trades::{Cost, Offer, offers_to_nbt};
+    use super::super::villager::G_TRADING;
+    use super::*;
+    use crate::dims::NETHER;
+    use crate::other_dimension_send_tests::new_world;
+
+    /// A villager read from its file, then traded with, becomes a zombie villager with the offers
+    /// and the gossip it has at that moment, and the cure gives them back. Before: those of the
+    /// file came back, a use already spent offered again and the gossip since then forgotten.
+    #[test]
+    fn a_zombified_villager_keeps_its_offers_and_gossip_of_the_moment() {
+        let (mut p, _dir) = new_world("zombified-offers");
+        let mut villager = |kind| p.s.new_mob(kind, [4.5, -60.0, 4.5], 0.0);
+        let mut offer = Offer {
+            cost_a: Cost { id: "minecraft:wheat".into(), count: 20, components: None },
+            cost_b: None,
+            result: Stack { id: "minecraft:emerald".into(), count: 1, components: None },
+            uses: 3,
+            max_uses: 16,
+            reward_exp: true,
+            special: 0,
+            demand: 0,
+            mult: 0.05,
+            xp: 2,
+        };
+        let customer = 7;
+        let mut v = villager(Kind::Villager);
+        let mut file = v.save();
+        nbtio::set(&mut file, "Offers", offers_to_nbt(std::slice::from_ref(&offer)));
+        v.load(&file);
+        let live = v.npc.as_mut().expect("trader");
+        offer.uses = 4;
+        live.offers = Some(vec![offer.clone()]);
+        live.gossips.add(customer, G_TRADING, 2);
+        let mut zombie = villager(Kind::ZombieVillager);
+        Server::copy_trade_data(&v, &mut zombie);
+        assert_eq!(zombie.save().get("Offers"), Some(&offers_to_nbt(std::slice::from_ref(&offer))));
+        let mut cured = villager(Kind::Villager);
+        Server::copy_trade_data(&zombie, &mut cured);
+        let live = cured.npc.as_ref().expect("trader");
+        assert_eq!((live.offers.as_deref(), live.gossips.reputation(customer)), (Some(&[offer][..]), 2));
+        // Offers lost with the job since the file was read do not come back either.
+        v.npc.as_mut().expect("trader").offers = None;
+        let mut zombie = villager(Kind::ZombieVillager);
+        Server::copy_trade_data(&v, &mut zombie);
+        assert_eq!(zombie.save().get("Offers"), None);
+    }
+
+    /// The end of a cure begun by the player `starter`, in the world the server works in: its
+    /// reputation with the new villager.
+    fn end_cure_begun_by(s: &mut Server, starter: u128) -> i32 {
+        let mut zombie = s.new_mob(Kind::ZombieVillager, [4.5, -60.0, 4.5], 0.0);
+        zombie.x.cure_starter = Some(starter);
+        zombie.x.cure_time = 1;
+        assert!(s.variant_pre_tick(&mut zombie), "not cured");
+        let villager = s.mobs.list.iter().filter(|m| m.kind == Kind::Villager).max_by_key(|m| m.id).expect("cured");
+        villager.npc.as_ref().expect("trader").gossips.reputation(starter)
+    }
+
+    /// The player who began a cure is credited (reputation, advancement) when it stands in the
+    /// mob's world at the end of it, whichever player that world ticks with, like the game which
+    /// looks it up among that world's players. Before: only the installed player was, so a LAN
+    /// guest beside the host never, and the host even from another world.
+    #[test]
+    fn a_cure_credits_its_player_standing_in_that_world() {
+        let (mut p, _dir) = new_world("cure-credit");
+        let _link = add_guest(&mut p.s, "Guest", [2.5, -60.0, 2.5]);
+        let (host, guest) = (p.s.uuid, p.s.lan.as_ref().expect("LAN open").guests[0].uuid);
+        let doctor = p.s.prog.tree.get("minecraft:story/cure_zombie_villager").expect("advancement in the tree");
+        let advanced = |s: &Server| {
+            let of_guest = &s.lan.as_ref().expect("LAN open").guests[0].ctx.as_ref().expect("guest state").prog;
+            (s.prog.done(doctor), of_guest.done(doctor))
+        };
+        assert_eq!(p.s.in_world(NETHER, |s| end_cure_begun_by(s, host)), 0, "the host is in the overworld");
+        assert_eq!(p.s.in_world(NETHER, |s| end_cure_begun_by(s, guest)), 0, "the guest is in the overworld");
+        assert_eq!(advanced(&p.s), (false, false), "(host, guest) advanced from another world");
+        assert_eq!(end_cure_begun_by(&mut p.s, guest), 125, "reputation of the guest");
+        assert_eq!(advanced(&p.s), (false, true), "(host, guest) advanced by the guest's cure");
+        assert_eq!(p.s.installed_seat(), None, "the host is back");
+        assert_eq!(end_cure_begun_by(&mut p.s, host), 125, "reputation of the host");
+        assert_eq!(advanced(&p.s), (true, true), "(host, guest) advanced by the host's cure");
+        p.s.lan_close();
     }
 }

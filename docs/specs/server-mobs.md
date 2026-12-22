@@ -2140,7 +2140,9 @@ endermite, phantom. The variants share the engine of their base species (`Kind::
     The zombie villager born this way is finalised (reason "conversion": no pickup, no equipment,
     no baby drawn, but follow bonus, hand and doors drawn), then receives the villager's data.
   - Zombie villager curing: advanced before the common tick; end → villager finalised as
-    "conversion", data carried over, nausea 200 ticks, event 1027.
+    "conversion", data carried over (offers and gossip of the moment), nausea 200 ticks, event
+    1027; the player who began it is credited (reputation, advancement) only if it stands in the
+    mob's world then.
   - Venomous spider: its finalisation does nothing (not even the mobs' common part).
   - Effect arrows (stray, bogged, parched): effect added to the arrow, full duration (no
     division: the projectile has no duration scale); colour (metadata 11) = effect colour,

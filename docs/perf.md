@@ -7127,7 +7127,7 @@ list was read twice at the drawing position). Switches, default = new, `=0` = ol
   time, duplicated UUID, empty list, `Long` total, spawn data without entity) is still normalized.
 - `RUSTCRAFT_OPT_TRIAL_BORROW`: block entity read in place, configuration sharing the pack's NBT
   (`TrialSpawnSettings`: six numbers decoded, lists read in place, eject list built only when a
-  reward is ejected; an inline configuration is still copied, rare), state read from the block
+  reward is ejected; an inline one is copied only when it changes), state read from the block
   property, block entity found once per tick (its rank rechecked before the write: a state change
   may shift the chunk's list). `trial_tick` split into one function per state (`TrialState`).
   `=0` repeats the copies the former decode made (spawn potentials, eject list, ominous loot
