@@ -26,6 +26,10 @@
 //! - `nth`: rank among the game's rules of that step, in its order, 0 by default. A
 //!   rule of the game on several kinds is several lines of the same rank in the same file, in its
 //!   order; each covers the whole file before the next one starts.
+//! - `same_pass()`: the game runs some neighbouring rules together, value by value from the
+//!   innermost one, instead of one after the other over the whole file (4291 and 4292). What the
+//!   first one uncovers is then not visited by the next. Set on every rule of the group but its
+//!   first; nothing shows unless a rule uncovers values of a kind the next one changes.
 //! - A step that only adds identifiers to the map has no rule here.
 //!
 //! # What the map is when a rule runs

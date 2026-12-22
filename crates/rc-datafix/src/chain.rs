@@ -45,12 +45,13 @@ pub(crate) struct Rule {
     pub(crate) target: Kind,
     layouts: &'static [Kind],
     whole: bool,
+    same_pass: bool,
     fix: Fix,
 }
 
 /// A rule that never fails, on every `target` of the file.
 pub(crate) const fn rule(version: i32, step: i32, target: Kind, fix: fn(&mut Nbt, &Step<'_>)) -> Rule {
-    Rule { version, step, nth: 0, target, layouts: &[], whole: false, fix: Fix::Sure(fix) }
+    Rule { version, step, nth: 0, target, layouts: &[], whole: false, same_pass: false, fix: Fix::Sure(fix) }
 }
 
 /// A rule that can stop the conversion.
@@ -60,7 +61,7 @@ pub(crate) const fn fallible_rule(
     target: Kind,
     fix: fn(&mut Nbt, &Step<'_>) -> Fixed,
 ) -> Rule {
-    Rule { version, step, nth: 0, target, layouts: &[], whole: false, fix: Fix::Fallible(fix) }
+    Rule { version, step, nth: 0, target, layouts: &[], whole: false, same_pass: false, fix: Fix::Fallible(fix) }
 }
 
 impl Rule {
@@ -82,6 +83,13 @@ impl Rule {
     /// after it ([`Step::read_again`]).
     pub(crate) const fn whole(mut self) -> Rule {
         self.whole = true;
+        self
+    }
+
+    /// The game applies this rule in one pass with the one before it in the chain: both to a value,
+    /// then both to its holder. What the first one uncovers, the second one does not visit.
+    pub(crate) const fn same_pass(mut self) -> Rule {
+        self.same_pass = true;
         self
     }
 
@@ -177,37 +185,47 @@ pub(crate) fn apply_with(
     let first = chain.partition_point(|rule| rule.key() <= from.saturating_mul(10));
     let end = chain.partition_point(|rule| rule.version <= to);
     let rules = chain.get(first..end).unwrap_or_default();
+    let steps = || rules.chunk_by(|a, b| a.key() == b.key());
+    // The kinds each step's rules change, still in the map before it: the next rule's first.
+    let layouts_of = |rules: &[Rule]| rules.iter().flat_map(|rule| rule.layouts).copied().collect();
+    let pending: Vec<Vec<Kind>> = steps().map(layouts_of).collect();
+    let mut ready = Vec::with_capacity(rules.len());
+    for (rules, mut pending) in steps().zip(pending.iter().map(Vec::as_slice)) {
+        for rule in rules {
+            let now = Layouts::within(rule.key(), pending);
+            pending = &pending[rule.layouts.len()..];
+            let after = Layouts::within(rule.key(), pending);
+            ready.push((rule, Step { dimension: context.dimension, generator: context.generator, now, after }));
+        }
+    }
+
     // Data no rule can reach are not even read: nothing in them changes.
     let mut read = false;
-    for rules in rules.chunk_by(|a, b| a.key() == b.key()) {
-        // The kinds still in the map before the step, the ones the next rule changes first.
-        let pending: Vec<Kind> = rules.iter().flat_map(|rule| rule.layouts).copied().collect();
-        let mut changed = 0;
-        for rule in rules {
-            let now = Layouts::within(rule.key(), &pending[changed..]);
-            changed += rule.layouts.len();
-            let after = Layouts::within(rule.key(), &pending[changed..]);
-            let step = Step { dimension: context.dimension, generator: context.generator, now, after };
-
-            let nested = map::can_hold(kind, rule.target, now);
-            if (nested || rule.target == kind) && !read {
-                if !walk::read(kind, root, Layouts::of(Schema::of_version(from))) {
-                    return Ok(false);
-                }
-                read = true;
+    for pass in ready.chunk_by(|_, (rule, _)| rule.same_pass) {
+        let now = pass[0].1.now;
+        let nested = pass.iter().any(|(rule, _)| map::can_hold(kind, rule.target, now));
+        let reached = nested || pass.iter().any(|(rule, _)| rule.target == kind);
+        if reached && !read {
+            if !walk::read(kind, root, Layouts::of(Schema::of_version(from))) {
+                return Ok(false);
             }
-            let fixed = if nested || !skip {
-                walk::visit(kind, root, now, &mut |kind, value| {
-                    if kind == rule.target { rule.run(value, &step) } else { Ok(()) }
-                })
-            } else if rule.target == kind {
-                // The file's own kind, which it cannot hold again inside: the root alone, no walk.
-                rule.run(root, &step)
-            } else {
-                Ok(())
-            };
-            fixed.map_err(|reason| Failure { from, version: rule.version, step: rule.step, reason })?;
+            read = true;
         }
+        let mut stopped_at = (0, 0);
+        let mut apply = |kind: Kind, value: &mut Nbt| {
+            pass.iter().filter(|(rule, _)| rule.target == kind).try_for_each(|(rule, step)| {
+                stopped_at = (rule.version, rule.step);
+                rule.run(value, step)
+            })
+        };
+        let fixed = if nested || !skip {
+            walk::visit(kind, root, now, &mut apply)
+        } else {
+            // The file's own kind, which it cannot hold again inside: the root alone, no walk.
+            apply(kind, root)
+        };
+        let (version, step) = stopped_at;
+        fixed.map_err(|reason| Failure { from, version, step, reason })?;
     }
     if read {
         let layouts = Layouts::of(Schema::after_version(to));
@@ -238,7 +256,7 @@ fn join_criteria(kind: Kind, root: &mut Nbt, layouts: Layouts<'_>) {
 mod tests {
     use super::*;
     use crate::ranges::{compound, list_mut, rename, set, text, text_or};
-    use crate::tests::snbt::nbt;
+    use crate::tests::snbt::{nbt, sorted};
 
     const CURRENT: i32 = crate::CURRENT_VERSION;
 
@@ -330,6 +348,27 @@ mod tests {
         // Named by no rule, the layout is the new one from the start: the names are not found.
         let unnamed = rule(4996, 1, Kind::BlockEntity, sides);
         assert_eq!(converted(&[names, unnamed]), expected("minecraft:a"));
+    }
+
+    /// Two rules in one pass: the second does not visit what the first one uncovers.
+    #[test]
+    fn rules_of_one_pass_visit_the_same_values() {
+        let uncover = rule(5001, 0, Kind::TextComponent, |text, _| rename(text, "kept", "extra"));
+        let mark = rule(5002, 0, Kind::TextComponent, |text, _| note(text, "x"));
+        let run = |rules: &[Rule], from: i32| {
+            let mut text = nbt(r#"{extra: [{text: "a"}], text: "b"}"#);
+            if from < 5001 {
+                rename(&mut text, "extra", "kept");
+            }
+            let done = apply_with(rules, Kind::TextComponent, &mut text, from, 5002, &Context::default(), true);
+            assert_eq!(done, Ok(true));
+            sorted(&text)
+        };
+        let all = nbt(r#"{extra: [{text: "a", trace: "x"}], text: "b", trace: "x"}"#);
+        let holder = nbt(r#"{extra: [{text: "a"}], text: "b", trace: "x"}"#);
+        assert_eq!(run(&[uncover, mark], 5000), all);
+        assert_eq!(run(&[uncover, mark.same_pass()], 5000), holder);
+        assert_eq!(run(&[uncover, mark.same_pass()], 5001), all, "the first rule does not run");
     }
 
     /// A failed rule stops everything and says where; a file no rule reaches is not even read.
