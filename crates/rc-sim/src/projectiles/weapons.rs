@@ -480,11 +480,11 @@ impl Server {
     /// Addition, then spawn effects (flame) of the stack and of
     /// the weapon.
     pub(crate) fn proj_spawn(&mut self, mut p: Proj, pickup: &Stack) {
-        let mut fire = self.ench_spawn_fire(pickup);
+        let mut fire = self.ench_spawn_fire(pickup, &p);
         if let Some(w) = p.weapon.clone()
             && w.id != pickup.id
         {
-            fire = fire.max(self.ench_spawn_fire(&w));
+            fire = fire.max(self.ench_spawn_fire(&w, &p));
         }
         if fire > 0 && p.fire < fire {
             p.fire = fire;
