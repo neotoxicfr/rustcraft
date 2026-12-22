@@ -254,7 +254,9 @@ impl Server {
                     let id = self.proj_new_id();
                     let cl = Cloud::from_nbt(id, &e);
                     self.cloud_add(cl);
-                } else if let Some(p) = self.proj_from_nbt(&e) {
+                } else if let Some(p) = self.proj_from_nbt(&e)
+                    && !self.pearl_already_here(&p)
+                {
                     self.proj_add(p);
                 }
             }
@@ -309,8 +311,16 @@ impl Server {
         }
     }
 
-    /// On the first tick: pearls from the player's file put back, each in the dimension it was
-    /// saved in (this one without a dimension), with its ticket there; a pearl of a dimension the
+    /// Whether `p` is a pearl that flies in this world already: like the game, a second entity
+    /// with a UUID in use is refused. The worlds saved up to v0.0.7 hold a LAN guest's pearl both
+    /// in the chunk and in the guest's file.
+    fn pearl_already_here(&self, p: &Proj) -> bool {
+        p.kind == PKind::EnderPearl
+            && self.proj.list.iter().any(|q| !q.removed && q.kind == PKind::EnderPearl && q.uuid == p.uuid)
+    }
+
+    /// On the player's first tick (host or LAN guest): pearls from the player's file put back,
+    /// each in the dimension it was saved in (this one without a dimension), with its ticket there; a pearl of a dimension the
     /// world does not have is dropped, like the game's.
     pub(crate) fn proj_restore_pearls(&mut self) {
         if !self.proj_player.pearls_read {
@@ -339,9 +349,13 @@ impl Server {
     /// A pearl of the player's file put back in the world the server works in.
     fn restore_pearl_here(&mut self, n: &Nbt) {
         let Some(p) = self.proj_from_nbt(n) else { return };
+        if self.pearl_already_here(&p) {
+            return;
+        }
         self.proj_add(p);
-        // Put back as on the player's entry, before the entity walk (`tick_entities_with`):
-        // it ticks from this tick on.
+        // Put back as on the player's entry, outside any entity walk (before it in
+        // `tick_entities_with`, after it for a guest of the host's world): it ticks from the next
+        // walk on.
         let Some(q) = self.proj.list.last_mut() else { return };
         // L9-TICK: its ticket is placed with it, applied before its first tick.
         let c = ((q.pos[0].floor() as i32) >> 4, (q.pos[2].floor() as i32) >> 4);

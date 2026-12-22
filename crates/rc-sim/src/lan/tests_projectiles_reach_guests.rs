@@ -6,6 +6,7 @@ use super::tests_g3f05::{
     FLOOR, G, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
     server_tick,
 };
+use crate::dims::NETHER;
 use crate::mobs::species::Kind;
 use crate::player::Stack;
 use crate::projectiles::{PKind, Proj};
@@ -274,4 +275,83 @@ fn a_guest_pearl_is_saved_with_the_guest_only() {
     assert_eq!(owners, vec![0x1234], "owners of the pearls written into the chunks");
     let in_file = t.s.as_guest(0, |sv| crate::nbtio::list(sv.player_nbt().get("ender_pearls")).len());
     assert_eq!(in_file, 1, "the guest's pearl in its file");
+}
+
+/// A motionless pearl of `owner` at `pos`, in the world the server works in.
+fn still_pearl(s: &mut crate::server::Server, owner: u128, pos: [f64; 3]) {
+    let id = s.proj_new_id();
+    let mut pearl = Proj::new(PKind::EnderPearl, id, pos, stack("minecraft:ender_pearl"));
+    pearl.owner = Some(owner);
+    pearl.no_gravity = true;
+    s.proj_add(pearl);
+}
+
+/// The living pearls of the world the server works in: (owner, position).
+fn pearls_here(s: &crate::server::Server) -> Vec<(Option<u128>, [f64; 3])> {
+    let alive = s.proj.list.iter().filter(|p| !p.removed && p.kind == PKind::EnderPearl);
+    alive.map(|p| (p.owner, p.pos)).collect()
+}
+
+/// A guest leaves with a pearl in the host's world and one in the Nether, then comes back into the
+/// host's world: each pearl is put back once in its own world, with its ticket there, and the next
+/// save writes both into the guest's file and neither into the chunks. Fails on the code before
+/// (only the first player ticked with a world's entity walk had its pearls put back: those of a
+/// guest of the host's world stayed in its file for good).
+#[test]
+fn a_guest_coming_back_finds_its_pearls_in_flight() {
+    let (host_at, guest_at) = (feet([-5, FLOOR + 1, -5]), feet([-3, FLOOR + 1, 0]));
+    let (mut t, _g) = host_and_guest("guest-pearl-back", host_at, guest_at);
+    let visitor = guest(&t).uuid;
+    let (near, far) = ([3.5, f64::from(FLOOR) + 4.0, 3.5], [8.5, 200.0, 8.5]);
+    still_pearl(&mut t.s, visitor, near);
+    t.s.in_world(NETHER, |s| still_pearl(s, visitor, far));
+    t.s.lan_leave(0);
+    // The guest's file is on disk before it is read again.
+    t.s.writer.take().expect("writer of the guest's file").finish();
+    assert_eq!(pearls_here(&t.s), vec![], "the pearls leave with the guest");
+    assert_eq!(t.s.in_world(NETHER, |s| pearls_here(s)), vec![], "the pearls leave with the guest");
+
+    let _back = join(&mut t, "Guest", 2);
+    guest_ready(&mut t, guest_at);
+    for _ in 0..3 {
+        server_tick(&mut t);
+    }
+    assert!(guest(&t).proj_player.pending_pearls.is_empty(), "pearls left waiting");
+    assert_eq!(pearls_here(&t.s), vec![(Some(visitor), near)], "in the host's world");
+    assert!(t.s.proj.tickets.iter().any(|k| k.chunk == (0, 0) && k.live), "ticket in the host's world");
+    let (nether, ticket) =
+        t.s.in_world(NETHER, |s| (pearls_here(s), s.proj.tickets.iter().any(|k| k.chunk == (0, 0) && k.live)));
+    assert_eq!(nether, vec![(Some(visitor), far)], "in the Nether");
+    assert!(ticket, "ticket in the Nether");
+
+    let in_file = t.s.as_guest(0, |sv| crate::nbtio::list(sv.player_nbt().get("ender_pearls")).len());
+    assert_eq!(in_file, 2, "pearls in the guest's file");
+    let mut by_chunk = std::collections::BTreeMap::new();
+    t.s.projectiles_into_chunks(&mut by_chunk);
+    t.s.in_world(NETHER, |s| s.projectiles_into_chunks(&mut by_chunk));
+    assert!(by_chunk.is_empty(), "pearls of the guest in the chunks: {by_chunk:?}");
+}
+
+/// A world saved up to v0.0.7 holds the guest's pearl in its chunk and in the guest's file: one
+/// pearl flies, whichever copy is read first (the game refuses a second entity with a UUID in
+/// use). Fails without the check: two pearls.
+#[test]
+fn a_guest_pearl_saved_twice_flies_once() {
+    let (mut t, _g) = host_and_guest("guest-pearl-twice", feet([-5, FLOOR + 1, -5]), feet([-3, FLOOR + 1, 0]));
+    let visitor = guest(&t).uuid;
+    let at = [3.5, f64::from(FLOOR) + 4.0, 3.5];
+    still_pearl(&mut t.s, visitor, at);
+    let mut copy = t.s.proj_to_nbt(t.s.proj.list.last().expect("pearl"));
+    // The chunk's copy flies, the guest's file is read after it.
+    crate::nbtio::set(&mut copy, "ender_pearl_dimension", rc_proto::nbt::Nbt::String(t.s.dim.name.clone()));
+    let c = t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap();
+    crate::nbtio::set(&mut c.pdata.root, "ender_pearls", rc_proto::nbt::Nbt::List(vec![copy.clone()]));
+    server_tick(&mut t);
+    assert!(guest(&t).proj_player.pearls_read, "the guest's file was not read");
+    assert_eq!(pearls_here(&t.s), vec![(Some(visitor), at)], "file read after the chunk");
+    // The file's copy flies, the chunk is read after it.
+    t.s.proj.adopted.remove(&(0, 0));
+    t.s.entities.entry((0, 0)).or_default().push((0, copy));
+    t.s.adopt_projectiles(&[(0, 0)]);
+    assert_eq!(pearls_here(&t.s), vec![(Some(visitor), at)], "chunk read after the file");
 }
