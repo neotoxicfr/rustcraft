@@ -273,7 +273,7 @@ def scene_stats(path, mapped, everything=False, roots=()):
                 chain.append(fname[st['frame'][s]])
                 s = st['prefix'][s]
             self_t[chain[0]] += w
-            seen = set()
+            seen, edges = set(), set()  # a recursive function or call counts once per sample
             prev = None
             for name in chain:  # from the leaf to the root
                 if name == prev:
@@ -282,7 +282,8 @@ def scene_stats(path, mapped, everything=False, roots=()):
                     incl[name] += w
                     thread_of[name][tname] += w
                     seen.add(name)
-                if prev is not None:
+                if prev is not None and (name, prev) not in edges:
+                    edges.add((name, prev))
                     callers[prev][name] += w
                     callees[name][prev] += w
                 prev = name
