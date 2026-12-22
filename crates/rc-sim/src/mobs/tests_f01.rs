@@ -89,6 +89,7 @@ fn drowning_tracker_timing() {
     let mut n = 0;
     while !tracker_step(&mut m, true, 600) {
         n += 1;
+        assert!(n < 2000);
     }
     assert_eq!(n, 601 + 300);
 }
@@ -136,7 +137,16 @@ fn extra_nbt_roundtrip() {
 #[test]
 fn trade_data_follows_conversion() {
     let offers = Nbt::Compound(vec![("Recipes".into(), Nbt::List(Vec::new()))]);
-    let gossips = Nbt::List(Vec::new());
+    // Two non-empty reputation entries (distinct subjects and types), in the order the
+    // villager writes them: a cure that drops or reorders them must be seen.
+    let gossip = |who: u128, ty: &str, value: i32| {
+        Nbt::Compound(vec![
+            ("Target".into(), crate::nbtio::uuid_nbt(who)),
+            ("Type".into(), Nbt::String(ty.into())),
+            ("Value".into(), Nbt::Int(value)),
+        ])
+    };
+    let gossips = Nbt::List(vec![gossip(0x1111, "minor_positive", 7), gossip(0x2222, "major_negative", 30)]);
     let mut src = Nbt::Compound(Vec::new());
     crate::nbtio::set(&mut src, "id", Nbt::String("minecraft:villager".into()));
     crate::nbtio::set(&mut src, "Xp", Nbt::Int(42));
@@ -157,6 +167,7 @@ fn trade_data_follows_conversion() {
     let e = back.save();
     assert_eq!(e.get("Xp").and_then(Nbt::as_i64), Some(42));
     assert_eq!(e.get("Offers"), Some(&offers));
+    assert_eq!(e.get("Gossips"), Some(&gossips));
 }
 
 // ---------- End to end ----------
