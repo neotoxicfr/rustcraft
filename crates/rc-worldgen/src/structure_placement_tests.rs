@@ -6,6 +6,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use rc_proto::nbt::Nbt;
+
 use crate::chunkgen::DimGen;
 use crate::decor::Ctx;
 use crate::decor_blocks::Dir;
@@ -109,4 +111,56 @@ fn pieces_in_a_converted_chunk_only_reach_the_regenerated_band() {
             assert!(b.is(c.blocks[c.index(p[0], p[1], p[2])], block), "y {y}: {data:?} without its block at {p:?}");
         }
     }
+}
+
+/// Spawner flag of the piece, when it is a spider corridor of a mineshaft.
+fn spider_flag(p: &Piece) -> Option<&AtomicBool> {
+    let Piece::Coded { data, .. } = p else { return None };
+    match &**data {
+        CodedPiece::MsCorridor { spider: true, spider_placed, .. } => Some(spider_placed),
+        _ => None,
+    }
+}
+
+/// A spider corridor crosses chunk borders: once its spawner is placed and recorded in the
+/// starting chunk, a new generator (restart, start cache cleared) takes the flag back, otherwise
+/// the next chunk of the corridor receives a second spawner. A recorded "not placed" never
+/// cancels a flag set since.
+#[test]
+fn corridor_spawner_flag_is_read_back_after_a_restart() {
+    let Some(w) = world_data() else { return };
+    let dg = dim(w, Some(SEED));
+    let square = (-40..=40).flat_map(|x| (-40..=40).map(move |z| (x, z)));
+    let (chunk, structure, piece) = square
+        .filter_map(|(x, z)| {
+            dg.structure_starts(x, z).iter().find_map(|s| {
+                let piece = s.pieces.iter().position(|p| spider_flag(p).is_some())?;
+                Some(((x, z), s.structure, piece))
+            })
+        })
+        .next()
+        .expect("a mineshaft with a spider corridor");
+    let flag = |dg: &DimGen, set: Option<bool>| {
+        let starts = dg.structure_starts(chunk.0, chunk.1);
+        let start = starts.iter().find(|s| s.structure == structure).expect("same start");
+        let flag = spider_flag(&start.pieces[piece]).expect("same corridor");
+        if let Some(v) = set {
+            flag.store(v, Ordering::Relaxed);
+        }
+        flag.load(Ordering::Relaxed)
+    };
+    let before = dg.structures_nbt(chunk.0, chunk.1);
+    flag(&dg, Some(true));
+    let after = dg.structures_nbt(chunk.0, chunk.1);
+    let restore = |dg: &DimGen, saved: &Nbt| {
+        let (sg, t) = (dg.structures.as_ref().unwrap(), dg.structure_terrain().unwrap());
+        super::restore_placement_state(sg, chunk.0, chunk.1, t, &dg.blocks, saved);
+    };
+    restore(&dg, &before);
+    assert!(flag(&dg, None), "flag set since cancelled by an older record");
+    let restarted = dim(w, Some(SEED));
+    restore(&restarted, &before);
+    assert!(!flag(&restarted, None), "flag set from a record without spawner");
+    restore(&restarted, &after);
+    assert!(flag(&restarted, None), "recorded flag not read back");
 }

@@ -499,14 +499,20 @@ fn placement_changed(p: &Piece) -> bool {
 /// Reads back the placement state recorded in the `structures` compound of the chunk into the
 /// generator's pieces never yet placed: after a restart or a clear of the start cache, the rest
 /// of a pyramid or a shipwreck is placed at the height of its first part instead of being
-/// measured again (the game reads the same fields back). Chest and spawner flags are not read
-/// back: each sits in one chunk, decorated once.
+/// measured again, and a spider corridor whose spawner is placed gets no second one in the next
+/// chunk it crosses (the game reads the same fields back). The other chest and spawner flags are
+/// not read back: each sits in one chunk, decorated once.
 pub fn restore_placement_state(sg: &StructureGen, cx: i32, cz: i32, t: &TerrainGenerator, b: &Blocks, structures: &Nbt) {
     each_piece_with_placement_state(sg, cx, cz, t, b, structures, |_, _, p, child| {
         let Piece::Coded { data, .. } = p else { return };
         match &**data {
             CodedPiece::Scattered(sp) => restore_scattered(sp, child),
             CodedPiece::Template(tp) => restore_shipwreck_height(tp, child),
+            CodedPiece::MsCorridor { spider_placed, .. }
+                if child.get("hps").and_then(Nbt::as_i64).is_some_and(|v| v != 0) =>
+            {
+                spider_placed.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             _ => {}
         }
     });
