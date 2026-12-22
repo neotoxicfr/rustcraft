@@ -695,8 +695,11 @@ amphibious):
 - **create a path** to a set of positions with a reach r: refused below the
   world, or if the navigation cannot update (land: only on the ground, in
   a liquid or as a passenger). If the current path is not finished and already targets this target, it
-  is reused. Search region: cube ±(range + 8) around the position (± 16 and one block
-  higher for a target entity, except land which targets the entity's block with ±8);
+  is reused; "its target" is the one of the last search that found a path, recorded with its reach as
+  soon as it is found, even when the caller drops that path (reachability test of a target search):
+  the mob may then keep following the older path. Search region: cube ±(range + 8) around the
+  position (± 16 and one block higher for a target entity, except land which targets the entity's
+  block with ±8);
 - land: the target is first brought back to the **surface** (if air: we go down to the
   first non-air block +1, otherwise we go up; if solid: we go up to the first non-solid),
   except mobs allowed to target below the surface;
@@ -710,8 +713,10 @@ amphibious):
   air);
 - **stuck detection**: every 100 ticks, if the mob has travelled less than
   (v ≥ 1 ? v : v²) × 100 × 0.25 blocks (v = current speed), it is "stuck" and the path
-  is abandoned. Per node: maximum delay = distance to the node / v × 20; abandon if the time
-  spent on that node exceeds 3 times that delay;
+  is abandoned. Per node: maximum delay = distance to the node / v × 20, set on reaching for a new
+  node; abandon if the timer exceeds 3 times that delay. The timer adds up the ticks spent on nodes
+  already headed for the tick before and is NOT reset from one node to the next: only a new path or
+  the abandon clears it;
 - **cleanup** of the path at the start: nodes inside a cauldron raised by one block; mobs
   that "avoid the sun" (zombies, skeletons by day): if the mob is in shade, the path
   is truncated at the first node under open sky;
