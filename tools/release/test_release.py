@@ -2,8 +2,8 @@
 whatever the date, the order and the place of the input files; path hiding writes a valid cargo
 config (C compiler included on Linux) and finds the paths left in a binary; the committed linker
 flag, the release/rehearsal build command, the commit date set before every build (local recipe
-included), the check of the shipped file, the shipped `dist` profile and the rehearsal's second
-place stay as they must be. Expected values are stored here."""
+included), the check of the shipped file, the shipped `dist` profile, the single release run per tag
+and the rehearsal's second place stay as they must be. Expected values are stored here."""
 import gzip
 import io
 import os
@@ -149,6 +149,13 @@ class Workflows(unittest.TestCase):
         self.assertEqual(release, build_lines("reproducibility.yml"))
         self.assertIn("hide-paths.toml", release[0])
         self.assertIn("--locked", release[0])
+
+    def test_one_release_run_per_tag(self):
+        # The archive names hold the version, not the commit: two runs of one tag would replace each
+        # other's files in the same draft. Column 0 before `jobs:`, so it covers the whole run.
+        text = read_text(os.path.join(pack.ROOT, ".github", "workflows", "release.yml"))
+        block = "\nconcurrency:\n  group: release-${{ github.ref }}\n  cancel-in-progress: true\n"
+        self.assertIn(block, text[:text.index("\njobs:\n")])
 
     def test_path_check_reads_the_shipped_linux_file(self):
         # The unstripped Linux executable holds debug info that is never published.

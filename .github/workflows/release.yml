@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+# One run per tag: a tag moved and pushed again stops the older run, which would otherwise fill and
+# publish the same draft with the files of another commit.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
