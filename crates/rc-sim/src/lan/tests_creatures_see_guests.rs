@@ -276,3 +276,93 @@ fn a_slime_touching_the_guest_hurts_it() {
     assert!(hurt.is_some(), "the slime never hurt the guest it touches");
     assert_eq!(t.s.life.vit.health, 20.0, "the host far away was untouched");
 }
+
+/// A trader llama on the lead of a wandering trader, both standing among the players.
+fn leashed_trader_llama(t: &mut T, trader_at: [f64; 3], llama_at: [f64; 3]) -> (i32, i32) {
+    use crate::mobs::leash::{Anchor, Holder};
+    let trader = spawn(t, Kind::WanderingTrader, trader_at);
+    let llama = spawn(t, Kind::TraderLlama, llama_at);
+    let uuid = mob(t, trader).uuid;
+    // A trader with no despawn delay left takes its llama away with it at its first tick.
+    mob_mut(t, trader).npc.as_mut().expect("trader state").despawn_delay = 6000;
+    let i = t.s.mob_index(llama).expect("llama");
+    let mut m = t.s.mobs.list.take(i).expect("llama");
+    t.s.leash_set(&mut m, Holder::Mob(trader), Anchor::Uuid(uuid), false);
+    t.s.mobs.list.put(i, m);
+    (trader, llama)
+}
+
+/// The llama's defense objective asked, with the llama out of its slot as the mob tick holds it.
+fn defense_can_use(t: &mut T, llama: i32) -> (bool, Option<i32>) {
+    let i = t.s.mob_index(llama).expect("llama");
+    let mut m = t.s.mobs.list.take(i).expect("llama");
+    let mut g = crate::mobs::goals::mount_goals::MGoal::DefendTrader {
+        base: crate::mobs::goals::TBase::new(false, false),
+        stamp: 0,
+        by: None,
+    };
+    let used = t.s.mount_can_use(&mut g, &mut m);
+    let bound = m.bound_player();
+    t.s.mobs.list.put(i, m);
+    (used, bound)
+}
+
+/// The guest hits the wandering trader holding a trader llama, the host as near as the guest: the
+/// llama defends the trader against the guest who hit them, bound to them, not against the host.
+/// Fails on the code before (the llama judged "the player" with the host installed: it took the
+/// host and stayed unbound); sabotage verified (failure): the trader's bound player left out.
+#[test]
+fn a_trader_llama_defends_its_trader_against_the_guest_who_hit_them() {
+    let (mut t, _g) = host_and_guest("llama-defends", feet([-2, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let (trader, llama) = leashed_trader_llama(&mut t, feet([0, FLOOR + 1, 0]), feet([1, FLOOR + 1, 1]));
+    let_mobs_live(&mut t);
+    guest_hits(&mut t, trader);
+    let guest_id = guest(&t).player_id;
+    assert_eq!(mob(&t, trader).bound_player(), Some(guest_id), "the hit names the guest");
+    let (used, bound) = defense_can_use(&mut t, llama);
+    assert!(used, "the llama did not defend its trader");
+    assert_eq!(bound, Some(guest_id), "the llama is bound to the guest who hit the trader");
+    assert_eq!(t.s.installed_seat(), Some(0), "it goes on with the guest installed");
+    t.s.switch_installed_player(None);
+}
+
+/// The guest who hit the trader is gone from the world (dead): the llama has nobody to defend
+/// against, and does not fall back on the host standing by. Fails on the code before (it took
+/// the host); sabotage verified (failure): the bound player's presence not asked.
+#[test]
+fn a_trader_llama_ignores_an_attacker_who_left_the_world() {
+    let (mut t, _g) = host_and_guest("llama-absent", feet([-2, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let (trader, llama) = leashed_trader_llama(&mut t, feet([0, FLOOR + 1, 0]), feet([1, FLOOR + 1, 1]));
+    let_mobs_live(&mut t);
+    guest_hits(&mut t, trader);
+    guest_mut(&mut t).vit.dead = true;
+    let (used, bound) = defense_can_use(&mut t, llama);
+    assert!(!used, "the llama went for someone, the attacker being away");
+    assert_eq!(bound, None, "and stays unbound");
+    assert_eq!(t.s.installed_seat(), None, "the host stays installed");
+}
+
+/// The skeleton trap: a living player of the world within 10 blocks of the horse springs it,
+/// whoever they are; a spectator, a dead player, one in another world and one too far do not.
+/// Fails on the code before (only the installed player, the host, was measured: the guest 3
+/// blocks away sprang nothing); sabotage verified (failure): the guests left out.
+#[test]
+fn the_skeleton_trap_springs_for_a_guest_near_the_horse() {
+    let (mut t, _g) = host_and_guest("trap-guest", feet([-30, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
+    let at = feet([0, FLOOR + 1, 0]);
+    assert!(t.s.player_near_alive(at, 10.0), "the guest 3 blocks away did not spring the trap");
+    guest_mut(&mut t).game_mode = 3;
+    assert!(!t.s.player_near_alive(at, 10.0), "a spectator sprang the trap");
+    guest_mut(&mut t).game_mode = 0;
+    guest_mut(&mut t).vit.dead = true;
+    assert!(!t.s.player_near_alive(at, 10.0), "a dead player sprang the trap");
+    guest_mut(&mut t).vit.dead = false;
+    guest_mut(&mut t).pos = feet([11, FLOOR + 1, 0]);
+    assert!(!t.s.player_near_alive(at, 10.0), "a player 11 blocks away sprang the trap");
+    guest_mut(&mut t).pos = feet([3, FLOOR + 1, 0]);
+    guest_mut(&mut t).client_world = "minecraft:the_nether".into();
+    assert!(!t.s.player_near_alive(at, 10.0), "a player of another world sprang the trap");
+    // The host alone, close: still springs it.
+    t.s.pos = feet([2, FLOOR + 1, 0]);
+    assert!(t.s.player_near_alive(at, 10.0), "the host 2 blocks away did not spring the trap");
+}

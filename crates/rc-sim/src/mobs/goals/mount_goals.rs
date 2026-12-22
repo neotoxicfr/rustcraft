@@ -46,12 +46,18 @@ impl MGoal {
 /// Follow range divided by 4 for the duration of a call (overridden).
 const WOLF_RANGE: &str = "rustcraft:llama_wolf_range";
 
-fn quarter_range(m: &mut Mob, on: bool) {
-    if on {
-        m.attrs.follow.set_mod(WOLF_RANGE, -0.75, 2);
-    } else {
-        m.attrs.follow.remove_mod(WOLF_RANGE);
+/// Runs `f` with the follow range of `m` quartered. The factor is a transient entry pushed after
+/// the mob's own modifiers and taken off again by itself: neither `set_mod` (which would replace
+/// a modifier the mob carries under the same id) nor `remove_mod` (which would also forget that
+/// it is permanent, so that a saved modifier of that id vanished from the save) is used.
+fn with_quarter_range<R>(m: &mut Mob, f: impl FnOnce(&mut Mob) -> R) -> R {
+    const FACTOR: (&str, f64, i32) = (WOLF_RANGE, -0.75, 2);
+    m.attrs.follow.mods.push(FACTOR);
+    let r = f(m);
+    if let Some(i) = m.attrs.follow.mods.iter().rposition(|x| *x == FACTOR) {
+        m.attrs.follow.mods.remove(i);
     }
+    r
 }
 
 impl Server {
@@ -87,12 +93,7 @@ impl Server {
             },
             MGoal::Caravan { .. } => self.caravan_can_use(m),
             MGoal::LlamaHurtBy(inner) => self.goal_can_use(inner, m),
-            MGoal::WolfTarget(inner) => {
-                quarter_range(m, true);
-                let r = self.goal_can_use(inner, m);
-                quarter_range(m, false);
-                r
-            }
+            MGoal::WolfTarget(inner) => with_quarter_range(m, |m| self.goal_can_use(inner, m)),
             MGoal::Trap => m.mount.trap && self.player_near_alive(m.pos(), 10.0),
             MGoal::DefendTrader { base, stamp, by } => {
                 let Some(super::super::leash::Holder::Mob(tid)) = super::super::leash::holder(m) else {
@@ -102,12 +103,28 @@ impl Server {
                 else {
                     return false;
                 };
-                let hurt = t.last_hurt_by_mob;
+                let (hurt, bound) = (t.last_hurt_by_mob, t.bound_player());
                 *by = hurt.map(|h| h.0);
                 let ts = hurt.map_or(0, |h| h.1);
-                match hurt {
-                    Some((who, _)) => ts != *stamp && self.target_can_attack(base, m, who, true, true),
-                    None => false,
+                let Some((who, _)) = hurt else { return false };
+                if ts == *stamp {
+                    return false;
+                }
+                // "The player" who hit the trader is the one the trader is bound to, who may be a
+                // guest: the llama judges and chases them, not whoever it ticks with. Away from
+                // this world (or dead), they are not a target.
+                let Some(id) = bound.filter(|_| who == Ent::Player) else {
+                    return self.target_can_attack(base, m, who, true, true);
+                };
+                let Some(seat) = self.seat_of_player_here(id) else { return false };
+                let before = self.installed_seat();
+                self.install_player_for_mob(m, seat);
+                if self.target_can_attack(base, m, who, true, true) {
+                    m.bind_to_player(id);
+                    true
+                } else {
+                    self.install_player_for_mob(m, before);
+                    false
                 }
             }
         }
@@ -133,12 +150,7 @@ impl Server {
                 }
                 self.goal_can_continue(inner, m)
             }
-            MGoal::WolfTarget(inner) => {
-                quarter_range(m, true);
-                let r = self.goal_can_continue(inner, m);
-                quarter_range(m, false);
-                r
-            }
+            MGoal::WolfTarget(inner) => with_quarter_range(m, |m| self.goal_can_continue(inner, m)),
             MGoal::Trap => m.mount.trap && self.player_near_alive(m.pos(), 10.0),
             MGoal::DefendTrader { base, .. } => self.target_continue(base, m),
         }
@@ -157,11 +169,7 @@ impl Server {
                 }
             }
             MGoal::LlamaHurtBy(inner) => self.goal_start(inner, m),
-            MGoal::WolfTarget(inner) => {
-                quarter_range(m, true);
-                self.goal_start(inner, m);
-                quarter_range(m, false);
-            }
+            MGoal::WolfTarget(inner) => with_quarter_range(m, |m| self.goal_start(inner, m)),
             MGoal::DefendTrader { base, stamp, by } => {
                 m.target = *by;
                 if let Some(super::super::leash::Holder::Mob(tid)) = super::super::leash::holder(m)
@@ -191,11 +199,7 @@ impl Server {
                 *speed = 2.1;
             }
             MGoal::LlamaHurtBy(inner) => self.goal_stop(inner, m),
-            MGoal::WolfTarget(inner) => {
-                quarter_range(m, true);
-                self.goal_stop(inner, m);
-                quarter_range(m, false);
-            }
+            MGoal::WolfTarget(inner) => with_quarter_range(m, |m| self.goal_stop(inner, m)),
             _ => {}
         }
     }
@@ -212,19 +216,20 @@ impl Server {
                 self.caravan_tick(m, s);
             }
             MGoal::LlamaHurtBy(inner) => self.goal_tick(inner, m),
-            MGoal::WolfTarget(inner) => {
-                quarter_range(m, true);
-                self.goal_tick(inner, m);
-                quarter_range(m, false);
-            }
+            MGoal::WolfTarget(inner) => with_quarter_range(m, |m| self.goal_tick(inner, m)),
             MGoal::Trap => self.trap_trigger(m),
             MGoal::RandomStand { .. } | MGoal::DefendTrader { .. } => {}
         }
     }
 
-    /// Living player, not a spectator, within `r`.
+    /// Whether a living player of this world, not a spectator, is within `r` of `p`: any of them,
+    /// the host or a guest, not only the one installed.
     pub(crate) fn player_near_alive(&self, p: [f64; 3], r: f64) -> bool {
-        self.game_mode != 3 && self.ent_alive(Ent::Player) && super::dist2(self.pos, p) < r * r
+        let near = |at: [f64; 3], mode: i32| mode != 3 && super::dist2(at, p) < r * r;
+        (self.player_stands_here() && self.ent_alive(Ent::Player) && near(self.pos, self.game_mode))
+            || self.kept_players().any(|(_, c)| {
+                !c.vit.dead && c.vit.health > 0.0 && self.stands_here(&c.client_world) && near(c.pos, c.game_mode)
+            })
     }
 
     /// Tick of the wild run: 1 chance in 25 to try taming or to throw off.
@@ -297,5 +302,45 @@ impl Server {
         if !Self::trap_goal_present(m) {
             m.goals.add(1, Goal::Mount(MGoal::Trap));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mobs::jrand::JRand;
+    use crate::mobs::species::Kind;
+
+    fn llama() -> Mob {
+        let mut m = Mob::new(Kind::Llama, 1, 1, [0.0; 3], 0.0, JRand::new(1));
+        m.attrs.follow.base = 16.0;
+        m
+    }
+
+    /// The reduced range reaches the call, and the follow range is back as it was after it.
+    #[test]
+    fn the_wolf_search_range_is_a_quarter_for_the_call_only() {
+        let mut m = llama();
+        let inside = with_quarter_range(&mut m, |m| m.follow_range());
+        assert_eq!(inside, 4.0);
+        assert_eq!(m.follow_range(), 16.0);
+        assert!(m.attrs.follow.mods.is_empty());
+    }
+
+    /// A llama that carries a permanent modifier under the id of the reduction (an operator's
+    /// `attribute … modifier add`) keeps it, saved, after the wolf search ran. Fails on the code
+    /// before (the reduction replaced it then removed it, permanence included: the modifier was
+    /// gone from the save); sabotage verified (failure): `set_mod` and `remove_mod` put back.
+    #[test]
+    fn a_saved_modifier_of_the_same_id_survives_the_wolf_search() {
+        let mut m = llama();
+        m.attrs.follow.set_perm_mod(WOLF_RANGE, 0.5, 1);
+        let (mods, perm, value) = (m.attrs.follow.mods.clone(), m.attrs.follow.perm.clone(), m.follow_range());
+        let inside = with_quarter_range(&mut m, |m| m.follow_range());
+        assert_eq!(inside, value * 0.25, "the reduction applies on top of the modifier");
+        assert_eq!((&m.attrs.follow.mods, &m.attrs.follow.perm, m.follow_range()), (&mods, &perm, value));
+        let saved = m.attrs.save();
+        let text = format!("{saved:?}");
+        assert!(text.contains(WOLF_RANGE), "the modifier is still written to the save: {text}");
     }
 }
