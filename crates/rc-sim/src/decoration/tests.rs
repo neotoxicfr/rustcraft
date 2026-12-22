@@ -711,3 +711,21 @@ fn a_painting_hung_far_from_its_position_is_felt_where_it_hangs() {
     assert_eq!(felt(32.0, true), 0, "a painting is not living");
     finish(p, dir);
 }
+
+/// The saved block of an attached entity counts below 16 blocks from its position; a corrupt one
+/// as far as the integers go falls back to the position's block. Before, the squares overflowed:
+/// the sum wrapped below zero and the corrupt block passed for a near one.
+#[test]
+fn a_saved_block_far_away_falls_back_to_the_position() {
+    let at = |pos: [f64; 3], block: [i32; 3]| {
+        super::block_pos_of(&Nbt::Compound(vec![
+            ("Pos".into(), super::dbl(pos)),
+            ("block_pos".into(), Nbt::IntArray(block.to_vec())),
+        ]))
+    };
+    assert_eq!(at([0.5; 3], [15, 0, 0]), [15, 0, 0], "15 blocks away");
+    assert_eq!(at([0.5; 3], [16, 0, 0]), [0; 3], "16 blocks away");
+    assert_eq!(at([0.5; 3], [i32::MAX; 3]), [0; 3]);
+    assert_eq!(at([-0.5; 3], [i32::MAX; 3]), [-1; 3]);
+    assert_eq!(at([-3.0e9; 3], [i32::MAX; 3]), [i32::MIN; 3]);
+}

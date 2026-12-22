@@ -1705,8 +1705,9 @@ pub(crate) fn block_pos_of(e: &Nbt) -> P {
     let own = floor_pos(pos);
     match e.get("block_pos") {
         Some(Nbt::IntArray(a)) if a.len() == 3 => {
-            let d: i64 = (0..3).map(|i| i64::from(a[i] - own[i]).pow(2)).sum();
-            if (d as f64) < 256.0 { [a[0], a[1], a[2]] } else { own }
+            // In doubles, like the game: the squares of a corrupt block overflow the integers.
+            let d: f64 = (0..3).map(|i| (f64::from(a[i]) - f64::from(own[i])).powi(2)).sum();
+            if d < 256.0 { [a[0], a[1], a[2]] } else { own }
         }
         _ => own,
     }
