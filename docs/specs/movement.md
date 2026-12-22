@@ -724,6 +724,12 @@ The sprint modifier carries the id `minecraft:sprinting` (+0.3F, multiplicative 
 total). A received attribute replaces base and modifiers entirely: the one the server sends back
 after `START_SPRINTING` takes the place of ours instead of adding to it (speed ×1.3, not ×1.69).
 
+The server also ends a sprint by itself (a hit that knocks back further because the player runs):
+it removes the modifier and clears bit 8 of the shared flags (data 0) of the player's own entity.
+With the sprint key held the client sprints again at the next tick, and tells the server only a
+state that differs from the last it sent: here none, so the next hit has no extra knockback.
+A new entity after a death starts without a sprint and with the bases of its attributes only.
+
 ### 9.3 Box in `f32`
 
 Width, height and eyes are `f32` multiplied by the scale in `f32`; the half-width is
