@@ -7,7 +7,7 @@
 //! cut, or whose tables do not have the size they have in the game is refused as a whole: a rule
 //! that guessed would write a wrong world, a world left as it is can be converted later.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use rc_proto::nbt::{self, Nbt};
@@ -32,16 +32,16 @@ pub(crate) struct Tables {
     states: Vec<Nbt>,
     /// The entry of each state number.
     entries: Vec<u16>,
-    old_states: HashMap<OldState, u16>,
+    old_states: BTreeMap<OldState, u16>,
     /// Old block name to the state number of its default state.
-    old_names: HashMap<String, i32>,
+    old_names: BTreeMap<String, i32>,
     /// Old item, then damage value, to the new item.
-    items: HashMap<String, HashMap<i32, String>>,
-    item_numbers: HashMap<i32, String>,
+    items: BTreeMap<String, BTreeMap<i32, String>>,
+    item_numbers: BTreeMap<i32, String>,
 }
 
 /// The tables, read on first use; `None` (and a line on the error output, once) when they
-/// cannot be.
+/// cannot be. That answer is kept until the program ends: ask only once the game's data is prepared.
 pub(crate) fn tables() -> Option<&'static Tables> {
     static TABLES: OnceLock<Option<Tables>> = OnceLock::new();
     let read = || {
@@ -91,13 +91,13 @@ impl Tables {
         check("numbers of the old block states", old_state_numbers.len(), old_states.len())?;
 
         // Two equal keys would leave one: the sizes are checked on what the rules will read.
-        let old_states: HashMap<OldState, u16> = old_states
+        let old_states: BTreeMap<OldState, u16> = old_states
             .iter()
             .zip(old_state_numbers)
             .filter_map(|(state, n)| Some((old_state(state)?, *entries.get(usize::try_from(n).ok()?)?)))
             .collect();
         check("old block states", old_states.len(), 5485)?;
-        let old_names: HashMap<String, i32> = old_names
+        let old_names: BTreeMap<String, i32> = old_names
             .into_iter()
             .filter_map(|(name, n)| match n {
                 Nbt::Int(n @ 0..4096) => Some((name, n)),
@@ -106,7 +106,7 @@ impl Tables {
             .collect();
         check("old block names", old_names.len(), 254)?;
 
-        let mut by_damage: HashMap<String, HashMap<i32, String>> = HashMap::new();
+        let mut by_damage: BTreeMap<String, BTreeMap<i32, String>> = BTreeMap::new();
         for (key, new) in items {
             if let Some((old, damage)) = key.rsplit_once('.')
                 && let (Ok(damage), Nbt::String(new)) = (damage.parse::<i32>(), new)
@@ -114,9 +114,9 @@ impl Tables {
                 by_damage.entry(old.to_owned()).or_default().insert(damage, new);
             }
         }
-        check("old items with a damage value", by_damage.values().map(HashMap::len).sum(), 320)?;
+        check("old items with a damage value", by_damage.values().map(BTreeMap::len).sum(), 320)?;
         check("old items", by_damage.values().filter(|d| d.contains_key(&0)).count(), 85)?;
-        let item_numbers: HashMap<i32, String> = item_numbers
+        let item_numbers: BTreeMap<i32, String> = item_numbers
             .into_iter()
             .filter_map(|(n, item)| match item {
                 Nbt::String(item) => Some((n.parse::<i32>().ok()?, item)),
@@ -222,7 +222,11 @@ mod tests {
 
     /// Invented tables of the game's sizes.
     fn invented() -> Vec<(String, Nbt)> {
-        let old = |i: i32| state(&format!("minecraft:old{}", i % 254), &[("a", i.to_string().as_str()), ("b", "x")]);
+        // The last old state has no properties, like air.
+        let old = |i: i32| match i {
+            5484 => state("minecraft:bare", &[]),
+            _ => state(&format!("minecraft:old{}", i % 254), &[("a", i.to_string().as_str()), ("b", "x")]),
+        };
         [
             ("states", Nbt::List((0..1695).map(|i| state(&format!("minecraft:new{i}"), &[])).collect())),
             ("numbers", Nbt::IntArray((0..4096).map(|n| n % 1695).collect())),
@@ -270,8 +274,9 @@ mod tests {
         let name = "minecraft:old2";
         assert_eq!(t.entry_of_old_state(&state(name, &[("a", "256"), ("b", "x")])), Some(256));
         assert_eq!(t.entry_of_old_state(&state(name, &[("b", "x"), ("a", "256")])), Some(256), "another order");
+        assert_eq!(t.entry_of_old_state(&state("minecraft:bare", &[])), Some(1388), "no properties");
 
-        let with = |field: &str, value: Nbt| {
+        let with = |name: &str, field: &str, value: Nbt| {
             let Nbt::Compound(mut fields) = state(name, &[]) else { unreachable!() };
             fields.push((field.to_owned(), value));
             Nbt::Compound(fields)
@@ -284,9 +289,11 @@ mod tests {
             state(name, &[("a", "256")]),
             state(name, &[("a", "256"), ("b", "x"), ("c", "y")]),
             state("old2", &[("a", "256"), ("b", "x")]),
-            with("Properties", Nbt::Compound(Vec::new())),
-            with("Properties", number),
-            with("Properties", text("a=256,b=x")),
+            // Empty properties are not absent ones.
+            with("minecraft:bare", "Properties", Nbt::Compound(Vec::new())),
+            with(name, "Properties", Nbt::Compound(Vec::new())),
+            with(name, "Properties", number),
+            with(name, "Properties", text("a=256,b=x")),
             Nbt::Compound(extra),
             Nbt::Compound(Vec::new()),
             Nbt::Int(256),
