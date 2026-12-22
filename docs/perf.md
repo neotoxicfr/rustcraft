@@ -3269,7 +3269,7 @@ from the two pads of the model, same text on every run), off-world fixtures to
 | New readings | `tick max` (longest tick of the window: the server's 100-tick report has p99 = rank 99 of 100 = their maximum; the server line has no date: the report is dated by the client line before it when the next one follows within 1.5 s; across a longer gap (client stall) it counts only if the whole gap is inside the window), `tick p99 last minute` (NaN when the scene has no full minute after the start of its window: it would count loading ticks), chunks per save, resource reload, entities and block entities drawn, allocator and server chunk data (last value and growth over the window, `[perf] ram` line); `bruit.md` gains a "load of the passes" table ("differs" when a deterministic scene's load moved between passes) | ready |
 | Safeguards | a scene is skipped, with the reason, when its view, located path or model is missing, or when an exe does not contain the name of a driver variable it needs (older version); placeholders `{view:NAME}` / `{site:NAME:dx:dy:dz}` fail explicitly on an unknown name; `crates/rc-sim/src/tests_perf_pack.rs` compiles every function of the pack with our command parser (sabotage: 3 invalid lines → 3 functions refused with the game's message, among them a `team join` with two members, which the game refuses) | ready |
 | Micro-bench kit (`crates/rc-sim/src/bench_kit.rs`) | flat world with the bench's own pack, timed ticks, allocation calls with `--features memstats` (mimalloc behind a counter), `[bench] <bench> <case> <metric> <value>` lines tabled by `scenes.py micro` | first bench `bench_datapack_tick` (below) |
-| `bench_datapack_tick` (loaded machine; per world, 40 warm-up ticks then 3 runs of 200 ticks, median µs per tick; 2 worlds per launch, one line each; allocation calls per tick with `memstats`, deterministic: ±0.1%; the case fails unless the macro of the `#tick` workload wrote 7 and `#blocks` ≥ 32 × 600, so it cannot time the crowd alone) | first launch (`scenes.py micro` of its lines): crowd of 1,000 animals alone 9,452 µs (best 7,795–10,896), 2,962 allocations; + `#tick` workload 21,929 µs (best 16,949–17,899), 45,036 allocations; + 256 repeating command blocks 110,533 µs (best 97,171–109,081), 216,605 allocations. Rerun 03/11 with the checks, per world: 12,616 / 8,463 µs; 27,876 / 21,018 µs; 108,822 / 95,561 µs | finding for the command missions (C6-M12, selectors): the `#tick` workload ≈ +8 ms and +42,000 allocations per tick, the command blocks ≈ +85 ms and ≈ 670 allocations each per tick; 4 of their 8 commands select entities by distance among 1,000 (lead: spatial lookup for distance-bounded selectors, no allocation per test); timings to settle on a quiet machine |
+| `bench_datapack_tick` (loaded machine; per world, 40 warm-up ticks then 3 runs of 200 ticks, median µs per tick; 2 worlds per launch, one line each; allocation calls per tick with `memstats`, deterministic: ±0.1%; the case fails unless the macro of the `#tick` workload wrote 7 and `#blocks` gained ≥ 32 × 600 over the measured ticks, so it cannot time the crowd alone) | first launch (`scenes.py micro` of its lines): crowd of 1,000 animals alone 9,452 µs (best 7,795–10,896), 2,962 allocations; + `#tick` workload 21,929 µs (best 16,949–17,899), 45,036 allocations; + 256 repeating command blocks 110,533 µs (best 97,171–109,081), 216,605 allocations. Rerun 03/11 with the checks, per world: 12,616 / 8,463 µs; 27,876 / 21,018 µs; 108,822 / 95,561 µs | finding for the command missions (C6-M12, selectors): the `#tick` workload ≈ +8 ms and +42,000 allocations per tick, the command blocks ≈ +85 ms and ≈ 670 allocations each per tick; 4 of their 8 commands select entities by distance among 1,000 (lead: spatial lookup for distance-bounded selectors, no allocation per test); timings to settle on a quiet machine |
 
 To measure on a quiet machine before the series (D1): 3 passes of `@reference-extended` and of
 each new group on main, noise of every new scene written into the reference table; no decision
@@ -4652,6 +4652,11 @@ Fidelity fix (the world's entities tick in the order they joined its list, every
 bench_l10order -- --ignored --nocapture`): server ticks of a flat world with 1,000 entities,
 test executables of `integ/lot9` (before) and of this branch (after) run alternately, three
 rounds, minimum of 5 passes of 400 ticks per scene, loaded machine (other agents compiling).
+Found since: an arrow stuck in the ground goes away after 1,200 ticks, so the scenes holding
+arrows had lost them during the third pass (1,000 entities down to 800 when interleaved or
+grouped, to none alone) and their minima may come from the passes after it. The bench now
+keeps its arrows and prints the count after each pass: figures of these scenes to be measured
+again on the quiet bench.
 
 - Design: a rank per entity (stamped when it enters its family's list, renewed when it comes
   back into a ticking chunk), each family list kept in rank order, a k-way merge of the lists by
@@ -7083,7 +7088,11 @@ per line, load 182-188 ms; cache: load 91-104 ms (the parser without copies; the
 checks the lines, as before), +≈ 40 bytes per line that never runs (its empty parse slot),
 805 bytes per line that ran (first runs of all 100,000 lines: 164-186 ms, once). The same 20
 lines repeated 5,000 times (generated pack): 24 bytes per line, load 3.6-5.5 ms (each distinct
-line checked once) against 130-145 ms. Investigated: the first layout kept 997 bytes per line
+line checked once) against 130-145 ms. In these passes the different lines were not all so: the
+two `data modify storage` lines came back in every copy and a counter line three times in each,
+hence shared; the bench now writes 100,000 different lines (938 bytes per line that ran, 24
+repeated; load to be measured again on the quiet bench). Investigated: the first layout kept
+997 bytes per line
 (`Vec<char>` input, owned argument names, growth slack, every parse made at load: load 243 ms);
 UTF-8 text with `u32` byte ranges, argument names shared with the level (`Arc<str>`), exact
 capacities, boxed macro lines and plain functions holding only their shared line list brought
@@ -11019,6 +11028,10 @@ allocations per command, deterministic, `memstats`):
 | `tp @e[limit=1]` | 2.46 / 2.66 | 1.52 / 1.52 | 44 → 23 |
 | `kill` of 500 items | 734 / 724 | 582 / 569 | 5,539 → 535 |
 | `particle dust{…}` (registry index in both) | 1.68 | 0.97 | 32 → 30 |
+
+The lines `tag … add` and `effect give` timed the refusal, not the addition, in all runs but the
+first (the pigs already had the tag, the same effect): the bench now takes both away before each
+run, unmeasured, and fails if a command is refused; to be measured again on the quiet bench.
 
 Registry identifier of a particle and an item: 319 ns (walk) → 19 ns (index) per pair.
 

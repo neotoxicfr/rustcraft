@@ -329,18 +329,17 @@ impl Server {
     pub(crate) fn equipment_tick(&mut self) {
         let mut changed: Vec<usize> = Vec::new();
         for (k, slot) in SLOTS.iter().enumerate() {
-            let cur = self.equip_stack(k).cloned();
-            let prev = self.life.attrs.last[k].clone();
-            if crate::items::matches(prev.as_ref(), cur.as_ref()) {
+            let cur = self.equip_stack(k);
+            if crate::items::matches(self.life.attrs.last[k].as_ref(), cur) {
                 continue;
             }
+            let cur = cur.cloned();
             changed.push(k);
-            if let Some(p) = &prev {
-                for m in self.stack_mods(p, slot) {
+            if let Some(p) = std::mem::replace(&mut self.life.attrs.last[k], cur) {
+                for m in self.stack_mods(&p, slot) {
                     self.life.attrs.remove(&m.attr, &m.id);
                 }
             }
-            self.life.attrs.last[k] = cur;
         }
         let modifiers_changed = !changed.is_empty();
         for k in changed {
@@ -360,31 +359,39 @@ impl Server {
         }
     }
 
-    /// Modifiers of the worn equipment for an attribute.
-    pub(crate) fn equip_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        self.life.attrs.mods.iter().filter(|m| m.attr == name).map(|m| (m.id.clone(), m.amount, m.op)).collect()
-    }
-
-    /// Creative mode modifiers (ranges).
-    pub(crate) fn creative_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        if self.game_mode != 1 {
-            return Vec::new();
-        }
+    /// Each modifier of player attribute `name`: registered (`/attribute`), creative mode (ranges),
+    /// crouching, worn equipment, then effects. Identifier, amount, operation, read in place: the
+    /// attribute pass of every player tick compares them with what the client was told.
+    pub(crate) fn for_each_player_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
+        self.for_each_stored_mod(name, &mut visit);
         match name {
-            "minecraft:block_interaction_range" => vec![("minecraft:creative_mode_block_range".into(), 0.5, 0)],
-            "minecraft:entity_interaction_range" => vec![("minecraft:creative_mode_entity_range".into(), 2.0, 0)],
-            _ => Vec::new(),
+            "minecraft:block_interaction_range" if self.game_mode == 1 => {
+                visit("minecraft:creative_mode_block_range", 0.5, 0);
+            }
+            "minecraft:entity_interaction_range" if self.game_mode == 1 => {
+                visit("minecraft:creative_mode_entity_range", 2.0, 0);
+            }
+            // Crouching hides the player from the other players' locator bar: the game's transient
+            // modifier (total × 0), kept up to date on every player tick, read from the pose.
+            "minecraft:waypoint_transmit_range" if self.player_pose() == crate::mobs::PlayerPose::Crouching => {
+                visit("minecraft:waypoint_transmit_range_crouch", -1.0, 2);
+            }
+            _ => {}
         }
+        for m in self.life.attrs.mods.iter().filter(|m| m.attr == name) {
+            visit(&m.id, m.amount, m.op);
+        }
+        self.life.fx.for_each_modifier(name, visit);
     }
 
-    /// Crouching hides the player from the other players' locator bar: the game's transient
-    /// modifier (total × 0), kept up to date on every player tick, read from the player's pose.
-    pub(crate) fn crouch_mods(&self, name: &str) -> Vec<(String, f64, i32)> {
-        let crouching = self.player_pose() == crate::mobs::PlayerPose::Crouching;
-        if name != "minecraft:waypoint_transmit_range" || !crouching {
-            return Vec::new();
-        }
-        vec![("minecraft:waypoint_transmit_range_crouch".into(), -1.0, 2)]
+    /// Whether the modifiers of player attribute `name` are exactly `mods`, in order.
+    fn player_mods_are(&self, name: &str, mods: &[(String, f64, i32)]) -> bool {
+        let mut expected = mods.iter();
+        let mut same = true;
+        self.for_each_player_mod(name, |id, amount, op| {
+            same = same && expected.next().is_some_and(|m| m.0 == id && m.1 == amount && m.2 == op);
+        });
+        same && expected.next().is_none()
     }
 
     /// Modifiers that the worn equipment of entity compound `e` applies (broken pieces left out;
@@ -458,42 +465,40 @@ impl Server {
 
     /// Sends the transmissible attributes that changed since the last send (base or
     /// modifiers); an attribute that went back to its default state is sent without modifiers.
+    /// Compared in place: a tick without a change allocates nothing.
     pub(crate) fn sync_attributes(&mut self) {
         use rc_proto_v777::play::{Attribute, Modifier};
         let Some(reg) = self.data.registry("minecraft:attribute") else { return };
         let mut out: Vec<Attribute> = Vec::new();
-        let mut now: HashMap<i32, Sent> = HashMap::new();
         for d in ATTRS.iter().filter(|d| d.synced) {
             let Some(id) = reg.entries.iter().position(|e| e == d.name).map(|i| i as i32) else { continue };
             let base = self.base_attr(d.name);
-            let mods = self.player_mods(d.name);
+            // What the client holds: the last send, the player's default without modifiers before it.
+            let (told_base, told_mods) = match self.life.attrs.sent.get(&id) {
+                Some((base, mods)) => (*base, mods.as_slice()),
+                None => (crate::effects::player_base_or(d.name, d.default), Default::default()),
+            };
+            let changed = if base == told_base && self.player_mods_are(d.name, told_mods) {
+                None
+            } else {
+                Some(self.player_mods(d.name))
+            };
             // Kept for the pose boxes, read many times a tick: computed here once, where its parts
-            // already are, on every pass and before the skip of unchanged attributes below.
+            // already are, on every pass, the unchanged ones included.
             if d.name == "minecraft:scale" {
-                self.life.attrs.scale = Some(sanitize(d.name, crate::effects::attribute_value(base, &mods)) as f32);
+                let mods = changed.as_deref().unwrap_or(told_mods);
+                self.life.attrs.scale = Some(sanitize(d.name, crate::effects::attribute_value(base, mods)) as f32);
             }
-            let default_base = crate::effects::player_base_or(d.name, d.default);
-            if mods.is_empty() && base == default_base && !self.life.attrs.sent.contains_key(&id) {
-                continue;
-            }
-            now.insert(id, (base, mods));
-        }
-        let mut ids: Vec<i32> = now.keys().copied().collect();
-        ids.sort_unstable();
-        for id in ids {
-            let cur = &now[&id];
-            if self.life.attrs.sent.get(&id) == Some(cur) {
-                continue;
-            }
-            let modifiers = cur
-                .1
+            let Some(mods) = changed else { continue };
+            let modifiers = mods
                 .iter()
                 .map(|(mid, amount, op)| Modifier { id: mid.clone(), amount: *amount, operation: *op })
                 .collect();
-            out.push(Attribute { id, base: cur.0, modifiers });
-            self.life.attrs.sent.insert(id, cur.clone());
+            out.push(Attribute { id, base, modifiers });
+            self.life.attrs.sent.insert(id, (base, mods));
         }
         if !out.is_empty() {
+            out.sort_unstable_by_key(|a| a.id);
             self.note_own_attributes(&out);
             let _ = self.send(rc_client::Event::Attributes { entity: self.player_id, attributes: out });
         }
@@ -525,4 +530,94 @@ impl EquipAttrs {
 /// Full identifier (`minecraft:` implicit).
 fn full_id(id: &str) -> String {
     if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::other_dimension_send_tests::new_world;
+    use rc_client::Event;
+
+    /// Attributes told to the client since the last call: name, base, modifier identifiers.
+    fn told(p: &mut crate::blocks::probe::Probe) -> Vec<(String, f64, Vec<String>)> {
+        let names = p.s.data.registry("minecraft:attribute").expect("attributes").entries.clone();
+        let sent = p.take_events().into_iter().filter_map(|e| match e {
+            Event::Attributes { attributes, .. } => Some(attributes),
+            _ => None,
+        });
+        sent.flatten()
+            .map(|a| (names[a.id as usize].clone(), a.base, a.modifiers.into_iter().map(|m| m.id).collect()))
+            .collect()
+    }
+
+    /// A player whose equipment, mode, effects and `/attribute` modifiers do not change costs its
+    /// attribute ticks no allocation and no packet, whatever it holds; what changes is still told,
+    /// in the registry's order, and an attribute back at its default is told without modifiers.
+    /// Before: both compared stacks were copied, and every modifier list rebuilt, at each tick.
+    #[test]
+    fn unchanged_attributes_cost_no_allocation() {
+        let (mut p, _dir) = new_world("attrs-steady");
+        let named = |id: &str| Stack {
+            id: id.to_owned(),
+            count: 1,
+            components: Some(Nbt::Compound(vec![("minecraft:custom_name".into(), Nbt::String("Épée".into()))])),
+        };
+        let hand = 36 + p.s.held as usize;
+        p.s.slots[hand] = Some(named("minecraft:diamond_sword"));
+        p.s.slots[6] = Some(named("minecraft:diamond_chestplate"));
+        p.s.game_mode = 1;
+        p.s.add_effect(crate::effects::Inst::new("minecraft:speed", 600, 1));
+        let _ = crate::other_dimension_send_tests::run(
+            &mut p,
+            "attribute @a[limit=1] minecraft:scale modifier add rc:wide 0.5 add_value",
+        );
+        let attribute_ticks = |p: &mut crate::blocks::probe::Probe| {
+            p.s.equipment_tick();
+            p.s.sync_attributes();
+        };
+        // The world opened in creative mode: its ranges are told already.
+        p.s.life.attrs.forget_sent();
+        attribute_ticks(&mut p);
+        let first = told(&mut p);
+        let modifiers_of = |told: &[(String, f64, Vec<String>)], name: &str| {
+            told.iter().find(|a| a.0 == name).map(|a| a.2.clone())
+        };
+        for (name, id) in [
+            ("minecraft:attack_speed", "minecraft:base_attack_speed"),
+            ("minecraft:armor", "minecraft:armor.chestplate"),
+            ("minecraft:block_interaction_range", "minecraft:creative_mode_block_range"),
+            ("minecraft:movement_speed", "minecraft:effect.speed"),
+            ("minecraft:scale", "rc:wide"),
+        ] {
+            assert_eq!(modifiers_of(&first, name), Some(vec![id.to_owned()]), "{name}");
+        }
+        assert_eq!(p.s.life.attrs.scale(), 1.5);
+
+        let counter_check = crate::test_alloc::allocations();
+        drop(std::hint::black_box(Box::new(0u64)));
+        assert!(crate::test_alloc::allocations() > counter_check, "the test allocator does not count (memstats feature?)");
+        let before = crate::test_alloc::allocations();
+        for _ in 0..10 {
+            attribute_ticks(&mut p);
+        }
+        let allocations = crate::test_alloc::allocations() - before;
+        assert_eq!(allocations, 0, "allocations of 10 ticks without a change");
+        assert!(told(&mut p).is_empty(), "nothing changed: nothing told");
+        assert_eq!(p.s.life.attrs.scale(), 1.5);
+
+        // Empty hand, survival: each attribute back at its default told once, without modifiers.
+        p.s.slots[hand] = None;
+        p.s.game_mode = 0;
+        attribute_ticks(&mut p);
+        let reset = told(&mut p);
+        for name in ["minecraft:attack_speed", "minecraft:block_interaction_range", "minecraft:entity_interaction_range"] {
+            assert_eq!(modifiers_of(&reset, name), Some(Vec::new()), "{name}");
+        }
+        assert_eq!(modifiers_of(&reset, "minecraft:armor"), None, "still worn: not told again");
+        let entries = &p.s.data.registry("minecraft:attribute").expect("attributes").entries;
+        let ranks: Vec<_> = reset.iter().map(|a| entries.iter().position(|e| *e == a.0)).collect();
+        assert!(ranks.is_sorted(), "{ranks:?}");
+        attribute_ticks(&mut p);
+        assert!(told(&mut p).is_empty(), "told once");
+    }
 }

@@ -30,18 +30,21 @@ fn world(tag: &str, paths: CommandPaths) -> (Probe, std::path::PathBuf) {
 }
 
 /// µs and allocations per command of `reps` runs of `command` by the silent server, `prepare`
-/// run (unmeasured) before each; the medians of `RUNS` runs are reported.
-fn time_command(p: &mut Probe, bench: &str, case: &str, command: &str, reps: u32, prepare: &dyn Fn(&mut Probe)) {
+/// run (unmeasured) before each; the medians of `RUNS` runs are reported. Whether every run of the
+/// command succeeded.
+fn time_command(p: &mut Probe, bench: &str, case: &str, command: &str, reps: u32, prepare: &dyn Fn(&mut Probe)) -> bool {
     let (mut us, mut allocs) = (Vec::new(), Vec::new());
+    let mut succeeded = true;
     for _ in 0..RUNS {
         let (mut spent, mut count) = (std::time::Duration::ZERO, 0u64);
         for _ in 0..reps {
             prepare(p);
             let src = p.s.server_source();
             let (start, a) = (std::time::Instant::now(), bench_kit::allocations());
-            std::hint::black_box(p.s.perform(src, command));
+            let (ok, _) = std::hint::black_box(p.s.perform(src, command));
             spent += start.elapsed();
             count += bench_kit::allocations() - a;
+            succeeded &= ok;
             let _ = p.take_events();
         }
         us.push(spent.as_secs_f64() * 1e6 / f64::from(reps));
@@ -51,6 +54,7 @@ fn time_command(p: &mut Probe, bench: &str, case: &str, command: &str, reps: u32
     if cfg!(feature = "memstats") {
         bench_kit::report(bench, case, "allocs_per_command", bench_kit::median(&allocs));
     }
+    succeeded
 }
 
 fn with(set: impl Fn(&mut CommandPaths)) -> CommandPaths {
@@ -67,15 +71,28 @@ fn feedback_case(variant: &str, paths: CommandPaths) {
     for i in 0..100 {
         cmd(&mut p, &format!("summon minecraft:pig {} -60 {} {{NoAI:1b}}", 2 + i % 20, 2 + i / 20));
     }
-    let none: &dyn Fn(&mut Probe) = &|_| {};
-    for (case, command) in [
-        ("tag_100", "tag @e[type=minecraft:pig] add seen"),
-        ("tag_list_100", "tag @e[type=minecraft:pig] list"),
-        ("effect_100", "effect give @e[type=minecraft:pig] minecraft:speed 5 0 true"),
-        ("score_add_100", "scoreboard players add @e[type=minecraft:pig] bf 1"),
-        ("tp_one", "tp @e[type=minecraft:pig,limit=1] 2.5 -60 2.5"),
-    ] {
-        time_command(&mut p, "command_feedback", &format!("{case}_{variant}"), command, 200, none);
+    // Undone (unmeasured) before each run, refused the first time: a tag or an effect the pigs
+    // already have would be refused, and the refusal measured.
+    let undo = |command: &'static str| {
+        move |p: &mut Probe| {
+            let src = p.s.server_source();
+            let _ = p.s.perform(src, command);
+        }
+    };
+    type Prepare<'a> = &'a dyn Fn(&mut Probe);
+    let none: Prepare = &|_| {};
+    let untag = undo("tag @e[type=minecraft:pig] remove seen");
+    let clear = undo("effect clear @e[type=minecraft:pig] minecraft:speed");
+    let cases: [(&str, &str, Prepare); 5] = [
+        ("tag_100", "tag @e[type=minecraft:pig] add seen", &untag),
+        ("tag_list_100", "tag @e[type=minecraft:pig] list", none),
+        ("effect_100", "effect give @e[type=minecraft:pig] minecraft:speed 5 0 true", &clear),
+        ("score_add_100", "scoreboard players add @e[type=minecraft:pig] bf 1", none),
+        ("tp_one", "tp @e[type=minecraft:pig,limit=1] 2.5 -60 2.5", none),
+    ];
+    for (case, command, prepare) in cases {
+        let succeeded = time_command(&mut p, "command_feedback", &format!("{case}_{variant}"), command, 200, prepare);
+        assert!(succeeded, "{case}: refusals measured");
     }
     // 500 items summoned again (unmeasured) before each kill.
     let summon_items = |p: &mut Probe| {
