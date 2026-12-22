@@ -21,7 +21,11 @@ screen), features, biomes, simulation distance, difficulty, game rules, brand
   `open_sign_editor` (special screens).
 - DONE (`miscellaneous.md`, `rc-client/src/misc.rs`): `set_entity_link` (leashes),
   `take_item_entity`, `player_combat_enter`/`end` (ignored), `post_effects`, `projectile_power`,
-  `add_transient_block`, `move_minecart_along_track` (not tested: experimental mode).
+  `add_transient_block`, `move_minecart_along_track` (not tested: experimental mode; the steps move
+  the minecart on each tick, but the experiment's own drawing is missing: orientation without the
+  rail probe, position by steps between two ticks for the minecart, its passengers and the camera,
+  `entities-objects.md` "new behaviour" and `miscellaneous.md` § 5.6; to do with
+  `rotateWithMinecart`).
 
 ## C. Screens and comfort
 
