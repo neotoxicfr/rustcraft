@@ -258,6 +258,8 @@ mod tests {
         assert_eq!(check("minecraft:damage", "-1"), Err("Value must be non-negative: -1".into()));
         assert_eq!(check("minecraft:damage", "3"), Ok(()));
         assert_eq!(check("minecraft:max_stack_size", "100"), Err("Value must be within range [1;99]: 100".into()));
+        // Hexadecimal: a final `b` is a digit.
+        assert_eq!(check("minecraft:max_stack_size", "0x6b"), Err("Value must be within range [1;99]: 107".into()));
         assert_eq!(check("minecraft:max_damage", "0"), Err("Value must be positive: 0".into()));
         assert_eq!(
             check("minecraft:minimum_attack_charge", "1.5f"),
@@ -280,6 +282,8 @@ mod tests {
     fn compound_and_list_components_refuse_plain_values() {
         assert_eq!(check("minecraft:enchantments", "'x'"), Err("Not a map: \"x\"".into()));
         assert_eq!(check("minecraft:food", "5"), Err("Not a map: 5".into()));
+        assert_eq!(check("minecraft:food", "0x6b"), Err("Not a map: 107".into()));
+        assert_eq!(check("minecraft:food", "0x7fsb"), Err("Not a map: 127b".into()));
         assert_eq!(check("minecraft:trim", "3b"), Err("Not a map: 3b".into()));
         assert_eq!(check("minecraft:fireworks", "7L"), Err("Not a map: 7L".into()));
         assert_eq!(check("minecraft:lore", "1.5f"), Err("Not a list: 1.5f".into()));

@@ -131,7 +131,37 @@ pub(crate) fn build_slot_names() -> Vec<(String, usize)> {
     v
 }
 
-fn check_bounds<T: PartialOrd + std::fmt::Display + Copy>(
+/// A numeric argument's value, written in its errors as the game writes the number: Java's text of
+/// a `float` or `double` (`1.0`, `1.0E10`), plain digits for an integer.
+trait ArgNumber: PartialOrd + Copy {
+    fn java_text(self) -> String;
+}
+
+impl ArgNumber for i32 {
+    fn java_text(self) -> String {
+        self.to_string()
+    }
+}
+
+impl ArgNumber for i64 {
+    fn java_text(self) -> String {
+        self.to_string()
+    }
+}
+
+impl ArgNumber for f32 {
+    fn java_text(self) -> String {
+        crate::javafmt::jf(self)
+    }
+}
+
+impl ArgNumber for f64 {
+    fn java_text(self) -> String {
+        crate::javafmt::jd(self)
+    }
+}
+
+fn check_bounds<T: ArgNumber>(
     r: &mut Reader<'_>,
     start: usize,
     v: T,
@@ -148,13 +178,13 @@ fn check_bounds<T: PartialOrd + std::fmt::Display + Copy>(
         && v < min
     {
         r.cursor = start;
-        return Err(r.err(low, vec![min.to_string(), v.to_string()]));
+        return Err(r.err(low, vec![min.java_text(), v.java_text()]));
     }
     if let Some(max) = b.max
         && v > max
     {
         r.cursor = start;
-        return Err(r.err(big, vec![max.to_string(), v.to_string()]));
+        return Err(r.err(big, vec![max.java_text(), v.java_text()]));
     }
     Ok(())
 }
@@ -629,7 +659,13 @@ fn criteria_ok(s: &str, data: &Data) -> bool {
         return TEAM_COLORS.contains(&c);
     }
     let Some((t, v)) = s.split_once(':') else { return false };
-    let to_id = |x: &str| x.replacen('.', ":", 1);
+    // Each half is an identifier split at its first `.`, in namespace `minecraft` when none is
+    // written (`stone`, `.stone`), as the game reads it.
+    let to_id = |x: &str| match x.split_once('.') {
+        Some((ns, path)) if !ns.is_empty() => format!("{ns}:{path}"),
+        Some((_, path)) => format!("minecraft:{path}"),
+        None => format!("minecraft:{x}"),
+    };
     let ty = to_id(t);
     match stat_registry(&ty) {
         Some(reg) => data.contains(reg, &to_id(v)),
@@ -1313,8 +1349,11 @@ impl<'a, 'r> ItemPredParser<'a, 'r> {
         match read_id(self.r) {
             Ok(id) if self.r.cursor > at && check(self.data, &id) => true,
             Ok(id) => {
+                // Unknown identifier: its error, like the game, as soon as something was read
+                // (`foo:` too); nothing read leaves the plain invalid-identifier error.
+                let read_any = self.r.cursor > at;
                 self.r.cursor = at;
-                let e = (self.r.cursor > at || !id.ends_with(':')).then(|| self.r.err(key, vec![id]));
+                let e = read_any.then(|| self.r.err(key, vec![id]));
                 self.fail(at, what, e);
                 false
             }
@@ -1879,5 +1918,67 @@ mod tests {
         assert_eq!(run(&ArgType::BlockState, "oak_stairs[foo=up]", &d), Err("argument.block.property.unknown"));
         assert_eq!(run(&ArgType::BlockState, "#logs", &d), Err("argument.block.tag.disallowed"));
         assert_eq!(run(&ArgType::BlockPredicate, "#logs[axis=y]", &d), Ok(13));
+    }
+
+    /// A refused bound is written as the game writes the number: Java's text of a float or a
+    /// double (`1.0`, `1.0E10`), plain digits for an integer.
+    #[test]
+    fn refused_bounds_are_written_like_the_game() {
+        let d = Data::default();
+        let refusal = |ty: &ArgType, s: &str| {
+            let c: Vec<char> = s.chars().collect();
+            let mut r = Reader::new(&c, 0);
+            let e = parse(ty, &mut r, &d, Source { restricted: true, selectors: true }).unwrap_err();
+            (e.key, e.args)
+        };
+        let key_args = |key: &'static str, args: [&str; 2]| (key, args.map(str::to_owned).to_vec());
+        assert_eq!(
+            refusal(&ArgType::Float(Bounds { min: Some(1.0), max: None }), "0.5"),
+            key_args("argument.float.low", ["1.0", "0.5"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Float(Bounds { min: None, max: Some(4.5) }), "5"),
+            key_args("argument.float.big", ["4.5", "5.0"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Double(Bounds { min: None, max: Some(1e10) }), "20000000000"),
+            key_args("argument.double.big", ["1.0E10", "2.0E10"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Integer(Bounds { min: Some(1), max: Some(64) }), "65"),
+            key_args("argument.integer.big", ["64", "65"])
+        );
+        assert_eq!(
+            refusal(&ArgType::Long(Bounds { min: Some(-3), max: None }), "-4"),
+            key_args("argument.long.low", ["-3", "-4"])
+        );
+    }
+
+    /// Each half of a statistic criterion takes the namespace `minecraft` when it names none
+    /// (`stone`, `.stone`), as the game reads it.
+    #[test]
+    fn criteria_halves_default_to_the_minecraft_namespace() {
+        let mut d = Data::default();
+        d.set_registry(STAT_TYPE, vec!["minecraft:mined".into()]);
+        d.set_registry(BLOCK, vec!["minecraft:stone".into()]);
+        for ok in ["minecraft.mined:minecraft.stone", "minecraft.mined:stone", "mined:minecraft.stone", ".mined:.stone"]
+        {
+            assert!(criteria_ok(ok, &d), "{ok} refused");
+        }
+        for bad in ["minecraft.mined:dirt", "other.mined:stone", "mined:other.stone", "mined"] {
+            assert!(!criteria_ok(bad, &d), "{bad} accepted");
+        }
+    }
+
+    /// An unknown item read up to a `:` keeps the unknown-item error, like the game: `foo:`, `:`
+    /// and `minecraft:` name items that do not exist.
+    #[test]
+    fn unknown_item_ending_with_a_colon_keeps_its_error() {
+        let mut d = Data::default();
+        d.set_registry(ITEM, vec!["minecraft:stick".into()]);
+        for text in ["foo:", ":", "minecraft:"] {
+            assert_eq!(run(&ArgType::ItemPredicate, text, &d), Err("argument.item.id.invalid"), "{text}");
+        }
+        assert_eq!(run(&ArgType::ItemPredicate, "stick", &d), Ok(5));
     }
 }

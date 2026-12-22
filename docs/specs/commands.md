@@ -44,7 +44,7 @@ Node order on the server side (informative): breadth-first traversal from the ro
 
 ### 1.2 Building the tree on the client
 
-- Validation: all nodes must be buildable, resolving redirects first (a node whose target is not yet built waits); if a full pass makes no more progress → "impossible" tree, decoding error (disconnect).
+- Validation: all nodes must be buildable, resolving redirects first (a node whose target is not yet built waits); if a full pass makes no more progress → "impossible" tree, decoding error (disconnect). A second pass of the same kind then requires every node to be resolvable after all its children: a node that is its own descendant through children alone (a child loop) makes the tree impossible too. Both passes together refuse a loop of redirects alone or of children alone; a loop that goes through a redirect and children (`execute … run` back to the root) is allowed.
 - Recursive resolution from the root with memoisation (cycles through redirects are allowed). A child that resolves to the **root** is not added as a child.
 - Argument type with an unknown index: the node becomes a root… but its properties are not read, so the rest of the packet is misaligned (in practice: decoding error). A client must know all 62 types.
 - Each reception **replaces** the whole tree. The server sends it on entering the game, on every operator level change (§ 4.5), after `/reload` and a few other permission changes.

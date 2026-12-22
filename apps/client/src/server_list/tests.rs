@@ -144,7 +144,7 @@ impl Reply<'_> {
     fn answer(&self, latency_ms: u64) -> Result<PingOutcome, StatusError> {
         let status = status::parse_status_json(&self.json());
         let compatible = self.protocol == rc_proto_v777::PROTOCOL;
-        Ok(PingOutcome::Modern(status::Pinged { status, latency_ms, compatible }))
+        Ok(PingOutcome::Modern(status::Pinged { status, latency_ms: Some(latency_ms), compatible }))
     }
 }
 
@@ -421,6 +421,42 @@ fn kept_row_texts_are_the_texts_built_every_frame() {
     // First frame, queries sent, answers, language, width: five rows each; then the renamed row
     // twice (edited, answered).
     assert_eq!(kept_builds, 5 * 5 + 2);
+}
+
+/// A server that answers the status and never the ping: like the game, the row shows its MOTD
+/// and its players (not the version, even of another protocol) and keeps its icon, while the
+/// status picture and its tooltip stay those of a query in progress. (The row used to say that
+/// the server could not be reached.)
+#[test]
+fn status_without_a_pong_keeps_the_row_in_progress() {
+    let lang = rc_text::Lang::default();
+    let icon = png_icon(64, 4);
+    for protocol in [rc_proto_v777::PROTOCOL, 47] {
+        let reply = Reply {
+            motd: "Hello".into(),
+            players: Some((7, 20, &["Zoé"])),
+            version: "Some version",
+            protocol,
+            favicon: Some(&icon),
+        };
+        let mut answer = reply.answer(0);
+        if let Ok(PingOutcome::Modern(pinged)) = &mut answer {
+            pinged.latency_ms = None;
+        }
+        let mut row = Row::new(ServerEntry::new("s", "s.example"));
+        row.set_ping(Ping::Pinging);
+        assert!(row.take_answer(answer), "new icon to save");
+        assert_eq!(row.entry.icon.as_ref(), Some(&icon));
+        // No players tooltip: it is for finished queries only.
+        assert!(matches!(row.ping, Ping::NoPong(_)), "{:?}", row.ping);
+        let texts = RowTexts::new(&Fixed, &lang, "s", &row.ping, ROW_W - 4);
+        assert_eq!(texts.motd_lines, [styled(&Component::text("Hello"), &lang)]);
+        assert_eq!(texts.status, player_count(Some((7, 20)), &lang), "protocol {protocol}");
+        for ms in (0..800).step_by(100) {
+            assert_eq!(status_sprite(&row.ping, 1, ms), status_sprite(&Ping::Pinging, 1, ms));
+        }
+        assert_eq!(status_tooltip(&row.ping, &lang), status_tooltip(&Ping::Pinging, &lang));
+    }
 }
 
 // --- Writes of servers.dat ---

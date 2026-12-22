@@ -17,7 +17,10 @@ fn main() {
         Ok(PingOutcome::Modern(p)) => {
             let s = &p.status;
             println!("version: {:?}; compatible: {}", s.version, p.compatible);
-            println!("latency: {} ms", p.latency_ms);
+            match p.latency_ms {
+                Some(ms) => println!("latency: {ms} ms"),
+                None => println!("latency: none (no pong)"),
+            }
             match &s.players {
                 Some(pl) => {
                     println!("players: {}/{}", pl.online, pl.max);

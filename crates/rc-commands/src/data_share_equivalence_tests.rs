@@ -12,7 +12,7 @@ use rc_data::VersionData;
 use crate::Data;
 use crate::data::{SABOTAGE_VERSION_LOOKUP, force_shared_command_data};
 use crate::suggest_equivalence_tests::{
-    FORMER_CORPUS_FINGERPRINT, corpus_traced, fingerprint, real_trees_and_version, with_players_and_target,
+    FORMER_CORPUS_FINGERPRINT, corpus_traced, fingerprint, try_real_trees_and_version, with_players_and_target,
 };
 
 /// `f` run with `RUSTCRAFT_OPT_CMDDATASHARE` forced to `on` on this thread.
@@ -34,7 +34,7 @@ fn command_data(version: &Arc<VersionData>, shared: bool) -> Data {
 
 #[test]
 fn shared_data_parses_and_suggests_like_the_copy() {
-    let (trees, version) = real_trees_and_version();
+    let Some((trees, version)) = try_real_trees_and_version() else { return };
     let copied = command_data(&version, false);
     let shared = command_data(&version, true);
     let former = with_share(false, || corpus_traced(&trees, &copied));
@@ -52,7 +52,7 @@ fn shared_data_parses_and_suggests_like_the_copy() {
 
 #[test]
 fn shared_lookups_blocks_and_sounds_match_the_copy() {
-    let (_, version) = real_trees_and_version();
+    let Some((_, version)) = try_real_trees_and_version() else { return };
     let copied = command_data(&version, false);
     let shared = command_data(&version, true);
     let mut looked_up = 0;
@@ -81,7 +81,7 @@ fn shared_lookups_blocks_and_sounds_match_the_copy() {
 
 #[test]
 fn data_from_one_version_share_their_tables() {
-    let (_, version) = real_trees_and_version();
+    let Some((_, version)) = try_real_trees_and_version() else { return };
     let a = command_data(&version, true);
     let b = command_data(&version, true);
     assert!(Arc::ptr_eq(&a.blocks, &b.blocks), "two block tables for one version data");

@@ -525,15 +525,13 @@ impl crate::App {
         // F3+L in singleplayer: the integrated server's full ticks, for `server/`.
         let solo = self.solo.is_some();
         let mut recording = self.debug.profiling.as_mut().filter(|_| solo).map(|p| &mut p.server_ticks);
-        for s in st.take_samples() {
-            if s.len() >= 4 {
-                if let Some(r) = &mut recording {
-                    r.push((s[0], rc_sim::progress::now_ms()));
-                }
-                logs.tick.push([s[0], s[1], s[2], s[3]]);
-                logs.smoothed_tick_ms = logs.smoothed_tick_ms * 0.8 + s[1] as f32 / 1e6 * 0.199_999_99;
+        st.drain_samples(|s| {
+            if let Some(r) = &mut recording {
+                r.push((s[0], rc_sim::progress::now_ms()));
             }
-        }
+            logs.tick.push(s);
+            logs.smoothed_tick_ms = logs.smoothed_tick_ms * 0.8 + s[1] as f32 / 1e6 * 0.199_999_99;
+        });
         // Like the game: every tick of the play phase, from entry (no waiting for the
         // position); the subscription follows the frames graph.
         if !self.session.link.in_play() {
