@@ -117,6 +117,12 @@ impl TooltipWorld {
         ItemStack { item: self.registry_id("minecraft:item", item), count: 1, added, removed: Vec::new() }
     }
 
+    /// Potion whose effect lasts 900 ticks: 45 seconds at 20 ticks per second.
+    pub fn regeneration_potion(&self) -> ItemStack {
+        let potion = self.registry_id("minecraft:potion", "minecraft:regeneration");
+        self.stack("minecraft:potion", vec![("potion_contents", potion_of(potion))])
+    }
+
     /// The stacks of the proofs, with a short label each.
     pub fn stacks(&self) -> Vec<(&'static str, ItemStack)> {
         let potion = self.registry_id("minecraft:potion", "minecraft:swiftness");

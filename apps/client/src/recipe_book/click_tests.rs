@@ -182,3 +182,21 @@ fn the_search_hint_is_grey_and_italic() {
         expected.iter().map(|c| &c.style).collect::<Vec<_>>()
     );
 }
+
+/// The recipe search does not depend on the tick rate of the world either: a potion of 45 seconds
+/// answers to "0:45" at 10 ticks per second.
+#[test]
+fn recipe_index_ignores_the_tick_rate_of_the_world() {
+    use crate::tooltips::test_fixture::{TooltipWorld, world_inputs_lock};
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let received = Received::default();
+    let ctx = Ctx { data: &world.data, rec: &received, item_names: &world.item_names };
+    let mut book = RecipeBook::new();
+    book.known_recipes.insert(3, (entry(3, SlotDisplay::Stack(world.regeneration_potion())), 3));
+    crate::tooltips::set_context(true, false, 10.0);
+    book.ensure_index(&ctx, &world.english, &world.items(), &[]);
+    crate::tooltips::set_context(false, false, 20.0);
+    let lines = book.index.as_ref().expect("index").1[&3].join(" ");
+    assert!(lines.contains("0:45"), "{lines}");
+}

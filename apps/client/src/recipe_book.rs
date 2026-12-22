@@ -1220,6 +1220,7 @@ impl RecipeBook {
                 false => (id, Cow::Owned(ctx.resolve(e.display.result()))),
             })
             .collect();
+        let _context = crate::tooltips::outside_worlds();
         let index = index_lines(&results, self.opts.index_threads, it, |it, stacks| {
             search_lines(stacks, it, ench, lang, ctx.item_names)
         });

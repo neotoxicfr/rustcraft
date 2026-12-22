@@ -143,6 +143,23 @@ pub fn set_context(peaceful: bool, operator: bool, tick_rate: f32) {
     }
 }
 
+/// Context the search indexes are made in, the current one being put back when dropped.
+pub(crate) struct OutsideWorlds(bool, f32);
+
+/// The game makes the lines of its search indexes without a world: 20 ticks per second and no
+/// peaceful difficulty, whatever those of the current one.
+pub(crate) fn outside_worlds() -> OutsideWorlds {
+    let before = OutsideWorlds(context().0, tick_rate());
+    set_context(false, context().1, 20.0);
+    before
+}
+
+impl Drop for OutsideWorlds {
+    fn drop(&mut self) {
+        set_context(self.0, context().1, self.1);
+    }
+}
+
 fn tick_rate() -> f32 {
     f32::from_bits(TICK_RATE.load(std::sync::atomic::Ordering::Relaxed))
 }
