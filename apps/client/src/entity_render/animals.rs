@@ -218,18 +218,16 @@ fn saddle_bit(e: &Entity) -> u32 {
     if e.equipment[7].is_some() { SADDLE } else { 0 }
 }
 
-/// Custom name whose displayed text is exactly `name` (index 2). A plain string, or a compound with
-/// no siblings, is compared without allocating; a name with siblings (`extra`) or a list of
-/// components shows the text of all its parts, so it is flattened first.
-fn named(e: &Entity, name: &str) -> bool {
-    use rc_proto::nbt::Nbt;
-    let Some(rc_proto_v777::entity::Meta::Text(Some(n))) = e.meta.get(&2) else { return false };
-    match n {
-        Nbt::String(s) => s == name,
-        Nbt::Compound(_) if !matches!(n.get("extra"), Some(Nbt::List(l)) if !l.is_empty()) => {
-            n.get("text").and_then(Nbt::as_str) == Some(name)
-        }
-        _ => rc_text::from_nbt(n).is_some_and(|c| rc_text::plain_string(&c, &rc_text::Lang::default()) == name),
+/// Rabbit texture: 7 when the whole displayed text of its custom name is "Toast" (text kept on
+/// reception), otherwise its variant.
+fn rabbit_skin(e: &Entity) -> u32 {
+    if custom_name(e).is_some_and(|n| n == "Toast") {
+        return 7;
+    }
+    match e.meta_int(18).unwrap_or(0) {
+        v @ 0..=5 => v as u32,
+        99 => 6,
+        _ => 0,
     }
 }
 
@@ -251,18 +249,7 @@ pub(super) fn skin(r: &EntityRenderer, e: &Entity) -> Option<u32> {
         "skeleton_horse" | "zombie_horse" => body_item(r, e) | saddle_bit(e),
         "llama" | "trader_llama" => body_item(r, e) | (int(21).clamp(0, 3) as u32) << 16,
         "mooshroom" => u32::from(int(18) == 1) << 16,
-        "rabbit" => {
-            let t = if named(e, "Toast") {
-                7
-            } else {
-                match int(18) {
-                    v @ 0..=5 => v as u32,
-                    99 => 6,
-                    _ => 0,
-                }
-            };
-            t << 16
-        }
+        "rabbit" => rabbit_skin(e) << 16,
         "parrot" => (int(20).clamp(0, 4) as u32) << 16,
         _ => 0,
     })
@@ -2321,6 +2308,11 @@ mod tests {
                 ("extra".into(), Nbt::List(extra.iter().map(|s| text(s)).collect())),
             ])
         };
+        let keyed = |key: &str, fallback: Option<&str>| {
+            let mut c = vec![("translate".into(), Nbt::String(key.into()))];
+            c.extend(fallback.map(|f| ("fallback".into(), Nbt::String(f.into()))));
+            Nbt::Compound(c)
+        };
         let mut all = spawn("rabbit");
         let e = all.map.get_mut(&7).unwrap();
         for (name, toast) in [
@@ -2330,15 +2322,18 @@ mod tests {
             (with_extra("Toast", &[""]), true),
             (with_extra("To", &["ast"]), true),
             (Nbt::List(vec![text("To"), text("ast")]), true),
+            (keyed("rustcraft.no_such_key", Some("Toast")), true),
+            (keyed("Toast", None), true),
             (with_extra("Toast", &["!"]), false),
+            (keyed("Toast", Some("Bread")), false),
             (text("Toast!"), false),
             (Nbt::String("toast".into()), false),
         ] {
             e.meta.insert(2, Meta::Text(Some(name.clone())));
-            assert_eq!(named(e, "Toast"), toast, "{name:?}");
+            assert_eq!(rabbit_skin(e) == 7, toast, "{name:?}");
         }
         e.meta.insert(2, Meta::Text(None));
-        assert!(!named(e, "Toast"));
+        assert_ne!(rabbit_skin(e), 7);
     }
 
     /// Turtle placed on the bottom of the water: swims (front legs in z), not the land walk (y).
