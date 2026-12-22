@@ -13,10 +13,10 @@ use crate::decor::Ctx;
 use crate::decor_blocks::Dir;
 use crate::decor_region::{BeData, DecoChunk, Region, Retro};
 use crate::decor_rng::DecoRng;
-use crate::structure::tests::{dim, world_data};
+use crate::structure::tests::{dim, single_biome, world_data};
 use crate::structure::{Piece, Start};
 use crate::structure_coded::CodedPiece;
-use crate::structure_place::place_step;
+use crate::structure_place::{place_start_zone, place_step};
 use crate::structure_stronghold::{Door, ShKind, ShPiece};
 use crate::template::BBox;
 
@@ -163,4 +163,45 @@ fn corridor_spawner_flag_is_read_back_after_a_restart() {
     assert!(!flag(&restarted, None), "flag set from a record without spawner");
     restore(&restarted, &after);
     assert!(flag(&restarted, None), "recorded flag not read back");
+}
+
+/// Buried treasure: once the chest is placed, the piece's recorded box is the chest's block,
+/// no longer the provisional height 90 of the start.
+#[test]
+fn buried_treasure_saves_the_position_of_its_chest() {
+    let Some(w) = world_data() else { return };
+    let dg = single_biome(w, SEED, "minecraft:beach");
+    let sg = dg.structures.clone().expect("structures");
+    let square = (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z)));
+    let start = square
+        .filter_map(|(x, z)| {
+            dg.structure_starts(x, z).iter().find(|s| sg.defs[s.structure].id == "minecraft:buried_treasure").cloned()
+        })
+        .next()
+        .expect("buried treasure in a beach world");
+    let origin = (start.cx, start.cz);
+    let mut chunks = layered_chunks(&dg, origin, &[("minecraft:stone", 60), ("minecraft:sand", 64)]);
+    chunks[4].structures = Some(dg.structures_nbt(origin.0, origin.1));
+    let saved_box = |c: &DecoChunk| {
+        let starts = c.structures.as_ref().and_then(|s| s.get("starts")).expect("starts");
+        let children = starts.get("minecraft:buried_treasure").and_then(|s| s.get("Children"));
+        let Some(Nbt::List(children)) = children else { panic!("treasure missing: {starts:?}") };
+        let Some(Nbt::IntArray(b)) = children[0].get("BB") else { panic!("box missing") };
+        b.clone()
+    };
+    let (x, z) = (origin.0 * 16 + 9, origin.1 * 16 + 9);
+    assert_eq!(saved_box(&chunks[4]), [x, 90, z, x, 90, z], "before the placement");
+    let deco = dg.deco.clone().expect("decorator");
+    {
+        let mut r = region(&dg, &mut chunks);
+        let mut cx = Ctx::new(&mut r, &deco);
+        let min = [origin.0 * 16, dg.min_y + 1, origin.1 * 16];
+        let zone = BBox::new(min, [min[0] + 15, dg.min_y + dg.height - 1, min[2] + 15]);
+        place_start_zone(&mut cx, &sg, &start, &mut DecoRng::legacy(5), zone, false, None);
+    }
+    let c = &mut chunks[4];
+    let chest = c.be_data.iter().map(|(p, _)| *p).next().expect("chest placed");
+    assert_eq!(chest, [x, 60, z], "chest on the first stone");
+    dg.refresh_placement_state(c);
+    assert_eq!(saved_box(c), [x, 60, z, x, 60, z], "after the placement");
 }

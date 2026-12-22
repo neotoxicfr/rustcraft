@@ -841,7 +841,7 @@ fn place_piece(
             place_element(cx, sg, &jp.element, jp, jp.pos, rng, zone, reference, keep);
         }
         Piece::Coded { data, bbox, .. } => match &**data {
-            CodedPiece::BuriedTreasure => buried_treasure(cx, *bbox, rng, zone),
+            CodedPiece::BuriedTreasure { chest } => buried_treasure(cx, *bbox, chest, rng, zone),
             CodedPiece::Template(tp) => crate::structure_templ::place(cx, sg, tp, rng, zone, reference),
             CodedPiece::Scattered(sp) => crate::structure_scattered::place(cx, sg, sp, rng, zone),
             CodedPiece::Stronghold(sp) => crate::structure_stronghold::place(cx, sg, sp, *bbox, rng, zone),
@@ -925,7 +925,7 @@ fn place_element(
 
 // ---------------------------------------------------------------- Buried treasure (§ 8.14)
 
-fn buried_treasure(cx: &mut Ctx, bbox: BBox, rng: &mut DecoRng, zone: BBox) {
+fn buried_treasure(cx: &mut Ctx, bbox: BBox, placed_at: &OnceLock<[i32; 3]>, rng: &mut DecoRng, zone: BBox) {
     let r = &mut *cx.r;
     let b = r.b;
     let (x, z) = (bbox.min[0], bbox.min[2]);
@@ -951,6 +951,8 @@ fn buried_treasure(cx: &mut Ctx, bbox: BBox, rng: &mut DecoRng, zone: BBox) {
                     r.set_p(q, st, 3);
                 }
             }
+            // A chunk is decorated once: the first position stays.
+            let _ = placed_at.set([x, y, z]);
             if zone.contains([x, y, z]) && !b.is(r.get(x, y, z), b.k.chest) {
                 let chest = crate::feature_basic::reorient_chest(r, [x, y, z], b.default_state(b.k.chest));
                 r.set(x, y, z, chest, 2);

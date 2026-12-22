@@ -272,7 +272,13 @@ fn piece_nbt(p: &Piece) -> Nbt {
             ("jigsaw".into(), -1, 0)
         }
         Piece::Coded { data, .. } => match &**data {
-            CodedPiece::BuriedTreasure => ("btp".into(), -1, 0),
+            CodedPiece::BuriedTreasure { chest } => {
+                // Once the chest is placed, the piece is its block.
+                if let Some(&p) = chest.get() {
+                    bb = crate::template::BBox::new(p, p);
+                }
+                ("btp".into(), -1, 0)
+            }
             // Mineshaft: type (0 normal, 1 badlands) and own fields, read back by the game
             // when it generates the continuation of a singleplayer world.
             CodedPiece::MsRoom { mesa, entrances } => {
@@ -425,7 +431,8 @@ pub fn chunk_structures_from(
 }
 
 /// Piece whose saved fields change when it is placed: kept height and moved box (pyramid,
-/// temple, hut, shipwreck), chest or spawner placed (stronghold, Nether fortress, mineshaft).
+/// temple, hut, shipwreck, buried treasure), chest or spawner placed (stronghold, Nether
+/// fortress, mineshaft).
 fn has_placement_state(piece: &Nbt) -> bool {
     matches!(
         piece.get("id").and_then(Nbt::as_str),
@@ -440,6 +447,7 @@ fn has_placement_state(piece: &Nbt) -> bool {
                 | "minecraft:nesclt"
                 | "minecraft:nemt"
                 | "minecraft:mscorridor"
+                | "minecraft:btp"
         )
     )
 }
@@ -492,6 +500,7 @@ fn placement_changed(p: &Piece) -> bool {
             _ => false,
         },
         CodedPiece::MsCorridor { spider_placed, .. } => spider_placed.load(std::sync::atomic::Ordering::Relaxed),
+        CodedPiece::BuriedTreasure { chest } => chest.get().is_some(),
         _ => false,
     }
 }
