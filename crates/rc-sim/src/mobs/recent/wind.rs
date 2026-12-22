@@ -365,18 +365,19 @@ impl Server {
     /// the wind charge, fence gates, lit candles.
     fn wind_trigger_block(&mut self, p: [i32; 3]) {
         let s = self.st(p);
-        let name = self.state_name(s).trim_start_matches("minecraft:").to_owned();
+        // Sorted from the borrowed name: no string per cell of the burst.
+        let Some(trigger) = Trigger::of(self.state_name(s)) else { return };
         let prop = |k: PropKey| self.view().get(s, k);
         let powered = prop(PropKey::Powered) == Some("true");
         let waterlogged = prop(PropKey::Waterlogged) == Some("true");
-        if name == "lever" {
+        if trigger == Trigger::Lever {
             // Sound and event in the common toggle.
             self.lever_pull(p, s);
-        } else if name.ends_with("_button") {
+        } else if trigger == Trigger::Button {
             if !powered {
                 self.button_press(p, s, None);
             }
-        } else if name.ends_with("_door") && name != "iron_door" {
+        } else if trigger == Trigger::Door {
             if prop(PropKey::Half) == Some("lower") && !powered {
                 let open = prop(PropKey::Open) == Some("true");
                 if let Some(n) = self.with_prop(s, PropKey::Open, if open { "false" } else { "true" }) {
@@ -389,7 +390,7 @@ impl Server {
                 }
                 self.openable_sound(p, s, !open, None);
             }
-        } else if name.ends_with("_trapdoor") && name != "iron_trapdoor" {
+        } else if trigger == Trigger::Trapdoor {
             if !powered {
                 let open = prop(PropKey::Open) == Some("true");
                 if let Some(n) = self.with_prop(s, PropKey::Open, if open { "false" } else { "true" }) {
@@ -400,7 +401,7 @@ impl Server {
                 }
                 self.openable_sound(p, s, !open, None);
             }
-        } else if name.ends_with("_fence_gate") {
+        } else if trigger == Trigger::Gate {
             if !powered {
                 let open = prop(PropKey::Open) == Some("true");
                 if let Some(n) = self.with_prop(s, PropKey::Open, if open { "false" } else { "true" }) {
@@ -408,18 +409,89 @@ impl Server {
                 }
                 self.openable_sound(p, s, !open, None);
             }
-        } else if name == "bell" {
+        } else if trigger == Trigger::Bell {
             // The bell ringing attempt without direction: the block's.
             self.bell_attempt_ring(p, None, None);
-        } else if name == "beehive" || name == "bee_nest" {
+        } else if trigger == Trigger::Hive {
             crate::mobs::wild::hive::anger_nearby(self, p);
-        } else if (name.ends_with("candle") || name.ends_with("candle_cake")) && prop(PropKey::Lit) == Some("true")
-        {
+        } else if trigger == Trigger::Candle && prop(PropKey::Lit) == Some("true") {
             if let Some(n) = self.with_prop(s, PropKey::Lit, "false") {
                 self.set_update(p, n);
             }
             self.block_sound(p, "minecraft:block.candle.extinguish", 1.0, 1.0);
             self.game_event_block("minecraft:block_change", p, None, None);
+        }
+    }
+}
+
+/// What a burst in "trigger" mode does to a block, sorted by its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    Lever,
+    Button,
+    /// Doors other than iron.
+    Door,
+    /// Trapdoors other than iron.
+    Trapdoor,
+    Gate,
+    Bell,
+    /// Beehives and bee nests.
+    Hive,
+    /// Candles and candle cakes (put out when lit).
+    Candle,
+}
+
+impl Trigger {
+    fn of(name: &str) -> Option<Trigger> {
+        let name = name.trim_start_matches("minecraft:");
+        Some(if name == "lever" {
+            Trigger::Lever
+        } else if name.ends_with("_button") {
+            Trigger::Button
+        } else if name.ends_with("_door") && name != "iron_door" {
+            Trigger::Door
+        } else if name.ends_with("_trapdoor") && name != "iron_trapdoor" {
+            Trigger::Trapdoor
+        } else if name.ends_with("_fence_gate") {
+            Trigger::Gate
+        } else if name == "bell" {
+            Trigger::Bell
+        } else if name == "beehive" || name == "bee_nest" {
+            Trigger::Hive
+        } else if name.ends_with("candle") || name.ends_with("candle_cake") {
+            Trigger::Candle
+        } else {
+            return None;
+        })
+    }
+}
+
+#[cfg(test)]
+mod trigger_tests {
+    use super::Trigger;
+
+    /// The blocks a burst triggers, sorted by name: iron doors and trapdoors stay shut, air and
+    /// stone are left alone.
+    #[test]
+    fn burst_triggers_are_sorted_by_name() {
+        let cases = [
+            ("minecraft:lever", Some(Trigger::Lever)),
+            ("minecraft:stone_button", Some(Trigger::Button)),
+            ("minecraft:oak_door", Some(Trigger::Door)),
+            ("minecraft:iron_door", None),
+            ("minecraft:spruce_trapdoor", Some(Trigger::Trapdoor)),
+            ("minecraft:iron_trapdoor", None),
+            ("minecraft:birch_fence_gate", Some(Trigger::Gate)),
+            ("minecraft:bell", Some(Trigger::Bell)),
+            ("minecraft:beehive", Some(Trigger::Hive)),
+            ("minecraft:bee_nest", Some(Trigger::Hive)),
+            ("minecraft:candle", Some(Trigger::Candle)),
+            ("minecraft:red_candle_cake", Some(Trigger::Candle)),
+            ("minecraft:air", None),
+            ("minecraft:stone", None),
+        ];
+        for (name, want) in cases {
+            assert_eq!(Trigger::of(name), want, "{name}");
         }
     }
 }

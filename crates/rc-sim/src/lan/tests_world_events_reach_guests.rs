@@ -273,3 +273,20 @@ fn a_projectile_of_any_player_may_prime_tnt() {
         assert_eq!(t.s.get(at), air, "TNT primed for owner {owner:x}");
     }
 }
+
+/// A warden's darkness (the shrieker's too) reaches every player of the world in survival or
+/// adventure within its radius: the guest by the warden is darkened while the host far away is not;
+/// the host come near is darkened as well. Fails on the code before (the installed player alone
+/// was looked at: the guest got nothing). No particles and no icon: the game hides both.
+#[test]
+fn the_warden_darkness_reaches_the_guests_around_it() {
+    let (mut t, _g) = host_and_guest("darkness-guest", feet([-30, FLOOR + 1, -30]), feet([3, FLOOR + 1, 3]));
+    let warden_at = feet([0, FLOOR + 1, 0]);
+    let dark = |fx: &crate::effects::Effects| fx.get("minecraft:darkness").map(|e| (e.dur, e.visible, e.icon));
+    crate::mobs::recent::warden::apply_darkness_around(&mut t.s, warden_at, None, 20.0);
+    assert_eq!(dark(&guest(&t).fx), Some((260, false, false)), "the guest by the warden is darkened");
+    assert_eq!(dark(t.s.fx()), None, "the host 42 blocks away is not");
+    host_ready(&mut t, feet([-2, FLOOR + 1, -2]));
+    crate::mobs::recent::warden::apply_darkness_around(&mut t.s, warden_at, None, 20.0);
+    assert_eq!(dark(t.s.fx()), Some((260, false, false)), "the host come near is darkened");
+}
