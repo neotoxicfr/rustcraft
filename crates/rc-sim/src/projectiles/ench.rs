@@ -8,7 +8,13 @@ use serde_json::Value;
 
 use crate::items::Items;
 use crate::player::Stack;
+use crate::progress::pred;
+use crate::resource_id::id_eq;
 use crate::server::Server;
+
+#[cfg(test)]
+#[path = "ench_tests.rs"]
+mod tests;
 
 /// Condition context: type of the target (`this`), of the direct attacker, tool tested.
 #[derive(Debug, Clone, Copy, Default)]
@@ -122,9 +128,9 @@ impl Server {
             let ok = match t {
                 Value::String(s) => match s.strip_prefix('#') {
                     Some(tag) => self.entity_type_in(name, tag),
-                    None => s == name,
+                    None => id_eq(s, name),
                 },
-                Value::Array(a) => a.iter().any(|x| x.as_str() == Some(name)),
+                Value::Array(a) => a.iter().any(|x| x.as_str().is_some_and(|x| id_eq(x, name))),
                 _ => false,
             };
             if !ok {
@@ -140,9 +146,9 @@ impl Server {
         match &pred["items"] {
             Value::String(x) => match x.strip_prefix('#') {
                 Some(tag) => self.life.items.has_tag(tag, &s.id),
-                None => *x == s.id,
+                None => id_eq(x, &s.id),
             },
-            Value::Array(a) => a.iter().any(|x| x.as_str() == Some(s.id.as_str())),
+            Value::Array(a) => a.iter().any(|x| x.as_str().is_some_and(|x| id_eq(x, &s.id))),
             Value::Null => true,
             _ => false,
         }
@@ -226,13 +232,13 @@ impl Server {
         v
     }
 
-    /// Effect carried by the highest level: element of the list.
+    /// Effect carried by the highest level: element of the list (an empty list carries none).
     pub(crate) fn ench_highest(&self, s: &Stack, component: &str) -> Option<Value> {
         let mut best: Option<(i32, Value)> = None;
         for (lvl, def) in self.ench_defs(s) {
             let Some(Value::Array(a)) = def["effects"].get(component) else { continue };
             if best.as_ref().is_none_or(|b| lvl > b.0)
-                && let Some(x) = a.get((lvl.clamp(1, a.len() as i32) - 1) as usize)
+                && let Some(x) = a.get(lvl.max(1) as usize - 1).or_else(|| a.last())
             {
                 best = Some((lvl, x.clone()));
             }
@@ -240,18 +246,25 @@ impl Server {
         best.map(|b| b.1)
     }
 
-    /// Ignition duration granted to the projectile by the weapon (`projectile_spawned` → `ignite`).
-    pub(crate) fn ench_spawn_fire(&self, s: &Stack) -> i32 {
+    /// Ignition duration granted to projectile `p` by the weapon (`projectile_spawned` →
+    /// `ignite`), the requirements read with the projectile as the entity (random draws on the
+    /// level's random).
+    pub(crate) fn ench_spawn_fire(&mut self, s: &Stack, p: &super::Proj) -> i32 {
+        let ctx = pred::Ctx { this: Some(pred::Who::Proj(p)), origin: Some(p.pos), ..Default::default() };
+        let mut rng = self.life.rng;
         let mut ticks = 0;
         for (lvl, def) in self.ench_defs(s) {
             let Some(Value::Array(a)) = def["effects"].get("minecraft:projectile_spawned") else { continue };
             for x in a {
-                if x["effect"]["type"].as_str() == Some("minecraft:ignite") {
+                if x["effect"]["type"].as_str().is_some_and(|ty| id_eq(ty, "minecraft:ignite"))
+                    && x.get("requirements").is_none_or(|r| self.ench_req(r, &ctx, lvl, &mut rng))
+                {
                     let secs = level_value(&x["effect"]["duration"], lvl);
                     ticks = ticks.max((secs * 20.0).floor() as i32);
                 }
             }
         }
+        self.life.rng = rng;
         ticks
     }
 }
