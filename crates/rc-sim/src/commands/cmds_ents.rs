@@ -125,6 +125,7 @@ impl Server {
             if kind.info().not_in_peaceful && self.level.difficulty_id() == 0 {
                 return Err(Fail(tr!("commands.summon.failed.peaceful")));
             }
+            self.summon_uuids_free(nbt.as_ref())?;
             let mut riders = Vec::new();
             let mut m = self.summoned_mob(kind, ty, pos, nbt.as_ref(), &mut riders);
             if finalize {
@@ -145,6 +146,7 @@ impl Server {
         if ty == "minecraft:player" {
             return Err(Fail(tr!("commands.summon.failed")));
         }
+        self.summon_uuids_free(nbt.as_ref())?;
         // A real lightning bolt, struck like a thunderstorm's (no one caused it); it reads nothing
         // from the compound and is never saved.
         if ty == crate::mobs::mounts::trap::LIGHTNING_BOLT {
@@ -225,6 +227,20 @@ impl Server {
         self.deco_register(id, &n);
         self.drop_interpolation_start(id);
         Ok(E::Other(id))
+    }
+
+    /// The game adds a summoned entity only when neither it nor any passenger of its compound
+    /// carries the UUID of an entity already in the world (`commands.summon.failed.uuid`); before
+    /// that check, a second entity kept the same UUID under another network identifier.
+    fn summon_uuids_free(&self, nbt: Option<&Nbt>) -> Result<(), Fail> {
+        fn taken(sv: &Server, n: &Nbt) -> bool {
+            crate::nbtio::uuid(n.get("UUID")).is_some_and(|u| sv.ent_by_uuid(u).is_some())
+                || matches!(n.get("Passengers"), Some(Nbt::List(l)) if l.iter().any(|p| taken(sv, p)))
+        }
+        match nbt {
+            Some(n) if taken(self, n) => Err(Fail(tr!("commands.summon.failed.uuid"))),
+            _ => Ok(()),
+        }
     }
 
     /// A mob read from a `/summon` compound, at `pos`. Its passengers that are mobs are read the same
@@ -1076,6 +1092,13 @@ impl Server {
         let ids: Vec<String> = self.function_ids(&name)?.as_slice().to_vec();
         let file = format!("debug-trace-{}.txt", file_stamp());
         let dir = self.game_dir().join("debug");
+        // The game opens the trace file before it queues any function: when that fails, it says
+        // so, runs nothing, then still answers with zero functions (not a failure).
+        let Ok(mut out) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::File::create(dir.join(&file))) else {
+            self.fail(s, tr!("commands.debug.function.traceFailed"));
+            self.ok(s, tr!("commands.debug.function.success.multiple", 0, 0, file));
+            return Ok(0);
+        };
         TRACE.with(|t| *t.borrow_mut() = Some(Tracer { out: String::new(), last_indent: 0, waiting: false }));
         let mut total = 0usize;
         let mut functions = 0usize;
@@ -1095,10 +1118,8 @@ impl Server {
             let _ = self.run_functions(&fs, id, false);
         }
         let trace = TRACE.with(|t| t.borrow_mut().take()).map(|t| t.out).unwrap_or_default();
-        let written = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(&file), trace));
-        if written.is_err() {
-            self.fail(s, tr!("commands.debug.function.traceFailed"));
-        }
+        // A write error once the file is open goes unnoticed, like the game's print writer.
+        let _ = std::io::Write::write_all(&mut out, trace.as_bytes());
         let msg = if functions == 1 {
             tr!("commands.debug.function.success.single", total, lit(single), file)
         } else {
@@ -1120,7 +1141,7 @@ impl Server {
 }
 
 /// Language-independent `%.2f` formatting: NaN and infinities written like Java.
-fn java_2f(v: f64) -> String {
+pub(crate) fn java_2f(v: f64) -> String {
     if v.is_nan() {
         "NaN".into()
     } else if v.is_infinite() {
@@ -1266,5 +1287,96 @@ mod debug_tests {
         assert_eq!(text.matches("[M] No entity was found").count(), 1, "{text}");
         drop(s);
         let _ = std::fs::remove_dir_all(game);
+    }
+}
+
+/// `/summon` with a UUID already in the world, `/debug function` whose trace file cannot be
+/// opened. Fresh flat world: the 26.3 data cache and the client jar are required (absent: FAILURE).
+#[cfg(test)]
+mod summon_and_trace_tests {
+    use std::sync::Arc;
+
+    use crate::blocks::probe::Probe;
+    use crate::newworld::{NewWorld, Preset, create_world};
+
+    const PACK_META: &str = r#"{"pack":{"description":"trace","min_format":121,"max_format":121}}"#;
+
+    /// Flat world opened from `<game>/saves/world` (the trace goes to `<game>/debug`), with the
+    /// function `t:f` that sets `#ran` on the objective `t`. Returns the game folder too.
+    fn open(tag: &str) -> (Probe, std::path::PathBuf) {
+        let data = Arc::new(rc_testdata::version_data().expect("summon and trace tests: 26.3 data cache missing"));
+        assert!(crate::registries::client_jar(&data).is_some(), "summon and trace tests: 26.3 client jar missing");
+        let game =
+            rc_testdata::scratch(std::env::temp_dir().join(format!("rc-summon-trace-{tag}-{}", std::process::id())));
+        let world = game.join("saves").join("world");
+        let mut w = NewWorld::new(tag);
+        w.seed = 1;
+        w.preset = Preset::Flat;
+        w.allow_commands = true;
+        create_world(&world, &data, &w).expect("world creation");
+        let pack = world.join("datapacks").join("t");
+        let function = pack.join("data").join("t").join("function").join("f.mcfunction");
+        std::fs::create_dir_all(function.parent().expect("function folder")).expect("pack folders");
+        std::fs::write(pack.join("pack.mcmeta"), PACK_META).expect("pack meta");
+        std::fs::write(&function, "scoreboard players set #ran t 1\n").expect("function");
+        let mut p = Probe::open(&world, data);
+        p.s.loaded = true;
+        p.s.teleport = None;
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, "scoreboard objectives add t dummy").0, "objective");
+        let _ = p.take_events();
+        (p, game)
+    }
+
+    /// The command run by an operator: (success, value, what it sent).
+    fn operator(p: &mut Probe, text: &str) -> (bool, i32, String) {
+        let _ = p.take_events();
+        let mut src = p.s.player_source();
+        src.level = 4;
+        let (ok, value) = p.s.perform(src, text);
+        let sent: Vec<String> = p.take_events().iter().map(|e| format!("{e:?}")).collect();
+        (ok, value, sent.join("\n"))
+    }
+
+    /// A UUID already in the world is refused, whether the summoned entity or one of the
+    /// passengers of its compound carries it, kept compound or mob alike. Before: a second marker
+    /// was added with the same UUID under another network identifier.
+    #[test]
+    fn summon_refuses_a_uuid_already_in_the_world() {
+        let (mut p, _game) = open("uuid");
+        let marker = "summon minecraft:marker 0 -60 0 {UUID:[I;1,2,3,4]}";
+        let (ok, _, sent) = operator(&mut p, marker);
+        assert!(ok, "first marker: {sent}");
+        for again in [
+            marker,
+            "summon minecraft:pig 0 -60 0 {UUID:[I;1,2,3,4]}",
+            "summon minecraft:pig 0 -60 0 {Passengers:[{id:\"minecraft:marker\",UUID:[I;1,2,3,4]}]}",
+        ] {
+            let (ok, _, sent) = operator(&mut p, again);
+            assert!(!ok, "{again}: accepted");
+            assert!(sent.contains("commands.summon.failed.uuid"), "{again}: {sent}");
+        }
+        let (ok, _, sent) = operator(&mut p, "summon minecraft:marker 0 -60 0 {UUID:[I;1,2,3,5]}");
+        assert!(ok, "another UUID: {sent}");
+    }
+
+    /// The game opens the trace file before it queues the functions: a file standing where the
+    /// `debug` folder goes makes it say so, run nothing and answer with zero functions (a
+    /// success). Before: the function ran and the answer named it. Once the way is clear, the same
+    /// command traces and runs it.
+    #[test]
+    fn a_trace_file_that_cannot_be_opened_runs_nothing() {
+        let (mut p, game) = open("blocked");
+        std::fs::write(game.join("debug"), "in the way").expect("file in the way");
+        let (ok, value, sent) = operator(&mut p, "debug function t:f");
+        assert!(ok, "{sent}");
+        assert_eq!(value, 0);
+        assert!(sent.contains("commands.debug.function.traceFailed"), "{sent}");
+        assert!(sent.contains("commands.debug.function.success.multiple"), "{sent}");
+        assert_eq!(p.s.cmd.scores.get("#ran", "t"), None, "the function ran");
+        std::fs::remove_file(game.join("debug")).expect("file removed");
+        let (ok, _, sent) = operator(&mut p, "debug function t:f");
+        assert!(ok && sent.contains("commands.debug.function.success.single"), "{sent}");
+        assert_eq!(p.s.cmd.scores.get("#ran", "t"), Some(1), "the function did not run");
     }
 }
