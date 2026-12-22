@@ -11,6 +11,7 @@ pub mod java_math;
 pub mod model;
 pub mod ordered_json;
 pub mod pack_filter;
+pub mod pack_format;
 mod prepare;
 pub mod prop_index;
 pub mod rules;
