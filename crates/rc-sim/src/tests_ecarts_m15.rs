@@ -469,6 +469,11 @@ fn mob_scale_attribute_grows_the_hitbox() {
     let rider = scaled(&mut p, Kind::Zombie, 0.5);
     let seat = p.s.seat_of(&pig, 0, Some(&rider));
     close(seat[1], -50.0 + 2.0 * 0.868_75 - 0.5 * 0.7, "small zombie on a big pig");
+    p.s.time += 100; // past its rising
+    let camel = scaled(&mut p, Kind::Camel, 2.0);
+    let seat = p.s.seat_of(&camel, 0, None);
+    close(seat[1], -50.0 + 2.0 * 2.375 - 0.375 - 0.6, "saddle of a big camel");
+    close(seat[2], 0.5 + 2.0 * 0.5, "saddle forward of its middle");
     let wither = scaled(&mut p, Kind::Wither, 2.0);
     close(crate::mobs::wither::boss::head_y(&wither, 0), -44.0, "middle head");
     close(crate::mobs::wither::boss::head_x(&wither, 1) - 40.5, 2.6, "side head");
