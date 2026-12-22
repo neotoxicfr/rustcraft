@@ -117,8 +117,8 @@ fn spawn_egg_into_water() {
     done(p, dir);
 }
 
-/// End to end: `use_item` packet (yaw, pitch) with an empty bucket facing a deep
-/// basin (the reticle touches nothing) → water bucket sent back to the client, source removed.
+/// End to end: `use_item` packet (yaw, pitch) with an empty bucket facing a lone water source
+/// walled in stone → water bucket sent back to the client, source removed.
 #[test]
 fn use_item_packet_fills_bucket() {
     use rc_client::Event;
@@ -135,20 +135,24 @@ fn use_item_packet_fills_bucket() {
     let (s, handle, _p) = crate::tests::start_test(&dir, data.clone());
     let link = &s.link;
     let full = data.registry("minecraft:item").unwrap().entries.iter().position(|e| e == "minecraft:water_bucket");
-    // The client holds the two chunks of the basin first: `fill` refuses a chunk that is not
+    // The client holds the four chunks of the scene first: `fill` refuses a chunk that is not
     // loaded, and a changed block of a chunk not sent yet is not broadcast (anti-hang guard only).
-    let mut missing = vec![(6, 7), (7, 7)];
+    let mut missing = vec![(6, 6), (7, 6), (6, 7), (7, 7)];
     let ready = crate::tests::wait_game(&s, 120, |e| {
         if let Event::Chunk(c) = e {
             missing.retain(|&at| at != (c.x, c.z));
         }
         missing.is_empty()
     });
-    assert!(ready, "chunks of the basin never sent: {missing:?}");
+    assert!(ready, "chunks of the scene never sent: {missing:?}");
     // Packets handled in their order, each sent once: a second round handled in the same tick would
     // put the source back before the broadcast of the tick, which only sends the final state.
     link.send_carried_item(0).unwrap();
-    link.send_command("fill 110 -62 112 114 -60 116 minecraft:water").unwrap();
+    // The source stands alone in stone: with sources around it, the fluid ticks 5 ticks after the
+    // fill would put it back in the very tick that takes it, if the use came that late, and the
+    // client would never see the air. Here nothing flows, whatever separates the packets.
+    link.send_command("fill 111 -61 111 113 -60 113 minecraft:stone").unwrap();
+    link.send_command("setblock 112 -60 112 minecraft:water").unwrap();
     link.send_use_item(0, 7, 0.0, 37.0).unwrap();
     // Both results are required, in whatever order their packets arrive: the water bucket in
     // the hotbar and the targeted source turned to air.
