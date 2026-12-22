@@ -31,9 +31,16 @@ fn guest_ctx_mut(s: &mut Server) -> &mut super::ctx::PlayerCtx {
     s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_deref_mut()).expect("guest state")
 }
 
-/// Whole server ticks: the host's world and the server-wide parts, then the guests.
+/// Whole server ticks: the host's world and the server-wide parts, then the guests. The fixture's
+/// guests never answer a keep-alive, and the server sends one (then drops the guest) by the machine's
+/// clock: their last keep-alive is set to a time that never comes, so the number of ticks alone
+/// decides what is simulated, whatever the load of the machine.
 fn step(p: &mut Probe, ticks: usize) {
+    let never = std::time::Instant::now() + std::time::Duration::from_secs(10 * 365 * 24 * 3600);
     for _ in 0..ticks {
+        for guest in p.s.lan.iter_mut().flat_map(|l| l.guests.iter_mut()) {
+            guest.net.keep_time = Some(never);
+        }
         p.s.game_tick();
         p.s.lan_tick();
         p.s.tick += 1;
@@ -376,6 +383,7 @@ fn a_command_block_sending_a_guest_elsewhere_ticks_each_world_once() {
     assert_eq!(p.s.dim.name, OVERWORLD, "the server no longer works in the host's world");
     let placed = block_name(&mut p, NETHER, [3, 100, 0]);
     assert_eq!(placed, "minecraft:gold_block", "the Nether's later scheduled tick did not run there in that tick");
+    assert_eq!(lived, [(1, 0)], "cows' ticks (overworld, Nether) in the tick the guest left");
     lived.extend(ticks_lived_per_server_tick(&mut p, overworld_cow, nether_cow, 5));
     // Once the guest has gone, nobody holds the Nether cow's chunk: it may stop; never twice.
     let once = lived.iter().all(|&(overworld, nether)| overworld == 1 && nether <= 1);

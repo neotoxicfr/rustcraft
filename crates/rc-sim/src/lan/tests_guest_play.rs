@@ -279,9 +279,20 @@ fn a_passenger_change_reaches_the_players_paired_before_a_late_observer() {
             if vehicle == cow && passengers == [pig])
     });
     assert!(host_told_rider, "the host, paired before, is told the pig rides the cow");
-    let guest_packets = guest_packets_about(&t, &g);
-    let ids = *t.s.peer.ids();
-    assert!(guest_packets.contains(&(ids.set_passengers, Some(cow))), "the guest is given the cow's passengers");
+    let set_passengers = t.s.peer.ids().set_passengers;
+    let told: Vec<(i32, Vec<i32>)> = g
+        .from
+        .try_iter()
+        .filter(|p| super::tests_g3f05::id_of(p) == set_passengers)
+        .map(|p| {
+            rc_proto_v777::entity::read_passengers(&mut rc_proto::Reader::new(super::tests_g3f05::body(&p)))
+                .expect("passengers read back")
+        })
+        .collect();
+    // Every list the guest is given says the pig rides the cow (the pairing and the change may both
+    // send it).
+    assert!(!told.is_empty(), "the guest is given the cow's passengers");
+    assert!(told.iter().all(|seats| *seats == (cow, vec![pig])), "the pig rides the cow: {told:?}");
 }
 
 /// A guest breaks infested stone by it, the host being far away: the silverfish is paired with the

@@ -29,6 +29,9 @@ impl Drop for T {
 
 pub(super) const FLOOR: i32 = 199;
 
+/// Name of the host player of every fixture here (also its score holder).
+pub(super) const HOST_NAME: &str = "HostPlayer";
+
 pub(super) fn open(tag: &str) -> T {
     let data = Arc::new(rc_testdata::version_data().expect("version data missing: G3-F05 tests impossible"));
     crate::registries::client_jar(&data).expect("client jar missing: G3-F05 tests impossible");
@@ -37,11 +40,11 @@ pub(super) fn open(tag: &str) -> T {
     w.seed = 7;
     crate::newworld::create_world(&dir, &data, &w).expect("world creation");
     crate::tests::solo_slot();
-    let uuid = rc_client::offline_uuid("G3F05");
+    let uuid = rc_client::offline_uuid(HOST_NAME);
     let (session, peer) = rc_client::memory::session(data.clone(), uuid).expect("session");
     let opts = crate::Options {
         world: dir.clone(),
-        name: "G3F05".into(),
+        name: HOST_NAME.into(),
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
@@ -278,13 +281,14 @@ fn skin_arm_and_spectator() {
     for _ in 0..3 {
         t.s.lan_tick();
     }
-    let ps = guest_packets(&g);
     let hid = t.s.player_id;
-    let add = ids(&t).add_entity;
-    assert!(ps.iter().any(|p| id_of(p) == add && varint_at(body(p)) == hid), "host added on the guest");
-    let data = ids(&t).set_entity_data;
-    let meta: Vec<&Vec<u8>> = ps.iter().filter(|p| id_of(p) == data && varint_at(body(p)) == hid).collect();
-    assert!(meta.iter().any(|p| p.ends_with(&[16, 0, 0x3f, 0xff])), "host skin parts: {meta:?}");
+    let told = guest_told(&t, &g, hid);
+    assert!(told.contains(&Told::Added), "host added on the guest: {told:?}");
+    let holds = |index: u8, value: &Meta| {
+        told.iter().any(|x| matches!(x, Told::Data(values) if values.contains(&(index, value.clone()))))
+    };
+    assert!(holds(16, &Meta::Byte(0x3f)), "host skin parts: {told:?}");
+    assert!(holds(15, &Meta::Variant(0, 42)), "host main arm: {told:?}");
     // The host sees the guest.
     let host = drain(&t);
     assert!(host.iter().any(|e| matches!(e, Event::Entity(rc_client::EntityEvent::Add(a)) if a.id == g.id)), "guest on the host");
@@ -297,7 +301,7 @@ fn skin_arm_and_spectator() {
     // Back to survival: added again.
     t.s.game_mode = 0;
     t.s.lan_tick();
-    assert!(guest_packets(&g).iter().any(|p| id_of(p) == add && varint_at(body(p)) == hid));
+    assert!(guest_told(&t, &g, hid).contains(&Told::Added), "host added again");
 }
 
 /// A spectator carries the "invisible" shared flag, and the pairing data carries the shared flags:
@@ -353,7 +357,11 @@ pub(super) fn guest_told(t: &T, g: &G, entity: i32) -> Vec<Told> {
         let (packet, body) = (id_of(&p), body(&p));
         if packet == ids.add_entity && varint_at(body) == entity {
             told.push(Told::Added);
-        } else if packet == ids.remove_entities && body[1..].starts_with(&varint(entity)) {
+        } else if packet == ids.remove_entities
+            && rc_proto_v777::entity::read_remove_entities(&mut rc_proto::Reader::new(body))
+                .expect("removal read back")
+                .contains(&entity)
+        {
             told.push(Told::Removed);
         } else if packet == ids.set_entity_data && varint_at(body) == entity {
             let (_, values) = codec.read_entity_data(&mut rc_proto::Reader::new(body)).expect("entity data read back");
@@ -597,7 +605,7 @@ fn departure_shared_vehicle() {
 }
 
 /// Speed check: a guest who jumps more than 10 blocks in one packet is reframed;
-/// the world owner is not.
+/// the world owner, making the same jump, is not.
 #[test]
 fn guest_speed_checked() {
     let mut t = open("speed");
@@ -613,8 +621,9 @@ fn guest_speed_checked() {
     });
     assert_eq!(after, start, "guest reframed");
     let start = t.s.pos;
-    t.s.on_move(Some([start[0] + 3.0, start[1], start[2] + 3.0]), None, true, false);
-    assert_ne!(t.s.pos, start, "host never checked");
+    let jump = [start[0] + 8.0, start[1], start[2] + 8.0];
+    t.s.on_move(Some(jump), None, true, false);
+    assert_eq!(t.s.pos, jump, "host never checked");
 }
 
 /// Guest passenger moved far by their vehicle (teleported): their rotation packets are neither
@@ -1126,7 +1135,7 @@ fn stats_between_players() {
     assert_eq!(sv.stat_value("minecraft:custom", "minecraft:player_kills"), 1, "player killed");
     assert_eq!(sv.stat_value("minecraft:custom", "minecraft:mob_kills"), 0);
     for name in ["kills", "total"] {
-        assert_eq!(sv.cmd.scores.get("G3F05", name), Some(1), "objective {name}");
+        assert_eq!(sv.cmd.scores.get(HOST_NAME, name), Some(1), "objective {name}");
     }
     let killed_by = t.s.as_guest(0, |sv| sv.stat_value("minecraft:killed_by", "minecraft:player"));
     assert_eq!(killed_by, 1, "killed by a player");

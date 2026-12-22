@@ -1,10 +1,10 @@
-//! G3-F06: relay of command successes in an open world. The host is the only operator of the
+//! Relay of command successes in an open world. The host is the only operator of the
 //! integrated server (the guests get a permission level, never a place on the operator list):
 //! a guest's relayed success reaches the host as `[Guest: …]`; the host's own commands reach
 //! nobody. Version data required (absent: explicit failure).
 
 use rc_client::Event;
-use rc_text::{Component, Content};
+use rc_text::{Arg, Component, Content};
 
 use super::tests_g3f05::{drain, join, open, publish};
 
@@ -21,6 +21,25 @@ fn admin_lines(events: &[Event]) -> Vec<String> {
         .collect()
 }
 
+/// The relayed lines the host received, structured: the source's name, the translation key of the
+/// relayed message and its text parameters.
+fn admin_relays(events: &[Event]) -> Vec<(String, String, Vec<String>)> {
+    events
+        .iter()
+        .filter_map(|e| {
+            let Event::Chat { component, .. } = e else { return None };
+            let Content::Translate { key, with, .. } = &component.content else { return None };
+            let [Arg::Component(source), Arg::Component(message)] = with.as_slice() else { return None };
+            let Content::Translate { key: message_key, with: parameters, .. } = &message.content else { return None };
+            if key != "chat.type.admin" {
+                return None;
+            }
+            let texts = parameters.iter().filter_map(|a| if let Arg::Text(t) = a { Some(t.clone()) } else { None });
+            Some((crate::commands::cmds_ents::plain(source), message_key.clone(), texts.collect()))
+        })
+        .collect()
+}
+
 #[test]
 fn guest_successes_reach_the_host_only() {
     let mut t = open("admin");
@@ -28,8 +47,11 @@ fn guest_successes_reach_the_host_only() {
     t.s.cmd.op = 4;
     publish(&mut t, true);
     let g = join(&mut t, "Guest", 2);
+    // A second guest at the same permission level: the relay is for the host only, not for every
+    // player but the author.
+    let other = join(&mut t, "Other", 2);
     let _ = drain(&t);
-    let _: Vec<Vec<u8>> = g.from.try_iter().collect();
+    let _: Vec<Vec<u8>> = g.from.try_iter().chain(other.from.try_iter()).collect();
     let run = |t: &mut super::tests_g3f05::T, c: &str| {
         t.s.as_guest(0, |sv| {
             let src = sv.player_source();
@@ -41,6 +63,8 @@ fn guest_successes_reach_the_host_only() {
     assert_eq!(admin_lines(&drain(&t)), vec!["[Guest: Set minecraft:overworld to 1000 tick(s)]".to_owned()]);
     assert!(run(&mut t, "difficulty"));
     assert!(admin_lines(&drain(&t)).is_empty(), "a query is kept by its source");
+    let to_other: Vec<Vec<u8>> = other.from.try_iter().collect();
+    assert!(!has(&to_other, b"chat.type.admin"), "no relay to a second guest");
     // The host's command: the guest is no operator, nobody receives it.
     let src = t.s.player_source();
     assert!(t.s.perform(src, "time set 2000").0);
@@ -83,6 +107,7 @@ fn test_run_reports_follow_their_player_after_a_departure() {
     assert!(t.s.cmd.tests.runner.as_ref().is_none_or(|r| r.ticked_len() == 0), "the test finished");
     let to_bob: Vec<Vec<u8>> = b.from.try_iter().collect();
     assert!(!has(&to_bob, b"commands.test.summary"), "Bob never gets Alice's reports");
-    let host = admin_lines(&drain(&t));
-    assert!(host.iter().any(|l| l.starts_with("[Alice: ") && l.contains("1")), "relay to the host: {host:?}");
+    let host = admin_relays(&drain(&t));
+    let summary = ("Alice".to_owned(), "commands.test.summary".to_owned(), vec!["1".to_owned()]);
+    assert!(host.contains(&summary), "relay of the summary to the host: {host:?}");
 }
