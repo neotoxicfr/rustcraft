@@ -1518,13 +1518,20 @@ impl Server {
         team_allows(own_rule, own_team, their_rule, their_team)
     }
 
-    /// Pushable.
+    /// Pushable. Not in a chunk whose entities are frozen, where the pushes of every tick would
+    /// add up until the chunk lives again; horses and parrots have a rule of their own, without
+    /// that condition.
     pub(crate) fn mob_pushable(&self, m: &Mob) -> bool {
+        let lives_here = || {
+            let feet = m.block_pos();
+            self.entities_tick_in((feet[0] >> 4, feet[2] >> 4))
+        };
         m.alive()
             && !self.on_climbable(m)
             && super::surface::pushable(m)
             && super::mounts::pushable(m)
             && super::recent::pushable(m)
+            && (m.kind == Kind::Parrot || super::mounts::handles(m.kind) || lives_here())
     }
 
     /// Push at the end of the AI step (§ 1.4): crowding then mutual push.

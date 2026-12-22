@@ -99,7 +99,10 @@ impl Server {
             self.mobs.list.put(i, m);
             return;
         }
-        if self.check_despawn(&mut m) {
+        // Frozen beyond the simulation distance, a mob may still despawn; beyond the view it is on
+        // disk in the game: neither removed nor drawn for.
+        let chunk = ((m.pos()[0].floor() as i32) >> 4, (m.pos()[2].floor() as i32) >> 4);
+        if (ticking || self.entities_listed_in(chunk)) && self.check_despawn(&mut m) {
             m.removed = true;
             self.mobs.list.put(i, m);
             return;

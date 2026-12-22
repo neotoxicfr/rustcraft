@@ -5,6 +5,7 @@
 
 use crate::blocks::probe::{Probe, state_string};
 use crate::blocks::ticks::TickingChunks;
+use crate::mobs::species::Kind;
 use crate::mobs::tests_spawn_paths::add_guest;
 use crate::server::Server;
 use crate::tests_g3f13::{finish, open};
@@ -198,6 +199,55 @@ fn natural_spawns_stay_within_the_view() {
     assert!(by_distance[3] > 10, "no spawn at the edge of the view: {by_distance:?}");
     assert_eq!(by_distance[4..], [0; 6], "spawns beyond the view: {by_distance:?}");
     finish(p, dir);
+}
+
+/// A zombie 160 blocks away. Beyond the view, its chunk is unloaded in the game: it stays.
+/// Within the view, it goes, frozen beyond the simulation distance or not. Before: it vanished
+/// whatever the view.
+#[test]
+fn a_mob_beyond_the_view_does_not_despawn() {
+    let (mut p, dir) = open("zs1-despawn");
+    p.s.load_now(&[(9, 0), (10, 0), (11, 0)]);
+    let z = p.s.new_mob(Kind::Zombie, [168.5, -60.0, 8.5], 0.0);
+    let id = z.id;
+    p.s.add_mob(z);
+    (p.s.view, p.s.sim_dist) = (4, 12);
+    p.s.mobs_tick();
+    assert!(p.s.mob_ref(id).is_some(), "despawned beyond the view");
+    (p.s.view, p.s.sim_dist) = (12, 2);
+    p.s.mobs_tick();
+    assert!(p.s.mob_ref(id).is_none(), "still there, 160 blocks away within the view");
+    finish(p, dir);
+}
+
+/// Two creatures without AI against each other across the edge of the simulation distance: a
+/// frozen cow is not pushed, so the living one meets nobody and neither moves; a horse, whose rule
+/// ignores the chunk, takes the push even frozen; once both chunks live, the cows push each other.
+/// Before: a frozen cow stored a push every tick and left with all of them at once.
+#[test]
+fn a_frozen_creature_is_not_pushed() {
+    for (kind, simulation, pushed) in [(Kind::Cow, 2, false), (Kind::Horse, 2, true), (Kind::Cow, 3, true)] {
+        let (mut p, dir) = open(&format!("zs1-push-{kind:?}-{simulation}"));
+        p.s.sim_dist = simulation;
+        let mut place = |kind, x| {
+            let mut m = p.s.new_mob(kind, [x, -60.0, 8.5], 0.0);
+            (m.no_ai, m.persistent) = (true, true);
+            let id = m.id;
+            p.s.add_mob(m);
+            id
+        };
+        // Chunk 2 lives, chunk 3 only from a simulation distance of 3.
+        let pair = [place(Kind::Cow, 47.7), place(kind, 48.1)];
+        for _ in 0..10 {
+            p.s.mobs_tick();
+        }
+        for id in pair {
+            let m = p.s.mob_ref(id).expect("creature");
+            let moved = m.vel[0] != 0.0 || ![47.7, 48.1].contains(&m.pos()[0]);
+            assert_eq!(moved, pushed, "{kind:?}, simulation {simulation}: {:?} at {:?}", m.vel, m.pos());
+        }
+        finish(p, dir);
+    }
 }
 
 /// A sculk sensor on the last ring of chunks whose blocks tick (simulation 2: chunk 3) is ticked,
