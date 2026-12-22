@@ -883,6 +883,16 @@ impl Entity {
         self.linear.map(|l| l.0).or_else(|| self.stepper.last.filter(|_| stepping).map(|l| l.0)).unwrap_or(self.pos)
     }
 
+    /// Where the interpolation in progress is heading (position, yaw, pitch): the linear target,
+    /// else the last stepped target, else the current state. A packet that omits a component, or
+    /// moves relative to the entity, builds on it.
+    fn interp_target(&self) -> ([f64; 3], f32, f32) {
+        self.linear
+            .map(|l| (l.0, l.1, l.2))
+            .or(self.stepper.last)
+            .unwrap_or((self.pos, self.yaw, self.pitch))
+    }
+
     /// Exact placement (interpolation cancelled, old values = new ones): locally piloted vehicle
     /// repositioned by the server (`protocol-supplements.md` § 7).
     pub fn snap_to(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
@@ -1245,6 +1255,8 @@ pub struct Entities {
     pub pending_sounds: Vec<crate::entity_fx::FxSound>,
     /// Vehicles that received passengers: the mob-rider pass of a tick walks only them.
     pub riders: Vec<i32>,
+    /// Work buffer of the mob-rider pass (capacity kept from tick to tick).
+    pub(crate) carried_buf: Vec<(i32, bool)>,
     /// Rare subsets (glowing, invisible, name-tag candidates, rare kinds) kept by `apply`.
     pub subsets: EntitySubsets,
     /// The local player touched the water at the previous splash check (`Entity::was_wet`).
@@ -1344,18 +1356,22 @@ impl Entities {
 
     fn mark_mob_riders_with(&mut self, list: bool) {
         let carries = |e: &Entity| e.passengers.first().and_then(|p| self.map.get(p)).is_some_and(|p| p.class == Kind::Mob);
-        let carried: Vec<(i32, bool)> = if list {
+        // Work buffer kept between ticks (taken out so `carries` can borrow the map meanwhile).
+        let mut carried = std::mem::take(&mut self.carried_buf);
+        carried.clear();
+        if list {
             // Vehicles only; those gone or without passengers leave the list once reset.
-            self.riders.iter().filter_map(|id| self.map.get(id).map(|e| (*id, carries(e)))).collect()
+            carried.extend(self.riders.iter().filter_map(|id| self.map.get(id).map(|e| (*id, carries(e)))));
         } else {
             let walk = self.map.iter().filter(|(_, e)| e.carries_mob || !e.passengers.is_empty());
-            walk.map(|(&id, e)| (id, carries(e))).collect()
-        };
+            carried.extend(walk.map(|(&id, e)| (id, carries(e))));
+        }
         for &(id, v) in &carried {
             if let Some(e) = self.map.get_mut(&id) {
                 e.carries_mob = v;
             }
         }
+        self.carried_buf = carried;
         let map = &self.map;
         self.riders.retain(|id| map.get(id).is_some_and(|e| !e.passengers.is_empty()));
     }
@@ -1483,7 +1499,10 @@ impl Entities {
                 }
             }
             EntityEvent::Add(a) if self.removed_vehicle == Some(a.id) => self.removed_vehicle = None,
-            EntityEvent::Passengers { passengers, .. } if passengers.contains(&player) => {
+            // Like `apply`, a packet about a vehicle we do not know is ignored.
+            EntityEvent::Passengers { vehicle, passengers }
+                if passengers.contains(&player) && self.map.contains_key(vehicle) =>
+            {
                 self.removed_vehicle = None;
             }
             EntityEvent::Teleport(t) if !self.map.contains_key(&t.id) && self.removed_vehicle == Some(t.id) => {
@@ -1633,11 +1652,9 @@ impl Entities {
                 if local {
                     return;
                 }
-                let (yaw, pitch) = m.rot.unwrap_or_else(|| e.stepper.last.map_or((e.yaw, e.pitch), |l| (l.1, l.2)));
-                let path = path.unwrap_or_else(|| PositionPath {
-                    linear: true,
-                    steps: vec![(e.stepper.last.map_or(e.pos, |l| l.0), 0)],
-                });
+                let cur = e.interp_target();
+                let (yaw, pitch) = m.rot.unwrap_or((cur.1, cur.2));
+                let path = path.unwrap_or_else(|| PositionPath { linear: true, steps: vec![(cur.0, 0)] });
                 crate::capseq::log_resync(m.id, e, path.end());
                 e.interpolate(&path, yaw, pitch);
                 e.on_ground = m.on_ground;
@@ -1663,7 +1680,7 @@ impl Entities {
             EntityEvent::Teleport(t) => {
                 let Some(e) = self.map.get_mut(&t.id) else { return };
                 let rel = |bit: i32| t.relative & (1 << bit) != 0;
-                let cur = e.stepper.last.unwrap_or((e.pos, e.yaw, e.pitch));
+                let cur = e.interp_target();
                 let pos: [f64; 3] = std::array::from_fn(|i| if rel(i as i32) { cur.0[i] + t.pos[i] } else { t.pos[i] });
                 let yaw = if rel(3) { cur.1 + t.yaw } else { t.yaw };
                 let pitch = (if rel(4) { cur.2 + t.pitch } else { t.pitch }).clamp(-90.0, 90.0);
@@ -1987,6 +2004,101 @@ mod size_tests {
         // Mount that does not carry the player: ignored.
         assert_eq!(all.track_player_vehicle(&EntityEvent::Remove(vec![5]), 9), None);
         assert_eq!(all.removed_vehicle, None);
+    }
+
+    /// Boats `ids` (type 0, `minecraft:oak_boat`) at the origin, the player `local` being known.
+    fn boats(ids: &[i32], local: i32) -> Entities {
+        let mut all = Entities { type_names: vec!["minecraft:oak_boat".into()], local, ..Default::default() };
+        for &id in ids {
+            let add = rc_proto_v777::entity::AddEntity {
+                id,
+                uuid: id as u128,
+                kind: 0,
+                pos: [0.0; 3],
+                velocity: [0.0; 3],
+                pitch: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                data: 0,
+            };
+            all.apply(EntityEvent::Add(Box::new(add)));
+        }
+        all
+    }
+
+    /// A packet about a vehicle the client does not know changes nothing (the passenger change is
+    /// ignored too): the removed mount of the player stays tracked.
+    #[test]
+    fn passengers_of_an_unknown_vehicle_keep_the_removed_mount() {
+        let mut all = boats(&[1, 2], 9);
+        all.apply(EntityEvent::Passengers { vehicle: 1, passengers: vec![2] });
+        all.apply(EntityEvent::Passengers { vehicle: 2, passengers: vec![9] });
+        let remove = EntityEvent::Remove(vec![1]);
+        all.track_player_vehicle(&remove, 9);
+        all.apply(remove);
+        assert_eq!(all.removed_vehicle, Some(1));
+        let unknown = EntityEvent::Passengers { vehicle: 99, passengers: vec![9] };
+        all.track_player_vehicle(&unknown, 9);
+        all.apply(unknown);
+        assert_eq!(all.removed_vehicle, Some(1), "an unknown vehicle forgot the removed mount");
+        let tp = rc_proto_v777::entity::TeleportEntity {
+            id: 1,
+            pos: [5.0, 70.0, 5.0],
+            velocity: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relative: 0,
+            on_ground: false,
+        };
+        assert_eq!(all.track_player_vehicle(&EntityEvent::Teleport(tp.clone()), 9), Some(tp));
+    }
+
+    /// A boat 3 blocks away along x, moved by a packet; one tick later it is on its way (x = 1).
+    fn boat_heading_to_x3() -> Entities {
+        use rc_proto_v777::entity::{Delta, Move};
+        let mut all = boats(&[1], 9);
+        let go = Move { id: 1, on_ground: false, delta: Some(Delta::Linear([12288, 0, 0])), rot: Some((90.0, 10.0)) };
+        all.apply(EntityEvent::Move(go));
+        all.map.get_mut(&1).expect("boat").step_interpolation();
+        let e = &all.map[&1];
+        assert!(close(e.pos[0], 1.0) && e.linear.is_some_and(|l| l.0 == [3.0, 0.0, 0.0]));
+        all
+    }
+
+    /// A movement packet without position (rotation only) or without rotation (position only)
+    /// builds on the target of the interpolation in progress, not on where the boat is now: it
+    /// still arrives at x = 3, and keeps turning towards the rotation received before.
+    #[test]
+    fn partial_movement_keeps_the_linear_target() {
+        use rc_proto_v777::entity::{Delta, Move};
+        let mut all = boat_heading_to_x3();
+        all.apply(EntityEvent::Move(Move { id: 1, on_ground: false, delta: None, rot: Some((45.0, 0.0)) }));
+        let l = all.map[&1].linear.expect("still interpolating");
+        assert_eq!((l.0, l.1, l.2), ([3.0, 0.0, 0.0], 45.0, 0.0), "rotation only: the position target was lost");
+        // Position only: no delta moves x by 1 more block (4096 units), the rotation target stays.
+        all.apply(EntityEvent::Move(Move { id: 1, on_ground: false, delta: Some(Delta::Linear([4096, 0, 0])), rot: None }));
+        let l = all.map[&1].linear.expect("still interpolating");
+        assert_eq!((l.0, l.1, l.2), ([4.0, 0.0, 0.0], 45.0, 0.0), "position only: the rotation target was lost");
+    }
+
+    /// A relative teleport adds to the target of the interpolation in progress (x = 3), like the
+    /// game, not to the position reached so far (x = 1).
+    #[test]
+    fn relative_teleport_builds_on_the_linear_target() {
+        let mut all = boat_heading_to_x3();
+        let tp = rc_proto_v777::entity::TeleportEntity {
+            id: 1,
+            pos: [1.0, 0.0, 0.0],
+            velocity: [0.0; 3],
+            yaw: 30.0,
+            pitch: 0.0,
+            // x, and the yaw (bit 3).
+            relative: 1 | (1 << 3),
+            on_ground: false,
+        };
+        all.apply(EntityEvent::Teleport(tp));
+        let l = all.map[&1].linear.expect("interpolating");
+        assert_eq!((l.0, l.1), ([4.0, 0.0, 0.0], 120.0), "base was the position reached, not the target");
     }
 
     #[test]

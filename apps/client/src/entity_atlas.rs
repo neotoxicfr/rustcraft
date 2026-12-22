@@ -62,11 +62,14 @@ impl EntityAtlas {
         }
     }
 
-    /// Adds an image (downloaded skin…) under a name, if it is not already placed.
+    /// Adds an image (downloaded skin…) under a name, if it is not already placed. A name whose
+    /// earlier load failed (unreadable or missing texture) takes the new image.
     pub fn insert(&mut self, name: &str, img: Image) {
-        if !self.rects.contains_key(name) {
-            self.sources.insert(name.to_owned(), Source::Image(img));
+        if self.rects.get(name).is_some_and(Option::is_some) {
+            return;
         }
+        self.rects.remove(name);
+        self.sources.insert(name.to_owned(), Source::Image(img));
     }
 
     /// Rewrites an already placed area (modified map texture), uploaded at the next `flush`.
@@ -228,5 +231,25 @@ mod tests {
         atlas.write_frame(second, &[7; 4]);
         assert_eq!(waiting(&atlas), [(2, 0, vec![7; 4])]);
         assert_eq!(buffers(&atlas), kept, "buffer allocated again");
+    }
+
+    fn pixel(v: u8) -> Image {
+        Image { width: 1, height: 1, rgba: vec![v; 4] }
+    }
+
+    /// A texture that failed to load does not block a later valid image under the same name; a
+    /// placed one is kept.
+    #[test]
+    fn insert_replaces_a_failed_load_only() {
+        let mut atlas = EntityAtlas::new(HashMap::new(), None);
+        atlas.sources.insert("skin".into(), Source::Png(b"not a png".to_vec()));
+        assert_eq!(atlas.rect("skin"), None);
+        assert_eq!(atlas.rect("skin"), None, "the failure is remembered");
+        atlas.insert("skin", pixel(7));
+        let placed = atlas.rect("skin").expect("valid image placed after the failure");
+        atlas.insert("skin", pixel(9));
+        assert_eq!(atlas.rect("skin"), Some(placed));
+        assert_eq!(atlas.pending.len(), 1, "the second insert of a placed name is ignored");
+        assert_eq!(atlas.pending[0].2.rgba, vec![7; 4]);
     }
 }
