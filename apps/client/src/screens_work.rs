@@ -2,25 +2,50 @@
 //! stonecutter, loom, cartography table, smithing table, enchanting table,
 //! anvil, beacon, crafter, Shulker box.
 
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use rc_proto_v777::item::ItemStack;
 use rc_text::StyledChar;
 use winit::keyboard::{KeyCode, ModifiersState};
 
+use crate::gui::Gui;
 use crate::inventory::Container;
-
+use crate::kept_text::Kept;
 use crate::menu_special::Sp;
 use crate::special::{Ctx, ModelReq, inside, tr};
+
+/// A drawn text kept as long as the menu data it was made from (`from`) and the text context stay
+/// the same.
+#[derive(Default)]
+struct KeptFor<K, T> {
+    from: K,
+    text: Kept<T>,
+}
+
+impl<K: PartialEq, T> KeptFor<K, T> {
+    fn get(&mut self, gui: &Gui, from: K, build: impl FnOnce(&Gui) -> T) -> &T {
+        if self.from != from {
+            self.from = from;
+            self.text.forget();
+        }
+        self.text.get(gui, gui.keeps_translated_texts(), build)
+    }
+}
+
+/// Sprites an empty slot shows in turn.
+type Icons = &'static [&'static str];
 
 /// Cyclic empty-slot icon (smithing table, § 3.6).
 #[derive(Default, Clone)]
 pub struct Cycle {
-    list: Vec<&'static str>,
+    list: Icons,
     ticks: u32,
     index: usize,
 }
 
 impl Cycle {
-    fn set(&mut self, list: Vec<&'static str>) {
+    fn set(&mut self, list: Icons) {
         // The tick counter continues across the list changes (only the index
         // goes back to the start): the next switch keeps the 30-tick cadence already begun.
         if list != self.list {
@@ -93,6 +118,10 @@ pub struct Work {
     /// Smithing table: icons of the empty slots.
     icons: [Cycle; 3],
     book: BookAnim,
+    /// Enchanting table: options as drawn, for the costs (0 to 2) and the seed (3).
+    option_texts: RefCell<KeptFor<[i32; 4], [Option<OptionText>; 3]>>,
+    /// Anvil: cost line as drawn, for the cost.
+    cost_text: RefCell<KeptFor<i32, Vec<StyledChar>>>,
     /// Anvil: name field and last name sent (`None` until the first one: the first item put in
     /// slot 0 always sends its name).
     name: Option<crate::widgets::TextField>,
@@ -113,9 +142,12 @@ pub struct Work {
 /// Data of the banner pattern registry (id, resource, translation key).
 pub static PATTERNS: std::sync::RwLock<Vec<(String, String, String)>> = std::sync::RwLock::new(Vec::new());
 
+/// Sprite of each pattern of [`PATTERNS`] in the interface atlas (`banner/<resource>`).
+static PATTERN_SPRITES: std::sync::RwLock<Vec<Arc<str>>> = std::sync::RwLock::new(Vec::new());
+
 /// Synchronised `banner_pattern` registry received.
 pub fn set_patterns(entries: &[(String, Option<rc_proto::nbt::Nbt>)]) {
-    let list = entries
+    let list: Vec<(String, String, String)> = entries
         .iter()
         .map(|(name, nbt)| {
             let field = |k: &str| nbt.as_ref().and_then(|n| n.get(k)).and_then(|v| v.as_str()).map(str::to_owned);
@@ -125,6 +157,8 @@ pub fn set_patterns(entries: &[(String, Option<rc_proto::nbt::Nbt>)]) {
             (name.clone(), asset, key)
         })
         .collect();
+    let sprite = |asset: &str| format!("banner/{}", asset.strip_prefix("minecraft:").unwrap_or(asset)).into();
+    *PATTERN_SPRITES.write().unwrap_or_else(|p| p.into_inner()) = list.iter().map(|e| sprite(&e.1)).collect();
     *PATTERNS.write().unwrap_or_else(|p| p.into_inner()) = list;
     // Banner tooltips name their patterns from this table.
     crate::tooltips::world_inputs_changed();
@@ -179,16 +213,16 @@ type Place = Option<(i32, i32)>;
 /// Background, titles (`None`: no title) and position of "Inventory".
 fn layout(s: Sp) -> (&'static str, Place, Place) {
     match s {
-        Sp::Grindstone => ("grindstone", Some((8, 6)), Some((8, 72))),
-        Sp::Stonecutter => ("stonecutter", Some((8, 5)), Some((8, 72))),
-        Sp::Loom => ("loom", Some((8, 4)), Some((8, 72))),
-        Sp::Cartography => ("cartography_table", Some((8, 4)), Some((8, 72))),
-        Sp::Smithing => ("smithing", Some((44, 15)), Some((8, 72))),
-        Sp::Enchant => ("enchanting_table", Some((8, 6)), Some((8, 72))),
-        Sp::Anvil => ("anvil", Some((60, 6)), Some((8, 72))),
-        Sp::Beacon => ("beacon", None, None),
-        Sp::Crafter => ("crafter", Some((-88, 6)), Some((8, 72))),
-        _ => ("shulker_box", Some((8, 6)), Some((8, 72))),
+        Sp::Grindstone => ("container_bg/grindstone", Some((8, 6)), Some((8, 72))),
+        Sp::Stonecutter => ("container_bg/stonecutter", Some((8, 5)), Some((8, 72))),
+        Sp::Loom => ("container_bg/loom", Some((8, 4)), Some((8, 72))),
+        Sp::Cartography => ("container_bg/cartography_table", Some((8, 4)), Some((8, 72))),
+        Sp::Smithing => ("container_bg/smithing", Some((44, 15)), Some((8, 72))),
+        Sp::Enchant => ("container_bg/enchanting_table", Some((8, 6)), Some((8, 72))),
+        Sp::Anvil => ("container_bg/anvil", Some((60, 6)), Some((8, 72))),
+        Sp::Beacon => ("container_bg/beacon", None, None),
+        Sp::Crafter => ("container_bg/crafter", Some((-88, 6)), Some((8, 72))),
+        _ => ("container_bg/shulker_box", Some((8, 6)), Some((8, 72))),
     }
 }
 
@@ -197,7 +231,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container, s: Sp) {
     let f = |v: i32| v as f32;
     let (bg, title, label) = layout(s);
     let (w, h) = crate::menu_special::image_size(s);
-    cx.gui.sprite_region(&format!("container_bg/{bg}"), 256.0, 256.0, 0.0, 0.0, f(gx), f(gy), f(w), f(h));
+    cx.gui.sprite_region(bg, 256.0, 256.0, 0.0, 0.0, f(gx), f(gy), f(w), f(h));
     let slot = |i: usize| c.slots.get(i).and_then(Option::as_ref);
     match s {
         Sp::Grindstone | Sp::Anvil => {
@@ -423,20 +457,31 @@ fn pattern_at(w: &Work, gx: i32, gy: i32, m: (f32, f32)) -> Option<usize> {
     })
 }
 
-/// Layers of a banner (`banner_patterns`): (pattern index, dye).
-fn banner_layers(it: &crate::hud::HotbarItems<'_>, st: &ItemStack) -> Vec<(Option<usize>, usize)> {
-    use rc_proto::Reader;
-    use rc_proto::varint::read_varint;
+/// Layers of a banner (`banner_patterns`), handed to `layer` in order: pattern index, dye.
+fn banner_layers(it: &crate::hud::HotbarItems<'_>, st: &ItemStack, layer: impl FnMut(Option<usize>, usize)) {
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let view = crate::stack::StackRef { stack: st, info, ids: it.ids, data: it.data, hold: crate::stack::Hold::NONE };
-    let Some(b) = view.patch("minecraft:banner_patterns") else { return Vec::new() };
+    if let Some(b) = view.patch("minecraft:banner_patterns") {
+        read_banner_layers(b, layer);
+    }
+}
+
+fn banner_layer_count(it: &crate::hud::HotbarItems<'_>, st: &ItemStack) -> usize {
+    let mut n = 0;
+    banner_layers(it, st, |_, _| n += 1);
+    n
+}
+
+/// [`banner_layers`] of the component's network bytes, up to the first unreadable one.
+fn read_banner_layers(b: &[u8], mut layer: impl FnMut(Option<usize>, usize)) {
+    use rc_proto::Reader;
+    use rc_proto::varint::read_varint;
     let mut r = Reader::new(b);
     let n = read_varint(&mut r).unwrap_or(0).clamp(0, 64);
-    let mut out = Vec::new();
     for _ in 0..n {
         let Ok(h) = read_varint(&mut r) else { break };
         let pattern = if h == 0 {
-            let Ok(asset) = rc_proto::read_str(&mut r, 32767).map(str::to_owned) else { break };
+            let Ok(asset) = rc_proto::read_str(&mut r, 32767) else { break };
             if rc_proto::read_str(&mut r, 32767).is_err() {
                 break;
             }
@@ -445,16 +490,13 @@ fn banner_layers(it: &crate::hud::HotbarItems<'_>, st: &ItemStack) -> Vec<(Optio
             Some((h - 1) as usize)
         };
         let Ok(color) = read_varint(&mut r) else { break };
-        out.push((pattern, color.clamp(0, 15) as usize));
+        layer(pattern, color.clamp(0, 15) as usize);
     }
-    out
 }
 
 /// Sprite of a pattern in the interface atlas (`banner/<resource>`).
-fn pattern_sprite(p: usize) -> Option<String> {
-    let g = PATTERNS.read().unwrap_or_else(|p| p.into_inner());
-    let asset = &g.get(p)?.1;
-    Some(format!("banner/{}", asset.strip_prefix("minecraft:").unwrap_or(asset)))
+fn pattern_sprite(p: usize) -> Option<Arc<str>> {
+    PATTERN_SPRITES.read().unwrap_or_else(|p| p.into_inner()).get(p).cloned()
 }
 
 fn tint(rgb: u32) -> u32 {
@@ -469,7 +511,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
     let sprite = if w.show_patterns && n > 16 { "container/loom/scroller" } else { "container/loom/scroller_disabled" };
     cx.gui.sprite(sprite, f(gx + 119), f(gy + 13 + (41.0 * w.scroll) as i32), 12.0, 15.0, 0xffff_ffff);
     let banner = c.slots.first().and_then(Option::as_ref);
-    let layers = banner.map_or(0, |b| banner_layers(cx.it, b).len());
+    let layers = banner.map_or(0, |b| banner_layer_count(cx.it, b));
     // Preview (flattened: flag seen from the front) or error with 6 layers.
     if layers >= 6 {
         cx.gui.sprite("container/loom/error", f(gx + 138), f(gy + 52), 26.0, 26.0, 0xffff_ffff);
@@ -483,7 +525,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
             [f(x), f(y), 20.0, 40.0],
             tint(DYE_RGB[base]),
         );
-        for (p, color) in banner_layers(cx.it, res) {
+        banner_layers(cx.it, res, |p, color| {
             if let Some(sp) = p.and_then(pattern_sprite) {
                 cx.gui.sprite_stretch(
                     &sp,
@@ -493,7 +535,7 @@ fn draw_loom(cx: &mut Ctx<'_, '_>, c: &Container) {
                     tint(DYE_RGB[color]),
                 );
             }
-        }
+        });
     }
     if !w.show_patterns {
         return;
@@ -576,6 +618,10 @@ fn affine_scale(s: f32) -> [f32; 6] {
 /// Last content sent in the slot `dyn/map/0`: map, generation, content stamp.
 static MAP_SLOT: std::sync::Mutex<Option<(i32, u32, u64)>> = std::sync::Mutex::new(None);
 
+/// Sprite of each map decoration (`maps::DECORATIONS`).
+static DECORATION_SPRITES: std::sync::LazyLock<Vec<String>> =
+    std::sync::LazyLock::new(|| crate::maps::DECORATIONS.iter().map(|d| format!("map_deco/{}", d.0)).collect());
+
 /// Map `id` drawn at `(x, y)` at scale `s`: 128 × 128 pixels then the decorations
 /// visible in a frame (8 × 8 icon rotated in sixteenths of a turn, name reduced on a dark background).
 fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
@@ -595,11 +641,8 @@ fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
     cx.gui.sprite("dyn/map/0", x, y, 128.0 * s, 128.0 * s, 0xffff_ffff);
     let base = affine_mul(affine_translate(x, y), affine_scale(s));
     for dec in &d.decorations {
-        let Some(&(sprite, on_frame)) = usize::try_from(dec.kind).ok().and_then(|k| crate::maps::DECORATIONS.get(k))
-        else {
-            continue;
-        };
-        if !on_frame {
+        let Ok(kind) = usize::try_from(dec.kind) else { continue };
+        if !crate::maps::DECORATIONS.get(kind).is_some_and(|&(_, on_frame)| on_frame) {
             continue;
         }
         let (px, py) = (f32::from(dec.x) / 2.0 + 64.0, f32::from(dec.y) / 2.0 + 64.0);
@@ -612,7 +655,7 @@ fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
         // Quad −1..1, texture flipped vertically (top of the quad = bottom of the sprite).
         let mark = cx.gui.mark();
         cx.gui.sprite_stretch(
-            &format!("map_deco/{sprite}"),
+            &DECORATION_SPRITES[kind],
             (1.0, 1.0),
             [0.0, 1.0, 1.0, -1.0],
             [-1.0, -1.0, 2.0, 2.0],
@@ -634,9 +677,8 @@ fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
 fn draw_cartography(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
-    let add = c.slots.get(1).and_then(Option::as_ref).map(|s| name_of(cx.it, s).to_owned());
-    let (dup, scaling, locking) =
-        (add.as_deref() == Some("map"), add.as_deref() == Some("paper"), add.as_deref() == Some("glass_pane"));
+    let add = c.slots.get(1).and_then(Option::as_ref).map(|s| name_of(cx.it, s));
+    let (dup, scaling, locking) = (add == Some("map"), add == Some("paper"), add == Some("glass_pane"));
     // Map known to the client: locked, or paper impossible (cannot be expanded, scale ≥ 4)
     // → error icon and "normal" preview instead of the expanded one.
     let map = c.slots.first().and_then(Option::as_ref);
@@ -664,25 +706,25 @@ fn draw_cartography(cx: &mut Ctx<'_, '_>, c: &Container) {
         }
     }
     let frame = |cx: &mut Ctx<'_, '_>, name: &str, x: i32, y: i32, w: f32| {
-        cx.gui.sprite(&format!("container/cartography_table/{name}"), f(x), f(y), w, 66.0, 0xffff_ffff);
+        cx.gui.sprite(name, f(x), f(y), w, 66.0, 0xffff_ffff);
     };
     if scaling && !locked {
-        frame(cx, "scaled_map", gx + 67, gy + 13, 66.0);
+        frame(cx, "container/cartography_table/scaled_map", gx + 67, gy + 13, 66.0);
         if let Some(id) = id {
             draw_map_preview(cx, id, gx + 85, gy + 31, 0.226);
         }
     } else if dup {
-        frame(cx, "duplicated_map", gx + 83, gy + 13, 50.0);
+        frame(cx, "container/cartography_table/duplicated_map", gx + 83, gy + 13, 50.0);
         if let Some(id) = id {
             draw_map_preview(cx, id, gx + 86, gy + 16, 0.34);
         }
         cx.gui.next_layer();
-        frame(cx, "duplicated_map", gx + 67, gy + 29, 50.0);
+        frame(cx, "container/cartography_table/duplicated_map", gx + 67, gy + 29, 50.0);
         if let Some(id) = id {
             draw_map_preview(cx, id, gx + 70, gy + 32, 0.34);
         }
     } else {
-        frame(cx, "map", gx + 67, gy + 13, 66.0);
+        frame(cx, "container/cartography_table/map", gx + 67, gy + 13, 66.0);
         if let Some(id) = id {
             draw_map_preview(cx, id, gx + 71, gy + 17, 0.45);
         }
@@ -695,10 +737,12 @@ fn draw_cartography(cx: &mut Ctx<'_, '_>, c: &Container) {
 // ---------------------------------------------------------------------------------------------
 // Smithing table (§ 3.6).
 
-fn smithing_icons(template: Option<&str>) -> [Vec<&'static str>; 3] {
-    const TRIM_BASE: [&str; 4] =
-        ["container/slot/helmet", "container/slot/chestplate", "container/slot/leggings", "container/slot/boots"];
-    const TRIM_ADD: [&str; 7] = [
+fn smithing_icons(template: Option<&str>) -> [Icons; 3] {
+    const TEMPLATES: Icons =
+        &["container/slot/smithing_template_armor_trim", "container/slot/smithing_template_netherite_upgrade"];
+    const TRIM_BASE: Icons =
+        &["container/slot/helmet", "container/slot/chestplate", "container/slot/leggings", "container/slot/boots"];
+    const TRIM_ADD: Icons = &[
         "container/slot/ingot",
         "container/slot/redstone_dust",
         "container/slot/lapis_lazuli",
@@ -707,7 +751,7 @@ fn smithing_icons(template: Option<&str>) -> [Vec<&'static str>; 3] {
         "container/slot/emerald",
         "container/slot/amethyst_shard",
     ];
-    const UP_BASE: [&str; 11] = [
+    const UP_BASE: Icons = &[
         "container/slot/helmet",
         "container/slot/sword",
         "container/slot/chestplate",
@@ -720,13 +764,10 @@ fn smithing_icons(template: Option<&str>) -> [Vec<&'static str>; 3] {
         "container/slot/nautilus_armor",
         "container/slot/spear",
     ];
-    let first =
-        vec!["container/slot/smithing_template_armor_trim", "container/slot/smithing_template_netherite_upgrade"];
     match template {
-        None => [first, Vec::new(), Vec::new()],
-        Some("netherite_upgrade_smithing_template") => [first, UP_BASE.to_vec(), vec!["container/slot/ingot"]],
-        Some(t) if t.ends_with("_armor_trim_smithing_template") => [first, TRIM_BASE.to_vec(), TRIM_ADD.to_vec()],
-        Some(_) => [first, Vec::new(), Vec::new()],
+        Some("netherite_upgrade_smithing_template") => [TEMPLATES, UP_BASE, &["container/slot/ingot"]],
+        Some(t) if t.ends_with("_armor_trim_smithing_template") => [TEMPLATES, TRIM_BASE, TRIM_ADD],
+        _ => [TEMPLATES, &[], &[]],
     }
 }
 
@@ -872,6 +913,38 @@ fn enchant_available(c: &Container, i: usize) -> bool {
     cost > 0 && item && lapis > i as i32 && w.level > i as i32 && w.level >= cost
 }
 
+/// Texts of an enchanting option: its cost and the width of it, its name cut to what is left.
+struct OptionText {
+    cost: Vec<StyledChar>,
+    cost_width: i32,
+    name: Vec<Vec<StyledChar>>,
+}
+
+/// Texts of the three options (`None` without an offer) from the costs (data 0 to 2) and the
+/// seed (data 3).
+fn option_texts(gui: &Gui, data: &[i32; 4]) -> [Option<OptionText>; 3] {
+    let mut rng = rc_audio::JavaRandom::new(i64::from(data[3]));
+    std::array::from_fn(|i| {
+        if data[i] == 0 {
+            return None;
+        }
+        let cost = crate::gui::plain(&data[i].to_string());
+        let cost_width = rc_text::width(gui, &cost);
+        let mut name = rc_text::Component::text(galactic(&mut rng));
+        name.style.font = Some("minecraft:alt".into());
+        let name = head_by_width(gui, &crate::special::chars(gui, &name), 86 - cost_width);
+        let name = rc_text::wrap(gui, &name, (86 - cost_width) as f32);
+        Some(OptionText { cost, cost_width, name })
+    })
+}
+
+/// Level icon of each option: available, disabled.
+const LEVEL_ICONS: [[&str; 2]; 3] = [
+    ["container/enchanting_table/level_1", "container/enchanting_table/level_1_disabled"],
+    ["container/enchanting_table/level_2", "container/enchanting_table/level_2_disabled"],
+    ["container/enchanting_table/level_3", "container/enchanting_table/level_3_disabled"],
+];
+
 fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
     let (gx, gy) = (cx.gx, cx.gy);
     let f = |v: i32| v as f32;
@@ -885,34 +958,31 @@ fn draw_enchant(cx: &mut Ctx<'_, '_>, c: &Container) {
     let p2 = (frac(flip + 0.75) * 1.6 - 0.3).clamp(0.0, 1.0);
     let rect = [f(gx + 14), f(gy + 14), f(gx + 52), f(gy + 45)];
     crate::special::request_model(cx.gui, ModelReq::Book { rect, open, flip: [p1, p2] });
-    let mut rng = rc_audio::JavaRandom::new(i64::from(c.props[3]));
-    for i in 0..3usize {
+    let [cost_1, cost_2, cost_3, seed, ..] = c.props;
+    let data = [cost_1, cost_2, cost_3, seed];
+    let mut kept = w.option_texts.borrow_mut();
+    let texts = kept.get(cx.gui, data, |g| option_texts(g, &data));
+    for (i, text) in texts.iter().enumerate() {
         let (x, y) = (gx + 60, gy + 14 + 19 * i as i32);
-        let cost = c.props[i];
-        if cost == 0 {
+        let Some(text) = text else {
             cx.gui.sprite("container/enchanting_table/enchantment_slot_disabled", f(x), f(y), 108.0, 19.0, 0xffff_ffff);
             continue;
-        }
-        let cost_s = crate::gui::plain(&cost.to_string());
-        let cw = rc_text::width(cx.gui, &cost_s);
-        let mut name = rc_text::Component::text(galactic(&mut rng));
-        name.style.font = Some("minecraft:alt".into());
-        let name = crate::special::chars(cx.gui, &name);
-        let name = head_by_width(cx.gui, &name, 86 - cw);
-        let lines = rc_text::wrap(cx.gui, &name, (86 - cw) as f32);
-        let (bg, icon, name_color, cost_color) = if !enchant_available(c, i) {
-            ("enchantment_slot_disabled", format!("level_{}_disabled", i + 1), 0xff34_2f25u32, 0xff40_7f10u32)
-        } else if inside(cx.mouse, x, y, 108, 19) {
-            ("enchantment_slot_highlighted", format!("level_{}", i + 1), 0xffff_ff80, 0xff80_ff20)
-        } else {
-            ("enchantment_slot", format!("level_{}", i + 1), 0xff68_5e4a, 0xff80_ff20)
         };
-        cx.gui.sprite(&format!("container/enchanting_table/{bg}"), f(x), f(y), 108.0, 19.0, 0xffff_ffff);
-        cx.gui.sprite(&format!("container/enchanting_table/{icon}"), f(x + 1), f(y + 1), 16.0, 16.0, 0xffff_ffff);
-        for (k, l) in lines.iter().enumerate() {
+        let [icon, icon_disabled] = LEVEL_ICONS[i];
+        let (bg, icon, name_color, cost_color) = if !enchant_available(c, i) {
+            ("container/enchanting_table/enchantment_slot_disabled", icon_disabled, 0xff34_2f25u32, 0xff40_7f10u32)
+        } else if inside(cx.mouse, x, y, 108, 19) {
+            ("container/enchanting_table/enchantment_slot_highlighted", icon, 0xffff_ff80, 0xff80_ff20)
+        } else {
+            ("container/enchanting_table/enchantment_slot", icon, 0xff68_5e4a, 0xff80_ff20)
+        };
+        cx.gui.sprite(bg, f(x), f(y), 108.0, 19.0, 0xffff_ffff);
+        cx.gui.sprite(icon, f(x + 1), f(y + 1), 16.0, 16.0, 0xffff_ffff);
+        for (k, l) in text.name.iter().enumerate() {
             cx.gui.text(cx.queue, l, f(gx + 80), f(gy + 16 + 19 * i as i32 + 9 * k as i32), name_color, false, 0);
         }
-        cx.gui.text(cx.queue, &cost_s, f(gx + 80 + 86 - cw), f(gy + 23 + 19 * i as i32), cost_color, true, 0);
+        let cost_x = gx + 80 + 86 - text.cost_width;
+        cx.gui.text(cx.queue, &text.cost, f(cost_x), f(gy + 23 + 19 * i as i32), cost_color, true, 0);
     }
 }
 
@@ -981,22 +1051,26 @@ fn draw_anvil(cx: &mut Ctx<'_, '_>, c: &Container) {
     if cost > 0 {
         let result = c.slots.get(2).is_some_and(Option::is_some);
         let takeable = w.creative || w.level >= cost;
-        let line: Option<(Vec<StyledChar>, u32)> = if cost >= 40 && !w.creative {
-            Some((tr(cx.gui, "container.repair.expensive"), 0xffff_6060))
+        if cost >= 40 && !w.creative {
+            let line = cx.gui.translated("container.repair.expensive");
+            draw_cost_line(cx, &line, 0xffff_6060);
         } else if result {
-            let comp =
-                rc_text::Component::translate("container.repair.cost", vec![rc_text::Arg::Text(cost.to_string())]);
-            Some((crate::special::chars(cx.gui, &comp), if takeable { 0xff80_ff20 } else { 0xffff_6060 }))
-        } else {
-            None
-        };
-        if let Some((l, color)) = line {
-            let tw = rc_text::width(cx.gui, &l);
-            let tx = 176 - 8 - tw - 2;
-            cx.gui.fill(f(gx + tx - 2), f(gy + 67), f(gx + 168), f(gy + 79), 0x4f00_0000);
-            cx.gui.text(cx.queue, &l, f(gx + tx), f(gy + 69), color, true, 0);
+            let mut kept = w.cost_text.borrow_mut();
+            let line = kept.get(cx.gui, cost, |g| {
+                let cost = vec![rc_text::Arg::Text(cost.to_string())];
+                crate::special::chars(g, &rc_text::Component::translate("container.repair.cost", cost))
+            });
+            draw_cost_line(cx, line, if takeable { 0xff80_ff20 } else { 0xffff_6060 });
         }
     }
+}
+
+fn draw_cost_line(cx: &mut Ctx<'_, '_>, line: &[StyledChar], color: u32) {
+    let (gx, gy) = (cx.gx, cx.gy);
+    let f = |v: i32| v as f32;
+    let tx = 176 - 8 - rc_text::width(cx.gui, line) - 2;
+    cx.gui.fill(f(gx + tx - 2), f(gy + 67), f(gx + 168), f(gy + 79), 0x4f00_0000);
+    cx.gui.text(cx.queue, line, f(gx + tx), f(gy + 69), color, true, 0);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1023,34 +1097,49 @@ fn effect_name(w: &Work, id: i32) -> &str {
     w.effects.get(id as usize).map_or("", |e| e.strip_prefix("minecraft:").unwrap_or(e))
 }
 
-fn beacon_buttons(w: &Work, gx: i32, gy: i32) -> Vec<BeaconButton> {
-    let mut out = Vec::new();
-    for (t, rank) in BEACON_RANKS.iter().take(3).enumerate() {
+/// Sprite of an effect, named without its namespace; ready made for those of the beacon.
+fn effect_sprite(name: &str) -> std::borrow::Cow<'static, str> {
+    match name {
+        "speed" => "mob_effect/speed".into(),
+        "haste" => "mob_effect/haste".into(),
+        "resistance" => "mob_effect/resistance".into(),
+        "jump_boost" => "mob_effect/jump_boost".into(),
+        "strength" => "mob_effect/strength".into(),
+        "regeneration" => "mob_effect/regeneration".into(),
+        _ => format!("mob_effect/{name}").into(),
+    }
+}
+
+fn beacon_buttons(w: &Work, gx: i32, gy: i32) -> impl Iterator<Item = BeaconButton> {
+    let primaries = BEACON_RANKS.iter().take(3).enumerate().flat_map(move |(t, rank)| {
         let k = rank.len() as i32;
         let l = 22 * k + 2 * (k - 1);
-        for (c, name) in rank.iter().enumerate() {
-            out.push(BeaconButton {
-                x: gx + 76 + 24 * c as i32 - l / 2,
-                y: gy + 22 + 25 * t as i32,
-                effect: effect_id(w, name),
-                name,
-                primary: true,
-                upgrade: false,
-            });
-        }
-    }
-    out.push(BeaconButton {
+        rank.iter().enumerate().map(move |(c, name)| BeaconButton {
+            x: gx + 76 + 24 * c as i32 - l / 2,
+            y: gy + 22 + 25 * t as i32,
+            effect: effect_id(w, name),
+            name,
+            primary: true,
+            upgrade: false,
+        })
+    });
+    let regeneration = BeaconButton {
         x: gx + 144,
         y: gy + 47,
         effect: effect_id(w, "regeneration"),
         name: "regeneration",
         primary: false,
         upgrade: false,
+    };
+    let upgrade = w.primary.map(|p| BeaconButton {
+        x: gx + 168,
+        y: gy + 47,
+        effect: Some(p),
+        name: "",
+        primary: false,
+        upgrade: true,
     });
-    if let Some(p) = w.primary {
-        out.push(BeaconButton { x: gx + 168, y: gy + 47, effect: Some(p), name: "", primary: false, upgrade: true });
-    }
-    out
+    primaries.chain([regeneration]).chain(upgrade)
 }
 
 fn beacon_state(w: &Work, levels: i32, b: &BeaconButton, rank: usize) -> (bool, bool) {
@@ -1077,7 +1166,7 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
         }
     }
     for l in [("block.minecraft.beacon.primary", 62), ("block.minecraft.beacon.secondary", 169)] {
-        let t = tr(cx.gui, l.0);
+        let t = cx.gui.translated(l.0);
         let tw = rc_text::width(cx.gui, &t);
         cx.gui.text(cx.queue, &t, f(gx + l.1 - tw / 2), f(gy + 10), 0xffe0_e0e0, true, 0);
     }
@@ -1093,11 +1182,11 @@ fn draw_beacon(cx: &mut Ctx<'_, '_>, c: &Container) {
         };
         g.sprite(s, f(x), f(y), 22.0, 22.0, 0xffff_ffff);
     };
-    for (i, b) in beacon_buttons(w, gx, gy).iter().enumerate() {
-        let (active, selected) = beacon_state(w, levels, b, beacon_rank(i));
+    for (i, b) in beacon_buttons(w, gx, gy).enumerate() {
+        let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
         frame(cx.gui, b.x, b.y, active, selected, inside(cx.mouse, b.x, b.y, 22, 22));
         let name = if b.upgrade { b.effect.map_or("", |e| effect_name(w, e)) } else { b.name };
-        cx.gui.sprite(&format!("mob_effect/{name}"), f(b.x + 2), f(b.y + 2), 18.0, 18.0, 0xffff_ffff);
+        cx.gui.sprite(&effect_sprite(name), f(b.x + 2), f(b.y + 2), 18.0, 18.0, 0xffff_ffff);
     }
     let pay = c.slots.first().is_some_and(Option::is_some);
     let confirm = pay && w.primary.is_some();
@@ -1144,6 +1233,32 @@ fn beacon_tooltip(cx: &mut Ctx<'_, '_>, c: &Container, m: (f32, f32)) {
 
 // ---------------------------------------------------------------------------------------------
 // Application side: inputs and tick.
+
+/// What changed in the input slots since the last tick.
+#[derive(Debug, PartialEq, Eq)]
+struct InputChanges {
+    changed: bool,
+    first_changed: bool,
+    /// The first slot holds the same item as before, whatever its count or components.
+    same_item: bool,
+}
+
+/// Compares the input slots (the first three of `slots`) with those `seen` at the last tick, copied
+/// again only when one of them changed.
+fn see_inputs(seen: &mut Vec<Option<ItemStack>>, slots: &[Option<ItemStack>]) -> InputChanges {
+    let inputs = &slots[..slots.len().min(3)];
+    let item = |list: &[Option<ItemStack>]| list.first().and_then(Option::as_ref).map(|s| s.item);
+    let changes = InputChanges {
+        changed: inputs != seen.as_slice(),
+        first_changed: inputs.first() != seen.first(),
+        same_item: item(inputs) == item(seen),
+    };
+    if changes.changed {
+        seen.clear();
+        seen.extend_from_slice(inputs);
+    }
+    changes
+}
 
 impl crate::App {
     fn work_origin(&self, s: Sp) -> Option<(i32, i32)> {
@@ -1246,28 +1361,23 @@ impl crate::App {
             self.close_screen();
             return true;
         }
-        let buttons = beacon_buttons(w, gx, gy);
-        for (i, b) in buttons.iter().enumerate() {
-            if !inside(Some(m), b.x, b.y, 22, 22) {
-                continue;
-            }
-            let (active, selected) = beacon_state(w, levels, b, beacon_rank(i));
-            if active && !selected {
-                if b.primary {
-                    w.primary = b.effect;
-                    if w.secondary != w.primary {
-                        w.secondary = None;
-                    }
-                } else {
-                    w.secondary = b.effect;
+        let hit = beacon_buttons(w, gx, gy).enumerate().find(|(_, b)| inside(Some(m), b.x, b.y, 22, 22));
+        let Some((i, b)) = hit else { return false };
+        let (active, selected) = beacon_state(w, levels, &b, beacon_rank(i));
+        if active && !selected {
+            if b.primary {
+                w.primary = b.effect;
+                if w.secondary != w.primary {
+                    w.secondary = None;
                 }
+            } else {
+                w.secondary = b.effect;
             }
-            if active {
-                self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
-            }
-            return true;
         }
-        false
+        if active {
+            self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+        }
+        true
     }
 
     /// Crafter (§ 3.9): toggle of an empty grid slot, then the normal click follows.
@@ -1393,26 +1503,17 @@ impl crate::App {
         if w.effects.is_empty() {
             w.effects = effects.clone();
         }
-        let inputs: Vec<Option<ItemStack>> = c.slots.iter().take(3).cloned().collect();
-        let changed = inputs != w.seen;
-        let first_changed = inputs.first() != w.seen.first();
-        let same_item = inputs.first().and_then(Option::as_ref).map(|s| s.item)
-            == w.seen.first().and_then(Option::as_ref).map(|s| s.item);
-        w.seen = inputs;
-        let name = |s: &ItemStack| {
-            let n = usize::try_from(s.item).ok().and_then(|i| it_names.get(i)).map_or("", String::as_str);
-            n.strip_prefix("minecraft:").unwrap_or(n).to_owned()
-        };
+        let InputChanges { changed, first_changed, same_item } = see_inputs(&mut w.seen, &c.slots);
         match s {
             Sp::Stonecutter => stonecutter_input(w, c.slots[0].as_ref(), first_changed, same_item),
             Sp::Smithing => {
-                let t = c.slots[0].as_ref().map(name);
-                let [a, b, cc] = smithing_icons(t.as_deref());
-                w.icons[0].set(a);
-                w.icons[1].set(b);
-                w.icons[2].set(cc);
-                for i in &mut w.icons {
-                    i.tick();
+                let template = c.slots[0].as_ref().map(|s| {
+                    let n = usize::try_from(s.item).ok().and_then(|i| it_names.get(i)).map_or("", String::as_str);
+                    n.strip_prefix("minecraft:").unwrap_or(n)
+                });
+                for (cycle, icons) in w.icons.iter_mut().zip(smithing_icons(template)) {
+                    cycle.set(icons);
+                    cycle.tick();
                 }
             }
             Sp::Enchant => {
@@ -1459,7 +1560,7 @@ impl crate::App {
             env: &env,
             pt: 0.0,
         };
-        let layers = banner.as_ref().map_or(0, |b| banner_layers(&it, b).len());
+        let layers = banner.as_ref().map_or(0, |b| banner_layer_count(&it, b));
         let list = if banner.is_some() && dye.is_some() { loom_patterns(&it, pat.as_ref()) } else { Vec::new() };
         let show = banner.is_some() && dye.is_some() && layers < 6 && !list.is_empty();
         if let Some(c) = &mut self.inventory.container {
@@ -1592,8 +1693,54 @@ fn crafter_reenables(carried: bool, occupied: bool, disabled: bool, held: bool) 
 }
 
 #[cfg(test)]
+mod drawing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unchanged inputs keep the copy seen at the last tick (nothing is copied at every tick); any
+    /// change copies them again and says what changed.
+    #[test]
+    fn inputs_are_copied_only_when_they_change() {
+        let stack = |item: i32, count: i32| {
+            Some(ItemStack { item, count, added: vec![(1, vec![7u8; 16].into_boxed_slice())], removed: Vec::new() })
+        };
+        let copy = |seen: &[Option<ItemStack>]| seen[0].as_ref().map(|s| s.added[0].1.as_ptr());
+        let mut slots = vec![stack(1, 5), None, stack(2, 1), stack(3, 1)];
+        let mut seen = Vec::new();
+        let changes = |changed, first_changed, same_item| InputChanges { changed, first_changed, same_item };
+        assert_eq!(see_inputs(&mut seen, &slots), changes(true, true, false), "screen opened");
+        let first_copy = copy(&seen);
+        assert_eq!(see_inputs(&mut seen, &slots), changes(false, false, true));
+        assert_eq!(copy(&seen), first_copy, "nothing copied again");
+        slots[3] = None;
+        assert_eq!(see_inputs(&mut seen, &slots), changes(false, false, true), "not an input");
+        slots[2] = None;
+        assert_eq!(see_inputs(&mut seen, &slots), changes(true, false, true));
+        slots[0] = stack(1, 4);
+        assert_eq!(see_inputs(&mut seen, &slots), changes(true, true, true), "another count of the same item");
+        slots[0] = stack(2, 4);
+        assert_eq!(see_inputs(&mut seen, &slots), changes(true, true, false));
+        assert_eq!(seen, slots[..3]);
+        assert_eq!(see_inputs(&mut Vec::new(), &[]), changes(false, false, true), "no slot yet");
+    }
+
+    /// Banner layers from the component's bytes: a resource unknown to the registry has no
+    /// pattern, a colour out of range is clamped, reading stops at the first cut entry.
+    #[test]
+    fn banner_layers_are_read_up_to_the_first_cut_one() {
+        let read = |b: &[u8]| {
+            let mut out = Vec::new();
+            read_banner_layers(b, |pattern, dye| out.push((pattern, dye)));
+            out
+        };
+        let unknown = [0, 1, b'?', 1, b'k'];
+        let whole = [&[3, 5, 14][..], &unknown, &[3, 1, 99]].concat();
+        assert_eq!(read(&whole), [(Some(4), 14), (None, 3), (Some(0), 15)]);
+        assert_eq!(read(&whole[..whole.len() - 1]), [(Some(4), 14), (None, 3)]);
+        assert_eq!(read(&[]), []);
+    }
 
     /// 1-9 on a disabled slot with an item on the hotbar: re-enabled (the old code had
     /// no case); without an item, active or occupied slot: nothing.
@@ -1753,12 +1900,12 @@ mod tests {
     #[test]
     fn cycle_keeps_tick_count_across_list_changes() {
         let mut c = Cycle::default();
-        c.set(vec!["a", "b"]);
+        c.set(&["a", "b"]);
         for _ in 0..17 {
             c.tick();
         }
         // New list: the index restarts at 0, the cadence does not (switch at tick 30, not 47).
-        c.set(vec!["c", "d", "e"]);
+        c.set(&["c", "d", "e"]);
         assert_eq!((c.index, c.ticks), (0, 17));
         for _ in 0..13 {
             c.tick();
