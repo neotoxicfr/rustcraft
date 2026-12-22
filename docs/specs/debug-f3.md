@@ -364,8 +364,10 @@ Order within the group (alphabetical by entry): lines of `player_position`, then
 
 ### 3.10 Targeted target
 
-Ray cast from the camera entity, range **20 blocks**, with frame interpolation = 0
-(end-of-tick position), from the eyes, block outline shapes, independent of the interaction
+Ray cast from the camera entity, range **20 blocks**, with frame interpolation = 0: from where
+its eyes were at the previous tick (current eye height), along its view at the previous tick (head
+yaw of a living entity; the local player's view, which the mouse turns at once, only lags by the
+rotation of a boat), so one tick behind the crosshair. Block outline shapes, independent of the interaction
 range; two casts: without fluids (block) and stopped by any fluid, source or not
 (fluid). The fluid cast also tests, in each block, the fluid's own shape: a box as high as the
 fluid (1 under the same fluid, otherwise amount / 9); the nearer of the outline and the fluid box
