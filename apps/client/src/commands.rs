@@ -196,7 +196,7 @@ impl crate::App {
                             self.confirm_press(i);
                         }
                     } else if self.chat.is_open() {
-                        self.chat_click_at(m, step == "sclick");
+                        self.chat_click_at(m, true, step == "sclick");
                     }
                 }
                 None

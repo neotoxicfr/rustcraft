@@ -4,15 +4,19 @@
 //! spyglass, game events 0, 4, 5, 6, 9, 10, 12.
 
 use rc_text::Component;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
+use crate::commands::Key;
 use crate::gui::Gui;
 
 #[derive(Default)]
 pub struct Bed {
     /// The open chat is the bed's (Esc = get up).
     pub in_bed_chat: bool,
+    /// "Leave Bed" has the focus (clicked, or reached with the up arrow): the field gets nothing
+    /// any more until it is clicked, like in the game.
+    pub leave_focused: bool,
     /// Bed where the player was placed (once per lying down).
     placed: Option<[i32; 3]>,
     /// Event 12: crafting limited to known recipes (no visible effect on the client).
@@ -91,7 +95,52 @@ fn long_leave_bed_label_scrolls_and_is_kept_per_language() {
     assert_eq!(text, "Up");
 }
 
+/// What the in-bed chat makes of a key before the ordinary chat sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BedKey {
+    /// For the ordinary chat.
+    Pass,
+    /// Nothing happens: "Leave Bed" has the focus and does not use this key.
+    Swallow,
+    /// Asks to get up.
+    Leave,
+    /// Presses "Leave Bed" (its click sound, then asks to get up).
+    Press,
+}
+
 impl Bed {
+    /// "Leave Bed" is on screen and contains `m`, in an interface of `size` units.
+    pub(crate) fn over_button(&self, size: (f32, f32), m: (f32, f32)) -> bool {
+        let r = button_rect(size.0, size.1);
+        self.in_bed_chat && m.0 >= r[0] && m.1 >= r[1] && m.0 < r[2] && m.1 < r[3]
+    }
+
+    /// "Leave Bed" has the focus: what is typed goes nowhere.
+    pub(crate) fn typing_blocked(&self) -> bool {
+        self.in_bed_chat && self.leave_focused
+    }
+
+    /// Key of the open chat (`list`: the suggestion list is shown, `draft`: the field holds an
+    /// untouched draft). The list comes first, as in every chat; the up arrow recalls a message and
+    /// gives the focus to "Leave Bed" at once, the button above the field.
+    pub(crate) fn key(&mut self, list: bool, draft: bool, k: &Key) -> BedKey {
+        let for_list = matches!(k, Key::Up | Key::Down | Key::Tab { .. } | Key::Escape);
+        if !self.in_bed_chat || list && for_list {
+            return BedKey::Pass;
+        }
+        match k {
+            Key::Escape => return BedKey::Leave,
+            Key::Up => self.leave_focused = true,
+            Key::Down | Key::PageUp | Key::PageDown => {}
+            Key::Backspace | Key::BackspaceWord if draft => {}
+            Key::Enter if self.leave_focused => return BedKey::Press,
+            Key::Text(t) if self.leave_focused && t == " " => return BedKey::Press,
+            _ if self.leave_focused => return BedKey::Swallow,
+            _ => {}
+        }
+        BedKey::Pass
+    }
+
     /// Button drawing (in-bed chat open); `mouse` in GUI pixels, `time` in seconds (scrolling of
     /// a label wider than the button).
     pub fn draw(&mut self, gui: &mut Gui, queue: &wgpu::Queue, mouse: Option<(f32, f32)>, chat_open: bool, time: f64) {
@@ -99,9 +148,10 @@ impl Bed {
             return;
         }
         let r = button_rect(gui.width, gui.height);
-        let hovered = mouse.is_some_and(|(x, y)| x >= r[0] && y >= r[1] && x < r[2] && y < r[3]);
+        let hovered = mouse.is_some_and(|m| self.over_button((gui.width, gui.height), m));
+        crate::widgets::button_cursor(hovered, true);
         gui.next_layer();
-        let sprite = if hovered { "widget/button_highlighted" } else { "widget/button" };
+        let sprite = if hovered || self.leave_focused { "widget/button_highlighted" } else { "widget/button" };
         gui.sprite(sprite, r[0], r[1], 200.0, 20.0, 0xffff_ffff);
         if !self.label.as_ref().is_some_and(|(lang, _)| std::sync::Arc::ptr_eq(lang, &gui.lang)) {
             let c = Component::translate("multiplayer.stopSleeping", vec![]);
@@ -201,6 +251,7 @@ impl crate::App {
             self.keys.clear();
             self.grab(false);
             self.bed.in_bed_chat = true;
+            self.bed.leave_focused = false;
         }
         // Item in use: field of view (bow, spyglass) and spyglass overlay.
         let using = self
@@ -305,40 +356,14 @@ impl crate::App {
         }
     }
 
-    /// In-bed chat: Esc requests waking up (the chat closes when the server gets us up).
-    pub(crate) fn bed_key(&mut self, e: &WindowEvent) -> bool {
-        let WindowEvent::KeyboardInput { event, .. } = e else { return false };
-        if !self.bed.in_bed_chat || self.chat.input.is_none() {
-            return false;
-        }
-        if event.state == ElementState::Pressed && event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
-            self.wake_up();
-            return true;
-        }
-        false
+    /// "Leave Bed" pressed, with the mouse or the keyboard: click sound, then getting up asked for.
+    pub(crate) fn leave_bed(&mut self) {
+        self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
+        self.wake_up();
     }
 
-    /// Click on "Leave Bed".
-    pub(crate) fn bed_mouse(&mut self, e: &WindowEvent) -> bool {
-        let WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } = e else {
-            return false;
-        };
-        if !self.bed.in_bed_chat || self.chat.input.is_none() {
-            return false;
-        }
-        let (Some(r), Some((x, y))) = (&self.renderer, self.gui_mouse()) else { return false };
-        let b = button_rect(r.gui.width, r.gui.height);
-        if x >= b[0] && y >= b[1] && x < b[2] && y < b[3] {
-            if let Some(a) = self.audio.get() {
-                a.play("minecraft:ui.button.click", rc_audio::Category::Ui, None, 0.25, 1.0, None);
-            }
-            self.wake_up();
-            return true;
-        }
-        false
-    }
-
-    fn wake_up(&mut self) {
+    /// Asks the server to get up (the in-bed chat closes once it does).
+    pub(crate) fn wake_up(&mut self) {
         let _ = self.session.link.send_player_command(rc_client::link::action::STOP_SLEEPING);
     }
 

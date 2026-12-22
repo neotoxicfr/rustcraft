@@ -66,6 +66,7 @@ impl App {
     /// the creative screen reloads its grid at the same row (saved hotbars read again) and sets its
     /// search text again (cursor at the end, no selection).
     pub(crate) fn screen_resized(&mut self) {
+        self.bed.leave_focused = false;
         if !(self.screens.open || self.creative_ui.open) {
             return;
         }
