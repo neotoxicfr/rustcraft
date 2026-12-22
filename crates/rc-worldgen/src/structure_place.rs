@@ -597,7 +597,8 @@ pub fn place_template(
     let n = t.palettes.len() as i32;
     let pi = if s.shared { rng.next_int_bounded(n) } else { s.random(pos).next_int_bounded(n) } as usize;
     let blocks = &t.palettes[pi];
-    if (blocks.is_empty() && t.entities.is_empty()) || t.size.iter().any(|&v| v < 1) {
+    let no_entity = s.entities.is_none() || t.entities.is_empty();
+    if (blocks.is_empty() && no_entity) || t.size.iter().any(|&v| v < 1) {
         return false;
     }
     let pt = crate::opt::procs_tables().then_some(&tr.procs);

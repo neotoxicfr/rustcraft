@@ -16,9 +16,9 @@ use crate::decor_rng::DecoRng;
 use crate::structure::tests::{dim, single_biome, world_data};
 use crate::structure::{Piece, Start};
 use crate::structure_coded::CodedPiece;
-use crate::structure_place::{place_start_zone, place_step};
+use crate::structure_place::{Placing, place_start_zone, place_step, place_template};
 use crate::structure_stronghold::{Door, ShKind, ShPiece};
-use crate::template::BBox;
+use crate::template::{BBox, Mirror, Rot, TEntity, Template};
 
 const SEED: i64 = 12345;
 
@@ -204,4 +204,41 @@ fn buried_treasure_saves_the_position_of_its_chest() {
     assert_eq!(chest, [x, 60, z], "chest on the first stone");
     dg.refresh_placement_state(c);
     assert_eq!(saved_box(c), [x, 60, z, x, 60, z], "after the placement");
+}
+
+/// A template with entities only places nothing when its entities are ignored: the placement is
+/// then refused, and it succeeds when they are placed.
+#[test]
+fn template_without_blocks_needs_its_entities_placed() {
+    let Some(w) = world_data() else { return };
+    let dg = dim(w, Some(SEED));
+    let stand = Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:armor_stand".into()))]);
+    let t = Template {
+        size: [1, 1, 1],
+        palettes: vec![Vec::new()],
+        cats: vec![[0, 0]],
+        jigsaws: vec![Vec::new()],
+        entities: vec![TEntity { pos: [0.5, 0.0, 0.5], block_pos: [0, 0, 0], nbt: stand }],
+    };
+    for (entities, placed) in [(None, false), (Some(None), true)] {
+        let mut chunks = layered_chunks(&dg, (0, 0), &[("minecraft:stone", 64)]);
+        let s = Placing {
+            mirror: Mirror::None,
+            rot: Rot::None,
+            pivot: [0, 0, 0],
+            bbox: None,
+            procs: Vec::new().into(),
+            waterlog: true,
+            seed: None,
+            shared: false,
+            known_shape: true,
+            entities,
+        };
+        let done = {
+            let mut r = region(&dg, &mut chunks);
+            let (tr, at) = (&w.templates.transforms, [8, 70, 8]);
+            place_template(&mut r, &dg.blocks, tr, 1, &t, at, at, &s, &mut DecoRng::legacy(1), 2)
+        };
+        assert_eq!((done, chunks[4].entities.len()), (placed, usize::from(placed)));
+    }
 }
