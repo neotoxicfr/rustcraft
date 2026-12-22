@@ -2157,6 +2157,22 @@ impl Gui {
         out
     }
 
+    /// [`Gui::text_quads_left`] without the drop shadow and with it, in that order. The
+    /// obfuscated characters are drawn at random once per glyph in the game, shadow and glyph
+    /// alike: both texts here take the same draws, so the shadow can be told from the glyphs.
+    pub fn text_quads_left_pair(
+        &mut self,
+        queue: &wgpu::Queue,
+        chars: &[StyledChar],
+        color: u32,
+    ) -> (Vec<Vertex>, Vec<Vertex>) {
+        let seed = self.obfuscate_seed;
+        let main = self.text_quads_left(queue, chars, color, false);
+        self.obfuscate_seed = seed;
+        let all = self.text_quads_left(queue, chars, color, true);
+        (main, all)
+    }
+
     /// View of the glyph atlas (page array).
     pub fn glyph_view(&self) -> wgpu::TextureView {
         self.glyph_tex.create_view(&wgpu::TextureViewDescriptor {
