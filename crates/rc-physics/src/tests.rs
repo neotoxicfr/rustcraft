@@ -1166,6 +1166,10 @@ fn zero_sneaking_speed_keeps_the_player_still() {
     let mut p = Player::new([0.5, 0.0, 0.5], 0.0, 0.0);
     settle(&mut p, &w, &t);
     p.set_attribute("minecraft:sneaking_speed", 0.0, Vec::new());
+    // The crouch only counts from the tick after the key press: pressed first, without moving.
+    for _ in 0..2 {
+        p.tick(Input { shift: true, ..Default::default() }, &w, &t);
+    }
     let sneak = Input { forward: true, left: true, shift: true, ..Default::default() };
     for _ in 0..5 {
         p.tick(sneak, &w, &t);
