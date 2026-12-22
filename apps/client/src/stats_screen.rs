@@ -172,13 +172,15 @@ fn short_name(name: &str) -> &str {
     name.strip_prefix("minecraft:").unwrap_or(name)
 }
 
+/// Translated name of custom statistic `id`.
+fn general_name(lang: &rc_text::Lang, id: usize) -> String {
+    tr(lang, &format!("stat.minecraft.{}", CUSTOM_STATS[id].0), &[])
+}
+
 /// Custom statistics sorted by translated name (UTF-16 order, like the game): (network id, name).
 fn general_rows(lang: &rc_text::Lang) -> Vec<(usize, Vec<StyledChar>)> {
-    let mut general: Vec<(usize, String)> = CUSTOM_STATS
-        .iter()
-        .enumerate()
-        .map(|(i, (n, _))| (i, tr(lang, &format!("stat.minecraft.{n}"), &[])))
-        .collect();
+    let mut general: Vec<(usize, String)> =
+        CUSTOM_STATS.iter().enumerate().map(|(i, _)| (i, general_name(lang, i))).collect();
     general.sort_by(|a, b| a.1.encode_utf16().cmp(b.1.encode_utf16()));
     general.into_iter().map(|(i, n)| (i, chars(&n))).collect()
 }
@@ -262,16 +264,18 @@ fn item_rows_indexed(s: &Stats, it: &HotbarItems<'_>) -> Vec<ItemRow> {
         .collect()
 }
 
+/// Translated name of the entity type registered as `entry`.
+fn mob_name(lang: &rc_text::Lang, entry: &str) -> String {
+    tr(lang, &format!("entity.{}", entry.replace(':', ".")), &[])
+}
+
 /// Entity types with a kill or a death: (id, translated name).
 fn mob_rows(lang: &rc_text::Lang, s: &Stats, entity_types: &[String]) -> Vec<(i32, String)> {
     entity_types
         .iter()
         .enumerate()
         .filter(|(i, _)| s.get(stats::KILLED, *i as i32) > 0 || s.get(stats::KILLED_BY, *i as i32) > 0)
-        .map(|(i, n)| {
-            let key = format!("entity.{}", n.replace(':', "."));
-            (i as i32, tr(lang, &key, &[]))
-        })
+        .map(|(i, n)| (i as i32, mob_name(lang, n)))
         .collect()
 }
 
@@ -392,12 +396,25 @@ impl StatsScreen {
     }
 
     /// The kept texts follow the statistics, the language and the fonts: built from other ones,
-    /// they are forgotten (each row is then rebuilt when it is next drawn).
-    fn forget_stale_texts(&mut self, built_for: (u64, TextContext)) {
+    /// they are forgotten (each row is then rebuilt when it is next drawn). The row names, built
+    /// once when the statistics arrived, are translated again into a new language; their order
+    /// stays the one of that moment, as in the game (its entries translate when drawn, the list
+    /// is sorted once).
+    fn forget_stale_texts(&mut self, built_for: (u64, TextContext), lang: &rc_text::Lang, entity_types: &[String]) {
         if self.texts.built_for == Some(built_for) {
             return;
         }
-        self.texts.built_for = Some(built_for);
+        let known = self.texts.built_for.replace(built_for);
+        if self.loaded && known.is_some_and(|(_, context)| context != built_for.1) {
+            for (id, name) in &mut self.general {
+                *name = chars(&general_name(lang, *id));
+            }
+            for (id, name) in &mut self.mobs {
+                if let Some(entry) = entity_types.get(*id as usize) {
+                    *name = mob_name(lang, entry);
+                }
+            }
+        }
         self.texts.general.clear();
         self.texts.mobs.clear();
         self.texts.tab_labels = None;
@@ -609,7 +626,8 @@ impl StatsScreen {
         time: f64,
     ) {
         self.sync(&gui.lang, s, it);
-        self.forget_stale_texts((s.generation, gui.text_context()));
+        let entity_types = it.data.registry("minecraft:entity_type").map_or(&[][..], |r| &r.entries);
+        self.forget_stale_texts((s.generation, gui.text_context()), &gui.lang, entity_types);
         if std::mem::take(&mut self.resort) {
             self.apply_sort(s);
         }
@@ -858,6 +876,44 @@ mod tests {
         let is_item = |n: &str| n == "powder_snow_bucket";
         assert_eq!(item_of_block("powder_snow", is_item).as_deref(), Some("powder_snow_bucket"));
         assert_eq!(block_of_item("powder_snow_bucket", |n| n == "powder_snow"), Some("powder_snow"));
+    }
+
+    /// A language that names every custom statistic and the pig after `tag`.
+    fn language(tag: &str, generation: u64) -> rc_text::Lang {
+        let mut lang = rc_text::Lang { generation, ..Default::default() };
+        for (name, _) in CUSTOM_STATS {
+            lang.map.insert(format!("stat.minecraft.{name}"), format!("{tag} {name}"));
+        }
+        lang.map.insert("entity.minecraft.pig".to_owned(), format!("{tag} pig"));
+        lang
+    }
+
+    fn plain(name: &[StyledChar]) -> String {
+        name.iter().map(|c| c.c).collect()
+    }
+
+    /// The row names are translated once, when the statistics arrive: a new language must give
+    /// them again, in the order of that moment (the game sorts once and translates when drawn).
+    #[test]
+    fn row_names_follow_the_language() {
+        let entity_types = ["minecraft:cow".to_owned(), "minecraft:pig".to_owned()];
+        let (first, second) = (language("a", 1), language("b", 2));
+        let mut screen = StatsScreen::new(&Stats::default(), false, false);
+        screen.loaded = true;
+        screen.general = general_rows(&first);
+        screen.mobs = vec![(1, mob_name(&first, &entity_types[1]))];
+        let order: Vec<usize> = screen.general.iter().map(|g| g.0).collect();
+        screen.forget_stale_texts((0, TextContext::for_tests(1)), &first, &entity_types);
+        // Same context again: nothing is translated again.
+        screen.general[0].1 = chars("kept");
+        screen.forget_stale_texts((0, TextContext::for_tests(1)), &second, &entity_types);
+        assert_eq!(plain(&screen.general[0].1), "kept");
+        screen.forget_stale_texts((0, TextContext::for_tests(2)), &second, &entity_types);
+        assert_eq!(screen.general.iter().map(|g| g.0).collect::<Vec<_>>(), order, "sorted once");
+        for (id, name) in &screen.general {
+            assert_eq!(plain(name), format!("b {}", CUSTOM_STATS[*id].0));
+        }
+        assert_eq!(screen.mobs, [(1, "b pig".to_owned())]);
     }
 
     #[test]
