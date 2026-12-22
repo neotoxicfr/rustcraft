@@ -51,7 +51,7 @@ fn bench_ticking_chunks() {
             }
         }
         for sim in [6, 12, 32] {
-            p.s.sim_dist = sim;
+            (p.s.view, p.s.sim_dist) = (sim, sim); // the view bounds the ticking chunks
             let centers = p.s.sim_centers();
             // The three variants alternate sample by sample (a loaded machine drifts between runs).
             let variants = [

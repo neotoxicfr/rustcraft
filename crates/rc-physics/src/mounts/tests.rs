@@ -607,3 +607,21 @@ fn step_up_beside_a_wall_with_bounciness_keeps_the_velocity() {
     assert!(m.pos[2] < 1.31, "stopped by the wall: {:?}", m.pos);
     assert_eq!(m.vel, [0.4, 0.0, 0.4]);
 }
+
+/// In a column of climbable blocks, a horse and a camel fall like in the air; a pig is held to
+/// 0.15 block per tick. Before: all three were held, and climbed against a wall.
+#[test]
+fn horses_and_camels_never_climb() {
+    let mut t = tables();
+    t.climbable[AIR as usize] = true;
+    let w = Flat { floor: STONE, water: false };
+    let horse = Kind::Equine { float: true, water_slowdown: 0.8 };
+    for (kind, held) in [(horse, false), (Kind::Camel, false), (Kind::Pig, true)] {
+        let mut m = Mount::new(kind, [0.5, 60.0, 0.5], 0.0, 0.0, 0.9, 0.9);
+        for _ in 0..20 {
+            m.tick(&pilot(Controls::default()), &w, &t);
+        }
+        let fallen = 60.0 - m.pos[1];
+        assert_eq!(fallen <= 20.0 * 0.15 + 1e-6, held, "{kind:?} fell {fallen}");
+    }
+}

@@ -644,8 +644,12 @@ impl Mount {
         self.attrs.step_height.max(1.0)
     }
 
-    /// Occupied climbable block, or an open trapdoor placed on a ladder of the same orientation.
+    /// Occupied climbable block, or an open trapdoor placed on a ladder of the same orientation;
+    /// horses and camels never climb.
     fn on_climbable(&self, w: &dyn World, t: &Tables) -> bool {
+        if matches!(self.kind, Kind::Equine { .. } | Kind::Camel) {
+            return false;
+        }
         let p = self.block_pos();
         let s = Self::state(w, p);
         t.climbable(s) || t.trapdoor_ladder(s, Self::state(w, [p[0], p[1] - 1, p[2]]))

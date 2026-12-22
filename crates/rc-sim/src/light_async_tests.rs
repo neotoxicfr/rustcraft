@@ -272,12 +272,13 @@ fn play(a: &mut Side, b: &mut Side) -> Result<(), String> {
                 break;
             }
         }
+        // Before `met`: a save that skipped its join is never met, and what it wrote shows it.
+        if a.p.s.light_async.saves != b.p.s.light_async.saves {
+            return Err(format!("step {k} ({step:?}): the light written by a save differs"));
+        }
         // A panic, not an `Err`: a join site never reached proves no difference, so a skipped join
         // must not pass for caught on that alone.
         assert!(met, "step {k} ({step:?}): no lot met there");
-    }
-    if a.p.s.light_async.saves != b.p.s.light_async.saves {
-        return Err("the light written by a save differs".into());
     }
     if light_digest(&a.p.s, false) != light_digest(&b.p.s, false) {
         return Err("layers or dirty marks differ at the end".into());

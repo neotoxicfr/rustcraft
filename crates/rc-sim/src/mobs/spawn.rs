@@ -1081,9 +1081,13 @@ impl Server {
             self.spawn_chunks_near_with_set(&players)
         };
         let near = chunk_within_spawn_distance;
-        chunks.retain(|c| players.iter().any(|(pos, spectator)| !spectator && near(pos, *c)));
-        // Game counter: chunks within 8 of a player at most, loaded or not (289 only).
         let centers = self.sim_centers();
+        // Held at the "ticking blocks" level by a loading ticket: with a view under 7, the view + 1.
+        chunks.retain(|&c| {
+            players.iter().any(|(pos, spectator)| !spectator && near(pos, c))
+                && self.held_by_loading(c, &centers, BLOCK_TICKING)
+        });
+        // Game counter: chunks within 8 of a player at most, loaded or not (289 only).
         let spawnable =
             if paths.spawn_census { spawn_chunk_count(&centers) } else { spawn_chunk_count_with_set(&centers) };
         let slot = Category::slot;
@@ -1138,8 +1142,7 @@ impl Server {
             if self.chunk_entity_ticking(c, &centers) {
                 self.thunder_chunk_tick(c.0, c.1);
             }
-            // A chunk that is not wholly inside the world border spawns nothing.
-            if !self.chunk_in_border(c) {
+            if !self.chunk_takes_natural_spawns(c) {
                 continue;
             }
             for &cat in &cats {
@@ -1160,6 +1163,13 @@ impl Server {
     fn world_spawn_in_this_dimension(&self) -> Option<[f64; 3]> {
         let centre = self.level.effective_spawn_pos().map(|v| f64::from(v) + 0.5);
         (self.level.spawn_dimension == self.dim.name).then_some(centre)
+    }
+
+    /// Natural spawns are allowed in chunk `c`: a loading ticket holds its entities ticking (within
+    /// the view, whatever the simulation distance: a mob may appear where it will not move), and
+    /// the chunk is wholly inside the world border.
+    fn chunk_takes_natural_spawns(&self, c: (i32, i32)) -> bool {
+        self.entities_listed_in(c) && self.chunk_in_border(c)
     }
 
     /// Both corner blocks of chunk `c` lie inside the world border.
@@ -1243,9 +1253,10 @@ impl Server {
                 if d <= 576.0 || pass.world_spawn.is_some_and(|centre| dist2(centre, at) < 576.0) {
                     continue;
                 }
-                // Outside the group's own chunk: loaded and wholly inside the world border.
+                // Outside the group's own chunk: loaded, and a chunk that takes natural spawns.
                 let chunk = (x >> 4, z >> 4);
-                if chunk != c && !(self.chunks.get(&chunk).is_some_and(Option::is_some) && self.chunk_in_border(chunk))
+                if chunk != c
+                    && !(self.chunks.get(&chunk).is_some_and(Option::is_some) && self.chunk_takes_natural_spawns(chunk))
                 {
                     continue;
                 }
@@ -1650,14 +1661,34 @@ impl Server {
         out
     }
 
-    /// "Ticking blocks" chunk (scheduled ticks, events and block entities): players'
-    /// simulation ticket (level 31 − simulation distance) propagated up to level
-    /// 32, i.e. simulation distance + 1 chunks (Chebyshev); a force-loaded chunk
-    /// (level 31) also covers its neighbors.
+    // Two tickets per player (host or guest), one level weaker per chunk away: the loading one, 31
+    // within the view, and the simulation one, 31 − simulation distance at the player's own chunk.
+    // What lives in a chunk asks a level of each. The game drops the chunks no loading ticket
+    // holds; here they stay in memory, so the rules below ask for the view themselves.
+
+    /// View distance of the loading tickets: the server's (the host's), 2 to 32, whoever is
+    /// installed and whatever view a guest asked for.
+    fn ticket_view(&self) -> i32 {
+        self.lan_server_view().clamp(2, 32)
+    }
+
+    /// Simulation distance of the simulation tickets: their level stops at 0, so a distance of 32
+    /// reaches no farther than 31.
+    fn ticket_simulation(&self) -> i32 {
+        self.sim_dist.min(ENTITY_TICKING)
+    }
+
+    /// Chunks (Chebyshev) around a player whose blocks tick: one more than its mobs.
+    fn block_ticking_radius(&self) -> i32 {
+        self.ticket_view().min(self.ticket_simulation()) + 1
+    }
+
+    /// "Ticking blocks" chunk (level 32) for the scheduled ticks and the block entities, on the
+    /// simulation side AND the loading side: min(view, simulation) + 1 chunks (Chebyshev) around
+    /// a player; a force-loaded chunk (level 31) also covers its neighbors.
     pub(crate) fn chunk_simulated(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let r = self.sim_dist + 1;
         self.forced_near(c, 1)
-            || centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r)
+            || any_within(centers, c, self.block_ticking_radius())
             || self.ticket_level(c) <= BLOCK_TICKING
     }
 
@@ -1667,7 +1698,8 @@ impl Server {
     /// fight's square around the origin. Keep it in step with `chunk_simulated`, which still
     /// judges every candidate.
     pub(crate) fn simulated_squares(&self, centers: &[(i32, i32)]) -> Vec<((i32, i32), i32)> {
-        let mut squares: Vec<((i32, i32), i32)> = centers.iter().map(|&c| (c, self.sim_dist + 1)).collect();
+        let r = self.block_ticking_radius();
+        let mut squares: Vec<((i32, i32), i32)> = centers.iter().map(|&c| (c, r)).collect();
         squares.extend(self.cmd.forced.iter().map(|&c| (c, 1)));
         // A ticket of level L at its own chunk weakens by one per chunk: it keeps the "ticking
         // blocks" level up to BLOCK_TICKING − L chunks away.
@@ -1682,12 +1714,14 @@ impl Server {
         squares
     }
 
-    /// "Ticking entities" chunk (level 31): random ticks, thunderstorm; simulation
-    /// distance, or the force-loaded chunk itself.
+    /// Random ticks, snow and ice, thunderstorm: "ticking entities" (level 31) on the simulation
+    /// side, but only "ticking blocks" (32) on the loading side. Around a player,
+    /// min(view + 1, simulation): one chunk farther than the mobs when the view is the shorter
+    /// one. A force-loaded chunk or another ticket: the chunks it holds at level 31, and its
+    /// neighbours too where the simulation distance of a player reaches them.
     pub(crate) fn chunk_entity_ticking(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let r = self.sim_dist;
         self.cmd.forced.contains(&c)
-            || centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r)
+            || (any_within(centers, c, self.ticket_simulation()) && self.held_by_loading(c, centers, BLOCK_TICKING))
             || self.ticket_level(c) <= ENTITY_TICKING
     }
 
@@ -1709,24 +1743,7 @@ impl Server {
     /// Ticked mob: "ticking entities" chunk on the simulation side AND the loading side
     /// (players' ticket over the view distance), hence min(view, simulation) around a player.
     pub(crate) fn mob_chunk_ticking(&self, c: (i32, i32)) -> bool {
-        let r = self.view.min(self.sim_dist);
-        let near = |p: (i32, i32)| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r;
-        if self.cmd.forced.contains(&c)
-            || (near(self.chunk_pos()) && self.current_player_holds_tickets() && self.player_stands_here())
-        {
-            return true;
-        }
-        // Each player's ticket holds chunks of its own world only.
-        self.lan.as_ref().is_some_and(|l| {
-            l.guests.iter().any(|g| {
-                g.ctx
-                    .as_ref()
-                    .filter(|ctx| g.joined && !g.gone && self.holds_tickets(ctx.game_mode, &ctx.vit))
-                    .filter(|ctx| near(((ctx.pos[0].floor() as i32) >> 4, (ctx.pos[2].floor() as i32) >> 4)))
-                    // Compared last: the distance rules most guests out for less.
-                    .is_some_and(|ctx| self.stands_here(&ctx.client_world))
-            })
-        })
+        self.cmd.forced.contains(&c) || self.ticket_holder_within(c, self.ticket_view().min(self.ticket_simulation()))
     }
 
     /// An entity other than a player at `pos` ticks this tick (§ 1.2 step 11b): its chunk is
@@ -1857,20 +1874,52 @@ impl Server {
     }
 
     /// Chunk with loaded entities: players' loading ticket (view, Chebyshev) or
-    /// force-loaded chunk, propagated by two chunks up to the "full" status.
+    /// force-loaded chunk, propagated by two chunks up to the "full" status; any other ticket up
+    /// to that same status.
     pub(crate) fn entities_loaded_at(&self, c: (i32, i32), centers: &[(i32, i32)]) -> bool {
-        let r = self.view.clamp(2, 32) + 2;
-        centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r) || self.forced_near(c, 2)
+        self.held_by_loading(c, centers, FULL)
+    }
+
+    /// Loading side alone: the tickets hold chunk `c` loaded at `level` or below (31 "ticking
+    /// entities", 32 "ticking blocks", 33 full), whatever the simulation distance. Around a
+    /// player: the server's view, one chunk more per level.
+    fn held_by_loading(&self, c: (i32, i32), centers: &[(i32, i32)], level: i32) -> bool {
+        let rings = level - ENTITY_TICKING;
+        any_within(centers, c, self.ticket_view() + rings)
+            || self.forced_near(c, rings)
+            || self.ticket_level(c) <= level
     }
 
     /// `chunk_simulated` without a prepared list (hot paths: no allocation).
     pub(crate) fn chunk_simulated_now(&self, c: (i32, i32)) -> bool {
-        let r = self.sim_dist + 1;
-        let near = |p: (i32, i32)| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r;
-        if (near(self.chunk_pos()) && self.current_player_holds_tickets() && self.player_stands_here())
+        self.ticket_holder_within(c, self.block_ticking_radius())
             || self.forced_near(c, 1)
             || self.ticket_level(c) <= BLOCK_TICKING
-        {
+    }
+
+    /// Simulation side alone: chunk `c` is within block tick range whatever the view, up to
+    /// simulation distance + 1. The game asks no more for the block events and for the chunks
+    /// around a sculk sensor or shrieker.
+    pub(crate) fn chunk_in_block_simulation(&self, c: (i32, i32)) -> bool {
+        self.ticket_holder_within(c, self.ticket_simulation() + 1)
+            || self.forced_near(c, 1)
+            || self.ticket_level(c) <= BLOCK_TICKING
+    }
+
+    /// The game keeps the entities of chunk `c` in its tick list: the loading side alone, up to
+    /// the view. A mob there may despawn even frozen beyond the simulation distance; farther, its
+    /// chunk is unloaded and it waits on disk.
+    pub(crate) fn entities_listed_in(&self, c: (i32, i32)) -> bool {
+        self.ticket_holder_within(c, self.ticket_view())
+            || self.cmd.forced.contains(&c)
+            || self.ticket_level(c) <= ENTITY_TICKING
+    }
+
+    /// A player holding tickets in the world the server works in stands within `r` chunks
+    /// (Chebyshev) of `c`.
+    fn ticket_holder_within(&self, c: (i32, i32), r: i32) -> bool {
+        let near = |p: (i32, i32)| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r;
+        if near(self.chunk_pos()) && self.current_player_holds_tickets() && self.player_stands_here() {
             return true;
         }
         // Each player's ticket holds chunks of its own world only.
@@ -2764,6 +2813,11 @@ pub(crate) fn construction_search_budget(m: &Mob) -> i32 {
 /// Chunk `c` lies in the 17 × 17 square around `center`.
 fn within_8(center: (i32, i32), c: (i32, i32)) -> bool {
     (c.0 - center.0).abs() <= 8 && (c.1 - center.1).abs() <= 8
+}
+
+/// Chunk `c` lies within `r` chunks (Chebyshev) of one of `centers`.
+fn any_within(centers: &[(i32, i32)], c: (i32, i32), r: i32) -> bool {
+    centers.iter().any(|p| (c.0 - p.0).abs() <= r && (c.1 - p.1).abs() <= r)
 }
 
 /// Chunks within 8 of a center, loaded or not: the union of the 17 × 17 squares, counted

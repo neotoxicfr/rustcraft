@@ -215,8 +215,8 @@ fn hoglin_fed_crimson_fungus_becomes_persistent() {
 }
 
 /// The portal's player check counts the players of its own world: a guest near the portal while
-/// the host is far, never a spectator, nobody from another world (before: the installed player
-/// only, wherever it stood).
+/// the host is far, a spectator only near it and while it holds tickets, nobody from another
+/// world (before: the installed player only, wherever it stood).
 #[test]
 fn portal_counts_the_players_of_its_world() {
     let (mut p, _dir) = new_world("pig-portal-players");
@@ -230,7 +230,9 @@ fn portal_counts_the_players_of_its_world() {
         ctx.game_mode = mode;
     };
     set_guest_mode(&mut p, 3);
-    assert!(!p.s.player_close_for_spawning(at), "a spectator guest counts");
+    assert!(p.s.player_close_for_spawning(at), "a spectator guest 8 blocks away does not count");
+    run(&mut p, "gamerule minecraft:spectators_generate_chunks false");
+    assert!(!p.s.player_close_for_spawning(at), "a spectator guest holding no ticket counts");
     set_guest_mode(&mut p, 0);
     p.s.pos = [8.5, -60.0, 8.5];
     assert!(p.s.player_close_for_spawning(at));

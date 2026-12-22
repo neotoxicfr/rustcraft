@@ -121,9 +121,12 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// ticks (ec44a0b9…e39a, 888 with it alone), the monster darkness rule read from the dimension's
 /// type (the Nether accepts a brightness up to 7 and any block light: with the surface's rule put
 /// back 74565695…35d2, 888), the fire spread radius measured to the block's corner from the players
-/// of its world (with the block's centre put back 365e1ee2…c325, 880). The value below has the
-/// three; the three taken out give 243859cf…a7a1, 890 back (measured).
-const EXPECTED_NEW: (&str, usize) = ("d44a5ddd0283d9007290ecadb14790eb6e1102aa569432f29b03806f55d01d28", 880);
+/// of its world (with the block's centre put back 365e1ee2…c325, 880). With the three
+/// d44a5ddd…1d28, 880; the three taken out give 243859cf…a7a1, 890 back (measured).
+/// Then ECART-ZS-1: what lives around the player is bounded by its view too (these runs open with
+/// a view of 2 for a simulation distance of 4), so fewer chunks tick, spawn and are written again:
+/// the value below; with the former radii put back d44a5ddd…1d28, 880 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("107d8a9709e4ec46ade39b1d458add735911a09663c6bc2cf438c071ee34ef88", 708);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -133,6 +136,10 @@ const EXPECTED_NEW: (&str, usize) = ("d44a5ddd0283d9007290ecadb14790eb6e1102aa56
 /// expected 50fe98df…, 724 files) was dropped: no copy of that world is left, and its expected
 /// value dates from v0.0.1 (26/10), before the behavior fixes that moved the other fingerprints
 /// since, so an old copy would have failed anyway.
+///
+/// Out of date since ECART-ZS-1 at the latest: this run opens with a view of 2 for a simulation
+/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). To be
+/// measured again where the model world exists; it was not at hand then.
 const EXPECTED_MODEL: &[(&str, &str, usize)] = &[(
     "d49ce0cb6150573c6c6be36ed4acf7b4e63e5b9b0f30a114dd24aa870148ad24",
     "2a5918d41578df373f8e5bf27070a2923c6be25ecc51ba5daa02e9f7d8bb02cb",
@@ -310,7 +317,9 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// attempts (the tag name was wrong); alone on the value before it gave 0536f49d…c7e0, 381;
 /// both together give the value below, measured right after their merge (the same after the
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
-const EXPECTED_MECH: (&str, usize) = ("fe3f94df9b9e77ac31790b1f391223280263711dbd245a7e4ec4bfdd5eec027e", 381);
+/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`), the only cause of the
+/// change (with the former radii put back: fe3f94df…027e, 381 again, measured).
+const EXPECTED_MECH: (&str, usize) = ("dc8003eb1684d1038bcfe919fbd3ab1c0992232af4b1f0dc64405f9dde235729", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -508,10 +517,13 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// proto-chunk (`record_far_corridors`): e2cf569e…1e9f, 1283, the same under the six variants, one
 /// chunk of the overworld changed; without that recording 27678a26…845c, 1283 comes back (measured).
 /// Then the monster darkness rule of the dimension's type and the fire spread radius of
-/// `EXPECTED_NEW`: the value below has the three. Taken out one at a time: the corridors
+/// `EXPECTED_NEW`: d7f7123b…0792, 1290 has the three. Taken out one at a time: the corridors
 /// 6aee8153…3959, 1290; the darkness rule b0c6174a…cb44, 1283; the radius f5e3d9ef…7bc8, 1290. The
 /// three taken out give 27678a26…845c, 1283 back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("d7f7123b013f3f78be2a58bac9d3651203888b68697230b54cb3e0883cc50792", 1290);
+/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`): the value below, the
+/// same under the six variants; with the former radii put back d7f7123b…0792, 1290 comes back
+/// (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("20bc1c4885bfeb931f05840a25bce0f957492b8e2ab0ed018a7488623f1b8e51", 1237);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and

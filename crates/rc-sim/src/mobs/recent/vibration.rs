@@ -729,10 +729,12 @@ impl Server {
             return (changed, None);
         }
         if adjacent {
+            // The 9 chunks around are loaded and within block tick range; otherwise the vibration
+            // waits at the block and is received once they are.
             let c = block_of(dest);
             let (cx, cz) = (c[0] >> 4, c[2] >> 4);
-            let ok = (cx - 1..=cx + 1)
-                .all(|x| (cz - 1..=cz + 1).all(|z| self.chunks.get(&(x, z)).is_some_and(Option::is_some)));
+            let ticks = |c| self.chunks.get(&c).is_some_and(Option::is_some) && self.chunk_in_block_simulation(c);
+            let ok = (cx - 1..=cx + 1).all(|x| (cz - 1..=cz + 1).all(|z| ticks((x, z))));
             if !ok {
                 return (changed, None);
             }

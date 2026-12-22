@@ -284,6 +284,8 @@ mod tests_g3f13;
 #[cfg(test)]
 mod tests_chunk_tickets; // pearl and fight tickets, state kept with its dimension
 #[cfg(test)]
+mod tests_ecarts_zs1; // living zone around the players on every view and simulation distance
+#[cfg(test)]
 mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
 #[cfg(test)]
 mod bench_l10order; // L10-ORDER: server tick with 1,000 entities of five families
