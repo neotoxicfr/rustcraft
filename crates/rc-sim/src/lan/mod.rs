@@ -17,6 +17,8 @@ pub mod recipes;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_piglins_angry_at_guests; // the piglins' anger names a guest, then lets go of them
+#[cfg(test)]
 mod tests_g3f05;
 #[cfg(test)]
 mod tests_g3f06;

@@ -37,6 +37,15 @@ fn emptied(memory: &mut Slot<Vec<Ent>>) -> Vec<Ent> {
     list
 }
 
+/// A player of the local network other than the installed one (`Server::pig_other_player`).
+struct OtherPlayer {
+    /// Seat for `install_player_for_mob` (`None`: the host).
+    seat: Option<usize>,
+    id: i32,
+    pos: [f64; 3],
+    dead: bool,
+}
+
 /// Memory of a behavior: stored in the box (`Bk::Pig`).
 type PBox = Box<PB>;
 
@@ -66,6 +75,12 @@ impl Server {
             return Some(Ent::Player);
         }
         self.mobs.get_uuid(u).map(|o| Ent::Mob(o.id))
+    }
+
+    /// Local network: the player of profile `u` in this world, other than the installed one.
+    fn pig_other_player(&self, u: u128) -> Option<OtherPlayer> {
+        let (seat, c) = self.kept_players().find(|(_, c)| c.uuid == u && self.stands_here(&c.client_world))?;
+        Some(OtherPlayer { seat, id: c.player_id, pos: c.pos, dead: c.vit.dead || c.vit.health <= 0.0 })
     }
 
     /// The "dead or dying" test (entity found again).
@@ -386,6 +401,37 @@ impl Server {
         }
     }
 
+    /// Local network: the anger names a player by profile, whoever is installed. Angry at
+    /// another player of this world (a guest broke a guarded block, a fellow announced its
+    /// attacker), the mob deals with them from now on, this tick included; a dead one is forgiven
+    /// like the installed player.
+    fn pig_face_angry_player(&mut self, m: &mut Mob, b: &mut Brain) {
+        let Some(p) = b.mem.pig.angry_at.get().and_then(|u| self.pig_other_player(u)) else { return };
+        if !p.dead {
+            self.install_player_for_mob(m, p.seat);
+            m.bind_to_player(p.id);
+        } else if self.rule("minecraft:forgive_dead_players", true) {
+            b.mem.pig.angry_at.erase();
+        }
+    }
+
+    /// Local network: calm, no player in its senses and nothing naming the one it was bound to, a
+    /// piglin goes back to the walk's player, whom its sensors then notice again.
+    fn pig_let_go_of_player(m: &mut Mob, b: &Brain) {
+        if m.bound_player().is_none() {
+            return;
+        }
+        let named = b.mem.pig.angry_at.has()
+            || b.mem.players.has()
+            || b.mem.attack.get() == Some(Ent::Player)
+            || b.mem.pig.not_gold_player.has()
+            || b.mem.pig.avoid_target.get() == Some(Ent::Player)
+            || m.last_hurt_by_player > 0;
+        if !named {
+            m.bound_player_id = None;
+        }
+    }
+
     fn pig_set_anger_nearest_player(&mut self, m: &mut Mob, b: &mut Brain, fallback: Ent) {
         let t = b.mem.attackable_player.get().unwrap_or(fallback);
         self.pig_set_anger(m, b, t);
@@ -408,7 +454,15 @@ impl Server {
                 {
                     return;
                 }
-                let cur = ob.mem.pig.angry_at.get().and_then(|u| s.pig_ent_of(u));
+                let angry_at = ob.mem.pig.angry_at.get();
+                // Angry at another player of the local network, nearer than the target announced:
+                // it keeps them.
+                if let Some(p) = angry_at.and_then(|u| s.pig_other_player(u))
+                    && s.ent_pos(t).is_some_and(|tp| dist2(o.pos(), p.pos) < dist2(o.pos(), tp))
+                {
+                    return;
+                }
+                let cur = angry_at.and_then(|u| s.pig_ent_of(u));
                 let nearest = s.pig_nearest_of(o, cur, t);
                 if cur != Some(nearest) {
                     s.pig_set_anger(o, ob, nearest);
@@ -723,6 +777,7 @@ impl Server {
             b.mem.pig.dancing.erase();
         }
         m.pig.dancing = b.mem.pig.dancing.has();
+        Self::pig_let_go_of_player(m, b);
     }
 
     /// The piglin brute's activity update then the possible activity sound (world random, 1.25%).
@@ -736,6 +791,7 @@ impl Server {
         if f64::from(self.mobs.rng.next_float()) < 0.0125 && b.act == Act::Fight {
             self.make_sound(m, "minecraft:entity.piglin_brute.angry");
         }
+        Self::pig_let_go_of_player(m, b);
     }
 
     /// The hoglin's activity update.
@@ -865,6 +921,7 @@ impl Server {
                 true
             }
             PB::StopAngryIfDead => {
+                self.pig_face_angry_player(m, b);
                 if let Some(e) = b.mem.pig.angry_at.get().and_then(|u| self.pig_ent_of(u))
                     && self.pig_dead(e)
                     && (e != Ent::Player || self.rule("minecraft:forgive_dead_players", true))
