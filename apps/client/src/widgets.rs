@@ -662,6 +662,9 @@ pub struct List {
     /// List background and separators drawn (false for the statistics lists).
     pub background: bool,
     pub separators: bool,
+    /// How far a row reaches above and below its components. `None`: scrolling pane without rows
+    /// (dialogs), whose components all keep their tooltip on focus, in view or not, like the game.
+    pub row_margin: Option<(i32, i32)>,
 }
 
 impl List {
@@ -682,6 +685,7 @@ impl List {
             focused: false,
             background: true,
             separators: true,
+            row_margin: Some((0, 0)),
         }
     }
 
@@ -1287,21 +1291,35 @@ impl Panel {
                 self.draw_widget(gui, q, i, time);
             }
         }
-        if let Some((i, by_mouse)) = self.tooltip_target() {
+        if let Some((i, by_mouse)) = self.tooltip_target(mouse) {
             let w = &self.widgets[i];
             draw_tooltip(gui, q, w.shown_tooltip(), self.rect(w), mouse.filter(|_| by_mouse));
         }
     }
 
     /// Component whose tooltip is displayed, and whether the mouse places it: the focused one if the
-    /// last input is the keyboard, otherwise the hovered one. Only the components with a tooltip
-    /// given by the screen count, like in the game: one without (an icon button, a list drawn by its
-    /// screen) does not hide the tooltip of the other.
-    fn tooltip_target(&self) -> Option<(usize, bool)> {
+    /// last input is the keyboard and it is on screen, otherwise a hovered one. Only the components
+    /// with a tooltip given by the screen count, like in the game: one without (an icon button, a
+    /// list drawn by its screen, the button over a game rule row) does not hide the tooltip of
+    /// another.
+    pub(crate) fn tooltip_target(&self, mouse: Option<(f32, f32)>) -> Option<(usize, bool)> {
         let has_tooltip = |&i: &usize| !self.widgets[i].shown_tooltip().is_empty();
-        let focus = self.focus.filter(|_| self.keyboard).filter(has_tooltip);
-        let target = focus.or_else(|| self.hover.filter(has_tooltip))?;
-        Some((target, self.hover == Some(target)))
+        let hovered = |&i: &usize| mouse.is_some_and(|m| self.hit(i, m));
+        let focus = self.focus.filter(|&i| self.keyboard && self.on_screen(i)).filter(has_tooltip);
+        let target = focus.or_else(|| (0..self.widgets.len()).filter(has_tooltip).find(hovered))?;
+        Some((target, hovered(&target)))
+    }
+
+    /// The component is visible and, in a list, its row still touches the list area: the game does
+    /// not draw the other rows, so nothing in them asks for a tooltip.
+    fn on_screen(&self, i: usize) -> bool {
+        let w = &self.widgets[i];
+        let (_, y, _, h) = self.rect(w);
+        w.visible
+            && match self.list.as_ref().filter(|_| w.in_list).and_then(|l| Some((l, l.row_margin?))) {
+                Some((l, (above, below))) => y + h + below >= l.y && y - above <= l.y + l.h,
+                None => true,
+            }
     }
 
     /// Cursor shape wanted by the hovered component (scroll bar included).
@@ -2299,19 +2317,58 @@ mod tests {
         let open = with_tooltip(Widget::button(2, 0, 120, 100, "open"));
         let done = with_tooltip(Widget::button(3, 100, 120, 100, "done"));
         let mut p = Panel::new(vec![list, open, done]);
-        p.hover = p.at((50.0, 50.0));
-        assert_eq!(p.hover, Some(0), "list under the mouse");
+        let on_list = Some((50.0, 50.0));
+        assert_eq!(p.at((50.0, 50.0)), Some(0), "list under the mouse");
         p.focus = Some(1);
         p.keyboard = true;
-        assert_eq!(p.tooltip_target(), Some((1, false)));
+        assert_eq!(p.tooltip_target(on_list), Some((1, false)));
         p.keyboard = false;
-        assert_eq!(p.tooltip_target(), None);
-        p.hover = p.at((150.0, 130.0));
-        assert_eq!(p.tooltip_target(), Some((2, true)));
+        assert_eq!(p.tooltip_target(on_list), None);
+        let on_done = Some((150.0, 130.0));
+        assert_eq!(p.tooltip_target(on_done), Some((2, true)));
         p.keyboard = true;
-        assert_eq!(p.tooltip_target(), Some((1, false)), "both have a tooltip");
-        p.hover = Some(1);
-        assert_eq!(p.tooltip_target(), Some((1, true)), "focused and hovered");
+        assert_eq!(p.tooltip_target(on_done), Some((1, false)), "both have a tooltip");
+        assert_eq!(p.tooltip_target(Some((50.0, 130.0))), Some((1, true)), "focused and hovered");
+        p.widgets[1].visible = false;
+        assert_eq!(p.tooltip_target(on_done), Some((2, true)), "focused but hidden");
+    }
+
+    /// Option reached by the keyboard, then scrolled out of its list by the wheel, the mouse at rest:
+    /// its tooltip goes away with its row and no longer hides the one of the option now under the
+    /// mouse. The pane of a dialog has no rows: the focused component keeps its tooltip.
+    #[test]
+    fn a_focused_component_scrolled_out_of_the_list_has_no_tooltip() {
+        let widgets = (0..20)
+            .map(|k| {
+                let mut w = Widget::button(k, 0, 4 + 25 * k as i32, 150, "option");
+                w.tooltip = vec![chars("tip")];
+                w.in_list = true;
+                w
+            })
+            .collect();
+        let mut p = Panel::new(widgets);
+        let mut l = List::new(0, 33, 310, 100, 310, 25);
+        l.content = 4 + 25 * 20;
+        l.row_margin = Some((2, 3));
+        p.list = Some(l);
+        let mut ev = Vec::new();
+        p.key(KeyCode::Tab, ModifiersState::empty(), &mut ev);
+        let mouse = (20.0, 50.0);
+        assert_eq!(p.tooltip_target(Some(mouse)), Some((0, true)));
+        p.wheel(mouse, -4.0, &mut ev);
+        assert!(p.keyboard && p.focus == Some(0), "the wheel leaves the focus");
+        assert_eq!(p.at(mouse), Some(2));
+        assert_eq!(p.tooltip_target(Some(mouse)), Some((2, true)));
+        assert_eq!(p.tooltip_target(None), None);
+        // The row ends 27 below the top of the content: drawn until then, though the button is not.
+        let mut at_scroll = |s: f64| {
+            p.list.as_mut().unwrap().set_scroll(s);
+            p.tooltip_target(None)
+        };
+        assert_eq!(at_scroll(27.0), Some((0, false)));
+        assert_eq!(at_scroll(28.0), None);
+        p.list.as_mut().unwrap().row_margin = None;
+        assert_eq!(p.tooltip_target(None), Some((0, false)), "pane of a dialog");
     }
 
     #[test]
