@@ -73,7 +73,7 @@ fn opt_nbt(w: &mut Vec<u8>, n: Option<&Nbt>) {
 }
 
 /// Text component (NBT network form).
-fn text(w: &mut Vec<u8>, c: &rc_text::Component) {
+pub(super) fn text(w: &mut Vec<u8>, c: &rc_text::Component) {
     let n = crate::commands::text::to_nbt(c);
     nbt::write(w, Some(&n));
 }

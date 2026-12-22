@@ -909,6 +909,7 @@ impl Server {
             joined: false,
             net: GuestNet {
                 properties: j.properties,
+                latency: j.latency,
                 allow_listing: j.info.allow_listing,
                 keep_time: Some(std::time::Instant::now()),
                 ..Default::default()
