@@ -123,10 +123,19 @@ pub fn component<'a>(s: &'a Stack, name: &str) -> Option<&'a Nbt> {
     s.components.as_ref()?.get(name)
 }
 
-/// Writes a component into the stack's patch: a value equal to the item's default removes
-/// the entry (the patch only keeps the differences from the prototype); a `!name` removal is cancelled.
+/// Value of a component in the form the game keeps it: exact number types, fields equal to their
+/// default left out, a plain text as a string. Two stacks whose components mean the same are then
+/// the same. `None`: the game refuses the whole value, or never saves this component.
+pub(crate) fn canonical(name: &str, v: &Nbt) -> Option<Nbt> {
+    rc_commands::component_value::component(name, v, None)?.value
+}
+
+/// Writes a component into the stack's patch, in the form of [`canonical`]: a value equal to the
+/// item's default removes the entry (the patch only keeps the differences from the prototype); a
+/// `!name` removal is cancelled.
 pub fn set_component(s: &mut Stack, name: &str, v: Nbt) {
     let default = &defaults_of(&s.id)[name];
+    let v = canonical(name, &v).unwrap_or(v);
     let c = s.components.get_or_insert_with(|| Nbt::Compound(Vec::new()));
     crate::nbtio::remove(c, &format!("!{name}"));
     if !default.is_null() && crate::progress::pred::json_eq_nbt(default, &v) {
@@ -165,7 +174,7 @@ fn patch_entry_kept(defaults: &Value, key: &str, v: &Nbt) -> bool {
 /// `normalize_patch` would leave these components of item `id` exactly as they are (nothing
 /// dropped, not emptied into none), told without copying them.
 pub fn patch_already_reduced(id: &str, components: &Nbt) -> bool {
-    let Nbt::Compound(f) = components else { return true };
+    let Nbt::Compound(f) = components else { return false };
     let defaults = defaults_of(id);
     defaults.is_null() || (!f.is_empty() && f.iter().all(|(k, v)| patch_entry_kept(&defaults, k, v)))
 }

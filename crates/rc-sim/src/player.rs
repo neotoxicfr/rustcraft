@@ -34,9 +34,11 @@ impl Stack {
     pub fn from_nbt(v: &Nbt) -> Option<Stack> {
         let id = v.get("id")?.as_str()?.to_owned();
         let count = int(v, "count").unwrap_or(1) as i32;
-        // Patch reduced to the differences from the prototype, like the game on each application of a patch.
+        // Components in the form the game keeps them, one it refuses lost alone; then the patch
+        // reduced to the differences from the prototype, like the game on each application of a patch.
         (count > 0 && id != "minecraft:air").then(|| {
-            let mut s = Stack { id, count, components: v.get("components").cloned() };
+            let components = v.get("components").and_then(|c| rc_commands::component_value::patch(c, None).value);
+            let mut s = Stack { id, count, components };
             crate::items::normalize_patch(&mut s);
             s
         })
@@ -44,7 +46,7 @@ impl Stack {
 
     /// Whether `from_nbt(v)` would give exactly `held`, told without building the stack (an open
     /// menu compares its copy with the saved contents every tick). `None`: the components are
-    /// not in reduced form, only the decoding can tell.
+    /// not written like those of `held` (which are in the game's form), only the decoding can tell.
     pub fn decodes_to(v: &Nbt, held: Option<&Stack>) -> Option<bool> {
         let count = int(v, "count").unwrap_or(1) as i32;
         let id = v.get("id").and_then(Nbt::as_str).filter(|&id| count > 0 && id != "minecraft:air");
@@ -52,11 +54,8 @@ impl Stack {
         if held.id != id || held.count != count {
             return Some(false);
         }
-        let raw = v.get("components");
-        if raw.is_some_and(|c| !crate::items::patch_already_reduced(id, c)) {
-            return None;
-        }
-        Some(held.components.as_ref() == raw)
+        let Some(raw) = v.get("components") else { return Some(held.components.is_none()) };
+        (held.components.as_ref() == Some(raw) && crate::items::patch_already_reduced(id, raw)).then_some(true)
     }
 
     pub fn to_nbt(&self, slot: Option<i8>) -> Nbt {

@@ -97,15 +97,11 @@ fn property_matches(values: &[String], current: usize, wanted: &Nbt) -> bool {
     }
 }
 
-/// The predicates of a component's value: one predicate or a list of them (the former form,
-/// a compound holding a `predicates` list, read too).
+/// The predicates of a component's value: one predicate or a list of them.
 fn predicate_list(value: &Nbt) -> Vec<&Nbt> {
     match value {
         Nbt::List(l) => l.iter().collect(),
-        Nbt::Compound(_) => match value.get("predicates") {
-            Some(Nbt::List(l)) => l.iter().collect(),
-            _ => vec![value],
-        },
+        Nbt::Compound(_) => vec![value],
         _ => Vec::new(),
     }
 }
