@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::ids::Ids;
@@ -17,6 +18,12 @@ use rc_proto::{Decode, Encode, Reader, read_str, write_str};
 
 /// Compression threshold of the integrated server.
 pub const COMPRESSION: i32 = 256;
+
+/// Silence after which a connection not yet in game is dropped.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A login lasts 600 server ticks at most, whatever the client sent meanwhile.
+const LOGIN_LIMIT: Duration = Duration::from_secs(30);
 
 /// What the connection threads know about the open world.
 pub struct Shared {
@@ -109,7 +116,7 @@ pub fn listen(port: u16, sh: Arc<Shared>, joined: Sender<Joined>) -> std::io::Re
                 Ok((s, addr)) => {
                     let (sh, joined) = (sh.clone(), joined.clone());
                     let _ = std::thread::Builder::new().name("lan-connection".into()).spawn(move || {
-                        if let Err(e) = handle(s, &sh, &joined) {
+                        if let Err(e) = handle(s, &sh, &joined, LOGIN_LIMIT) {
                             eprintln!("lan: {addr}: {e}");
                         }
                     });
@@ -132,6 +139,8 @@ struct Io {
     dec: FrameDecoder,
     enc: FrameEncoder,
     buf: Vec<u8>,
+    /// During the login: when it is cut, and the packet that tells the client why.
+    login_end: Option<(Instant, i32)>,
 }
 
 impl Io {
@@ -148,14 +157,32 @@ impl Io {
         self.send(&w)
     }
 
-    /// Next packet (blocking).
+    /// Next packet (blocking, during the login no longer than its limit).
     fn next(&mut self) -> std::io::Result<Vec<u8>> {
         let mut p = Vec::new();
         loop {
             if self.dec.next_packet(&mut p).map_err(std::io::Error::other)? {
                 return Ok(p);
             }
-            let n = self.s.read(&mut self.buf)?;
+            if let Some((end, disconnect)) = self.login_end {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    let msg = serde_json::json!({ "translate": "multiplayer.disconnect.slow_login" }).to_string();
+                    self.send_with(disconnect, |w| write_str(w, &msg))?;
+                    return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "login too slow"));
+                }
+                self.s.set_read_timeout(Some(left))?;
+            }
+            let n = match self.s.read(&mut self.buf) {
+                // The limit was reached while waiting: told above.
+                Err(e)
+                    if self.login_end.is_some()
+                        && matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                {
+                    continue;
+                }
+                n => n?,
+            };
             if n == 0 {
                 return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "connection closed"));
             }
@@ -164,11 +191,12 @@ impl Io {
     }
 }
 
-fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result<()> {
+fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>, login_limit: Duration) -> std::io::Result<()> {
     s.set_nodelay(true)?;
     s.set_nonblocking(false)?; // Windows: the accepted socket inherits the listener's mode.
-    s.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
-    let mut io = Io { s, dec: FrameDecoder::new(), enc: FrameEncoder::new(), buf: vec![0u8; 64 * 1024] };
+    s.set_read_timeout(Some(READ_TIMEOUT))?;
+    let mut io =
+        Io { s, dec: FrameDecoder::new(), enc: FrameEncoder::new(), buf: vec![0u8; 64 * 1024], login_end: None };
     let d = &sh.data;
     // Handshake: protocol, address, port, intent.
     let p = io.next()?;
@@ -182,6 +210,7 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
         return status(io, sh);
     }
     let ids = sh.ids;
+    io.login_end = Some((Instant::now() + login_limit, ids.login_disconnect));
     // Login: `hello` (name, proposed UUID).
     let p = io.next()?;
     let mut r = Reader::new(&p);
@@ -248,6 +277,8 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
             break;
         }
     }
+    io.login_end = None;
+    io.s.set_read_timeout(Some(READ_TIMEOUT))?;
     let cfg_brand = pid(d, Phase::Configuration, Bound::ToClient, "custom_payload");
     io.send_with(cfg_brand, |w| {
         write_str(w, "minecraft:brand");
@@ -499,5 +530,47 @@ fn status(mut io: Io, sh: &Shared) -> std::io::Result<()> {
             io.send_with(pong, |w| v.encode(w))?;
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests_g3f05::{open, publish};
+    use super::*;
+
+    /// A client that never ends its login is told so and dropped once the login's limit is
+    /// reached, like the game after 600 ticks. Before: only a silence of 30 seconds ended it, so
+    /// that a client sending a byte now and then kept its connection (and its thread) for good.
+    #[test]
+    fn a_login_past_its_limit_is_refused() {
+        let mut t = open("slow-login");
+        publish(&mut t, false);
+        let sh = t.s.lan.as_ref().expect("open world").shared.clone();
+        let l = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let mut client = TcpStream::connect(l.local_addr().expect("address")).expect("connect");
+        client.set_read_timeout(Some(Duration::from_secs(120))).expect("timeout");
+        let (server, _) = l.accept().expect("accept");
+        let mut handshake = Vec::new();
+        write_varint(&mut handshake, 0);
+        write_varint(&mut handshake, rc_proto_v777::PROTOCOL);
+        write_str(&mut handshake, "localhost");
+        25565u16.encode(&mut handshake);
+        write_varint(&mut handshake, 2);
+        let mut sent = Vec::new();
+        FrameEncoder::new().encode(&handshake, &mut sent).expect("frame");
+        client.write_all(&sent).expect("send");
+
+        let (joined, _arrivals) = crossbeam_channel::unbounded();
+        assert!(handle(server, &sh, &joined, Duration::ZERO).is_err(), "the login is cut");
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).expect("read");
+        let mut dec = FrameDecoder::new();
+        dec.push(&got);
+        let mut p = Vec::new();
+        assert!(dec.next_packet(&mut p).expect("frame"), "the client is told why");
+        let mut r = Reader::new(&p);
+        assert_eq!(read_varint(&mut r).expect("id"), sh.ids.login_disconnect);
+        let reason = read_str(&mut r, 262_144).expect("reason");
+        assert!(reason.contains("multiplayer.disconnect.slow_login"), "{reason}");
     }
 }
