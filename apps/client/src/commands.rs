@@ -325,6 +325,9 @@ fn last_word(s: &[char]) -> usize {
     r
 }
 
+/// Screen effects of the game's own shaders, offered by `/posteffect`.
+const POST_EFFECTS: [&str; 5] = ["blur", "creeper", "entity_outline", "invert", "spider"];
+
 impl CommandUi {
     /// Built-in registries and blocks known from startup (read in the version data and shared
     /// with the integrated server's command data, `RUSTCRAFT_OPT_CMDDATASHARE`).
@@ -338,6 +341,7 @@ impl CommandUi {
             .filter(|e| !matches!(e.as_str(), "minecraft:player" | "minecraft:fishing_bobber"))
             .map(|e| (e.clone(), format!("entity.{}", e.replacen(':', ".", 1))))
             .collect();
+        data.post_effects = POST_EFFECTS.map(|name| format!("minecraft:{name}")).to_vec();
         CommandUi {
             data,
             auto_suggest: true,
@@ -1010,4 +1014,20 @@ fn empty_enter_is_not_escape() {
     assert_eq!(ui.key(&mut chat, Key::Escape), Outcome::Close);
     chat.open("hello");
     assert_eq!(ui.key(&mut chat, Key::Enter), Outcome::Send { command: false, text: "hello".into() });
+}
+
+/// `/posteffect <players> add ` offers the screen effects of the game's shaders: the server knows
+/// none, only the client can name them.
+#[test]
+fn screen_effects_are_offered() {
+    let data = std::sync::Arc::new(rc_data::VersionData::default());
+    let ui = CommandUi::with_data(&data);
+    let offered = |typed: &str| -> Vec<String> {
+        let typed: Vec<char> = typed.chars().collect();
+        let mut b = rc_commands::suggest::Builder::new(&typed, 0);
+        assert!(!rc_commands::args::custom_suggestions("minecraft:post_effects", &mut b, &ui.data), "asked of the server");
+        b.build().list.into_iter().map(|s| s.text).collect()
+    };
+    assert_eq!(offered("cr"), ["minecraft:creeper"]);
+    assert_eq!(offered("").len(), 5);
 }
