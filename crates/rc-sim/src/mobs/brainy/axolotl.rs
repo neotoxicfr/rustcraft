@@ -80,7 +80,9 @@ pub fn brain(rng: &mut JRand) -> Brain {
 }
 
 /// Never left "play dead" through this choice; 2,400-tick hunt
-/// cooldown on leaving combat.
+/// cooldown on leaving combat. Like the game, an axolotl hit during its courtship stays in
+/// "play dead" once the courtship erased the countdown: only the end of a countdown leaves that
+/// activity, so the next time it plays dead frees it (or a reload, the activity is not saved).
 pub fn update_activity(b: &mut Brain) {
     let old = b.act;
     if old != Act::PlayDead {

@@ -183,6 +183,7 @@ in every mission that touches the domain; the status is noted here.
 | Mobs | Tadpole: "from bucket" always true (never despawns, `FromBucket` = 1 in NBT) but the synchronised data is never set (the client reads false); fed, three particle draws on the entity's randomness with no effect on the server side | present, reproduced | F10 (26.3 code) |
 | Mobs | Allay: the throw sound only plays on game ticks that are multiples of 7 (and 9 times out of 10) | present, reproduced | F10 (26.3 code) |
 | Mobs | Axolotl playing dead: the ambient sound is silenced, but the draw and the reset of the delay take place | present, reproduced | F10 (26.3 code) |
+| Mobs | Axolotl hit in the water during its courtship: the courtship erases the play-dead countdown, and only the end of a countdown leaves the play-dead activity: it neither hunts nor wanders until it plays dead again or is reloaded | present (26.3 code) | reproduced (`mobs/brainy/axolotl.rs`, test `first_valid_activity_and_memory_erase`), AUDIT-060; not compared in game |
 | Mobs | Bee nectar drops: the number of particles is redrawn on every loop turn, and each particle (client side) draws two doubles on the world's randomness on the server side | present, reproduced (`wild/bee.rs`) | F11 (26.3 code) |
 | Mobs | Bee, flying control: the pitch goes through the rotation "brought back into [0, 360]" (−10° becomes 350°) | present, reproduced | F11 (26.3 code) |
 | Mobs | Bee: its flying navigation refuses to float, but the "float" goal built afterwards makes it float | present, reproduced | F11 (26.3 code) |

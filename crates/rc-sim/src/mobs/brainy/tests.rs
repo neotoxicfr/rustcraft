@@ -71,6 +71,12 @@ fn first_valid_activity_and_memory_erase() {
     b.use_default();
     assert_eq!(b.act, Act::Idle);
     assert!(!b.mem.play_dead.has());
+    // The countdown erased by a courtship: the activity stays, like the game (a quirk).
+    b.mem.play_dead.set(200);
+    super::axolotl::update_activity(&mut b);
+    b.mem.play_dead.erase();
+    super::axolotl::update_activity(&mut b);
+    assert_eq!(b.act, Act::PlayDead);
 }
 
 #[test]
