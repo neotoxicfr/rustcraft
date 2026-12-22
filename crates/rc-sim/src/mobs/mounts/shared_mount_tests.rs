@@ -7,7 +7,7 @@ use rc_client::Event;
 use rc_proto_v777::play::SoundRef;
 
 use super::super::jrand::JRand;
-use super::super::mob::Mob;
+use super::super::mob::{Ent, Mob};
 use super::super::species::Kind;
 use super::{BODY, SADDLE};
 use crate::blocks::probe::Probe;
@@ -43,6 +43,35 @@ fn with_mob<T>(s: &mut Server, id: i32, f: impl FnOnce(&mut Server, &mut Mob) ->
     let r = f(s, &mut m);
     s.mobs.list.put(i, m);
     r
+}
+
+// ---------- Targets of the trader's llama ----------
+
+/// Target of the trader's llama after `ticks` ticks of it, stopping at the first one found.
+fn target_within(p: &mut Probe, llama: i32, ticks: usize) -> Option<Ent> {
+    (0..ticks).find_map(|_| {
+        with_mob(&mut p.s, llama, |s, m| {
+            s.tick_mob(m);
+            m.target
+        })
+    })
+}
+
+/// The trader's llama leaves a zombified piglin alone, like the game, and aims at a zombie.
+/// Before: every species of the zombie tag was a target.
+#[test]
+fn a_trader_llama_ignores_zombified_piglins() {
+    let mut p = world("trader-llama-targets");
+    let llama = put(&mut p, Kind::TraderLlama, [0.5, GROUND, 0.5], |m| {
+        m.no_ai = false;
+        m.rng = JRand::new(11);
+    });
+    p.s.pos = [20.5, GROUND, 20.5];
+    let piglin = put(&mut p, Kind::ZombifiedPiglin, [4.5, GROUND, 0.5], |_| {});
+    // One search in ten ticks at most: a target it may have is found long before.
+    assert_eq!(target_within(&mut p, llama, 400), None, "target taken with only zombified piglin {piglin} around");
+    let zombie = put(&mut p, Kind::Zombie, [0.5, GROUND, 4.5], |_| {});
+    assert_eq!(target_within(&mut p, llama, 400), Some(Ent::Mob(zombie)), "zombie not aimed at");
 }
 
 // ---------- Save ----------

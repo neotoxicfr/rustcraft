@@ -16,8 +16,8 @@ pub const JUMP: u8 = 4;
 pub const TARGET: u8 = 8;
 const FLAGS: [u8; 4] = [MOVE, LOOK, JUMP, TARGET];
 
-/// Species a zombie calls for help: its own and its subspecies (the zombie tag without the
-/// zombified piglin). A test checks it against `Kind::zombie_like`.
+/// Species a zombie calls for help and a trader's llama aims at: the zombie and its subspecies
+/// (the zombie tag without the zombified piglin). A test checks it against `Kind::zombie_like`.
 pub(crate) const ZOMBIE_CLASS: [Kind; 4] = [Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned];
 
 /// What a targeting or fleeing goal aims at.
@@ -38,7 +38,8 @@ pub enum Who {
     Fox,
     /// Rabbit (cat prey).
     Rabbit,
-    /// F04: untamed wolf (llama prey), zombies (trader's llama), illagers.
+    /// F04: untamed wolf (llama prey), zombies except the zombified piglin (trader's llama),
+    /// illagers.
     WildWolf,
     Zombie,
     Illager,
@@ -536,7 +537,7 @@ pub(crate) fn who_fits(who: Who, o: &Mob) -> bool {
         Who::PolarBear => o.kind == Kind::PolarBear,
         Who::IronGolem => o.kind == Kind::IronGolem,
         Who::WildWolf => o.kind == Kind::Wolf && !o.tame,
-        Who::Zombie => o.kind.zombie_like(),
+        Who::Zombie => ZOMBIE_CLASS.contains(&o.kind),
         Who::Illager => super::illagers::is_illager(o.kind),
         Who::Enemy => super::golems::is_enemy(o.kind),
         Who::GolemPrey => super::golems::is_enemy(o.kind) && o.kind != Kind::Creeper,
@@ -558,9 +559,8 @@ const CLOSED_CLASS_SPECIES: usize = 5;
 pub(crate) fn who_species(who: Who) -> Option<[Kind; CLOSED_CLASS_SPECIES]> {
     let species: &[Kind] = match who {
         Who::Villager => &[Kind::Villager, Kind::WanderingTrader],
-        Who::ZombieClass | Who::Zombie => {
-            &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin]
-        }
+        Who::ZombieClass => &[Kind::Zombie, Kind::Husk, Kind::ZombieVillager, Kind::Drowned, Kind::ZombifiedPiglin],
+        Who::Zombie => &ZOMBIE_CLASS,
         Who::Skeleton => &[Kind::Skeleton, Kind::Stray, Kind::Bogged, Kind::Parched, Kind::WitherSkeleton],
         Who::Endermite => &[Kind::Endermite],
         Who::WolfPrey => &[Kind::Sheep, Kind::Rabbit, Kind::Fox],
