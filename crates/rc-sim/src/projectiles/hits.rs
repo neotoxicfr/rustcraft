@@ -1140,30 +1140,39 @@ impl Server {
         }
     }
 
-    /// Teleport of the player (5 damage), endermite at 5%.
+    /// Teleport of the player who threw it (5 damage), endermite at 5%.
     fn pearl_land(&mut self, p: &mut Proj) {
-        if p.owner != Some(self.uuid) || self.life.vit.dead || self.life.vit.sleeping.is_some() {
-            p.removed = true;
-            return;
-        }
+        p.removed = true;
+        let Some(owner) = p.owner else { return };
+        // The thrower, alive and awake, wherever it stands: position, gaze, and whether it is in
+        // another dimension than the pearl (the installed player away from the world that ticks, or
+        // another player of the local network: one standing here is installed for its pearl).
+        let (owner_pos, yaw, pitch, elsewhere) = if owner == self.uuid {
+            if self.life.vit.dead || self.life.vit.sleeping.is_some() {
+                return;
+            }
+            let away = self.dims.home.is_some();
+            (if away { self.dims.home_pos } else { self.pos }, self.yaw, self.pitch, away)
+        } else {
+            let thrower = self.kept_players().map(|(_, c)| c).find(|c| c.uuid == owner);
+            let Some(c) = thrower.filter(|c| !c.vit.dead && c.vit.sleeping.is_none()) else { return };
+            (c.pos, c.yaw, c.pitch, true)
+        };
         let to = p.old_pos;
-        // Pearl landed in a parked dimension (the player is elsewhere): endermite in that
-        // of the pearl, at the player's position; player taken back to their dimension on return.
-        let away = self.dims.home.clone();
-        let owner_pos = if away.is_some() { self.dims.home_pos } else { self.pos };
+        // The endermite appears in the pearl's dimension, at the player's position.
         if p.rng.next_float() < 0.05 && self.rule("minecraft:spawn_monsters", true) && self.level.difficulty_id() != 0 {
-            let mut m = self.new_mob(Kind::Endermite, owner_pos, self.yaw);
-            m.pitch = self.pitch;
+            let mut m = self.new_mob(Kind::Endermite, owner_pos, yaw);
+            m.pitch = pitch;
             m.head_yaw = m.yaw;
             m.body_yaw = m.yaw;
             self.add_mob(m);
         }
         // Pearl in return delay (passed through a portal): the player too.
         let cooling = self.entity_portal_cooling(p.id);
-        if away.is_some() {
-            // Sound played after the teleport, in the arrival dimension (here the sends are cut off).
-            self.dims.pearl_jumps.push((self.dim.name.clone(), to, cooling));
-            p.removed = true;
+        if elsewhere {
+            // Taken to the pearl from its own dimension, at the end of the worlds' ticks.
+            let dim = self.dim.name.clone();
+            self.dims.pearl_jumps.push(crate::dims::PearlJump { owner, dim, pos: to, cooling });
             return;
         }
         if cooling {
@@ -1175,7 +1184,6 @@ impl Server {
         self.mobs.player_vel = [0.0; 3];
         self.hurt("minecraft:ender_pearl", 5.0);
         self.play_sound("minecraft:entity.player.teleport", 7, to, 1.0, 1.0);
-        p.removed = true;
     }
 
     /// Water (damage to the sensitive, extinguishing), effects, cloud.
