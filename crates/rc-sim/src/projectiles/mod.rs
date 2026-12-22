@@ -318,7 +318,7 @@ pub struct Proj {
     pub pierced: Vec<i32>,
     /// Victims killed by this piercing arrow (`killed_by_arrow`): created at the first hit
     /// dealt with a piercing level, emptied (not deleted) when the arrow sticks.
-    pub pierce_killed: Option<Vec<Ent>>,
+    pub pierce_killed: Option<Vec<Killed>>,
     pub no_physics: bool,
     pub dealt_damage: bool,
     pub loyalty: u8,
@@ -496,13 +496,15 @@ fn trace(p: &Proj) {
     }
 }
 
-/// Rotation interpolation of a projectile.
+/// Rotation interpolation of a projectile. The turns are taken off one at a time, as in the game
+/// (same rounding); an angle so large that a turn no longer changes it (a saved or summoned
+/// rotation of the order of 1e10) stops there, where the game's loop never ends.
 pub(crate) fn lerp_rotation(old: f32, new: f32) -> f32 {
     let mut o = old;
-    while new - o < -180.0 {
+    while new - o < -180.0 && o - 360.0 != o {
         o -= 360.0;
     }
-    while new - o >= 180.0 {
+    while new - o >= 180.0 && o + 360.0 != o {
         o += 360.0;
     }
     o + 0.2 * (new - o)
@@ -725,7 +727,15 @@ struct HeavyFields {
     meta: Vec<(u8, Meta, bool)>,
     bullet: Option<Box<crate::mobs::end::bullet::BulletState>>,
     pierced: Vec<i32>,
-    pierce_killed: Option<Vec<Ent>>,
+    pierce_killed: Option<Vec<Killed>>,
+}
+
+/// A victim of a piercing arrow kept for `killed_by_arrow`: a mob, or a player by its entity id
+/// (a guest killed on its own side included; the installed player changes while the arrow flies).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Killed {
+    Mob(i32),
+    Player(i32),
 }
 
 impl Server {
@@ -1012,12 +1022,21 @@ impl Server {
     /// What the ticket simulates (entities of its chunk, blocks one chunk around, 40 ticks after
     /// its last renewal) is `Projs::tickets`, read by the chunk tests.
     pub(crate) fn load_pearl_chunks(&mut self) {
+        let centre = |p: &Proj| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4);
+        // Every chunk of every pearl's ring (its own included) already there: nothing to load,
+        // and no list built (a pearl flies over loaded chunks most ticks).
+        let missing = |(cx, cz): (i32, i32)| {
+            (-2..=2).any(|dx| (-2..=2).any(|dz| !self.chunks.contains_key(&(cx + dx, cz + dz))))
+        };
+        if !self.proj.list.iter().any(|p| !p.removed && self.player_pearl(p) && missing(centre(p))) {
+            return;
+        }
         let centres: Vec<(i32, i32)> = self
             .proj
             .list
             .iter()
             .filter(|p| !p.removed && self.player_pearl(p))
-            .map(|p| ((p.pos[0].floor() as i32) >> 4, (p.pos[2].floor() as i32) >> 4))
+            .map(centre)
             .collect();
         if centres.is_empty() {
             return;

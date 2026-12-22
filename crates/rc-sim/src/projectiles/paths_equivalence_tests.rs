@@ -600,7 +600,7 @@ fn heavy_fields_move_without_allocating() {
     )]));
     a.weapon = Some(Stack { id: "minecraft:crossbow".into(), count: 1, components: None });
     a.pierced = vec![1, 2, 3];
-    a.pierce_killed = Some(vec![crate::mobs::mob::Ent::Player]);
+    a.pierce_killed = Some(vec![super::Killed::Player(1)]);
     let before = format!("{a:?}");
     p.s.proj.list.push(a);
     let allocs = crate::test_alloc::allocations();

@@ -494,6 +494,17 @@ pub(crate) struct HiddenPlayer {
     joined_tick: u64,
 }
 
+/// A player's pearl that landed in another dimension than the one its player stands in.
+pub(crate) struct PearlJump {
+    /// Profile of the player who threw it: the host or a guest of the local network.
+    pub owner: u128,
+    pub dim: String,
+    /// Arrival point.
+    pub pos: [f64; 3],
+    /// The pearl was on portal return delay.
+    pub cooling: bool,
+}
+
 /// Dimensions and "portals" state of the player.
 #[derive(Default)]
 pub(crate) struct Dims {
@@ -519,9 +530,8 @@ pub(crate) struct Dims {
     /// While a command run in another world hurts the player ([`Server::hurt_player_from_command`]):
     /// that world, which the game hands to the hit.
     pub hit_from_world: Option<String>,
-    /// Player pearls that fell into a parked dimension: (dimension, arrival point, pearl on
-    /// return delay), teleportations done on return to its dimension.
-    pub pearl_jumps: Vec<(String, [f64; 3], bool)>,
+    /// Pearls that landed away from their player: teleportations done once the worlds have ticked.
+    pub pearl_jumps: Vec<PearlJump>,
     /// The world `game_tick` simulated this tick (noted where its world part starts; empty before
     /// the first tick): once the host left it during the tick (portal, teleport), `dims_tick` must
     /// not tick it again, and must tick the world the host reached.
@@ -1194,38 +1204,46 @@ impl Server {
         self.pearl_jumps();
     }
 
-    /// Player pearls that fell into another dimension: if the player can
-    /// still go through a portal (alive, awake), they are taken there, their fall forgotten, then
-    /// hurt by 5 (pearl); return delay set if the pearl itself was on delay.
+    /// Pearls that landed away from their player: each player still in the game, host or guest,
+    /// goes alone to its pearl.
     fn pearl_jumps(&mut self) {
-        for (dim, pos, cooling) in std::mem::take(&mut self.dims.pearl_jumps) {
-            if self.life.vit.dead || self.life.vit.sleeping.is_some() {
-                continue;
+        for jump in std::mem::take(&mut self.dims.pearl_jumps) {
+            if let Some(seat) = self.seat_of_uuid(jump.owner) {
+                self.as_player(seat, |s| s.pearl_jump(jump));
             }
-            if cooling {
-                self.dims.player.cooldown = crate::portal::PLAYER_COOLDOWN;
-            }
-            let t = Transition {
-                dim,
-                pos,
-                yaw: 0.0,
-                pitch: 0.0,
-                relative: rel::ROTATION,
-                sound: false,
-                ticket: None,
-                missing_respawn: false,
-            };
-            self.teleport_player(t);
-            self.life.vit.fall = 0.0;
-            self.life.vit.impulse_reset();
-            self.mobs.player_vel = [0.0; 3];
-            // Player in the middle of a dimension change (not yet "loaded"): the game lets
-            // only the pearl's damage through.
-            let loaded = std::mem::replace(&mut self.loaded, true);
-            self.hurt("minecraft:ender_pearl", 5.0);
-            self.loaded = loaded;
-            self.play_sound("minecraft:entity.player.teleport", 7, pos, 1.0, 1.0);
         }
+    }
+
+    /// The installed player, if it can still go through a portal (alive, awake), is taken to its
+    /// pearl, its fall forgotten, then hurt by 5 (pearl); return delay set if the pearl itself was
+    /// on delay.
+    fn pearl_jump(&mut self, PearlJump { dim, pos, cooling, .. }: PearlJump) {
+        if self.life.vit.dead || self.life.vit.sleeping.is_some() {
+            return;
+        }
+        if cooling {
+            self.dims.player.cooldown = crate::portal::PLAYER_COOLDOWN;
+        }
+        let t = Transition {
+            dim,
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+            relative: rel::ROTATION,
+            sound: false,
+            ticket: None,
+            missing_respawn: false,
+        };
+        self.teleport_player(t);
+        self.life.vit.fall = 0.0;
+        self.life.vit.impulse_reset();
+        self.mobs.player_vel = [0.0; 3];
+        // Player in the middle of a dimension change (not yet "loaded"): the game lets
+        // only the pearl's damage through.
+        let loaded = std::mem::replace(&mut self.loaded, true);
+        self.hurt("minecraft:ender_pearl", 5.0);
+        self.loaded = loaded;
+        self.play_sound("minecraft:entity.player.teleport", 7, pos, 1.0, 1.0);
     }
 
     /// The portal ticket of passage `t`, if it places one, in its arrival dimension.

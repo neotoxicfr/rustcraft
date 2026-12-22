@@ -113,6 +113,11 @@ impl PlayerCtx {
     pub(crate) fn world_loaded(&self, tick: u64) -> bool {
         self.loaded || tick >= self.joined_tick + 60
     }
+
+    /// The mob, minecart or boat it rides.
+    pub(crate) fn vehicle_id(&self) -> Option<i32> {
+        self.ride.vehicle.or(self.pcart.vehicle)
+    }
 }
 
 impl Server {

@@ -47,7 +47,7 @@ impl Server {
     }
 
     /// `fishing_rod_hooked`: rod, hooked entity, fished items (only one must match).
-    pub(crate) fn s8_rod_hooked(&mut self, rod: &Stack, hooked: Option<Ent>, items: &[Stack]) {
+    pub(crate) fn s8_rod_hooked(&mut self, rod: &Stack, hooked: Option<E>, items: &[Stack]) {
         for s in items {
             if self.life.items.has_tag("minecraft:fishes", &s.id) {
                 self.award_custom("fish_caught", 1);
@@ -57,7 +57,7 @@ impl Server {
             return;
         }
         self.trigger("minecraft:fishing_rod_hooked", &|sv, c| {
-            let who = hooked.map(|e| sv.s8_who(e));
+            let who = hooked.map(Who::E);
             sv.s8_item_ok(c.get("rod"), Some(rod))
                 && sv.s8_entity_ok(c.get("entity"), who)
                 && match c.get("item") {
