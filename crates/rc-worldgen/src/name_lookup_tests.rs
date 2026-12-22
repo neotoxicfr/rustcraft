@@ -91,8 +91,9 @@ const PROP_FNV: u64 = 0xfd0f_9720_3d92_646b;
 /// G6-F23: the "up" face of the vines reads the top face of the block above (fidelity); only
 /// this line changed the fingerprint from 0x1c92_9594_7b38_ddba to 0x874a_f273_dc0c_34f2. Then the
 /// walls read the face of their neighbour that touches them, not the opposite one (fidelity), which
-/// alone gives the value below.
-const SHAPE_FNV: u64 = 0x6bff_ecbe_dedc_7129;
+/// alone gives 0x6bff_ecbe_dedc_7129. Then a multiface block losing its last face becomes air
+/// (fidelity): the value below, the former one comes back without that rule (measured).
+const SHAPE_FNV: u64 = 0x5d43_f00d_b4c5_1667;
 
 /// All the index-based reads and writes of a state, for every property (and an absent one).
 fn prop_results(b: &Blocks) -> Vec<u64> {

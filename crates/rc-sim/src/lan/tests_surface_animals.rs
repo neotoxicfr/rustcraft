@@ -250,6 +250,7 @@ fn a_spin_attack_lets_the_parrots_off() {
         let riptide = Nbt::Compound(vec![("minecraft:riptide".into(), Nbt::Int(1))]);
         crate::items::set_component(t.s.slots[slot].as_mut().unwrap(), "minecraft:enchantments", riptide);
         t.s.life.vit.using = Some((0, 72000 - 20));
+        t.s.life.vit.use_item = "minecraft:trident".into();
         assert!(t.s.proj_release(), "trident not released");
         assert_eq!(t.s.proj_player.spin, 20, "no impulse");
         let perched = t.s.mobs.shoulder[0].is_some();

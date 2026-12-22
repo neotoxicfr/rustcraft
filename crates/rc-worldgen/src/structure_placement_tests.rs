@@ -253,6 +253,10 @@ fn flat_world_keeps_the_sets_of_a_tag_file() {
     let folder = root.join("data/minecraft/tags/worldgen/structure_set");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("only_villages.json"), r#"{"values":["minecraft:villages"]}"#).unwrap();
+    // A folder without any feature is refused as decoration data.
+    let features = root.join("data/minecraft/worldgen/feature");
+    std::fs::create_dir_all(&features).unwrap();
+    std::fs::write(features.join("any.json"), "{}").unwrap();
     let data = DecorData::from_dir(&root).unwrap();
     let mut dg = dim(w, None);
     let sg = Arc::get_mut(dg.structures.as_mut().expect("structures")).expect("generator not shared");

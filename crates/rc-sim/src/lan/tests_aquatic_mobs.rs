@@ -6,7 +6,7 @@ use rc_client::{EntityEvent, Event};
 
 use super::ctx::PlayerCtx;
 use super::tests_g3f05::{
-    FLOOR, G, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
+    FLOOR, G, HOST_NAME, T, body, drain, feet, guest_packets, guest_ready, host_ready, id_of, ids, join, open, publish,
 };
 use crate::mobs::aquatic::{AquaGoal, Gate, guardian};
 use crate::mobs::goals::Goal;
@@ -188,7 +188,8 @@ fn an_elder_guardian_spares_its_allies() {
     let (mut t, g) = host_and_guest("elder-ally", feet([-3, FLOOR + 1, 0]), feet([3, FLOOR + 1, 0]));
     let elder = spawn(&mut t, Kind::ElderGuardian, feet([0, FLOOR + 2, 3]));
     let src = t.s.server_source();
-    for command in ["team add monument", "team join monument G3F05", "team join monument @e[type=elder_guardian]"] {
+    let host_joins = format!("team join monument {HOST_NAME}");
+    for command in ["team add monument", &host_joins, "team join monument @e[type=elder_guardian]"] {
         assert!(t.s.perform(src.clone(), command).0, "{command}");
     }
     let i = t.s.mob_index(elder).expect("elder guardian");

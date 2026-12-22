@@ -487,7 +487,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("recent::Rec", size_of::<super::recent::Rec>(), 432),
         ("end::EndMob", size_of::<super::end::EndMob>(), 32),
         ("wither::Wither", size_of::<super::wither::Wither>(), 112),
-        ("villager::Npc (boxed)", size_of::<super::villager::Npc>(), 192),
+        // +32: who traded since the last tick, by profile (`Npc::last_traded`), not a flag.
+        ("villager::Npc (boxed)", size_of::<super::villager::Npc>(), 224),
         ("leash::Leash (boxed)", size_of::<super::leash::Leash>(), 80),
     ]
 }

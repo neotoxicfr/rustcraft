@@ -1122,10 +1122,11 @@ mod entity_access_tests {
     #[test]
     fn uuid_search_prefers_the_world_entities_to_a_guest() {
         let (mut p, _dir) = crate::other_dimension_send_tests::new_world("uuid-guest");
-        let _keep = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
         let u = rc_client::offline_uuid("Guest");
         let [a, b, c, d] = [96, 64, 32, 0].map(|k| (u >> k) as u32 as i32);
         cmd(&mut p, &format!("summon minecraft:marker 0.5 -60 0.5 {{UUID:[I;{a},{b},{c},{d}]}}"));
+        // The guest comes after: the summons refuses a UUID already in the world, a guest's included.
+        let _keep = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
         let marker = first_of(&p, "minecraft:marker");
         assert_eq!(p.s.ent_uuid(marker), u, "marker UUID");
         assert_eq!(p.s.ent_by_uuid_reference(u), Some(marker));
