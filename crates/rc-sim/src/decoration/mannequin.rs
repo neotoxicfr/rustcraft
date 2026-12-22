@@ -67,12 +67,12 @@ fn saved_effect_tick_down(x: &mut Nbt) {
     }
 }
 
-/// Amplifier of the resistance effect among the saved effects, if any.
+/// Amplifier of the resistance effect among the saved effects, if any (saved as an unsigned byte).
 fn resistance(e: &Nbt) -> Option<i32> {
     nbtio::list(e.get("active_effects"))
         .iter()
         .find(|x| x.get("id").and_then(Nbt::as_str) == Some("minecraft:resistance"))
-        .map(|x| nbtio::int(x, "amplifier").map_or(0, |a| i32::from(a as i8)))
+        .map(|x| nbtio::int(x, "amplifier").map_or(0, |a| a as i32 & 0xFF))
 }
 
 impl Server {

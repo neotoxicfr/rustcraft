@@ -209,6 +209,14 @@ fn a_command_effect_protects_a_mannequin_until_it_ends() {
     assert_eq!(health(&p, i), 17.0, "80 % resisted");
     ticks(&mut p, 1);
     level(&mut p, 0, 1180);
+    // The highest levels, saved past the signed byte, still stop all of it.
+    for amplifier in [255, 250, 200, 128] {
+        run(&mut p, &format!("effect clear {HIM}"));
+        run(&mut p, &format!("effect give {HIM} minecraft:resistance infinite {amplifier}"));
+        p.s.deco.live[i].hurt_cooldown = 0;
+        assert!(p.s.mannequin_hurt(id, "minecraft:cactus", 5.0, None, None));
+        assert_eq!(health(&p, i), 17.0, "resistance {amplifier}");
+    }
 }
 
 /// A mob's effects are those the predicates read: its own, not an empty list.
