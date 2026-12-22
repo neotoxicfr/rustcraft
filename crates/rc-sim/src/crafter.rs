@@ -305,7 +305,7 @@ mod credit_tests {
     use crate::player::Stack;
 
     /// A crafter makes a crafter next to a LAN guest, the host far away: the guest alone earns
-    /// "Crafters Crafting Crafters". Fails on the code before (only the installed player, the
+    /// the advancement. Fails on the code before (only the installed player, the
     /// host, was looked at). Fresh flat world: the 26.3 data cache and the client jar are required.
     #[test]
     fn a_crafter_credits_every_player_near_it() {

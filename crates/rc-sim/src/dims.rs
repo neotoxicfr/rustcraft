@@ -488,6 +488,10 @@ pub(crate) struct Dims {
     /// During the tick of a parked dimension: real dimension and position of the player.
     pub home: Option<String>,
     pub home_pos: [f64; 3],
+    /// Buffers of [`Server::parked_tick`], reused from tick to tick: the parked worlds of the tick
+    /// (name, portal ticket held, families swept) and the name lent to `home`.
+    parked_names: Vec<(String, bool, u16)>,
+    home_name: String,
     /// While a command run in another world hurts the player ([`Server::hurt_player_from_command`]):
     /// that world, which the game hands to the hit.
     pub hit_from_world: Option<String>,
@@ -663,10 +667,10 @@ impl Server {
     /// player stands (a LAN guest's, or a nested `execute in overworld` coming back to the host's)
     /// sends open, like a command run there.
     pub(crate) fn in_world<R>(&mut self, name: &str, f: impl FnOnce(&mut Server) -> R) -> R {
-        let home = self.dim.name.clone();
-        if home == name {
+        if self.dim.name == name {
             return f(self);
         }
+        let home = self.dim.name.clone();
         let muted = self.muted;
         // Muted during both exchanges: they must not take the players out of their world's boss
         // bars (`end_on_park`, `raids_on_park`).
@@ -1113,17 +1117,21 @@ impl Server {
         // L9-TICK: a pearl ticket (of the host or of a guest, still flying or expiring) keeps
         // the world active like the game's.
         // A world under a portal ticket ticks in full (`worlds_simulated_away_from_host`).
-        let names: Vec<(String, bool, u16)> =
-            self.dims.parked.iter().map(|w| (w.dim.name.clone(), !w.proj.tickets.is_empty(), w.swept)).collect();
-        for (name, pearl, swept) in names {
-            if away.iter().any(|w| w.name == name) {
+        let mut names = std::mem::take(&mut self.dims.parked_names);
+        names.resize_with(self.dims.parked.len(), Default::default);
+        for ((name, pearl, swept), w) in names.iter_mut().zip(&self.dims.parked) {
+            name.clone_from(&w.dim.name);
+            (*pearl, *swept) = (!w.proj.tickets.is_empty(), w.swept);
+        }
+        for &(ref name, pearl, swept) in &names {
+            if away.iter().any(|w| w.name == *name) {
                 continue;
             }
-            let has_gen = self.dims.parked.iter().any(|w| w.dim.name == name && w.generator.is_some());
+            let has_gen = self.dims.parked.iter().any(|w| w.dim.name == *name && w.generator.is_some());
             // L10-ORDER: the families its own walk does not visit leave the list where their
             // chunk no longer ticks, once until that walk visits them again. The world the host
             // left during this tick already ticked in full (`game_tick`).
-            let active = pearl && runs && !self.ticked_by_game_tick(&name);
+            let active = pearl && runs && !self.ticked_by_game_tick(name);
             let walked = if active { crate::walk::PARKED_WALK } else { 0 };
             let sweep = crate::walk::SWEPT & !walked & !swept;
             if !has_gen && !pearl && sweep == 0 {
@@ -1131,9 +1139,11 @@ impl Server {
             }
             // The server comes back to this world after each visit: its name is copied only for
             // a visit (none parked: no copy at every tick).
-            self.dims.home = Some(self.dim.name.clone());
+            let mut home = std::mem::take(&mut self.dims.home_name);
+            home.clone_from(&self.dim.name);
+            self.dims.home = Some(home);
             self.dims.home_pos = self.pos;
-            self.in_world(&name, |s| {
+            self.in_world(name, |s| {
                 s.poll_gen();
                 if !active && sweep == 0 {
                     return;
@@ -1154,8 +1164,9 @@ impl Server {
                     }
                 });
             });
-            self.dims.home = None;
+            self.dims.home_name = self.dims.home.take().unwrap_or_default();
         }
+        self.dims.parked_names = names;
         self.pearl_jumps();
     }
 
