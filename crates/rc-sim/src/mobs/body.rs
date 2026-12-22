@@ -1716,7 +1716,7 @@ impl Server {
                 && !c.vit.dead
                 && guest_box(c).intersects(bb)
                 && self.stands_here(&c.client_world)
-                && !self.rides_with(c.ride.vehicle, m)
+                && !self.rides_with(c.vehicle_id(), m)
                 && self.push_team_allows_player(team, &c.name)
             {
                 seats.push(seat);
@@ -1726,7 +1726,7 @@ impl Server {
         (seats, riders)
     }
 
-    /// Does the player riding mob `vehicle` (`None`: no mob) share its root vehicle with `m`?
+    /// Does the player riding `vehicle` (`None`: on foot) share its root vehicle with `m`?
     fn rides_with(&self, vehicle: Option<i32>, m: &Mob) -> bool {
         vehicle.is_some() && self.root_of(-1, vehicle) == self.root_of(m.id, m.mount.vehicle)
     }

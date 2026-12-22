@@ -7,7 +7,7 @@
 
 use crossbeam_channel::Receiver;
 
-use super::tests_commands_reach_guests::{guest, host_and_guest, host_runs, tagged_mob};
+use super::tests_commands_reach_guests::{guest, guest_mut, host_and_guest, host_runs, tagged_mob};
 use crate::blocks::probe::Probe;
 use crate::mobs::mob::Passenger;
 use crate::mobs::species::Kind;
@@ -92,6 +92,30 @@ fn host_and_guest_share_a_boat() {
     assert_eq!(ids(&p), [host], "the host still aboard");
     assert_eq!(p.s.pcart.vehicle, Some(boat));
     assert!(room_in(&p, boat), "one seat free again");
+    p.s.lan_close();
+}
+
+/// A pig in the same boat as the guest is not pushed by them, like any two passengers of one
+/// vehicle; on foot at the same place, the guest pushes it. Before: only a ridden mob counted as
+/// the guest's vehicle, so the pig was pushed at each tick.
+#[test]
+fn a_guest_does_not_push_the_mob_sharing_its_boat() {
+    let (mut p, _dir, _packets, _keep) = host_and_guest("lan-boat-push");
+    // The host, on foot, well away from the boat: it would push the pig too.
+    p.s.pos = [20.5, -60.0, 20.5];
+    assert!(host_runs(&mut p, "summon minecraft:oak_boat 0.5 -60 0.5").0);
+    let boat = p.s.carts.list.iter().flatten().last().map(|c| c.id).expect("boat");
+    assert!(board(&mut p, Some(0), boat), "the guest boards");
+    let mut pig = p.s.new_mob(Kind::Pig, [0.5, -60.0, 0.5], 0.0);
+    let (i, mut c) = p.s.cart_take(boat).expect("boat");
+    assert!(p.s.cart_mob_start_riding(&mut c, &mut pig), "the pig boards");
+    p.s.cart_put(i, c);
+    pig.vel = [0.0; 3];
+    p.s.mob_push_entities(&mut pig);
+    assert_eq!(pig.vel, [0.0; 3], "pushed by the guest of its own boat");
+    guest_mut(&mut p, 0).pcart.vehicle = None;
+    p.s.mob_push_entities(&mut pig);
+    assert_ne!(pig.vel, [0.0; 3], "setup: the guest does not touch the pig");
     p.s.lan_close();
 }
 
