@@ -227,9 +227,10 @@ entry: "Prompt".
 On receiving a `push`:
 1. URL not `http`/`https` or malformed → immediate `5`, nothing else. The game's parse is
    lenient (measured on its Java runtime): blanks and control characters around the text and a
-   `url:` prefix are ignored; the scheme is the text before the first `:` met before any `/`, in
-   any case; fragment, query and path are never checked. Only the authority after `//` (not
-   `////`) can fail: a control character, `\` or DEL anywhere; with exactly one `@`, a bracket in
+   `url:` prefix are dropped, and the URL without them is the one downloaded and written to
+   `downloads/log.json`; the scheme is the text before the first `:` met before any `/`, in any
+   case; fragment, query and path are never checked. Only the authority after `//` (not `////`)
+   can fail: a control character, `\` or DEL anywhere; with exactly one `@`, a bracket in
    the user part; a host with a blank, control, ``"<>[\]^`{|}`` or a compatibility form of `?`,
    `/`, `:`, `#`, `@`; a bracketed host that is not an IPv6 literal (optional non-empty `%` zone)
    or is followed by anything but `:port`; a port that is not a signed integer ≥ -1. Two `@` or
