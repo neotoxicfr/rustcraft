@@ -414,6 +414,44 @@ mod tests {
         }
     }
 
+    /// `worldborder center` narrows its position to single precision before storing, sending and
+    /// writing it: 1.005 reads 1.00 (the `f32` is just below), 1.125 is exact and reads 1.13.
+    #[test]
+    fn world_border_center_is_single_precision() {
+        use rc_client::Event;
+        use rc_proto_v777::border::BorderPacket;
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("border-center");
+        for (x, z, want) in [
+            ("1.125", "-1.125", ["1.13", "-1.13"]),
+            ("1.005", "2.675", ["1.00", "2.67"]),
+            ("100.005", "0.145", ["100.00", "0.14"]),
+            ("80", "0", ["80.50", "0.50"]),
+        ] {
+            let mut src = p.s.player_source();
+            src.level = 4;
+            let _ = p.take_events();
+            let command = format!("worldborder center {x} {z}");
+            assert!(p.s.perform(src, &command).0, "{command}");
+            let events = p.take_events();
+            let written = events.iter().find_map(|e| match e {
+                Event::Chat { component, .. } => match &component.content {
+                    Content::Translate { key, with, .. } if key == "commands.worldborder.center.success" => {
+                        Some(with.clone())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            });
+            assert_eq!(written, Some(want.map(|w| Arg::Text(w.into())).to_vec()), "{command}");
+            let center = p.s.cmd.border.center;
+            assert_eq!(center, center.map(|v| f64::from(v as f32)), "{command}");
+            assert!(
+                events.iter().any(|e| matches!(e, Event::Border(BorderPacket::Center { x, z }) if [*x, *z] == center)),
+                "{command}: center not sent"
+            );
+        }
+    }
+
     fn click_nbt(c: ClickEvent) -> Nbt {
         let mut t = lit("x");
         t.style.click = Some(Arc::new(c));
