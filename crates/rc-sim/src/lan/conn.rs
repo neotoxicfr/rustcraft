@@ -7,6 +7,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender};
 use rc_client::ids::Ids;
@@ -17,6 +18,12 @@ use rc_proto::{Decode, Encode, Reader, read_str, write_str};
 
 /// Compression threshold of the integrated server.
 pub const COMPRESSION: i32 = 256;
+
+/// Silence after which a connection not yet in game is dropped.
+const READ_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A login lasts 600 server ticks at most, whatever the client sent meanwhile.
+const LOGIN_LIMIT: Duration = Duration::from_secs(30);
 
 /// What the connection threads know about the open world.
 pub struct Shared {
@@ -77,6 +84,8 @@ pub struct Joined {
     pub uuid: u128,
     /// Properties of the verified profile (signed skin); empty offline.
     pub properties: Vec<rc_proto_v777::players::Property>,
+    /// Smoothed latency (ms) measured during the configuration.
+    pub latency: i32,
     pub info: rc_proto_v777::play::ClientInformation,
     /// Server packets (identifier + body) to the client.
     pub out: Sender<Vec<u8>>,
@@ -109,7 +118,7 @@ pub fn listen(port: u16, sh: Arc<Shared>, joined: Sender<Joined>) -> std::io::Re
                 Ok((s, addr)) => {
                     let (sh, joined) = (sh.clone(), joined.clone());
                     let _ = std::thread::Builder::new().name("lan-connection".into()).spawn(move || {
-                        if let Err(e) = handle(s, &sh, &joined) {
+                        if let Err(e) = handle(s, &sh, &joined, LOGIN_LIMIT, super::KEEP_ALIVE) {
                             eprintln!("lan: {addr}: {e}");
                         }
                     });
@@ -127,18 +136,114 @@ pub fn listen(port: u16, sh: Arc<Shared>, joined: Sender<Joined>) -> std::io::Re
     Ok(port)
 }
 
+/// What ends a connection not yet in game.
+enum Limit {
+    /// Its silence alone (the socket's own timeout).
+    Silence,
+    /// The end of the login, whatever the client sends.
+    Login(Instant),
+    /// The keep-alive of the configuration.
+    Configuration(KeepAlive),
+}
+
+/// Keep-alive of the configuration, the game's: a challenge every `every`, the connection cut
+/// when the previous one is still unanswered, and once the end of the configuration is announced
+/// no more challenges, but as long to acknowledge it.
+struct KeepAlive {
+    every: Duration,
+    start: Instant,
+    /// Last challenge sent (at first, the start of the configuration).
+    sent: Instant,
+    /// Challenge awaiting its answer.
+    pending: Option<i64>,
+    /// When the end of the configuration was announced.
+    finished: Option<Instant>,
+    /// Smoothed latency (ms): (old × 3 + measurement) / 4.
+    latency: i32,
+}
+
+/// What the keep-alive asks for at a given time.
+#[derive(Debug, PartialEq)]
+enum Due {
+    Wait(Duration),
+    Challenge(i64),
+    Cut,
+}
+
+impl KeepAlive {
+    fn new(every: Duration, start: Instant) -> Self {
+        Self { every, start, sent: start, pending: None, finished: None, latency: 0 }
+    }
+
+    fn due(&mut self, now: Instant) -> Due {
+        let from = match (self.pending, self.finished) {
+            (None, Some(f)) => self.sent.max(f),
+            _ => self.sent,
+        };
+        let left = (from + self.every).saturating_duration_since(now);
+        if !left.is_zero() {
+            return Due::Wait(left);
+        }
+        if self.pending.is_some() || self.finished.is_some() {
+            return Due::Cut;
+        }
+        let challenge = now.duration_since(self.start).as_millis() as i64;
+        self.pending = Some(challenge);
+        self.sent = now;
+        Due::Challenge(challenge)
+    }
+
+    /// Answer to a challenge; false if it is not the one awaited, which ends the connection.
+    fn answer(&mut self, challenge: i64, now: Instant) -> bool {
+        if self.pending != Some(challenge) {
+            return false;
+        }
+        let ms = now.saturating_duration_since(self.sent).as_millis() as i32;
+        self.latency = (self.latency * 3 + ms) / 4;
+        self.pending = None;
+        true
+    }
+
+    /// When a client that takes in nothing any more is cut: the next challenge could not reach
+    /// it, nor be answered.
+    fn end(&self) -> Instant {
+        let spare = if self.pending.is_some() || self.finished.is_some() { 1 } else { 2 };
+        self.sent + self.every * spare
+    }
+}
+
+fn timed_out(why: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::TimedOut, why)
+}
+
 struct Io {
     s: TcpStream,
     dec: FrameDecoder,
     enc: FrameEncoder,
     buf: Vec<u8>,
+    ids: Ids,
+    limit: Limit,
 }
 
 impl Io {
     fn send(&mut self, packet: &[u8]) -> std::io::Result<()> {
         let mut out = Vec::with_capacity(packet.len() + 8);
         self.enc.encode(packet, &mut out).map_err(std::io::Error::other)?;
-        self.s.write_all(&out)
+        let Limit::Configuration(k) = &self.limit else { return self.s.write_all(&out) };
+        // A client that reads nothing any more would block the write for good.
+        let end = k.end();
+        let mut rest = &out[..];
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            self.s.set_write_timeout(Some(left.max(Duration::from_millis(1))))?;
+            rest = &rest[self.s.write(rest)?..];
+            if rest.is_empty() {
+                return Ok(());
+            }
+            if left.is_zero() {
+                return Err(timed_out("configuration not read by the client"));
+            }
+        }
     }
 
     fn send_with(&mut self, id: i32, f: impl FnOnce(&mut Vec<u8>)) -> std::io::Result<()> {
@@ -148,14 +253,79 @@ impl Io {
         self.send(&w)
     }
 
-    /// Next packet (blocking).
+    /// How long the next read may last (`None`: the socket's own timeout). A connection past its
+    /// limit is told so and ends in an error; a keep-alive challenge that is due is sent.
+    fn time_left(&mut self) -> std::io::Result<Option<Duration>> {
+        loop {
+            let now = Instant::now();
+            match &mut self.limit {
+                Limit::Silence => return Ok(None),
+                Limit::Login(end) => {
+                    let left = end.saturating_duration_since(now);
+                    if !left.is_zero() {
+                        return Ok(Some(left));
+                    }
+                    let msg = serde_json::json!({ "translate": "multiplayer.disconnect.slow_login" }).to_string();
+                    self.send_with(self.ids.login_disconnect, |w| write_str(w, &msg))?;
+                    return Err(timed_out("login too slow"));
+                }
+                Limit::Configuration(k) => match k.due(now) {
+                    Due::Wait(left) => return Ok(Some(left)),
+                    Due::Challenge(c) => self.send_with(self.ids.cfg_keep_alive, |w| c.encode(w))?,
+                    Due::Cut => return Err(self.cut_configuration()),
+                },
+            }
+        }
+    }
+
+    /// Keep-alive failed during the configuration: the client is told, unless the end of the
+    /// configuration was announced (nothing of that phase can follow it).
+    fn cut_configuration(&mut self) -> std::io::Error {
+        if matches!(&self.limit, Limit::Configuration(k) if k.finished.is_none()) {
+            let msg = rc_text::Component::translate("disconnect.timeout", Vec::new());
+            if let Err(e) = self.send_with(self.ids.cfg_disconnect, |w| super::encode::text(w, &msg)) {
+                return e;
+            }
+        }
+        timed_out("keep-alive not answered during the configuration")
+    }
+
+    /// During the configuration, takes in the answer to a keep-alive challenge; true if `p` was
+    /// one.
+    fn keep_alive_answer(&mut self, p: &[u8]) -> std::io::Result<bool> {
+        let Limit::Configuration(k) = &mut self.limit else { return Ok(false) };
+        let mut r = Reader::new(p);
+        if read_varint(&mut r).ok() != Some(self.ids.cfg_keep_alive_out) {
+            return Ok(false);
+        }
+        let challenge = i64::decode(&mut r).map_err(std::io::Error::other)?;
+        if k.answer(challenge, Instant::now()) { Ok(true) } else { Err(self.cut_configuration()) }
+    }
+
+    /// Next packet (blocking, no longer than the connection's limit).
     fn next(&mut self) -> std::io::Result<Vec<u8>> {
         let mut p = Vec::new();
         loop {
             if self.dec.next_packet(&mut p).map_err(std::io::Error::other)? {
+                if self.keep_alive_answer(&p)? {
+                    continue;
+                }
                 return Ok(p);
             }
-            let n = self.s.read(&mut self.buf)?;
+            let left = self.time_left()?;
+            if left.is_some() {
+                self.s.set_read_timeout(left)?;
+            }
+            let n = match self.s.read(&mut self.buf) {
+                // Something is due: seen to above.
+                Err(e)
+                    if left.is_some()
+                        && matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) =>
+                {
+                    continue;
+                }
+                n => n?,
+            };
             if n == 0 {
                 return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "connection closed"));
             }
@@ -164,11 +334,26 @@ impl Io {
     }
 }
 
-fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result<()> {
+fn handle(
+    s: TcpStream,
+    sh: &Shared,
+    joined: &Sender<Joined>,
+    login_limit: Duration,
+    keep_alive: Duration,
+) -> std::io::Result<()> {
     s.set_nodelay(true)?;
     s.set_nonblocking(false)?; // Windows: the accepted socket inherits the listener's mode.
-    s.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
-    let mut io = Io { s, dec: FrameDecoder::new(), enc: FrameEncoder::new(), buf: vec![0u8; 64 * 1024] };
+    s.set_read_timeout(Some(READ_TIMEOUT))?;
+    s.set_write_timeout(Some(READ_TIMEOUT))?;
+    let ids = sh.ids;
+    let mut io = Io {
+        s,
+        dec: FrameDecoder::new(),
+        enc: FrameEncoder::new(),
+        buf: vec![0u8; 64 * 1024],
+        ids,
+        limit: Limit::Silence,
+    };
     let d = &sh.data;
     // Handshake: protocol, address, port, intent.
     let p = io.next()?;
@@ -181,7 +366,7 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
     if intent == 1 {
         return status(io, sh);
     }
-    let ids = sh.ids;
+    io.limit = Limit::Login(Instant::now() + login_limit);
     // Login: `hello` (name, proposed UUID).
     let p = io.next()?;
     let mut r = Reader::new(&p);
@@ -248,6 +433,7 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
             break;
         }
     }
+    io.limit = Limit::Configuration(KeepAlive::new(keep_alive, Instant::now()));
     let cfg_brand = pid(d, Phase::Configuration, Bound::ToClient, "custom_payload");
     io.send_with(cfg_brand, |w| {
         write_str(w, "minecraft:brand");
@@ -278,6 +464,9 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
         super::encode::tags(w, &sh.tags.lock().unwrap_or_else(|e| e.into_inner()));
     })?;
     io.send_with(ids.cfg_finish, |_| {})?;
+    if let Limit::Configuration(k) = &mut io.limit {
+        k.finished = Some(Instant::now());
+    }
     loop {
         let p = io.next()?;
         let mut r = Reader::new(&p);
@@ -291,7 +480,10 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
         }
     }
     // Play: reading and writing on two threads.
+    let latency = if let Limit::Configuration(k) = &io.limit { k.latency } else { 0 };
+    io.limit = Limit::Silence;
     io.s.set_read_timeout(None)?;
+    io.s.set_write_timeout(None)?;
     let (otx, orx) = crossbeam_channel::unbounded::<Vec<u8>>();
     let (itx, irx) = crossbeam_channel::unbounded::<Vec<u8>>();
     let mut ws = io.s.try_clone()?;
@@ -307,7 +499,7 @@ fn handle(s: TcpStream, sh: &Shared, joined: &Sender<Joined>) -> std::io::Result
         let _ = ws.shutdown(std::net::Shutdown::Both);
     })?;
     joined
-        .send(Joined { name: name.clone(), uuid, properties: profile.properties, info, out: otx, inp: irx })
+        .send(Joined { name: name.clone(), uuid, properties: profile.properties, latency, info, out: otx, inp: irx })
         .map_err(|_| std::io::Error::other("server stopped"))?;
     while let Ok(p) = io.next() {
         if itx.send(p).is_err() {
@@ -499,5 +691,228 @@ fn status(mut io: Io, sh: &Shared) -> std::io::Result<()> {
             io.send_with(pong, |w| v.encode(w))?;
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests_g3f05::{open, publish};
+    use super::*;
+
+    /// A client that never ends its login is told so and dropped once the login's limit is
+    /// reached, like the game after 600 ticks. Before: only a silence of 30 seconds ended it, so
+    /// that a client sending a byte now and then kept its connection (and its thread) for good.
+    #[test]
+    fn a_login_past_its_limit_is_refused() {
+        let mut t = open("slow-login");
+        publish(&mut t, false);
+        let sh = t.s.lan.as_ref().expect("open world").shared.clone();
+        let l = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let mut client = TcpStream::connect(l.local_addr().expect("address")).expect("connect");
+        client.set_read_timeout(Some(Duration::from_secs(120))).expect("timeout");
+        let (server, _) = l.accept().expect("accept");
+        let mut handshake = Vec::new();
+        write_varint(&mut handshake, 0);
+        write_varint(&mut handshake, rc_proto_v777::PROTOCOL);
+        write_str(&mut handshake, "localhost");
+        25565u16.encode(&mut handshake);
+        write_varint(&mut handshake, 2);
+        let mut sent = Vec::new();
+        FrameEncoder::new().encode(&handshake, &mut sent).expect("frame");
+        client.write_all(&sent).expect("send");
+
+        let (joined, _arrivals) = crossbeam_channel::unbounded();
+        assert!(handle(server, &sh, &joined, Duration::ZERO, super::super::KEEP_ALIVE).is_err(), "the login is cut");
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).expect("read");
+        let mut dec = FrameDecoder::new();
+        dec.push(&got);
+        let mut p = Vec::new();
+        assert!(dec.next_packet(&mut p).expect("frame"), "the client is told why");
+        let mut r = Reader::new(&p);
+        assert_eq!(read_varint(&mut r).expect("id"), sh.ids.login_disconnect);
+        let reason = read_str(&mut r, 262_144).expect("reason");
+        assert!(reason.contains("multiplayer.disconnect.slow_login"), "{reason}");
+    }
+
+    /// An open world's connection data alone, without a key pair (its guests are not asked for
+    /// their account).
+    fn shared() -> Shared {
+        let data = rc_testdata::version_data().expect("version data");
+        Shared {
+            ids: Ids::resolve(&data).expect("packet identifiers"),
+            data: Arc::new(data),
+            motd: String::new(),
+            max_players: 8,
+            online: AtomicUsize::new(1),
+            names: Default::default(),
+            synced: Vec::new(),
+            contents: Default::default(),
+            known_packs: Default::default(),
+            tags: Default::default(),
+            stop: Default::default(),
+            icon: None,
+            keys: Default::default(),
+            host: ("Host".into(), 1),
+            status: Default::default(),
+            features: Vec::new(),
+            session_id: 0,
+        }
+    }
+
+    /// Two ends of a connection: the client's, then the server's.
+    fn pair() -> (TcpStream, TcpStream) {
+        let l = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let client = TcpStream::connect(l.local_addr().expect("address")).expect("connect");
+        client.set_read_timeout(Some(Duration::from_secs(120))).expect("timeout");
+        (client, l.accept().expect("accept").0)
+    }
+
+    /// A server end in the configuration phase.
+    fn configuring(s: TcpStream, ids: Ids, k: KeepAlive) -> Io {
+        let (dec, enc) = (FrameDecoder::new(), FrameEncoder::new());
+        Io { s, dec, enc, buf: vec![0; 4096], ids, limit: Limit::Configuration(k) }
+    }
+
+    fn packet(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+        let mut w = Vec::new();
+        write_varint(&mut w, id);
+        f(&mut w);
+        w
+    }
+
+    fn holds(p: &[u8], text: &str) -> bool {
+        p.windows(text.len()).any(|w| w == text.as_bytes())
+    }
+
+    /// A client that ends its login, then answers nothing, receives one keep-alive challenge and
+    /// is dropped with the timeout message at the next. Before: no challenge at all, and a byte
+    /// now and then kept the connection (and its thread) for good.
+    #[test]
+    fn a_configuration_without_keep_alive_answers_is_cut() {
+        let sh = shared();
+        let ids = sh.ids;
+        let (mut client, server) = pair();
+        let mut enc = FrameEncoder::new();
+        let mut sent = Vec::new();
+        let handshake = packet(0, |w| {
+            write_varint(w, rc_proto_v777::PROTOCOL);
+            write_str(w, "localhost");
+            25565u16.encode(w);
+            write_varint(w, 2);
+        });
+        enc.encode(&handshake, &mut sent).expect("frame");
+        let hello = packet(0, |w| {
+            write_str(w, "Guest");
+            0u128.encode(w);
+        });
+        enc.encode(&hello, &mut sent).expect("frame");
+        enc.set_compression(COMPRESSION);
+        enc.encode(&packet(ids.login_acknowledged, |_| {}), &mut sent).expect("frame");
+        client.write_all(&sent).expect("send");
+
+        let (joined, arrivals) = crossbeam_channel::unbounded();
+        let e = handle(server, &sh, &joined, Duration::from_secs(3600), Duration::ZERO).expect_err("cut");
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut, "{e}");
+        assert!(arrivals.try_recv().is_err(), "not in game");
+
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).expect("read");
+        let mut dec = FrameDecoder::new();
+        dec.push(&got);
+        let mut p = Vec::new();
+        let mut packets = Vec::new();
+        while dec.next_packet(&mut p).expect("frame") {
+            if packets.is_empty() {
+                dec.set_compression(COMPRESSION);
+            }
+            packets.push(p.clone());
+        }
+        let last: Vec<i32> =
+            packets.iter().rev().take(3).map(|p| read_varint(&mut Reader::new(p)).expect("id")).collect();
+        assert_eq!(last, [ids.cfg_disconnect, ids.cfg_keep_alive, ids.cfg_select_known_packs]);
+        assert!(holds(packets.last().expect("packets"), "disconnect.timeout"));
+    }
+
+    /// The times of the keep-alive: a challenge every period while they are answered, the cut one
+    /// period after a challenge left unanswered, and one period to acknowledge the end.
+    #[test]
+    fn configuration_keep_alive_times() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let secs = Duration::from_secs;
+        let mut k = KeepAlive::new(secs(15), t0);
+        assert!(!k.answer(0, at(1)), "nothing asked yet");
+        assert_eq!(k.due(at(5)), Due::Wait(secs(10)));
+        assert_eq!(k.end(), at(30));
+        assert_eq!(k.due(at(15)), Due::Challenge(15_000));
+        assert_eq!(k.end(), at(30));
+        assert!(!k.answer(1, at(16)), "another challenge");
+        assert!(k.answer(15_000, at(17)));
+        assert_eq!(k.latency, 500);
+        assert!(!k.answer(15_000, at(17)), "answered twice");
+        assert_eq!(k.due(at(31)), Due::Challenge(31_000));
+        assert_eq!(k.due(at(45)), Due::Wait(secs(1)));
+        assert_eq!(k.due(at(46)), Due::Cut);
+
+        let mut k = KeepAlive::new(secs(15), t0);
+        k.finished = Some(at(10));
+        assert_eq!(k.due(at(15)), Due::Wait(secs(10)), "no challenge after the end");
+        assert_eq!(k.due(at(25)), Due::Cut);
+    }
+
+    /// The right answer is taken in on the way to the next packet; a wrong one ends the
+    /// connection with the timeout message, or without any once the end is announced.
+    #[test]
+    fn configuration_keep_alive_answers() {
+        let ids = shared().ids;
+        for (answer, finished) in [(7i64, false), (8, false), (8, true)] {
+            let (mut client, server) = pair();
+            let now = Instant::now();
+            let mut k = KeepAlive::new(Duration::from_secs(3600), now);
+            k.pending = Some(7);
+            k.finished = finished.then_some(now);
+            let mut io = configuring(server, ids, k);
+            let mut sent = Vec::new();
+            let finish = packet(ids.cfg_finish_out, |_| {});
+            let reply = packet(ids.cfg_keep_alive_out, |w| answer.encode(w));
+            FrameEncoder::new().encode(&reply, &mut sent).expect("frame");
+            if answer == 7 {
+                FrameEncoder::new().encode(&finish, &mut sent).expect("frame");
+            }
+            client.write_all(&sent).expect("send");
+            let next = io.next();
+            if answer == 7 {
+                assert_eq!(next.expect("the packet after the answer"), finish);
+                continue;
+            }
+            assert_eq!(next.expect_err("cut").kind(), std::io::ErrorKind::TimedOut);
+            drop(io);
+            let mut got = Vec::new();
+            client.read_to_end(&mut got).expect("read");
+            assert_eq!(holds(&got, "disconnect.timeout"), !finished);
+            assert_eq!(got.is_empty(), finished);
+        }
+    }
+
+    /// A client that reads nothing any more does not hold the server's write past the cut.
+    #[test]
+    fn a_configuration_nobody_reads_is_cut() {
+        let ids = shared().ids;
+        let (client, server) = pair();
+        let (done, wait) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let mut io = configuring(server, ids, KeepAlive::new(Duration::ZERO, Instant::now()));
+            let big = vec![0u8; 1 << 20];
+            let e = loop {
+                if let Err(e) = io.send(&big) {
+                    break e;
+                }
+            };
+            let _ = done.send(e.kind());
+        });
+        let kind = wait.recv_timeout(Duration::from_secs(120)).expect("the write ends");
+        assert!(matches!(kind, std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock), "{kind:?}");
+        drop(client);
     }
 }

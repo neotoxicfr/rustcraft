@@ -130,6 +130,7 @@ fn join(t: &mut T, name: &str) -> Guest {
         name: name.into(),
         uuid: rc_client::offline_uuid(name),
         properties: Vec::new(),
+        latency: 0,
         info,
         out,
         inp,

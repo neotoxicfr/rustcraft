@@ -62,6 +62,7 @@ use crossbeam_channel::{Receiver, Sender};
 use rc_client::{ChatTag, EntityEvent, Event};
 use rc_proto::varint::write_varint;
 use rc_proto_v777::players::{InfoEntry, InfoUpdate, action};
+use smallvec::SmallVec;
 
 use crate::player::Stack;
 use crate::server::Server;
@@ -248,6 +249,9 @@ impl Audience {
     }
 }
 
+/// Position broadcast for a player: place, yaw, pitch, on the ground.
+type Placed = ([f64; 3], f32, f32, bool);
+
 /// Open world.
 pub struct Lan {
     pub port: u16,
@@ -259,11 +263,18 @@ pub struct Lan {
     pub guest_op: u8,
     pub force_mode: Option<i32>,
     /// Last broadcast position of each player (entity id).
-    seen: HashMap<i32, ([f64; 3], f32, f32, bool)>,
+    seen: HashMap<i32, Placed>,
     /// Last broadcast equipment of each player.
     equip: HashMap<i32, Vec<Option<Stack>>>,
     /// Paired players: (observer, player shown), entity ids.
     pairs: HashSet<(i32, i32)>,
+    /// The tracking pass's working buffers, kept from one tick to the next (emptied, never
+    /// dropped): the pairs it finds, the positions it broadcasts.
+    pairs_next: HashSet<(i32, i32)>,
+    seen_next: Vec<(i32, Placed)>,
+    /// Departed guests whose files the write thread may not have written yet: their profile, and
+    /// the counter it raises to 1 once it has.
+    left_saves: Vec<(u128, Arc<std::sync::atomic::AtomicU64>)>,
     /// Some players' clients show another world than the others' (`lan_note_client_worlds`).
     split_worlds: bool,
     /// Command trees per level (packet body), former path only (`RUSTCRAFT_OPT_CMDPACKETBYTES=0`:
@@ -305,8 +316,14 @@ fn is_world(sv: &Server, e: &Event) -> bool {
         | Event::Difficulty { .. }
         | Event::SpawnPosition { .. }
         | Event::ChunkBiomes(_)
-        | Event::TabList { .. }
-        | Event::Misc(_) => true,
+        | Event::TabList { .. } => true,
+        // A player's own screen effects, disk warning and server data reach that player only.
+        Event::Misc(m) => !matches!(
+            m,
+            rc_client::misc::Misc::PostEffects(_)
+                | rc_client::misc::Misc::LowDiskSpace
+                | rc_client::misc::Misc::ServerData { .. }
+        ),
         Event::Entity(ee) => match ee {
             EntityEvent::Event { id, event } => !(*id == sv.player_id && (22..=28).contains(event)),
             EntityEvent::Effect { id, .. } | EntityEvent::RemoveEffect { id, .. } => *id != sv.player_id,
@@ -646,6 +663,9 @@ impl Server {
             seen: HashMap::new(),
             equip: HashMap::new(),
             pairs: HashSet::new(),
+            pairs_next: HashSet::new(),
+            seen_next: Vec::new(),
+            left_saves: Vec::new(),
             split_worlds: false,
             commands,
             announce_stop: stop,
@@ -878,6 +898,7 @@ impl Server {
         // Requested view capped by the server's (the host's).
         let req_view = i32::from(j.info.view_distance);
         let view = req_view.clamp(2, self.lan_server_view());
+        self.await_left_save(Some(j.uuid));
         let mut ctx = self.new_player_ctx(&j.name, j.uuid, view, op, force);
         ctx.model = (j.info.skin_parts, j.info.main_hand);
         let id = ctx.player_id;
@@ -894,6 +915,7 @@ impl Server {
             joined: false,
             net: GuestNet {
                 properties: j.properties,
+                latency: j.latency,
                 allow_listing: j.info.allow_listing,
                 keep_time: Some(std::time::Instant::now()),
                 ..Default::default()
@@ -921,6 +943,24 @@ impl Server {
         self.lan_announce_player(i);
         // One more player in its world: that world's sleepers list refreshed.
         self.as_guest(i, Server::update_sleeping_list);
+    }
+
+    /// A profile back while the save of its departure may still be queued on the write thread
+    /// (a quick reconnection, or the same profile logging in again, which makes the old
+    /// connection leave just before): the thread finishes its queue first, so that the files read
+    /// for the return are that save's, like the game, which writes a departing player's files
+    /// before anyone can join. Otherwise the return read the files of before the departure.
+    /// `None`: any profile (the world closes to the network and may be opened again at once).
+    fn await_left_save(&mut self, uuid: Option<u128>) {
+        let Some(l) = &mut self.lan else { return };
+        l.left_saves.retain(|(_, w)| w.load(Ordering::Acquire) == 0);
+        if !l.left_saves.iter().any(|(u, _)| uuid.is_none_or(|id| id == *u)) {
+            return;
+        }
+        l.left_saves.clear();
+        if let Some(w) = self.writer.take() {
+            w.finish();
+        }
     }
 
     /// Every guest seat is taken: the newcomer is told the server is full. The login's own check
@@ -952,17 +992,21 @@ impl Server {
                 backup: true,
             });
             sv.progress_save_jobs(&mut jobs);
+            let written = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            jobs.push(crate::save::Job::Ack(written.clone(), 1));
             let w = sv.writer.get_or_insert_with(crate::save::Writer::new);
             w.send(jobs);
             sv.close_menu(true);
             // Written to their file, their vehicle and their pearls leave with them.
             sv.unload_with_leaving_player();
-            (sv.uuid, sv.player_id, sv.player_display_name(), sv.pos, sv.dim.name.clone())
+            (sv.uuid, sv.player_id, sv.player_display_name(), sv.pos, sv.dim.name.clone(), written)
         });
-        let (uuid, id, shown, pos, world) = left;
+        let (uuid, id, shown, pos, world, written) = left;
         // A test run started by them keeps laying its grid around where they were.
         self.tests_player_left(uuid, pos);
         let Some(l) = &mut self.lan else { return };
+        l.left_saves.retain(|(_, w)| w.load(Ordering::Acquire) == 0);
+        l.left_saves.push((uuid, written));
         l.guests.remove(i);
         l.shared.online.fetch_sub(1, Ordering::AcqRel);
         if let Ok(mut n) = l.shared.names.lock() {
@@ -1502,8 +1546,16 @@ impl Server {
     /// already paired. A player entity replaced by a respawn is removed from its observers and
     /// paired again as the new entity; as an observer, it is told every player it saw again.
     fn lan_broadcast_players(&mut self) {
+        // The working buffers of the last pass, emptied, taken out while the players are borrowed:
+        // a pass where nothing changes allocates nothing.
+        let Some((mut pairs, mut seen)) =
+            self.lan.as_mut().map(|l| (std::mem::take(&mut l.pairs_next), std::mem::take(&mut l.seen_next)))
+        else {
+            return;
+        };
         let Some(l) = &self.lan else { return };
-        let mut list = vec![self.shown_host()];
+        let mut list: SmallVec<[Shown<'_>; 1 + GUEST_SEATS]> = SmallVec::new();
+        list.push(self.shown_host());
         for (k, g) in l.guests.iter().enumerate() {
             if !g.joined {
                 continue;
@@ -1511,10 +1563,9 @@ impl Server {
             let Some(c) = &g.ctx else { continue };
             list.push(Shown::guest(k, c));
         }
-        let replaced: Vec<i32> =
+        let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
-        let mut pairs = HashSet::new();
         for v in &list {
             for t in list.iter().filter(|t| t.id != v.id) {
                 let was = l.pairs.contains(&(v.id, t.id));
@@ -1537,7 +1588,7 @@ impl Server {
         }
         // Changes since the last tick, to the observers paired before this pass (the new ones
         // were just told every value).
-        let mut seen = Vec::with_capacity(list.len());
+        let mut new_equipment: Vec<(i32, Vec<Option<Stack>>)> = Vec::new();
         for t in &list {
             let (id, pos, yaw, pitch, ground) = (t.id, t.pos, t.yaw, t.pitch, t.ground);
             let prev = l.seen.get(&id).copied();
@@ -1569,8 +1620,10 @@ impl Server {
             }
             // Only the changed slots are sent; two hands simply exchanged go out as one event 55
             // (the observer swaps them itself), before the other slots.
-            if let Some(before) = l.equip.get(&id).filter(|b| **b != t.equip) {
-                let was = |i: usize| before.get(i).cloned().flatten();
+            let before = l.equip.get(&id);
+            let equipment_changed = before.is_none_or(|b| !same_equipment(b, &t.equip));
+            if let Some(before) = before.filter(|_| equipment_changed) {
+                let was = |i: usize| before.get(i).and_then(Option::as_ref);
                 let mut changed: Vec<usize> = (0..t.equip.len()).filter(|&i| t.equip[i] != was(i)).collect();
                 if changed.starts_with(&[0, 1]) && t.equip[0] == was(1) && t.equip[1] == was(0) {
                     evs.push(PlayerChange::Entity(EntityEvent::Event { id, event: 55 }));
@@ -1578,7 +1631,7 @@ impl Server {
                 }
                 if !changed.is_empty() {
                     let slots: rc_proto_v777::entity::Equipment =
-                        changed.iter().map(|&i| (i as u8, self.net(t.equip[i].as_ref()))).collect();
+                        changed.iter().map(|&i| (i as u8, self.net(t.equip[i]))).collect();
                     evs.push(PlayerChange::Entity(EntityEvent::Equipment { id, slots }));
                 }
             }
@@ -1591,13 +1644,21 @@ impl Server {
                     out.extend(evs.iter().map(|change| (v.who, change.clone().into_event(id))));
                 }
             }
-            seen.push((id, (pos, yaw, pitch, ground), t.equip.clone()));
+            seen.push((id, (pos, yaw, pitch, ground)));
+            // Kept only when it changed: an unchanged one is not copied again every tick.
+            if equipment_changed {
+                new_equipment.push((id, t.equip.iter().map(|s| s.cloned()).collect()));
+            }
         }
         drop(list);
         if let Some(l) = &mut self.lan {
-            l.pairs = pairs;
-            for (id, s, e) in seen {
+            l.pairs_next = std::mem::replace(&mut l.pairs, pairs);
+            l.pairs_next.clear();
+            for (id, s) in seen.drain(..) {
                 l.seen.insert(id, s);
+            }
+            l.seen_next = seen;
+            for (id, e) in new_equipment {
                 l.equip.insert(id, e);
             }
         }
@@ -1623,7 +1684,7 @@ impl Server {
             evs.push(Event::Attributes { entity: t.id, attributes });
         }
         let slots: rc_proto_v777::entity::Equipment =
-            t.equip.iter().enumerate().filter_map(|(i, s)| Some((i as u8, self.net(Some(s.as_ref()?))))).collect();
+            t.equip.iter().enumerate().filter_map(|(i, s)| Some((i as u8, self.net(Some((*s)?))))).collect();
         if !slots.is_empty() {
             evs.push(Event::Entity(EntityEvent::Equipment { id: t.id, slots }));
         }
@@ -1694,7 +1755,7 @@ impl Server {
                         vec![rc_text::Arg::Component(crate::commands::text::copy_text(&port.to_string()))],
                     ),
                     Err(e) => {
-                        eprintln!("lan : ouverture impossible : {e}");
+                        eprintln!("lan: cannot open to the local network: {e}");
                         rc_text::Component::translate("commands.publish.failed", Vec::new())
                     }
                 };
@@ -1733,6 +1794,7 @@ impl Server {
         while let Some(i) = self.lan.as_ref().and_then(|l| l.guests.iter().position(|g| g.joined)) {
             self.lan_leave(i);
         }
+        self.await_left_save(None);
         self.lan = None;
     }
 
@@ -2023,7 +2085,7 @@ struct Shown<'a> {
     entity_data: &'a RefCell<entity_data::PlayerEntityData>,
     /// Its synced attributes as its own client holds them: what pairing tells.
     attributes: &'a crate::attrs::EquipAttrs,
-    equip: Vec<Option<Stack>>,
+    equip: [Option<&'a Stack>; 6],
     /// Chunks received by this player.
     sent: &'a HashSet<(i32, i32)>,
     /// The world its client shows: players of different worlds never see each other.
@@ -2032,8 +2094,13 @@ struct Shown<'a> {
 
 /// Worn equipment as the others see it, in the game's slot order: main hand, off hand, feet,
 /// legs, chest, head.
-fn worn_equipment(slots: &[Option<Stack>], held: i32) -> Vec<Option<Stack>> {
-    [36 + held as usize, 45, 8, 7, 6, 5].iter().map(|&i| slots.get(i).cloned().flatten()).collect()
+fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 6] {
+    [36 + held as usize, 45, 8, 7, 6, 5].map(|i| slots.get(i).and_then(Option::as_ref))
+}
+
+/// Is the equipment last broadcast the one worn now?
+fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 6]) -> bool {
+    kept.len() == worn.len() && kept.iter().zip(worn).all(|(k, w)| k.as_ref() == *w)
 }
 
 /// Looks through its own eyes (no spectator camera on another entity).
@@ -2124,4 +2191,114 @@ fn raw(id: i32, body: &[u8]) -> Vec<u8> {
     write_varint(&mut w, id);
     w.extend_from_slice(body);
     w
+}
+
+/// A player's own state among the others: its screen effects, its files when it comes back, the
+/// tracking pass of a still tick.
+#[cfg(test)]
+mod own_state_tests {
+    use rc_client::Event;
+    use rc_client::misc::Misc;
+
+    use super::tests_g3f05::{FLOOR, T, drain, guest_packets, id_of, join, open, publish};
+    use crate::player::Stack;
+
+    fn stack(id: &str, count: i32) -> Stack {
+        Stack { id: id.into(), count, components: None }
+    }
+
+    /// A guest's screen effects (its list goes out once after it joins, even empty) reach that
+    /// guest alone. Before: every such list was taken for a world event and broadcast, and the
+    /// empty list of a guest arriving replaced the host's effects.
+    #[test]
+    fn a_guests_screen_effects_reach_it_alone() {
+        let mut t = open("own-post-effects");
+        publish(&mut t, false);
+        let mut src = t.s.player_source();
+        src.level = 4;
+        assert!(t.s.perform(src, "posteffect add @s minecraft:creeper").0);
+        t.s.post_effects_tick();
+        let _ = drain(&t);
+        let guest = join(&mut t, "Guest", 2);
+        t.s.lan_tick();
+        let lists = drain(&t).into_iter().filter(|e| matches!(e, Event::Misc(Misc::PostEffects(_)))).count();
+        assert_eq!(lists, 0, "the guest's screen effects reached the host");
+        let id = t.s.peer.ids().post_effects;
+        assert_eq!(guest_packets(&guest).iter().filter(|p| id_of(p) == id).count(), 1, "the guest's own list");
+    }
+
+    /// The write thread made slow: what it is sent next waits a second before being written.
+    fn slow_writer(t: &mut T) {
+        if let Some(w) = t.s.writer.take() {
+            w.finish();
+        }
+        crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(1_000));
+        t.s.writer = Some(crate::save::Writer::new());
+        crate::save::TEST_WRITER_DELAY_MS.with(|d| d.set(0));
+    }
+
+    /// The guest seated last: where it stands, what its first hotbar slot holds.
+    fn last_guest(t: &T) -> ([f64; 3], Option<Stack>) {
+        let c = t.s.lan.as_ref().and_then(|l| l.guests.last()).and_then(|g| g.ctx.as_ref()).expect("a guest");
+        (c.pos, c.slots[36].clone())
+    }
+
+    /// A guest back while the save of its departure is still queued enters where it left, holding
+    /// what it held, whichever way it comes back: a reconnection after leaving, the same profile
+    /// logging in again while in game (the old connection leaves just before), the world closed to
+    /// the network then opened again. Before: the return read the files of before the departure
+    /// (here none: the spawn point, empty hands).
+    #[test]
+    fn a_guest_back_before_its_save_is_written_finds_its_state() {
+        let mut t = open("back-before-save");
+        publish(&mut t, false);
+        let _first = join(&mut t, "Guest", 2);
+        let place = |t: &mut T, pos: [f64; 3], held: Stack| {
+            let c = t.s.lan.as_mut().and_then(|l| l.guests.last_mut()).and_then(|g| g.ctx.as_mut()).expect("a guest");
+            c.pos = pos;
+            c.slots[36] = Some(held);
+        };
+        let away = [3.5, f64::from(FLOOR + 1), -4.5];
+        place(&mut t, away, stack("minecraft:torch", 5));
+        slow_writer(&mut t);
+        t.s.lan_leave(0);
+        let _back = join(&mut t, "Guest", 2);
+        assert_eq!(last_guest(&t), (away, Some(stack("minecraft:torch", 5))), "reconnection");
+
+        let further = [-2.5, f64::from(FLOOR + 1), 5.5];
+        place(&mut t, further, stack("minecraft:stick", 3));
+        slow_writer(&mut t);
+        let _again = join(&mut t, "Guest", 2);
+        assert_eq!(last_guest(&t), (further, Some(stack("minecraft:stick", 3))), "same profile again");
+
+        place(&mut t, away, stack("minecraft:apple", 7));
+        slow_writer(&mut t);
+        t.s.lan_unpublish();
+        publish(&mut t, false);
+        let _reopened = join(&mut t, "Guest", 2);
+        assert_eq!(last_guest(&t), (away, Some(stack("minecraft:apple", 7))), "world opened again");
+    }
+
+    /// The players' tracking pass allocates nothing in a tick where nobody moved or changed
+    /// anything, the two players paired and holding and wearing items. Before: every pass copied
+    /// each player's equipment twice and built its player list and pair set anew.
+    #[test]
+    fn a_still_tracking_pass_allocates_nothing() {
+        let mut t = open("still-tracking-pass");
+        publish(&mut t, false);
+        let _guest = join(&mut t, "Guest", 2);
+        t.s.slots[36] = Some(stack("minecraft:iron_sword", 1));
+        t.s.slots[5] = Some(stack("minecraft:iron_helmet", 1));
+        let c = t.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_mut()).expect("the guest");
+        c.slots[36] = Some(stack("minecraft:torch", 5));
+        c.sent.insert((0, 0)); // the host's chunk received: each sees the other
+        for _ in 0..3 {
+            t.s.lan_broadcast_players(); // pairing, first values, working buffers grown
+        }
+        assert_eq!(t.s.lan.as_ref().map(|l| l.pairs.len()), Some(2), "the two players paired");
+        let _ = drain(&t);
+        let before = crate::test_alloc::allocations();
+        t.s.lan_broadcast_players();
+        assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations in a still pass");
+    }
 }

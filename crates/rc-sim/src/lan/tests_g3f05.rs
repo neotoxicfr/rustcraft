@@ -103,7 +103,7 @@ pub(super) fn join(t: &mut T, name: &str, view: u8) -> G {
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();
     let info = rc_proto_v777::play::ClientInformation { view_distance: view, ..Default::default() };
-    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), info, out, inp };
+    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), latency: 0, info, out, inp };
     t.s.lan_join(j);
     let l = t.s.lan.as_ref().unwrap();
     let id = l.guests.last().and_then(|g| g.ctx.as_ref()).map(|c| c.player_id).unwrap();

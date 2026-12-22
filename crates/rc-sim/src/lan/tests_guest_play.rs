@@ -334,7 +334,7 @@ fn a_guest_beyond_the_seats_is_told_the_server_is_full() {
     let (_to, inp) = crossbeam_channel::unbounded();
     let info = rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() };
     let name = "OneTooMany";
-    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), info, out, inp };
+    let j = super::conn::Joined { name: name.into(), uuid: rc_client::offline_uuid(name), properties: Vec::new(), latency: 0, info, out, inp };
     t.s.lan_join(j);
     let l = t.s.lan.as_ref().unwrap();
     assert_eq!(l.guests.len(), super::GUEST_SEATS, "no eighth guest");

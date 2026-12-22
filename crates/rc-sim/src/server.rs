@@ -770,7 +770,7 @@ impl Server {
         let _ = self.send(Event::EnabledFeatures(self.features.clone()));
         self.send_registries_to_host_client();
         let _ = self.send(Event::Tags(self.regs.tags.clone()));
-        let flat = self.flat();
+        let flat = self.spawn_info_flat();
         let height = self.current_height();
         let login = Login {
             player_id: self.player_id,
@@ -792,7 +792,7 @@ impl Server {
                 flat,
                 last_death: self.last_death_pos(),
                 portal_cooldown: self.dims.player.cooldown, // S6
-                sea_level: if flat { -63 } else { 63 },
+                sea_level: self.spawn_info_sea_level(),
             },
             online_mode: false,
             enforces_secure_chat: false,

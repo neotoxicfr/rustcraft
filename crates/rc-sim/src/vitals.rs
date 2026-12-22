@@ -1712,7 +1712,7 @@ impl Server {
         // G3-F08: the new player inherits the screen effects of the old one, sent again.
         self.pdata.post_effects_dirty = true;
         let height = self.current_height();
-        let flat = self.is_flat();
+        let flat = self.spawn_info_flat();
         let last_death = self.life.vit.last_death.clone();
         self.renew_player_entity();
         let _ = self.send(Event::Respawn { height, dimension: self.dim.name.clone(), flat, keep: 0, last_death });
@@ -1826,10 +1826,6 @@ impl Server {
         let net = self.net(Some(&d.stack));
         let data = EntityEvent::Data { id: d.id, values: vec![(8, rc_proto_v777::entity::Meta::Item(net))] };
         [Event::Entity(EntityEvent::Add(Box::new(add))), Event::Entity(data)]
-    }
-
-    pub(crate) fn is_flat(&self) -> bool {
-        self.wgs.is_flat(&self.dim.name)
     }
 
     /// Respawn place (S6: bed, anchor or forced point in its dimension, otherwise world

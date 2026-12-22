@@ -125,6 +125,10 @@ singleplayer owner**. In memory: send nothing. LAN guests (`lan/mod.rs`):
 challenge = clock in ms, smoothed latency (old × 3 + measurement) / 4, `disconnect.timeout` if the
 previous challenge was left unanswered (or if the reply does not match); everyone's latencies sent
 every 600 ticks (`UPDATE_LATENCY`), the host's at 0.
+The configuration phase of a LAN guest (`lan/conn.rs`) follows the same rule from the login's
+acknowledgement on, with that phase's own packets, and the latency measured there is the one the
+player enters with. Once `finish_configuration` is sent, no challenge follows: the connection has
+15 s to acknowledge it, and is then closed without a message (the phase can no longer carry one).
 
 ### 2.6 "Loaded" player
 The player's actions (movement, mining, use, world clicks) are **ignored** until the
