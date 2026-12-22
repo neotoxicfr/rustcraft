@@ -819,3 +819,7 @@ pub fn place_feature(cx: &mut Ctx, id: FeatureId, rng: &mut DecoRng, p: [i32; 3]
         }
     }
 }
+
+#[cfg(test)]
+#[path = "feature_tests.rs"]
+mod tests;
