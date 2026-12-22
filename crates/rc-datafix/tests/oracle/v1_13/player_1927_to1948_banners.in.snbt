@@ -1,0 +1,93 @@
+{
+    DataVersion: 1927,
+    Inventory: [
+        {id: "minecraft:white_banner", Count: 1b},
+        {
+            id: "minecraft:white_banner",
+            Count: 1b,
+            tag: {
+                display: {
+                    Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}",
+                    Lore: ["{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"]
+                },
+                BlockEntityTag: {
+                    CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"
+                }
+            }
+        },
+        {
+            id: "white_banner",
+            Count: 1b,
+            tag: {
+                display: {
+                    Name: "[{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"},{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}]"
+                }
+            }
+        },
+        {
+            id: "minecraft:red_banner",
+            Count: 1b,
+            tag: {
+                display: {Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"}
+            }
+        },
+        {
+            id: "minecraft:shield",
+            Count: 1b,
+            tag: {
+                display: {Name: "{\"color\":\"gold\",\"translate\":\"block.minecraft.illager_banner\"}"}
+            }
+        },
+        {
+            id: "minecraft:white_banner",
+            Count: 1b,
+            tag: {display: {Name: "{\"translate\": \"block.minecraft.illager_banner\"}"}}
+        },
+        {
+            id: "minecraft:white_banner",
+            Count: 1b,
+            tag: {display: {Name: "block.minecraft.illager_banner"}}
+        },
+        {id: "minecraft:white_banner", Count: 1b, tag: {display: {Name: 5}}},
+        {id: "minecraft:white_banner", Count: 1b, tag: {display: 5}},
+        {id: "minecraft:white_banner", Count: 1b, tag: 5},
+        {
+            id: "minecraft:white_banner",
+            Count: 1b,
+            tag: {
+                Items: [
+                    {
+                        id: "minecraft:illager_beast_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {Health: 5.0f}}
+                    }
+                ],
+                EntityTag: {id: "minecraft:fox", HandItems: [{id: "stone", Count: 1b}]}
+            }
+        },
+        {
+            id: "minecraft:black_banner",
+            Count: 1b,
+            tag: {
+                Items: [
+                    {
+                        id: "minecraft:illager_beast_spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {Health: 5.0f}}
+                    }
+                ],
+                EntityTag: {id: "minecraft:fox", HandItems: [{id: "stone", Count: 1b}]}
+            }
+        },
+        {
+            id: "minecraft:white_banner",
+            Count: 1b,
+            tag: {
+                Items: 5,
+                EntityTag: {id: "nosuch", HandItems: [{id: "stone"}]},
+                CanPlaceOn: ["stone", 5],
+                CanDestroy: ["stone"]
+            }
+        }
+    ]
+}

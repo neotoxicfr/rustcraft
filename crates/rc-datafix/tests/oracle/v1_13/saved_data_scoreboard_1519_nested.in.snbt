@@ -1,0 +1,90 @@
+{
+    DataVersion: 1519,
+    data: {
+        Objectives: [
+            {
+                Name: "o0",
+                CriteriaName: "minecraft.mined:minecraft.stone_slab",
+                DisplayName: "{\"text\":\"o0\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o1",
+                CriteriaName: "minecraft.mined:minecraft.wall_sign",
+                DisplayName: "{\"text\":\"o1\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o2",
+                CriteriaName: "minecraft.crafted:minecraft.rose_red",
+                DisplayName: "{\"text\":\"o2\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o3",
+                CriteriaName: "minecraft.used:minecraft.sign",
+                DisplayName: "{\"text\":\"o3\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o4",
+                CriteriaName: "minecraft.broken:minecraft.cactus_green",
+                DisplayName: "{\"text\":\"o4\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o5",
+                CriteriaName: "minecraft.picked_up:minecraft.dandelion_yellow",
+                DisplayName: "{\"text\":\"o5\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o6",
+                CriteriaName: "minecraft.dropped:minecraft.illager_beast_spawn_egg",
+                DisplayName: "{\"text\":\"o6\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o7",
+                CriteriaName: "minecraft.killed:minecraft.illager_beast",
+                DisplayName: "{\"text\":\"o7\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o8",
+                CriteriaName: "minecraft.killed_by:minecraft.illager_beast",
+                DisplayName: "{\"text\":\"o8\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o9",
+                CriteriaName: "minecraft.custom:minecraft.jump",
+                DisplayName: "{\"text\":\"o9\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o10",
+                CriteriaName: "health",
+                DisplayName: "{\"text\":\"o10\"}",
+                RenderType: "integer"
+            },
+            {
+                Name: "o11",
+                CriteriaName: "sign",
+                DisplayName: "{\"text\":\"o11\"}",
+                RenderType: "integer"
+            }
+        ],
+        Teams: [
+            {
+                Name: "t",
+                DisplayName: "{\"text\":\"T\"}",
+                MemberNamePrefix: "{\"text\":\"<\"}",
+                MemberNameSuffix: "{\"text\":\">\"}",
+                Players: ["A"]
+            }
+        ],
+        PlayerScores: [{Name: "A", Objective: "o0", Score: 3, Locked: 1b, display: "{\"text\":\"d\"}"}],
+        DisplaySlots: {slot_0: "o0"}
+    }
+}

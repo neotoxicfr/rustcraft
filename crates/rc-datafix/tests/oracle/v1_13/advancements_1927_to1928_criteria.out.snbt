@@ -1,0 +1,6 @@
+{
+    "minecraft:adventure/kill_a_mob": {criteria: {"minecraft:illager_beast": "a", zombie: 5}},
+    "minecraft:adventure/kill_all_mobs": {criteria: {"minecraft:ravager": "b"}},
+    "minecraft:husbandry/bred_all_animals": {criteria: 5},
+    "minecraft:adventure/adventuring_time": 5
+}

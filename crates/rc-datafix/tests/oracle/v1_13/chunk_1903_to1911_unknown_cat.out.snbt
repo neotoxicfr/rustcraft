@@ -1,0 +1,19 @@
+{
+    Level: {
+        Status: "empty",
+        TileEntities: [
+            {
+                SpawnData: {id: "minecraft:cat"},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {OwnerUUID: "", CatType: 1, id: "minecraft:cat"}, Weight: 1}]
+            },
+            {
+                SpawnData: {OwnerUUID: "", CatType: 1, id: "minecraft:cat"},
+                id: "minecraft:mob_spawner",
+                SpawnPotentials: [{Entity: {CatType: 1, id: "minecraft:ocelot"}}, {Weight: 1}]
+            }
+        ],
+        Entities: [{CatType: 2, id: "minecraft:ocelot"}, {id: "minecraft:cat"}]
+    },
+    DataVersion: 1903
+}
