@@ -3,14 +3,12 @@
 //! wither effect of the wither skeleton, strider placed on lava and chilled on grass, saddle,
 //! mounting and boost with the stick, save.
 
-use std::time::Duration;
-
 use rc_client::{EntityEvent, Event};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
 use super::super::tests::{HANG_GUARD, drain_until, kind_id, prep, run_ticks, saved, server_time};
-use crate::tests::{start_test, test_world};
+use crate::tests::{copy_dir, start_test, test_world};
 
 /// Copy of the world, commands allowed.
 fn neth_prep(world: &std::path::Path, tag: &str, mode: i32, items: &[(&str, i32)]) -> std::path::PathBuf {
@@ -460,12 +458,46 @@ fn strider_ride_and_boost() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// F12 demo world (`RUSTCRAFT_F12_PREP`): lava pool, striders (one saddled),
-/// blaze, ghast and wither skeleton without AI, creative player, gaze toward the east.
+/// World `dir` moved to `out`, which must not exist: a world already there is left as it is. Copied
+/// next to `out` first (the temporary folder may be on another drive), then renamed at once.
+fn publish_world(dir: &std::path::Path, out: &std::path::Path) -> std::io::Result<()> {
+    if out.exists() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, format!("{} exists", out.display())));
+    }
+    let mut name = out.file_name().unwrap_or_default().to_owned();
+    name.push(format!(".rc-prep-{}", std::process::id()));
+    let near = rc_testdata::scratch(out.with_file_name(name));
+    copy_dir(dir, &near);
+    std::fs::rename(&near, out)
+}
+
+/// A prepared world never replaces one already at its destination. Fails on the code before (the
+/// folder there was erased).
+#[test]
+fn a_prepared_world_replaces_nothing() {
+    let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-f12publish-{}", std::process::id())));
+    let (made, out) = (root.join("made"), root.join("saves").join("World"));
+    std::fs::create_dir_all(made.join("data")).unwrap();
+    std::fs::write(made.join("data").join("new"), "new").unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("level.dat"), "old").unwrap();
+    let refused = publish_world(&made, &out).expect_err("an existing world was replaced");
+    assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(out.join("level.dat")).unwrap(), "old", "the world there changed");
+    std::fs::remove_dir_all(&out).unwrap();
+    publish_world(&made, &out).expect("free destination");
+    assert_eq!(std::fs::read_to_string(out.join("data").join("new")).unwrap(), "new");
+    assert_eq!(std::fs::read_dir(root.join("saves")).unwrap().count(), 1, "a temporary folder was left");
+}
+
+/// F12 demo world (`RUSTCRAFT_F12_PREP`, a folder that does not exist yet): lava pool, striders
+/// (one saddled), blaze, ghast and wither skeleton without AI, creative player, gaze toward the
+/// east.
 #[test]
 #[ignore]
 fn prep_f12_world() {
-    let Ok(out) = std::env::var("RUSTCRAFT_F12_PREP") else { return };
+    let Some(out) = std::env::var_os("RUSTCRAFT_F12_PREP").map(std::path::PathBuf::from) else { return };
+    assert!(!out.exists(), "{} exists: left as it is, choose another folder", out.display());
     let (Some(world), Some(data)) = (test_world(), rc_testdata::version_data()) else { return };
     let dir = neth_prep(&world, "f12prep", 1, &[("warped_fungus_on_a_stick", 1), ("saddle", 1)]);
     let data = std::sync::Arc::new(data);
@@ -492,11 +524,24 @@ fn prep_f12_world() {
         );
     }
     cmd(&s, &format!("tp @s {} {} {} -90 20", f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5));
-    std::thread::sleep(Duration::from_millis(1500));
+    // Every command carried out: the mobs announced, the player moved.
+    let mut missing: Vec<i32> = mobs.iter().map(|(k, ..)| kind_id(&data, &format!("minecraft:{k}"))).collect();
+    let mut moved = false;
+    drain_until(&s, 30, |e| {
+        match e {
+            Event::Entity(EntityEvent::Add(a)) => {
+                if let Some(i) = missing.iter().position(|k| *k == a.kind) {
+                    missing.swap_remove(i);
+                }
+            }
+            Event::Teleport(_) => moved = true,
+            _ => {}
+        }
+        missing.is_empty() && moved
+    });
+    assert!(missing.is_empty() && moved, "mobs not announced (types {missing:?}), player moved: {moved}");
     s.link.disconnect();
     handle.wait();
-    let out = std::path::PathBuf::from(out);
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&dir, &out).unwrap();
+    publish_world(&dir, &out).expect("world not published");
     eprintln!("F12 world prepared: {}", out.display());
 }
