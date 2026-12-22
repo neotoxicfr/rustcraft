@@ -86,6 +86,7 @@ pub(crate) fn run() {
     // `--demo`: the worlds opened by this client are in demo mode (integrated server).
     rc_sim::demo::set_launch_demo(args.launch.demo);
     rc_client::session::start_discovery();
+    rc_client::chat_verify::start_services_keys();
     rc_client::session::start_account_services();
     launch::set_window_size(&args.launch);
 
