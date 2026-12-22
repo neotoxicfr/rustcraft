@@ -43,7 +43,7 @@ pub fn sounds(weather: i32) -> [&'static str; 4] {
     }
 }
 
-/// Walk target (`WalkTarget`): cell, speed, sufficient Manhattan distance.
+/// Where the golem is walking: cell, speed, Manhattan distance at which it has arrived.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Walk {
     pub pos: [i32; 3],
@@ -135,7 +135,8 @@ pub struct Brain {
     pub do_nothing: Run,
     /// Own random of the shuffled list (clock seed).
     pub shuffle: JRand,
-    /// Path kept by the walk toward the target.
+    /// Path just computed toward the target, handed over to the navigation by the start of the
+    /// walk (the path being followed is the navigation's).
     pub pending: Option<super::super::nav::Path>,
     /// Open doors to close again, last node seen and delay of the door behaviour.
     pub doors: Option<Vec<[i32; 3]>>,
@@ -418,6 +419,12 @@ fn forget_memories(m: &mut Mob) {
     }
 }
 
+thread_local! {
+    /// Living entities being sorted by the sensor: one buffer for all the golems of the server's
+    /// thread, its capacity kept between sweeps; empty outside the sensor.
+    static SENSING: std::cell::RefCell<Vec<(f64, Ent)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn sensors(s: &mut Server, m: &mut Mob) {
     // Shared range of the targeting conditions, rewritten by each sensor that ticks.
     if m.golem.brain.sense_living <= 1 || m.golem.brain.sense_hurt <= 1 {
@@ -430,13 +437,14 @@ fn sensors(s: &mut Server, m: &mut Mob) {
         let f = m.follow_range();
         let bb = m.bbox();
         let area = rc_physics::Aabb { min: bb.min.map(|v| v - f), max: bb.max.map(|v| v + f) };
-        let mut list: Vec<(f64, Ent)> = s
-            .mobs
-            .list
-            .iter()
-            .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
-            .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id)))
-            .collect();
+        let mut list = SENSING.take();
+        list.extend(
+            s.mobs
+                .list
+                .iter()
+                .filter(|o| o.id != m.id && o.alive() && o.touches(&area))
+                .map(|o| (dist2(m.pos(), o.pos()), Ent::Mob(o.id))),
+        );
         if s.ent_alive(Ent::Player) && s.player_aabb().intersects(&area) {
             list.push((dist2(m.pos(), s.pos), Ent::Player));
         }
@@ -445,12 +453,13 @@ fn sensors(s: &mut Server, m: &mut Mob) {
         let mut nearest = std::mem::take(&mut m.golem.brain.nearest);
         visible.clear();
         nearest.clear();
-        for (_, e) in list {
+        for (_, e) in list.drain(..) {
             nearest.push(e);
             if s.targeting_ok(m, e, false, f, true, true) {
                 visible.push(e);
             }
         }
+        SENSING.set(list);
         m.golem.brain.visible = visible;
         m.golem.brain.nearest = nearest;
     }
@@ -679,18 +688,19 @@ fn move_can_start(s: &mut Server, m: &mut Mob) -> bool {
 fn try_compute_path(s: &mut Server, m: &mut Mob, w: Walk) -> bool {
     let path = s.create_path(m, w.pos, 0);
     m.golem.brain.move_speed = w.speed;
-    m.golem.brain.move_path = path.is_some();
-    m.golem.brain.pending = path.clone();
+    let found = path.is_some();
+    let can = path.as_ref().is_some_and(|p| p.reached);
+    m.golem.brain.move_path = found;
+    m.golem.brain.pending = path;
     if reached(m, w) {
         m.golem.brain.cant_reach_since = None;
     } else {
-        let can = path.as_ref().is_some_and(|p| p.reached);
         if can {
             m.golem.brain.cant_reach_since = None;
         } else if m.golem.brain.cant_reach_since.is_none() {
             m.golem.brain.cant_reach_since = Some(s.time);
         }
-        if path.is_some() {
+        if found {
             return true;
         }
         let to = [f64::from(w.pos[0]) + 0.5, f64::from(w.pos[1]), f64::from(w.pos[2]) + 0.5];
@@ -706,7 +716,7 @@ fn try_compute_path(s: &mut Server, m: &mut Mob, w: Walk) -> bool {
 
 fn move_start(s: &mut Server, m: &mut Mob) {
     m.golem.brain.path = true;
-    let path = m.golem.brain.pending.clone();
+    let path = m.golem.brain.pending.take();
     let speed = f64::from(m.golem.brain.move_speed);
     s.move_to_path(m, path, speed);
 }
@@ -714,7 +724,6 @@ fn move_start(s: &mut Server, m: &mut Mob) {
 fn move_tick(s: &mut Server, m: &mut Mob) {
     // The behavior's path follows the navigation's.
     m.golem.brain.move_path = m.nav.path.is_some();
-    m.golem.brain.pending = m.nav.path.clone();
     let Some(w) = m.golem.brain.walk else { return };
     let Some(last) = m.golem.brain.move_last else { return };
     let d = [w.pos[0] - last[0], w.pos[1] - last[1], w.pos[2] - last[2]];
@@ -1155,18 +1164,18 @@ impl Server {
     }
 
     fn travel_path_valid(&mut self, m: &mut Mob, p: [i32; 3]) -> bool {
-        let path = match &m.nav.path {
-            Some(path) => Some(path.clone()),
-            None => self.create_path(m, p, 0),
+        // The path being followed is read in place, whatever it leads to (like the game).
+        let (no_path, end) = match &m.nav.path {
+            Some(path) => (false, path.end()),
+            None => self.create_path(m, p, 0).map_or((true, None), |path| (false, path.end())),
         };
-        let end = path.as_ref().and_then(|pt| pt.end());
         let from = match end {
             Some(e) => [f64::from(e[0]) + 0.5, f64::from(e[1]), f64::from(e[2]) + 0.5],
             None => m.pos(),
         };
         let from = [from[0], from[1] + f64::from(m.height()) / 2.0, from[2]];
         let can = self.within_target(m, p, Self::interaction_range(m), from);
-        if path.is_none() && !can {
+        if no_path && !can {
             return true;
         }
         can && self.sees_target_side(p, from)

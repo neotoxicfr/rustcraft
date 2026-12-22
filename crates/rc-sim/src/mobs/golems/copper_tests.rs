@@ -315,3 +315,23 @@ fn lock_of_the_other_half_is_ignored() {
     w.transport(&mut m, EXCHANGE);
     assert_eq!(held(&m), 16);
 }
+
+/// The sensor's buffer serves again from one sweep to the next without leaving anything behind.
+#[test]
+fn sensor_sorts_the_nearby_living_at_each_sweep() {
+    let mut w = world("sensor");
+    let mut add = |x: f64| {
+        let m = w.p.s.new_mob(Kind::Cow, [x, f64::from(Y), 3.5], 0.0);
+        let id = m.id;
+        w.p.s.add_mob(m);
+        Ent::Mob(id)
+    };
+    let (far, near) = (add(9.5), add(6.5));
+    let mut m = w.golem(0);
+    for _ in 0..2 {
+        m.golem.brain.sense_living = 0;
+        sensors(&mut w.p.s, &mut m);
+        assert_eq!(m.golem.brain.nearest, [near, far, Ent::Player]);
+        assert!(SENSING.with_borrow(Vec::is_empty));
+    }
+}
