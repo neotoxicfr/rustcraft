@@ -96,7 +96,7 @@ fn piglin_metadata_and_nbt_round_trip() {
     m.pig.immune = true;
     m.pig.dancing = true;
     set_piglin_baby(&mut m, true);
-    m.pig.inventory.push(crate::player::Stack { id: "minecraft:gold_nugget".into(), count: 5, components: None });
+    m.pig.inventory.push(Some(crate::player::Stack { id: "minecraft:gold_nugget".into(), count: 5, components: None }));
     if let Some(b) = m.bm.brain.as_mut() {
         b.mem.pig.hunted_recently.set_exp(true, 1234);
         b.mem.pig.angry_at.set_exp(42, 600);
@@ -110,7 +110,7 @@ fn piglin_metadata_and_nbt_round_trip() {
     on_new(&mut n);
     n.load(&e);
     assert!(n.baby && n.pig.immune);
-    let inv: Vec<(&str, i32)> = n.pig.inventory.iter().map(|s| (s.id.as_str(), s.count)).collect();
+    let inv: Vec<(&str, i32)> = n.pig.inventory.iter().flatten().map(|s| (s.id.as_str(), s.count)).collect();
     assert_eq!(inv, [("minecraft:gold_nugget", 5)]);
     let b = n.bm.brain.as_ref().expect("brain");
     assert_eq!(b.mem.pig.hunted_recently.ttl, 1234);

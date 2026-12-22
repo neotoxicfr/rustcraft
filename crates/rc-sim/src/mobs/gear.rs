@@ -6,8 +6,49 @@
 //! identifier. Transient modifiers: never saved. Only modeled attributes receive them.
 
 use super::mob::{Mob, SLOT_NAMES, intern};
+use super::species::Kind;
 use crate::player::Stack;
 use crate::server::Server;
+
+/// Slots of the bag a species carries besides its equipment (0: none).
+pub(crate) fn bag_size(kind: Kind) -> usize {
+    match kind {
+        Kind::Villager | Kind::WanderingTrader | Kind::Piglin => 8,
+        Kind::Pillager => 5,
+        _ => 0,
+    }
+}
+
+/// The bag of `m`; the list may be shorter than [`bag_size`]: its missing tail is empty.
+pub(crate) fn bag_mut(m: &mut Mob) -> Option<&mut Vec<Option<Stack>>> {
+    match m.kind {
+        Kind::Villager | Kind::WanderingTrader => m.npc.as_mut().map(|n| &mut n.inv),
+        Kind::Piglin => Some(&mut m.pig.inventory),
+        Kind::Pillager => Some(&mut m.ill.inventory),
+        _ => None,
+    }
+}
+
+/// Stack in slot `i` of the bag of `m`.
+pub(crate) fn bag_get(m: &Mob, i: usize) -> Option<&Stack> {
+    let bag = match m.kind {
+        Kind::Villager | Kind::WanderingTrader => &m.npc.as_ref()?.inv,
+        Kind::Piglin => &m.pig.inventory,
+        Kind::Pillager => &m.ill.inventory,
+        _ => return None,
+    };
+    bag.get(i)?.as_ref()
+}
+
+/// Puts `st` in the first free slot of a bag of `size` slots; gives it back when there is none.
+pub(crate) fn bag_put(bag: &mut Vec<Option<Stack>>, size: usize, st: Stack) -> Option<Stack> {
+    match bag.iter().position(Option::is_none) {
+        Some(free) => bag[free] = Some(st),
+        None if bag.len() < size => bag.push(Some(st)),
+        None => return Some(st),
+    }
+    None
+}
 
 impl Server {
     /// Equipment changes since the previous tick: modifiers updated (after the item in use,

@@ -203,7 +203,7 @@ impl crate::loot::LootWorld for LootView<'_> {
             Who::Mob(m) => E::Mob(m.id),
             Who::Proj(_) => return Some(Vec::new()),
         };
-        Some(self.sv.entity_slot_range(e, range).into_iter().map(|s| self.sv.slot_get(s)).collect())
+        Some(self.sv.entity_slot_range(e, range).into_iter().map(|s| self.sv.slot_get_of(Some(e), s)).collect())
     }
 }
 

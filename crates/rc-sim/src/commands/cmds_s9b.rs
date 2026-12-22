@@ -13,6 +13,9 @@ use super::ents::E;
 use super::src::{Fail, Src};
 use super::text;
 use super::{Parsed, R, Seg, args};
+use crate::mobs::gear::{bag_get, bag_mut, bag_size};
+use crate::mobs::mob::Mob;
+use crate::mobs::mounts::chested;
 use crate::player::Stack;
 use crate::progress::pred::{Ctx as PCtx, Dmg, Who};
 use crate::server::Server;
@@ -48,8 +51,18 @@ pub enum Slot {
     /// index in the player's menu 0: a write equips the stack, with its sound and game event.
     PlayerEquipment(usize),
     Ender(usize),
+    /// Stack on the player's cursor, in its open menu.
+    Cursor,
     /// Equipment of a mob (network order: main hand, off hand, feet, legs, chest, head, body, saddle).
     Mob(i32, usize),
+    /// Bag of a villager, a wandering trader, a piglin or a pillager.
+    MobBag(i32, usize),
+    /// The chest a donkey, a mule or a llama carries, seen as one item.
+    MountChest(i32),
+    /// Slot of that chest.
+    Mount(i32, usize),
+    /// Slot of a chest or hopper minecart, a chest boat or raft.
+    Cart(i32, usize),
     /// Slot of a container.
     Block([i32; 3], usize),
     /// Item on the ground (its stack).
@@ -92,16 +105,26 @@ impl Server {
     pub(crate) fn entity_slots(&self, e: E, ids: impl IntoIterator<Item = i32>) -> Vec<Slot> {
         let ids = ids.into_iter();
         match e {
-            E::Player => ids.filter_map(|id| self.player_slot(id)).collect(),
-            // Read and written with that player installed (`Server::on_player`) by the commands
-            // that reach it; never here.
-            E::OtherPlayer(_) => Vec::new(),
-            E::Mob(m) => ids.filter_map(equipment_index).map(|k| Slot::Mob(m, k)).collect(),
+            E::Player => ids.filter_map(|id| player_slot(self.held, id)).collect(),
+            // Read through `slot_get_of`, written with that player installed (`slot_set_of`).
+            E::OtherPlayer(p) => match self.other_player(p) {
+                Some(c) => ids.filter_map(|id| player_slot(c.held, id)).collect(),
+                None => Vec::new(),
+            },
+            E::Mob(m) => match self.mobs.mob_ref_any(m) {
+                Some(mob) => ids.filter_map(|id| mob_slot(mob, id)).collect(),
+                None => Vec::new(),
+            },
             E::Item(i) => ids.filter(|&id| id == 0).map(|_| Slot::Drop(i)).collect(),
+            E::Other(i) if let Some(c) = self.cart_ref(i) => {
+                let size = c.kind.container_size() as i32;
+                ids.filter(|id| (0..size).contains(id)).map(|id| Slot::Cart(i, id as usize)).collect()
+            }
             E::Other(_) => match self.ent_type(e).as_str() {
                 "minecraft:item_frame" | "minecraft:glow_item_frame" => {
                     ids.filter(|&id| id == 0).map(|_| Slot::Nbt(e, "Item", None)).collect()
                 }
+                "minecraft:item_display" => ids.filter(|&id| id == 0).map(|_| Slot::Nbt(e, "item", None)).collect(),
                 // Living entities in the game: same equipment slots as a mob.
                 "minecraft:armor_stand" | "minecraft:mannequin" => {
                     ids.filter_map(equipment_index).map(|k| Slot::Nbt(e, "equipment", Some(EQUIP_KEYS[k]))).collect()
@@ -110,21 +133,6 @@ impl Server {
             },
             E::Orb(_) => Vec::new(),
         }
-    }
-
-    /// Player slot for an identifier: inventory 0-35, held hand 98, other hand 99,
-    /// armor 100-103 (feet to head), Ender chest 200-226, crafting 500-503 (also reached
-    /// by `horse.0`-`horse.3`, which share these identifiers in the game).
-    fn player_slot(&self, id: i32) -> Option<Slot> {
-        Some(match id {
-            0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
-            98 => Slot::PlayerEquipment(36 + self.held as usize),
-            99 => Slot::PlayerEquipment(45),
-            100..=103 => Slot::PlayerEquipment((108 - id) as usize),
-            200..=226 => Slot::Ender((id - 200) as usize),
-            500..=503 => Slot::Player((id - 499) as usize),
-            _ => return None,
-        })
     }
 
     /// Slots of a container: identifiers of the slot table below its size.
@@ -161,12 +169,63 @@ impl Server {
     }
 
     /// Slot read by a command (`item`, `execute if items`, `loot insert`): like the game's
-    /// container read, a sealed loot container draws its loot first.
+    /// container read, a sealed loot container (block or vehicle) draws its loot first.
     pub(crate) fn command_slot_get(&mut self, s: Slot) -> Option<Stack> {
-        if let Slot::Block(p, _) = s {
-            self.unseal_for_access(p);
+        match s {
+            Slot::Block(p, _) => self.unseal_for_access(p),
+            Slot::Cart(id, _) => self.unseal_cart(id),
+            _ => {}
         }
         self.slot_get(s)
+    }
+
+    /// The sealed loot of vehicle `id` drawn into its slots, without a player.
+    fn unseal_cart(&mut self, id: i32) {
+        if self.cart_ref(id).is_some_and(|c| c.loot.is_some())
+            && let Some((i, mut c)) = self.cart_take(id)
+        {
+            self.cart_unpack_loot(&mut c, false);
+            self.cart_put(i, c);
+        }
+    }
+
+    /// [`Server::slot_get`] for a slot `entity_slots` gave for entity `e`: another player's is
+    /// read in its kept state.
+    pub(crate) fn slot_get_of(&self, e: Option<E>, s: Slot) -> Option<Stack> {
+        let Some(E::OtherPlayer(id)) = e else { return self.slot_get(s) };
+        let c = self.other_player(id)?;
+        match s {
+            Slot::Player(i) | Slot::PlayerEquipment(i) => c.slots.get(i).cloned().flatten(),
+            Slot::Ender(i) => c.vit.ender.get(i).cloned().flatten(),
+            Slot::Cursor => c.menu.as_ref().unwrap_or(&c.inv_menu).carried.clone(),
+            _ => None,
+        }
+    }
+
+    /// [`Server::command_slot_read`] of a slot of entity `e` (`None`: of a block).
+    fn command_slot_read_of(&mut self, e: Option<E>, s: Slot, view: &mut SlotView) -> Option<Stack> {
+        match e {
+            Some(E::OtherPlayer(_)) => self.slot_get_of(e, s),
+            _ => self.command_slot_read(s, view),
+        }
+    }
+
+    /// [`Server::command_slot_write`] of a slot of entity `e` (`None`: of a block): another
+    /// player's is written with that player installed.
+    fn command_slot_write_of(&mut self, e: Option<E>, s: Slot, v: Option<Stack>, view: &mut SlotView) -> bool {
+        match e {
+            Some(p @ E::OtherPlayer(_)) => self.on_player(p, |sv| sv.slot_set(s, v)).unwrap_or(false),
+            _ => self.command_slot_write(s, v, view),
+        }
+    }
+
+    /// Menus of the players a command wrote to: the installed one, then the others of `h`.
+    fn broadcast_menus_of(&mut self, h: &Holder) {
+        self.broadcast_menus();
+        if let Holder::Ents(es) = h {
+            let others: Vec<E> = es.iter().copied().filter(|e| matches!(e, E::OtherPlayer(_))).collect();
+            self.on_each_player(&others, Server::broadcast_menus);
+        }
     }
 
     /// `command_slot_get` through `view`: a container is decoded at its first read (which draws
@@ -206,6 +265,15 @@ impl Server {
         match s {
             Slot::Player(i) | Slot::PlayerEquipment(i) => self.slots.get(i).cloned().flatten(),
             Slot::Ender(i) => self.life.vit.ender.get(i).cloned().flatten(),
+            Slot::Cursor => self.life.menu.as_ref().unwrap_or(&self.life.inv_menu).carried.clone(),
+            Slot::MobBag(id, i) => self.mobs.mob_ref_any(id).and_then(|m| bag_get(m, i).cloned()),
+            Slot::MountChest(id) => self.mobs.mob_ref_any(id).filter(|m| m.mount.chest).map(|_| Stack {
+                id: "minecraft:chest".into(),
+                count: 1,
+                components: None,
+            }),
+            Slot::Mount(id, i) => self.mobs.mob_ref_any(id).and_then(|m| m.mount.inventory.get(i).cloned().flatten()),
+            Slot::Cart(id, i) => self.cart_ref(id).and_then(|c| c.items.get(i).cloned().flatten()),
             Slot::Mob(id, i) => self.mobs.mob_ref_any(id).and_then(|m| m.equipment[i].clone()),
             Slot::Block(p, i) => self.container_item(p, i, self.command_container_size(p)),
             Slot::Drop(i) => self.life.drops.iter().find(|d| d.id == i).map(|d| d.stack.clone()),
@@ -237,6 +305,10 @@ impl Server {
             Slot::Player(i) => {
                 if i < self.slots.len() {
                     self.slots[i] = v;
+                    // A slot of the 2×2 grid: its result follows at once.
+                    if (1..=4).contains(&i) {
+                        self.with_menu_result(false);
+                    }
                     // The game broadcasts the menu at once: `inventory_changed` before the message.
                     self.trig_inventory_scan();
                     true
@@ -251,6 +323,47 @@ impl Server {
                 } else {
                     false
                 }
+            }
+            Slot::Cursor => {
+                self.life.menu.as_mut().unwrap_or(&mut self.life.inv_menu).carried = v;
+                true
+            }
+            // Bags and chests: the stack is cut to its item's maximum; no sound, no event.
+            Slot::MobBag(id, i) => {
+                let v = self.capped(v);
+                let Some(bag) = self.mobs.get_mut(id).and_then(bag_mut) else { return false };
+                if bag.len() <= i {
+                    bag.resize(i + 1, None);
+                }
+                bag[i] = v;
+                true
+            }
+            // Only a chest (however many) or nothing. The state it is already in changes nothing;
+            // a chest taken away goes with its contents.
+            Slot::MountChest(id) => {
+                if v.as_ref().is_some_and(|s| s.id != "minecraft:chest") {
+                    return false;
+                }
+                let Some(m) = self.mobs.get_mut(id) else { return false };
+                if m.mount.chest != v.is_some() {
+                    m.mount.chest = v.is_some();
+                    crate::mobs::mounts::create_inventory(m);
+                    m.sync_data();
+                }
+                true
+            }
+            Slot::Mount(id, i) => {
+                let v = self.capped(v);
+                let Some(slot) = self.mobs.get_mut(id).and_then(|m| m.mount.inventory.get_mut(i)) else { return false };
+                *slot = v;
+                true
+            }
+            Slot::Cart(id, i) => {
+                self.unseal_cart(id);
+                let v = self.capped(v);
+                let Some(slot) = self.cart_mut(id).and_then(|c| c.items.get_mut(i)) else { return false };
+                *slot = v;
+                true
             }
             Slot::Mob(id, i) if !self.equipment_accepts(E::Mob(id), i, v.as_ref()) => false,
             Slot::Nbt(e, "equipment", Some(k))
@@ -298,6 +411,13 @@ impl Server {
                 self.living_decoration_equip_reaction(self.ent_id(e), &n, slot, old.as_ref(), v.as_ref());
                 true
             }
+            // A frame takes one item, with its sound and the comparators' update.
+            Slot::Nbt(e, "Item", None) => {
+                let one = v.map(|s| Stack { count: 1, ..s });
+                self.write_entity_compound_slot(e, "Item", None, one.as_ref());
+                self.frame_item_reaction(self.ent_id(e), one.is_some());
+                true
+            }
             Slot::Nbt(e, k, sub) => {
                 self.write_entity_compound_slot(e, k, sub, v.as_ref());
                 true
@@ -305,8 +425,13 @@ impl Server {
         }
     }
 
+    /// The stack cut to its item's maximum size.
+    fn capped(&self, v: Option<Stack>) -> Option<Stack> {
+        v.map(|s| Stack { count: s.count.min(self.life.items.max_stack(&s)), ..s })
+    }
+
     /// Writes stack `v` (or removes it) at field `k` (or `k.sub`) of entity `e`'s compound.
-    fn write_entity_compound_slot(&mut self, e: E, k: &str, sub: Option<&str>, v: Option<&Stack>) {
+    pub(super) fn write_entity_compound_slot(&mut self, e: E, k: &str, sub: Option<&str>, v: Option<&Stack>) {
         let mut n = self.ent_nbt(e);
         let put = |c: &mut Nbt, key: &str| match v {
             Some(st) => crate::nbtio::set(c, key, st.to_nbt(None)),
@@ -434,13 +559,13 @@ impl Server {
             for (who, slots) in self.holder_slots(&target, &range) {
                 let mut n = 0;
                 for sl in slots {
-                    let Some(cur) = self.command_slot_read(sl, &mut view) else { continue };
+                    let Some(cur) = self.command_slot_read_of(who, sl, &mut view) else { continue };
                     selected += 1;
                     let new = self.apply_modifier(s, &modifier, cur);
                     // Like the game: every selected slot is written back, changed or not, and
                     // counts only when the slot accepts the write (an armor slot refuses an
                     // item that is not worn there).
-                    if self.command_slot_write(sl, Some(new), &mut view) {
+                    if self.command_slot_write_of(who, sl, Some(new), &mut view) {
                         n += 1;
                     }
                 }
@@ -453,7 +578,7 @@ impl Server {
             if selected == 0 {
                 return Err(Fail(tr!("commands.item.target.no_such_slot", range)));
             }
-            self.broadcast_menus();
+            self.broadcast_menus_of(&target);
             return match target {
                 Holder::Block(_) => {
                     let (first, n) = t_b.pick(false);
@@ -494,10 +619,10 @@ impl Server {
             let mut out = Vec::new();
             let mut any = false;
             let mut view = SlotView::default();
-            for (_, slots) in self.holder_slots(&source, &srange) {
+            for (who, slots) in self.holder_slots(&source, &srange) {
                 for sl in slots {
                     any = true;
-                    let st = self.command_slot_read(sl, &mut view).unwrap_or_else(|| Stack {
+                    let st = self.command_slot_read_of(who, sl, &mut view).unwrap_or_else(|| Stack {
                         id: "minecraft:air".into(),
                         count: 0,
                         components: None,
@@ -519,6 +644,7 @@ impl Server {
         let mut selected = 0;
         let mut t_e: Track<E> = Track::default();
         let mut t_b: Track<[i32; 3]> = Track::default();
+        let mut view = SlotView::default();
         for (who, slots) in self.holder_slots(&target, &range) {
             let mut n = 0;
             for (next, sl) in slots.into_iter().enumerate() {
@@ -533,7 +659,7 @@ impl Server {
                 };
                 let Some(item) = item else { break };
                 selected += 1;
-                if self.slot_set(sl, Some(item)) {
+                if self.command_slot_write_of(who, sl, Some(item), &mut view) {
                     n += 1;
                 }
             }
@@ -546,7 +672,7 @@ impl Server {
         if selected == 0 {
             return Err(Fail(tr!("commands.item.target.no_such_slot", range)));
         }
-        self.broadcast_menus();
+        self.broadcast_menus_of(&target);
         let disp = known.as_ref().map(|k| self.stack_display(k));
         match target {
             Holder::Block(pos) => {
@@ -830,25 +956,15 @@ impl Server {
                     for &e in &ents {
                         for i in 0..n {
                             let item = drops.get(i).cloned().unwrap_or_else(|| air.clone());
-                            let id = start + i as i32;
-                            let write = |sv: &mut Server, e: E| {
-                                let sl = sv.entity_slots(e, [id]).first().copied();
-                                sl.is_some_and(|sl| sv.slot_set(sl, Some(item.clone())))
-                            };
-                            // Another player's slots are written with that player installed, like
-                            // `/loot give` (before: none found, its hand never changed).
-                            let written = match e {
-                                E::OtherPlayer(_) => self.on_player(e, |sv| write(sv, E::Player)).unwrap_or(false),
-                                _ => write(self, e),
-                            };
-                            if written {
+                            let slot = self.entity_slots(e, [start + i as i32]).first().copied();
+                            if slot.is_some_and(|sl| {
+                                self.command_slot_write_of(Some(e), sl, Some(item.clone()), &mut SlotView::default())
+                            }) {
                                 t.track(item, 1);
                             }
                         }
                     }
-                    self.broadcast_menus();
-                    let others: Vec<E> = ents.into_iter().filter(|e| matches!(e, E::OtherPlayer(_))).collect();
-                    self.on_each_player(&others, Server::broadcast_menus);
+                    self.broadcast_menus_of(&Holder::Ents(ents));
                 }
             }
         }
@@ -1205,6 +1321,37 @@ impl Server {
             }
             _ => None,
         }
+    }
+}
+
+/// Player slot for an identifier: inventory 0-35, held hand (`held`) 98, other hand 99, armor
+/// 100-103 (feet to head), Ender chest 200-226, cursor 499 (also `horse.chest`), crafting
+/// 500-503 (also `horse.0`-`horse.3`): the game gives them the same identifiers.
+fn player_slot(held: i32, id: i32) -> Option<Slot> {
+    Some(match id {
+        0..=35 => Slot::Player(crate::progress::pred::inv_to_menu(id as usize)),
+        98 => Slot::PlayerEquipment(36 + held as usize),
+        99 => Slot::PlayerEquipment(45),
+        100..=103 => Slot::PlayerEquipment((108 - id) as usize),
+        200..=226 => Slot::Ender((id - 200) as usize),
+        499 => Slot::Cursor,
+        500..=503 => Slot::Player((id - 499) as usize),
+        _ => return None,
+    })
+}
+
+/// Slot of a mob for an identifier: its bag from 300, the chest it can carry 499, that chest's
+/// slots from 500 (none without a chest), otherwise its equipment.
+fn mob_slot(m: &Mob, id: i32) -> Option<Slot> {
+    let below = |first: i32, size: usize| usize::try_from(id - first).ok().filter(|&i| i < size);
+    if let Some(i) = below(300, bag_size(m.kind)) {
+        Some(Slot::MobBag(m.id, i))
+    } else if id == 499 && chested(m.kind) {
+        Some(Slot::MountChest(m.id))
+    } else if let Some(i) = below(500, m.mount.inventory.len()) {
+        Some(Slot::Mount(m.id, i))
+    } else {
+        equipment_index(id).map(|k| Slot::Mob(m.id, k))
     }
 }
 

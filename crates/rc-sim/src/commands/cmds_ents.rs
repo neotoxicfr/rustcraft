@@ -17,6 +17,14 @@ use crate::mobs::species::Kind;
 use crate::server::Server;
 use crate::tr;
 
+/// What `/enchant` met in the hand of one living entity.
+enum EnchantHand {
+    Done,
+    Empty,
+    /// The stack it cannot go on.
+    Incompatible(crate::player::Stack),
+}
+
 /// Instant effects (duration in raw ticks).
 fn instant(id: &str) -> bool {
     crate::effects::def(id).is_some_and(|d| d.instant)
@@ -511,7 +519,6 @@ impl Server {
         }
         let single = targets.len() == 1;
         let mut t: Track<Touched> = Track::default();
-        let mut others = Vec::new();
         for e in &targets {
             // Item in the main hand of any living entity (player, mob, armor stand, mannequin);
             // a living entity whose hand is not modelled reads as empty-handed.
@@ -521,36 +528,26 @@ impl Server {
                 }
                 continue;
             }
-            let slot = self.entity_slot_range(*e, "weapon.mainhand").first().copied();
-            let Some((slot, mut st)) = slot.and_then(|sl| Some((sl, self.slot_get(sl)?))) else {
-                if single {
+            // Another player's hand is enchanted with that player installed.
+            let done = match e {
+                E::OtherPlayer(_) => self.on_player(*e, |sv| {
+                    let done = sv.enchant_hand(E::Player, &ench, level);
+                    sv.broadcast_menus();
+                    done
+                }),
+                _ => Some(self.enchant_hand(*e, &ench, level)),
+            };
+            match done {
+                Some(EnchantHand::Done) => t.track(self.touched(*e), 1),
+                Some(EnchantHand::Incompatible(item)) if single => {
+                    return Err(Fail(tr!("commands.enchant.failed.incompatible", plain(&self.stack_name(&item)))));
+                }
+                Some(EnchantHand::Empty) | None if single => {
                     let name = if *e == E::Player { self.player_display_name() } else { self.ent_display(*e) };
                     return Err(Fail(tr!("commands.enchant.failed.itemless", plain(&name))));
                 }
-                continue;
-            };
-            // The possible-enchantment test (supported items) and compatibility with each enchantment present.
-            let items = &self.life.items;
-            let have = crate::enchanting::enchants_of(items, &st);
-            let ok = defs.supports(items, def, &st.id) && have.iter().all(|(h, _)| defs.compatible(h, &ench));
-            if !ok {
-                if single {
-                    return Err(Fail(tr!("commands.enchant.failed.incompatible", plain(&self.stack_name(&st)))));
-                }
-                continue;
+                _ => {}
             }
-            crate::enchanting::upgrade(items, &mut st, &ench, level);
-            match slot {
-                // The player's stack changes in place: the menu goes out below, as before.
-                // Enchanted in place, like the game: no equip reaction.
-                Slot::Player(i) | Slot::PlayerEquipment(i) => self.slots[i] = Some(st),
-                other => others.push((other, st)),
-            }
-            t.track(self.touched(*e), 1);
-        }
-        // Other entities: their hand rewritten (equipment sent) once the definitions are released.
-        for (slot, st) in others {
-            self.slot_set(slot, Some(st));
         }
         self.broadcast_menus();
         self.track_feedback(
@@ -561,6 +558,39 @@ impl Server {
             |sv, n| tr!("commands.enchant.success.single", enchantment_name(&ench, level, max), sv.touched_name(n)),
             |c| tr!("commands.enchant.success.multiple", enchantment_name(&ench, level, max), c),
         )
+    }
+
+    /// `/enchant` on the main hand of a living entity `e` (an installed player, a mob, an armor
+    /// stand, a mannequin; one whose hand is not modelled reads as empty-handed). The stack
+    /// changes in place, like the game: no equip sound, no game event.
+    fn enchant_hand(&mut self, e: E, ench: &str, level: i32) -> EnchantHand {
+        let slot = self.entity_slot_range(e, "weapon.mainhand").first().copied();
+        let Some((slot, mut st)) = slot.and_then(|sl| Some((sl, self.slot_get(sl)?))) else {
+            return EnchantHand::Empty;
+        };
+        let defs = crate::enchanting::of(&self.life.pack);
+        let items = &self.life.items;
+        // The possible-enchantment test (supported items) and compatibility with each enchantment present.
+        let have = crate::enchanting::enchants_of(items, &st);
+        let fits = defs.get(ench).is_some_and(|def| defs.supports(items, def, &st.id))
+            && have.iter().all(|(h, _)| defs.compatible(h, ench));
+        if !fits {
+            return EnchantHand::Incompatible(st);
+        }
+        crate::enchanting::upgrade(items, &mut st, ench, level);
+        match slot {
+            Slot::Player(i) | Slot::PlayerEquipment(i) => self.slots[i] = Some(st),
+            Slot::Mob(id, k) => {
+                if let Some(m) = self.mobs.get_mut(id) {
+                    m.equipment[k] = Some(st);
+                    m.needs_sync = true;
+                }
+            }
+            // An armor stand's or a mannequin's compound.
+            Slot::Nbt(e, k, sub) => self.write_entity_compound_slot(e, k, sub, Some(&st)),
+            _ => {}
+        }
+        EnchantHand::Done
     }
 
     fn cmd_damage(&mut self, s: &Src, p: &Parsed, seg: &Seg) -> R {

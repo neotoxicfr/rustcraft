@@ -441,9 +441,7 @@ impl Server {
             let nbt = one.to_nbt(None);
             self.deco_edit(id, |n| nbtio::set(n, "Item", nbt));
             self.deco_data(id, vec![(9, Meta::Item(self.net(Some(&one))))]);
-            let s = if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
-            self.deco_sound(&e, s, 6, 1.0, 1.0);
-            self.frame_signal_changed(k, &e);
+            self.frame_item_reaction(id, true);
             self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
             self.consume_held(slot);
             self.send_slot(slot);
@@ -457,6 +455,20 @@ impl Server {
         self.frame_signal_changed(k, &e);
         self.game_event_at("minecraft:block_change", at, Some(Ent::Player));
         true
+    }
+
+    /// Reaction of frame `id` to the item it was given (`filled`) or lost: the sound of an item
+    /// added, neighbouring comparators notified.
+    pub(crate) fn frame_item_reaction(&mut self, id: i32, filled: bool) {
+        let Some(e) = self.deco_nbt(id).cloned() else { return };
+        let k = kind_of(&e).unwrap_or(DKind::Frame);
+        if filled {
+            let glow = k == DKind::GlowFrame;
+            let s =
+                if glow { "minecraft:entity.glow_item_frame.add_item" } else { "minecraft:entity.item_frame.add_item" };
+            self.deco_sound(&e, s, 6, 1.0, 1.0);
+        }
+        self.frame_signal_changed(k, &e);
     }
 
     /// Item or rotation of a frame changed: neighbouring comparators notified

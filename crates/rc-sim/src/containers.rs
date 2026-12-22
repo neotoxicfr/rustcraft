@@ -500,6 +500,9 @@ impl Server {
         if let Some(id) = m.cart {
             return self.cart_menu_valid(id); // G5-F06: minecart with chest or hopper
         }
+        if let Kind::Mount { entity, size } = m.kind {
+            return self.mount_menu_valid(entity, size);
+        }
         let Some(p) = m.block else { return true };
         let ok_block = match m.kind {
             Kind::Crafting => self.block_name(p).as_deref() == Some("minecraft:crafting_table"),
