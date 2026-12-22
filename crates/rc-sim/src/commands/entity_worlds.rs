@@ -36,9 +36,15 @@ pub(crate) struct WorldEntityLists<'a> {
 }
 
 impl WorldEntityLists<'_> {
-    /// Whether this world holds entity `e`; never the player, who is the server's own.
+    /// Whether this world holds entity `e`; never the player, who is the server's own. A
+    /// lightning bolt still alive counts, though no selector lists one.
     pub(crate) fn holds(&self, e: E) -> bool {
-        record_in(self, e).is_some()
+        record_in(self, e).is_some() || self.holds_a_live_bolt(e)
+    }
+
+    fn holds_a_live_bolt(&self, e: E) -> bool {
+        let E::Other(id) = e else { return false };
+        self.mobs.mounts.bolts.iter().any(|b| b.id == id && b.lives())
     }
 
     /// Whether this world may hold any entity at all: a search of every world does not visit a
@@ -56,11 +62,13 @@ impl WorldEntityLists<'_> {
 
 impl World {
     /// Whether a ticket holds some of this world's chunks loaded while no player stands in it (a
-    /// forced chunk, a pearl, the dragon fight): without one, the game's world has unloaded every
-    /// entity, and a search of every world finds none there.
+    /// forced chunk, a pearl, a portal arrival, the dragon fight): without one, the game's world
+    /// has unloaded every entity, and a search of every world finds none there. The chunks around
+    /// each ticket are told apart later ([`Server::chunk_held_by_a_ticket`]).
     fn holds_a_ticket(&self) -> bool {
         !self.forced.is_empty()
             || !self.proj.tickets.is_empty()
+            || !self.portal_tickets.is_empty()
             || self.mobs.end.fight.as_ref().is_some_and(|f| f.has_players())
     }
 
@@ -81,9 +89,8 @@ impl World {
 pub(crate) enum FoundEntities {
     /// All in one world: `None` for the world the server works in, otherwise that open world.
     OneWorld(Option<String>, Vec<E>),
-    /// Found in several worlds: each entity with the index of its world in `worlds` (a world
-    /// count far below 256).
-    SeveralWorlds { entities: Vec<(E, u8)>, worlds: Vec<String> },
+    /// Found in several worlds: each entity with the index of its world in `worlds`.
+    SeveralWorlds { entities: Vec<(E, u32)>, worlds: Vec<String> },
 }
 
 impl FoundEntities {
@@ -136,11 +143,17 @@ impl Server {
     }
 
     /// The open world holding `e` when it is not the one the server works in: the parked world
-    /// whose lists hold it, or for the player the players' world while the server works in
-    /// another one. `None`: the world the server works in (or no world at all).
+    /// whose lists hold it, or for a player the world its client shows (the host's, a LAN
+    /// guest's) while the server works in another one. `None`: the world the server works in (or
+    /// no world at all).
     pub(crate) fn other_world_holding(&self, e: E) -> Option<&str> {
-        if e == E::Player {
-            return self.players_world_while_away();
+        match e {
+            E::Player => return self.players_world_while_away(),
+            // A guest stands in its own world, whichever one the host is in.
+            E::OtherPlayer(id) => {
+                return self.other_player(id).map(|c| c.client_world.as_str()).filter(|w| *w != self.dim.name);
+            }
+            _ => {}
         }
         // No other world open: nothing to look for, and no list walked for it.
         if self.dims.parked.is_empty() || self.ent_exists(e) {
@@ -185,12 +198,12 @@ impl Server {
                 let mut out: Vec<Option<T>> = std::iter::repeat_with(|| None).take(entities.len()).collect();
                 for (index, world) in worlds.iter().enumerate() {
                     // A world searched whose entities the sort or the limit left out is not visited.
-                    if !entities.iter().any(|&(_, w)| usize::from(w) == index) {
+                    if !entities.iter().any(|&(_, w)| w as usize == index) {
                         continue;
                     }
                     self.in_world(world, |sv| {
                         for (slot, &(e, w)) in out.iter_mut().zip(entities) {
-                            if usize::from(w) == index {
+                            if w as usize == index {
                                 *slot = Some(read(sv, e));
                             }
                         }
@@ -237,6 +250,8 @@ impl Server {
         let Some(e) = src.entity else { return nothing };
         let world = match e {
             E::Player => self.players_world_while_away(),
+            E::OtherPlayer(_) if !self.ent_exists(e) => return nothing,
+            E::OtherPlayer(_) => self.other_world_holding(e),
             _ if self.ent_exists(e) => None,
             _ => match self.parked_world_holding(e) {
                 Some(world) => Some(world),
@@ -274,12 +289,16 @@ impl Server {
     /// `read` of the source's entity when a parked world holds it, done on its record in that
     /// world's lists (the selectors' records) rather than in a visit, which costs two world
     /// exchanges per source; with that world's name. `None`: the player, or an entity standing in
-    /// the world the server works in, or nowhere.
+    /// the world the server works in, or nowhere, or the switch `RUSTCRAFT_OPT_OWN_RECORD_IN_PLACE`
+    /// off: the caller then visits the world.
     fn read_own_record_elsewhere<T>(
         &self,
         src: &Src,
         read: impl FnOnce(&Server, Record<'_>) -> T,
     ) -> Option<(T, String)> {
+        if !self.cmd.paths.own_record_in_place {
+            return None;
+        }
         let e = src.entity.filter(|e| *e != E::Player)?;
         if self.dims.parked.is_empty() || self.ent_exists(e) {
             return None;
@@ -338,10 +357,27 @@ impl Server {
             return self.select_in_every_world(s, src, first_only);
         };
         let found = match &world {
+            Some(w) if s.world_limited => self.search_loaded_in(w, s, src, first_only),
             Some(w) => self.in_world(w, |sv| sv.search_here(s, src, first_only)),
             None => self.search_here(s, src, first_only),
         };
         FoundEntities::OneWorld(world, found)
+    }
+
+    /// A world-limited selector searched in the open world `world` of the source: in a world nobody
+    /// stands in, only the entities of the chunks a ticket holds count, as in a search of every
+    /// world (the game's world has unloaded the others), chosen before the sort and the limit.
+    fn search_loaded_in(&mut self, world: &str, s: &Sel, src: &Src, first_only: bool) -> Vec<E> {
+        let base = super::select::selector_base(s, src);
+        let stop_at_first = first_only && self.cmd.paths.execute_if_entity_first_match;
+        let budget = super::select_candidates::match_budget(s, stop_at_first);
+        self.in_world(world, |sv| {
+            if sv.someone_stands_in(&sv.dim.name) {
+                return sv.search_here(s, src, first_only);
+            }
+            let matches = sv.matches_before_sort(s, src, base, budget);
+            sv.order_and_limit(s, matches)
+        })
     }
 
     /// The entity carrying UUID `u`, among the entities the game would have loaded: the world the
@@ -398,7 +434,7 @@ impl Server {
             }
             let left = budget - matches.len();
             let part = self.in_world(world, |sv| sv.matches_before_sort(s, src, base, left));
-            matches.extend(part.into_iter().map(|(e, d2)| ((e, index as u8), d2)));
+            matches.extend(part.into_iter().map(|(e, d2)| ((e, index as u32), d2)));
         }
         let entities = self.order_and_limit(s, matches);
         FoundEntities::SeveralWorlds { entities, worlds }
@@ -418,5 +454,178 @@ impl Server {
         }
         worlds.sort_by(|a, b| game_rank(a).cmp(&game_rank(b)));
         worlds.into_iter().map(str::to_owned).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blocks::probe::Probe;
+    use crate::dims::NETHER;
+    use crate::other_dimension_send_tests::{new_world, run};
+
+    /// The value a server command returns, 0 when it fails (`execute if` finding nothing).
+    fn count(p: &mut Probe, text: &str) -> i32 {
+        let src = p.s.server_source();
+        let (done, value) = p.s.perform(src, text);
+        if done { value } else { 0 }
+    }
+
+    const NEAR_UUID: &str = "00000001-0000-0002-0000-000300000004";
+    const FAR_UUID: &str = "00000005-0000-0006-0000-000700000008";
+
+    /// An open Nether holding two pigs, none in a chunk any ticket holds: one at chunk (0, 0), one
+    /// ten chunks away (UUIDs [`NEAR_UUID`] and [`FAR_UUID`]).
+    fn nether_with_two_unheld_pigs(tag: &str) -> Probe {
+        let (mut p, _dir) = new_world(tag);
+        run(&mut p, "execute in minecraft:the_nether run forceload query");
+        p.s.in_world(NETHER, |s| s.load_now(&[(0, 0), (10, 0)]));
+        let pig = |at: u32, uuid: &str| {
+            format!(
+                "execute in minecraft:the_nether run summon minecraft:pig {at} 70 0 {{NoAI:1b,NoGravity:1b,UUID:{uuid}}}"
+            )
+        };
+        run(&mut p, &pig(2, "[I;1,2,3,4]"));
+        run(&mut p, &pig(162, "[I;5,6,7,8]"));
+        p
+    }
+
+    /// A world only a portal arrival's ticket holds is searched (by selector and by UUID), and only
+    /// the chunks around the ticket count. Before: the world was left out of the search as having
+    /// no ticket, and the pig that came through the portal could not be found.
+    #[test]
+    fn a_portal_ticket_alone_keeps_a_world_in_the_search() {
+        let mut p = nether_with_two_unheld_pigs("portal-ticket-search");
+        assert_eq!(count(&mut p, "execute if entity @e[type=minecraft:pig]"), 0, "setup: no ticket yet");
+        p.s.in_world(NETHER, |s| {
+            s.portal_tickets.place((0, 0));
+            s.portal_tickets.apply();
+        });
+        assert_eq!(count(&mut p, "execute if entity @e[type=minecraft:pig]"), 1, "the chunk the ticket holds");
+        assert_eq!(count(&mut p, &format!("execute if entity {NEAR_UUID}")), 1, "by UUID, near the ticket");
+        assert_eq!(count(&mut p, &format!("execute if entity {FAR_UUID}")), 0, "by UUID, far from it");
+    }
+
+    /// A selector limited to the source's world finds, in a world nobody stands in, only the
+    /// entities of the chunks a ticket holds, like a search of every world. Before: the pig of a
+    /// chunk nothing holds (kept in memory by our parked world, unloaded in the game) was found.
+    #[test]
+    fn a_world_limited_selector_skips_the_chunks_nothing_holds() {
+        let mut p = nether_with_two_unheld_pigs("limited-held-chunks");
+        let near_far =
+            "execute in minecraft:the_nether positioned 162 70 0 if entity @e[type=minecraft:pig,distance=..5]";
+        assert_eq!(count(&mut p, near_far), 0, "a chunk nothing holds");
+        run(&mut p, "execute in minecraft:the_nether run forceload add 160 0");
+        assert_eq!(count(&mut p, near_far), 1, "once forced");
+        // The sort and the limit apply to what a ticket holds: the near pig is not held.
+        let nearest = "execute in minecraft:the_nether positioned 0 70 0 if entity @e[type=minecraft:pig,sort=nearest,limit=1,distance=..200]";
+        assert_eq!(count(&mut p, nearest), 1, "the held pig is taken");
+        run(&mut p, "execute in minecraft:the_nether run forceload remove all");
+        assert_eq!(count(&mut p, nearest), 0, "nothing held");
+    }
+
+    /// `@s` of a LAN guest standing in another world than the host's, on a mount of that world:
+    /// the mount is read there. Before: the guest counted as standing in the host's world, and the
+    /// horse of the Nether was read in the overworld (its name unknown).
+    #[test]
+    fn a_guest_in_another_world_reads_its_vehicle_there() {
+        let (mut p, _dir) = new_world("guest-vehicle-world");
+        let (_guest, _keep) =
+            crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [0.5, -60.0, 0.5]);
+        p.s.in_world(NETHER, |s| s.load_now(&[(0, 0)]));
+        run(
+            &mut p,
+            "execute in minecraft:the_nether run summon minecraft:horse 2 100 2 {NoAI:1b,NoGravity:1b,CustomName:\"Bob\"}",
+        );
+        let horse = p.s.in_world(NETHER, |s| {
+            let sel = parse("@e[type=minecraft:horse]").expect("selector");
+            let src = s.server_source();
+            s.select(&sel, &src)
+        });
+        let [E::Mob(horse)] = horse[..] else { panic!("one horse expected: {horse:?}") };
+        let ctx = p.s.lan.as_mut().and_then(|l| l.guests[0].ctx.as_deref_mut()).expect("guest state");
+        ctx.client_world = NETHER.to_owned();
+        ctx.pos = [0.5, 100.0, 0.5];
+        ctx.ride.vehicle = Some(horse);
+        assert_eq!(p.s.other_world_holding(E::OtherPlayer(ctx_id(&p))), Some(NETHER), "the guest's world");
+        let _ = p.take_events();
+        let said = run(&mut p, "execute as Guest on vehicle run say test");
+        let said = format!("{said:?}");
+        assert!(said.contains("Bob"), "the vehicle named where it stands: {said}");
+        p.s.lan_close();
+    }
+
+    fn ctx_id(p: &Probe) -> i32 {
+        p.s.lan.as_ref().and_then(|l| l.guests[0].ctx.as_deref()).expect("guest state").player_id
+    }
+
+    /// A lightning bolt summoned by the chain is the source's entity: `@s` finds it while it
+    /// lives, in the world it was summoned in. Before: the lists searched held no bolt and the
+    /// chain stopped.
+    #[test]
+    fn a_summoned_bolt_is_found_by_at_s() {
+        let (mut p, _dir) = new_world("bolt-at-s");
+        assert_eq!(count(&mut p, "execute summon minecraft:lightning_bolt if entity @s"), 1, "the world's own bolt");
+        run(&mut p, "execute in minecraft:the_nether run forceload query");
+        let in_nether = "execute in minecraft:the_nether summon minecraft:lightning_bolt if entity @s";
+        assert_eq!(count(&mut p, in_nether), 1, "a bolt of an open world");
+    }
+
+    /// The source's entity of a parked world read in place gives what a visit of that world gives,
+    /// with fewer world exchanges (`RUSTCRAFT_OPT_OWN_RECORD_IN_PLACE`).
+    #[test]
+    fn reading_the_own_entity_in_place_matches_a_visit_of_its_world() {
+        let (mut p, _dir) = new_world("own-record-in-place");
+        run(&mut p, "execute in minecraft:the_nether run forceload add 0 0");
+        p.s.in_world(NETHER, |s| s.load_now(&[(0, 0)]));
+        run(&mut p, "scoreboard objectives add o dummy");
+        run(
+            &mut p,
+            "execute in minecraft:the_nether run summon minecraft:pig 2 70 0 {NoAI:1b,NoGravity:1b,Tags:[\"nether\"]}",
+        );
+        run(&mut p, "execute in minecraft:the_nether run scoreboard players set @e[tag=nether] o 5");
+        let commands = [
+            "execute as @e[tag=nether] if score @s o matches 5",
+            "execute as @e[tag=nether] at @s if entity @e[tag=nether,distance=..1]",
+            "execute as @e[tag=nether] at @s positioned ~ ~1 ~ if entity @e[tag=nether,distance=..1.5]",
+        ];
+        // The in-place read checks itself against a visit of the world while tests run, which
+        // costs the exchanges it saves: the same answers first, the exchanges counted unchecked.
+        for checked in [true, false] {
+            crate::mobs::index::set_verify(checked);
+            for text in commands {
+                let mut results = Vec::new();
+                for in_place in [true, false] {
+                    p.s.cmd.paths.own_record_in_place = in_place;
+                    let before = p.s.chunk_map_swaps;
+                    let found = count(&mut p, text);
+                    results.push((found, p.s.chunk_map_swaps - before));
+                }
+                assert_eq!((results[0].0, results[1].0), (1, 1), "{text}: found in place, by a visit");
+                if !checked {
+                    assert!(results[0].1 < results[1].1, "{text}: exchanges in place, by a visit: {results:?}");
+                }
+            }
+        }
+        crate::mobs::index::set_verify(true);
+    }
+
+    /// The index of a world in a search that found entities in several is not cut at 256 worlds:
+    /// the entities of worlds 0 and 300 of a list are each read in their own.
+    #[test]
+    fn a_search_names_more_than_256_worlds() {
+        let (mut p, _dir) = new_world("many-worlds");
+        let home = p.s.dim.name.clone();
+        let found = FoundEntities::SeveralWorlds {
+            entities: vec![(E::Player, 300), (E::Player, 0), (E::Player, 256)],
+            worlds: vec![home; 301],
+        };
+        let mut reads = 0;
+        let out = p.s.read_found(&found, |_, _| {
+            reads += 1;
+            reads
+        });
+        // Each world is visited once, in index order; the results come back in the found order.
+        assert_eq!(out, vec![3, 1, 2], "an entity of a world past 255 not read, or read in another world");
     }
 }

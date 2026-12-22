@@ -36,6 +36,13 @@ pub struct Bolt {
     removed: bool,
 }
 
+impl Bolt {
+    /// The bolt has not ended: commands still name it.
+    pub(crate) fn lives(&self) -> bool {
+        !self.removed
+    }
+}
+
 /// Registry name of the lightning bolt entity.
 pub(crate) const LIGHTNING_BOLT: &str = "minecraft:lightning_bolt";
 
@@ -150,7 +157,7 @@ impl Server {
 
     /// The lightning bolt `id` while it lives (commands name it, place it and read its UUID).
     pub(crate) fn live_bolt(&self, id: i32) -> Option<&Bolt> {
-        self.mobs.mounts.bolts.iter().find(|b| b.id == id && !b.removed)
+        self.mobs.mounts.bolts.iter().find(|b| b.id == id && b.lives())
     }
 
     /// Visual lightning (skeleton horse trap).
