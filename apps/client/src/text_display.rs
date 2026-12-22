@@ -104,6 +104,8 @@ struct DisplayLayout {
     width: f32,
     height: f32,
     frame: u64,
+    /// Font generation of the interface the glyphs (rectangles, sheet coordinates) were made with.
+    fonts: usize,
     /// New path: background fill (one glyph, colour given per frame), shadow and text in the pool.
     background: u32,
     shadow_run: PooledRun,
@@ -113,7 +115,18 @@ struct DisplayLayout {
 impl DisplayLayout {
     fn new(key: LayoutKey, shadow: Vec<Glyph>, text: Vec<Glyph>, width: f32, height: f32) -> Self {
         let none = PooledRun::default();
-        DisplayLayout { key, shadow, text, width, height, frame: 0, background: 0, shadow_run: none, text_run: none }
+        DisplayLayout {
+            key,
+            shadow,
+            text,
+            width,
+            height,
+            frame: 0,
+            fonts: 0,
+            background: 0,
+            shadow_run: none,
+            text_run: none,
+        }
     }
 
     fn add_to(&mut self, pool: &mut GlyphPool) {
@@ -342,6 +355,8 @@ struct DisplayLists {
     /// Layout of map decoration names, per text.
     labels: Vec<(rc_proto::nbt::Nbt, DisplayLayout)>,
     frame: u64,
+    /// Font generation of the interface of this frame: kept layouts of other fonts are done again.
+    fonts: usize,
     out: FrameOut,
     /// Old path: instances sent, opaque polygon-offset ones at the head in improved transparency.
     counts: SentInstances,
@@ -364,6 +379,7 @@ impl DisplayLists {
             cache: HashMap::new(),
             labels: Vec::new(),
             frame: 0,
+            fonts: 0,
             skip_back_faces,
             out: FrameOut {
                 use_pool,
@@ -403,6 +419,7 @@ impl DisplayLists {
     /// A fresh layout (`layout` → layout, obfuscated) drawn this frame; returned if it is kept.
     fn fresh(&mut self, d: &TextDraw, default_background: u32, layout: (DisplayLayout, bool)) -> Option<DisplayLayout> {
         let (mut c, obfuscated) = layout;
+        c.fonts = self.fonts;
         if self.use_pool {
             c.add_to(&mut self.pool);
         }
@@ -417,7 +434,8 @@ impl DisplayLists {
     }
 
     /// Text display of entity `d.id` with text `key`; `layout` is called only if the layout
-    /// must be (re)done.
+    /// must be (re)done. A layout made with other fonts is done again: its glyphs point into a
+    /// sheet that was replaced.
     fn push_entity(
         &mut self,
         d: &TextDraw,
@@ -425,8 +443,8 @@ impl DisplayLists {
         default_background: u32,
         layout: impl FnOnce() -> (DisplayLayout, bool),
     ) {
-        let frame = self.frame;
-        let same = |c: &DisplayLayout| c.key.0 == *key.0 && c.key.1 == key.1 && c.key.2 == key.2;
+        let (frame, fonts) = (self.frame, self.fonts);
+        let same = |c: &DisplayLayout| c.key.0 == *key.0 && c.key.1 == key.1 && c.key.2 == key.2 && c.fonts == fonts;
         if let Some(c) = self.cache.get_mut(&d.id).filter(|c| same(c)) {
             c.frame = frame;
             self.out.emit(d, c, default_background);
@@ -450,8 +468,8 @@ impl DisplayLists {
         default_background: u32,
         layout: impl FnOnce() -> (DisplayLayout, bool),
     ) {
-        let frame = self.frame;
-        if let Some((_, c)) = self.labels.iter_mut().find(|(t, _)| t == text) {
+        let (frame, fonts) = (self.frame, self.fonts);
+        if let Some((_, c)) = self.labels.iter_mut().find(|(t, c)| t == text && c.fonts == fonts) {
             c.frame = frame;
             self.out.emit(d, c, default_background);
             return;
@@ -767,6 +785,7 @@ impl TextDisplays {
         view: &BackFaceTest,
     ) {
         self.lists.begin();
+        self.lists.fonts = gui.font_generation();
         self.lists.out.back_faces = self.lists.skip_back_faces.then_some(*view);
         for d in draws {
             if d.label != u32::MAX {
@@ -949,11 +968,14 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, 
             g.rect[3] += dy;
             g
         };
-        let main = glyphs(&gui.text_quads_left(queue, line, 0xffff_ffff, false));
-        if flags & 1 != 0 {
-            let all = glyphs(&gui.text_quads_left(queue, line, 0xffff_ffff, true));
+        let main = if flags & 1 != 0 {
+            let (main, all) = gui.text_quads_left_pair(queue, line, 0xffff_ffff);
+            let (main, all) = (glyphs(&main), glyphs(&all));
             shadow.extend(split_shadow(all, &main).into_iter().map(place));
-        }
+            main
+        } else {
+            glyphs(&gui.text_quads_left(queue, line, 0xffff_ffff, false))
+        };
         text.extend(main.into_iter().map(place));
     }
     (DisplayLayout::new(key, shadow, text, width as f32, height), obfuscated)
@@ -961,3 +983,64 @@ fn build(gui: &mut Gui, queue: &wgpu::Queue, key: LayoutKey) -> (DisplayLayout, 
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+    use crate::gui::tests_opt;
+    use rc_proto::nbt::Nbt;
+
+    /// A layout holds glyph places of the sheet of the fonts it was made with: when the fonts
+    /// are replaced (forced Unicode font), the sheet is not the same and the layout is made
+    /// again; with the same fonts it is kept.
+    #[test]
+    fn layout_is_done_again_when_the_fonts_change() {
+        let mut lists = DisplayLists::new(true, false, false);
+        let draw = TextDraw {
+            id: 1,
+            m: glam::Mat4::IDENTITY,
+            light: 0,
+            opacity: 255,
+            background: 0,
+            flags: 0,
+            label: u32::MAX,
+            hand: false,
+        };
+        let key = (Some(Nbt::String("text".into())), 200, 0i8);
+        let label = Nbt::String("name".into());
+        let mut made = [0; 2];
+        for fonts in [3, 3, 4, 4, 3] {
+            lists.begin();
+            lists.fonts = fonts;
+            let layout = || (DisplayLayout::new(key.clone(), Vec::new(), Vec::new(), 0.0, 0.0), false);
+            lists.push_entity(&draw, (&key.0, key.1, key.2), 0, || {
+                made[0] += 1;
+                layout()
+            });
+            lists.push_label(&draw, &label, 0, || {
+                made[1] += 1;
+                layout()
+            });
+            let _ = lists.finish(false);
+        }
+        assert_eq!(made, [3, 3], "made at the first frame and at each change of fonts only");
+    }
+
+    /// The shadow of an obfuscated text is behind the glyphs drawn at random, which are the same
+    /// glyphs: it must not be lost when the draws of the second placement differ.
+    #[test]
+    fn obfuscated_text_keeps_its_shadow() {
+        let Some(e) = tests_opt::env() else { return };
+        let mut gui = tests_opt::gui(&e, tests_opt::ALL);
+        let text = Nbt::Compound(vec![
+            ("text".into(), Nbt::String("Obfuscated text".into())),
+            ("obfuscated".into(), Nbt::Byte(1)),
+        ]);
+        for _ in 0..20 {
+            let (layout, obfuscated) = build(&mut gui, &e.queue, (Some(text.clone()), 200, 1));
+            assert!(obfuscated);
+            assert!(!layout.text.is_empty());
+            assert_eq!(layout.shadow.len(), layout.text.len(), "one shadow glyph behind each glyph");
+        }
+    }
+}
