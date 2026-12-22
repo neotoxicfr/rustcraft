@@ -200,10 +200,13 @@ fn aggravated(m: &Mob) -> bool {
     m.sea.brain.as_ref().is_some_and(|b| b.angry.is_some() || b.attack.is_some())
 }
 
-/// Panic in progress (brain memory or panic goal).
+/// Panic in progress (brain memory or panic goal): the brains keep it in their own state (common
+/// brain, nautilus, camel, copper golem).
 fn panicking(m: &Mob) -> bool {
     super::brainy::is_panicking(m)
         || m.sea.brain.as_ref().is_some_and(|b| b.panicking)
+        || m.mount.brain.as_ref().is_some_and(|b| b.panicking)
+        || m.golem.brain.panicking
         || m.goals.running(|g| matches!(g, Goal::Panic { .. }))
 }
 
@@ -861,4 +864,34 @@ fn y_rot(v: [f64; 3], a: f32) -> [f64; 3] {
 fn normalize(v: [f64; 3]) -> [f64; 3] {
     let d = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if d < f64::from(1.0e-5f32) { [0.0; 3] } else { v.map(|c| c / d) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::goals::MOVE;
+    use super::super::species::Kind;
+    use super::{Anchor, Holder};
+
+    /// A camel or a copper golem on a lead, close to its holder: calm, its lead brings it back
+    /// (movement goals let go); panicking (a memory of its own brain), it is left to flee. Fails on
+    /// the code before (both were brought back whatever their panic).
+    #[test]
+    fn a_mob_panicking_in_its_own_brain_is_not_brought_back() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("lead-brain-panic");
+        let u = p.s.uuid;
+        for kind in [Kind::Camel, Kind::CopperGolem] {
+            for panic in [false, true] {
+                let mut m = p.s.new_mob(kind, [3.5, -60.0, 0.5], 0.0);
+                p.s.leash_set(&mut m, Holder::Player, Anchor::Uuid(u), false);
+                match kind {
+                    Kind::Camel => m.mount.brain.get_or_insert_with(Default::default).panicking = panic,
+                    _ => m.golem.brain.panicking = panic,
+                }
+                m.goals.disabled |= MOVE;
+                p.s.leash_tick(&mut m);
+                assert!(super::is_leashed(&m), "{kind:?}: lead lost");
+                assert_eq!(m.goals.disabled & MOVE != 0, panic, "{kind:?}, panicking {panic}: movement goals");
+            }
+        }
+    }
 }
