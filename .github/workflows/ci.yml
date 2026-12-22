@@ -134,6 +134,7 @@ jobs:
       - run: python -I tools/bench/test_fixtures.py
       - run: python -I tools/bench/test_build_matrix.py
       - run: python -I tools/release/test_release.py
+      - run: python -I tools/release/test_launcher.py
       - run: python -I tools/test_callers.py
 
   # The one check dev requires. A skipped matrix job reports under its unexpanded name
