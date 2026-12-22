@@ -1183,7 +1183,7 @@ impl Server {
                     self.schedule_tick(p, b, 20);
                 }
                 // Wet sponge where water evaporates: dried at once (smoke 2009, sound).
-                "minecraft:wet_sponge" if self.dim.name == "minecraft:the_nether" => {
+                "minecraft:wet_sponge" if self.water_evaporates_at(p) => {
                     let dry = self.default_state("minecraft:sponge");
                     self.set_update(p, dry);
                     self.level_event(2009, p, 0);

@@ -202,9 +202,7 @@ impl Server {
         if !inside {
             return retry.is_some_and(|q| self.bucket_empty_at(q, water, None, by));
         }
-        // Environment attribute (biome, otherwise dimension type): the Nether's in the game's data,
-        // also a data pack dimension of that type.
-        if water && crate::mobs::piglins::env_bool(self, p, "minecraft:gameplay/water_evaporates", false) {
+        if water && self.water_evaporates_at(p) {
             self.water_evaporates(p, by.is_some());
             return true;
         }
@@ -231,6 +229,12 @@ impl Server {
         }
         self.game_event_block("minecraft:fluid_place", p, by, None);
         true
+    }
+
+    /// Whether water evaporates at `p`: environment attribute of the biome, otherwise of the
+    /// dimension type (the Nether's in the game's data, whatever the dimension is named).
+    pub(crate) fn water_evaporates_at(&self, p: P) -> bool {
+        crate::mobs::piglins::env_bool(self, p, "minecraft:gameplay/water_evaporates", false)
     }
 
     /// Water that evaporates (dimension that forbids it): extinguish sound (to the others only when
@@ -344,18 +348,30 @@ mod border_and_type_tests {
         assert_eq!(p.s.get([3, -61, 0]), water, "the source stays");
     }
 
-    /// Water poured in a data pack dimension of the Nether's type evaporates; in the overworld it
+    /// In a data pack dimension of the Nether's type, water poured from a bucket or a fish bucket
+    /// evaporates, melting ice leaves nothing and a wet sponge dries; in the overworld the water
     /// stays. Fails on the code before (only the dimension named `minecraft:the_nether` did).
     #[test]
     fn water_evaporates_by_the_dimension_type() {
         let (mut p, _dir) = new_world("water-evaporates-type");
         let (air, at) = (p.s.default_state("minecraft:air"), [2, -60, 2]);
+        let (ice, wet) = (p.s.default_state("minecraft:frosted_ice"), p.s.default_state("minecraft:wet_sponge"));
         p.s.wgs.add_dimension_for_test("test:alias", crate::dims::NETHER);
         p.s.dim.rename("test:alias");
         let poured = p.s.bucket_empty_at(at, true, None, None);
         let evaporated = p.s.get(at) == air;
+        assert!(p.s.empty_water(at, None, "minecraft:item.bucket.empty_fish"), "fish bucket poured");
+        let fish = p.s.get(at);
+        p.s.set_update(at, ice);
+        p.s.frosted_ice_melt(at);
+        let melted = p.s.get(at);
+        p.s.set_update(at, wet);
+        let sponge = p.s.get(at);
+        p.s.set_update(at, air);
         p.s.dim.rename(crate::dims::OVERWORLD);
         assert!(poured && evaporated, "Nether type: the water evaporates");
+        let dry = p.s.default_state("minecraft:sponge");
+        assert_eq!((fish, melted, sponge), (air, air, dry), "Nether type: (fish bucket, melted ice, sponge)");
         assert!(p.s.bucket_empty_at(at, true, None, None), "poured in the overworld");
         assert_ne!(p.s.get(at), air, "overworld: the water stays");
     }
