@@ -550,12 +550,12 @@ impl World for LadderByWall {
 
 /// A mount that reaches a climbable block in the same movement that stops it against a wall
 /// climbs (vertical speed 0.2 before gravity and drag): the game reads the climbable block where
-/// the movement ended, not where it started.
+/// the movement ended, not where it started. (A nautilus: a horse never climbs.)
 #[test]
 fn mount_climbs_a_ladder_it_reaches_against_a_wall() {
     let t = tables_with_ladder();
     let w = LadderByWall;
-    let mut m = horse();
+    let mut m = Mount { kind: Kind::Nautilus, ..horse() };
     m.pos[2] = 1.9;
     for _ in 0..2 {
         m.tick(&pilot(Controls::default()), &w, &t);

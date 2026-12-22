@@ -13,6 +13,7 @@
 pub mod body;
 pub mod border;
 pub mod collide;
+mod fall;
 mod flow;
 pub mod mounts;
 pub mod piston;
@@ -26,6 +27,7 @@ use hashbrown::HashMap;
 use rc_data::{VersionData, inside};
 
 pub use collide::is_free;
+pub use fall::move_resets_fall;
 
 /// Axis-aligned box (`f64`, like the game).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -448,6 +450,8 @@ const SP_SCAFFOLDING: u8 = 2;
 const SP_POWDER_SNOW: u8 = 3;
 const SP_TRAPDOOR: u8 = 4;
 const SP_LADDER: u8 = 5;
+/// End portal or gateway.
+const SP_END_PORTAL: u8 = 6;
 /// Scaffolding: `bottom=true`.
 const SP_BOTTOM: u8 = 0x10;
 /// Scaffolding: non-zero `distance`; trapdoor: open.
@@ -474,6 +478,7 @@ impl Special {
                             | if prop("distance").is_some_and(|v| v != "0") { SP_FLAG } else { 0 }
                     }
                     "powder_snow" => SP_POWDER_SNOW,
+                    "end_portal" | "end_gateway" => SP_END_PORTAL,
                     "ladder" => SP_LADDER | facing,
                     _ if name.ends_with("_trapdoor") => {
                         SP_TRAPDOOR | facing | if prop("open") == Some("true") { SP_FLAG } else { 0 }
@@ -762,6 +767,11 @@ impl Tables {
     /// The state is powder snow (a flag per state: no block name compared).
     pub fn is_powder_snow(&self, s: u32) -> bool {
         self.special.of(s) & 0x0F == SP_POWDER_SNOW
+    }
+
+    /// End portal or gateway: a player's fast fall through one is forgotten.
+    pub fn is_end_portal(&self, s: u32) -> bool {
+        self.special.of(s) & 0x0F == SP_END_PORTAL
     }
 
     /// The state is a lava source (the lava block at level 0).
@@ -1652,6 +1662,10 @@ impl Player {
         // Fluids (base tick): read on the state of the previous tick for "underwater".
         let was_eyes_in_water = self.eyes_in_water;
         self.update_fluids(w, t);
+        // Lava cushions the fall.
+        if self.lava_height > 0.0 {
+            self.fall_distance *= 0.5;
+        }
         let in_water = self.water_height > 0.0;
         let under_water = was_eyes_in_water && in_water;
         // Swimming (§ 8.2).
@@ -2502,6 +2516,11 @@ impl Player {
         let m = collide::resolve(&cw, &start, d, self.on_ground, step);
         if l2(m) > 1.0e-7 || l2(d) - l2(m) < 1.0e-7 {
             let from = self.pos;
+            // A fast fall through water or a fall-cancelling block (ladder, vines, cobweb…) within
+            // this move restarts the fall from zero, before the landing.
+            if self.fall_distance != 0.0 && move_resets_fall(w, t, from, m, |s| t.is_end_portal(s)) {
+                self.fall_distance = 0.0;
+            }
             for (p, v) in self.pos.iter_mut().zip(m) {
                 *p += v;
             }
@@ -2529,17 +2548,20 @@ impl Player {
                 false
             }
         };
-        // Fall. Landing counts the descent of this movement (out of water), like the game's fall
-        // check, before its block's fall effect.
+        // Fall. Out of water until then, the fluids are read again where the movement ended (water
+        // forgets the fall, the current pushes: twice a tick in lava). The descent of this movement
+        // counts out of water, before the landing and its block's fall effect.
+        if self.water_height <= 0.0 {
+            self.update_fluids(w, t);
+            if m[1] < 0.0 && self.water_height <= 0.0 {
+                self.fall_distance -= m[1];
+            }
+        }
         if self.on_ground {
-            let descent = if m[1] < 0.0 && self.water_height <= 0.0 { -m[1] } else { 0.0 };
-            let fall = self.fall_distance + descent;
-            if fall > 0.0 {
-                self.landed_on = Some((self.below(t, w, 0.2), fall));
+            if self.fall_distance > 0.0 {
+                self.landed_on = Some((self.below(t, w, 0.2), self.fall_distance));
             }
             self.fall_distance = 0.0;
-        } else if m[1] < 0.0 {
-            self.fall_distance -= m[1];
         }
         // Stop on the blocked axis and bounces (§ 6.7).
         if (d[1] != 0.0 && self.vertical_collision) || self.horizontal_collision {
