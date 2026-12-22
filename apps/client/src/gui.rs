@@ -1393,6 +1393,11 @@ impl Gui {
         self.sprite_of(s, x, y, w, h, color);
     }
 
+    /// Whether the interface atlas holds the sprite `name` ([`Gui::sprite`] draws nothing without it).
+    pub fn has_sprite(&self, name: &str) -> bool {
+        self.atlas.sprites.contains_key(name)
+    }
+
     /// Frequent sprite [`Pre`]: resolved at creation (`RUSTCRAFT_OPT_SPRITEIDS`, otherwise looked up by
     /// name like [`Gui::sprite`]); absent from the atlas: `None`.
     pub fn pre(&self, id: Pre) -> Option<Sprite> {

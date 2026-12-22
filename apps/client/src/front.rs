@@ -122,6 +122,8 @@ struct Title {
     /// Text context the buttons were built in: a new language or new fonts rebuild them, like the
     /// game that lays a screen out again when it comes back on top (closing the language menu).
     built_for: Option<TextContext>,
+    /// The buttons were built with the account's answer about multiplayer (see [`Title::layout`]).
+    account_read: bool,
     splash: Option<Vec<StyledChar>>,
     /// Version, copyright and splash width, kept while the language and the fonts stay
     /// (`RUSTCRAFT_OPT_TITLE_TEXT_CACHE`; off: built again on every frame).
@@ -138,6 +140,23 @@ struct Title {
 }
 
 impl Title {
+    /// Buttons for this window size and text context. Until the account is read (`account_read`),
+    /// multiplayer is offered without asking `refusal` (why it is refused), which would hold the
+    /// window until the services answer; the buttons are built again once it is read.
+    fn layout(&mut self, gui: &Gui, size: (i32, i32), account_read: bool, refusal: fn() -> Option<&'static str>) {
+        let context = Some(gui.text_context());
+        if self.size == size && self.built_for == context && self.account_read == account_read {
+            return;
+        }
+        (self.size, self.built_for, self.account_read) = (size, context, account_read);
+        let demo = rc_sim::demo::launch_demo()
+            .then(|| crate::world_list::demo_world_present(&crate::world_list::demo_world_dir()));
+        let refusal = if account_read { refusal() } else { None };
+        let keyboard = self.panel.keyboard;
+        self.panel = Panel::new(title_widgets(gui, size, demo, refusal));
+        self.panel.keyboard = keyboard;
+    }
+
     /// Opacities (logo and edition, rest of the screen) of the opening fade (§ 1.6): nothing before
     /// 1 s, then linear appearance until 2 s.
     fn alphas(&mut self) -> (f32, f32) {
@@ -690,6 +709,14 @@ impl Front {
         !self.stack.is_empty() || self.save.is_some()
     }
 
+    /// Whether the panorama shows under the top screen: always, except on a loading screen through
+    /// a portal, whose opaque background covers it (its 24 MB are then not loaded for nothing;
+    /// `RUSTCRAFT_OPT_PORTAL_NO_PANORAMA=0`: loaded, the old path).
+    pub fn shows_panorama(&self) -> bool {
+        let covered = matches!(self.stack.last(), Some(Screen::Loading(l)) if l.reason != LoadReason::Other);
+        self.is_open() && !(covered && self.save.is_none() && rc_data::opt_switch!("RUSTCRAFT_OPT_PORTAL_NO_PANORAMA"))
+    }
+
     /// Title screen alone (at startup or on return from a server); `fading`: opening fade.
     pub fn open_title(&mut self, o: &Options, fading: bool) {
         let splash = if o.b("hideSplashTexts") {
@@ -705,6 +732,7 @@ impl Front {
             panel: Panel::default(),
             size: (-1, -1),
             built_for: None,
+            account_read: false,
             splash: splash.map(|s| widgets::chars(&s)),
             texts: Kept::default(),
             keep_texts: rc_data::opt_switch!("RUSTCRAFT_OPT_TITLE_TEXT_CACHE"),
@@ -780,16 +808,10 @@ impl Front {
         let size = (gui.width as i32, gui.height as i32);
         let Some(top) = self.stack.last_mut() else { return };
         match top {
-            Screen::Title(t) if t.size != size || t.built_for != Some(gui.text_context()) => {
-                t.size = size;
-                t.built_for = Some(gui.text_context());
-                let keyboard = t.panel.keyboard;
-                let demo = rc_sim::demo::launch_demo()
-                    .then(|| crate::world_list::demo_world_present(&crate::world_list::demo_world_dir()));
-                t.panel = Panel::new(title_widgets(gui, size, demo));
-                t.panel.keyboard = keyboard;
+            Screen::Title(t) => {
+                let account_read = t.account_read || rc_client::session::account_read();
+                t.layout(gui, size, account_read, rc_client::session::multiplayer_disabled_reason);
             }
-            Screen::Title(_) => {}
             Screen::Multiplayer(m) => m.layout(gui),
             Screen::Edit(e) => e.layout(gui),
             Screen::Direct(d) => d.layout(gui),
@@ -1037,8 +1059,10 @@ impl Front {
         }
     }
 
-    /// Out-of-world tick: background jobs of the singleplayer screens (creation, copy, closing).
-    pub fn tick(&mut self, gui: &Gui) -> Vec<Action> {
+    /// What the background jobs of the out-of-world screens finished since the last call (world
+    /// opening steps, creation, copy, closing, account readings). Nothing here counts time: it may
+    /// be called on every frame, and never waits.
+    pub fn poll(&mut self, gui: &Gui) -> Vec<Action> {
         if let Some(s) = &mut self.save {
             let outs = s.tick(&gui.lang);
             if outs.iter().any(|o| matches!(o, crate::world_list::Out::Back)) {
@@ -1055,11 +1079,6 @@ impl Front {
                 };
                 outs.extend(s.tick(&gui.lang));
                 outs
-            }
-            // Singleplayer preparing (before `login`): out-of-world ticks.
-            Some(Screen::Loading(_)) => {
-                self.loading_tick();
-                return Vec::new();
             }
             _ => return Vec::new(),
         };
@@ -1269,8 +1288,10 @@ impl Front {
                 let (w, h) = (gui.width, gui.height);
                 match l.reason {
                     LoadReason::NetherPortal => {
-                        // Portal texture stretched over the whole screen, animated (one image per tick).
-                        let frame = ((time * 20.0) as usize) % 32;
+                        // Portal texture stretched over the whole screen, animated (one image per
+                        // tick); a pack's may have fewer images than the game's 32, or a single one.
+                        let images = portal_frames().iter().take_while(|n| gui.has_sprite(n)).count();
+                        let frame = ((time * 20.0) as usize) % images.max(1);
                         // Written without blending: solid colours despite the texture's alpha.
                         gui.stratum(crate::gui::Blend::Opaque);
                         gui.sprite(&portal_frames()[frame], 0.0, 0.0, w, h, 0xffff_ffff);
@@ -1337,12 +1358,13 @@ fn title_friends(m: &dyn rc_text::Metrics, t: &dyn Fn(&str) -> String, (w, h): (
 }
 
 /// Play buttons of the title screen from `y0`, 24 apart; returns them and the y of the last one.
-/// `demo`: demo launch, with whether the demo world exists.
+/// `demo`: demo launch, with whether the demo world exists; `refusal`: why multiplayer is refused.
 fn title_play_buttons(
     m: &dyn rc_text::Metrics,
     t: &dyn Fn(&str) -> String,
     (x, y0): (i32, i32),
     demo: Option<bool>,
+    refusal: Option<&str>,
 ) -> (Vec<Widget>, i32) {
     if let Some(present) = demo {
         // "Play Demo" opens or creates the demo world; "Reset Demo" needs one to delete.
@@ -1355,7 +1377,7 @@ fn title_play_buttons(
     let mut realms = Widget::button(REALMS, x, y0 + 48, 200, &t("menu.online")).inactive();
     // Multiplayer refused by the launcher or the account (ban, username to change): buttons
     // greyed out with the reason in a tooltip, like the game (`rc_client::session`).
-    if let Some(k) = rc_client::session::multiplayer_disabled_reason() {
+    if let Some(k) = refusal {
         multiplayer.set_tooltip(m, &t(k));
         multiplayer.active = false;
         realms.set_tooltip(m, &t(k));
@@ -1363,10 +1385,10 @@ fn title_play_buttons(
     (vec![Widget::button(SINGLEPLAYER, x, y0, 200, &t("menu.singleplayer")), multiplayer, realms], y0 + 48)
 }
 
-fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>) -> Vec<Widget> {
+fn title_widgets(gui: &Gui, (w, h): (i32, i32), demo: Option<bool>, refusal: Option<&str>) -> Vec<Widget> {
     let t = |k: &str| tr(&gui.lang, k, &[]);
     let x = w / 2 - 100;
-    let (mut v, last) = title_play_buttons(gui, &t, (x, h / 4 + 48), demo);
+    let (mut v, last) = title_play_buttons(gui, &t, (x, h / 4 + 48), demo, refusal);
     // Icon row 24 under the last play button, options and quit 24 lower.
     let icons_y = last + 24;
     let icon = |i: i32| w / 2 - (3 * 20 + 2 * 4) / 2 + (i - 1) * 24;
@@ -1444,6 +1466,9 @@ fn draw_title(t: &mut Title, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32,
     }
     t.panel.draw(gui, q, mouse, time);
 }
+
+#[cfg(test)]
+mod waiting_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1680,12 +1705,12 @@ mod tests {
         }
         let t = |k: &str| k.to_owned();
         let ids = |v: &[Widget]| v.iter().map(|w| (w.id, w.y, w.active)).collect::<Vec<_>>();
-        let (absent, last) = title_play_buttons(&Fixed, &t, (60, 108), Some(false));
+        let (absent, last) = title_play_buttons(&Fixed, &t, (60, 108), Some(false), None);
         assert_eq!(ids(&absent), [(PLAY_DEMO, 108, true), (RESET_DEMO, 132, false)]);
         assert_eq!(last, 132);
-        let (present, _) = title_play_buttons(&Fixed, &t, (60, 108), Some(true));
+        let (present, _) = title_play_buttons(&Fixed, &t, (60, 108), Some(true), None);
         assert!(present[1].active);
-        let (normal, last) = title_play_buttons(&Fixed, &t, (60, 108), None);
+        let (normal, last) = title_play_buttons(&Fixed, &t, (60, 108), None, None);
         assert_eq!(normal.iter().map(|w| w.id).collect::<Vec<_>>(), [SINGLEPLAYER, MULTIPLAYER, REALMS]);
         assert_eq!(last, 156);
         assert_eq!(version_line(true), format!("Minecraft {VERSION_NAME} Demo"));

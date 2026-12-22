@@ -81,6 +81,11 @@ pub(crate) fn gui_with_item_models(e: &Env, opts: GuiOpts, item_models: Option<r
     g
 }
 
+/// Removes the sprite `name` from the atlas of `g` (a resource pack that does not bring it).
+pub(crate) fn forget_sprite(g: &mut Gui, name: &str) {
+    g.atlas.sprites.remove(name);
+}
+
 fn styled(s: &str) -> Vec<StyledChar> {
     plain(s)
 }

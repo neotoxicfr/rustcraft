@@ -740,6 +740,13 @@ pub fn user_properties() -> UserProperties {
     PROPERTIES.join()
 }
 
+/// Whether the account properties are read: [`allows_multiplayer`] and the questions like it then
+/// answer at once instead of waiting for the services.
+pub fn account_read() -> bool {
+    start_account_services();
+    PROPERTIES.get_now().is_some()
+}
+
 /// Username to change, from the profile if already read (like the game, without waiting).
 pub fn is_name_banned() -> bool {
     OWN_PROFILE.get_now().flatten().is_some_and(|p| p.forced_name_change)
