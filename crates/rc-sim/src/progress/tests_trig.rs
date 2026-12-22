@@ -183,7 +183,7 @@ fn entity_struck_origin_is_player() {
         "entity_struck": { "distance": { "absolute": { "max": 2.0 } } }
     } });
     let far = [p.s.pos[0] + 100.0, p.s.pos[1], p.s.pos[2]];
-    assert!(p.s.bolt_pred(&pred, far, 0, &[crate::mobs::mob::Ent::Player]), "origin taken on the lightning");
+    assert!(p.s.bolt_pred(&pred, far, 0, &[crate::commands::ents::E::Player]), "origin taken on the lightning");
     done(p, dir);
 }
 

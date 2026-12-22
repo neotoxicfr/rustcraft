@@ -635,12 +635,16 @@ impl Server {
         let me = self.player_passenger();
         let rank = v.mount.passengers.iter().position(|q| *q == me).unwrap_or(0);
         let seat = self.seat_of(v, rank, None);
+        let vehicle_pos = v.pos();
         let key = Self::riding_stat_key(v.kind);
         let before = self.pos;
         if self.teleport.is_none() {
             self.pos = seat;
             self.last_good = seat;
         }
+        // Each tick the server takes the mount's position as the last good one of its pilot: a rider
+        // who takes over from the one who left, or the pilot of a teleported mount, starts there.
+        self.mobs.mounts.riding.last_good = vehicle_pos;
         // G5-F06: travel statistic.
         self.riding_stats(before, key);
     }
@@ -762,12 +766,11 @@ impl Server {
         let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: v.id, passengers: ids }));
     }
 
-    /// End of tick: list changed → `set_passengers`.
+    /// End of tick: list changed → `set_passengers`. Compared in place: a ridden mount whose riders
+    /// stay builds no list.
     pub(crate) fn track_passengers(&self, v: &mut Mob) {
-        let ids = self.passenger_ids(v);
-        if ids != v.mount.sent_passengers {
-            v.mount.sent_passengers = ids.clone();
-            let _ = self.send(Event::Entity(EntityEvent::Passengers { vehicle: v.id, passengers: ids }));
+        if !v.mount.passengers.iter().map(|p| p.id()).eq(v.mount.sent_passengers.iter().copied()) {
+            self.send_passengers(v);
         }
     }
 

@@ -7,7 +7,6 @@ use serde_json::Value;
 use super::criteria_index::INVENTORY_CHANGED;
 use super::pred::{Ctx, Dmg, Who, doubles, ints, p_distance};
 use crate::commands::ents::E;
-use crate::mobs::mob::Ent;
 use crate::player::Stack;
 use crate::resource_id::{full_id, id_eq};
 use crate::server::Server;
@@ -823,7 +822,7 @@ impl Server {
     /// `lightning_strike`: lightning that disappears within 256 blocks of the player. `pos`: its
     /// position, `fires`: cells set on fire, `hit`: entities struck, `viewers`: living
     /// entities of the ±15 box not struck (witnesses).
-    pub(crate) fn trig_lightning_strike(&mut self, pos: [f64; 3], fires: i32, hit: &[Ent], viewers: &[Ent]) {
+    pub(crate) fn trig_lightning_strike(&mut self, pos: [f64; 3], fires: i32, hit: &[E], viewers: &[E]) {
         let d = [self.pos[0] - pos[0], self.pos[1] - pos[1], self.pos[2] - pos[2]];
         if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() as f32 >= 256.0
             || !self.trig_active("minecraft:lightning_strike")
@@ -835,11 +834,7 @@ impl Server {
             bolt_ok
                 && c.get("bystander").is_none_or(|b| {
                     viewers.iter().any(|&e| {
-                        let who = match e {
-                            Ent::Player => Who::E(E::Player),
-                            Ent::Mob(id) => Who::E(E::Mob(id)),
-                        };
-                        let ctx = Ctx { this: Some(who), origin: Some(sv.pos), ..Ctx::default() };
+                        let ctx = Ctx { this: Some(Who::E(e)), origin: Some(sv.pos), ..Ctx::default() };
                         sv.p_context(b, &ctx)
                     })
                 })
@@ -848,7 +843,7 @@ impl Server {
 
     /// Contextual condition on the lightning itself (entity predicate: type, location, distance
     /// to the player, `lightning` sub-predicate).
-    fn bolt_cond(&self, v: &Value, pos: [f64; 3], fires: i32, hit: &[Ent]) -> bool {
+    fn bolt_cond(&self, v: &Value, pos: [f64; 3], fires: i32, hit: &[E]) -> bool {
         match v {
             Value::Null => true,
             Value::Array(l) => l.iter().all(|c| self.bolt_cond(c, pos, fires, hit)),
@@ -871,7 +866,7 @@ impl Server {
         }
     }
 
-    fn bolt_pred(&self, p: &Value, pos: [f64; 3], fires: i32, hit: &[Ent]) -> bool {
+    fn bolt_pred(&self, p: &Value, pos: [f64; 3], fires: i32, hit: &[E]) -> bool {
         let Value::Object(parts) = p else { return true };
         parts.iter().all(|(k, v)| match full_id(k).as_ref() {
             "minecraft:entity_type" | "minecraft:type" => self.p_set("minecraft:entity_type", v, "minecraft:lightning_bolt"),
@@ -880,14 +875,8 @@ impl Server {
             "minecraft:type_specific/lightning" => {
                 ints(v.get("blocks_set_on_fire"), i64::from(fires))
                     && v.get("entity_struck").is_none_or(|e| {
-                        hit.iter().any(|&h| {
-                            let who = match h {
-                                Ent::Player => Who::E(E::Player),
-                                Ent::Mob(id) => Who::E(E::Mob(id)),
-                            };
-                            // Context origin: the player, not the lightning.
-                            self.p_entity(e, Some(who), Some(self.pos))
-                        })
+                        // Context origin: the player, not the lightning.
+                        hit.iter().any(|&h| self.p_entity(e, Some(Who::E(h)), Some(self.pos)))
                     })
             }
             _ => false,
