@@ -209,6 +209,8 @@ Always interpreted at render time and in width computations, inside **each segme
   packs into account. Then `deprecated.json`: `removed` keys deleted; for each `renamed` old →
   new, the old key's value is removed and put under the new one (if the old one
   does not exist, the new one is deleted too).
+- Bytes that are not UTF-8: each invalid sequence becomes U+FFFD, an encoded surrogate (`ED A0 80`)
+  counting as one sequence.
 - On loading, any sequence `%[n$][digits/dots]d` or `…f` is rewritten as `%[n$]s`.
 - Template = translation of the key; if absent: `fallback` if it exists, otherwise **the key itself**.
 - Splitting: `%s` = next argument (sequential counter), `%n$s` = argument n (1-based, does not

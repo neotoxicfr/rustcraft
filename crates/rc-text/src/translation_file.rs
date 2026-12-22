@@ -10,11 +10,37 @@ struct Refused;
 /// Entries of a translation file in file order (a repeated key appears twice: the later one wins
 /// once inserted), each value as its text; `None` when the game refuses the file.
 pub(crate) fn read_entries(bytes: &[u8]) -> Option<Vec<(String, String)>> {
-    let text = String::from_utf8_lossy(bytes);
+    let text = decode(bytes);
     let mut reader = Reader { text: &text, pos: 0 };
     let mut entries = Vec::new();
     reader.document(&mut entries).ok()?;
     Some(entries)
+}
+
+/// UTF-8 text with the invalid bytes replaced. Like the game's decoder and unlike
+/// `from_utf8_lossy`, an encoded surrogate (`ED A0 80`, from tools that write emoji as two halves)
+/// gives one replacement character, not one per byte.
+fn decode(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.into();
+    }
+    let mut out = String::with_capacity(bytes.len());
+    let mut rest = bytes;
+    while let Some(chunk) = rest.utf8_chunks().next() {
+        out.push_str(chunk.valid());
+        rest = &rest[chunk.valid().len()..];
+        if rest.is_empty() {
+            break;
+        }
+        out.push(char::REPLACEMENT_CHARACTER);
+        let replaced = match rest {
+            [0xED, 0xA0..=0xBF, 0x80..=0xBF, ..] => 3,
+            [0xED, 0xA0..=0xBF, ..] => 2,
+            _ => chunk.invalid().len(),
+        };
+        rest = &rest[replaced..];
+    }
+    out.into()
 }
 
 struct Reader<'a> {
@@ -273,6 +299,8 @@ mod tests {
     #[test]
     fn invalid_utf8_bytes_are_replaced() {
         assert_eq!(entries(b"{\"menu.quit\":\"Arr\xeat\"}"), pairs(&[("menu.quit", "Arr\u{FFFD}t")]));
+        // One character per encoded surrogate, whole or cut short, one per byte otherwise.
+        assert_eq!(entries(b"{\"a\":\"\xed\xa0\xbd\xed\xb8\x80 \xed\xa0 \xf8\x80\"}"), pairs(&[("a", "\u{FFFD}\u{FFFD} \u{FFFD} \u{FFFD}\u{FFFD}")]));
     }
 
     /// What the game's tolerant reader accepts: a byte order mark, comments, single quotes, bare
