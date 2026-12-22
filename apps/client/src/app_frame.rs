@@ -1203,7 +1203,7 @@ mod env_tests {
             keys: 3,
             camera_elsewhere: true,
             ticking: false,
-            team: Some(0x00ff_00),
+            team: Some(0x00_ff_00),
         }
     }
 

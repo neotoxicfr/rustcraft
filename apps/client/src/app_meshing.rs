@@ -510,7 +510,7 @@ pub(crate) fn sections_to_launch(
     }
 }
 
-/// The frame runs [`pick_columns`]: something to launch (`free` task slots, `dirty` columns), or the
+/// The frame runs [`pick_columns_into`]: something to launch (`free` task slots, `dirty` columns), or the
 /// perf log on (`counting_held`), whose held-columns gauge must stay current even with a full queue
 /// or nothing dirty (the pick then launches nothing and leaves the marks as they are).
 fn pick_this_frame(free: usize, dirty: usize, counting_held: bool) -> bool {
@@ -529,7 +529,7 @@ pub(crate) struct Among<'a> {
     pub dirty_in_progress: usize,
 }
 
-/// What [`pick_columns`] gives: the launches, and for the perf log the columns held (startable and
+/// What [`pick_columns_into`] gives: the launches, and for the perf log the columns held (startable and
 /// not launched) and those launched in part.
 pub(crate) struct Picked {
     pub launches: Vec<Launch>,
@@ -537,10 +537,8 @@ pub(crate) struct Picked {
     pub partly_launched: usize,
 }
 
-/// Columns to mesh this frame with the sections of each: at most `free`, the closest to the eye
-/// column first. `launchable` tells what a startable column launches (`None`: held); what is
-/// launched leaves `dirty`, the sections held stay marked. `among`: the only dirty columns that
-/// can launch, the others held without a test; `None`: every dirty column.
+/// [`pick_columns_into`] with a new list of launches.
+#[cfg(test)]
 pub(crate) fn pick_columns(
     dirty: &mut HashMap<(i32, i32), Sections>,
     among: Option<Among<'_>>,
@@ -552,8 +550,12 @@ pub(crate) fn pick_columns(
     pick_columns_into(Vec::new(), dirty, among, free, eye, may_start, launchable)
 }
 
-/// [`pick_columns`] making its list of launches in `ready` (emptied first), whose room the caller
-/// keeps from one frame to the next instead of growing a new list each time.
+/// Columns to mesh this frame with the sections of each: at most `free`, the closest to the eye
+/// column first. `launchable` tells what a startable column launches (`None`: held); what is
+/// launched leaves `dirty`, the sections held stay marked. `among`: the only dirty columns that
+/// can launch, the others held without a test; `None`: every dirty column. The list of launches
+/// is made in `ready` (emptied first), whose room the caller keeps from one frame to the next
+/// instead of growing a new list each time.
 pub(crate) fn pick_columns_into(
     mut ready: Vec<Launch>,
     dirty: &mut HashMap<(i32, i32), Sections>,
