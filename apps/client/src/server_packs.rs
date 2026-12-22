@@ -87,6 +87,9 @@ struct Pack {
     path: Option<PathBuf>,
     removal: Option<Removal>,
     download: Download,
+    /// Number of the download batch that serves this pack (0 before any). A pack pushed again under
+    /// the same id is another pack: the batch of the replaced one must not serve it.
+    batch: u64,
     activation: Activation,
     accepted: bool,
 }
@@ -108,6 +111,15 @@ struct Batch {
     done: Vec<(u128, PathBuf)>,
     failed: Vec<u128>,
 }
+
+/// Batch of downloads not finished yet: its number and where its result arrives.
+struct RunningBatch {
+    serial: u64,
+    result: crossbeam_channel::Receiver<Batch>,
+}
+
+/// Download asked for: id, URL, fingerprint.
+type Request = (u128, String, Option<String>);
 
 /// Reload requested for the server's packs: packs to load and to unload, expected reload
 /// number.
@@ -137,7 +149,10 @@ pub(crate) struct ServerPacks {
     entry: Option<(String, String)>,
     pref: PackStatus,
     prompt: Option<PromptScreen>,
-    batch: Option<crossbeam_channel::Receiver<Batch>>,
+    /// Batches in progress, in the order started.
+    batches: Vec<RunningBatch>,
+    /// Thread of the last batch started: the next batch waits for its end.
+    last_download: Option<std::thread::JoinHandle<()>>,
     waiting: Option<Waiting>,
     /// The `downloads/` folder has been cleaned (once per launch).
     vacuumed: bool,
@@ -576,6 +591,7 @@ impl ServerPacks {
             path: None,
             removal: None,
             download: Download::Requested,
+            batch: 0,
             activation: Activation::Inactive,
             accepted: false,
         };
@@ -598,6 +614,88 @@ impl ServerPacks {
             p.remove(Removal::Declined);
         }
     }
+
+    /// Accepted packs not requested yet, put together in a new batch, and whether an accepted
+    /// download is not finished.
+    fn take_requested(&mut self) -> (Vec<Request>, bool) {
+        let serial = self.serial + 1;
+        let mut pending = false;
+        let mut todo = Vec::new();
+        for p in self.packs.iter_mut().filter(|p| !p.removed() && p.accepted) {
+            if p.download != Download::Done {
+                pending = true;
+            }
+            if p.download == Download::Requested {
+                p.download = Download::Pending;
+                p.batch = serial;
+                todo.push((p.id, p.url.clone(), p.hash.clone()));
+            }
+        }
+        if !todo.is_empty() {
+            self.serial = serial;
+        }
+        (todo, pending)
+    }
+
+    /// Starts the batch just taken (`take_requested`), of `total` packs: `run` downloads them on
+    /// the batch's own thread, once the previous batch is over. Packs pushed one by one make one
+    /// batch each, downloaded one after the other in the order pushed, like the game's queue.
+    fn start_batch(
+        &mut self,
+        total: usize,
+        run: impl FnOnce(&crossbeam_channel::Sender<Progress>) -> Batch + Send + 'static,
+    ) {
+        let (tx, result) = crossbeam_channel::bounded(1);
+        self.batches.push(RunningBatch { serial: self.serial, result });
+        // Batch notification: progress events, read on every frame.
+        let (ptx, prx) = crossbeam_channel::unbounded();
+        self.notices.push(Notice::new(prx, self.serial, total));
+        let previous = self.last_download.take();
+        let spawned = std::thread::Builder::new().name("server-packs".into()).spawn(move || {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            let _ = tx.send(run(&ptx));
+        });
+        match spawned {
+            Ok(thread) => self.last_download = Some(thread),
+            Err(e) => eprintln!("server packs: {e}"),
+        }
+    }
+
+    /// Applies the results of the finished batches, in order; returns the packs downloaded, to
+    /// announce to the server.
+    fn collect_batches(&mut self) -> Vec<u128> {
+        let mut downloaded = Vec::new();
+        while let Some(first) = self.batches.first() {
+            let serial = first.serial;
+            let b = match first.result.try_recv() {
+                Ok(b) => b,
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                // Thread not started, or stopped before its end: nothing will come.
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    let failed = self.packs.iter().filter(|p| p.batch == serial).map(|p| p.id).collect();
+                    Batch { done: Vec::new(), failed }
+                }
+            };
+            self.batches.remove(0);
+            if !b.failed.is_empty() {
+                for p in self.packs.iter_mut().filter(|p| p.activation != Activation::Active) {
+                    p.remove(if b.failed.contains(&p.id) { Removal::DownloadFailed } else { Removal::Discarded });
+                }
+            }
+            for (id, path) in b.done {
+                if let Some(p) = self.packs.iter_mut().find(|p| p.id == id && p.batch == serial) {
+                    p.download = Download::Done;
+                    p.path = Some(path);
+                    if !p.removed() {
+                        downloaded.push(id);
+                    }
+                }
+            }
+        }
+        downloaded
+    }
 }
 
 impl App {
@@ -619,7 +717,7 @@ impl App {
         let had = !self.packs.stack.server.is_empty();
         sp.packs.clear();
         sp.prompt = None;
-        sp.batch = None;
+        sp.batches.clear();
         sp.waiting = None;
         sp.status = Prompt::Pending;
         sp.entry = None;
@@ -845,26 +943,8 @@ impl App {
         self.pack_notices();
         self.world_pack_tick();
         let link = self.session.link.clone();
-        // Batch finished.
-        if let Some(rx) = &self.packs.server.batch
-            && let Ok(b) = rx.try_recv()
-        {
-            self.packs.server.batch = None;
-            let sp = &mut self.packs.server;
-            if !b.failed.is_empty() {
-                for p in sp.packs.iter_mut().filter(|p| p.activation != Activation::Active) {
-                    p.remove(if b.failed.contains(&p.id) { Removal::DownloadFailed } else { Removal::Discarded });
-                }
-            }
-            for (id, path) in b.done {
-                if let Some(p) = sp.packs.iter_mut().find(|p| p.id == id && p.download == Download::Pending) {
-                    p.download = Download::Done;
-                    p.path = Some(path);
-                    if !p.removed() {
-                        ServerPacks::send(&link, id, status::DOWNLOADED);
-                    }
-                }
-            }
+        for id in self.packs.server.collect_batches() {
+            ServerPacks::send(&link, id, status::DOWNLOADED);
         }
         // Awaited reload finished: success.
         if let Some(w) = &self.packs.server.waiting
@@ -940,41 +1020,25 @@ impl App {
     /// is not finished.
     fn server_downloads(&mut self) -> bool {
         let sp = &mut self.packs.server;
-        let mut pending = false;
-        let mut todo = Vec::new();
-        for p in sp.packs.iter_mut().filter(|p| !p.removed() && p.accepted) {
-            if p.download != Download::Done {
-                pending = true;
-            }
-            if p.download == Download::Requested {
-                p.download = Download::Pending;
-                todo.push((p.id, p.url.clone(), p.hash.clone()));
-            }
-        }
+        let (todo, pending) = sp.take_requested();
         if todo.is_empty() {
             return pending;
         }
         let dir = downloads_dir();
         let vacuum_first = !std::mem::replace(&mut sp.vacuumed, true);
         let hdrs = headers(&self.local_name, self.local_uuid);
-        let (tx, rx) = crossbeam_channel::bounded(1);
-        sp.batch = Some(rx);
-        // Batch notification: progress events, read on every frame.
-        let (ptx, prx) = crossbeam_channel::unbounded();
-        sp.serial += 1;
-        sp.notices.push(Notice::new(prx, sp.serial, todo.len()));
-        let spawned = std::thread::Builder::new().name("server-packs".into()).spawn(move || {
+        sp.start_batch(todo.len(), move |progress| {
             let _ = std::fs::create_dir_all(&dir);
             if vacuum_first {
                 vacuum(&dir);
             }
             let mut b = Batch { done: Vec::new(), failed: Vec::new() };
             for (id, url, hash) in todo {
-                let _ = ptx.send(Progress::Start);
+                let _ = progress.send(Progress::Start);
                 let r = download(&dir, id, &url, hash.as_deref(), &hdrs, &mut |p| {
-                    let _ = ptx.send(p);
+                    let _ = progress.send(p);
                 });
-                let _ = ptx.send(Progress::Finished(r.is_ok()));
+                let _ = progress.send(Progress::Finished(r.is_ok()));
                 log_line(&dir, id, &url, hash.as_deref(), &r);
                 match r {
                     Ok(p) => b.done.push((id, p)),
@@ -984,11 +1048,8 @@ impl App {
                     }
                 }
             }
-            let _ = tx.send(b);
+            b
         });
-        if let Err(e) = spawned {
-            eprintln!("server packs: {e}");
-        }
         true
     }
 
@@ -1051,6 +1112,96 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn accepted_pack(id: u128, url: &str) -> Pack {
+        Pack {
+            id,
+            url: url.into(),
+            hash: None,
+            path: None,
+            removal: None,
+            download: Download::Requested,
+            batch: 0,
+            activation: Activation::Inactive,
+            accepted: true,
+        }
+    }
+
+    /// Batch that downloads everything it is asked for (file named after the URL) once `go` lets it.
+    fn start(sp: &mut ServerPacks, go: crossbeam_channel::Receiver<()>, log: &crossbeam_channel::Sender<String>) {
+        let (todo, pending) = sp.take_requested();
+        assert!(pending && !todo.is_empty());
+        let log = log.clone();
+        sp.start_batch(todo.len(), move |_| {
+            let _ = go.recv();
+            let done = todo.into_iter().map(|(id, url, _)| {
+                let _ = log.send(url.clone());
+                (id, PathBuf::from(url))
+            });
+            Batch { done: done.collect(), failed: Vec::new() }
+        });
+    }
+
+    /// Two packs pushed in separate packets, the second before the end of the first download: both
+    /// end up downloaded, one after the other. The old code dropped the first result: its pack
+    /// stayed pending for ever and no pack of the server was ever loaded.
+    #[test]
+    fn a_second_batch_does_not_lose_the_first() {
+        let mut sp = ServerPacks::default();
+        let (log, downloads) = crossbeam_channel::unbounded();
+        let (go_a, wait_a) = crossbeam_channel::bounded(1);
+        let (go_b, wait_b) = crossbeam_channel::bounded(1);
+        sp.packs.push(accepted_pack(1, "a"));
+        start(&mut sp, wait_a, &log);
+        sp.packs.push(accepted_pack(2, "b"));
+        start(&mut sp, wait_b, &log);
+        assert!(sp.collect_batches().is_empty(), "nothing finished");
+        // The second batch may go, but its turn comes after the first.
+        go_b.send(()).expect("second batch");
+        go_a.send(()).expect("first batch");
+        sp.last_download.take().expect("thread").join().expect("batches");
+        assert_eq!(sp.collect_batches(), [1, 2]);
+        assert_eq!(downloads.try_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert!(sp.packs.iter().all(|p| p.download == Download::Done));
+        let (todo, pending) = sp.take_requested();
+        assert!(todo.is_empty() && !pending, "the reload can start");
+    }
+
+    /// Pack pushed again under the same id during its download: the file of the replaced pack does
+    /// not serve the new one, which waits for its own.
+    #[test]
+    fn a_replaced_pack_does_not_receive_the_old_file() {
+        let mut sp = ServerPacks::default();
+        let (log, _downloads) = crossbeam_channel::unbounded();
+        let (go_old, wait_old) = crossbeam_channel::bounded(1);
+        let (go_new, wait_new) = crossbeam_channel::bounded(1);
+        sp.packs.push(accepted_pack(1, "old"));
+        start(&mut sp, wait_old, &log);
+        // Replaced: the old pack leaves the list at once, without a reply.
+        sp.packs.clear();
+        sp.packs.push(accepted_pack(1, "new"));
+        go_old.send(()).expect("old batch");
+        sp.last_download.take().expect("thread").join().expect("old batch");
+        start(&mut sp, wait_new, &log);
+        assert!(sp.collect_batches().is_empty(), "the old file is for nobody");
+        assert_eq!(sp.packs[0].path, None);
+        go_new.send(()).expect("new batch");
+        sp.last_download.take().expect("thread").join().expect("new batch");
+        assert_eq!(sp.collect_batches(), [1]);
+        assert_eq!(sp.packs[0].path.as_deref(), Some(Path::new("new")));
+    }
+
+    /// Batch whose thread stops without a result: its packs fail instead of staying pending.
+    #[test]
+    fn a_batch_without_a_result_fails_its_packs() {
+        let mut sp = ServerPacks::default();
+        sp.packs.push(accepted_pack(1, "a"));
+        assert_eq!(sp.take_requested().0.len(), 1);
+        let (_, result) = crossbeam_channel::bounded(1);
+        sp.batches.push(RunningBatch { serial: sp.serial, result });
+        assert!(sp.collect_batches().is_empty() && sp.batches.is_empty());
+        assert_eq!(sp.packs[0].removal, Some(Removal::DownloadFailed));
+    }
 
     /// Header of the pack format written "major.minor" (the old code sent only "97").
     #[test]
