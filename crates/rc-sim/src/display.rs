@@ -341,6 +341,13 @@ pub(crate) enum Kind {
     Interaction,
 }
 
+/// Box of the interaction entity `e` (its compound): its own width and height.
+pub(crate) fn interaction_box(e: &Nbt) -> rc_physics::Aabb {
+    let p = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
+    let (w, h) = (f64::from(get_float(e, "width", 1.0)), f64::from(get_float(e, "height", 1.0)));
+    rc_physics::Aabb { min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0], max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0] }
+}
+
 pub(crate) fn kind_of(e: &Nbt) -> Option<Kind> {
     Some(match e.get("id").and_then(Nbt::as_str)? {
         "minecraft:block_display" => Kind::Block,
@@ -775,11 +782,7 @@ impl Server {
             return None;
         }
         let p = crate::nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let (w, h) = (f64::from(get_float(e, "width", 1.0)), f64::from(get_float(e, "height", 1.0)));
-        let b = rc_physics::Aabb {
-            min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0],
-            max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0],
-        };
+        let b = interaction_box(e);
         let range = self.player_attribute("minecraft:entity_interaction_range") + 3.0;
         let eye = [self.pos[0], self.pos[1] + self.ent_eye_height(E::Player), self.pos[2]];
         let d2: f64 = (0..3).map(|a| (eye[a] - eye[a].clamp(b.min[a], b.max[a])).powi(2)).sum();
