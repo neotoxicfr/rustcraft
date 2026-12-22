@@ -112,6 +112,10 @@ impl DecorData {
                 }
             }
         }
+        // Same refusal as the jar readers: a folder without any feature is not decoration data.
+        if !files.keys().any(|k| k.starts_with("feature/")) {
+            return Err(Error::Missing(format!("no decoration feature in {}", root.display())));
+        }
         Ok(DecorData { files })
     }
 
@@ -134,8 +138,8 @@ impl DecorData {
         self.files
             .iter()
             .filter_map(|(k, v)| {
-                let v = if share { v.clone() } else { Arc::from(v.to_vec()) };
-                Some((k.strip_prefix(&prefix)?.to_owned(), v))
+                let name = k.strip_prefix(&prefix)?.to_owned();
+                Some((name, if share { v.clone() } else { Arc::from(v.to_vec()) }))
             })
             .collect()
     }
@@ -193,5 +197,42 @@ fn full(s: &str) -> String {
     match s.strip_prefix('#') {
         Some(t) => format!("#{}", crate::data::full_id(t)),
         None => crate::data::full_id(s),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(root: &Path, rel: &str, bytes: &[u8]) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+
+    /// A folder is refused without any feature, as the two jar readers do.
+    #[test]
+    fn folder_without_feature_is_refused() {
+        let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-decor-dir-{}", std::process::id())));
+        write(&root, "data/minecraft/worldgen/biome/plains.json", b"{}");
+        assert!(matches!(DecorData::from_dir(&root), Err(Error::Missing(_))));
+        write(&root, "data/minecraft/worldgen/feature/oak.json", b"{}");
+        let d = DecorData::from_dir(&root).expect("folder with a feature");
+        assert_eq!(d.ids("feature"), ["minecraft:oak"]);
+        assert_eq!(d.ids("biome"), ["minecraft:plains"]);
+    }
+
+    /// `files_of` gives the files of its kind only, on the shared and on the copying path alike.
+    #[test]
+    fn files_of_keeps_the_kind() {
+        let mut d = DecorData::default();
+        d.insert("template/minecraft:a", "x".to_owned());
+        d.insert("template/minecraft:b", "y".to_owned());
+        d.insert("feature/minecraft:a", "z".to_owned());
+        let t = d.files_of("template");
+        let mut names: Vec<_> = t.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["minecraft:a", "minecraft:b"]);
+        assert_eq!(&*t["minecraft:a"], b"x");
     }
 }
