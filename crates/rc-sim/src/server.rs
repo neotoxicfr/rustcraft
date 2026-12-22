@@ -126,6 +126,12 @@ impl Handle {
             let _ = t.join();
         }
     }
+
+    /// Same wait, false if the server panicked: its closing save may be missing or incomplete.
+    #[cfg(test)]
+    pub(crate) fn closed_cleanly(mut self) -> bool {
+        self.thread.take().is_none_or(|t| t.join().is_ok())
+    }
 }
 
 /// Opens the world on a dedicated thread and returns the client's session.
@@ -1893,6 +1899,31 @@ impl Server {
     /// Rate changed (`tick rate`, end of sprint): the deadline is only brought closer.
     pub(crate) fn on_tick_rate_changed(&mut self) {
         self.autosave = self.autosave.min(self.autosave_interval());
+    }
+}
+
+#[cfg(test)]
+mod handle_tests {
+    use std::sync::Arc;
+
+    fn handle(server: fn()) -> super::Handle {
+        super::Handle {
+            thread: Some(std::thread::spawn(server)),
+            paused: Arc::default(),
+            saving: Arc::default(),
+            publish: Arc::default(),
+            sim: Arc::default(),
+            prep: Arc::default(),
+            gen_debug: Arc::default(),
+            debug_report: Arc::default(),
+            language: Arc::default(),
+        }
+    }
+
+    #[test]
+    fn a_panicked_server_did_not_close_cleanly() {
+        assert!(handle(|| ()).closed_cleanly());
+        assert!(!handle(|| panic!("expected by the test")).closed_cleanly());
     }
 }
 
