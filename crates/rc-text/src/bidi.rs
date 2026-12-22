@@ -344,9 +344,10 @@ pub fn shape(text: &[u16]) -> Vec<u16> {
     let mut ligatured = false;
     while i >= 0 {
         if curr & 0xFF00 != 0 || is_diacritic(d[at(i)]) {
-            // Next non-transparent character (toward the front of the text).
+            // Next non-transparent character (toward the front of the text). The one an earlier
+            // letter or mark found still holds: only transparent ones lie between, and searching
+            // again from each mark of a long stack would cost its length squared.
             let mut nw = i - 1;
-            nx = -2;
             while nx < 0 {
                 if nw == -1 {
                     next = 0;
