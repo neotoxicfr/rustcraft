@@ -32,6 +32,8 @@ const AREA: f64 = 16.0;
 /// Who holds the lead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holder {
+    /// A player: the one the lead's anchor UUID names (the host or a guest). Asked of the server
+    /// (`leashed_in_area`, shears, interactions), it means the installed player, the one acting.
     Player,
     Mob(i32),
     /// Fence knot (decoration id).
@@ -69,6 +71,8 @@ struct Hold {
     ok: bool,
     /// Carries a four-point lead (ghasts).
     quad: bool,
+    /// Stands in the held mob's world (a player away in another world keeps the lead, unpulled).
+    here: bool,
 }
 
 pub fn is_leashed(m: &Mob) -> bool {
@@ -297,13 +301,8 @@ impl Server {
     // ---------- Holders ----------
 
     fn hold_mob(&self, o: &Mob) -> Hold {
-        let known = if o.no_ai {
-            [0.0; 3]
-        } else if Self::player_controls(o) {
-            self.proj_player.known_move
-        } else {
-            o.vel
-        };
+        // A steered mob moves as its pilot, whoever is installed (a guest's mount).
+        let known = if o.no_ai { [0.0; 3] } else { self.known_movement_of(o) };
         Hold {
             pos: o.pos(),
             center: center(&o.bbox()),
@@ -313,9 +312,11 @@ impl Server {
             known,
             ok: o.alive(),
             quad: matches!(o.kind, Kind::Ghast | Kind::HappyGhast),
+            here: true,
         }
     }
 
+    /// The installed player.
     fn hold_player(&self) -> Hold {
         let b = self.player_aabb();
         Hold {
@@ -327,7 +328,48 @@ impl Server {
             known: self.proj_player.known_move,
             ok: !self.life.vit.dead && self.game_mode != 3,
             quad: false,
+            here: true,
         }
+    }
+
+    /// Another player in game, from its kept state.
+    fn hold_other_player(&self, c: &crate::lan::ctx::PlayerCtx) -> Hold {
+        let b = super::guest_box(c);
+        Hold {
+            pos: c.pos,
+            center: center(&b),
+            yaw: c.yaw,
+            w: (b.max[0] - b.min[0]) as f32,
+            h: (b.max[1] - b.min[1]) as f32,
+            known: c.proj_player.known_move,
+            ok: !c.vit.dead && c.game_mode != 3,
+            quad: false,
+            here: self.stands_here(&c.client_world),
+        }
+    }
+
+    /// UUID of the player holding `m`'s lead (`None`: not held by a player).
+    fn leash_player_uuid(m: &Mob) -> Option<u128> {
+        match m.leash.as_deref()? {
+            Leash { holder: Some(Holder::Player), anchor: Anchor::Uuid(u), .. } => Some(*u),
+            _ => None,
+        }
+    }
+
+    /// The player holding `m`'s lead, the one its UUID names, whoever is installed: the
+    /// installed player or another one in game (standing in the mob's world or not). `None` once
+    /// no player in game has that UUID.
+    fn hold_leash_player(&self, m: &Mob) -> Option<Hold> {
+        let u = Self::leash_player_uuid(m)?;
+        if u == self.uuid {
+            return Some(Hold { here: self.player_stands_here(), ..self.hold_player() });
+        }
+        self.other_players().find(|c| c.uuid == u).map(|c| self.hold_other_player(c))
+    }
+
+    /// Whether `m`'s lead is held by `h`, a player holder meaning the installed player.
+    fn held_by(&self, m: &Mob, h: Holder) -> bool {
+        holder(m) == Some(h) && (h != Holder::Player || Self::leash_player_uuid(m) == Some(self.uuid))
     }
 
     fn hold_knot(&self, id: i32) -> Option<Hold> {
@@ -342,10 +384,11 @@ impl Server {
             known: [0.0; 3],
             ok: true,
             quad: false,
+            here: true,
         })
     }
 
-    /// Holder present in the world (mob of the list, registered knot, player).
+    /// Holder present in the world (mob of the list, registered knot, the installed player).
     fn hold(&self, h: Holder) -> Option<Hold> {
         match h {
             Holder::Player => Some(self.hold_player()),
@@ -354,9 +397,22 @@ impl Server {
         }
     }
 
-    fn holder_net_id(&self, h: Holder) -> i32 {
+    /// Holder `h` of `m`'s lead, a player being the one the lead names.
+    fn hold_of(&self, m: &Mob, h: Holder) -> Option<Hold> {
         match h {
-            Holder::Player => self.player_id,
+            Holder::Player => self.hold_leash_player(m),
+            _ => self.hold(h),
+        }
+    }
+
+    /// Entity id of holder `h` of `m`'s lead, a player being the one the lead names (0, nobody,
+    /// once that player has left: the lead falls at the mob's next tick).
+    fn holder_net_id(&self, m: &Mob, h: Holder) -> i32 {
+        match h {
+            Holder::Player => match Self::leash_player_uuid(m) {
+                Some(u) if u != self.uuid => self.other_players().find(|c| c.uuid == u).map_or(0, |c| c.player_id),
+                _ => self.player_id,
+            },
             Holder::Mob(i) | Holder::Knot(i) => i,
         }
     }
@@ -364,7 +420,7 @@ impl Server {
     /// `set_entity_link` to the players who track the mob.
     fn send_link(&self, m: &Mob, h: Option<Holder>) {
         if m.track.paired() {
-            let holder = h.map_or(0, |h| self.holder_net_id(h));
+            let holder = h.map_or(0, |h| self.holder_net_id(m, h));
             let _ = self.send(Event::Misc(rc_client::misc::Misc::Link { held: m.id, holder }));
         }
     }
@@ -372,15 +428,16 @@ impl Server {
     /// Link sent when a held mob is paired.
     pub(crate) fn pair_leash(&self, m: &Mob) {
         if let Some(h) = holder(m) {
-            let holder = self.holder_net_id(h);
+            let holder = self.holder_net_id(m, h);
             let _ = self.send(Event::Misc(rc_client::misc::Misc::Link { held: m.id, holder }));
         }
     }
 
-    /// Animals held by `h` whose box touches the 32-block cube centred on `c`.
+    /// Animals held by `h` whose box touches the 32-block cube centred on `c` (a player holder:
+    /// the installed player's animals).
     fn leashed_in_area(&self, c: [f64; 3], h: Holder) -> Vec<i32> {
         let a = area(c);
-        self.mobs.list.iter().filter(|o| !o.removed && holder(o) == Some(h) && o.touches(&a)).map(|o| o.id).collect()
+        self.mobs.list.iter().filter(|o| !o.removed && self.held_by(o, h) && o.touches(&a)).map(|o| o.id).collect()
     }
 
     // ---------- Attach and detach ----------
@@ -448,7 +505,10 @@ impl Server {
         let Some(anchor) = m.leash.as_ref().map(|l| l.anchor) else { return };
         match anchor {
             Anchor::Uuid(u) => {
-                let found = if u == self.uuid {
+                // A player of the mob's world, the installed one or another.
+                let player_here = (u == self.uuid && self.player_stands_here())
+                    || self.other_players().any(|c| c.uuid == u && self.stands_here(&c.client_world));
+                let found = if player_here {
                     Some(Holder::Player)
                 } else {
                     self.mobs
@@ -483,12 +543,17 @@ impl Server {
         }
         let Some(h) = holder(m) else { return };
         let mut angular = m.leash.as_ref().map_or(0.0, |l| l.angular);
-        let info = self.hold(h).filter(|i| i.ok);
+        let info = self.hold_of(m, h).filter(|i| i.ok);
         let Some(hi) = info.filter(|_| m.alive()) else {
             let drops = self.rule("minecraft:entity_drops", true);
             self.leash_drop(m, true, drops);
             return;
         };
+        // Like the game, the lead acts only between entities of the same world: a holder away in
+        // another one keeps it, without pull, snap or turn.
+        if !hi.here {
+            return;
+        }
         let d = dist(hi.center, center(&m.bbox()));
         self.when_leashed_to(m, h, &hi);
         if d > snap_distance(m.kind) {
@@ -672,7 +737,7 @@ impl Server {
         if !m.alive() {
             return None;
         }
-        if holder(m) == Some(Holder::Player) {
+        if self.held_by(m, Holder::Player) {
             if self.game_mode == 1 {
                 self.leash_drop(m, true, false);
             } else {
@@ -682,7 +747,8 @@ impl Server {
             self.mob_sound(m, UNTIED, 1.0, 1.0);
             return Some(false);
         }
-        if held == LEAD && self.can_attach(m, Holder::Player, &self.hold_player()) {
+        // An animal another player holds is not taken from that player.
+        if held == LEAD && holder(m) != Some(Holder::Player) && self.can_attach(m, Holder::Player, &self.hold_player()) {
             if is_leashed(m) {
                 self.leash_drop(m, true, true);
             }
@@ -842,8 +908,12 @@ impl Server {
     pub(crate) fn relation_leasher(&self, e: crate::commands::ents::E) -> Option<crate::commands::ents::E> {
         use crate::commands::ents::E;
         let E::Mob(i) = e else { return None };
-        match holder(self.mobs.mob_ref_any(i)?)? {
-            Holder::Player => Some(E::Player),
+        let m = self.mobs.mob_ref_any(i)?;
+        match holder(m)? {
+            Holder::Player => match Self::leash_player_uuid(m) {
+                Some(u) if u != self.uuid => self.other_players().find(|c| c.uuid == u).map(|c| E::OtherPlayer(c.player_id)),
+                _ => Some(E::Player),
+            },
             Holder::Mob(o) => Some(E::Mob(o)),
             Holder::Knot(k) => Some(E::Other(k)),
         }
@@ -893,5 +963,28 @@ mod tests {
                 assert_eq!(m.goals.disabled & MOVE != 0, panic, "{kind:?}, panicking {panic}: movement goals");
             }
         }
+    }
+
+    /// The player away in another world, 20 blocks further by its coordinates there: the lead of
+    /// the cow it left behind neither snaps nor pulls, and a lead read back does not find it.
+    /// Fails on the code before (the coordinates of the other world were measured: snapped).
+    #[test]
+    fn a_player_in_another_world_keeps_the_lead_unpulled() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("lead-player-away");
+        let u = p.s.uuid;
+        let mut m = p.s.new_mob(Kind::Cow, [3.5, -60.0, 0.5], 0.0);
+        p.s.leash_set(&mut m, Holder::Player, Anchor::Uuid(u), false);
+        let world = std::mem::replace(&mut p.s.client_world, "minecraft:the_nether".into());
+        p.s.pos = [23.5, -60.0, 0.5];
+        p.s.leash_tick(&mut m);
+        assert!(super::is_leashed(&m), "snapped by a player of another world");
+        assert_eq!(m.vel, [0.0; 3], "pulled by a player of another world");
+        m.leash.as_mut().expect("lead").holder = None;
+        p.s.leash_tick(&mut m);
+        assert!(m.leash.is_some() && !super::is_leashed(&m), "tied again to a player of another world");
+        p.s.client_world = world;
+        p.s.pos = [0.5, -60.0, 0.5];
+        p.s.leash_tick(&mut m);
+        assert!(super::is_leashed(&m), "the player back is not found");
     }
 }
