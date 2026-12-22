@@ -397,6 +397,21 @@ fn a_slime_spares_a_golem_of_its_team_without_friendly_fire() {
     crate::tests_g3f13::finish(p, dir);
 }
 
+/// A data pack's dimension of the Nether's type melts a snow golem like the Nether, its biome
+/// saying nothing. Fails on the code before (a type named like the dimension was looked for).
+#[test]
+fn a_snow_golem_melts_in_a_dimension_of_the_nether_type() {
+    let (mut p, dir) = crate::tests_g3f13::open("f06-melt-type");
+    let at = [4, -60, 4];
+    assert!(!p.s.snow_golem_melts(at), "overworld plains");
+    p.s.wgs.add_dimension_for_test("test:hot_isles", "minecraft:the_nether");
+    p.s.dim.rename("test:hot_isles");
+    let melts = p.s.snow_golem_melts(at);
+    p.s.dim.rename("minecraft:overworld");
+    assert!(melts, "Nether type: the golem melts");
+    crate::tests_g3f13::finish(p, dir);
+}
+
 /// The spawn obstruction test of the golem `g`, as the villagers' summoning makes it.
 fn golem_spawn_passes(p: &Probe, g: &super::super::mob::Mob) -> bool {
     p.s.spawn_obstruction(g, super::super::spawn::SpawnRegion::LiveWorld)
