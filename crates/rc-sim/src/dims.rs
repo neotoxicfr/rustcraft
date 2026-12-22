@@ -618,6 +618,46 @@ impl Server {
         self.dim_type_json(name).and_then(|v| v.get(key).cloned())
     }
 
+    /// The day cycle of the open dimension, whatever its name: a data pack dimension of the
+    /// overworld's type has days and nights.
+    pub(crate) fn day_cycle(&self) -> crate::world::DayCycle {
+        if crate::world::dimension_flags() {
+            *self.dim.day_cycle.get_or_init(|| self.read_day_cycle())
+        } else {
+            self.read_day_cycle()
+        }
+    }
+
+    fn read_day_cycle(&self) -> crate::world::DayCycle {
+        const DAY: &str = "minecraft:day";
+        let name = &self.dim.name;
+        let Some(t) = self.dim_type_json(name) else {
+            // No type file (worlds opened without the game's pack): the overworld alone has days.
+            let overworld = name == OVERWORLD;
+            return crate::world::DayCycle { fixed_time: !overworld, follows_day: overworld, weather: overworld };
+        };
+        let flag = |key: &str, absent: bool| t.get(key).and_then(|v| v.as_bool()).unwrap_or(absent);
+        // One timeline, a list of them or a tag.
+        let names_day = |v: &serde_json::Value| {
+            v.as_str().is_some_and(|id| match id.strip_prefix('#') {
+                Some(tag) => self.life.pack.tag("timeline", tag).iter().any(|member| member == DAY),
+                None => id == DAY || id == "day",
+            })
+        };
+        let timelines = t.get("timelines");
+        crate::world::DayCycle {
+            fixed_time: flag("has_fixed_time", false),
+            follows_day: timelines
+                .is_some_and(|v| names_day(v) || v.as_array().is_some_and(|l| l.iter().any(names_day))),
+            weather: flag("has_skylight", true) && !flag("has_ceiling", false) && name != END,
+        }
+    }
+
+    /// The day timeline applies here and is within `ticks` of the day.
+    pub(crate) fn day_is_within(&self, ticks: std::ops::Range<i64>) -> bool {
+        self.day_cycle().follows_day && ticks.contains(&self.day_time())
+    }
+
     /// Game attribute of a dimension (`attributes`), e.g. `minecraft:gameplay/respawn_anchor_works`.
     pub(crate) fn dim_attribute(&self, name: &str, key: &str) -> Option<serde_json::Value> {
         self.dim_type_json(name).and_then(|v| v.get("attributes")?.get(key).cloned())

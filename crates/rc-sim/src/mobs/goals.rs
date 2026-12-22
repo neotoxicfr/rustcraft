@@ -2476,7 +2476,7 @@ impl Server {
     }
 
     pub(crate) fn bright_outside(&self) -> bool {
-        self.dim.is_overworld() && self.mob_sky_darken() < 4
+        !self.day_cycle().fixed_time && self.mob_sky_darken() < 4
     }
 
     fn owner_here(&self, m: &Mob) -> bool {

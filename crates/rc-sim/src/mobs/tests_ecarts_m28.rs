@@ -456,3 +456,55 @@ fn the_rider_of_a_strider_does_not_mind_lava() {
     assert_eq!(p.s.steered_mount(&rider).map(|v| v.id), Some(id), "setup: not steering");
     assert!(!minds(&p, &rider), "the rider of a strider");
 }
+
+// ---------- Night in a data pack dimension ----------
+
+/// A data pack dimension of the overworld's type has nights: dark outside, players sleep there, the
+/// undead burn by day. One of the End's type has neither day nor night. Fails on the code before
+/// (only the dimension named like the overworld had a night).
+#[test]
+fn a_pack_dimension_of_the_overworld_type_has_nights() {
+    let (mut p, _dir) = world("pack-night", 18_000);
+    p.run("setblock 2 -60 0 minecraft:red_bed[facing=east,part=foot]\nsetblock 3 -60 0 minecraft:red_bed[facing=east,part=head]\n");
+    p.s.pos = [1.5, Y, 1.5];
+    let outside = |p: &Probe| (p.s.is_dark_outside(), p.s.bright_outside());
+    assert_eq!(outside(&p), (true, false), "overworld at night");
+
+    p.s.wgs.add_dimension_for_test("test:meadow", "minecraft:overworld");
+    p.s.wgs.add_dimension_for_test("test:isles", "minecraft:the_end");
+    for still in ["test:isles", "minecraft:the_end", "minecraft:the_nether"] {
+        p.s.dim.rename(still);
+        for time in [18_000, 6_000] {
+            set_time(&mut p, time);
+            assert_eq!(outside(&p), (false, false), "{still} at {time}");
+        }
+    }
+    p.s.dim.rename("test:meadow");
+    set_time(&mut p, 6_000);
+    assert_eq!(outside(&p), (false, true), "pack dimension at noon");
+    set_time(&mut p, 18_000);
+    assert_eq!(outside(&p), (true, false), "pack dimension at midnight");
+    assert!(p.s.use_bed([2, -60, 0]));
+    let asleep = p.s.life.vit.sleeping;
+    p.s.dim.rename("minecraft:overworld");
+    assert_eq!(asleep, Some([3, -60, 0]), "lying down in the pack dimension");
+}
+
+/// The undead burn by day only: at night, a strong light next to a zombie under the open sky does
+/// nothing to it. Fails on the code before (the light alone decided).
+#[test]
+fn a_lamp_does_not_burn_a_zombie_at_night() {
+    let (mut p, _dir) = world("lamp", 18_000);
+    p.run("setblock 11 -60 0 minecraft:glowstone\ntick 2\n");
+    let mut burns = |time: i64| {
+        set_time(&mut p, time);
+        let mut z = creature(&mut p, Kind::Zombie, [10.5, Y, 0.5], 1);
+        assert!(p.s.magic_light(z.block_pos()) > 0.5, "setup: bright cell at {time}");
+        (0..2_000).any(|_| {
+            p.s.sun_burn(&mut z);
+            z.fire > 0
+        })
+    };
+    assert!(!burns(18_000), "burnt at night by a lamp");
+    assert!(burns(6_000), "never burnt at noon");
+}

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 /// Folders kept (the rest of the pack serves the registries and is not kept).
-const KEPT: [&str; 44] = [
+const KEPT: [&str; 46] = [
     // Dimensions declared by data packs, merged into the world's own at opening.
     "dimension/",
     // G6-F01: jukebox songs (duration, comparator output).
@@ -32,8 +32,10 @@ const KEPT: [&str; 44] = [
     "tags/banner_pattern/",
     "enchantment/",
     "tags/enchantment/",
-    // S6: dimension types (scale, logical height, rules).
+    // S6: dimension types (scale, logical height, rules), the timelines they name.
     "dimension_type/",
+    "timeline/",
+    "tags/timeline/",
     // F05: merchant trades.
     "trade_set/",
     "villager_trade/",

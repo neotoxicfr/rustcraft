@@ -165,9 +165,9 @@ pub fn closer_than_xz_y(a: [f64; 3], b: [f64; 3], xz: f64, y: f64) -> bool {
     dx * dx + dz * dz < xz * xz && dy * dy < y * y
 }
 
-/// Day timeline (`creaking_active`): active from 12,600 to 23,400 in the normal world.
+/// Day timeline (`creaking_active`): active from 12,600 to 23,400 where it applies.
 pub fn creaking_active(s: &Server) -> bool {
-    s.dim.name == "minecraft:overworld" && crate::placement_prediction::creaking_active_at(s.day_time())
+    s.day_cycle().follows_day && crate::placement_prediction::creaking_active_at(s.day_time())
 }
 
 // ---------- Own state ----------

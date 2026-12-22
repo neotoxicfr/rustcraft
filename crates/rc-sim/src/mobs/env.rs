@@ -127,21 +127,26 @@ impl Server {
     }
 
     /// `mob_sky_darken`; `cache`: value kept as long as the time of day, the rain and the thunder
-    /// have not moved (exact key: no moment of the tick is assumed fixed).
+    /// have not moved (exact key: no moment of the tick is assumed fixed). Never dark where time
+    /// stands still; as at noon where the day timeline does not apply.
     pub(crate) fn mob_sky_darken_with(&self, cache: bool) -> i32 {
-        if !self.dim.is_overworld() {
+        const NOON: i64 = 6000;
+        let cycle = self.day_cycle();
+        if cycle.fixed_time {
             return 0;
         }
         let w = &self.life.weather;
+        let time = if cycle.follows_day { self.day_time() } else { NOON };
+        let (rain, thunder) = if cycle.weather { (w.rain_level, w.thunder_eff()) } else { (0.0, 0.0) };
         if !cache {
-            return sky_darken_of(self.day_time(), w.rain_level, w.thunder_eff());
+            return sky_darken_of(time, rain, thunder);
         }
-        let key = (self.day_time(), w.rain_level.to_bits(), w.thunder_level.to_bits());
+        let key = (time, rain.to_bits(), thunder.to_bits());
         let (k, v) = self.sky_darken.get();
         if k == Some(key) {
             return v;
         }
-        let v = sky_darken_of(key.0, w.rain_level, w.thunder_eff());
+        let v = sky_darken_of(time, rain, thunder);
         self.sky_darken.set((Some(key), v));
         v
     }
@@ -157,7 +162,7 @@ fn sky_cache_on() -> bool {
     *ON.get_or_init(|| rc_data::env_str!("RUSTCRAFT_OPT_SKYDARK").map(str::trim) != Some("0"))
 }
 
-/// Sky darkening of the overworld for time `day_time`, the rain and the effective thunder.
+/// Sky darkening for time `day_time`, the rain and the effective thunder.
 fn sky_darken_of(day_time: i64, rain_level: f32, thunder: f32) -> i32 {
     let t = day_time as f32;
     let keys = [(133.0f32, 1.0f32), (11867.0, 1.0), (13670.0, 0.266_666_68), (22330.0, 0.266_666_68)];
