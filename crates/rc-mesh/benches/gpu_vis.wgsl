@@ -31,8 +31,14 @@ fn face_bits(i: u32) -> u32 {
 }
 
 @compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) t: u32) {
-    let section = wg.x;
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) groups: vec3<u32>,
+    @builtin(local_invocation_index) t: u32,
+) {
+    let section = wg.y * groups.x + wg.x;
+    // End of the last row: no section.
+    if section >= arrayLength(&out) { return; }
     if t < 128u {
         sbits[t] = solid_in[section * 128u + t];
     }
