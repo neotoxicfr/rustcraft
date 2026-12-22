@@ -95,9 +95,12 @@ impl App {
         if book_type(kind).is_none() {
             return false;
         }
+        // The book takes one release, after its button in the inventory; the others go to the slots.
+        if *state == ElementState::Released && self.recipe_book.release() {
+            return true;
+        }
         let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse()) else { return false };
         self.screens.over_chosen_tab = self.recipe_book.over_chosen_tab(m);
-        // The book takes presses only: what a release does is up to the slots.
         if *state == ElementState::Released {
             return false;
         }
@@ -147,10 +150,10 @@ impl App {
                 return false;
             }
             let narrow = self.renderer.as_ref().is_some_and(|r| (r.gui.width as i32) < 379);
-            let window = crate::screens::current(&self.inventory).2;
+            let (kind, _, window, _) = crate::screens::current(&self.inventory);
             let k = crate::ime::TEXT_ONLY;
             let used = self.recipe_book.focused
-                && self.recipe_book.key(k, self.mods, Some(t), false, narrow, window, false, &self.session.link);
+                && self.recipe_book.key(k, self.mods, Some(t), false, narrow, (kind, window), false, &self.session.link);
             self.pirate_speech();
             return used;
         }
@@ -169,7 +172,7 @@ impl App {
         let window = crate::screens::current(&self.inventory).2;
         let text = crate::widgets::typed_text(event, self.mods);
         let spectator = self.env.game_mode == 3;
-        let used = self.recipe_book.key(k, self.mods, text, chat_key, narrow, window, spectator, &self.session.link);
+        let used = self.recipe_book.key(k, self.mods, text, chat_key, narrow, (kind, window), spectator, &self.session.link);
         self.play_book_clicks();
         self.pirate_speech();
         self.screens.book = (self.recipe_book.visible, narrow);

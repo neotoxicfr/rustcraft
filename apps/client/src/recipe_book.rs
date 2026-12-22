@@ -906,6 +906,8 @@ pub struct RecipeBook {
     pub screen: Option<(i32, Kind)>,
     /// The book button of the screen has the focus: clicked last, nothing taken by the book since.
     button_focused: bool,
+    /// The book button of the inventory was used: the next release of the mouse does nothing.
+    skip_release: bool,
     /// Corner of the chosen tab's click zone at the last drawing.
     chosen_tab: Option<(i32, i32)>,
     /// Demo `RUSTCRAFT_BOOKTEST`: elapsed ticks.
@@ -1327,6 +1329,7 @@ impl RecipeBook {
         self.overlay = None;
         self.focused = false;
         self.button_focused = false;
+        self.skip_release = false;
         self.forget_craftable();
     }
 
@@ -1506,21 +1509,40 @@ impl RecipeBook {
             }
         }
         let (gx, _, _, _) = crate::screens::origin(gui, kind, slots.len(), (self.visible, narrow));
-        let Some((x, y)) = Self::button_pos(gui, kind, gx) else { return false };
+        Self::button_pos(gui, kind, gx).is_some_and(|corner| self.press_book_button(kind, corner, at, button, link))
+    }
+
+    /// Press on the slots' side of the screen: true if it is on the book button, at `(x, y)`.
+    fn press_book_button(
+        &mut self,
+        kind: Kind,
+        (x, y): (i32, i32),
+        at: MouseAt,
+        button: u8,
+        link: &rc_client::link::Link,
+    ) -> bool {
         if !at.over(x, y, 20, 18) {
             return false;
         }
         if button == 0 {
             self.button_focused = true;
-            self.press_button(link);
+            self.press_button(kind, link);
         }
         true
     }
 
-    /// The book button of the screen is activated (click, then Enter or Space).
-    fn press_button(&mut self, link: &rc_client::link::Link) {
+    /// The book button of the screen is activated (click, then Enter or Space). The screen moves
+    /// under the mouse; the inventory alone, not the crafting table nor the furnaces, then ignores
+    /// the next release, which would throw the item held or put it down elsewhere.
+    fn press_button(&mut self, kind: Kind, link: &rc_client::link::Link) {
         self.clicks += 1;
         self.toggle(link);
+        self.skip_release = kind == Kind::Player;
+    }
+
+    /// A mouse button, any of them, comes up: true if the slots must not see it.
+    pub fn release(&mut self) -> bool {
+        std::mem::take(&mut self.skip_release)
     }
 
     /// Press in the visible book: variants menu, page arrows, recipe buttons, search field, filter,
@@ -1633,7 +1655,7 @@ impl RecipeBook {
         text: Option<&str>,
         chat_key: bool,
         narrow: bool,
-        window: i32,
+        (kind, window): (Kind, i32),
         spectator: bool,
         link: &rc_client::link::Link,
     ) -> bool {
@@ -1671,7 +1693,7 @@ impl RecipeBook {
             }
         }
         if select && self.button_focused {
-            self.press_button(link);
+            self.press_button(kind, link);
             return true;
         }
         false
@@ -2284,7 +2306,7 @@ mod tests {
         b.on_screen(Kind::Crafting);
         b.last_recipe = Some(5);
         let none = winit::keyboard::ModifiersState::empty();
-        let used = b.key(winit::keyboard::KeyCode::Enter, none, None, false, true, 2, false, &s.link);
+        let used = b.key(winit::keyboard::KeyCode::Enter, none, None, false, true, (Kind::Crafting, 2), false, &s.link);
         assert_eq!((used, b.clicks), (true, 1));
         assert!(b.visible && b.settings[0].0);
         assert_eq!(sent(&peer).len(), 1, "placement only");
@@ -2307,7 +2329,7 @@ mod tests {
         b.follow_settings(&s.link);
         assert!(sent(&peer).is_empty(), "no change, nothing sent");
         let none = winit::keyboard::ModifiersState::empty();
-        let _ = b.key(winit::keyboard::KeyCode::Escape, none, None, false, true, 1, false, &s.link);
+        let _ = b.key(winit::keyboard::KeyCode::Escape, none, None, false, true, (Kind::Furnace(0), 1), false, &s.link);
         assert!(!b.visible);
         assert_eq!(sent(&peer), vec![settings_packet(&s, 1, false, true)]);
     }
@@ -2323,7 +2345,7 @@ mod tests {
         b.on_screen(Kind::Player);
         b.focused = true;
         let none = winit::keyboard::ModifiersState::empty();
-        let _ = b.key(winit::keyboard::KeyCode::KeyW, none, Some("wood"), false, false, 0, false, &s.link);
+        let _ = b.key(winit::keyboard::KeyCode::KeyW, none, Some("wood"), false, false, (Kind::Player, 0), false, &s.link);
         assert_eq!(b.search.value(), "wood");
         (b.tab, b.page, b.time) = (2, 1, 95);
         assert!(b.place(9, 1, false, &s.link), "first placement asked");
@@ -2347,9 +2369,9 @@ mod tests {
         b.focused = true;
         let none = winit::keyboard::ModifiersState::empty();
         let k = winit::keyboard::KeyCode::KeyE;
-        let _ = b.key(k, none, Some("Excited"), false, false, 0, false, &s.link);
+        let _ = b.key(k, none, Some("Excited"), false, false, (Kind::Player, 0), false, &s.link);
         assert!(!b.pirate);
-        let _ = b.key(k, none, Some("ze"), false, false, 0, false, &s.link);
+        let _ = b.key(k, none, Some("ze"), false, false, (Kind::Player, 0), false, &s.link);
         assert!(b.pirate);
     }
 

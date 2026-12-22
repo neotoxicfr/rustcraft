@@ -57,7 +57,7 @@ impl Open {
     }
 
     fn key(&mut self, k: KeyCode, text: Option<&str>) -> bool {
-        self.book.key(k, ModifiersState::empty(), text, false, false, 0, false, &self.session.link)
+        self.book.key(k, ModifiersState::empty(), text, false, false, (Kind::Player, 0), false, &self.session.link)
     }
 
     fn packets(&self) -> usize {
@@ -167,8 +167,46 @@ fn the_book_button_keeps_the_focus() {
     assert!(o.key(KeyCode::Space, None));
     assert_eq!((o.book.visible, o.book.clicks), (false, 1));
     let none = ModifiersState::empty();
-    assert!(o.book.key(KeyCode::Enter, none, None, false, false, 0, true, &o.session.link));
+    assert!(o.book.key(KeyCode::Enter, none, None, false, false, (Kind::Player, 0), true, &o.session.link));
     assert!(o.book.visible);
+}
+
+/// Item held, book open, click on the book button: the inventory closes the book, moves away from under
+/// the mouse, and must not take the release for a click outside it, which would throw the stack. The
+/// crafting table does send its click, on the background where the button comes up.
+#[test]
+fn the_inventory_ignores_the_release_after_the_book_button() {
+    use crate::screens::{Click, Screens};
+    let corner = (300, 90);
+    for (kind, outside, expected) in [(Kind::Player, true, None), (Kind::Crafting, false, Some(-1))] {
+        let mut o = Open::new();
+        o.book.on_screen(kind);
+        let mut inv = PlayerInventory::default();
+        if kind != Kind::Player {
+            inv.open(1, kind, None);
+        }
+        inv.carried = Some(ItemStack { item: 1, count: 64, added: Vec::new(), removed: Vec::new() });
+        let mut screens = Screens::default();
+        // What `book_mouse` does, then the slots if the book leaves them the release.
+        let mut release = |o: &mut Open, button: u8, outside: bool| -> Vec<Click> {
+            if o.book.release() { Vec::new() } else { screens.release_at(&inv, button, None, outside, false) }
+        };
+        let at = MouseAt { x: corner.0 + 5, y: corner.1 + 5 };
+        assert!(o.book.press_book_button(kind, corner, at, 0, &o.session.link));
+        assert!(!o.book.visible);
+        let slots = |clicks: Vec<Click>| clicks.first().map(|c| c.slot);
+        assert_eq!(slots(release(&mut o, 0, outside)), expected, "{kind:?}");
+        assert_eq!(slots(release(&mut o, 0, true)), Some(-999), "one release only");
+
+        // From the keyboard too, whatever the mouse button that comes up next.
+        assert!(o.book.key(KeyCode::Enter, ModifiersState::empty(), None, false, false, (kind, 1), false, &o.session.link));
+        assert_eq!(slots(release(&mut o, 1, outside)), expected, "{kind:?}, Enter");
+
+        // Another screen does not inherit it.
+        o.book.press_book_button(kind, corner, at, 0, &o.session.link);
+        o.book.on_screen(kind);
+        assert_eq!(slots(release(&mut o, 0, true)), Some(-999), "{kind:?}, new screen");
+    }
 }
 
 /// Hint of the search: grey and italic, the colours of the menus' search fields.

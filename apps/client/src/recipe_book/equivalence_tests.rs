@@ -279,13 +279,13 @@ impl BookUnderTest {
 
     fn type_text(&mut self, window: i32, text: &str) {
         let none = ModifiersState::empty();
-        self.book.key(KeyCode::KeyA, none, Some(text), false, false, window, false, &self.session.link);
+        self.book.key(KeyCode::KeyA, none, Some(text), false, false, (Kind::Player, window), false, &self.session.link);
     }
 
     fn erase(&mut self, window: i32, n: usize) {
         let none = ModifiersState::empty();
         for _ in 0..n {
-            self.book.key(KeyCode::Backspace, none, None, false, false, window, false, &self.session.link);
+            self.book.key(KeyCode::Backspace, none, None, false, false, (Kind::Player, window), false, &self.session.link);
         }
     }
 

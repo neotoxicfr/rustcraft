@@ -562,8 +562,11 @@ Screens with a book: survival inventory (crafting table type, 2 × 2 grid), craf
 (3 × 3), furnace, blast furnace, smoker. Book button: `inventories.md` § 5.1, 5.5, 5.6 (20 × 18,
 sprites `recipe_book/button` / `button_highlighted`); a click toggles the book and repositions
 the screen (`gx`, § 4.1 of `inventories.md`) and the button. The button clicked keeps the focus
-(highlighted, pressed again by Enter or Space) until the book takes a click. The release following
-the click goes to the slots like any other (nothing in hand: nothing happens).
+(highlighted, pressed again by Enter or Space) until the book takes a click. Inventory of the player
+only: the next release of the mouse, of any button, is swallowed once the book button was used, by a
+click or from the keyboard (the screen moved under the mouse: an item held would be thrown away).
+Crafting table and furnaces: the release goes to the slots like any other (nothing in hand: nothing
+happens; slot −1 when the button comes up on the background).
 
 - "Narrow" if `W < 379`. Offset `d = 0` if narrow, otherwise 86.
 - Book origin: `bx = (W − 147)/2 − d`, `by = (H − 166)/2`. Background `textures/gui/recipe_book.png`,
