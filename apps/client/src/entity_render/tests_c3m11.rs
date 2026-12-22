@@ -395,8 +395,11 @@ fn prepare_snapshot_same_under_every_switch() {
     ] {
         assert_eq!(run(&mut k, &ents, o), library_sine, "{name} alone");
     }
-    assert_eq!(library_sine, GOLDEN_LIBRARY_SINE, "fingerprint of the library sine changed: {library_sine:#x}");
-    assert_eq!(reference, GOLDEN, "scene fingerprint changed: {reference:#x}");
+    // Frozen fingerprints hold on Windows only (the C library's sine and cosine differ elsewhere).
+    if cfg!(windows) {
+        assert_eq!(library_sine, GOLDEN_LIBRARY_SINE, "fingerprint of the library sine changed: {library_sine:#x}");
+        assert_eq!(reference, GOLDEN, "scene fingerprint changed: {reference:#x}");
+    }
     // Rounded rotations (polynomial roots, closed-form parts), each alone and both: the same
     // instances and geometry, every matrix within 1e-5.
     prep(&mut k, &ents, all_new);
@@ -417,8 +420,18 @@ fn prepare_snapshot_same_under_every_switch() {
         assert!(worst < 1e-5, "{name}: {worst}");
         assert!(worst > 0.0, "the {name} change nothing: the test sees nothing");
     }
-    assert_eq!(rounded[0], GOLDEN_POLY_ROTATIONS, "fingerprint of the polynomial rotations changed: {:#x}", rounded[0]);
-    assert_eq!(rounded[2], GOLDEN_ROUNDED_ROTATIONS, "fingerprint of the rounded rotations changed: {:#x}", rounded[2]);
+    if cfg!(windows) {
+        assert_eq!(
+            rounded[0], GOLDEN_POLY_ROTATIONS,
+            "fingerprint of the polynomial rotations changed: {:#x}",
+            rounded[0]
+        );
+        assert_eq!(
+            rounded[2], GOLDEN_ROUNDED_ROTATIONS,
+            "fingerprint of the rounded rotations changed: {:#x}",
+            rounded[2]
+        );
+    }
     // Shared layer matrices (the default): every instance draws the same matrices as with each
     // layer placed again (`tests_part_chain::drawn_digest`), fewer matrices placed.
     let both = EntOpt { share_layer_matrices: false, ..EntOpt::NEW };
@@ -427,7 +440,9 @@ fn prepare_snapshot_same_under_every_switch() {
     let default = run(&mut k, &ents, EntOpt::NEW);
     assert_eq!(super::tests_part_chain::drawn_digest(&k.r), placed_again, "shared layers draw other matrices");
     assert!(k.r.mats.len() < again_count, "no layer shared: {} matrices", k.r.mats.len());
-    assert_eq!(default, GOLDEN_DEFAULT, "fingerprint of the default paths changed: {default:#x}");
+    if cfg!(windows) {
+        assert_eq!(default, GOLDEN_DEFAULT, "fingerprint of the default paths changed: {default:#x}");
+    }
 }
 
 /// Keyframe families, adults and babies, every client animation state started at tick 10:
