@@ -786,7 +786,6 @@ fn sync_of_unchanged_effect_data_does_not_allocate() {
         w.p.s.life.fx.dirty = true;
         w.p.s.sync_effect_data();
     }
-    // The `memstats` build replaces the counting allocator: the count then stays at zero.
     assert_eq!(crate::test_alloc::allocations() - before, 0, "allocations of 100 syncs without a change");
     assert!(player_data_sent(&w).is_empty(), "and nothing sent");
 }

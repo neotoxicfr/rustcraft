@@ -193,7 +193,9 @@ pub(crate) mod test_alloc {
         REQUESTED_BYTES.with(Cell::get)
     }
 
-    fn count(bytes: usize) {
+    /// One allocation of `bytes` by the current thread (called by the allocator in place: `Counting`,
+    /// or that of `bench_kit` with the `memstats` feature).
+    pub(crate) fn count(bytes: usize) {
         let _ = ALLOCATIONS.try_with(|c| c.set(c.get() + 1));
         let _ = REQUESTED_BYTES.try_with(|c| c.set(c.get() + bytes as u64));
     }

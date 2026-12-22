@@ -258,8 +258,7 @@ fn reloaded_mobs_take_up_their_anger_at_the_guest() {
 
 /// While the guest it is angry at stands in another world, a wolf read back means nobody of its
 /// own world (neither the host nor the guest); the guest back, the wolf goes for them. Fails on
-/// the code before (it never found the guest again); sabotage verified (failure): the guest looked
-/// for in every world.
+/// the code before (it never found the guest again).
 #[test]
 fn a_reloaded_wolf_waits_for_the_guest_gone_to_another_world() {
     let (mut t, _g) = host_and_guest("anger-other-world", feet([0, FLOOR + 1, -3]), feet([0, FLOOR + 1, 5]));
