@@ -1097,7 +1097,7 @@ Tags: `raiders` = evoker, pillager, ravager, vindicator, illusioner, witch; `ill
 - Spells:
   - Vex: extra condition rand(1..8) > number of vexes within ≤ 16; casting 100, interval 340; spawns 3 vexes at ±2 in X/Z, +1 in Y around it; owner = the evoker, bound origin = this point, limited life 20×(30..119) ticks; same team.
   - Fangs: casting 40, interval 100. Target within < 3 blocks: 5 fangs in a circle of radius 1.5 (step 0.4π) without delay + 8 fangs in a circle of radius 2.5 (offset by 2π/5) with delay 3. Otherwise: line of 16 fangs towards the target, spaced 1.25 apart, delay i ticks. Each fang placed on the first block with a solid top face going down from max(Y)+1 to min(Y)−1 (height adjusted to the top of the collision shape); otherwise no fang.
-  - Fang (`minecraft:evoker_fangs`): after its delay, at −8 ticks deals 6 indirect magic damage to living entities in its box enlarged by 0.2 (except owner and allies); lives 22 ticks; event 4 client-side.
+  - Fang (`minecraft:evoker_fangs`): after its delay, at −8 ticks deals 6 indirect magic damage to living entities in its box enlarged by 0.2 (except owner and allies, scoreboard teams included); lives 22 ticks; event 4 client-side.
   - Wololo: no target, mob_griefing; a BLUE sheep within ≤ 16 (vertical 4) at random; preparation 40, casting 60, interval 140 → sheep turns RED.
 - Particularities: considers as allies the vexes whose ownership root is itself or an ally. No raid bonus. Drops the totem of undying (loot table).
 
