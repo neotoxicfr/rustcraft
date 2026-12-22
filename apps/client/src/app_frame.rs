@@ -561,8 +561,11 @@ impl App {
         let pt = partial;
         self.env.darkness = self.video.darkness.light(pt, self.options.f("darknessEffectScale") as f32);
         if let Some(lm) = self.env.lightmap(pt) {
-            r.set_lightmap(&lm);
-            self.debug.logs.lightmap = Some(lm); // F3+4 (`debug_charts.rs`)
+            r.set_lightmap(lm);
+            // F3+4 (`debug_charts.rs`): copy into the buffer of the previous tick.
+            let log = self.debug.logs.lightmap.get_or_insert_default();
+            log.clear();
+            log.extend_from_slice(lm);
         }
         // `RUSTCRAFT_NOENT`: entities not drawn (measuring their cost).
         // Projection of the frame: field of view, damage shake, sway, hand.
