@@ -35,7 +35,7 @@ pub struct EventFx {
     /// Sounds that follow an entity.
     follows: Vec<(SoundHandle, i32, Follow)>,
     /// Last sound feedback of a kinetic hit (spear) per entity: game time.
-    kinetic: HashMap<i32, i64>,
+    pub kinetic: HashMap<i32, i64>,
     /// Full-screen animation of the activated item (totem).
     pub totem: crate::totem_anim::ItemActivation,
 }

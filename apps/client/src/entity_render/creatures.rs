@@ -1054,7 +1054,7 @@ impl EntityRenderer {
 
 /// Block state of an item (block of the same name), properties of the `block_state` component applied
 /// (string pairs; unknown property or value ignored, like the game).
-fn item_block(data: &rc_data::VersionData, item: i32, comp: Option<&[u8]>) -> Option<u32> {
+pub(super) fn item_block(data: &rc_data::VersionData, item: i32, comp: Option<&[u8]>) -> Option<u32> {
     let name = usize::try_from(item).ok().and_then(|i| data.registry("minecraft:item")?.entries.get(i))?;
     let block = data.blocks.iter().find(|b| &b.name == name)?;
     let Some(bytes) = comp else { return Some(block.default_state) };

@@ -54,6 +54,8 @@ mod tests_frame_rules;
 // Dragon effects, creaking tearing itself down (mission G4-F16a).
 #[cfg(test)]
 mod tests_g4f16a;
+#[cfg(test)]
+mod tests_ecarts_m32;
 // Additive draws (energy swirl, lightning, dragon death rays) reported to the fog cull.
 #[cfg(test)]
 mod tests_additive_draws;
@@ -1898,20 +1900,34 @@ fn idle_and_crouch(p: &mut Pose<'_>, s: &AnimState) {
         }
         p.set("head", |h| h[1] += 4.2);
     }
-    for (k, (arm, f)) in [("right_arm", 1.0f32), ("left_arm", -1.0)].into_iter().enumerate() {
-        if s.arm_pose[k] == arm::SPYGLASS {
-            continue;
+    for (k, right) in [true, false].into_iter().enumerate() {
+        if s.arm_pose[k] != arm::SPYGLASS {
+            sway_arm(p, s, right);
         }
-        p.set(arm, |a| {
-            a[5] += f * (table_cos(s.age * 0.09) * 0.05 + 0.05);
-            a[3] += f * table_sin(s.age * 0.067) * 0.05;
-        });
     }
+}
+
+/// Idle sway of one arm, added to its pose.
+fn sway_arm(p: &mut Pose<'_>, s: &AnimState, right: bool) {
+    let (arm, f) = if right { ("right_arm", 1.0) } else { ("left_arm", -1.0) };
+    p.set(arm, |a| {
+        a[5] += f * (table_cos(s.age * 0.09) * 0.05 + 0.05);
+        a[3] += f * table_sin(s.age * 0.067) * 0.05;
+    });
 }
 
 /// Skeletons (skeleton, stray, bogged, parched, wither): same arm rendering.
 fn is_skeleton(k: &str) -> bool {
     matches!(k, "skeleton" | "stray" | "bogged" | "parched" | "wither_skeleton")
+}
+
+/// Humanoid mobs whose arms take the "spear" pose.
+fn spear_mob(k: &str) -> bool {
+    is_skeleton(k)
+        || matches!(
+            k,
+            "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin" | "piglin" | "piglin_brute"
+        )
 }
 
 /// Model-specific frame under the head, for the item worn on the head: copper golem
@@ -2039,18 +2055,18 @@ fn zombie_arms(p: &mut Pose<'_>, s: &AnimState, aggressive: bool, raise: bool) {
     let ax = table_sin((1.0 - (1.0 - s.swing).powi(2)) * PI);
     let x = fall + ay * 1.2 - ax * 0.4;
     let y = 0.1 - ay * 0.6;
-    // A held spear or a lunge leaves both arms in their walking pose.
+    // A held spear or a lunge leaves both arms in their walking pose, idle sway included.
     if s.arm_pose.contains(&arm::SPEAR) {
-        idle_and_crouch(p, &AnimState { crouching: false, ..*s });
         return;
     }
-    // An arm in "trident" pose (drowned) is not overwritten.
+    // An arm in "trident" pose (drowned) is not overwritten and has already swayed.
     if s.arm_pose[0] != arm::TRIDENT {
         p.set("right_arm", |a| {
             a[3] = x;
             a[4] = if raise { -y } else { y };
             a[5] = 0.0;
         });
+        sway_arm(p, s, true);
     }
     if s.arm_pose[1] != arm::TRIDENT {
         p.set("left_arm", |a| {
@@ -2058,8 +2074,8 @@ fn zombie_arms(p: &mut Pose<'_>, s: &AnimState, aggressive: bool, raise: bool) {
             a[4] = if raise { y } else { -y };
             a[5] = 0.0;
         });
+        sway_arm(p, s, false);
     }
-    idle_and_crouch(p, &AnimState { crouching: false, ..*s });
 }
 
 fn quadruped(p: &mut Pose<'_>, s: &AnimState) {
@@ -2884,13 +2900,16 @@ pub struct EntityRenderer {
     cam_yaw: f32,
     ids: crate::stack::ComponentIds,
     source: Arc<VersionData>,
+    /// Game time of the last spear hit of each entity, copied from the event effects.
+    pub kinetic_hits: HashMap<i32, i64>,
     equipment: Equipment,
     wings: WornWings,
     villager_hats: HashMap<String, u8>,
     /// Default states of the poppy (iron golem) and the carved pumpkin (snow golem).
     held_blocks: [Option<u32>; 4],
-    /// Item → default state of the block of the same name (block on the copper golem's antenna).
-    antenna_blocks: HashMap<i32, Option<u32>>,
+    /// (item, fingerprint of the `block_state` component, 0 without) → block on the copper golem's
+    /// antenna.
+    antenna_blocks: HashMap<(i32, u64), Option<u32>>,
     /// (item, fingerprint of the `block_state` component, 0 without) → content swallowed by a sulfur
     /// cube, skull or block state (`creatures::Swallowed`).
     swallowed: HashMap<(i32, u64), Option<creatures::Swallowed>>,
@@ -3498,6 +3517,7 @@ impl EntityRenderer {
             layers,
             layer_index,
             atlas,
+            kinetic_hits: HashMap::new(),
             equipment: tex.equipment,
             wings: tex.wings,
             villager_hats: tex.villager_hats,
@@ -4857,19 +4877,18 @@ impl EntityRenderer {
                 return arm::HOLD;
             }
             if using && using_hand == hand {
-                match name {
-                    "shield" => return arm::BLOCK,
-                    "bow" => return arm::BOW,
-                    "trident" => return arm::TRIDENT,
-                    "crossbow" => return arm::CHARGE,
-                    "spyglass" => return arm::SPYGLASS,
-                    "goat_horn" => return arm::HORN,
-                    "brush" => return arm::BRUSH,
+                // The use animation of the stack, not its name: components give any of them to any
+                // item (eating, drinking and bundles pose no arm).
+                match crate::hand::use_animation_id(&view, &self.ids) {
+                    3 => return arm::BLOCK,
+                    4 => return arm::BOW,
+                    5 => return arm::TRIDENT,
+                    6 => return arm::CHARGE,
+                    7 => return arm::SPYGLASS,
+                    8 => return arm::HORN,
+                    9 => return arm::BRUSH,
+                    11 => return arm::SPEAR,
                     _ => {}
-                }
-                // "Spear" use animation (kinetic weapon).
-                if crate::hand::kinetic_of(&view, &self.ids).is_some() {
-                    return arm::SPEAR;
                 }
             }
             // "Spear" pose: lunge in progress of this hand, or held spear (`spears`
@@ -5002,14 +5021,8 @@ impl EntityRenderer {
             },
         };
         // Humanoid mobs: "spear" pose of an arm (lunge in progress or held spear).
-        let mob_spear = if kind(K_SPEAR_MOB, &|| {
-            matches!(e.kind.as_str(), "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin")
-                || is_skeleton(&e.kind)
-        }) {
-            self.mob_spear_poses(e)
-        } else {
-            [0, 0]
-        };
+        let mob_spear =
+            if kind(K_SPEAR_MOB, &|| spear_mob(&e.kind)) { self.mob_spear_poses(e) } else { [0, 0] };
         let merge = |mut pose: [u8; 2]| {
             for (p, sp) in pose.iter_mut().zip(mob_spear) {
                 if sp == arm::SPEAR && *p <= arm::EMPTY {
@@ -5021,7 +5034,7 @@ impl EntityRenderer {
             pose
         };
         let state = if avatar {
-            let (arm_pose, arm_first_right) = self.player_arm_poses(e, state.swing > 0.0);
+            let (arm_pose, arm_first_right) = self.player_arm_poses(e, state.swing_on);
             AnimState { arm_pose, arm_first_right, ..state }
         } else if kind(K_DROWNED, &|| e.kind == "drowned") && e.meta_byte(15) & 4 != 0 && self.holds(e, 0, "trident") {
             // Aggressive drowned with trident: main arm raised ("trident" pose), the other empty.
@@ -5373,7 +5386,7 @@ impl EntityRenderer {
                     })
                     .flatten();
                 let slim = self.layer_index.get("minecraft:player_slim#main") == Some(&base);
-                self.push_held(e, models, arms, slim, eye, packed, &state);
+                self.push_held(e, models, arms, slim, eye, packed, &state, pt);
             }
         }
     }
@@ -6130,16 +6143,16 @@ impl EntityRenderer {
                     * Mat4::from_translation(Vec3::splat(-0.5));
                 self.push_block(s, b, light, overlay & 0xffff_0000);
             }
-            // Copper golem: block placed on the antenna (saddle slot), default state of the
-            // block with the same name as the item, flipped around its centre.
+            // Copper golem: block placed on the antenna (saddle slot), in the state the stack gives
+            // it, flipped around its centre.
             "copper_golem" => {
                 let Some(stack) = &e.equipment[7] else { return };
                 let item = stack.item;
-                let idx = self.item_idx();
-                let state = *self.antenna_blocks.entry(item).or_insert_with(|| {
-                    let name = usize::try_from(item).ok().and_then(|i| items_in(&self.source, idx)?.get(i))?;
-                    self.source.blocks.iter().find(|b| &b.name == name).map(|b| b.default_state)
-                });
+                let comp = self.ids.block_state.and_then(|id| stack.component(id));
+                let key = (item, comp.map_or(0, |b| crate::cache_key::cache_key(b) | 1));
+                let source = &self.source;
+                let state =
+                    *self.antenna_blocks.entry(key).or_insert_with(|| creatures::item_block(source, item, comp));
                 let (Some(h), Some(s)) = (head, state) else { return };
                 let c = Vec3::splat(0.5);
                 let b = h
@@ -6284,6 +6297,7 @@ impl EntityRenderer {
         eye: Option<(usize, Mat4)>,
         light: u32,
         st: &AnimState,
+        pt: f32,
     ) {
         let right_handed = right_handed(e);
         let baby = e.baby();
@@ -6365,8 +6379,9 @@ impl EntityRenderer {
                 && let Some(k) = st.spear[usize::from(!right)]
             {
                 let fwd = crate::spear_anim::forward_movement(&view);
-                // Hit recoil not tracked for the other entities (no item recoil).
-                hand *= crate::spear_anim::use_item(k, fwd, ticks, right, st.swing, 100.0);
+                // Recoil of the last hit; without one, that of a hit of this very instant (none).
+                let since = self.kinetic_hits.get(&e.id).map_or(0.0, |t| (self.world.game_time - t) as f32 + pt);
+                hand *= crate::spear_anim::use_item(k, fwd, ticks, right, st.swing, since);
             }
             for l in &layers {
                 let b = models.baked(l.model).unwrap_or(&models.missing);
@@ -7465,10 +7480,7 @@ impl KindInfo {
         set(matches!(k, "player" | "mannequin"), K_AVATAR);
         set(k == "player", K_PLAYER);
         set(k == "mannequin", K_MANNEQUIN);
-        set(
-            matches!(k, "zombie" | "husk" | "zombie_villager" | "drowned" | "zombified_piglin") || is_skeleton(k),
-            K_SPEAR_MOB,
-        );
+        set(spear_mob(k), K_SPEAR_MOB);
         set(is_skeleton(k), K_SKELETON);
         set(k == "drowned", K_DROWNED);
         set(matches!(k, "piglin" | "piglin_brute"), K_PIGLIN);
@@ -7817,6 +7829,10 @@ fn piglin(p: &mut Pose<'_>, e: &Entity, s: &AnimState) {
         // Humanoid without the generic attack, then the downward strike.
         humanoid(p, &AnimState { swing: 0.0, ..*s });
         strike_down(p, s, right);
+        // The strike takes the place of the humanoid's attack, before its idle sway: the arms sway
+        // twice.
+        sway_arm(p, s, true);
+        sway_arm(p, s, false);
     } else {
         humanoid(p, s);
     }

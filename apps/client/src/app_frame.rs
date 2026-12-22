@@ -694,6 +694,7 @@ impl App {
                 er.set_variants(&name, &entries);
             }
             er.set_camera(shot.yaw, shot.pitch);
+            er.kinetic_hits.clone_from(&self.ev.kinetic);
             // Skins of the placed player heads.
             let mut patched = Vec::new();
             for (key, value) in self
