@@ -31,10 +31,23 @@ if os.path.getmtime(syms_path) < os.path.getmtime(path) - 60:
     sys.exit(f'{syms_path} is older than the profile: record with --unstable-presymbolicate')
 syms = json.load(open(syms_path, encoding='utf-8'))
 names = syms['string_table']
+
+
+def debug_id_key(debug_id):
+    """One spelling of a module's debug id: the symbol file writes it hyphenated (age after a last
+    hyphen, left out when 0), the profile in the breakpad form (32 hex digits then the age)."""
+    s = (debug_id or '').replace('-', '').upper()
+    return s + '0' if len(s) == 32 else s
+
+
+# Symbols per module build (debug id, not name: another build of the same exe has other addresses).
+# `known_addresses` = the addresses samply resolved itself; `size` is absent when samply does not know it.
 tables = {}
 for lib in syms['data']:
-    rows = sorted((r['rva'], r['size'], names[r['symbol']]) for r in lib['symbol_table'])
-    tables[lib['debug_name']] = ([r[0] for r in rows], rows)
+    table = lib['symbol_table']
+    rows = sorted(((r['rva'], r.get('size'), names[r['symbol']]) for r in table), key=lambda r: r[0])
+    known = {rva: names[table[i]['symbol']] for rva, i in lib.get('known_addresses', [])}
+    tables[debug_id_key(lib['debug_id'])] = (known, [r[0] for r in rows], rows)
 
 
 # .map file of the MSVC linker (`-C link-arg=/MAP:<file>`): names of our functions when the .pdb
@@ -70,17 +83,21 @@ def demangle(name):
     return '::'.join(parts).replace('$LT$', '<').replace('$GT$', '>').replace('$u20$', ' ').replace('..', '::')
 
 
-def symbol(lib, addr):
-    if mapped and not lib.startswith(('nt', 'kernel')):
+def symbol(lib, lib_id, addr):
+    # The map describes our executable only (same rule as hot_map.py); other modules keep theirs.
+    if mapped and lib.lower().startswith('rustcraft'):
         i = bisect.bisect_right(mapped[0], addr) - 1
         if i >= 0 and addr - mapped[0][i] < 0x100000:
             return demangle(mapped[1][i][1])
-    t = tables.get(lib)
+    t = tables.get(lib_id)
     if not t:
         return f'{lib}+{addr:#x}'
-    i = bisect.bisect_right(t[0], addr) - 1
-    if i >= 0 and addr < t[1][i][0] + max(t[1][i][1], 1):
-        return t[1][i][2]
+    known, starts, rows = t
+    if addr in known:
+        return known[addr]
+    i = bisect.bisect_right(starts, addr) - 1
+    if i >= 0 and addr < rows[i][0] + (rows[i][1] or 1):  # unknown size: the exact address only
+        return rows[i][2]
     return f'{lib}+{addr:#x}'
 
 
@@ -89,7 +106,7 @@ def cpu_of(t):
     return sum(x or 0 for x in t['_w'])
 
 
-libs = [l['debugName'] for l in prof['libs']]
+libs = [(l['debugName'], debug_id_key(l.get('breakpadId'))) for l in prof['libs']]
 total_cpu = sum(cpu_of(t) for t in prof['threads']) or 1
 # CPU split by thread (the pool's threads grouped by name).
 by_name = collections.Counter()
@@ -114,9 +131,9 @@ for th in threads:
     st, ft, fn, rt = th['stackTable'], th['frameTable'], th['funcTable'], th['resourceTable']
     frame_name = []
     for f in range(ft['length']):
-        res = fn['resource'][ft['func'][f]]
-        lib = libs[rt['lib'][res]] if res is not None and rt['lib'][res] is not None else '?'
-        frame_name.append(symbol(lib, ft['address'][f]))
+        res = fn['resource'][ft['func'][f]]  # -1: frame without a module
+        lib = libs[rt['lib'][res]] if res is not None and res >= 0 and rt['lib'][res] is not None else ('?', None)
+        frame_name.append(symbol(*lib, ft['address'][f]))
     for s, w in zip(th['samples']['stack'], th['_w']):
         w = w or 0
         if s is None or w == 0:
