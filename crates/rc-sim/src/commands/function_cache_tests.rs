@@ -37,6 +37,7 @@ const FUNCTIONS: &[(&str, &str)] = &[
     ("val", "return 42\n"),
     ("outer", "return run function fc:val\nsay never\n"),
     ("rec", "scoreboard players add #n fc 1\nexecute if score #n fc matches ..300 run function fc:rec\n"),
+    ("recq", "scoreboard players set #n fc 0\nfunction fc:rec\n"),
     (
         "fork",
         "execute as @e[type=minecraft:armor_stand,tag=fc] at @s run function fc:each\n\
@@ -129,8 +130,12 @@ const SERVER_COMMANDS: &[&str] = &[
     "execute store result score #ev fc run function fc:val",
     "gamerule max_command_sequence_length 10",
     "function fc:plain",
-    "function fc:rec",
+    // The recursion from #n = 0: cut short by the quota here, complete under the large one.
+    "function fc:recq",
+    "scoreboard players get #n fc",
     "gamerule max_command_sequence_length 65536",
+    "function fc:recq",
+    "scoreboard players get #n fc",
     "execute as @e[type=minecraft:armor_stand] run function fc:each",
 ];
 
@@ -273,6 +278,15 @@ fn functions_and_commands_run_the_same_on_every_path() {
     ] {
         assert!(text.contains(needle), "the corpus never produced {needle}");
     }
+    // The quota stopped the recursion: #n read after `fc:recq` under the quota of 10, then
+    // under the large one (the same function running to its end, 301).
+    let depths: Vec<&str> =
+        reference.iter().filter_map(|l| l.strip_prefix("server scoreboard players get #n fc -> (true, ")).collect();
+    let depths: Vec<i32> = depths.iter().map(|d| d.trim_end_matches(')').parse().expect("score")).collect();
+    assert!(
+        depths.len() == 2 && (1..301).contains(&depths[0]) && depths[1] == 301,
+        "recursion depths under the small and the large quota: {depths:?}"
+    );
     assert!(reference.len() > 300, "trace too short: {} lines", reference.len());
     let cases = [
         ("function cache", only(|p| p.function_cache = true)),

@@ -63,7 +63,8 @@ impl Effect {
         let b = |k: &str, d: bool| nbtio::int(v, k).map_or(d, |x| x != 0);
         Some(Effect {
             id: v.get("id")?.as_str()?.to_owned(),
-            amplifier: nbtio::int(v, "amplifier").unwrap_or(0) as i32,
+            // Saved as a byte and read back unsigned (0..=255), like the status effects.
+            amplifier: nbtio::int(v, "amplifier").map_or(0, |x| (x as i32) & 0xFF),
             duration: nbtio::int(v, "duration").unwrap_or(0) as i32,
             ambient: b("ambient", false),
             particles: b("show_particles", true),
@@ -81,8 +82,10 @@ impl Server {
         }
         let mut rest: Vec<E> = Vec::new();
         rest.extend(self.mobs.list.iter().filter(|m| m.alive()).map(|m| E::Mob(m.id)));
-        rest.extend(self.life.drops.iter().map(|d| E::Item(d.id)));
-        rest.extend(self.life.orbs.iter().map(|o| E::Orb(o.id)));
+        // An item or orb killed during the entity walk keeps its slot until the walk ends, but
+        // has already left the world.
+        rest.extend(self.life.drops.iter().filter(|d| !d.is_removed()).map(|d| E::Item(d.id)));
+        rest.extend(self.life.orbs.iter().filter(|o| !o.is_removed()).map(|o| E::Orb(o.id)));
         for l in self.entities.values() {
             rest.extend(l.iter().map(|(id, _)| E::Other(*id)));
         }
@@ -780,6 +783,7 @@ impl Server {
                 if let Some(d) = self.life.orbs.iter_mut().find(|d| d.id == i) {
                     d.vel[1] = 0.0;
                     zero_absolute(&mut d.vel, rel);
+                    d.on_ground = true;
                 }
             }
             E::Other(i) => {
@@ -976,9 +980,6 @@ impl Server {
         if !self.life.vit.dead && self.uuid == u {
             return Some(E::Player);
         }
-        if let Some(e) = self.living_other_player_with_uuid(u) {
-            return Some(e);
-        }
         // Smallest identifier over the families; on a tie the earlier family, like the stable
         // sort of `all_ents` (families pushed in this order).
         let mut best: Option<(i32, E)> = None;
@@ -992,10 +993,10 @@ impl Server {
         }
         // Ground items and orbs carry a UUID made from their identifier.
         if let Some(id) = crate::drops::ground_id_of_uuid(u) {
-            if self.life.drops.iter().any(|d| d.id == id) {
+            if self.life.drops.iter().any(|d| d.id == id && !d.is_removed()) {
                 offer(id, E::Item(id));
             }
-            if self.life.orbs.iter().any(|o| o.id == id) {
+            if self.life.orbs.iter().any(|o| o.id == id && !o.is_removed()) {
                 offer(id, E::Orb(id));
             }
         }
@@ -1010,7 +1011,8 @@ impl Server {
         for c in self.carts.list.iter().flatten().filter(|c| !c.removed && c.uuid == u) {
             offer(c.id, E::Other(c.id));
         }
-        best.map(|(_, e)| e)
+        // Another player only after the world's entities, like the reference path.
+        best.map(|(_, e)| e).or_else(|| self.living_other_player_with_uuid(u))
     }
 
     /// Name of a stack (custom name or item name).
@@ -1090,5 +1092,87 @@ fn zero_absolute(vel: &mut [f64; 3], rel: [bool; 3]) {
         if !rel[k] {
             vel[k] = 0.0;
         }
+    }
+}
+
+#[cfg(test)]
+mod entity_access_tests {
+    use super::*;
+    use crate::blocks::probe::Probe;
+
+    fn cmd(p: &mut Probe, text: &str) {
+        let src = p.s.server_source();
+        assert!(p.s.perform(src, text).0, "command refused: {text}");
+    }
+
+    /// The first entity of type `ty` the commands list.
+    fn first_of(p: &Probe, ty: &str) -> E {
+        p.s.all_ents().into_iter().find(|e| p.s.ent_type(*e) == ty).unwrap_or_else(|| panic!("no {ty}"))
+    }
+
+    /// An effect of amplifier 200 is saved as a byte and read back unsigned. Before: read back
+    /// as -56.
+    #[test]
+    fn effect_amplifier_above_127_survives_its_compound() {
+        let e = Effect {
+            id: "minecraft:speed".into(),
+            amplifier: 200,
+            duration: 40,
+            ambient: false,
+            particles: true,
+            icon: true,
+        };
+        assert_eq!(Effect::from_nbt(&e.to_nbt()), Some(e));
+    }
+
+    /// An item and an orb killed during the entity walk (a command block minecart's command)
+    /// keep their slots until the walk ends, but no selector nor UUID finds them any more.
+    /// Before: `execute if entity @e[type=item]` still found the killed item.
+    #[test]
+    fn items_and_orbs_killed_during_the_entity_walk_are_no_longer_found() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("walk-kill");
+        cmd(&mut p, "summon minecraft:item 0.5 -60 0.5 {Item:{id:\"minecraft:stone\",count:1}}");
+        cmd(&mut p, "summon minecraft:experience_orb 0.5 -60 0.5 {Value:3}");
+        let (item, orb) = (first_of(&p, "minecraft:item"), first_of(&p, "minecraft:experience_orb"));
+        let own = p.s.walk_begin();
+        assert!(own, "a walk was already in progress");
+        cmd(&mut p, "kill @e[type=minecraft:item]");
+        cmd(&mut p, "kill @e[type=minecraft:experience_orb]");
+        for ty in ["minecraft:item", "minecraft:experience_orb"] {
+            let src = p.s.server_source();
+            assert!(!p.s.perform(src, &format!("execute if entity @e[type={ty}]")).0, "killed {ty} still found");
+        }
+        for e in [item, orb] {
+            assert!(!p.s.all_ents().contains(&e), "{e:?} still listed");
+            assert_eq!(p.s.ent_by_uuid(p.s.ent_uuid(e)), None, "{e:?} still found by UUID");
+        }
+        p.s.walk_end(own);
+    }
+
+    /// `tp` puts an orb in flight on the ground, like every entity the game teleports. Before:
+    /// its compound still said `OnGround:0b`.
+    #[test]
+    fn a_teleported_orb_stands_on_the_ground() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("orb-tp");
+        cmd(&mut p, "summon minecraft:experience_orb 0.5 -50 0.5 {Value:3,Motion:[0.0d,0.3d,0.0d]}");
+        let orb = first_of(&p, "minecraft:experience_orb");
+        assert_eq!(nbtio::int(&p.s.ent_nbt(orb), "OnGround"), Some(0), "orb on the ground before the jump");
+        cmd(&mut p, "tp @e[type=minecraft:experience_orb] 2.5 -50 2.5");
+        assert_eq!(nbtio::int(&p.s.ent_nbt(orb), "OnGround"), Some(1));
+    }
+
+    /// A marker carrying a guest's UUID: the indexed search finds the marker, as the reference
+    /// search does (the world's entities, then the other players). Before: the guest.
+    #[test]
+    fn uuid_search_prefers_the_world_entities_to_a_guest() {
+        let (mut p, _dir) = crate::other_dimension_send_tests::new_world("uuid-guest");
+        let _keep = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, "Guest", [6.5, -60.0, 0.5]);
+        let u = rc_client::offline_uuid("Guest");
+        let [a, b, c, d] = [96, 64, 32, 0].map(|k| (u >> k) as u32 as i32);
+        cmd(&mut p, &format!("summon minecraft:marker 0.5 -60 0.5 {{UUID:[I;{a},{b},{c},{d}]}}"));
+        let marker = first_of(&p, "minecraft:marker");
+        assert_eq!(p.s.ent_uuid(marker), u, "marker UUID");
+        assert_eq!(p.s.ent_by_uuid_reference(u), Some(marker));
+        assert_eq!(p.s.ent_by_uuid_direct(u), Some(marker));
     }
 }
