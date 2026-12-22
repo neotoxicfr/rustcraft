@@ -201,6 +201,7 @@ impl Kind {
                 | K::GeyserPoof
                 | K::GeyserPlume
                 | K::ElderGuardian
+                | K::Vibration
         )
     }
 
@@ -646,7 +647,7 @@ impl ParticleAssets {
         // texture is an item's): looked up like the game, item atlas then block atlas; or it sits
         // in the second array (larger textures), which the fragments do not read: its first frame
         // copied. `fragments`: the sprite may make block fragments; not an item texture of a block
-        // without faces (the barrier and the structure void spawn none in the game).
+        // without faces (the barrier and the structure void spawn none in the game), the light aside.
         let mut state_sprite = vec![0u16; data.states.len()];
         let mut fragments = vec![false; data.states.len()];
         let big = models.big_texture_size;
@@ -658,6 +659,8 @@ impl ParticleAssets {
                 .states
                 .get(b.default_state as usize)
                 .is_some_and(|s| s.parts.iter().any(|p| p.options.iter().any(|o| o.2 > 0)));
+            // The light block draws nothing and yet gives fragments (`/particle block`).
+            let faces = faces || b.name == "minecraft:light";
             for s in b.first_state..b.first_state + b.state_count {
                 let Some(name) = models.particle(s) else { continue };
                 let found = match tex_index.get(name) {
@@ -709,10 +712,8 @@ impl ParticleAssets {
             .blocks
             .par_iter()
             .map(|b| {
-                let air = matches!(
-                    b.name.as_str(),
-                    "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air" | "minecraft:moving_piston"
-                );
+                let air = matches!(b.name.as_str(), "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air");
+                let fragmentless = air || b.name == "minecraft:moving_piston";
                 let state = models.states.get(b.default_state as usize);
                 let first_quad = state
                     .and_then(|s| s.parts.first())
@@ -724,13 +725,13 @@ impl ParticleAssets {
                 for s in b.first_state..b.first_state + b.state_count {
                     let particle = models.particle(s).and_then(|n| tex_index.get(n).copied());
                     let tex = particle.or_else(|| first_quad.and(missing_tex));
-                    let none = air || (tex.is_none() && !fragments.get(s as usize).copied().unwrap_or(false));
+                    let none = fragmentless || (tex.is_none() && !fragments.get(s as usize).copied().unwrap_or(false));
                     let key = tex.unwrap_or(u32::MAX);
                     let i = parts.iter().position(|p| p.tex == key && p.none == none).unwrap_or_else(|| {
                         parts.push(BlockPart {
                             tex: key,
                             none,
-                            invisible: !air && first_quad.is_none(),
+                            invisible: !air && crate::entity_fx::invisible_shape(&b.name),
                             translucent: translucent_textures.get(key as usize).copied().unwrap_or(false),
                         });
                         parts.len() - 1
@@ -2820,8 +2821,8 @@ fn create(kind: Kind, o: &Options, pos: [f64; 3], p: [f64; 3], rng: Rng, spell: 
             Make::tint(&mut q, m.dust.get(o.state as usize), 1.0);
             q.size *= 0.675;
             q.life = ((((32.0 / (q.r() * 0.8 + 0.2)) as i32) as f32 * 0.9) as i32).max(1);
+            // The game leaves the roll of the previous tick at zero: the first frames sweep up to it.
             q.roll = q.r() * std::f32::consts::TAU;
-            q.old_roll = q.roll;
             q.roll_speed = (q.r() - 0.5) * 0.1;
         }
         K::Snowflake => {
@@ -4501,6 +4502,8 @@ impl ParticleRenderer {
     }
 }
 
+#[cfg(test)]
+mod shard_and_dust_tests;
 #[cfg(test)]
 mod tick_thread_tests;
 
