@@ -875,9 +875,12 @@ impl Server {
                 }
             }
         }
-        // Extra knockback: (velocity × dash) clamped, × 2.
-        let sp = if m.kind == Kind::ZombieNautilus { 0.5f32 } else { 0.6 };
-        let factor = (sp * m.movement_speed() as f32).clamp(0.2, 2.0) * 2.0;
+        let factor = charge_knockback(m);
+        // A strong Slowness leaves nothing: no knockback, and the charging nautilus is not slowed.
+        if factor <= 0.0 {
+            self.charge_stop(b);
+            return;
+        }
         let (sn, cs) = (sin(m.yaw * DEG), cos(m.yaw * DEG));
         match e {
             Ent::Player => self.player_knockback(f64::from(factor), f64::from(sn), f64::from(-cs)),
@@ -1177,6 +1180,15 @@ fn current_path(m: &mut Mob) -> Option<Path> {
     if skips_copies_and_dead_work() { m.nav.path.take() } else { m.nav.path.clone() }
 }
 
+/// Strength of a charge's extra knockback: (dash × movement speed) clamped, a quarter more per level
+/// of Speed and less per level of Slowness, × 2.
+fn charge_knockback(m: &Mob) -> f32 {
+    let dash = if m.kind == Kind::ZombieNautilus { 0.5f32 } else { 0.6 };
+    let level = |id: &str| m.x.effects.iter().find(|e| e.id == id).map_or(0, |e| e.amp + 1);
+    let boost = 0.25 * (level("minecraft:speed") - level("minecraft:slowness")) as f32;
+    ((dash * m.movement_speed() as f32).clamp(0.2, 2.0) + boost) * 2.0
+}
+
 /// What the partner test reads of a nautilus looking for a mate.
 #[derive(Clone, Copy)]
 pub(crate) struct Suitor {
@@ -1218,6 +1230,13 @@ mod tests {
     fn dig_pool(s: &mut Server) {
         let src = s.server_source();
         assert!(s.perform(src, POOL).0, "command refused: {POOL}");
+    }
+
+    fn put(s: &mut Server, kind: Kind, pos: [f64; 3]) -> i32 {
+        let m = s.new_mob(kind, pos, 0.0);
+        let id = m.id;
+        s.add_mob(m);
+        id
     }
 
     /// Brain tick of a nautilus out of the list, with the player it deals with installed.
@@ -1281,6 +1300,37 @@ mod tests {
             brain_tick(s, &mut m);
         }
         assert_eq!(m.bound_player(), None);
+        finish(p, dir);
+    }
+
+    /// Extra knockback of a charge, read on the velocity of the cow hit (half of the hit's own 0.4,
+    /// plus the extra): 1.2 without effect, a quarter × 2 per level of Speed or Slowness on top of
+    /// what the effect does to the movement speed, nothing at all once it drops to zero (the
+    /// nautilus then keeps its velocity). Fails on the code before (effect levels ignored).
+    #[test]
+    fn charge_knockback_follows_speed_and_slowness() {
+        let (mut p, dir) = open("naut-charge-push");
+        let s = &mut p.s;
+        let cases = [
+            ("", 0, 1.2),
+            ("minecraft:speed", 0, (0.6 * 1.2 + 0.25) * 2.0),
+            ("minecraft:slowness", 0, (0.6 * 0.85 - 0.25) * 2.0),
+            ("minecraft:slowness", 3, 0.0),
+        ];
+        for (i, (effect, amp, extra)) in cases.into_iter().enumerate() {
+            let x = 10.5 + 10.0 * i as f64;
+            let mut m = s.new_mob(Kind::Nautilus, [x, -60.0, 0.5], 0.0);
+            assert!(effect.is_empty() || s.give_mob_effect(&mut m, effect, 600, amp), "{effect} refused");
+            m.vel = [0.0, 0.0, 1.0];
+            let cow = put(s, Kind::Cow, [x, -60.0, 0.8]);
+            let mut b = m.sea.brain.take().expect("nautilus brain");
+            s.charge_hit(&mut m, &mut b);
+            assert_eq!(b.charge_cd, Some(80), "{effect} {amp}: the cow was not hit");
+            let pushed = s.mob_ref(cow).expect("cow").vel[2];
+            let (push, left) = if extra > 0.0 { (0.2 + extra, 0.6) } else { (0.4, 1.0) };
+            assert!((pushed - push).abs() < 1e-5, "{effect} {amp}: cow pushed at {pushed}, expected {push}");
+            assert!((m.vel[2] - left).abs() < 1e-9, "{effect} {amp}: nautilus left at {}", m.vel[2]);
+        }
         finish(p, dir);
     }
 }
