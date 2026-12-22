@@ -919,7 +919,8 @@ impl Solo {
         }
     }
 
-    /// Out-of-world tick: end of the background jobs, screens that advance by themselves.
+    /// End of the background jobs, screens that advance by themselves: called on every frame, so
+    /// nothing here may count time.
     pub fn tick(&mut self, lang: &rc_text::Lang) -> Vec<Out> {
         self.show_finished_reading();
         let mut msgs = Vec::new();

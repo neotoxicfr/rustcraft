@@ -1051,8 +1051,10 @@ impl Front {
         }
     }
 
-    /// Out-of-world tick: background jobs of the singleplayer screens (creation, copy, closing).
-    pub fn tick(&mut self, gui: &Gui) -> Vec<Action> {
+    /// What the background jobs of the out-of-world screens finished since the last call (world
+    /// opening steps, creation, copy, closing, account readings). Nothing here counts time: it may
+    /// be called on every frame, and never waits.
+    pub fn poll(&mut self, gui: &Gui) -> Vec<Action> {
         if let Some(s) = &mut self.save {
             let outs = s.tick(&gui.lang);
             if outs.iter().any(|o| matches!(o, crate::world_list::Out::Back)) {
@@ -1069,11 +1071,6 @@ impl Front {
                 };
                 outs.extend(s.tick(&gui.lang));
                 outs
-            }
-            // Singleplayer preparing (before `login`): out-of-world ticks.
-            Some(Screen::Loading(_)) => {
-                self.loading_tick();
-                return Vec::new();
             }
             _ => return Vec::new(),
         };

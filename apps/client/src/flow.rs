@@ -43,6 +43,30 @@ impl Args {
     }
 }
 
+/// Order of a frame outside a world. The finished jobs of its screens are looked for (`poll`) on
+/// every frame, like the game runs its pending tasks, and after the drawing: a waiting screen shows
+/// for one frame at least, even when its job is already over. `each_frame` false, the old path: on
+/// the ticks only, up to 50 ms later.
+pub(crate) fn menu_frame_order<A>(
+    app: &mut A,
+    due_ticks: u32,
+    each_frame: bool,
+    tick: fn(&mut A),
+    draw: impl FnOnce(&mut A),
+    poll: fn(&mut A),
+) {
+    for _ in 0..due_ticks {
+        tick(app);
+        if !each_frame {
+            poll(app);
+        }
+    }
+    draw(app);
+    if each_frame {
+        poll(app);
+    }
+}
+
 impl App {
     /// Frame outside a world: menu ticks (music, clicks), top screen over the panorama.
     pub(crate) fn menu_frame(&mut self) {
@@ -61,9 +85,13 @@ impl App {
         let elapsed = now.duration_since(self.last).as_secs_f64();
         let dt = elapsed.min(0.1);
         self.last = now;
-        for _ in 0..crate::ticking::due_ticks(&mut self.tick_acc, elapsed, TICK) {
-            self.menu_tick();
-        }
+        let due = crate::ticking::due_ticks(&mut self.tick_acc, elapsed, TICK);
+        let each_frame = rc_data::opt_switch!("RUSTCRAFT_OPT_MENU_JOBS_EACH_FRAME");
+        menu_frame_order(self, due, each_frame, App::menu_tick, |app| app.draw_menu_frame(dt), App::poll_front);
+    }
+
+    /// Drawing of a frame outside a world: top screen over the panorama.
+    fn draw_menu_frame(&mut self, dt: f64) {
         self.menus.outside = true;
         let mouse = self.gui_mouse();
         let aspect = self.renderer.as_ref().map_or(16.0 / 9.0, |r| r.aspect());
@@ -155,6 +183,15 @@ impl App {
         self.report_each_second(false);
     }
 
+    /// Finished background jobs of the screens outside a world (world opening steps, creation,
+    /// copies, closing), and what follows them.
+    fn poll_front(&mut self) {
+        if let Some(r) = &self.renderer {
+            let actions = self.front.poll(&r.gui);
+            self.front_actions(actions);
+        }
+    }
+
     /// Tick outside a world: menu music, sounds, menus and demo.
     fn menu_tick(&mut self) {
         if let Some(a) = self.audio.get() {
@@ -175,11 +212,8 @@ impl App {
         self.tick_audio();
         self.menus_tick();
         self.dialog_tick();
-        // Singleplayer screens: creation, copies, world closing as a background task.
-        if let Some(r) = &self.renderer {
-            let a = self.front.tick(&r.gui);
-            self.front_actions(a);
-        }
+        // Singleplayer preparing (before `login`): smoothed progress of the loading screen.
+        self.front.loading_tick();
         let clicks = std::mem::take(&mut self.front.clicks);
         if let Some(a) = self.audio.get() {
             for _ in 0..clicks {
