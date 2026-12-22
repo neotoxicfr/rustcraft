@@ -207,7 +207,8 @@ pub fn upgrade_to(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &
     convert(kind, root, from, to, context)
 }
 
-/// [`upgrade_to`], from any version: below [`OLDEST_CONVERTIBLE`], rules may be missing.
+/// [`upgrade_to`], from any version: below [`OLDEST_CONVERTIBLE`], the rules have still to be
+/// compared with the game's.
 fn convert(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &Context<'_>) -> Outcome {
     if from == to {
         return Outcome::Current;

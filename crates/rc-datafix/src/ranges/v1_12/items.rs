@@ -354,6 +354,9 @@ mod tests {
     #[test]
     fn odd_layers_of_flat_worlds() {
         if tables().is_none() {
+            let required = rc_data::env_str!("RUSTCRAFT_OPT_REQUIRE") == Some("1");
+            assert!(!required, "missing data: tables of the oldest worlds (RUSTCRAFT_OPT_REQUIRE=1)");
+            eprintln!("missing data: tables of the oldest worlds, test skipped");
             return;
         }
         let layers = |options: &str| {
