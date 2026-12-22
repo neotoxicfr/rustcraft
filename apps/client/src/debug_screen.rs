@@ -350,9 +350,10 @@ pub struct Profiling {
     pub frame_start: Option<Instant>,
     /// Per frame: duration (ns), sections, drawn sections, view distance, GPU %, heap MiB.
     pub rows: Vec<[f64; 6]>,
-    /// Load of each logical processor (`None`: not known on this system), per frame.
+    /// Load of each logical processor (`None`: not known on this system), per frame; the frames
+    /// between two readings share the same loads.
     pub cpu: Option<crate::profiling_zip::CpuStats>,
-    pub cpu_rows: Vec<Vec<f64>>,
+    pub cpu_rows: Vec<std::rc::Rc<[f64]>>,
     /// Duration of the previous frame (threshold of the slow frames).
     pub last_frame: Option<f64>,
     /// Frames at least three times slower than the previous one: (frame, date ms, its profile).
