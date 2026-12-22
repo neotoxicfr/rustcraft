@@ -200,6 +200,30 @@ fn natural_spawns_stay_within_the_view() {
     finish(p, dir);
 }
 
+/// A sculk sensor on the last ring of chunks whose blocks tick (simulation 2: chunk 3) is ticked,
+/// but the chunks beyond it are not: a vibration reaches it and waits, then is heard as soon as
+/// they are. Before: heard at once.
+#[test]
+fn a_vibration_waits_for_the_chunks_around_the_sensor() {
+    let (mut p, dir) = open("zs1-sensor");
+    p.s.sim_dist = 2;
+    cmd(&mut p, "setblock 56 -60 8 minecraft:sculk_sensor");
+    p.s.vib_force_schedule([56, -60, 8], "minecraft:step", [54.5, -59.5, 8.5], None);
+    let tick = |p: &mut Probe, n: i32| {
+        for _ in 0..n {
+            p.s.time += 1;
+            p.s.tick_block_entities();
+        }
+        state_string(&p.s, p.s.get([56, -60, 8]))
+    };
+    let waiting = tick(&mut p, 20);
+    assert!(waiting.contains("sculk_sensor_phase=inactive"), "heard at the edge of the simulation: {waiting}");
+    p.s.sim_dist = 3;
+    let heard = tick(&mut p, 1);
+    assert!(heard.contains("sculk_sensor_phase=active"), "not heard once the chunks live: {heard}");
+    finish(p, dir);
+}
+
 /// A piston's event asks for the simulation distance alone, not the view: queued two chunks
 /// beyond the view, it runs; out of the simulation distance, it waits and runs on return.
 #[test]
