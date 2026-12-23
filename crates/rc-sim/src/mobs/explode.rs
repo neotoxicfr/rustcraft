@@ -611,10 +611,6 @@ impl Server {
         if rc_data::env_flag!("RUSTCRAFT_S4LOG") {
             eprintln!("explosion: {t:?} at {pos:?}, distance {dist:.3}, seen part {exposure}, damage {dmg}");
         }
-        self.prog.expl_impact = Some((self.pos, cause.map(str::to_owned)));
-        // Ordinary explosion: the grace of an impulse in progress is cancelled.
-        let at = self.pos;
-        self.life.vit.impulse_from_explosion(false, at);
         // F12: author out of the list (creeper) or found again (ghast), otherwise anonymous.
         let owner = match (source, by) {
             (Some(s), _) => Some(s.clone()),
@@ -647,6 +643,11 @@ impl Server {
                 self.hurt(ty, dmg);
             }
         }
+        // Noted after the hit, which got a sleeper up beside its bed.
+        let at = self.pos;
+        self.prog.expl_impact = Some((at, cause.map(str::to_owned)));
+        // Ordinary explosion: the grace of an impulse in progress is cancelled.
+        self.life.vit.impulse_from_explosion(false, at);
         if self.game_mode == 3 {
             return (None, hit);
         }

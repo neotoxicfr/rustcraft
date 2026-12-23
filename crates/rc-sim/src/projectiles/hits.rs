@@ -93,7 +93,8 @@ impl Server {
             self.prog.dmg_src = crate::item_use::DmgSrc { pos: Some(pos), ..Default::default() };
         }
         if t == Ent::Player {
-            self.prog.dmg_src.along_flight = true;
+            // A rocket's blast pushes away from the rocket, not along its flight.
+            self.prog.dmg_src.along_flight = ty != "minecraft:fireworks";
         }
         match t {
             Ent::Player => match by {

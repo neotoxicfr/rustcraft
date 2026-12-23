@@ -161,6 +161,29 @@ fn knockback_starts_beside_the_bed() {
     assert_woken(&p, "an arrow");
     let [x, _, z] = p.s.mobs.player_vel;
     assert!(x > 0.1 && z.abs() < 1.0e-9, "not along the flight: {:?}", p.s.mobs.player_vel);
+
+    // The blast of a rocket is a projectile's too, but pushes away from the rocket.
+    lie(&mut p);
+    p.s.life.vit.cooldown = 0;
+    p.s.mobs.player_vel = [0.0; 3];
+    let from_pillow = (between[0] - pillow[0], between[2] - pillow[2]);
+    let _ = p.s.proj_damage(crate::mobs::mob::Ent::Player, "minecraft:fireworks", 1.0, None, from_pillow);
+    assert_woken(&p, "a rocket");
+    assert!(away(p.s.mobs.player_vel) > 0.1, "a rocket pushed towards the bed: {:?}", p.s.mobs.player_vel);
+}
+
+/// The place an explosion hit the player, where a fall is measured from, is noted once the hit got
+/// it out of bed. Before: the pillow.
+#[test]
+fn an_explosion_is_noted_where_the_sleeper_gets_up() {
+    let (mut p, _dir) = with_bed("m11-impact");
+    let stand = standing_place(&mut p);
+    lie(&mut p);
+    let blast = crate::mobs::explode::Blast::Block;
+    p.s.explode_with(None, None, None, [6.5, -59.0, 3.5], 3.0, false, "minecraft:explosion", blast);
+    assert_woken(&p, "an explosion");
+    let impact = p.s.prog.expl_impact.as_ref().map(|(at, _)| *at);
+    assert_eq!(impact, Some(stand));
 }
 
 /// `/tp` and `/spreadplayers` get the sleeper up first, here and to another world; `~` is measured
