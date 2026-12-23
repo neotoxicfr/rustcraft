@@ -726,3 +726,48 @@ fn the_games_packs_have_all_their_tags() {
     crate::packs::stack(&mut jar, &packs, &crate::packs::explicit(&packs, &ids, &[]));
     crate::pack_types::check(&jar, &data).expect("every pack of the game");
 }
+
+/// The rain level stays what it was in the worlds without weather: bees do not mind it there.
+#[test]
+fn bees_ignore_the_rain_of_another_world() {
+    let w = World::new("bees", Preset::Flat, &[]);
+    let mut p = w.open();
+    assert!(run(&mut p, "time set 6000"), "time refused");
+    let mut home = |world: &str| {
+        p.s.enter_world(world);
+        (p.s.life.weather.rain_level, p.s.life.weather.thunder_level) = (1.0, 1.0);
+        (crate::mobs::wild::bee::stay_in_hive(&p.s), crate::mobs::wild::bee::raining(&p.s))
+    };
+    assert_eq!(home("minecraft:overworld"), (true, true));
+    assert_eq!(home(NETHER), (false, false));
+    assert_eq!(home("minecraft:the_end"), (false, false));
+}
+
+/// An overworld whose type has no sky light draws phantoms at any hour, at any height, under a roof.
+#[test]
+fn phantoms_come_at_noon_to_an_overworld_without_sky_light() {
+    let overworld = |sky: bool| {
+        format!(
+            r#"{{"min_y":-64,"height":384,"logical_height":384,"coordinate_scale":1.0,"has_skylight":{sky},
+                "has_ceiling":false,"ambient_light":0.0,"default_clock":"overworld"}}"#
+        )
+    };
+    let w = World::new("phantoms", Preset::Flat, &[]);
+    for sky in [true, false] {
+        w.write("data/minecraft/dimension_type/overworld.json", overworld(sky).as_bytes());
+        let mut p = w.open();
+        for command in ["time set 6000", "difficulty hard"] {
+            assert!(run(&mut p, command), "{command}");
+        }
+        p.s.load_now(&[(-1, -1), (-1, 0), (0, -1), (0, 0)]);
+        assert!(run(&mut p, "setblock 0 110 0 minecraft:stone"), "no roof");
+        (p.s.pos, p.s.game_mode) = ([0.5, 100.0, 0.5], 0);
+        p.s.prog.stats.set("minecraft:custom", "minecraft:time_since_rest", i32::MAX);
+        for _ in 0..60 {
+            p.s.mobs.phantom_next = 1;
+            p.s.phantom_spawner_tick();
+        }
+        let phantoms = p.s.mobs.of_kind(crate::mobs::species::Kind::Phantom).count();
+        assert_eq!(phantoms > 0, !sky, "sky light {sky}: {phantoms} phantoms");
+    }
+}

@@ -53,14 +53,15 @@ pub fn too_far(m: &Mob, p: [i32; 3]) -> bool {
 }
 
 /// Environment attribute "bees stay in the hive": night of the day timeline
-/// (12,542 → 23,460), rain or thunderstorm.
+/// (12,542 → 23,460), rain or thunderstorm where there is a weather.
 pub fn stay_in_hive(s: &Server) -> bool {
-    s.day_is_within(12_542..23_460) || s.life.weather.rain_level > 0.0 || s.life.weather.thunder_eff() > 0.0
+    let w = &s.life.weather;
+    s.day_is_within(12_542..23_460) || s.has_weather() && (w.rain_level > 0.0 || w.thunder_eff() > 0.0)
 }
 
-/// World rain (rain level above 0.2).
+/// World rain (rain level above 0.2, where there is a weather: the level is kept elsewhere).
 pub fn raining(s: &Server) -> bool {
-    s.life.weather.rain_level > 0.2
+    s.has_weather() && s.life.weather.rain_level > 0.2
 }
 
 /// Block entity of the retained hive if valid (neither too far, nor absent).
