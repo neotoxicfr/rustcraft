@@ -1085,7 +1085,7 @@ impl Server {
 
     /// Filling of a container (double chest included): 0 empty, otherwise 1 + ⌊r × 14⌋.
     pub(crate) fn container_fill(&self, s: u32, p: P) -> i32 {
-        let Some(size) = self.container_size(s) else { return 0 };
+        let (Some(size), Some(parts)) = (self.container_size(s), self.container_at(p)) else { return 0 };
         // Blocked chest (conductor or sitting cat above a half): read as empty.
         let n = self.data.block_of(s).map_or("", |b| b.name.as_str());
         if (n == "minecraft:chest" || n == "minecraft:trapped_chest" || n.ends_with("copper_chest"))
@@ -1093,17 +1093,7 @@ impl Server {
         {
             return 0;
         }
-        let mut parts: Vec<P> = vec![p];
-        let mut total = size;
-        if let Some(other) = self.chest_other_half(s, p) {
-            // Left half first, like the game.
-            if self.view().get(s, PropKey::Type) == Some("right") {
-                parts.insert(0, other);
-            } else {
-                parts.push(other);
-            }
-            total *= 2;
-        }
+        let total = size * parts.len();
         let mut r = 0.0f32;
         for q in parts {
             for (item, count, own) in self.be_item_counts_full(q) {

@@ -878,7 +878,9 @@ impl Server {
     /// Sealed loot of one half drawn, like at any access to its slots.
     fn unseal_half(&mut self, h: &Half) {
         match h {
-            Half::Here(p) => self.unseal_for_access(*p),
+            Half::Here(p) => {
+                self.unseal_for_access(*p);
+            }
             Half::Removed(p, be) => {
                 self.unpack_loot_of(&mut lock(be), *p, false);
             }

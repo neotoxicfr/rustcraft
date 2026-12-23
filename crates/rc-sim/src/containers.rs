@@ -453,27 +453,9 @@ impl Server {
 
     /// Double chest: (top half of the menu, bottom half).
     fn chest_pair(&self, pos: [i32; 3]) -> Option<([i32; 3], [i32; 3])> {
-        let ty = self.prop(pos, PropKey::Type)?;
-        let facing = self.prop(pos, PropKey::Facing)?;
-        // Clockwise from the chest's gaze direction.
-        let cw = |f: &str| match f {
-            "north" => [1, 0, 0],
-            "east" => [0, 0, 1],
-            "south" => [-1, 0, 0],
-            _ => [0, 0, -1],
-        };
-        let d = cw(facing);
-        let (dx, dz) = match ty {
-            "left" => (d[0], d[2]),
-            "right" => (-d[0], -d[2]),
-            _ => return None,
-        };
-        let other = [pos[0] + dx, pos[1], pos[2] + dz];
-        if self.block_name(other) != self.block_name(pos) {
-            return None;
-        }
+        let other = self.chest_partner(self.get(pos), pos)?;
         // The "right" half comes first.
-        if ty == "right" { Some((pos, other)) } else { Some((other, pos)) }
+        if self.prop(pos, PropKey::Type) == Some("right") { Some((pos, other)) } else { Some((other, pos)) }
     }
 
     fn container_items(&self, pos: [i32; 3], size: usize) -> Vec<Option<Stack>> {
