@@ -1,0 +1,21 @@
+{
+    Level: {
+        Entities: [
+            {
+                id: "minecraft:ravager",
+                CustomName: 5,
+                ArmorItems: [{id: "minecraft:ravager_spawn_egg"}],
+                HandItems: 3
+            },
+            {
+                id: "minecraft:falling_block",
+                TileEntityData: {
+                    SpawnData: {id: "minecraft:ravager"},
+                    id: "minecraft:mob_spawner",
+                    SpawnPotentials: [{Entity: {id: "minecraft:ravager"}}]
+                }
+            }
+        ]
+    },
+    DataVersion: 1927
+}

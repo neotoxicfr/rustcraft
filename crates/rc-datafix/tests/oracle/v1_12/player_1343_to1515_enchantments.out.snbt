@@ -1,0 +1,69 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:stick",
+            Count: 1b,
+            tag: {
+                Enchantments: [
+                    {lvl: 1s, id: "minecraft:protection"},
+                    {lvl: 1s, id: "minecraft:fire_protection"},
+                    {lvl: 1s, id: "minecraft:feather_falling"},
+                    {lvl: 1s, id: "minecraft:blast_protection"},
+                    {lvl: 1s, id: "minecraft:projectile_protection"},
+                    {lvl: 1s, id: "minecraft:respiration"},
+                    {lvl: 1s, id: "minecraft:aqua_affinity"},
+                    {lvl: 1s, id: "minecraft:thorns"},
+                    {lvl: 1s, id: "minecraft:depth_strider"},
+                    {lvl: 1s, id: "minecraft:frost_walker"},
+                    {lvl: 1s, id: "minecraft:binding_curse"},
+                    {lvl: 1s, id: "minecraft:sharpness"},
+                    {lvl: 1s, id: "minecraft:smite"},
+                    {lvl: 1s, id: "minecraft:bane_of_arthropods"},
+                    {lvl: 1s, id: "minecraft:knockback"},
+                    {lvl: 1s, id: "minecraft:fire_aspect"},
+                    {lvl: 1s, id: "minecraft:looting"},
+                    {lvl: 1s, id: "minecraft:sweeping"},
+                    {lvl: 1s, id: "minecraft:efficiency"},
+                    {lvl: 1s, id: "minecraft:silk_touch"},
+                    {lvl: 1s, id: "minecraft:unbreaking"},
+                    {lvl: 1s, id: "minecraft:fortune"},
+                    {lvl: 1s, id: "minecraft:power"},
+                    {lvl: 1s, id: "minecraft:punch"},
+                    {lvl: 1s, id: "minecraft:flame"},
+                    {lvl: 1s, id: "minecraft:infinity"},
+                    {lvl: 1s, id: "minecraft:luck_of_the_sea"},
+                    {lvl: 1s, id: "minecraft:lure"},
+                    {lvl: 1s, id: "minecraft:loyalty"},
+                    {lvl: 1s, id: "minecraft:impaling"},
+                    {lvl: 1s, id: "minecraft:riptide"},
+                    {lvl: 1s, id: "minecraft:channeling"},
+                    {lvl: 1s, id: "minecraft:mending"},
+                    {lvl: 1s, id: "minecraft:vanishing_curse"},
+                    {lvl: 1s, id: "null"},
+                    {lvl: 1s, id: "null"},
+                    {lvl: 2s, id: "minecraft:protection"},
+                    {lvl: 3, id: "minecraft:protection"},
+                    {lvl: 1b, id: "minecraft:sharpness"},
+                    {id: "minecraft:protection"}
+                ]
+            }
+        },
+        {
+            id: "minecraft:enchanted_book",
+            Count: 1b,
+            tag: {StoredEnchantments: [{lvl: 1s, id: "minecraft:mending"}, 5]}
+        },
+        {id: "minecraft:stick", Count: 1b, tag: {Enchantments: []}},
+        {id: "minecraft:stick", Count: 1b, tag: {StoredEnchantments: {}, ench: "x"}},
+        {
+            id: "minecraft:stick",
+            Count: 1b,
+            tag: {
+                StoredEnchantments: [{lvl: 2s, id: "minecraft:smite"}],
+                Enchantments: [{lvl: 1s, id: "minecraft:sharpness"}]
+            }
+        },
+        {id: "minecraft:stick", Count: 1b, tag: {Enchantments: [1, 2]}}
+    ],
+    DataVersion: 1343
+}

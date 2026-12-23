@@ -1,0 +1,20 @@
+{
+    DataVersion: 2586,
+    Dimension: "minecraft:overworld",
+    Inventory: [
+        {id: "minecraft:grass_path", Count: 5b, Slot: 0b},
+        {
+            id: "minecraft:diamond_sword",
+            Count: 1b,
+            Slot: 1b,
+            tag: {Damage: 3, Enchantments: [{id: "minecraft:sharpness", lvl: 5s}]}
+        },
+        {
+            id: "minecraft:spawner",
+            Count: 1b,
+            Slot: 2b,
+            tag: {BlockEntityTag: {SpawnData: {id: "minecraft:pig"}}}
+        }
+    ],
+    EnderItems: []
+}

@@ -251,13 +251,13 @@ pub struct CustomSpawners {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MonsterLight {
     block_limit: i32,
-    level: LightLevel,
+    level: BrightnessBound,
 }
 
 /// The brightness bound: a fixed value, or drawn between two inclusive bounds (one draw of the
 /// world's random source, equal bounds included).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LightLevel {
+enum BrightnessBound {
     Fixed(i32),
     Uniform(i32, i32),
 }
@@ -265,7 +265,7 @@ enum LightLevel {
 impl MonsterLight {
     /// The surface's rule, also kept for a dimension type that cannot be read and for a level
     /// given by another kind of integer provider (the game's dimension types use none).
-    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: LightLevel::Uniform(0, 7) };
+    const SURFACE: MonsterLight = MonsterLight { block_limit: 0, level: BrightnessBound::Uniform(0, 7) };
 
     fn of(def: Option<&serde_json::Value>) -> MonsterLight {
         let Some(def) = def else { return Self::SURFACE };
@@ -273,10 +273,10 @@ impl MonsterLight {
         let level = &def["monster_spawn_light_level"];
         let kind = level["type"].as_str().map(|t| t.strip_prefix("minecraft:").unwrap_or(t));
         let level = match (int(level), kind) {
-            (Some(v), _) => Some(LightLevel::Fixed(v)),
-            (None, Some("constant")) => int(&level["value"]).map(LightLevel::Fixed),
+            (Some(v), _) => Some(BrightnessBound::Fixed(v)),
+            (None, Some("constant")) => int(&level["value"]).map(BrightnessBound::Fixed),
             (None, Some("uniform")) => {
-                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| LightLevel::Uniform(a, b))
+                int(&level["min_inclusive"]).zip(int(&level["max_inclusive"])).map(|(a, b)| BrightnessBound::Uniform(a, b))
             }
             _ => None,
         };
@@ -289,8 +289,8 @@ impl MonsterLight {
     /// The brightness bound for one spawn test.
     fn draw_level(self, rng: &mut JRand) -> i32 {
         match self.level {
-            LightLevel::Fixed(v) => v,
-            LightLevel::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
+            BrightnessBound::Fixed(v) => v,
+            BrightnessBound::Uniform(a, b) => rng.next_int_bound(b - a + 1) + a,
         }
     }
 }

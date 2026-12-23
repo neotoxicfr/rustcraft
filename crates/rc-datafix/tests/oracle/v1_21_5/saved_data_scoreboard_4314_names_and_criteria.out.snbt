@@ -1,0 +1,44 @@
+{
+    data: {
+        PlayerScores: [
+            {
+                Objective: "a",
+                Score: 3,
+                display: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                Name: "p"
+            }
+        ],
+        Objectives: [
+            {
+                DisplayName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.iron_chain",
+                Name: "a"
+            },
+            {DisplayName: "b", CriteriaName: "minecraft.used:minecraft.iron_chain", Name: "b"},
+            {
+                DisplayName: "c",
+                CriteriaName: "minecraft.crafted:minecraft.chain_command_block",
+                Name: "c"
+            },
+            {DisplayName: "d", CriteriaName: "minecraft.dropped:minecraft.iron_chain", Name: "d"},
+            {DisplayName: "e", CriteriaName: "minecraft.killed:minecraft.zombie", Name: "e"},
+            {DisplayName: "f", CriteriaName: "minecraft.custom:minecraft.chain", Name: "f"},
+            {DisplayName: "g", CriteriaName: "dummy", Name: "g"},
+            {DisplayName: "h", CriteriaName: "mymod.mined:minecraft.chain", Name: "h"},
+            {DisplayName: "i", CriteriaName: "minecraft.mined:minecraft.iron_chain", Name: "i"},
+            {CriteriaName: 5, Name: "j"}
+        ],
+        Teams: [
+            {
+                DisplayName: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                MemberNameSuffix: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                MemberNamePrefix: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""},
+                Name: "t",
+                Players: ["p"]
+            }
+        ],
+        DisplaySlots: {sidebar: "a"}
+    },
+    DataVersion: 4314
+}

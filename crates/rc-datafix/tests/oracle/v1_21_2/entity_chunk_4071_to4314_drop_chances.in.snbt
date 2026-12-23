@@ -1,0 +1,30 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            id: "minecraft:zombie",
+            ArmorDropChances: [0.085f, 2.0f, 0.085f, 0.0f],
+            HandDropChances: [1.0f, 0.085f]
+        },
+        {
+            id: "minecraft:zombie",
+            ArmorDropChances: [0.085f, 0.085f, 0.085f, 0.085f],
+            HandDropChances: [],
+            drop_chances: {head: 1.0f}
+        },
+        {
+            id: "minecraft:zombie",
+            ArmorDropChances: [1, "x", 0.5d, 2L, 3.0f, 4.0f],
+            HandDropChances: [0b, 1b, 2b],
+            drop_chances: {saddle: 1.0f}
+        },
+        {
+            id: "minecraft:zombie",
+            ArmorDropChances: [I; 1, 2],
+            HandDropChances: 5,
+            body_armor_drop_chance: "x"
+        },
+        {id: "minecraft:wolf", body_armor_drop_chance: 0.085d},
+        {id: "minecraft:wolf", body_armor_drop_chance: 2}
+    ]
+}

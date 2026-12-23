@@ -1,0 +1,14 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Sections: [
+            {Y: 0b, Palette: [{Name: "minecraft:stone"}, 5], BlockStates: [L;]},
+            {Y: 1b, Palette: "x", BlockStates: "y"},
+            {Y: 2b, Palette: "x"},
+            {Y: 3b, Palette: [I; 1], BlockStates: [L;]},
+            {Y: 4b, Palette: ["minecraft:stone"], BlockStates: [L;]},
+            {Y: 5b, Palette: {a: 1b}, BlockStates: [L;]}
+        ]
+    },
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

@@ -1,0 +1,89 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            Fuse: 40s,
+            fuse: 40s,
+            Pos: [0.0d, 64.0d, 0.0d],
+            block_state: {Name: "minecraft:tnt"},
+            id: "minecraft:tnt"
+        },
+        {fuse: 7, block_state: {Name: "minecraft:tnt"}, id: "minecraft:tnt"},
+        {
+            item: {
+                count: 1,
+                components: {"minecraft:potion_contents": {potion: "minecraft:poison", custom_color: 1234}},
+                id: "minecraft:tipped_arrow"
+            },
+            pickup: 1b,
+            id: "minecraft:arrow"
+        },
+        {
+            inBlockState: {Name: "minecraft:short_grass"},
+            item: {
+                count: 1,
+                components: {"minecraft:custom_data": {Potion: "minecraft:empty"}},
+                id: "minecraft:arrow"
+            },
+            id: "minecraft:arrow"
+        },
+        {
+            item: {
+                count: 1,
+                components: {"minecraft:potion_contents": {potion: "empty"}},
+                id: "minecraft:tipped_arrow"
+            },
+            id: "minecraft:arrow"
+        },
+        {
+            item: {count: 1, components: {"minecraft:custom_data": {Potion: 5}}, id: "minecraft:arrow"},
+            id: "minecraft:arrow"
+        },
+        {
+            item: {
+                count: 1,
+                components: {
+                    "minecraft:custom_data": {
+                        custom_potion_effects: [{duration: 100, amplifier: 1b, id: "minecraft:speed"}],
+                        CustomPotionColor: 5
+                    }
+                },
+                id: "minecraft:arrow"
+            },
+            id: "minecraft:arrow"
+        },
+        {item: {count: 1, id: "minecraft:arrow"}, id: "minecraft:arrow"},
+        {
+            item: {count: 1, id: "minecraft:spectral_arrow"},
+            Potion: "minecraft:poison",
+            Color: 5,
+            Duration: 9,
+            id: "minecraft:spectral_arrow"
+        },
+        {
+            item: {
+                count: 1,
+                components: {
+                    "minecraft:enchantments": {levels: {"minecraft:sweeping_edge": 1}},
+                    "minecraft:damage": 5
+                },
+                id: "minecraft:trident"
+            },
+            Trident: {
+                id: "trident",
+                Count: 1b,
+                tag: {Enchantments: [{lvl: 1s, id: "minecraft:sweeping"}], Damage: 5}
+            },
+            id: "minecraft:trident",
+            DealtDamage: 1b
+        },
+        {item: {id: "scute", Count: 1b}, Trident: 5, id: "minecraft:trident"},
+        {
+            item: {count: 1, id: "minecraft:turtle_scute"},
+            Trident: {id: "scute", Count: 1b},
+            id: "minecraft:trident"
+        },
+        {id: "minecraft:trident"}
+    ]
+}

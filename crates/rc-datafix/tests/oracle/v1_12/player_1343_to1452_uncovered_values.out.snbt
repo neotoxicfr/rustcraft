@@ -1,0 +1,74 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:creeper_spawn_egg",
+                                        Count: 1b,
+                                        tag: {EntityTag: {id: "minecraft:creeper"}}
+                                    },
+                                    {Damage: 14s, id: "minecraft:wool", Count: 1b},
+                                    {
+                                        id: "minecraft:stone",
+                                        Count: 1b,
+                                        tag: {EntityTag: {id: "minecraft:wolf", CollarColor: 1b}}
+                                    },
+                                    {
+                                        id: "minecraft:stone",
+                                        Count: 1b,
+                                        tag: {
+                                            BlockEntityTag: {
+                                                id: "minecraft:banner",
+                                                Patterns: [{Pattern: "cs", Color: 15}],
+                                                Base: 14
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:stone",
+                                        Count: 1b,
+                                        tag: {
+                                            BlockEntityTag: {
+                                                Record: 2256,
+                                                id: "minecraft:jukebox",
+                                                RecordItem: {id: "minecraft:music_disc_13", Count: 1b}
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:stone",
+                                        Count: 1b,
+                                        tag: {
+                                            EntityTag: {
+                                                id: "minecraft:villager",
+                                                Offers: {
+                                                    Recipes: [{buy: {id: "minecraft:pumpkin", Count: 1b}}]
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        id: "minecraft:stone",
+                                        Count: 1b,
+                                        tag: {CanDestroy: ["minecraft:log"]}
+                                    }
+                                ],
+                                id: "minecraft:trapped_chest"
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    DataVersion: 1343
+}

@@ -1,0 +1,5 @@
+{
+    generatorOptions: "minecraft:bedrock,3*minecraft:stone,52*minecraft:cut_sandstone",
+    generatorName: "flat",
+    DataVersion: 1343
+}

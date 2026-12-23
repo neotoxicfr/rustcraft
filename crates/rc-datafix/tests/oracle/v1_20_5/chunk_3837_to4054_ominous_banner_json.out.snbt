@@ -1,0 +1,45 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            components: {
+                "minecraft:rarity": "uncommon",
+                "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+            },
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 1,
+            y: 0,
+            components: {
+                "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\",\"translate\":\"x\"}"
+            },
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 2,
+            y: 0,
+            components: {"minecraft:item_name": "{\"translate\":[\"block.minecraft.ominous_banner\"]}"},
+            z: 0,
+            id: "minecraft:banner"
+        },
+        {
+            x: 3,
+            y: 0,
+            components: {
+                "minecraft:rarity": "uncommon",
+                "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\"}"
+            },
+            z: 0,
+            id: "minecraft:banner"
+        }
+    ],
+    yPos: -4,
+    DataVersion: 3837,
+    xPos: 0
+}

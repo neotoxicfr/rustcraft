@@ -1,0 +1,85 @@
+{
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            front_text: {
+                color: "black",
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                has_glowing_text: 0b
+            }
+        },
+        {
+            back_text: {
+                filtered_messages: ["{\"text\":\"a\"}", "{\"text\":\"\"}", "\"\"", "{\"text\": \"\"}"],
+                messages: ["{\"text\":\"a\"}"]
+            },
+            x: 1,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            front_text: {
+                filtered_messages: ["{\"text\":\"***\"}", "{\"text\":\"b\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"]
+            }
+        },
+        {
+            x: 2,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            Text1: "{\"text\":\"kept\"}",
+            front_text: {filtered_messages: [], messages: []}
+        },
+        {
+            back_text: {filtered_messages: ["{\"text\":\"\"}", "{\"text\":\"x\"}"]},
+            _filtered_correct: 0b,
+            x: 3,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            front_text: {messages: []}
+        },
+        {
+            back_text: {filtered_messages: ["{\"text\":\"\"}"], messages: 5},
+            _filtered_correct: "yes",
+            is_waxed: 1b,
+            x: 4,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            front_text: "x"
+        },
+        {
+            back_text: {filtered_messages: 5, messages: ["{\"text\":\"a\"}"]},
+            x: 5,
+            y: 64,
+            z: 0,
+            id: "minecraft:sign",
+            front_text: {filtered_messages: ["{\"text\":\"a\"}", 7, 8], messages: ["{\"text\":\"a\"}", 7]}
+        },
+        {
+            x: 6,
+            y: 64,
+            z: 0,
+            id: "minecraft:hanging_sign",
+            front_text: {
+                filtered_messages: ["{\"text\":\"***\"}", "{\"text\":\"b\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"],
+                messages: ["{\"text\":\"a\"}", "{\"text\":\"b\"}", "{\"text\":\"\"}", "{\"text\":\"\"}"]
+            }
+        },
+        {
+            Color: "red",
+            x: 7,
+            y: 64,
+            z: 0,
+            id: "minecraft:hanging_sign",
+            front_text: {filtered_messages: ["{\"text\":\"\"}"], messages: ["{\"text\":\"a\"}"]}
+        }
+    ],
+    DataVersion: 3463,
+    xPos: 0
+}

@@ -1,0 +1,19 @@
+{
+    DataVersion: 1948,
+    size: [1, 1, 1],
+    entities: [
+        {
+            nbt: {id: "zombie_pigman", HandItems: [{id: "bee_hive", Count: 1b}]},
+            pos: [0.0d, 0.0d, 0.0d]
+        }
+    ],
+    blocks: [{nbt: {id: "jigsaw", final_state: "bee_hive"}, state: 0, pos: [0, 0, 0]}, {state: 1}],
+    palette: [
+        {Name: "minecraft:bee_hive", Properties: {facing: "north"}},
+        {Name: "minecraft:jigsaw", Properties: {facing: "up"}}
+    ],
+    palettes: [
+        [{Name: "minecraft:bee_hive", Properties: {facing: "north"}}],
+        [{Name: "minecraft:bee_hive", Properties: {facing: "north"}}]
+    ]
+}

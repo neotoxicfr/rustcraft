@@ -1,0 +1,16 @@
+{
+    ShoulderEntityLeft: {},
+    RootVehicle: {
+        Entity: {
+            Passengers: [{attributes: [{id: "minecraft:nameplate_distance"}], id: "zombie"}],
+            id: "mymod:thing"
+        }
+    },
+    recipeBook: {recipes: ["stick", 5], toBeDisplayed: ["minecraft:stick"]},
+    ender_pearls: {},
+    EnderItems: "x",
+    equipment: [{count: 1, id: "swamp_explorer_map"}],
+    attributes: 5,
+    DataVersion: 4786,
+    Inventory: [{count: 1, id: "swamp_explorer_map"}, 5]
+}

@@ -1,0 +1,1 @@
+{DataVersion: 4290, block_entities: [{id: "minecraft:chest", CustomName: {text: "a", hover_event: {action: "show_item", id: "chain"}}, Items: [{Slot: 0b, id: "minecraft:stone", count: 1, components: {"minecraft:custom_name": {text: "a", hover_event: {action: "show_item", id: "chain"}}}}]}]}

@@ -1,0 +1,8 @@
+{
+  DataVersion: 4314, seed: 1L, bonus_chest: 0b, dimensions: {
+    "minecraft:overworld": {generator: {type: "minecraft:flat", settings: {layers: [{block: "minecraft:chain"}]}}},
+    "mymod:void": {type: "mymod:void", generator: {type: "mymod:void"}},
+    "minecraft:the_nether": {generator: {type: "minecraft:noise", settings: "minecraft:nether"}},
+    "minecraft:the_end": {generator: {type: "minecraft:noise", settings: "minecraft:end"}}
+  }
+}

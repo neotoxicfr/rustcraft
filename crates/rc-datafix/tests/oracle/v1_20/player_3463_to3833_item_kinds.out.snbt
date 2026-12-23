@@ -1,0 +1,184 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:charged_projectiles": [
+                    {count: 1, id: "minecraft:arrow"},
+                    {
+                        count: 1,
+                        components: {"minecraft:potion_contents": {potion: "minecraft:poison"}},
+                        id: "minecraft:tipped_arrow"
+                    }
+                ]
+            },
+            id: "minecraft:crossbow"
+        },
+        {count: 1, id: "minecraft:crossbow"},
+        {count: 1, components: {"minecraft:charged_projectiles": 5}, id: "minecraft:crossbow"},
+        {
+            count: 1,
+            components: {"minecraft:bundle_contents": [{count: 1, id: "minecraft:turtle_scute"}, {}]},
+            id: "minecraft:bundle"
+        },
+        {count: 1, id: "minecraft:bundle"},
+        {
+            count: 1,
+            components: {
+                "minecraft:custom_data": {
+                    ChargedProjectiles: [{count: 1, id: "minecraft:turtle_scute"}],
+                    Items: [{count: 1, id: "minecraft:turtle_scute"}],
+                    instrument: "x",
+                    Charged: 1b,
+                    Potion: "x",
+                    map: 5
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:map_decorations": {
+                    "": {x: 0.0d, z: 0.0d, type: "player", rotation: 0.0f},
+                    a: {x: 1.0d, z: 2.0d, type: "red_x", rotation: 180.0f},
+                    b: {x: 0.0d, z: 0.0d, type: "player", rotation: 0.1f}
+                },
+                "minecraft:map_id": 5
+            },
+            id: "minecraft:filled_map"
+        },
+        {count: 1, components: {"minecraft:map_id": "x"}, id: "minecraft:filled_map"},
+        {
+            count: 1,
+            components: {
+                "minecraft:map_decorations": {
+                    22: {x: 0.0d, z: 0.0d, type: "banner_brown", rotation: 0.0f},
+                    23: {x: 0.0d, z: 0.0d, type: "banner_green", rotation: 0.0f},
+                    24: {x: 0.0d, z: 0.0d, type: "banner_red", rotation: 0.0f},
+                    25: {x: 0.0d, z: 0.0d, type: "banner_black", rotation: 0.0f},
+                    26: {x: 0.0d, z: 0.0d, type: "red_x", rotation: 0.0f},
+                    27: {x: 0.0d, z: 0.0d, type: "village_desert", rotation: 0.0f},
+                    28: {x: 0.0d, z: 0.0d, type: "village_plains", rotation: 0.0f},
+                    29: {x: 0.0d, z: 0.0d, type: "village_savanna", rotation: 0.0f},
+                    30: {x: 0.0d, z: 0.0d, type: "village_snowy", rotation: 0.0f},
+                    31: {x: 0.0d, z: 0.0d, type: "village_taiga", rotation: 0.0f},
+                    32: {x: 0.0d, z: 0.0d, type: "jungle_temple", rotation: 0.0f},
+                    10: {x: 0.0d, z: 0.0d, type: "banner_white", rotation: 0.0f},
+                    33: {x: 0.0d, z: 0.0d, type: "swamp_hut", rotation: 0.0f},
+                    11: {x: 0.0d, z: 0.0d, type: "banner_orange", rotation: 0.0f},
+                    12: {x: 0.0d, z: 0.0d, type: "banner_magenta", rotation: 0.0f},
+                    13: {x: 0.0d, z: 0.0d, type: "banner_light_blue", rotation: 0.0f},
+                    14: {x: 0.0d, z: 0.0d, type: "banner_yellow", rotation: 0.0f},
+                    15: {x: 0.0d, z: 0.0d, type: "banner_lime", rotation: 0.0f},
+                    16: {x: 0.0d, z: 0.0d, type: "banner_pink", rotation: 0.0f},
+                    17: {x: 0.0d, z: 0.0d, type: "banner_gray", rotation: 0.0f},
+                    18: {x: 0.0d, z: 0.0d, type: "banner_light_gray", rotation: 0.0f},
+                    19: {x: 0.0d, z: 0.0d, type: "banner_cyan", rotation: 0.0f},
+                    0: {x: 0.0d, z: 0.0d, type: "player", rotation: 0.0f},
+                    1: {x: 0.0d, z: 0.0d, type: "frame", rotation: 0.0f},
+                    2: {x: 0.0d, z: 0.0d, type: "red_marker", rotation: 0.0f},
+                    3: {x: 0.0d, z: 0.0d, type: "blue_marker", rotation: 0.0f},
+                    4: {x: 0.0d, z: 0.0d, type: "target_x", rotation: 0.0f},
+                    5: {x: 0.0d, z: 0.0d, type: "target_point", rotation: 0.0f},
+                    6: {x: 0.0d, z: 0.0d, type: "player_off_map", rotation: 0.0f},
+                    7: {x: 0.0d, z: 0.0d, type: "player_off_limits", rotation: 0.0f},
+                    8: {x: 0.0d, z: 0.0d, type: "mansion", rotation: 0.0f},
+                    9: {x: 0.0d, z: 0.0d, type: "monument", rotation: 0.0f},
+                    20: {x: 0.0d, z: 0.0d, type: "banner_purple", rotation: 0.0f},
+                    21: {x: 0.0d, z: 0.0d, type: "banner_blue", rotation: 0.0f}
+                }
+            },
+            id: "minecraft:filled_map"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:potion_contents": {custom_effects: [{id: "minecraft:speed"}], potion: "poison", custom_color: 5}
+            },
+            id: "minecraft:potion"
+        },
+        {count: 1, id: "minecraft:splash_potion"},
+        {
+            count: 1,
+            components: {"minecraft:potion_contents": {potion: "empty"}},
+            id: "minecraft:lingering_potion"
+        },
+        {
+            count: 1,
+            components: {"minecraft:potion_contents": {custom_color: "x"}},
+            id: "minecraft:tipped_arrow"
+        },
+        {
+            count: 1,
+            components: {"minecraft:suspicious_stew_effects": []},
+            id: "minecraft:suspicious_stew"
+        },
+        {
+            count: 1,
+            components: {"minecraft:debug_stick_state": {"minecraft:oak_log": "axis"}},
+            id: "minecraft:debug_stick"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:bucket_entity_data": {Variant: 1, HuntingCooldown: 7L, Health: 3.0f, Age: 5},
+                "minecraft:custom_data": {Other: 1b}
+            },
+            id: "minecraft:axolotl_bucket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {BucketVariantTag: 65536}},
+            id: "minecraft:tropical_fish_bucket"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:bucket_entity_data": {NoGravity: 1b, Silent: 1b, Invulnerable: 1b, NoAI: 1b, Glowing: 1b}
+            },
+            id: "minecraft:cod_bucket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {Other: 1b}},
+            id: "minecraft:salmon_bucket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {Health: 1.0f}},
+            id: "minecraft:pufferfish_bucket"
+        },
+        {
+            count: 1,
+            components: {"minecraft:bucket_entity_data": {Age: 1}},
+            id: "minecraft:tadpole_bucket"
+        },
+        {count: 1, components: {"minecraft:custom_data": {Age: 1}}, id: "minecraft:water_bucket"},
+        {
+            count: 1,
+            components: {"minecraft:instrument": "ponder_goat_horn"},
+            id: "minecraft:goat_horn"
+        },
+        {count: 1, components: {"minecraft:recipes": ["stick", 5]}, id: "minecraft:knowledge_book"},
+        {
+            count: 1,
+            components: {
+                "minecraft:lodestone_tracker": {target: {pos: [I; 1, 2, 3], dimension: "minecraft:overworld"}}
+            },
+            id: "minecraft:compass"
+        },
+        {
+            count: 1,
+            components: {"minecraft:lodestone_tracker": {tracked: 0b}},
+            id: "minecraft:compass"
+        },
+        {count: 1, components: {"minecraft:lodestone_tracker": {}}, id: "minecraft:compass"},
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {LodestoneTracked: 1b}},
+            id: "minecraft:compass"
+        }
+    ],
+    DataVersion: 3463
+}

@@ -1,0 +1,46 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            item: {id: "scute", Count: 1b, tag: {Enchantments: [{id: "sweeping"}]}},
+            id: "minecraft:trident"
+        },
+        {item: 5, Trident: "x", id: "minecraft:trident"},
+        {
+            inBlockState: 5,
+            item: {
+                id: "minecraft:turtle_scute",
+                tag: {EntityTag: {block_state: {Name: "minecraft:tnt"}, id: "minecraft:tnt"}}
+            },
+            Trident: {id: "scute", tag: {EntityTag: {id: "tnt"}}},
+            id: "minecraft:trident"
+        },
+        {item: {}, CustomName: 5, Trident: {}, id: "minecraft:trident", HandItems: 5},
+        {
+            inBlockState: 5,
+            item: {id: "minecraft:arrow", Count: 1},
+            id: "minecraft:arrow",
+            CustomName: 5,
+            ArmorItems: [
+                {
+                    id: "minecraft:turtle_scute",
+                    tag: {BlockEntityTag: {id: "crafter"}, EntityTag: {id: "othermod:x"}}
+                }
+            ],
+            HandItems: [5]
+        },
+        {
+            inBlockState: {Name: "minecraft:short_grass"},
+            custom_potion_effects: [],
+            item: {id: "minecraft:tipped_arrow", Count: 1},
+            Potion: "",
+            id: "minecraft:arrow"
+        },
+        {
+            inBlockState: {Name: "minecraft:short_grass"},
+            item: {id: "minecraft:spectral_arrow", Count: 1},
+            id: "minecraft:spectral_arrow"
+        }
+    ]
+}

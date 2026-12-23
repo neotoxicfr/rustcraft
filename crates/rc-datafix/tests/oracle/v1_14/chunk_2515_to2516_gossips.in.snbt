@@ -1,0 +1,19 @@
+{
+    DataVersion: 2515,
+    Level: {
+        Entities: [
+            {
+                id: "minecraft:villager",
+                Gossips: [
+                    {Type: "trading", Value: 25, TargetMost: 11L, TargetLeast: 12L},
+                    {Type: "minor_negative", TargetMost: 0L, TargetLeast: 1L},
+                    5
+                ]
+            },
+            {id: "minecraft:villager", Gossips: {}},
+            {id: "minecraft:villager"},
+            {id: "minecraft:zombie_villager", Gossips: [{TargetMost: 11L, TargetLeast: 12L}]},
+            {id: "minecraft:wandering_trader", Gossips: [{TargetMost: 11L, TargetLeast: 12L}]}
+        ]
+    }
+}

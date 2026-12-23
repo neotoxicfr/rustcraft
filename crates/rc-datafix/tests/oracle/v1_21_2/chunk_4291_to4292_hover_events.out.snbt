@@ -1,0 +1,78 @@
+{
+    block_entities: [
+        {
+            CustomName: {
+                extra: [
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {hover_event: {action: "show_text", value: "c"}, text: "b"}
+                        },
+                        text: "a"
+                    },
+                    {hover_event: {action: "show_text"}, text: "a"},
+                    {
+                        hover_event: {
+                            components: {
+                                "minecraft:custom_name": {text: "n", click_event: {action: "open_file", path: "f"}}
+                            },
+                            count: 3,
+                            action: "show_item",
+                            id: "minecraft:stone"
+                        },
+                        text: "a",
+                        click_event: {action: "open_url", url: "https://example.com/a?b=c"}
+                    },
+                    {hover_event: {count: 1, action: "show_item", id: "minecraft:stone"}, text: "a"},
+                    {hover_event: {action: "show_item", id: "minecraft:dirt"}, text: "a"},
+                    {hover_event: {action: "show_item", id: "minecraft:dirt"}, text: "a"},
+                    {
+                        hover_event: {components: {}, count: 9, action: "show_item", id: "minecraft:stone"},
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            name: {clickEvent: {action: "open_file", value: "f"}, text: "n", bold: "true"},
+                            action: "show_entity",
+                            id: "minecraft:pig",
+                            uuid: "00000000-0000-0000-0000-000000000001"
+                        },
+                        text: "a",
+                        click_event: {action: "change_page", page: 1}
+                    },
+                    {
+                        hover_event: {action: "show_entity", id: "minecraft:pig", uuid: [I; 1, 2, 3, 4]},
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            name: {text: "n", click_event: {action: "open_file", path: "f"}},
+                            action: "show_entity",
+                            id: "minecraft:pig",
+                            uuid: "u"
+                        },
+                        text: "a"
+                    },
+                    {hover_event: {action: "show_entity", id: "minecraft:pig"}, text: "a"},
+                    {hoverEvent: {contents: "x", action: "other"}, text: "a"},
+                    {
+                        hover_event: {contents: "x", action: "other"},
+                        text: "a",
+                        click_event: {action: "other"}
+                    },
+                    {hover_event: {contents: "x"}, text: "a", click_event: 5},
+                    {hover_event: "x", text: "a", click_event: {}},
+                    {hover_event: {action: "show_text", value: 5}, click_event: 2, text: "a"},
+                    {
+                        with: [{clickEvent: {action: "open_file", value: "f"}, text: "w"}],
+                        separator: {text: "s", click_event: {action: "open_file", path: "f"}},
+                        translate: "x"
+                    }
+                ],
+                text: "root"
+            },
+            id: "minecraft:banner"
+        }
+    ],
+    DataVersion: 4291
+}

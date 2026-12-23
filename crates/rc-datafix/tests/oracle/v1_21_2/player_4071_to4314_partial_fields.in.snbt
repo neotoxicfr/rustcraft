@@ -1,0 +1,12 @@
+{
+    DataVersion: 4071,
+    FallDistance: "x",
+    SpawnX: 10,
+    SpawnZ: -3,
+    SpawnForced: 0b,
+    SpawnAngle: 1.0f,
+    enteredNetherPosition: 5,
+    SleepingX: 1,
+    SleepingZ: 3,
+    equipment: {feet: {id: "minecraft:dirt", count: 1}}
+}

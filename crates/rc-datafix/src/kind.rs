@@ -58,19 +58,3 @@ pub enum Kind {
     Recipe,
     MultiNoiseParameterList,
 }
-
-impl Kind {
-    /// An identifier written as a namespaced string.
-    pub fn is_name(self) -> bool {
-        matches!(
-            self,
-            Kind::BlockName
-                | Kind::ItemName
-                | Kind::EntityName
-                | Kind::GameEventName
-                | Kind::Biome
-                | Kind::Recipe
-                | Kind::MultiNoiseParameterList
-        )
-    }
-}

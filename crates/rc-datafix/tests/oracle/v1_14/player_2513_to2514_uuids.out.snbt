@@ -1,0 +1,9 @@
+{
+    RootVehicle: {Entity: {id: "minecraft:horse", UUID: [I; 0, 5, 0, 6]}, Attach: [I; 0, 3, 0, 4]},
+    Leash: {UUIDMost: 1L, UUIDLeast: 2L},
+    Attributes: [{Modifiers: [{UUID: [I; 0, 7, 0, 8]}], Name: "generic.maxHealth"}],
+    DataVersion: 2513,
+    LoveCauseLeast: 2L,
+    LoveCauseMost: 1L,
+    UUID: [I; 0, 1, 0, 2]
+}

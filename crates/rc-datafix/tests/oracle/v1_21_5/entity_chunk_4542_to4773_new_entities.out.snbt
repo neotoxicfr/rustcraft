@@ -1,0 +1,18 @@
+{
+    DataVersion: 4542,
+    Entities: [
+        {
+            Passengers: [{Passengers: [{id: "minecraft:villager"}], id: "minecraft:mannequin"}],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [
+                {
+                    Passengers: [{id: "minecraft:villager", VillagerDataFinalized: 1b}],
+                    id: "minecraft:copper_golem"
+                }
+            ],
+            id: "minecraft:pig"
+        }
+    ]
+}

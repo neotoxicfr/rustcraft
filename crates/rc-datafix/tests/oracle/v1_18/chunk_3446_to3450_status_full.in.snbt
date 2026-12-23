@@ -1,0 +1,5 @@
+{
+    DataVersion: 3446,
+    Status: "full",
+    below_zero_retrogen: {target_status: "heightmaps", missing_bedrock: [L; 1]}
+}

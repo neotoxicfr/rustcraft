@@ -1,0 +1,6 @@
+{
+    DataVersion: 1457,
+    ender_pearls: [
+        {id: "minecraft:zombie", HandItems: [{id: "minecraft:stone", Count: 1b, tag: {EntityTag: {id: "minecraft:commandblock_minecart", CustomName: "@"}}}], CustomName: ""}
+    ]
+}

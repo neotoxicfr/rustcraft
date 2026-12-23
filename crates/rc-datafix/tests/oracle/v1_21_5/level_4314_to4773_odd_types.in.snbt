@@ -1,0 +1,16 @@
+{
+  DataVersion: 4314, enabled_features: "minecraft:locator_bar", removed_features: ["minecraft:bundle"],
+  SpawnX: "5", SpawnY: 70.9d, SpawnZ: 4294967300L, SpawnAngle: 45, spawn: {pitch: 9f, more: 1b},
+  Time: 24000, DayTime: "54000", world_clocks: {"a:b": {total_ticks: 1L}},
+  Difficulty: 7, hardcore: 0.5f, DifficultyLocked: "yes", difficulty_settings: {difficulty: "easy", more: 1b},
+  clearWeatherTime: 12.9d, rainTime: "3", raining: 2, thundering: "true", weather_data: {more: 1b},
+  WanderingTraderSpawnDelay: 100s, WanderingTraderSpawnChance: "75", wandering_trader_migration_data: {more: 1b},
+  BorderCenterX: "8", BorderCenterZ: 3, BorderSize: 1000, BorderSizeLerpTime: 12.7d, BorderSizeLerpTarget: 5f,
+  BorderSafeZone: 1b, BorderWarningBlocks: -3000000000L, BorderWarningTime: 12.9d, world_border: {more: 1b},
+  GameRules: "none", game_rules: {more: 1b},
+  DragonFight: {IsRespawning: 1b, Dragon: [I; 1, 2, 3, 4], respawn_time: 90, dragon_uuid: "old", more: 1b},
+  dragon_fight: {more: 1b},
+  ScheduledEvents: {Name: "a:tick"}, scheduled_events: {more: 1b},
+  CustomBossEvents: {"a:b": {Name: 5}, "a:c": {Name: {text: "", hover_event: {action: "show_item", id: "chain"}}}},
+  WorldGenSettings: {generate_features: 0b, generate_structures: 1b}, world_gen_settings: {more: 1b}
+}

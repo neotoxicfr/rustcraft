@@ -1,0 +1,55 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:writable_book_content": {pages: [{filtered: "***", raw: "one"}, {raw: ""}, {filtered: "x", raw: "three"}]}
+            },
+            id: "minecraft:writable_book"
+        },
+        {count: 1, id: "minecraft:writable_book"},
+        {
+            count: 1,
+            components: {
+                "minecraft:writable_book_content": {pages: [{filtered: "", raw: "a"}, {filtered: "x", raw: ""}]}
+            },
+            id: "minecraft:writable_book"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {title: "x"}},
+            id: "minecraft:writable_book"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:written_book_content": {
+                    generation: 1,
+                    pages: [{raw: "{\"text\":\"p\"}"}, {filtered: "\"*\"", raw: "\"q\""}],
+                    title: {filtered: "*", raw: "t"},
+                    author: "a",
+                    resolved: 1b
+                }
+            },
+            id: "minecraft:written_book"
+        },
+        {
+            count: 1,
+            components: {"minecraft:written_book_content": {title: {raw: ""}}},
+            id: "minecraft:written_book"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:written_book_content": {generation: "x", title: {raw: ""}, author: 5, resolved: "x"}
+            },
+            id: "minecraft:written_book"
+        },
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {title: "t", pages: ["a"]}},
+            id: "minecraft:stick"
+        }
+    ],
+    DataVersion: 3463
+}

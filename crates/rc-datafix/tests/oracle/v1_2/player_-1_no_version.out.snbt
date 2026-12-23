@@ -1,0 +1,42 @@
+{
+    respawn: {pitch: 0.0f, pos: [I; 1, 64, 2], dimension: "minecraft:overworld", yaw: 0.0f},
+    Health: 20s,
+    equipment: {feet: {count: 1, id: "minecraft:diamond_boots"}},
+    Dimension: "minecraft:overworld",
+    Rotation: [0.0f, 0.0f],
+    XpLevel: 3,
+    abilities: {mayfly: 0b, walkSpeed: 0.1f},
+    Pos: [0.5d, 64.0d, 0.5d],
+    EnderItems: [{count: 64, Slot: 0b, id: "minecraft:red_wool"}],
+    attributes: [{id: "minecraft:max_health", base: 20.0d}],
+    HealF: 19.5f,
+    foodLevel: 20,
+    playerGameType: 0,
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {"minecraft:enchantments": {"minecraft:sharpness": 3}, "minecraft:damage": 12},
+            id: "minecraft:diamond_sword"
+        },
+        {count: 1, Slot: 1b, id: "minecraft:red_bed"},
+        {
+            count: 1,
+            Slot: 2b,
+            components: {"minecraft:entity_data": {id: "minecraft:zombie"}},
+            id: "minecraft:zombie_spawn_egg"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {"minecraft:container": [{item: {id: 350s, Count: 1b, Damage: 1s}, slot: 0}]},
+            id: "minecraft:chest"
+        },
+        {
+            count: 1,
+            Slot: 9b,
+            components: {"minecraft:potion_contents": {potion: "minecraft:water"}},
+            id: "minecraft:potion"
+        }
+    ]
+}

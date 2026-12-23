@@ -1,0 +1,43 @@
+{
+    palette: [
+        {Name: "minecraft:granite"},
+        {
+            Properties: {hinge: "right", half: "lower", powered: "false", facing: "east", open: "false"},
+            Name: "minecraft:oak_door"
+        },
+        {
+            Properties: {hinge: "left", half: "lower", facing: "east", open: "false"},
+            Name: "minecraft:wooden_door"
+        },
+        {
+            Properties: {hinge: "right", half: "upper", powered: "true", facing: "east", open: "false"},
+            Name: "minecraft:oak_door"
+        },
+        {Name: "minecraft:stone"},
+        {Properties: {variant: "granite"}, Name: "stone"},
+        {Properties: {variant: "granite"}, mymod: 1b, Name: "minecraft:stone"},
+        {Properties: {nodrop: "false", facing: "up"}, Name: "%%FILTER_ME%%"},
+        {Properties: {nodrop: "true", facing: "north"}, Name: "%%FILTER_ME%%"},
+        {Name: "minecraft:potted_cactus"},
+        {Name: "minecraft:potted_cactus"},
+        {Properties: {part: "foot", facing: "south", occupied: "false"}, Name: "minecraft:red_bed"},
+        {Properties: {rotation: "3"}, Name: "minecraft:white_banner"},
+        {Name: "minecraft:note_block"},
+        {Properties: {}, Name: "minecraft:noteblock"},
+        {Name: "minecraft:air"},
+        {Properties: {unstable: "true"}, Name: "minecraft:tnt"},
+        {Properties: {half: "upper"}, Name: "minecraft:peony"},
+        {Properties: {check_decay: "true", decayable: "true"}, Name: "minecraft:oak_leaves"},
+        {Properties: {check_decay: "true", decayable: 1b, variant: "oak"}, Name: "minecraft:leaves"},
+        {Name: "minecraft:oak_wood"},
+        {Properties: {facing: "up"}, Name: "minecraft:shulker_box"},
+        {Properties: {axis: "x"}, Name: "minecraft:nether_portal"},
+        {Name: "minecraft:spawner"},
+        {Name: "minecraft:melon"},
+        {Properties: {level: "3"}, Name: "minecraft:water"},
+        {Properties: {snowy: "true"}, Name: "minecraft:grass_block"},
+        {Name: "mymod:thing"},
+        {}
+    ],
+    DataVersion: 1343
+}

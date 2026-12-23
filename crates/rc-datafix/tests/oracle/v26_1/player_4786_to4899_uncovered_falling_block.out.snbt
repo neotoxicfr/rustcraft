@@ -1,0 +1,24 @@
+{
+    DataVersion: 4786,
+    Inventory: [
+        {
+            components: {
+                "minecraft:entity_data": {
+                    Passengers: [
+                        {
+                            BlockState: {Name: "minecraft:sand"},
+                            id: "minecraft:falling_block",
+                            TileEntityData: {id: "minecraft:bed"}
+                        }
+                    ],
+                    attributes: [{id: "minecraft:nameplate_distance"}],
+                    id: "minecraft:sulfur_cube"
+                },
+                "minecraft:block_entity_data": {id: "minecraft:bed"}
+            },
+            count: 1,
+            Slot: 0b,
+            id: "minecraft:red_bed"
+        }
+    ]
+}

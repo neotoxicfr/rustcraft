@@ -1,0 +1,91 @@
+{
+    zPos: 0,
+    block_entities: [
+        {x: 0, y: 64, Levels: 4, z: 0, id: "minecraft:beacon", primary_effect: "minecraft:speed"},
+        {
+            secondary_effect: "minecraft:darkness",
+            x: 1,
+            y: 64,
+            z: 0,
+            id: "minecraft:beacon",
+            primary_effect: "minecraft:haste"
+        },
+        {secondary_effect: "y", x: 2, y: 64, z: 0, id: "minecraft:beacon", primary_effect: "x"},
+        {
+            flower_pos: [I; 1, 2, 3],
+            x: 3,
+            y: 64,
+            z: 0,
+            id: "minecraft:beehive",
+            bees: [
+                {
+                    ticks_in_hive: 120,
+                    entity_data: {
+                        Health: 10.0f,
+                        hive_pos: [I; 1, 2, 3],
+                        id: "minecraft:bee",
+                        leash: [I; 1, 2, 3]
+                    },
+                    Extra: 1b,
+                    min_ticks_in_hive: 600
+                },
+                {min_ticks_in_hive: 2, ticks_in_hive: 1},
+                {},
+                {ticks_in_hive: 1},
+                {}
+            ]
+        },
+        {flower_pos: 7, x: 4, y: 64, z: 0, id: "minecraft:beehive"},
+        {x: 5, y: 64, z: 0, id: "minecraft:beehive", bees: [1]},
+        {x: 6, y: 64, z: 0, id: "minecraft:beehive", bees: []},
+        {x: 7, y: 64, z: 0, id: "minecraft:beehive"},
+        {
+            ExactTeleport: 1b,
+            x: 8,
+            y: 64,
+            z: 0,
+            id: "minecraft:end_gateway",
+            exit_portal: [I; 0, 75, 0],
+            Age: 5L
+        },
+        {x: 9, y: 64, z: 0, id: "minecraft:end_gateway", exit_portal: {X: 0, Y: 75}},
+        {
+            LootTable: "minecraft:archaeology/desert_well",
+            x: 10,
+            y: 64,
+            z: 0,
+            id: "minecraft:brushable_block"
+        },
+        {
+            item: {count: 1, id: "minecraft:turtle_scute"},
+            x: 11,
+            y: 64,
+            z: 0,
+            id: "minecraft:brushable_block"
+        },
+        {x: 12, y: 64, z: 0, id: "minecraft:brushable_block"},
+        {x: 13, y: 64, z: 0, id: "minecraft:brushable_block"},
+        {
+            item: {count: -1, id: "minecraft:stone"},
+            x: 14,
+            y: 64,
+            z: 0,
+            id: "minecraft:brushable_block"
+        },
+        {x: 15, y: 64, z: 0, id: "minecraft:brushable_block"},
+        {x: 16, y: 64, z: 0, id: "minecraft:brushable_block"},
+        {
+            x: 17,
+            y: 64,
+            components: {
+                "minecraft:entity_data": {Leash: {X: 1, Y: 2, Z: 3}, id: "minecraft:cow"},
+                "minecraft:container": [{item: "scute", slot: 0}],
+                "minecraft:pot_decorations": ["minecraft:brick", "minecraft:scute"]
+            },
+            z: 0,
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 3463,
+    xPos: 0
+}

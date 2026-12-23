@@ -1,0 +1,20 @@
+{
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"},
+    DataVersion: 4886,
+    Status: "minecraft:full",
+    block_entities: [
+        {id: "minecraft:bed", x: 0},
+        {
+            id: "chest",
+            Items: [
+                {
+                    id: "red_bed",
+                    components: {
+                        "minecraft:block_entity_data": {id: "bed"},
+                        "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}]
+                    }
+                }
+            ]
+        }
+    ]
+}

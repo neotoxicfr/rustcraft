@@ -1,0 +1,4 @@
+{
+  DataVersion: 4770, DragonFight: 5, WorldGenSettings: "x", Difficulty: 0L,
+  ScheduledEvents: [3, 4], CustomBossEvents: {"a:b": {Name: "n"}}
+}

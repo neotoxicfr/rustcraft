@@ -1,0 +1,4 @@
+{seed: 1L, bonus_chest: 0b, generate_features: 1b, dimensions: {
+    "minecraft:overworld": {type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {biome: "plains", layers: [{block: "minecraft:bedrock", height: 1}, {block: "grass", height: 1}], features: 1b}}},
+    "minecraft:the_nether": {type: "minecraft:the_nether", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:multi_noise", preset: "minecraft:nether"}, settings: {default_block: "grass", default_fluid: "minecraft:grass"}}},
+    "minecraft:the_end": {type: "minecraft:the_end", generator: {type: "minecraft:noise", biome_source: {type: "minecraft:the_end"}, settings: "minecraft:end"}}}}

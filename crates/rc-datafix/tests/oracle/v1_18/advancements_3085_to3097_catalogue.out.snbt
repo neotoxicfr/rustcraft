@@ -1,0 +1,21 @@
+{
+    "minecraft:husbandry/complete_catalogue": {
+        criteria: {
+            "minecraft:british_shorthair": "2022-01-05 00:00:00 +0000",
+            "minecraft:unknown": "2022-01-21 00:00:00 +0000",
+            "minecraft:calico": "2022-01-06 00:00:00 +0000",
+            "minecraft:tabby": "2022-01-01 00:00:00 +0000",
+            "minecraft:red": "2022-01-03 00:00:00 +0000",
+            "minecraft:siamese": "2022-01-04 00:00:00 +0000",
+            "minecraft:ragdoll": "2022-01-08 00:00:00 +0000",
+            "minecraft:jellie": "2022-01-10 00:00:00 +0000",
+            tabby: "2022-01-20 00:00:00 +0000",
+            "minecraft:white": "2022-01-09 00:00:00 +0000",
+            "minecraft:black": "2022-01-02 00:00:00 +0000",
+            "minecraft:persian": "2022-01-07 00:00:00 +0000",
+            "minecraft:all_black": "2022-01-11 00:00:00 +0000"
+        },
+        done: false
+    },
+    "minecraft:husbandry/tame_an_animal": {criteria: {"minecraft:british": "2022-01-01 00:00:00 +0000"}, done: true}
+}

@@ -1,0 +1,4 @@
+{DataVersion: 3833, stats: {
+"minecraft:mined": {"chain": 1}, "minecraft:crafted": {"chain": 2}, "minecraft:used": {"chain": 3, "minecraft:birch_boat": 4},
+"minecraft:broken": {"bow": 5}, "minecraft:picked_up": {"chain": 6}, "minecraft:dropped": {"chain": 7},
+"minecraft:killed": {"boat": 8}, "minecraft:killed_by": {"zombie": 9}, "minecraft:custom": {"jump": 10}}}

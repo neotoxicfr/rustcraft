@@ -1,0 +1,155 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:attribute_modifiers": {
+                    modifiers: [
+                        {amount: 0.0d, id: "minecraft:creative_mode_block_range"},
+                        {amount: 1.0d, id: "minecraft:creative_mode_entity_range"},
+                        {amount: 2.0d, id: "minecraft:effect.speed"},
+                        {amount: 3.0d, id: "minecraft:effect.slowness"},
+                        {amount: 4.0d, id: "minecraft:effect.haste"},
+                        {amount: 5.0d, id: "minecraft:effect.mining_fatigue"},
+                        {amount: 6.0d, id: "minecraft:effect.strength"},
+                        {amount: 7.0d, id: "minecraft:effect.jump_boost"},
+                        {amount: 8.0d, id: "minecraft:effect.weakness"},
+                        {amount: 9.0d, id: "minecraft:effect.health_boost"},
+                        {amount: 10.0d, id: "minecraft:effect.absorption"},
+                        {amount: 11.0d, id: "minecraft:effect.luck"},
+                        {amount: 12.0d, id: "minecraft:effect.unluck"},
+                        {amount: 13.0d, id: "minecraft:evil"},
+                        {amount: 14.0d, id: "minecraft:powder_snow"},
+                        {amount: 15.0d, id: "minecraft:sprinting"},
+                        {amount: 22.0d, id: "minecraft:attacking"},
+                        {amount: 21.0d, id: "minecraft:baby"},
+                        {amount: 18.0d, id: "minecraft:covered"},
+                        {amount: 19.0d, id: "minecraft:suffocating"},
+                        {amount: 20.0d, id: "minecraft:drinking"},
+                        {amount: 23.0d, id: "minecraft:armor.boots"},
+                        {amount: 24.0d, id: "minecraft:armor.leggings"},
+                        {amount: 25.0d, id: "minecraft:armor.chestplate"},
+                        {amount: 26.0d, id: "minecraft:armor.helmet"},
+                        {amount: 27.0d, id: "minecraft:armor.body"},
+                        {amount: 28.0d, id: "minecraft:enchantment.fire_protection"},
+                        {amount: 29.0d, id: "minecraft:enchantment.blast_protection"},
+                        {amount: 30.0d, id: "minecraft:enchantment.respiration"},
+                        {amount: 31.0d, id: "minecraft:enchantment.aqua_affinity"},
+                        {amount: 32.0d, id: "minecraft:enchantment.depth_strider"},
+                        {amount: 34.0d, id: "minecraft:enchantment.soul_speed"},
+                        {amount: 35.0d, id: "minecraft:enchantment.swift_sneak"},
+                        {amount: 36.0d, id: "minecraft:enchantment.sweeping_edge"},
+                        {amount: 37.0d, id: "minecraft:enchantment.efficiency"},
+                        {amount: 38.0d, id: "minecraft:base_attack_damage"},
+                        {amount: 39.0d, id: "minecraft:base_attack_speed"}
+                    ]
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:attribute_modifiers": {
+                    show_in_tooltip: 0b,
+                    modifiers: [
+                        {
+                            amount: 6.0d,
+                            slot: "mainhand",
+                            id: "minecraft:base_attack_damage",
+                            type: "minecraft:generic.attack_damage",
+                            operation: "add_value"
+                        },
+                        {
+                            amount: 2.0d,
+                            id: "minecraft:unknown",
+                            type: "minecraft:generic.armor",
+                            operation: "add_value"
+                        }
+                    ]
+                }
+            },
+            id: "minecraft:iron_sword"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:attribute_modifiers": {
+                    modifiers: [
+                        {amount: 1.0d, id: "minecraft:base_attack_damage"},
+                        {amount: 5.0d, id: "minecraft:random_spawn_bonus"},
+                        {
+                            UUID: 1,
+                            id: "minecraft:00000001-0000-0002-ffff-fffd00000004",
+                            Name: "kept"
+                        },
+                        {id: "minecraft:unknown"},
+                        {amount: 7, id: "minecraft:00000001-0000-0002-0000-000300000004"}
+                    ]
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {"minecraft:attribute_modifiers": {modifiers: "x"}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {"minecraft:attribute_modifiers": [{uuid: [I; 1, 2, 3, 4]}]},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {"minecraft:attribute_modifiers": {modifiers: [2]}},
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {
+                "minecraft:block_entity_data": {
+                    components: {
+                        "minecraft:attribute_modifiers": {modifiers: [{name: "of a block entity: unchanged"}]}
+                    },
+                    id: "minecraft:chest"
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            count: 1,
+            Slot: 7b,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:attribute_modifiers": {modifiers: [{id: "minecraft:unknown"}]}
+                            },
+                            id: "minecraft:stick"
+                        },
+                        slot: 0
+                    }
+                ]
+            },
+            id: "minecraft:stick"
+        }
+    ],
+    attributes: [
+        {
+            modifiers: [{amount: 0.3d, id: "minecraft:sprinting", operation: "add_multiplied_total"}],
+            id: "minecraft:generic.max_health",
+            base: 20.0d
+        }
+    ],
+    DataVersion: 3837
+}

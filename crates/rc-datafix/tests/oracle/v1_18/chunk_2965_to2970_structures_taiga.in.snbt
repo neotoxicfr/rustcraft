@@ -1,0 +1,35 @@
+{
+    DataVersion: 2965,
+    sections: [
+        {
+            Y: 0b,
+            biomes: {
+                palette: [
+                    "minecraft:plains",
+                    "minecraft:plains",
+                    "minecraft:plains",
+                    "minecraft:plains",
+                    "minecraft:taiga",
+                    "minecraft:wooded_badlands",
+                    "minecraft:deep_lukewarm_ocean"
+                ]
+            }
+        }
+    ],
+    structures: {
+        starts: {
+            mineshaft: {id: "mineshaft"},
+            shipwreck: {id: "shipwreck"},
+            ocean_ruin: {id: "ocean_ruin"},
+            village: {id: "village"},
+            ruined_portal: {id: "ruined_portal"}
+        },
+        References: {
+            mineshaft: [L; 1],
+            shipwreck: [L; 1],
+            ocean_ruin: [L; 1],
+            village: [L; 1],
+            ruined_portal: [L; 1]
+        }
+    }
+}

@@ -1,0 +1,14 @@
+{
+    Level: {
+        Status: "carved",
+        TileEntities: [
+            {keepPacked: 1b, x: 0, y: 0, z: 0, id: "DUMMY"},
+            {x: 1, id: "minecraft:DUMMY"},
+            {x: 2, id: "dummy"},
+            {keepPacked: 0b, id: "minecraft:chest"},
+            {x: 3, id: "minecraft:conduit"}
+        ],
+        hasLegacyStructureData: 1b
+    },
+    DataVersion: 1465
+}

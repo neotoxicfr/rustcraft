@@ -1,0 +1,62 @@
+{
+    DataVersion: 2522,
+    Level: {
+        Entities: [
+            {
+                id: "minecraft:zombie",
+                Attributes: [
+                    {
+                        Name: "generic.maxHealth",
+                        Base: 20.0d,
+                        Modifiers: [{Name: "generic.maxHealth"}]
+                    },
+                    {Name: "generic.armor"},
+                    {Name: "minecraft:generic.maxHealth"},
+                    {Name: "zombie.spawnReinforcements"},
+                    {Name: 5},
+                    {},
+                    5
+                ]
+            },
+            {id: "minecraft:boat", Attributes: [{Name: "generic.maxHealth"}]},
+            {id: "minecraft:zombie", Attributes: {Name: "generic.maxHealth"}},
+            {
+                id: "minecraft:item",
+                Item: {
+                    id: "minecraft:stone",
+                    Count: 1b,
+                    tag: {
+                        AttributeModifiers: [
+                            {AttributeName: "Max Health", Name: "Max Health"},
+                            {AttributeName: "generic.maxHealth"},
+                            {AttributeName: "zombie.spawnReinforcements"},
+                            {AttributeName: "Spawn Reinforcements Chance"},
+                            {AttributeName: "horse.jumpStrength"},
+                            {AttributeName: "Jump Strength"},
+                            {AttributeName: "generic.followRange"},
+                            {AttributeName: "Follow Range"},
+                            {AttributeName: "generic.knockbackResistance"},
+                            {AttributeName: "Knockback Resistance"},
+                            {AttributeName: "generic.movementSpeed"},
+                            {AttributeName: "Movement Speed"},
+                            {AttributeName: "generic.flyingSpeed"},
+                            {AttributeName: "Flying Speed"},
+                            {AttributeName: "generic.attackDamage"},
+                            {AttributeName: "generic.attackKnockback"},
+                            {AttributeName: "generic.attackSpeed"},
+                            {AttributeName: "generic.armorToughness"},
+                            {AttributeName: "generic.armor"},
+                            {AttributeName: "generic.luck"},
+                            {AttributeName: "max health"},
+                            {AttributeName: 5}
+                        ]
+                    }
+                }
+            },
+            {
+                id: "minecraft:item",
+                Item: {id: "minecraft:stone", Count: 1b, tag: {AttributeModifiers: 5}}
+            }
+        ]
+    }
+}

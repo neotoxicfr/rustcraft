@@ -1,0 +1,10 @@
+{
+    DataVersion: 2208,
+    Sections: {
+        "0": {Valid: 1b, Records: [I; 1, 2]},
+        "1": {Valid: 1b, Records: {type: "minecraft:bee_hive"}},
+        "x": {Valid: "x", Records: [{type: "bee_hive"}, {type: "minecraft:bee_nest"}, 5, {type: 5}]},
+        "2": 5,
+        "3": [{Valid: 1b}]
+    }
+}

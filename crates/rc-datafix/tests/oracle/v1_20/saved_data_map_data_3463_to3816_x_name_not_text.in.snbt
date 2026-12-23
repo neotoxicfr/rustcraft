@@ -1,0 +1,1 @@
+{DataVersion: 3463, data: {banners: [{Name: 5, name: "x", Pos: {X: 1, Y: 2, Z: 3}, pos: 1}, {Name: "a", Color: 1, color: 2}], frames: [{pos: 1}, {Pos: "x", Rotation: 1, rotation: 2, EntityId: "x", entity_id: 1}]}}
