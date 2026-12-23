@@ -623,10 +623,30 @@ pub const SPECIAL_KINDS: [&str; 10] = [
     "minecraft:copper_golem_statue",
 ];
 
-/// Known chest textures (`texture` field of the `chest` special model, without namespace:
-/// `entity/chest/<name>`); the index is the layer's data.
+/// Chest textures of the game (`texture` field of the `chest` special model, without namespace:
+/// `entity/chest/<name>`), the first of [`chest_textures`].
 pub const CHEST_TEXTURES: [&str; 8] =
     ["normal", "trapped", "ender", "copper", "copper_exposed", "copper_weathered", "copper_oxidized", "christmas"];
+
+/// Chest textures a definition may name: those of the game, then the others found in the resources,
+/// in alphabetical order, with their namespace unless it is `minecraft`. The first data of a chest
+/// layer is an index in this list, past its end for a texture that does not exist; the lid opening
+/// (bits of the fraction, 1 = 90°) and the half (0 single, 1 left, 2 right) follow, unless closed and single.
+pub fn chest_textures(assets: &Assets) -> Vec<String> {
+    let mut found: Vec<String> = assets
+        .list("assets/*/textures/entity/chest/", ".png")
+        .iter()
+        .filter_map(|f| {
+            let (namespace, rest) = f.strip_prefix("assets/")?.split_once('/')?;
+            let name = rest.strip_prefix("textures/entity/chest/")?.strip_suffix(".png")?;
+            Some(if namespace == "minecraft" { name.to_owned() } else { format!("{namespace}:{name}") })
+        })
+        .filter(|name| !CHEST_TEXTURES.contains(&name.as_str()))
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    CHEST_TEXTURES.iter().map(|&t| t.to_owned()).chain(found).collect()
+}
 
 /// Quad of a baked item model (model frame, 0..1).
 #[derive(Debug, Clone, PartialEq)]
@@ -738,6 +758,8 @@ struct Loader<'a> {
     animations: Vec<Option<texture::Animation>>,
     frames: Vec<Vec<Image>>,
     grass: Option<Image>,
+    /// [`chest_textures`].
+    chests: Vec<String>,
     /// The item atlas.
     atlas: crate::atlas::Atlas,
 }
@@ -1052,12 +1074,19 @@ impl Loader<'_> {
                 let base_id = v.get("base").and_then(Value::as_str).unwrap_or(MISSING_SPRITE).to_owned();
                 let base = self.model(&base_id);
                 let kind = v.pointer("/model/type").and_then(Value::as_str).map(norm).unwrap_or_default();
-                // Chest: texture forced by the definition (unknown texture: the normal one).
+                // Chest: texture, lid and half fixed by the definition.
                 let data = match (kind.as_str(), v.pointer("/model/texture").and_then(Value::as_str)) {
                     ("minecraft:chest", Some(t)) => {
                         let t = norm(t);
                         let name = t.strip_prefix("minecraft:").unwrap_or(&t);
-                        vec![CHEST_TEXTURES.iter().position(|c| *c == name).unwrap_or(0) as u32]
+                        let texture = self.chests.iter().position(|c| *c == name).map_or(u32::MAX, |i| i as u32);
+                        let open = v.pointer("/model/openness").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+                        let half = match v.pointer("/model/chest_type").and_then(Value::as_str) {
+                            Some("left") => 1,
+                            Some("right") => 2,
+                            _ => 0,
+                        };
+                        if open == 0.0 && half == 0 { vec![texture] } else { vec![texture, open.to_bits(), half] }
                     }
                     _ => Vec::new(),
                 };
@@ -1456,6 +1485,7 @@ impl ItemModels {
             animations: Vec::new(),
             frames: Vec::new(),
             grass: texture::load(assets, "minecraft:colormap/grass"),
+            chests: chest_textures(assets),
             atlas: crate::atlas::Atlas::load(assets, "minecraft:items"),
         };
         let mut defs = HashMap::new();
@@ -2646,6 +2676,8 @@ mod codec {
 #[cfg(test)]
 mod tests_opt;
 
+#[cfg(test)]
+mod tests_ecarts_m33;
 #[cfg(test)]
 mod tests_g2f04;
 

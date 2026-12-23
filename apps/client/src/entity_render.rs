@@ -888,6 +888,14 @@ impl EntityTextures {
                 metas.extend(texture_metas(assets, dir));
             }
         }
+        // Chests of the packs' item models, in any namespace (`item_special.rs`).
+        for texture in rc_assets::item::chest_textures(assets).iter().filter(|t| t.contains(':')) {
+            let name = crate::item_special::chest_image(texture);
+            let (namespace, path) = rc_assets::source::split_id(&name);
+            let file = format!("assets/{namespace}/textures/{path}.png");
+            sources.insert(name, Source::Asset(file));
+        }
+        sources.insert(crate::item_special::MISSING.to_owned(), Source::Image(Image::missing(16)));
         // A texture is placed whole, however tall, unless its `.mcmeta` declares an animation:
         // then its first frame (read here at startup, so the sheet never reads one later).
         for (name, meta) in &metas {

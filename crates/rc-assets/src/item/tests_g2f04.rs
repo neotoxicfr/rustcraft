@@ -7,7 +7,7 @@ use super::*;
 use crate::cache::{decode, encode};
 
 #[derive(Default)]
-struct T {
+pub(super) struct T {
     max_damage: i32,
     damage: i32,
     unbreakable: bool,
@@ -49,7 +49,7 @@ impl StackView for T {
     }
 }
 
-struct V {
+pub(super) struct V {
     holder: bool,
     last_death: Option<(String, [i32; 3])>,
     keys: Vec<&'static str>,

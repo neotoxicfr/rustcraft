@@ -1,5 +1,6 @@
 //! Items shown in the interface: moon, Shift, cooldown, contents of a bundle and crossbow at rest
-//! read by the definitions of a pack; icons that belong to nobody; team colour of the holders. Those that read the game's items are skipped without the
+//! read by the definitions of a pack; icons that belong to nobody; team colour of the holders; lid
+//! and half of the chest model of a pack. Those that read the game's items are skipped without the
 //! version data (`RUSTCRAFT_OPT_REQUIRE=1`: failure).
 
 use rc_assets::item::{EvalEnv, ItemModels, Layer, StackView};
@@ -210,4 +211,39 @@ fn team_colours_of_the_holders() {
     assert_eq!(colours, hashbrown::HashMap::from([(1, 0xff_5555)]));
 }
 
-/
+/// The chest model of a pack: its lid opens by a quarter turn times the opening, straight (the chest
+/// of the world eases it), and a half of a double chest has its own shape.
+#[test]
+fn chest_model_of_a_pack_opens() {
+    let installed = rc_data::locate("26.3").ok();
+    let installed = installed.and_then(|i| rc_assets::Assets::for_install(&i.client_jar, &[], None).ok());
+    let (assets, data) = (rc_testdata::need(installed, "installed game 26.3"), rc_testdata::version_data());
+    let (Some(assets), Some(data)) = (assets, data) else { return };
+    let special = crate::item_special::SpecialAssets::load(&assets, &data);
+    let chest = |data: &[u32]| {
+        let mut quads = Vec::new();
+        special.quads(5, data, &mut quads);
+        quads
+    };
+    let closed = chest(&[0]);
+    let leaning = |quads: &[crate::item_special::SQuad]| {
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        let leaning = |q: &&crate::item_special::SQuad| {
+            (q.normal[1].abs() - diagonal).abs() < 1e-5 && (q.normal[2].abs() - diagonal).abs() < 1e-5
+        };
+        quads.iter().filter(leaning).count()
+    };
+    assert_eq!(leaning(&closed), 0);
+    let half_open = chest(&[0, 0.5f32.to_bits(), 0]);
+    // Four faces of the lid and four of the lock turn around X.
+    assert_eq!((half_open.len(), leaning(&half_open)), (closed.len(), 8));
+    let width = |quads: &[crate::item_special::SQuad]| {
+        let xs = || quads.iter().flat_map(|q| q.pos).map(|p| p[0]);
+        xs().fold(f32::MIN, f32::max) - xs().fold(f32::MAX, f32::min)
+    };
+    let [single, left, right] = [0, 1, 2].map(|half| width(&chest(&[0, 0, half])));
+    assert!(left > single && right > single, "{single} {left} {right}");
+    // Texture no resource gives: the checkerboard, not the normal chest.
+    let missing = chest(&[u32::MAX]);
+    assert_eq!(special.names[missing[0].image], crate::item_special::MISSING);
+}
