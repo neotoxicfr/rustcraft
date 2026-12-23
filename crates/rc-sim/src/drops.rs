@@ -2044,8 +2044,11 @@ impl Server {
     pub(crate) fn on_block_broken(&mut self, p: [i32; 3], state: u32) {
         self.piglin_block_destroyed(p); // F13: block guarded by the piglins
         // Contents before the loot of the block, like the game (which throws them at the removal,
-        // before that loot); consumed here, the removal then finds nothing.
-        self.container_broken(p);
+        // before that loot); consumed here, the removal then finds nothing. In the debug world the
+        // block stays, with its contents.
+        if !self.debug_world {
+            self.container_broken(p);
+        }
         if self.game_mode == 1 {
             return;
         }
@@ -2069,6 +2072,10 @@ impl Server {
             self.hurt_item(held, per_block);
         }
         self.s9_tool_used(tool.as_ref()); // S9: tool wear after mining
+        // The debug world refuses the removal: the tool wears, a block that stays gives nothing.
+        if self.debug_world {
+            return;
+        }
         // Right tool (or block with no requirement): loot, exhaustion, experience.
         let needs = self.data.needs_tool.get(state as usize).copied().unwrap_or(false);
         let correct = !needs || self.tool_correct(tool.as_ref(), state);

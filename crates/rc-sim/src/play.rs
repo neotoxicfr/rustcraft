@@ -1045,8 +1045,8 @@ impl Server {
         // Loot, wear, experience and container contents (block entity still there), then
         // removal: linked halves, remaining fluid and notifications (`blocks::placement`).
         self.on_block_broken(pos, state);
-        self.player_destroy(pos);
-        if self.game_mode != 1 {
+        let removed = self.player_destroy(pos);
+        if removed && self.game_mode != 1 {
             self.player_destroyed(pos, state, tool.as_ref());
         }
         true

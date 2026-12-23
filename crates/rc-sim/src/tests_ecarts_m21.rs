@@ -231,6 +231,64 @@ fn the_debug_world_refuses_block_changes() {
     w.finish();
 }
 
+/// A block mined in survival in the debug world stays: the tool wears, but the block gives
+/// neither loot, nor experience, nor its contents, however many times it is mined. The same
+/// blocks give theirs in an ordinary world.
+#[test]
+fn a_block_mined_in_the_debug_world_gives_nothing() {
+    let mut w = world("debug-mining");
+    let (ore, chest) = ([1, Y, 1], [3, Y, 1]);
+    w.cmd(&format!("setblock 1 {Y} 1 minecraft:diamond_ore"));
+    w.cmd(&format!("setblock 3 {Y} 1 minecraft:chest{{Items:[{{Slot:0b,id:\"minecraft:apple\",count:1}}]}}"));
+    let hand = 36 + w.p.s.held as usize;
+    w.p.s.slots[hand] = Some(crate::player::Stack { id: "minecraft:diamond_pickaxe".into(), count: 1, components: None });
+    w.p.s.game_mode = 0;
+    w.p.s.debug_world = true;
+    let mined = |w: &W| w.p.s.prog.stats.get("minecraft:mined", "minecraft:diamond_ore");
+    for _ in 0..3 {
+        assert!(w.p.s.player_destroy_block(ore) && w.p.s.player_destroy_block(chest));
+    }
+    assert_eq!((w.name(ore), w.p.s.life.drops.len(), w.p.s.life.orbs.len()), ("minecraft:diamond_ore".into(), 0, 0));
+    assert!(w.name(chest).starts_with("minecraft:chest"));
+    assert_eq!(crate::nbtio::list(w.be(chest).get("Items")).len(), 1, "contents kept");
+    assert_eq!(mined(&w), 0, "not counted as mined");
+    let damage = w.p.s.slots[hand].as_ref().and_then(|s| crate::items::component(s, "minecraft:damage")?.as_i64());
+    assert_eq!(damage, Some(6), "the tool wears all the same");
+    w.p.s.debug_world = false;
+    assert!(w.p.s.player_destroy_block(ore) && w.p.s.player_destroy_block(chest));
+    assert_eq!((w.name(ore), w.name(chest)), ("minecraft:air".into(), "minecraft:air".into()));
+    assert_eq!(w.p.s.life.drops.len(), 3, "a diamond, the chest and its apple");
+    assert_eq!(mined(&w), 1);
+    w.finish();
+}
+
+/// The debug world has neither scheduled nor random ticks: without them its leaves would drop
+/// their loot without end. The tick its sand waits for is still due once the world is an ordinary
+/// one. The players are told what the world is.
+#[test]
+fn the_debug_world_ticks_no_block() {
+    let mut w = world("debug-ticks");
+    let (leaves, sand) = ([1, Y + 3, 1], [3, Y + 3, 1]);
+    w.cmd("gamerule random_tick_speed 4096");
+    w.cmd(&format!("setblock 1 {} 1 minecraft:oak_leaves[distance=7,persistent=false]", Y + 3));
+    w.cmd(&format!("setblock 3 {} 1 minecraft:sand", Y + 3));
+    w.p.s.debug_world = true;
+    assert!(w.p.s.lan_spawn_info().debug);
+    for _ in 0..40 {
+        w.p.s.time += 1;
+        w.p.s.tick_level_blocks(true);
+    }
+    assert!(w.name(leaves).starts_with("minecraft:oak_leaves"), "{}", w.name(leaves));
+    assert_eq!((w.name(sand), w.p.s.life.drops.len()), ("minecraft:sand".into(), 0));
+    w.p.s.debug_world = false;
+    for _ in 0..40 {
+        w.p.s.time += 1;
+        w.p.s.tick_level_blocks(false);
+    }
+    assert_eq!((w.name(leaves), w.name(sand)), ("minecraft:air".into(), "minecraft:air".into()), "an ordinary world");
+    w.finish();
+}
+
 /// `place feature` reads its features under the registry name of the game (so they are suggested
 /// and an unknown one is refused while the command is typed), places those nothing uses in the
 /// dimension and those written inline. Before: no suggestion, the last two refused.
