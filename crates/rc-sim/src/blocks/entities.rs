@@ -25,7 +25,8 @@ enum LoadedBe {
     Spawner,
     Furnace(u8),
     Brewing,
-    /// Campfire, jukebox, gateway, beacon, conduit, potent sulfur, bell: told apart by the block.
+    /// Campfire, jukebox, gateway, beacon, conduit, potent sulfur, bell, lectern: told apart by
+    /// the block.
     ByBlock,
     Other,
 }
@@ -40,6 +41,7 @@ impl LoadedBe {
             "minecraft:mob_spawner" | "minecraft:trial_spawner" | "minecraft:vault" => LoadedBe::Spawner,
             "minecraft:campfire"
             | "minecraft:jukebox"
+            | "minecraft:lectern"
             | "minecraft:end_gateway"
             | "minecraft:beacon"
             | "minecraft:conduit"
@@ -2453,6 +2455,7 @@ impl Server {
                     Kind::PotentSulfur => self.potent_sulfur_ticker_sync(p, s), // G6-F09a
                     Kind::Bell => self.bell_ticker_register(p),     // G3-F13
                     Kind::Crafter => self.crafter_ticker_sync(p),
+                    Kind::Lectern => self.lectern_reloaded(p),
                     Kind::Jukebox => {
                         self.jukebox_loaded_from_save(p);
                         self.jukebox_ticker_sync(p, s);

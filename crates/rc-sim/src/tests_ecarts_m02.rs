@@ -742,8 +742,82 @@ fn readers_of_a_lectern_share_its_page() {
     assert_eq!((page_of(&p, at), page_shown(&p.s)), (2, Some(2)));
     p.s.as_guest(0, |s| s.lectern_button(2));
     assert_eq!(page_of(&p, at), 3, "turned from the page the first reader left");
-    p.s.pull_menu();
+    let _ = p.take_events();
+    p.s.broadcast_menus();
     assert_eq!(page_shown(&p.s), Some(3), "page on the first reader's screen");
+    assert_eq!(pages_sent(&p.take_events()), [3], "page the first reader's client is told at the next tick");
+}
+
+/// Pages of the open lectern sent to the player's client.
+fn pages_sent(evs: &[Event]) -> Vec<i32> {
+    evs.iter()
+        .filter_map(|e| match e {
+            Event::ContainerData { prop: 0, value, .. } => Some(i32::from(*value)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Lectern on which `book` was placed by hand, its screen open.
+fn lectern_with(p: &mut Probe, at: P, book: &str) {
+    set(p, at, "minecraft:lectern");
+    hold(p, 0, book, 1);
+    click(p, 0, at);
+    assert!(is_on(p, at, PropKey::HasBook) && left(p) == 0, "{book} not placed");
+    click(p, 0, at);
+}
+
+/// What asking for a page does: page kept, pulse, page turning events (1043).
+fn ask_page(p: &mut Probe, at: P, button: i32) -> (i64, bool, usize) {
+    let _ = p.take_events();
+    p.s.lectern_button(button);
+    let turned = p.take_events().iter().filter(|e| matches!(e, Event::LevelEvent { kind: 1043, .. })).count();
+    (page_of(p, at), is_on(p, at, PropKey::Powered), turned)
+}
+
+/// A book without pages placed by hand lies open at page 0; the first page asked for, either way,
+/// moves it to -1 with one pulse and one sound, the next ones do nothing. The page is only brought
+/// back among the pages when the block is read: after a reload it is -1 from the start.
+#[test]
+fn a_book_without_pages_turns_once() {
+    let mut p = world("lectern-no-page");
+    let signed = "minecraft:written_book[written_book_content={title:\"Novel\",author:\"a\",pages:[]}]";
+    for (x, book) in [(2, signed), (3, "minecraft:writable_book")] {
+        for (z, button) in [(0, 2), (2, 1)] {
+            let at = [x, Y, z];
+            lectern_with(&mut p, at, book);
+            assert_eq!((page_of(&p, at), page_shown(&p.s)), (0, Some(0)), "{book}: page it opens at");
+            assert_eq!(ask_page(&mut p, at, button), (-1, true, 1), "{book}: first press of {button}");
+            assert_eq!(page_shown(&p.s), Some(-1), "{book}: page on the screen");
+            p.tick();
+            p.tick();
+            assert_eq!(ask_page(&mut p, at, button), (-1, false, 0), "{book}: second press of {button}");
+            assert!(menu_opened(&mut p));
+        }
+        let at = [x, Y, 4];
+        lectern_with(&mut p, at, book);
+        assert!(menu_opened(&mut p));
+        p.s.register_chunk_tickers((0, 0));
+        click(&mut p, 0, at);
+        assert_eq!(page_shown(&p.s), Some(-1), "{book}: page after a reload");
+        assert_eq!(ask_page(&mut p, at, 2), (-1, false, 0), "{book}: first press after a reload");
+        assert!(menu_opened(&mut p));
+    }
+}
+
+/// A book and quill never written in holds nothing on its stack, its item has an empty content: on
+/// a lectern it stays open, counts as a book for the comparator and is taken back.
+#[test]
+fn a_blank_book_is_read_on_a_lectern() {
+    let mut p = world("lectern-blank");
+    let at = [2, Y, 0];
+    lectern_with(&mut p, at, "minecraft:writable_book");
+    p.s.life_player_tick();
+    assert_eq!(page_shown(&p.s), Some(0), "screen closed at the next tick");
+    assert_eq!(p.s.analog_output(p.s.get(at), at, Dir::North), 15, "comparator");
+    p.s.lectern_button(3);
+    assert!(!is_on(&p, at, PropKey::HasBook), "book left on the lectern");
+    assert!(p.s.slots.iter().flatten().any(|s| s.id == "minecraft:writable_book"), "book not given back");
 }
 
 /// A page past the end, given by a command, is brought back to the last one.

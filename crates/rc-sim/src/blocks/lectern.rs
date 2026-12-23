@@ -19,14 +19,13 @@ use crate::server::Server;
 /// Network type of the lectern menu (registry `menu`).
 pub(crate) const MENU_TYPE: i32 = 17;
 
+/// The two contents that make a stack readable, in the order the game looks for them.
+const CONTENTS: [&str; 2] = ["minecraft:written_book_content", "minecraft:writable_book_content"];
+
 /// Number of pages of the book (written content, otherwise editable content).
 fn page_count(book: &Stack) -> i32 {
-    for key in ["minecraft:written_book_content", "minecraft:writable_book_content"] {
-        if let Some(c) = crate::items::component(book, key) {
-            return crate::nbtio::list(c.get("pages")).len() as i32;
-        }
-    }
-    0
+    let content = CONTENTS.iter().find_map(|key| crate::items::effective_component(book, key));
+    content.map_or(0, |c| crate::nbtio::list(c.get("pages")).len() as i32)
 }
 
 /// `page` brought back among the pages of `book`: at least 0, then at most pages − 1 (−1 for a
@@ -35,10 +34,12 @@ fn clamped_page(page: i32, book: Option<&Stack>) -> i32 {
     page.max(0).min(book.map_or(0, page_count) - 1)
 }
 
-/// Readable book (one of the two contents present).
+/// Readable book: one of the two contents, on the stack or by default (a book and quill never
+/// written in carries nothing, its item has an empty content). The stack is looked at first
+/// without a copy: an open screen asks every tick.
 fn readable(book: &Stack) -> bool {
-    crate::items::component(book, "minecraft:written_book_content").is_some()
-        || crate::items::component(book, "minecraft:writable_book_content").is_some()
+    CONTENTS.iter().any(|key| crate::items::component(book, key).is_some())
+        || CONTENTS.iter().any(|key| crate::items::effective_component(book, key).is_some())
 }
 
 impl Server {
@@ -107,7 +108,7 @@ impl Server {
             return false;
         }
         let book = self.lectern_book(p);
-        let page = self.lectern_page(p, book.as_ref());
+        let page = self.be_int(p, "Page");
         let window = {
             self.life.counter = self.life.counter % 100 + 1;
             self.life.counter
@@ -121,18 +122,16 @@ impl Server {
         true
     }
 
-    /// Page the lectern at `p`, holding `book`, is open at. The game brings the stored page back
-    /// among the book's pages when it reads the block's data (a command, a placed item, a chunk).
-    fn lectern_page(&self, p: P, book: Option<&Stack>) -> i32 {
-        clamped_page(self.be_int(p, "Page"), book)
-    }
-
-    /// Block data given from outside (command, placed item): the stored page brought back among
-    /// the book's pages.
+    /// Block data read (command, placed item, chunk): the stored page brought back among the
+    /// book's pages. The only place where it is, as in the game: a book without pages placed by
+    /// hand stays at page 0 until a page is asked for, which then changes it to -1.
     pub(crate) fn lectern_reloaded(&mut self, p: P) {
         if let Some(book) = self.lectern_book(p) {
-            let page = self.lectern_page(p, Some(&book));
-            self.be_set_int(p, "Page", page);
+            let stored = self.be_int(p, "Page");
+            let page = clamped_page(stored, Some(&book));
+            if page != stored {
+                self.be_set_int(p, "Page", page);
+            }
         }
     }
 
@@ -150,7 +149,7 @@ impl Server {
             if let Some(book) = fresh {
                 m.own[0] = book;
             }
-            m.data[0] = clamped_page(page, m.own[0].as_ref());
+            m.data[0] = page;
         }
     }
 
@@ -176,7 +175,7 @@ impl Server {
     pub(crate) fn lectern_button(&mut self, button: i32) {
         let Some(p) = self.life.menu.as_ref().and_then(|m| m.block) else { return };
         // The lectern's own page: another reader may have turned it since this menu was last sent.
-        let cur = self.lectern_page(p, self.lectern_book(p).as_ref());
+        let cur = self.be_int(p, "Page");
         match button {
             1 => self.lectern_set_page(p, cur - 1),
             2 => self.lectern_set_page(p, cur + 1),
@@ -203,9 +202,8 @@ impl Server {
 
     /// Page clamped; if it changes, comparators told, pulse and menu datum sent back.
     fn lectern_set_page(&mut self, p: P, page: i32) {
-        let book = self.lectern_book(p);
-        let new = clamped_page(page, book.as_ref());
-        if new == self.lectern_page(p, book.as_ref()) {
+        let new = clamped_page(page, self.lectern_book(p).as_ref());
+        if new == self.be_int(p, "Page") {
             return;
         }
         self.be_set_int(p, "Page", new);
@@ -252,7 +250,7 @@ impl Server {
         }
         let Some(book) = self.lectern_book(p) else { return 0 };
         let n = page_count(&book);
-        let page = self.lectern_page(p, Some(&book));
+        let page = self.be_int(p, "Page");
         let progress = if n > 1 { page as f32 / (n as f32 - 1.0) } else { 1.0 };
         (progress * 14.0).floor() as i32 + i32::from(readable(&book))
     }
