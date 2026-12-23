@@ -222,7 +222,8 @@ impl Server {
         self.normalize_kept_on_read(&mut n);
         // Frame, painting: hung on the block it is summoned in, not on the one of its data.
         if crate::decoration::DKind::from_name(ty).is_some_and(crate::decoration::DKind::hanging) {
-            crate::nbtio::remove(&mut n, "block_pos");
+            let block = crate::mobs::mth::block_of(pos).to_vec();
+            crate::nbtio::set(&mut n, "block_pos", Nbt::IntArray(block));
             self.settle_hung(&mut n, None);
         }
         // Armor stand, mannequin: the living entity the game builds, saved with all its fields.
