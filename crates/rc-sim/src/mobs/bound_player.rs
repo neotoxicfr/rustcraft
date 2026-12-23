@@ -105,6 +105,15 @@ impl Server {
         installed.into_iter().chain(others).collect()
     }
 
+    /// Seats of the players of the world the server works in, the installed one first (`None`: the
+    /// host), spectators and the dead not yet removed included: the game's player list of a world.
+    /// Read before the loop that installs them in turn (`as_player`), whoever is installed.
+    pub(crate) fn seats_of_players_here(&self) -> smallvec::SmallVec<[Option<usize>; 8]> {
+        let installed = self.player_stands_here() && !self.life.vit.removed_after_death();
+        let others = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death() && self.stands_here(&c.client_world));
+        installed.then(|| self.installed_seat()).into_iter().chain(others.map(|(seat, _)| seat)).collect()
+    }
+
     /// Seats of the living players of this world, spectators aside, whose box touches `area`, the
     /// installed one first (`None`: the host): what the game's search of the players in a box
     /// finds.

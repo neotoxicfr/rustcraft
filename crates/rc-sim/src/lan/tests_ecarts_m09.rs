@@ -348,3 +348,71 @@ fn a_guest_who_joins_is_told_the_orbs_and_items_on_the_ground() {
     let at = |id: i32| told.iter().find_map(|t| matches!(t, Told::Added(of, _) if *of == id).then(|| t.clone()));
     assert!(matches!(at(item), Some(Told::Added(_, pos)) if (pos[0] - known[1][0]).abs() < 0.3), "{told:?}, {known:?}");
 }
+
+fn guest_ctx(p: &mut Probe, seat: usize) -> &mut super::ctx::PlayerCtx {
+    p.s.lan.as_mut().and_then(|l| l.guests[seat].ctx.as_deref_mut()).expect("guest state")
+}
+
+/// Phantoms are drawn for a guest who has not slept for ages, a conduit looks for wet players:
+/// each player of the world is installed in turn, and the one the world was ticking with (a guest,
+/// the host being in the Nether) is installed again after. Fails on the code before: nobody was,
+/// and the rest of that world's tick went to the host's client.
+#[test]
+fn effects_on_every_player_leave_the_ticking_guest_installed() {
+    let (mut p, _dir) = open("m09-installed-guest");
+    let _g = add_guest(&mut p, "Guest", [0.5, 80.0, 0.5]);
+    let _ = run(&mut p, "time set midnight");
+    guest_ctx(&mut p, 0).prog.stats.set("minecraft:custom", "minecraft:time_since_rest", i32::MAX);
+    let mut host = p.s.player_source();
+    host.level = 4;
+    let (moved, _) = p.s.perform(host, "execute in minecraft:the_nether run tp @s 0.5 80 0.5");
+    assert!(moved && p.s.dim.name == crate::dims::NETHER, "setup: the host in the Nether");
+    let installed = p.s.as_guest(0, |s| {
+        s.mobs.phantom_next = 1;
+        s.phantom_spawner_tick();
+        let after_phantoms = s.installed_seat();
+        s.conduit_effects([0, 80, 0], 42);
+        (after_phantoms, s.installed_seat())
+    });
+    assert_eq!(installed, (Some(0), Some(0)));
+}
+
+/// A guest in the End who has not slept for ages draws no phantom, neither there nor in the
+/// overworld whose night it is. Fails on the code before: the guest's draws ran in its own world.
+#[test]
+fn phantoms_ignore_a_guest_of_another_world() {
+    let (mut p, _dir) = open("m09-phantoms");
+    let _ = run(&mut p, "time set midnight");
+    let _ = run(&mut p, "difficulty hard");
+    let _g = add_guest(&mut p, "Guest", [0.5, 100.0, 0.5]);
+    p.s.in_world(crate::dims::END, |s| s.load_now(&[(-1, -1), (-1, 0), (0, -1), (0, 0)]));
+    let phantoms = |s: &crate::server::Server| s.mobs.of_kind(crate::mobs::species::Kind::Phantom).count();
+    let mut draw = |world: &str| {
+        let ctx = guest_ctx(&mut p, 0);
+        ctx.client_world = world.to_owned();
+        ctx.prog.stats.set("minecraft:custom", "minecraft:time_since_rest", i32::MAX);
+        p.s.game_mode = 3;
+        for _ in 0..60 {
+            p.s.mobs.phantom_next = 1;
+            p.s.phantom_spawner_tick();
+        }
+        (phantoms(&p.s), p.s.in_world(crate::dims::END, |s| phantoms(s)))
+    };
+    assert_eq!(draw(crate::dims::END), (0, 0), "the guest in the End");
+    assert!(draw(crate::dims::OVERWORLD).0 > 0, "the guest in the overworld: phantoms");
+}
+
+/// A block growing under two players (snow piling up) lifts both, spectators aside. Fails on the
+/// code before: the player whose turn it is not stayed in the block.
+#[test]
+fn a_growing_block_lifts_every_player_on_it() {
+    let (mut p, _dir) = open("m09-lifted");
+    let names = ["Guest", "Watcher"];
+    let _guests: Vec<Guest> = names.iter().map(|n| add_guest(&mut p, n, [0.6, -60.0, 0.6])).collect();
+    guest_ctx(&mut p, 1).game_mode = 3;
+    p.s.pos = [0.4, -60.0, 0.4];
+    p.s.push_entities_up([0, -60, 0], 0.0, 0.5);
+    let heights = [p.s.pos[1], guest_ctx(&mut p, 0).pos[1], guest_ctx(&mut p, 1).pos[1]];
+    let expected = [p.s.teleport.is_some(), guest_ctx(&mut p, 0).teleport.is_some(), guest_ctx(&mut p, 1).teleport.is_some()];
+    assert_eq!(expected, [true, true, false], "teleports under way; heights {heights:?}");
+}
