@@ -296,33 +296,38 @@ impl crate::App {
     /// Held stack exchanged for a filled one (the game's filled-result rule): with infinite
     /// materials and `creative_keeps`, the hand stays and the result is added once; otherwise
     /// one unit used, then the result in the emptied hand or in the inventory.
-    fn fill_held(&mut self, hand: usize, result: &str, creative_keeps: bool) {
-        let indexed = crate::item_ids::indexed_name_lookups();
-        let Some(item) = crate::item_ids::item_id(&self.data, &self.item_names, result, indexed) else { return };
-        let filled = ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() };
+    pub(super) fn fill_held(&mut self, hand: usize, result: &str, creative_keeps: bool) {
+        if let Some(filled) = self.plain_stack(result) {
+            self.fill_held_with(hand, filled, creative_keeps);
+        }
+    }
+
+    /// [`Self::fill_held`] with a stack of one that may carry components.
+    pub(super) fn fill_held_with(&mut self, hand: usize, filled: ItemStack, creative_keeps: bool) {
         let infinite = self.world_sounds.instabuild;
         if creative_keeps && infinite {
-            if !self.inventory.menu.iter().flatten().any(|s| s.item == item) {
+            let same = |s: &ItemStack| s.item == filled.item && s.added == filled.added && s.removed == filled.removed;
+            if !self.inventory.menu[5..].iter().flatten().any(same) {
                 self.add_to_inventory(filled);
             }
             return;
         }
         self.use_one_held(hand);
-        let slot = self.held_menu_slot(hand);
+        self.put_in_hand_or_inventory(self.held_menu_slot(hand), filled);
+    }
+
+    /// `made` in the emptied hand (its menu slot), else in the inventory.
+    pub(super) fn put_in_hand_or_inventory(&mut self, slot: usize, made: ItemStack) {
         match self.inventory.menu.get_mut(slot) {
-            Some(held @ None) => *held = Some(filled),
-            _ => self.add_to_inventory(filled),
+            Some(held @ None) => *held = Some(made),
+            _ => self.add_to_inventory(made),
         }
     }
 
-    /// An unstackable stack into the first empty inventory slot (hot bar first), like the
-    /// game's inventory; nothing when it is full (the server drops it).
-    fn add_to_inventory(&mut self, stack: ItemStack) {
-        let order = (36..45).chain(9..36);
-        let free = order.into_iter().find(|&s| self.inventory.menu.get(s).is_some_and(Option::is_none));
-        if let Some(s) = free {
-            self.inventory.menu[s] = Some(stack);
-        }
+    /// `stack` into the player's inventory ([`crate::inventory::PlayerInventory::add`]).
+    pub(super) fn add_to_inventory(&mut self, stack: ItemStack) {
+        let max = self.max_stack(&stack);
+        self.inventory.add(stack, self.hud.selected, max);
     }
 }
 

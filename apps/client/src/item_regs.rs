@@ -164,7 +164,7 @@ pub fn load(assets: &Arc<Assets>) {
     *REGS.write().unwrap_or_else(|p| p.into_inner()) = g;
 }
 
-fn nbt_json(n: &Nbt) -> Value {
+pub(crate) fn nbt_json(n: &Nbt) -> Value {
     match n {
         Nbt::Byte(v) => Value::from(*v),
         Nbt::Short(v) => Value::from(*v),

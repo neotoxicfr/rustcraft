@@ -1113,6 +1113,15 @@ impl BlockEntities {
         }
     }
 
+    /// Data a block just placed takes from its item at once.
+    pub fn fill_placed(&mut self, pos: [i32; 3], data: Data) {
+        self.note_head(&data);
+        if let Some(e) = self.get_mut(pos) {
+            e.data = data;
+            e.rev = e.rev.wrapping_add(1);
+        }
+    }
+
     /// Player head with a skin in the profile or imposed by its patch: request to make.
     fn note_head(&mut self, data: &Data) {
         if let Data::Skull(Some(p)) = data

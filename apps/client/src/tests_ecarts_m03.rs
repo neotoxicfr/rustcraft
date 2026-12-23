@@ -2,8 +2,18 @@
 //! once. What a block answers and what an item does to it are tested with the server's rules
 //! (`rc_sim`, same mission).
 
+use rc_proto_v777::item::ItemStack;
+
 use crate::entities::Entities;
-use crate::interact::swing_ticks;
+use crate::interact::click_blocks::{HeldStack, lodestone_bytes, transformers};
+use crate::interact::{hand_dips, swing_ticks};
+use crate::inventory::PlayerInventory;
+use crate::item_use::UseIds;
+use crate::stack::ComponentIds;
+
+fn stack(item: i32, count: i32) -> ItemStack {
+    ItemStack { item, count, added: Vec::new(), removed: Vec::new() }
+}
 
 /// A swing of six ticks shows its whole course, the arm one tick at the end of it, then rests;
 /// it may start again once past its first half, or before its first tick.
@@ -45,4 +55,112 @@ fn effects_change_how_long_the_arm_swings() {
     assert_eq!(swing_ticks(6, Some(1), None), 4);
     assert_eq!(swing_ticks(6, None, Some(2)), 12);
     assert_eq!(swing_ticks(6, Some(0), Some(3)), 5);
+}
+
+/// The hand dips when something is left of the stack it used, or in creative; not for the last
+/// unit, nor for a click that used nothing, nor for a stack turned into another.
+#[test]
+fn the_hand_dips_when_the_stack_was_used() {
+    let (three, two) = (stack(1, 3), stack(1, 2));
+    assert!(hand_dips(Some(&three), Some(&two), false));
+    assert!(hand_dips(Some(&three), Some(&three), true));
+    assert!(!hand_dips(Some(&three), Some(&three), false), "nothing used");
+    assert!(!hand_dips(Some(&stack(1, 1)), None, false), "the last one");
+    assert!(!hand_dips(Some(&stack(1, 1)), Some(&stack(2, 1)), false), "a bucket filled");
+    assert!(!hand_dips(None, None, true), "bare hand in creative");
+}
+
+/// An item received goes on the stacks of the same item (hand, off hand, hot bar, then the rest),
+/// and only then in an empty slot; the hot bar pops.
+#[test]
+fn an_item_received_joins_its_stacks() {
+    let mut inv = PlayerInventory::default();
+    inv.menu[36] = Some(stack(1, 64));
+    inv.menu[38] = Some(stack(7, 63));
+    inv.menu[45] = Some(stack(7, 62));
+    inv.menu[9] = Some(stack(7, 1));
+    inv.add(stack(7, 4), 2, 64);
+    let count = |inv: &PlayerInventory, slot: usize| inv.menu[slot].as_ref().map_or(0, |s| s.count);
+    assert_eq!([count(&inv, 38), count(&inv, 45), count(&inv, 9), count(&inv, 37)], [64, 64, 2, 0]);
+    assert_eq!((inv.pop[2], inv.pop[1]), (5, 0));
+    inv.add(stack(8, 1), 2, 1);
+    inv.add(stack(8, 1), 2, 1);
+    assert_eq!([count(&inv, 37), count(&inv, 39)], [1, 1], "unstackable ones each take a slot");
+}
+
+/// Armor changes places with what was worn; one of a stack leaves the stack in hand; the same
+/// one is refused.
+#[test]
+fn armor_changes_places_with_what_was_worn() {
+    const HELD: usize = 36;
+    const HEAD: usize = 5;
+    let with = |held: ItemStack, worn: Option<ItemStack>| {
+        let mut inv = PlayerInventory::default();
+        (inv.menu[HELD], inv.menu[HEAD]) = (Some(held), worn);
+        inv
+    };
+    let mut inv = with(stack(1, 1), Some(stack(2, 1)));
+    assert!(inv.put_on(HELD, HEAD, false, 0, 1));
+    assert_eq!((&inv.menu[HELD], &inv.menu[HEAD]), (&Some(stack(2, 1)), &Some(stack(1, 1))));
+
+    let mut inv = with(stack(1, 1), None);
+    assert!(inv.put_on(HELD, HEAD, false, 0, 1));
+    assert_eq!((&inv.menu[HELD], &inv.menu[HEAD]), (&None, &Some(stack(1, 1))));
+
+    let mut inv = with(stack(1, 1), None);
+    assert!(inv.put_on(HELD, HEAD, true, 0, 1));
+    assert_eq!(inv.menu[HELD], Some(stack(1, 1)), "kept in creative");
+
+    let mut inv = with(stack(1, 3), Some(stack(2, 1)));
+    assert!(inv.put_on(HELD, HEAD, false, 0, 1));
+    assert_eq!((&inv.menu[HELD], &inv.menu[HEAD]), (&Some(stack(1, 2)), &Some(stack(1, 1))));
+    assert_eq!(inv.menu[37], Some(stack(2, 1)), "worn one put away");
+
+    let mut inv = with(stack(1, 1), Some(stack(1, 1)));
+    assert!(!inv.put_on(HELD, HEAD, false, 0, 1));
+}
+
+/// A slice of cake feeds the player at once, within the bounds of the two gauges.
+#[test]
+fn a_slice_of_cake_feeds_at_once() {
+    let mut hud = crate::hud::Hud::default();
+    hud.set_health(20.0, 17, 5.0);
+    hud.eat(2, 0.4);
+    hud.eat(2, 0.4);
+    assert_eq!(hud.food_level(), 20);
+}
+
+/// A stack names what it makes of blocks in the received registry, whose contents come from the
+/// server or, for the known pack, from the game's files.
+#[test]
+fn a_stack_names_what_it_makes_of_blocks() {
+    let Some(d) = rc_testdata::version_data() else { return };
+    let (ids, components) = (UseIds::new(&d), ComponentIds::new(&d));
+    let own = rc_proto::nbt::Nbt::Compound(vec![("consume_on_use".into(), rc_proto::nbt::Nbt::Byte(1))]);
+    let entries = [("minecraft:axe".to_owned(), None), ("pack:polish".to_owned(), Some(own))];
+    let read =
+        |path: &str| (path == "data/minecraft/block_transformer/axe.json").then(|| br#"{"from": "file"}"#.to_vec());
+    let table = transformers(&entries, read);
+    let id = components.of("block_transformer").expect("component");
+    let of = |added: Vec<(u16, Box<[u8]>)>| {
+        let stack = ItemStack { added, ..stack(1, 1) };
+        HeldStack { stack: Some(&stack), data: &d, ids: &ids, components: &components }.transformer(&table).cloned()
+    };
+    assert_eq!(of(vec![(id, [0].into())]), Some(serde_json::json!({"from": "file"})));
+    assert_eq!(of(vec![(id, [1].into())]), Some(serde_json::json!({"consume_on_use": 1})));
+    assert_eq!(of(vec![(id, [2].into())]), None, "outside the registry");
+    assert_eq!(of(Vec::new()), None, "not a tool");
+}
+
+/// A compass set on a lodestone is written as the server writes it: dimension, packed position,
+/// tracked.
+#[test]
+fn a_compass_remembers_its_lodestone() {
+    let b = lodestone_bytes("minecraft:the_end", [-3, 70, 12]);
+    let r = &mut rc_proto::Reader::new(&b);
+    assert_eq!(r.u8().ok(), Some(1));
+    assert_eq!(rc_proto::read_str(r, 100).ok(), Some("minecraft:the_end"));
+    let packed = i64::from_be_bytes(r.take(8).expect("position").try_into().expect("8 bytes"));
+    assert_eq!([packed >> 38, packed << 52 >> 52, packed << 26 >> 38], [-3, 70, 12]);
+    assert_eq!(r.u8().ok(), Some(1));
 }

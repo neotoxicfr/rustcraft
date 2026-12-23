@@ -200,6 +200,9 @@ impl App {
                 if name == "minecraft:damage_type" {
                     self.ev_damage_registry(&entries);
                 }
+                if name == "minecraft:block_transformer" {
+                    self.act.transformers = interact::click_blocks::transformers(&entries, |p| self.assets.read(p));
+                }
                 if name == "minecraft:instrument" {
                     self.act.instruments = interact::instrument::table(&entries, |p| self.assets.read(p));
                 }

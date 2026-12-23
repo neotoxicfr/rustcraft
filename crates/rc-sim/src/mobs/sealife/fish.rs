@@ -568,7 +568,7 @@ impl Server {
         let container = self.view().sim(self.get(clicked)) & rc_data::sim_bits::LIQUID_CONTAINER != 0;
         let place = if container { clicked } else { side };
         let sound = super::super::brainy::bucket_empty_sound(kind).unwrap_or("minecraft:item.bucket.empty_fish");
-        if !self.empty_water(place, Some(side), sound) {
+        if !self.empty_water(place, Some(side), sound, true) {
             return false;
         }
         self.spawn_from_bucket(kind, &bucket, place);
@@ -587,8 +587,9 @@ impl Server {
     }
 
     /// Emptying the contents of a water bucket (carried by the player); `retry`: fallback cell on the
-    /// touched face when the targeted cell cannot receive the water.
-    pub(crate) fn empty_water(&mut self, p: [i32; 3], retry: Option<[i32; 3]>, sound: &str) -> bool {
+    /// touched face when the targeted cell cannot receive the water. `by_player`: emptied by a player,
+    /// whose own client plays the sound; a dispenser's is for everyone.
+    pub(crate) fn empty_water(&mut self, p: [i32; 3], retry: Option<[i32; 3]>, sound: &str, by_player: bool) -> bool {
         let s = self.get(p);
         let v = self.view();
         let name = self.bname(p).to_owned();
@@ -601,16 +602,12 @@ impl Server {
         let place_liquid = may_replace || can_hold;
         let inside = v.is_air(s) || (place_liquid && (!self.sneaking || retry.is_none()));
         if !inside {
-            return retry.is_some_and(|q| self.empty_water(q, None, sound));
+            return retry.is_some_and(|q| self.empty_water(q, None, sound, by_player));
         }
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         if self.water_evaporates_at(p) {
             // The water evaporates: hissing, smoke; the fish will spawn anyway.
-            let r = &mut self.mobs.rng;
-            let pitch = 2.6 + (r.next_float() - r.next_float()) * 0.8;
-            self.world_sound("minecraft:block.fire.extinguish", 4, at, 0.5, pitch);
-            let corner = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-            self.particles("minecraft:large_smoke", corner, [1.0, 1.0, 1.0], 0.0, 8);
+            self.water_evaporates(p, by_player);
             return true;
         }
         if container {
@@ -631,7 +628,11 @@ impl Server {
             }
         }
         // Own sound of the fish bucket (neutral source), at the cell.
-        self.world_sound(sound, 6, at, 1.0, 1.0);
+        if by_player {
+            self.play_sound_for_others(sound, 6, at, 1.0, 1.0);
+        } else {
+            self.world_sound(sound, 6, at, 1.0, 1.0);
+        }
         true
     }
 

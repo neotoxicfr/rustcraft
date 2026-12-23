@@ -40,7 +40,9 @@ pub fn head_textures(key: u128) -> Option<String> {
 /// `profile` component read: (id, username, `textures` property, complete profile, number of
 /// properties, texture of the skin patch).
 #[allow(clippy::type_complexity)]
-fn parse_profile(b: &[u8]) -> Option<(Option<u128>, Option<String>, Option<String>, bool, usize, Option<String>)> {
+pub(crate) fn parse_profile(
+    b: &[u8],
+) -> Option<(Option<u128>, Option<String>, Option<String>, bool, usize, Option<String>)> {
     let mut r = Reader::new(b);
     let mut uuid = None;
     let mut name = None;
@@ -489,7 +491,10 @@ fn dye(d: u32) -> u32 {
 }
 
 /// Patterns encoded `n, (id + 1, colour)…` → (texture name in `registry`, colour), 16 at most.
-fn patterns<'a>(d: &'a [u32], registry: &'a [(String, String, String)]) -> impl Iterator<Item = (&'a str, u32)> {
+pub(crate) fn patterns<'a>(
+    d: &'a [u32],
+    registry: &'a [(String, String, String)],
+) -> impl Iterator<Item = (&'a str, u32)> {
     let n = d.first().copied().unwrap_or(0) as usize;
     (0..n.min(16)).filter_map(move |i| {
         let (id, c) = (*d.get(1 + 2 * i)?, *d.get(2 + 2 * i)?);

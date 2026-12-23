@@ -392,6 +392,8 @@ pub struct Entity {
     pub death_time: i32,
     /// Swing: (hand, kind, duration, ticks) and animation (old, current).
     pub swing: Option<(i32, i32, i32, i32)>,
+    /// Furnace minecart: ticks of the fuels this player put in it, never counted down here.
+    pub furnace_fuel: i32,
     pub swing_anim: (f32, f32),
     /// Body rotation controller of mobs: stable head, counter, and "first passenger is a mob"
     /// (refreshed before each tick: the body then keeps its rotation while standing still).
@@ -1647,6 +1649,7 @@ impl Entities {
                         hurt_dir: 0.0,
                         death_time: 0,
                         swing: None,
+                        furnace_fuel: 0,
                         swing_anim: (0.0, 0.0),
                         stable_head: a.head_yaw,
                         head_still: 0,

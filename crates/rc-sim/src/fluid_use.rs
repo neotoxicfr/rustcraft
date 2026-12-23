@@ -392,7 +392,7 @@ mod border_and_type_tests {
         p.s.dim.rename("test:alias");
         let poured = p.s.bucket_empty_at(at, true, None, None);
         let evaporated = p.s.get(at) == air;
-        assert!(p.s.empty_water(at, None, "minecraft:item.bucket.empty_fish"), "fish bucket poured");
+        assert!(p.s.empty_water(at, None, "minecraft:item.bucket.empty_fish", true), "fish bucket poured");
         let fish = p.s.get(at);
         p.s.set_update(at, ice);
         p.s.frosted_ice_melt(at);

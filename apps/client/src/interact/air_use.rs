@@ -1,0 +1,151 @@
+//! Items used in the air that are done at once: thrown, worn, opened. The game's client uses the
+//! stack itself, without waiting for the server (which sends the thrown entity and its sound).
+
+use rc_physics::ray::Fluids;
+use rc_proto_v777::item::ItemStack;
+
+use super::UseRes;
+
+/// Ticks a bundle empties itself for.
+const BUNDLE_TICKS: i32 = 200;
+
+/// What a click in the air makes of an item done at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum AtOnce {
+    /// One is thrown or used up, and the arm swings.
+    Thrown,
+    /// The arm swings; the server does the rest.
+    Swing,
+    /// Used up without a swing (a knowledge book without recipes).
+    Spent,
+    /// Held until released, the arm swinging or not.
+    Held { ticks: i32, swing: bool },
+}
+
+impl AtOnce {
+    /// `gliding`: the player glides; `portal_frame`: it aims at an end portal frame; `recipes`: its
+    /// stack teaches recipes.
+    pub(super) fn of(item: &str, gliding: bool, portal_frame: bool, recipes: bool) -> Option<AtOnce> {
+        Some(match item.strip_prefix("minecraft:").unwrap_or(item) {
+            "snowball" | "egg" | "blue_egg" | "brown_egg" | "ender_pearl" | "splash_potion" | "lingering_potion"
+            | "experience_bottle" | "wind_charge" => AtOnce::Thrown,
+            "knowledge_book" if recipes => AtOnce::Thrown,
+            "knowledge_book" => AtOnce::Spent,
+            "fishing_rod" | "map" | "written_book" => AtOnce::Swing,
+            "firework_rocket" if gliding => AtOnce::Swing,
+            "ender_eye" if !portal_frame => AtOnce::Held { ticks: 0, swing: false },
+            name if name.ends_with("bundle") => AtOnce::Held { ticks: BUNDLE_TICKS, swing: true },
+            _ => return None,
+        })
+    }
+}
+
+impl crate::App {
+    pub(super) fn use_at_once(&mut self, hand: usize, stack: &ItemStack, name: &str) -> UseRes {
+        let portal_frame = name == "minecraft:ender_eye" && {
+            let hit = self.item_ray(Fluids::None);
+            let block = self.data.block_of(self.act_state(hit.pos));
+            !hit.miss && block.is_some_and(|b| b.name == "minecraft:end_portal_frame")
+        };
+        let recipes = self.component_ids.of("recipes").and_then(|id| stack.component(id)).is_some_and(|b| b[0] > 0);
+        match AtOnce::of(name, self.player.fall_flying, portal_frame, recipes) {
+            Some(AtOnce::Thrown) => {
+                self.use_one_held(hand);
+                UseRes::Success { swing: true }
+            }
+            Some(AtOnce::Spent) => {
+                self.use_one_held(hand);
+                UseRes::Fail
+            }
+            Some(AtOnce::Swing) => UseRes::Success { swing: true },
+            Some(AtOnce::Held { ticks, swing }) => {
+                self.start_using(hand, stack.item, ticks);
+                UseRes::Success { swing }
+            }
+            None => UseRes::Pass,
+        }
+    }
+
+    /// Armor or elytra put on from the hand: exchanged at once with what the slot holds, unless
+    /// it is the same or may not be taken off.
+    pub(super) fn put_on(&mut self, hand: usize, stack: &ItemStack) -> UseRes {
+        let info = usize::try_from(stack.item).ok().and_then(|i| self.data.items.get(i));
+        let Some(worn) = info.and_then(|i| 10usize.checked_sub(usize::from(i.equip_slot))) else { return UseRes::Pass };
+        let bound = self.inventory.menu.get(worn).and_then(Option::as_ref).is_some_and(|stack| {
+            let hold = crate::stack::Hold::NONE;
+            let view = crate::stack::StackRef { stack, info: None, ids: &self.component_ids, data: &self.data, hold };
+            crate::hand::enchantment_level(&view, &self.screens.hasher.enchantments, "minecraft:binding_curse") > 0
+        });
+        let creative = self.env.game_mode == 1;
+        if bound && !creative {
+            return UseRes::Fail;
+        }
+        let max = self.inventory.menu.get(worn).and_then(Option::as_ref).map_or(1, |s| self.max_stack(s));
+        let (held, selected) = (self.held_menu_slot(hand), self.hud.selected);
+        if self.inventory.put_on(held, worn, creative, selected, max) {
+            UseRes::Success { swing: true }
+        } else {
+            UseRes::Fail
+        }
+    }
+
+    /// Sound of a spear raised, that the server sends to the others only.
+    pub(super) fn play_spear_raised(&mut self, item: &str) {
+        let sound =
+            if item == "minecraft:wooden_spear" { "minecraft:item.spear_wood.use" } else { "minecraft:item.spear.use" };
+        if let Some(a) = self.audio.get() {
+            a.play(sound, rc_audio::Category::Player, Some(self.player.pos), 1.0, 1.0, None);
+        }
+    }
+
+    /// Fuel put in the furnace minecart `id`: one unit leaves the hand, as long as this client
+    /// believes there is room (it counts only what it put in itself, as the game's does).
+    pub(super) fn feed_furnace_minecart(&mut self, hand: usize, id: i32) {
+        let item = self.hand_stack(hand).map(|s| s.item);
+        let fuel =
+            item.is_some_and(|i| crate::menu_special::in_tag("minecraft:furnace_minecart_fuel", i) == Some(true));
+        if fuel && self.entities.map.get_mut(&id).is_some_and(|e| add_fuel(&mut e.furnace_fuel)) {
+            self.use_one_held(hand);
+        }
+    }
+}
+
+/// One fuel burns 3600 ticks, 32000 at most in the minecart.
+fn add_fuel(fuel: &mut i32) -> bool {
+    let room = *fuel + 3600 <= 32000;
+    if room {
+        *fuel += 3600;
+    }
+    room
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AtOnce, add_fuel};
+
+    /// A furnace minecart takes eight fuels, then the hand keeps the ninth.
+    #[test]
+    fn a_furnace_minecart_fills_up() {
+        let mut fuel = 0;
+        assert_eq!((0..10).filter(|_| add_fuel(&mut fuel)).count(), 8);
+    }
+
+    /// What is thrown leaves the hand at once; the rest only swings, holds or passes the hand on.
+    #[test]
+    fn a_thrown_item_leaves_the_hand_at_once() {
+        let of = |item: &str| AtOnce::of(item, false, false, false);
+        for item in ["snowball", "brown_egg", "ender_pearl", "splash_potion", "experience_bottle", "wind_charge"] {
+            assert_eq!(of(&format!("minecraft:{item}")), Some(AtOnce::Thrown), "{item}");
+        }
+        assert_eq!(of("minecraft:map"), Some(AtOnce::Swing));
+        assert_eq!(of("minecraft:fishing_rod"), Some(AtOnce::Swing));
+        assert_eq!(of("minecraft:knowledge_book"), Some(AtOnce::Spent));
+        assert_eq!(AtOnce::of("minecraft:knowledge_book", false, false, true), Some(AtOnce::Thrown));
+        assert_eq!(of("minecraft:red_bundle"), Some(AtOnce::Held { ticks: 200, swing: true }));
+        assert_eq!(of("minecraft:ender_eye"), Some(AtOnce::Held { ticks: 0, swing: false }));
+        assert_eq!(AtOnce::of("minecraft:ender_eye", false, true, false), None, "on an end portal frame");
+        assert_eq!(of("minecraft:firework_rocket"), None, "on foot");
+        assert_eq!(AtOnce::of("minecraft:firework_rocket", true, false, false), Some(AtOnce::Swing));
+        assert_eq!(of("minecraft:carrot_on_a_stick"), None);
+    }
+}
