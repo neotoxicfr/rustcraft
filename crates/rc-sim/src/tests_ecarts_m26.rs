@@ -13,6 +13,9 @@ use crate::minecart::Cart;
 use crate::newworld::{NewWorld, Preset, create_world};
 use crate::tests_g3f13::{finish, reopen};
 
+/// Fingerprint of [`old_course`] taken on the code before the improved behaviour.
+const OLD_COURSE: u64 = 3_060_639_798_439_465_452;
+
 /// Fresh flat world, `improved`: with the experiment. The host is far from the tracks.
 fn world(tag: &str, improved: bool) -> (Probe, PathBuf) {
     let data = Arc::new(rc_testdata::version_data().expect("26.3 version data missing"));
@@ -125,6 +128,51 @@ fn old_cart_is_unchanged_without_the_flag() {
     let (lists, ordinary) = sent(&p, id);
     assert!(lists.is_empty() && ordinary > 5, "{} lists, {ordinary} ordinary", lists.len());
     assert!((cart(&p, id).pos[1] + 59.9375).abs() < 1.0e-9, "height {}", cart(&p, id).pos[1]);
+    finish(p, dir);
+}
+
+/// A course of the old behaviour: slopes, corners, powered, unpowered and detector rails, a block at
+/// its end, a mob taken aboard and pushes between carts; the bits of every place, speed and yaw.
+fn old_course(p: &mut Probe) -> u64 {
+    lit_line(p, 0, 6);
+    cmd(p, "setblock 7 -60 0 detector_rail[shape=east_west]");
+    cmd(p, "setblock 8 -60 0 rail[shape=ascending_east]");
+    cmd(p, "fill 9 -60 0 12 -60 0 stone");
+    cmd(p, "fill 9 -59 0 11 -59 0 rail[shape=east_west]");
+    cmd(p, "setblock 12 -59 0 rail[shape=south_west]");
+    cmd(p, "fill 12 -60 1 12 -60 9 stone");
+    cmd(p, "fill 12 -59 1 12 -59 8 rail[shape=north_south]");
+    cmd(p, "setblock 12 -59 4 powered_rail[shape=north_south,powered=false]");
+    cmd(p, "setblock 12 -59 9 stone");
+    cmd(p, "summon pig 5.5 -60 0.5 {NoAI:1b,NoGravity:1b}");
+    let mut carts = vec![
+        vehicle(p, "minecart 1.5 -60 0.5 {Motion:[0.3d,0d,0d]}"),
+        vehicle(p, "chest_minecart 10.5 -59 0.5"),
+        vehicle(p, "furnace_minecart 12.5 -59 6.5 {PushX:0d,PushZ:-0.2d,Fuel:200s}"),
+        // Off the rails.
+        vehicle(p, "minecart 2.5 -58 6.5 {Motion:[0.6d,0d,0.1d]}"),
+    ];
+    let mut bits = 0xcbf2_9ce4_8422_2325u64;
+    for _ in 0..300 {
+        p.s.minecarts_tick();
+        carts.retain(|&id| p.s.cart_ref(id).is_some());
+        for &id in &carts {
+            let c = cart(p, id);
+            let values = c.pos.iter().chain(&c.vel).copied().chain([f64::from(c.yaw), f64::from(c.pitch)]);
+            for v in values {
+                bits = (bits ^ v.to_bits()).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    assert_eq!(carts.len(), 4);
+    bits
+}
+
+/// Without the experiment, minecarts move to the bit as they did before it was written.
+#[test]
+fn old_carts_keep_their_course_to_the_bit() {
+    let (mut p, dir) = world("old-course", false);
+    assert_eq!(old_course(&mut p), OLD_COURSE);
     finish(p, dir);
 }
 
@@ -285,6 +333,29 @@ fn improved_cart_is_not_placed_on_another() {
     assert!(!p.s.improved_place_taken(&set));
     vehicle(&mut p, "minecart 2.9 -60 0.5");
     assert!(p.s.improved_place_taken(&set));
+    finish(p, dir);
+}
+
+/// The player aboard sets it going with its keys, a little more every tick (0.001), and an unlit
+/// powered rail does not stop it while it does; without the keys the rail holds it.
+#[test]
+fn a_rider_sets_an_improved_cart_going() {
+    let (mut p, dir) = world("rider", true);
+    cmd(&mut p, "fill 0 -60 0 9 -60 0 powered_rail[shape=east_west,powered=false]");
+    let id = vehicle(&mut p, "minecart 2.5 -60 0.5");
+    p.s.pos = [2.5, -60.0, 1.5];
+    p.s.yaw = -90.0;
+    assert!(p.s.cart_interact(id, 0) && p.s.pcart.vehicle == Some(id), "aboard");
+    let mut push = |keys: u8| {
+        p.s.mobs.mounts.riding.keys = keys;
+        p.s.minecarts_tick();
+        cart(&p, id).vel[0]
+    };
+    assert_eq!(push(0), 0.0);
+    let speeds: Vec<f64> = (0..5).map(|_| push(1)).collect();
+    assert!((speeds[0] - 0.001 * 0.997).abs() < 1.0e-9, "{speeds:?}");
+    assert!(speeds.windows(2).all(|w| w[1] > w[0] + 0.0009), "faster every tick: {speeds:?}");
+    assert_eq!(push(0), 0.0, "the rail stops it");
     finish(p, dir);
 }
 

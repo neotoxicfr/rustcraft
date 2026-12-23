@@ -17715,3 +17715,16 @@ A cost, not a gain; nothing below has been timed yet.
   than four blocks and its speed are dropped on their box. Nothing on foot nor on a living mount.
 - Lead: the per-chunk lists of mobs would answer the server's question without the whole walk; only
   worth it if the bench shows the pass.
+
+## M26 (fidelity): improved minecarts of the experiment (to be measured on the quiet bench)
+
+A cost, not a gain; nothing below has been timed yet.
+
+- Server (`crates/rc-sim/src/minecart/improved.rs`): only in a world with the experiment. A tick costs
+  one movement, two block passes and one step per rail crossed instead of one of each: about 1.1 at
+  the default speed rule, 50 at its maximum (1,000 blocks a second). To be measured on the quiet
+  bench: a hundred carts on powered rails, rule at 8 then at 200.
+- Without the experiment: one flag read per question; the block pass of a cart or a boat first lists
+  its cells (18 kept without an allocation), then acts on them.
+- Client: the way of a cart is kept in its entity (one pointer per entity); the offsets of a frame are
+  worked out only in such a world, by one pass over the entities.
