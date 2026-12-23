@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 use hashbrown::HashMap;
 
+use crate::storage::local_offset_at;
+
 /// One recorded profile.
 #[derive(Debug, Clone)]
 struct Entry {
@@ -41,14 +43,9 @@ fn uuid_text(id: u128) -> String {
     format!("{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..])
 }
 
-/// Local offset (seconds) at instant `ms`, with the system's daylight saving rules when known.
-fn offset_at(ms: i64) -> i64 {
-    crate::storage::local_zone_at(ms).map_or_else(crate::storage::local_offset_secs, |z| z.0)
-}
-
 /// `yyyy-MM-dd HH:mm:ss Z` of instant `ms`, in the local time zone of that instant.
 fn format_date(ms: i64) -> String {
-    let off = offset_at(ms);
+    let off = local_offset_at(ms);
     let (y, mo, d, h, mi, s) = crate::storage::civil_from_secs(ms.div_euclid(1000) + off);
     let m = off / 60;
     let sign = if m < 0 { '-' } else { '+' };
@@ -58,7 +55,7 @@ fn format_date(ms: i64) -> String {
 /// One month after instant `ms`, on the local calendar (same time of day, the day brought back
 /// to the length of the month), like the game's expiry.
 fn month_later(ms: i64) -> i64 {
-    let off = offset_at(ms);
+    let off = local_offset_at(ms);
     let (y, mo, d, h, mi, s) = crate::storage::civil_from_secs(ms.div_euclid(1000) + off);
     let (ny, nm) = if mo == 12 { (y + 1, 1) } else { (y, mo + 1) };
     let last = (crate::storage::days_from_civil(if nm == 12 { ny + 1 } else { ny }, if nm == 12 { 1 } else { nm + 1 }, 1)
@@ -69,7 +66,7 @@ fn month_later(ms: i64) -> i64 {
         + i64::from(s);
     // The offset of the date reached (daylight saving may differ from now's).
     let guess = (local - off) * 1000;
-    (local - offset_at(guess)) * 1000 + ms.rem_euclid(1000)
+    (local - local_offset_at(guess)) * 1000 + ms.rem_euclid(1000)
 }
 
 /// JSON string as the game's writer escapes it (HTML characters as `\u00XX`).

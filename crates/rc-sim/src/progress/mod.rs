@@ -710,10 +710,10 @@ pub fn now_ms() -> i64 {
     std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis() as i64)
 }
 
-/// `yyyy-MM-dd HH:mm:ss Z` in the local time zone.
+/// `yyyy-MM-dd HH:mm:ss Z` of instant `ms`, in the local time zone of that instant.
 pub fn format_date(ms: i64) -> String {
     let (y, mo, d, h, mi, s) = crate::storage::local_datetime(ms);
-    let off = crate::storage::local_offset_secs() / 60;
+    let off = crate::storage::local_offset_at(ms) / 60;
     let sign = if off < 0 { '-' } else { '+' };
     let off = off.abs();
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02} {sign}{:02}{:02}", off / 60, off % 60)

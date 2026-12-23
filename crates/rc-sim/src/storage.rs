@@ -249,27 +249,60 @@ pub fn local_offset_secs() -> i64 {
     }
     #[cfg(unix)]
     {
-        use std::ffi::{c_char, c_int, c_long};
-        /// Date and time split up by the C library (same layout under Linux, macOS and the BSDs):
-        /// nine counters, offset east of UTC in seconds, name of the zone.
-        #[repr(C)]
-        struct SplitTime {
-            counters: [c_int; 9],
-            offset: c_long,
-            zone: *const c_char,
-        }
-        unsafe extern "C" {
-            fn localtime_r(secs: *const i64, out: *mut SplitTime) -> *mut SplitTime;
-        }
-        let now = std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64);
-        let mut split = SplitTime { counters: [0; 9], offset: 0, zone: std::ptr::null() };
-        // SAFETY: both pointers are valid for the call, which only fills in `split`.
-        let known = !unsafe { localtime_r(&now, &mut split) }.is_null();
-        if known { split.offset } else { 0 }
+        unix_offset_at(std::time::SystemTime::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs() as i64))
     }
     #[cfg(not(any(windows, unix)))]
     {
         0
+    }
+}
+
+/// Offset in seconds of the local time zone at `secs` (seconds since 1970), 0 if unknown.
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn unix_offset_at(secs: i64) -> i64 {
+    use std::ffi::{c_char, c_int, c_long};
+    /// Date and time split up by the C library (same layout under Linux, macOS and the BSDs):
+    /// nine counters, offset east of UTC in seconds, name of the zone.
+    #[repr(C)]
+    struct SplitTime {
+        counters: [c_int; 9],
+        offset: c_long,
+        zone: *const c_char,
+    }
+    unsafe extern "C" {
+        fn localtime_r(secs: *const i64, out: *mut SplitTime) -> *mut SplitTime;
+    }
+    let mut split = SplitTime { counters: [0; 9], offset: 0, zone: std::ptr::null() };
+    // SAFETY: both pointers are valid for the call, which only fills in `split`.
+    let known = !unsafe { localtime_r(&secs, &mut split) }.is_null();
+    if known { split.offset } else { 0 }
+}
+
+/// Local offset (seconds) at an instant (ms).
+#[cfg(test)]
+type Zone = fn(i64) -> i64;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the local time zone, on this thread.
+    pub(crate) static TEST_ZONE: std::cell::Cell<Option<Zone>> = const { std::cell::Cell::new(None) };
+}
+
+/// Local time zone offset in seconds at instant `ms`: a date of the other season has the hour it
+/// had then, not the one today's rule would give it.
+pub fn local_offset_at(ms: i64) -> i64 {
+    #[cfg(test)]
+    if let Some(zone) = TEST_ZONE.get() {
+        return zone(ms);
+    }
+    #[cfg(unix)]
+    {
+        unix_offset_at(ms.div_euclid(1000))
+    }
+    #[cfg(not(unix))]
+    {
+        local_zone_at(ms).map_or_else(local_offset_secs, |z| z.0)
     }
 }
 
@@ -348,7 +381,7 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 
 /// Local date and time (year, month, day, hour, minute, second) of a Unix instant in ms.
 pub fn local_datetime(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
-    civil_from_secs(ms.div_euclid(1000) + local_offset_secs())
+    civil_from_secs(ms.div_euclid(1000) + local_offset_at(ms))
 }
 
 /// Date and time (year, month, day, hour, minute, second) of `s` seconds since 1970.

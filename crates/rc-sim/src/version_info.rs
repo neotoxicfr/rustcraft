@@ -127,6 +127,6 @@ pub fn java_date(ms: i64, offset_secs: i64, zone: &str) -> String {
 pub(crate) fn java_date_local(iso: &str) -> String {
     let Some(ms) = parse_iso(iso) else { return iso.to_owned() };
     let (offset, dst, key) = crate::storage::local_zone_at(ms)
-        .unwrap_or_else(|| (crate::storage::local_offset_secs(), false, String::new()));
+        .unwrap_or_else(|| (crate::storage::local_offset_at(ms), false, String::new()));
     java_date(ms, offset, &java_zone_name(&key, dst, offset))
 }

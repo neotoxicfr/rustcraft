@@ -126,3 +126,25 @@ fn folder_names_follow_the_case_of_the_file_system() {
     std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("Linked")).expect("link");
     assert_eq!(storage::find_available_name(&dir, "Linked", ""), "Linked (1)");
 }
+
+/// Offset of a zone an hour ahead of UTC, two in summer (the European rule of 2026).
+fn central_europe(ms: i64) -> i64 {
+    if (1_774_746_000_000..1_792_890_000_000).contains(&ms) { 7200 } else { 3600 }
+}
+
+/// A date is shown with the offset it had: a world played in July keeps its hour in December, and
+/// the dates of the advancements are read back as they were written.
+#[test]
+fn dates_of_the_other_season_keep_their_hour() {
+    storage::TEST_ZONE.set(Some(central_europe));
+    let at = |month: u32| (storage::days_from_civil(2026, month, 14) * 86_400 + 10 * 3600) * 1000;
+    let (winter, summer) = (at(1), at(7));
+    assert_eq!(storage::local_datetime(winter), (2026, 1, 14, 11, 0, 0));
+    assert_eq!(storage::local_datetime(summer), (2026, 7, 14, 12, 0, 0));
+    assert_eq!(crate::progress::format_date(winter), "2026-01-14 11:00:00 +0100");
+    assert_eq!(crate::progress::format_date(summer), "2026-07-14 12:00:00 +0200");
+    for ms in [winter, summer] {
+        assert_eq!(crate::progress::parse_date(&crate::progress::format_date(ms)), Some(ms));
+    }
+    storage::TEST_ZONE.set(None);
+}
