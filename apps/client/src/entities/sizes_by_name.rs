@@ -67,7 +67,7 @@ fn type_size(e: &Entity, table: &[[f32; 4]]) -> Size {
 /// `Entity::size_factor` by name.
 pub(crate) fn size_factor(e: &Entity) -> Option<f32> {
     match e.kind.as_str() {
-        "slime" | "magma_cube" | "sulfur_cube" => Some(e.meta_int(18).unwrap_or(1).clamp(1, 127) as f32),
+        "slime" | "magma_cube" | "sulfur_cube" => Some(e.cube_size().clamp(1, 127) as f32),
         "phantom" => Some(1.0 + 0.15 * e.meta_int(16).unwrap_or(0).clamp(0, 64) as f32),
         _ => None,
     }

@@ -1,12 +1,13 @@
 //! Data of an entity as the client knows it, for the `/summon` command copied by an operator with
-//! Shift+F3+I (`debug-f3.md` § 6.4): what every entity saves, then the health, the equipment, the
-//! age and the variant of its type. The rest of what a type saves stays out: the client does not
-//! receive most of it, and the command then leaves it to the defaults of the type.
+//! Shift+F3+I (`debug-f3.md` § 6.4): what every entity saves, the health, the equipment, the age and
+//! the variant of its type, what armour stands, frames, paintings and creepers show, then its
+//! passengers. The game writes every field of the type, with the value received from the server when
+//! there is one and the client's default otherwise; those left out here are listed in the spec.
 
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::Meta;
 
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entities, Entity, Kind};
 use crate::hotbars::{RAW, stack_to_nbt};
 
 /// Names behind the numeric ids of the entity's data.
@@ -21,8 +22,15 @@ pub(crate) struct Names<'a> {
 /// Slots of `Entity::equipment`.
 const SLOTS: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
 
-pub(crate) fn tag(e: &Entity, names: &Names<'_>) -> Nbt {
+/// Data of `e`, its passengers looked for in `all`.
+pub(crate) fn tag(e: &Entity, all: &Entities, names: &Names<'_>) -> Nbt {
     let mut out = Fields(Vec::new());
+    fields(e, all, names, &mut vec![e.id], &mut out);
+    Nbt::Compound(out.0)
+}
+
+/// `written`: entities of the command so far, each one there once whatever the server announced.
+fn fields(e: &Entity, all: &Entities, names: &Names<'_>, written: &mut Vec<i32>, out: &mut Fields) {
     let flag = |i: u8| e.meta_bool(i);
     out.put("Motion", Nbt::List(e.velocity.map(Nbt::Double).to_vec()));
     out.put("Rotation", Nbt::List(vec![Nbt::Float(e.yaw), Nbt::Float(e.pitch)]));
@@ -47,11 +55,112 @@ pub(crate) fn tag(e: &Entity, names: &Names<'_>) -> Nbt {
         if let Some(&Meta::Float(health)) = e.meta.get(&9) {
             out.put("Health", Nbt::Float(health));
         }
-        equipment(e, names, &mut out);
+        equipment(e, names, out);
     }
-    age(e, &mut out);
-    variant(e, names, &mut out);
-    Nbt::Compound(out.0)
+    if e.class == Kind::Mob {
+        let flags = e.meta_byte(15);
+        out.bool("LeftHanded", flags & 2 != 0);
+        if flags & 1 != 0 {
+            out.bool("NoAI", true);
+        }
+    }
+    age(e, out);
+    variant(e, names, out);
+    match e.kind.as_str() {
+        "armor_stand" => armor_stand(e, out),
+        "item_frame" | "glow_item_frame" => frame(e, names, out),
+        "painting" => {
+            out.put(
+                "facing",
+                Nbt::Byte(match e.attach_dir() {
+                    4 => 1,
+                    2 => 2,
+                    5 => 3,
+                    _ => 0,
+                }),
+            );
+            out.put("block_pos", block_pos(e));
+        }
+        "creeper" => {
+            out.bool("powered", flag(17));
+            out.bool("ignited", flag(18));
+        }
+        _ => {}
+    }
+    passengers(e, all, names, written, out);
+}
+
+/// Riders in the server's order, each with its own; unlike the entity itself they keep their
+/// identity and their position. Those that are never saved, the players first, stay out.
+fn passengers(e: &Entity, all: &Entities, names: &Names<'_>, written: &mut Vec<i32>, out: &mut Fields) {
+    let mut riders = Vec::new();
+    for id in &e.passengers {
+        let Some(rider) = all.map.get(id).filter(|r| !NEVER_SAVED.contains(&r.kind.as_str())) else { continue };
+        if written.contains(id) {
+            continue;
+        }
+        written.push(*id);
+        let mut own = Fields(Vec::new());
+        own.text("id", &format!("minecraft:{}", rider.kind));
+        own.put("Pos", Nbt::List([e.pos[0], rider.pos[1], e.pos[2]].map(Nbt::Double).to_vec()));
+        own.put("UUID", Nbt::IntArray([96, 64, 32, 0].map(|shift| (rider.uuid >> shift) as i32).to_vec()));
+        fields(rider, all, names, written, &mut own);
+        riders.push(Nbt::Compound(own.0));
+    }
+    if !riders.is_empty() {
+        out.put("Passengers", Nbt::List(riders));
+    }
+}
+
+const NEVER_SAVED: [&str; 4] = ["player", "fishing_bobber", "leash_knot", "lightning_bolt"];
+
+fn invisible(e: &Entity) -> bool {
+    e.meta_byte(0) & 0x20 != 0
+}
+
+fn block_pos(e: &Entity) -> Nbt {
+    Nbt::IntArray(e.pos.map(|v| v.floor() as i32).to_vec())
+}
+
+/// Shape of an armour stand and the angles of its limbs, those of a new one left out like the game.
+fn armor_stand(e: &Entity, out: &mut Fields) {
+    let flags = e.meta_byte(15);
+    out.bool("Invisible", invisible(e));
+    out.bool("Small", flags & 1 != 0);
+    out.bool("ShowArms", flags & 4 != 0);
+    out.bool("NoBasePlate", flags & 8 != 0);
+    if flags & 16 != 0 {
+        out.bool("Marker", true);
+    }
+    let limbs = [
+        ("Head", [0.0; 3]),
+        ("Body", [0.0; 3]),
+        ("LeftArm", [-10.0, 0.0, -10.0]),
+        ("RightArm", [-15.0, 0.0, 10.0]),
+        ("LeftLeg", [-1.0, 0.0, -1.0]),
+        ("RightLeg", [1.0, 0.0, 1.0]),
+    ];
+    let mut pose = Fields(Vec::new());
+    for (i, (limb, start)) in (16..).zip(limbs) {
+        if let Some(&Meta::Rotations(angles)) = e.meta.get(&i)
+            && angles != start
+        {
+            pose.put(limb, Nbt::List(angles.map(Nbt::Float).to_vec()));
+        }
+    }
+    out.put("Pose", Nbt::Compound(pose.0));
+}
+
+fn frame(e: &Entity, names: &Names<'_>, out: &mut Fields) {
+    out.put("block_pos", block_pos(e));
+    if let Some(Meta::Item(Some(stack))) = e.meta.get(&9)
+        && stack.count > 0
+    {
+        out.put("Item", without_raw_components(stack_to_nbt(Some(stack), &names.stacks)));
+    }
+    out.put("ItemRotation", Nbt::Byte(e.meta_int(10).unwrap_or(0) as i8));
+    out.put("Facing", Nbt::Byte(e.attach_dir() as i8));
+    out.bool("Invisible", invisible(e));
 }
 
 struct Fields(Vec<(String, Nbt)>);
@@ -102,16 +211,27 @@ fn without_raw_components(mut stack: Nbt) -> Nbt {
     stack
 }
 
-/// A baby: `IsBaby` for the types that never grow up, a negative age for the others.
+/// Types that grow up, those of them that have no baby left out.
+#[rustfmt::skip]
+const GROWING: &[&str] = &[
+    "armadillo", "axolotl", "bee", "camel", "cat", "chicken", "cow", "dolphin", "donkey", "fox",
+    "glow_squid", "goat", "happy_ghast", "hoglin", "horse", "llama", "mooshroom", "mule", "nautilus", "ocelot",
+    "panda", "pig", "polar_bear", "rabbit", "sheep", "skeleton_horse", "sniffer", "squid", "strider", "sulfur_cube",
+    "trader_llama", "turtle", "villager", "wandering_trader", "wolf", "zombie_horse",
+];
+
+/// `IsBaby` for the types that never grow up; for the others an age of which the client only knows
+/// the side, and whether it is held there.
 fn age(e: &Entity, out: &mut Fields) {
-    if !e.baby() {
-        return;
-    }
     match e.kind.as_str() {
         "zombie" | "husk" | "drowned" | "zombie_villager" | "zombified_piglin" | "piglin" | "zoglin" => {
-            out.bool("IsBaby", true);
+            out.bool("IsBaby", e.baby());
         }
-        _ => out.put("Age", Nbt::Int(-1)),
+        kind if GROWING.contains(&kind) => {
+            out.put("Age", Nbt::Int(if e.baby() { -1 } else { 1 }));
+            out.bool("AgeLocked", e.meta_bool(17));
+        }
+        _ => {}
     }
 }
 
@@ -163,7 +283,7 @@ fn variant(e: &Entity, names: &Names<'_>, out: &mut Fields) {
         "fox" => out.text("Type", if int(18, 0) == 1 { "snow" } else { "red" }),
         "mooshroom" => out.text("Type", if int(18, 0) == 1 { "brown" } else { "red" }),
         "salmon" => out.text("type", ["small", "medium", "large"][int(17, 1).clamp(0, 2) as usize]),
-        "slime" | "magma_cube" => out.put("Size", Nbt::Int(int(16, 1) - 1)),
+        "slime" | "magma_cube" | "sulfur_cube" => out.put("Size", Nbt::Int(e.cube_size() - 1)),
         "villager" | "zombie_villager" => {
             let received = e.meta.values().find_map(|m| if let Meta::Villager(v) = m { Some(*v) } else { None });
             let name =

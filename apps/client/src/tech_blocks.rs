@@ -726,7 +726,7 @@ impl crate::App {
     /// Data of `e` as the client knows it.
     fn client_entity_tag(&self, e: &crate::entities::Entity) -> Nbt {
         let render = self.renderer.as_ref().and_then(|r| r.entities.as_ref());
-        client_entity::tag(e, &client_entity::Names {
+        client_entity::tag(e, &self.entities, &client_entity::Names {
             stacks: crate::hotbars::Names::of(&self.data, &self.creative_rec, crate::item_ids::indexed_name_lookups()),
             variant: &|registry, id| render?.variant_name(registry, id).map(str::to_owned),
             fixed: &|registry, id| self.data.registry(registry)?.entries.get(usize::try_from(id).ok()?).cloned(),
