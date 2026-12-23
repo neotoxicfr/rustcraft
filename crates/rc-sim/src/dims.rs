@@ -905,6 +905,14 @@ impl Server {
         }
     }
 
+    /// `PortalCooldown` of entity `id` rewritten by a command: absent, none is left.
+    pub(crate) fn reread_portal_cooldown(&mut self, id: i32, e: &Nbt) {
+        let cooldown = nbtio::int(e, "PortalCooldown").unwrap_or(0) as i32;
+        if cooldown != self.portal_cooldown(id) {
+            self.dims.ents.entry(id).or_default().cooldown = cooldown;
+        }
+    }
+
     /// The portal return delay of mob `from` handed to `to`, its new form (conversion) or a cube
     /// born of its death.
     pub(crate) fn copy_portal_cooldown(&mut self, from: i32, to: i32) {

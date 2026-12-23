@@ -117,7 +117,11 @@ fn held_count(p: &Probe) -> i32 {
 
 /// Links (held, holder) the client was told since the last read.
 fn links(p: &Probe) -> Vec<(i32, i32)> {
-    p.take_events()
+    links_in(&p.take_events())
+}
+
+fn links_in(events: &[Event]) -> Vec<(i32, i32)> {
+    events
         .iter()
         .filter_map(|e| match e {
             Event::Misc(Misc::Link { held, holder }) => Some((*held, *holder)),
@@ -447,6 +451,19 @@ fn a_trader_that_teleports_stops_trading() {
     assert!(!trades(&p.s, villager) && p.s.life.menu.is_none(), "by a command");
 }
 
+/// A command that moves the minecart of a trader ends the trade too; one that only turns it does
+/// not. Before: only a trader named by the command stopped trading.
+#[test]
+fn a_trader_whose_minecart_is_teleported_stops_trading() {
+    let mut p = world("m05-trade-cart");
+    let (cart, villager) = farmer_trading_in_a_minecart(&mut p, [3.5, G, 3.5]);
+    run(&mut p, "rotate @e[type=minecraft:minecart,limit=1] 90 0");
+    assert!(trades(&p.s, villager) && p.s.life.menu.is_some(), "turned: it trades on");
+    run(&mut p, "tp @e[type=minecraft:minecart] 1 -60 1");
+    assert_eq!(p.s.cart_ref(cart).expect("minecart").pos, [1.5, -60.0, 1.5], "setup: moved");
+    assert!(!trades(&p.s, villager) && p.s.life.menu.is_none(), "moved: it trades no more");
+}
+
 /// Under `tick freeze`, what carries a player still ticks, portals included; everything else stays.
 /// Before: no portal took a ridden horse or a minecart until the game ran again.
 #[test]
@@ -771,7 +788,32 @@ fn the_credits_let_go_of_the_animals_held() {
     assert_eq!(leads_dropped(&p.s), 1);
 }
 
-// ---------- Portal delay of a mob born in a portal ----------
+/// A lead taken off by a command: the client is told, a knot left without anything goes away, no lead
+/// falls. Before: the client kept drawing the rope and the knot stayed on its fence.
+#[test]
+fn a_lead_removed_by_a_command_is_untied() {
+    let mut p = world("m05-lead-command");
+    let fence = [5, -60, 3];
+    let (cow, boat) = (spawn(&mut p, Kind::Cow, [3.5, G, 1.5]), boat(&mut p, [3.5, G, 5.5]));
+    run(&mut p, "setblock 5 -60 3 minecraft:oak_fence");
+    for (id, name) in [(cow, "cow"), (boat, "oak_boat")] {
+        let lead = Some(Leash::new(Some(Holder::Knot(p.s.knot_create(fence))), Anchor::Pos(fence)));
+        if id == cow {
+            p.s.mobs.get_mut(id).expect("cow").leash = lead;
+        } else {
+            p.s.cart_mut(id).expect("boat").leash = lead;
+        }
+        let _ = p.take_events();
+        let told = run(&mut p, &format!("data remove entity @e[type=minecraft:{name},limit=1] leash"));
+        assert_eq!(links_in(&told), [(id, 0)], "{name}: the client lets go");
+        assert_eq!(p.s.knot_at(fence), None, "{name}: the knot goes");
+        assert_eq!(leads_dropped(&p.s), 0, "{name}: nothing falls");
+    }
+    assert!(p.s.mob_ref(cow).is_some_and(|m| m.leash.is_none()));
+    assert!(p.s.cart_ref(boat).is_some_and(|c| c.leash.is_none()));
+}
+
+// ---------- Portal delay of a mob born in a portal, or set by a command ----------
 
 /// A zombified piglin born in a Nether portal stays on this side: it waits 300 ticks out of the
 /// portal before it can take one, like something that has just come through. So does the chicken a
@@ -799,6 +841,29 @@ fn a_piglin_born_in_a_portal_stays_there() {
     assert!(born.iter().all(|&id| p.s.mob_ref(id).is_some()), "all still here");
     assert_eq!(p.s.portal_cooldown(chicken), 299, "delay started again by the portal, then counted");
     assert_eq!(p.s.mob_ref(rider).and_then(|m| m.mount.vehicle), Some(chicken), "still on it");
+}
+
+/// `data merge` of `PortalCooldown` sets the delay a portal looks at, and zero ends it. Before: the
+/// command changed nothing on mobs, minecarts and boats.
+#[test]
+fn a_command_sets_the_portal_delay() {
+    let mut p = world("m05-delay-command");
+    run(&mut p, "setblock 3 -60 3 minecraft:end_portal");
+    for (kind, minecart) in [("pig", false), ("minecart", true)] {
+        summon_in_portal(&mut p, &format!("minecraft:{kind}"), "");
+        let id = if minecart { last_vehicle(&p) } else { last_mob(&p, Kind::Pig) };
+        let here = |s: &Server| s.mob_ref(id).is_some() || s.cart_ref(id).is_some();
+        let merge = |p: &mut Probe, delay: i32| {
+            run(p, &format!("data merge entity @e[type=minecraft:{kind},limit=1] {{PortalCooldown:{delay}}}"));
+            assert_eq!(p.s.portal_cooldown(id), delay, "{kind}");
+            p.s.mobs_portal_tick();
+            p.s.carts_portal_tick();
+        };
+        merge(&mut p, 50);
+        assert!(here(&p.s), "{kind}: waits");
+        merge(&mut p, 0);
+        assert!(!here(&p.s), "{kind}: passes");
+    }
 }
 
 // ---------- Portal delay of a mob that changes form ----------

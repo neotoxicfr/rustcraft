@@ -332,7 +332,11 @@ impl Server {
             let mut full = n.clone();
             nbtio::set(&mut full, "UUID", nbtio::uuid_nbt(c.uuid));
             nbtio::remove(&mut full, "Passengers");
+            if crate::mobs::leash::read(&full).is_none() {
+                self.boat_leash_drop(&mut c, false);
+            }
             c.load(self, &full);
+            self.reread_portal_cooldown(i, &full);
             self.cart_put(k, c);
             return;
         }
@@ -353,7 +357,11 @@ impl Server {
                     let before = m.pos();
                     // Reading back keeps the entity's UUID (a provided `UUID` is ignored).
                     let uuid = m.uuid;
+                    if crate::mobs::leash::read(n).is_none() {
+                        self.leash_drop(&mut m, true, false);
+                    }
                     self.load_mob(&mut m, n);
+                    self.reread_portal_cooldown(i, n);
                     m.uuid = uuid;
                     if let Some(bed) = m.sleeping_in() {
                         self.put_on_bed(&mut m, bed);
@@ -594,14 +602,6 @@ impl Server {
                 let _ = self.on_player(e, |sv| sv.ent_teleport(E::Player, pos, rot));
             }
             E::Mob(i) => {
-                // A trader moved by a command stops trading, wherever it lands.
-                if self.mobs.get(i).is_some_and(|m| self.npc_trading(m))
-                    && let Some(slot) = self.mob_index(i)
-                    && let Some(mut m) = self.mobs.list.take(slot)
-                {
-                    self.npc_stop_trading(&mut m);
-                    self.mobs.list.put(slot, m);
-                }
                 if let Some(m) = self.mobs.get_mut(i) {
                     m.set_pos(pos);
                     m.old = pos;
@@ -653,6 +653,33 @@ impl Server {
                     relative: 0,
                     on_ground: false,
                 })));
+            }
+        }
+    }
+
+    /// Whoever a command teleports stops trading, wherever it lands, and so does every trader it
+    /// carries.
+    pub(crate) fn teleport_ends_trades(&mut self, e: E) {
+        let (mut next, mut trading) = (vec![self.ent_id(e)], Vec::new());
+        while let Some(id) = next.pop() {
+            let riders = if let Some(m) = self.mobs.get(id) {
+                if self.npc_trading(m) {
+                    trading.push(id);
+                }
+                &m.mount.passengers
+            } else if let Some(c) = self.cart_ref(id) {
+                &c.passengers
+            } else {
+                continue;
+            };
+            next.extend(riders.iter().map(|p| p.id()));
+        }
+        for id in trading {
+            if let Some(slot) = self.mob_index(id)
+                && let Some(mut m) = self.mobs.list.take(slot)
+            {
+                self.npc_stop_trading(&mut m);
+                self.mobs.list.put(slot, m);
             }
         }
     }
@@ -714,6 +741,7 @@ impl Server {
             }));
             self.update_tracking();
         } else {
+            self.teleport_ends_trades(e);
             self.ent_teleport(e, abs, Some([fy, fp]));
         }
     }
