@@ -77,15 +77,11 @@ pub(crate) fn gui_with_item_models(e: &Env, opts: GuiOpts, item_models: Option<r
         vignette: rc_assets::texture::load(a, "minecraft:misc/vignette"),
         items: item_models,
         special: Default::default(),
+        portal: GuiAssets::portal(a),
     };
     let mut g = Gui::new(&e.device, &e.queue, wgpu::TextureFormat::Rgba8Unorm, assets);
     g.set_opts(opts);
     g
-}
-
-/// Removes the sprite `name` from the atlas of `g` (a resource pack that does not bring it).
-pub(crate) fn forget_sprite(g: &mut Gui, name: &str) {
-    g.atlas.sprites.remove(name);
 }
 
 fn styled(s: &str) -> Vec<StyledChar> {
@@ -109,7 +105,7 @@ pub(crate) fn game_languages(codes: &[&str]) -> Option<Vec<rc_text::Lang>> {
 
 /// Tiled background placed by the scene: visible (clipped) area and pattern origin, in GUI units,
 /// computed like [`Gui::sprite_tiled`].
-struct Tiled {
+pub(crate) struct Tiled {
     name: &'static str,
     clip: [f32; 4],
     origin: [f32; 2],
@@ -135,7 +131,7 @@ fn tiled(
 /// Screen pixels per GUI unit, per axis, of the last frame placed: the interface is projected
 /// onto the exact size (window ÷ scale, `proj`), not onto the layout size rounded
 /// up (534 in x at scale 3), hence the scale itself on both axes.
-fn factor(g: &Gui) -> [f64; 2] {
+pub(crate) fn factor(g: &Gui) -> [f64; 2] {
     [f64::from(W) / f64::from(g.proj[0]), f64::from(H) / f64::from(g.proj[1])]
 }
 
@@ -149,7 +145,7 @@ fn centre(k: [f64; 2], px: u32, py: u32) -> [f64; 2] {
 /// take different texels. The tiled quad takes an edge of the same sprite there
 /// (`tiled_seams_take_own_texels`); the per-tile quad may read beyond the edge of its
 /// rectangle in the atlas (texel of the neighbouring sprite, often transparent: pixel not drawn).
-fn on_seam(t: &[Tiled], k: [f64; 2], px: u32, py: u32) -> bool {
+pub(crate) fn on_seam(t: &[Tiled], k: [f64; 2], px: u32, py: u32) -> bool {
     let c = centre(k, px, py);
     let eps = [1e-3 / k[0], 1e-3 / k[1]];
     let seam = |a: usize, o: f32, t: f32| {
@@ -164,7 +160,7 @@ fn on_seam(t: &[Tiled], k: [f64; 2], px: u32, py: u32) -> bool {
 
 /// Test scene; `frame` varies part of the content (sending only the changes).
 /// Renders the placed tiled backgrounds.
-fn scene(g: &mut Gui, q: &wgpu::Queue, scale: u32, frame: u32) -> Vec<Tiled> {
+pub(crate) fn scene(g: &mut Gui, q: &wgpu::Queue, scale: u32, frame: u32) -> Vec<Tiled> {
     g.scale_option = scale;
     g.begin(W, H);
     let (w, h) = (g.width, g.height);
@@ -515,6 +511,8 @@ fn tiled_seams_take_own_texels() {
                     tiled(&mut g, &mut t, None, name, [x, y, x + 70.0, y + 50.0], tile, uv);
                 }
             }
+            g.overlays_here();
+            g.models_here();
             let k = factor(&g);
             let px = render(&e, &mut g, &mut up);
             let img = &atlas.image;
@@ -595,6 +593,8 @@ fn large_gui_frame_uploads_identical() {
                 g.fill(x, y, x + 8.0, y + 8.0, 0xff00_0000 | (i * 0x01_0307 + j * 0x05_0b00));
             }
         }
+        g.overlays_here();
+        g.models_here();
     };
     let mut old = gui(&e, GuiOpts::OLD);
     grid(&mut old);

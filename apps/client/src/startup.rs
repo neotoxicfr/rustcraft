@@ -145,9 +145,13 @@ pub(crate) fn run() {
     let mut audio = audio_slot::Audio::off();
     let (server_paths, player_paths) = pack_stack.split_paths();
     let progress = resources::LoadProgress::default();
-    let lang = resources::LanguageToLoad { code: opts.s("lang"), in_use: None };
+    let options = resources::LoadOptions {
+        lang: resources::LanguageToLoad { code: opts.s("lang"), in_use: None },
+        // The card is not known yet.
+        atlases: crate::pack_shaders::atlas::settings(&opts, u32::MAX),
+    };
     let (loaded, dropped) =
-        resources::load_recovering(&data, &server_paths, &player_paths, &[], &lang, &progress, &mut |assets| {
+        resources::load_recovering(&data, &server_paths, &player_paths, &[], &options, &progress, &mut |assets| {
             if !no_audio && aopt.join {
                 // Called for each stack tried (`AUDIOEARLY`): the last one is the one retained.
                 audio.respawn(
@@ -180,6 +184,7 @@ pub(crate) fn run() {
         weather_images,
         languages,
         pack_shaders,
+        pack_images,
     } = loaded;
     // GPU formats fixed from the mesh tables before any meshing task can read them.
     crate::render::init_gpu_formats(&tables);
@@ -399,6 +404,7 @@ pub(crate) fn run() {
         quick_log: quickplay::Log::new(args.launch.quick_play_path.as_deref(), &servers::game_dir()),
     };
     app.packs.set_shaders(pack_shaders);
+    app.packs.images = pack_images;
     app.cmd.set_post_effects(app.packs.shaders.as_deref());
     // The game's launch screen (Mojang Studios logo), then its exit over the title screen.
     app.packs.reload = Some(reload::Reload::startup());

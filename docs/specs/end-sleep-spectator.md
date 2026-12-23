@@ -37,7 +37,7 @@ seen" flag of the player); afterwards it brings the player straight back, and th
 - Credits, per section: white centered `============`, yellow centered section name,
   `============`, 2 empty lines; per non-empty discipline: yellow centered name, 2 empty lines; per title:
   gray title (left-aligned), each white name preceded by 11 spaces, then 2 empty lines.
-- Drawing: "End portal" background (15 layers, screen coordinates); vignette
+- Drawing: "End portal" background (15 layers, screen coordinates, `block-entities.md` § 4.10); vignette
   `misc/credits_vignette` in a darkening blend; logo + edition at `y = H + 50`, lines from
   `y + 100`, column `x = L/2 − 128`, line spacing 12, text with shadow; everything
   translated by `−scroll`. The last line stops at `H/2 − 6`. A line is drawn if

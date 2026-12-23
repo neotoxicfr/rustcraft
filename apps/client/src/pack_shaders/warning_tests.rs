@@ -70,6 +70,13 @@ fn each_family_has_its_case() {
     let copies = ["blit_depth", "blit_screen", "integrate_depth"].map(|name| format!("minecraft:core/{name}"));
     let copies = copies.each_ref().map(String::as_str);
     assert_eq!(of(&copies, &["minecraft:blur", "minecraft:entity_outline"], None, DRAWN), None);
+    // The entities are too, slower than ours; not with the terrain, which still waits.
+    let entities = ["entity", "glint", "rendertype_entity_shadow", "rendertype_outline", "rendertype_water_mask"];
+    for name in entities.map(|name| format!("minecraft:core/{name}")) {
+        assert_ne!(of(&[&name], &[], None, DRAWN), Some(Case::PartlyIgnored), "{name}");
+    }
+    assert_eq!(of(&["minecraft:core/entity"], &[], None, DRAWN), Some(Case::Slower));
+    assert_eq!(of(&["minecraft:core/entity", terrain], &[], None, DRAWN), Some(Case::PartlyIgnored));
     // Unless this engine cannot draw with one.
     let mut s = shaders(vec![pack("p", &copies, &[])], None);
     s.left_out.insert(copies[1].to_owned());

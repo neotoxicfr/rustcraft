@@ -156,9 +156,8 @@ fn layer_matrix(layer: f32) -> mat4x4<f32> {
 }
 
 fn sample_proj(t: texture_2d<f32>, p: vec4<f32>) -> vec3<f32> {
-    // Texture origin at the top (the game's projected frame: at the bottom).
-    let uv = p.xy / p.w;
-    return textureSampleLevel(t, repeat, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).rgb;
+    // The game shows the first row of the textures at the bottom of the screen.
+    return textureSampleLevel(t, repeat, p.xy / p.w, 0.0).rgb;
 }
 
 @fragment

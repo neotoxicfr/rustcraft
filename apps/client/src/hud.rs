@@ -572,10 +572,11 @@ impl Hud {
             return;
         }
         // Vignette: `dst·(1 − tex·b)`; below b < 1/510 no byte changes (difference < ½ level),
-        // the full-screen quad is skipped (full-daylight case once the brightness is smoothed).
+        // the full-screen quad is skipped (full-daylight case once the brightness is smoothed). The shader of a pack may
+        // still show it: the game always draws it.
         let b = self.vignette.clamp(0.0, 1.0);
         let w = self.border_warn;
-        if (b >= 1.0 / 510.0 || w > 0.0) && !self.no_vignette {
+        if (b >= 1.0 / 510.0 || w > 0.0 || gui.records_game_faces()) && !self.no_vignette {
             let gb = b + (1.0 - b) * w;
             gui.vignette_rgb([b * (1.0 - w), gb, gb]);
         }
