@@ -1105,6 +1105,7 @@ impl Server {
         let s9_before = (self.data.block_of(self.get(pos)).map(|b| b.name.clone()).unwrap_or_default(), self.life.menu.is_some());
         let mut used = (spectator || hand == 0 && !(self.sneaking && self.either_hand_holds_something()))
             && (self.cmdblock_use(pos) || self.tech_block_use(pos) || self.use_block_or_bed(pos)); // command and technical blocks first
+        let mut swapped = false;
         if spectator {
             used = used || self.lectern_open(pos) || self.spectator_portal(pos);
         } else if used {
@@ -1114,13 +1115,16 @@ impl Server {
             // W8c: buckets (including mob ones) act on use (`use_item`, server aim),
             // like the game: their use on a block goes through. Either hand: the off hand's
             // item is used when the main hand's did nothing (the client then sends that hand).
+            let dir = crate::blocks::Dir::from_index(face);
+            swapped = self.shelf_takes_click(hand, pos, dir, at);
             self.hit_inside = inside;
-            used = self.use_hand_on_block(hand, pos, crate::blocks::Dir::from_index(face), at);
+            used = self.use_hand_on_block(hand, pos, dir, at);
             self.hit_inside = false;
         }
         if used {
             // What is left of the clicking stack: none of it once used up, nor the item it became.
-            let left = self.slots[self.hand_slot(hand)].clone();
+            // A shelf swaps whole stacks: the one that clicked now lies there, still full.
+            let left = if swapped { in_hand.clone() } else { self.slots[self.hand_slot(hand)].clone() };
             let left = left.filter(|l| in_hand.as_ref().is_some_and(|h| h.id == l.id));
             self.trig_location("minecraft:any_block_use", pos, left.as_ref());
             if !spectator {
