@@ -48,7 +48,7 @@ fn archive(path: &Path, files: Files<'_>) {
 }
 
 /// `packs` (top first) over the small game.
-fn stack(test: &str, packs: &[Files<'_>]) -> Assets {
+pub(crate) fn stack(test: &str, packs: &[Files<'_>]) -> Assets {
     let mut sources: Vec<Source> = packs
         .iter()
         .enumerate()
