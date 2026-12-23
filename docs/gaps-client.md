@@ -78,7 +78,7 @@ function additions at the end of the file: several missions can write there, eas
 | Spectator menu | DONE | `spectator.rs` (teams in the order of the game's table) | — |
 | Mode switcher F3+F4 | DONE | `debug_switcher.rs` | — |
 | Debug options F3+F6 | DONE | `debug_options.rs` | — |
-| Social interactions (P) | PARTIAL (M3) | screen and hiding done (from the pause menu); P key (M1), player faces absent | S |
+| Social interactions (P) | DONE | screen, hiding, faces of the players (`world_options.rs`); P key (`app_menus.rs` `social_key`): message instead in singleplayer closed to the LAN | — |
 | Friends, reporting, banning, Realms | *out of scope* | buttons inactive (`front.rs:556`, `menus.rs:1179`) | — |
 | Singleplayer: list, creation, editing, backup, LAN, recovery | DONE (M7, S9) | see Singleplayer | — |
 
@@ -101,7 +101,7 @@ table only lists their **effect** in game.
 | `darknessEffectScale` | DONE (C1) | lightmap + fog and sky of Darkness and Blindness (`rc-env` `fog`, `environ.rs`) | — |
 | `highContrastBlockOutline` | DONE | `outline.rs`: 7 px black background + opaque 0x57FFE1 outline, depth offset | — |
 | `highContrast` (pack) | DONE | `pack_screen.rs` `switch_high_contrast_pack`: the option follows the pack | — |
-| `exclusiveFullscreen`, `fullscreenResolution` | DONE | `video.rs` `fullscreen_for` / `fullscreen_tick`; mode slider in the video screen; mode applied when leaving the screen like the game; current mode approximated (screen size, highest refresh rate) | — |
+| `exclusiveFullscreen`, `fullscreenResolution` | DONE | `video.rs` `fullscreen_for` / `fullscreen_tick`; mode slider in the video screen; mode applied when leaving the screen like the game; current mode: screen size, refresh rate closest to that of the screen (`current_mode`) | — |
 | `overrideWidth/Height` | DONE | launch window size: both given, they win over the launcher's | — |
 | `soundDevice` | DONE | `rc_audio::output_devices`, `AudioEngine::with_device` ("OpenAL Soft on …" names kept), cycle button of the sound screen | — |
 | `directionalAudio` | PARTIAL (documented difference, C3) | switch, tooltip and engine redone DONE; the sound itself does not change: the game's option enables OpenAL's binaural HRTF rendering, with its filter sets; the `rc-audio` mixer only does constant-power panning and ships no HRTF filter set | M |
@@ -143,7 +143,7 @@ table only lists their **effect** in game.
 | Cinematic camera (no key) | DONE | `keys.rs` `mouse_frame` (per-frame smoothing) | — |
 | Advancements L | DONE | `progress_app.rs` `progress_window_event` | — |
 | Quick actions G | DONE | `keys.rs` `quick_actions` (tag `quick_actions`); not checked on screen (test server without tag) | — |
-| Social interactions P, friends O | ABSENT / *out of scope* | — | — |
+| Social interactions P, friends O | DONE / *out of scope* (friends button greyed, key without effect) | `keys.rs` `opens` | — |
 | Creative hotbars C+n / X+n | DONE | `creative_app.rs` `hotbar_activator` | — |
 | Spectator: movement (forced flight, never on the ground, passes through blocks, no block effect or ladder) | DONE (17/10, `rc-physics` `Player::spectator`, test `spectator_always_flies_and_passes_through_blocks`); before: flight cut on the ground then endless fall into the void (black screen in the End, singleplayer and multiplayer); leaving a suffocating block (§ 2.2 step 7) DONE on 17/10 (`move_towards_closest_space`) | — |
 | Local physics: effects (improved jump, levitation, slow falling, dolphin's grace, blindness without sprint), crawling pose, ladders and speed factor ignored in flight | DONE (17/10, `rc-physics` `MoveEffects`, `Pose`, tests `crawls_under_a_one_block_ceiling`, `flying_ignores_*`…); W4a (18/10): elytra gliding (start, command 6, physics, pose, rockets), knockback received from the server, sprint ×1.3 (`minecraft:sprinting` modifier), scaffolding and powder snow according to the player, trapdoor on ladder, pushing by neighbours (team rules), `f32` box — DONE (`movement.md` § 9, seen in game on a vanilla server); remaining: client-side Riptide trigger, minecart pushing; W3b (18/10): elytra wings and poses (flight, swimming, bed, Riptide) in rendering — coded and tested (unit tests, `entities.md` W3b addendum), not yet seen in game | M |
