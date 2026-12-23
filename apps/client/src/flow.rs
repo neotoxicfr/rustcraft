@@ -494,6 +494,27 @@ fn quick_play_entry(list: &mut crate::servers::ServerList, address: &str, defaul
     (entry, true)
 }
 
+/// Connection asked by the server (`transfer`): its address, and the cookies of the connection left.
+pub(crate) struct Transfer {
+    pub address: String,
+    pub cookies: rc_client::Cookies,
+}
+
+/// Address on the network of a connection to `entry`: a transfer only changes that one, the new
+/// server takes the place of the entry (icon, quick play log, archive names), like the game.
+fn network_address<'a>(entry: &'a ServerEntry, transfer: Option<&'a Transfer>) -> &'a str {
+    transfer.map_or(&entry.ip, |t| &t.address)
+}
+
+/// Entry a transfer goes on with: that of the server left (name, address), whatever the number of
+/// transfers; without one (server given on the command line), the address of the transfer.
+pub(crate) fn transfer_entry(server: Option<&(String, String)>, transfer: &Transfer) -> ServerEntry {
+    match server {
+        Some((name, ip)) => ServerEntry::new(name, ip),
+        None => ServerEntry::new(&transfer.address, &transfer.address),
+    }
+}
+
 /// Local reason for the end of a session (no reason from the server) as a displayable component.
 fn local_reason(reason: &str) -> Component {
     if reason.starts_with("unknown host") {
@@ -524,17 +545,19 @@ impl App {
         self.connect_to(entry, None);
     }
 
-    /// Connection; `transfer`: opened by a transfer, with the cookies of the previous
-    /// connection (`protocol-supplements.md` § 10).
-    pub(crate) fn connect_to(&mut self, entry: ServerEntry, transfer: Option<rc_client::Cookies>) {
+    /// Connection; `transfer`: opened by a transfer (`protocol-supplements.md` § 10), `entry` is
+    /// then that of the server left.
+    pub(crate) fn connect_to(&mut self, entry: ServerEntry, transfer: Option<Transfer>) {
         if self.front.is_connecting() {
             return;
         }
-        // Server packs: preference of the entry (kept as is on transfer).
+        // Server packs: preference of the entry, and its mark (kept as they are on transfer).
         if transfer.is_none() {
             self.server_packs_connect(&entry);
+            self.front.lan_guest = entry.lan;
         }
-        let addr = rc_client::status::ServerAddress::parse(&entry.ip);
+        let address = network_address(&entry, transfer.as_ref()).to_owned();
+        let addr = rc_client::status::ServerAddress::parse(&address);
         self.front.login_finished = false;
         self.front.transfer_connection = transfer.is_some();
         // Set again by `quick_play_join` for its own connection.
@@ -551,13 +574,14 @@ impl App {
             name: name.clone(),
             info: info.clone(),
             transfer: transfer.is_some(),
-            cookies: transfer.unwrap_or_default(),
+            cookies: transfer.map(|t| t.cookies).unwrap_or_default(),
             uuid: Some(uuid),
             token,
+            lan: self.front.lan_guest,
         };
         let data = self.data.clone();
         let (tx, rx) = result_channel();
-        eprintln!("connecting to {} ({})", entry.name, entry.ip);
+        eprintln!("connecting to {} ({address})", entry.name);
         // Server list entry: updated by `server_data` (`misc.rs`).
         self.misc.server = Some((entry.name.clone(), entry.ip.clone()));
         self.misc.unsecure_seen = false;

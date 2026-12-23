@@ -1087,7 +1087,11 @@ impl App {
         // Title like the official one ("<name> <version>", plus " - <mode>" in a world), name
         // Rustcraft (decided on 12/10/2026); the readings stay in the log above.
         let title = if in_world {
-            let mode = front::title_mode_key(self.solo.is_some(), self.menus.world.published.is_some());
+            let mode = front::title_mode_key(
+                self.solo.is_some(),
+                self.menus.world.published.is_some(),
+                self.front.lan_guest,
+            );
             let mode = r.gui.lang.map.get(mode).map_or(mode, String::as_str);
             format!("Rustcraft {} - {mode}", front::VERSION_NAME)
         } else {

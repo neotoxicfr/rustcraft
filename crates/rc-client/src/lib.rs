@@ -50,6 +50,9 @@ pub struct Config {
     pub uuid: Option<u128>,
     /// Access token (launcher account): without it, offline connection only.
     pub token: Option<auth::AccessToken>,
+    /// Server taken from the local network part of the list: an account that cannot be verified is
+    /// then no reason to give up, its host decides (`authentication.md` § 2).
+    pub lan: bool,
 }
 
 /// Cookies of a connection: key → bytes (≤ 5120), in memory only.

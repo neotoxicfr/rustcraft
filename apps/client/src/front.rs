@@ -19,20 +19,21 @@ use crate::widgets::{self, Event, Kind, Panel, Widget, chars, tr};
 /// Version shown at the bottom left of the title screen.
 pub const VERSION_NAME: &str = "26.3";
 
-/// Key of the mode in the window title: private singleplayer, singleplayer open to the LAN, server.
-pub fn title_mode_key(solo: bool, published: bool) -> &'static str {
-    match (solo, published) {
+/// Key of the mode in the window title: private singleplayer, singleplayer open to the LAN, server;
+/// `lan_guest`: server joined from the local network part of the list.
+pub fn title_mode_key(solo: bool, published: bool, lan_guest: bool) -> &'static str {
+    match (solo, if solo { published } else { lan_guest }) {
         (true, false) => "title.singleplayer",
-        (true, true) => "title.multiplayer.lan",
-        (false, _) => "title.multiplayer.other",
+        (_, true) => "title.multiplayer.lan",
+        (false, false) => "title.multiplayer.other",
     }
 }
 
 #[test]
 fn window_title_names_an_open_lan_world() {
-    assert_eq!(title_mode_key(true, false), "title.singleplayer");
-    assert_eq!(title_mode_key(true, true), "title.multiplayer.lan");
-    assert_eq!(title_mode_key(false, false), "title.multiplayer.other");
+    assert_eq!(title_mode_key(true, false, false), "title.singleplayer");
+    assert_eq!(title_mode_key(true, true, false), "title.multiplayer.lan");
+    assert_eq!(title_mode_key(false, false, false), "title.multiplayer.other");
 }
 
 /// Request for a screen to the application.
@@ -412,6 +413,9 @@ pub struct Front {
     pub login_finished: bool,
     /// Current connection opened by a server transfer.
     pub transfer_connection: bool,
+    /// Last server joined from the local network part of the list; a transfer keeps the server it
+    /// started from, hence this mark.
+    pub lan_guest: bool,
     /// Current connection started by a multiplayer quick play, its network connection not open
     /// yet: a failure then carries the quick play title, like the game.
     pub quick_play_connection: bool,
@@ -445,6 +449,7 @@ impl Front {
             kicked: None,
             login_finished: false,
             transfer_connection: false,
+            lan_guest: false,
             quick_play_connection: false,
             direct: false,
             test_next: 60,
@@ -602,6 +607,15 @@ impl Front {
         self.open_multiplayer();
     }
 
+    /// Transfer, the connection left being closed: the new one opens over the screen the first was
+    /// started from, which a cancellation or a failure goes back to. Out of a world, it is still
+    /// there; the screens of a world (loading, reconfiguration, none) replaced it: server list.
+    pub fn ensure_parent(&mut self, o: &Options) {
+        if !matches!(self.stack.first(), Some(Screen::Title(_))) {
+            self.back_to_list(o);
+        }
+    }
+
     /// Opening a singleplayer world: loading screen right away (no connection screen),
     /// with the integrated server's preparation; the out-of-world stack is left.
     pub fn open_solo_loading(&mut self, prep: std::sync::Arc<rc_sim::prep::Prep>) {
@@ -665,7 +679,8 @@ impl Front {
 
     /// End of the loading screen (§ 4.3): after event 13, player's world ready
     /// (`ready`: camera section meshed and visible, camera outside the world height,
-    /// spectator or dead), instant kept, then `close_delay` more; or 30 s after `login`.
+    /// spectator or dead) or 30 s spent since the login or the respawn, instant kept, then
+    /// `close_delay` more. Without event 13 the screen stays, however long, like the game.
     /// Returns true if the world is loaded (screen closed, or absent and `ready`).
     pub fn loading_done(&mut self, ready: bool) -> bool {
         self.loading_done_at(ready, Instant::now())
@@ -685,12 +700,12 @@ impl Front {
                 if !l.joined {
                     return false;
                 }
-                if l.started && ready && l.ready_at.is_none() {
+                let open_for = now.saturating_duration_since(l.since);
+                if l.started && l.ready_at.is_none() && (ready || open_for > LOADING_MAX) {
                     l.ready_at = Some(now);
                 }
                 let shown = l.ready_at.is_some_and(|t| now.saturating_duration_since(t) >= delay);
-                let open_for = now.saturating_duration_since(l.since);
-                let done = (shown && open_for >= hold) || open_for >= LOADING_MAX;
+                let done = shown && open_for >= hold;
                 if done && rc_data::env_flag!("RUSTCRAFT_LOADLOG") {
                     eprintln!("loading: finished after {open_for:?} (13 received: {})", l.started);
                 }
@@ -1467,6 +1482,8 @@ fn draw_title(t: &mut Title, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32,
     t.panel.draw(gui, q, mouse, time);
 }
 
+#[cfg(test)]
+mod joining_tests;
 #[cfg(test)]
 mod waiting_tests;
 

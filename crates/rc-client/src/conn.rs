@@ -507,7 +507,7 @@ impl<'a> Connection<'a> {
                 // and encryption in both directions.
                 let req = crate::session::read_encryption_request(r)?;
                 out.push(Event::LoginStatus("connect.authorizing"));
-                match crate::session::answer(&req, cfg.token.as_ref(), self.uuid) {
+                match crate::session::answer(&req, cfg.token.as_ref(), self.uuid, cfg.lan) {
                     Ok((body, secret)) => {
                         out.push(Event::LoginStatus("connect.encrypting"));
                         link.send(ids.login_key, |w| w.extend_from_slice(&body))?;

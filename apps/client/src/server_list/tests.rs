@@ -708,6 +708,27 @@ fn lan_worlds_are_found_again_after_each_refresh() {
     announcer.join().expect("announcer");
 }
 
+/// A world of the local network is joined as such (its host lets in an account it cannot check, the
+/// window title names it), a server of the file is not.
+#[test]
+fn a_lan_row_joins_a_lan_world() {
+    let mut screen = Multiplayer::open(scratch("lan-row"), ALL_ON);
+    screen.rows = vec![Row::new(ServerEntry::new("Server", "server.example.com"))];
+    screen.lan_worlds = vec![("Somebody - World".into(), "127.0.0.1:25565".into())];
+    let mut joined = |row| {
+        let mut list = crate::widgets::List::new(0, 0, 300, 100, 300, 36);
+        list.selected = Some(row);
+        screen.panel.list = Some(list);
+        match screen.join_selected() {
+            Some(Out::Join(e)) => Some((e.ip, e.lan)),
+            _ => None,
+        }
+    };
+    assert_eq!(joined(0), Some(("server.example.com".to_owned(), false)));
+    assert_eq!(joined(1), None, "the line of the search");
+    assert_eq!(joined(2), Some(("127.0.0.1:25565".to_owned(), true)));
+}
+
 // --- Whole screen, on the GPU interface ---
 
 const WINDOW: (u32, u32) = (1600, 900);
