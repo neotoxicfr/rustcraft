@@ -2242,24 +2242,26 @@ const PASS_ITEM_TRANSLUCENT: usize = 12;
 /// Source of an instance of [`PASS_ITEM_TRANSLUCENT`] (high bit): block mesh, distance
 /// taken at the centre of the cube; otherwise item, distance taken at the origin of its pose.
 const SRC_BLOCK_CENTER: u8 = 0x10;
-/// Drawing order: opaques (cutouts, opaques, dissolve), then translucents and effects. In
-/// classic rendering, the game's translucent phase draws the translucent items and moving blocks
-/// (sorted among themselves from farthest to nearest), then the translucent entity models
-/// (including the ghost of an invisible entity), then the free geometry.
+/// Drawing order: opaques (cutouts, opaques, dissolve) with the patterns and the separate glints
+/// that lie on them, then translucents and effects. In classic rendering, the game's translucent
+/// phase draws the translucent entity models (including the ghost of an invisible entity), then the
+/// free geometry, and only then the translucent items and moving blocks (sorted among themselves
+/// from farthest to nearest): a slime shows behind a stained glass held in front of it. The water
+/// mask comes last.
 const PASS_ORDER: [usize; PASSES] = [
     0,
     PASS_CUTOUT_CULL,
     PASS_SOLID,
     5,
     PASS_TRANSLUCENT_SOLID,
-    PASS_ITEM_TRANSLUCENT,
+    6,
     1,
     PASS_TRANSLUCENT_CULL,
     2,
-    3,
-    4,
-    6,
     7,
+    4,
+    PASS_ITEM_TRANSLUCENT,
+    3,
 ];
 /// Pass of a special item model (`kind` = index + 1 in `SPECIAL_KINDS`). Only the heads
 /// (kinds 1 and 2, the game's "translucent entity" type) are blended: they stay in the
@@ -9131,12 +9133,11 @@ mod tests {
         for p in [Pass::Cutout, Pass::Translucent, Pass::Eyes, Pass::Swirl, Pass::CutoutCull, Pass::Solid] {
             assert!(p.index() < PASSES);
         }
-        // Classic translucent phase: items and moving blocks, then entity models (including the
-        // ghost of an invisible entity, back faces culled).
-        assert!(pos(PASS_TRANSLUCENT_SOLID) < pos(PASS_ITEM_TRANSLUCENT));
-        assert!(pos(PASS_ITEM_TRANSLUCENT) < pos(1));
-        assert!(pos(1) < pos(PASS_TRANSLUCENT_CULL));
-        assert!(pos(PASS_TRANSLUCENT_CULL) < pos(2));
+        // Glints and patterns: with the solids. Classic translucent phase: entity models (including
+        // the ghost of an invisible entity, back faces culled), what shines and the lightning, then
+        // items and moving blocks, then the water mask.
+        let last = [PASS_TRANSLUCENT_SOLID, 6, 1, PASS_TRANSLUCENT_CULL, 2, 7, 4, PASS_ITEM_TRANSLUCENT, 3];
+        assert!(last.map(pos).is_sorted(), "{PASS_ORDER:?}");
     }
 
     /// Special models: only the heads are blended (pass 1); chest, banner, shield... are
