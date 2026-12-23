@@ -112,6 +112,7 @@ impl App {
     /// Drawing of a frame outside a world: top screen over the panorama.
     fn draw_menu_frame(&mut self, dt: f64) {
         self.menus.outside = true;
+        self.narrator_frame();
         let mouse = self.gui_mouse();
         let aspect = self.renderer.as_ref().map_or(16.0 / 9.0, |r| r.aspect());
         let view = environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
@@ -366,6 +367,8 @@ impl App {
                         self.toasts.system(&r.gui, &t, m.as_ref(), 5000.0);
                     }
                 }
+                front::Action::Say(text) => self.narrator.queue(&self.options, crate::narrator::Source::System, &text),
+                front::Action::Narrator => self.narrator_changed(),
                 other => self.world_front_action(other),
             }
         }
@@ -700,6 +703,8 @@ impl App {
                 Some(ev)
             }
             Event::Reconfiguring => {
+                self.narrator.clear(&self.options);
+                self.chat.told.clear(); // received before: cut with the rest
                 self.menus.close_all();
                 if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
                     self.leave_screen();
@@ -952,6 +957,7 @@ impl App {
     /// be joined without restarting the client.
     fn leave_world(&mut self) {
         self.session.link.disconnect();
+        self.narrator.clear(&self.options);
         self.front.unseen_loading = None;
         self.profiling_cancel();
         // Singleplayer: the integrated server saves and releases the lock; "Saving world…"
@@ -1056,8 +1062,11 @@ impl App {
         let ready = level_ready(cam[1], height, self.env.game_mode == 3, self.hud.dead(), shown);
         let was_open = self.front.is_open();
         let done = self.front.loading_done(ready);
-        if done && was_open && !self.front.direct {
-            self.mouse_to_game();
+        if done && was_open {
+            self.narrate_now(&rc_text::Component::translate("narrator.ready_to_play", Vec::new()));
+            if !self.front.direct {
+                self.mouse_to_game();
+            }
         }
         done
     }

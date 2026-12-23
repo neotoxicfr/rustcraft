@@ -194,14 +194,13 @@ fn whispers_and_custom_bars_reach_their_players_alone() {
     assert_eq!(host_lines.len(), 1, "the host's echo alone: {host_lines:?}");
     assert!(host_lines[0].0.contains("commands.message.display.outgoing"), "{host_lines:?}");
     assert_eq!(host_lines[0].1, ChatTag::Secure, "the host's own whisper carries no bar");
-    let to_guest: Vec<Vec<u8>> = guest_packets.try_iter().collect();
-    assert!(to_guest.iter().any(|b| holds(b, "commands.message.display.incoming")), "the guest got no whisper");
-    assert!(
-        !other_packets.try_iter().any(|b| holds(&b, "commands.message.display")),
-        "the other guest got the whisper"
-    );
-
     let ids = *p.s.peer.ids();
+    let whispers = |r: &Receiver<Vec<u8>>| {
+        r.try_iter().filter(|b| super::tests_g3f05::id_of(b) == ids.player_chat && holds(b, "hello")).count()
+    };
+    assert_eq!(whispers(&guest_packets), 1, "the guest got no whisper");
+    assert_eq!(whispers(&other_packets), 0, "the other guest got the whisper");
+
     assert!(host_runs(&mut p, "bossbar add test:bar \"Bar\"").0);
     let _ = p.take_events();
     assert!(host_runs(&mut p, "bossbar set test:bar players Guest").0);

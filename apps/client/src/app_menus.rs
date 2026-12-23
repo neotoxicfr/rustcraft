@@ -296,6 +296,8 @@ impl App {
                 menus::Action::Advancements(kb) => self.open_advancements(true, kb),
                 menus::Action::Stats(kb) => self.open_stats(kb),
                 menus::Action::Language(code) => self.apply_language(&code),
+                menus::Action::Narrator => self.narrator_changed(),
+                menus::Action::Say(text) => self.narrator.say_now(&self.options, &text),
                 other => self.world_menu_action(other),
             }
         }

@@ -13,6 +13,8 @@ use crate::gui::{Gui, TextContext};
 use crate::hotbars::{Names, shown_stack};
 use crate::widgets::{Panel, Widget};
 
+mod narration;
+
 /// Style of the character under the abscissa `x` (line frame, origin at the first character),
 /// looked up like the game in the line as it is drawn (visual order, Arabic forms).
 pub fn style_at<'a>(gui: &Gui, chars: &'a [StyledChar], x: f32) -> Option<&'a CharStyle> {

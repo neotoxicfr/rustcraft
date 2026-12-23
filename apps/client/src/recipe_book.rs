@@ -22,6 +22,8 @@ use crate::screens::{Cached, SearchIndexKey, decorate, refresh, refresh_fake};
 use crate::tooltips::shared_cache::{self, ExtendedTooltip, ItemTooltip};
 use crate::widgets::TextField;
 
+mod narration;
+
 /// Switches of the book's optimisations (`docs/perf.md`, C4-M20), read once at startup; the
 /// proofs build books on either path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -917,6 +919,8 @@ pub struct RecipeBook {
     pub screen: Option<(i32, Kind)>,
     /// The book button of the screen has the focus: clicked last, nothing taken by the book since.
     button_focused: bool,
+    /// For the narrator.
+    hovered: narration::Hovered,
     /// The book button of the inventory was used: the next release of the mouse does nothing.
     skip_release: bool,
     /// Corner of the chosen tab's click zone at the last drawing.
@@ -1340,12 +1344,13 @@ impl RecipeBook {
         self.overlay = None;
         self.focused = false;
         self.button_focused = false;
+        self.hovered = Default::default();
         self.held = false;
         self.skip_release = false;
         self.forget_craftable();
     }
 
-    fn narrow(gui: &Gui) -> bool {
+    pub(crate) fn narrow(gui: &Gui) -> bool {
         (gui.width as i32) < 379
     }
 
@@ -1794,6 +1799,15 @@ impl RecipeBook {
         gui.sprite_region("bg/recipe_book", 256.0, 256.0, 1.0, 1.0, bx, by, 147.0, 166.0);
         self.draw_search_field(gui, queue, &layout, at);
         self.draw_filter(gui, &layout, at, &mut hover);
+        self.hovered = if at.over(layout.bx + 25, layout.by + 13, 81, 14) {
+            narration::Hovered::Search
+        } else if hover.widget.is_some() {
+            narration::Hovered::Filter
+        } else if layout.tabs(&view).any(|(x, y, _)| at.over(x, y, 35, 27)) {
+            narration::Hovered::Tab
+        } else {
+            narration::Hovered::Nothing
+        };
         // A category tab holding a newly unlocked recipe (among those its filter shows) bounces
         // vertically for 15 ticks; checked when the book shows and when recipes change, before
         // the page marks its recipes as seen.
@@ -1870,8 +1884,7 @@ impl RecipeBook {
         gui.sprite(sprites[usize::from(hovered)], x as f32, y as f32, 26.0, 16.0, WHITE);
         crate::widgets::button_cursor(hovered, true);
         if hovered {
-            let key = if filter { ["craftable", "smeltable", "blastable", "smokable"][self.book] } else { "all" };
-            let line = translated_line(gui, format!("gui.recipebook.toggleRecipes.{key}"));
+            let line = translated_line(gui, self.filter_key(filter));
             hover.widget = Some((vec![line], (x, y, 26, 16)));
         }
     }
@@ -1951,6 +1964,9 @@ impl RecipeBook {
             let Some((stack, identical_display)) = self.button_stack(&shown, (self.time / 30) as usize, ctx) else {
                 continue;
             };
+            if at.over(x, y, 25, 25) {
+                self.hovered = narration::Hovered::Recipe(stack.clone(), shown.len() > 1);
+            }
             let scale = (squeeze, squeeze);
             if identical_display {
                 items.push((stack.clone(), scaled(x + 5, px), scaled(y + 5, py), scale, false, Owner::Player));

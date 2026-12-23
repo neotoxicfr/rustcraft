@@ -659,6 +659,13 @@ impl ServerPacks {
         replies
     }
 
+    pub(crate) fn narrate_prompt(&mut self, gui: &crate::gui::Gui, out: &mut crate::narrator::Reader<'_>) {
+        if let Some(p) = &mut self.prompt {
+            p.column.layout(gui);
+            p.column.narrate(out);
+        }
+    }
+
     /// The prompt is shown.
     pub fn prompting(&self) -> bool {
         self.prompt.is_some()

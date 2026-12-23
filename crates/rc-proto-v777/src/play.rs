@@ -343,11 +343,18 @@ pub struct Decoration {
     pub style: Option<rc_proto::nbt::Nbt>,
 }
 
+/// Chat type: how a message is written in the chat, and what the narrator says of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatType {
+    pub chat: Decoration,
+    pub narration: Decoration,
+}
+
 /// Chat type reference: index in the `chat_type` registry, or inline type.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatTypeRef {
     Registry(u32),
-    Inline(Decoration),
+    Inline(Box<ChatType>),
 }
 
 fn read_decoration(r: &mut Reader<'_>) -> Result<Decoration> {
@@ -367,8 +374,8 @@ fn read_chat_type(r: &mut Reader<'_>) -> Result<ChatTypeRef> {
         return Ok(ChatTypeRef::Registry(v as u32 - 1));
     }
     let chat = read_decoration(r)?;
-    let _narration = read_decoration(r)?;
-    Ok(ChatTypeRef::Inline(chat))
+    let narration = read_decoration(r)?;
+    Ok(ChatTypeRef::Inline(Box::new(ChatType { chat, narration })))
 }
 
 fn read_opt_nbt(r: &mut Reader<'_>) -> Result<Option<rc_proto::nbt::Nbt>> {

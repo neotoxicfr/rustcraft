@@ -238,6 +238,7 @@ impl App {
         self.hud.crosshair_3d = self.debug.is_on("3d_crosshair") && !self.camera.view.detached();
         // Resource reload ready: applied before drawing (`reload.rs`).
         self.reload_tick();
+        self.narrator_frame();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
         let followed_shake = self.followed_shake(self.partial() as f32);
         // Outline of the glowing text (signs).
@@ -470,7 +471,10 @@ impl App {
             // Player list while Tab is held (game keys inactive during input).
             let tab = self.binds.down(keys::PLAYERLIST) || rc_data::env_flag!("RUSTCRAFT_TABTEST");
             let tab = tab && tablist::visible(self.solo.is_some(), &self.players, &self.scores);
-            self.tab_list.set_visible(tab);
+            if self.tab_list.appears(self.hud.hidden, tab) {
+                let names = tablist::told(&self.players, &self.scores);
+                self.narrator.say_now(&self.options, &rc_text::plain_string(&names, &r.gui.lang));
+            }
             if tab && !self.chat.is_open() && !self.hud.hidden {
                 r.gui.next_layer();
                 let ents = &self.entities;

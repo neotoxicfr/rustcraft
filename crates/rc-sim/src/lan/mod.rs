@@ -12,6 +12,7 @@ mod bench_player_tracking; // pose of the tick, own entity data, tracking pass b
 pub mod conn;
 pub mod ctx;
 pub mod encode;
+pub(crate) mod player_message;
 pub(crate) mod entity_data;
 pub mod recipes;
 pub mod rights;
@@ -75,6 +76,8 @@ mod tests_ecarts_m28; // a guest's tamed animals
 mod tests_ecarts_m39; // a respawn at once: what the player no longer sees
 #[cfg(test)]
 mod tests_ecarts_m40;
+#[cfg(test)]
+mod tests_ecarts_m41; // the messages of the players as the guests read and hear them
 #[cfg(test)]
 mod tests_ecarts_m12; // thorns, fire and credits between players
 #[cfg(test)]
@@ -379,12 +382,8 @@ fn is_world(sv: &Server, e: &Event) -> bool {
         // Rain, thunder; immediate respawn and limited crafting (world rules, to everyone).
         Event::GameEvent { kind, .. } => matches!(kind, 1 | 2 | 7 | 8 | 11 | 12),
         Event::Attributes { entity, .. } => *entity != sv.player_id,
-        // Players' messages (secure for the host's own client, not secure, disguised) reach
-        // everyone, like the game's broadcast of a chat message.
-        Event::Chat { component, tag } => {
-            matches!(tag, ChatTag::Secure | ChatTag::NotSecure | ChatTag::Modified | ChatTag::Disguised)
-                || world_key(component)
-        }
+        // The messages of the players take their own way (`player_message.rs`).
+        Event::Chat { component, .. } => world_key(component),
         _ => false,
     }
 }
@@ -396,8 +395,6 @@ fn world_key(c: &rc_text::Component) -> bool {
             key.starts_with("multiplayer.player.")
                 || key.starts_with("chat.type.advancement.")
                 || key.starts_with("death.")
-                || key == "chat.type.announcement"
-                || key == "chat.type.emote"
         }
         _ => false,
     }
