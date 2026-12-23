@@ -87,6 +87,8 @@ mod tests_ecarts_m11; // a guest saved asleep
 #[cfg(test)]
 mod tests_ecarts_m05; // a guest on a mount that takes a portal
 #[cfg(test)]
+mod tests_ecarts_m16; // riders and vehicles of every kind with a guest: tracking, portals, pushes
+#[cfg(test)]
 mod tests_ecarts_m10; // rights and modes, arrivals and departures, waypoints of every world
 #[cfg(test)]
 mod tests_world_events_reach_guests; // spawners, fight and raid bars, roar, summons, projectile owners

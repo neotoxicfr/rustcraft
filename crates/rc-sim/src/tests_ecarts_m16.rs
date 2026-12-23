@@ -764,3 +764,223 @@ fn primed_tnt_sends_its_fuse_and_its_place_every_tick() {
     assert_eq!(fuses, burnt);
     assert_eq!(places, [([5.3, -60.0, 0.3], 0); 5]);
 }
+
+// ---------- Riders where nothing ticks, players on any entity ----------
+
+/// Identifier of the only entity of type `ty` in the world, whatever its family.
+pub(crate) fn the(p: &Probe, ty: &str) -> i32 {
+    let ty = format!("minecraft:{ty}");
+    let found: Vec<i32> =
+        p.s.all_ents().into_iter().filter(|&e| p.s.ent_type(e) == ty).map(|e| p.s.ent_id(e)).collect();
+    assert_eq!(found.len(), 1, "entities of type {ty}");
+    found[0]
+}
+
+fn ride(p: &mut Probe, ty: &str) {
+    cmd(p, &format!("ride @p mount @e[type=minecraft:{ty},limit=1]"));
+    p.s.teleport = None; // confirmed by the client
+}
+
+/// A zombie on an armor stand, on an item or on primed TNT lives only where its vehicle does: beyond
+/// the simulation distance it waits, and goes on once the chunk ticks again. Before: it was ticked
+/// after a vehicle that had not lived.
+#[test]
+fn riders_wait_with_a_vehicle_outside_the_ticking_chunks() {
+    let (mut p, dir) = open("m16-frozen-riders");
+    p.s.sim_dist = 2;
+    let zombie = "Passengers:[{id:\"minecraft:zombie\",PersistenceRequired:1b}]";
+    for (z, vehicle) in ["armor_stand|", "item|Item:{id:\"minecraft:stone\"},", "tnt|fuse:1000s,"].iter().enumerate() {
+        let (ty, own) = vehicle.split_once('|').expect("type and data");
+        cmd(&mut p, &format!("summon minecraft:{ty} 72.5 -60 {}.5 {{{own}{zombie}}}", 4 * z));
+    }
+    let ages = |p: &Probe| mobs(p, Kind::Zombie).iter().map(|m| (m.tick_count, m.pos())).collect::<Vec<_>>();
+    let before = ages(&p);
+    assert_eq!(before.len(), 3, "setup");
+    game_ticks(&mut p, 5);
+    assert_eq!(ages(&p), before, "outside the ticking chunks");
+    p.s.sim_dist = 8;
+    game_ticks(&mut p, 5);
+    let after = ages(&p);
+    assert!(after.iter().zip(&before).all(|(a, b)| a.0 >= b.0 + 4), "back in one: {after:?}");
+    finish(p, dir);
+}
+
+/// A player takes a portal with what it sits on, whatever that is and however many entities lie
+/// below: everything arrives, still mounted. Before: on a passenger of a pig or of a minecart it was
+/// left behind alone, and an item, primed TNT, a crystal or an arrow under a player never passed.
+#[test]
+fn a_player_goes_through_a_portal_on_any_vehicle() {
+    let stand = "Passengers:[{id:\"minecraft:armor_stand\"}]";
+    let pig = "Passengers:[{id:\"minecraft:pig\",NoAI:1b}]";
+    let cases = [
+        ("pig", format!("NoAI:1b,{stand}"), "armor_stand"),
+        ("minecart", stand.to_owned(), "armor_stand"),
+        ("minecart", format!("Passengers:[{{id:\"minecraft:text_display\",{pig}}}]"), "pig"),
+        ("item", "PickupDelay:32767s,Item:{id:\"minecraft:stone\"}".into(), "item"),
+        ("tnt", format!("fuse:200s,{stand}"), "armor_stand"),
+        ("falling_block", "BlockState:{Name:\"minecraft:sand\"},Time:1".into(), "falling_block"),
+        ("end_crystal", String::new(), "end_crystal"),
+        ("arrow", String::new(), "arrow"),
+    ];
+    for (n, (root, data, ridden)) in cases.iter().enumerate() {
+        let tag = format!("{root} {n}, player on the {ridden}");
+        let (mut p, dir) = open(&format!("m16-player-portal-{n}"));
+        cmd(&mut p, &format!("summon minecraft:{root} 20.5 -59.8 0.5 {{NoGravity:1b,{data}}}"));
+        ride(&mut p, ridden);
+        cmd(&mut p, "setblock 20 -60 0 minecraft:end_portal");
+        // An arrow feels the blocks it moves through.
+        p.s.proj.list.iter_mut().for_each(|a| a.vel = [0.01, 0.0, 0.0]);
+        game_ticks(&mut p, 3);
+        assert_eq!(p.s.dim.name, crate::dims::END, "{tag}: the player followed");
+        let (me, seat) = (p.s.player_id, the(&p, ridden));
+        assert_eq!(p.s.player_seat_or_vehicle(), Some(seat), "{tag}: seated");
+        assert!(riders(&p, seat).contains(&me), "{tag}: listed");
+        assert_eq!(p.s.player_root_vehicle(), Some(the(&p, root)), "{tag}: the whole stack arrived");
+        p.s.teleport = None;
+        game_ticks(&mut p, 2);
+        assert_eq!(p.s.player_seat_or_vehicle(), Some(seat), "{tag}: still seated");
+        finish(p, dir);
+    }
+}
+
+/// An End gateway moves an item within its world with the player on it, who stays seated. Before:
+/// it waited for the player to get off.
+#[test]
+fn a_player_on_an_item_goes_through_a_gateway() {
+    let (mut p, dir) = open("m16-gateway");
+    cmd(&mut p, "summon minecraft:item 20.5 -59.8 0.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:\"minecraft:stone\"}}");
+    ride(&mut p, "item");
+    let item = only(&p, "item");
+    cmd(&mut p, "setblock 20 -60 0 minecraft:end_gateway{Age:300L,exit_portal:[I;40,-60,8],ExactTeleport:1b}");
+    let here = p.s.dim.name.clone();
+    game_ticks(&mut p, 1);
+    p.s.teleport = None;
+    game_ticks(&mut p, 1);
+    assert_eq!((p.s.dim.name.clone(), p.s.deco.seat), (here, Some(item)), "seated in the same world");
+    let at = p.s.other_pos(item).expect("item");
+    assert!((at[0] - 40.5).abs() < 0.2 && (at[2] - 8.5).abs() < 0.2, "through the gateway: {at:?}");
+    assert!((p.s.pos[0] - at[0]).abs() < 1.0e-6, "the player with it: {:?}", p.s.pos);
+    finish(p, dir);
+}
+
+/// A player on an armor stand that rides a pig or a minecart shares their root vehicle: neither
+/// pushes the other. Before: the seat was not followed down, so the minecart drifted away.
+#[test]
+fn a_player_never_pushes_what_carries_its_seat() {
+    let (mut p, dir) = open("m16-no-push");
+    let stand = "Passengers:[{id:\"minecraft:armor_stand\"}]";
+    cmd(&mut p, &format!("summon minecraft:pig 10.5 -60 0.5 {{NoAI:1b,{stand}}}"));
+    ride(&mut p, "armor_stand");
+    let pig = mobs(&p, Kind::Pig)[0].id;
+    assert!(p.s.player_same_root(p.s.mob_ref(pig).expect("pig")), "on the pig");
+    assert_eq!(p.s.pushable_players().next().map(|q| q.root), Some(pig));
+    cmd(&mut p, "kill @e[type=!player]");
+    game_ticks(&mut p, 1);
+    p.s.player_leave_any_vehicle();
+    // Askew, so that a push has a direction.
+    cmd(&mut p, &format!("summon minecraft:minecart 14.5 -60 0.5 {{{stand}}}"));
+    cmd(&mut p, "ride @p mount @e[type=minecraft:armor_stand,limit=1,x=14.5,y=-60,z=0.5,distance=..3]");
+    p.s.teleport = None;
+    let cart = only(&p, "minecart");
+    game_ticks(&mut p, 1);
+    p.s.pos[0] += 0.1;
+    p.s.player_pushes_carts();
+    assert_eq!(p.s.cart_ref(cart).map(|c| [c.vel[0], c.vel[2]]), Some([0.0; 2]), "the minecart stays");
+    finish(p, dir);
+}
+
+/// `/tick freeze` never freezes what carries a player: primed TNT and an item go on under one, those
+/// next to them wait. Before: only mobs and minecarts did.
+#[test]
+fn a_vehicle_of_any_kind_that_carries_a_player_is_never_frozen() {
+    let (mut p, dir) = open("m16-freeze");
+    let fuse = |p: &Probe, id: i32| {
+        let kind = p.s.bs.entities.list.iter().find(|e| e.id == id).map(|e| e.kind);
+        let Some(crate::blocks::entities::EntKind::Tnt(fuse)) = kind else { panic!("no TNT") };
+        fuse
+    };
+    cmd(&mut p, "summon minecraft:tnt 10.5 -60 0.5 {fuse:300s}");
+    ride(&mut p, "tnt");
+    let ridden = only(&p, "tnt");
+    cmd(&mut p, "summon minecraft:tnt 14.5 -60 0.5 {fuse:300s}");
+    let alone = others(&p, "tnt").into_iter().find(|&id| id != ridden).expect("second TNT");
+    p.s.cmd.ticking.set_frozen(true);
+    p.s.cmd.ticking.tick();
+    let start = (fuse(&p, ridden), fuse(&p, alone));
+    game_ticks(&mut p, 10);
+    assert_eq!((fuse(&p, ridden), fuse(&p, alone)), (start.0 - 10, start.1));
+    p.s.player_leave_any_vehicle();
+    game_ticks(&mut p, 5);
+    assert_eq!(fuse(&p, ridden), start.0 - 10, "frozen once left");
+    finish(p, dir);
+}
+
+/// What sits on a still entity follows a change of it by `/data`. Before: a stack that did not move
+/// was never seated again.
+#[test]
+fn a_still_rider_follows_a_change_of_its_vehicle() {
+    let (mut p, dir) = open("m16-data-height");
+    cmd(&mut p, "summon minecraft:interaction 10.5 -60 0.5 {height:1f,Passengers:[{id:\"minecraft:item_display\"}]}");
+    game_ticks(&mut p, 2);
+    let display = only(&p, "item_display");
+    assert_at(p.s.other_pos(display), [10.5, -59.0, 0.5], "on top");
+    cmd(&mut p, "data merge entity @e[type=interaction,limit=1] {height:3f}");
+    game_ticks(&mut p, 1);
+    assert_at(p.s.other_pos(display), [10.5, -57.0, 0.5], "a taller vehicle");
+    cmd(&mut p, "data modify entity @e[type=item_display,limit=1] Pos set value [12.0d,-60.0d,0.5d]");
+    game_ticks(&mut p, 1);
+    assert_at(p.s.other_pos(display), [10.5, -57.0, 0.5], "moved away: back on its seat");
+    finish(p, dir);
+}
+
+/// A mob gets off a vehicle that stands in a portal block, or that is gone, where it is, not on top
+/// of the vehicle; walled in there, in the nearest free room. Before: on top of it, into the ceiling.
+#[test]
+fn a_mob_gets_off_a_vehicle_in_a_portal_where_it_is() {
+    let (mut p, dir) = open("m16-off-in-portal");
+    cmd(&mut p, "summon minecraft:armor_stand 10.5 -60 0.5 {Passengers:[{id:\"minecraft:zombie\",NoAI:1b}]}");
+    game_ticks(&mut p, 1);
+    let seat = mobs(&p, Kind::Zombie)[0].pos();
+    cmd(&mut p, "setblock 10 -60 0 minecraft:end_portal");
+    cmd(&mut p, "ride @e[type=zombie,limit=1] dismount");
+    assert_at(Some(mobs(&p, Kind::Zombie)[0].pos()), seat, "where it sat");
+    finish(p, dir);
+}
+
+/// In a peaceful world, a monster on a mob that itself rides something is not created, like one on
+/// that thing. Before: only the first level was looked at.
+#[test]
+fn no_monster_is_read_in_a_stack_in_peaceful() {
+    let (mut p, dir) = open("m16-peaceful-stack");
+    cmd(&mut p, "difficulty peaceful");
+    let pig = "{id:\"minecraft:pig\",Passengers:[{id:\"minecraft:zombie\"}]}";
+    cmd(&mut p, &format!("summon minecraft:armor_stand 10.5 -60 0.5 {{Passengers:[{pig}]}}"));
+    assert_eq!((mobs(&p, Kind::Pig).len(), mobs(&p, Kind::Zombie).len()), (1, 0));
+    finish(p, dir);
+}
+
+/// Every rider a trial spawner places faces its own random way, those that are not mobs too. Before:
+/// they all faced south.
+#[test]
+fn a_trial_spawner_turns_every_rider() {
+    let (mut p, dir) = open("m16-trial-yaw");
+    cmd(&mut p, "gamerule spawn_mobs true");
+    let stand = "{id:\"minecraft:armor_stand\",Passengers:[{id:\"minecraft:item_display\"}]}";
+    let entity = format!("{{id:\"minecraft:spider\",NoAI:1b,Passengers:[{stand}]}}");
+    let config = format!(
+        "normal_config:{{spawn_range:1,total_mobs:1f,simultaneous_mobs:1f,ticks_between_spawn:2,\
+         spawn_potentials:[{{weight:1,data:{{entity:{entity},custom_spawn_rules:{{}}}}}}]}}"
+    );
+    cmd(&mut p, &format!("setblock 6 -60 0 minecraft:trial_spawner[trial_spawner_state=active]{{{config}}}"));
+    for _ in 0..400 {
+        if !mobs(&p, Kind::Spider).is_empty() {
+            break;
+        }
+        game_ticks(&mut p, 1);
+    }
+    let yaw = |id: i32| p.s.ent_rot(p.s.command_entity(id))[0];
+    let turned = [the(&p, "spider"), the(&p, "armor_stand"), the(&p, "item_display")].map(yaw);
+    assert!(turned.iter().all(|y| *y != 0.0), "{turned:?}");
+    assert!(turned[0] != turned[1] && turned[1] != turned[2], "each its own: {turned:?}");
+    finish(p, dir);
+}
