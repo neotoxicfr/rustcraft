@@ -90,14 +90,16 @@ pub(super) fn player_row(gui: &Gui, w: &World, player: u128, is_hidden: bool) ->
 }
 
 /// Said when a page of players shown has none: nobody found (unless the text is being typed), or
-/// nobody hidden or blocked.
+/// nobody hidden or blocked. Hidden counts whoever was hidden since the start, gone or not: the page then
+/// shows its text without a word; blocked only counts the players online.
 pub(super) fn empty_page(gui: &Gui, w: &World, search: &str, typing: bool) -> Option<String> {
-    let all = w.social_players(w.social_page, &rc_client::chat::hidden_players());
+    let hidden = rc_client::chat::hidden_players();
+    let all = w.social_players(w.social_page, &hidden);
     let needle = search.to_lowercase();
     let found = all.iter().any(|p| p.name.to_lowercase().contains(&needle));
     let key = match w.social_page {
         _ if !needle.is_empty() && !found && !typing => "gui.socialInteractions.search_empty",
-        1 if all.is_empty() => "gui.socialInteractions.empty_hidden",
+        1 if hidden.is_empty() => "gui.socialInteractions.empty_hidden",
         2 if all.is_empty() => "gui.socialInteractions.empty_blocked",
         _ => return None,
     };

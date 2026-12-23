@@ -1009,6 +1009,34 @@ fn a_tab_clicked_while_searching_does_not_say_that_nobody_was_found() {
     rc_client::chat::set_hidden(uuid, false);
 }
 
+/// Social interactions, the only players hidden have left: the page is empty and shows "nobody hidden",
+/// but someone is, so nothing is said, on the tab nor at each letter of the search.
+#[test]
+fn a_hidden_player_who_left_keeps_the_empty_page_quiet() {
+    let Some(s) = Stage::new() else { return };
+    // Identifiers of this test only: the hidden players are shared by the whole process.
+    let gone = 0x4d34_3100_0000_4000_8000_0000_0000_0002;
+    rc_client::chat::set_hidden(gone, true);
+    let mut o = options(1);
+    let mut menus = Menus::new(Vec::new());
+    menus.world.set_players(vec![crate::world_options::Player { uuid: gone + 1, name: "Amy".into() }]);
+    menus.open(Id::Social, false);
+    let count = |actions: Vec<crate::menus::Action>| {
+        actions.iter().filter(|a| matches!(a, crate::menus::Action::Say(_))).count()
+    };
+    let tab = count(menus.press(&s.gui, &mut o, (140.0, 55.0), 0, false));
+    // Past the next tab, back to the field, then a letter.
+    for _ in 0..2 {
+        menus.key(&s.gui, &mut o, KeyCode::Tab, NONE);
+    }
+    let letter = count(menus.typed(&s.gui, &mut o, "z"));
+    assert_eq!([tab, letter], [0, 0]);
+    // The letter went to the field: from the tab before it, nobody is found.
+    menus.key(&s.gui, &mut o, KeyCode::Tab, ModifiersState::SHIFT);
+    assert_eq!(count(menus.key(&s.gui, &mut o, KeyCode::Enter, NONE)), 1);
+    rc_client::chat::set_hidden(gone, false);
+}
+
 #[test]
 fn messages_of_the_client_are_said() {
     let mut chat = crate::chat::Chat::default();

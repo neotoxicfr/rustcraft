@@ -151,10 +151,14 @@ At once:
 | Jukebox song | `record.nowPlaying` |
 | Creative toolbar saved | `inventory.hotbarSaved` |
 | Player hidden or shown in the chat | the line written in the chat |
-| Social interactions, tab chosen or search changed | `gui.socialInteractions.search_empty` if nobody matches the search and its field has not the focus, else `.empty_hidden` or `.empty_blocked` |
+| Social interactions, tab chosen or search changed | `gui.socialInteractions.search_empty` if nobody matches the search and its field has not the focus, else `.empty_hidden` or `.empty_blocked` (conditions below) |
 
 A tab of the social interactions acts before a click takes the focus from the search field, which has it from the
 opening: "nobody found" is then not said. With the keyboard, or a second click, it is.
+
+`.empty_hidden` is said when nobody at all is hidden, the players who left or belong to another server included:
+if all of them are away, the text is drawn but not said. `.empty_blocked` is said when no player **online** is
+blocked, as drawn. Both ignore the search.
 
 Queued: F3 feedback, screenshots, opening, failure and closing of the local network (sent to our chat by the
 integrated server, but messages of the client: shown and said whatever the chat visibility), demo help, server
