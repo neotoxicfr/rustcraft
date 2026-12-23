@@ -762,8 +762,12 @@ fn above_listed(rel: &str, overlays: &[String]) -> bool {
 }
 
 /// Content of a pack's file as the game decodes it, so that every reader of the stack takes the files
-/// the game takes: bytes that are not UTF-8 replaced, and a JSON file without its byte order mark.
+/// the game takes: bytes that are not UTF-8 replaced, and a JSON file without its byte order mark. A
+/// structure template is no text: its bytes as they are.
 fn decoded(name: &str, bytes: &[u8]) -> Arc<[u8]> {
+    if name.ends_with(".nbt") {
+        return Arc::from(bytes);
+    }
     let text = if name.ends_with(".json") { pack_format::json_text(bytes) } else { String::from_utf8_lossy(bytes) };
     Arc::from(text.as_bytes())
 }
