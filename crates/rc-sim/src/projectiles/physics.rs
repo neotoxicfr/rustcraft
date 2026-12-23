@@ -593,7 +593,7 @@ impl Server {
         let (vel, yaw, pitch) = crate::portal::transition_motion(&t, p.vel, p.yaw, p.pitch);
         if t.dim == self.dim.name {
             (p.pos, p.old_pos, p.vel, p.yaw, p.pitch) = (t.pos, t.pos, vel, yaw, pitch);
-            if p.track.seen {
+            if p.track.observers.any() {
                 let tp = rc_proto_v777::entity::TeleportEntity {
                     id: p.id,
                     pos: p.pos,
@@ -603,7 +603,9 @@ impl Server {
                     relative: 0,
                     on_ground: p.on_ground,
                 };
-                let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Teleport(tp)));
+                self.to_audience(crate::lan::Audience::of(p.track.observers), || {
+                    let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Teleport(tp)));
+                });
             }
             return;
         }

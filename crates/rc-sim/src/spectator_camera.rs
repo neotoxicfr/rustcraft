@@ -55,9 +55,7 @@ impl Server {
                     self.pair_crystal_with_installed_player(id);
                     return;
                 };
-                if !c.track.seen && self.cart_visible(&c) {
-                    self.cart_pair(&mut c);
-                }
+                self.pair_cart_with_installed_player(&mut c);
                 self.cart_put(i, c);
             }
             _ => {}

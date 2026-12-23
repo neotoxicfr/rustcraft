@@ -180,7 +180,6 @@ impl Server {
             data: self.player_id,
         };
         let _ = self.send(Event::Entity(EntityEvent::Add(Box::new(add))));
-        p.track.seen = true;
         p.track.last_vel = p.vel;
     }
 

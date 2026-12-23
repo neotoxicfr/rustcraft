@@ -1152,7 +1152,7 @@ fn tracking_a_seated_player_builds_no_list() {
     let least = (0..6)
         .map(|_| {
             let start = crate::test_alloc::allocations();
-            assert!(s.cart_visible(&c));
+            assert!(s.cart_shown_from(&c).is_some());
             let range_test = crate::test_alloc::allocations();
             s.cart_send_changes(&mut c);
             (crate::test_alloc::allocations() - range_test).saturating_sub(range_test - start)

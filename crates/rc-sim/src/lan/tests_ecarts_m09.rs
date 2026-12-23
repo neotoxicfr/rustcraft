@@ -1,0 +1,350 @@
+//! What each player of an open world is told, by its own view: blocks and light around a guest far
+//! from the host, vehicles, projectiles and crystals tracked player by player, the host's entity
+//! distance setting, the view of a player removed after its death, what a chunk given to one
+//! player shows to it alone. Fresh flat world: the 26.3 data cache and the client jar are required
+//! (absent: FAILURE).
+
+use crossbeam_channel::{Receiver, Sender};
+use rc_client::{EntityEvent, Event};
+use rc_proto::varint::read_varint;
+
+use crate::blocks::probe::Probe;
+use crate::other_dimension_send_tests::{new_world, run};
+
+/// Where the guest far from the host stands (chunk (25, 25)), its chunks out of the host's view.
+const FAR: [f64; 3] = [408.5, -60.0, 408.5];
+const FAR_CHUNK: (i32, i32) = (25, 25);
+
+struct Guest {
+    packets: Receiver<Vec<u8>>,
+    _keep: Sender<Vec<u8>>,
+}
+
+fn around(centre: (i32, i32), radius: i32) -> Vec<(i32, i32)> {
+    let line = move || -radius..=radius;
+    line().flat_map(|x| line().map(move |z| (centre.0 + x, centre.1 + z))).collect()
+}
+
+fn chunk_of(pos: [f64; 3]) -> (i32, i32) {
+    ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4)
+}
+
+/// Adds a guest in game at `pos`, holding the chunks within two of its own.
+fn add_guest(p: &mut Probe, name: &str, pos: [f64; 3]) -> Guest {
+    let centre = chunk_of(pos);
+    p.s.load_now(&around(centre, 3));
+    let (packets, keep) = crate::mobs::tests_spawn_paths::add_guest_with_packets(&mut p.s, name, pos);
+    let ctx = p.s.lan.as_mut().and_then(|l| l.guests.last_mut()?.ctx.as_deref_mut()).expect("guest state");
+    ctx.sent.extend(around(centre, 2));
+    ctx.center = Some(centre);
+    ctx.op = 4;
+    let _ = packets.try_iter().count();
+    Guest { packets, _keep: keep }
+}
+
+/// A flat world open to the network, the host at its middle holding the chunks within two of its
+/// own.
+fn open(tag: &str) -> (Probe, std::path::PathBuf) {
+    let (mut p, dir) = new_world(tag);
+    p.s.load_now(&around((0, 0), 3));
+    p.s.sent.extend(around((0, 0), 2));
+    p.s.view = 2;
+    p.s.center = Some((0, 0));
+    crate::nbtio::set(&mut p.s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));
+    let _ = p.take_events();
+    (p, dir)
+}
+
+/// Whole server ticks: the host's world and the server-wide parts, then the guests, whose
+/// keep-alive is never due (the number of ticks alone decides what happens).
+fn step(p: &mut Probe, ticks: usize) {
+    let never = std::time::Instant::now() + std::time::Duration::from_secs(10 * 365 * 24 * 3600);
+    for _ in 0..ticks {
+        for guest in p.s.lan.iter_mut().flat_map(|l| l.guests.iter_mut()) {
+            guest.net.keep_time = Some(never);
+        }
+        p.s.game_tick();
+        p.s.lan_tick();
+        p.s.tick += 1;
+    }
+}
+
+/// Bodies of the packets `id` the guest received since the last call.
+fn bodies(g: &Guest, id: i32) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for packet in g.packets.try_iter() {
+        let mut r = rc_proto::Reader::new(&packet);
+        if read_varint(&mut r).ok() == Some(id) {
+            out.push(packet[packet.len() - r.remaining()..].to_vec());
+        }
+    }
+    out
+}
+
+/// What a client was told of entities: added at a place, removed.
+#[derive(Debug, Clone, PartialEq)]
+enum Told {
+    Added(i32, [f64; 3]),
+    Removed(i32),
+}
+
+fn host_told(p: &Probe) -> Vec<Told> {
+    let mut out = Vec::new();
+    for e in p.take_events() {
+        match e {
+            Event::Entity(EntityEvent::Add(add)) => out.push(Told::Added(add.id, add.pos)),
+            Event::Entity(EntityEvent::Remove(ids)) => out.extend(ids.into_iter().map(Told::Removed)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn guest_told(p: &Probe, g: &Guest) -> Vec<Told> {
+    let ids = *p.s.peer.ids();
+    let mut out = Vec::new();
+    for packet in g.packets.try_iter() {
+        let mut r = rc_proto::Reader::new(&packet);
+        let id = read_varint(&mut r).expect("packet identifier");
+        if id == ids.add_entity {
+            let add = rc_proto_v777::entity::read_add_entity(&mut r).expect("entity read back");
+            out.push(Told::Added(add.id, add.pos));
+        } else if id == ids.remove_entities {
+            let gone = rc_proto_v777::entity::read_remove_entities(&mut r).expect("removal read back");
+            out.extend(gone.into_iter().map(Told::Removed));
+        }
+    }
+    out
+}
+
+fn is_told_added(told: &[Told], id: i32) -> bool {
+    told.iter().any(|t| matches!(t, Told::Added(of, _) if *of == id))
+}
+
+/// Cell and state of every single-block update the guest received.
+fn guest_blocks(p: &Probe, g: &Guest) -> Vec<([i32; 3], u32)> {
+    bodies(g, p.s.peer.ids().block_update)
+        .iter()
+        .map(|b| {
+            let (at, state) =
+                rc_proto_v777::play::read_block_update(&mut rc_proto::Reader::new(b)).expect("block read back");
+            ([at.x, at.y, at.z], state)
+        })
+        .collect()
+}
+
+fn is_block_event(e: &Event) -> bool {
+    matches!(e, Event::BlockUpdate { .. } | Event::SectionUpdate { .. } | Event::LightUpdate { .. })
+}
+
+/// A guest out of the host's view breaks a block: it is told the cell is now air (its client had
+/// put the block back at the acknowledgement, otherwise), and the host nothing. Fails on the code
+/// before: the changes were filtered by the host's own chunks, so no player was told.
+#[test]
+fn a_guest_far_from_the_host_is_told_the_blocks_it_breaks() {
+    let (mut p, _dir) = open("m09-far-blocks");
+    let g = add_guest(&mut p, "Guest", FAR);
+    step(&mut p, 2);
+    let _ = (p.take_events(), g.packets.try_iter().count());
+    let at = [410, -61, 409];
+    let broke = p.s.as_player(Some(0), |s| {
+        s.game_mode = 1;
+        s.player_destroy_block(at)
+    });
+    assert!(broke, "setup: the guest breaks the block");
+    step(&mut p, 1);
+    assert_eq!(guest_blocks(&p, &g), [(at, 0)], "the cell is air on the guest's client");
+    assert!(!p.take_events().iter().any(is_block_event), "nothing for the host");
+}
+
+/// A torch lit in a chunk on the border of the guest's view: the light of that chunk is sent to it,
+/// its client missing the blocks around to work it out. The chunks inside its view, whichever is
+/// lit, are sent no light: the client computes it, like the game. Fails on the code before (no light
+/// at all out of the host's view).
+#[test]
+fn light_at_the_border_of_a_guests_view_reaches_it() {
+    let (mut p, _dir) = open("m09-border-light");
+    let g = add_guest(&mut p, "Guest", FAR);
+    step(&mut p, 2);
+    let torch = p.s.default_state("minecraft:torch");
+    let light = p.s.peer.ids().light_update;
+    let mut lit = |at: [i32; 3]| {
+        let _ = g.packets.try_iter().count();
+        p.s.set_block(at, torch, 3);
+        step(&mut p, 2);
+        let columns = |b: Vec<u8>| {
+            let mut r = rc_proto::Reader::new(&b);
+            (read_varint(&mut r).expect("x"), read_varint(&mut r).expect("z"))
+        };
+        bodies(&g, light).into_iter().map(columns).collect::<Vec<_>>()
+    };
+    let border = (FAR_CHUNK.0 + 2, FAR_CHUNK.1);
+    let at_border = lit([border.0 * 16 + 8, -60, border.1 * 16 + 8]);
+    assert!(at_border.contains(&border), "light of the border chunk: {at_border:?}");
+    let on_border = |c: &(i32, i32)| (c.0 - FAR_CHUNK.0).abs().max((c.1 - FAR_CHUNK.1).abs()) == 2;
+    assert!(at_border.iter().all(on_border), "the border alone: {at_border:?}");
+    let in_the_middle = lit([FAR_CHUNK.0 * 16 + 8, -60, FAR_CHUNK.1 * 16 + 12]);
+    assert!(in_the_middle.iter().all(on_border), "no light inside the view: {in_the_middle:?}");
+}
+
+/// `/fillbiome` around a guest far from the host: the guest alone is told the new biomes. Fails on
+/// the code before: the chunks went to every player as soon as one held them.
+#[test]
+fn fill_biome_far_from_the_host_reaches_the_guest_alone() {
+    let (mut p, _dir) = open("m09-fill-biome");
+    let g = add_guest(&mut p, "Guest", FAR);
+    step(&mut p, 2);
+    let _ = (p.take_events(), g.packets.try_iter().count());
+    let host = run(&mut p, "fillbiome 400 -64 400 415 -57 415 minecraft:desert");
+    assert_eq!(bodies(&g, p.s.peer.ids().chunks_biomes).len(), 1, "the guest");
+    assert!(!host.iter().any(|e| matches!(e, Event::ChunkBiomes(_))), "the host");
+}
+
+/// Vehicle, projectile and crystal by a guest far from the host: shown to that guest alone, moved
+/// and taken away for it. Fails on the code before: whoever was installed decided for everybody,
+/// so nobody was shown them there.
+#[test]
+fn vehicles_projectiles_and_crystals_follow_each_players_view() {
+    let (mut p, _dir) = open("m09-objects");
+    let g = add_guest(&mut p, "Guest", FAR);
+    step(&mut p, 2);
+    let kinds = ["minecart", "oak_boat", "end_crystal", "arrow"];
+    for (n, kind) in kinds.iter().enumerate() {
+        let _ = (p.take_events(), g.packets.try_iter().count());
+        // By the guest, then by the host: each is shown its own.
+        let _ = run(&mut p, &format!("summon minecraft:{kind} {} -59 411.5 {{NoGravity:1b}}", 402 + n));
+        let far = p.s.next_entity;
+        step(&mut p, 1);
+        let guest = guest_told(&p, &g);
+        assert!(is_told_added(&guest, far), "{kind}: the guest beside it: {guest:?}");
+        let _ = run(&mut p, &format!("summon minecraft:{kind} {} -59 5.5 {{NoGravity:1b}}", 2 + n));
+        let near = p.s.next_entity;
+        assert_eq!(near, far + 1, "{kind}: one entity each");
+        step(&mut p, 1);
+        assert_eq!(guest_told(&p, &g), [], "{kind}: nothing of the host's surroundings for the guest");
+        // The commands' selectors do not reach an arrow.
+        match p.s.proj.list.iter_mut().find(|a| a.id == far) {
+            Some(arrow) => arrow.removed = true,
+            None => {
+                let _ = run(&mut p, &format!("kill @e[type=minecraft:{kind},x=400,y=-64,z=400,dx=30,dy=30,dz=30]"));
+            }
+        }
+        step(&mut p, 1);
+        assert_eq!(guest_told(&p, &g), [Told::Removed(far)], "{kind}: taken away");
+        assert!(!host_told(&p).contains(&Told::Removed(far)), "{kind}: the host never held it");
+    }
+}
+
+/// A minecart held by the host and pushed on since its last send: a guest coming in sight is given
+/// it at the place the host's client knows, from which the next moves are coded, and the host is
+/// not told it again. Fails on the code before (one pairing for everybody: the guest who arrived
+/// second was never shown it).
+#[test]
+fn a_second_observer_is_given_the_place_the_first_one_knows() {
+    let (mut p, _dir) = open("m09-second-observer");
+    let _ = run(&mut p, "summon minecraft:minecart 3.5 -60 3.5 {NoGravity:1b}");
+    let cart = p.s.next_entity;
+    step(&mut p, 1);
+    // Ticks 1 and 2 of the network interval of 3: moved since the last send.
+    let c = p.s.carts.list.iter_mut().flatten().find(|c| c.id == cart).expect("the cart");
+    c.pos[0] += 0.75;
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    let _ = p.take_events();
+    p.s.carts_track();
+    assert_eq!(guest_told(&p, &g), [Told::Added(cart, [3.5, -60.0, 3.5])], "at the base the host holds");
+    assert_eq!(host_told(&p), [], "nothing again for the host");
+}
+
+/// The host's entity distance setting scales how far every player is shown the entities, cut to a
+/// whole block then capped by its view distance, like the game's integrated server. Fails on the
+/// code before (fixed ranges).
+#[test]
+fn the_hosts_entity_distance_scales_the_tracking() {
+    let (mut p, _dir) = open("m09-entity-distance");
+    p.s.view = 16;
+    p.s.sent.insert((6, 0));
+    p.s.load_now(&[(6, 0)]);
+    // 100 blocks away; a snow golem is tracked at 8 chunks (128 blocks).
+    let _ = run(&mut p, "summon minecraft:snow_golem 100.5 -60 0.5 {NoAI:1b,NoGravity:1b,Invulnerable:1b}");
+    let golem = p.s.next_entity;
+    step(&mut p, 1);
+    p.s.track_mobs();
+    let _ = p.take_events();
+    assert!(p.s.mobs.list.iter().any(|m| m.id == golem && m.track.seen()), "seen at 100 %");
+    // 128 × 0.78 = 99.84: cut to 99 blocks, the golem at 100 is out of it.
+    p.s.entity_distance = 0.78;
+    p.s.track_mobs();
+    assert_eq!(host_told(&p), [Told::Removed(golem)], "out of a shorter distance");
+    p.s.entity_distance = 0.79;
+    p.s.track_mobs();
+    assert!(is_told_added(&host_told(&p), golem), "101 blocks: back in it");
+    assert_eq!([p.s.shown_blocks(5), p.s.shown_blocks(8)], [63, 101], "cut, not rounded");
+}
+
+/// A host removed after its death holds no chunk nor entity any more: a cow summoned and a stone
+/// laid in what was its view are told to the guest there, not to the host. Fails on the code
+/// before: the dead host's view was kept so that the guests would still be told the world.
+#[test]
+fn a_removed_host_is_told_nothing_of_the_world() {
+    let (mut p, _dir) = open("m09-removed-host");
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    let _ = run(&mut p, "summon minecraft:minecart 3.5 -60 3.5 {NoGravity:1b}");
+    let cart = p.s.next_entity;
+    step(&mut p, 1);
+    assert!(is_told_added(&guest_told(&p, &g), cart), "setup: the cart");
+    assert!(p.s.hurt("minecraft:generic_kill", 1000.0) && p.s.life.vit.dead, "the host died");
+    step(&mut p, 25);
+    assert!(p.s.life.vit.removed_after_death(), "the host removed");
+    assert!(host_told(&p).contains(&Told::Removed(cart)), "the cart leaves its client");
+    assert!(!guest_told(&p, &g).contains(&Told::Removed(cart)), "and stays on the guest's");
+
+    let stone = p.s.default_state("minecraft:stone");
+    p.s.set_block([5, -60, 5], stone, 3);
+    let mut events = run(&mut p, "summon minecraft:cow 5.5 -60 3.5 {NoAI:1b}");
+    let cow = p.s.next_entity;
+    step(&mut p, 1);
+    events.extend(p.take_events());
+    let of_the_cow = |e: &Event| matches!(e, Event::Entity(EntityEvent::Add(a)) if a.id == cow);
+    assert!(!events.iter().any(|e| is_block_event(e) || of_the_cow(e)), "nothing for the host");
+    let packets: Vec<Vec<u8>> = g.packets.try_iter().collect();
+    let has = |id: i32| packets.iter().any(|b| read_varint(&mut rc_proto::Reader::new(b)).ok() == Some(id));
+    assert!(has(p.s.peer.ids().add_entity) && has(p.s.peer.ids().block_update), "both for the guest");
+}
+
+/// A chunk given to a guest shows its armor stand to that guest alone, at the place the host's
+/// client knows. Fails on the code before: every player was announced it again (its old entity
+/// replaced on the host's client).
+#[test]
+fn a_chunk_given_to_a_guest_announces_its_decorations_to_it_alone() {
+    let (mut p, _dir) = open("m09-decorations");
+    let _ = run(&mut p, "summon minecraft:armor_stand 3.5 -60 3.5 {NoGravity:1b}");
+    let stand = p.s.next_entity;
+    step(&mut p, 1);
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    let _ = p.take_events();
+    p.s.as_player(Some(0), |s| s.show_entities((0, 0)));
+    assert_eq!(guest_told(&p, &g), [Told::Added(stand, [3.5, -60.0, 3.5])]);
+    assert_eq!(host_told(&p), [], "the host holds it already");
+}
+
+/// A guest who joins is told the items and orbs on the ground, where the other clients know them.
+/// Fails on the code before: no orb, and the items at their place of the moment.
+#[test]
+fn a_guest_who_joins_is_told_the_orbs_and_items_on_the_ground() {
+    let (mut p, _dir) = open("m09-ground");
+    let g = add_guest(&mut p, "Guest", [1.5, -60.0, 1.5]);
+    let _ = run(&mut p, "summon minecraft:experience_orb -14.5 -60 -14.5 {Value:3}");
+    let orb = p.s.next_entity;
+    let _ = run(&mut p, "summon minecraft:item -14.5 -60 14.5 {Item:{id:\"minecraft:stone\"}}");
+    let item = p.s.next_entity;
+    step(&mut p, 1);
+    let known = [p.s.life.orbs[0].pos, p.s.life.drops[0].pos];
+    // Moved since the last send.
+    p.s.life.drops[0].pos[0] += 0.5;
+    let _ = g.packets.try_iter().count();
+    p.s.as_player(Some(0), |s| s.lan_show_others());
+    let told = guest_told(&p, &g);
+    assert!(is_told_added(&told, orb), "the orb: {told:?}");
+    let at = |id: i32| told.iter().find_map(|t| matches!(t, Told::Added(of, _) if *of == id).then(|| t.clone()));
+    assert!(matches!(at(item), Some(Told::Added(_, pos)) if (pos[0] - known[1][0]).abs() < 0.3), "{told:?}, {known:?}");
+}

@@ -606,11 +606,9 @@ fn a_removed_host_leaves_the_guests_world_as_it_was() {
     assert!(!added.contains(&orb) && !added.contains(&item), "nothing announced again to the guest: {added:?}");
 }
 
-/// A host removed while no guest stands in its world keeps its view, the area whose world events
-/// reach the guests: a guest joining before the host respawns is told about a mob summoned near
-/// it and about a block change. Fails on the code before (the view kept only with a guest
-/// present at the removal: emptied here, so the guest saw no mob and no block change until the
-/// host respawned).
+/// A host removed while no guest stands in its world holds no chunk any more, and a guest joining
+/// before it respawns is still told, by the guest's own view, about a mob summoned near it and
+/// about a block change.
 #[test]
 fn a_guest_joining_while_the_host_is_removed_sees_the_world_move() {
     let mut t = open("removed-host-late-guest");

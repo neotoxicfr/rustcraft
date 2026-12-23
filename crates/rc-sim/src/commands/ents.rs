@@ -112,16 +112,31 @@ impl Server {
         self.kept_index.placed(id, to, list.len() - 1);
         self.life.drop_chunks.extend([from, to]);
         self.deco_moved_to_chunk(id, to);
-        let (seen_before, seen_now) = (self.sent.contains(&from), self.sent.contains(&to));
-        if !visible || seen_before == seen_now {
-            return if seen_before && seen_now { KeptEntityMove::InView } else { KeptEntityMove::OutOfView };
+        // Player by player: those holding both chunks follow the move, the others lose it or are
+        // given it.
+        let (before, now) = (self.holders_of_chunk(from), self.holders_of_chunk(to));
+        let follow = before.and(now);
+        if visible {
+            let (lost, given) = (before.without(now), now.without(before));
+            if !lost.is_empty() {
+                self.to_audience(lost, || {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
+                });
+            }
+            if !given.is_empty()
+                && let Some(n) = self.other(id).cloned()
+            {
+                self.deco_announce_to(given, id, &n, !follow.is_empty());
+                if let Some(pos) = crate::decoration::tracked_position(&n).filter(|_| follow.is_empty()) {
+                    self.deco_announced_at(id, pos);
+                }
+            }
         }
-        if seen_before {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-        } else if let Some(n) = self.other(id).cloned() {
-            self.deco_announce_tracked(id, &n);
+        match (follow.is_empty(), visible && before.or(now) != follow) {
+            (false, _) => KeptEntityMove::InView,
+            (true, true) => KeptEntityMove::ViewChanged,
+            (true, false) => KeptEntityMove::OutOfView,
         }
-        KeptEntityMove::ViewChanged
     }
 
     /// G5-F06: designated minecart.

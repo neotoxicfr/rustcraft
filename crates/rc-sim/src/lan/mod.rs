@@ -35,6 +35,8 @@ mod tests_guest_worlds; // guests in their own worlds: portals, respawn, command
 #[cfg(test)]
 mod tests_basic_commands;
 #[cfg(test)]
+mod tests_ecarts_m09; // what each player is told by its own view: blocks, light, tracked entities
+#[cfg(test)]
 mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
 mod tests_creatures_see_guests; // mobs that target, sense and hurt the guests
@@ -259,9 +261,32 @@ impl Audience {
         Audience { host: false, guests: 1u32.checked_shl(seat as u32).unwrap_or(0) }
     }
 
-    /// The players paired with a tracked mob.
-    pub(crate) fn observers_of(t: &crate::mobs::track::Tracker) -> Audience {
-        Audience { host: t.seen(), guests: u32::from(t.guests()) }
+    /// The players holding a tracked entity.
+    pub(crate) fn of(held: crate::mobs::track::Observers) -> Audience {
+        Audience { host: held.host(), guests: u32::from(held.guests()) }
+    }
+
+    /// Its players one by one, the host first.
+    pub(crate) fn each(self) -> impl Iterator<Item = Audience> {
+        let guests = (0..GUEST_SEATS).map(Audience::guest).filter(move |one| self.guests & one.guests != 0);
+        self.host.then_some(Audience::HOST).into_iter().chain(guests)
+    }
+
+    pub(crate) fn and(self, other: Audience) -> Audience {
+        Audience { host: self.host && other.host, guests: self.guests & other.guests }
+    }
+
+    pub(crate) fn or(self, other: Audience) -> Audience {
+        Audience { host: self.host || other.host, guests: self.guests | other.guests }
+    }
+
+    pub(crate) fn without(self, other: Audience) -> Audience {
+        Audience { host: self.host && !other.host, guests: self.guests & !other.guests }
+    }
+
+    /// Nobody: nothing is to be sent.
+    pub(crate) fn is_empty(self) -> bool {
+        !self.host && self.guests == 0
     }
 }
 
@@ -1065,12 +1090,21 @@ impl Server {
         }
     }
 
-    /// Guest seat `seat` freed: the mobs of every world forget that guest, and the guests seated
-    /// above it move down one seat in their tracking.
+    /// Guest seat `seat` freed: the entities of every world forget that guest, and the guests
+    /// seated above it move down one seat in their tracking.
     fn mobs_forget_guest_seat(&mut self, seat: usize) {
         let parked = self.dims.parked.iter_mut().flat_map(|w| w.mobs.list.iter_mut());
         for m in parked.chain(self.mobs.list.iter_mut()) {
             m.track.guest_seat_freed(seat);
+        }
+        for held in self.dims.parked.iter_mut().flat_map(|w| w.observers_by_distance()) {
+            held.guest_seat_freed(seat);
+        }
+        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
+        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
+        let crystals = self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers);
+        for held in carts.chain(projectiles).chain(crystals) {
+            held.guest_seat_freed(seat);
         }
     }
 
@@ -1108,29 +1142,9 @@ impl Server {
         // Player entities: added by their tracking (`lan_broadcast_players`); mobs by theirs
         // (`update_mob_observers`), once the guest's chunks have reached it.
         self.send_personal(Event::PlayerInfo(InfoUpdate { actions: INFO_ADD, entries }));
-        // Items (broadcast afterwards to everyone).
-        let drops: Vec<(i32, [f64; 3], Stack)> =
-            self.life.drops.iter().map(|d| (d.id, d.pos, d.stack.clone())).collect();
-        let item_kind = self.entity_kind_id("minecraft:item");
-        for (id, pos, st) in drops {
-            let add = rc_proto_v777::entity::AddEntity {
-                id,
-                uuid: 0x5332_0000_0000_0000_0000_0000_0000_0000 | id as u32 as u128,
-                kind: item_kind,
-                pos,
-                velocity: [0.0; 3],
-                pitch: 0.0,
-                yaw: 0.0,
-                head_yaw: 0.0,
-                data: 0,
-            };
-            self.send_personal(Event::Entity(EntityEvent::Add(Box::new(add))));
-            let net = self.net(Some(&st));
-            self.send_personal(Event::Entity(EntityEvent::Data {
-                id,
-                values: vec![(8, rc_proto_v777::entity::Meta::Item(net))],
-            }));
-        }
+        // Items and orbs (broadcast afterwards to everyone), as the other clients know them.
+        self.reannounce_items_to_current_client();
+        self.reannounce_orbs();
     }
 
     /// On the others' side (host included): player `i` listed and visible.
@@ -1604,6 +1618,7 @@ impl Server {
         let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
+        let blocks = self.shown_blocks(PLAYER_TRACKING);
         for v in &list {
             for t in list.iter().filter(|t| t.id != v.id) {
                 let was = l.pairs.contains(&(v.id, t.id));
@@ -1614,7 +1629,7 @@ impl Server {
                 if renewed {
                     out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
                 }
-                if v.sees(t) {
+                if v.sees(t, blocks) {
                     pairs.insert((v.id, t.id));
                     if !was || renewed {
                         out.extend(self.pair_player(t).into_iter().map(|e| (v.who, e)));
@@ -2174,16 +2189,14 @@ impl<'a> Shown<'a> {
         }
     }
 
-    /// Does this player (observer) see `t`?
-    fn sees(&self, t: &Shown<'_>) -> bool {
+    /// Does this player (observer) see `t`, players being shown `blocks` blocks away?
+    fn sees(&self, t: &Shown<'_>, blocks: i32) -> bool {
         if self.removed || t.removed || self.world != t.world {
             return false;
         }
-        let range = f64::from(PLAYER_TRACKING * 16).min(f64::from(self.view) * 16.0);
-        let (dx, dz) = (t.pos[0] - self.pos[0], t.pos[2] - self.pos[2]);
-        let chunk = ((t.pos[0].floor() as i32) >> 4, (t.pos[2].floor() as i32) >> 4);
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
-        dx * dx + dz * dz <= range * range && shown && self.sent.contains(&chunk)
+        let from = crate::mobs::track::ShownFrom::new(t.pos, blocks);
+        shown && from.seen_by(&crate::mobs::track::ObserverView { pos: self.pos, view: self.view, sent: self.sent })
     }
 }
 

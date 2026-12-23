@@ -442,25 +442,32 @@ impl Transition {
     }
 }
 
+impl World {
+    /// Who holds each vehicle, projectile and crystal of this parked world (the mobs' own tracking
+    /// keeps theirs).
+    pub(crate) fn observers_by_distance(&mut self) -> impl Iterator<Item = &mut crate::mobs::track::Observers> {
+        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
+        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
+        carts.chain(projectiles).chain(self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers))
+    }
+}
+
 /// Tracking of a world nobody stands in any more forgotten: its entities announced again to
 /// whoever enters it, and its entities leave the list on its next tick (`walk_park_sweep`).
 fn forget_parked_world_tracking(w: &mut World) {
     for m in w.mobs.list.iter_mut() {
         m.track.forget_observers();
     }
-    // S8: projectiles and clouds; L9-TICK: fangs (`enter_world` already swapped them out).
-    for p in &mut w.proj.list {
-        p.track.seen = false;
+    // Vehicles, projectiles, crystals.
+    for held in w.observers_by_distance() {
+        *held = Default::default();
     }
+    // S8: clouds; L9-TICK: fangs (`enter_world` already swapped them out).
     for c in &mut w.proj.clouds {
         c.seen = false;
     }
     for f in &mut w.fangs {
         f.seen = false;
-    }
-    // G5-F06: minecarts.
-    for c in w.carts.list.iter_mut().flatten() {
-        c.track.seen = false;
     }
     // L10-ORDER.
     w.swept = 0;
@@ -1428,7 +1435,7 @@ impl Server {
     /// stay in the world left (`others_stay`), its entities keep their tracking for them and only
     /// the leaving player's client drops its wither bars.
     pub(crate) fn forget_world_entities(&mut self, name: &str, others_stay: bool) {
-        // The mobs are tracked per player: the one moving (`None`: the host) is paired afresh
+        // The entities are tracked per player: the one moving (`None`: the host) is paired afresh
         // in the world it reaches and is no longer paired in the world it left; the other
         // players' pairings stay as they are.
         let seat = self.installed_seat();
@@ -1445,20 +1452,19 @@ impl Server {
                 for m in w.mobs.list.iter_mut() {
                     m.track.forget_player(seat);
                 }
+                for held in w.observers_by_distance() {
+                    held.set(seat, false);
+                }
             } else {
                 forget_parked_world_tracking(w);
             }
         }
-        for m in self.mobs.list.iter_mut() {
-            bars.extend(crate::mobs::wither::boss::bar_held_by(m, seat));
-            m.track.forget_player(seat);
-        }
+        bars.extend(self.untrack_installed_player().1);
         for bar in bars {
             let remove = rc_proto_v777::play::BossOp::Remove;
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
         }
         self.proj_forget_tracking();
-        self.carts_forget_tracking(); // G5-F06
     }
 
     /// Player passage to `t` (same dimension: simple teleportation).

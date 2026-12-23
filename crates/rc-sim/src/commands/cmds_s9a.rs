@@ -988,23 +988,23 @@ impl Server {
         if changed == 0 {
             return Err(Fail(tr!("commands.fillbiome.no_changes")));
         }
-        // The game sends the new biomes of the changed chunks (`chunks_biomes`) to the players
-        // following them: a world event, so the guests standing here get it too. Before: a whole
-        // chunk packet to the installed player alone.
-        let followed = |p2: &(i32, i32)| {
-            (self.stands_here(&self.client_world) && self.sent.contains(p2))
-                || self.lan_others_here().any(|c| c.sent.contains(p2))
-        };
-        let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
-            .into_iter()
-            .filter(followed)
-            .filter_map(|p2| match self.chunks.get(&p2) {
-                Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
-                _ => None,
-            })
-            .collect();
-        if !biomes.is_empty() {
-            let _ = self.send(Event::ChunkBiomes(biomes));
+        // The game sends each player the new biomes (`chunks_biomes`) of the changed chunks it
+        // follows, in one packet.
+        let holders: Vec<crate::lan::Audience> = touched.iter().map(|&p2| self.holders_of_chunk(p2)).collect();
+        let nobody = crate::lan::Audience { host: false, guests: 0 };
+        for player in holders.iter().fold(nobody, |all, &h| all.or(h)).each() {
+            let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
+                .iter()
+                .zip(&holders)
+                .filter(|(_, h)| h.and(player) == player)
+                .filter_map(|(p2, _)| match self.chunks.get(p2) {
+                    Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
+                    _ => None,
+                })
+                .collect();
+            self.to_audience(player, || {
+                let _ = self.send(Event::ChunkBiomes(biomes));
+            });
         }
         self.ok_with(s, |_| tr!("commands.fillbiome.success.count", changed, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
         Ok(changed)

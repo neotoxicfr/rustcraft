@@ -4,7 +4,7 @@
 use hashbrown::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,7 @@ use rc_world::LightLayer;
 use crate::Error;
 use crate::chunk::Chunk;
 use crate::input::Input;
+use crate::lan::Audience;
 use crate::level::Level;
 use crate::lock::SessionLock;
 use crate::nbtio::{self, int, list};
@@ -56,6 +57,8 @@ pub struct Handle {
     publish: Arc<std::sync::Mutex<Option<crate::lan::Publish>>>,
     /// Simulation distance requested by the client (setting changed in game).
     sim: Arc<AtomicI32>,
+    /// Entity distance requested by the client (the bits of its scale).
+    entity_distance: Arc<AtomicU64>,
     /// World preparation (loading screen: progress, chunk map).
     prep: Arc<crate::prep::Prep>,
     /// F3 generator lines (the "chunk_generation_stats" entry).
@@ -99,6 +102,12 @@ impl Handle {
     /// Simulation distance of the client's setting (the integrated server follows it every tick).
     pub fn set_simulation_distance(&self, d: i32) {
         self.sim.store(d.max(2), Ordering::Release);
+    }
+
+    /// Entity distance of the client's setting (1.0: 100 %): the integrated server shows every
+    /// player the entities that much farther or nearer, from its next loop turn.
+    pub fn set_entity_distance(&self, scale: f64) {
+        self.entity_distance.store(scale.to_bits(), Ordering::Release);
     }
 
     /// Save in progress (snapshot taken, writes not yet finished): indicator of
@@ -159,6 +168,8 @@ pub fn start_in_language(
     let pb = publish.clone();
     let sim = Arc::new(AtomicI32::new(opts.sim_distance.max(2)));
     let sm = sim.clone();
+    let entity_distance = Arc::new(AtomicU64::new(1.0f64.to_bits()));
+    let ed = entity_distance.clone();
     let prep = Arc::new(crate::prep::Prep::default());
     let pr = prep.clone();
     let gen_debug: Arc<crate::gen_debug::GenDebug> = Arc::default();
@@ -175,6 +186,7 @@ pub fn start_in_language(
                 s.language_req = lr;
                 s.publish_req = pb; // S9
                 s.sim_req = sm; // W9: tracked simulation distance
+                s.entity_distance_req = ed;
                 s.gen_debug = gd;
                 s.debug_report = dr;
                 s.prep_open(pr);
@@ -193,6 +205,7 @@ pub fn start_in_language(
         saving,
         publish,
         sim,
+        entity_distance,
         prep,
         gen_debug,
         debug_report,
@@ -236,6 +249,10 @@ pub struct Server {
     /// Simulation distance (client setting) and its shared request.
     pub(crate) sim_dist: i32,
     pub(crate) sim_req: Arc<AtomicI32>,
+    /// Scale of the tracking ranges (the host's entity distance setting) and its shared request,
+    /// as the bits of the number.
+    pub(crate) entity_distance: f64,
+    entity_distance_req: Arc<AtomicU64>,
     /// F3 generator lines requested by the client (`gen_debug.rs`).
     pub(crate) gen_debug: Arc<crate::gen_debug::GenDebug>,
     /// F3 server values requested by the client (`debug_report.rs`).
@@ -605,6 +622,8 @@ impl Server {
             saving: Arc::new(AtomicBool::new(false)),
             sim_dist: opts.sim_distance.max(2),
             sim_req: Arc::new(AtomicI32::new(opts.sim_distance.max(2))),
+            entity_distance: 1.0,
+            entity_distance_req: Arc::new(AtomicU64::new(1.0f64.to_bits())),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
             was_paused: false,
@@ -1008,40 +1027,17 @@ impl Server {
         // Reads under way are left to arrive: they load the chunk but send nothing without the
         // queue.
         self.queue.clear();
-        if self.host_view_serves_guests() {
-            self.client_forgets_tracked_entities();
-            return;
+        // The entities tracked by distance: the other players still holding them keep them.
+        let (held, bars) = self.untrack_installed_player();
+        for id in bars {
+            self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id, op: rc_proto_v777::play::BossOp::Remove }));
         }
-        // The mobs, minecarts, projectiles and crystals leave it at their next tracking pass,
-        // through the empty view; no block or light change reaches it any more.
+        if !held.is_empty() {
+            let _ = self.send_to_current(Event::Entity(EntityEvent::Remove(held)));
+        }
+        // Holding no chunk, it is told no block nor light change any more, and paired with nothing.
         self.sent.clear();
         self.center = None;
-    }
-
-    /// The host of a world open to guests: its view is also the area whose world events (blocks,
-    /// light, entities tracked by distance) reach the guests, which keep no tracking of their own.
-    /// Kept whether a guest stands in the world now or not: one may join or come through a portal
-    /// while the host is still removed, and nothing would rebuild an emptied view before the
-    /// host's respawn.
-    fn host_view_serves_guests(&self) -> bool {
-        self.lan.as_ref().is_some_and(|l| l.active.is_none())
-    }
-
-    /// The current player's client alone is told that the entities tracked by distance (mobs,
-    /// minecarts, projectiles, crystals) are gone; their pairing is kept for the guests that
-    /// still see them.
-    fn client_forgets_tracked_entities(&self) {
-        // Mobs are tracked per player: the current client is the host's, or the installed guest's.
-        let active = self.lan.as_ref().and_then(|l| l.active);
-        let held = |t: &crate::mobs::track::Tracker| active.map_or_else(|| t.seen(), |k| t.has_guest(k));
-        let mobs = self.mobs.list.iter().filter(|m| held(&m.track)).map(|m| m.id);
-        let carts = self.carts.list.iter().flatten().filter(|c| c.track.seen).map(|c| c.id);
-        let projectiles = self.proj.list.iter().filter(|p| p.track.seen).map(|p| p.id);
-        let crystals = self.mobs.end.crystals.iter().filter(|c| c.seen).map(|c| c.id);
-        let ids: Vec<i32> = mobs.chain(carts).chain(projectiles).chain(crystals).collect();
-        if !ids.is_empty() {
-            let _ = self.send_to_current(Event::Entity(EntityEvent::Remove(ids)));
-        }
     }
 
     /// Loads the requested chunks (in parallel) if they are not.
@@ -1318,13 +1314,19 @@ impl Server {
         }
     }
 
+    /// The entities kept in chunk `p` for the save, shown to the installed player alone: it was
+    /// just given that chunk, the others holding it know them already.
     pub(crate) fn show_entities(&mut self, p: (i32, i32)) {
         let Some(list) = self.entities.get(&p) else { return };
+        let me = self.installed_seat().map_or(Audience::HOST, Audience::guest);
+        let shared = !self.holders_of_chunk(p).without(me).is_empty();
         let mut tracked = Vec::new();
         for (id, e) in list {
             // Spawn (painting and frames at the attachment block), metadata, equipment.
-            self.deco_announce(*id, e);
-            tracked.extend(crate::decoration::tracked_position(e).map(|pos| (*id, pos)));
+            self.deco_announce_to(me, *id, e, shared);
+            if !shared {
+                tracked.extend(crate::decoration::tracked_position(e).map(|pos| (*id, pos)));
+            }
         }
         for (id, pos) in tracked {
             self.deco_announced_at(id, pos);
@@ -1602,6 +1604,7 @@ impl Server {
             self.sim_dist = sd;
             let _ = self.send(Event::SimulationDistance(sd));
         }
+        self.entity_distance = f64::from_bits(self.entity_distance_req.load(Ordering::Acquire));
         self.gen_debug_tick();
         self.debug_report_tick();
         self.stage_log.lap(TickStage::Packets);
@@ -1944,6 +1947,7 @@ mod handle_tests {
             saving: Arc::default(),
             publish: Arc::default(),
             sim: Arc::default(),
+            entity_distance: Arc::default(),
             prep: Arc::default(),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
