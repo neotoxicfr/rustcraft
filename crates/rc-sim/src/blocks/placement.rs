@@ -369,6 +369,11 @@ impl Server {
         };
         let pos = ctx.pos;
         let Some(state) = self.placement_state(block, &ctx) else { return false };
+        // A path that turns to dirt as it is placed lifts what stands in its last sixteenth, before
+        // the room for the block is looked at; farmland does not.
+        if item == "minecraft:dirt_path" && self.view().block(state) != block {
+            self.push_entities_up(pos, 15.0 / 16.0, 1.0);
+        }
         let mut state = self.placement_random(state, pos);
         // Lectern an operator in creative places with a book in its data: the book lies on it.
         if self.view().kind(state) == Kind::Lectern

@@ -438,6 +438,28 @@ fn farmland_and_path_under_a_block_are_placed_as_dirt() {
     }
 }
 
+/// A path that becomes dirt as it is placed lifts onto it what stands in its last sixteenth;
+/// farmland, or a path that stays one, lifts nothing.
+#[test]
+fn a_path_placed_as_dirt_lifts_what_stands_in_it() {
+    let mut p = world("path-lift");
+    let (path, farmland) = ("minecraft:dirt_path", "minecraft:farmland");
+    for (z, item, covered, lift) in [(0, path, true, 0.02), (1, path, false, 0.0), (2, farmland, true, 0.0)] {
+        if covered {
+            set(&mut p, [2, Y + 1, z], "minecraft:stone");
+        }
+        // An item on the ground never keeps a block from being placed.
+        let from = f64::from(Y) + 0.98;
+        let stick = "{NoGravity:1b,Item:{id:\"minecraft:stick\"}}";
+        run(&mut p, &format!("summon minecraft:item 2.5 {from} {}.5 {stick}", z));
+        hold(&mut p, 0, item, 1);
+        click(&mut p, 0, [2, Y - 1, z]);
+        assert_eq!(left(&p), 0, "{item} not placed");
+        let drop = p.s.life.drops.last().expect("item on the ground");
+        assert!((drop.pos[1] - from - lift).abs() < 1.0e-6, "{item} at z = {z}: stick at {}", drop.pos[1]);
+    }
+}
+
 /// A jukebox placed with a disc in its data shows it; a lectern with a book only for an operator in
 /// creative mode.
 #[test]
