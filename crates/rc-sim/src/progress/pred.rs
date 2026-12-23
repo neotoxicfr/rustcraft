@@ -1292,15 +1292,7 @@ impl Server {
                 Some(Ent::Mob(i)) => self.p_entity(v, Some(Who::E(E::Mob(i))), origin),
                 None => false,
             },
-            "minecraft:team" => {
-                // Found by UUID: evaluated for every entity a selector walks, nothing formatted.
-                let team = match w {
-                    Who::E(e) => self.ent_team(e),
-                    Who::Mob(m) => self.cmd.scores.team_of_uuid(m.uuid),
-                    Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
-                };
-                team.is_some_and(|t| Some(t.name.as_str()) == v.as_str())
-            }
+            "minecraft:team" => self.w_team(w).is_some_and(|t| Some(t.name.as_str()) == v.as_str()),
             "minecraft:slots" => {
                 let Value::Object(slots) = v else { return true };
                 slots.iter().all(|(range, ip)| self.w_slots(w, range).iter().any(|s| self.p_item(ip, s.as_ref())))
@@ -1804,6 +1796,16 @@ impl Server {
         }
     }
 
+    /// Team of an entity ([`Server::ent_team`]): found by UUID, nothing formatted (asked for every
+    /// entity a selector walks).
+    fn w_team(&self, w: Who<'_>) -> Option<&crate::commands::scores::Team> {
+        match w {
+            Who::E(e) => self.ent_team(e),
+            Who::Mob(m) => self.team_of_mob(m),
+            Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
+        }
+    }
+
     /// Displayed name of a mob or a projectile, held outside the lists.
     pub(super) fn w_display(&self, w: Who<'_>) -> rc_text::Component {
         let ty = self.w_type(w);
@@ -1814,7 +1816,7 @@ impl Server {
             Who::Mob(m) => m.uuid,
             Who::Proj(p) => p.uuid,
         };
-        self.named_display(name, self.w_score_name(w), ty.into_owned(), uuid)
+        Self::named_display(name, self.w_score_name(w), self.w_team(w), (ty.into_owned(), uuid))
     }
 
     /// Custom name of an entity (`None`: unnamed; the player never carries one).
