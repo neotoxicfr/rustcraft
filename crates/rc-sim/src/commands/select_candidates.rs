@@ -604,6 +604,14 @@ impl Server {
         if let Record::Item(d) = c.record {
             return Cow::Owned(plain(&self.stack_name(&d.stack)));
         }
+        let own = match c.record {
+            Record::Mob(m) => super::ents::villager_name(m),
+            Record::Loose(l) => self.falling_name(l),
+            _ => None,
+        };
+        if let Some(name) = own {
+            return Cow::Owned(plain(&name));
+        }
         let ty = self.record_type(c.record);
         let i = match prep.default_names.iter().position(|(t, _)| *t == ty) {
             Some(i) => i,

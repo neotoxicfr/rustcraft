@@ -578,7 +578,26 @@ impl Server {
         {
             return self.stack_name(&d.stack);
         }
+        if let E::Mob(i) = e
+            && let Some(name) = self.mobs.mob_ref_any(i).and_then(villager_name)
+        {
+            return name;
+        }
+        if let E::Other(i) = e
+            && let Some(name) = self.loose_ent(i).and_then(|l| self.falling_name(l))
+        {
+            return name;
+        }
         type_name(&self.ent_type(e))
+    }
+
+    /// Name of the falling block `l` (`None`: not one): that of its type with that of its block.
+    pub(crate) fn falling_name(&self, l: super::loose_ents::Loose<'_>) -> Option<Component> {
+        let super::loose_ents::Loose::Sim(e) = l else { return None };
+        let crate::blocks::entities::EntKind::Falling(s) = e.kind else { return None };
+        let block = self.data.block_of(s).map_or("minecraft:air", |b| b.name.as_str());
+        let block = Component::translate(format!("block.{}", block.replace(':', ".")), Vec::new());
+        Some(Component::translate("entity.minecraft.falling_block_type", vec![rc_text::Arg::Component(block)]))
     }
 
     /// Displayed name: team, "entity" hover, insertion (UUID or name),
@@ -1122,6 +1141,14 @@ impl crate::mobs::Mobs {
         }
         self.list.iter().filter(|m| m.uuid == u && m.alive()).min_by_key(|m| m.id)
     }
+}
+
+/// Name of a villager without one of its own, that of its trade (`None`: not a villager).
+pub(crate) fn villager_name(m: &crate::mobs::mob::Mob) -> Option<Component> {
+    (m.kind == crate::mobs::species::Kind::Villager).then(|| {
+        let trade = crate::mobs::variants::PROFESSIONS.get(m.villager[1] as usize).copied().unwrap_or("none");
+        Component::translate(format!("entity.minecraft.villager.{trade}"), Vec::new())
+    })
 }
 
 /// Translated name of an entity type.

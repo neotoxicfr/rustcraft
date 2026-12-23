@@ -1009,3 +1009,28 @@ fn an_ominous_trial_spawner_removes_what_it_follows() {
     assert!(flames >= 1, "gone without its flames");
     finish(p, dir);
 }
+
+/// Without a name of its own, a falling block is named after its block and a villager after its
+/// trade.
+#[test]
+fn falling_blocks_and_villagers_have_the_name_of_what_they_are() {
+    let (mut p, dir) = new_world("m06-type-names");
+    run(&mut p, "summon falling_block 8.5 -50 8.5 {BlockState:{Name:\"minecraft:anvil\"},NoGravity:1b}");
+    run(&mut p, "summon villager 4.5 -60 4.5 {NoAI:1b,VillagerData:{profession:\"minecraft:farmer\",level:2,type:\"minecraft:plains\"}}");
+    let id = p.s.bs.entities.list[0].id;
+    let falling = rc_text::Component::translate(
+        "entity.minecraft.falling_block_type",
+        vec![rc_text::Arg::Component(rc_text::Component::translate("block.minecraft.anvil", Vec::new()))],
+    );
+    assert_eq!(p.s.ent_name(E::Other(id)), falling);
+    let farmer = p.s.mobs.list.iter().find(|m| m.kind == Kind::Villager).expect("villager").id;
+    let trade = rc_text::Component::translate("entity.minecraft.villager.farmer", Vec::new());
+    assert_eq!(p.s.ent_name(E::Mob(farmer)), trade);
+    let plain = crate::commands::cmds_ents::plain;
+    for (ty, name) in [("falling_block", plain(&falling)), ("villager", plain(&trade))] {
+        assert_eq!(count(&mut p, &format!("@e[type={ty},name=\"{name}\"]")), 1, "{ty}: not found as {name}");
+    }
+    run(&mut p, "data merge entity @e[type=falling_block,limit=1] {CustomName:\"x\"}");
+    assert_eq!(count(&mut p, "@e[type=falling_block,name=x]"), 1);
+    finish(p, dir);
+}

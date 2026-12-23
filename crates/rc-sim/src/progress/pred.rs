@@ -1828,7 +1828,13 @@ impl Server {
     pub(super) fn w_display(&self, w: Who<'_>) -> rc_text::Component {
         let ty = self.w_type(w);
         let name = self.w_custom_name(w).as_ref().and_then(rc_text::from_nbt);
-        let name = name.unwrap_or_else(|| crate::commands::ents::type_name(&ty));
+        let name = name.unwrap_or_else(|| match w {
+            Who::E(e) if !e.is_player() => self.ent_name(e),
+            Who::Mob(m) => {
+                crate::commands::ents::villager_name(m).unwrap_or_else(|| crate::commands::ents::type_name(&ty))
+            }
+            _ => crate::commands::ents::type_name(&ty),
+        });
         let uuid = match w {
             Who::E(e) => self.ent_uuid(e),
             Who::Mob(m) => m.uuid,
