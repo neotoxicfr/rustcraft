@@ -69,6 +69,7 @@ import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.server.players.ProfileResolver;
 import net.minecraft.server.players.UserNameToIdResolver;
+import net.minecraft.util.RandomSource;
 import net.minecraft.util.Util;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.debugchart.LocalSampleLogger;
@@ -77,6 +78,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.WorldGenLevel;
@@ -86,6 +88,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.PositionalRandomFactory;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.levelgen.WorldOptions;
@@ -504,6 +507,12 @@ public class RefServer extends MinecraftServer {
                 case "load" -> load(numbers(line, 4));
                 case "seed" -> FixedSeeds.restart(numbers(line, 1)[0]);
                 case "nextid" -> nextEntity(numbers(line, 1)[0]);
+                case "random" -> {
+                    int value = List.of("min", "mid", "max", "drawn").indexOf(line.substring(word.length()).trim());
+                    if (value < 0) throw new IllegalArgumentException("min, mid, max or drawn expected");
+                    for (ServerLevel l : server.getAllLevels()) impose(LEVEL_RANDOM, l, value);
+                    impose(PLAYER_RANDOM, client.player, value);
+                }
                 case "settle" -> {
                     for (int i = numbers(line, 1)[0]; i > 0; i--) step();
                 }
@@ -533,7 +542,19 @@ public class RefServer extends MinecraftServer {
             return Arrays.stream(w, 1, w.length).mapToInt(Integer::parseInt).toArray();
         }
 
+        private static final Field LEVEL_RANDOM = field(Level.class, "random");
+        private static final Field PLAYER_RANDOM = field(Entity.class, "random");
+
+        /** Every draw of a level or of the player gives its lowest value (0), the middle (1) or the highest
+         * (2), or is drawn again (3), from where the generator had stopped. */
+        private static void impose(Field random, Object owner, int value) throws IllegalAccessException {
+            RandomSource now = (RandomSource) random.get(owner);
+            RandomSource drawn = now instanceof Imposed i ? i.drawn : now;
+            random.set(owner, value == 3 ? drawn : new Imposed(drawn, value));
+        }
+
         private void step() throws IllegalAccessException {
+            Imposed.draws = 0;
             answerAsClient();
             server.step();
             channel.releaseOutbound();
@@ -569,11 +590,22 @@ public class RefServer extends MinecraftServer {
             }
             rate.setFrozen(frozen);
             FixedSeeds.restart(1);
-            for (ServerLevel l : server.getAllLevels()) l.getRandom().setSeed(FixedSeeds.next());
+            // By name: the order of the levels is not the same in every world.
+            List<ServerLevel> levels = new ArrayList<>();
+            server.getAllLevels().forEach(levels::add);
+            levels.sort(Comparator.comparing(l -> l.dimension().identifier().toString()));
+            for (ServerLevel l : levels) {
+                long seed = FixedSeeds.next();
+                l.getRandom().setSeed(seed);
+                RANDOM_TICKS.setInt(l, (int) seed);
+            }
             // The player goes on in a world which stands still; what it does every 20 ticks counts from here.
             client.player.getRandom().setSeed(FixedSeeds.next());
             client.player.tickCount = 0;
         }
+
+        /** The positions of the random ticks have their own sequence. */
+        private static final Field RANDOM_TICKS = field(Level.class, "randValue");
 
         private String missing(int[] box) {
             ServerLevel here = client.player.level();
@@ -646,5 +678,36 @@ public class RefServer extends MinecraftServer {
                 throw new IllegalStateException(x);
             }
         }
+    }
+
+    /** A generator which always gives the same value, so that two sides compared draw the same whatever
+     * the order of their draws. The other generators, one per entity, go on drawing. */
+    private static class Imposed implements RandomSource {
+        /** Draws of one tick after which a loop waiting for another value is taken to never end. */
+        private static final int TOO_MANY = 100_000_000;
+        static int draws;
+        final RandomSource drawn;
+        private final int value;
+
+        Imposed(RandomSource drawn, int value) {
+            this.drawn = drawn;
+            this.value = value;
+        }
+
+        private <T> T pick(T min, T mid, T max) {
+            if (++draws == TOO_MANY) throw new IllegalStateException("draws again until the value changes: scene without `random`");
+            return value == 0 ? min : value == 1 ? mid : max;
+        }
+
+        @Override public RandomSource fork() { return drawn.fork(); }
+        @Override public PositionalRandomFactory forkPositional() { return drawn.forkPositional(); }
+        @Override public void setSeed(long seed) { drawn.setSeed(seed); }
+        @Override public int nextInt() { return pick(0, Integer.MIN_VALUE, -1); }
+        @Override public int nextInt(int bound) { return pick(0, bound / 2, bound - 1); }
+        @Override public long nextLong() { return pick(0L, Long.MIN_VALUE, -1L); }
+        @Override public boolean nextBoolean() { return pick(false, true, true); }
+        @Override public float nextFloat() { return pick(0.0F, 0.5F, Math.nextDown(1.0F)); }
+        @Override public double nextDouble() { return pick(0.0, 0.5, Math.nextDown(1.0)); }
+        @Override public double nextGaussian() { return pick(-2.0, 0.0, 2.0); }
     }
 }
