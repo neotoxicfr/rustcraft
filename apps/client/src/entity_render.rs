@@ -3141,6 +3141,11 @@ fn uniform_entry(
 }
 
 impl EntityRenderer {
+    /// Sheet of the entity textures placed so far.
+    pub(crate) fn sheet(&self) -> Option<&wgpu::Texture> {
+        self.atlas.sheet()
+    }
+
     pub fn new(
         device: &wgpu::Device,
         camera_layout: &wgpu::BindGroupLayout,

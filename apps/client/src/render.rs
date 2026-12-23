@@ -36,6 +36,7 @@ mod pipelines;
 mod regions;
 mod surface;
 mod terrain_draw;
+mod texture_dump;
 mod translucent_sort;
 mod unmeshed_columns;
 pub(crate) mod upload;

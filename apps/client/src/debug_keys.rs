@@ -120,6 +120,12 @@ fn digit(code: KeyCode) -> Option<u32> {
     })
 }
 
+/// Message of F3+S: the folder `shown`, underlined, opens `dir`.
+pub(crate) fn dumped_textures(shown: &std::path::Path, dir: &std::path::Path) -> Component {
+    let link = crate::screenshot::open_file_link(shown.to_string_lossy().into_owned(), dir);
+    Component::translate("debug.dump_dynamic_textures", vec![rc_text::Arg::Component(link)])
+}
+
 impl crate::App {
     /// Keyboard event: F3 keys, then the debug options screen if it is open.
     pub(crate) fn debug_key_event(&mut self, e: &winit::event::KeyEvent) -> bool {
@@ -250,6 +256,19 @@ impl crate::App {
         self.chat.add_client(c);
     }
 
+    /// F3+S: the sheets of textures in use are written in `screenshots/debug`, and the message gives
+    /// the folder to open, whether or not they could be.
+    fn debug_dump_textures(&mut self) {
+        let folder = std::path::Path::new("screenshots").join("debug");
+        let dir = crate::servers::game_dir().join(&folder);
+        match (std::fs::create_dir_all(&dir), &self.renderer) {
+            (Err(e), _) => eprintln!("texture dump {}: {e}", dir.display()),
+            (Ok(()), Some(r)) => r.dump_textures(&dir),
+            (Ok(()), None) => {}
+        }
+        self.debug_feedback(false, dumped_textures(&folder, &dir));
+    }
+
     /// Translated label of a debug action's key (`F3`, `L`…).
     fn debug_key_label(&self, action: &str) -> String {
         let name = self.options.s(&format!("key_key.debug.{action}"));
@@ -346,6 +365,10 @@ impl crate::App {
         if is(&o, "focusPause") {
             let on = self.flip_option("pauseOnLostFocus");
             self.feedback(if on { "debug.pause_focus.on" } else { "debug.pause_focus.off" });
+            done = true;
+        }
+        if is(&o, "dumpDynamicTextures") {
+            self.debug_dump_textures();
             done = true;
         }
         if is(&o, "reloadResourcePacks") {
