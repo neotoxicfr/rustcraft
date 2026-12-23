@@ -248,10 +248,11 @@ impl Handover {
         pass: usize,
         (src, first, count, inst): (u8, u32, u32, Instance),
     ) {
-        let culled = matches!(pass, PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_CULL | PASS_ITEM_TRANSLUCENT);
-        let material = if culled { Material::ShapeCulled } else { Material::Shape };
-        let image = if inst.rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(inst.rect), false) };
-        let inst = Instance { light: 0xf0f0, overlay: 10 << 16, ..inst };
+        let material = if silhouette_is_culled(pass) { Material::ShapeCulled } else { Material::Shape };
+        // A face of a moving block has the light of its corners there, and its vertices their place in the sheet.
+        let rect = if inst.light & LIGHT_CORNERS != 0 { PLACED_BY_FACE } else { inst.rect };
+        let image = if rect == PLACED_BY_FACE { None } else { self.find(known.atlas, middle(rect), false) };
+        let inst = Instance { rect, light: 0xf0f0, overlay: 10 << 16, ..inst };
         self.silhouettes = true;
         self.taken[SILHOUETTES].push(Taken { src, first, count, inst, material, image, order: 0, placed: false });
     }

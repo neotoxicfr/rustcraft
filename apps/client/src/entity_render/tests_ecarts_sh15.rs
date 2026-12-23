@@ -152,6 +152,11 @@ fn scenes(k: &mut Kit) -> Vec<(&'static str, Entity)> {
     k.r.set_variants("minecraft:painting_variant", &[("minecraft:kebab".into(), None)]);
     // In the team of the player: seen through when it is invisible.
     k.r.ghosts.insert(1000);
+    // With a downloaded skin.
+    let skin = rc_assets::texture::Image::missing(64);
+    k.r.set_skin(1001, Some((skin, false, "test/skin".into())), None, None);
+    // Each has an owner, or nothing would be drawn.
+    k.r.objects.bobber_owners.extend(0..100);
     let mut all = Vec::new();
     let mut add = |what, kind: &str, edit: &mut dyn FnMut(&mut Entity)| {
         let mut entity = spawn(k, kind, 7 + all.len() as i32, |e| edit(e));
@@ -217,6 +222,13 @@ fn scenes(k: &mut Kit) -> Vec<(&'static str, Entity)> {
     add("ghost", "cow", &mut |e| {
         e.meta.insert(0, Meta::Byte(0x20));
         e.uuid = 1000;
+    });
+    add("burning zombie", "zombie", &mut |e| e.meta.insert(0, Meta::Byte(1)));
+    add("fireball", "dragon_fireball", &mut |_| {});
+    add("bobber", "fishing_bobber", &mut |_| {});
+    add("player", "player", &mut |e| {
+        e.meta.insert(16, Meta::Byte(0x7f));
+        e.uuid = 1001;
     });
     // Not with the programs of the entities: these stay ours.
     add("apple", "item", &mut |e| e.meta.insert(8, Meta::Item(stack(k, "minecraft:apple", &[]))));
@@ -314,6 +326,13 @@ fn shadows_silhouettes_and_screens_are_the_same_too() {
     }
     same(&mut k, "shadow", FORMAT, Part::World, &[]);
 
+    // Longer than its image, which goes on along it.
+    k.draw(&nothing);
+    let image = k.r.atlas.rect("entity/guardian/guardian_beam").expect("image of the beam");
+    let (from, along) = (Mat4::from_translation(Vec3::new(-1.0, 65.5, 2.5)), Vec3::new(3.0, 0.3, 0.2));
+    objects::guardian_beam_quads(from, along, 7.0, 0.4, image, &mut k.r.free_verts[FREE_GBEAM]);
+    same(&mut k, "beam of a guardian", FORMAT, Part::World, &[]);
+
     let sword = stack(&k, "minecraft:iron_sword", &[]);
     let zombie = spawn(&k, "zombie", 2, |e| {
         (e.pos[2], e.pos_o[2]) = (3.0, 3.0);
@@ -323,6 +342,23 @@ fn shadows_silhouettes_and_screens_are_the_same_too() {
     k.draw(&zombie);
     let expected = [Material::Cutout, Material::Shape, Material::ShapeCulled];
     same(&mut k, "silhouettes", crate::entity_outline::TARGET_FORMAT, Part::Silhouettes, &expected);
+
+    // The faces of a falling block carry the light of their corners where the others have the place of their image: in
+    // the sun, by a torch, in the dark.
+    for block in ["sand", "grass_block", "cobweb", "red_stained_glass"] {
+        let state = k.r.source.default_state_of(&format!("minecraft:{block}")).expect(block);
+        let falling = spawn(&k, "falling_block", 4, |e| {
+            (e.pos[2], e.pos_o[2]) = (3.0, 3.0);
+            e.data = state as i32;
+        });
+        k.r.glow.insert(falling.uuid, 0xff_8020);
+        for light in [(0, 15), (14, 0), (0, 0)] {
+            k.draw_lit(&falling, light);
+            let what = format!("{block} under {light:?}");
+            let shape = [Material::ShapeCulled];
+            same(&mut k, &what, crate::entity_outline::TARGET_FORMAT, Part::Silhouettes, &shape);
+        }
+    }
     k.r.glow.clear();
 
     let armor = stack(&k, "minecraft:iron_chestplate", &[]);

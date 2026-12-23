@@ -2278,6 +2278,12 @@ fn special_pass(oit: bool, kind: u16) -> usize {
 /// Passes whose geometry counts for the silhouette of glowing entities.
 const GLOW_PASSES: [usize; 7] =
     [0, 1, PASS_CUTOUT_CULL, PASS_SOLID, PASS_TRANSLUCENT_CULL, PASS_TRANSLUCENT_SOLID, PASS_ITEM_TRANSLUCENT];
+/// The silhouette of what this pass draws leaves out the back faces, like the pass itself: the two sides of a cobweb do
+/// not have their holes at the same places.
+fn silhouette_is_culled(pass: usize) -> bool {
+    matches!(pass, PASS_CUTOUT_CULL | PASS_SOLID | PASS_TRANSLUCENT_CULL | PASS_ITEM_TRANSLUCENT)
+}
+
 /// Improved transparency: passes drawn in the solids pass (glint in a separate pass
 /// included); the water mask is separate, the rest follows the stages.
 const OIT_SOLID_PASSES: [usize; 6] = [0, PASS_CUTOUT_CULL, PASS_SOLID, 5, PASS_TRANSLUCENT_SOLID, 6];
@@ -2835,12 +2841,13 @@ pub struct EntityRenderer {
     /// tint of the item models); empty while no loaded model has this tint, set with `glow`.
     pub team_rgb: HashMap<u128, u32>,
     /// Copied instances of the glowing entities (source, first vertex, count, instance) and their
-    /// batches (source, vertices, first instance, count) in the instance buffer.
+    /// batches (source, without back faces, vertices, first instance, count) in the instance buffer.
     glow_list: Vec<(u8, u32, u32, Instance)>,
-    glow_batches: Vec<(u8, std::ops::Range<u32>, u32, u32)>,
+    glow_batches: Vec<(u8, bool, std::ops::Range<u32>, u32, u32)>,
     /// What the shaders of the packs draw of the frame; `None`: everything is drawn our way.
     for_packs: Option<Box<handover::Handover>>,
-    outline: wgpu::RenderPipeline,
+    /// With the back faces, without them.
+    outline: [wgpu::RenderPipeline; 2],
     cutout: wgpu::RenderPipeline,
     translucent: wgpu::RenderPipeline,
     eyes: wgpu::RenderPipeline,
@@ -3546,7 +3553,7 @@ impl EntityRenderer {
         });
         // Silhouettes of the glowing entities: same vertices and instances, flat colour, no
         // depth, towards the outline target.
-        let outline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let outline = [false, true].map(|cull| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("entity silhouettes"),
             layout: Some(&pl),
             vertex: wgpu::VertexState {
@@ -3578,12 +3585,12 @@ impl EntityRenderer {
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
-            primitive: wgpu::PrimitiveState::default(),
+            primitive: wgpu::PrimitiveState { cull_mode: cull.then_some(wgpu::Face::Back), ..Default::default() },
             depth_stencil: None,
             multisample: Default::default(),
             multiview_mask: None,
             cache: None,
-        });
+        }));
         EntityRenderer {
             glow: HashMap::new(),
             team_rgb: HashMap::new(),
@@ -4437,11 +4444,14 @@ impl EntityRenderer {
         if self.glow_batches.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.outline);
         pass.set_bind_group(1, bind, &[]);
         pass.set_vertex_buffer(1, inst.slice(..));
-        let mut bound = u8::MAX;
-        for (src, verts, first, count) in &self.glow_batches {
+        let (mut bound, mut set) = (u8::MAX, None);
+        for (src, culled, verts, first, count) in &self.glow_batches {
+            if set != Some(*culled) {
+                pass.set_pipeline(&self.outline[usize::from(*culled)]);
+                set = Some(*culled);
+            }
             if *src != bound {
                 match src {
                     0 => pass.set_vertex_buffer(0, self.statics.slice(..)),
@@ -7053,11 +7063,11 @@ impl EntityRenderer {
                 kept.take_silhouette(&clues, usize::from(src >> 4), (src & 15, first, count, inst));
                 continue;
             }
-            let src = src & 15;
+            let (src, culled) = (src & 15, silhouette_is_culled(usize::from(src >> 4)));
             let n = flat.len() as u32;
             match self.glow_batches.last_mut() {
-                Some(b) if b.0 == src && b.1 == (first..first + count) => b.3 += 1,
-                _ => self.glow_batches.push((src, first..first + count, n, 1)),
+                Some(b) if (b.0, b.1) == (src, culled) && b.2 == (first..first + count) => b.4 += 1,
+                _ => self.glow_batches.push((src, culled, first..first + count, n, 1)),
             }
             flat.push(inst);
         }

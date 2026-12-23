@@ -151,7 +151,7 @@ pub(super) struct Objects {
     pub(super) decoration_path: String,
     /// Bobbers whose owner player is known (only these are drawn), and segments of their
     /// lines (frame relative to the camera origin) of the frame.
-    bobber_owners: hashbrown::HashSet<i32>,
+    pub(super) bobber_owners: hashbrown::HashSet<i32>,
     /// Players with an active bobber (rod "cast" in the hand that holds the line).
     pub(crate) fishers: hashbrown::HashSet<i32>,
     /// Improved minecarts on their way and what rides them: offset of their drawing (frame).
@@ -2328,7 +2328,14 @@ fn guardian_beam_color(scale: f32) -> u32 {
 
 /// Guardian's beam in frame `m` (guardian's eyes), towards `d`: two crossed planes of
 /// radius 0.2 rotating with time, scrolling v, and a 0.282 cap at the end.
-fn guardian_beam_quads(m: Mat4, d: Vec3, time: f32, scale: f32, rect: [f32; 4], out: &mut Vec<FreeVertex>) {
+pub(super) fn guardian_beam_quads(
+    m: Mat4,
+    d: Vec3,
+    time: f32,
+    scale: f32,
+    rect: [f32; 4],
+    out: &mut Vec<FreeVertex>,
+) {
     let len = d.length() + 1.0;
     let n = d.normalize_or_zero();
     let x_rot = n.y.clamp(-1.0, 1.0).acos();
