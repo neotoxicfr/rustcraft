@@ -139,12 +139,13 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
 /// Then ECART-M09: the player file carries `warden_spawn_tracker`, like the game's, the only cause of
 /// the change (without that key 8fc67c5c…fb44, 712 comes back, measured).
-/// Then ECART-M06: ground items and falling blocks save the UUID the clients know them by, no longer
-/// one made from their identifier, the only cause of the change (with the former UUID of the items,
-/// one file still differs, by the UUID of its falling block alone, measured).
 /// Then ECART-M21: a save surveys the loaded chunks whose points of interest nothing had asked for,
 /// so that `poi/` covers the whole world like the game's: one file more, the value below; without
 /// that survey c9025978…6aa4, 712 comes back (measured).
+/// To enter: ECART-M06, ground items and falling blocks save the UUID the clients know them by, no
+/// longer one made from their identifier. Its only effect (with the former UUIDs, the fingerprint of
+/// the code without ECART-M06 comes back, 5be7ceef…6dc4, 713, measured), but that code already
+/// differed from the value below, for a cause still to be found.
 const EXPECTED_NEW: (&str, usize) = ("d6e33d307196148b8c9b8b3a8ece96459aa87f3dac182f9fe217ef09d8edd31b", 713);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
