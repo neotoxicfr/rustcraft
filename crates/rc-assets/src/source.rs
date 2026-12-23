@@ -136,14 +136,20 @@ fn open_index(index: &Path, objects: &Path) -> Result<Kind> {
     Ok(Kind::Index { objects: objects.to_owned(), map })
 }
 
+/// Content of a file of an archive, whatever its checksum: the game never compares it, and some servers falsify
+/// those of their pack so that other programs refuse it.
+pub(crate) fn read_entry<R: Read>(mut file: zip::read::ZipFile<'_, R>) -> Option<Vec<u8>> {
+    let size = file.size();
+    let mut out = Vec::with_capacity(size.min(1 << 24) as usize);
+    // The checksum is compared after the last byte.
+    (file.read_to_end(&mut out).is_ok() || out.len() as u64 == size).then_some(out)
+}
+
 fn raw_read(kind: &Kind, path: &str) -> Option<Vec<u8>> {
     match kind {
         Kind::Zip(z) => {
             let mut z = z.clone();
-            let mut e = z.by_name(path).ok()?;
-            let mut out = Vec::with_capacity(e.size() as usize);
-            e.read_to_end(&mut out).ok()?;
-            Some(out)
+            read_entry(z.by_name(path).ok()?)
         }
         Kind::Dir(root) => std::fs::read(file_in(root, path)?).ok(),
         Kind::Index { objects, map } => {
@@ -256,7 +262,7 @@ impl Source {
         }
     }
 
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
+    pub fn read(&self, path: &str) -> Option<Vec<u8>> {
         let got = self.read_inner(path);
         let found = if got.is_some() { "found" } else { "absent" };
         crate::cache::trace(format_args!("read {} {path}: {found} ({})", self.tag(), self.name));
@@ -634,14 +640,23 @@ pub fn split_id(id: &str) -> (&str, &str) {
 
 /// Identifier read like the game, as `<namespace>:<path>`; `None` if it is not one.
 pub fn read_id(v: Option<&serde_json::Value>) -> Option<String> {
-    let id = v?.as_str().filter(|id| crate::font::valid_id(id))?;
+    parse_id(v?.as_str()?)
+}
+
+/// Same as [`read_id`], from a text.
+pub fn parse_id(id: &str) -> Option<String> {
+    if !crate::font::valid_id(id) {
+        return None;
+    }
     let (ns, path) = split_id(id);
     Some(format!("{}:{path}", if ns.is_empty() { "minecraft" } else { ns }))
 }
 
-/// Integer read like the game: truncated number, never a boolean.
+/// Integer read like the game: truncated number, never a boolean. Too large, only its 32 low bits stay:
+/// the colour `4294967295` is -1.
 pub fn read_int(v: &serde_json::Value) -> Option<i32> {
-    v.as_f64().map(|x| x as i32)
+    let n = v.as_number()?;
+    n.as_i128().or_else(|| n.as_f64().map(|x| x as i128)).map(|n| n as i32)
 }
 
 /// Test packs written in the temporary folder (the worktree's under the build queue).
