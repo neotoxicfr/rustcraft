@@ -1414,6 +1414,19 @@ impl Column {
         }
     }
 
+    /// The game's question screen: 8 between title, message and buttons, these 16 lower still.
+    pub fn question(title: Component, message: Component, buttons: Vec<(u32, String, i32)>) -> Column {
+        Column::new(title, message, buttons, 8, 16)
+    }
+
+    /// Y of the title and of the buttons on a screen of height `h`, for `text_lines` lines of message.
+    #[cfg(test)]
+    pub fn question_rows(&self, h: i32, text_lines: i32) -> (i32, i32) {
+        let above = 9 + self.gap + 9 * text_lines + self.gap + self.pad;
+        let top = (h - above - 20) / 2;
+        (top, top + above)
+    }
+
     /// Layout of the game's alert screen (one button).
     pub fn alert(mut self) -> Column {
         self.alert = true;

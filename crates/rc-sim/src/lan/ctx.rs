@@ -325,7 +325,7 @@ impl Server {
             dims_read: false,
             op,
             pending_suggest: None,
-            prog: Box::new(crate::progress::Progress::new(tree, &self.world, uuid)),
+            prog: Box::new(crate::progress::Progress::new(tree, &self.world, uuid)?),
             proj_player: Box::default(), // S8
             walk_rank: crate::walk::next_rank(),
             client_world, // the world its `login` announces

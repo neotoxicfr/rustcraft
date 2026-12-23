@@ -638,6 +638,8 @@ mod tests {
                 sky: vec![if i % 3 == 0 { Some(shared.clone()) } else { own_layer() }, None, Some(rc_world::zero_layer())],
                 block: vec![own_layer()],
                 light_on: true,
+                light_read: false,
+                light_before: None,
                 heightmaps: vec![(1, vec![0; 37].into())],
                 block_entities: (0..i % 4).map(|_| Nbt::Compound(vec![("id".into(), Nbt::String("minecraft:chest".into()))])).collect(),
                 inhabited_time: 0,

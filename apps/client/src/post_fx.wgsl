@@ -1,5 +1,9 @@
 // Full-screen image effects (docs/specs/miscellaneous.md § 6.3): passes with one triangle
-// covering the screen. Coordinates `t` in the game's convention (v = 0 at the bottom), flipped when read.
+// covering the screen. Coordinates `t` in the game's convention (v = 0 at the bottom).
+//
+// The work images are laid out like the game's, first row at the bottom, and drawn that way: some passes read right
+// between two rows, and the one the card then takes depends on how `t` was rounded, thus on the direction of the
+// drawing. Only the frame starts from its top: `flip` to read its copy, `vs` to draw into it.
 
 struct Cfg {
     size: vec2<f32>,
@@ -25,17 +29,34 @@ struct Out {
     @location(0) t: vec2<f32>,
 };
 
-@vertex
-fn vs(@builtin(vertex_index) vi: u32) -> Out {
+fn corner(vi: u32, up: f32) -> Out {
     let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
     var o: Out;
-    o.pos = vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+    o.pos = vec4<f32>(uv.x * 2.0 - 1.0, (uv.y * 2.0 - 1.0) * up, 0.0, 1.0);
     o.t = uv;
     return o;
 }
 
+// Into the frame.
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> Out {
+    return corner(vi, 1.0);
+}
+
+// Into a work image.
+@vertex
+fn vs_work(@builtin(vertex_index) vi: u32) -> Out {
+    return corner(vi, -1.0);
+}
+
 fn flip(t: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(t.x, 1.0 - t.y);
+}
+
+// The frame, laid out like a work image.
+@fragment
+fn fs_turn(i: Out) -> @location(0) vec4<f32> {
+    return textureSampleLevel(in_tex, nearest_s, flip(i.t), 0.0);
 }
 
 fn sat(c: vec3<f32>, s: f32) -> vec3<f32> {
@@ -52,10 +73,10 @@ fn fs_blur(i: Out) -> @location(0) vec4<f32> {
     var a = -r + 0.5;
     loop {
         if a > r { break; }
-        acc += textureSampleLevel(in_tex, linear_s, flip(i.t + step * a), 0.0);
+        acc += textureSampleLevel(in_tex, linear_s, i.t + step * a, 0.0);
         a += 2.0;
     }
-    acc += textureSampleLevel(in_tex, linear_s, flip(i.t + step * r), 0.0) / 2.0;
+    acc += textureSampleLevel(in_tex, linear_s, i.t + step * r, 0.0) / 2.0;
     return acc / (r + 0.5);
 }
 
@@ -76,7 +97,7 @@ fn green_vision(c: vec3<f32>) -> vec3<f32> {
 fn mosaic_corner(t: vec2<f32>) -> vec2<f32> {
     let mosaic = cfg.size / 4.0;
     let fract_pix = fract(t * mosaic) / mosaic;
-    return flip(t - fract_pix);
+    return t - fract_pix;
 }
 
 // 16 levels per channel, saturation 1.5.
@@ -107,22 +128,37 @@ fn fs_bits(i: Out) -> @location(0) vec4<f32> {
 
 // Creeper in one pass: the green vision of the block's corner pixel, rounded as an 8-bit target
 // between the two passes should store it, then the 16 levels. A GPU's own write may round a value
-// near a half the other way: then the colour comes out one level away from the two passes.
+// near a half the other way: then the colour comes out one level away from the two passes. Always the corner pixel,
+// where the game may take the one below.
 @fragment
 fn fs_creeper(i: Out) -> @location(0) vec4<f32> {
-    let c = textureSampleLevel(in_tex, nearest_s, mosaic_corner(i.t), 0.0).rgb;
+    let c = textureSampleLevel(in_tex, nearest_s, flip(mosaic_corner(i.t) + 0.5 / cfg.size), 0.0).rgb;
     return vec4<f32>(sixteen_levels(as_stored_in_8_bits(green_vision(c))), 1.0);
+}
+
+struct Eye {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) t: vec2<f32>,
+    // Rotated and scaled, once per vertex like the game: per pixel, it would not be rounded the same.
+    @location(1) s: vec2<f32>,
+};
+
+@vertex
+fn vs_spider(@builtin(vertex_index) vi: u32) -> Eye {
+    let o = corner(vi, -1.0);
+    let a = radians(cfg.rotation);
+    let ca = cos(a);
+    let sa = sin(a);
+    let s = vec2<f32>(o.t.x * ca - o.t.y * sa, o.t.y * ca + o.t.x * sa) * cfg.scale + cfg.offset;
+    return Eye(o.pos, o.t, s);
 }
 
 // Spider: vignette rotated and scaled over a background.
 @fragment
-fn fs_spider(i: Out) -> @location(0) vec4<f32> {
-    let a = radians(cfg.rotation);
-    let ca = cos(a);
-    let sa = sin(a);
-    let s = vec2<f32>(i.t.x * ca - i.t.y * sa, i.t.y * ca + i.t.x * sa) * cfg.scale + cfg.offset;
-    let scaled = textureSampleLevel(in_tex, nearest_s, flip(s), 0.0);
-    let back = textureSampleLevel(blur_tex, nearest_s, flip(i.t), 0.0);
+fn fs_spider(i: Eye) -> @location(0) vec4<f32> {
+    let s = i.s;
+    let scaled = textureSampleLevel(in_tex, nearest_s, s, 0.0);
+    let back = textureSampleLevel(blur_tex, nearest_s, i.t, 0.0);
     var o = scaled;
     let sc = cfg.scissor;
     let vg = cfg.vignette;
@@ -139,6 +175,6 @@ fn fs_spider(i: Out) -> @location(0) vec4<f32> {
 // Modulated copy.
 @fragment
 fn fs_blit(i: Out) -> @location(0) vec4<f32> {
-    let c = textureSampleLevel(in_tex, nearest_s, flip(i.t), 0.0);
+    let c = textureSampleLevel(in_tex, nearest_s, i.t, 0.0);
     return vec4<f32>(c.rgb * cfg.modulate.rgb, 1.0);
 }

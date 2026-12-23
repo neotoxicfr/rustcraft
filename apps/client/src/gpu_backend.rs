@@ -227,6 +227,8 @@ fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), S
     }
     // MAX blend of RGBA32F depth bounds (improved transparency, `oit.rs`).
     features |= available & wgpu::Features::FLOAT32_BLENDABLE;
+    // Screen effects of packs that read the depth of the frame between its texels (`pack_shaders`).
+    features |= available & wgpu::Features::FLOAT32_FILTERABLE;
     // Grouped indirect draws: instances that do not start at 0 and indirect execution;
     // RUSTCRAFT_INDIRECT=0 goes back to one draw per series (comparison, future video setting).
     let indirect_ok = available.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE)

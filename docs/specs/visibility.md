@@ -93,14 +93,18 @@ the order down, up, north, south, west, east.
     end of the two fogs, rounded up like the reach), every section is drawn, under every switch.
     Measured from the eye: the energy swirl (twice the entity's box around its feet) and the
     cracks (their vertices, at most 32 blocks away); taken as infinitely far: the wall, the debug
-    faces, lightning and the dragon's rays. A crack under the crosshair or a wither fought at
-    close range in the Nether does not stop the cull.
+    faces, lightning, the dragon's rays and whatever the shaders of a pack draw in the world
+    (`resource-packs.md` § 6.3). A crack under the crosshair or a wither fought at close range in
+    the Nether does not stop the cull.
 - Improved transparency: a fog-coloured translucent fragment that a hidden section used to cover
   (it belongs to a farther section that is not hidden whole) enters the depth bounds and the
   wavelet transmittance of its pixel, which then weighs the nearer translucent fragments by a
   slightly different approximation. Every section is drawn under that option;
   `RUSTCRAFT_OPT_FOG_CULL_UNDER_IMPROVED_TRANSPARENCY=1` (off) lets the paths that are on cull
   there too, to be settled by screenshots.
+- Depth: the game writes that of the sections its fog hides, a section left out writes none. While
+  an effect of a resource pack reads the depth of the world (`resource-packs.md` § 6.1), every
+  section is drawn and the walk is not cut, under every switch.
 - Under a drawn sky the section stands as a fog-coloured patch in front of sky that is not
   fog-coloured, so two more paths stay off until a screenshot comparison settles them:
   `RUSTCRAFT_OPT_FOG_CULL_BELOW_SKY_RIM=1` leaves out the sections that stay under the slope where

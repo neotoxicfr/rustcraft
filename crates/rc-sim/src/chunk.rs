@@ -101,6 +101,12 @@ pub struct Chunk {
     pub sky: Vec<LightLayer>,
     pub block: Vec<LightLayer>,
     pub light_on: bool,
+    /// Its light is the one it was saved with: it does not enter a neighbour saved without light
+    /// (`relight_on_load.rs`).
+    pub light_read: bool,
+    /// With `light_read`: what is left of the light as read, once a neighbour has brightened it or a
+    /// block changed next to a chunk still to be lit.
+    pub light_before: Option<Box<rc_light::LightSheets>>,
     /// Network identifier and longs (disk format = network format).
     pub heightmaps: Vec<(i32, Box<[i64]>)>,
     pub block_entities: Vec<Nbt>,
@@ -723,10 +729,15 @@ impl Chunk {
         } else {
             (self.root.clone(), self.block_entities.clone())
         };
+        // Written in the game's form, which may leave some out; those in memory still wait.
+        let marks = root.get(crate::upgrade_data::FIELD).cloned();
         let (mut written, writes) = self.assemble(root, block_entities, without_copies, data, states, h, time);
         let out = write(&written);
         self.keep_after_save(&mut written, &writes, without_copies, keeping, h);
         self.root = written;
+        if let Some(marks) = marks {
+            crate::nbtio::set(&mut self.root, crate::upgrade_data::FIELD, marks);
+        }
         Some(out)
     }
 
@@ -807,6 +818,7 @@ impl Chunk {
         crate::nbtio::set(&mut root, "DataVersion", Nbt::Int(DATA_VERSION));
         self.write_heightmaps(&mut root, h);
         crate::nbtio::set(&mut root, "InhabitedTime", Nbt::Long(self.inhabited_time));
+        crate::upgrade_data::to_disk(&mut root, h.sections);
         (root, writes)
     }
 
@@ -934,6 +946,76 @@ pub fn upgrade(root: &mut Nbt, dimension: &str, generator: Option<&str>) -> Resu
     Ok(converted)
 }
 
+/// First version whose chunks say themselves that their terrain is an older one (`blending_data`):
+/// the conversion marks every chunk made before.
+const OLD_TERRAIN_MARKED: i32 = 4997;
+
+/// Can the chunk with these bytes (NBT) hold the terrain of an older version, or a part still to be
+/// made under it? Decided without parsing it.
+pub(crate) fn may_be_old(bytes: &[u8]) -> bool {
+    let version = find(bytes, b"\x03\x00\x0bDataVersion").and_then(|at| bytes.get(at + 14..at + 18)?.try_into().ok());
+    version.is_none_or(|v| i32::from_be_bytes(v) < OLD_TERRAIN_MARKED)
+        || find(bytes, b"blending_data").is_some()
+        || find(bytes, b"below_zero_retrogen").is_some()
+}
+
+/// Do these bytes (NBT) of a chunk hold a structure start? Decided without parsing them.
+pub(crate) fn holds_starts(bytes: &[u8]) -> bool {
+    find(bytes, b"\x09\x00\x08Children").is_some()
+}
+
+/// Position of `word` in `bytes`, reading about one byte in `word.len()`.
+fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {
+    let last = word.len() - 1;
+    let mut skip = [word.len(); 256];
+    for (i, &b) in word[..last].iter().enumerate() {
+        skip[usize::from(b)] = last - i;
+    }
+    let mut at = 0;
+    while let Some(&end) = bytes.get(at + last) {
+        if bytes[at..=at + last] == *word {
+            return Some(at);
+        }
+        at += skip[usize::from(end)];
+    }
+    None
+}
+
+/// What a chunk read from disk records of its structure starts (`structures.starts`), at the current
+/// data version. Like the game, a chunk of an older version has that part alone converted. `None`:
+/// the conversion fails, and the chunk is as good as absent. One older than the conversion covers
+/// records nothing we can read.
+pub(crate) fn stored_starts(root: Nbt, dimension: &str, generator: Option<&str>) -> Option<Nbt> {
+    let kind = rc_datafix::FileKind::Chunk;
+    let from = rc_datafix::data_version(&root, kind);
+    if from >= rc_datafix::CURRENT_VERSION {
+        return Some(root);
+    }
+    let holding = |path: &[&str], inner: &Nbt| {
+        path.iter().rev().fold(inner.clone(), |inner, name| Nbt::Compound(vec![((*name).to_owned(), inner)]))
+    };
+    let mut part = Nbt::Compound(vec![("DataVersion".into(), Nbt::Int(from))]);
+    if let Some(starts) = root.get("Level").and_then(|l| l.get("Structures")?.get("Starts")) {
+        crate::nbtio::set(&mut part, "Level", holding(&["Structures", "Starts"], starts));
+    }
+    if let Some(starts) = root.get("structures").and_then(|s| s.get("starts")) {
+        crate::nbtio::set(&mut part, "structures", holding(&["starts"], starts));
+    }
+    #[cfg(test)]
+    if let Some(wanted) = root.get(crate::nbtio::CONVERTS_FOR) {
+        crate::nbtio::set(&mut part, crate::nbtio::CONVERTS_FOR, wanted.clone());
+    }
+    let context = rc_datafix::Context { dimension: Some(dimension), generator };
+    match crate::nbtio::upgrade_or_unchanged(kind, &mut part, from, &context) {
+        rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) | rc_datafix::Outcome::Upgraded(_) => Some(part),
+        rc_datafix::Outcome::TooOld(_) => Some(Nbt::Compound(Vec::new())),
+        rc_datafix::Outcome::Failed(failure) => {
+            eprintln!("singleplayer: structure starts of a chunk not read: {failure}");
+            None
+        }
+    }
+}
+
 /// The sections of a chunk as the game takes them before it looks at their blocks: what is not a
 /// compound is skipped, a missing height is 0, a field of another type is a field left out. A light
 /// layer of another size is damage, in any section.
@@ -1035,6 +1117,16 @@ pub(crate) fn saved_biome_cell(
     )
     .ok()?;
     Some(biomes.get(cell))
+}
+
+/// Whether the sections of the chunk `root`, at the current data version, can all be read. One that
+/// cannot costs the whole chunk, what it recorded of its structures included: the game goes on as if
+/// it had never been saved.
+pub(crate) fn sections_are_readable(root: &mut Nbt, h: Height) -> bool {
+    match crate::nbtio::get_mut(root, "sections") {
+        Some(Nbt::List(sections)) => sections.iter_mut().all(|s| section_read_would_succeed(s, h)),
+        _ => true,
+    }
 }
 
 /// Whether the full read accepts this section compound (the checks of `read_section`, in the
@@ -1249,7 +1341,7 @@ pub(crate) fn parse_with(
     } else {
         list(root.get("block_entities")).to_vec()
     };
-    block_entities.iter_mut().for_each(crate::loot::be::settle_stacks);
+    block_entities.iter_mut().for_each(crate::loot::be::settle_read);
     let light_on = int(&root, "isLightOn") == Some(1);
     let inhabited_time = int(&root, "InhabitedTime").unwrap_or(0);
     let mut c = Chunk {
@@ -1259,6 +1351,8 @@ pub(crate) fn parse_with(
         sky: read.sky,
         block: read.block,
         light_on,
+        light_read: light_on,
+        light_before: None,
         heightmaps,
         block_entities,
         inhabited_time,
@@ -1463,6 +1557,8 @@ mod heightmap_tests {
             sky: vec![None; H.sections + 2],
             block: vec![None; H.sections + 2],
             light_on: true,
+            light_read: false,
+            light_before: None,
             heightmaps: Vec::new(),
             block_entities: Vec::new(),
             inhabited_time: 0,

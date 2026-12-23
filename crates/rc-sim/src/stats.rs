@@ -128,11 +128,12 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn read(world: &Path, uuid: u128) -> Stats {
+    pub(crate) fn read(world: &Path, uuid: u128) -> Result<Stats, crate::Error> {
         // 26.3: `players/stats/`.
         let path = world.join("players").join("stats").join(format!("{}.json", crate::nbtio::uuid_text(uuid)));
         let mut s = Stats { path, ..Stats::default() };
         if let Ok(bytes) = std::fs::read(&s.path) {
+            let bytes = crate::saved_data::current_json(rc_datafix::FileKind::Stats, &s.path, bytes)?;
             match serde_json::from_slice::<Value>(&bytes) {
                 Ok(v) => {
                     if let Some(Value::Object(types)) = v.get("stats") {
@@ -149,7 +150,7 @@ impl Stats {
                 Err(e) => eprintln!("singleplayer: statistics unreadable ({}): {e}", s.path.display()),
             }
         }
-        s
+        Ok(s)
     }
 
     pub fn get(&self, ty: &str, key: &str) -> i32 {

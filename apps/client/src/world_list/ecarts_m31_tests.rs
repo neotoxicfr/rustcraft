@@ -1,7 +1,7 @@
 //! Opening of a world whose data packs do not load, or whose folder cannot be taken; creation whose
 //! folder cannot be written.
 
-use super::tests::{is_toast, list, settle, solo, summary, tmp};
+use super::tests::{is_toast, list, settle, solo, summary, tmp, write_settings};
 use super::*;
 
 fn lang() -> rc_text::Lang {
@@ -15,6 +15,7 @@ fn world_with_a_pack(name: &str) -> PathBuf {
     std::fs::create_dir_all(&pack).expect("folder");
     let meta = br#"{"pack":{"description":"Mine","min_format":121,"max_format":121}}"#;
     std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack");
+    write_settings(&dir, &[]);
     dir
 }
 
@@ -56,6 +57,7 @@ fn failure_screen_buttons() {
 #[test]
 fn a_world_open_elsewhere_gives_the_access_failure() {
     let dir = tmp("m31-taken");
+    super::ecarts_am4_tests::write_level(&dir, rc_sim::chunk::DATA_VERSION);
     let mut w = summary(&dir);
     w.data_version = rc_sim::chunk::DATA_VERSION;
     assert!(matches!(SelectWorld::join(&lang(), &w).as_slice(), [Msg::Open(..)]));

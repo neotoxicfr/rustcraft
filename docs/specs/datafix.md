@@ -13,8 +13,9 @@ first brings it to its own version, then reads it as current data. Rustcraft doe
   advancements and the world's saved data; 500 for a structure template; 0 for the options; 4649
   for the debug screen profile. Any integer width is read, cut to 32 bits.
 - Data of a newer version is read as it is (the world list offers a backup first).
-- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 4899 for now)
-  is left untouched (`Outcome::TooOld`); see "Too old" below.
+- Data older than the oldest version the conversion covers (`OLDEST_CONVERTIBLE`, 2852 for now:
+  1.18) is left untouched (`Outcome::TooOld`); see "Too old" below. One exception, read and never written:
+  what the world list says of a `level.dat`, converted from any version.
 
 ## World list and file moves
 
@@ -22,9 +23,17 @@ The game moved world files around in its versions 4772, 4773 and 4899. A world w
 older than the last move (`requires_file_fixing`: data version below 4899, every version before the
 first move counting as 0) shows "Upgrade and Play", offers a backup and shows its version in
 italics; any newer world shows "Play" and has its data converted as it opens, with editing and
-re-creation available. The upgrade itself is written (`crates/rc-sim/src/world_upgrade`: the eight
-file rules, the new world prepared apart then swapped in) but nothing calls it yet: such a world
-keeps its play, edit and re-create buttons off, with one extra tooltip line.
+re-creation available. The upgrade (`crates/rc-sim/src/world_upgrade`: the eight file rules, the new
+world prepared apart then swapped in) runs behind the screens of `world-screens.md` § 1. A world
+opened without them is upgraded by the server before anything else of it is read, without a question,
+its progress in the log (at the first operation, then at most once a second). Worlds older than
+`OLDEST_CONVERTIBLE` keep their play button off, with one extra tooltip line. So far a newer world is
+refused too, and left as it was, when its `data` folder still holds one of the structure lists of
+before 1.13 (`Monument.dat`, `Temple.dat`...), which the first file rule reads.
+
+An upgrade cut in the middle of the swap can leave the world's folder without `level.dat` and the
+upgraded world beside it, in `<world> upgraded`. Then nothing is created or opened in the first one
+(our rule: the game would make an empty world there): the player is told of the second.
 
 ## The chain
 
@@ -46,12 +55,14 @@ it was (`Outcome::Failed`).
 The registry has 416 rules up to 4899 and 16 above. Of the first, 335 change data in a world and are
 all written, in one file per range of versions and subject (`src/ranges`); 63 only add identifiers,
 which is the map's business; 18 concern the client's options and are not written, since nothing
-imports the official client's options file. They are not in use: `OLDEST_CONVERTIBLE` goes down one
-range at a time, once its rules give the game's results on the reference conversions.
+imports the official client's options file. Those from `OLDEST_CONVERTIBLE` on are in use: it goes down
+one range at a time, once its rules give the game's results on the reference conversions and a whole
+world of that range becomes what the game makes of it (`crates/rc-sim/tests/oracle`).
 
 The rules from before 1.13 need three tables taken out of the player's installed game (old block
 states, old items by damage value, item numbers: `src/tables.rs`,
-`tools/extractor/datafix_tables`). Without them, data of version 1451 or older is reported too old.
+`tools/extractor/datafix_tables`), the first time a file needs them: about 3 s, once per version of the
+game (`rc_data::datafix_tables`). Without them, data of version 1451 or older is reported too old.
 
 Rules above 4899, all written: 4996 pot decorations (list of four item ids to four sides, missing
 or non-text entry a brick, an empty id keeps the list), 4996.1 decorated pot sherds (same; a pot
@@ -109,17 +120,43 @@ harm and is written like the game writes it.
 
 ## Where it is applied
 
-- `level.dat` (`Data` compound) when the world opens; the server refuses only a world needing
-  file moves (or older than the chain).
+- `level.dat` (`Data` compound) when the world opens, once the files of a world that needs it are
+  moved ("World list and file moves"); the server refuses a world older than the chain.
 - Players (`players/data`), at their first read.
 - Chunks, at every read, before anything else (the status is never looked at before the version):
   a converted chunk is marked to be written back at the next save. The generation thread converts
   the chunks it rereads the same way; a converted proto-chunk is written back converted. The
   conversion is told the dimension and the type of its chunk generator (2832 asks for it).
 - Entity chunks and points of interest, as they are read.
+- Saved data (`data/minecraft/*.dat` of the world and of each dimension, command storage, maps):
+  one reader for all, `saved_data::read` in `rc-sim`.
+- A player's statistics and advancements, when the player enters. JSON: the fields keep their order,
+  and the version is taken out of the advancements first (every other field is one).
+- Structure templates, from the world's `generated` folder or from a data pack, generated ones
+  included.
+- Structure starts read without their chunk (`/locate`, exploration maps, mobs of a structure): the
+  two places they have had, alone. A reference `/locate` adds converts the whole chunk first, since
+  it writes it back.
 - "Optimize World": `level.dat` first (`anvil-world.md` § 8.5), then every chunk, entity chunk and
   points of interest chunk of an older version is converted and rewritten ("converted"); one too
   old is "skipped".
+
+World generation settings are **not** converted when a world opens: the game reads them as they are,
+only the file moves of an old world bring them to this version. One reader too
+(`saved_data::world_gen_settings`), which reads them whole or not at all: the seed, and for each
+dimension its type, its generator and its biome source. A file that does not say whether structures
+generate lets them. When they cannot be read (missing or damaged file, a name no pack holds), the
+world has a random seed and the dimensions of its data packs: it opens, and keeps those settings, if
+a pack gives it an overworld; otherwise it is refused, by the check before the opening, by the
+opening and by the optimisation, and nothing is written. It is refused even with such a pack when the
+settings list dimensions without an overworld that can be read (absent, damaged, or naming what no
+pack holds), whatever else is wrong with them. A flat overworld that lost some of its layers, or a
+checkerboard one some of its biomes, counts as read there, so the pack's takes its place; a
+`multi_noise` one whose list of biomes lost any does not.
+
+The files other than chunks and players keep the version their content was last changed in, so an
+up-to-date world holds older ones. One older than the chain covers that no rule changes up to there
+is converted from there (`upgrade_from_or_unchanged`).
 
 ## Too old
 
@@ -134,7 +171,10 @@ Data older than the chain covers is never misread:
 - a points of interest chunk is read as absent (the loaded chunk's blocks give the points again,
   without their claims), and its file is never written over;
 - a player does not enter the world, host or guest, and is told the version of their file, which
-  is never written over.
+  is never written over; the same for their statistics and advancements;
+- saved data are read as absent, and no save writes over their file;
+- a structure template is read as it is (nothing is ever written over it);
+- structure starts are none.
 
 Each older version the chain gains lowers `OLDEST_CONVERTIBLE`, with its rules and map changes.
 
@@ -151,6 +191,11 @@ interest and a player waiting for entities (see "Known differences"). Where the 
 - A chunk is damaged: the host is told, a new one is generated in its place.
 - An entity chunk is not read, and its file is never written over.
 - A points of interest chunk is read as absent, as a too old one is, and never written over.
+- Saved data are as good as absent, and the next save takes their place.
+- Statistics or advancements turn the player away (`multiplayer.disconnect.invalid_player_data`),
+  and their files stay as they were.
+- A structure template gives nothing: the next source that holds it is asked (world, then packs).
+- Structure starts read alone: the chunk is as good as absent, `/locate` asks the generation.
 - "Optimize World" stops there: what was rewritten before that chunk stays so. A chunk whose data are
   damaged past their first bytes does the same (`anvil-world.md` § 8.5).
 

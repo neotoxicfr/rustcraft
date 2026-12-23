@@ -294,8 +294,9 @@ fn border_file(dim_dir: &std::path::Path) -> std::path::PathBuf {
 
 impl Border {
     pub(crate) fn read(dim_dir: &std::path::Path) -> Border {
-        let b = crate::nbtio::read_dat(&border_file(dim_dir)).ok().and_then(|v| v.get("data").cloned());
-        let f = |k: &str, d: f64| b.as_ref().and_then(|b| b.get(k)).and_then(crate::mobs::mob::f64_of).unwrap_or(d);
+        let root = crate::saved_data::read(&border_file(dim_dir), rc_datafix::SavedData::WorldBorder);
+        let b = root.as_ref().and_then(|r| r.get("data"));
+        let f = |k: &str, d: f64| b.and_then(|b| b.get(k)).and_then(crate::mobs::mob::f64_of).unwrap_or(d);
         let size = f("size", 59_999_968.0);
         let lerp_time = f("lerp_time", 0.0) as i64;
         Border {

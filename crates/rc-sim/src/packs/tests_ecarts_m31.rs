@@ -316,7 +316,7 @@ fn files_of_other_editors_are_read() {
         add(&file.replacen("data/x/", "data/z/", 1), bytes);
     }
     z.finish().expect("archive");
-    assert_eq!(check_world(&data, &dir, OpenRules::default()), Ok(()));
+    assert_eq!(check_world(&data, &dir, OpenRules::default()).map(|_| ()), Ok(()));
     let p = crate::blocks::probe::Probe::open(&dir, data.clone());
     let mut recipes: Vec<&str> =
         p.s.life.recipes.list.iter().map(|r| r.id.as_str()).filter(|id| id.starts_with("x:") || id.starts_with("z:")).collect();

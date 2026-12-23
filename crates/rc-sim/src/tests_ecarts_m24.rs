@@ -209,6 +209,18 @@ fn data_of(world: &Path) -> Nbt {
     root.get("Data").expect("Data").clone()
 }
 
+/// The generation settings of `world`: its overworld, and `others`.
+fn write_settings(world: &Path, others: &str) {
+    let flat = r#"{type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {}}}"#;
+    let settings = crate::old_world_tests::snbt(&format!(
+        r#"{{data: {{seed: 1L, dimensions: {{"minecraft:overworld": {flat}{}}}}}}}"#,
+        others.replace("FLAT", flat)
+    ));
+    let file = world.join("data").join("minecraft").join("world_gen_settings.dat");
+    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
+    std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&settings))).expect("settings");
+}
+
 /// An optimised world has its `level.dat` brought to this version first: without it, the world
 /// list went on asking to optimise it (and to back it up before playing) forever.
 #[test]
@@ -225,6 +237,7 @@ fn an_optimisation_brings_level_dat_up_to_date() {
         ("CustomThing", Nbt::Int(3)),
     ]);
     std::fs::write(world.join("level.dat"), &old).expect("level.dat");
+    write_settings(&world, "");
     let (name, p) = storage::refresh_level(&world, None, Default::default()).expect("brought up to date");
     assert_eq!(name, "Mine");
     assert_eq!(p.dims, ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]);
@@ -240,16 +253,19 @@ fn an_optimisation_brings_level_dat_up_to_date() {
     assert_eq!(std::fs::read(world.join("level.dat_old")).expect("kept"), old);
 }
 
-/// What cannot be brought up to date is refused and left as it was: a world the conversion does not
-/// cover, a damaged `level.dat` (its older copy is the recovery screen's business).
+/// What cannot be brought up to date is refused and left as it was: a world whose files are to be
+/// moved first, one the conversion does not cover, a damaged `level.dat` (its older copy is the
+/// recovery screen's business).
 #[test]
 fn a_world_that_cannot_be_optimised_is_left_alone() {
     let world = scratch("refresh-refused");
-    let too_old = level(&[("DataVersion", Nbt::Int(4000)), ("LevelName", text("Old"))]);
-    std::fs::write(world.join("level.dat"), &too_old).expect("level.dat");
-    assert!(storage::refresh_level(&world, None, Default::default()).is_err());
-    assert_eq!(std::fs::read(world.join("level.dat")).expect("level.dat"), too_old);
-    assert!(!world.join("level.dat_old").exists());
+    for version in [rc_datafix::LATEST_FILE_FIX - 1, rc_datafix::OLDEST_CONVERTIBLE - 1] {
+        let old = level(&[("DataVersion", Nbt::Int(version)), ("LevelName", text("Old"))]);
+        std::fs::write(world.join("level.dat"), &old).expect("level.dat");
+        assert!(storage::refresh_level(&world, None, Default::default()).is_err(), "{version}");
+        assert_eq!(std::fs::read(world.join("level.dat")).expect("level.dat"), old, "{version}");
+        assert!(!world.join("level.dat_old").exists(), "{version}");
+    }
     let good = level(&[("DataVersion", Nbt::Int(DATA_VERSION)), ("LevelName", text("Good"))]);
     std::fs::write(world.join("level.dat"), b"damaged").expect("level.dat");
     std::fs::write(world.join("level.dat_old"), &good).expect("level.dat_old");
@@ -263,10 +279,7 @@ fn a_world_that_cannot_be_optimised_is_left_alone() {
 fn every_dimension_of_the_world_is_optimised() {
     let world = scratch("optimize-dimensions");
     std::fs::write(world.join("level.dat"), level(&[("DataVersion", Nbt::Int(DATA_VERSION))])).expect("level.dat");
-    let settings = compound(&[("data", compound(&[("dimensions", compound(&[("t:void", compound(&[]))]))]))]);
-    let file = world.join("data").join("minecraft").join("world_gen_settings.dat");
-    std::fs::create_dir_all(file.parent().expect("folder")).expect("folder");
-    std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&settings))).expect("settings");
+    write_settings(&world, r#", "t:void": FLAT"#);
     let good = chunk_with_heights();
     for dimension in ["minecraft:the_nether", "t:void"] {
         raw_region(&dimension_folder(&world, dimension, "region").join("r.0.0.mca"), &[(0, 2, &good, None)]);
@@ -500,7 +513,7 @@ fn a_damaged_chunk_is_generated_again() {
         ];
         nbtio::zlib(&nbtio::encode_root(&compound(&fields)))
     };
-    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, 3700));
+    let (newer_stream, old_stream) = (version(newer, DATA_VERSION + 1), version(old, 2586));
     let chunks = [
         (slot(FAR), 2, &b"not a stream"[..], None),
         (slot(cut), 2, b"cut", Some(9000)),

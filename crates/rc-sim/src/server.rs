@@ -23,6 +23,7 @@ use rc_world::LightLayer;
 
 use crate::Error;
 use crate::chunk::Chunk;
+use crate::chunk_entities::not_among;
 use crate::input::Input;
 use crate::lan::Audience;
 use crate::level::Level;
@@ -172,6 +173,20 @@ impl Handle {
     }
 }
 
+/// The player `level.dat` names as the owner of the world, once the files of an old world are where
+/// they are now looked for: the player's file moves too. The screens have already seen to that, asking
+/// first; whoever opens a world without them (a dedicated server) has it done without a question.
+pub(crate) fn ready_to_open(world: &std::path::Path) -> (Option<u128>, Result<(), Error>) {
+    let owner = |level: Result<Level, Error>| level.ok().and_then(|l| l.singleplayer_uuid);
+    match Level::read(world) {
+        Ok(old) if rc_datafix::requires_file_fixing(old.data_version) => {
+            let upgraded = crate::world_upgrade::unattended(world);
+            (owner(if upgraded.is_ok() { Level::read(world) } else { Ok(old) }), upgraded)
+        }
+        level => (owner(level), Ok(())),
+    }
+}
+
 /// Opens the world on a dedicated thread and returns the client's session.
 pub fn start(opts: Options, data: Arc<VersionData>) -> Result<(rc_client::Session, Handle), rc_client::Error> {
     start_in_language(opts, data, None)
@@ -186,7 +201,7 @@ pub fn start_in_language(
 ) -> Result<(rc_client::Session, Handle), rc_client::Error> {
     let language_request: LanguageRequest = Arc::default();
     let lr = language_request.clone();
-    let level_uuid = Level::read(&opts.world).ok().and_then(|l| l.singleplayer_uuid);
+    let (level_uuid, upgraded) = ready_to_open(&opts.world);
     let uuid = level_uuid.unwrap_or(opts.uuid);
     let (session, peer) = rc_client::memory::session(data.clone(), uuid)?;
     let paused = Arc::new(AtomicBool::new(false));
@@ -217,7 +232,11 @@ pub fn start_in_language(
         // Before the world opens: its load functions already speak the client's language.
         crate::commands::cmds_ents::set_client_language(language);
         let _ = peer.send(Event::LoginFinished);
-        match Server::open(opts, uuid, data, peer, p) {
+        let opened = match upgraded {
+            Ok(()) => Server::open(opts, uuid, data, peer, p),
+            Err(e) => Err((peer, e)),
+        };
+        match opened {
             Ok(mut s) => {
                 s.saving = sv;
                 s.language_req = lr;
@@ -556,13 +575,15 @@ impl Server {
             Ok(l) => l,
             Err(e) => return fail(peer, e),
         };
+        crate::saved_data::forget_kept(&world);
         let mut level = match Level::read(&world) {
             Ok(l) => l,
             Err(e) => return fail(peer, e),
         };
         // A world of an older version opens converted (`Level::read`), one of a newer version
-        // as it is (after the backup offered by the world list), like the game. Only a world
-        // whose files must be moved first, or older than the conversion covers, is refused.
+        // as it is (after the backup offered by the world list), like the game. A world whose
+        // files are still to be moved (`ready_to_open`), or older than the conversion covers, is
+        // refused.
         let version = level.data_version;
         if rc_datafix::requires_file_fixing(version) || version < rc_datafix::OLDEST_CONVERTIBLE {
             let e = Error::Refused(format!("world with data version {version}: open it first with the official game 26.3"));
@@ -592,7 +613,10 @@ impl Server {
             Err(e) => return fail(peer, e),
         };
         let dimension_pack = crate::datapack::DataPack::dimensions_from_jar(&jar);
-        let mut wgs = crate::dims::GenSettings::read(&world).with_pack_dimensions(&dimension_pack);
+        let mut wgs = crate::dims::GenSettings::read_under(&world, &jar, &data).with_pack_dimensions(&dimension_pack);
+        if let Err(e) = wgs.settle(&world) {
+            return fail(peer, e);
+        }
         wgs.packs = jar.generation.clone();
         let dim_name = pdata
             .dimension
@@ -635,8 +659,10 @@ impl Server {
             })
         });
         let dim = Dimension::new(&world, &dim_name, height).with_generator(wgs.generator_type(&dim_name));
-        let read = |f: &str| nbtio::read_dat(&world.join("data").join("minecraft").join(f)).ok();
-        let rules = read("game_rules.dat").and_then(|v| v.get("data").cloned()).unwrap_or(Nbt::Compound(Vec::new()));
+        let rules_path = world.join("data").join("minecraft").join("game_rules.dat");
+        let rules = crate::saved_data::read(&rules_path, rc_datafix::SavedData::GameRules)
+            .and_then(|v| v.get("data").cloned())
+            .unwrap_or(Nbt::Compound(Vec::new()));
         let clocks_loaded = crate::world_clocks::read(&world, regs.entries("minecraft:world_clock"));
         let spawn = level.spawn_pos;
         let pos =
@@ -674,7 +700,10 @@ impl Server {
         cmd.scheduled.read_saved(&world); // `/schedule` entries saved with the world
         cmd.read_other_borders(&world, &dim.dir, &wgs.dimension_names());
         let tree = crate::progress::Tree::shared(&jar, packs.vanilla_only()); // S9
-        let prog = Box::new(crate::progress::Progress::new(tree, &world, uuid)); // S9
+        let prog = match crate::progress::Progress::new(tree, &world, uuid) {
+            Ok(prog) => Box::new(prog), // S9
+            Err(e) => return fail(peer, e),
+        };
         step("commands and advancements");
         eprintln!("singleplayer: opened in {:.0} ms", opened.elapsed().as_secs_f64() * 1e3);
         // Before the literal: uses no random source (the order of test seeds does not move).
@@ -1251,6 +1280,7 @@ impl Server {
             self.chunks.insert(p, slot);
             self.import_chunk_ticks(p);
         }
+        self.light_unlit_chunks(missing);
         if !generate.is_empty() {
             // Before the request: the batch it starts lights its chunks with the current blocks.
             self.send_block_changes_to_generator();
@@ -1275,31 +1305,17 @@ impl Server {
                 self.adopt_entities_of(p);
                 continue;
             };
-            let mut had_bolt = false;
-            let mut list: Vec<(i32, Nbt)> = nbt
-                .iter()
-                .flat_map(|n| list(n.get("Entities")).iter())
-                .filter(|e| {
-                    let bolt = crate::mobs::mounts::trap::is_lightning_bolt(e);
-                    had_bolt |= bolt;
-                    !bolt
-                })
-                .map(|e| {
-                    self.next_entity += 1;
-                    (self.next_entity, e.clone())
-                })
-                .collect();
-            // Displays, interactions and markers as the game holds them once read.
-            for (_, e) in &mut list {
-                self.join_teams_of_compound(e);
-                if let Some(normal) = self.normalized_still_entity(e) {
-                    *e = normal;
-                }
-            }
+            let in_folder = list(nbt.as_ref().and_then(|n| n.get("Entities")));
+            // Their file cannot take those of the chunk: they stay in it.
+            let kept_on_disk = read.too_old_entities.contains(&p)
+                || read.unread.iter().any(|u| u.chunk == p && u.keeps_entities());
+            let in_chunk = if kept_on_disk { Vec::new() } else { self.take_entities_in_chunk(p, nbt.is_some()) };
+            let list = self.entities_read(in_chunk.iter().chain(not_among(&in_chunk, in_folder)));
+            let left_out = list.len() < in_chunk.len() + in_folder.len();
             let come_since = self.settle_unread_entities(p);
             self.entities.insert(p, list);
-            if had_bolt {
-                // Written by an older Rustcraft: the chunk is saved again without them.
+            if left_out {
+                // A lightning bolt, or an entity the chunk had too: saved again without them.
                 self.life.drop_chunks.insert(p);
             }
             self.adopt_entities_of(p);
@@ -1313,6 +1329,12 @@ impl Server {
         // After the entities: what an earlier read could not give is settled by then.
         self.too_old_entity_chunks.extend(&read.too_old_entities);
         self.note_unread(&read.unread);
+        for &p in &late {
+            if !self.too_old_entity_chunks.contains(&p) {
+                let in_chunk = self.take_entities_in_chunk(p, true);
+                self.adopt_entities_beside(p, in_chunk);
+            }
+        }
         self.send_again(&late);
     }
 

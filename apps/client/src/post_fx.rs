@@ -1,7 +1,8 @@
 //! Full-screen image effects (`docs/specs/miscellaneous.md` § 5.3 and § 6): effects imposed
 //! by the server (`post_effects`) and effect of the entity watched in spectator (creeper, spider,
 //! enderman). Applied after the world and the hand, before the interface. Hard-wired: `invert`,
-//! `creeper`, `spider` and `blur` (menu blur); any other id is ignored.
+//! `creeper`, `spider` and `blur` (menu blur); those a resource pack replaces or adds are drawn from
+//! their files (`pack_shaders/post_chain.rs`); any other id is ignored.
 //!
 //! Switches, read once when the effects are created (`=0`: the path before):
 //! - `RUSTCRAFT_OPT_POST_FX_SKIP_UNCHANGED_CONFIG` (on): the configurations of every pass cross
@@ -18,7 +19,8 @@
 //! - `RUSTCRAFT_OPT_CREEPER_PASS_FUSION` (off, `=1` turns it on): the two creeper passes in one,
 //!   which rounds the green image to 8 bits itself where the first pass stored it into an 8-bit
 //!   target. Off because a GPU does not have to round that write to the nearest: on the one
-//!   measured, 0.2 % of the colours come out one of the 16 levels away (`docs/perf.md`, C3-M14).
+//!   measured, 0.2 % of the colours come out one of the 16 levels away (`docs/perf.md`, C3-M14); and
+//!   because the game's mosaic often reads the row below the corner of a block.
 //!
 //! The block of configurations is written through [`FrameBuffer`]
 //! (`RUSTCRAFT_OPT_FRAME_WRITES_RING`).
@@ -26,6 +28,8 @@
 use std::time::Instant;
 
 use crate::blur::{idle_long_enough, work_texture};
+use crate::pack_shaders::post_chain::{GameImages, PackEffects};
+use crate::pack_shaders::uniforms::FrameValues;
 use crate::render::upload::Uploader;
 use crate::render::upload::per_frame::FrameBuffer;
 
@@ -36,9 +40,16 @@ pub enum Effect {
     Creeper,
     Spider,
     Blur,
+    /// Decided by a resource pack: its number in [`PackEffects`].
+    Pack(u16),
 }
 
 impl Effect {
+    /// What draws the effect `id` with these packs, if anything does.
+    pub fn with_packs(id: &str, packs: Option<&PackEffects>) -> Option<Effect> {
+        packs.and_then(|packs| packs.number(id)).map(Effect::Pack).or_else(|| Effect::from_id(id))
+    }
+
     /// Effect of an id `ns:path` (`minecraft:` by default), if it is wired.
     pub fn from_id(id: &str) -> Option<Effect> {
         let path = id.strip_prefix("minecraft:").unwrap_or(id);
@@ -51,13 +62,14 @@ impl Effect {
         })
     }
 
-    /// Full id of the effect.
-    pub fn id(self) -> &'static str {
+    /// Full id of the effect. `packs`: those the effect was found with.
+    pub fn id(self, packs: Option<&PackEffects>) -> &str {
         match self {
             Effect::Invert => "minecraft:invert",
             Effect::Creeper => "minecraft:creeper",
             Effect::Spider => "minecraft:spider",
             Effect::Blur => "minecraft:blur",
+            Effect::Pack(number) => packs.map_or("", |packs| packs.id(number)),
         }
     }
 
@@ -71,14 +83,14 @@ impl Effect {
         }
     }
 
-    /// Place of the effect's passes in [`Plan::chains`]; `None` for the menu blur, which has its
-    /// own passes (`blur.rs`).
+    /// Place of the effect's passes in [`Plan::chains`]; `None` for the menu blur and the effects of
+    /// the packs, which have their own passes (`blur.rs`, `post_chain.rs`).
     fn chain_index(self) -> Option<usize> {
         match self {
             Effect::Invert => Some(0),
             Effect::Creeper => Some(1),
             Effect::Spider => Some(2),
-            Effect::Blur => None,
+            Effect::Blur | Effect::Pack(_) => None,
         }
     }
 }
@@ -97,7 +109,8 @@ pub struct Options {
     /// Only the work targets an effect uses, reused once their image is no longer read
     /// (`RUSTCRAFT_OPT_POST_FX_TARGET_ALIASING`); off: five targets, one per image.
     pub target_aliasing: bool,
-    /// Creeper in one pass (`RUSTCRAFT_OPT_CREEPER_PASS_FUSION`, off by default); off: two passes.
+    /// Creeper in one pass (`RUSTCRAFT_OPT_CREEPER_PASS_FUSION`, off by default); off: the game's two passes,
+    /// then the copy into the frame.
     pub creeper_pass_fusion: bool,
 }
 
@@ -153,13 +166,16 @@ const PASS_CONFIG_BYTES: u64 = std::mem::size_of::<PassConfig>() as u64;
 const SLOT_BYTES: u64 = 256;
 // The size of the shader's `Cfg`, which fits in a slot.
 const _: () = assert!(PASS_CONFIG_BYTES == 96 && PASS_CONFIG_BYTES <= SLOT_BYTES);
-/// Passes an effect list runs in one frame at most: the slots of the configuration buffer. An
+/// Passes an effect list runs in one frame at most, by [`Chain::counted_passes`]. An
 /// effect whose passes no longer fit is not applied, nor those after it.
 const PASSES_PER_FRAME: u64 = 32;
+/// Slots of the configuration buffer: a creeper counts for two passes and runs three.
+const SLOTS: u64 = PASSES_PER_FRAME / 2 * 3;
 
 /// Most work targets an effect uses (spider with one target per image).
 const MAX_WORK_TARGETS: usize = 5;
-/// Work target that receives the copy of the frame.
+/// Work target that receives the copy of the frame, the only image that starts from its top: the passes draw into the
+/// work targets with the first row at the bottom, like the game (`post_fx.wgsl`).
 const FRAME_COPY: usize = 0;
 
 /// Fragment program of a pass; its number is its place in [`PostFx::pipelines`].
@@ -172,10 +188,12 @@ enum Program {
     Spider,
     Blit,
     Creeper,
+    /// The copy of the frame, first row at the bottom.
+    Turn,
 }
 
 impl Program {
-    const ALL: [Program; 7] = [
+    const ALL: [Program; 8] = [
         Program::Blur,
         Program::Invert,
         Program::Color,
@@ -183,6 +201,7 @@ impl Program {
         Program::Spider,
         Program::Blit,
         Program::Creeper,
+        Program::Turn,
     ];
 
     fn entry_point(self) -> &'static str {
@@ -194,6 +213,15 @@ impl Program {
             Program::Spider => "fs_spider",
             Program::Blit => "fs_blit",
             Program::Creeper => "fs_creeper",
+            Program::Turn => "fs_turn",
+        }
+    }
+
+    fn vertex_entry_point(self) -> &'static str {
+        match self {
+            Program::Invert | Program::Blit | Program::Creeper => "vs",
+            Program::Spider => "vs_spider",
+            _ => "vs_work",
         }
     }
 
@@ -241,8 +269,8 @@ struct Chain {
     passes: Vec<Pass>,
     /// Work targets the passes use (the first ones).
     work_targets: usize,
-    /// Passes counted against [`PASSES_PER_FRAME`]: those of the effect before any fusion, so
-    /// that a long list stops at the same effect whatever the switches.
+    /// Passes counted against [`PASSES_PER_FRAME`]: those of the game's effect, before any fusion and without the
+    /// pass that turns an image over, so that a long list stops at the same effect whatever the switches.
     counted_passes: u64,
     /// Slot of the first pass in the block of configurations written once per frame size.
     first_slot: u64,
@@ -264,7 +292,7 @@ fn invert_chain(base: PassConfig) -> Vec<Pass> {
     vec![Pass::new(Program::Invert, FRAME_COPY, Output::Frame, base)]
 }
 
-/// Passes of `creeper`: green image then mosaic, or both at once.
+/// Passes of `creeper`: green image, mosaic, then the frame; or all at once.
 fn creeper_chain(base: PassConfig, one_pass: bool) -> Vec<Pass> {
     if one_pass {
         return vec![Pass::new(Program::Creeper, FRAME_COPY, Output::Frame, base)];
@@ -272,17 +300,19 @@ fn creeper_chain(base: PassConfig, one_pass: bool) -> Vec<Pass> {
     const GREEN: usize = 1;
     vec![
         Pass::new(Program::Color, FRAME_COPY, Output::Target(GREEN), base),
-        Pass::new(Program::Bits, GREEN, Output::Frame, base),
+        // The copy of the frame is no longer read.
+        Pass::new(Program::Bits, GREEN, Output::Target(FRAME_COPY), base),
+        Pass::new(Program::Blit, FRAME_COPY, Output::Frame, base),
     ]
 }
 
-/// Passes of `spider` (§ 6.3): a large and a small blur of the frame, five eyes laid one over the
-/// other, a reddish copy into the frame.
+/// Passes of `spider` (§ 6.3): the frame turned over, a large and a small blur of it, five eyes laid one over
+/// the other, a reddish copy into the frame.
 ///
 /// `reuse_targets`: three work targets instead of five. The first eye (sharp frame over the
 /// large blur) is drawn before the small blur, which changes no image and frees two targets for
-/// what follows: the large blur's target then takes the first half of the small blur, and the
-/// copy of the frame its second half.
+/// what follows: the large blur's target then takes the first half of the small blur, and that of
+/// the sharp frame its second half.
 fn spider_chain(base: PassConfig, reuse_targets: bool) -> Vec<Pass> {
     const ACROSS: [f32; 2] = [1.0, 0.0];
     const DOWN: [f32; 2] = [0.0, 1.0];
@@ -303,21 +333,25 @@ fn spider_chain(base: PassConfig, reuse_targets: bool) -> Vec<Pass> {
     ];
     let reddish =
         |source| Pass::new(Program::Blit, source, Output::Frame, PassConfig { modulate: [1.0, 0.8, 0.8, 1.0], ..base });
+    let turn = |output| Pass::new(Program::Turn, FRAME_COPY, Output::Target(output), base);
     if reuse_targets {
-        const FIRST: usize = 1;
+        // The copy of the frame is no longer read once it is turned over.
+        const FIRST: usize = FRAME_COPY;
+        const SHARP: usize = 1;
         const SECOND: usize = 2;
         return vec![
-            blur(FRAME_COPY, FIRST, 15.0, ACROSS),
+            turn(SHARP),
+            blur(SHARP, FIRST, 15.0, ACROSS),
             blur(FIRST, SECOND, 15.0, DOWN),
-            Pass::eye(FRAME_COPY, SECOND, FIRST, eyes[0]),
+            Pass::eye(SHARP, SECOND, FIRST, eyes[0]),
             // The large blur (SECOND) is no longer read: first half of the small blur.
-            blur(FRAME_COPY, SECOND, 7.0, ACROSS),
-            // The copy of the frame is no longer read: it becomes the small blur.
-            blur(SECOND, FRAME_COPY, 7.0, DOWN),
-            Pass::eye(FRAME_COPY, FIRST, SECOND, eyes[1]),
-            Pass::eye(FRAME_COPY, SECOND, FIRST, eyes[2]),
-            Pass::eye(FRAME_COPY, FIRST, SECOND, eyes[3]),
-            Pass::eye(FRAME_COPY, SECOND, FIRST, eyes[4]),
+            blur(SHARP, SECOND, 7.0, ACROSS),
+            // The sharp frame is no longer read: it becomes the small blur.
+            blur(SECOND, SHARP, 7.0, DOWN),
+            Pass::eye(SHARP, FIRST, SECOND, eyes[1]),
+            Pass::eye(SHARP, SECOND, FIRST, eyes[2]),
+            Pass::eye(SHARP, FIRST, SECOND, eyes[3]),
+            Pass::eye(SHARP, SECOND, FIRST, eyes[4]),
             reddish(FIRST),
         ];
     }
@@ -325,12 +359,15 @@ fn spider_chain(base: PassConfig, reuse_targets: bool) -> Vec<Pass> {
     const LARGE_BLUR: usize = 2;
     const SMALL_BLUR: usize = 3;
     const SWAP: usize = 4;
+    // Read for the last time by the first eye, before anything else goes there.
+    const SHARP: usize = SWAP;
     vec![
-        blur(FRAME_COPY, TEMP, 15.0, ACROSS),
+        turn(SHARP),
+        blur(SHARP, TEMP, 15.0, ACROSS),
         blur(TEMP, LARGE_BLUR, 15.0, DOWN),
-        blur(FRAME_COPY, TEMP, 7.0, ACROSS),
+        blur(SHARP, TEMP, 7.0, ACROSS),
         blur(TEMP, SMALL_BLUR, 7.0, DOWN),
-        Pass::eye(FRAME_COPY, LARGE_BLUR, TEMP, eyes[0]),
+        Pass::eye(SHARP, LARGE_BLUR, TEMP, eyes[0]),
         Pass::eye(SMALL_BLUR, TEMP, SWAP, eyes[1]),
         Pass::eye(SMALL_BLUR, SWAP, TEMP, eyes[2]),
         Pass::eye(SMALL_BLUR, TEMP, SWAP, eyes[3]),
@@ -494,7 +531,7 @@ pub(crate) enum Sabotage {
 pub struct PostFx {
     options: Options,
     /// By [`Program`]; `None` for a program the chains do not use.
-    pipelines: [Option<wgpu::RenderPipeline>; 7],
+    pipelines: [Option<wgpu::RenderPipeline>; 8],
     shared: SharedBindings,
     format: wgpu::TextureFormat,
     plan: Option<Plan>,
@@ -541,7 +578,7 @@ impl PostFx {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: true,
@@ -570,7 +607,7 @@ impl PostFx {
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs"),
+                    entry_point: Some(program.vertex_entry_point()),
                     compilation_options: Default::default(),
                     buffers: &[],
                 },
@@ -600,7 +637,7 @@ impl PostFx {
         });
         let nearest =
             device.create_sampler(&wgpu::SamplerDescriptor { label: Some("image effects"), ..Default::default() });
-        let config_bytes = SLOT_BYTES * PASSES_PER_FRAME;
+        let config_bytes = SLOT_BYTES * SLOTS;
         let mut configs = FrameBuffer::new("image effects", wgpu::BufferUsages::UNIFORM, config_bytes);
         // Made now: the bindings read it before the first write.
         configs.reserve(device, config_bytes);
@@ -649,7 +686,8 @@ impl PostFx {
     }
 
     /// Applies `effects` in order on `frame` (usable as a copy source). `blur`: menu blur
-    /// (radius of the option), for the `blur` effect.
+    /// (radius of the option), for the `blur` effect; `packs`: their effects, ready for this frame, with
+    /// the values of the frame that they read.
     #[allow(clippy::too_many_arguments)]
     pub fn run(
         &mut self,
@@ -662,6 +700,7 @@ impl PostFx {
         effects: &[Effect],
         blur: &mut crate::blur::Blur,
         blur_radius: i32,
+        mut packs: Option<(&mut PackEffects, &FrameValues, GameImages<'_>)>,
         timer: Option<&crate::gpu_time::GpuTimer>,
     ) {
         if effects.is_empty() {
@@ -675,7 +714,13 @@ impl PostFx {
         let mut next_frame_slot = 0;
         for &effect in effects {
             let Some(chain_index) = effect.chain_index() else {
-                blur.run(device, queue, up, enc, frame, frame_view, blur_radius, timer);
+                match (effect, &mut packs) {
+                    (Effect::Pack(n), Some((packs, values, images))) => {
+                        packs.run(n, device, queue, up, enc, (frame, frame_view), values, *images, timer);
+                    }
+                    (Effect::Pack(_), None) => {}
+                    _ => blur.run(device, queue, up, enc, frame, frame_view, blur_radius, timer),
+                }
                 continue;
             };
             let chain = &plan.chains[chain_index];

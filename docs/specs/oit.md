@@ -68,8 +68,8 @@ models, swirls, weather, border, outlines, debug, flat clouds: both faces).
    color × coverage / accumulated alpha (1 if the alpha is zero: additive light); pixel with no
    coverage or light left as is; depth of the nearest translucent surface
    written.
-5. Texts seen through, then "always in front" lines; outline of glowing entities, hand and
-   interface as in classic.
+5. Texts seen through, then "always in front" lines; hand, outline of glowing entities, then
+   interface, as in classic.
 
 ## 4. Known differences
 

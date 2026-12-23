@@ -1,0 +1,509 @@
+{
+    level.dat: {
+        Data: {
+            DataVersion: 3839,
+            version: 19133,
+            Version: {Id: 3839, Name: "1.20.6", Series: "main", Snapshot: 0b},
+            LevelName: "Old 1.20.6",
+            LastPlayed: 1730000000000L,
+            GameType: 0,
+            Time: 100000L,
+            DayTime: 54000L,
+            allowCommands: 1b,
+            initialized: 1b,
+            Difficulty: 1b,
+            DifficultyLocked: 0b,
+            hardcore: 0b,
+            SpawnX: 8,
+            SpawnY: -48,
+            SpawnZ: 8,
+            SpawnAngle: 45.0f,
+            clearWeatherTime: 0,
+            raining: 0b,
+            rainTime: 1200,
+            thundering: 0b,
+            thunderTime: 34000,
+            WanderingTraderSpawnDelay: 12000,
+            WanderingTraderSpawnChance: 50,
+            BorderCenterX: 0.0d,
+            BorderCenterZ: 0.0d,
+            BorderSize: 59999968.0d,
+            BorderSizeLerpTime: 0L,
+            BorderSizeLerpTarget: 59999968.0d,
+            BorderSafeZone: 5.0d,
+            BorderDamagePerBlock: 0.2d,
+            BorderWarningBlocks: 5.0d,
+            BorderWarningTime: 15.0d,
+            GameRules: {
+                doFireTick: "false",
+                keepInventory: "true",
+                randomTickSpeed: "0",
+                spawnRadius: "0",
+                doMobSpawning: "false",
+                doDaylightCycle: "false",
+                doWeatherCycle: "false"
+            },
+            DragonFight: {NeedsStateScanning: 0b, DragonKilled: 1b, PreviouslyKilled: 1b, Gateways: [I; 3, 1]},
+            ScheduledEvents: [],
+            ServerBrands: ["vanilla"],
+            WasModded: 0b,
+            DataPacks: {Enabled: ["vanilla", "bundle", "update_1_21"], Disabled: ["trade_rebalance"]},
+            enabled_features: ["minecraft:vanilla", "minecraft:bundle", "minecraft:update_1_21"],
+            CustomBossEvents: {},
+            WorldGenSettings: {
+                bonus_chest: 0b,
+                seed: 1234L,
+                generate_features: 0b,
+                dimensions: {
+                    "minecraft:overworld": {
+                        type: "minecraft:overworld",
+                        generator: {
+                            type: "minecraft:flat",
+                            settings: {
+                                biome: "minecraft:plains",
+                                features: 0b,
+                                lakes: 0b,
+                                structure_overrides: [],
+                                layers: [{block: "minecraft:stone", height: 16}]
+                            }
+                        }
+                    },
+                    "minecraft:the_nether": {
+                        type: "minecraft:the_nether",
+                        generator: {
+                            type: "minecraft:noise",
+                            settings: "minecraft:nether",
+                            biome_source: {type: "minecraft:multi_noise", preset: "minecraft:nether"}
+                        }
+                    },
+                    "minecraft:the_end": {
+                        type: "minecraft:the_end",
+                        generator: {type: "minecraft:noise", settings: "minecraft:end", biome_source: {type: "minecraft:the_end"}}
+                    }
+                }
+            },
+            Player: {
+                DataVersion: 3839,
+                UUID: [I; 1, 2, 3, 4],
+                Pos: [8.5d, -48.0d, 8.5d],
+                Rotation: [0.0f, 0.0f],
+                Motion: [0.0d, 0.0d, 0.0d],
+                Dimension: "minecraft:overworld",
+                OnGround: 1b,
+                FallDistance: 0.0f,
+                Health: 17.0f,
+                foodLevel: 17,
+                foodSaturationLevel: 2.0f,
+                foodExhaustionLevel: 0.0f,
+                foodTickTimer: 0,
+                playerGameType: 0,
+                XpLevel: 30,
+                XpP: 0.5f,
+                XpTotal: 1395,
+                XpSeed: 77,
+                Score: 1395,
+                SelectedItemSlot: 1,
+                seenCredits: 0b,
+                SpawnX: 13,
+                SpawnY: -48,
+                SpawnZ: 1,
+                SpawnAngle: 90.0f,
+                SpawnForced: 0b,
+                SpawnDimension: "minecraft:overworld",
+                abilities: {flying: 0b, instabuild: 0b, invulnerable: 0b, mayBuild: 1b, mayfly: 0b, flySpeed: 0.05f, walkSpeed: 0.1f},
+                Attributes: [{Name: "minecraft:generic.movement_speed", Base: 0.1d}, {Name: "minecraft:player.block_interaction_range", Base: 4.5d}],
+                recipeBook: {recipes: ["minecraft:shield"], toBeDisplayed: [], isGuiOpen: 0b, isFilteringCraftable: 0b},
+                RootVehicle: {
+                    Attach: [I; 9, 0, 0, 7],
+                    Entity: {
+                        id: "minecraft:chest_boat",
+                        UUID: [I; 9, 0, 0, 7],
+                        Type: "mangrove",
+                        Pos: [8.5d, -48.0d, 8.5d],
+                        Motion: [0.0d, 0.0d, 0.0d],
+                        Rotation: [0.0f, 0.0f],
+                        FallDistance: 0.0f,
+                        Air: 300s,
+                        Fire: 0s,
+                        OnGround: 1b,
+                        Invulnerable: 0b,
+                        PortalCooldown: 0,
+                        Items: [{Slot: 0b, id: "minecraft:apple", count: 5}]
+                    }
+                },
+                Inventory: [
+                    {
+                        Slot: 0b,
+                        id: "minecraft:mace",
+                        count: 1,
+                        components: {
+                            "minecraft:enchantments": {levels: {"minecraft:density": 5}},
+                            "minecraft:custom_name": "\"Hammer\"",
+                            "minecraft:attribute_modifiers": {
+                                modifiers: [
+                                    {
+                                        type: "minecraft:generic.attack_damage",
+                                        uuid: [I; -878401536, 1, 2, 3],
+                                        name: "Weapon modifier",
+                                        amount: 5.0d,
+                                        operation: "add_value",
+                                        slot: "mainhand"
+                                    }
+                                ],
+                                show_in_tooltip: 0b
+                            }
+                        }
+                    },
+                    {Slot: 1b, id: "minecraft:stick", count: 3, components: {"minecraft:fire_resistant": {}}},
+                    {
+                        Slot: 2b,
+                        id: "minecraft:apple",
+                        count: 1,
+                        components: {
+                            "minecraft:food": {
+                                nutrition: 6,
+                                saturation: 7.2f,
+                                can_always_eat: 1b,
+                                eat_seconds: 0.8f,
+                                using_converts_to: {id: "minecraft:bowl", count: 1},
+                                effects: [{effect: {id: "minecraft:nausea", duration: 40, show_icon: 1b}, probability: 0.25f}]
+                            }
+                        }
+                    },
+                    {Slot: 102b, id: "minecraft:elytra", count: 1, components: {"minecraft:damage": 12}}
+                ],
+                EnderItems: [
+                    {
+                        Slot: 4b,
+                        id: "minecraft:shulker_box",
+                        count: 1,
+                        components: {
+                            "minecraft:lock": "Bob's key",
+                            "minecraft:container": [
+                                {
+                                    slot: 0,
+                                    item: {
+                                        id: "minecraft:white_banner",
+                                        count: 1,
+                                        components: {
+                                            "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\",\"color\":\"gold\"}",
+                                            "minecraft:hide_additional_tooltip": {}
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        }
+    },
+    "playerdata/00000001-0000-0002-0000-000300000004.dat": {
+        DataVersion: 3839,
+        UUID: [I; 1, 2, 3, 4],
+        Pos: [8.5d, -48.0d, 8.5d],
+        Rotation: [0.0f, 0.0f],
+        Motion: [0.0d, 0.0d, 0.0d],
+        Dimension: "minecraft:overworld",
+        OnGround: 1b,
+        FallDistance: 0.0f,
+        Health: 17.0f,
+        foodLevel: 17,
+        foodSaturationLevel: 2.0f,
+        foodExhaustionLevel: 0.0f,
+        foodTickTimer: 0,
+        playerGameType: 0,
+        XpLevel: 30,
+        XpP: 0.5f,
+        XpTotal: 1395,
+        XpSeed: 77,
+        Score: 1395,
+        SelectedItemSlot: 1,
+        seenCredits: 0b,
+        SpawnX: 13,
+        SpawnY: -48,
+        SpawnZ: 1,
+        SpawnAngle: 90.0f,
+        SpawnForced: 0b,
+        SpawnDimension: "minecraft:overworld",
+        abilities: {flying: 0b, instabuild: 0b, invulnerable: 0b, mayBuild: 1b, mayfly: 0b, flySpeed: 0.05f, walkSpeed: 0.1f},
+        Attributes: [{Name: "minecraft:generic.movement_speed", Base: 0.1d}, {Name: "minecraft:player.block_interaction_range", Base: 4.5d}],
+        recipeBook: {recipes: ["minecraft:shield"], toBeDisplayed: [], isGuiOpen: 0b, isFilteringCraftable: 0b},
+        RootVehicle: {
+            Attach: [I; 9, 0, 0, 7],
+            Entity: {
+                id: "minecraft:chest_boat",
+                UUID: [I; 9, 0, 0, 7],
+                Type: "mangrove",
+                Pos: [8.5d, -48.0d, 8.5d],
+                Motion: [0.0d, 0.0d, 0.0d],
+                Rotation: [0.0f, 0.0f],
+                FallDistance: 0.0f,
+                Air: 300s,
+                Fire: 0s,
+                OnGround: 1b,
+                Invulnerable: 0b,
+                PortalCooldown: 0,
+                Items: [{Slot: 0b, id: "minecraft:apple", count: 5}]
+            }
+        },
+        Inventory: [
+            {
+                Slot: 0b,
+                id: "minecraft:mace",
+                count: 1,
+                components: {
+                    "minecraft:enchantments": {levels: {"minecraft:density": 5}},
+                    "minecraft:custom_name": "\"Hammer\"",
+                    "minecraft:attribute_modifiers": {
+                        modifiers: [
+                            {
+                                type: "minecraft:generic.attack_damage",
+                                uuid: [I; -878401536, 1, 2, 3],
+                                name: "Weapon modifier",
+                                amount: 5.0d,
+                                operation: "add_value",
+                                slot: "mainhand"
+                            }
+                        ],
+                        show_in_tooltip: 0b
+                    }
+                }
+            },
+            {Slot: 1b, id: "minecraft:stick", count: 3, components: {"minecraft:fire_resistant": {}}},
+            {
+                Slot: 2b,
+                id: "minecraft:apple",
+                count: 1,
+                components: {
+                    "minecraft:food": {
+                        nutrition: 6,
+                        saturation: 7.2f,
+                        can_always_eat: 1b,
+                        eat_seconds: 0.8f,
+                        using_converts_to: {id: "minecraft:bowl", count: 1},
+                        effects: [{effect: {id: "minecraft:nausea", duration: 40, show_icon: 1b}, probability: 0.25f}]
+                    }
+                }
+            },
+            {Slot: 102b, id: "minecraft:elytra", count: 1, components: {"minecraft:damage": 12}}
+        ],
+        EnderItems: [
+            {
+                Slot: 4b,
+                id: "minecraft:shulker_box",
+                count: 1,
+                components: {
+                    "minecraft:lock": "Bob's key",
+                    "minecraft:container": [
+                        {
+                            slot: 0,
+                            item: {
+                                id: "minecraft:white_banner",
+                                count: 1,
+                                components: {
+                                    "minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\",\"color\":\"gold\"}",
+                                    "minecraft:hide_additional_tooltip": {}
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    },
+    "data/idcounts.dat": {DataVersion: 3839, data: {map: 0}},
+    "data/chunks.dat": {DataVersion: 3839, data: {Forced: [L; 0, 4294967297]}},
+    "DIM-1/region/r.0.0.mca": {
+        "0 0": {
+            DataVersion: 3839,
+            xPos: 0,
+            zPos: 0,
+            yPos: 0,
+            Status: "minecraft:full",
+            LastUpdate: 100000L,
+            InhabitedTime: 900L,
+            isLightOn: 1b,
+            structures: {starts: {}, References: {}},
+            PostProcessing: [],
+            block_ticks: [],
+            fluid_ticks: [],
+            Heightmaps: {},
+            block_entities: [],
+            sections: [{Y: 0b, block_states: {palette: [{Name: "minecraft:netherrack"}]}, biomes: {palette: ["minecraft:nether_wastes"]}}]
+        }
+    },
+    "stats/00000001-0000-0002-0000-000300000004.json": "{\"stats\":{\"minecraft:crafted\":{\"minecraft:mangrove_chest_boat\":1},\"minecraft:custom\":{\"minecraft:play_time\":100000}},\"DataVersion\":3839}",
+    "region/r.0.0.mca": {
+        "0 0": {
+            DataVersion: 3839,
+            xPos: 0,
+            zPos: 0,
+            yPos: -4,
+            Status: "minecraft:full",
+            LastUpdate: 100000L,
+            InhabitedTime: 900L,
+            isLightOn: 1b,
+            structures: {starts: {}, References: {}},
+            PostProcessing: [],
+            block_ticks: [],
+            fluid_ticks: [],
+            Heightmaps: {},
+            block_entities: [
+                {
+                    id: "minecraft:chest",
+                    x: 0,
+                    y: -48,
+                    z: 0,
+                    keepPacked: 0b,
+                    Lock: "Bob's key",
+                    Items: [{Slot: 0b, id: "minecraft:oak_chest_boat", count: 1}]
+                },
+                {
+                    id: "minecraft:trial_spawner",
+                    x: 2,
+                    y: -48,
+                    z: 0,
+                    keepPacked: 0b,
+                    required_player_range: 14,
+                    target_cooldown_length: 36000,
+                    spawn_data: {entity: {id: "minecraft:breeze"}}
+                },
+                {
+                    id: "minecraft:jukebox",
+                    x: 4,
+                    y: -48,
+                    z: 0,
+                    keepPacked: 0b,
+                    RecordItem: {id: "minecraft:music_disc_cat", count: 1},
+                    IsPlaying: 1b,
+                    RecordStartTick: 400L,
+                    TickCount: 440L
+                },
+                {
+                    id: "minecraft:banner",
+                    x: 5,
+                    y: -48,
+                    z: 0,
+                    keepPacked: 0b,
+                    CustomName: "{\"color\":\"gold\",\"translate\":\"block.minecraft.ominous_banner\"}",
+                    components: {"minecraft:hide_additional_tooltip": {}},
+                    patterns: [{pattern: "minecraft:rhombus", color: "cyan"}]
+                }
+            ],
+            sections: [
+                {Y: -4b, block_states: {palette: [{Name: "minecraft:stone"}]}, biomes: {palette: ["minecraft:plains"]}},
+                {
+                    Y: -3b,
+                    block_states: {
+                        palette: [
+                            {Name: "minecraft:air"},
+                            {Name: "minecraft:chest", Properties: {facing: "north", type: "single", waterlogged: "false"}},
+                            {Name: "minecraft:trial_spawner", Properties: {ominous: "false", trial_spawner_state: "inactive"}},
+                            {Name: "minecraft:jukebox", Properties: {has_record: "true"}},
+                            {Name: "minecraft:white_banner", Properties: {rotation: "0"}},
+                            {Name: "minecraft:stone"}
+                        ],
+                        data: [L; 4391425, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6148914691236517205, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6148914691236517205, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6148914691236517205, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                    },
+                    biomes: {palette: ["minecraft:plains"]}
+                }
+            ]
+        }
+    },
+    "entities/r.0.0.mca": {
+        "0 0": {
+            DataVersion: 3839,
+            Position: [I; 0, 0],
+            Entities: [
+                {
+                    id: "minecraft:boat",
+                    UUID: [I; 9, 0, 0, 1],
+                    Pos: [10.5d, -48.0d, 4.5d],
+                    Rotation: [0.0f, 0.0f],
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    OnGround: 1b,
+                    FallDistance: 0.0f,
+                    Air: 300s,
+                    Fire: 0s,
+                    Invulnerable: 0b,
+                    PortalCooldown: 0,
+                    Type: "bamboo",
+                    Passengers: [
+                        {
+                            id: "minecraft:chicken",
+                            UUID: [I; 9, 0, 0, 2],
+                            Pos: [10.5d, -47.5d, 4.5d],
+                            Rotation: [0.0f, 0.0f],
+                            Motion: [0.0d, 0.0d, 0.0d],
+                            OnGround: 1b,
+                            FallDistance: 0.0f,
+                            Air: 300s,
+                            Fire: 0s,
+                            Invulnerable: 0b,
+                            PortalCooldown: 0,
+                            Health: 4.0f,
+                            Age: 0,
+                            EggLayTime: 9000,
+                            NoAI: 1b,
+                            IsChickenJockey: 0b,
+                            Attributes: [{Name: "minecraft:generic.max_health", Base: 4.0d}]
+                        }
+                    ]
+                },
+                {
+                    id: "minecraft:wolf",
+                    UUID: [I; 9, 0, 0, 3],
+                    Pos: [4.5d, -48.0d, 5.5d],
+                    Rotation: [0.0f, 0.0f],
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    OnGround: 1b,
+                    FallDistance: 0.0f,
+                    Air: 300s,
+                    Fire: 0s,
+                    Invulnerable: 0b,
+                    PortalCooldown: 0,
+                    Health: 40.0f,
+                    Age: 0,
+                    NoAI: 1b,
+                    Sitting: 1b,
+                    CollarColor: 14b,
+                    Owner: [I; 1, 2, 3, 4],
+                    variant: "minecraft:pale",
+                    AngerTime: 0,
+                    body_armor_item: {id: "minecraft:wolf_armor", count: 1},
+                    Attributes: [
+                        {Name: "minecraft:generic.max_health", Base: 40.0d},
+                        {
+                            Name: "minecraft:generic.follow_range",
+                            Base: 16.0d,
+                            Modifiers: [{UUID: [I; 4, 3, 2, 1], Name: "Random spawn bonus", Amount: 0.05d, Operation: 1}]
+                        }
+                    ]
+                },
+                {
+                    id: "minecraft:arrow",
+                    UUID: [I; 9, 0, 0, 4],
+                    Pos: [13.5d, -48.0d, 12.5d],
+                    Rotation: [0.0f, 0.0f],
+                    Motion: [0.0d, 0.0d, 0.0d],
+                    OnGround: 1b,
+                    FallDistance: 0.0f,
+                    Air: 300s,
+                    Fire: 0s,
+                    Invulnerable: 0b,
+                    PortalCooldown: 0,
+                    inGround: 1b,
+                    life: 20s,
+                    shake: 0b,
+                    pickup: 1b,
+                    damage: 2.0d,
+                    crit: 0b,
+                    PierceLevel: 0b,
+                    item: {id: "minecraft:tipped_arrow", count: 1, components: {"minecraft:potion_contents": {potion: "minecraft:poison"}}},
+                    inBlockState: {Name: "minecraft:stone"}
+                }
+            ]
+        }
+    }
+}

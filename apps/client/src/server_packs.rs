@@ -168,6 +168,11 @@ pub(crate) struct ServerPacks {
 }
 
 impl ServerPacks {
+    /// The server is still to be told how a reload ends.
+    pub(crate) fn awaits_reload(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// The server packs prompt is open.
     pub(crate) fn prompt_open(&self) -> bool {
         self.prompt.is_some()
@@ -205,7 +210,7 @@ fn sha1_file(path: &Path) -> Option<String> {
     Some(hex(ctx.finish().as_ref()))
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -958,7 +963,7 @@ impl App {
         let lang = self.renderer.as_ref().map(|r| &r.gui.lang);
         let t = |k: &str| lang.map_or_else(|| k.to_owned(), |l| widgets::tr(l, k, &[]));
         let (yes, no) = if required { (t("gui.proceed"), t("menu.disconnect")) } else { (t("gui.yes"), t("gui.no")) };
-        let column = Column::new(title, message, vec![(YES, yes, 150), (NO, no, 150)], 20, 0);
+        let column = Column::question(title, message, vec![(YES, yes, 150), (NO, no, 150)]);
         sp.prompt = Some(PromptScreen { requests, required, column, opened: Instant::now() });
         self.grab(false);
     }
@@ -1175,6 +1180,8 @@ impl App {
 mod recovery_tests;
 #[cfg(test)]
 mod tests_ecarts_sh04;
+#[cfg(test)]
+mod tests_ecarts_sh06;
 
 #[cfg(test)]
 mod tests {

@@ -61,12 +61,12 @@ pub(crate) fn file_path(world: &Path) -> PathBuf {
 /// a world of an older version neither: both get one). A saved clock that the registry does not
 /// know is dropped, like in the game.
 pub(crate) fn read(world: &Path, registry: &[String]) -> Vec<SavedClock> {
-    let saved = nbtio::read_dat(&file_path(world)).ok().and_then(|root| root.get("data").cloned());
+    let root = crate::saved_data::read(&file_path(world), rc_datafix::SavedData::WorldClocks);
+    let saved = root.as_ref().and_then(|root| root.get("data"));
     registry
         .iter()
         .map(|name| {
             let (total_ticks, pace) = saved
-                .as_ref()
                 .and_then(|clocks| file_entry(clocks, name))
                 .and_then(accepted_entry)
                 .unwrap_or_else(|| (0, ClockPace::default()));

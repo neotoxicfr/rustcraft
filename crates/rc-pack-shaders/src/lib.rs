@@ -1,8 +1,10 @@
 //! Shaders and screen effects of the game that resource packs replace (`docs/specs/resource-packs.md`,
 //! § 6.1), whether the game accepts them ([`Judge`]), and the modules our cards draw with instead
-//! ([`Judge::translate`]). No graphics card here: everything can be tested without a screen. Nothing of this
-//! crate runs for a stack whose packs have no shader ([`scan`] answers `None` from their file lists alone).
+//! ([`Judge::translate`]), and the atlases these shaders read ([`Atlas`]). No graphics card here: everything can be
+//! tested without a screen. Nothing of this crate runs for a stack whose packs have no shader ([`scan`] answers
+//! `None` from their file lists alone).
 
+mod atlas;
 mod cache;
 mod chain;
 mod compiler;
@@ -10,23 +12,32 @@ mod include;
 mod judge;
 mod library;
 mod link;
+mod pass;
 mod reflect;
 mod rewrite;
 mod scan;
+mod stitch;
 #[cfg(test)]
 mod tests_ecarts_sh02;
 #[cfg(test)]
 mod tests_ecarts_sh03;
 #[cfg(test)]
 mod tests_ecarts_sh05;
+#[cfg(test)]
+mod tests_ecarts_sh07;
+#[cfg(test)]
+mod tests_ecarts_sh13;
 mod translate;
 
 use std::collections::BTreeMap;
 
+pub use atlas::{Atlas, AtlasSettings, Placed, SPRITE_BLOCK};
 pub use chain::{Chain, Input, InputSource, Pass, Target, Uniform};
 pub use judge::{Judge, Verdict};
+pub use pass::{FRAME, FRAME_BLOCK, SIZES_BLOCK, resource_of};
 pub use rewrite::TEXELS_PER_ROW;
-pub use scan::{PackShaders, Replaced, may_replace, scan};
+pub use scan::{PackShaders, Replaced, game_sources, may_replace, scan};
+pub use stitch::{Piece, Placement, stitch};
 pub use translate::{Content, Orientation, Slot, SlotKind, Translated, VertexInput};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

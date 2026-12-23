@@ -12,6 +12,7 @@ mod arm_swing; // the arm swing of a player: when one may start, who sees it
 pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
+mod relight_on_load; // light of the chunks saved without it
 mod light_async; // the end-of-tick relight on its own thread, joined before the first reader of its outputs
 pub mod debug_chunks;
 pub mod debug_report;
@@ -58,6 +59,7 @@ pub mod server;
 pub mod states;
 pub mod storage;
 pub mod storage_alerts; // chunks not read or written, disk nearly full: told to the host
+mod chunk_entities; // entities a chunk brings itself (worlds of 1.16.5 and older, structures)
 mod unread_chunks; // chunks the disk failed to give: read again until it does
 pub mod version_info;
 pub mod world;
@@ -467,9 +469,15 @@ mod execute_across_worlds_tests; // `execute` steps find and read each entity in
 #[cfg(test)]
 mod tests_ecarts_m07; // item data: predicates on absent components, canonical values, every component sent and read
 #[cfg(test)]
+mod tests_ecarts_am3; // old worlds: light computed on reading, portals of unfinished chunks, points of interest rebuilt
+#[cfg(test)]
 mod tests_ecarts_am1; // old data left unconverted: player, level.dat, optimisation, points of interest; generator's type
+#[cfg(test)]
+mod tests_ecarts_am6; // entities and marked blocks of the chunks of older versions
+#[cfg(test)]
+mod tests_ecarts_am2; // saved data, statistics, advancements, templates and structure starts of older versions
+pub mod saved_data; // the one reading of the files kept beside the chunks, the players' data and level.dat
 pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
-#[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
 mod upgrade_data; // blocks a converted old chunk marked for a shape update
 
 use std::path::{Path, PathBuf};
@@ -485,6 +493,9 @@ pub enum Error {
     /// A player's file whose conversion failed: the player is turned away, the file stays as it is.
     #[error("player file {path}: {failure}")]
     PlayerNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
+    /// The same for a player's statistics or advancements, which the game reads later.
+    #[error("player file {path}: {failure}")]
+    PlayerProgressNotConverted { path: PathBuf, failure: Box<rc_datafix::Failure> },
 }
 
 impl Error {
@@ -493,6 +504,9 @@ impl Error {
         match self {
             Error::PlayerNotConverted { .. } => {
                 rc_text::Component::translate("multiplayer.disconnect.configuration_error", Vec::new())
+            }
+            Error::PlayerProgressNotConverted { .. } => {
+                rc_text::Component::translate("multiplayer.disconnect.invalid_player_data", Vec::new())
             }
             e => rc_text::Component::text(e.to_string()),
         }

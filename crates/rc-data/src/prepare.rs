@@ -288,10 +288,7 @@ pub fn prepare(install: &Install, dir: &Path, progress: &mut impl FnMut(&str)) -
                 .arg(&generated),
         )?;
         progress("extraction of block facts");
-        let mut cp =
-            vec![server_dir.join("versions").join(&install.version).join(format!("server-{}.jar", install.version))];
-        collect_jars(&server_dir.join("libraries"), &mut cp)?;
-        let cp = std::env::join_paths(&cp).map_err(|e| Error::Format(e.to_string()))?;
+        let cp = std::env::join_paths(server_classpath(dir, &install.version)?).map_err(|e| Error::Format(e.to_string()))?;
         run_java(Command::new(java).current_dir(dir).arg("-cp").arg(cp).arg(&src).arg(&facts))?;
         read_protocol(&server_jar)?
     };
@@ -345,6 +342,15 @@ pub(crate) fn client_classpath(install: &Install) -> Option<Vec<PathBuf>> {
         cp.push(p);
     }
     Some(cp)
+}
+
+/// Classpath of the server jar the preparation unpacked in the cache folder `dir` when the game was
+/// incomplete.
+pub(crate) fn server_classpath(dir: &Path, version: &str) -> Result<Vec<PathBuf>> {
+    let server = absolute(&dir.join("server"))?;
+    let mut cp = vec![server.join("versions").join(version).join(format!("server-{version}.jar"))];
+    collect_jars(&server.join("libraries"), &mut cp)?;
+    Ok(cp)
 }
 
 /// Rules of a library: refused by default if there are any; the last rule that
@@ -1185,8 +1191,8 @@ mod tests {
         assert_eq!(d.version, "26.3");
         assert!(dir.join("commands.bin").is_file() && dir.join("generated").join("reports").is_dir());
         assert!(!d.entity_models.is_empty() && !d.creative.tabs.is_empty());
-        // Only read when a resource pack replaces shaders.
-        assert!(!dir.join("shader_pipelines.bin").exists());
+        // Only asked for when a resource pack replaces shaders, when a world from before 1.13 opens.
+        assert!(!dir.join("shader_pipelines.bin").exists() && !dir.join("datafix_tables.bin").exists());
     }
 
     /// `/version` identity read from the 26.3 jar: values of the file (fails if the jar is missing).

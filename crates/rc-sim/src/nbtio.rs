@@ -167,11 +167,41 @@ fn zlib_libdeflate(bytes: &[u8], level: i32) -> Option<Vec<u8>> {
     })
 }
 
-/// Reads a `.dat` file (gzip in practice).
+/// Reads a `.dat` file (gzip in practice), as far as the end of its root compound (see
+/// [`gunzip_as_far`]).
 pub fn read_dat(path: &Path) -> Result<Nbt, Error> {
+    read_dat_with(path, parse_root)
+}
+
+/// [`read_dat`] with another reader of the decompressed bytes.
+pub(crate) fn read_dat_with(path: &Path, parse: impl FnOnce(&[u8]) -> Result<Nbt, Error>) -> Result<Nbt, Error> {
     let raw = std::fs::read(path).map_err(|e| Error::io(path, e))?;
-    let bytes = decompress_auto(&raw).map_err(|e| Error::io(path, e))?;
-    parse_root(&bytes).map_err(|e| Error::Format(format!("{} : {e}", path.display())))
+    let (bytes, damage) = match decompress_auto(&raw) {
+        Ok(bytes) => (bytes, None),
+        Err(e) if raw.starts_with(&[0x1f, 0x8b]) => (gunzip_as_far(&raw).0, Some(e)),
+        Err(e) => return Err(Error::io(path, e)),
+    };
+    parse(&bytes).map_err(|e| match damage {
+        Some(damage) => Error::io(path, damage),
+        None => Error::Format(format!("{} : {e}", path.display())),
+    })
+}
+
+/// What a gzip file gives before what stops its reading, if anything does. The game reads a file in
+/// blocks and stops at the end of the root compound: a wrong checksum, or bytes added after the
+/// file, do it no harm.
+pub(crate) fn gunzip_as_far(bytes: &[u8]) -> (Vec<u8>, Option<std::io::Error>) {
+    // Sizes of the game's blocks: they decide how much is read before damaged data is noticed.
+    let mut gzip = flate2::bufread::GzDecoder::new(std::io::BufReader::with_capacity(512, bytes));
+    let mut block = [0; 8192];
+    let mut raw = Vec::new();
+    loop {
+        match gzip.read(&mut block) {
+            Ok(0) => return (raw, None),
+            Ok(n) => raw.extend_from_slice(&block[..n]),
+            Err(e) => return (raw, Some(e)),
+        }
+    }
 }
 
 /// Brings `root`, a file of `kind` just read, to the current data version. What it answers is never
@@ -182,19 +212,40 @@ pub(crate) fn upgrade(
     root: &mut Nbt,
     context: &rc_datafix::Context<'_>,
 ) -> rc_datafix::Outcome {
+    let from = rc_datafix::data_version(root, kind);
     #[cfg(test)]
-    if let Some(wanted) = root.get(CONVERTS_FOR).and_then(Nbt::as_str)
-        && context.generator != Some(wanted)
-    {
-        let (from, version) = (rc_datafix::data_version(root, kind), rc_datafix::CURRENT_VERSION);
-        let reason = "made to fail by a test";
-        return rc_datafix::Outcome::Failed(rc_datafix::Failure { from, version, step: 0, reason });
+    if let Some(failure) = made_to_fail(root, from, context) {
+        return rc_datafix::Outcome::Failed(failure);
     }
-    rc_datafix::upgrade(kind, root, context)
+    rc_datafix::upgrade_from(kind, root, from, context)
+}
+
+/// [`upgrade`] of data the game leaves at the version they were last changed in, `from`
+/// ([`rc_datafix::upgrade_from_or_unchanged`]).
+#[must_use]
+pub(crate) fn upgrade_or_unchanged(
+    kind: rc_datafix::FileKind,
+    root: &mut Nbt,
+    from: i32,
+    context: &rc_datafix::Context<'_>,
+) -> rc_datafix::Outcome {
+    #[cfg(test)]
+    if let Some(failure) = made_to_fail(root, from, context) {
+        return rc_datafix::Outcome::Failed(failure);
+    }
+    rc_datafix::upgrade_from_or_unchanged(kind, root, from, context)
+}
+
+#[cfg(test)]
+fn made_to_fail(root: &Nbt, from: i32, context: &rc_datafix::Context<'_>) -> Option<rc_datafix::Failure> {
+    let wanted = root.get(CONVERTS_FOR)?.as_str()?;
+    let (version, reason) = (rc_datafix::CURRENT_VERSION, "made to fail by a test");
+    (context.generator != Some(wanted)).then_some(rc_datafix::Failure { from, version, step: 0, reason })
 }
 
 /// Tests: data with this field convert only for a generator of the type it holds, and stop the
-/// conversion otherwise. No data the conversion covers so far fail by themselves.
+/// conversion otherwise: a failure for any kind of data, at any version. Data that fail by
+/// themselves, as in the game, are in `tests_ecarts_am1` and `world_upgrade::tests_ecarts_am5`.
 #[cfg(test)]
 pub(crate) const CONVERTS_FOR: &str = "rustcraft_test_converts_for";
 
@@ -213,6 +264,14 @@ pub fn set(v: &mut Nbt, key: &str, value: Nbt) {
             Some(slot) => slot.1 = value,
             None => fields.push((key.to_owned(), value)),
         }
+    }
+}
+
+/// A field of a compound that is no longer needed.
+pub(crate) fn take(compound: Nbt, key: &str) -> Option<Nbt> {
+    match compound {
+        Nbt::Compound(fields) => fields.into_iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
     }
 }
 

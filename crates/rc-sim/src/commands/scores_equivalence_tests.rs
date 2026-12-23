@@ -435,7 +435,8 @@ fn snapshot(b: &Board, pool: &Pool, trace: &mut Vec<String>) {
 fn reread(b: &Board, dir: &std::path::Path) -> Board {
     let path = dir.join("data").join("minecraft");
     std::fs::create_dir_all(&path).expect("save folder");
-    let root = Nbt::Compound(vec![("data".into(), b.to_nbt())]);
+    let version = Nbt::Int(crate::chunk::DATA_VERSION);
+    let root = Nbt::Compound(vec![("DataVersion".into(), version), ("data".into(), b.to_nbt())]);
     std::fs::write(path.join("scoreboard.dat"), crate::nbtio::gzip(&crate::nbtio::encode_root(&root))).expect("save");
     Board::read(dir)
 }

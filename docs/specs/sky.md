@@ -37,7 +37,7 @@ Conventions (in addition to those of `environment.md`):
      5. stars (§ 4) — omitted if `star_brightness ≤ 0`;
      6. dark disc (`environment.md` § 8.3) — if the eye is below the horizon and not underwater.
 3. Opaque terrain, entities, etc. (out of scope).
-4. In classic transparency (not Fabulous): translucent features, translucent terrain, "after terrain" translucent features, **clouds** (§ 5), then weather (rain/snow), then world border.
+4. In classic transparency (not Fabulous): translucent features, translucent terrain, "after terrain" translucent features, **clouds** (§ 5), then weather (rain/snow), then world border; last, the texts seen through walls, then the "always in front" traces.
 5. In Fabulous mode (improved transparency, OIT): the clouds go through the OIT path (§ 5.9).
 
 ### 1.2 Render states per element

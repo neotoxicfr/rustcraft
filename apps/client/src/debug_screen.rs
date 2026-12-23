@@ -1006,8 +1006,11 @@ pub(crate) fn server_chunks_line([chunks, entities @ ..]: [usize; 8]) -> String 
 }
 
 /// "Post" line: screen effects of the last frame drawn, in their order; none without an effect.
-pub(crate) fn post_line(effects: &[crate::post_fx::Effect]) -> Option<String> {
-    let ids: Vec<&str> = effects.iter().map(|e| e.id()).collect();
+pub(crate) fn post_line(
+    effects: &[crate::post_fx::Effect],
+    packs: Option<&crate::pack_shaders::post_chain::PackEffects>,
+) -> Option<String> {
+    let ids: Vec<&str> = effects.iter().map(|e| e.id(packs)).collect();
     (!ids.is_empty()).then(|| format!("Post: {}", ids.join(", ")))
 }
 
@@ -1371,7 +1374,7 @@ impl crate::App {
                     }
                 }
                 "post_effects" => {
-                    if let Some(line) = post_line(&r.applied_effects) {
+                    if let Some(line) = post_line(&r.applied_effects, r.pack_effects.as_ref()) {
                         c.line(line);
                     }
                 }

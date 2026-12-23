@@ -51,6 +51,14 @@ pub(crate) fn randomizable(id: &str) -> bool {
         && !matches!(id, "minecraft:furnace" | "minecraft:blast_furnace" | "minecraft:smoker" | "minecraft:brewing_stand")
 }
 
+/// Is the loot of this container still sealed? A table name with a character no identifier allows
+/// counts as none, like in the game.
+fn is_sealed(be: &Nbt) -> bool {
+    let allowed = |b: u8| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'/' | b':');
+    be.get("id").and_then(Nbt::as_str).is_some_and(randomizable)
+        && be.get("LootTable").and_then(Nbt::as_str).is_some_and(|table| table.bytes().all(allowed))
+}
+
 /// Block entity fields that its collected components replace, specific to each type: they
 /// are removed from the data copied onto the item (block pick with Ctrl).
 pub fn carried(id: &str) -> &'static [&'static str] {
@@ -126,6 +134,15 @@ pub(crate) fn settle_stacks(be: &mut Nbt) {
             None => drop(fields.remove(i)),
         }
     }
+}
+
+/// [`settle_stacks`] of a block entity read whole (chunk, `/data`): a container whose loot is still
+/// sealed is then empty, whatever is written beside its table.
+pub(crate) fn settle_read(be: &mut Nbt) {
+    if is_sealed(be) {
+        crate::nbtio::remove(be, "Items");
+    }
+    settle_stacks(be);
 }
 
 /// Contents `settle_stacks` would leave as they are, told without decoding: the usual case, no

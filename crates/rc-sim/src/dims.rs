@@ -14,9 +14,9 @@ use rc_proto::nbt::Nbt;
 
 use crate::blocks::P;
 use crate::chunk::Chunk;
-use crate::nbtio;
 use crate::server::Server;
 use crate::world::Dimension;
+use crate::{Error, nbtio};
 
 pub(crate) const OVERWORLD: &str = "minecraft:overworld";
 pub(crate) const NETHER: &str = "minecraft:the_nether";
@@ -118,7 +118,10 @@ pub(crate) struct World {
 /// answer is the same as if it were re-read.
 #[derive(Default)]
 pub(crate) struct GenSettings {
-    root: Option<Nbt>,
+    data: Option<Nbt>,
+    /// Why the world's file gave nothing: its settings are then a random seed and the dimensions of
+    /// its data packs, like in the game.
+    unread: Option<Error>,
     /// Hashed seed of the biome zoom (the one the client receives), computed once.
     pub zoom_seed: i64,
     /// Generation files of the world's data packs, as read at the opening (`/reload` changes the
@@ -157,13 +160,47 @@ pub(crate) fn attribute<'a>(file: &'a serde_json::Value, key: &str) -> Option<&'
 
 impl GenSettings {
     pub fn read(world: &std::path::Path) -> GenSettings {
-        let mut g = GenSettings {
-            root: nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok(),
-            zoom_seed: 0,
-            packs: Default::default(),
+        Self::of(crate::saved_data::world_gen_settings(world))
+    }
+
+    /// [`Self::read`] of a world about to open under the pack stack `jar`: settings naming what no
+    /// pack holds are as good as unreadable.
+    pub fn read_under(world: &std::path::Path, jar: &crate::registries::Jar, data: &rc_data::VersionData) -> GenSettings {
+        let named = |settings: &Nbt| crate::world_presets::check_settings(jar, data, settings);
+        Self::of(crate::saved_data::world_gen_settings_under(world, named))
+    }
+
+    fn of(read: Result<Nbt, Error>) -> GenSettings {
+        let (settings, unread) = match read {
+            Ok(settings) => (settings, None),
+            Err(e) => {
+                let seed = Nbt::Long(crate::rng::Rng::from_time().next_long());
+                (Nbt::Compound(vec![("seed".into(), seed)]), Some(e))
+            }
         };
+        let mut g = GenSettings { data: Some(settings), unread, ..GenSettings::default() };
         g.zoom_seed = crate::server::sha256_seed(g.seed());
         g
+    }
+
+    /// Refuses a world whose settings could not be read, unless the overworld of a data pack stands in
+    /// for them ([`crate::saved_data::refuses_the_world`]).
+    pub fn check(&self) -> Result<(), Error> {
+        match &self.unread {
+            Some(why) if crate::saved_data::refuses_the_world(why, || self.dimension(OVERWORLD).is_some()) => {
+                Err(Error::Refused(format!("world generation settings: {why}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// [`Self::check`] at the opening of `world`. Settings made in the place of those that could not
+    /// be read become the world's, as at the game's first save.
+    pub fn settle(&self, world: &std::path::Path) -> Result<(), Error> {
+        self.check()?;
+        let (Some(why), Some(settings)) = (&self.unread, &self.data) else { return Ok(()) };
+        eprintln!("singleplayer: world generation settings unreadable, made anew with a random seed: {why}");
+        crate::newworld::write_generation_settings(world, settings.clone())
     }
 
     /// These settings with the dimensions the data packs declare (`data/<ns>/dimension/`) merged
@@ -174,11 +211,7 @@ impl GenSettings {
         if declared.is_empty() {
             return self;
         }
-        let root = self.root.get_or_insert_with(|| Nbt::Compound(Vec::new()));
-        if root.get("data").is_none() {
-            nbtio::set(root, "data", Nbt::Compound(Vec::new()));
-        }
-        let Some(data) = nbtio::get_mut(root, "data") else { return self };
+        let data = self.data.get_or_insert_with(|| Nbt::Compound(Vec::new()));
         if data.get("dimensions").is_none() {
             nbtio::set(data, "dimensions", Nbt::Compound(Vec::new()));
         }
@@ -200,7 +233,7 @@ impl GenSettings {
 
     /// `data` compound.
     pub fn data(&self) -> Option<&Nbt> {
-        self.root.as_ref()?.get("data")
+        self.data.as_ref()
     }
 
     /// World seed (0 if unreadable).
@@ -256,11 +289,7 @@ impl GenSettings {
     /// Tests: a data pack dimension `name` of type `ty` added to the settings.
     #[cfg(test)]
     pub(crate) fn add_dimension_for_test(&mut self, name: &str, ty: &str) {
-        let root = self.root.get_or_insert_with(|| Nbt::Compound(Vec::new()));
-        if root.get("data").is_none() {
-            nbtio::set(root, "data", Nbt::Compound(Vec::new()));
-        }
-        let data = nbtio::get_mut(root, "data").expect("data compound");
+        let data = self.data.get_or_insert_with(|| Nbt::Compound(Vec::new()));
         if data.get("dimensions").is_none() {
             nbtio::set(data, "dimensions", Nbt::Compound(Vec::new()));
         }

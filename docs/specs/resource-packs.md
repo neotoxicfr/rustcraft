@@ -144,7 +144,7 @@ Reception of a `resource_pack_push` (`id`, `url`, `fingerprint`, `required`, `pr
   created (previous frame); a batch finished in the frame where it started (cached packs) therefore leaves it
   its 5 s. An announced size of zero makes the download fail (division by zero in the
   percentage) without changing the displayed message.
-- Singleplayer world pack: `resources.zip` in the world folder (file), loaded on opening like
+- Singleplayer world pack: `resourcepacks/resources.zip` in the world folder (file), loaded on opening like
   an imposed pack (on top of the stack, source "World", no prompt or network response), after the
   copy offered for experimental settings and before the disk space warning; screen
   "Preparing resources…" during loading; failure (unreadable meta, fallback reload):
@@ -247,8 +247,34 @@ the server packs being loaded are told **6**, those in use stay and are told **0
 depend on the video settings: a fault that only improved transparency would show is refused with the option off too.
 Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
 server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
-ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
-with them yet.
+ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use; only the screen
+effects and the full-screen copies are drawn with them yet.
+
+**Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
+loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
+sent and nothing waits for it. As it is shown once, it waits until it can be seen: not with the interface hidden, nor
+while something is drawn over the notifications (packs screen, prompt of the server, dialog, question on a link, debug
+options, end screen, terrain loading), nor during a connection or the preparation of a world, which end under the terrain
+loading screen. The most serious case, of the highest pack:
+
+1. compiler of the game not found: repeated at every load, since the player can repair it;
+2. some of the shaders are not drawn with: for now every program of `shaders/core/` but `blit_screen`, `blit_depth` and
+   `integrate_depth`, and what is told apart below;
+3. the terrain is drawn the way of the pack: fewer frames, more memory;
+4. another costly family is (interface, text, entities, items...).
+
+Not drawn from their files: the effects and the full-screen copies with a program we cannot translate (they are compiled
+while the resources load, to know). An effect the game itself ignores, or gives up the packs for, is not counted.
+`screenquad`, the vertex program of all the copies, also draws the light map and the last steps of improved
+transparency: it counts as not drawn with until those are.
+
+Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
+from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
+and effects (neither its name nor its other files) and the case are added to `shader_warnings.txt` in the cache folder,
+so that a pack left out in part is spoken of again once its terrain is drawn. The sentence is in French when the language
+of the game is a French one, in English otherwise; the packs screen shows it over the name of the pack, whose files are
+looked at and judged on another thread the first time the mouse gets there. Nothing there for a pack the game refuses:
+choosing it fails the load.
 
 **Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
 for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
@@ -275,6 +301,145 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
   includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
   at each start.
 
+**Screen effects, applied** (`pack_shaders/post_chain.rs`): one whose file or one of whose programs is not the game's is drawn
+from its files; the others stay hard-wired (`post_fx.rs`). The order of a frame is in `miscellaneous.md` § 6.2. Everything is made on
+the first use of the effect, once per load of the resources.
+
+- Images: the only one of the game that an effect of the frame may name is `minecraft:main`; one that names another (the
+  silhouettes of glowing entities, `minecraft:entity_outline`) or that does not exist is ignored until the next load. An image of the effect takes its own size or that
+  of the screen, RGBA of 8 bits, and is filled with `clear_color` on every frame; a `persistent` one only when it is made,
+  that is when its size changes or when the effect was not asked for on the frame before. Its depth reads 0 everywhere. An
+  effect that declares `minecraft:main` itself no longer sees the frame.
+- Depth of `minecraft:main` (`use_depth_buffer`): 1 at the near plane (0.05), 0 at the far one and where nothing is drawn.
+  As soon as an effect is applied, the game draws the hand and what goes over it (screen overlays, totem, 3D crosshair)
+  into a depth of its own, then lays it over the world's wherever it holds something, nearer or not (`integrate_depth`).
+  The "always in front" traces of the debug overlays (cube of the current section, texts of the test blocks) go the same way
+  just before, at the end of the world.
+  Ours: the same, but only if an effect of the frame reads the depth; without one, nothing changes in the images of the
+  frame. The depth is copied into an image of floats laid out like the game's, and blends between texels like it where the
+  card can.
+- File of an input: `textures/effect/<path>.png` of its namespace, at its real size whatever `width` and `height` say; missing: the
+  missing texture. Every image is read clamped to its edges, bilinear or not.
+- Pass: three vertices without data, back faces left out, no blending, no depth. Only the passes that the frame or a persistent image
+  depends on are run, but all of them are compiled.
+- Blocks (std140): `SamplerInfo`, size of the output then of each input in the order of the file; `Globals`, 48 bytes: block of the
+  camera, strength of the glint, camera to its block (negative), part of the day gone by, size of the screen, menu blur
+  radius, RGSS; then those of the file. One resource per name: a block of the file goes over the one of the game, with its
+  values, or with those of the game if its list is empty. Declared that way, three more blocks have values of the game:
+  `Projection` (texels of the frame from its bottom left corner, near 0.1, far 1000), `Fog` (none: no colour, distances at
+  the largest float) and `Lighting` (the lights of the dimension, those of the 3D items under the totem animation). A block
+  named like the image of an input (`InSampler`) hides it: a program that reads the image does not compile, one that reads
+  the block makes the effect ignored, one that reads neither is drawn. Ignored too: an effect one of whose passes reads any
+  other block declared with an empty list, or one with an image too large for the card. The part of the day counts
+  the fraction of the current tick, 1 in a frozen world (`/tick freeze`): the hour stands still.
+- A program that does not compile: the pass is built with the files of the game alone. If this fails too, the packs are
+  given up, once per load: the player's packs are taken away as in a failed load, the resources loaded again behind an opaque screen, and
+  the notification has a second line, `resourcePack.runtime_failure`. If only packs of the server or of the world are left,
+  the session ends on the title screen with `resourcePack.load_fail` alone.
+- Two effects have a moment of their own; their persistent images are kept from one use to the next (new size or reload
+  apart), and one that does not compile, or that names an image it is not given, gives up the packs. Asked for by
+  `/posteffect`, they are effects of the frame like the others: one that names another image is only ignored, and one
+  that leaves the list loses its persistent images:
+  - `entity_outline`, once the world is drawn: it may name `minecraft:entity_outline`, the silhouettes, which it has to turn
+    into the outlines, and `minecraft:main`, whose depth is the world's alone. The result is laid over the frame (red, green
+    and blue only) after the hand and the picture for the icon of the world, before the effects of the frame. Without
+    the effect (hidden, unreadable, given up), or if it leaves the silhouettes alone, these are laid as they are.
+  - `blur`, behind the menus: only `minecraft:main`, whose depth has just been cleared. Without the effect, no blur.
+  - Where a value that does not exist makes the drawing impossible (block without a value, depth of the silhouettes), the
+    game crashes; ours draws its own.
+- Ours: the frame is turned over into an image laid out like the game's and back after the last pass; a pass that reads the image it
+  draws into reads it as it was before the pass. When the game draws an effect and we cannot (program not translated), the
+  hard-wired one stands in if there is one, with a line in the log.
+- `/posteffect` offers the effects of the stack, those of the game alone without a compiler: they are the ones drawn.
+
+**Full-screen copies, applied** (`pack_shaders/copies.rs`): one whose program is not the game's is drawn with it, three
+vertices without data (`screenquad`); the others stay ours. Built on the first frame that needs them; one that cannot be
+stays ours, with a line in the log.
+
+- `blit_screen`: outlines of the glowing entities laid over the frame; in improved transparency, bounds of the depths copied
+  before their culling (four numbers a texel: our compact form of the bounds is left aside while a pack replaces one of
+  the copies of this option).
+- `integrate_depth`: depth of the hand laid over the world's, only when an effect reads it.
+- `blit_depth`: in improved transparency, depth of the solids copied for the clouds and for the water hidden by the boats.
+
+### 6.2 Atlases of two dimensions
+
+The game puts its images side by side on twelve atlases; we keep them in layers and sheets. A shader of a pack reads the
+size of the atlas and computes with the texture coordinates, so the atlas it is given has to be that of the game
+(`rc_pack_shaders::Atlas`, then `pack_shaders/atlas.rs` on the card). It is made for a family of shaders that reads
+it, never otherwise.
+
+- **Images**: every one that the sources of `atlases/<atlas>.json` name, the packs from the lowest to the highest, the last source
+  winning; the missing texture (16 × 16) on each atlas. Left out, and so shown as the missing texture: unreadable PNG; image
+  that is not a multiple of its frame; palettes missing or of different sizes; `.mcmeta` with one refused value in
+  `animation` or `texture` (`gui` too for that atlas), even `null` in place of the section. Numbers are truncated,
+  never refused for their decimals.
+- **Levels**: only for the blocks, from the option "Mipmap Levels" (0 to 4), lowered to what the image divisible by 2 the fewest
+  times allows (width and height of a frame).
+- **Margin**: `1 << levels`, times 1, 2 or 4 when the filtering is anisotropic (2x, 4x, 8x), on the four sides of the
+  images of every atlas. Room taken: image and margins, rounded up to a multiple of `1 << levels`.
+- **Order**: highest first, then widest, then by path and namespace.
+- **Place**: the first free zone with enough room, in the order they were made. A zone is cut in three by its first image:
+  the image, what is left below, what is left to the right; the corner common to both goes to the right one when
+  `max(height, width left)` is at least `max(width, height left)`, otherwise to the one below. Without room, the atlas grows to
+  the next power of two: along the side that has to grow if there is only one, otherwise the width as long as it is not larger
+  than the height.
+- **Failures of the whole load**: an image without room in the largest atlas (the largest power of two that fits both in the
+  longest side of an image on the card and in the square root of a quarter of its largest allocation: 16,384 on the usual ones,
+  8,192 under 1 GiB per allocation, up to 32,768 with OpenGL; we never go over 16,384);
+  a strip whose animation comes down to a single step; a source that makes a name with a forbidden character.
+- **Drawing**: the pipelines `animate_sprite_blit` and `animate_sprite_interpolate`, which a pack can change, draw every
+  image and its margin on each level (nearest texel, edges repeated). Block `SpriteAnimationInfo`: projection of the
+  level, place of the image, margin divided by its width and by its height, level. Six vertices; the share of the next
+  image, in thousandths, is in their numbers above the third bit. Still images are drawn once; animated ones when their
+  image changes, blended ones at each tick.
+- Reduced images: the empty pixels are filled first (`docs/specs/models.md`), except for the images whose path
+  starts with `item/`.
+
+Proof: `tools/extractor/atlas_oracle` has the installed game do the same work; its fingerprints of the places, blocks and pixels
+of the twelve atlases, under every setting, are those of our tests, along with 3,000 random placements.
+
+### 6.3 Drawings of the frame
+
+Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
+pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
+all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none yet.
+
+- **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
+  than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
+  pipelines of the family with the same two. If those fail too, the family is drawn our way. The programs of the pack left
+  out so are listed for the warning (§ 6.1): those that cannot be translated while the resources load, those that only the
+  card refuses when the pipelines are made, before the notification. The packs screen, which judges a pack without a
+  card, does not know of the latter.
+- **Improved transparency**: the game draws the translucent part of most families in stages, with pipelines of their own.
+  Such a family is wholly ours while the option is on, its solid part too: nothing of it is recorded, and its programs are
+  added to those left out, which the player is told of even if the option is turned on in game (not in the packs screen).
+  The families without a stage are drawn the way of the pack in both cases: interface, screen effects, panorama, sky,
+  leashes, portals, light.
+- **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
+  limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
+  triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its
+  outer corners, `n`, `n + 1`, then 0.
+- **Numbers**: programs tell the corners apart with `gl_VertexID` (`gl_VertexIndex`). In a shared buffer, each draw starts at the
+  next multiple of the size of its own vertices: its first number is the bytes before it divided by that size, not always
+  a multiple of 4.
+  - The interface has one such buffer for the frame.
+  - The things of the world (entities, items, blocks out of the terrain, particles, texts, leashes, lines, debug displays) have another,
+    which is emptied after each batch: the world, the hand, what covers the eyes (fire, water, block, totem), each icon redrawn in
+    the sheet of the items, each model shown in a screen. The first draw of a batch starts from 0. In a batch the draws are
+    put kind after kind, in an order of the kinds that the game does not fix (it can change from one launch to another).
+  - The rest has buffers of its own. Most start from 0, but some draw a part of a buffer: the moon from 4 times its phase,
+    the snow from 4 times the number of columns of rain, a side of the world border from 4 times its number (south, west,
+    north, east), the coloured lines of the 3D crosshair from 12, a section of the terrain from its place in a buffer that many share.
+- **Blocks** (`uniforms.rs`, std140): `Globals` 48 bytes, `Projection` 64, `DynamicTransforms` 156, `Fog` 40, `Lighting` 28,
+  `TerrainUniform` 72, `ChunkSection` 16, `CloudInfo` 44, `LightmapInfo` 92. Past the end of what the game gives, a program
+  reads zeros here. Without fog, the colour is 0 0 0 0 and the six distances are the largest number.
+- **Images**: without smaller levels, the level read stops at 0.25, which still tells an image seen smaller than it is from one
+  seen larger.
+- What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
+  (`visibility.md`): its programs may leave the fog out.
+
 ## 7. Known differences in Rustcraft
 
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found
@@ -284,8 +449,12 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
 - Reload: the rendering engine is recreated on the same window (all GPU resources
   re-sent); skins are requested again from the disk cache, placed player heads come back on
   their next update.
-- No reload failure other than
-  an unreadable server pack meta (loading falls back to default values).
+- An unreadable server pack meta is no reload failure (loading falls back to default values).
+- "Always in front" traces of the debug overlays: written straight into the depth of the world that effects read, without the
+  `integrate_depth` of a pack that replaces it. When no effect of the frame is applied, the game empties the depth of the world
+  before drawing them, and an `entity_outline` of a pack that reads it then finds nothing but them; ours finds the world too.
+- An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
+  blend floats of 32 bits.
 - Bench: `crates/rc-client/examples/pack_mock.rs` (fake server that pushes packs in
   configuration), demonstrations `RUSTCRAFT_RELOADTEST`, `RUSTCRAFT_PACKPROMPT`,
   `RUSTCRAFT_PACKSCREEN`.

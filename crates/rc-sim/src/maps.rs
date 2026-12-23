@@ -504,7 +504,8 @@ impl Server {
     pub(crate) fn map_get(&mut self, id: i32) -> Option<&mut MapData> {
         if !self.maps.maps.contains_key(&id) && !self.maps.absent.contains(&id) {
             let path = self.maps_dir().join(format!("{id}.dat"));
-            match crate::nbtio::read_dat(&path).ok().as_ref().and_then(MapData::from_nbt) {
+            let root = crate::saved_data::read(&path, rc_datafix::SavedData::MapData);
+            match root.as_ref().and_then(MapData::from_nbt) {
                 Some(m) => {
                     self.maps.maps.insert(id, m);
                 }
@@ -520,8 +521,7 @@ impl Server {
     fn map_next_id(&mut self) -> i32 {
         if self.maps.last_id.is_none() {
             let path = self.maps_dir().join("last_id.dat");
-            let v = crate::nbtio::read_dat(&path)
-                .ok()
+            let v = crate::saved_data::read(&path, rc_datafix::SavedData::MapIndex)
                 .and_then(|r| r.get("data").and_then(|d| crate::nbtio::int(d, "map")))
                 .unwrap_or(-1) as i32;
             self.maps.last_id = Some(v);

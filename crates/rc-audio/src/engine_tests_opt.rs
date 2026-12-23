@@ -2,7 +2,7 @@
 //! depend neither on the game installation nor on a device (simulated output).
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use super::*;
@@ -14,10 +14,13 @@ const JSON: &str = r#"{
   "test.stereo": {"sounds": [{"name": "test/stereo", "volume": 0.8}]}
 }"#;
 
-/// Minimal resources in `target/test-audio/<name>` (the `.ogg` files are never decoded:
-/// their PCM is put in the cache in advance).
+/// Minimal resources in `target/test-audio` (the `.ogg` files are never decoded: their PCM is put
+/// in the cache in advance). A folder per call: two tests of the same name would otherwise empty
+/// each other's `sounds.json` while it is read.
 fn assets(name: &str) -> Arc<Assets> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-audio").join(name);
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let own = format!("{name}-{}", CALLS.fetch_add(1, Ordering::Relaxed));
+    let dir = rc_testdata::scratch(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-audio").join(own));
     let snd = dir.join("assets/minecraft/sounds/test");
     std::fs::create_dir_all(&snd).unwrap();
     for f in ["mono", "loop", "stereo"] {

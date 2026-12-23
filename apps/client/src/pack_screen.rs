@@ -6,6 +6,7 @@
 
 use hashbrown::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use rc_assets::packs::Compat;
@@ -16,6 +17,7 @@ use winit::keyboard::{KeyCode, ModifiersState};
 use crate::App;
 use crate::gui::Gui;
 use crate::options::{Options, Val};
+use crate::pack_shaders::warning;
 use crate::pack_stack::{self, FolderWatch, PackEntry};
 use crate::server_list::Column;
 use crate::widgets::{self, Event, Kind, Panel, TextField, Widget, chars, tr};
@@ -102,6 +104,12 @@ pub(crate) struct PackScreen {
     /// Icons: slot `dyn/pack_icon/<i>` per pack (`None`: unknown icon); to write.
     icons: HashMap<String, Option<usize>>,
     uploads: Vec<(usize, Vec<u8>)>,
+    /// What to say of the shaders of a pack; `None`: data packs.
+    shader_case: Option<fn(&Path) -> Option<warning::Case>>,
+    /// Its answers, asked on another thread the first time the mouse is over the name of a pack.
+    shader_cases: HashMap<String, Arc<OnceLock<Option<warning::Case>>>>,
+    /// The fixed pack is the one of the world, not one of a server.
+    world_pack: bool,
     confirm: Option<Confirm>,
     watch: FolderWatch,
     inworld: bool,
@@ -306,6 +314,9 @@ impl PackScreen {
             rows: [None, None],
             icons: HashMap::new(),
             uploads: Vec::new(),
+            shader_case: None,
+            shader_cases: HashMap::new(),
+            world_pack: false,
             confirm: None,
             watch,
             inworld,
@@ -321,6 +332,7 @@ impl PackScreen {
     pub(crate) fn reread(&mut self, stack: &pack_stack::PackStack) {
         self.fill(stack, self.selected.clone());
         self.icons.clear();
+        self.shader_cases.clear();
     }
 
     /// The folder is to be read again (called every frame).
@@ -355,6 +367,7 @@ impl PackScreen {
     /// its description and its compatibility as first shown (its icon alone is read again).
     fn fill(&mut self, stack: &pack_stack::PackStack, selected: Vec<String>) {
         let mut shown = std::mem::take(&mut self.known);
+        self.world_pack = stack.world;
         for p in &stack.known {
             let desc = gray(match p.source {
                 Some(source) => Component::translate(
@@ -620,12 +633,10 @@ impl PackScreen {
             return;
         }
         let t = |k: &str| tr(&gui.lang, k, &[]);
-        let mut c = Column::new(
+        let mut c = Column::question(
             Component::translate("pack.incompatible.confirm.title", vec![]),
             Component::translate(format!("pack.incompatible.confirm.{}", s.entry.compat.key()), vec![]),
             vec![(YES, t("gui.yes"), 150), (NO, t("gui.no"), 150)],
-            20,
-            0,
         );
         c.layout(gui);
         self.confirm = Some(Confirm::Incompatible(id.to_owned(), c));
@@ -721,6 +732,37 @@ impl PackScreen {
             });
         self.icons.insert(id.to_owned(), slot);
         slot
+    }
+
+    /// Sentence on the shaders of the pack whose name is at the position `hover` (see [`Self::hit`]), in the language of
+    /// code `code`; `None` until its files have been looked at.
+    fn shader_note(
+        &mut self,
+        (_, id, x, y): &(Side, String, f32, f32),
+        m: &dyn rc_text::Metrics,
+        lang: &rc_text::Lang,
+        code: &str,
+    ) -> Option<String> {
+        let search = self.shader_case?;
+        let s = self.known.get(id)?;
+        // Icon and description, then the packs that come with the game.
+        if *x < 34.0 || !(0.0..11.0).contains(y) || s.entry.source.is_some() {
+            return None;
+        }
+        let answer = self.shader_cases.entry(id.clone()).or_insert_with(|| {
+            let answer = Arc::new(OnceLock::new());
+            let (to, path) = (answer.clone(), s.entry.path.clone());
+            let look = move || _ = to.set(search(&path));
+            let _ = std::thread::Builder::new().name("pack-shaders".into()).spawn(look);
+            answer
+        });
+        let case = (*answer.get()?)?;
+        let owner = match (s.fixed, self.world_pack) {
+            (true, true) => warning::Owner::World,
+            (true, false) => warning::Owner::Server,
+            (false, _) => warning::Owner::player(&s.entry.title, m, lang),
+        };
+        Some(warning::text(case, &owner, code).1)
     }
 
     /// Input of the screen; true once it is left: "Done" and Escape both keep the lists as shown.
@@ -853,6 +895,14 @@ impl PackScreen {
         gui.sprite_tiled(head, 0.0, (HEADER - 2) as f32, w as f32, HEADER as f32, 32.0, 2.0, 0.0, 0.0);
         gui.sprite_tiled(foot, 0.0, (h - FOOTER) as f32, w as f32, (h - FOOTER + 2) as f32, 32.0, 2.0, 0.0, 0.0);
         self.panel.draw(gui, q, mouse, 0.0);
+        if let (Some(hover), Some(m)) = (&hover, mouse)
+            && self.panel.tooltip_target(mouse).is_none()
+            && let Some(note) = self.shader_note(hover, gui, &gui.lang, o.s("lang"))
+        {
+            let lines = rc_text::wrap(gui, &chars(&note), 170.0);
+            let row = (self.list_x(hover.0), (m.1 - hover.3) as i32 - 2, LIST_W, ENTRY_H);
+            widgets::draw_tooltip(gui, q, &lines, row, mouse);
+        }
         for (slot, rgba) in self.uploads.drain(..) {
             gui.write_sprite(q, &format!("dyn/pack_icon/{slot}"), (64, 64), &rgba);
         }
@@ -998,6 +1048,7 @@ impl App {
         self.packs.stack.rescan();
         self.menus.high_contrast_pack = self.packs.stack.get(crate::pack_stack::HIGH_CONTRAST).is_some();
         screen.reread(&self.packs.stack);
+        screen.shader_case = Some(warning::case_of_pack);
         self.packs.screen = Some(Box::new(screen));
     }
 
@@ -1141,12 +1192,10 @@ fn dropped_files(confirm: &mut Option<Confirm>, dropping: &mut bool, path: &std:
 fn drop_confirm(gui: &Gui, files: Vec<PathBuf>) -> Confirm {
     let t = |k: &str| tr(&gui.lang, k, &[]);
     let names = files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ");
-    let mut c = Column::new(
+    let mut c = Column::question(
         Component::translate("pack.dropConfirm", vec![]),
         Component::text(names),
         vec![(YES, t("gui.yes"), 150), (NO, t("gui.no"), 150)],
-        20,
-        0,
     );
     c.layout(gui);
     Confirm::Drop(files, c)
@@ -1251,6 +1300,8 @@ fn classify(e: &WindowEvent) -> In<'_> {
 
 #[cfg(test)]
 mod reread_tests;
+#[cfg(test)]
+mod tests_ecarts_sh06;
 
 #[cfg(test)]
 mod tests {

@@ -452,7 +452,8 @@ start / stop / abort of mining, `use_item_on`, `use_item`.
   `..._creative_delay` (0) if invulnerable; other entities: immediate; return delay 10 (player)
   or 300. Arrival: coordinates × scale (1/8 toward the Nether), nearest existing portal within
   a square of 16 (toward the Nether) or 128 blocks (distance, then lowest Y, then the first chunk in
-  the order z, x; a chunk read from disk for it is read once per session), otherwise creation:
+  the order z, x; a chunk read from disk for it is read once per session, its generation finished or
+  not: the surface of a converted world of before 1.18 is not), otherwise creation:
   spiral of radius 16, columns scanned from the `MOTION_BLOCKING` height, complete frame preferred,
   otherwise partial, otherwise 3×2 obsidian platform in the air (Y 70 at least). Relative position in
   the portal kept, yaw + 90° if the axes differ, velocity kept. Packets: `respawn`

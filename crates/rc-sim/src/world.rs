@@ -391,11 +391,39 @@ impl Dimension {
         self.read_raw(sub, chunks).into_iter().map(|(p, raw)| (p, raw.ok().flatten())).collect()
     }
 
+    /// The structure starts chunk `chunk` records on disk ([`chunk::stored_starts`]). `None`: no such
+    /// chunk, or not readable.
+    pub(crate) fn stored_starts(&self, chunk: (i32, i32)) -> Option<rc_proto::nbt::Nbt> {
+        let root = self.load_raw("region", &[chunk]).pop()?.1?;
+        chunk::stored_starts(root, &self.name, self.generator.as_deref())
+    }
+
     /// Like [`Dimension::load_raw`], with why a chunk could not be read. Lists are only read here by
     /// the generation thread: work of the background, left on the shared pool.
     pub(crate) fn read_raw(&self, sub: &str, chunks: &[(i32, i32)]) -> Vec<((i32, i32), RawRead)> {
         let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
         self.load_raw_split_with(sub, chunks, usize::MAX, plan)
+    }
+
+    /// The raw compounds of the chunks of `chunks` that an older version may have made, that hold
+    /// structure starts or that `wanted` asks for; the bytes of the others are searched but not
+    /// parsed: they read as absent.
+    pub(crate) fn read_maybe_old(
+        &self,
+        chunks: &[(i32, i32)],
+        wanted: impl Fn((i32, i32)) -> bool + Sync,
+    ) -> Vec<((i32, i32), RawRead)> {
+        let plan = LoadPlan { off_pool: false, ..LoadPlan::from_switches() };
+        let tasks = tasks_by_region(chunks, MAYBE_OLD_PER_TASK);
+        let files = self.open_regions(&self.region_dir(), &tasks, plan);
+        self.read_tasks(tasks, plan, none_open(&files), |r, (x, z)| {
+            let Some(f) = file_of(&files, r).map_err(Unreadable::clone)? else { return Ok(None) };
+            let read = f.read_then(local_index(x, z), x, z, plan.read, |bytes| {
+                let parsed = chunk::may_be_old(bytes) || chunk::holds_starts(bytes) || wanted((x, z));
+                parsed.then(|| crate::nbtio::parse_root(bytes))
+            });
+            self.raw_chunk("region", (x, z), read.map(Option::flatten))
+        })
     }
 
     /// Like [`Dimension::read_raw`], regions split as in [`Dimension::load_split_with`].
@@ -459,6 +487,28 @@ impl Dimension {
         regions.into_par_iter().map(open).collect()
     }
 
+    /// The chunks `chunks` read whatever their status, as if their generation was finished: for
+    /// their blocks only.
+    pub(crate) fn load_as_finished(
+        &self,
+        chunks: &[(i32, i32)],
+        data: &VersionData,
+        states: &States,
+    ) -> Vec<((i32, i32), Load)> {
+        let read = |root: Option<rc_proto::nbt::Nbt>| {
+            let Some(mut root) = root else { return Load::Absent };
+            if let Err(why) = chunk::upgrade(&mut root, &self.name, self.generator.as_deref()) {
+                return Load::Skipped(why);
+            }
+            crate::nbtio::set(&mut root, "Status", rc_proto::nbt::Nbt::String("minecraft:full".into()));
+            chunk::parse(root, data, states, self.height).map_or_else(Load::Skipped, |c| Load::Loaded(Box::new(c)))
+        };
+        self.read_raw("region", chunks)
+            .into_iter()
+            .map(|(p, root)| (p, root.map_or_else(Load::Unreadable, read)))
+            .collect()
+    }
+
     /// All chunks present in the dimension (tests, measurements).
     pub fn load_everything(&self, data: &VersionData, states: &States) -> Vec<((i32, i32), Load)> {
         self.load_everything_with(data, states, LoadPlan::from_switches())
@@ -509,6 +559,9 @@ impl Dimension {
             .collect()
     }
 }
+
+/// Chunks per pool task of [`Dimension::read_maybe_old`]: inflating one costs about 0.1 ms.
+const MAYBE_OLD_PER_TASK: usize = 8;
 
 /// The open file of region `r`, if there is one, or why it does not open.
 fn file_of(files: &OpenRegions, r: (i32, i32)) -> Result<Option<&SharedRegion>, &Unreadable> {

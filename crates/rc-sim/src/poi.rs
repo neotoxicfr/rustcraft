@@ -962,9 +962,9 @@ impl Server {
         }
     }
 
-    /// Indexes a loaded chunk: sections read from `poi/` kept if valid, otherwise scanned
-    /// (tickets kept for the positions already known). True if the chunk is indexed afterwards
-    /// (false: not loaded).
+    /// Indexes a loaded chunk: sections read from `poi/` kept if valid, otherwise scanned (what is
+    /// recorded at a position that still has some point of interest stays, type and tickets). True
+    /// if the chunk is indexed afterwards (false: not loaded).
     pub(crate) fn poi_ensure(&mut self, cx: i32, cz: i32) -> bool {
         if self.mobs.poi.indexed.contains(&(cx, cz)) {
             return true;
@@ -999,10 +999,10 @@ impl Server {
             }
             let mut records = Vec::with_capacity(found.len());
             for (p, ty) in found {
-                let free = old
+                let (ty, free) = old
                     .as_ref()
-                    .and_then(|o| o.records.iter().find(|r| r.pos == p && r.ty == ty))
-                    .map_or_else(|| ty.max_tickets(), |r| r.free);
+                    .and_then(|o| o.records.iter().find(|r| r.pos == p))
+                    .map_or_else(|| (ty, ty.max_tickets()), |r| (r.ty, r.free));
                 self.mobs.poi.seq += 1;
                 records.push(Record { pos: p, ty, free, seq: self.mobs.poi.seq });
             }
@@ -1049,9 +1049,9 @@ impl Server {
         if !maybe {
             return out;
         }
-        // Game order: the contained blocks (x, then z, then y the slowest).
-        for y in 0..16 {
-            for z in 0..16 {
+        // Game order: the contained blocks (x, then y, then z the slowest).
+        for z in 0..16 {
+            for y in 0..16 {
                 for x in 0..16 {
                     let s = sec.blocks.get(rc_world::block_index(x, y, z));
                     if let Some(&v) = t.get(s as usize)

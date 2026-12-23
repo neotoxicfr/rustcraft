@@ -66,7 +66,7 @@ Gzip. Root `{ Data: { … } }`. Keys seen in 26.3 (test world):
 |---|---|---|
 | `DataVersion` | int | **5023** for 26.3 |
 | `Version` | compound | `Id` (5023), `Name` (`"26.3"`), `Series` (`"main"`), `Snapshot` (byte) |
-| `version` | int | 19133 (constant of the "anvil" format) |
+| `version` | int | 19133 (constant of the "anvil" format); 19132 before 1.2, refused everywhere: play, "Optimize World", upgrade, re-creation |
 | `version_history` | list of int | data versions that opened the world (5023 appended unless it is already the last entry) |
 | `LevelName` | string | displayed name |
 | `LastPlayed` | long | ms since the epoch, rewritten on every save |
@@ -92,6 +92,9 @@ Rust singleplayer starts from the compound it read, updates `Time`, `LastPlayed`
 game rewrites whatever the file said (`Version`, `DataVersion`, `version`, `ServerBrands`,
 `WasModded`, `version_history`, rules above), then drops the same keys. Renaming the world and
 choosing its data packs only change their own key, in both.
+
+Gzip files are read as far as their content goes, like in the game: a wrong checksum, or bytes after
+the end, are nothing.
 
 Safe replacement (§ 8.2) with backup copy `level.dat_old`. On opening: if `level.dat` is
 unreadable, try `level.dat_old`. Recovery ("Restore" of the recovery screen): the damaged
@@ -186,9 +189,17 @@ At `sector · 4096`: `u32 length` (= bytes of the compressed stream **+ 1**), `u
 | `block_entities` | list | § 4.6 |
 | `block_ticks`, `fluid_ticks` | lists | § 4.7 |
 | `PostProcessing` | list of lists of `short` | one list per section (index 0 = lowest section); each `short` = packed local position `x | y << 4 | z << 8` of a block taken up once the chunk and its 8 neighbours are `full` (a fluid flows, another block recomputes its shape), in the list's order, duplicates included. Filled in a `full` chunk whose neighbours were never all there (edge of the explored area), empty lists afterwards |
-| `structures` | compound | `starts` (structure starts, by id) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
-| `entities` | list | **only** in non-`full` chunks (entities waiting for generation) |
-| a chunk's upgrade data, `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
+| `structures` | compound | `starts` (structure starts, by id; read back: `generation-terrain.md` § 11.6) and `References` (by id, long array = packed chunks, `x` low bits / `z` high bits, containing the start) |
+| `entities` | list | **only** in non-`full` chunks (entities waiting for generation) and in the chunks of a world of 1.16.5 or older (§ 4.8) |
+| `UpgradeData` | compound | optional, blocks the conversion of an old world marked for a shape update (below) |
+| `blending_data`, `below_zero_retrogen` | compounds | optional, old worlds or generation blending |
+
+`UpgradeData`: `Indices` (compound, one int array per section, by its number from the bottom: cells
+`y << 8 | z << 4 | x`), `Sides` (byte, one bit per side or corner to walk whole, from the north then
+clockwise), `neighbor_block_ticks` and `neighbor_fluid_ticks` (ticks held for the chunks around, as in
+§ 4.7). Run once, when the chunk and its 8 neighbours are there, between `PostProcessing` and the
+saved ticks (`rc-sim/src/upgrade_data.rs`): fences, panes and walls join, chests pair up. Until then it
+is saved with the chunk, empty lists left out, and not at all once no list and no side is left.
 
 26.3 statuses (generation order, read from the registry): `empty`, `structure_starts`,
 `structure_references`, `biomes`, `terrain` (groups noise, surface and caves of the old
@@ -247,9 +258,22 @@ in the low nibble. Absent ⇒ unknown (not "zero"). If `isLightOn` is absent, th
 official game recomputes all of the chunk's light on loading.
 Rust singleplayer: on reading, if `isLightOn` is 1, the stored light is sent as is to the client
 (format identical to `chunks.md` § "Chunk packet with light"); after block changes,
-the light is recomputed by the engine of `lighting.md`, then rewritten with `isLightOn = 1`. Acceptable
-fallback: write without `isLightOn` (the official game will repair it) — to be avoided, Rust singleplayer would
-then reread wrong light.
+the light is recomputed by the engine of `lighting.md`, then rewritten with `isLightOn = 1`.
+Without the mark (converted chunk, cached data erased by "Optimize World"), a finished chunk is lit
+as soon as it is read, with the neighbours that are loaded, and again as each of the others comes
+(`rc-sim/src/relight_on_load.rs`); it is marked, and saved, once its 8 neighbours are there. The
+game waits for the 8 first.
+- **What crosses the borders**: only light computed since the chunks were loaded. The chunk starts dark;
+  its own sources spread into it and into its neighbours, stopping at a cell that already has as much
+  light. The light a neighbour was read with does not come in: next to its torch, or under a roof open on
+  its side, the chunk keeps a **dark seam**, sent to the players and saved like that. Light a neighbour
+  received or computed since then does come in, and so does that of a neighbour just generated: a furnace
+  lit in the neighbour while the chunk still waits for its other neighbours keeps lighting it. Where the
+  light of the neighbour goes down, the game clears the cells and lets light in again; what they hold
+  afterwards comes in too, even if it was there before.
+- **How long the seam stays**: in the game, until a block whose light properties change next to it pulls
+  the light in, and only where that light reaches. Here the relight after a change computes its whole
+  zone (15 blocks around) again, so a change nearby is enough and the zone is complete.
 
 ### 4.5 Heightmaps
 `Heightmaps`: one long array per type. 256 columns, index `x + z · 16`, value = `y_free −
@@ -279,7 +303,7 @@ components carried by the block, often empty), plus the type's own fields (e.g. 
 `LootTable`…; sign: `front_text`/`back_text`, `is_waxed`). Milestone 1: Rust singleplayer **keeps the
 compound it read as is** and only modifies it for the blocks it knows how to handle; a block entity whose
 block disappears is deleted; a placed block that requires one creates a minimal one (`id`, `x`, `y`, `z`,
-`components: {}`).
+`components: {}`). A container read with a `LootTable` is empty: the `Items` written beside it do not count.
 
 ### 4.7 Scheduled ticks
 `block_ticks` / `fluid_ticks`: compounds `{ i: block or fluid id, x, y, z (absolute),
@@ -298,6 +322,11 @@ An entity: `id`, `UUID` (int[4], most significant first), `Pos` (3 doubles), `Mo
 `NoGravity`, `Glowing`, `Tags`, `Passengers` (list of nested entities), `data`, then the specific
 fields (e.g. item frame: `Item`, `Facing`, `block_pos`, `ItemRotation`, `ItemDropChance`, `Fixed`,
 `Invisible`; mobs: `Health`, `attributes`, `equipment`, `Brain`, `PersistenceRequired`…).
+- The `entities` a chunk itself holds come to life when it becomes `full`, before its entity file is
+  read: of two with the same UUID, the one of the chunk stays. The chunk is then saved without them,
+  the entity file with them. Rust singleplayer (`rc-sim/src/chunk_entities.rs`): they stay in the chunk
+  as long as the entity file cannot be read nor written, and a chunk never rewritten (unknown block)
+  gives them only until its entity file has something for it.
 - The entity chunk is written **in full** on each save of its entities; if none
   remain, the location is **erased** (§ 3.3.5).
 - Milestone 1: entities kept as raw NBT, rewritten as is (except those removed by the
@@ -308,7 +337,8 @@ Root: `DataVersion`, `Sections` (compound indexed by the section Y as text: `"-4
 section `{ Valid: byte, Records: [{ pos: int[3], type: "minecraft:home", free_tickets: int }] }`.
 The official game only rebuilds a section **if `Valid` is 0 or if it is absent** (and the
 block section contains a "point of interest" state: beds, workstations, bell, beehives,
-Nether portal, lodestone…). Rust singleplayer rule: when a block change adds or removes a
+Nether portal, lodestone…). It walks the section along x, then up, then along z, and keeps the whole
+record of a position that still has such a state, even of another type; so does singleplayer. Rust singleplayer rule: when a block change adds or removes a
 point-of-interest state, write the matching `poi` section with `Valid = 0` (keeping its
 `Records`); the official game will fix it.
 
@@ -401,7 +431,7 @@ Principle: **Rust singleplayer rewrites the compound it read**, replacing only t
 handles; any unknown key (including from a future version or a mod) is copied as is.
 - Modified chunk: replace `sections` (blocks, unchanged biomes copied, light), `Heightmaps`,
   `block_entities`, `block_ticks`/`fluid_ticks` if handled, `LastUpdate`, `InhabitedTime`; keep
-  `structures`, `PostProcessing`, a chunk's upgrade data, `blending_data`, etc.
+  `structures`, `PostProcessing`, `UpgradeData`, `blending_data`, etc.
 - What the chunk keeps of the compound between saves need not hold what memory holds: a section
   memory gives back byte for byte (palette as held, keys in our order or in the game's) keeps only
   its key order. The game writes a compound in the order of its hash table (Java string hash,
@@ -503,11 +533,12 @@ converted like any other.
   rule before the conversion existed):
   - 5023 ⇒ opened as it is;
   - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - below 4899 (files to move first, or older than the conversion covers) ⇒ refuse to open and
-    suggest going through the official 26.3 game first;
+  - from `OLDEST_CONVERTIBLE` (2852, `datafix.md`) to 4898 ⇒ upgraded first, its files moved, then
+    opened;
+  - older ⇒ refuse to open and suggest going through the official 26.3 game first;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
 - Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
-  4899 on; an older one is treated as not loadable (empty), never rewritten.
+  `OLDEST_CONVERTIBLE` on; an older one is treated as not loadable (empty), never rewritten.
 - World data pack other than `vanilla` that adds registries (biomes, dimensions…): taken at the
   opening, terrain included (`integrated-server.md`, "Data packs and terrain"). The dimensions a
   pack declares are not written back to `world_gen_settings.dat`, unlike the game: a world whose

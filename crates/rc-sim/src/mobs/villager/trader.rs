@@ -342,9 +342,8 @@ impl Server {
             return;
         }
         self.mobs.npc.loaded = true;
-        let Ok(bytes) = std::fs::read(self.trader_data_path()) else { return };
-        let raw = crate::nbtio::decompress_auto(&bytes).unwrap_or(bytes);
-        let Ok(root) = crate::nbtio::parse_root(&raw) else { return };
+        let kind = rc_datafix::SavedData::WanderingTrader;
+        let Some(root) = crate::saved_data::read(&self.trader_data_path(), kind) else { return };
         let d = root.get("data").unwrap_or(&root);
         self.mobs.npc.spawn_delay = crate::nbtio::int(d, "spawn_delay").map_or(24000, |v| v as i32);
         self.mobs.npc.spawn_chance = crate::nbtio::int(d, "spawn_chance").map_or(25, |v| v as i32);

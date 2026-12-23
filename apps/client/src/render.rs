@@ -392,8 +392,11 @@ pub struct Renderer {
     pub(crate) queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     depth: wgpu::TextureView,
-    /// The depth target has the texture usage (improved transparency reads it).
+    /// The depth target has the texture usage (improved transparency or an effect of a pack reads it).
     depth_sampled: bool,
+    /// Depth of the hand and of what is drawn with it, apart from the world's, while an effect of a pack
+    /// reads the depth of the frame.
+    hand_depth: Option<wgpu::TextureView>,
     depth_paths: surface::DepthPaths,
     pipelines: [wgpu::RenderPipeline; 3],
     fluid_pipelines: [wgpu::RenderPipeline; 3],
@@ -447,6 +450,12 @@ pub struct Renderer {
     /// Effects applied to the last frame drawn (F3, `post_effects` entry).
     pub applied_effects: Vec<crate::post_fx::Effect>,
     pub post_blur: i32,
+    /// Age of the world and part of its current tick, for the effects of the packs.
+    pub post_time: (i64, f32),
+    /// `None`: the packs in use have no screen effect.
+    pub pack_effects: Option<crate::pack_shaders::post_chain::PackEffects>,
+    /// `None`: the packs in use replace no shader of what is drawn their way.
+    pack_shaders: Option<crate::pack_shaders::pipelines::PackShaders>,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
     /// End-of-frame `device.poll` removed (`RUSTCRAFT_OPT_NOPOLL`, default 1): the read
@@ -925,6 +934,7 @@ impl Renderer {
             // Made for a frame without improved transparency; `keep_depth_usage` follows the option.
             depth: depth_view(&device, config.width, config.height, depth_paths.depth_sampled(false)),
             depth_sampled: depth_paths.depth_sampled(false),
+            hand_depth: None,
             depth_paths,
             window,
             surface: surface::PresentationSurface::new(surface),
@@ -962,6 +972,9 @@ impl Renderer {
             post_effects: Vec::new(),
             applied_effects: Vec::new(),
             post_blur: 5,
+            post_time: (0, 0.0),
+            pack_effects: None,
+            pack_shaders: None,
             particles,
             up,
             no_poll: rc_data::env_str!("RUSTCRAFT_OPT_NOPOLL") != Some("0"),

@@ -33,7 +33,7 @@ de cette liste.
 | Fidélité au jeu officiel | **132 missions d'audit sur 157** corrigées et intégrées ; il en reste 25, soit environ 170 écarts moyens (visibles mais rares), plus des détails mineurs notés pour plus tard |
 | Optimisation | **133 missions sur 236** de la passe d'optimisation en cours faites, chacune mesurée |
 | Tests | environ **4 500** tests automatiques, dont beaucoup comparés bit à bit avec le jeu officiel |
-| Conversion des anciens mondes | commencée : les données sauvegardées par la 26.2 sont converties en 26.3 à la lecture ; un tronçon sauvegardé par une version plus ancienne n'est jamais écrasé et sa zone reste vide |
+| Conversion des anciens mondes | les mondes de 1.18 et après sont mis à niveau en 26.3 comme le fait le jeu ; un tronçon sauvegardé par une version plus ancienne n'est jamais écrasé et sa zone reste vide |
 | Narrateur | fait : écrans, discussion, annonces |
 | Packs de shaders | prévus, pas commencés |
 | Distance de rendu au-delà de 32 chunks, terrain lointain | prévus en options supplémentaires, désactivées par défaut ; pas commencés |
@@ -70,7 +70,7 @@ Encore sur la liste de fidélité (25 missions, environ 170 écarts moyens), par
 - commandes, menus, invités en réseau local, objets et combat, progrès et statistiques ;
 - quelques détails de la génération du monde et des packs ;
 - le carré de tronçons que le serveur intégré simule autour du joueur, un peu plus petit que celui du jeu ;
-- la conversion des mondes antérieurs à la 26.2, version par version ;
+- la conversion des mondes antérieurs à la 1.18, version par version ;
 - shaders core des packs de ressources (après le travail d'optimisation, à trancher).
 
 Faits mais **pas encore comparés systématiquement** au jeu officiel : écoulement des fluides,
@@ -85,7 +85,7 @@ d'attributs des infobulles.
   rendu logiciel.
 - Pas de **packs de shaders**, et les packs de ressources qui remplacent les
   shaders du jeu ne sont pas pris en charge.
-- Les données des **versions antérieures à la 26.2** ne sont pas encore converties : ouvre un tel
+- Les données des **versions antérieures à la 1.18** ne sont pas encore converties : ouvre un tel
   monde avec la 26.3 et lances-y d'abord « Optimiser le monde » (l'ouvrir seulement ne convertit que
   les tronçons lus).
 - Pas de distance de rendu au-delà de **32 chunks** ni de terrain lointain pour l'instant : les deux

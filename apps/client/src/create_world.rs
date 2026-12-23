@@ -324,44 +324,16 @@ enum RecreatedGenerator {
     Debug,
 }
 
-/// Overworld generator among the dimensions of a world to re-create. Like the game, the dimensions
-/// are read all or nothing: one without its type, or whose generator or biome source is unknown or
-/// lacks its settings, refuses the whole re-creation, as does a missing overworld. The names the
-/// settings refer to are checked against the packs (`load_for_creation`).
-fn overworld_generator(dimensions: Option<&Nbt>) -> Result<RecreatedGenerator, String> {
-    let Some(Nbt::Compound(dimensions)) = dimensions else { return Err("world_gen_settings without dimensions".into()) };
-    let mut overworld = None;
-    for (name, dimension) in dimensions {
-        let missing = |key: &str| format!("dimension {name} without {key}");
-        dimension.get("type").ok_or_else(|| missing("type"))?;
-        let generator = dimension.get("generator").ok_or_else(|| missing("generator"))?;
-        let settings = generator.get("settings").ok_or_else(|| missing("generator settings"));
-        let read = match generator.get("type").and_then(Nbt::as_str) {
-            Some("minecraft:noise") => {
-                settings?;
-                let source = generator.get("biome_source").ok_or_else(|| missing("biome source"))?;
-                let kind = source.get("type").and_then(Nbt::as_str).ok_or_else(|| missing("biome source type"))?;
-                // Closed list of the game (no pack adds to it), whose namespace may be left out.
-                if !matches!(
-                    kind.strip_prefix("minecraft:").unwrap_or(kind),
-                    "fixed" | "multi_noise" | "checkerboard" | "the_end"
-                ) {
-                    return Err(format!("dimension {name}: unknown biome source {kind:?}"));
-                }
-                RecreatedGenerator::Noise
-            }
-            Some("minecraft:flat") => {
-                settings?;
-                RecreatedGenerator::Flat
-            }
-            Some("minecraft:debug") => RecreatedGenerator::Debug,
-            other => return Err(format!("dimension {name}: unknown generator {other:?}")),
-        };
-        if name == "minecraft:overworld" {
-            overworld = Some(read);
-        }
-    }
-    overworld.ok_or_else(|| "world_gen_settings without overworld".into())
+/// Overworld generator among the dimensions of a world to re-create.
+fn overworld_generator(dimensions: &Nbt) -> Option<RecreatedGenerator> {
+    let kind = dimensions.get("minecraft:overworld")?.get("generator")?.get("type");
+    Some(if names(kind, "flat") {
+        RecreatedGenerator::Flat
+    } else if names(kind, "debug") {
+        RecreatedGenerator::Debug
+    } else {
+        RecreatedGenerator::Noise
+    })
 }
 
 /// Is `value` the name `minecraft:<name>`, its namespace left out or not?
@@ -779,14 +751,14 @@ impl CreateWorld {
         } else {
             Mode::Survival
         };
-        let wgs = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("world_gen_settings.dat"))
-            .map_err(|e| e.to_string())?;
-        let d = wgs.get("data").ok_or("world_gen_settings without data")?;
-        c.seed = rc_sim::nbtio::int(d, "seed").ok_or("world_gen_settings without seed")?.to_string();
-        c.structures = rc_sim::nbtio::int(d, "generate_structures") != Some(0);
-        c.bonus = rc_sim::nbtio::int(d, "bonus_chest") == Some(1);
+        // Refused whole when the game cannot read them. The names they refer to are checked against
+        // the packs (`load_for_creation`).
+        let d = rc_sim::saved_data::world_gen_settings(dir).map_err(|e| e.to_string())?;
+        c.seed = rc_sim::nbtio::int(&d, "seed").unwrap_or(0).to_string();
+        c.structures = rc_sim::nbtio::int(&d, "generate_structures") != Some(0);
+        c.bonus = rc_sim::nbtio::int(&d, "bonus_chest") == Some(1);
         let dimensions = d.get("dimensions").cloned().unwrap_or(Nbt::Compound(Vec::new()));
-        let generator = overworld_generator(Some(&dimensions))?;
+        let generator = overworld_generator(&dimensions).ok_or("no overworld")?;
         if let Ok(rules) = rc_sim::nbtio::read_dat(&dir.join("data").join("minecraft").join("game_rules.dat"))
             && let Some(Nbt::Compound(m)) = rules.get("data")
         {
@@ -814,12 +786,10 @@ impl CreateWorld {
         c.copy_world_packs(&folder);
         if d.get("legacy_custom_options").is_some() {
             let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
-            let col = Column::new(
+            let col = Column::question(
                 Component::translate("selectWorld.recreate.customized.title", vec![]),
                 Component::translate("selectWorld.recreate.customized.text", vec![]),
                 vec![button(1, "gui.proceed"), button(2, "gui.cancel")],
-                20,
-                20,
             );
             c.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Customized));
         }
@@ -1375,12 +1345,10 @@ impl CreateWorld {
         };
         eprintln!("data packs refused: {e}");
         let button = |id: u32, key: &str| (id, tr(lang, key, &[]), 150);
-        let col = Column::new(
+        let col = Column::question(
             Component::translate("dataPack.validation.failed", vec![]),
             Component::text(""),
             vec![button(1, "dataPack.validation.back"), button(2, "dataPack.validation.reset")],
-            20,
-            20,
         );
         self.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Invalid(from)));
     }
@@ -1547,12 +1515,10 @@ impl CreateWorld {
     /// "Create": question first for a world with experimental settings.
     fn on_create(&mut self, gui: &Gui) -> Vec<Msg> {
         if self.asks_before_creating() {
-            let col = Column::new(
+            let col = Column::question(
                 Component::translate("selectWorld.warning.experimental.title", vec![]),
                 Component::translate("selectWorld.warning.experimental.question", vec![]),
                 vec![(1, t(gui, "gui.yes"), 150), (2, t(gui, "gui.no"), 150)],
-                20,
-                20,
             );
             self.sub.push(Sub::Confirm(Box::new(col), ConfirmKind::Create));
             return Vec::new();
@@ -2740,7 +2706,7 @@ mod tests {
             let overworld =
                 Nbt::Compound(vec![("type".into(), Nbt::String("minecraft:overworld".into())), ("generator".into(), generator)]);
             let dimensions = Nbt::Compound(vec![("minecraft:overworld".into(), overworld)]);
-            c.set_recreated_type(overworld_generator(Some(&dimensions)).unwrap(), dimensions);
+            c.set_recreated_type(overworld_generator(&dimensions).unwrap(), dimensions);
         };
         let fixed = Nbt::Compound(vec![
             ("type".into(), Nbt::String("minecraft:fixed".into())),

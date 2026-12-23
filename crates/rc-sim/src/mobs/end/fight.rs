@@ -208,7 +208,7 @@ impl Server {
             return;
         }
         let path = self.dim.dir.join("data").join("minecraft").join("ender_dragon_fight.dat");
-        let root = nbtio::read_dat(&path).ok();
+        let root = crate::saved_data::read(&path, rc_datafix::SavedData::EnderDragonFight);
         let mut f = Fight::read(root.as_ref());
         // Setup: bar (UUID drawn from the world random), gateways shuffled by the seed.
         let r = &mut self.mobs.rng;
