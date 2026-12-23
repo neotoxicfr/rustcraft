@@ -69,6 +69,9 @@ impl crate::App {
     /// Armor or elytra put on from the hand: exchanged at once with what the slot holds, unless
     /// it is the same or may not be taken off.
     pub(super) fn put_on(&mut self, hand: usize, stack: &ItemStack) -> UseRes {
+        if !worn_by_a_click(self.item_name(stack.item)) {
+            return UseRes::Pass;
+        }
         let info = usize::try_from(stack.item).ok().and_then(|i| self.data.items.get(i));
         let Some(worn) = info.and_then(|i| 10usize.checked_sub(usize::from(i.equip_slot))) else { return UseRes::Pass };
         let bound = self.inventory.menu.get(worn).and_then(Option::as_ref).is_some_and(|stack| {
@@ -110,6 +113,11 @@ impl crate::App {
     }
 }
 
+/// A click puts wearable `item` on; carved pumpkins and heads go on the head from the inventory only.
+fn worn_by_a_click(item: &str) -> bool {
+    !(item.ends_with("carved_pumpkin") || item.ends_with("_head") || item.ends_with("_skull"))
+}
+
 /// One fuel burns 3600 ticks, 32000 at most in the minecart.
 fn add_fuel(fuel: &mut i32) -> bool {
     let room = *fuel + 3600 <= 32000;
@@ -121,7 +129,14 @@ fn add_fuel(fuel: &mut i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AtOnce, add_fuel};
+    use super::{AtOnce, add_fuel, worn_by_a_click};
+
+    #[test]
+    fn a_click_does_not_put_a_head_on() {
+        let worn = |item: &str| worn_by_a_click(&format!("minecraft:{item}"));
+        assert!(["iron_helmet", "turtle_helmet", "elytra", "golden_boots"].into_iter().all(worn));
+        assert!(!["carved_pumpkin", "player_head", "wither_skeleton_skull"].into_iter().any(worn));
+    }
 
     /// A furnace minecart takes eight fuels, then the hand keeps the ninth.
     #[test]
