@@ -6,20 +6,23 @@
 //! at once with those that are there, and again each time one more arrives. Until all 8 are there it
 //! is saved without the mark, and lit again the next time it is read.
 //!
-//! A neighbour that had its light receives what now comes from the chunk, as in the game. The game
-//! does not send the light of such a neighbour the other way (`docs/specs/anvil-world.md`, § 4.4).
+//! The light a neighbour was saved with does not enter the chunk, as in the game: only the light
+//! computed since it was loaded does. Next to a neighbour lit by a torch or by the open sky, the
+//! chunk keeps a dark seam until a block changes there. The other way, the neighbour receives what
+//! now comes from the chunk (`docs/specs/anvil-world.md`, § 4.4).
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use hashbrown::{HashMap, HashSet};
 use rayon::prelude::*;
 use rc_proto::nbt::Nbt;
-use rc_world::{LIGHT_BYTES, LightLayer};
 
 use crate::chunk::Chunk;
 use crate::server::Server;
 
 type Pos = (i32, i32);
 /// Sky and block sheets of a chunk.
-type Sheets = (Vec<LightLayer>, Vec<LightLayer>);
+type Sheets = rc_light::LightSheets;
 
 /// Side of the squares of chunks lit together: the blocks of a square and its border are unpacked
 /// at once (100 chunks of 384 blocks high take 39 MB).
@@ -27,42 +30,74 @@ const SQUARE: i32 = 8;
 
 impl Server {
     /// Lights the chunks without light that `arrived` (just put in the map) touches. A chunk already
-    /// sent to a client is followed by its new light. `generated`: they come from the generator,
-    /// lit with the blocks of their neighbours. The relight on the light thread must have been joined.
-    pub(crate) fn light_unlit_chunks(&mut self, arrived: &[Pos], generated: bool) {
+    /// sent to a client is followed by its new light. The relight on the light thread must have been
+    /// joined.
+    pub(crate) fn light_unlit_chunks(&mut self, arrived: &[Pos]) {
         let mut unlit: Vec<Pos> = around(arrived).filter(|p| self.loaded(*p).is_some_and(|c| !c.light_on)).collect();
         if unlit.is_empty() {
             return;
         }
         unlit.sort_unstable();
         unlit.dedup();
-        for (p, (sky, block)) in self.full_light(&unlit) {
-            let complete = around(&[p]).all(|q| self.loaded(q).is_some());
+        let mut changed: BTreeSet<Pos> = unlit.iter().copied().collect();
+        // Among chunks that all miss their light, the blocks give it at once.
+        let (among_lit, alone): (Vec<Pos>, Vec<Pos>) =
+            unlit.iter().partition(|p| around(&[**p]).any(|q| self.loaded(q).is_some_and(|c| c.light_on)));
+        for (p, (sky, block)) in self.full_light(&alone) {
             let Some(Some(c)) = self.chunks.get_mut(&p) else { continue };
             c.sky = sky;
             c.block = block;
-            if complete {
+        }
+        changed.extend(self.light_among_lit(&among_lit));
+        for p in unlit {
+            let complete = around(&[p]).all(|q| self.loaded(q).is_some());
+            if complete && let Some(Some(c)) = self.chunks.get_mut(&p) {
                 c.light_on = true;
                 crate::nbtio::set(&mut c.root, "isLightOn", Nbt::Byte(1));
                 c.dirty = true;
             }
+        }
+        for p in changed {
             self.send_whole_light(p);
         }
-        // Their neighbours that had light: only what comes in more.
-        let done: HashSet<Pos> = unlit.iter().copied().collect();
-        let mut beside: Vec<Pos> = around(&unlit)
-            .filter(|p| !done.contains(p) && !(generated && arrived.contains(p)))
-            .filter(|p| self.loaded(*p).is_some_and(|c| c.light_on))
-            .collect();
-        beside.sort_unstable();
-        beside.dedup();
-        for (p, (sky, block)) in self.full_light(&beside) {
-            let Some(Some(c)) = self.chunks.get_mut(&p) else { continue };
-            if brighten(&mut c.sky, &sky, true) | brighten(&mut c.block, &block, false) {
-                c.dirty = true;
-                self.send_whole_light(p);
+    }
+
+    /// Lights `list` one after the other, each with what enters from its neighbours; returns the
+    /// neighbours that received light.
+    fn light_among_lit(&mut self, list: &[Pos]) -> Vec<Pos> {
+        let height = self.dim.height.sections as i32 * 16;
+        let has_sky = self.dim_kind().sky;
+        let mut waiting: HashSet<Pos> = list.iter().copied().collect();
+        let mut brightened = Vec::new();
+        for chunks in squares(list) {
+            let blocks = self.unpacked(&chunks);
+            for p in chunks {
+                waiting.remove(&p);
+                let place = |i: usize| (p.0 + i as i32 % 3 - 1, p.1 + i as i32 / 3 - 1);
+                let lit = std::array::from_fn(|i| {
+                    let q = place(i);
+                    let c = self.loaded(q).filter(|_| !waiting.contains(&q))?;
+                    let kept =
+                        c.light_before.as_deref().map_or((&c.sky[..], &c.block[..]), |(sky, block)| (sky, block));
+                    let read = c.light_read.then_some(kept);
+                    Some(rc_light::Lit { blocks: blocks.get(&q)?, sky: &c.sky, block: &c.block, read })
+                });
+                let Some(own) = blocks.get(&p) else { continue };
+                for (i, (sky, block)) in rc_light::light_chunk_among(&self.light, own, &lit, height, has_sky) {
+                    let q = place(i);
+                    let Some(Some(c)) = self.chunks.get_mut(&q) else { continue };
+                    let before = (std::mem::replace(&mut c.sky, sky), std::mem::replace(&mut c.block, block));
+                    if q != p {
+                        if c.light_read {
+                            c.light_before.get_or_insert_with(|| Box::new(before));
+                        }
+                        c.dirty |= c.light_on;
+                        brightened.push(q);
+                    }
+                }
             }
         }
+        brightened
     }
 
     fn loaded(&self, p: Pos) -> Option<&Chunk> {
@@ -73,21 +108,21 @@ impl Server {
     fn full_light(&self, list: &[Pos]) -> Vec<(Pos, Sheets)> {
         let height = self.dim.height.sections as i32 * 16;
         let has_sky = self.dim_kind().sky;
-        let mut squares: std::collections::BTreeMap<Pos, Vec<Pos>> = Default::default();
-        for &(x, z) in list {
-            squares.entry((x.div_euclid(SQUARE), z.div_euclid(SQUARE))).or_default().push((x, z));
-        }
         let mut out = Vec::with_capacity(list.len());
-        for chunks in squares.into_values() {
-            let read: HashMap<Pos, &Chunk> = around(&chunks).filter_map(|p| Some((p, self.loaded(p)?))).collect();
-            let blocks: HashMap<Pos, Vec<u32>> =
-                read.into_par_iter().map(|(p, chunk)| (p, chunk.unpack_blocks())).collect();
+        for chunks in squares(list) {
+            let blocks = self.unpacked(&chunks);
             let column = |x: i32, z: i32| blocks.get(&(x, z)).map(|b| &b[..]);
             let no_scan = |_: i32, _: i32| None::<&rc_light::ColumnScan>;
             let sheets = rc_light::light_chunks(&self.light, &chunks, column, no_scan, height, has_sky);
             out.extend(chunks.into_iter().zip(sheets));
         }
         out
+    }
+
+    /// States of `chunks` and of their neighbours that are there.
+    fn unpacked(&self, chunks: &[Pos]) -> HashMap<Pos, Vec<u32>> {
+        let read: HashMap<Pos, &Chunk> = around(chunks).filter_map(|p| Some((p, self.loaded(p)?))).collect();
+        read.into_par_iter().map(|(p, chunk)| (p, chunk.unpack_blocks())).collect()
     }
 
     /// The whole light of chunk `p` sent to the players who hold it.
@@ -112,25 +147,11 @@ fn around(list: &[Pos]) -> impl Iterator<Item = Pos> + '_ {
     list.iter().flat_map(|&(x, z)| (0..9).map(move |i| (x + i % 3 - 1, z + i / 3 - 1)))
 }
 
-/// Raises each cell of `kept` to its level in `computed`; true if one changed. A missing sheet reads
-/// as the game reads it: dark for the blocks' light, the sheet above for the sky's.
-fn brighten(kept: &mut [LightLayer], computed: &[LightLayer], sky: bool) -> bool {
-    let mut changed = false;
-    for i in 0..kept.len().min(computed.len()) {
-        let Some(new) = &computed[i] else { continue };
-        let old = match &kept[i] {
-            Some(old) => old.clone(),
-            None if sky => crate::play::implied_sky(kept, i),
-            None => rc_world::zero_layer(),
-        };
-        let mut merged = [0; LIGHT_BYTES];
-        for ((m, &a), &b) in merged.iter_mut().zip(old.iter()).zip(new.iter()) {
-            *m = (a & 0x0f).max(b & 0x0f) | (a & 0xf0).max(b & 0xf0);
-        }
-        if merged != *old {
-            kept[i] = Some(std::sync::Arc::new(merged));
-            changed = true;
-        }
+/// `list` by squares of chunks lit together.
+fn squares(list: &[Pos]) -> impl Iterator<Item = Vec<Pos>> {
+    let mut squares: BTreeMap<Pos, Vec<Pos>> = BTreeMap::new();
+    for &(x, z) in list {
+        squares.entry((x.div_euclid(SQUARE), z.div_euclid(SQUARE))).or_default().push((x, z));
     }
-    changed
+    squares.into_values()
 }

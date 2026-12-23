@@ -101,6 +101,11 @@ pub struct Chunk {
     pub sky: Vec<LightLayer>,
     pub block: Vec<LightLayer>,
     pub light_on: bool,
+    /// Its light is the one it was saved with: it does not enter a neighbour saved without light
+    /// (`relight_on_load.rs`).
+    pub light_read: bool,
+    /// With `light_read`: the light as read, once a neighbour has brightened it.
+    pub light_before: Option<Box<rc_light::LightSheets>>,
     /// Network identifier and longs (disk format = network format).
     pub heightmaps: Vec<(i32, Box<[i64]>)>,
     pub block_entities: Vec<Nbt>,
@@ -1310,6 +1315,8 @@ pub(crate) fn parse_with(
         sky: read.sky,
         block: read.block,
         light_on,
+        light_read: light_on,
+        light_before: None,
         heightmaps,
         block_entities,
         inhabited_time,
@@ -1514,6 +1521,8 @@ mod heightmap_tests {
             sky: vec![None; H.sections + 2],
             block: vec![None; H.sections + 2],
             light_on: true,
+            light_read: false,
+            light_before: None,
             heightmaps: Vec::new(),
             block_entities: Vec::new(),
             inhabited_time: 0,

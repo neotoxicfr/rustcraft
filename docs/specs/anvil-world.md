@@ -251,9 +251,15 @@ the light is recomputed by the engine of `lighting.md`, then rewritten with `isL
 Without the mark (converted chunk, cached data erased by "Optimize World"), a finished chunk is lit
 as soon as it is read, with the neighbours that are loaded, and again as each of the others comes
 (`rc-sim/src/relight_on_load.rs`); it is marked, and saved, once its 8 neighbours are there. The
-game waits for the 8 first. Difference: in the game the light a neighbour was saved with does not enter
-the chunk lit again, only the light computed since, which leaves a dark seam next to it until a
-block changes there; here the light is complete.
+game waits for the 8 first.
+- **What crosses the borders**: only light computed since the chunks were loaded. The chunk starts dark;
+  its own sources spread into it and into its neighbours, stopping at a cell that already has as much
+  light. The light a neighbour was read with does not come in: next to its torch, or under a roof open on
+  its side, the chunk keeps a **dark seam**, sent to the players and saved like that. Light a neighbour
+  received or computed since then does come in, and so does that of a neighbour just generated.
+- **How long the seam stays**: in the game, until a block whose light properties change next to it pulls
+  the light in, and only where that light reaches. Here the relight after a change computes its whole
+  zone (15 blocks around) again, so a change nearby is enough and the zone is complete.
 
 ### 4.5 Heightmaps
 `Heightmaps`: one long array per type. 256 columns, index `x + z · 16`, value = `y_free −

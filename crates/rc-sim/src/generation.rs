@@ -2315,7 +2315,7 @@ impl crate::server::Server {
         }
         // Before the new light leaves: the client never sees the light of blocks that are gone.
         self.relight_changes_the_generator_missed(missed);
-        self.light_unlit_chunks(&positions, true);
+        self.light_unlit_chunks(&positions);
         for p in to_client {
             // To every player holding the chunk, border or not: this light corrects the one that
             // left with the chunk, which no client can work out from the blocks.

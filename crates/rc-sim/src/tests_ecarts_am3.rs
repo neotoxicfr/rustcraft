@@ -148,14 +148,14 @@ fn a_chunk_lit_without_its_neighbour_is_lit_again_when_it_comes() {
     assert_eq!(s.light_at(lit_from_the_west, false), 14);
     let west = s.chunks.remove(&(62, 62)).expect("loaded chunk");
     darken(&mut s, (63, 62));
-    s.light_unlit_chunks(&[(63, 62)], false);
+    s.light_unlit_chunks(&[(63, 62)]);
     assert!(!is_marked_lit(&s, (63, 62)), "final light without a neighbour");
     assert!(s.light_at(lit_from_the_west, false) < 14);
     assert_eq!(s.light_at([64 * 16 - 1, -60, 63 * 16 - 1], false), 13, "light of the chunks that are there");
     s.chunks.insert((62, 62), west);
     while session.events.try_recv().is_ok() {}
     s.sent.insert((63, 62));
-    s.light_unlit_chunks(&[(62, 62)], false);
+    s.light_unlit_chunks(&[(62, 62)]);
     assert!(is_marked_lit(&s, (63, 62)));
     assert_eq!(light_of_the_hall(&s), before);
     let mut told = std::iter::from_fn(|| session.events.try_recv().ok());
@@ -164,19 +164,70 @@ fn a_chunk_lit_without_its_neighbour_is_lit_again_when_it_comes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The light of a chunk lit when it is read crosses into the neighbours that kept theirs.
+/// The light of a chunk lit when it is read crosses into the neighbours that kept theirs, and only
+/// it: the rest of their light is not computed again.
 #[test]
 fn a_lit_neighbour_receives_the_light_that_crosses_the_border() {
     let (mut s, dir) = flat_world("lit-neighbour");
     build_hall(&mut s);
-    let before = light_of_the_hall(&s);
+    let from_the_east = [64 * 16 - 1, -60, 63 * 16 - 1];
+    assert_eq!(s.light_at(from_the_east, false), 13);
     darken(&mut s, (62, 62));
     let east = s.chunks.get_mut(&(63, 62)).and_then(Option::as_mut).expect("loaded chunk");
     east.block.fill(None);
-    s.light_unlit_chunks(&[(62, 62)], false);
-    assert_eq!(s.light_at([63 * 16, -60, 62 * 16 + 8], false), 14);
+    s.light_unlit_chunks(&[(62, 62)]);
+    let row = |x: i32| s.light_at([63 * 16 + x, -60, 62 * 16 + 8], false);
+    assert_eq!((0..8).map(row).collect::<Vec<_>>(), [14, 13, 12, 11, 10, 9, 8, 7]);
+    assert_eq!(s.light_at(from_the_east, false), 0, "computed again as a whole");
     assert!(is_marked_lit(&s, (62, 62)));
-    assert_eq!(light_of_the_hall(&s), before);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The light a neighbour was saved with stays out of a chunk lit when it is read: a dark seam next
+/// to its torch and under the edge of a roof, until a block changes there.
+#[test]
+fn the_saved_light_of_a_neighbour_leaves_a_dark_seam_until_a_block_changes() {
+    let (mut s, dir) = flat_world("dark-seam");
+    build_hall(&mut s);
+    // A small roof over the border of (61, 62): its cells get the sky from the west only.
+    let under_roof = [61 * 16, -60, 62 * 16 + 8];
+    for (x, z) in (0..6).flat_map(|x| (3..14).map(move |z| (x, z))) {
+        put(&mut s, [61 * 16 + x, -58, 62 * 16 + z], "minecraft:stone");
+        if x == 5 || z == 3 || z == 13 {
+            put(&mut s, [61 * 16 + x, -59, 62 * 16 + z], "minecraft:stone");
+            put(&mut s, [61 * 16 + x, -60, 62 * 16 + z], "minecraft:stone");
+        }
+    }
+    for _ in 0..3 {
+        s.game_tick();
+        s.tick += 1;
+    }
+    let beside_torch = [63 * 16, -60, 62 * 16 + 8];
+    assert_eq!((s.light_at(beside_torch, false), s.light_at(under_roof, true)), (14, 14));
+    let west_of_torch = [63 * 16 - 1, -60, 62 * 16 + 8];
+    let mut s = reopened(s, &dir, |dir| {
+        for c in [(61, 62), (63, 62)] {
+            rewrite(dir, c, |root| nbtio::remove(root, "isLightOn"));
+        }
+    });
+    s.load_now(&square((60, 60), (67, 65)));
+    assert!(is_marked_lit(&s, (63, 62)) && is_marked_lit(&s, (61, 62)), "not lit");
+    assert_eq!(s.light_at(west_of_torch, false), 15, "the neighbour keeps its light");
+    assert_eq!(s.light_at(beside_torch, false), 0, "saved light of the blocks crossed the border");
+    assert_eq!(s.light_at(under_roof, true), 0, "saved light of the sky crossed the border");
+    assert_eq!(s.light_at([61 * 16 + 8, -60, 62 * 16 + 1], true), 15, "open sky of the chunk itself");
+    // A block placed on the seam then broken lets the light of the neighbour in.
+    for block in ["minecraft:stone", "minecraft:air"] {
+        for at in [beside_torch, under_roof] {
+            put(&mut s, at, block);
+        }
+        for _ in 0..3 {
+            s.game_tick();
+            s.tick += 1;
+        }
+    }
+    assert_eq!((s.light_at(beside_torch, false), s.light_at(under_roof, true)), (14, 14), "still dark");
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

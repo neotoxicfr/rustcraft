@@ -1247,7 +1247,7 @@ impl Server {
             self.chunks.insert(p, slot);
             self.import_chunk_ticks(p);
         }
-        self.light_unlit_chunks(missing, false);
+        self.light_unlit_chunks(missing);
         if !generate.is_empty() {
             // Before the request: the batch it starts lights its chunks with the current blocks.
             self.send_block_changes_to_generator();

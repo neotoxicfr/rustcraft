@@ -17796,3 +17796,9 @@ A cost, not a gain; nothing below has been timed yet.
 - Light on reading (`crates/rc-sim/src/relight_on_load.rs`): nothing for chunks saved with their light.
   A chunk without it is lit up to 9 times as its neighbours come, by squares of 8 on the pool. To be
   measured: opening a world just converted, at 32 chunks.
+  Next to a chunk that has its light (`crates/rc-light/src/entering.rs`), it is lit alone, on the
+  server's thread. To be measured: a flight along the border between the part of a world saved lit and
+  the part never opened since its conversion.
+- Memory: the starts recorded by the chunks found on the disk are kept for the session, one entry per
+  chunk met within 9 of new terrain (an empty list for most). To be measured: resident memory after a
+  long flight along the border of an old world.

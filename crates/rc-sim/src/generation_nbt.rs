@@ -435,6 +435,8 @@ impl<'a> Conv<'a> {
             sky,
             block,
             light_on: true,
+            light_read: false,
+            light_before: None,
             heightmaps,
             block_entities,
             inhabited_time: inhabited_time(dc),
