@@ -139,7 +139,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
 /// Then ECART-M09: the player file carries `warden_spawn_tracker`, like the game's, the only cause of
 /// the change (without that key 8fc67c5c…fb44, 712 comes back, measured).
-const EXPECTED_NEW: (&str, usize) = ("c9025978989339c3f90634c57ddaa8ee0064c4db72521ea3ad3487fc544e6aa4", 712);
+/// Then ECART-M06: ground items and falling blocks save the UUID the clients know them by, no longer
+/// one made from their identifier, the only cause of the change (with the former UUID of the items,
+/// one file still differs, by the UUID of its falling block alone, measured).
+const EXPECTED_NEW: (&str, usize) = ("625dd4bb2c2b76eb38597f0cacb5255c1eb3a177aa3cd121747c6313151bb4a4", 712);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
