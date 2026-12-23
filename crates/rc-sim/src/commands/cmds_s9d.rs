@@ -60,6 +60,28 @@ impl std::fmt::Debug for PlaceData {
     }
 }
 
+/// The feature `text` defines, read as the game reads the values of a command.
+fn inline_feature(text: &str) -> Result<rc_worldgen::json::Json, String> {
+    rc_worldgen::json::from_command(&super::snbt::parse(text).map_err(|_| text.to_owned())?)
+}
+
+/// Check of the features written inline, done while a command is read. The generation data are
+/// asked for at the first one (shared with the generators) and kept: a pack may hold many.
+pub(super) fn feature_check(data: &Arc<rc_data::VersionData>) -> rc_commands::data::FeatureCheck {
+    let data = Arc::clone(data);
+    let world_data: std::sync::OnceLock<Option<Arc<WorldData>>> = std::sync::OnceLock::new();
+    rc_commands::data::FeatureCheck(Arc::new(move |text| {
+        let definition = inline_feature(text)?;
+        let known = world_data.get_or_init(|| {
+            let jar = crate::registries::client_jar(&data)?;
+            let reports = crate::generation::reports_dir(&data);
+            WorldData::shared(&jar, reports.is_dir().then_some(reports.as_path()), &data).ok()
+        });
+        let Some(wd) = known else { return Ok(()) };
+        rc_worldgen::decor::check_feature(&wd.decor, &wd.blocks, &definition).map_err(|e| e.to_string())
+    }))
+}
+
 impl Server {
     /// Generation data and generator of the open dimension for `/place` and the live features
     /// (with the structures of the world).
@@ -229,7 +251,7 @@ impl Server {
         self.chunk_present((x >> 4, z >> 4))
     }
 
-    fn chunk_present(&self, c: (i32, i32)) -> bool {
+    pub(crate) fn chunk_present(&self, c: (i32, i32)) -> bool {
         matches!(self.chunks.get(&c), Some(Some(_)))
     }
 
@@ -421,7 +443,7 @@ impl Server {
     /// The feature `/place feature` names or defines inline. One the dimension's generator does
     /// not hold (nothing there uses it) is read from the data for this command.
     fn feature_argument(&mut self, text: &str) -> Result<FeatureArgument, Fail> {
-        use rc_worldgen::json::{Json, parse};
+        use rc_worldgen::json::Json;
         let invalid = |detail: String| Fail(tr!("argument.resource_or_id.failed_to_parse", detail));
         let Some((wd, deco)) = self.place_data().and_then(|(wd, dg)| Some((wd, dg.deco.clone()?))) else {
             return Ok(FeatureArgument::NoDecoration);
@@ -437,8 +459,7 @@ impl Server {
             }
             (Some(id.clone()), Json::Str(id))
         } else {
-            let value = super::snbt::parse(text).map_err(|_| invalid(text.to_owned()))?;
-            (None, parse(&super::cmds_s9b::nbt_to_json(&value).to_string()).map_err(invalid)?)
+            (None, inline_feature(text).map_err(invalid)?)
         };
         match deco.with_feature(&wd.decor, &wd.blocks, &definition) {
             Ok((deco, feature)) => Ok(FeatureArgument::Read(id, Box::new(deco), feature)),

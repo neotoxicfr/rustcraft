@@ -801,10 +801,16 @@ fn resource_or_inline(r: &mut Reader<'_>, reg: &str, data: &Data) -> Result<(), 
         r.cursor = start;
     }
     let value = crate::snbt::parse_argument(r)?;
-    // A feature written inline is a whole definition: a quoted identifier is not one.
-    if reg == "minecraft:worldgen/feature" && !matches!(value, crate::snbt::Value::Compound(_)) {
-        let detail = format!("Not a map: {}", crate::components::tag_text(&value));
-        return Err(r.err("argument.resource_or_id.failed_to_parse", vec![detail]));
+    // A feature written inline is a whole definition (a quoted identifier is not one), read with
+    // the command: a line of a function that holds a wrong one refuses the function. Whoever does
+    // not know the features, a client, lets any value through.
+    if reg == "minecraft:worldgen/feature" && data.has_registry(reg) {
+        let read = match (&value, &data.feature_check) {
+            (crate::snbt::Value::Compound(_), Some(check)) => (check.0)(&r.slice(start, r.cursor)),
+            (crate::snbt::Value::Compound(_), None) => Ok(()),
+            _ => Err(format!("Not a map: {}", crate::components::tag_text(&value))),
+        };
+        read.map_err(|detail| r.err("argument.resource_or_id.failed_to_parse", vec![detail]))?;
     }
     Ok(())
 }
@@ -1851,6 +1857,11 @@ mod tests {
         assert_eq!(refusal("13"), ("argument.resource_or_id.no_such_element", Some(2)));
         assert_eq!(refusal("\"minecraft:ore_iron\" 1"), ("argument.resource_or_id.failed_to_parse", Some(20)));
         assert_eq!(refusal("[]"), ("argument.resource_or_id.failed_to_parse", Some(2)));
+        // The client never receives this registry: nothing turns red while typing, the server refuses.
+        let client = Data::default();
+        assert_eq!(run(&ArgType::Feature, "\"minecraft:ore_iron\" 1", &client), Ok(20));
+        assert_eq!(run(&ArgType::Feature, "[]", &client), Ok(2));
+        assert_eq!(run(&ArgType::Feature, "minecraft:nope 1", &client), Ok(14));
         let typed: Vec<char> = "ore".chars().collect();
         let mut b = Builder::new(&typed, 0);
         let ask_server = suggest(&ArgType::Feature, &mut b, &d, Source { restricted: true, selectors: true });

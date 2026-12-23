@@ -20,6 +20,7 @@ use crate::structure_coded::CodedPiece;
 use crate::structure_procs::ProcTables;
 use crate::template::{BBox, Mirror, Rot, Template, transform};
 use crate::terrain::TerrainGenerator;
+use crate::Error;
 
 // ---------------------------------------------------------------- Processors
 
@@ -75,6 +76,7 @@ pub(crate) fn json_to_nbt(j: &Json) -> Nbt {
         Json::Null => Nbt::Compound(Vec::new()),
         Json::Bool(b) => Nbt::Byte(i8::from(*b)),
         Json::Num(s) => s.parse::<i32>().map(Nbt::Int).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
+        Json::Tag(n) => (**n).clone(),
         Json::Str(s) => Nbt::String(s.clone()),
         Json::Arr(a) => Nbt::List(a.iter().map(json_to_nbt).collect()),
         Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_to_nbt(v))).collect()),
@@ -162,8 +164,21 @@ fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
         "block_age" => Proc::Age { mossiness: j.get("mossiness").and_then(Json::as_f32).unwrap_or(0.0) },
         "blackstone_replace" => Proc::Blackstone,
         "lava_submerged_block" => Proc::LavaSubmerged,
-        _ => Proc::Nop,
+        _ => return None,
     })
+}
+
+/// Processor list of a definition: the id of a known one, or the processors themselves, each of a
+/// known kind with what it needs.
+pub(crate) fn processor_list(j: &Json, d: &DecorData, b: &Blocks) -> Result<Json, Error> {
+    let bad = || Error::Format("processor list".to_owned());
+    let list = match j {
+        Json::Str(id) if d.raw("processor_list", &crate::data::full_id(id)).is_some() => return Ok(j.clone()),
+        Json::Str(id) => return Err(Error::Missing(format!("processor list {id}"))),
+        Json::Arr(a) => a.as_slice(),
+        o => o.get("processors").and_then(Json::as_array).ok_or_else(bad)?,
+    };
+    if list.iter().all(|p| parse_proc(p, b).is_some()) { Ok(j.clone()) } else { Err(bad()) }
 }
 
 /// Processor lists (`worldgen/processor_list`), analysed on demand.

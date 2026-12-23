@@ -290,7 +290,7 @@ fn the_debug_world_ticks_no_block() {
 }
 
 /// `place feature` reads its features under the registry name of the game (so they are suggested
-/// and an unknown one is refused while the command is typed), places those nothing uses in the
+/// and an unknown one is refused when the server reads the command), places those nothing uses in the
 /// dimension and those written inline. Before: no suggestion, the last two refused.
 #[test]
 fn place_feature_knows_every_feature() {
@@ -310,6 +310,40 @@ fn place_feature_knows_every_feature() {
     assert!(w.chat().contains("\"commands.place.feature.success.inline\""));
     w.refused(&format!("place feature {{type:\"minecraft:nope\"}} 5 {Y} 5"), "argument.resource_or_id.failed_to_parse");
     w.refused("place feature minecraft:crimson_roots 3 5000 3", "argument.pos.outofworld");
+    w.finish();
+}
+
+/// A feature written inline is read with the command: a wrong one is refused with the place of the
+/// error, even where nothing runs it, and a function that holds one does not load. A number does
+/// for a boolean. Before: accepted without its required fields, refused only when run.
+#[test]
+fn an_inline_feature_is_checked_when_the_command_is_read() {
+    let (dir, data) = created("feature-inline", Preset::Flat);
+    let pack = dir.join("datapacks").join("m21");
+    std::fs::create_dir_all(pack.join("data/m21/function")).expect("pack folder");
+    let meta = r#"{"pack":{"description":"m21","pack_format":121,"min_format":121,"max_format":121}}"#;
+    std::fs::write(pack.join("pack.mcmeta"), meta).expect("pack file");
+    for (name, rest) in [("whole", ",exact:0b"), ("partial", "")] {
+        let line = format!("place feature {{type:\"minecraft:end_gateway\"{rest}}} 5 {Y} 5\n");
+        std::fs::write(pack.join(format!("data/m21/function/{name}.mcfunction")), line).expect("pack file");
+    }
+    let mut w = opened(dir, data, [8.5, f64::from(Y), 8.5]);
+    let loaded = |name: &str| w.p.s.cmd.functions.contains_key(name);
+    assert_eq!((loaded("m21:whole"), loaded("m21:partial")), (true, false));
+    let failed = "argument.resource_or_id.failed_to_parse";
+    let partial = "place feature {type:\"minecraft:end_gateway\"}";
+    w.refused(partial, failed);
+    w.refused(&format!("execute if block 0 {Y} 0 minecraft:stone run {partial}"), failed);
+    let _ = w.p.take_events();
+    let _ = w.run(partial);
+    assert!(w.chat().contains("command.context.here"), "the place of the error");
+    w.cmd(&format!("place feature {{type:\"minecraft:end_podium\",active:1}} 8 {} 8", Y + 10));
+    assert_eq!(w.name([9, Y + 10, 8]), "minecraft:end_portal");
+    let growth = "{type:\"minecraft:multiface_growth\",block:\"minecraft:glow_lichen\",search_range:1b,\
+                  can_place_on_floor:1,can_be_placed_on:\"#minecraft:dirt\"}";
+    w.cmd(&format!("setblock 2 {} 2 minecraft:dirt", Y - 1));
+    w.cmd(&format!("place feature {growth} 2 {Y} 2"));
+    assert!(w.name([2, Y, 2]).starts_with("minecraft:glow_lichen"), "{}", w.name([2, Y, 2]));
     w.finish();
 }
 

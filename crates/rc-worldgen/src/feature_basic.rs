@@ -720,6 +720,38 @@ pub fn monster_room(cx: &mut Ctx, rng: &mut DecoRng, p: [i32; 3]) -> bool {
     true
 }
 
+/// Bonus chest: the columns of the chunk of `p` in a drawn order, the first whose surface is free
+/// receives the chest, with a torch on each side where one holds.
+pub fn bonus_chest(cx: &mut Ctx, rng: &mut DecoRng, p: [i32; 3]) -> bool {
+    let r = &mut *cx.r;
+    let b = r.b;
+    let mut columns = |v: i32| {
+        let mut list: [i32; 16] = std::array::from_fn(|i| (v & !15) + i as i32);
+        rng.shuffle(&mut list);
+        list
+    };
+    let (xs, zs) = (columns(p[0]), columns(p[2]));
+    let surface = xs.iter().flat_map(|&x| zs.iter().map(move |&z| (x, z)));
+    let free = surface
+        .map(|(x, z)| [x, r.height_at(Hm::MotionBlockingNoLeaves, x, z), z])
+        .find(|&q| b.is_air(r.get_p(q)) || b.facts(r.get_p(q)).collision_empty);
+    let Some(q) = free else { return false };
+    r.set_p(q, b.default_state(b.k.chest), 2);
+    if r.has_block_entity(q[0], q[1], q[2]) {
+        let seed = rng.next_long();
+        r.note_block_entity(q, BeData::Loot { table: "minecraft:chests/spawn_bonus_chest", seed });
+    }
+    if let Some(torch) = b.block_id("minecraft:torch") {
+        for side in Dir::NESW {
+            let t = add(q, side);
+            if b.facts(r.get_p(add(t, Dir::Down))).center_up() {
+                r.set_p(t, b.default_state(torch), 2);
+            }
+        }
+    }
+    true
+}
+
 // ---------------------------------------------------------------- Surface freezing
 
 pub fn freeze_top_layer(cx: &mut Ctx, p: [i32; 3]) -> bool {

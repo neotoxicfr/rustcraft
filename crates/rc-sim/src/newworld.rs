@@ -117,6 +117,7 @@ fn json_to_nbt(j: &Json) -> Nbt {
             Ok(v) => Nbt::Int(v),
             Err(_) => s.parse::<i64>().map(Nbt::Long).unwrap_or_else(|_| Nbt::Double(s.parse().unwrap_or(0.0))),
         },
+        Json::Tag(n) => (**n).clone(),
         Json::Str(s) => Nbt::String(s.clone()),
         Json::Arr(a) => Nbt::List(a.iter().map(json_to_nbt).collect()),
         Json::Obj(m) => Nbt::Compound(m.iter().map(|(k, v)| (k.to_owned(), json_to_nbt(v))).collect()),

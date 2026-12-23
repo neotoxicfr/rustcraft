@@ -526,6 +526,7 @@ impl Cmds {
             d.set_tags_from(tags_reg, map);
         }
         d.particle_check = Some(cmds_basic::check_particle);
+        d.feature_check = Some(cmds_s9d::feature_check(data));
         d.dimensions = crate::server::DIMENSIONS.iter().map(|s| (*s).to_owned()).collect();
         d.summonable = data
             .registry("minecraft:entity_type")

@@ -1252,7 +1252,7 @@ invulnerability; bedrock under it and fire at its position. Placements = "place 
 floor(−t) to ceil(t), z likewise: if x² + z² ≤ (t+1)² → End stone at p + (x, y, z);
 t −= next_int(2) + 0.5; y−−.
 
-**`end_gateway`** — optional `exit`, `exact`. 3×5×3 box around p (x, y, z): centre →
+**`end_gateway`** — optional `exit`, required `exact`. 3×5×3 box around p (x, y, z): centre →
 End gateway (+ exit if provided); same y (except centre) → air; |dy| = 2 and same x and z →
 bedrock; (same x or same z) and |dy| < 2 → bedrock; otherwise air.
 

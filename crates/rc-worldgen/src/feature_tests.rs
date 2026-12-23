@@ -302,3 +302,134 @@ fn chest_reorientation_stops_at_the_second_opaque_neighbour() {
     assert_eq!(turned([stone, stone, 0, chest]), state(b, "chest[facing=south]"));
     assert_eq!(turned([stone, chest, stone, 0]), chest);
 }
+
+/// Loads the feature `fields` as a command writes it: numbers with their tag type.
+fn load_command(w: &WorldData, fields: &[(&str, Nbt)]) -> Result<Feature, Error> {
+    let value = Nbt::Compound(fields.iter().map(|(k, v)| ((*k).into(), v.clone())).collect());
+    let json = crate::json::from_command(&value).expect("value of a command");
+    crate::decor::check_feature(&w.decor, &w.blocks, &json)?;
+    let (mut reg, biome_index) = (Registry::default(), Default::default());
+    let (b, data) = (&w.blocks, &w.decor);
+    let mut c = ParseCtx { b, data, biome_index: &biome_index, providers: Default::default(), resolving: Vec::new() };
+    let id = reg.feature_ref(&json, &mut c)?;
+    Ok(reg.features[id.0 as usize].clone())
+}
+
+/// Written in a command, any number does for a boolean and a byte for an integer. In a file of a
+/// pack only `true` and `false` are booleans. Before: `1b` was turned into `true`, then the field
+/// was silently left at its default.
+#[test]
+fn numbers_of_a_command_are_booleans_and_integers() {
+    let Some(w) = world_data() else { return };
+    let text = |s: &str| Nbt::String(s.into());
+    for (value, expected) in
+        [(Nbt::Int(1), true), (Nbt::Byte(1), true), (Nbt::Double(1.5), true), (Nbt::Int(256), false), (Nbt::Byte(0), false)]
+    {
+        let read = load_command(w, &[("type", text("minecraft:end_podium")), ("active", value.clone())]);
+        assert!(matches!(read, Ok(Feature::EndPodium { active }) if active == expected), "{value:?}: {read:?}");
+    }
+    let growth = [
+        ("type", text("minecraft:multiface_growth")),
+        ("block", text("minecraft:glow_lichen")),
+        ("search_range", Nbt::Byte(1)),
+        ("can_place_on_floor", Nbt::Int(1)),
+        ("can_be_placed_on", text("minecraft:stone")),
+    ];
+    let Feature::Multiface(m) = load_command(w, &growth).expect("growth") else { panic!("not a growth") };
+    assert!(m.search_range == 1 && m.floor && !m.ceiling);
+    // Present, a value of another kind is an error, never the default.
+    let wrong = [("type", text("minecraft:end_podium")), ("active", text("yes"))];
+    assert!(load_command(w, &wrong).is_err());
+    assert!(load(w, r#"{"type": "minecraft:end_podium", "active": 1}"#).is_err(), "in a file");
+}
+
+/// What the game refuses when it reads a definition: a required field left out, a value out of its
+/// bounds, a block or a list that cannot do. Before: replaced by a default, or kept as it was.
+#[test]
+fn incomplete_or_out_of_bounds_definitions_are_refused() {
+    let Some(w) = world_data() else { return };
+    let stone = r#"{"id": "minecraft:stone"}"#;
+    let air = r#"{"type": "minecraft:matching_blocks", "blocks": "minecraft:air"}"#;
+    let ore = |rest: &str| format!(r#"{{"type": "minecraft:ore", "targets": []{rest}}}"#);
+    let column = |rest: &str| {
+        format!(r#"{{"type": "minecraft:block_column", "allowed_placement": {air}, "layers": []{rest}}}"#)
+    };
+    let choice = |weight: &str| {
+        let provider = format!(r#"{{"type": "minecraft:weighted", "entries": [{{"data": {stone}, "weight": {weight}}}]}}"#);
+        format!(r#"{{"type": "minecraft:simple_block", "to_place": {provider}}}"#)
+    };
+    let cases = [
+        (r#"{"type": "minecraft:end_gateway", "exact": false}"#.to_owned(), true),
+        (r#"{"type": "minecraft:end_gateway"}"#.to_owned(), false),
+        (column(r#", "direction": "up", "prioritize_tip": true"#), true),
+        (column(r#", "direction": "up""#), false),
+        (column(r#", "prioritize_tip": true"#), false),
+        (ore(r#", "size": 64, "discard_chance_on_air_exposure": 0.0"#), true),
+        (ore(r#", "size": 65, "discard_chance_on_air_exposure": 0.0"#), false),
+        (ore(r#", "size": 64, "discard_chance_on_air_exposure": 1.5"#), false),
+        (ore(r#", "size": 64"#), false),
+        (choice("1"), true),
+        (choice("0"), false),
+        (choice("-1"), false),
+        (r#"{"type": "minecraft:end_spike"}"#.to_owned(), false),
+        (r#"{"type": "minecraft:nope"}"#.to_owned(), false),
+    ];
+    for (json, accepted) in cases {
+        let read = crate::decor::check_feature(&w.decor, &w.blocks, &crate::json::parse(&json).expect("json"));
+        assert_eq!(read.is_ok(), accepted, "{json}: {read:?}");
+    }
+}
+
+/// Every feature of the game reads, and none is of a type left out.
+#[test]
+fn every_feature_of_the_game_is_known() {
+    let Some(w) = world_data() else { return };
+    let ids = w.decor.ids("feature");
+    assert!(ids.len() > 200, "{}", ids.len());
+    for id in ids {
+        crate::decor::check_feature(&w.decor, &w.blocks, &Json::Str(id.clone())).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+}
+
+/// The exit portal of the End, closed then open over it. Before: a feature of an unknown type.
+#[test]
+fn end_podium_is_closed_then_open() {
+    let Some(w) = world_data() else { return };
+    let b = &w.blocks;
+    let mut c = chunks(|_| b.default_state(b.k.air));
+    let at = [8, 70, 8];
+    place(w, &mut c, |cx| {
+        assert!(crate::feature_end::end_podium(cx, at, false));
+        let name = |cx: &Ctx, d: [i32; 3]| cx.r.get_p([at[0] + d[0], at[1] + d[1], at[2] + d[2]]);
+        assert_eq!(name(cx, [1, 0, 1]), state(b, "air"));
+        for (d, block) in [([3, 0, 0], "bedrock"), ([0, 3, 0], "bedrock"), ([2, -1, 0], "bedrock"), ([3, -1, 1], "end_stone")] {
+            assert_eq!(name(cx, d), state(b, block), "{d:?}");
+        }
+        assert_eq!(name(cx, [0, 2, -1]), state(b, "wall_torch[facing=north]"));
+        assert_eq!(name(cx, [1, 2, 0]), state(b, "wall_torch[facing=east]"));
+        assert!(crate::feature_end::end_podium(cx, at, true));
+        assert_eq!(name(cx, [1, 0, 1]), state(b, "end_portal"));
+        assert_eq!(name(cx, [0, 0, 0]), state(b, "bedrock"), "the pillar stays");
+    });
+}
+
+/// The bonus chest lands on the surface of the chunk with its loot and four torches. Before:
+/// nothing was placed.
+#[test]
+fn bonus_chest_stands_on_the_surface_with_its_torches() {
+    let Some(w) = world_data() else { return };
+    let b = &w.blocks;
+    let mut c = chunks(|y| b.default_state(if y < 64 { b.k.stone } else { b.k.air }));
+    c.iter_mut().for_each(|c| c.prime_final_heightmaps(b));
+    let at = place(w, &mut c, |cx| {
+        assert!(crate::feature_basic::bonus_chest(cx, &mut DecoRng::xoroshiro(5), [3, 100, 3]));
+        let cells = (0..256).map(|i| [i & 15, 64, i >> 4]);
+        let at = cells.clone().find(|&p| b.is(cx.r.get_p(p), b.k.chest)).expect("chest");
+        for d in Dir::NESW {
+            assert_eq!(cx.r.get_p(crate::decor_region::add(at, d)), state(b, "torch"), "{d:?}");
+        }
+        at
+    });
+    let loot = c.iter().flat_map(|c| &c.be_data).find(|(p, _)| *p == at).expect("contents");
+    assert!(matches!(loot.1, crate::decor_region::BeData::Loot { table: "minecraft:chests/spawn_bonus_chest", .. }));
+}
