@@ -368,6 +368,31 @@ it, never otherwise.
 Proof: `tools/extractor/atlas_oracle` has the installed game do the same work; its fingerprints of the places, blocks and pixels
 of the twelve atlases, under every setting, are those of our tests, along with 3,000 random placements.
 
+### 6.3 Drawings of the frame
+
+Our shaders read data of their own, packed; those of a pack expect the vertices, the blocks and the images of the game. A
+pack that replaces a program sends its **family** to a second way of drawing (`pack_shaders/pipelines.rs`, `draws.rs`):
+all the pipelines of the family, touched by the pack or not, so that they keep one order. Without such a pack
+nothing of it exists. `pipelines::DRAWN` lists the families drawn this way: none yet.
+
+- **Failure**: a pipeline that cannot be translated, that the card refuses, or that reads under a name another kind of image
+  than the one the game gives (the game draws something undefined) takes its two programs from the game, and so do all the
+  pipelines of the family with the same two. If those fail too, the family is drawn our way.
+- **Vertices** (`vertices.rs`): the elements of the pipeline, in its order. Colour: 4 unsigned bytes; normal: 3 signed bytes,
+  limited to ±1, times 127, cut towards zero, the fourth byte is 0; light and overlay: 2 signed shorts each. A quad gives the
+  triangles 0 1 2 and 2 3 0; a line is written twice at each end, 0 1 2 and 3 2 1; a fan starts each triangle with its
+  outer corners, `n`, `n + 1`, then 0.
+- **Numbers**: programs tell the corners apart with `gl_VertexID` (`gl_VertexIndex`). The interface has one buffer for the frame, and the things
+  of the world another: each draw starts at the next multiple of the size of its own vertices, so its first number is
+  the bytes before it divided by that size, not always a multiple of 4. Any other draw has a buffer of its own and starts from 0.
+- **Blocks** (`uniforms.rs`, std140): `Globals` 48 bytes, `Projection` 64, `DynamicTransforms` 156, `Fog` 40, `Lighting` 28,
+  `TerrainUniform` 72, `ChunkSection` 16, `CloudInfo` 44, `LightmapInfo` 92. Past the end of what the game gives, a program
+  reads zeros here. Without fog, the colour is 0 0 0 0 and the six distances are the largest number.
+- **Images**: without smaller levels, the level read stops at 0.25, which still tells an image seen smaller than it is from one
+  seen larger.
+- What the fog hides of the terrain is drawn all the same as soon as a family of the world is drawn this way
+  (`visibility.md`): its programs may leave the fog out.
+
 ## 7. Known differences in Rustcraft
 
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found

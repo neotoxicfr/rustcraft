@@ -11,6 +11,8 @@ use rc_pack_shaders::{
 };
 use wgpu::util::DeviceExt;
 
+use super::pipelines::{Target, entry, render_pipeline};
+use super::post_chain::guarded;
 use crate::options::Options;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -111,53 +113,17 @@ impl Program {
                 }
                 (_, kind) => return Err(format!("{name}: {kind:?}")),
             };
-            let mut visibility = wgpu::ShaderStages::empty();
-            visibility.set(wgpu::ShaderStages::VERTEX, slot.in_vertex);
-            visibility.set(wgpu::ShaderStages::FRAGMENT, slot.in_fragment);
-            entries.push(wgpu::BindGroupLayoutEntry { binding: slot.binding, visibility, ty, count: None });
+            entries.push(entry(slot, ty));
             given.push((slot.binding, what));
         }
         let label = Some(pipeline.name.as_str());
-        // An output the program does not write keeps what it held.
-        let write_mask = if translated.outputs.contains(&0) { wgpu::ColorWrites::ALL } else { Default::default() };
-        let clockwise = Orientation::Game.front_is_clockwise();
-        guarded(device, || {
+        let (layout, pipeline) = guarded(device, || {
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label, entries: &entries });
-            let module = |module: &_| {
-                let source = wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(Clone::clone(module)));
-                device.create_shader_module(wgpu::ShaderModuleDescriptor { label, source })
-            };
-            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label,
-                layout: Some(&device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label,
-                    bind_group_layouts: &[Some(&layout)],
-                    ..Default::default()
-                })),
-                vertex: wgpu::VertexState {
-                    module: &module(&translated.vertex),
-                    entry_point: Some("main"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module(&translated.fragment),
-                    entry_point: Some("main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState { format: FORMAT, blend: None, write_mask })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    front_face: if clockwise { wgpu::FrontFace::Cw } else { wgpu::FrontFace::Ccw },
-                    cull_mode: pipeline.cull.then_some(wgpu::Face::Back),
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview_mask: None,
-                cache: None,
-            });
-            Program { pipeline, layout, given }
-        })
+            let target = Target { color: FORMAT, depth: None, orientation: Orientation::Game };
+            let pipeline = render_pipeline(device, pipeline, translated, &layout, &target);
+            (layout, pipeline)
+        })?;
+        Ok(Program { pipeline: pipeline?, layout, given })
     }
 }
 
@@ -382,17 +348,4 @@ fn images(device: &wgpu::Device, queue: &wgpu::Queue, frames: &[(&Placed, u32)])
         }
     }
     views.into_values().collect()
-}
-
-/// `make`, whose mistakes for the card are an `Err` instead of the end of the game.
-fn guarded<T>(device: &wgpu::Device, make: impl FnOnce() -> T) -> Result<T, String> {
-    use wgpu::ErrorFilter::{Internal, OutOfMemory, Validation};
-    let scopes = [Internal, OutOfMemory, Validation].map(|filter| device.push_error_scope(filter));
-    let made = make();
-    // The last one opened closes first.
-    let errors = scopes.into_iter().rev().filter_map(|scope| pollster::block_on(scope.pop()));
-    match errors.last() {
-        Some(error) => Err(error.to_string()),
-        None => Ok(made),
-    }
 }

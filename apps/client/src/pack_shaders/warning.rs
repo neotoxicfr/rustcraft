@@ -38,6 +38,12 @@ const ALWAYS_OURS: [&str; 2] = ["minecraft:blur", "minecraft:entity_outline"];
 const EFFECTS_OF_THE_GAME: [&str; 5] =
     ["minecraft:blur", "minecraft:creeper", "minecraft:entity_outline", "minecraft:invert", "minecraft:spider"];
 
+/// `name`, of `shaders/core/`, is drawn the way of the packs.
+#[cfg(test)]
+pub(super) fn is_drawn(name: &str) -> bool {
+    DRAWN.contains(&name)
+}
+
 /// What to say of a pack that replaces the program `name`, or [`EFFECTS`].
 fn case_of(name: &str, drawn: &[&str]) -> Option<Case> {
     let cost = match name {

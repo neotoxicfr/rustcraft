@@ -1,12 +1,19 @@
 //! Shaders and screen effects of the packs (`docs/specs/resource-packs.md` § 6.1), judged while the resources load:
 //! like in the game, one refused shader fails the whole load. Nothing runs for packs without any. The screen effects
-//! are drawn by `post_chain.rs`.
+//! are drawn by `post_chain.rs`; the rest of the frame by families of drawings (`pipelines.rs`).
 
 pub(crate) mod post_chain;
-pub(crate) mod uniforms;
 
 #[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
 pub(crate) mod atlas;
+#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod draws;
+#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod pipelines;
+#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod uniforms;
+#[cfg_attr(not(test), expect(dead_code, reason = "no family of shaders of packs is drawn yet"))]
+pub(crate) mod vertices;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -22,7 +29,8 @@ pub(crate) struct PackShaderSources {
     pub replaced: Replaced,
     /// Why the game's verdict is not known: the packs are kept, but these shaders cannot be used.
     pub unjudged: Option<Unjudged>,
-    /// Effects the game draws from these files and we do not ([`post_chain::left_out`]).
+    /// Effects and programs the game draws from these files and we do not ([`post_chain::left_out`],
+    /// [`pipelines::left_out`]).
     pub left_out: BTreeSet<String>,
 }
 
@@ -93,7 +101,11 @@ fn accepted(
             eprintln!("shaders of packs: the game does without {}", listed(optional_refused));
         }
     }
-    let left_out = if verdict.is_ok() { post_chain::left_out(&replaced) } else { BTreeSet::new() };
+    let mut left_out = BTreeSet::new();
+    if verdict.is_ok() {
+        left_out = post_chain::left_out(&replaced);
+        left_out.extend(pipelines::left_out(&replaced, pipelines::DRAWN));
+    }
     Ok(Some(Arc::new(PackShaderSources { replaced, unjudged: verdict.err(), left_out })))
 }
 
@@ -119,5 +131,7 @@ pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replace
 pub(crate) mod tests;
 #[cfg(test)]
 mod tests_ecarts_sh07;
+#[cfg(test)]
+mod tests_ecarts_sh09;
 #[cfg(test)]
 mod tests_ecarts_sh13;

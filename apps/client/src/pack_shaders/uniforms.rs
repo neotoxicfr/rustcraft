@@ -1,5 +1,6 @@
-//! Bytes of the uniform blocks that the passes of a screen effect read, laid out like the game does (std140).
+//! Bytes of the uniform blocks that the programs of the game read, laid out like the game does (std140).
 
+use glam::Mat4;
 use rc_pack_shaders::{FRAME_BLOCK, Uniform};
 
 /// Values of the file of the effect, in their order.
@@ -82,5 +83,109 @@ impl FrameValues {
             Uniform::Int(self.menu_blur),
             Uniform::Int(i32::from(self.rgss)),
         ])
+    }
+}
+
+/// Values of one draw. By default: nothing moved, nothing tinted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Transforms {
+    pub model_view: Mat4,
+    pub texture: Mat4,
+    /// Multiplies the colour of the vertices.
+    pub color: [f32; 4],
+    pub offset: [f32; 3],
+}
+
+impl Default for Transforms {
+    fn default() -> Self {
+        Transforms { model_view: Mat4::IDENTITY, texture: Mat4::IDENTITY, color: [1.0; 4], offset: [0.0; 3] }
+    }
+}
+
+/// A block that the programs of the game read under a name, with its values.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Block<'a> {
+    Globals(&'a FrameValues),
+    /// Sway and nausea included, as in the game: the programs find them here and not in the view.
+    Projection(Mat4),
+    Transforms(Transforms),
+    /// `None`: no fog (interface, hand).
+    Fog(Option<&'a rc_env::Fog>),
+    Lights([[f32; 3]; 2]),
+    Terrain {
+        model_view: Mat4,
+        /// Width and height of the atlas of the blocks.
+        atlas: [i32; 2],
+    },
+    Section {
+        /// Block of its lowest corner.
+        origin: [i32; 3],
+        /// Share of its appearance gone by.
+        visibility: f32,
+    },
+    Clouds {
+        color: [f32; 4],
+        /// First cell, from the camera.
+        offset: [f32; 3],
+    },
+    Lightmap(&'a rc_env::LightmapInput),
+    /// Rows of the image drawn into: our own block, for the translated programs.
+    TargetHeight(u32),
+}
+
+impl Block<'_> {
+    /// Name in the programs; empty for ours.
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Block::Globals(_) => FRAME_BLOCK,
+            Block::Projection(_) => "Projection",
+            Block::Transforms(_) => "DynamicTransforms",
+            Block::Fog(_) => "Fog",
+            Block::Lights(_) => "Lighting",
+            Block::Terrain { .. } => "TerrainUniform",
+            Block::Section { .. } => "ChunkSection",
+            Block::Clouds { .. } => "CloudInfo",
+            Block::Lightmap(_) => "LightmapInfo",
+            Block::TargetHeight(_) => "",
+        }
+    }
+
+    pub(super) fn bytes(&self) -> Vec<u8> {
+        let matrix = |m: &Mat4| Uniform::Mat4(m.transpose().to_cols_array());
+        match *self {
+            Block::Globals(values) => values.globals(),
+            Block::Projection(m) => block(&[matrix(&m)]),
+            Block::Transforms(t) => {
+                block(&[matrix(&t.model_view), matrix(&t.texture), Uniform::Vec4(t.color), Uniform::Vec3(t.offset)])
+            }
+            Block::Fog(fog) => {
+                let (color, ends) = match fog {
+                    Some(f) => {
+                        let [r, g, b, _] = f.color;
+                        let ends = [f.env_start, f.env_end, f.render_start, f.render_end, f.sky_end, f.cloud_end];
+                        ([r, g, b, 1.0], ends)
+                    }
+                    None => ([0.0; 4], [f32::MAX; 6]),
+                };
+                let ends = ends.map(Uniform::Float);
+                block(&[[Uniform::Vec4(color)].as_slice(), &ends].concat())
+            }
+            Block::Lights(directions) => block(&directions.map(Uniform::Vec3)),
+            Block::Terrain { model_view, atlas: [w, h] } => {
+                block(&[matrix(&model_view), Uniform::Int(w), Uniform::Int(h)])
+            }
+            Block::Section { origin, visibility } => block(&[Uniform::IVec3(origin), Uniform::Float(visibility)]),
+            // The size of a cell, in blocks, comes last.
+            Block::Clouds { color, offset } => {
+                block(&[Uniform::Vec4(color), Uniform::Vec3(offset), Uniform::Vec3([12.0, 4.0, 12.0])])
+            }
+            Block::Lightmap(l) => {
+                let numbers = [l.sky_factor, l.block_factor, l.night_vision, l.darkness, l.boss_darken, l.brightness];
+                let colors = [l.block_tint, l.sky_color, l.ambient, l.night_vision_color];
+                let colors = colors.map(|[r, g, b, _]| Uniform::Vec3([r, g, b]));
+                block(&[numbers.map(Uniform::Float).as_slice(), &colors].concat())
+            }
+            Block::TargetHeight(rows) => block(&[Uniform::Float(rows as f32)]),
+        }
     }
 }

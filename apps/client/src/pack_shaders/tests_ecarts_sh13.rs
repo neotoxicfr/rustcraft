@@ -15,7 +15,7 @@ use super::tests::write;
 use crate::options::Options;
 
 /// The card of this machine through each system it has (software ones do not count).
-fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
+pub(super) fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
     crate::render::upload::tests::gpu_serial();
     let one = |backends| {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -26,7 +26,10 @@ fn cards() -> Vec<(wgpu::Backend, wgpu::Device, wgpu::Queue)> {
         if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
             return None;
         }
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+        // Those the client asks for, that the shaders of packs use.
+        let features = wgpu::Features::POLYGON_MODE_LINE | wgpu::Features::FLOAT32_BLENDABLE;
+        let desc = wgpu::DeviceDescriptor { required_features: adapter.features() & features, ..Default::default() };
+        let (device, queue) = pollster::block_on(adapter.request_device(&desc)).expect("device");
         Some((adapter.get_info().backend, device, queue))
     };
     let all: Vec<_> = [wgpu::Backends::VULKAN, wgpu::Backends::DX12].into_iter().filter_map(one).collect();
