@@ -23,7 +23,7 @@ use crate::generation_nbt::{RANK_FULL, RANK_TERRAIN};
 
 /// Old chunks that count for a new one: its surface reads the biomes of its neighbours, which the
 /// old chunks in reach of them bend.
-const COUNTED: i32 = REACH_CHUNKS + 1;
+pub(super) const COUNTED: i32 = REACH_CHUNKS + 1;
 /// Chunks looked at: an old one is described by the sides where its neighbours are new.
 const LOOKED_AT: i32 = COUNTED + 1;
 /// Old chunks kept described (about 7 KiB each), read again beyond that.

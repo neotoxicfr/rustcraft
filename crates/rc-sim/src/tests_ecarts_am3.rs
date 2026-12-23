@@ -246,3 +246,29 @@ fn rebuilt_points_of_interest_keep_their_records_and_the_order_of_the_game() {
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A block placed in the terrain of an older version, further than two chunks from the edge of the
+/// explored part, reaches the generation: the new terrain blends into what was built there. Before,
+/// it saw it after the next save only.
+#[test]
+fn blocks_placed_in_old_terrain_reach_the_generation() {
+    let (mut s, dir) = flat_world("placed");
+    // The 25 chunks around `inside`, and nothing further.
+    let inside = (62, 62);
+    s.load_now(&square((60, 60), (64, 64)));
+    let sent = |s: &Server| s.generator.as_ref().expect("generation").block_changes.last_sent();
+    s.send_block_changes_to_generator();
+    let before = sent(&s);
+    let at = [inside.0 * 16 + 8, -50, inside.1 * 16 + 8];
+    put(&mut s, at, "minecraft:gold_block");
+    s.send_block_changes_to_generator();
+    assert_eq!(sent(&s), before, "terrain of this version");
+    let c = s.chunks.get_mut(&inside).and_then(Option::as_mut).expect("loaded");
+    let bounds = [("min_section".into(), Nbt::Int(-4)), ("max_section".into(), Nbt::Int(20))];
+    nbtio::set(&mut c.root, "blending_data", Nbt::Compound(bounds.into()));
+    put(&mut s, at, "minecraft:stone");
+    s.send_block_changes_to_generator();
+    assert_eq!(sent(&s), before + 1, "terrain of an older version");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

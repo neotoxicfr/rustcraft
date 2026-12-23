@@ -583,9 +583,14 @@ impl Gen {
         Some(wait)
     }
 
-    /// Sends the pending block changes of the chunks the thread may still read (`full_on_server`).
-    pub(crate) fn send_block_changes(&mut self, full_on_server: impl Fn((i32, i32)) -> bool) {
-        let Some((number, changes)) = self.block_changes.next_message(full_on_server) else { return };
+    /// Sends the pending block changes of the chunks the thread may still read, `chunks` being those
+    /// of the server.
+    pub(crate) fn send_block_changes(&mut self, chunks: &HashMap<(i32, i32), Option<Box<Chunk>>>) {
+        let loaded = |p: (i32, i32)| chunks.get(&p).and_then(Option::as_ref);
+        let old_terrain = |p| loaded(p).is_some_and(|c| c.root.get("blending_data").is_some());
+        let Some((number, changes)) = self.block_changes.next_message(|p| loaded(p).is_some(), old_terrain) else {
+            return;
+        };
         if let Some(tx) = &self.tx {
             let _ = tx.send(Msg::Blocks(number, changes));
         }
@@ -2223,8 +2228,7 @@ impl crate::server::Server {
     /// read (`generation_block_changes.rs`).
     pub(crate) fn send_block_changes_to_generator(&mut self) {
         let Some(g) = &mut self.generator else { return };
-        let chunks = &self.chunks;
-        g.send_block_changes(|p| matches!(chunks.get(&p), Some(Some(_))));
+        g.send_block_changes(&self.chunks);
     }
 
     /// Changes that reached the generation thread after it computed the light just taken: relit
