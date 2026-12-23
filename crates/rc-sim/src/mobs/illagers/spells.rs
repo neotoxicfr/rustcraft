@@ -244,8 +244,10 @@ impl Server {
         self.next_entity += 1;
         self.load_portal_cooldown(self.next_entity, e);
         let mut f = Fangs::load(self.next_entity, e);
+        // Drawn even when the compound has one, as by the game.
+        let drawn = self.end_uuid();
         if e.get("UUID").is_none() {
-            f.uuid = self.end_uuid();
+            f.uuid = drawn;
         }
         self.fangs_pair(&mut f);
         let id = f.id;

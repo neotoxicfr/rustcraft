@@ -801,9 +801,6 @@ impl Server {
 
     /// Item pushed out of the clicked face.
     fn pop_resource_from_face(&mut self, p: P, face: Dir, stack: Stack) {
-        if !self.rule("minecraft:block_drops", true) {
-            return;
-        }
         let st = face.step().map(f64::from);
         let half = 0.25 / 2.0; // half the width and height of an item
         let r = &mut self.life.rng;
@@ -814,7 +811,9 @@ impl Server {
         let vx = if st[0] == 0.0 { between(-0.1, 0.1) } else { st[0] * 0.1 };
         let vy = if st[1] == 0.0 { between(0.0, 0.1) } else { st[1] * 0.1 + 0.1 };
         let vz = if st[2] == 0.0 { between(-0.1, 0.1) } else { st[2] * 0.1 };
-        self.spawn_item([x, y, z], [vx, vy, vz], stack, 10);
+        if self.rule("minecraft:block_drops", true) {
+            self.spawn_item([x, y, z], [vx, vy, vz], stack, 10);
+        }
     }
 
     // --- Wax. ---

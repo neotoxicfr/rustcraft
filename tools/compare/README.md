@@ -17,6 +17,21 @@ python -I tools/compare/reference.py scene target/compare/flat tools/testmap/sce
 
 The top of `reference.py` gives the commands, the words of a scene and the format of a record.
 
+`crates/rc-sim/src/compare_probe.rs` is our side: an ignored test which plays the same scenes on
+Rustcraft's server, in copies of the same world, and writes records of the same format. `-` stands for
+what Rustcraft does not hold (the generator of an item...), and is not to be compared. The program
+delivered contains none of it.
+
+```bash
+COMPARE_WORLD=$PWD/target/compare/flat COMPARE_OUT=$PWD/target/compare/ours \
+    COMPARE_BEFORE=$PWD/tools/compare/scenes/before/builds.txt \
+    COMPARE_SCRIPT=$PWD/tools/testmap/scenarios-blocks/tnt.txt \
+    cargo test --release -p rc-sim compare_scene -- --ignored --nocapture
+```
+
+`COMPARE_SCRIPT` takes several scenes, separated like the folders of `PATH`; whole paths, as the test runs
+in the folder of its crate.
+
 ## What makes two runs identical
 
 The game takes seven things from outside its world; the reference fixes each of them
@@ -26,7 +41,7 @@ The game takes seven things from outside its world; the reference fixes each of 
 |---|---|
 | Seeds of the generators created without one | a counter, put back to a known value by `seed N` |
 | Generators of a thread | the same counter |
-| List shuffles without a generator | the same counter |
+| List shuffles without a generator | a generator of their own, which `seed N` puts back too |
 | Clock and date | 50 ms a tick from the start of the scene; 15 June 2026 |
 | Work of the other threads | one queue, run by the server thread between two ticks |
 | Hash codes Java draws for the objects which have none (order of decoration of the chunks, recipes used by a furnace...) | the same for all, by an option of Java |
@@ -37,6 +52,41 @@ carry them, which no record holds.
 
 The real game varies in all of them: where the result depends on one, the reference gives one of the
 results the game can give, not the only one.
+
+## Randomness on both sides
+
+After `load`, both sides hold the same seeds: one generator per level, one counter for the generators
+created next (each entity takes one). Two sides which draw the same things in the same order therefore
+write the same record. When a record differs, `random min`, `mid` and `max` tell why: they give every draw
+of the levels the same value on both sides, so what still differs is a rule, and what no longer does was
+only the order of the draws. `scenes/blocks/tnt-imposed.txt` and `wind-imposed.txt` do it for explosions and
+wind bursts; `scenes/entities/seeds-taken.txt` shows what takes a seed of the counter
+and what does not; `level-draws.txt` shows that a condition read by a command, the seed of `/playsound` and what a
+command breaks in another dimension draw from the same generator on both sides.
+
+A difference proves nothing where our side draws from another place:
+
+- `@e[sort=random]`;
+- the player's own draws (its level's here), and what the effects which break out of it set off (a wind burst
+  at its death: a generator apart here);
+- what an item or an experience orb draws after its creation (its push out of a block, an orb thrown up by
+  lava, the pitch of their sounds): from its number and its age here, from its own generator in the game;
+- the draws of an armour stand or a mannequin: the generator of the entity in the game, a sequence of sounds here;
+- the angles tried for the long jump of a goat or a frog, and the cells around a villager kept in at night:
+  shuffled apart on both sides, with other values;
+- a template placed without a seed (`/place template`, structure block): what an integrity below 1 leaves out
+  and the seeds of its chests come from the clock in the game, from a fixed value here. Give it a seed.
+
+None of these takes a seed of the counter, on either side. Where the counts differ, put `seed N` before what is
+created next:
+
+- a villager and a copper golem do not take as many as in the game;
+- an entity which goes to another dimension is a new one in the game, with new seeds; here only falling
+  blocks and primed TNT are, the others keep their generator;
+- the passengers this side keeps as data (an armour stand in a boat...) take none here;
+- the entities of a chunk read during the scene: the game creates them again each time the player comes back,
+  here a chunk once read stays, and what it keeps as data (armour stands, frames, crystals, fangs) takes none;
+- each part of the End the dragon's fight builds (portal, pillar, gateway) takes one in the game, none here.
 
 Each scene has its own copy of the world and its own server, so its record does not depend on the
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,

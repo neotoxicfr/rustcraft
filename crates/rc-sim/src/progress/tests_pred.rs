@@ -297,7 +297,7 @@ fn the_first_random_chance_changes_from_one_launch_to_the_next() {
     let launch = |n: usize| {
         let run = move || {
             (0..n).for_each(|_| _ = crate::rng::test_seed());
-            super::LocalRand.next_float()
+            super::LocalRand::default().next_float()
         };
         std::thread::spawn(run).join().expect("launch")
     };

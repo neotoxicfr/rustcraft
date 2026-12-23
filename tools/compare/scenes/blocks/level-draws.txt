@@ -1,0 +1,61 @@
+# Draws a command takes from the generator of its level: conditions, the seed of a sound, blocks broken in
+# another dimension than the player's. Two sides with the same draws write the same record. Same `--before` as `scenarios-blocks`.
+execute in minecraft:the_nether run forceload add 4000 4000
+settle 10
+load 249 249 252 252
+seed 1
+region 4000 -60 4000 4015 -60 4015
+random min
+fill 4000 -60 4000 4015 -60 4015 minecraft:air
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4000 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4001 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4002 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4003 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4004 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4005 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4006 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4007 -60 4000 minecraft:stone
+tick 1
+random mid
+fill 4000 -60 4000 4015 -60 4015 minecraft:air
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4000 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4001 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4002 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4003 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4004 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4005 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4006 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4007 -60 4000 minecraft:stone
+tick 1
+random max
+fill 4000 -60 4000 4015 -60 4015 minecraft:air
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4000 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4001 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4002 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4003 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4004 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4005 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4006 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4007 -60 4000 minecraft:stone
+tick 1
+random drawn
+fill 4000 -60 4000 4015 -60 4015 minecraft:air
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4000 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4001 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4002 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4003 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4004 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4005 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4006 -60 4000 minecraft:stone
+execute if predicate {type:"minecraft:random_chance",chance:0.5} run setblock 4007 -60 4000 minecraft:stone
+tick 1
+playsound minecraft:block.bell.use master @a
+summon minecraft:arrow 4004.5 -50 4004.5
+spreadplayers 4008 4008 1 6 false @e[type=arrow]
+execute in minecraft:the_nether run setblock 4004 100 4004 minecraft:stone
+execute in minecraft:the_nether run setblock 4004 100 4004 minecraft:air destroy
+setblock 4012 -60 4012 minecraft:stone
+setblock 4012 -60 4012 minecraft:air destroy
+tick 20
+execute in minecraft:the_nether run tp AgentS6 4040 100 4040
+region 4000 98 4000 4000 98 4000
