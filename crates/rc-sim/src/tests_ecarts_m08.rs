@@ -1,11 +1,13 @@
 //! Chunks that become active: the marked water, lava and plants of the generation, the saved
-//! scheduled ticks, the forced chunks of the player's own world; ticks copied by `/clone`. Fresh flat
-//! world; the 26.3 data cache and the client jar
+//! scheduled ticks, the forced chunks of the player's own world; ticks copied by `/clone`, the
+//! `/schedule` queue and its suggestions. Fresh flat world; the 26.3 data cache and the client jar
 //! are required (absent: FAILURE).
 
+use rc_client::Event;
 use rc_proto::nbt::Nbt;
 
 use crate::blocks::probe::Probe;
+use crate::commands::schedule::ScheduledFunctions;
 use crate::nbtio;
 use crate::tests_g3f13::{finish, open};
 
@@ -220,5 +222,83 @@ fn a_command_block_copying_itself_hands_its_tick_over() {
     assert!(p.s.bs.block_ticks.has([4, -60, 6], command_block), "the copy got no tick");
     game_ticks(&mut p, 1);
     assert_eq!(block(&p, [4, -60, 8]), "minecraft:command_block", "the copy did not run in turn");
+    finish(p, dir);
+}
+
+/// An entry of `/schedule` taken late forgets its id at the current tick, like the game: the entry
+/// of the same id due right now still runs but `clear` no longer sees it, and the late id stays
+/// behind. Before: the current one was still cleared.
+#[test]
+fn overdue_entry_forgets_the_same_id_due_now() {
+    for ordered in [false, true] {
+        let mut q = ScheduledFunctions::new(ordered);
+        q.add(3, "a:x".into());
+        q.add(8, "a:x".into());
+        q.add(8, "a:y".into());
+        assert_eq!(q.pop_due(8).as_deref(), Some("a:x"), "ordered: {ordered}");
+        assert_eq!(q.names(), ["a:x", "a:y"], "the late id stays");
+        assert_eq!(q.remove_named("a:x"), 1, "ordered: {ordered}: the late id only");
+        assert_eq!(q.names(), ["a:y"], "ordered: {ordered}");
+        assert_eq!(q.pop_due(8).as_deref(), Some("a:x"), "ordered: {ordered}: the entry due now still runs");
+        assert_eq!(q.pop_due(8).as_deref(), Some("a:y"));
+        assert_eq!(q.pop_due(8), None);
+        assert!(q.is_empty() && q.names().is_empty(), "ordered: {ordered}");
+    }
+}
+
+/// The due tick of a saved event is read from a number of any type, decimals cut. Before: an event
+/// written with decimals was dropped.
+#[test]
+fn saved_events_read_any_number() {
+    let world = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-m08-events-{}", std::process::id())));
+    let file = crate::commands::schedule::file_path(&world);
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("data folder");
+    let compound =
+        |fields: Vec<(&str, Nbt)>| Nbt::Compound(fields.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+    let text = |t: &str| Nbt::String(t.to_owned());
+    let event = |id: &str, due: Nbt| {
+        let callback = compound(vec![("type", text("function")), ("id", text(id))]);
+        compound(vec![("trigger_time", due), ("id", text(id)), ("callback", callback)])
+    };
+    let events = vec![
+        event("a:double", Nbt::Double(8.9)),
+        event("a:float", Nbt::Float(7.0)),
+        event("a:byte", Nbt::Byte(6)),
+        event("a:text", text("5")),
+    ];
+    let root = compound(vec![("data", compound(vec![("events", Nbt::List(events))]))]);
+    std::fs::write(&file, nbtio::gzip(&nbtio::encode_root(&root))).expect("file");
+    let mut q = ScheduledFunctions::new(true);
+    q.read_saved(&world);
+    let read: Vec<(i64, String)> = q.entries().into_iter().map(|(due, id, _)| (due, id)).collect();
+    assert_eq!(read, [(6, "a:byte"), (7, "a:float"), (8, "a:double")].map(|(t, id)| (t, id.to_owned())));
+}
+
+/// Texts proposed for `text`; `None` when no answer leaves at all.
+fn proposed(p: &mut Probe, text: &str) -> Option<Vec<String>> {
+    let _ = p.take_events();
+    p.s.answer_suggestions(1, text);
+    p.take_events().into_iter().find_map(|e| match e {
+        Event::CommandSuggestions(s) => Some(s.list.into_iter().map(|(text, _)| text).collect()),
+        _ => None,
+    })
+}
+
+/// `/schedule clear` proposes the waiting functions like any identifier: by their path without the
+/// namespace too. A waiting tag makes the request fail in the game, no answer leaves. Before: `to`
+/// proposed nothing, and tags were proposed although `clear` refuses them.
+#[test]
+fn schedule_clear_suggests_identifiers() {
+    let (mut p, dir) = open("m08-suggest");
+    p.s.cmd.op = 4;
+    let due = p.s.time + 1000;
+    p.s.cmd.scheduled.add(due, "minecraft:tock".into());
+    p.s.cmd.scheduled.add(due, "a:tick/tower".into());
+    let list = |l: &[&str]| Some(l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+    assert_eq!(proposed(&mut p, "/schedule clear to"), list(&["a:tick/tower", "minecraft:tock"]));
+    assert_eq!(proposed(&mut p, "/schedule clear minecraft:"), list(&["minecraft:tock"]));
+    p.s.cmd.scheduled.add(due, "#a:all".into());
+    assert_eq!(proposed(&mut p, "/schedule clear to"), None, "a waiting tag");
+    assert!(proposed(&mut p, "/time set n").is_some_and(|l| !l.is_empty()), "the next requests are answered");
     finish(p, dir);
 }
