@@ -62,6 +62,8 @@ pub struct Handle {
     gen_debug: Arc<crate::gen_debug::GenDebug>,
     /// F3 values of the server (heightmaps, forced chunks, sprint, local difficulty, census).
     debug_report: Arc<crate::debug_report::DebugReport>,
+    /// Chunks held by the server, for the F3 view of the server's chunks.
+    pub debug_chunks: Arc<crate::debug_chunks::DebugChunks>,
     /// The client's new language table, picked up by the server on its next loop turn.
     language: LanguageRequest,
 }
@@ -80,9 +82,10 @@ impl Handle {
     }
 
     /// F3 values of the server for the dimension `dim` and the `feet` block (last answer; the
-    /// request is picked up on the server's next loop turn).
-    pub fn debug_report(&self, dim: &str, feet: [i32; 3]) -> Option<crate::debug_report::Report> {
-        self.debug_report.request(dim, feet)
+    /// request is picked up on the server's next loop turn); `sources`: with the counts of the
+    /// "Chunks[S]" line.
+    pub fn debug_report(&self, dim: &str, feet: [i32; 3], sources: bool) -> Option<crate::debug_report::Report> {
+        self.debug_report.request(dim, feet, sources)
     }
 
     /// F3 generator lines at the `feet` block (last computed; the request is picked up on the
@@ -165,6 +168,8 @@ pub fn start_in_language(
     let gd = gen_debug.clone();
     let debug_report: Arc<crate::debug_report::DebugReport> = Arc::default();
     let dr = debug_report.clone();
+    let debug_chunks: Arc<crate::debug_chunks::DebugChunks> = Arc::default();
+    let dc = debug_chunks.clone();
     let thread = std::thread::Builder::new().name("singleplayer".into()).stack_size(SOLO_STACK).spawn(move || {
         // Before the world opens: its load functions already speak the client's language.
         crate::commands::cmds_ents::set_client_language(language);
@@ -177,6 +182,7 @@ pub fn start_in_language(
                 s.sim_req = sm; // W9: tracked simulation distance
                 s.gen_debug = gd;
                 s.debug_report = dr;
+                s.debug_chunks = dc;
                 s.prep_open(pr);
                 s.run()
             }
@@ -196,6 +202,7 @@ pub fn start_in_language(
         prep,
         gen_debug,
         debug_report,
+        debug_chunks,
         language: language_request,
     }))
 }
@@ -240,6 +247,8 @@ pub struct Server {
     pub(crate) gen_debug: Arc<crate::gen_debug::GenDebug>,
     /// F3 server values requested by the client (`debug_report.rs`).
     pub(crate) debug_report: Arc<crate::debug_report::DebugReport>,
+    /// Squares of chunks requested by the client's F3 view (`debug_chunks.rs`).
+    pub(crate) debug_chunks: Arc<crate::debug_chunks::DebugChunks>,
     was_paused: bool,
     pub(crate) tick: u64,
     // Player.
@@ -607,6 +616,7 @@ impl Server {
             sim_req: Arc::new(AtomicI32::new(opts.sim_distance.max(2))),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
+            debug_chunks: Arc::default(),
             was_paused: false,
             tick: 0,
             player_id: 1,
@@ -1599,6 +1609,7 @@ impl Server {
         }
         self.gen_debug_tick();
         self.debug_report_tick();
+        self.debug_chunks_tick();
         self.stage_log.lap(TickStage::Packets);
         let method_start = Instant::now();
         // (2) tick, outside pause (§ 9); an open world does not pause.
@@ -1942,6 +1953,7 @@ mod handle_tests {
             prep: Arc::default(),
             gen_debug: Arc::default(),
             debug_report: Arc::default(),
+            debug_chunks: Arc::default(),
             language: Arc::default(),
         }
     }

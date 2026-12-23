@@ -1668,7 +1668,7 @@ impl Server {
 
     /// View distance of the loading tickets: the server's (the host's), 2 to 32, whoever is
     /// installed and whatever view a guest asked for.
-    fn ticket_view(&self) -> i32 {
+    pub(crate) fn ticket_view(&self) -> i32 {
         self.lan_server_view().clamp(2, 32)
     }
 

@@ -996,7 +996,7 @@ impl crate::App {
         // Values of the integrated server, asked only while one of their entries is shown.
         let server = match &self.solo {
             Some(solo) if SERVER_ENTRIES.iter().any(|id| self.debug.is_on(id)) => {
-                solo.debug_report(&self.dimension, block)
+                solo.debug_report(&self.dimension, block, false)
             }
             _ => None,
         };
