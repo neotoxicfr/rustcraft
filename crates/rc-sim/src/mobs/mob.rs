@@ -1576,7 +1576,7 @@ impl Mob {
     /// Shared entity flags (index 0), every bit decided here. A family that patched a bit
     /// after this byte was written would flip the value twice per tick: it would stay
     /// marked changed and be resent every tick, forcing a position sync with it.
-    fn synced_shared_flags(&self) -> i8 {
+    pub(crate) fn synced_shared_flags(&self) -> i8 {
         let mut flags = 0i8;
         if self.fire_flag {
             flags |= 1;
@@ -1600,7 +1600,7 @@ impl Mob {
     }
 
     /// Pose (index 6), decided once for every family (same reason as the shared flags).
-    fn synced_pose(&self) -> i32 {
+    pub(crate) fn synced_pose(&self) -> i32 {
         if self.dead {
             return 7; // dying wins over sleeping: death wakes the sleeper first
         }

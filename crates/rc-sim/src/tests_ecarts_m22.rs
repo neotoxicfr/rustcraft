@@ -10,6 +10,7 @@ use crate::block_loot::{BlockRemoval, Breaker};
 use crate::blocks::P;
 use crate::blocks::probe::{Probe, state_string};
 use crate::commands::ents::E;
+use crate::minecart::{CKind, Cart};
 use crate::mobs::mob::{Ent, Mob};
 use crate::mobs::species::Kind;
 use crate::other_dimension_send_tests::{new_world, run};
@@ -63,6 +64,11 @@ fn mob(p: &mut Probe, kind: Kind, setup: impl FnOnce(&mut Mob)) -> i32 {
     let id = m.id;
     p.s.add_mob(m);
     id
+}
+
+/// Entity predicate `pred` on `who`.
+fn entity_is(p: &Probe, who: E, pred: Value) -> bool {
+    p.s.p_entity(&pred, Some(Who::E(who)), Some(p.s.pos))
 }
 
 /// Condition `v` for the player, where it stands.
@@ -250,4 +256,155 @@ fn conditions_read_out_of_a_table() {
     let ctx = |attacker| Ctx { attacker, origin: Some(p.s.pos), ..Ctx::default() };
     assert!(p.s.p_condition(&bonus, &ctx(Some(Who::E(E::Player)))), "a chance of one at the third level");
     assert!(!p.s.p_condition(&bonus, &ctx(None)), "nobody strikes");
+}
+
+// ---------- What a predicate reads of an entity ----------
+
+/// Flags of an entity as the game sees them. Fails on the code before: a player flying with the
+/// sneak key held was sneaking, one standing against a pool was dry, one seated in a floating boat
+/// was in the water, and no creature was ever sprinting nor sneaking.
+#[test]
+fn flags_of_an_entity() {
+    let mut p = world("m22-flags");
+    let flag = |p: &Probe, who: E, f: &str| entity_is(p, who, json!({"minecraft:flags": {f: true}}));
+    p.s.sneaking = true;
+    p.s.update_player_pose();
+    assert!(flag(&p, E::Player, "is_sneaking"));
+    (p.s.flying, p.s.on_ground) = (true, false);
+    p.s.update_player_pose();
+    assert!(!flag(&p, E::Player, "is_sneaking"), "flying down is no crouching");
+    (p.s.flying, p.s.sneaking) = (false, false);
+    p.s.update_player_pose();
+
+    p.run("fill 5 -61 5 7 -61 7 minecraft:water");
+    p.s.pos = [4.8, -61.0, 6.5];
+    p.run("setblock 4 -61 6 minecraft:air");
+    assert!(flag(&p, E::Player, "is_in_water"), "the box reaches into the pool");
+    p.s.pos = [4.5, -61.0, 6.5];
+    assert!(!flag(&p, E::Player, "is_in_water"));
+
+    let oak = crate::boat::BoatType::from_name("minecraft:oak_boat").expect("a boat type");
+    let mut boat = Cart::new(CKind::Boat(oak), 9000, [6.5, -60.55, 6.5]);
+    boat.boat.float.status = rc_physics::mounts::Status::InWater;
+    p.s.cart_push(Box::new(boat));
+    p.s.pos = [6.5, -60.36, 6.5];
+    assert!(flag(&p, E::Player, "is_in_water"), "setup: swimming at this place");
+    p.s.pcart.vehicle = Some(9000);
+    assert!(!flag(&p, E::Player, "is_in_water"), "dry in the boat");
+    p.s.pcart.vehicle = None;
+
+    let ocelot = mob(&mut p, Kind::Ocelot, |m| m.surf.sprinting = true);
+    assert!(flag(&p, E::Mob(ocelot), "is_sprinting"));
+    let fox = mob(&mut p, Kind::Fox, |m| m.wild.flags |= 4);
+    assert!(flag(&p, E::Mob(fox), "is_sneaking"));
+    assert!(!flag(&p, E::Mob(fox), "is_sprinting"));
+}
+
+/// The components an entity carries, its variant among them, exact and by a partial predicate.
+/// Fails on the code before: only a few variants were known, and a partial predicate read nothing
+/// but the item predicates of a text.
+#[test]
+fn components_of_an_entity() {
+    let mut p = world("m22-components");
+    run(&mut p, "summon minecraft:axolotl 5.5 -60 5.5 {Variant:2}");
+    run(&mut p, "summon minecraft:fox 5.5 -60 5.5 {Type:\"snow\",data:{den:\"north\"}}");
+    run(&mut p, "summon minecraft:shulker 8.5 -60 8.5");
+    let id = |p: &Probe, k: Kind| E::Mob(p.s.mobs.list.iter().find(|m| m.kind == k).expect("mob").id);
+    let (axolotl, fox, shulker) = (id(&p, Kind::Axolotl), id(&p, Kind::Fox), id(&p, Kind::Shulker));
+    let exact = |k: &str, v: Value| json!({"minecraft:components": {k: v}});
+    assert!(entity_is(&p, axolotl, exact("minecraft:axolotl/variant", json!("gold"))));
+    assert!(!entity_is(&p, axolotl, exact("minecraft:axolotl/variant", json!("lucy"))));
+    assert!(entity_is(&p, fox, exact("minecraft:fox/variant", json!("snow"))));
+    assert!(!entity_is(&p, fox, exact("minecraft:axolotl/variant", json!("gold"))), "not a component of a fox");
+    let data = |v: Value| json!({"minecraft:predicates": {"minecraft:custom_data": v}});
+    assert!(entity_is(&p, fox, data(json!({"den": "north"}))));
+    assert!(!entity_is(&p, fox, data(json!({"den": "south"}))));
+    for colour in ["white", "purple"] {
+        assert!(!entity_is(&p, shulker, exact("minecraft:shulker/color", json!(colour))), "a shulker without a dye");
+    }
+    run(&mut p, "data merge entity @e[type=minecraft:shulker,limit=1] {Color:5b}");
+    assert!(entity_is(&p, shulker, exact("minecraft:shulker/color", json!("lime"))), "dyed lime");
+}
+
+/// The block that acts on the movement of an item is a whole block below it, half a block below the
+/// others; the slots of both hands go together; a sulfur cube has a size like the other cubes.
+/// Fails on the code before on each of the three.
+#[test]
+fn ground_slots_and_size_of_an_entity() {
+    let mut p = world("m22-ground");
+    let on = |b: &str| json!({"minecraft:movement_affected_by": {"block": {"blocks": b}}});
+    run(&mut p, "summon minecraft:item 5.5 -59.3 5.5 {Item:{id:\"minecraft:bone\"}}");
+    let item = E::Item(p.s.life.drops.iter().find(|d| d.stack.id == "minecraft:bone").expect("item").id);
+    let pig = mob(&mut p, Kind::Pig, |m| {
+        let b = m.pos();
+        m.set_pos([b[0], -59.3, b[2]]);
+    });
+    assert!(entity_is(&p, item, on("minecraft:grass_block")), "a block below the item");
+    assert!(entity_is(&p, E::Mob(pig), on("minecraft:air")), "half a block below the pig");
+
+    let hands = mob(&mut p, Kind::Zombie, |m| {
+        m.equipment[0] = Some(Stack { id: "minecraft:stick".into(), count: 1, components: None });
+        m.equipment[1] = Some(Stack { id: "minecraft:bone".into(), count: 1, components: None });
+    });
+    let slots = |range: &str, item: &str| json!({"minecraft:slots": {range: {"items": item}}});
+    for (range, item, want) in [
+        ("weapon.*", "minecraft:stick", true),
+        ("weapon.*", "minecraft:bone", true),
+        ("weapon.offhand", "minecraft:stick", false),
+        ("weapon.mainhand", "minecraft:stick", true),
+    ] {
+        assert_eq!(entity_is(&p, E::Mob(hands), slots(range, item)), want, "{range} {item}");
+    }
+
+    run(&mut p, "summon minecraft:sulfur_cube 8.5 -60 8.5 {Size:1}");
+    let cube = p.s.mobs.list.iter().find(|m| m.kind == Kind::SulfurCube).expect("cube").id;
+    let size = |n: i32| json!({"minecraft:type_specific/cube_mob": {"size": n}});
+    assert!(entity_is(&p, E::Mob(cube), size(2)));
+    assert!(!entity_is(&p, E::Mob(cube), size(1)));
+    assert!(!entity_is(&p, E::Mob(pig), size(1)));
+}
+
+// ---------- What a predicate reads of a block and of an item ----------
+
+/// Components of the block entity and state of the fluid in a location predicate. Fails on the
+/// code before: both were left out, so every block and every fluid passed.
+#[test]
+fn block_components_and_fluid_state() {
+    let mut p = world("m22-block");
+    put(&mut p, AT, "minecraft:chest");
+    let empty = json!({"predicates": {"minecraft:container": {"items": {"size": 0}}}});
+    let named = json!({"components": {"minecraft:custom_name": "Box"}});
+    assert!(p.s.p_block(&empty, AT), "an empty chest");
+    assert!(!p.s.p_block(&named, AT), "without a name");
+    assert!(!p.s.p_block(&empty, [5, G - 1, 5]), "grass holds nothing, not even nothing");
+    run(&mut p, "item replace block 5 -60 5 container.0 with minecraft:bone");
+    run(&mut p, "data merge block 5 -60 5 {CustomName:\"Box\"}");
+    assert!(!p.s.p_block(&empty, AT), "a chest with a bone");
+    assert!(p.s.p_block(&named, AT), "with its name");
+
+    put(&mut p, [9, G - 1, 9], "minecraft:water");
+    let fluid = |state: Value| json!({"fluid": {"state": state}});
+    let at = |p: &Probe, y: f64, v: Value| p.s.p_location(&v, 9.5, y, 9.5);
+    let wet = f64::from(G) - 0.5;
+    assert!(at(&p, wet, fluid(json!({"falling": "false"}))), "a source does not fall");
+    assert!(!at(&p, wet, fluid(json!({"falling": "true"}))));
+    assert!(!at(&p, wet, fluid(json!({"level": "8"}))), "a source has no level");
+    assert!(!at(&p, wet + 1.0, fluid(json!({"falling": "false"}))), "no fluid, no property");
+}
+
+/// A partial predicate asks for the component it reads: a stone holds no container, even an empty
+/// one, and no stored enchantment. Fails on the code before: absent counted as empty.
+#[test]
+fn a_partial_predicate_needs_its_component() {
+    let p = world("m22-partial");
+    let is = |p: &Probe, s: &Stack, k: &str, v: Value| p.s.p_item(&json!({"predicates": {k: v}}), Some(s));
+    let plain = |id: &str| Stack { id: id.into(), count: 1, components: None };
+    let (stone, chest) = (plain("minecraft:stone"), plain("minecraft:chest"));
+    let nothing = || json!({"items": {"size": 0}});
+    assert!(!is(&p, &stone, "minecraft:container", nothing()));
+    assert!(is(&p, &chest, "minecraft:container", nothing()), "a chest holds nothing");
+    assert!(!is(&p, &stone, "minecraft:bundle_contents", nothing()));
+    assert!(!is(&p, &stone, "minecraft:stored_enchantments", json!([])));
+    assert!(is(&p, &stone, "minecraft:enchantments", json!([])), "every item has a list of enchantments");
+    assert!(is(&p, &plain("minecraft:enchanted_book"), "minecraft:stored_enchantments", json!([])));
 }

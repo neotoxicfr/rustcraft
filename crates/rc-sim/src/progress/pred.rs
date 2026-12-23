@@ -5,6 +5,7 @@
 use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
+use crate::commands::cmds_data::{equipment_index, slot_ids};
 use crate::commands::ents::E;
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
@@ -316,6 +317,16 @@ fn opt_bool(v: &Value, k: &str) -> Option<bool> {
     v.get(k).and_then(Value::as_bool)
 }
 
+/// Components an entity can carry besides those of its species (named `species/part`).
+const ENTITY_COMPONENTS: [&str; 6] = [
+    "minecraft:custom_data",
+    "minecraft:custom_name",
+    "minecraft:potion_contents",
+    "minecraft:potion_duration_scale",
+    "minecraft:profile",
+    "minecraft:sulfur_cube_content",
+];
+
 /// Raw value of a filterable field (`{raw, filtered}` or the lone value).
 fn filterable_raw(v: &Nbt) -> &Nbt {
     v.get("raw").unwrap_or(v)
@@ -477,9 +488,15 @@ impl Server {
 
     /// `components` (exact equality) and `predicates` (partial predicates) of a stack.
     fn p_components(&self, p: &Value, s: &Stack) -> bool {
+        self.p_components_of(p, &|n| self.stack_component(s, n))
+    }
+
+    /// `components` (exact equality) and `predicates` (partial predicates) of anything carrying
+    /// components (stack, entity, block entity), each read by `comp`.
+    fn p_components_of(&self, p: &Value, comp: &dyn Fn(&str) -> Option<Nbt>) -> bool {
         if let Some(Value::Object(exact)) = p.get("components") {
             for (k, want) in exact {
-                match self.p_component(s, &full_id(k.trim_start_matches('!'))) {
+                match comp(&full_id(k.trim_start_matches('!'))) {
                     Some(have) if json_eq_nbt(want, &have) => {}
                     _ => return false,
                 }
@@ -487,7 +504,7 @@ impl Server {
         }
         if let Some(Value::Object(partial)) = p.get("predicates") {
             for (k, want) in partial {
-                if !self.p_partial(&full_id(k), want, s) {
+                if !self.p_partial_of(&full_id(k), want, comp) {
                     return false;
                 }
             }
@@ -495,9 +512,26 @@ impl Server {
         true
     }
 
+    /// Component of a stack as the predicates read it: an empty stack has none; every item has
+    /// enchantments (none by default) unless its stack took them away.
+    fn stack_component(&self, s: &Stack, name: &str) -> Option<Nbt> {
+        if s.count <= 0 || s.id == "minecraft:air" {
+            return None;
+        }
+        self.p_component(s, name).or_else(|| {
+            let taken_away = || s.components.as_ref().is_some_and(|c| c.get("!minecraft:enchantments").is_some());
+            (name == "minecraft:enchantments" && !taken_away()).then(|| Nbt::Compound(Vec::new()))
+        })
+    }
+
     /// Partial predicate of an item component.
     pub(crate) fn p_partial(&self, kind: &str, p: &Value, s: &Stack) -> bool {
-        let comp = |n: &str| self.p_component(s, n);
+        self.p_partial_of(kind, p, &|n| self.stack_component(s, n))
+    }
+
+    /// Partial predicate on the components read by `comp`: false without the component, whatever
+    /// the predicate asks of it (the custom data alone, absent, are read as empty).
+    fn p_partial_of(&self, kind: &str, p: &Value, comp: &dyn Fn(&str) -> Option<Nbt>) -> bool {
         match kind {
             "minecraft:damage" => {
                 // False without an effective `damage` component (non-usable item); maximum durability 0
@@ -507,20 +541,10 @@ impl Server {
                 ints(p.get("durability"), i64::from(max.wrapping_sub(dmg))) && ints(p.get("damage"), i64::from(dmg))
             }
             "minecraft:enchantments" | "minecraft:stored_enchantments" => {
-                let list = comp(kind);
-                let levels = |id: &str| -> i32 {
-                    let Some(l) = &list else { return 0 };
-                    let src = l.get("levels").unwrap_or(l);
-                    src.get(id).and_then(Nbt::as_i64).unwrap_or(0) as i32
-                };
-                let all: Vec<(String, i32)> = match &list {
-                    Some(l) => match l.get("levels").unwrap_or(l) {
-                        Nbt::Compound(f) => {
-                            f.iter().map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0) as i32)).collect()
-                        }
-                        _ => Vec::new(),
-                    },
-                    None => Vec::new(),
+                let Some(list) = comp(kind) else { return false };
+                let all: Vec<(String, i32)> = match list.get("levels").unwrap_or(&list) {
+                    Nbt::Compound(f) => f.iter().map(|(k, v)| (k.clone(), v.as_i64().unwrap_or(0) as i32)).collect(),
+                    _ => Vec::new(),
                 };
                 let arr: Vec<&Value> = match p {
                     Value::Array(a) => a.iter().collect(),
@@ -532,7 +556,7 @@ impl Server {
                     }),
                     None => match e.get("levels") {
                         Some(lv) => all.iter().any(|(_, lvl)| ints(Some(lv), i64::from(*lvl))),
-                        None => !all.is_empty() || levels("") > 0,
+                        None => !all.is_empty(),
                     },
                 })
             }
@@ -554,16 +578,13 @@ impl Server {
                 self.p_coll(Some(eff), &all, effect_test)
             }
             "minecraft:custom_data" => {
-                let Some(have) = comp(kind) else { return false };
+                let have = comp(kind).unwrap_or(Nbt::Compound(Vec::new()));
                 nbt_of_json(p).is_some_and(|want| crate::commands::select::nbt_matches(&want, &have))
             }
             "minecraft:container" | "minecraft:bundle_contents" => {
-                let items: Vec<Stack> = match comp(kind) {
-                    Some(Nbt::List(l)) => {
-                        l.iter().filter_map(|e| Stack::from_nbt(e.get("item").unwrap_or(e))).collect()
-                    }
-                    _ => Vec::new(),
-                };
+                let Some(Nbt::List(l)) = comp(kind) else { return false };
+                let items: Vec<Stack> =
+                    l.iter().filter_map(|e| Stack::from_nbt(e.get("item").unwrap_or(e))).collect();
                 self.p_collection(p.get("items"), &items)
             }
             "minecraft:jukebox_playable" => {
@@ -798,6 +819,15 @@ impl Server {
                 return false;
             }
         }
+        let asks = |k: &str| b.get(k).and_then(Value::as_object).is_some_and(|o| !o.is_empty());
+        if asks("components") || asks("predicates") {
+            let Some(be) = self.block_data_view(p) else { return false };
+            let have = crate::loot::be::collect(&be);
+            let comp = |n: &str| {
+                have.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()).or_else(|| crate::loot::be::empty_of(&be, n))
+            };
+            return self.p_components_of(b, &comp);
+        }
         true
     }
 
@@ -840,9 +870,10 @@ impl Server {
         }
         if let Some(Value::Object(props)) = f.get("state") {
             for (k, want) in props {
+                // No fluid has no property at all, and a source no level.
                 let have = match k.as_str() {
-                    "level" => (if fl.source { 8 } else { i32::from(fl.amount) }).to_string(),
-                    "falling" => fl.falling.to_string(),
+                    "level" if fl.kind != 0 && !fl.source => fl.amount.to_string(),
+                    "falling" if fl.kind != 0 => fl.falling.to_string(),
                     _ => return false,
                 };
                 if !prop_match(want, &have) {
@@ -1002,17 +1033,14 @@ impl Server {
             Who::E(E::Player) => match flag {
                 "on_ground" => self.on_ground,
                 "on_fire" => self.life.vit.fire > 0,
-                "sneaking" => self.sneaking,
+                // The pose: not while flying, and also under a ceiling too low to stand up.
+                "sneaking" => self.player_crouches(),
                 "sprinting" => self.life.vit.sprinting,
                 // Flight: elytra glide or ability flight.
                 "flying" => self.flying || self.proj_player.fall_flying,
                 "fall_flying" => self.proj_player.fall_flying,
                 "swimming" => self.mobs.sea.player_swimming,
-                "in_water" => {
-                    self.fluid_at([self.pos[0].floor() as i32, self.pos[1].floor() as i32, self.pos[2].floor() as i32])
-                        .kind
-                        == 1
-                }
+                "in_water" => self.player_touches_water(),
                 _ => false,
             },
             _ => match self.w_mob(w) {
@@ -1021,11 +1049,21 @@ impl Server {
                     "on_fire" => m.on_fire(),
                     "baby" => m.is_baby(),
                     "in_water" => m.in_water,
+                    "sprinting" => m.synced_shared_flags() & 8 != 0,
+                    "swimming" => m.synced_shared_flags() & 0x10 != 0,
+                    // The fox crouches by a flag of its own.
+                    "sneaking" if m.kind == crate::mobs::species::Kind::Fox => m.wild.flags & 4 != 0,
+                    "sneaking" => m.synced_pose() == 5,
                     _ => false,
                 },
                 None => {
+                    if flag == "in_water" {
+                        return matches!(w, Who::E(e) if self.cart_of(e).is_some_and(|c| c.in_water));
+                    }
                     let n = self.w_nbt(w);
                     match flag {
+                        // A mannequin's pose (no other of these entities has one).
+                        "sneaking" => n.get("pose").and_then(Nbt::as_str) == Some("crouching"),
                         "on_ground" => n.get("OnGround").and_then(Nbt::as_i64).is_some_and(|v| v != 0),
                         "on_fire" => {
                             n.get("Fire").and_then(Nbt::as_i64).is_some_and(|v| v > 0)
@@ -1120,7 +1158,9 @@ impl Server {
                 self.p_entity_location(v, [f64::from(b[0]) + 0.5, f64::from(b[1]) + 0.5, f64::from(b[2]) + 0.5])
             }
             "minecraft:movement_affected_by" => {
-                let b = self.w_on_pos(w, 0.500_001);
+                // An item on the ground and an experience orb read the block a whole block below.
+                let off = if matches!(w, Who::E(E::Item(_) | E::Orb(_))) { 0.999_999 } else { 0.500_001 };
+                let b = self.w_on_pos(w, off);
                 self.p_entity_location(v, [f64::from(b[0]) + 0.5, f64::from(b[1]) + 0.5, f64::from(b[2]) + 0.5])
             }
             "minecraft:distance" => {
@@ -1218,27 +1258,12 @@ impl Server {
             }
             "minecraft:components" => {
                 let Value::Object(want) = v else { return true };
-                want.iter().all(|(k, val)| {
-                    self.w_component(w, &full_id(k)).is_some_and(|have| match (&have, val) {
-                        (Value::String(a), Value::String(b)) => full_id(a) == full_id(b),
-                        (a, b) => a == b,
-                    })
-                })
+                want.iter().all(|(k, val)| self.w_component(w, &full_id(k)).is_some_and(|have| json_eq_nbt(val, &have)))
             }
+            // The partial predicates of the items, on the entity's own components.
             "minecraft:predicates" => {
-                // Partial predicates evaluated on the value of the entity's component; only the
-                // villager variant carries one (the others: presence).
                 let Value::Object(want) = v else { return true };
-                want.iter().all(|(k, pv)| {
-                    let k = full_id(k);
-                    let Some(have) = self.w_component(w, &k) else { return false };
-                    match k.as_ref() {
-                        "minecraft:villager/variant" => {
-                            have.as_str().is_some_and(|t| self.p_set("minecraft:villager_type", pv, t))
-                        }
-                        _ => true,
-                    }
-                })
+                want.iter().all(|(k, pv)| self.p_partial_of(&full_id(k), pv, &|n| self.w_component(w, n)))
             }
             "minecraft:entity_tags" => {
                 let tags = match w {
@@ -1264,7 +1289,10 @@ impl Server {
             "minecraft:type_specific/player" => self.p_player(v, w),
             "minecraft:type_specific/cube_mob" => {
                 let size = self.w_nbt(w).get("Size").and_then(Nbt::as_i64);
-                let cube = matches!(self.w_type(w).as_ref(), "minecraft:slime" | "minecraft:magma_cube");
+                let cube = matches!(
+                    self.w_type(w).as_ref(),
+                    "minecraft:slime" | "minecraft:magma_cube" | "minecraft:sulfur_cube"
+                );
                 cube && ints(v.get("size"), size.unwrap_or(0) + 1)
             }
             "minecraft:type_specific/sheep" => match self.w_mob(w) {
@@ -1290,67 +1318,52 @@ impl Server {
         }
     }
 
-    /// Slots of a named range (`container.*`, `hotbar.*`, `armor.*`, `weapon.*`…).
+    /// The slots of a named range (`container.*`, `hotbar.*`, `armor.*`, `weapon.*`…) that the
+    /// entity has, empty or not.
     fn w_slots(&self, w: Who<'_>, range: &str) -> Vec<Option<Stack>> {
-        let (base, idx) = match range.split_once('.') {
-            Some((b, i)) => (b, i),
-            None => (range, "*"),
+        let of_mob = |m: &Mob| {
+            slot_ids(range).into_iter().filter_map(equipment_index).map(|k| m.equipment[k].clone()).collect()
         };
-        let pick = |all: Vec<Option<Stack>>| -> Vec<Option<Stack>> {
-            if idx == "*" {
-                all
-            } else {
-                idx.parse::<usize>().ok().and_then(|i| all.get(i).cloned()).into_iter().collect()
-            }
-        };
-        match (w, base) {
-            (Who::E(E::Player), "container") => pick((0..36).map(|i| self.slots[inv_to_menu(i)].clone()).collect()),
-            (Who::E(E::Player), "hotbar") => pick((0..9).map(|i| self.slots[36 + i].clone()).collect()),
-            (Who::E(E::Player), "inventory") => pick((9..36).map(|i| self.slots[i].clone()).collect()),
-            (Who::E(E::Player), "enderchest") => pick(self.life.vit.ender.clone()),
-            (_, "weapon") => match idx {
-                "mainhand" | "*" => vec![self.w_equipment(w, "mainhand")],
-                "offhand" => vec![self.w_equipment(w, "offhand")],
-                _ => Vec::new(),
-            },
-            (_, "armor") => match idx {
-                "*" => ["feet", "legs", "chest", "head", "body"].iter().map(|s| self.w_equipment(w, s)).collect(),
-                s => vec![self.w_equipment(w, s)],
-            },
-            _ => Vec::new(),
+        match w {
+            // Not installed: what it holds and wears, read from its kept state.
+            Who::E(E::OtherPlayer(_)) => slot_ids(range)
+                .into_iter()
+                .filter_map(equipment_index)
+                .map(|k| self.w_equipment(w, crate::mobs::mob::SLOT_NAMES[k]))
+                .collect(),
+            Who::E(e) => self.entity_slot_range(e, range).into_iter().map(|s| self.slot_get(s)).collect(),
+            Who::Mob(m) => of_mob(m),
+            Who::Proj(_) => Vec::new(),
         }
     }
 
-    /// Data component of an entity (variants), as JSON: read from its NBT.
-    fn w_component(&self, w: Who<'_>, k: &str) -> Option<Value> {
-        let n = self.w_nbt(w);
-        let ty = self.w_type(w);
-        let short = ty.trim_start_matches("minecraft:");
-        let path = k.trim_start_matches("minecraft:");
-        let (owner, field) = path.split_once('/')?;
-        if owner != short && !(owner == "villager" && short == "zombie_villager") {
-            return None;
+    /// Component of an entity, as a stack would carry it: its custom name, its custom data (always
+    /// there, empty by default) and what its type keeps in components (variants, colours, the
+    /// potion of a cloud, the profile of a mannequin).
+    fn w_component(&self, w: Who<'_>, k: &str) -> Option<Nbt> {
+        let component = k.strip_prefix("minecraft:")?;
+        match component {
+            "custom_name" => return self.w_custom_name(w),
+            "custom_data" => return Some(self.w_nbt(w).get("data").cloned().unwrap_or(Nbt::Compound(Vec::new()))),
+            _ => {}
         }
-        let v = match field {
-            "variant" => n
-                .get("variant")
-                .or_else(|| n.get("Variant"))
-                .or_else(|| n.get("VillagerData").and_then(|d| d.get("type")))?,
-            "color" => n.get("Color").or_else(|| n.get("CollarColor"))?,
-            "collar" => n.get("CollarColor")?,
-            "sound_variant" => n.get("sound_variant")?,
-            other => n.get(other)?,
-        };
-        Some(match v {
-            Nbt::String(s) => Value::String(s.clone()),
-            o => match o.as_i64() {
-                Some(i) if field == "color" || field == "collar" => {
-                    Value::String(DYES.get(i as usize).copied().unwrap_or("white").to_owned())
-                }
-                Some(i) => Value::from(i),
-                None => return None,
-            },
-        })
+        if let Some(m) = self.w_mob(w) {
+            return self.species_component(m, component);
+        }
+        let ty = self.w_type(w);
+        let field = |key: &str| self.w_nbt(w).get(key).cloned();
+        match (ty.trim_start_matches("minecraft:"), component) {
+            ("painting", "painting/variant") => field("variant"),
+            ("cushion", "cushion/color") => field("color"),
+            ("mannequin", "profile") => field("profile"),
+            ("area_effect_cloud", "potion_contents") => {
+                Some(field("potion_contents").unwrap_or(Nbt::Compound(Vec::new())))
+            }
+            ("area_effect_cloud", "potion_duration_scale") => {
+                Some(field("potion_duration_scale").unwrap_or(Nbt::Float(1.0)))
+            }
+            _ => None,
+        }
     }
 
     /// "Player" sub-predicate.
@@ -1732,29 +1745,16 @@ impl Server {
         }
     }
 
-    /// Components an entity carries, registry order: its custom name, then the components of
-    /// its type (variants, colours) it has a value for.
+    /// Components an entity carries, registry order.
     fn w_components(&self, w: Who<'_>) -> Vec<(String, Nbt)> {
-        let mut out = Vec::new();
-        let short = self.w_type(w);
-        let short = short.trim_start_matches("minecraft:");
-        let owner = |k: &str| {
-            k.trim_start_matches("minecraft:")
-                .split_once('/')
-                .is_some_and(|(o, _)| o == short || (o == "villager" && short == "zombie_villager"))
-        };
-        for k in self.life.items.data.registry("minecraft:data_component_type").map_or(&[][..], |r| &r.entries[..]) {
-            if k == "minecraft:custom_name" {
-                if let Some(n) = self.w_custom_name(w) {
-                    out.push((k.clone(), n));
-                }
-            } else if owner(k)
-                && let Some(v) = self.w_component(w, k)
-            {
-                out.push((k.clone(), crate::recipes::json_to_nbt(&v)));
-            }
-        }
-        out
+        let types = self.life.items.data.registry("minecraft:data_component_type");
+        types
+            .map_or(&[][..], |r| &r.entries[..])
+            .iter()
+            // The others are asked for nothing (`w_component`).
+            .filter(|k| k.contains('/') || ENTITY_COMPONENTS.contains(&k.as_str()))
+            .filter_map(|k| Some((k.clone(), self.w_component(w, k)?)))
+            .collect()
     }
 
     /// Integer test: the value `x` must equal, or `{min, max}`; numbers read in place, any other
@@ -1840,26 +1840,6 @@ pub fn inv_to_menu(i: usize) -> usize {
         _ => usize::MAX,
     }
 }
-
-/// Dye colors in the order of their id.
-const DYES: [&str; 16] = [
-    "white",
-    "orange",
-    "magenta",
-    "light_blue",
-    "yellow",
-    "lime",
-    "pink",
-    "gray",
-    "light_gray",
-    "cyan",
-    "purple",
-    "blue",
-    "brown",
-    "green",
-    "red",
-    "black",
-];
 
 #[cfg(test)]
 #[path = "tests_pred.rs"]

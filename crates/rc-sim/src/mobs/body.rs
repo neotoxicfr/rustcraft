@@ -2042,10 +2042,37 @@ impl Server {
         self.pos[1] + self.player_eye_h()
     }
 
-    /// Current player in water (box shrunk by 0.001 touching water) or in the rain
-    /// (at the feet block, or at the top block of their box in the same column).
+    /// Current player crouching: its pose, not the key held.
+    pub(crate) fn player_crouches(&self) -> bool {
+        self.player_pose() == PlayerPose::Crouching
+    }
+
+    /// Current player in water: its box shrunk by 0.001 touches water. In a boat that is not under
+    /// water, only the part of the box above the top of the boat counts (none of it when the boat
+    /// is as high): seated in a floating boat, a player is out of the water.
+    pub(crate) fn player_touches_water(&self) -> bool {
+        let mut b = self.player_aabb();
+        if let Some(boat) = self.pcart.vehicle.and_then(|id| self.cart_ref(id))
+            && boat.kind.is_boat()
+            && !boat.boat.float.is_under_water()
+        {
+            let top = boat.bbox().max[1];
+            if top >= b.max[1] - 0.001 {
+                return false;
+            }
+            // The scan below shrinks the box by 0.001 again.
+            b.min[1] = b.min[1].max(top - 0.001);
+        }
+        let eye = self.player_eye_y();
+        let (water, _, _) =
+            rc_physics::scan_fluids(&self.world(), &self.phys, &b, self.pos, eye, false, self.fast_lava(), &mut [0.0; 3]);
+        water > 0.0
+    }
+
+    /// Current player in water or in the rain (at the feet block, or at the top block of their box
+    /// in the same column).
     pub(crate) fn player_in_water_or_rain(&self) -> bool {
-        if self.player_fluids().0 > 0.0 {
+        if self.player_touches_water() {
             return true;
         }
         let feet = super::mth::block_of(self.pos);
