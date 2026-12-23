@@ -50,6 +50,8 @@ pub struct Options {
 /// Integrated server thread, seen from the client.
 pub struct Handle {
     thread: Option<JoinHandle<()>>,
+    /// Set by the very last instruction of the thread: a finished thread without it panicked.
+    ended: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     saving: Arc<AtomicBool>,
     /// S9: LAN opening request, read by the server.
@@ -119,6 +121,12 @@ impl Handle {
         }
     }
 
+    /// The server's thread panicked: nothing answers the client any more, nothing saves the world.
+    /// False for a server that closed, or whose world could not be opened (told by its events).
+    pub fn died(&self) -> bool {
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished) && !self.ended.load(Ordering::Acquire)
+    }
+
     /// Waits for the server to finish (closing save included); to call after having
     /// closed the link (`Link::disconnect`).
     pub fn wait(mut self) {
@@ -165,6 +173,8 @@ pub fn start_in_language(
     let gd = gen_debug.clone();
     let debug_report: Arc<crate::debug_report::DebugReport> = Arc::default();
     let dr = debug_report.clone();
+    let ended = Arc::new(AtomicBool::new(false));
+    let en = ended.clone();
     let thread = std::thread::Builder::new().name("singleplayer".into()).stack_size(SOLO_STACK).spawn(move || {
         // Before the world opens: its load functions already speak the client's language.
         crate::commands::cmds_ents::set_client_language(language);
@@ -186,9 +196,11 @@ pub fn start_in_language(
                 let _ = peer.send(Event::Disconnected(e.to_string()));
             }
         }
+        en.store(true, Ordering::Release);
     })?;
     Ok((session, Handle {
         thread: Some(thread),
+        ended,
         paused,
         saving,
         publish,
@@ -1924,6 +1936,7 @@ mod handle_tests {
     fn handle(server: fn()) -> super::Handle {
         super::Handle {
             thread: Some(std::thread::spawn(server)),
+            ended: Arc::default(),
             paused: Arc::default(),
             saving: Arc::default(),
             publish: Arc::default(),
@@ -1939,6 +1952,39 @@ mod handle_tests {
     fn a_panicked_server_did_not_close_cleanly() {
         assert!(handle(|| ()).closed_cleanly());
         assert!(!handle(|| panic!("expected by the test")).closed_cleanly());
+    }
+
+    /// The thread of a crashed server is over without having said so; that of a running or stopped
+    /// one is not taken for it.
+    #[test]
+    fn a_crashed_server_is_told_from_a_stopped_one() {
+        static RUNNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let over = |h: &super::Handle| {
+            while !h.thread.as_ref().is_some_and(std::thread::JoinHandle::is_finished) {
+                std::thread::yield_now();
+            }
+        };
+        let lock = RUNNING.lock().expect("lock");
+        let h = handle(|| {
+            let _wait = RUNNING.lock();
+            panic!("expected by the test");
+        });
+        assert!(!h.died(), "running");
+        drop(lock);
+        over(&h);
+        assert!(h.died());
+        h.ended.store(true, std::sync::atomic::Ordering::Release);
+        assert!(!h.died(), "stopped by itself");
+        // The real thread says so when it stops, the client having left.
+        let Some(data) = rc_testdata::version_data().map(Arc::new) else { return };
+        let dir = std::env::temp_dir().join(format!("rc-server-ended-{}", std::process::id()));
+        let dir = rc_testdata::scratch(dir);
+        crate::newworld::create_world(&dir, &data, &crate::newworld::NewWorld::new("ended")).expect("world creation");
+        let (session, h, _) = crate::tests::start_test(&dir, data);
+        assert!(!h.died(), "playing");
+        session.link.disconnect();
+        over(&h);
+        assert!(!h.died(), "world left");
     }
 }
 

@@ -110,6 +110,12 @@ impl App {
             self.deliver(ev);
         }
         perf_log::received(t_recv.elapsed(), n_recv);
+        if self.solo.as_ref().is_some_and(rc_sim::Handle::died) {
+            // Its report is written and named by the panic hook; like the game, the client stops
+            // with it rather than going on in a world that nothing moves nor saves.
+            eprintln!("the integrated server crashed: closing the game");
+            std::process::exit(255);
+        }
         profiler::pop_push("scheduledExecutables");
         // Out of the world: title screen, servers, connection (`flow.rs`).
         if !self.front.in_world {
