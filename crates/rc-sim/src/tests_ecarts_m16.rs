@@ -1407,3 +1407,271 @@ fn a_rider_destroyed_on_its_vehicle_gets_off_it() {
     assert!(riders(&p, seat).is_empty());
     finish(p, dir);
 }
+
+// ---------- What a vehicle does to those who ride it ----------
+
+fn turned_to(p: &Probe, id: i32) -> [f32; 2] {
+    p.s.ent_rot(p.s.command_entity(id))
+}
+
+/// A boat keeps the yaw of whatever sits in it within 105 degrees of its own, and the clients are
+/// told. Before: only that of a mob.
+#[test]
+fn a_boat_holds_the_yaw_of_its_riders() {
+    let (mut p, dir) = open("m16-boat-yaw");
+    chunks_shown(&mut p);
+    let rider = |ty: &str, yaw: i32| format!("{{id:\"minecraft:{ty}\",Rotation:[{yaw}f,10f]}}");
+    let two = format!("{},{}", rider("mannequin", 180), rider("item_display", -120));
+    cmd(&mut p, &format!("summon minecraft:oak_boat 6.5 -60 0.5 {{Passengers:[{two}]}}"));
+    cmd(&mut p, &format!("summon minecraft:oak_boat 6.5 -60 4.5 {{Passengers:[{}]}}", rider("armor_stand", 100)));
+    let [seated, display, stand] = ["mannequin", "item_display", "armor_stand"].map(|ty| only(&p, ty));
+    let _ = p.take_events();
+    game_ticks(&mut p, 1);
+    assert_eq!(turned_to(&p, seated), [255.0, 10.0], "105 degrees to the right of the boat");
+    assert_eq!(turned_to(&p, display), [-105.0, 10.0], "105 degrees to its right");
+    assert_eq!(turned_to(&p, stand), [100.0, 10.0], "within its reach");
+    game_ticks(&mut p, 4);
+    let events = p.take_events();
+    let shown = |id: i32| {
+        let turn = |e: &Event| match e {
+            Event::Entity(EntityEvent::Move(m)) if m.id == id => m.rot,
+            _ => None,
+        };
+        events.iter().filter_map(turn).map(|r| r.0.round()).collect::<Vec<_>>()
+    };
+    assert_eq!((shown(seated), shown(display)), (vec![-105.0], vec![-105.0]), "told once each");
+    assert_eq!(shown(stand), [0.0; 0], "nothing to tell");
+    finish(p, dir);
+}
+
+/// Whatever gets on an animal of the horse family turns as the head of that animal one tick earlier,
+/// llamas and camels included. Before: only a player, and a mob not on a llama.
+#[test]
+fn whatever_mounts_a_horse_turns_like_it() {
+    let (mut p, dir) = open("m16-horse-ride");
+    chunks_shown(&mut p);
+    for (z, mount) in [(0, "horse"), (4, "llama"), (8, "camel"), (12, "pig")] {
+        let at = format!("6.5 -60 {z}.5");
+        cmd(&mut p, &format!("summon minecraft:{mount} {at} {{NoAI:1b,Rotation:[90f,20f]}}"));
+        game_ticks(&mut p, 2);
+        for rider in ["armor_stand", "item_display", "zombie"] {
+            cmd(&mut p, &format!("summon minecraft:{rider} {at} {{NoAI:1b,Rotation:[45f,5f],Tags:[\"r\"]}}"));
+            let _ = p.take_events();
+            cmd(&mut p, &format!("ride @e[tag=r,limit=1] mount @e[type={mount},limit=1]"));
+            let id = the(&p, rider);
+            let turns = mount != "pig";
+            let want = if turns { [90.0, 20.0] } else { [45.0, 5.0] };
+            assert_eq!(turned_to(&p, id), want, "{rider} on a {mount}");
+            if rider != "zombie" {
+                let turn =
+                    |e: &Event| matches!(e, Event::Entity(EntityEvent::Move(m)) if m.id == id && m.rot.is_some());
+                assert_eq!(p.take_events().iter().any(turn), turns, "{rider} on a {mount}: shown");
+            }
+            cmd(&mut p, "ride @e[tag=r,limit=1] dismount");
+            cmd(&mut p, "tp @e[tag=r] 40.5 -60 40.5");
+            cmd(&mut p, "kill @e[tag=r]");
+            game_ticks(&mut p, 25);
+        }
+    }
+    finish(p, dir);
+}
+
+/// The earlier head yaw of a horse just read is not known yet: its passengers face south, at its
+/// pitch, whatever its yaw and theirs. So it is on the horse a horse carries, and after a portal,
+/// where everything is read again. Before: they kept their own rotation.
+#[test]
+fn the_passengers_read_with_a_horse_face_south() {
+    let (mut p, dir) = open("m16-horse-read");
+    let own = "NoAI:1b,Rotation:[45f,5f]";
+    let chicken = format!("{{id:\"minecraft:chicken\",{own}}}");
+    let inner = format!("{{id:\"minecraft:horse\",NoAI:1b,Rotation:[60f,30f],Passengers:[{chicken}]}}");
+    let list = format!("{{id:\"minecraft:item_display\",{own}}},{{id:\"minecraft:zombie\",{own}}},{inner}");
+    let horse = format!("{{NoAI:1b,NoGravity:1b,Rotation:[90f,20f],Tags:[\"v\"],Passengers:[{list}]}}");
+    cmd(&mut p, &format!("summon minecraft:skeleton_horse 20.5 -59.8 0.5 {horse}"));
+    let faces = |p: &Probe| ["item_display", "zombie", "horse", "chicken"].map(|ty| turned_to(p, the(p, ty)));
+    assert_eq!(faces(&p), [[0.0, 20.0], [0.0, 20.0], [0.0, 20.0], [0.0, 30.0]], "summoned");
+    assert_eq!(turned_to(&p, the(&p, "skeleton_horse")), [90.0, 20.0], "the horse itself");
+    // Read back with a chunk, like any entity it holds.
+    let n = p.s.save_with_passengers(mobs(&p, Kind::SkeletonHorse)[0]);
+    let mut again = n.clone();
+    nbtio::set(&mut again, "UUID", nbtio::uuid_nbt(7));
+    let passengers = nbtio::list(n.get("Passengers")).iter().map(|q| {
+        let mut q = q.clone();
+        nbtio::set(&mut q, "Rotation", Nbt::List(vec![Nbt::Float(45.0), Nbt::Float(5.0)]));
+        q
+    });
+    let passengers = Nbt::List(passengers.collect());
+    nbtio::set(&mut again, "Passengers", passengers);
+    cmd(&mut p, "kill @e[type=!player]");
+    game_ticks(&mut p, 25);
+    p.s.next_entity += 1;
+    let id = p.s.next_entity;
+    p.s.adopt_with_passengers(id, &again, None).expect("read");
+    p.s.rides_settle(None);
+    assert_eq!(faces(&p), [[0.0, 20.0], [0.0, 20.0], [0.0, 20.0], [0.0, 5.0]], "read back");
+    finish(p, dir);
+}
+
+/// A horse made again by a portal knows no earlier head yaw either.
+#[test]
+fn the_riders_of_a_horse_face_south_out_of_a_portal() {
+    let (mut p, dir) = open("m16-horse-portal");
+    cmd(&mut p, "setblock 20 -60 0 minecraft:end_portal");
+    cmd(&mut p, "summon minecraft:horse 20.5 -50 0.5 {NoAI:1b,NoGravity:1b,Rotation:[30f,20f]}");
+    game_ticks(&mut p, 2);
+    for rider in ["armor_stand", "zombie"] {
+        cmd(&mut p, &format!("summon minecraft:{rider} 20.5 -50 0.5 {{NoAI:1b}}"));
+        cmd(&mut p, &format!("ride @e[type={rider},limit=1] mount @e[type=horse,limit=1]"));
+    }
+    let both = |p: &Probe| ["armor_stand", "zombie"].map(|ty| turned_to(p, the(p, ty)));
+    assert_eq!(both(&p), [[30.0, 20.0]; 2], "setup");
+    cmd(&mut p, "tp @e[type=horse] 20.5 -59.8 0.5");
+    game_ticks(&mut p, 2);
+    assert!(mobs(&p, Kind::Horse).is_empty(), "setup: gone through");
+    let here = p.s.dim.name.clone();
+    swap_world(&mut p, crate::dims::END);
+    assert_eq!(turned_to(&p, the(&p, "horse"))[0], 90.0, "the way the End faces who arrives");
+    assert_eq!(both(&p).map(|f| f[0]), [0.0; 2]);
+    swap_world(&mut p, &here);
+    finish(p, dir);
+}
+
+/// A cushion sounds whenever something gets off it, whatever that is and however it goes; not when
+/// the cushion itself is destroyed. Before: only for a player.
+#[test]
+fn a_cushion_sounds_when_anything_gets_off() {
+    let (mut p, dir) = open("m16-cushion");
+    let heard = |p: &Probe| {
+        let id = p.s.sound_id("minecraft:entity.cushion.get_up");
+        let same = |e: &&Event| matches!(e, Event::Sound(s) if matches!(s.sound, SoundRef::Id(i) if Some(i) == id));
+        p.take_events().iter().filter(same).count()
+    };
+    let seat = "@e[type=cushion,limit=1]";
+    for rider in ["zombie", "armor_stand"] {
+        cmd(&mut p, "summon minecraft:cushion 6.5 -60 0.5");
+        cmd(&mut p, &format!("summon minecraft:{rider} 8.5 -60 0.5 {{NoAI:1b}}"));
+        let r = format!("@e[type={rider},limit=1]");
+        let cushion = only(&p, "cushion");
+        cmd(&mut p, &format!("ride {r} mount {seat}"));
+        game_ticks(&mut p, 1);
+        assert_eq!((heard(&p), riders(&p, cushion).len()), (0, 1), "{rider}: setup");
+        cmd(&mut p, &format!("ride {r} dismount"));
+        assert_eq!(heard(&p), 1, "{rider}: dismount");
+        cmd(&mut p, &format!("ride {r} mount {seat}"));
+        cmd(&mut p, &format!("tp {r} 12.5 -60 0.5"));
+        assert_eq!((heard(&p), riders(&p, cushion).len()), (1, 0), "{rider}: teleported");
+        cmd(&mut p, &format!("ride {r} mount {seat}"));
+        cmd(&mut p, &format!("kill {r}"));
+        game_ticks(&mut p, 25);
+        assert_eq!((heard(&p), riders(&p, cushion).len()), (1, 0), "{rider}: killed");
+        cmd(&mut p, &format!("summon minecraft:{rider} 8.5 -60 0.5 {{NoAI:1b}}"));
+        cmd(&mut p, &format!("ride {r} mount {seat}"));
+        cmd(&mut p, &format!("kill {seat}"));
+        game_ticks(&mut p, 2);
+        assert_eq!(heard(&p), 0, "{rider}: the cushion destroyed");
+        assert!(!p.s.rides.carried(the(&p, rider)), "{rider}: on the ground");
+        cmd(&mut p, &format!("kill {r}"));
+        game_ticks(&mut p, 25);
+    }
+    // A player, heard once as before.
+    cmd(&mut p, "summon minecraft:cushion 6.5 -60 0.5");
+    let cushion = only(&p, "cushion");
+    assert!(p.s.player_boards_other(cushion, true));
+    let _ = heard(&p);
+    p.s.cushion_stand_up();
+    assert_eq!(heard(&p), 1, "a player");
+    assert!(p.s.player_boards_other(cushion, true));
+    let _ = heard(&p);
+    cmd(&mut p, &format!("kill {seat}"));
+    game_ticks(&mut p, 1);
+    assert_eq!((heard(&p), p.s.deco.seat), (0, None), "under a player");
+    finish(p, dir);
+}
+
+/// A mannequin or an armor stand whose eyes are in water gets off a pig, as any living entity; not
+/// off a zombie nautilus, nor in a bubble column. Before: it stayed and drowned there.
+#[test]
+fn living_decorations_get_off_a_pig_under_water() {
+    let (mut p, dir) = open("m16-under-water");
+    cmd(&mut p, "fill 18 -60 -2 40 -54 4 minecraft:water");
+    cmd(&mut p, "fill 30 -61 0 30 -61 0 minecraft:soul_sand");
+    cmd(&mut p, "fill 30 -60 0 30 -54 0 minecraft:bubble_column[drag=false]");
+    for rider in ["mannequin", "armor_stand"] {
+        for (mount, x, stays) in [("pig", 20, false), ("zombie_nautilus", 24, true), ("pig", 30, true)] {
+            let list = format!("[{{id:\"minecraft:{rider}\"}}]");
+            cmd(&mut p, &format!("summon minecraft:{mount} {x}.5 -60 0.5 {{NoAI:1b,NoGravity:1b,Passengers:{list}}}"));
+            let id = only(&p, rider);
+            game_ticks(&mut p, 1);
+            assert_eq!(p.s.rides.carried(id), stays, "{rider} on a {mount} at {x}");
+            if !stays {
+                // 60 once off, then its own tick: the walk had not met it yet.
+                assert_eq!(p.s.deco_boarding_cooldown(id), 59, "{rider}: before it may get on anything again");
+            }
+            cmd(&mut p, "kill @e[type=!player]");
+            game_ticks(&mut p, 25);
+        }
+    }
+    finish(p, dir);
+}
+
+/// Primed TNT carried through a portal spares the portal blocks when it explodes, like the one that
+/// takes it alone, at any depth of the stack and within a world too. Before: only the latter.
+#[test]
+fn tnt_carried_through_a_portal_knows_it() {
+    let (mut p, dir) = open("m16-tnt-portal");
+    let tnt = "{id:\"minecraft:tnt\",fuse:200,NoGravity:1b}";
+    let stand = format!("{{id:\"minecraft:armor_stand\",Passengers:[{tnt}]}}");
+    let chicken = format!("{{id:\"minecraft:chicken\",NoAI:1b,Passengers:[{tnt}]}}");
+    let summons = [
+        format!("pig {{}} {{NoGravity:1b,NoAI:1b,Passengers:[{tnt}]}}"),
+        format!("minecart {{}} {{NoGravity:1b,Passengers:[{stand}]}}"),
+        format!("item {{}} {{NoGravity:1b,Item:{{id:\"minecraft:stone\"}},Passengers:[{chicken}]}}"),
+        format!("pig {{}} {{NoGravity:1b,NoAI:1b,Passengers:[{chicken}]}}"),
+    ];
+    let marks = |p: &Probe| {
+        p.s.bs.entities.list.iter().filter(|e| !e.removed).map(|e| e.used_portal).collect::<Vec<_>>()
+    };
+    let place = |p: &mut Probe, block: &str| {
+        for (i, text) in summons.iter().enumerate() {
+            let z = 3 * i;
+            cmd(p, &format!("setblock 20 -60 {z} minecraft:{block}"));
+            cmd(p, &format!("summon minecraft:{}", text.replacen("{}", &format!("20.5 -59.8 {z}.5"), 1)));
+        }
+        assert_eq!(marks(p), [false; 4], "setup");
+        game_ticks(p, 5);
+    };
+    place(&mut p, "end_gateway{Age:300L,exit_portal:[I;40,-60,8],ExactTeleport:1b}");
+    assert_eq!(marks(&p), [true; 4], "within the world");
+    cmd(&mut p, "kill @e[type=!player]");
+    game_ticks(&mut p, 25);
+    place(&mut p, "end_portal");
+    assert_eq!(marks(&p), [false; 0], "setup: gone through");
+    let here = p.s.dim.name.clone();
+    swap_world(&mut p, crate::dims::END);
+    assert_eq!(marks(&p), [true; 4], "in another world");
+    swap_world(&mut p, &here);
+    finish(p, dir);
+}
+
+/// A player who mounts a horse looks where it looks, by a click or by a command; on a pig it keeps its
+/// view. Before: it was turned like any mount it clicked, and like none by a command.
+#[test]
+fn a_player_is_turned_by_a_horse_alone() {
+    let (mut p, dir) = open("m16-player-view");
+    for (mount, want) in [("horse", [90.0, 20.0]), ("pig", [10.0, 3.0])] {
+        cmd(&mut p, &format!("summon minecraft:{mount} 6.5 -60 0.5 {{NoAI:1b,Rotation:[90f,20f]}}"));
+        let id = the(&p, mount);
+        (p.s.yaw, p.s.pitch) = (10.0, 3.0);
+        let i = p.s.mob_index(id).expect("mount");
+        let mut m = p.s.mobs.list.take(i).expect("mount");
+        assert!(p.s.player_start_riding(&mut m), "{mount}: setup");
+        p.s.mobs.list.put(i, m);
+        assert_eq!([p.s.yaw, p.s.pitch], want, "{mount}, clicked");
+        p.s.player_stop_riding();
+        (p.s.yaw, p.s.pitch) = (10.0, 3.0);
+        ride(&mut p, mount);
+        assert_eq!([p.s.yaw, p.s.pitch], want, "{mount}, by a command");
+        p.s.player_stop_riding();
+    }
+    finish(p, dir);
+}

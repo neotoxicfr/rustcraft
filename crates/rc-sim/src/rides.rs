@@ -256,6 +256,44 @@ impl Server {
         }
     }
 
+    /// Rider `id` turned to `rot` and shown so at once: its tracking starts from what it finds. That
+    /// of a minecart or a boat tells its turns itself.
+    fn turn_rider(&mut self, id: i32, rot: [f32; 2]) {
+        if self.ent_rot(self.command_entity(id)) == rot {
+            return;
+        }
+        self.turn_other(id, rot);
+        let shown = match self.place_of(id) {
+            Some(Place::Slot(Fam::Cart | Fam::Orb, _)) | None => false,
+            Some(Place::Still(c, k) | Place::Deco(c, k)) => crate::decoration::client_visible(&self.entities[&c][k].1),
+            Some(Place::Slot(..)) => true,
+        };
+        if shown {
+            let rot = rot.map(|a| crate::mobs::track::unpack(crate::mobs::mth::pack_degrees(a)));
+            let turn = rc_proto_v777::entity::Move { id, on_ground: false, delta: None, rot: Some((rot[0], rot[1])) };
+            self.send_to_holders(id, Event::Entity(EntityEvent::Move(turn)));
+        }
+    }
+
+    /// Boat `vid`, each time it seats `id`, neither a mob nor a player, keeps its yaw within 105
+    /// degrees of its own, unless its type turns freely in boats.
+    pub(crate) fn boat_holds_rider(&mut self, vid: i32, id: i32) {
+        let Some(boat) = self.cart_ref(vid).filter(|c| c.kind.is_boat()) else { return };
+        let [yaw, pitch] = self.ent_rot(self.command_entity(id));
+        let delta = crate::mobs::mth::wrap(yaw - boat.yaw);
+        let kept = delta.clamp(-105.0, 105.0);
+        let free = |ty: String| self.entity_tags_named(&ty).iter().any(|t| t == "minecraft:can_turn_in_boats");
+        if kept == delta || self.other_type(id).is_none_or(free) {
+            return;
+        }
+        let rot = [yaw + kept - delta, pitch];
+        if self.kept_entity_slot(id).is_some() && self.standing_size(id).is_none() {
+            self.turn_rider(id, rot); // no tracking of its own
+        } else {
+            self.turn_other(id, rot);
+        }
+    }
+
     /// Motion of rider `id` zeroed before its tick.
     fn stop_other(&mut self, id: i32) {
         match self.place_of(id) {
@@ -513,11 +551,15 @@ impl Server {
             false
         };
         self.rides.disturbed(vid);
+        let facing = self.mob_ref(vid).and_then(crate::mobs::mounts::riding::rider_facing);
         if let Passenger::Mob(id) = p
             && let Some(i) = self.mob_index(id)
             && let Some(mut m) = self.mobs.list.take(i)
         {
             m.mount.vehicle = Some(vid);
+            if let Some([yaw, pitch]) = facing {
+                (m.yaw, m.pitch) = (yaw, pitch);
+            }
             crate::mobs::end::shulker::asked_to_ride(&mut m);
             if crate::mobs::leash::is_leashed(&m) {
                 self.leash_drop(&mut m, true, true);
@@ -531,6 +573,9 @@ impl Server {
         }
         if let Passenger::Other(id) = p {
             self.stands_to_ride(id);
+            if let Some(rot) = facing {
+                self.turn_rider(id, rot);
+            }
         }
         // The two systems that keep their own lists know the players and the mobs.
         if !own_list || matches!(p, Passenger::Other(_)) {
@@ -663,6 +708,7 @@ impl Server {
         self.rewrite_chunk_of(id);
         self.rewrite_chunk_of(vid);
         self.ghast_feels(vid, happy_ghast::on_passenger_removed);
+        self.cushion_left(vid);
         Some(vid)
     }
 
@@ -1105,6 +1151,7 @@ impl Server {
             return;
         }
         self.back_on_seat(vid, id);
+        self.boat_holds_rider(vid, id);
         if self.standing_size(id).is_some()
             && let Some((c, k)) = self.kept_entity_slot(id)
             && matches!(self.entities[&c][k].1.get("fall_distance"), Some(Nbt::Double(d)) if *d != 0.0)
@@ -1432,6 +1479,31 @@ impl Server {
         }
     }
 
+    /// What `id`, neither a mob, a minecart nor a boat and just arrived from another world at `at`,
+    /// carried there as compounds, made real again on it.
+    pub(crate) fn riders_arrive(&mut self, id: i32, riders: &[Nbt], at: [f64; 3]) {
+        self.passengers_to_read(id, riders);
+        self.rides_settle(Some(at));
+        self.tnt_aboard_went_through(id);
+    }
+
+    /// Entity `id` went through a portal on its vehicle: primed TNT will spare the portal blocks. Never
+    /// saved, as in the game.
+    pub(crate) fn tnt_went_through(&mut self, id: i32) {
+        if let Some(Place::Slot(Fam::Sim, i)) = self.place_of(id) {
+            let e = &mut self.bs.entities.list[i];
+            e.used_portal |= matches!(e.kind, crate::blocks::entities::EntKind::Tnt(_));
+        }
+    }
+
+    /// The same for all that `id` carries, whatever it is on.
+    fn tnt_aboard_went_through(&mut self, id: i32) {
+        for p in self.riders_of(id).to_vec() {
+            self.tnt_went_through(p.id());
+            self.tnt_aboard_went_through(p.id());
+        }
+    }
+
     /// The riders packed with vehicle `id` (a mob, a minecart or a boat), just arrived, and with the
     /// mobs it carries, made real again on them.
     pub(crate) fn riders_unpacked(&mut self, id: i32) {
@@ -1440,6 +1512,7 @@ impl Server {
         if let Some((at, false)) = vehicle {
             self.rides.arrives(id);
             self.rides_settle(Some(at));
+            self.tnt_aboard_went_through(id);
         }
         for p in self.riders_of(id).to_vec() {
             if let Passenger::Mob(rider) = p {

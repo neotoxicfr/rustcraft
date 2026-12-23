@@ -333,7 +333,7 @@ impl Server {
         m.old = m.pos();
         if facing == LoadedFacing::Drawn {
             m.yaw = self.mobs.rng.next_float() * 360.0;
-            m.pitch = 0.0;
+            (m.pitch, m.pitch_o) = (0.0, 0.0);
         }
         m.sync_data();
         let peaceful = self.level.difficulty_id() == 0;
@@ -350,6 +350,7 @@ impl Server {
             let mut rider = self.loaded_mob(passenger_kind, &passenger_type, pos, &p, facing, &mut its_riders);
             crate::mobs::end::shulker::asked_to_ride(&mut rider);
             rider.mount.vehicle = Some(m.id);
+            crate::mobs::mounts::riding::mob_faces_like_mount(&mut rider, &m);
             let first = m.mount.passengers.is_empty();
             m.mount.passengers.push(crate::mobs::mob::Passenger::Mob(rider.id));
             crate::mobs::recent::happy_ghast::on_passenger_added(self, &mut m, first);

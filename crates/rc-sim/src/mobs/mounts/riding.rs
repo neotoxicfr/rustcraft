@@ -176,6 +176,19 @@ pub(crate) fn mount_has_room(v: &Mob) -> bool {
     }
 }
 
+/// Where whatever gets on `v` turns, if `v` is of the horse family, llamas and camels included: as
+/// the head of `v` one tick earlier. Just created or read, it has no earlier head yaw yet: south.
+pub(crate) fn rider_facing(v: &Mob) -> Option<[f32; 2]> {
+    handles(v.kind).then(|| [v.head_yaw_o % 360.0, v.pitch_o.clamp(-90.0, 90.0)])
+}
+
+/// Mob `rider`, just put on `v`, turns as [`rider_facing`] says; its head does not.
+pub(crate) fn mob_faces_like_mount(rider: &mut Mob, v: &Mob) {
+    if let Some([yaw, pitch]) = rider_facing(v) {
+        (rider.yaw, rider.pitch) = (yaw, pitch);
+    }
+}
+
 impl Server {
     /// Attachment point of the passenger of rank `rank`, rotated.
     pub(crate) fn passenger_point(&self, v: &Mob, rank: usize, rider_animal: bool) -> [f64; 3] {
@@ -291,9 +304,7 @@ impl Server {
         self.tell_players_aboard(m.id, None);
         let me = self.player_passenger();
         add_player_passenger(&mut m.mount.passengers, me);
-        // Adding an equine passenger: the player takes the animal's view rotation.
-        self.yaw = m.yaw;
-        self.pitch = m.pitch;
+        self.player_faces_like_mount(m);
         // `entity_mount` event to the mount, emitted by the player.
         self.game_event_at("minecraft:entity_mount", m.pos(), Some(Ent::Player));
         let rank = m.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
@@ -305,6 +316,14 @@ impl Server {
         self.send_mount_effects_to_new_rider(m);
         self.send_passengers(m);
         true
+    }
+
+    /// The installed player on an animal of the horse family looks where it looks, as its own client
+    /// shows it; on another mount, it keeps its view.
+    pub(crate) fn player_faces_like_mount(&mut self, m: &Mob) {
+        if handles(m.kind) {
+            (self.yaw, self.pitch) = (m.head_yaw, m.pitch);
+        }
     }
 
     /// Mob that mounts another (forced or not); true if mounted.
@@ -330,10 +349,7 @@ impl Server {
         let rank = v.mount.passengers.len() - 1;
         rider.set_pos(self.seat_of(v, rank, Some(rider)));
         rider.old = rider.pos();
-        if handles(v.kind) && !super::is_llama(v.kind) {
-            rider.yaw = v.yaw;
-            rider.pitch = v.pitch;
-        }
+        mob_faces_like_mount(rider, v);
         self.tell_players_aboard(v.id, Some(rider));
         true
     }
@@ -794,6 +810,12 @@ impl Server {
         let Some(mut v) = self.mobs.list.take(i) else { return };
         self.mob_dismount_from(m, &mut v);
         self.mobs.list.put(i, v);
+    }
+
+    /// Same rule for an armor stand or a mannequin `id`; true if it got off.
+    pub(crate) fn other_underwater_dismount(&mut self, id: i32) -> bool {
+        let vehicle = self.rides.vehicle_of(id).and_then(|v| self.mob_ref(v));
+        vehicle.is_some_and(|v| dismounts_underwater(v.kind)) && self.other_leaves_vehicle(id)
     }
 
     /// Mount piloted by the player: no server AI or movement; rotation taken from

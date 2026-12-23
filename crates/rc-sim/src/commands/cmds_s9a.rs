@@ -642,6 +642,7 @@ impl Server {
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
         let seat = self.seat_of(&veh, rank, None);
         self.mobs.mounts.riding.start_from(veh.pos());
+        self.player_faces_like_mount(&veh);
         self.teleport_to(seat);
         self.last_good = seat;
         self.game_event_at("minecraft:entity_mount", veh.pos(), Some(crate::mobs::mob::Ent::Player));

@@ -359,15 +359,12 @@ impl Server {
     }
 
     /// The player leaves their cushion (or other seat) without being put back: passengers told,
-    /// standing-up sound, event; returns the top of the seat.
+    /// event; returns the top of the seat.
     pub(crate) fn cushion_unseat(&mut self) -> Option<[f64; 3]> {
         let id = self.deco.seat.take()?;
         self.mobs.mounts.riding.boarding_cooldown = 0; // The player's forced dismount from their vehicle resets the delay to 0
         self.player_leaves_other();
         let (_, top) = self.player_seat_on(id)?;
-        if let Some(e) = self.deco_nbt(id).filter(|e| kind_of(e) == Some(DKind::Cushion)).cloned() {
-            self.deco_sound(&e, "minecraft:entity.cushion.get_up", 6, 1.0, 1.0);
-        }
         let p = self.other_pos(id)?;
         self.game_event_at("minecraft:entity_dismount", p, Some(Ent::Player));
         if self.btag_id(crate::mobs::mth::block_of(p), crate::tag_bits::TagId::Portals) {
@@ -375,6 +372,13 @@ impl Server {
             return Some(self.dismount_free(p[1], self.pos, w, h));
         }
         Some(top)
+    }
+
+    /// Whatever rode `id` has just left it: a cushion that is still there makes its standing-up sound.
+    pub(crate) fn cushion_left(&mut self, id: i32) {
+        if let Some(e) = self.deco_nbt(id).filter(|e| kind_of(e) == Some(DKind::Cushion)).cloned() {
+            self.deco_sound(&e, "minecraft:entity.cushion.get_up", 6, 1.0, 1.0);
+        }
     }
 
     /// Cushion removed under the player: they get down without sound, in the free room nearest to

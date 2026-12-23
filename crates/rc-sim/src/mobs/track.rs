@@ -495,7 +495,7 @@ impl RefreshAheadRule {
     }
 }
 
-fn unpack(b: i8) -> f32 {
+pub(crate) fn unpack(b: i8) -> f32 {
     f32::from(b) * 360.0 / 256.0
 }
 

@@ -160,6 +160,7 @@ impl Server {
     pub(super) fn living_tick(&mut self, i: usize, pos: [f64; 3], first_tick: bool) {
         let live = &mut self.deco.live[i];
         live.tick_count += 1;
+        live.boarding_cooldown -= i32::from(live.boarding_cooldown > 0);
         let last = live.last_known.replace(pos).unwrap_or(pos);
         live.known_speed = std::array::from_fn(|k| pos[k] - last[k]);
         let stand = live.kind == DKind::Stand;
@@ -181,11 +182,14 @@ impl Server {
                 return;
             }
         }
+        // Whether it lives is asked once, before its breath may kill it.
+        let sinks = wet.eyes_in_water && self.live_nbt(i).is_some_and(|e| stand || mannequin::health(e) > 0.0);
         if !stand {
             self.mannequin_wall_and_breath(i, wet.eyes_in_water);
-            if self.mannequin_tick_counts(i) {
-                return;
-            }
+        }
+        let pos = if sinks { self.living_underwater_dismount(i, stand).unwrap_or(pos) } else { pos };
+        if !stand && self.mannequin_tick_counts(i) {
+            return;
         }
         let Some(mut e) = self.live_nbt(i) else { return };
         if e.get("active_effects").is_some() {
@@ -234,6 +238,22 @@ impl Server {
             });
         }
         Wet { water, lava, eyes_in_water }
+    }
+
+    /// Its eyes in water, outside a bubble column: it gets off a mount that does not carry its riders
+    /// there; where it is set down.
+    fn living_underwater_dismount(&mut self, i: usize, stand: bool) -> Option<[f64; 3]> {
+        let id = self.deco.live[i].id;
+        if !self.rides.carried(id) {
+            return None;
+        }
+        let e = self.live_nbt(i)?;
+        let pos = nbtio::f64s::<3>(e.get("Pos"))?;
+        let eye = crate::mobs::mth::block_of([pos[0], pos[1] + self.living_size(e, stand).2, pos[2]]);
+        if self.is_bubble_column(eye) || !self.other_underwater_dismount(id) {
+            return None;
+        }
+        self.other_pos(id)
     }
 
     /// Entering water at `pos` (where its move took it: its compound may still say where it left

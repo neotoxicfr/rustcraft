@@ -506,6 +506,7 @@ impl Server {
         if kind.skeleton_like() {
             brains::reassess_weapon(self, &mut m);
         }
+        let facing = vehicle.as_deref().and_then(mounts::riding::rider_facing);
         if let Some(v) = vehicle {
             end::shulker::asked_to_ride(&mut m);
             m.mount.vehicle = Some(v.id);
@@ -528,6 +529,10 @@ impl Server {
             } else {
                 self.keep_passenger(&mut m, p);
             }
+        }
+        // Once its own passengers are on it: they turned as it was read.
+        if let Some([yaw, pitch]) = facing {
+            (m.yaw, m.pitch) = (yaw, pitch);
         }
         let mid = m.id;
         self.mobs.push(Box::new(m));

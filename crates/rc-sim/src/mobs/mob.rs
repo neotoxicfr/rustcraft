@@ -1241,6 +1241,7 @@ impl Mob {
     /// there is one more first tick (`mob_refit`).
     pub(crate) fn made_again(&mut self) {
         (self.body_fx.dims, self.scale) = (None, 1.0);
+        (self.head_yaw_o, self.pitch_o) = (0.0, self.pitch);
     }
 
     /// Scale of the dimensions (phantom: 1 + 0.15 × size; F09: puffing up, salmon size).
@@ -1911,6 +1912,7 @@ impl Mob {
         if p.is_finite() {
             self.pitch = (p % 360.0).clamp(-90.0, 90.0);
         }
+        self.pitch_o = self.pitch; // the head's earlier yaw is not read with it
         let flag = |k: &str| int(e, k).is_some_and(|v| v != 0);
         self.on_ground = flag("OnGround");
         self.fall_distance = e.get("fall_distance").and_then(f64_of).unwrap_or(0.0);

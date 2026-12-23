@@ -566,11 +566,10 @@ impl Server {
         }
     }
 
-    /// Countdowns of a mannequin's tick: delay before it gets on a vehicle again, hurt cooldown, hurt
-    /// animation, and death (removed 20 ticks after it, with its smoke event). True if it was removed.
+    /// Countdowns of a mannequin's tick: hurt cooldown, hurt animation, and death (removed 20
+    /// ticks after it, with its smoke event). True if it was removed.
     pub(super) fn mannequin_tick_counts(&mut self, i: usize) -> bool {
         let l = &mut self.deco.live[i];
-        l.boarding_cooldown -= i32::from(l.boarding_cooldown > 0);
         if l.hurt_cooldown > 0 {
             l.hurt_cooldown -= 1;
         }

@@ -661,8 +661,7 @@ impl Server {
             s.dims.ents.insert(id, ep);
             copy.rank = crate::walk::next_rank();
             s.proj.list.push(copy);
-            s.passengers_to_read(id, &riders);
-            s.rides_settle(Some(t.pos));
+            s.riders_arrive(id, &riders, t.pos);
         });
         self.place_transition_ticket(&t);
         self.dims.following.extend(players);
@@ -705,6 +704,9 @@ impl Server {
         self.proj_crossed_blocks(p, from, straight);
         if p.removed || (p.no_physics && p.kind != PKind::ShulkerBullet) {
             return;
+        }
+        if !p.kind.throwable() && self.rides.carried(p.id) {
+            return; // its vehicle alone is taken
         }
         let (w, h) = p.kind.size();
         // Lowered box of the wind charge: same offset at the start.

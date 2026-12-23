@@ -1564,9 +1564,12 @@ impl Server {
     }
 
     /// Vehicle `id`, a box of `size`, crosses cell `p` on the segment from `from` to `to` of its way: a
-    /// portal there takes it, however far it ends.
+    /// portal there takes it, however far it ends, unless it rides something.
     pub(crate) fn vehicle_portal_mark(&mut self, id: i32, p: P, from: [f64; 3], to: [f64; 3], size: (f64, f64)) {
         let Some(kind) = self.portal_blocks_from_table().kind_of(self.state_block(self.get(p))) else { return };
+        if self.rides.carried(id) {
+            return;
+        }
         let (start, travel) = (ent_box(from, size.0, size.1), std::array::from_fn(|i| to[i] - from[i]));
         if kind != PortalKind::End || crate::mobs::nether::ghast::collided_along(&start, travel, &[end_portal_shape(p)]) {
             self.entity_portal_mark(id, &[Touch { kind, pos: p }], CART_COOLDOWN);
@@ -1693,8 +1696,7 @@ impl Server {
                 let (riders, players) = self.riders_leave(id, c.uuid, at, &t);
                 self.in_world(&dim, move |s| {
                     s.mobs.end.crystals.push(c);
-                    s.passengers_to_read(id, &riders);
-                    s.rides_settle(Some(t.pos));
+                    s.riders_arrive(id, &riders, t.pos);
                 });
                 self.place_transition_ticket(&t);
                 if self.players_pass(players) {
@@ -1896,6 +1898,7 @@ impl Server {
                     } else {
                         // Within a world (gateway) nothing turns.
                         self.put_other_at(id, to.pos);
+                        self.tnt_went_through(id);
                     }
                 }
             }
@@ -1941,6 +1944,10 @@ impl Server {
         }
         if leaves {
             m.made_again();
+            // They get on it anew over there; those packed with it do when they are made real again.
+            for rider in aboard.mobs.iter_mut().filter(|r| r.mount.vehicle == Some(m.id)) {
+                crate::mobs::mounts::riding::mob_faces_like_mount(rider, &m);
+            }
         }
         m
     }
@@ -2105,8 +2112,7 @@ impl Server {
                 let (riders, players) = self.riders_leave(id, d.uuid, at, &t);
                 self.in_world(&dim, move |s| {
                     s.life.drops.push(d);
-                    s.passengers_to_read(id, &riders);
-                    s.rides_settle(Some(t.pos));
+                    s.riders_arrive(id, &riders, t.pos);
                 });
                 self.place_transition_ticket(&t);
                 if self.players_pass(players) {
@@ -2225,8 +2231,11 @@ impl Server {
     }
 
     /// Portals touched by the movement of this tick of a falling block or a TNT
-    /// (application of block effects).
+    /// (application of block effects). One that rides is not taken: it does not set off a gateway.
     pub(crate) fn sim_entity_portal_mark(&mut self, e: &crate::blocks::entities::SimEntity) {
+        if self.rides.carried(e.id) {
+            return;
+        }
         let touched = self.portals_touched_swept(e.old, e.pos, FALLING_SIZE, FALLING_SIZE, false);
         self.entity_portal_mark(e.id, &touched, self.return_delay(e.id));
     }
@@ -2282,8 +2291,7 @@ impl Server {
             copy.rank = crate::walk::next_rank();
             let id = copy.id;
             s.bs.entities.list.push(copy);
-            s.passengers_to_read(id, &riders);
-            s.rides_settle(Some(t.pos));
+            s.riders_arrive(id, &riders, t.pos);
         });
         self.place_transition_ticket(&t);
         self.dims.following.extend(players);

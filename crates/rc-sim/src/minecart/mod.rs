@@ -598,6 +598,7 @@ impl Server {
         // Carried itself: back on its seat before what it carries ticks and sits.
         if let Some(vid) = self.rides.vehicle_of(id) {
             self.back_on_seat(vid, id);
+            self.boat_holds_rider(vid, id);
         }
         self.cart_tick_passengers(id);
     }

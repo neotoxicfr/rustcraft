@@ -812,6 +812,7 @@ impl Server {
                 v.mount.passive_riders.push(n.id);
             }
             n.mount.vehicle = Some(vid);
+            super::mounts::riding::mob_faces_like_mount(n, v);
             self.ghast_feels(vid, |s, v| super::recent::happy_ghast::on_passenger_added(s, v, first));
         } else if let Some((i, mut c)) = self.cart_take(vid) {
             if self.vehicle_can_add_passenger(&c) {
