@@ -25,6 +25,7 @@ pub(crate) enum Layer {
 }
 
 /// Vertices of a draw. A program may count on their numbers to tell the corners apart: they are those of the game.
+#[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Vertices<'a> {
     /// In a buffer of their own: from 0.
@@ -165,6 +166,7 @@ impl Draws {
     /// The [`Vertices::World`] that follow are numbered from 0 again. The game empties their buffer several times in a
     /// frame: the world, the hand, what covers the eyes, each icon of an item, each model in a screen are a batch each.
     /// To be recorded one after the other: nothing can be added to a batch once another is started.
+    #[cfg_attr(not(test), expect(dead_code, reason = "for the families that are not drawn yet"))]
     pub fn new_batch(&mut self) {
         self.batch = self.vertices[WORLD].bytes.len();
     }
@@ -318,12 +320,28 @@ impl Draws {
         })
     }
 
+    /// Draws of a list so far.
+    pub fn len(&self, family: Family, layer: Layer) -> usize {
+        self.lists.get(&(family, layer)).map_or(0, Vec::len)
+    }
+
     /// Draws a list in `pass`, in the order it was recorded. Changes the pipeline, the group 0, the first vertex
     /// buffer and the index buffer: whoever draws next sets its own.
     pub fn replay(&self, family: Family, layer: Layer, pass: &mut wgpu::RenderPass<'_>) {
+        self.replay_some(family, layer, 0..self.len(family, layer), pass);
+    }
+
+    /// [`Draws::replay`] for the draws of these ranks.
+    pub fn replay_some(
+        &self,
+        family: Family,
+        layer: Layer,
+        ranks: std::ops::Range<usize>,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
         let whole = [0, 0, self.size.0, self.size.1];
         let mut cut = whole;
-        for draw in self.lists.get(&(family, layer)).into_iter().flatten() {
+        for draw in self.lists.get(&(family, layer)).and_then(|list| list.get(ranks)).into_iter().flatten() {
             let scissor = draw.scissor.unwrap_or(whole);
             if scissor != cut {
                 let [x, y, w, h] = scissor;

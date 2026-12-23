@@ -2,18 +2,20 @@
 //! sprite programs, which a pack may replace, draw every image there with its margin and on each level; those of the
 //! animated images are drawn again as they change.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rc_assets::bake::{AnimationClock, TextureAnimation};
 use rc_data::shader_table::{Pipeline, ShaderTable};
 use rc_pack_shaders::{
-    Atlas, AtlasSettings, Content, Judge, Orientation, Placed, SPRITE_BLOCK, SlotKind, Sources, Translated,
+    Atlas, AtlasSettings, Content, Judge, Orientation, Placed, Replaced, SPRITE_BLOCK, SlotKind, Sources, Translated,
 };
 use wgpu::util::DeviceExt;
 
-use super::pipelines::{Target, entry, render_pipeline};
-use super::post_chain::guarded;
+use super::pipelines::{Family, PackShaders, Target, entry, render_pipeline, replaced_in, table};
+use super::post_chain::{Compiler, guarded};
+use super::uniforms::{Block, FrameValues};
 use crate::options::Options;
+use crate::render::upload::Uploader;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -25,6 +27,95 @@ pub(crate) fn settings(options: &Options, limit: u32) -> AtlasSettings {
         levels: options.i("mipmapLevels").clamp(0, 4) as u32,
         anisotropy: if anisotropic { options.i("maxAnisotropyBit").clamp(1, 3) as u32 } else { 0 },
         max_size: 1 << limit.clamp(1, 16384).ilog2(),
+    }
+}
+
+/// Identifiers of the atlases that the pipelines of a family read.
+pub(super) fn read_by(family: Family) -> &'static [&'static str] {
+    match family {
+        Family::Interface => &["minecraft:gui", "minecraft:banner_patterns", "minecraft:map_decorations"],
+        _ => &[],
+    }
+}
+
+/// The atlases that the families drawn by the packs read. Without any, none exists.
+pub(crate) struct Atlases {
+    programs: SpritePrograms,
+    /// Values of the frame, for the sprite programs.
+    globals: wgpu::Buffer,
+    by_id: BTreeMap<&'static str, SpriteAtlas>,
+    /// Of the common clock of the animated textures, when they were last drawn again.
+    ticks: u32,
+}
+
+impl Atlases {
+    /// `sources`: the shaders of the game under those of the packs. `Err`: this card cannot draw them.
+    pub fn new(
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        sources: &Sources,
+        atlases: BTreeMap<&'static str, Atlas>,
+    ) -> Result<Atlases, String> {
+        let globals = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("values of the frame for the atlases"),
+            contents: &Block::Globals(&FrameValues::default()).bytes(),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let compiler = Compiler::open().ok_or("no compiler")?;
+        let table = table().ok_or("no pipelines")?;
+        let programs = SpritePrograms::new(device, &compiler.judge, &table, sources, &globals)?;
+        let on_the_card = |(id, atlas)| Ok((id, SpriteAtlas::new(device, queue, &programs, atlas)?));
+        let by_id = atlases.into_iter().map(on_the_card).collect::<Result<_, String>>()?;
+        Ok(Atlases { programs, globals, by_id, ticks: crate::sprite_anim::ticks() })
+    }
+
+    /// Those that the families of `packs` read, made from `images`. The families whose atlases this card cannot make are
+    /// left to ours: then the programs of the packs for them.
+    pub fn of(
+        card: (&wgpu::Device, &wgpu::Queue),
+        replaced: &Replaced,
+        packs: &mut PackShaders,
+        mut images: BTreeMap<&'static str, Atlas>,
+    ) -> (Option<Atlases>, BTreeSet<String>) {
+        let readers = packs.families.keys().copied().filter(|family| !read_by(*family).is_empty());
+        let readers: Vec<Family> = readers.collect();
+        let read: BTreeSet<&str> = readers.iter().flat_map(|family| read_by(*family)).copied().collect();
+        images.retain(|id, _| read.contains(id));
+        if readers.is_empty() {
+            return Default::default();
+        }
+        let made = if images.len() < read.len() {
+            Err("not all of them were read".into())
+        } else {
+            Atlases::new(card, &replaced.sources, images)
+        };
+        match made {
+            Ok(atlases) => (Some(atlases), BTreeSet::new()),
+            Err(why) => {
+                eprintln!("shaders of packs: {readers:?} drawn our way, without their atlases: {why}");
+                readers.iter().for_each(|family| _ = packs.families.remove(family));
+                (None, readers.iter().flat_map(|family| replaced_in(replaced, *family)).collect())
+            }
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&SpriteAtlas> {
+        self.by_id.get(id)
+    }
+
+    /// Once a frame, before what reads them: the images that change are drawn again if the common clock of the animated
+    /// textures is no longer at the same `ticks`.
+    pub fn follow_the_clock(
+        &mut self,
+        (device, queue): (&wgpu::Device, &wgpu::Queue),
+        up: &mut Uploader,
+        encoder: &mut wgpu::CommandEncoder,
+        (ticks, values): (u32, &FrameValues),
+    ) {
+        if std::mem::replace(&mut self.ticks, ticks) == ticks {
+            return;
+        }
+        up.write(queue, &self.globals, 0, &Block::Globals(values).bytes());
+        self.by_id.values_mut().for_each(|atlas| atlas.tick(device, &self.programs, encoder));
     }
 }
 

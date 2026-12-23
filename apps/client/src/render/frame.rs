@@ -22,7 +22,9 @@ use super::{
 use crate::entity_render::{items_3d_lights, world_lights};
 use crate::gpu_time::Role;
 use crate::pack_shaders::PackShaderSources;
-use crate::pack_shaders::draws::Layer;
+use crate::pack_shaders::atlas::Atlases;
+use crate::pack_shaders::draws::{Draws, Layer};
+use crate::pack_shaders::gui::PackImages;
 use crate::pack_shaders::pipelines::{self, Family, PackShaders};
 use crate::pack_shaders::uniforms::FrameValues;
 use crate::perf_log::ListStage;
@@ -118,6 +120,7 @@ impl Renderer {
         self.sky.prepare(&self.device, &self.queue, &mut self.up, sky_vp, &env.bodies, env.dome, eye);
         if let Some(p) = self.panorama.as_mut().filter(|_| self.show_panorama) {
             p.prepare(&self.queue, &mut self.up, (self.config.width, self.config.height));
+            self.gui.game_panorama_veil();
         }
         // Improved transparency: texts stored (solids or stages) as soon as the frame is uploaded.
         let oit_on = self.improves_transparency();
@@ -145,6 +148,10 @@ impl Renderer {
         if let (Some(packs), Some(values)) = (&mut self.pack_shaders, &values) {
             packs.begin(values, oit_on);
             // The families drawn this way are recorded here.
+            if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) {
+                p.record(packs, size);
+            }
+            self.gui.record_game_faces(packs, values);
             packs.draws.upload(&self.queue, &mut self.up);
         }
         // Appearance fade: visibilities of the recent columns (0 → 1 over `fade_secs`), or
@@ -189,6 +196,10 @@ impl Renderer {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(t) = &mut self.timer {
             t.begin(&mut enc);
+        }
+        if let (Some(atlases), Some(values)) = (&mut self.pack_atlases, &values) {
+            let now = (crate::sprite_anim::ticks(), values);
+            atlases.follow_the_clock((&self.device, &self.queue), &mut self.up, &mut enc, now);
         }
         // Last pass of the frame: that of the interface after the blur if there is one.
         let blur_radius = self.gui.blur_radius();
@@ -525,7 +536,7 @@ impl Renderer {
             }
             let mut pass =
                 self.begin_frame_pass(&mut enc, &view, "interface after the blur", cleared_depth, Role::Last);
-            self.gui.draw_blur_part(&mut pass, true, |_| {});
+            self.gui.draw_among_faces(&mut pass, true, self.pack_draws_lists(), |_| {}, |_| {});
         }
         self.drawn = drawn;
         // End of the measurement; the capture copy that follows is not part of it (intended).
@@ -577,12 +588,26 @@ impl Renderer {
         }
     }
 
-    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way. Gives the programs
-    /// of the packs that it does not draw with.
-    pub fn load_pack_shaders(&mut self, shaders: Option<&PackShaderSources>) -> BTreeSet<String> {
+    /// Puts the shaders of the packs on the card, if they replace something that is drawn their way, with the images they
+    /// read. Gives the programs of the packs that it does not draw with.
+    pub fn load_pack_shaders(
+        &mut self,
+        shaders: Option<&PackShaderSources>,
+        images: Option<PackImages>,
+    ) -> BTreeSet<String> {
         let made = shaders.map(|s| PackShaders::new(&self.device, s, self.config.format, pipelines::DRAWN));
-        let (packs, left_out) = made.unwrap_or_default();
-        self.pack_shaders = packs;
+        let (mut packs, mut left_out) = made.unwrap_or_default();
+        let mut images = images.unwrap_or_default();
+        self.pack_atlases = None;
+        if let (Some(made), Some(shaders)) = (&mut packs, shaders) {
+            let read = std::mem::take(&mut images.atlases);
+            let (atlases, lost) = Atlases::of((&self.device, &self.queue), &shaders.replaced, made, read);
+            self.pack_atlases = atlases;
+            left_out.extend(lost);
+        }
+        self.pack_shaders = packs.filter(|packs| !packs.families.is_empty());
+        let [shapes, portals] = [Family::Interface, Family::Portals].map(|family| self.drawn_by_packs(family));
+        self.gui.give_to_packs(&self.queue, &images.alone, self.pack_atlases.as_ref(), [shapes, portals]);
         left_out
     }
 
@@ -606,15 +631,22 @@ impl Renderer {
         drawn
     }
 
+    fn pack_draws_lists(&self) -> Option<&Draws> {
+        self.pack_shaders.as_ref().map(|packs| &packs.draws)
+    }
+
     fn drawn_by_packs(&self, family: Family) -> bool {
         self.pack_shaders.as_ref().is_some_and(|packs| packs.family(family).is_some())
     }
 
     fn draw_panorama(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama)
-            && !self.pack_draws(Family::Panorama, Layer::Front, pass)
-        {
-            p.draw(pass);
+        let Some(p) = self.panorama.as_ref().filter(|_| self.show_panorama) else { return };
+        if !self.pack_draws(Family::Panorama, Layer::Front, pass) {
+            p.draw_cube(pass);
+        }
+        // Otherwise it is the first thing of the interface.
+        if !self.gui.records_game_faces() {
+            p.draw_veil(pass);
         }
     }
 
@@ -715,9 +747,10 @@ impl Renderer {
     fn encode_interface(&self, pass: &mut wgpu::RenderPass<'_>) {
         let overlays = self.overlays.as_ref();
         let (entities, gui_bind) = (self.entities.as_ref(), &self.gui_bind);
-        self.gui.draw_blur_part_models(
+        self.gui.draw_among_faces(
             pass,
             false,
+            self.pack_draws_lists(),
             |p| {
                 if let Some(o) = overlays {
                     o.draw_gui(p);

@@ -1417,7 +1417,7 @@ fn end_portal_background(gui: &mut Gui) {
 
 /// Sprite names of the 32 images of the portal loading background (image 0: the texture's own
 /// name), built once rather than on every frame.
-fn portal_frames() -> &'static [String; 32] {
+pub(crate) fn portal_frames() -> &'static [String; 32] {
     static NAMES: std::sync::OnceLock<[String; 32]> = std::sync::OnceLock::new();
     NAMES.get_or_init(|| {
         std::array::from_fn(|frame| match frame {

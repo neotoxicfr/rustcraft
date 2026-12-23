@@ -453,6 +453,8 @@ pub struct Renderer {
     pub pack_effects: Option<crate::pack_shaders::post_chain::PackEffects>,
     /// `None`: the packs in use replace no shader of what is drawn their way.
     pack_shaders: Option<crate::pack_shaders::pipelines::PackShaders>,
+    /// What they read; `None`: nothing of it.
+    pack_atlases: Option<crate::pack_shaders::atlas::Atlases>,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
     /// End-of-frame `device.poll` removed (`RUSTCRAFT_OPT_NOPOLL`, default 1): the read
@@ -971,6 +973,7 @@ impl Renderer {
             post_time: (0, 0.0),
             pack_effects: None,
             pack_shaders: None,
+            pack_atlases: None,
             particles,
             up,
             no_poll: rc_data::env_str!("RUSTCRAFT_OPT_NOPOLL") != Some("0"),
@@ -1078,10 +1081,13 @@ impl Renderer {
     }
 
     /// Vertices of the frame's overlays (current layers of the animated block textures).
-    pub fn prepare_overlays(&mut self, f: &crate::overlays::Frame<'_>) {
+    pub fn prepare_overlays(&mut self, mut f: crate::overlays::Frame<'_>) {
+        if self.gui.records_game_faces() {
+            self.gui.game_overlays(&std::mem::take(&mut f.gui));
+        }
         let (frames, size, scale) = (&self.frames, (self.config.width, self.config.height), self.gui.scale);
         if let Some(o) = &mut self.overlays {
-            o.prepare(&self.queue, &mut self.up, f, size, scale, |t| {
+            o.prepare(&self.queue, &mut self.up, &f, size, scale, |t| {
                 frames.get(t as usize).map(|v| v[0] & 0xffff)
             });
         }
@@ -1216,6 +1222,11 @@ impl Renderer {
         if let Some(colors) = &self.lightmap_colors {
             self.queue.write_buffer(colors, 0, rgba);
         }
+    }
+
+    /// Longest side of an image on this card.
+    pub fn largest_image(&self) -> u32 {
+        self.device.limits().max_texture_dimension_2d
     }
 
     /// Command queue (for sending the glyphs from the app).

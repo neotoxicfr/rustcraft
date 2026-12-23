@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use rc_mesh::blocks::Tables;
 
+use crate::pack_shaders::gui::PackImages;
 use crate::{entity_render, front, gui, memstats, menus, pack_shaders, panorama, particles, sky, weather_render};
 
 /// Everything drawn from the resources (outside version data).
@@ -28,6 +29,8 @@ pub(crate) struct Loaded {
     pub languages: Vec<menus::Language>,
     /// `None`: every shader and screen effect is the game's.
     pub pack_shaders: Option<Arc<pack_shaders::PackShaderSources>>,
+    /// What they read; `None`: nothing of the resources.
+    pub pack_images: Option<PackImages>,
 }
 
 /// The game's fonts drawn by the interface tests (the first is the default font).
@@ -65,6 +68,13 @@ pub(crate) struct LanguageToLoad<'a> {
     pub in_use: Option<&'a Arc<rc_text::Lang>>,
 }
 
+/// What the options of the player change in the resources.
+pub(crate) struct LoadOptions<'a> {
+    pub lang: LanguageToLoad<'a>,
+    /// For the shaders of the packs.
+    pub atlases: rc_pack_shaders::AtlasSettings,
+}
+
 /// Like the game: if loading fails (default font, refused shader), the player's packs are removed and loading
 /// restarts once with the server packs already `in_use`, not the ones that were being loaded; then,
 /// the session being lost, without any pack. `progress` follows the steps of the stack being tried
@@ -74,11 +84,11 @@ pub(crate) fn load_recovering(
     server: &[PathBuf],
     player: &[PathBuf],
     in_use: &[PathBuf],
-    lang: &LanguageToLoad<'_>,
+    options: &LoadOptions<'_>,
     progress: &LoadProgress,
     on_assets: &mut dyn FnMut(&Arc<rc_assets::Assets>),
 ) -> (Loaded, Dropped) {
-    recover(server, player, in_use, |packs| load(data, packs, lang, progress, &mut *on_assets))
+    recover(server, player, in_use, |packs| load(data, packs, options, progress, &mut *on_assets))
 }
 
 /// Steps of a resource load (the startup milestones of [`load`]).
@@ -213,7 +223,7 @@ fn fonts_with_hook<A: ?Sized, F>(
 pub(crate) fn load(
     data: &Arc<rc_data::VersionData>,
     packs: &[PathBuf],
-    lang: &LanguageToLoad<'_>,
+    options: &LoadOptions<'_>,
     progress: &LoadProgress,
     on_assets: &mut dyn FnMut(&Arc<rc_assets::Assets>),
 ) -> Option<Loaded> {
@@ -308,7 +318,7 @@ pub(crate) fn load(
     // Interface: sprite atlas, fonts, translations (English, then the chosen language, then renames).
     let t = Instant::now();
     let languages = stack_languages(&assets);
-    let lang = translations_or_kept(&assets, lang, &languages);
+    let lang = translations_or_kept(&assets, &options.lang, &languages);
     let vignette = rc_assets::texture::load(&assets, "minecraft:misc/vignette");
     let weather_images = weather_render::WeatherImages {
         rain: rc_assets::texture::load(&assets, "minecraft:environment/rain"),
@@ -349,6 +359,13 @@ pub(crate) fn load(
         .get("particules", &assets, |a| particles::ParticleAssets::load(a, data, &models, &items));
     progress.step("resources: particles");
     let atlas = asset_cache.get("interface", &assets, rc_assets::gui::GuiAtlas::load);
+    // Images for the shaders of the packs. An atlas that cannot be made fails the loading, like in the game.
+    let pack_images = pack_shaders.as_deref().map_or(Ok(None), |shaders| {
+        let mut others = crate::overlays::misc_ids(data);
+        others.extend(["minecraft:misc/vignette", "minecraft:gui/title/background/panorama_overlay"].map(String::from));
+        PackImages::load(&assets, shaders, pack_shaders::pipelines::DRAWN, options.atlases, (&atlas, &others))
+    });
+    let pack_images = pack_images.map_err(|why| eprintln!("resources: {why}")).ok()?;
     // Special models of the icons (`item_special.rs`): entity textures already in the cache.
     let special = crate::item_special::SpecialAssets::load(&assets, data);
     progress.step("resources: interface");
@@ -443,6 +460,7 @@ pub(crate) fn load(
         weather_images,
         languages,
         pack_shaders,
+        pack_images,
     })
 }
 

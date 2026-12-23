@@ -8,6 +8,7 @@ use rc_assets::gui::{GuiAtlas, Scaling, Sprite};
 use rc_text::StyledChar;
 use wgpu::util::DeviceExt;
 
+pub(crate) mod game_faces;
 #[cfg(test)]
 pub(crate) mod tests_opt;
 pub mod text_objects;
@@ -752,6 +753,8 @@ pub struct Gui {
     tooltip_layer: Option<usize>,
     /// First layer after the veil of an in-game screen: the subtitles are interleaved before it.
     veil_layer: Option<usize>,
+    /// What the shaders of the packs draw of the frame; `None`: nothing.
+    packs: Option<Box<game_faces::GameFaces>>,
 }
 
 impl Gui {
@@ -984,6 +987,7 @@ impl Gui {
             model_vertex: 0,
             tooltip_layer: None,
             veil_layer: None,
+            packs: None,
         }
     }
 
@@ -1095,6 +1099,9 @@ impl Gui {
         self.model_layer = None;
         self.tooltip_layer = None;
         self.veil_layer = None;
+        if let Some(packs) = &mut self.packs {
+            packs.begin();
+        }
         self.objects.frame += 1;
         // Reordered lines not drawn for 64 frames: forgotten.
         if self.objects.frame.is_multiple_of(64) {
@@ -1169,6 +1176,9 @@ impl Gui {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
+        if let Some(packs) = &self.packs {
+            packs.write(queue, &self.device, s, rgba);
+        }
         true
     }
 
@@ -1198,9 +1208,13 @@ impl Gui {
     /// Vignette of colour `c` (grey, or red tint near the world border).
     pub fn vignette_rgb(&mut self, c: [f32; 3]) {
         self.stratum(Blend::Vignette);
-        let (w, h) = (self.width, self.height);
-        let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
-        self.quad(false, Self::rect_quad(0.0, 0.0, w, h), uv, [c[0], c[1], c[2], 1.0], [3, 0]);
+        if self.records_game_faces() {
+            self.game_vignette(c);
+        } else {
+            let (w, h) = (self.width, self.height);
+            let uv = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+            self.quad(false, Self::rect_quad(0.0, 0.0, w, h), uv, [c[0], c[1], c[2], 1.0], [3, 0]);
+        }
         self.stratum(Blend::Normal);
     }
 
@@ -1317,6 +1331,9 @@ impl Gui {
                 }
             }
         }
+        if !text {
+            self.keep_apart(false);
+        }
         let (k, corners) = (self.pose, self.corners);
         let layer = self.layers.last_mut().expect("layer");
         let out = if text { &mut layer.2 } else { &mut layer.1 };
@@ -1330,6 +1347,9 @@ impl Gui {
 
     /// Vertical gradient: `top` at the top, `bottom` at the bottom (ARGB).
     pub fn fill_gradient(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, top: u32, bottom: u32) {
+        if self.records_game_faces() {
+            return self.game_gradient([x0, y0, x1, y1], top, bottom);
+        }
         let (t, b) = (argb(top), argb(bottom));
         self.quad_colors(false, Self::rect_quad(x0, y0, x1, y1), [[0.0; 2]; 4], [t, b, b, t], [2, 0]);
     }
@@ -1341,12 +1361,16 @@ impl Gui {
     /// Filled rectangle.
     #[allow(dead_code)]
     pub fn fill(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: u32) {
+        if self.records_game_faces() {
+            return self.game_fill([x0, y0, x1, y1], color);
+        }
         self.quad(false, Self::rect_quad(x0, y0, x1, y1), [[0.0; 2]; 4], argb(color), [2, 0]);
     }
 
     /// Arbitrary filled quadrilateral (vertices in order, no clipping); triangle: p[3] = p[2].
     /// Profiler pie chart (F3+1, `debug_charts.rs`).
     pub fn fill_quad(&mut self, p: [[f32; 2]; 4], color: u32) {
+        self.keep_apart(false);
         let (k, c, corners) = (self.pose, argb(color), self.corners);
         let layer = self.layers.last_mut().expect("layer");
         for &i in corners {
@@ -1357,6 +1381,9 @@ impl Gui {
     /// End portal background (loading screen to or from the End): sixteen layers of the
     /// portal texture over the End sky, in screen coordinates, frozen (zero game time).
     pub fn end_portal(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) {
+        if self.game_end_portal([x0, y0, x1, y1]) {
+            return;
+        }
         // Fractions of the window, whose size in units is not whole at every scale.
         let [w, h] = self.proj;
         let p = Self::rect_quad(x0, y0, x1, y1);
@@ -1372,6 +1399,9 @@ impl Gui {
 
     /// Part `[u0, u1] × [v0, v1]` (fractions) of the sprite in the given rectangle.
     fn sprite_part(&mut self, s: &Sprite, r: [f32; 4], f: [f32; 4], color: [f32; 4]) {
+        if self.records_game_faces() {
+            return self.game_part(s, r, f, color);
+        }
         let uv = self.sprite_uv(s, f[0], f[1], f[2], f[3]);
         self.quad(false, Self::rect_quad(r[0], r[1], r[2], r[3]), uv, color, [0, 0]);
     }
@@ -1444,6 +1474,9 @@ impl Gui {
     fn sprite_of(&mut self, s: Option<Sprite>, x: f32, y: f32, w: f32, h: f32, color: u32) {
         let Some(s) = s else { return };
         let c = argb(color);
+        if self.records_game_faces() {
+            return self.game_sprite(&s, [x, y, w, h], c);
+        }
         match s.scaling {
             Scaling::Stretch => self.sprite_part(&s, [x, y, x + w, y + h], [0.0, 0.0, 1.0, 1.0], c),
             Scaling::Tile { width, height } => {
@@ -1491,6 +1524,11 @@ impl Gui {
         let Some(&s) = self.atlas.sprites.get(name) else { return };
         let old = self.clip;
         let r = [x0, y0, x1, y1];
+        if self.records_game_faces() {
+            // One face: past its edges, the game reads the image again.
+            let uv = [u / tw, v / th, (u + x1 - x0) / tw, (v + y1 - y0) / th];
+            return self.game_part(&s, r, uv, [1.0; 4]);
+        }
         let c = match old {
             Some(c) => [c[0].max(r[0]), c[1].max(r[1]), c[2].min(r[2]), c[3].min(r[3])],
             None => r,
@@ -1555,6 +1593,9 @@ impl Gui {
     pub fn sprite_smooth(&mut self, rect: [f32; 4], uv: [f32; 4], color: u32) {
         let s = if self.opts.sprite_ids { self.smooth } else { self.atlas.sprites.get(SMOOTH_SPRITE).copied() };
         let Some(s) = s else { return };
+        if self.records_game_faces() {
+            return self.game_part(&s, rect, uv, argb(color));
+        }
         let uv = self.sprite_uv(&s, uv[0], uv[1], uv[2], uv[3]);
         self.quad(false, Self::rect_quad(rect[0], rect[1], rect[2], rect[3]), uv, argb(color), [6, 0]);
     }
@@ -2077,9 +2118,9 @@ impl Gui {
             let a = if sprite.is_some() { 8.0 } else { geo.advance } + if style.bold { gb } else { 0.0 };
             if let Some(s) = sprite {
                 if let Some(sh) = shadow_color {
-                    self.sprite_part(&s, object_rect(cx + d, y + d), [0.0, 0.0, 1.0, 1.0], argb(sh));
+                    self.object_quad(&s, object_rect(cx + d, y + d), argb(sh));
                 }
-                self.sprite_part(&s, object_rect(cx, y), [0.0, 0.0, 1.0, 1.0], text_color);
+                self.object_quad(&s, object_rect(cx, y), text_color);
             } else {
                 let slot = match place {
                     Place::NoImage => None,
@@ -2136,6 +2177,14 @@ impl Gui {
         cx
     }
 
+    /// Object of a text, under the glyphs; among them where the shapes go to the shaders of the packs, which do not
+    /// draw the text.
+    fn object_quad(&mut self, s: &Sprite, r: [f32; 4], color: [f32; 4]) {
+        let uv = self.sprite_uv(s, 0.0, 0.0, 1.0, 1.0);
+        let among = self.records_game_faces();
+        self.quad(among, Self::rect_quad(r[0], r[1], r[2], r[3]), uv, color, [0, 0]);
+    }
+
     /// Text shaped outside the interface (name tags): triangles in font pixels,
     /// centred in x (x = −width / 2), background included; same styles as `text`.
     pub fn text_quads(
@@ -2146,11 +2195,13 @@ impl Gui {
         background: u32,
     ) -> Vec<Vertex> {
         // Triangles of 6 vertices whatever the interface format (read by `nametag::glyphs`).
+        let packs = self.packs.take();
         let pose = std::mem::replace(&mut self.pose, 1.0);
         let corners = std::mem::replace(&mut self.corners, TRI);
         self.layers.push((Blend::Normal, Vec::new(), Vec::new()));
         let w = self.text(queue, chars, 0.0, 0.0, color, false, background);
         let (_, mut out, mut text) = self.layers.pop().expect("layer pushed above");
+        self.packs = packs;
         self.pose = pose;
         self.corners = corners;
         out.append(&mut text);
@@ -2169,11 +2220,13 @@ impl Gui {
         color: u32,
         shadow: bool,
     ) -> Vec<Vertex> {
+        let packs = self.packs.take();
         let pose = std::mem::replace(&mut self.pose, 1.0);
         let corners = std::mem::replace(&mut self.corners, TRI);
         self.layers.push((Blend::Normal, Vec::new(), Vec::new()));
         self.text(queue, chars, 0.0, 0.0, color, shadow, 0);
         let (_, mut out, mut text) = self.layers.pop().expect("layer pushed above");
+        self.packs = packs;
         self.pose = pose;
         self.corners = corners;
         out.append(&mut text);
@@ -2265,7 +2318,15 @@ impl Gui {
                 c[1] = y + 12.0 + (c[1] - y - 12.0) * sy;
             }
         }
+        self.item_quad(p, uv);
+    }
+
+    /// Icon of the item atlas, `uv`: place and size there.
+    fn item_quad(&mut self, p: [[f32; 2]; 4], uv: [f32; 4]) {
         let (u0, v0, u1, v1) = (uv[0], uv[1], uv[0] + uv[2], uv[1] + uv[3]);
+        if self.records_game_faces() {
+            return self.game_item(p, [u0, v0, u1, v1]);
+        }
         self.quad(false, p, [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], [1.0; 4], [4, 0]);
     }
 
@@ -2278,9 +2339,7 @@ impl Gui {
     pub fn item_stretched(&mut self, key: u64, layers: &[rc_assets::item::Layer], x: f32, y: f32, sx: f32, sy: f32) {
         let Some(atlas) = &mut self.items else { return };
         let Some(uv) = atlas.cell_for(&self.device, key, layers) else { return };
-        let p = Self::rect_quad(x, y, x + 16.0 * sx, y + 16.0 * sy);
-        let (u0, v0, u1, v1) = (uv[0], uv[1], uv[0] + uv[2], uv[1] + uv[3]);
-        self.quad(false, p, [[u0, v0], [u0, v1], [u1, v1], [u1, v0]], [1.0; 4], [4, 0]);
+        self.item_quad(Self::rect_quad(x, y, x + 16.0 * sx, y + 16.0 * sy), uv);
     }
 
     /// Draws the pending item cells into the atlas (before the frame pass).
@@ -2362,6 +2421,7 @@ impl Gui {
     /// `up`: shared staging buffer (direct write and upload of changes only).
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, up: &mut crate::render::upload::Uploader) {
         self.send_new_glyphs(queue, up);
+        self.gather_faces();
         if let Some(a) = &self.items
             && a.generation != self.item_bind.1
         {
@@ -2396,6 +2456,10 @@ impl Gui {
             if self.model_layer == Some(i) {
                 self.model_vertex = start;
                 fresh = true;
+            }
+            if let Some(packs) = &mut self.packs {
+                let marks = [self.blur.map(|b| b.0), self.overlay_layer, self.model_layer];
+                fresh |= packs.reach(i, self.ranges.len(), marks);
             }
             let n = shapes.len() + text.len();
             at += Self::units(fmt, n);
@@ -2472,17 +2536,7 @@ impl Gui {
     /// `between` (camera overlays) is interleaved at the place marked by
     /// [`Gui::overlays_here`] if it falls in the drawn part (otherwise at the end of the part
     /// that goes to the end, without a marked place).
-    pub fn draw_blur_part(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        after: bool,
-        between: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) {
-        self.draw_blur_part_models(pass, after, between, |_| {});
-    }
-
-    /// Like [`Gui::draw_blur_part`], with the interface's 3D models interleaved at the place
-    /// marked by [`Gui::models_here`].
+    /// The interface's 3D models are interleaved at the place marked by [`Gui::models_here`].
     pub fn draw_blur_part_models(
         &self,
         pass: &mut wgpu::RenderPass<'_>,

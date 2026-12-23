@@ -731,7 +731,7 @@ impl App {
                 tick_len: self.exact.rate.tick_len() as f32,
             });
             r.distort = distort;
-            r.prepare_overlays(&fx);
+            r.prepare_overlays(fx);
         }
         let in_view = r.visibility(shot.pos, shot.yaw, shot.pitch, frame_env.far);
         r.leash.verts.clear();

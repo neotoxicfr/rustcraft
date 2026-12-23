@@ -109,7 +109,7 @@ pub(crate) fn game_languages(codes: &[&str]) -> Option<Vec<rc_text::Lang>> {
 
 /// Tiled background placed by the scene: visible (clipped) area and pattern origin, in GUI units,
 /// computed like [`Gui::sprite_tiled`].
-struct Tiled {
+pub(crate) struct Tiled {
     name: &'static str,
     clip: [f32; 4],
     origin: [f32; 2],
@@ -135,7 +135,7 @@ fn tiled(
 /// Screen pixels per GUI unit, per axis, of the last frame placed: the interface is projected
 /// onto the exact size (window ÷ scale, `proj`), not onto the layout size rounded
 /// up (534 in x at scale 3), hence the scale itself on both axes.
-fn factor(g: &Gui) -> [f64; 2] {
+pub(crate) fn factor(g: &Gui) -> [f64; 2] {
     [f64::from(W) / f64::from(g.proj[0]), f64::from(H) / f64::from(g.proj[1])]
 }
 
@@ -149,7 +149,7 @@ fn centre(k: [f64; 2], px: u32, py: u32) -> [f64; 2] {
 /// take different texels. The tiled quad takes an edge of the same sprite there
 /// (`tiled_seams_take_own_texels`); the per-tile quad may read beyond the edge of its
 /// rectangle in the atlas (texel of the neighbouring sprite, often transparent: pixel not drawn).
-fn on_seam(t: &[Tiled], k: [f64; 2], px: u32, py: u32) -> bool {
+pub(crate) fn on_seam(t: &[Tiled], k: [f64; 2], px: u32, py: u32) -> bool {
     let c = centre(k, px, py);
     let eps = [1e-3 / k[0], 1e-3 / k[1]];
     let seam = |a: usize, o: f32, t: f32| {
@@ -164,7 +164,7 @@ fn on_seam(t: &[Tiled], k: [f64; 2], px: u32, py: u32) -> bool {
 
 /// Test scene; `frame` varies part of the content (sending only the changes).
 /// Renders the placed tiled backgrounds.
-fn scene(g: &mut Gui, q: &wgpu::Queue, scale: u32, frame: u32) -> Vec<Tiled> {
+pub(crate) fn scene(g: &mut Gui, q: &wgpu::Queue, scale: u32, frame: u32) -> Vec<Tiled> {
     g.scale_option = scale;
     g.begin(W, H);
     let (w, h) = (g.width, g.height);
