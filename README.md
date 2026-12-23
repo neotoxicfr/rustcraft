@@ -33,7 +33,7 @@ numbers below come from that list.
 | Fidelity to the official game | **132 of 157** audit missions fixed and merged; 25 left, holding about 170 medium differences (noticeable but rare), plus minor details listed for later |
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
 | Tests | about **4,500** automated tests, many of them compared bit for bit with the official game |
-| Conversion of older worlds | worlds of 1.21.5 and later are upgraded to 26.3 as the game does it; a chunk saved by an older version is never overwritten and its area stays empty |
+| Conversion of older worlds | worlds of 1.21.2 and later are upgraded to 26.3 as the game does it; a chunk saved by an older version is never overwritten and its area stays empty |
 | Narrator | done: screens, chat, announcements; voice of Linux not tried yet |
 | Shader packs | planned, not started |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |
@@ -69,7 +69,7 @@ Still on the fidelity list (25 missions, about 170 medium differences), by area:
 - commands, menus, LAN guests, items and combat, advancements and statistics;
 - a few details of world generation and packs;
 - the square of chunks the integrated server simulates around the player, slightly smaller than the game's;
-- the conversion of worlds older than 1.21.5, version by version;
+- the conversion of worlds older than 1.21.2, version by version;
 - core shaders of resource packs (after the optimisation work, to be decided).
 
 Implemented but **not yet systematically compared** with the official game: fluid flow, entity
@@ -82,7 +82,7 @@ movement and collisions, the damage chain, hunger, generic menu clicks, attribut
   there is no OpenGL fallback, so older integrated GPUs fall back to software rendering.
 - No **shader packs**, and resource packs that replace the game's core shaders are
   not supported.
-- Data saved by **versions older than 1.21.5** is not converted yet: open such a world with 26.3 and
+- Data saved by **versions older than 1.21.2** is not converted yet: open such a world with 26.3 and
   run "Optimize World" there first (opening it alone converts only the chunks it reads).
 - No render distance beyond **32 chunks** and no distant terrain yet: both are planned as extra
   options, off by default (the official game stops at 32).
