@@ -23,8 +23,8 @@ pub enum Src {
     Living(Ent),
     /// Projectile, with its shooter.
     Projectile(Option<Ent>),
-    /// Ground item (dampens if it is wool), with its owner.
-    Item { owner: Option<Ent>, dampens: bool },
+    /// Ground item (dampens if it is wool), with the profile of the player who threw it.
+    Item { player: Option<u128>, dampens: bool },
     /// Other entity (falling block, TNT…).
     Other,
 }
@@ -67,7 +67,7 @@ impl VibInfo {
         match self.src {
             Some(Src::Living(Ent::Player)) => (self.src, self.src_uuid) = (None, None),
             Some(Src::Projectile(Some(Ent::Player))) => (self.src, self.owner_uuid) = (Some(Src::Projectile(None)), None),
-            Some(Src::Item { owner: Some(Ent::Player), dampens }) => self.src = Some(Src::Item { owner: None, dampens }),
+            Some(Src::Item { dampens, .. }) => self.src = Some(Src::Item { player: None, dampens }),
             _ => {}
         }
     }

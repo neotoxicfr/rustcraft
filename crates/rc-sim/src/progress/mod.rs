@@ -953,7 +953,7 @@ impl Server {
             && let Some(d) = self.life.drops.last_mut()
         {
             d.pickup_delay = 0;
-            d.thrower = None;
+            (d.thrower, d.thrown_by) = (None, None);
         }
     }
 

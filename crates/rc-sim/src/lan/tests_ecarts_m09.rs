@@ -561,6 +561,43 @@ fn a_shrieker_that_hears_a_guest_warns_the_guest() {
     assert_eq!(warning_levels(&mut p), (1, 0));
 }
 
+/// The first guest throws a stick, which falls from half a block above `at`.
+fn guest_throws_a_stick(p: &mut Probe, at: [f64; 3]) {
+    p.s.with_player_here(Some(0), |s| {
+        let stick = crate::player::Stack { id: "minecraft:stick".into(), count: 1, components: None };
+        s.drop_from_player_with(stick, false);
+    });
+    let d = p.s.life.drops.last_mut().expect("setup: thrown");
+    (d.pos, d.vel) = ([at[0], at[1] + 0.5, at[2]], [0.0; 3]);
+}
+
+/// An item thrown by a guest onto a shrieker: the guest is warned, not the host, and the item is
+/// saved with its thrower. Fails on the code before: every thrown item was the host's.
+#[test]
+fn an_item_thrown_on_a_shrieker_warns_its_thrower() {
+    let (mut p, _dir, _g) = open_with_sculk("m09-shrieker-item", [6.5, -60.0, 0.5]);
+    let _ = run(&mut p, "setblock 2 -60 0 minecraft:sculk_shrieker[can_summon=true]");
+    guest_throws_a_stick(&mut p, [2.5, -59.5, 0.5]);
+    let guest = guest_ctx(&mut p, 0).uuid;
+    let saved = p.s.item_ent_nbt(p.s.life.drops.last().expect("thrown"));
+    assert_eq!(crate::nbtio::uuid(saved.get("Thrower")), Some(guest));
+    step(&mut p, 12);
+    assert_eq!(warning_levels(&mut p), (1, 0));
+}
+
+/// An item that lands near a sculk sensor is heard as its thrower's: the shrieker that hears the
+/// sensor click warns that player. Fails on the code before: the landing named nobody, the
+/// shrieker stayed silent, in a world of one player too.
+#[test]
+fn a_shrieker_that_hears_an_item_land_warns_its_thrower() {
+    let (mut p, _dir, _g) = open_with_sculk("m09-shrieker-landing", [2.5, -60.0, 6.5]);
+    let _ = run(&mut p, "setblock 6 -60 0 minecraft:sculk_shrieker[can_summon=true]");
+    let _ = run(&mut p, "setblock 2 -60 0 minecraft:sculk_sensor");
+    guest_throws_a_stick(&mut p, [4.5, -60.0, 0.5]);
+    step(&mut p, 24);
+    assert_eq!(warning_levels(&mut p), (1, 0));
+}
+
 /// A warden is angry at whoever it heard: a guest, then the host, each with its own anger, and it
 /// deals with the one it is the angriest at. Fails on the code before: the host was blamed for
 /// the guest's noise.

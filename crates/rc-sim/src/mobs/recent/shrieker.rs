@@ -66,12 +66,11 @@ pub fn is_shrieker(name: &str) -> bool {
 }
 
 /// Profile of the player behind a source: player, steering rider, shooter of a
-/// projectile, owner of an item.
+/// projectile, thrower of an item.
 pub(super) fn player_of(s: &Server, src: Option<Src>) -> Option<u128> {
     match src? {
-        Src::Living(Ent::Player) | Src::Projectile(Some(Ent::Player)) | Src::Item { owner: Some(Ent::Player), .. } => {
-            Some(s.uuid)
-        }
+        Src::Living(Ent::Player) | Src::Projectile(Some(Ent::Player)) => Some(s.uuid),
+        Src::Item { player, .. } => player,
         Src::Living(Ent::Mob(id)) => {
             let mount = s.mob_ref(id).filter(|m| Server::player_controls(m))?;
             let rider = *mount.mount.passengers.first()?;
