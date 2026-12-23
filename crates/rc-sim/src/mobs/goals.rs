@@ -823,13 +823,12 @@ impl Server {
             let cover = (worn as f32 / 4.0).max(0.1);
             v *= 0.7 * f64::from(cover);
         }
-        const SLOT_NAMES: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
         let viewer_ty = viewer.kind.info().name;
         for (k, g) in gear.iter().enumerate() {
             let Some(st) = g else { continue };
             let Some(mv) = self.comp_json(st, "minecraft:mob_visibility") else { continue };
             let Some(eq) = self.comp_json(st, "minecraft:equippable") else { continue };
-            if eq["slot"].as_str() != Some(SLOT_NAMES[k]) {
+            if eq["slot"].as_str() != Some(super::mob::SLOT_NAMES[k]) {
                 continue;
             }
             let types = mv.get("targeting_entity_types");

@@ -104,7 +104,7 @@ impl Holding {
 }
 
 /// A player in game as a map sees it: where it stands, whether it has the map on it (hotbar, main
-/// storage, armour, off hand), whether what it wears hides it from the others on maps.
+/// storage, armour, off hand, body, saddle), whether what it wears hides it from the others on maps.
 #[derive(Debug, Clone)]
 struct InGame {
     uuid: u128,
@@ -638,11 +638,12 @@ impl Server {
     fn map_players(&self, stack: &Stack) -> Vec<InGame> {
         let map = component(stack, "minecraft:map_id").and_then(Nbt::as_i64);
         let same = |s: &Stack| s.id == stack.id && component(s, "minecraft:map_id").and_then(Nbt::as_i64) == map;
-        // Armour, main storage, hotbar, off hand: neither the crafting grid nor the cursor.
-        let carries = |slots: &[Option<Stack>]| slots.iter().take(46).skip(5).flatten().any(same);
+        // The whole inventory, worn slots included: neither the crafting grid nor the cursor.
+        let carries = |slots: &[Option<Stack>]| slots.iter().skip(5).flatten().any(same);
         let hidden = |slots: &[Option<Stack>]| {
-            let worn = slots.iter().take(9).skip(5).flatten();
-            worn.into_iter().any(|s| self.item_tag(&s.id, "minecraft:map_invisibility_equipment"))
+            // Every equipment slot but the hands.
+            let mut worn = (2..8).filter_map(|k| slots[crate::player::equipment_slot(0, k)].as_ref());
+            worn.any(|s| self.item_tag(&s.id, "minecraft:map_invisibility_equipment"))
         };
         let me = InGame {
             uuid: self.uuid,

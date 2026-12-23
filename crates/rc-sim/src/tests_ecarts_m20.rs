@@ -1267,4 +1267,58 @@ fn an_item_hides_the_player_from_every_slot_it_goes_in() {
         assert_eq!(seen(if *name == "head" { "body" } else { "head" }), 1.0, "{name}: made for another slot");
         p.s.slots[worn] = None;
     }
+    // The armor share of an invisible player: its four pieces of armor, nothing else.
+    result(&mut p, "effect give @s minecraft:invisibility infinite");
+    for (k, name) in crate::mobs::mob::SLOT_NAMES.iter().enumerate() {
+        let worn = crate::player::equipment_slot(p.s.held, k);
+        p.s.slots[worn] = Some(stack("stick", 1));
+        let share = if (2..6).contains(&k) { 0.25f32 } else { 0.1 };
+        let seen = p.s.visibility(crate::mobs::mob::Ent::Player, &zombie);
+        assert_eq!(seen, 0.7 * f64::from(share), "{name}: invisible");
+        p.s.slots[worn] = None;
+    }
+}
+
+/// A map worn on the body or as a saddle is carried: its player stays on it and is sent it, and a
+/// carved pumpkin worn there hides a guest from the host's map. Before: the bearer of the map was
+/// dropped at every tick, nothing was sent, and the guest was shown.
+#[test]
+fn the_body_and_the_saddle_count_for_a_map() {
+    let (mut p, _dir) = new_world("m20-map-slots");
+    let _keep = crate::mobs::tests_spawn_paths::add_guest(&mut p.s, "Guest", [3.5, -60.0, 0.5]);
+    let overworld = p.s.dim.name.clone();
+    p.s.as_player(Some(0), |s| s.client_world = overworld);
+    let worn = [("body", crate::player::BODY_SLOT), ("saddle", crate::player::SADDLE_SLOT)];
+    let (host, host_name) = (p.s.uuid, p.s.name.clone());
+    let shown = |p: &Probe, id: i32, who: &str| p.s.maps.maps[&id].decorations.iter().any(|(k, _)| k == who);
+    let new_map = |p: &mut Probe| {
+        let id = p.s.map_create(0.0, 0.0, 0, true, false);
+        (id, with(stack("filled_map", 1), "map_id", Nbt::Int(id)))
+    };
+    for (name, slot) in worn {
+        let (id, map) = new_map(&mut p);
+        p.s.slots[slot] = Some(map);
+        let _ = p.take_events();
+        p.s.maps_tick();
+        assert!(p.s.maps.maps[&id].holding.iter().any(|(who, _)| *who == host), "{name}: no longer a bearer");
+        assert!(shown(&p, id, &host_name), "{name}: no marker");
+        let sent = p.take_events().iter().any(|e| matches!(e, Event::MapData(m) if m.id == id));
+        assert!(sent, "{name}: map not sent");
+        p.s.slots[slot] = None;
+    }
+    for (name, slot) in worn {
+        let (id, map) = new_map(&mut p);
+        p.s.slots[36] = Some(map.clone());
+        p.s.as_player(Some(0), |s| s.slots[36] = Some(map));
+        for (hides, item) in [(false, "stone"), (true, "carved_pumpkin")] {
+            p.s.as_player(Some(0), |s| {
+                s.slots[slot] = Some(stack(item, 1));
+                s.maps_tick();
+            });
+            p.s.maps_tick();
+            assert_eq!(shown(&p, id, "Guest"), !hides, "{name}: {item}");
+        }
+        p.s.as_player(Some(0), |s| s.slots[slot] = None);
+    }
+    p.s.lan_close();
 }
