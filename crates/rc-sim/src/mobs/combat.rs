@@ -78,6 +78,9 @@ pub(crate) fn same_identifier(full: &str, written: &str) -> bool {
     }
 }
 
+/// Entity id standing for a player who is not in the game: no entity carries it.
+const ABSENT_PLAYER: i32 = -1;
+
 impl Server {
     /// Damage type in a tag (`tags/damage_type`). The tag may be written short (`is_fire`, from
     /// a `damage_resistant` or `blocks_attacks` component): it is then in `minecraft`, like the game.
@@ -1315,7 +1318,11 @@ impl Server {
         if self.prog.dmg_src.pos.is_none() {
             self.prog.dmg_src = self.melee_src(&m, ty);
         }
-        let id = m.id;
+        // Recorded before the hurt, like a player's hit (`hurt_by_player`): a death inside it reads
+        // its killer there.
+        let before = (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died);
+        self.player_blames(&m, ty);
+        self.prog.hurt_parts = None;
         // Direct attacker, named in the death message ("killed by a husk").
         self.mobs.hit_by = Some(m.kind);
         self.prog.attacker = Some(m); // S9: damage source
@@ -1323,15 +1330,35 @@ impl Server {
         self.prog.attacker = None; // S9
         self.mobs.hit_by = None;
         if !ok {
+            // A hit parried whole is remembered all the same; a refused one is not.
+            if self.prog.hurt_parts.is_none() {
+                (self.mobs.player_hurt_by, self.mobs.player_hurt_by_player, self.mobs.player_attacker_died) = before;
+            }
             return false;
         }
-        self.mobs.player_hurt_by = Some((Ent::Mob(id), self.mobs.player_ticks));
         if full && !self.dmg_tag(ty, "minecraft:no_knockback") {
             // Without an origin, the game still pushes, in a randomly drawn direction.
             let (xd, zd) = kb.unwrap_or((0.0, 0.0));
             self.player_knockback(0.4, xd, zd);
         }
         true
+    }
+
+    /// Who is responsible for a hurt of the installed player by the mob `m`, by the rule of any
+    /// living entity ([`Self::mob_blames`]): its last attacker, unless the damage angers nobody;
+    /// then, for a tamed wolf, the owner its death is credited to for 100 ticks, in the game or not
+    /// (tamed without an owner: memory forgotten).
+    fn player_blames(&mut self, m: &Mob, ty: &str) {
+        let now = self.mobs.player_ticks;
+        if !self.dmg_tag(ty, "minecraft:no_anger") {
+            self.mobs.player_hurt_by = Some((Ent::Mob(m.id), now));
+        }
+        if m.kind == Kind::Wolf && m.tame {
+            let owner = m.owner.map(|u| self.player_with_uuid(u).map_or(ABSENT_PLAYER, |e| self.ent_id(e)));
+            self.mobs.player_hurt_by_player = owner.map(|id| (id, now));
+            // Credited, but the wolf is the last attacker.
+            self.mobs.player_attacker_died = true;
+        }
     }
 
     /// Damage without a responsible mob on the player, with the game's default knockback: direction
@@ -1726,7 +1753,7 @@ impl Server {
     }
 
     /// The player (entity id) credited with the installed player's death: the last one who hurt
-    /// it, at most 100 ticks ago (the game prefers it to any mob).
+    /// it, itself or through its tamed wolf, at most 100 ticks ago (the game prefers it to any mob).
     pub(crate) fn recent_player_attacker(&self) -> Option<i32> {
         let (id, ts) = self.mobs.player_hurt_by_player?;
         (self.mobs.player_ticks - ts <= 100).then_some(id)

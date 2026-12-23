@@ -535,3 +535,29 @@ fn the_players_own_velocity_follows_its_knockback_and_a_mannequin() {
     let pushed = p.s.mobs.player_vel;
     assert!(pushed[0] < 0.0 && pushed[2] == 0.0, "pushed by the mannequin: {pushed:?}");
 }
+
+/// A death nobody is credited with starts no advancement: neither a fall nor the ram of a goat, whose
+/// damage names no attacker; a zombie's hit does. Before: any death gave the first adventure
+/// advancement, and the goat was counted as the killer.
+#[test]
+fn a_death_without_a_killer_starts_no_advancement() {
+    for (tag, blow, credited) in [
+        ("m12-death-fall", None, false),
+        ("m12-death-goat", Some((Kind::Goat, "minecraft:mob_attack_no_aggro")), false),
+        ("m12-death-zombie", Some((Kind::Zombie, "minecraft:mob_attack")), true),
+    ] {
+        let mut p = world(tag);
+        p.s.life.vit.cooldown = 0;
+        if let Some((kind, ty)) = blow {
+            let m = p.s.new_mob(kind, [0.5, G, 2.0], 0.0);
+            p.s.player_hurt_by_mob(&m, ty, 1000.0, None);
+            let killed = p.s.stat_value("minecraft:killed_by", kind.info().name);
+            assert_eq!(killed, i32::from(credited), "{tag}: statistic");
+        } else {
+            p.s.hurt("minecraft:fall", 1000.0);
+        }
+        assert!(p.s.life.vit.dead, "{tag}: survived");
+        let root = p.s.prog.tree.get("minecraft:adventure/root").expect("advancement");
+        assert_eq!(p.s.prog.done(root), credited, "{tag}: advancement");
+    }
+}

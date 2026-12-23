@@ -1,7 +1,7 @@
 //! Combat between players: the thorns of a player's armor answer another player's hit, stab and
 //! arrow; its fire follows the enchantment's own effect; a mob hurt by a guest is the guest's; an
 //! interaction entity remembers which player touched it; the velocity a blow or a fishing rod gives
-//! another player.
+//! another player; what the wolf of a player does to another one.
 
 use rc_proto::nbt::Nbt;
 
@@ -336,4 +336,104 @@ fn a_death_is_credited_to_a_player_gone_to_another_world() {
     assert!(t.s.hurt("minecraft:magic", 1000.0) && t.s.life.vit.dead);
     let player_kills = t.s.as_guest(0, |s| s.stat_value("minecraft:custom", "minecraft:player_kills"));
     assert_eq!(player_kills, 1, "the host's death");
+}
+
+/// A wolf tamed by `owner` (`None`: tamed without an owner), next to both players.
+fn tamed_wolf(t: &mut T, owner: Option<u128>) -> crate::mobs::mob::Mob {
+    let mut wolf = t.s.new_mob(Kind::Wolf, [1.5, f64::from(FLOOR) + 1.0, 1.0], 0.0);
+    (wolf.tame, wolf.owner) = (true, owner);
+    wolf
+}
+
+/// The wolf, in its own tick (out of the list), bites the player of `seat`, left with `health`.
+fn bite(t: &mut T, wolf: &mut crate::mobs::mob::Mob, seat: Option<usize>, health: f32) -> bool {
+    t.s.as_player(seat, |s| {
+        (s.life.vit.health, s.life.vit.cooldown) = (health, 0);
+        s.mob_attack(wolf, Ent::Player)
+    })
+}
+
+/// How many times the player of `seat` was killed by `killer`.
+fn killed_by(t: &mut T, seat: Option<usize>, killer: &str) -> i32 {
+    t.s.as_player(seat, |s| s.stat_value("minecraft:killed_by", killer))
+}
+
+fn player_kills(t: &mut T, seat: Option<usize>) -> i32 {
+    t.s.as_player(seat, |s| s.stat_value("minecraft:custom", "minecraft:player_kills"))
+}
+
+/// A player's wolf kills the other player, its owner never having hit them: the owner gets the kill
+/// (statistic, scores, advancement), the victim was killed by a player, not by a wolf; the wolf stays
+/// the last attacker. Both ways between the host and the guest. Before: a kill of the wolf, nothing
+/// for the owner.
+#[test]
+fn a_wolfs_kill_of_a_player_is_its_owners() {
+    for (tag, owner, victim) in [("m12-wolf-host", None, Some(0)), ("m12-wolf-guest", Some(0), None)] {
+        let (mut t, _g, _) = host_and_guest(tag);
+        for (name, criterion) in [("all", "totalKillCount"), ("players", "playerKillCount")] {
+            let src = t.s.server_source();
+            assert!(t.s.perform(src, &format!("scoreboard objectives add {name} {criterion}")).0);
+        }
+        let (uuid, name) = t.s.as_player(owner, |s| (s.uuid, s.name.clone()));
+        let mut wolf = tamed_wolf(&mut t, Some(uuid));
+        assert!(bite(&mut t, &mut wolf, victim, 0.5), "{tag}: the bite missed");
+        assert!(t.s.as_player(victim, |s| s.life.vit.dead), "{tag}: the victim survived");
+        assert_eq!((player_kills(&mut t, owner), player_kills(&mut t, victim)), (1, 0), "{tag}: player_kills");
+        assert_eq!(killed_by(&mut t, victim, "minecraft:player"), 1, "{tag}: killed by a player");
+        assert_eq!(killed_by(&mut t, victim, "minecraft:wolf"), 0, "{tag}: killed by a wolf");
+        for objective in ["all", "players"] {
+            assert_eq!(t.s.cmd.scores.get(&name, objective), Some(1), "{tag}: score {objective}");
+        }
+        let root = t.s.prog.tree.get("minecraft:adventure/root").expect("advancement");
+        assert!(t.s.as_player(owner, |s| s.prog.done(root)), "{tag}: the owner killed something");
+        assert!(t.s.as_player(victim, |s| s.prog.done(root)), "{tag}: the victim was killed by something");
+        let last = t.s.as_player(victim, |s| s.mobs.player_hurt_by.map(|h| h.0));
+        assert_eq!(last, Some(Ent::Mob(wolf.id)), "{tag}: last attacker");
+    }
+}
+
+/// The host, bitten by the guest's wolf, dies right after of a fall: the message names the guest,
+/// who gets the kill. The owner out of the game: nobody is named nor credited, not even the wolf. A
+/// tamed wolf without an owner makes the victim forget the player who hurt it; a bite the
+/// invulnerability swallows changes nothing. Before: the wolf was named each time.
+#[test]
+fn a_wolfs_bite_is_remembered_as_its_owners() {
+    const STRANGER: u128 = 0x0dd;
+    for (tag, there) in [("m12-bite-there", true), ("m12-bite-gone", false)] {
+        let (mut t, _g, id) = host_and_guest(tag);
+        let owner = if there { guest(&mut t).uuid } else { STRANGER };
+        let mut wolf = tamed_wolf(&mut t, Some(owner));
+        assert!(bite(&mut t, &mut wolf, None, 20.0), "{tag}: the bite missed");
+        assert_eq!(t.s.relation_attacker(E::Player), Some(E::Mob(wolf.id)), "{tag}: last attacker");
+        t.s.life.vit.cooldown = 0;
+        while t.session.events.try_recv().is_ok() {}
+        // In the list again: the wolf could be named.
+        let wolf_id = wolf.id;
+        t.s.add_mob(wolf);
+        assert!(t.s.hurt("minecraft:fall", 1000.0) && t.s.life.vit.dead, "{tag}: survived");
+        let message = std::iter::from_fn(|| t.session.events.try_recv().ok()).find_map(|e| match e {
+            rc_client::Event::Died { message, .. } => message,
+            _ => None,
+        });
+        let message = format!("{:?}", message.expect("death message"));
+        assert_eq!(message.contains("Guest"), there, "{tag}: {message}");
+        assert!(!message.contains("wolf"), "{tag}: {message}");
+        assert!(t.s.mob_ref(wolf_id).is_some(), "setup: the wolf left");
+        let killers = ["minecraft:player", "minecraft:wolf"].map(|k| killed_by(&mut t, None, k));
+        assert_eq!(killers, [i32::from(there), 0], "{tag}: killers");
+        assert_eq!(player_kills(&mut t, Some(0)), i32::from(there), "{tag}: the guest's kills");
+        assert_eq!(t.s.recent_player_attacker() == Some(id), there, "{tag}: credit");
+    }
+
+    let (mut t, _g, id) = host_and_guest("m12-bite-ownerless");
+    let owner = t.s.uuid;
+    (t.s.life.vit.health, t.s.life.vit.cooldown) = (20.0, 0);
+    assert!(t.s.hurt_by_player("minecraft:player_attack", 10.0, id), "setup: not hurt");
+    let mut own = tamed_wolf(&mut t, Some(owner));
+    assert!(!t.s.mob_attack(&mut own, Ent::Player), "setup: the bite went through");
+    assert_eq!(t.s.recent_player_attacker(), Some(id), "a swallowed bite changed the credit");
+    assert_eq!(t.s.relation_attacker(E::Player), Some(E::OtherPlayer(id)), "a swallowed bite changed the attacker");
+    let mut wolf = tamed_wolf(&mut t, None);
+    assert!(bite(&mut t, &mut wolf, None, 20.0), "the bite missed");
+    assert_eq!(t.s.recent_player_attacker(), None, "an ownerless wolf left the credit");
 }

@@ -165,11 +165,11 @@ pub struct Mobs {
     pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
     pub player_hurt_by: Option<(Ent, i32)>,
-    /// Player: last player who hurt it (entity id, timestamp), credited with its death for 100
-    /// ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
+    /// Player: last player who hurt it, itself or through its tamed wolf (entity id, timestamp),
+    /// credited with its death for 100 ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
     pub player_hurt_by_player: Option<(i32, i32)>,
-    /// The player of `player_hurt_by_player` died since the hit, in whatever world: no longer
-    /// its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
+    /// The player of `player_hurt_by_player` died since the hit, in whatever world, or hit through
+    /// its wolf: not (or no longer) its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
     /// with its death.
     pub player_attacker_died: bool,
     pub player_hit: Option<(Ent, i32)>,
