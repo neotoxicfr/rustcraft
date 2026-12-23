@@ -10,7 +10,7 @@ use rc_proto::nbt::Nbt;
 use crate::decor::Ctx;
 use crate::decor_blocks::{Blocks, State};
 use crate::decor_data::DecorData;
-use crate::decor_pred::{IntP, Rule};
+use crate::decor_pred::{Blockset, IntP, Rule, chance, get_f32, opt_i32};
 use crate::decor_region::{BeData, Hm, Region};
 use crate::decor_rng::DecoRng;
 use crate::jigsaw::{Element, JigsawPiece, Projection};
@@ -60,11 +60,11 @@ impl PRule {
 pub enum Proc {
     Nop,
     Ignore(Vec<u16>),
-    Rot { integrity: f32, rottable: Option<u16> },
+    Rot { integrity: f32, rottable: Option<Blockset> },
     Rules(Vec<PRule>),
     Gravity { hm: Hm, offset: i32 },
     JigsawReplace,
-    Protected(Option<u16>),
+    Protected(Blockset),
     Capped { delegate: Box<Proc>, limit: IntP },
     Age { mossiness: f32 },
     Blackstone,
@@ -83,25 +83,27 @@ pub(crate) fn json_to_nbt(j: &Json) -> Nbt {
     }
 }
 
+/// `None`: a kind the game does not have, or one of its fields missing or wrong.
 fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
     let t = j.get("processor_type")?.as_str()?;
     Some(match t.strip_prefix("minecraft:").unwrap_or(t) {
         "nop" => Proc::Nop,
         "block_ignore" => Proc::Ignore(
-            j.get("blocks")?.as_array()?.iter().filter_map(|s| b.parse_state(s).ok().map(|st| b.block(st))).collect(),
+            j.get("blocks")?
+                .as_array()?
+                .iter()
+                .map(|s| b.parse_state(s).ok().map(|st| b.block(st)))
+                .collect::<Option<_>>()?,
         ),
         "block_rot" => Proc::Rot {
-            integrity: j.get("integrity").and_then(Json::as_f32).unwrap_or(1.0),
-            rottable: j
-                .get("rottable_blocks")
-                .and_then(Json::as_str)
-                .and_then(|t| b.tag(t.strip_prefix('#').unwrap_or(t))),
+            integrity: chance(j, "integrity").ok()?,
+            rottable: j.get("rottable_blocks").map(|set| Blockset::parse(set, b)).transpose().ok()?,
         },
         "rule" => Proc::Rules(
             j.get("rules")?
                 .as_array()?
                 .iter()
-                .filter_map(|r| {
+                .map(|r| {
                     let kind = r
                         .get("position_predicate")
                         .and_then(|p| p.get("predicate_type"))
@@ -147,21 +149,19 @@ fn parse_proc(j: &Json, b: &Blocks) -> Option<Proc> {
                         modifier,
                     })
                 })
-                .collect(),
+                .collect::<Option<_>>()?,
         ),
         "gravity" => Proc::Gravity {
-            hm: j.get("heightmap").and_then(Json::as_str).and_then(Hm::from_name).unwrap_or(Hm::WorldSurfaceWg),
-            offset: j.get("offset").and_then(Json::as_i32).unwrap_or(0),
+            hm: j.get("heightmap").map_or(Some(Hm::WorldSurfaceWg), |h| Hm::from_name(h.as_str()?))?,
+            offset: opt_i32(j, "offset", 0).ok()?,
         },
         "jigsaw_replacement" => Proc::JigsawReplace,
-        "protected_blocks" => {
-            Proc::Protected(j.get("value").and_then(Json::as_str).and_then(|t| b.tag(t.strip_prefix('#').unwrap_or(t))))
-        }
+        "protected_blocks" => Proc::Protected(Blockset::parse(j.get("value")?, b).ok()?),
         "capped" => Proc::Capped {
             delegate: Box::new(parse_proc(j.get("delegate")?, b)?),
-            limit: IntP::parse(j.get("limit")?).ok()?,
+            limit: IntP::field(j, "limit", 1, i32::MAX).ok()?,
         },
-        "block_age" => Proc::Age { mossiness: j.get("mossiness").and_then(Json::as_f32).unwrap_or(0.0) },
+        "block_age" => Proc::Age { mossiness: get_f32(j, "mossiness").ok()? },
         "blackstone_replace" => Proc::Blackstone,
         "lava_submerged_block" => Proc::LavaSubmerged,
         _ => return None,
@@ -321,7 +321,7 @@ fn process_one(
         Proc::Nop => Some(cur),
         Proc::Ignore(list) => (!list.contains(&b.block(cur.state))).then_some(cur),
         Proc::Rot { integrity, rottable } => {
-            let concerned = rottable.is_none_or(|t| b.in_tag(cur.state, t));
+            let concerned = rottable.as_ref().is_none_or(|set| set.contains(b.block(cur.state)));
             if concerned {
                 let mut local;
                 let rng: &mut DecoRng = match shared {
@@ -413,10 +413,7 @@ fn process_one(
             }
             Some(BInfo { pos: cur.pos, state: st, nbt: None })
         }
-        Proc::Protected(tag) => {
-            let w = r.get_p(cur.pos);
-            if tag.is_some_and(|t| b.in_tag(w, t)) { None } else { Some(cur) }
-        }
+        Proc::Protected(set) => (!set.contains(b.block(r.get_p(cur.pos)))).then_some(cur),
         Proc::Capped { .. } => Some(cur),
         Proc::Age { mossiness } => {
             let mut local;

@@ -380,6 +380,44 @@ fn incomplete_or_out_of_bounds_definitions_are_refused() {
     }
 }
 
+/// The processors of an inline template feature, each with what it needs, and every list of the
+/// game. Before: a rule or a processor that did not read was left out.
+#[test]
+fn processors_are_read_whole() {
+    let Some(w) = world_data() else { return };
+    let read = |processors: &str| {
+        let templates = r#"[{"data": {"id": "minecraft:fossil/skull_1"}, "weight": 1}]"#;
+        let json = format!(r#"{{"type": "minecraft:template", "templates": {templates}, "processors": {processors}}}"#);
+        crate::decor::check_feature(&w.decor, &w.blocks, &crate::json::parse(&json).expect("json"))
+    };
+    let rule = |output: &str| {
+        let always = r#"{"predicate_type": "minecraft:always_true"}"#;
+        format!(
+            r#"[{{"processor_type": "minecraft:rule", "rules": [{{"input_predicate": {always},
+                "location_predicate": {always}{output}}}]}}]"#
+        )
+    };
+    let cases = [
+        ("[]".to_owned(), true),
+        (rule(r#", "output_state": {"id": "minecraft:stone"}"#), true),
+        (rule(""), false),
+        (r#"[{"processor_type": "minecraft:block_rot", "integrity": 0.5}]"#.to_owned(), true),
+        (r#"[{"processor_type": "minecraft:block_rot"}]"#.to_owned(), false),
+        (r#"[{"processor_type": "minecraft:protected_blocks", "value": "minecraft:stone"}]"#.to_owned(), true),
+        (r#"[{"processor_type": "minecraft:protected_blocks"}]"#.to_owned(), false),
+        (r#"[{"processor_type": "minecraft:nope"}]"#.to_owned(), false),
+        (r#""minecraft:nope""#.to_owned(), false),
+    ];
+    for (processors, accepted) in cases {
+        let read = read(&processors);
+        assert_eq!(read.is_ok(), accepted, "{processors}: {read:?}");
+    }
+    for id in w.decor.ids("processor_list") {
+        let list = String::from_utf8_lossy(w.decor.raw("processor_list", &id).expect("list"));
+        read(&list).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+}
+
 /// Every feature of the game reads, and none is of a type left out.
 #[test]
 fn every_feature_of_the_game_is_known() {
