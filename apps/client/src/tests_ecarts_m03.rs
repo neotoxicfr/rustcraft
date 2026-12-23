@@ -70,6 +70,16 @@ fn the_hand_dips_when_the_stack_was_used() {
     assert!(!hand_dips(None, None, true), "bare hand in creative");
 }
 
+/// A right click on an entity needs it within the interaction range, measured to its box, the
+/// range itself excluded: a spear aims further, and its click then readies it.
+#[test]
+fn an_entity_is_clicked_within_the_interaction_range() {
+    let at = |x: f64| ([x, -1.0, -0.5], [x + 1.0, 1.0, 0.5]);
+    let near = |x: f64| crate::pick::box_within([0.0; 3], at(x), 3.0);
+    assert_eq!([near(2.99), near(3.0), near(3.5)], [true, false, false]);
+    assert!(crate::pick::box_within([0.5, 0.0, 0.0], at(0.0), 3.0), "eyes in the box");
+}
+
 /// An item received goes on the stacks of the same item (hand, off hand, hot bar, then the rest),
 /// and only then in an empty slot; the hot bar pops.
 #[test]

@@ -728,6 +728,15 @@ impl crate::App {
         }
     }
 
+    /// The box of the aimed entity (or dragon part) `id` is within the entity interaction range of
+    /// the player's eyes, as the last tick left them.
+    fn within_entity_reach(&self, id: i32) -> bool {
+        let range = self.player.attribute("minecraft:entity_interaction_range").unwrap_or(3.0);
+        let part = self.entities.aimed_part_box(id);
+        let aimed = part.or_else(|| self.entities.map.get(&id).map(|e| self.entity_box(e)));
+        aimed.is_some_and(|b| crate::pick::box_within(self.player_eyes(), (b.min, b.max), range))
+    }
+
     /// Local swing of a hand (kind, duration) if no swing is in its first half.
     fn act_swing(&mut self, hand: usize, anim: [u8; 2]) {
         let duration = self.own_swing_ticks(i32::from(anim[1]));
@@ -1748,8 +1757,11 @@ impl crate::App {
             if aimed.feet.is_some_and(|feet| !self.weather.border.block_within(feet.map(|v| v.floor() as i32))) {
                 return;
             }
+            // Aimed at beyond the interaction range (a spear reaches further): the click goes to the
+            // item in hand.
             if let Hit::Entity { id, .. } = hit
                 && let Some(rel) = aimed.offset()
+                && self.within_entity_reach(id)
                 && let UseRes::Success { swing } = self.interact_entity(hand, id, rel)
             {
                 if swing {
