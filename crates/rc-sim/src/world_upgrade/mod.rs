@@ -564,6 +564,8 @@ fn step() {
 mod tests_ecarts_am4;
 #[cfg(test)]
 mod tests_ecarts_am5;
+#[cfg(test)]
+mod tests_ecarts_am7;
 
 #[cfg(test)]
 mod tests {
