@@ -18,6 +18,7 @@ use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{END, EntPortal, NETHER, OVERWORLD, PortalKind, Proc, TicketSpot, Transition, rel};
 use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::{Ent, Mob, Passenger};
+use crate::mobs::recent::happy_ghast;
 use crate::portal_shape::{self as ps, Axis, Cell, Rect, Shape};
 use crate::portal_site::{SitePaths, dist_sqr};
 use crate::server::Server;
@@ -50,6 +51,8 @@ struct Aboard {
     /// Its riders and theirs, each after those it carries, out of the world they leave.
     mobs: Vec<Box<Mob>>,
     players: Vec<PlayerAboard>,
+    /// Happy ghasts that carry someone to another world.
+    ghasts: Vec<i32>,
 }
 
 struct PlayerAboard {
@@ -769,7 +772,9 @@ impl Server {
     }
 
     /// Destination through a Nether portal for an
-    /// entity of size `w`×`h` at `pos`, entered at `entry`.
+    /// entity of size `w`×`h` at `pos`, entered at `entry`. `centered` (player, mob, minecart,
+    /// boat): it arrives in the middle of the portal's thickness; anything else keeps its distance
+    /// to the portal's plane.
     pub(crate) fn nether_destination(
         &mut self,
         entry: P,
@@ -777,6 +782,7 @@ impl Server {
         w: f64,
         h: f64,
         spectator: bool,
+        centered: bool,
     ) -> Option<Transition> {
         let from = self.dim.name.clone();
         let to = if from == NETHER { OVERWORLD } else { NETHER };
@@ -790,7 +796,8 @@ impl Server {
         let (entry_axis, offset) = match self.view().get(entry_state, PropKey::Axis).and_then(Axis::parse) {
             Some(axis) => {
                 let (rect, _) = self.portal_rect(entry);
-                (axis, ps::relative_position(rect, axis, pos, w, h))
+                let [right, up, forward] = ps::relative_position(rect, axis, pos, w, h);
+                (axis, [right, up, if centered { 0.0 } else { forward }])
             }
             None => (Axis::X, [0.5, 0.0, 0.0]),
         };
@@ -1000,7 +1007,7 @@ impl Server {
         let Some(pr) = go else { return };
         let (w, h, _) = self.player_dims();
         let t = match pr.kind {
-            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, w, h, self.game_mode == 3),
+            PortalKind::Nether => self.nether_destination(pr.entry, self.pos, w, h, self.game_mode == 3, true),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(pr.entry, false),
         };
@@ -1033,7 +1040,7 @@ impl Server {
         };
         let (w, h, _) = self.player_dims();
         let t = match kind {
-            PortalKind::Nether => self.nether_destination(p, self.pos, w, h, true),
+            PortalKind::Nether => self.nether_destination(p, self.pos, w, h, true, true),
             PortalKind::End => self.end_destination(true),
             PortalKind::Gateway => self.gateway_destination(p, false),
         };
@@ -1570,7 +1577,7 @@ impl Server {
                 continue;
             }
             let Some(process) = self.entity_portal_step(id, &touched, ENTITY_COOLDOWN) else { continue };
-            let Some(t) = self.entity_destination(process, pos, w, h, false) else { continue };
+            let Some(t) = self.entity_destination(process, pos, w, h, false, false) else { continue };
             i -= 1;
             let mut c = self.mobs.end.crystals.remove(i);
             if std::mem::take(&mut c.seen) {
@@ -1618,7 +1625,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, at.pos, width, height, false) else {
+            let Some(t) = self.entity_destination(pr, at.pos, width, height, false, true) else {
                 i += 1;
                 continue;
             };
@@ -1647,7 +1654,7 @@ impl Server {
             }
             if leaves {
                 self.carts.list.remove(i);
-                let Aboard { mobs, players } = aboard;
+                let Aboard { mobs, players, ghasts } = aboard;
                 if !mobs.is_empty() {
                     self.mobs.drop_empty_slots();
                 }
@@ -1656,7 +1663,9 @@ impl Server {
                     s.cart_push(c);
                 });
                 self.place_transition_ticket(&t);
-                if self.players_pass(players) {
+                let followed = self.players_pass(players);
+                self.ghasts_boarded_again(&t.dim, ghasts);
+                if followed {
                     return;
                 }
                 continue;
@@ -1695,7 +1704,7 @@ impl Server {
     /// The riders of vehicle `vehicle`, which stands at `at` and passes by `t`, pass before it, their
     /// own riders with them: each keeps its offset to it. To another world (`leaves`) they get off it
     /// first, the last one first, telling the world they leave; the mobs are then taken out of that
-    /// world (their slots stay empty) into `aboard`, and nothing is told when they are seated again.
+    /// world (their slots stay empty) into `aboard`, and no event tells that they are seated again.
     /// In the same world they stay seated and the mobs are moved in place. The players only are
     /// listed in `aboard`: they follow once the vehicle has arrived.
     fn riders_pass(
@@ -1746,6 +1755,13 @@ impl Server {
     /// Mob `m`, out of its slot, passes by `t` after its riders; it forgets the world it leaves.
     fn mob_passes(&mut self, mut m: Box<Mob>, t: &Transition, leaves: bool, aboard: &mut Aboard) -> Box<Mob> {
         let riders = m.mount.passengers.clone();
+        if leaves && m.kind == crate::mobs::species::Kind::HappyGhast && !riders.is_empty() {
+            // It feels its riders get off here, all of them, and get on again where it arrives.
+            m.mount.passengers.clear();
+            happy_ghast::on_passenger_removed(self, &mut m);
+            m.mount.passengers.clone_from(&riders);
+            aboard.ghasts.push(m.id);
+        }
         self.riders_pass(m.id, &riders, Stance::of(&m), t, leaves, aboard);
         if leaves {
             self.unpair(&mut m);
@@ -1767,6 +1783,19 @@ impl Server {
             }
         }
         m
+    }
+
+    /// The happy ghasts `ids`, arrived in world `dim` with their riders, feel them get on: heard by
+    /// those riders too, who are there by now.
+    fn ghasts_boarded_again(&mut self, dim: &str, ids: Vec<i32>) {
+        for id in ids {
+            self.in_world(dim, |s| {
+                let Some(slot) = s.mob_index(id) else { return };
+                let Some(mut m) = s.mobs.list.take(slot) else { return };
+                happy_ghast::on_passenger_added(s, &mut m, true);
+                s.mobs.list.put(slot, m);
+            });
+        }
     }
 
     /// The players aboard a vehicle that has passed follow it, each in its own state, the installed
@@ -1845,7 +1874,8 @@ impl Server {
         self.dims.ents.get(&id).is_some_and(|e| e.cooldown > 0)
     }
 
-    /// Destination of an entity; `pearl`: Ender pearl (gateway without velocity kept).
+    /// Destination of an entity; `pearl`: Ender pearl (gateway without velocity kept); `centered`:
+    /// see `nether_destination`.
     pub(crate) fn entity_destination(
         &mut self,
         pr: Proc,
@@ -1853,9 +1883,10 @@ impl Server {
         w: f64,
         h: f64,
         pearl: bool,
+        centered: bool,
     ) -> Option<Transition> {
         let t = match pr.kind {
-            PortalKind::Nether => self.nether_destination(pr.entry, pos, w, h, false),
+            PortalKind::Nether => self.nether_destination(pr.entry, pos, w, h, false, centered),
             PortalKind::End => self.end_destination(false),
             PortalKind::Gateway => self.gateway_destination(pr.entry, pearl),
         }?;
@@ -1888,7 +1919,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, pos, 0.25, 0.25, false) else {
+            let Some(t) = self.entity_destination(pr, pos, 0.25, 0.25, false, false) else {
                 i += 1;
                 continue;
             };
@@ -1948,7 +1979,7 @@ impl Server {
                 i += 1;
                 continue;
             };
-            let Some(t) = self.entity_destination(pr, pos, w, h, false) else {
+            let Some(t) = self.entity_destination(pr, pos, w, h, false, true) else {
                 i += 1;
                 continue;
             };
@@ -1964,10 +1995,12 @@ impl Server {
                 // Its slot and those of its riders go; the walk goes on after them.
                 i -= self.mobs.list.slots()[..i].iter().filter(|s| s.is_none()).count();
                 self.mobs.drop_empty_slots();
-                let Aboard { mobs, players } = aboard;
+                let Aboard { mobs, players, ghasts } = aboard;
                 self.in_world(&t.dim, move |s| mobs.into_iter().chain([m]).for_each(|m| s.mobs.push(m)));
                 self.place_transition_ticket(&t);
-                if self.players_pass(players) {
+                let followed = self.players_pass(players);
+                self.ghasts_boarded_again(&t.dim, ghasts);
+                if followed {
                     return;
                 }
                 continue;
@@ -2023,7 +2056,7 @@ impl Server {
     /// from the End for the falling block. The passed TNT does not blow up the Nether portal.
     fn sim_entity_portal_go(&mut self, e: &mut crate::blocks::entities::SimEntity, pr: Proc) -> Option<bool> {
         use crate::blocks::entities::EntKind;
-        let t = self.entity_destination(pr, e.pos, 0.98, 0.98, false)?;
+        let t = self.entity_destination(pr, e.pos, 0.98, 0.98, false, false)?;
         let from = self.dim.name.clone();
         let tnt = matches!(e.kind, EntKind::Tnt(_));
         // Falling block and TNT: zero yaw.

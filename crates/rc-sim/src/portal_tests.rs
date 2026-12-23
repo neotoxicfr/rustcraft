@@ -211,10 +211,10 @@ fn portal_parity_with_official_server() {
     let mut after = open_world(&refdir.join("ref-after"), data);
     s.enter_world("minecraft:overworld");
     s.load_now(&[(12, 12)]);
-    let a = s.nether_destination([201, 101, 200], [201.5, 101.2, 200.5], 0.25, 0.25, false).expect("to the Nether");
+    let a = s.nether_destination([201, 101, 200], [201.5, 101.2, 200.5], 0.25, 0.25, false, false).expect("to the Nether");
     s.enter_world("minecraft:the_nether");
     s.load_now(&[(-4, 2)]);
-    let b = s.nether_destination([-60, 71, 41], [-59.5, 71.2, 41.5], 0.25, 0.25, false).expect("to the surface");
+    let b = s.nether_destination([-60, 71, 41], [-59.5, 71.2, 41.5], 0.25, 0.25, false, false).expect("to the surface");
     eprintln!("rc-sim: Nether {:?}; surface {:?}", a.pos, b.pos);
     let mine_n = portal_blocks(&mut s, "minecraft:the_nether", -1..=3, -1..=3);
     let theirs_n = portal_blocks(&mut after, "minecraft:the_nether", -1..=3, -1..=3);
