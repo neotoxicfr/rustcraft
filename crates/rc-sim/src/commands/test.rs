@@ -147,6 +147,7 @@ impl Server {
 
     /// Test instance blocks (their points of interest) within `r` of `at`, in the game's order.
     fn test_blocks_around(&mut self, at: P, r: i32) -> Vec<P> {
+        self.poi_read_unloaded(at, r);
         self.poi_in_range(|t| t == PoiType::TestInstance, at, r, Occupancy::Any).into_iter().map(|rec| rec.pos).collect()
     }
 

@@ -130,7 +130,10 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// was never angry is 0 but for the wolf and the bee: the value below; with those two alone taken
 /// out 107d8a97…ef88, 708 comes back (measured). The other fixes of the same work (goals, camel,
 /// careful steps, day cycle) leave this world's files unchanged.
-const EXPECTED_NEW: (&str, usize) = ("ec04ebcb6f5658cd8a89245ff40fe3be5e4f0e3815b13ad67ea6af6aacd8f8b7", 708);
+/// Then a save surveys the loaded chunks whose points of interest nothing had asked for, so that
+/// `poi/` covers the whole world like the game's: one file more, the value below; without that
+/// survey ec04ebcb…f8b7, 708 comes back (measured).
+const EXPECTED_NEW: (&str, usize) = ("e308262f4d63a57a3d62259e925a5d1ee33fd7383a76543ca262e6ed7319a5e4", 709);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -533,7 +536,10 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// Then the anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`): the
 /// value below, the same under the six variants; with those two alone taken out 20bc1c48…8e51, 1237
 /// comes back (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("030c72a3c9f72f5251eeb01b88de64ae1e8ab7e113686a33f882c69f83bd45d4", 1237);
+/// Then the survey of the points of interest at each save (see `EXPECTED_NEW`): 6 chunks of the
+/// Overworld's `poi/`, none before, and the same number everywhere else; without it 030c72a3…45d4,
+/// 1237 comes back under every variant (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("5e514a59505d1e74255b5ae411bb3b1593a52542ecf5d971a161fc562f0a41dd", 1243);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
