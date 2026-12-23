@@ -293,7 +293,8 @@ impl Server {
         if crate::decoration::kind_of(&self.entities[&c][k].1) != Some(DKind::Mannequin) {
             return 0.0;
         }
-        crate::mobs::mounts::riding::vehicle_attach(None, 0.0) * self.deco_attribute(id, "minecraft:scale").unwrap_or(1.0)
+        let scale = self.deco_attribute(id, "minecraft:scale").unwrap_or(1.0);
+        crate::mobs::mounts::riding::vehicle_attach(None, 0.0) * scale
     }
 
     /// Tracking range (chunks) of `id`, neither a mob nor a player, on its own, and its riders.
@@ -410,7 +411,9 @@ impl Server {
         }
         let p = self.other_pos(id)?;
         let [w, h, _] = self.type_dims(&self.other_type(id)?)?.map(f64::from);
-        Some(rc_physics::Aabb { min: [p[0] - w / 2.0, p[1], p[2] - w / 2.0], max: [p[0] + w / 2.0, p[1] + h, p[2] + w / 2.0] })
+        let half = w / 2.0;
+        let (min, max) = ([p[0] - half, p[1], p[2] - half], [p[0] + half, p[1] + h, p[2] + half]);
+        Some(rc_physics::Aabb { min, max })
     }
 
     /// The riders of `vid` follow it at once (it was teleported).
@@ -856,7 +859,8 @@ impl Server {
                     self.tick_mob_rider(vid, id);
                 }
                 Passenger::Other(id) => {
-                    all_still &= matches!(self.place_of(id), Some(Place::Still(..))) && self.rides.riders(id).is_empty();
+                    let still = matches!(self.place_of(id), Some(Place::Still(..)));
+                    all_still &= still && self.rides.riders(id).is_empty();
                     self.tick_other_rider(vid, id);
                 }
             }

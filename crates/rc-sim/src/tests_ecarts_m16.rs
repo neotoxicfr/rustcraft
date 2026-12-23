@@ -483,8 +483,9 @@ fn swap_world(p: &mut Probe, name: &str) {
 fn riders_of_every_kind_go_through_a_portal_with_their_vehicle() {
     let (mut p, dir) = open("m16-portal");
     let chicken = "{id:\"minecraft:chicken\",NoAI:1b}";
+    let display = format!("{{id:\"minecraft:text_display\",text:\"a\",Passengers:[{chicken}]}}");
     let summons = [
-        format!("pig {{}} {{NoGravity:1b,NoAI:1b,Passengers:[{{id:\"minecraft:text_display\",text:\"a\",Passengers:[{chicken}]}}]}}"),
+        format!("pig {{}} {{NoGravity:1b,NoAI:1b,Passengers:[{display}]}}"),
         "item {} {NoGravity:1b,Item:{id:\"minecraft:stone\"},Passengers:[{id:\"minecraft:item_display\"}]}".to_owned(),
         format!("tnt {{}} {{NoGravity:1b,fuse:200,Passengers:[{chicken}]}}"),
     ];
@@ -612,7 +613,9 @@ fn the_animals_of_a_new_chunk_face_their_yaw() {
     p.s.generator.as_mut().expect("the flat world's generator").mob_gen = true;
     cmd(&mut p, "gamerule spawn_mobs true");
     let mut chunks = (-2..=9).flat_map(|x| (-2..=2).map(move |z| (x, z)));
-    let born = |p: &Probe| p.s.mobs.list.iter().filter(|m| !m.removed).map(|m| [m.yaw, m.head_yaw, m.body_yaw]).collect::<Vec<_>>();
+    let born = |p: &Probe| -> Vec<[f32; 3]> {
+        p.s.mobs.list.iter().filter(|m| !m.removed).map(|m| [m.yaw, m.head_yaw, m.body_yaw]).collect()
+    };
     p.s.mobs.list.iter_mut().for_each(|m| m.removed = true);
     while born(&p).len() < 3 {
         p.s.spawn_original_mobs(chunks.next().expect("animals in sixty chunks"));
