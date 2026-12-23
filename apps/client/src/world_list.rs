@@ -1786,9 +1786,7 @@ impl SelectWorld {
         let x0 = (w - 308) / 2;
         let (y1, y2) = (h - 52, h - 28);
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "gui.selectWorld.search"))));
-        field.text = self.filter.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.filter.chars().collect(), usize::MAX);
         let search = Widget::new(SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, 21, 200, 20, Vec::new());
         let focus = self.panel.focus.and_then(|i| self.panel.widgets.get(i)).map(|wd| wd.id);
         let keyboard = self.panel.keyboard;

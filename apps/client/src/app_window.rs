@@ -45,17 +45,20 @@ impl ApplicationHandler for App {
         {
             return;
         }
-        if self.links_window_event(&event)
-            || self.pack_prompt_window_event(&event)
-            || self.pack_screen_window_event(&event)
-        {
+        if self.links_window_event(&event) || self.pack_prompt_window_event(&event) {
+            return;
+        }
+        // A server dialog takes the place of the packs, advancements, statistics and F3 options screens
+        // and of the loading screen: not drawn (`app_frame.rs`), they get no input either.
+        let dialog = self.exact.dialog.is_some();
+        if !dialog && self.pack_screen_window_event(&event) {
             return;
         }
         if !self.menus.is_open() && self.dialog_window_event(&event) {
             return;
         }
         // Debug options screen (F3+F6): in place of any other, the title screen included.
-        if self.debug_options_window_event(&event) {
+        if !dialog && self.debug_options_window_event(&event) {
             return;
         }
         if self.front_window_event(&event) {
@@ -167,6 +170,7 @@ impl ApplicationHandler for App {
                     self.menu_actions(actions);
                 }
                 if self.screens.open
+                    && !self.book_motion()
                     && let (Some(r), Some(m)) = (&self.renderer, self.gui_mouse())
                 {
                     let rules = screens::ItemRules {

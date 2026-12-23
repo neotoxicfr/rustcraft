@@ -852,6 +852,10 @@ pub struct RecipeBook {
     page: usize,
     pub search: TextField,
     pub focused: bool,
+    /// The press comes less than 250 ms after another one of the same button (set by the caller).
+    pub quick: bool,
+    /// Left button held: the search field with the focus follows the mouse, wherever the press was.
+    held: bool,
     pub ghost: Option<Ghost>,
     last_placed: Option<i32>,
     /// Last recipe placed by a click since the screen opened (Enter / Space).
@@ -1329,6 +1333,7 @@ impl RecipeBook {
         self.overlay = None;
         self.focused = false;
         self.button_focused = false;
+        self.held = false;
         self.skip_release = false;
         self.forget_craftable();
     }
@@ -1337,11 +1342,15 @@ impl RecipeBook {
         (gui.width as i32) < 379
     }
 
+    /// Corner of the book.
+    fn corner(gui: &Gui) -> (i32, i32) {
+        let d = if Self::narrow(gui) { 0 } else { 86 };
+        ((gui.width as i32 - 147) / 2 - d, (gui.height as i32 - 166) / 2)
+    }
+
     /// Geometry of the book on this frame for the page view `view`.
     fn layout(&self, gui: &Gui, view: &PageView) -> Layout {
-        let d = if Self::narrow(gui) { 0 } else { 86 };
-        let bx = (gui.width as i32 - 147) / 2 - d;
-        let by = (gui.height as i32 - 166) / 2;
+        let (bx, by) = Self::corner(gui);
         let listed = view.listed.len();
         let pages = listed.div_ceil(20).max(1);
         let first = self.page_of(pages) * 20;
@@ -1495,6 +1504,7 @@ impl RecipeBook {
         let (kind, slots, window, _) = crate::screens::current(inv);
         let narrow = Self::narrow(gui);
         let at = MouseAt::of(Some(m));
+        self.held = button == 0;
         if self.visible {
             if !spectator {
                 let view = self.page_view(kind, ctx, &gui.lang, it, ench);
@@ -1542,7 +1552,22 @@ impl RecipeBook {
 
     /// A mouse button, any of them, comes up: true if the slots must not see it.
     pub fn release(&mut self) -> bool {
+        self.held = false;
         std::mem::take(&mut self.skip_release)
+    }
+
+    /// Mouse moved: true if the search field took it (focus on it, left button held), which leaves
+    /// nothing to the slots.
+    pub fn motion(&mut self, gui: &Gui, m: (f32, f32)) -> bool {
+        self.motion_from(Self::corner(gui).0, MouseAt::of(Some(m)))
+    }
+
+    fn motion_from(&mut self, bx: i32, at: MouseAt) -> bool {
+        let taken = self.visible && self.focused && self.held;
+        if taken {
+            self.search.drag(at.x - (bx + 25), 81);
+        }
+        taken
     }
 
     /// Press in the visible book: variants menu, page arrows, recipe buttons, search field, filter,
@@ -1600,10 +1625,15 @@ impl RecipeBook {
             }
             return true;
         }
-        // The magnifier takes any button, the field only the left one.
-        let field = button == 0 && at.over(layout.bx + 25, layout.by + 13, 81, 14);
-        self.focused = field || at.over(layout.bx + 8, layout.by + 13, 17, 14);
+        // The magnifier takes any button and gives the focus without moving the cursor, over the first
+        // 8 pixels of the field too; the field itself only takes the left one.
+        if at.over(layout.bx + 8, layout.by + 13, 25, 14) {
+            self.focused = true;
+            return true;
+        }
+        self.focused = button == 0 && at.over(layout.bx + 25, layout.by + 13, 81, 14);
         if self.focused {
+            self.search.click(at.x - (layout.bx + 25), 81, shift, self.quick);
             return true;
         }
         if button != 0 {

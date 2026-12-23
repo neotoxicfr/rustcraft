@@ -272,9 +272,7 @@ impl crate::App {
     /// Options screen closed: back to the game, or to the title screen without a world.
     fn debug_options_close(&mut self) {
         self.debug.options_screen = None;
-        if self.front.in_world {
-            self.grab(true);
-        }
+        self.mouse_to_game();
     }
 
     /// Closes the current screen for the options screen; false if it does not give way.

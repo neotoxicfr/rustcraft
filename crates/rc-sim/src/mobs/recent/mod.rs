@@ -959,13 +959,20 @@ impl Server {
 
     /// Main supporting block of the player on the ground (the closest among those that support them).
     pub(crate) fn player_support(&self) -> Option<[i32; 3]> {
-        if !self.on_ground {
+        // The player's real box (scale attribute and pose), like the game's supporting block.
+        self.support_under(self.on_ground, &self.player_aabb(), self.pos)
+    }
+
+    /// The same for another player, from its kept state.
+    pub(crate) fn guest_support(&self, c: &crate::lan::ctx::PlayerCtx) -> Option<[i32; 3]> {
+        self.support_under(c.on_ground, &crate::mobs::guest_box(c), c.pos)
+    }
+
+    fn support_under(&self, on_ground: bool, b: &rc_physics::Aabb, pos: [f64; 3]) -> Option<[i32; 3]> {
+        if !on_ground {
             return None;
         }
-        // The player's real box (scale attribute and pose), like the game's supporting block.
-        let b = self.player_aabb();
-        let w = self.world();
-        rc_physics::support_of(&w, &b, self.pos)
+        rc_physics::support_of(&self.world(), b, pos)
     }
 
     /// Block under the feet and effect block at 0.2: the supporting

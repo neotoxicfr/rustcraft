@@ -757,9 +757,7 @@ impl CreateWorld {
                 let (x0, y0) = ((w - 210) / 2, TAB_H + (area - 117).max(0) / 6);
                 self.origin = (x0, y0);
                 let mut f = TextField::new(Vec::new());
-                f.text = self.name.chars().collect();
-                f.cursor = f.text.len();
-                f.anchor = f.cursor;
+                f.replace(self.name.chars().collect(), usize::MAX);
                 let mut name = Widget::new(NAME, Kind::Field(Box::new(f)), x0 + 1, y0 + 13, 208, 20, Vec::new());
                 self.name_tooltip(gui, &mut name);
                 v.push(name);
@@ -825,9 +823,7 @@ impl CreateWorld {
                 cu.active = self.customizable();
                 v.push(cu);
                 let mut f = TextField::new(chars(&t(gui, "selectWorld.seedInfo")));
-                f.text = self.seed.chars().collect();
-                f.cursor = f.text.len();
-                f.anchor = f.cursor;
+                f.replace(self.seed.chars().collect(), usize::MAX);
                 v.push(Widget::new(SEED, Kind::Field(Box::new(f)), x0, y0 + 41, 308, 20, Vec::new()));
                 let mut st = Widget::new(
                     STRUCTURES,
@@ -2213,6 +2209,9 @@ const PR_EXPORT: u32 = 1;
 const PR_SELECT: u32 = 2;
 const PR_CANCEL: u32 = 3;
 
+/// `FlatPresets::size` once a preset of the list is picked, until the next layout.
+const PRESET_PICKED: (i32, i32) = (-2, -2);
+
 struct FlatPresets {
     panel: Panel,
     size: (i32, i32),
@@ -2227,17 +2226,26 @@ impl FlatPresets {
         FlatPresets { panel: Panel::default(), size: (-1, -1), base: current.clone(), text, icons: None }
     }
 
+    /// Sharing field: shows the end of the text, or its start for a preset picked in the list.
+    fn export_field(&self, picked: bool) -> TextField {
+        let mut f = TextField::new(Vec::new());
+        f.max_len = 1230;
+        f.set_value(&self.text);
+        if picked {
+            f.move_to(0, false);
+        }
+        f
+    }
+
     fn layout(&mut self, gui: &Gui, n: usize) {
         let size = (gui.width as i32, gui.height as i32);
         if self.size == size && self.panel.list.as_ref().is_some_and(|l| l.entries.len() == n) {
             return;
         }
+        let picked = self.size == PRESET_PICKED;
         self.size = size;
         let (w, h) = size;
-        let mut f = TextField::new(Vec::new());
-        f.text = self.text.chars().collect();
-        f.max_len = 1230;
-        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(f)), 50, 40, w - 100, 20, Vec::new());
+        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(self.export_field(picked))), 50, 40, w - 100, 20, Vec::new());
         let mut sel =
             Widget::button(PR_SELECT, w / 2 - 155, h - 28, 150, &t(gui, "createWorld.customize.presets.select"));
         let old = self.panel.list.take();
@@ -2268,7 +2276,7 @@ impl FlatPresets {
         }
         for e in ev {
             let out = self.on_event(e, biomes, presets);
-            if self.size == (-2, -2) {
+            if self.size == PRESET_PICKED {
                 self.layout(gui, presets.len());
             }
             if !matches!(out, SubOut::None) {
@@ -2287,7 +2295,7 @@ impl FlatPresets {
                 if let Some(p) = presets.get(k) {
                     self.base = p.settings.clone();
                     self.text = flat_text(&p.settings);
-                    self.size = (-2, -2);
+                    self.size = PRESET_PICKED;
                 }
             }
             Event::Edit(PR_EXPORT) => {
@@ -2452,9 +2460,7 @@ impl Buffet {
         self.refill(gui, biomes);
         let (w, h) = size;
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "createWorld.customize.buffet.search"))));
-        field.text = self.filter.chars().collect();
-        field.cursor = field.text.len();
-        field.anchor = field.cursor;
+        field.replace(self.filter.chars().collect(), usize::MAX);
         // Header of 40: title (9) + 3 + search (15) centred, rounded to nearest (y 7, 19).
         let search =
             Widget::new(B_SEARCH, Kind::Field(Box::new(field)), w / 2 - 100, BUFFET_TITLE_Y + 12, 200, 15, Vec::new());
@@ -2969,6 +2975,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The sharing field shows the end of a long preset, the cursor there; picked in the list, its start.
+    /// Before, the cursor stayed at the start and the typed text went in front.
+    #[test]
+    fn flat_sharing_field_has_its_cursor_at_the_end() {
+        let mut p = FlatPresets::new(&default_flat());
+        p.text = "minecraft:bedrock,".repeat(80);
+        let f = p.export_field(false);
+        assert_eq!((f.text.len(), f.cursor, f.anchor), (1230, 1230, 1230));
+        assert_eq!(f.first_shown(100), 1230 - 100 / 6);
+        let f = p.export_field(true);
+        assert_eq!((f.cursor, f.anchor, f.first_shown(100)), (0, 0, 0));
     }
 
     #[test]

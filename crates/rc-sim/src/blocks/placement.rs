@@ -45,13 +45,10 @@ pub(crate) struct PlaceCtx {
 /// Why a block item finds no cell to go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoCell {
-    /// Nothing to say to the player.
+    /// Nothing to say about it (the click itself tells the player about the build limit).
     Refused,
-    /// Above the build height: the server says "too high" this many times (the game tests the
-    /// height twice for a click at the ceiling).
-    TooHigh(u8),
-    /// Below the build height: "too low", once.
-    TooLow,
+    /// The scaffolding clicked would grow above the build height: the server says so.
+    ScaffoldTooHigh,
 }
 
 /// Second block a placement adds right after the first (door's upper half, bed's head, tall
@@ -175,7 +172,9 @@ impl Server {
     /// Right click on a block with hand `hand` (0 main, 1 off hand, § 6.2): the block reacts to
     /// the hand's item (cake, pot, composter, cauldrons, TNT, anchor, pumpkin…), then, for the
     /// main hand only, to the empty hand (levers, doors, berries…), then the item is used on it.
-    /// True if one of them took the action (`interaction_swing` then says who swings the arm).
+    /// True if one of them took the action (`interaction_swing` then says who swings the arm); the
+    /// advancements then hear of it, once: an item used on this block (the stack as it was before
+    /// the use, the block as it is after), or the block used by an empty hand.
     pub(crate) fn use_hand_on_block(&mut self, hand: i32, clicked: P, face: Dir, at: [f32; 3]) -> bool {
         let slot = self.hand_slot(hand);
         let held = self.slots.get(slot).cloned().flatten();
@@ -186,18 +185,55 @@ impl Server {
             || held.as_ref().is_some_and(|h| self.hanging_sign_chains(clicked, face, &h.id));
         if !suppress && self.game_mode != 3 {
             match self.block_use_item_on(slot, clicked, state, face, at) {
-                ItemOn::Done => return true,
-                ItemOn::TryEmptyHand if hand == 0 && self.empty_hand_use(clicked, state, face, at) => return true,
+                ItemOn::Done => {
+                    self.trig_location("minecraft:item_used_on_block", clicked, held.as_ref());
+                    return true;
+                }
+                ItemOn::TryEmptyHand if hand == 0 && self.empty_hand_use(clicked, state, face, at) => {
+                    self.trig_default_block_use(clicked);
+                    return true;
+                }
                 ItemOn::TryEmptyHand | ItemOn::Pass => {}
             }
         }
         let Some(stack) = held else { return false };
-        // A use that worked leaves the stack's remainder and cooldown, read before the use.
-        let used = self.use_stack_on_block(hand, &stack, clicked, face, at);
-        if used {
+        // An item cooling down does nothing on a block either. Adventure: any item use on a block
+        // requires `can_place_on` to accept the clicked block.
+        if self.on_cooldown(&stack) || !self.may_use_at(&stack, clicked) {
+            return false;
+        }
+        let used = if self.proj_use_on(hand, clicked, face as usize, at) {
+            true // rocket set off, map marked: remainder and cooldown included
+        } else if self.use_stack_on_block(slot, &stack, clicked, face, at) {
+            // A use that worked leaves the stack's remainder and cooldown, read before the use.
             self.apply_after_use_effects(slot, &stack);
+            true
+        } else {
+            self.eat_instead_of_placing(hand, &stack)
+        };
+        if used {
+            self.trig_location("minecraft:item_used_on_block", clicked, Some(&stack));
         }
         used
+    }
+
+    /// Failed placement of a consumable block item (carrot, berries…): it gets eaten as in the air;
+    /// true if it can be. Quirk of the game: this click already counts as a use and starts the
+    /// item's cooldown, and the end of the meal does both again. No arm swings.
+    fn eat_instead_of_placing(&mut self, hand: i32, stack: &crate::player::Stack) -> bool {
+        if self.bs.t.block_id(item_block(&stack.id)) == u16::MAX
+            || self.comp_json(stack, "minecraft:consumable").is_none()
+            || !self.on_use_item(hand)
+        {
+            return false;
+        }
+        self.mobs.interaction_swing = InteractSwing::None;
+        self.award_stat("minecraft:used", &stack.id, 1);
+        // Eaten at once (a patched duration of 0), it has left its remainder and cooldown already.
+        if self.life.vit.using.is_some() {
+            self.apply_use_cooldown(stack);
+        }
+        true
     }
 
     /// The main hand's use of the block without an item (berry picking included); true if the
@@ -206,17 +242,10 @@ impl Server {
         self.harvest_use(clicked, state) || self.use_without_item(clicked, state) || self.block_use_without_item(clicked, state, face, at)
     }
 
-    /// The stack of hand `hand` used on the clicked block, once the block itself did not take
-    /// the action: transformers, igniters, Eye of Ender, lead, decorations, then the placement
-    /// of a block item (a consumable one that cannot be placed is eaten). True when the item's
-    /// own use on the block worked (the eaten one finishes as a consumption, later).
-    fn use_stack_on_block(&mut self, hand: i32, stack: &crate::player::Stack, clicked: P, face: Dir, at: [f32; 3]) -> bool {
-        let slot = self.hand_slot(hand);
-        // Adventure: any item use on a block requires `can_place_on` to accept the clicked
-        // block.
-        if self.game_mode == 2 && !self.adventure_can_place_on(Some(stack), clicked) {
-            return false;
-        }
+    /// The stack of slot `slot` used on the clicked block, once the block itself did not take
+    /// the action: transformers, igniters, Eye of Ender, End crystal, spawn egg, lead, decorations,
+    /// then the placement of a block item. True when the item's own use on the block worked.
+    fn use_stack_on_block(&mut self, slot: usize, stack: &crate::player::Stack, clicked: P, face: Dir, at: [f32; 3]) -> bool {
         // Bone meal, axe/hoe/shovel (transformers), wax.
         if self.item_use_on(slot, clicked, face) {
             return true;
@@ -228,6 +257,12 @@ impl Server {
         if stack.id == "minecraft:ender_eye" && self.use_ender_eye(slot, clicked) {
             self.award_stat("minecraft:used", &stack.id, 1);
             return true;
+        }
+        if stack.id == "minecraft:end_crystal" {
+            return self.crystal_use_on(slot, clicked);
+        }
+        if stack.id.ends_with("_spawn_egg") {
+            return self.egg_use_on(slot, stack, clicked, face);
         }
         // Lily pad, frogspawn: nothing on a block, placement goes through their ray
         // (`use_item`, `fluid_use.rs`).
@@ -251,20 +286,12 @@ impl Server {
         if self.deco_use_on(slot, stack, clicked, face, at) {
             return true;
         }
-        if self.place_item_from(slot, &stack.id, clicked, face, at, false) {
-            return true;
-        }
-        // Failed placement of a consumable block item (carrot, berries…): it gets eaten as in the air.
-        if self.bs.t.block_id(item_block(&stack.id)) != u16::MAX && self.comp_json(stack, "minecraft:consumable").is_some()
-        {
-            self.on_use_item(hand);
-        }
-        false
+        self.place_item_from(slot, &stack.id, clicked, face, at, false)
     }
 
     /// Interactions without an item; true if the action is consumed.
     fn use_without_item(&mut self, p: P, s: u32) -> bool {
-        // W8a: signs (applicator held, then editor or refusal of the waxed sign).
+        // W8a: signs (editor or refusal of the waxed sign).
         if self.sign_use(p) {
             return true;
         }
@@ -317,8 +344,7 @@ impl Server {
     }
 
     /// Placement of a block item held in slot `slot` (main or off hand); `by_use`:
-    /// placement called by the use of the item (lily pad) — neither "used" statistic nor
-    /// "item used on block" trigger, only "block placed".
+    /// placement called by the use of the item (lily pad): no "used" statistic.
     pub(crate) fn place_item_from(
         &mut self,
         slot: usize,
@@ -335,13 +361,27 @@ impl Server {
         let ctx = match self.placement_target(block, item, clicked, face, at, &self.placer()) {
             Ok(ctx) => ctx,
             Err(no_cell) => {
-                self.say_build_limit(no_cell);
+                if no_cell == NoCell::ScaffoldTooHigh {
+                    self.build_limit_message(true);
+                }
                 return false;
             }
         };
         let pos = ctx.pos;
         let Some(state) = self.placement_state(block, &ctx) else { return false };
-        let state = self.placement_random(state, pos);
+        // A path that turns to dirt as it is placed lifts what stands in its last sixteenth, before
+        // the room for the block is looked at; farmland does not.
+        if item == "minecraft:dirt_path" && self.view().block(state) != block {
+            self.push_entities_up(pos, 15.0 / 16.0, 1.0);
+        }
+        let mut state = self.placement_random(state, pos);
+        // Lectern an operator in creative places with a book in its data: the book lies on it.
+        if self.view().kind(state) == Kind::Lectern
+            && self.can_use_game_master_blocks()
+            && self.slots[slot].as_ref().is_some_and(|st| be_data_has(st, "Book"))
+        {
+            state = self.view().set_bool(state, PropKey::HasBook, true);
+        }
         if !self.placement_holds(block, state, pos) || self.placement_obstructed(state, pos) {
             return false;
         }
@@ -358,13 +398,7 @@ impl Server {
                 self.placed_components(pos, st);
             }
             self.set_placed_by(pos, placed, stack.as_ref());
-            if let Some(st) = &stack {
-                if by_use {
-                    self.trig_location("minecraft:placed_block", pos, Some(st));
-                } else {
-                    self.s9_block_placed(clicked, pos, st); // S9
-                }
-            }
+            self.trig_location("minecraft:placed_block", pos, stack.as_ref()); // S9
         }
         // Successful placement: sound, then `block_place` event (player, placed state re-read).
         let placed = self.get(pos);
@@ -419,15 +453,6 @@ impl Server {
         s
     }
 
-    /// Messages of a block item that found no cell (build height).
-    fn say_build_limit(&self, no_cell: NoCell) {
-        match no_cell {
-            NoCell::Refused => {}
-            NoCell::TooHigh(times) => (0..times).for_each(|_| self.build_limit_message(true)),
-            NoCell::TooLow => self.build_limit_message(false),
-        }
-    }
-
     /// Second halves, repeaters and pistons.
     fn set_placed_by(&mut self, p: P, s: u32, stack: Option<&crate::player::Stack>) {
         self.wither_check_spawn(p); // F16: wither skeleton skull that completes a wither
@@ -446,6 +471,11 @@ impl Server {
             Kind::Crafter if self.view().get_bool(s, PropKey::Triggered) => {
                 let crafter = self.view().block(s);
                 self.schedule_tick(p, crafter, 4);
+            }
+            // Jukebox placed with a disc in its data: the state says so (the disc does not play).
+            Kind::Jukebox if stack.is_some_and(|st| be_data_has(st, "RecordItem")) => {
+                let s = v.set_bool(s, PropKey::HasRecord, true);
+                self.set_block(p, s, flag::CLIENTS);
             }
             // S5: command blocks (a stack carrying block entity data keeps its own settings).
             _ => self.cmdblock_placed(p, s, stack.is_some_and(has_be_data)),
@@ -583,6 +613,11 @@ fn has_be_data(st: &crate::player::Stack) -> bool {
     st.components.as_ref().is_some_and(|c| c.get("minecraft:block_entity_data").is_some())
 }
 
+/// The block entity data of the stack holds `key`.
+fn be_data_has(st: &crate::player::Stack, key: &str) -> bool {
+    crate::items::component(st, "minecraft:block_entity_data").is_some_and(|data| data.get(key).is_some())
+}
+
 /// Placement rules of block items (cell, placement state, survival, second block), shared by
 /// the server and the client's placement prediction (one source, read through [`BlockReader`]).
 pub(crate) trait PlacementRules: BlockReader {
@@ -642,9 +677,7 @@ pub(crate) trait PlacementRules: BlockReader {
         let replace_clicked = self.replaceable_by(self.get(clicked), item, true, face, upper, placer.sneaking);
         let pos = if replace_clicked { clicked } else { rel(clicked, face) };
         if !self.in_build_height(pos[1]) {
-            // Click on the top face at the ceiling, or on the bottom face at the floor: the game
-            // tests the height twice above, once below.
-            return Err(if pos[1] < self.min_y() { NoCell::TooLow } else { NoCell::TooHigh(2) });
+            return Err(NoCell::Refused);
         }
         if !replace_clicked && !self.replaceable_by(self.get(pos), item, false, face, upper, placer.sneaking) {
             return Err(NoCell::Refused);
@@ -694,7 +727,7 @@ pub(crate) trait PlacementRules: BlockReader {
         let mut q = rel(pos, dir);
         while horizontal < 7 {
             if !self.in_build_height(q[1]) {
-                return Err(if q[1] >= self.top_y() { NoCell::TooHigh(1) } else { NoCell::Refused });
+                return Err(if q[1] >= self.top_y() { NoCell::ScaffoldTooHigh } else { NoCell::Refused });
             }
             let s = self.get(q);
             if v.block(s) != block {
@@ -935,6 +968,10 @@ pub(crate) trait PlacementRules: BlockReader {
                     }
                 }
                 return None;
+            }
+            // Farmland or a path with a solid block above would not stay: dirt straight away.
+            _ if matches!(name, "minecraft:farmland" | "minecraft:dirt_path") && !self.can_survive(def, p) => {
+                v.default_state(self.table().block_id("minecraft:dirt"))
             }
             Kind::Wire => self.wire_placement(p),
             Kind::Repeater => {

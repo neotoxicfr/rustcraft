@@ -164,21 +164,30 @@ impl App {
                     self.fx.music.draw_toast(&mut r.gui, &q);
                 }
             }
-            // Dialog received during configuration (`dialog.rs`): objects of the built-in registry.
-            if let Some(d) = &mut self.exact.dialog {
-                let backdrop =
-                    crate::widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: false };
-                d.draw(&mut r.gui, &q, mouse, Some(&items), &self.screens.hasher.enchantments, backdrop);
+            // Dialog received during configuration (`dialog.rs`), or the confirmation of its link.
+            let backdrop =
+                crate::widgets::MenuBackdrop { blur: self.options.i("menuBackgroundBlurriness"), in_world: false };
+            if let Some(c) = &mut self.chat.confirm {
+                c.draw(&mut r.gui, &q, mouse, backdrop);
+            } else if let Some(d) = &mut self.exact.dialog {
+                let tips = crate::links::ItemTips {
+                    items: &items,
+                    enchantments: &self.screens.hasher.enchantments,
+                    received: &self.creative_rec,
+                };
+                d.draw(&mut r.gui, &q, mouse, tips, backdrop);
             }
         }
         // Server packs prompt and resource loading screen (`reload.rs`).
-        self.packs.draw(&mut r.gui, &q, &self.options, mouse);
+        self.packs.draw(&mut r.gui, &q, &self.options, mouse, dialog_open);
         let scale = self.options.i("debugGuiScale");
         if debug_text {
             self.debug.draw(&mut r.gui, &q, (ww, wh), scale, self.options.i("maxFps"));
         }
         self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
-        self.debug.draw_options(&mut r.gui, &q, mouse, scale, time, false);
+        if !dialog_open {
+            self.debug.draw_options(&mut r.gui, &q, mouse, scale, time, false);
+        }
         r.show_panorama = true;
         // Partly released (24 MB of VRAM): reloaded from the resource cache on return.
         if r.panorama.is_none()
@@ -244,7 +253,7 @@ impl App {
 
     /// Input meant for the screens outside a world (menus closed); true if the event is consumed.
     pub(crate) fn front_window_event(&mut self, event: &WindowEvent) -> bool {
-        if !self.front.is_open() || self.menus.is_open() {
+        if !self.front.is_open() || self.menus.is_open() || self.exact.dialog.is_some() {
             return false;
         }
         let actions = match event {
@@ -919,8 +928,8 @@ impl App {
         self.debug.left_world();
         self.chat.disconnected();
         self.hud.leave_world();
+        self.leave_under_dialog();
         self.inventory = Default::default();
-        self.screens.hide();
         self.death = None;
         self.dimension.clear();
         self.spawn = None;
@@ -956,7 +965,8 @@ impl App {
     }
 
     /// World of the player loaded (for `player_loaded`): end of the loading screen (§ 4.3),
-    /// mouse captured when it closes (outside test scripts).
+    /// mouse captured when it closes (outside test scripts), unless a screen is shown (a dialog the
+    /// server sent on arrival, the chat).
     pub(crate) fn world_loaded(&mut self) -> bool {
         // Eye block of the player (the camera at loading); its column meshed and appeared enough
         // (fade ≥ 0.3). Without a renderer (no window yet), the received column is enough.
@@ -971,8 +981,8 @@ impl App {
         let ready = level_ready(cam[1], height, self.env.game_mode == 3, self.hud.dead(), shown);
         let was_open = self.front.is_open();
         let done = self.front.loading_done(ready);
-        if done && was_open && !self.front.is_open() && !self.front.direct {
-            self.grab(true);
+        if done && was_open && !self.front.direct {
+            self.mouse_to_game();
         }
         done
     }

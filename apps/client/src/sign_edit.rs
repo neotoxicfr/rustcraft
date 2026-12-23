@@ -422,8 +422,19 @@ impl crate::App {
         self.open_overlay(crate::special::Overlay::Sign(Box::new(s)));
     }
 
-    /// Closing (Esc, Done, forced): `sign_update`.
-    pub(crate) fn sign_close(&mut self, s: SignEdit) {
+    /// The editor gives way to another screen: its text goes at once, and again at its closing if
+    /// it comes back.
+    pub(crate) fn sign_covered(&mut self) {
+        if let Some(crate::special::Overlay::Sign(s)) = &self.special.overlay {
+            self.sign_close(s);
+        }
+    }
+
+    /// Closing (Esc, Done, forced): `sign_update`, while the connection is in the world.
+    pub(crate) fn sign_close(&self, s: &SignEdit) {
+        if self.session.link.names.phase() != rc_data::Phase::Play {
+            return;
+        }
         let lines = s.lines();
         let pos = rc_proto::BlockPos::new(s.pos[0], s.pos[1], s.pos[2]);
         let link = &self.session.link;

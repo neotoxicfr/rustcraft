@@ -145,7 +145,7 @@ impl Server {
                 let tag_fn = |tag: &str, name: &str| self.block_name_tagged(tag, name);
                 let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &tag_fn };
                 // Chest context: the opening player is `this`, origin at the centre of the block.
-                let view = self.loot_world(crate::progress::pred::Ctx {
+                let view = self.loot_world_with_entities(crate::progress::pred::Ctx {
                     this: by_player.then_some(crate::progress::pred::Who::E(crate::commands::ents::E::Player)),
                     origin: Some(p.map(|c| f64::from(c) + 0.5)),
                     ..Default::default()

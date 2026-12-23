@@ -104,6 +104,7 @@ mod respawn;
 // Effects, potions, enchanting, stations, loot chests (S7).
 pub mod brewing;
 pub mod effects;
+mod env_attr;
 pub mod enchanting;
 pub mod lootchest;
 mod lootfn;
@@ -130,6 +131,8 @@ mod tests_g5f02c; // G5-F02c: fall (wind charge, per-block rules, multiplier, so
 mod tests_g5f02e; // G5-F02e: contacts with crossed blocks, enchanted boots
 #[cfg(test)]
 mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a mount, blocks the box touches
+#[cfg(test)]
+mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
 #[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
 mod thorns; // G5-F02d: player thorns
@@ -166,6 +169,8 @@ pub(crate) mod brush;
 pub mod minecart;
 pub mod boat; // boats and rafts, a kind of the minecarts' vehicle structure
 
+pub use blocks::adventure::value_rank;
+pub use blocks::entities::block_entity_id;
 pub use blocks::fluid::shape_face_full;
 pub use blocks::piston_plan::{MovingBlock, PistonReplay, PistonWorld, ReplayOp, ReplayWorld};
 pub use blocks::redstone::{button_sound, openable_sound_name};
@@ -361,6 +366,8 @@ mod tests_g3f08; // G3-F08: compute, posteffect, fetchprofile, attribute reset, 
 #[cfg(test)]
 mod tests_ecarts_m18; // shulker box lids, End crystals and armor stands pushed
 #[cfg(test)]
+mod tests_ecarts_m22; // loot of blocks nobody breaks, looting, names, what predicates read, attributes
+#[cfg(test)]
 mod tests_l10ent; // L10-ENT: pistons and shulkers on stands, mannequins, minecarts; item fields; raids per dimension
 #[cfg(test)]
 mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, stand attributes, summon, profile cache
@@ -368,6 +375,8 @@ mod tests_combat_and_entity_commands; // smash and wind reach, hurt trigger, sta
 mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of the swap key, player boxes
 #[cfg(test)]
 mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
+#[cfg(test)]
+mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]

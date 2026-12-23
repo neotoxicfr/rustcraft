@@ -166,10 +166,20 @@ impl Packs {
     }
 
     /// Drawing over everything else: packs screen, server packs prompt (both hidden under an
-    /// opaque loading screen, like any screen in the game), loading screen.
-    pub fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &crate::options::Options, mouse: Option<(f32, f32)>) {
+    /// opaque loading screen, like any screen in the game), loading screen. `dialog`: a server dialog
+    /// is shown, in place of the packs screen.
+    pub fn draw(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        o: &crate::options::Options,
+        mouse: Option<(f32, f32)>,
+        dialog: bool,
+    ) {
         if !self.screens_hidden() {
-            if let Some(s) = &mut self.screen {
+            if let Some(s) = &mut self.screen
+                && !dialog
+            {
                 crate::pack_screen::draw(s, gui, q, o, mouse);
             }
             self.server.draw(gui, q, o, mouse);

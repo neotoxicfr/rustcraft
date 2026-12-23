@@ -730,13 +730,16 @@ fn open_chat_shapes_the_mouse() {
     assert_eq!(at(&mut cmd, &mut chat, (10.0, 226.0)), Cursor::Arrow);
 
     chat.confirm = Some(crate::links::tests::link_confirmation("https://example.com"));
-    let data = rc_data::VersionData::default();
+    let _one_at_a_time = world_inputs_lock();
+    let world = TooltipWorld::new();
+    let (items, received) = (world.items(), crate::creative::Received::default());
+    let tips = crate::links::ItemTips { items: &items, enchantments: &world.enchantments, received: &received };
     let mut over = |chat: &mut Chat, point: (f32, f32)| {
         gui.begin(960, 720);
         shape_at(point, |mouse| {
             crate::widgets::request_cursor(Cursor::IBeam);
             let backdrop = crate::widgets::MenuBackdrop::default();
-            crate::links::draw_overlay(&mut gui, &e.queue, chat, None, None, mouse, &data, false, backdrop);
+            crate::links::draw_overlay(&mut gui, &e.queue, chat, None, None, mouse, tips, backdrop);
         })
     };
     assert_eq!(over(&mut chat, (1.0, 1.0)), Cursor::Arrow, "nothing there");

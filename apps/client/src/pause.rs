@@ -100,7 +100,9 @@ pub(crate) struct Shown {
     pub(crate) reload: bool,
     /// Confirmation of a link or a command (`links.rs`), drawn above everything.
     pub(crate) confirm: bool,
-    /// F3 options, advancements, statistics, resource packs.
+    /// The server asks whether its resource packs may be used, over any other screen.
+    pub(crate) prompt: bool,
+    /// F3 options, advancements, statistics, resource packs; hidden under a server dialog.
     pub(crate) full: bool,
     /// In-game menu open: social interactions?
     pub(crate) menu: Option<bool>,
@@ -117,14 +119,16 @@ pub(crate) struct Shown {
 
 /// Top screen, from the highest to the lowest in draw order.
 pub(crate) fn top_of(s: &Shown) -> Top {
-    if s.reload || s.confirm || s.full {
+    if s.reload || s.confirm || s.prompt {
+        Top::Full
+    } else if let Some(pauses) = s.dialog {
+        Top::Dialog { pauses }
+    } else if s.full {
         Top::Full
     } else if let Some(social) = s.menu {
         Top::Menu { social }
     } else if let Some(poem) = s.win {
         Top::Win { poem }
-    } else if let Some(pauses) = s.dialog {
-        Top::Dialog { pauses }
     } else if s.death {
         Top::Death
     } else if let Some(t) = s.overlay {
@@ -138,7 +142,27 @@ pub(crate) fn top_of(s: &Shown) -> Top {
     }
 }
 
+/// Nothing is shown over the world: only then does the game take the mouse back, or open the pause menu
+/// by itself. `in_world`: in a world, without its loading screen. The loading of resources covers the
+/// screens without being one.
+fn only_the_world(in_world: bool, s: Shown) -> bool {
+    in_world && top_of(&Shown { reload: false, ..s }) == Top::None
+}
+
 impl App {
+    /// No screen is shown over the world.
+    pub(crate) fn no_screen(&self) -> bool {
+        let in_world = self.front.in_world && !self.front.is_open() && self.debug.switcher.is_none();
+        only_the_world(in_world, self.shown())
+    }
+
+    /// A screen closed: the mouse goes back to the game, unless another screen is shown.
+    pub(crate) fn mouse_to_game(&mut self) {
+        if self.no_screen() {
+            self.grab(true);
+        }
+    }
+
     /// Top screen (draw order, from the highest to the lowest).
     pub(crate) fn pause_top(&self) -> Top {
         top_of(&self.shown())
@@ -148,15 +172,26 @@ impl App {
     pub(crate) fn f3_drawn(&self) -> bool {
         let other = self.front.is_open()
             || self.menus.is_open()
-            || self.debug.switcher.is_some()
-            || self.packs.server.prompt_open();
+            || self.debug.switcher.is_some();
         f3_drawn(self.hud.hidden, self.shown(), other)
+    }
+
+    /// Screen shown, the reloading of the packs over it left out: it is not one.
+    pub(crate) fn screen_shown(&self) -> Top {
+        top_of(&Shown { reload: false, ..self.shown() })
+    }
+
+    /// Screen that comes back when the server dialog closes.
+    pub(crate) fn screen_under_dialog(&self) -> Top {
+        let menu = self.menus.is_aside().then_some(false);
+        top_of(&Shown { confirm: false, menu, dialog: None, ..self.shown() })
     }
 
     fn shown(&self) -> Shown {
         Shown {
             reload: self.packs.reload.is_some(),
             confirm: self.chat.confirm.is_some(),
+            prompt: self.packs.server.prompting(),
             full: self.debug.options_open() || self.progress.screen.is_some() || self.packs.screen.is_some(),
             menu: (self.menus.is_open() && !self.menus.outside)
                 .then(|| self.menus.top() == Some(crate::menus::Id::Social)),
@@ -228,6 +263,10 @@ impl App {
         self.solo_pause();
     }
 }
+
+#[cfg(test)]
+#[path = "tests_ecarts_m30/pause.rs"]
+mod tests_ecarts_m30;
 
 #[cfg(test)]
 mod tests {

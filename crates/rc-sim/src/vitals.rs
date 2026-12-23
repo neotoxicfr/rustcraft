@@ -2060,29 +2060,30 @@ impl Server {
         }
     }
 
-    /// `use_item`: start eating or drinking.
-    pub(crate) fn on_use_item(&mut self, hand: i32) {
+    /// `use_item`: start eating or drinking; true if the player did.
+    pub(crate) fn on_use_item(&mut self, hand: i32) -> bool {
         if self.game_mode == 3 || self.life.vit.dead {
-            return;
+            return false;
         }
         // F12: warped fungus on a stick (strider) or carrot on a stick (pig): boost.
         if self.stick_boost_use(hand) {
-            return;
+            return false;
         }
         let slot = if hand == 0 { 36 + self.held as usize } else { 45 };
-        let Some(s) = self.slots[slot].as_ref() else { return };
+        let Some(s) = self.slots[slot].as_ref() else { return false };
         // The stack's own consumable and food: a patch can make any item edible, or change its duration.
-        let Some(seconds) = self.stack_consumable(s).map(|c| c.seconds) else { return };
+        let Some(seconds) = self.stack_consumable(s).map(|c| c.seconds) else { return false };
         if let Some((_, _, always)) = self.life.items.food(s)
             && !(always || self.life.vit.food < 20 || self.abilities().invulnerable)
         {
-            return;
+            return false;
         }
         let ticks = (seconds * 20.0) as i32;
         self.start_using(hand, ticks.max(0));
         if ticks <= 0 {
             self.finish_using();
         }
+        true
     }
 
     fn use_item_tick(&mut self) {

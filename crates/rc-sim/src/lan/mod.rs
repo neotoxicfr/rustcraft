@@ -1930,6 +1930,7 @@ impl Server {
         if loads {
             self.ensure_loaded(&q[..n.min(q.len())]);
         }
+        self.wake_chunks();
         let mut chunks = Vec::new();
         let mut shown = Vec::new();
         for p in q {

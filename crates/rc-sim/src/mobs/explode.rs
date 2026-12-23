@@ -10,6 +10,7 @@ use super::blast_rays::{self, BlastPaths, CellEffect, ExplosionRules};
 use super::env::Fluid;
 use super::mob::{Ent, Mob};
 use super::mth::dist2;
+use crate::block_loot::{BlockRemoval, Breaker};
 use crate::player::Stack;
 use crate::server::Server;
 use crate::tag_bits::TagId;
@@ -52,11 +53,13 @@ struct DestroyLookups {
 
 /// Who stands behind the blocks an explosion destroys.
 #[derive(Clone, Copy)]
-struct BlastAuthors {
+struct BlastAuthors<'a> {
     /// The author of the damage (a creaking heart hit, the kill credit).
     damage: Option<Ent>,
     /// The owner a TNT blown up by this explosion is primed for.
     chained_tnt: Option<Ent>,
+    /// The exploding entity itself, the `this` entity of the blocks' loot.
+    source: Breaker<'a>,
 }
 
 /// Size of the stacks an explosion groups its loot in.
@@ -331,7 +334,16 @@ impl Server {
             // when the direct source is a creature, a primed TNT or a projectile; nobody behind a
             // crystal, a TNT minecart or a respawn point, which name no author themselves.
             let tnt_owner = if matches!(blast, Blast::Mob | Blast::Tnt(_)) { by } else { None };
-            let authors = BlastAuthors { damage: by, chained_tnt: tnt_owner };
+            // A creature is held; of the others only the type is known here. Nothing explodes for a
+            // respawn point nor for the dragon's pillars.
+            let source = match (source, blast) {
+                (Some(m), _) => Breaker::Entity(m.into()),
+                (None, Blast::Tnt(_)) => Breaker::Typed("minecraft:tnt"),
+                (None, Blast::TntCart { .. }) => Breaker::Typed("minecraft:tnt_minecart"),
+                (None, Blast::Respawn(_)) => Breaker::Nobody,
+                (None, _) => self.prog.expl_cause_next.map_or(Breaker::Nobody, Breaker::Typed),
+            };
+            let authors = BlastAuthors { damage: by, chained_tnt: tnt_owner, source };
             self.destroy_blown_blocks(&blast_cells, ty, authors, hive_release, decay_radius, paths);
         }
         // F12: fire: one cell in three, empty, above a full block.
@@ -482,7 +494,7 @@ impl Server {
         &mut self,
         cells: &[[i32; 3]],
         ty: &str,
-        authors: BlastAuthors,
+        authors: BlastAuthors<'_>,
         hive_release: bool,
         decay_radius: Option<f32>,
         paths: BlastPaths,
@@ -520,8 +532,11 @@ impl Server {
             let block_drops = lookups.as_ref().map_or_else(|| self.rule("minecraft:block_drops", true), |l| l.block_drops);
             // The after-break effects come before the loot, like the game (same random sequence).
             self.blown_block_after_break(&data, p, s, authors.damage == Some(Ent::Player));
-            for d in self.explosion_drops(p, s, decay_radius, block_drops) {
-                loot.add(p, d);
+            if block_drops {
+                let how = BlockRemoval::Blown { radius: decay_radius, source: authors.source };
+                for d in self.draw_block_loot(p, s, how) {
+                    loot.add(p, d);
+                }
             }
             // Contents thrown by the removal itself (`container_broken` in `set_block`).
             self.set_block(p, air, crate::blocks::flag::ALL);
@@ -724,16 +739,6 @@ impl Server {
         }
     }
 
-    /// Loot of a blown-up block (block table, explosion context); `block_drops`: the rule.
-    fn explosion_drops(&mut self, p: [i32; 3], state: u32, radius: Option<f32>, block_drops: bool) -> Vec<Stack> {
-        if !block_drops {
-            return Vec::new();
-        }
-        if !crate::loot::loot_context_borrowed() {
-            return self.explosion_drops_with_owned_context(p, state, radius);
-        }
-        self.draw_block_loot(p, state, crate::block_loot::BlockRemoval::Blown { radius })
-    }
 
     /// Default state of block `name` (0, air, when unknown), through the block name index
     /// (`RUSTCRAFT_OPT_NAMEINDEX=0`: a walk over the block list).

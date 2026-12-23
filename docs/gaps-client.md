@@ -53,7 +53,7 @@ function additions at the end of the file: several missions can write there, eas
 | Server code of conduct | DONE (M3) | `notices.rs`: screen, refusal (disconnection), `acceptedCodeOfConduct` memory in `servers.dat` | — |
 | Multiplayer warning (1st time) | DONE (M3) | `notices.rs` `Notice::Multiplayer` | — |
 | Accessibility onboarding (1st launch) | DONE (M3) | `notices.rs` `Onboarding` (narrator inactive) | — |
-| Pause menu | DONE (M3) | world options, server button (tag `pause_screen_additions` / links), social interactions; the open dialog returns to the game, not to the pause menu; external icons *out of scope* | — |
+| Pause menu | DONE (M3) | world options, server button (tag `pause_screen_additions` / links), social interactions; external icons *out of scope* | — |
 | World options (difficulty, lock, personal mode, in-game rules, LAN) | DONE (M3) | `world_options.rs`; singleplayer: difficulty, lock and game rules (read, write, bounds) applied by the integrated server (W8a, `rc-sim/solo_packets.rs`), personal mode sent, local network active (S9: port, guest commands, imposed mode); default mode / commands shown with no effect | — |
 | Options: main screen | DONE (M3) | telemetry inactive with `options.telemetry.disabled` (no telemetry) | — |
 | Graphics, Sound, Chat, Accessibility, Controls, Mouse, Skin, Language | DONE (screens) | `menus.rs` `rows`; effects of the settings: see "Options" | — |
@@ -64,7 +64,7 @@ function additions at the end of the file: several missions can write there, eas
 | Credits and attributions | DONE (M3, W6b) | `credits_roll.rs`: Space speed-up (×5) / Ctrl (+15 each), Up arrow rewind, credits vignette (W6b, 18/10); code still separate from `win_screen.rs` | — |
 | Resource packs (+ drag and drop) | DONE (differences G1-F06) | `pack_screen.rs`, `reload.rs`; load failure (default font): player packs then server packs removed, `resourcePack.load_fail` toast (`resources.rs` `load_recovering`). Differences: second failure with server packs without disconnection or return to the title screen | S |
 | Server pack (request, download) | DONE | `server_packs.rs` | — |
-| Server dialogs | DONE | `dialog.rs` | — |
+| Server dialogs | DONE | `dialog.rs`; difference: an item is shown without the components `hotbars.rs` does not read (`can_break`, `jukebox_playable`, `equippable`…), where the game refuses the whole dialog for an invalid one | — |
 | Death screen | DONE (M6) | `death.rs`: real score, "Spectate World" in hardcore mode, confirmation of "Title Screen" | — |
 | End screen (poem, credits) | DONE (M5) | `win_screen.rs`, opened by game event 4 | — |
 | Chat in bed ("Leave Bed") | DONE (not seen: night required) | `bed.rs`; spec `end-sleep-spectator.md` § 2 | — |
@@ -156,7 +156,7 @@ table only lists their **effect** in game.
 
 | Behaviour | Status | Proof / what is missing | Effort |
 |---|---|---|---|
-| Clickable chat links and actions, books, death screen; hover | DONE | `links.rs`; signs: click handled by the server. Hand when hovering clickable text (Shift: chat insertions); differences: simplified `show_item` tooltip (name, lore, identifier), disguised message not delayed by `chatDelay` | — |
+| Clickable chat links and actions, books, death screen; hover | DONE | `links.rs`; signs: click handled by the server. Hand when hovering clickable text (Shift: chat insertions); difference: disguised message not delayed by `chatDelay` | — |
 | Copy to the clipboard | DONE | system clipboard (read `links::get_clipboard`); chat field: copy/cut/paste, keyboard and mouse selection, Home/End, Delete, Ctrl+arrows, Ctrl+Backspace; IME (composition displayed) | — |
 | IME input | DONE | `ime.rs`: input allowed as long as an editable field has focus (fields, book area, multi-line dialog inputs, sign, chat), candidates placed on the cursor, composition in the floating frame `widget/preedit` (targeted block underlined, blinking cursor); committed text handled as a keystroke by each screen | — |
 | Screenshot in `screenshots/` + clickable message | DONE | see F2; the click depends on clickable text (M2) | — |

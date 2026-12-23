@@ -1116,32 +1116,68 @@ impl Server {
         }
         let in_hand = self.slots[self.hand_slot(hand)].clone();
         self.mobs.interaction_swing = InteractSwing::Predicted;
+        // A spectator opens the menu a block offers, whatever they carry and whether they sneak or
+        // not, and goes through a clicked portal; nothing else, and nothing is counted.
+        let spectator = self.game_mode == 3;
         // Menu block or bed first (except when sneaking with an item in hand).
         let s9_before = (self.data.block_of(self.get(pos)).map(|b| b.name.clone()).unwrap_or_default(), self.life.menu.is_some());
-        let used = hand == 0
-            && !(self.sneaking && self.either_hand_holds_something())
+        let mut used = (spectator || hand == 0 && !(self.sneaking && self.either_hand_holds_something()))
             && (self.cmdblock_use(pos) || self.tech_block_use(pos) || self.use_block_or_bed(pos)); // command and technical blocks first
-        if used {
+        let mut swapped = false;
+        if spectator {
+            used = used || self.lectern_open(pos) || self.spectator_portal(pos);
+        } else if used {
             self.s9_block_used(pos, &s9_before.0, !s9_before.1 && self.life.menu.is_some());
             self.piglin_container_opened(&s9_before.0, !s9_before.1 && self.life.menu.is_some());
-        }
-        // Spectator: a clicked portal makes them pass through (without a menu to open).
-        let used = used || (self.game_mode == 3 && self.spectator_portal(pos));
-        let mut used = used || (self.game_mode != 3 && self.proj_use_on(hand, pos, face, at)); // Rocket placed
-        if !used && self.teleport.is_none() && self.game_mode != 3 {
+        } else if self.teleport.is_none() {
             // W8c: buckets (including mob ones) act on use (`use_item`, server aim),
             // like the game: their use on a block goes through. Either hand: the off hand's
             // item is used when the main hand's did nothing (the client then sends that hand).
+            let dir = crate::blocks::Dir::from_index(face);
+            swapped = self.shelf_takes_click(hand, pos, dir, at);
             self.hit_inside = inside;
-            used = self.use_hand_on_block(hand, pos, crate::blocks::Dir::from_index(face), at);
+            used = self.use_hand_on_block(hand, pos, dir, at);
             self.hit_inside = false;
         }
-        if used && self.game_mode != 3 {
-            self.swing_after_block_use(hand, in_hand.as_ref());
+        if used {
+            // What is left of the clicking stack: none of it once used up, nor the item it became.
+            // A shelf swaps whole stacks: the one that clicked now lies there, still full.
+            let left = if swapped { in_hand.clone() } else { self.slots[self.hand_slot(hand)].clone() };
+            let left = left.filter(|l| in_hand.as_ref().is_some_and(|h| h.id == l.id));
+            self.trig_location("minecraft:any_block_use", pos, left.as_ref());
+            if !spectator {
+                self.swing_after_block_use(hand, in_hand.as_ref());
+            }
+        } else {
+            self.refused_at_build_limit(hand, pos, face);
         }
         // Always: true state of the clicked cell and its neighbor (fixes a prediction).
         self.send_block(pos);
         self.send_block(neighbor);
+    }
+
+    /// A click that did nothing, on the top face of the highest layer or the bottom face of the
+    /// lowest one: the player who tried to put something there (a block, or what a bucket holds)
+    /// is told about the limit. The game looks at the ceiling twice for one click, at the floor
+    /// once.
+    fn refused_at_build_limit(&self, hand: i32, pos: [i32; 3], face: usize) {
+        let too_high = face == 1 && pos[1] >= self.top_y() - 1;
+        let too_low = face == 0 && pos[1] <= self.dim.height.min_y;
+        if !(too_high || too_low) || !self.block_in_hand(hand) {
+            return;
+        }
+        for _ in 0..if too_high { 2 } else { 1 } {
+            self.build_limit_message(too_high);
+        }
+    }
+
+    /// The stack of `hand` puts a block or a liquid into the world, and is not cooling down. The
+    /// sulfur cube bucket holds no liquid: it does not count.
+    fn block_in_hand(&self, hand: i32) -> bool {
+        let Some(held) = &self.slots[self.hand_slot(hand)] else { return false };
+        let bucket = matches!(held.id.as_str(), "minecraft:water_bucket" | "minecraft:lava_bucket")
+            || crate::mobs::sealife::fish::bucket_kind(&held.id).is_some();
+        (bucket || self.bs.t.block_id(rc_data::rules::placed_block(&held.id)) != u16::MAX) && !self.on_cooldown(held)
     }
 
     /// Height limit message (action bar, red): ceiling or floor.

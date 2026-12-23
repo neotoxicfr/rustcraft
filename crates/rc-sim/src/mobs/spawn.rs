@@ -11,6 +11,7 @@ use super::mob::{Ent, Mob};
 use super::mth::dist2;
 use super::species::{Category, Kind};
 use super::structure_spawn::DecodedStarts;
+use crate::blocks::Dir;
 use crate::player::Stack;
 use crate::server::Server;
 use crate::solid_entities::RoomFor;
@@ -797,6 +798,17 @@ pub(crate) fn villager_type_name(biome: &str) -> &'static str {
 }
 
 impl Server {
+    /// Spawn egg of slot `slot` used on the face `face` of a block; true if it worked.
+    pub(crate) fn egg_use_on(&mut self, slot: usize, egg: &Stack, clicked: [i32; 3], face: Dir) -> bool {
+        if !self.use_spawn_egg(egg, clicked, face as i32) {
+            return false;
+        }
+        self.consume_held(slot);
+        self.award_stat("minecraft:used", &egg.id, 1);
+        self.broadcast_menus();
+        true
+    }
+
     /// Spawn egg used on a block; true if something was placed. What it places is the entity
     /// type of the egg's entity data, whatever the item: a mob, or any other entity.
     pub(crate) fn use_spawn_egg(&mut self, egg: &Stack, clicked: [i32; 3], face: i32) -> bool {

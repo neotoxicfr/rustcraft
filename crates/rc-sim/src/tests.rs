@@ -85,10 +85,14 @@ pub(crate) fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
 }
 
 /// Fresh copy of the test world in a temporary folder specific to the test, erased at the end
-/// of the test's thread even if it fails (`rc_testdata::scratch`).
+/// of the test's thread even if it fails (`rc_testdata::scratch`). The forced chunks of its surface
+/// stay behind: the recorded world keeps 172 of them, and opening it would load some 300 chunks,
+/// ticking far from every scene.
 pub(crate) fn fresh_copy(world: &std::path::Path, tag: &str) -> PathBuf {
     let dir = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-sim-{tag}-{}", std::process::id())));
     copy_dir(world, &dir);
+    let surface = dir.join("dimensions").join("minecraft").join("overworld");
+    let _ = std::fs::remove_file(surface.join("data").join("minecraft").join("chunk_tickets.dat"));
     dir
 }
 

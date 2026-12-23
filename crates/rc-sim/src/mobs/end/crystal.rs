@@ -430,20 +430,12 @@ impl Server {
         }
         let (x, y, z) = (f64::from(above[0]), f64::from(above[1]), f64::from(above[2]));
         let area = rc_physics::Aabb { min: [x, y, z], max: [x + 1.0, y + 2.0, z + 1.0] };
-        let busy = self.mobs.list.iter().any(|o| !o.removed && o.touches(&area))
-            || (self.game_mode != 3 && !self.life.vit.dead && self.player_aabb().intersects(&area))
-            || self.mobs.end.crystals.iter().any(|c| !c.removed && c.bbox().intersects(&area))
-            || self.life.drops.iter().any(|d| {
-                let b = rc_physics::Aabb {
-                    min: [d.pos[0] - 0.125, d.pos[1], d.pos[2] - 0.125],
-                    max: [d.pos[0] + 0.125, d.pos[1] + 0.25, d.pos[2] + 0.125],
-                };
-                b.intersects(&area)
-            });
-        if busy {
+        // Any entity in the two cells above, whatever it is (a dropped item, an arrow, a painting).
+        if self.any_entity_in(&area) {
             return false;
         }
         self.spawn_crystal([x + 0.5, y, z + 0.5], 0.0, false);
+        self.game_event_block("minecraft:entity_place", above, Some(Ent::Player), None);
         self.fight_try_respawn();
         true
     }

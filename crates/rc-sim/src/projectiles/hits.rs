@@ -14,6 +14,7 @@ use crate::effects::Inst;
 use crate::mobs::mob::Ent;
 use crate::mobs::species::Kind;
 use crate::player::Stack;
+use crate::progress::pred::Who;
 use crate::server::Server;
 
 /// Color of a potion: own color, otherwise mix of the visible effects
@@ -1021,7 +1022,7 @@ impl Server {
         let name = self.state_name(s).to_owned();
         if name == "minecraft:fire" || name == "minecraft:soul_fire" {
             let by = Some(crate::mobs::recent::vibration::Src::Projectile(self.proj_owner(p)));
-            self.destroy_block_by(q, false, 512, by);
+            self.destroy_block_by(q, false, 512, by, crate::block_loot::Breaker::Entity(Who::Proj(p)));
         } else if (name.ends_with("candle") || name.ends_with("candle_cake")) && self.view().get_bool(s, PropKey::Lit) {
             let ns = self.view().set_bool(s, PropKey::Lit, false);
             self.set_block(q, ns, flag::ALL);
@@ -1523,14 +1524,14 @@ impl Server {
             "big_dripleaf" => self.dripleaf_projectile_hit(s, b.pos),
             "chorus_flower" if griefing_ok && self.proj_may_break(p, impact, b.pos) => {
                 let by = Some(crate::mobs::recent::vibration::Src::Projectile(self.proj_owner(p)));
-                self.destroy_block_by(b.pos, true, 512, by);
+                self.destroy_block_by(b.pos, true, 512, by, crate::block_loot::Breaker::Entity(Who::Proj(p)));
             }
             "decorated_pot" if griefing_ok && self.proj_may_break(p, impact, b.pos) => {
                 // Cracked first (without a visible update), so that the loot is the sherds.
                 let cracked = self.view().set_bool(s, PropKey::Cracked, true);
                 self.set_block(b.pos, cracked, flag::INVISIBLE | flag::SKIP_BE_SIDE_EFFECTS);
                 let by = Some(crate::mobs::recent::vibration::Src::Projectile(self.proj_owner(p)));
-                self.destroy_block_by(b.pos, true, 512, by);
+                self.destroy_block_by(b.pos, true, 512, by, crate::block_loot::Breaker::Entity(Who::Proj(p)));
             }
             // Speleothems (pointed dripstone, sulfur spike): broken by a fast trident.
             "pointed_dripstone" | "sulfur_spike"

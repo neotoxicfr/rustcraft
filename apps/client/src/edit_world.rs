@@ -101,9 +101,7 @@ impl EditWorld {
         let top = (h - 234) / 2;
         self.top = top;
         let mut f = TextField::new(Vec::new());
-        f.text = self.name.chars().collect();
-        f.cursor = f.text.len();
-        f.anchor = f.cursor;
+        f.replace(self.name.chars().collect(), usize::MAX);
         let field = Widget::new(NAME, Kind::Field(Box::new(f)), x, top + 39, 200, 20, Vec::new());
         let mut reset = Widget::button(RESET_ICON, x, top + 64, 200, &t(gui, "selectWorld.edit.resetIcon"));
         reset.active = self.dir.join("icon.png").is_file();
