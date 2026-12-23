@@ -229,3 +229,16 @@ fn a_blown_up_tnt_draws_its_angle_then_its_fuse() {
     assert_eq!(tnt.vel, [-angle.sin() * 0.02, f64::from(0.2f32), -angle.cos() * 0.02]);
     finish(p, dir);
 }
+
+/// With nothing around, an entity moves by its speed, however small; near a shape, even out of its
+/// way, a movement under a ten-millionth of a block is none. Before: none in both cases.
+#[test]
+fn a_tiny_speed_moves_only_in_the_open_air() {
+    let (mut p, dir) = open("cp02r-tiny");
+    cmd(&mut p, "summon minecraft:tnt 4.5 -20 0.5 {fuse:80,NoGravity:1b,Motion:[0.00000005d,0.0d,0.0d]}");
+    cmd(&mut p, "summon minecraft:tnt 4.5 -60 0.5 {fuse:80,NoGravity:1b,Motion:[0.00000005d,-0.01d,0.0d]}");
+    game_ticks(&mut p, 1);
+    let at: Vec<f64> = p.s.bs.entities.list.iter().map(|e| e.pos[0]).collect();
+    assert_eq!(at, [4.5 + 5e-8, 4.5], "in the open air, on the ground");
+    finish(p, dir);
+}

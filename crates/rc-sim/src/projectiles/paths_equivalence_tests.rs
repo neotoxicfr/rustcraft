@@ -730,10 +730,12 @@ fn fishing(p: &mut Probe, trace: &mut Vec<String>) {
 /// comes back, 0x87e4_fc29_7704_5ace (measured).
 /// ECART-M11: player boxes in single precision, like the game's; with the former double sizes
 /// 0xb47d_6464_d92f_c9ea comes back, the value of the code before (measured).
+/// ECART-CP-02R: with nothing around, a movement under 1e-7 is made, like the game's; with it
+/// refused again 0x500b_34f8_48a8_c7e5 comes back (measured).
 #[test]
 fn fishing_is_the_same_on_every_path() {
     let paths = [("old", ProjectilePaths::OLD), ("new", ProjectilePaths::NEW)];
-    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x500b_34f8_48a8_c7e5);
+    assert_paths_agree("proj-fishing", &[], fishing, &paths, &[], 0x73df_447f_ab31_b5ba);
 }
 
 // ---------- Mace smash of a mob ----------
