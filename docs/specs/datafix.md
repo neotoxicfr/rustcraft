@@ -120,8 +120,8 @@ harm and is written like the game writes it.
 
 ## Where it is applied
 
-- `level.dat` (`Data` compound) when the world opens; the server refuses only a world needing
-  file moves (or older than the chain).
+- `level.dat` (`Data` compound) when the world opens, once the files of a world that needs it are
+  moved ("World list and file moves"); the server refuses a world older than the chain.
 - Players (`players/data`), at their first read.
 - Chunks, at every read, before anything else (the status is never looked at before the version):
   a converted chunk is marked to be written back at the next save. The generation thread converts
