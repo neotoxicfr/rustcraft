@@ -826,7 +826,8 @@ impl App {
     }
 
     /// "Done": choices saved, reload if the list changed (§ 4).
-    fn close_pack_screen(&mut self) {
+    /// Packs screen closed, if it is open: the choice is applied.
+    pub(crate) fn close_pack_screen(&mut self) {
         let Some(s) = self.packs.screen.take() else { return };
         let chosen: Vec<String> = s.selected.iter().rev().filter(|id| !id.starts_with("server/")).cloned().collect();
         // High contrast: the option follows the presence of the pack.

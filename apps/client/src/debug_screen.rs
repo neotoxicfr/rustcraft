@@ -41,60 +41,74 @@ impl Status {
     }
 }
 
-/// Entry: id path, text (otherwise 3D rendering), allowed in reduced info.
+/// Entry: id path, text (otherwise 3D rendering), allowed in reduced info, writes nothing
+/// without a world.
 pub struct EntryDef {
     pub id: &'static str,
     pub text: bool,
     pub reduced: bool,
+    pub world: bool,
 }
 
+/// Text entry shown anywhere, title screen included.
 const fn t(id: &'static str, reduced: bool) -> EntryDef {
-    EntryDef { id, text: true, reduced }
+    EntryDef { id, text: true, reduced, world: false }
+}
+
+/// Text entry read from the world or from the entity followed.
+const fn w(id: &'static str, reduced: bool) -> EntryDef {
+    EntryDef { id, text: true, reduced, world: true }
 }
 
 const fn r(id: &'static str) -> EntryDef {
-    EntryDef { id, text: false, reduced: false }
+    EntryDef { id, text: false, reduced: false, world: true }
+}
+
+/// The entry writes its lines: a text one, active, and with its world if it needs one.
+pub(crate) fn writes_lines(e: &EntryDef, active: bool, in_world: bool) -> bool {
+    e.text && active && (in_world || !e.world)
 }
 
 /// All entries, sorted by path (call order, § 1.3).
 pub const ENTRIES: &[EntryDef] = &[
     r("3d_crosshair"),
-    t("biome", false),
+    w("biome", false),
     r("chunk_borders"),
-    t("chunk_generation_stats", false),
-    t("chunk_render_stats", true),
+    w("chunk_generation_stats", false),
+    w("chunk_render_stats", true),
     r("chunk_section_octree"),
     r("chunk_section_paths"),
     r("chunk_section_visibility"),
-    t("chunk_source_stats", true),
-    t("day_count", false),
+    w("chunk_source_stats", true),
+    w("day_count", false),
     t("detailed_memory", true),
     r("entity_hitboxes"),
-    t("entity_render_stats", true),
-    t("entity_spawn_counts", false),
+    w("entity_render_stats", true),
+    w("entity_spawn_counts", false),
     t("fps", true),
     t("game_version", true),
     t("gpu_utilization", true),
-    t("heightmap", false),
-    t("light_levels", false),
-    t("local_difficulty", false),
-    t("looking_at_block_state", false),
-    t("looking_at_block_tags", false),
+    w("heightmap", false),
+    w("light_levels", false),
+    w("local_difficulty", false),
+    w("looking_at_block_state", false),
+    w("looking_at_block_tags", false),
+    // Without a world, these two still make their group, empty: it counts in the columns.
     t("looking_at_entity", false),
     t("looking_at_entity_tags", false),
-    t("looking_at_fluid_state", false),
-    t("looking_at_fluid_tags", false),
+    w("looking_at_fluid_state", false),
+    w("looking_at_fluid_tags", false),
     t("memory", true),
     t("particle_render_stats", false),
-    t("player_position", false),
-    t("player_section_position", true),
-    t("player_speed", false),
+    w("player_position", false),
+    w("player_section_position", true),
+    w("player_speed", false),
     t("post_effects", false),
     t("simple_performance_impactors", true),
     t("sound_cache", true),
-    t("sound_mood", false),
+    w("sound_mood", false),
     t("system_specs", true),
-    t("tps", true),
+    w("tps", true),
     r("visualize_block_light_levels"),
     r("visualize_chunks_on_server"),
     r("visualize_collision_boxes"),
@@ -642,6 +656,14 @@ impl DebugScreen {
         self.set_reduced(Some(reduced), None);
     }
 
+    /// World left: its server no longer reduces the info, and the screens opened over it are gone.
+    pub fn left_world(&mut self) {
+        self.set_reduced(Some(false), None);
+        self.options_screen = None;
+        self.switcher = None;
+        self.chunk_map = None;
+    }
+
     /// Entity event of the local player: reduced info (22 yes, 23 no), permission (24 to 28).
     pub fn player_event(&mut self, event: i32) {
         match event {
@@ -733,8 +755,9 @@ impl DebugScreen {
             let o = std::sync::atomic::Ordering::Relaxed;
             let (s, r) = (net.sent.load(o), net.received.load(o));
             if let Some((ps, pr)) = self.net_prev {
-                self.tx_avg = 0.25 * (s - ps) as f32 + 0.75 * self.tx_avg;
-                self.rx_avg = 0.25 * (r - pr) as f32 + 0.75 * self.rx_avg;
+                // The counters start again from zero with each connection.
+                self.tx_avg = 0.25 * s.saturating_sub(ps) as f32 + 0.75 * self.tx_avg;
+                self.rx_avg = 0.25 * r.saturating_sub(pr) as f32 + 0.75 * self.rx_avg;
             }
             self.net_prev = Some((s, r));
         }
@@ -1072,17 +1095,24 @@ fn speed_line(d: [f64; 3]) -> String {
 }
 
 impl crate::App {
+    /// A world is there for the F3 screen: neither the screens outside a world nor a
+    /// reconfiguration asked by the server, which has already let go of it.
+    pub(crate) fn debug_in_world(&self) -> bool {
+        self.front.in_world && !self.front.is_reconfiguring()
+    }
+
     /// Collection of the frame's lines (§ 2.2, § 3) in `self.debug.collector`; returns true if
     /// drawing is needed. Nothing is done without an active entry (text or not).
     pub(crate) fn debug_collect(&mut self, hit: crate::pick::Hit) -> bool {
         let now = Instant::now();
-        let visible = !self.hud.hidden || self.screens.open || self.menus.is_open() || self.debug.options_open();
-        if !self.debug.any_active() || !visible {
+        if !self.debug.any_active() || !self.f3_drawn() {
             return false;
         }
+        let in_world = self.debug_in_world();
         // Integrated server: footer labels and bandwidth chart (§ 7).
         self.debug.logs.local = self.solo.is_some();
-        self.debug.chunk_map = self.debug_chunk_map(true);
+        self.debug.logs.connected = in_world;
+        self.debug.chunk_map = self.debug_chunk_map(in_world);
         self.debug.collector.clear();
         let Some(r) = self.renderer.as_ref() else { return false };
         let o = &self.options;
@@ -1094,13 +1124,13 @@ impl crate::App {
             crate::environ::WorldView { grid: &self.world.grid, min_y: self.world.min_y, height: self.world.height };
         // Values of the integrated server, asked only while one of their entries is shown.
         let server = match &self.solo {
-            Some(solo) if SERVER_ENTRIES.iter().any(|id| self.debug.is_on(id)) => {
+            Some(solo) if in_world && SERVER_ENTRIES.iter().any(|id| self.debug.is_on(id)) => {
                 solo.debug_report(&self.dimension, block, self.debug.is_on("chunk_source_stats"))
             }
             _ => None,
         };
         for (i, e) in ENTRIES.iter().enumerate() {
-            if !e.text || !self.debug.active[i] {
+            if !writes_lines(e, self.debug.active[i], in_world) {
                 continue;
             }
             match e.id {
@@ -1114,7 +1144,7 @@ impl crate::App {
                     // Limit of the frame limiter (inactivity, menus outside a world), not the setting.
                     c.priority(fps_line(self.debug.fps, self.frame_limit(), present_mode(r.present_mode), &hz));
                 }
-                "tps" if self.positioned => {
+                "tps" => {
                     // Cadence of the client's world (singleplayer included: `ticking_state` goes through the
                     // events, not through the network samples).
                     let t = &self.exact.rate;

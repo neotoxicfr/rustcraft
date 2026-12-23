@@ -623,7 +623,7 @@ impl App {
             }
             let (scale, time) = (self.options.i("debugGuiScale"), self.started.elapsed().as_secs_f64());
             self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
-            self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time);
+            self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time, true);
             // IME composition of the focused field: over the interface, under the tooltips (`ime.rs`).
             ime::finish_frame(&mut r.gui, &q);
         }
@@ -1059,9 +1059,7 @@ impl App {
         let Some(r) = &mut self.renderer else { return };
         let fps = f64::from(self.fps_frames) / since;
         let stats = perf_log::SecondStats::read(r, fps, self.world.grid.len(), self.in_flight, self.block_entities.len());
-        if in_world {
-            self.debug.set_gpu(stats.gpu_ms);
-        }
+        self.debug.set_gpu(stats.gpu_ms);
         eprintln!("[{:>6.1} s] {}", self.started.elapsed().as_secs_f64(), stats.line());
         alloc_trace::per_second(since, self.fps_frames);
         let mo = |b: u64| b as f64 / 1_048_576.0;

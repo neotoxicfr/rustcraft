@@ -709,6 +709,18 @@ impl Front {
         !self.stack.is_empty() || self.save.is_some()
     }
 
+    /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
+    /// closes, neither the questions nor the waits.
+    pub fn gives_way(&self) -> bool {
+        let gives_way = match self.stack.last() {
+            Some(Screen::Title(_)) => !self.title_waits_for_account(),
+            Some(Screen::Multiplayer(_) | Screen::Edit(_) | Screen::Direct(_) | Screen::Onboarding(_)) => true,
+            Some(Screen::Solo(s)) => s.gives_way(),
+            _ => false,
+        };
+        gives_way && self.save.is_none()
+    }
+
     /// Whether the panorama shows under the top screen: always, except on a loading screen through
     /// a portal, whose opaque background covers it (its 24 MB are then not loaded for nothing;
     /// `RUSTCRAFT_OPT_PORTAL_NO_PANORAMA=0`: loaded, the old path).

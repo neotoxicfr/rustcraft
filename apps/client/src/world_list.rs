@@ -679,6 +679,13 @@ impl Solo {
         }
     }
 
+    /// The top screen gives way to one opened over it: nothing running, neither a question nor a
+    /// wait.
+    pub(crate) fn gives_way(&self) -> bool {
+        let screen = matches!(self.stack.last(), Some(Scr::List(_) | Scr::Create(_) | Scr::Edit(_)));
+        screen && self.running.is_none() && self.pending.is_empty() && self.world_pack.is_none()
+    }
+
     pub fn panel_mut(&mut self) -> Option<&mut Panel> {
         Some(match self.stack.last_mut()? {
             Scr::List(s) => &mut s.panel,

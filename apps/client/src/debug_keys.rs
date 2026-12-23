@@ -127,15 +127,29 @@ pub(crate) fn dumped_textures(shown: &std::path::Path, dir: &std::path::Path) ->
 }
 
 impl crate::App {
-    /// Keyboard event: F3 keys, then the debug options screen if it is open.
+    /// Keyboard event, seen before the screens: the F3 keys act over all of them. True if the key
+    /// stops here; a screen that takes the whole keyboard still gets it (its field writes the letter
+    /// of F3 + …).
     pub(crate) fn debug_key_event(&mut self, e: &winit::event::KeyEvent) -> bool {
-        let consumed = match e.physical_key {
-            winit::keyboard::PhysicalKey::Code(k) => {
-                self.debug_key(k, e.state == winit::event::ElementState::Pressed, e.repeat)
-            }
-            _ => false,
-        };
-        consumed || self.debug_options_key(e)
+        let winit::keyboard::PhysicalKey::Code(code) = e.physical_key else { return false };
+        let pressed = e.state == winit::event::ElementState::Pressed;
+        // A key binding waiting for its key takes it, F3 included.
+        if pressed && self.menus.waiting_key() {
+            return false;
+        }
+        let shared = self.screen_takes_keyboard();
+        self.debug_key(code, pressed, e.repeat) && !shared
+    }
+
+    /// Open screen that takes every key: outside a world, dialog, question, books and signs, packs,
+    /// advancements and statistics.
+    fn screen_takes_keyboard(&self) -> bool {
+        self.chat.confirm.is_some()
+            || self.packs.server.prompt_open()
+            || self.packs.screen.is_some()
+            || self.progress.screen.is_some()
+            || !self.menus.is_open()
+                && (self.front.is_open() || self.exact.dialog.is_some() || self.special.overlay.is_some())
     }
 
     /// Key seen before the other handling; true if the debug screen consumes it. With the chat
@@ -296,7 +310,7 @@ impl crate::App {
         let is = |o: &crate::options::Options, a: &str| o.s(&format!("key_key.debug.{a}")) == name;
         let o = self.options.clone();
         let mut done = false;
-        let has_player = self.positioned;
+        let has_player = self.positioned && self.debug_in_world();
         let reduced = self.debug.reduced();
         if is(&o, "reloadChunk") {
             self.debug_reload_chunks();
@@ -340,8 +354,8 @@ impl crate::App {
             done = true;
         }
         let switching = self.debug.switcher.is_some();
-        let no_screen = self.pause_top() == crate::pause::Top::None && !switching;
-        if is(&o, "switchGameMode") && self.positioned && no_screen {
+        let no_screen = self.pause_top() == crate::pause::Top::None && !switching && !self.front.is_open();
+        if is(&o, "switchGameMode") && has_player && no_screen {
             if self.debug.op_level >= 2 {
                 self.debug_switcher_open();
             } else {
@@ -497,6 +511,14 @@ impl crate::App {
             }
             self.debug.current_mode = self.env.game_mode;
         }
+        self.debug_crash_tick();
+        self.debug_charts_tick();
+        self.debugtest_tick();
+    }
+
+    /// F3+C held: countdown of the deliberate crash, on every client tick (paused and outside a
+    /// world included).
+    pub(crate) fn debug_crash_tick(&mut self) {
         if let Some((start, reported, count)) = self.debug.crash {
             let now = Instant::now();
             let remaining = 10_000 - now.duration_since(start).as_millis() as i64;
@@ -520,8 +542,6 @@ impl crate::App {
                 self.debug.crash = Some((start, now, count + 1));
             }
         }
-        self.debug_charts_tick();
-        self.debugtest_tick();
     }
 
     /// Deliberate crash (F3+C 10 s): report written, exit with an error code.

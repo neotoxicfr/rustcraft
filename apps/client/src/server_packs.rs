@@ -163,6 +163,13 @@ pub(crate) struct ServerPacks {
     world: Option<u64>,
 }
 
+impl ServerPacks {
+    /// The server packs prompt is open.
+    pub(crate) fn prompt_open(&self) -> bool {
+        self.prompt.is_some()
+    }
+}
+
 /// Does the world pack load? Readable `pack.mcmeta` meta (otherwise immediate failure, like the game
 /// which discards a pack without a valid meta even before reloading).
 fn world_pack_valid(path: &Path) -> bool {

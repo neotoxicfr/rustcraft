@@ -218,8 +218,16 @@ impl DebugScreen {
     }
 
     /// Drawing of the screen (above the F3 screen); rebuilt if the size, the statuses,
-    /// the scale or the search changed.
-    pub fn draw_options(&mut self, gui: &mut Gui, q: &wgpu::Queue, mouse: Option<(f32, f32)>, scale: i32, time: f64) {
+    /// the scale or the search changed. `in_world`: over the game, otherwise over the panorama.
+    pub fn draw_options(
+        &mut self,
+        gui: &mut Gui,
+        q: &wgpu::Queue,
+        mouse: Option<(f32, f32)>,
+        scale: i32,
+        time: f64,
+        in_world: bool,
+    ) {
         let Some(mut s) = self.options_screen.take() else { return };
         // Scale excluded from the key: the slider updates in place (continuous drag).
         let size = (gui.width as i32, gui.height as i32, self.version);
@@ -235,7 +243,7 @@ impl DebugScreen {
             s.label = Some(label);
         }
         gui.next_layer();
-        widgets::menu_background(gui, self.menu_blur, true);
+        widgets::menu_background(gui, self.menu_blur, in_world);
         gui.next_layer();
         s.panel.draw(gui, q, mouse, time);
         self.options_screen = Some(s);
@@ -243,18 +251,15 @@ impl DebugScreen {
 }
 
 impl crate::App {
-    /// F3+F6: closes the options screen if it is open, otherwise closes the current screen and opens it.
+    /// F3+F6: closes the options screen if it is open, otherwise closes the current screen and opens
+    /// it; a screen that Escape does not close (question, wait, death) stays.
     pub(crate) fn debug_options_toggle(&mut self) {
-        if self.debug.options_screen.take().is_some() {
-            self.grab(true);
+        if self.debug.options_open() {
+            self.debug_options_close();
             return;
         }
-        if self.menus.is_open() {
-            self.menus.close_all();
-        }
-        // The creative inventory is not one of `screens`: closed (container_close) like the others.
-        if self.screens.open || self.creative_ui.open {
-            self.close_screen();
+        if !self.debug_options_make_room() {
+            return;
         }
         self.debug.switcher = None;
         let mut s = OptionsScreen { panel: Panel::default(), built: None, label: None };
@@ -264,8 +269,72 @@ impl crate::App {
         self.grab(false);
     }
 
+    /// Options screen closed: back to the game, or to the title screen without a world.
+    fn debug_options_close(&mut self) {
+        self.debug.options_screen = None;
+        if self.front.in_world {
+            self.grab(true);
+        }
+    }
+
+    /// Closes the current screen for the options screen; false if it does not give way.
+    fn debug_options_make_room(&mut self) -> bool {
+        let question = self.chat.confirm.is_some() || self.packs.server.prompt_open();
+        if question || self.exact.dialog.is_some() || self.death.is_some() {
+            return false;
+        }
+        if !self.front.in_world || self.front.is_open() {
+            // Outside a world: the options, once closed, leave a new title screen.
+            if !self.front.gives_way() {
+                return false;
+            }
+            self.close_pack_screen();
+            self.menus.close_all();
+            if let Some(r) = &self.renderer {
+                let none = winit::keyboard::ModifiersState::empty();
+                let actions = self.front.key(&r.gui, &mut self.options, KeyCode::Escape, none);
+                self.front_actions(actions);
+            }
+            self.front.open_title(&self.options, false);
+            return true;
+        }
+        self.close_pack_screen();
+        self.close_progress_screen();
+        self.close_overlay();
+        if self.menus.is_open() {
+            self.menus.close_all();
+        }
+        // The creative inventory is not one of `screens`: closed (container_close) like the others.
+        if self.screens.open || self.creative_ui.open {
+            self.close_screen();
+        }
+        true
+    }
+
+    /// Keyboard, mouse and text validated by the IME, for the options screen; true if it takes them.
+    pub(crate) fn debug_options_window_event(&mut self, e: &WindowEvent) -> bool {
+        if !self.debug.options_open() {
+            return false;
+        }
+        match e {
+            WindowEvent::KeyboardInput { event, .. } => self.debug_options_key(event),
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::CursorMoved { .. } => {
+                self.debug_options_mouse(e)
+            }
+            WindowEvent::Ime(_) => {
+                if let (Some(t), Some(s)) = (crate::ime::commit(e), &mut self.debug.options_screen) {
+                    let mut ev = Vec::new();
+                    s.panel.typed(t, &mut ev);
+                    self.debug_options_events(ev);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Keyboard of the options screen; true (consumed) as long as it is open.
-    pub(crate) fn debug_options_key(&mut self, event: &winit::event::KeyEvent) -> bool {
+    fn debug_options_key(&mut self, event: &winit::event::KeyEvent) -> bool {
         if !self.debug.options_open() {
             return false;
         }
@@ -273,8 +342,7 @@ impl crate::App {
             return true;
         }
         if event.physical_key == PhysicalKey::Code(KeyCode::Escape) {
-            self.debug.options_screen = None;
-            self.grab(true);
+            self.debug_options_close();
             return true;
         }
         let mut ev = Vec::new();
@@ -290,7 +358,7 @@ impl crate::App {
     }
 
     /// Mouse of the options screen (click, wheel, movement); true if consumed.
-    pub(crate) fn debug_options_mouse(&mut self, e: &WindowEvent) -> bool {
+    fn debug_options_mouse(&mut self, e: &WindowEvent) -> bool {
         if let WindowEvent::CursorMoved { position, .. } = e {
             self.cursor = Some((position.x, position.y));
         }
@@ -353,8 +421,7 @@ impl crate::App {
         for e in ev {
             match e {
                 Event::Press(DONE) => {
-                    self.debug.options_screen = None;
-                    self.grab(true);
+                    self.debug_options_close();
                     return;
                 }
                 Event::Press(DEFAULT) => self.debug.load_profile(Profile::Default),

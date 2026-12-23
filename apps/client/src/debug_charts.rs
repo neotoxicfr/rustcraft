@@ -120,6 +120,8 @@ pub struct ChartLogs {
     pub mspt: f32,
     /// Integrated server (singleplayer, open to the LAN or not): no bandwidth graph.
     pub local: bool,
+    /// Connected to a server: no network graph otherwise (title screen).
+    pub connected: bool,
     /// Last light map sent to the GPU (16 × 16 RGBA, row = sky), for F3+4.
     pub lightmap: Option<Vec<u8>>,
     /// Pie chart node shown (profiler path, `root` at the start), and results ready
@@ -333,7 +335,8 @@ impl DebugScreen {
                 label(gui, q, &format!("{:.1} tps", 1000.0 / mspt), x + 1.0, h - 60.0 + 1.0);
             }
         }
-        if self.chart(Chart::Network) {
+        let network = self.chart(Chart::Network) && self.logs.connected;
+        if network {
             if !self.logs.local {
                 self.draw_bandwidth(gui, q, width, h);
             }
@@ -367,7 +370,7 @@ impl DebugScreen {
         }
         if self.chart(Chart::Profiler) && self.logs.pie_ready {
             // Block placed above the bottom graphs (full height of a graph: 69).
-            let offset = if self.chart(Chart::Fps) || self.chart(Chart::Network) { 69.0 } else { 10.0 };
+            let offset = if self.chart(Chart::Fps) || network { 69.0 } else { 10.0 };
             self.draw_pie(gui, q, l, h, offset);
         }
     }
