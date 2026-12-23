@@ -426,6 +426,8 @@ fn worn_layers_follow_the_look_of_the_stack() {
     assert!(drawn(&mut k, "zombie", 4, stick, diamond), "a stick worn on the chest");
     let wings = given(&k, "minecraft:stick", 3, "minecraft:elytra");
     assert!(drawn(&mut k, "zombie", 4, wings, "entity/equipment/wings/elytra"), "a stick with wings");
+    let hat = given(&k, "minecraft:elytra", 4, "minecraft:elytra");
+    assert!(!drawn(&mut k, "zombie", 4, hat, "entity/equipment/wings/elytra"), "wings meant for the head");
     let armor = given(&k, "minecraft:stick", 0, "minecraft:gold");
     assert!(drawn(&mut k, "horse", 6, armor, "entity/equipment/horse_body/gold"), "horse armor");
     let carpet = given(&k, "minecraft:stick", 0, "minecraft:red_carpet");
@@ -439,6 +441,38 @@ fn worn_layers_follow_the_look_of_the_stack() {
     }
     let wolf = given(&k, "minecraft:stick", 6, "minecraft:armadillo_scute");
     assert!(drawn(&mut k, "wolf", 6, wolf, "entity/equipment/wolf_body/armadillo_scute"), "wolf armor");
+}
+
+/// The cape goes away under wings and back over a chestplate, whose component says chest; those meant
+/// for another slot leave it as without them.
+#[test]
+fn cape_sees_only_what_is_meant_for_the_chest() {
+    let Some(mut k) = kit() else { return };
+    let id = k.r.ids.equippable.expect("component");
+    let uuid = Kit::entity("player", 7, |_| {}).uuid;
+    k.r.set_skin(uuid, None, Some((rc_assets::texture::Image::missing(64), "test/cape".into())), None);
+    let gl = &k.r.layers[k.r.layer_index["minecraft:player#cape"]];
+    let layer = (gl.first, gl.count);
+    let stick = stack(&k, "minecraft:stick");
+    // Matrices of the cape, if it is drawn.
+    let mut cape = |worn: Option<(u8, &str)>| {
+        let e = Kit::entity("player", 7, |e| {
+            e.equipment[4] =
+                worn.map(|(slot, look)| ItemStack { added: vec![(id, equippable(slot, Some(look)))], ..stick.clone() });
+            e.meta.insert(16, Meta::Byte(0x7f));
+        });
+        k.draw(&e);
+        let base = k.r.instances.iter().flatten().find(|i| (i.1, i.2) == layer)?.3.base as usize;
+        let parts = k.r.layers[k.r.layer_index["minecraft:player#cape"]].baked.names.len();
+        Some(k.r.mats[base..base + parts].iter().map(|m| m.m.map(|c| c.map(f32::to_bits))).collect::<Vec<_>>())
+    };
+    let alone = cape(None);
+    assert!(alone.is_some(), "cape drawn");
+    assert_eq!(cape(Some((3, "minecraft:elytra"))), None, "hidden by wings");
+    assert_ne!(cape(Some((3, "minecraft:diamond"))), alone, "moved by a chestplate");
+    for look in ["minecraft:elytra", "minecraft:diamond"] {
+        assert_eq!(cape(Some((4, look))), alone, "{look} meant for the head");
+    }
 }
 
 /// An item on the head with a head look is not drawn as an item, even if the look has no helmet.

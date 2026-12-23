@@ -5412,7 +5412,7 @@ impl EntityRenderer {
         }
         let Some(rect) = self.avatar_extras(e).0 else { return };
         let Some(&layer) = self.layer_index.get("minecraft:player#cape") else { return };
-        let chest = self.looks.name(self.look_key(e, 4)).and_then(|look| self.equipment.get(look));
+        let chest = self.chest_look(e).and_then(|look| self.equipment.get(look));
         if chest.is_some_and(|t| t.contains_key("wings")) {
             return;
         }
@@ -5515,6 +5515,13 @@ impl EntityRenderer {
     /// Look of the item in network slot `slot` of `e` (0: none).
     fn look_key(&self, e: &Entity, slot: usize) -> u32 {
         e.equipment[slot].as_ref().and_then(|s| self.worn(s)).map_or(0, |w| w.1)
+    }
+
+    /// Look of what `e` wears on its chest, for its wings and its cape: none, like for the armor, when
+    /// the component of the stack names another slot.
+    fn chest_look(&self, e: &Entity) -> Option<&str> {
+        let (slot, look) = self.worn(e.equipment[4].as_ref()?)?;
+        self.looks.name(look).filter(|_| slot == 4)
     }
 
     /// Layers of an armor piece (base model, network slot, look, baby), resolved
@@ -6187,7 +6194,7 @@ impl EntityRenderer {
             return;
         }
         let Some(stack) = &e.equipment[4] else { return };
-        let look = self.looks.name(self.look_key(e, 4));
+        let look = self.chest_look(e);
         let Some(worn) = look.and_then(|look| self.wings.get(look)).cloned() else { return };
         let model = if baby { "minecraft:elytra_baby#main" } else { "minecraft:elytra#main" };
         let Some(&layer) = self.layer_index.get(model) else { return };
