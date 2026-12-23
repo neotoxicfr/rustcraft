@@ -393,6 +393,7 @@ impl App {
         self.weather.built = None;
         self.menus.resources_replaced(l.languages);
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
+        crate::sprite_anim::restart_clock();
         self.assets = l.assets;
         self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.data, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by

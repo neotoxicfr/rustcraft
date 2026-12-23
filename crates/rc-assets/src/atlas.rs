@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::palette::Permutations;
 use crate::source::{Assets, read_id, split_id};
-use crate::texture::Image;
+use crate::texture::{Animation, Image};
 
 /// Definition of an atlas: the sources of the file of every pack, one after the other from the
 /// lowest pack to the highest. A file with a single non-conforming source only loses the share of
@@ -145,9 +145,21 @@ impl Atlas {
         None
     }
 
+    /// Frames of a sprite and its animation: only a whole texture may have one.
+    pub(crate) fn frames(&self, assets: &Assets, sprite: &str) -> Option<(Vec<Image>, Option<Animation>)> {
+        match self.origin(assets, sprite)? {
+            Origin::Texture(t) => crate::texture::load_frames(assets, &file(&t)),
+            origin => Some((vec![Self::image(assets, origin)?], None)),
+        }
+    }
+
     /// Image of a sprite, the first frame of an animation; `None`: missing texture.
     pub(crate) fn sprite(&self, assets: &Assets, sprite: &str) -> Option<Image> {
-        match self.origin(assets, sprite)? {
+        Self::image(assets, self.origin(assets, sprite)?)
+    }
+
+    fn image(assets: &Assets, origin: Origin<'_>) -> Option<Image> {
+        match origin {
             Origin::Texture(t) => crate::texture::load_still(assets, &file(&t)),
             Origin::Region(t, rect, size) => {
                 let img = assets.image(&file(t))?;
