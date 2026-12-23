@@ -1836,7 +1836,7 @@ impl crate::server::Server {
                     g.block_changes.sent_not_applied_around(p, &mut missed_changes);
                     g.pending.remove(&p);
                     self.chunks.insert(p, Some(c));
-                    if self.unread.chunks.remove(&p) {
+                    if self.unread.settled(p, self.tick) {
                         late.push(p);
                     }
                     arrived.push((p, ents));
@@ -1856,11 +1856,11 @@ impl crate::server::Server {
                 Out::Disabled(e) => disabled = Some(e),
                 Out::Refused(p, later) => {
                     g.pending.remove(&p);
-                    let asked_again = self.unread.chunks.remove(&p);
-                    if later {
-                        self.unread.chunks.insert(p);
+                    let told = later && self.unread.generation_refused(p, self.tick);
+                    if !later {
+                        self.unread.refused.remove(&p);
                     }
-                    if !(asked_again && later) {
+                    if !told {
                         eprintln!("singleplayer: chunk {p:?} not generated: next to a chunk that cannot be read here");
                     }
                 }

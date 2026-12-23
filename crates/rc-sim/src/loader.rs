@@ -196,6 +196,16 @@ impl Read {
             let (entities, poi) = (raw("entities"), raw("poi"));
             (dim.load_split_with(list, data, states, per_task, plan), entities, poi)
         };
+        Read::assembled(dim, chunks, entities, poi)
+    }
+
+    /// What the three folders gave, sorted out and converted.
+    pub(crate) fn assembled(
+        dim: &Dimension,
+        chunks: Vec<((i32, i32), Load)>,
+        entities: Vec<((i32, i32), RawRead)>,
+        poi: Vec<((i32, i32), RawRead)>,
+    ) -> Read {
         let mut unread = Vec::new();
         for (p, load) in &chunks {
             let why = match load {

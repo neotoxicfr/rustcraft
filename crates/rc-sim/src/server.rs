@@ -244,6 +244,8 @@ pub struct Server {
     pub(crate) too_old_entity_chunks: HashSet<(i32, i32)>,
     /// Chunks the disk failed to give, read again now and then (`unread_chunks.rs`).
     pub(crate) unread: crate::unread_chunks::UnreadChunks,
+    /// Their reading under way, whatever the world.
+    pub(crate) rereading: Option<crate::unread_chunks::Attempt>,
     pub(crate) next_entity: i32,
     pub(crate) paused: Arc<AtomicBool>,
     /// Save in progress (read by the client: indicator), reset to false by the write thread.
@@ -618,6 +620,7 @@ impl Server {
             kept_index: Default::default(),
             too_old_entity_chunks: HashSet::new(),
             unread: Default::default(),
+            rereading: None,
             next_entity: 2,
             paused,
             saving: Arc::new(AtomicBool::new(false)),
@@ -1754,6 +1757,7 @@ impl Server {
         self.award_custom("leave_game", 1); // S9: leaving statistic (like removing a player from the list)
         self.save(true);
         // Region files kept open for reading: closed before the folder is deleted or reused.
+        self.rereading = None;
         self.dim.close_region_files();
         self.dims.parked.iter().for_each(|w| w.dim.close_region_files());
         if let Some(l) = self.lock.take() {

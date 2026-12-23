@@ -968,6 +968,11 @@ impl SharedRegions {
         Ok(Some(files.entry(path.to_owned()).or_insert(opened).clone()))
     }
 
+    /// Closes one kept file: the next read opens it anew.
+    pub(crate) fn forget(&self, path: &Path) {
+        self.files().remove(path);
+    }
+
     /// Closes every kept file (the ones a load still reads close when it ends).
     pub(crate) fn close_all(&self) {
         self.files().clear();

@@ -455,7 +455,8 @@ failure replacing the one shown. Its details go to
   input/output error, region file that is there but does not open (its chunks count as absent only
   when there is no such file, or a folder in its place), chunk of a newer version not readable here.
 - Rust singleplayer: what an input/output error kept from being read (blocks, entities, and the chunks
-  not made because of it) is read again every 100 ticks, without telling the host again. Once read, it
+  not made because of it) is read again away from the server thread, 5 s later then twice
+  as long after each failure (up to 2 min 40 s), without telling the host again. Once read, it
   is sent to the players that have the place in view, its entities beside those that came there in the
   meantime, and saved again like any other. Until then nothing that lies there is saved.
 - An unknown block is read as air and an unknown biome as the default one, by the generation of the
@@ -465,8 +466,8 @@ failure replacing the one shown. Its details go to
   failure. The free space is unknown (never low) outside Windows and 64-bit Linux.
 
 ### 8.5 "Optimize World"
-`level.dat` is first read (never `level.dat_old`), converted and written back, its former version
-kept as `level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
+`level.dat` is first read, converted and written back (the game would fall back on `level.dat_old`,
+we do not: the "Edit" screen does not open on a damaged file), its former version kept as `level.dat_old`: version fields and `LastPlayed` of now, no brand added. A damaged file, or a
 version the conversion does not cover: nothing is written, back to the title screen. The dimensions
 worked on are those of the world, data packs included. The chunks counted are those with a sound
 header: known compression, length from 1 to the reserved sectors + 1, or external stream present.

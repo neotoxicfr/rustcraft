@@ -57,7 +57,7 @@ pub(crate) struct Held {
     path: PathBuf,
 }
 
-/// `None` where nothing keeps us from opening it (superuser).
+/// `None` where nothing keeps us from opening it (superuser): the test says that it checks nothing.
 pub(crate) fn hold(path: &Path) -> Option<Held> {
     #[cfg(windows)]
     let held = {
@@ -70,7 +70,11 @@ pub(crate) fn hold(path: &Path) -> Option<Held> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0)).expect("file to hold");
         Held { path: path.to_owned() }
     };
-    std::fs::File::open(path).is_err().then_some(held)
+    let held = std::fs::File::open(path).is_err().then_some(held);
+    if held.is_none() {
+        eprintln!("NOT CHECKED: this account opens every file, none can be held");
+    }
+    held
 }
 
 #[cfg(unix)]
@@ -476,6 +480,126 @@ fn turn_at(p: &mut crate::blocks::probe::Probe, tick: u64) {
     assert_eq!(p.s.tick, tick);
 }
 
+/// Waits for the attempt under way: what it gave is adopted by the next turn.
+fn attempt_done(p: &crate::blocks::probe::Probe) {
+    while p.s.rereading.as_ref().is_some_and(|a| !a.finished()) {
+        std::thread::yield_now();
+    }
+}
+
+/// Attempts started over `ticks`, each over before the next tick.
+fn attempts(p: &mut crate::blocks::probe::Probe, ticks: impl Iterator<Item = u64>) -> usize {
+    let mut started = 0;
+    for tick in ticks {
+        p.s.tick = tick;
+        p.s.read_failed_chunks_again();
+        started += usize::from(p.s.rereading.is_some());
+        attempt_done(p);
+    }
+    started
+}
+
+/// What reading again costs. The entity file of a whole region is held, its blocks are sound: the
+/// server thread reads nothing, the block file is not even opened, the attempts are farther and
+/// farther apart; once the file is free, its chunks come back a few per tick. All three folders were
+/// read and decoded on the server thread every five seconds, for as long as the world was open.
+#[test]
+fn reading_again_costs_the_failed_folder_alone_away_from_the_server_thread() {
+    use crate::unread_chunks::{BATCH, FIRST_WAIT, LONGEST_WAIT};
+    let (mut p, dir) = crate::tests_g3f13::open("m24-held-cost");
+    let area: Vec<(i32, i32)> = (0..8).flat_map(|x| (0..16).map(move |z| (FAR.0 + x, z))).collect();
+    for folder in ["region", "entities"] {
+        // Known at once to be out of reach: nothing is generated.
+        let unknown: Vec<_> = area.iter().map(|&(x, z)| (local_index(x, z), 9, &b"unknown"[..], None)).collect();
+        raw_region(&far_region(&dir, folder), &unknown);
+    }
+    let Some(held) = hold(&far_region(&dir, "entities")) else { return crate::tests_g3f13::finish(p, dir) };
+    p.s.load_now(&area);
+    assert!(p.s.unread.chunks.is_empty() && p.s.unread.entities.len() == area.len());
+    p.s.dim.close_region_files();
+    let _ = p.s.dim.region_files.take_threads();
+    let start = p.s.tick;
+    // 100, 200, 400… ticks apart, then the longest wait; each answer is adopted one tick later.
+    assert_eq!(attempts(&mut p, start..start + FIRST_WAIT), 0);
+    assert_eq!(attempts(&mut p, start + FIRST_WAIT..start + 10 * LONGEST_WAIT), 14);
+    assert_eq!(p.s.unread.entities.len(), area.len());
+    assert_eq!(p.s.dim.region_files.open_count(), 0, "the block file was opened");
+    drop(held);
+    let mut left = area.len();
+    let again = p.s.tick + LONGEST_WAIT;
+    for tick in again..again + 10 {
+        attempts(&mut p, tick..=tick);
+        let now = p.s.unread.entities.len();
+        assert!(left - now <= BATCH, "{} chunks adopted in one tick", left - now);
+        left = now;
+    }
+    assert_eq!(left, 0);
+    assert_eq!(p.s.dim.region_files.open_count(), 1, "the entity file alone");
+    let readers: Vec<String> = p.s.dim.region_files.take_threads().into_iter().collect();
+    assert_eq!(readers, ["solo-reread"]);
+    assert!(p.s.rereading.is_none() && attempts(&mut p, again + 10..again + 1000) == 0, "read for nothing");
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// The other way round: the block file alone is held, the entities already read are not read again.
+#[test]
+fn held_blocks_are_read_again_without_their_entities() {
+    use crate::unread_chunks::FIRST_WAIT;
+    let (mut p, dir) = crate::tests_g3f13::open("m24-held-blocks");
+    for folder in ["region", "entities"] {
+        raw_region(&far_region(&dir, folder), &[(local_index(FAR.0, FAR.1), 9, b"unknown", None)]);
+    }
+    let Some(held) = hold(&far_region(&dir, "region")) else { return crate::tests_g3f13::finish(p, dir) };
+    p.s.load_now(&[FAR]);
+    assert!(p.s.unread.chunks.contains(&FAR) && p.s.unread.entities.is_empty());
+    p.s.dim.close_region_files();
+    let first = p.s.tick + FIRST_WAIT;
+    assert_eq!(attempts(&mut p, first..=first + 5), 1);
+    assert_eq!(p.s.dim.region_files.open_count(), 0, "the entity file was opened");
+    drop(held);
+    assert_eq!(attempts(&mut p, first + 3 * FIRST_WAIT..=first + 3 * FIRST_WAIT + 5), 1);
+    assert_eq!(p.s.dim.region_files.open_count(), 1, "the block file alone");
+    assert!(p.s.unread.chunks.is_empty());
+    crate::tests_g3f13::finish(p, dir);
+}
+
+/// One chunk the disk never gives (its external stream is held) does not keep those after it away:
+/// the next attempt starts after it, and the wait grows again only once it is alone. A region file put
+/// back in the place of the one first opened is the one read.
+#[test]
+fn one_chunk_never_given_does_not_hold_the_others_back() {
+    use crate::unread_chunks::FIRST_WAIT;
+    let (mut p, dir) = crate::tests_g3f13::open("m24-held-stream");
+    let next = (FAR.0 + 1, FAR.1);
+    let slot = |(x, z): (i32, i32), kind| (local_index(x, z), kind, &b"unknown"[..], None);
+    let path = far_region(&dir, "entities");
+    raw_region(&path, &[slot(FAR, 0x82), slot(next, 0x82)]);
+    let stream = |(x, z): (i32, i32)| path.with_file_name(format!("c.{x}.{z}.mcc"));
+    [FAR, next].iter().for_each(|&c| std::fs::write(stream(c), b"not a stream").expect("stream"));
+    let (Some(first), Some(second)) = (hold(&stream(FAR)), hold(&stream(next))) else {
+        return crate::tests_g3f13::finish(p, dir);
+    };
+    p.s.load_now(&[FAR, next]);
+    let unread = |p: &crate::blocks::probe::Probe| [FAR, next].map(|c| p.s.unread.entities.contains(&c));
+    assert_eq!(unread(&p), [true, true]);
+    drop(second);
+    let start = p.s.tick + FIRST_WAIT;
+    assert_eq!(attempts(&mut p, start..=start + 1), 1);
+    assert_eq!(unread(&p), [true, true], "the attempt went on past a failure");
+    let start = start + 1 + 2 * FIRST_WAIT;
+    assert_eq!(attempts(&mut p, start..=start + 1), 1);
+    assert_eq!(unread(&p), [true, false]);
+    // Something came: a short wait again. The file is another one by then.
+    let other = path.with_extension("new");
+    raw_region(&other, &[slot(FAR, 9)]);
+    std::fs::rename(&other, &path).expect("region file put back");
+    let start = start + 1 + FIRST_WAIT;
+    assert_eq!(attempts(&mut p, start..=start + 1), 1);
+    assert_eq!(unread(&p), [false, false], "the file first opened was read");
+    drop(first);
+    crate::tests_g3f13::finish(p, dir);
+}
+
 /// Chunks sent to the client since the last call.
 fn chunks_sent(p: &mut crate::blocks::probe::Probe) -> Vec<(i32, i32)> {
     let of = |e| if let rc_client::Event::Chunk(c) = e { Some((c.x, c.z)) } else { None };
@@ -488,7 +612,7 @@ fn chunks_sent(p: &mut crate::blocks::probe::Probe) -> Vec<(i32, i32)> {
 /// the meantime. The hole stayed until the world was opened again, and so did the ban on saving.
 #[test]
 fn chunks_the_disk_failed_to_give_come_back() {
-    use crate::unread_chunks::READ_AGAIN_TICKS;
+    use crate::unread_chunks::FIRST_WAIT;
     let (mut p, dir) = crate::tests_g3f13::open("m24-held-then-freed");
     let mut saved = p.s.chunks.get(&(0, 0)).and_then(Option::as_deref).expect("chunk of the spawn").clone();
     (saved.x, saved.z) = FAR;
@@ -543,7 +667,10 @@ fn chunks_the_disk_failed_to_give_come_back() {
     p.s.spawn_item([x + 0.5, -60.0, 0.5], [0.0; 3], stone(), 0);
     p.s.entities.entry(FAR).or_default().push((1_000_000, display("new")));
     // Read again while the files are still held: nothing changes and nothing more is told.
-    turn_at(&mut p, READ_AGAIN_TICKS);
+    for tick in [FIRST_WAIT + 1, FIRST_WAIT + 2, FIRST_WAIT + 3] {
+        turn_at(&mut p, tick);
+        attempt_done(&p);
+    }
     p.s.load_now(&asked);
     assert!(!there(&p, FAR) && !there(&p, refused));
     // The turn loads a little farther than the view: told for the first time there.
@@ -551,11 +678,15 @@ fn chunks_the_disk_failed_to_give_come_back() {
     p.s.save(false);
     drop(held);
     // Between two attempts, no read.
-    turn_at(&mut p, READ_AGAIN_TICKS + 1);
-    assert!(!there(&p, FAR), "read at every tick");
+    turn_at(&mut p, 2 * FIRST_WAIT);
+    assert!(p.s.rereading.is_none() && !there(&p, FAR), "read at every tick");
     assert!(std::fs::read(far_region(&dir, "entities")).expect("entities") == before, "entity file written over");
     let _ = p.take_events();
-    turn_at(&mut p, 2 * READ_AGAIN_TICKS);
+    // Blocks and entities, each an attempt; then the chunks refused next to them.
+    for tick in 0..6 {
+        turn_at(&mut p, 4 * FIRST_WAIT + tick);
+        attempt_done(&p);
+    }
     let c = p.s.chunks.get(&FAR).and_then(Option::as_deref).expect("the chunk is back");
     assert_eq!(c.block_entities.len(), 1, "new terrain made over the saved one");
     let lives_there = |m: &crate::mobs::mob::Mob| (m.pos()[0].floor() as i32) >> 4 == FAR.0 && (m.pos()[2].floor() as i32) >> 4 == FAR.1;
@@ -568,7 +699,8 @@ fn chunks_the_disk_failed_to_give_come_back() {
     assert_eq!(failures(&mut p), []);
     // Farther than the view, the generation may still be at work.
     let unread = &p.s.unread;
-    assert!(unread.entities.is_empty() && !asked.iter().any(|at| unread.chunks.contains(at)), "{unread:?}");
+    let empty = |at| unread.chunks.contains(at) || unread.refused.contains(at);
+    assert!(unread.entities.is_empty() && !asked.iter().any(empty), "{unread:?}");
     p.s.save(true);
     let saved = p.s.dim.load_raw("entities", &[FAR]).pop().and_then(|(_, n)| n).expect("entities saved");
     let name = |e: &Nbt| {
@@ -599,11 +731,12 @@ fn chunks_of_another_world_are_read_again_too() {
         };
         assert_eq!(unread(&mut p), (true, true));
         assert!(p.s.unread.chunks.is_empty() && p.s.unread.entities.is_empty(), "mixed with those of the overworld");
-        p.s.tick = crate::unread_chunks::READ_AGAIN_TICKS;
-        p.s.read_failed_chunks_again();
+        let first = p.s.tick + crate::unread_chunks::FIRST_WAIT;
+        assert!(attempts(&mut p, first..=first + 5) >= 2);
         assert_eq!(unread(&mut p), (true, true));
         drop(held);
-        p.s.read_failed_chunks_again();
+        let second = first + 3 * crate::unread_chunks::FIRST_WAIT;
+        assert!(attempts(&mut p, second..=second + 5) >= 2);
         // Read, in a compression this program does not know: left alone for good.
         assert_eq!(unread(&mut p), (false, false));
         assert!(p.s.in_world(NETHER, |s| s.too_old_entity_chunks.contains(&FAR)));
