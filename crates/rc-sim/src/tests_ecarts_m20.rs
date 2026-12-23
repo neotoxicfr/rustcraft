@@ -1013,7 +1013,7 @@ fn a_furnace_burns_the_stacks_own_fuel() {
     for (z, item, burn_time) in [(1, "apple", 70), (2, "coal", 90)] {
         let raw_iron = "Items:[{Slot:0b,id:\"minecraft:raw_iron\",count:2}]";
         result(&mut p, &format!("setblock 1 -60 {z} minecraft:furnace{{{raw_iron}}}"));
-        let own = compound(&[("burn_time", Nbt::Int(burn_time))]);
+        let own = compound(&[("burn_time", Nbt::Int(burn_time)), ("speed_multiplier", Nbt::Float(1.0))]);
         p.s.slots[36] = Some(with(stack(item, 1), "cooking_fuel", own));
         assert!(p.s.use_block([1, -60, z]), "furnace");
         click(&mut p, 30, mode::QUICK_MOVE);
@@ -1031,7 +1031,7 @@ fn a_brewing_stand_uses_the_stacks_own_fuel() {
     result(
         &mut p,
         "setblock 1 -60 1 minecraft:brewing_stand{Items:[{Slot:4b,id:\"minecraft:blaze_powder\",count:2,\
-         components:{\"minecraft:brewing_fuel\":{uses:3}}}]}",
+         components:{\"minecraft:brewing_fuel\":{uses:3,speed_multiplier:1}}}]}",
     );
     p.tick();
     p.tick();
