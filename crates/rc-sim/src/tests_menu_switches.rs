@@ -35,7 +35,9 @@ use crate::tests_g3f13::{finish, open};
 /// form at once: six lines of stored contents differ (default, useless removal, empty patch, air
 /// and empty count gone, the stones then joined in the barrel), none of the packets
 /// (0x3fe6_b2f6_c3ad_3dd7 before; 0x16d1_1557_6d7e_f97c without the two slots of ECART-M20).
-const SERVER_TRACE_FINGERPRINT: u64 = 0x1ebc_5268_7156_9f2c;
+/// Then ECART-CP-09: the 0.3 below the eyes in single precision moves the start of the same seven
+/// thrown items by 1.2e-8 of a block, nothing else (0x1ebc_5268_7156_9f2c before; both traces compared).
+const SERVER_TRACE_FINGERPRINT: u64 = 0x64e5_c090_75d0_9cc8;
 
 const CHEST: [i32; 3] = [2, -60, 0];
 const FEEDER: [i32; 3] = [2, -59, 0];

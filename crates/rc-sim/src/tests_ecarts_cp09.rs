@@ -245,6 +245,16 @@ fn a_broken_armour_stops_protecting_at_once() {
     assert_eq!(armor(&p), 0.0);
 }
 
+/// Items leave the player's hand with the game's single-precision constants and sines.
+#[test]
+fn a_dropped_item_starts_like_the_game_s() {
+    let (mut p, _dir) = new_world("cp09-drop");
+    p.s.drop_from_player_with(stack("minecraft:dirt").expect("a stack"), true);
+    let d = p.s.life.drops.last().expect("dropped");
+    assert_eq!(d.pos[1], p.s.player_eye_y() - f64::from(0.3f32));
+    assert_eq!(d.vel[1], f64::from(0.2f32));
+}
+
 /// Killed by a thing nobody is behind, the death message names the thing: arrow of a dispenser,
 /// splash potion of a dispenser, falling dripstone. Before: "shot by" nobody.
 #[test]

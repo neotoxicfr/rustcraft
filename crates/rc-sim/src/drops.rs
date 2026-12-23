@@ -6,6 +6,7 @@
 use rc_client::{EntityEvent, Event};
 use rc_physics::Aabb;
 use rc_physics::body::{Body, Follow};
+use rc_physics::{cos_t as cos, sin_t as sin};
 use rc_proto::nbt::Nbt;
 use rc_proto_v777::entity::{AddEntity, Meta};
 
@@ -747,16 +748,16 @@ impl Server {
 
     /// Item thrown by the player: in front of them, or at random (death).
     pub(crate) fn drop_from_player_with(&mut self, stack: Stack, randomly: bool) {
-        let eye = self.player_eye_h();
-        let pos = [self.pos[0], self.pos[1] + eye - 0.3, self.pos[2]];
+        // The game's single-precision constants and its table of sines.
+        let pos = [self.pos[0], self.player_eye_y() - f64::from(0.3f32), self.pos[2]];
         let r = &mut self.life.rng;
         let vel = if randomly {
             let pow = r.next_float() * 0.5;
             let dir = r.next_float() * std::f32::consts::TAU;
-            [f64::from(-dir.sin() * pow), 0.2, f64::from(dir.cos() * pow)]
+            [f64::from(-sin(dir) * pow), f64::from(0.2f32), f64::from(cos(dir) * pow)]
         } else {
-            let (sx, cx) = (self.pitch.to_radians().sin(), self.pitch.to_radians().cos());
-            let (sy, cy) = (self.yaw.to_radians().sin(), self.yaw.to_radians().cos());
+            let (pitch, yaw) = (self.pitch.to_radians(), self.yaw.to_radians());
+            let (sx, cx, sy, cy) = (sin(pitch), cos(pitch), sin(yaw), cos(yaw));
             let dir = r.next_float() * std::f32::consts::TAU;
             let pow2 = 0.02 * r.next_float();
             let jitter = (r.next_float() - r.next_float()) * 0.1;
