@@ -1406,7 +1406,6 @@ impl Server {
         let difficulty = self.level.difficulty_id();
         let regen = self.rule("minecraft:natural_health_regeneration", true);
         let max = self.max_health();
-        let invul = self.abilities().invulnerable;
         let v = &mut self.life.vit;
         if v.exhaustion > 4.0 {
             v.exhaustion -= 4.0;
@@ -1422,14 +1421,14 @@ impl Server {
             if v.food_timer >= 10 {
                 let spent = v.saturation.min(6.0);
                 v.health = (v.health + spent / 6.0).min(max);
-                v.exhaust(spent, invul);
+                v.exhaust(spent, false); // healing costs the invulnerable too
                 v.food_timer = 0;
             }
         } else if regen && v.food >= 18 && hurt {
             v.food_timer += 1;
             if v.food_timer >= 80 {
                 v.health = (v.health + 1.0).min(max);
-                v.exhaust(6.0, invul);
+                v.exhaust(6.0, false);
                 v.food_timer = 0;
             }
         } else if v.food <= 0 {

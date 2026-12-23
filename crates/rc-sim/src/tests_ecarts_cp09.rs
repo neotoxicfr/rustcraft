@@ -52,6 +52,18 @@ fn hunger_sees_the_damage_of_its_own_tick() {
     assert_eq!(p.s.life.vit.food_timer, 1);
 }
 
+/// Healing by hunger costs exhaustion to the invulnerable too, unlike what they do.
+#[test]
+fn healing_tires_the_invulnerable_too() {
+    let (mut p, _dir) = new_world("cp09-creative-heal");
+    p.s.game_mode = 1;
+    (p.s.life.vit.health, p.s.life.vit.food, p.s.life.vit.saturation) = (10.0, 20, 6.0);
+    p.s.life.vit.food_timer = 9;
+    p.s.vitals_tick();
+    assert_eq!(p.s.life.vit.health, 11.0, "setup: healed");
+    assert_eq!(p.s.life.vit.exhaustion, 6.0);
+}
+
 /// The effects of a dead player run down on its death screen, as long as it has not respawned.
 #[test]
 fn the_effects_of_the_dead_run_down() {
