@@ -94,6 +94,22 @@ impl Install {
         let index = assets.join("indexes").join(format!("{id}.json"));
         index.is_file().then(|| (index, assets.join("objects")))
     }
+
+    /// Files of the library `name` (`lwjgl-shaderc`) in the launcher's list for the current system, every
+    /// processor together, each with the SHA-1 fingerprint of the list. They may be missing from the disk.
+    pub fn library(&self, name: &str) -> Vec<(PathBuf, String)> {
+        let meta = read_json(&self.version_json).unwrap_or_default();
+        let named = |lib: &&Value| lib["name"].as_str().and_then(|n| n.split(':').nth(1)) == Some(name);
+        let libraries = meta["libraries"].as_array().into_iter().flatten().filter(named);
+        libraries
+            .filter(|lib| rules_allow(lib.get("rules")))
+            .filter_map(|lib| {
+                let file = &lib["downloads"]["artifact"];
+                let path = self.mc_dir.join("libraries").join(file["path"].as_str()?);
+                Some((path, file["sha1"].as_str()?.to_owned()))
+            })
+            .collect()
+    }
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
