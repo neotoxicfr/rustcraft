@@ -1,0 +1,11 @@
+{
+    palettes: [[{Properties: {creaking_heart_state: "awake"}, Name: "minecraft:creaking_heart"}], []],
+    palette: "x",
+    DataVersion: 4071,
+    entities: [{nbt: {id: "othermod:creature"}}, {nbt: {id: "minecraft:salmon", type: "medium"}}],
+    blocks: [
+        {nbt: {BurnTime: 1s}},
+        {nbt: {lit_total_time: 1s, id: "minecraft:furnace", lit_time_remaining: 1s}},
+        {state: 1}
+    ]
+}

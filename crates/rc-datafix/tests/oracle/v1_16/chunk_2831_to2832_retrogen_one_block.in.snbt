@@ -1,0 +1,11 @@
+{
+    DataVersion: 2831,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Status: "full",
+        isLightOn: 1b,
+        Sections: [{Y: 0b, Palette: [{Name: "minecraft:bedrock"}], BlockStates: [L;]}]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

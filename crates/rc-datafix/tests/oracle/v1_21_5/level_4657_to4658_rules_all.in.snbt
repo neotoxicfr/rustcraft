@@ -1,0 +1,21 @@
+{
+  DataVersion: 4657, GameRules: {
+    allowEnteringNetherUsingPortals: "true", announceAdvancements: "true", blockExplosionDropDecay: "true",
+    commandBlockOutput: "true", commandBlocksEnabled: "true", commandModificationBlockLimit: "32768",
+    disableElytraMovementCheck: "false", disablePlayerMovementCheck: "false", disableRaids: "true",
+    doDaylightCycle: "true", doEntityDrops: "true", doFireTick: "false", doImmediateRespawn: "false",
+    doInsomnia: "true", doLimitedCrafting: "false", doMobLoot: "true", doMobSpawning: "true",
+    doPatrolSpawning: "true", doTileDrops: "true", doTraderSpawning: "true", doVinesSpread: "true",
+    doWardenSpawning: "true", doWeatherCycle: "true", drowningDamage: "true", enderPearlsVanishOnDeath: "true",
+    fallDamage: "true", fireDamage: "true", forgiveDeadPlayers: "true", freezeDamage: "true",
+    globalSoundEvents: "true", keepInventory: "false", lavaSourceConversion: "false", locatorBar: "true",
+    logAdminCommands: "true", maxCommandChainLength: "65536", maxCommandForkCount: "65537", maxEntityCramming: "24",
+    minecartMaxSpeed: "-8", mobExplosionDropDecay: "true", mobGriefing: "true", naturalRegeneration: "true",
+    playersNetherPortalCreativeDelay: "0", playersNetherPortalDefaultDelay: "80", playersSleepingPercentage: "100",
+    projectilesCanBreakBlocks: "true", pvp: "true", randomTickSpeed: "-5", reducedDebugInfo: "false",
+    sendCommandFeedback: "true", showDeathMessages: "true", snowAccumulationHeight: "20", spawnMonsters: "true",
+    spawnRadius: "10", spawnerBlocksEnabled: "true", spectatorsGenerateChunks: "true", tntExplodes: "true",
+    tntExplosionDropDecay: "false", universalAnger: "false", waterSourceConversion: "true",
+    spawnChunkRadius: "2", entitiesWithPassengersCanUsePortals: "false", gameLoopFunction: "a:b"
+  }
+}

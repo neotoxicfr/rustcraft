@@ -2225,8 +2225,10 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   in the player's file (`RootVehicle`) and removed from the chunks on close; recreated and
   remounted on arrival.
 - **Llama**: spit in front of the mouth (width + 1) / 2, towards a third of the target's height,
-  speed 1.5, inaccuracy 10; gravity 0.06, friction 0.99, 1 "spit" damage; removed on a
-  block, in water or when full. Caravan led by a llama held on a lead (G4-F07a). Trader
+  speed 1.5, inaccuracy 10; gravity 0.06, friction 0.99, 1 "spit" damage (none without its llama);
+  removed on a block, in water or without any air around it. A projectile of the common engine:
+  saved, same targets, vibrations and reactions of the block hit, but it goes on after an entity,
+  a breeze only spins it, and the blocks it crosses do nothing to it. Caravan led by a llama held on a lead (G4-F07a). Trader
   llama: held by its trader from the spawn (leaves one tick before him, refuses the rider,
   defends the trader), otherwise 47,999 ticks then removed (suspended if tamed, held by
   something else, ridden by a lone player, locked,
@@ -2346,13 +2348,12 @@ passengers, llama, camel brain, trap, menu) and `mobs/goals/mount_goals.rs` (goa
   golem (box enlarged by 32) or towards an occupied POI of a village section (cube of radius 2),
   the land position draw towards a point.
 - **Wandering trader**: enters the world, then its two llamas ("event", never babies).
-- **Dimensions**: POI registry, spits, trap lightning bolts and snowballs specific to
-  each dimension; POIs of parked dimensions written on save. Portal: a passenger
-  does not go through, nor does a loaded vehicle here; the mob's real box.
+- **Dimensions**: POI registry, trap lightning bolts and snowballs specific to
+  each dimension; POIs of parked dimensions written on save. Portal: a passenger never goes
+  through alone, a vehicle or a mount takes everything it carries along; the mob's real box.
 - **Differences**: thrown potions (entity not simulated, no mob hit), absorption of a
   mob (effect kept, reserve not simulated), "on hit" and "on death" effects (infested,
-  oozing, weaving, wind charged), trader llamas' leash, mount that crosses a
-  portal with its passengers, parked dimensions without mob ticks (wandering trader and phantom
+  oozing, weaving, wind charged), trader llamas' leash, parked dimensions without mob ticks (wandering trader and phantom
   spawners only when the Overworld is active), two enchantment draws
   (table S7 for equipment, copy of F05 for offers).
 

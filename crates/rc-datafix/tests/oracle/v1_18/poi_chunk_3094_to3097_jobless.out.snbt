@@ -1,0 +1,18 @@
+{
+    Sections: {
+        0: {
+            Valid: 1b,
+            Records: [
+                {pos: [I; 1, 1, 2], free_tickets: 0, type: "unemployed"},
+                {pos: [I; 2, 1, 2], free_tickets: 1, type: "minecraft:farmer"},
+                {type: "minecraft:home"}
+            ]
+        },
+        1: {Valid: 0b, Records: []},
+        2: {Valid: 1b},
+        3: {Records: 5},
+        4: 5,
+        5: {Records: []}
+    },
+    DataVersion: 3094
+}

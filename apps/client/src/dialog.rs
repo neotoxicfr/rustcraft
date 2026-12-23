@@ -103,18 +103,8 @@ pub fn json_to_nbt(v: &serde_json::Value) -> Nbt {
 /// rejected, as are non-decimal numbers (½, Ⅻ). Known difference: combining marks
 /// classed as alphabetic by Unicode (Indic vowels, circled letters) remain allowed.
 fn variable_name_ok(s: &str) -> bool {
-    s.chars().all(|c| c == '_' || (c.len_utf16() == 1 && ((c.is_alphabetic() && !c.is_numeric()) || decimal_digit(c))))
-}
-
-/// Unicode decimal digit (category Nd) of the basic plane: runs of ten starting at these values.
-fn decimal_digit(c: char) -> bool {
-    const STARTS: [u32; 37] = [
-        0x30, 0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0,
-        0xF20, 0x1040, 0x1090, 0x17E0, 0x1810, 0x1946, 0x19D0, 0x1A80, 0x1A90, 0x1B50, 0x1BB0, 0x1C40, 0x1C50, 0xA620,
-        0xA8D0, 0xA900, 0xA9D0, 0xA9F0, 0xAA50, 0xABF0, 0xFF10,
-    ];
-    let c = c as u32;
-    STARTS.iter().any(|&s| (s..s + 10).contains(&c))
+    let digit = |c| rc_text::decimal_digit(c).is_some();
+    s.chars().all(|c| c == '_' || (c.len_utf16() == 1 && ((c.is_alphabetic() && !c.is_numeric()) || digit(c))))
 }
 
 /// Command template `$(key)`: alternating pieces of text and variables.
@@ -1093,7 +1083,7 @@ struct Warn {
 }
 
 /// Outcome of an input: nothing, button action, close, disconnect.
-enum Outcome {
+pub(crate) enum Outcome {
     Pass,
     Done,
     Run(Option<ClickEvent>, After),
@@ -1184,6 +1174,20 @@ impl Screen {
             && let Some(ui) = &mut self.ui
         {
             ui.panel.focus = None;
+        }
+    }
+
+    /// Closed by Escape without the key, for another screen; `None` for those it does not close (the
+    /// warning is a question).
+    pub(crate) fn leave_by_escape(&self) -> Option<Outcome> {
+        match &self.waiting {
+            _ if self.warning.is_some() => None,
+            Some(wait) => wait.count.active.then_some(Outcome::Close),
+            None if !self.dialog.escape => None,
+            None => {
+                let cancel = self.dialog.cancel.as_ref().map(|a| a.create(&self.values()));
+                Some(Outcome::Run(cancel, After::Close))
+            }
         }
     }
 
@@ -1652,11 +1656,7 @@ impl Screen {
     fn key(&mut self, gui: &Gui, k: KeyCode, text: Option<&str>, mods: ModifiersState, solo: bool) -> Outcome {
         self.by_key = true;
         if k == KeyCode::Escape {
-            if !self.dialog.escape {
-                return Outcome::Done;
-            }
-            let cancel = self.dialog.cancel.as_ref().map(|a| a.create(&self.values()));
-            return Outcome::Run(cancel, After::Close);
+            return self.leave_by_escape().unwrap_or(Outcome::Done);
         }
         let Some(ui) = &mut self.ui else { return Outcome::Done };
         let mut ev = Vec::new();
@@ -2134,6 +2134,8 @@ impl App {
         self.chat.confirm = None;
         self.exact.dialog = Some(next);
         self.exact.dialog_ticks = 0;
+        // Over the loading screen, a dialog that pauses would keep it from ever closing.
+        self.front.leave_loading(true);
         self.keys.clear();
         self.grab(false);
     }
@@ -2196,6 +2198,7 @@ impl App {
         if self.exact.dialog.take().is_none() {
             return;
         }
+        self.front.back_to_loading();
         self.menus.bring_back();
         if self.chat.is_open() {
             // The chat is back as at its opening: text kept, cursor at the end, no suggestions until
@@ -2291,6 +2294,11 @@ impl App {
                 a.play(crate::widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
             }
         }
+        self.dialog_outcome(out)
+    }
+
+    /// Effect of an input on the dialog. True: consumed.
+    pub(crate) fn dialog_outcome(&mut self, out: Outcome) -> bool {
         match out {
             Outcome::Pass => false,
             Outcome::Done => true,

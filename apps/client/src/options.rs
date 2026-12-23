@@ -452,6 +452,21 @@ fn decode(ty: Ty, text: &str) -> Option<Val> {
     }
 }
 
+/// Value of a stepped setting brought down to a step of its slider, as each assignment does (file
+/// included): quarters, twentieths, tenths, tens of images per second, hundredths of the decimal
+/// logarithm for the wheel. The other settings are kept as given.
+fn snap(key: &str, v: Val) -> Val {
+    let steps = |v: f64, per_unit: f64| Val::F(f64::from((v * per_unit) as i32) / per_unit);
+    match (key, v) {
+        ("entityDistanceScaling", Val::F(v)) => steps(v, 4.0),
+        ("chunkSectionFadeInTime", Val::F(v)) => steps(v, 20.0),
+        ("chatDelay" | "notificationDisplayTime", Val::F(v)) => steps(v, 10.0),
+        ("maxFps", Val::I(v)) => Val::I(v / 10 * 10),
+        ("mouseWheelSensitivity", Val::F(v)) => Val::F(10f64.powf((v.log10() * 100.0).floor() / 100.0)),
+        (_, v) => v,
+    }
+}
+
 fn encode(ty: Ty, v: &Val) -> String {
     match (ty, v) {
         (Ty::RawStr, Val::S(s)) => s.clone(),
@@ -511,7 +526,7 @@ impl Options {
             };
             let Some(&i) = index().get(k) else { continue };
             match decode(def(i).0, v) {
-                Some(val) => o.vals[i] = val,
+                Some(val) => o.vals[i] = snap(k, val),
                 None => eprintln!("options: invalid value for {k}: {v}"),
             }
         }
@@ -664,7 +679,7 @@ impl Options {
             eprintln!("options: value rejected for {key}: {v:?}");
             default
         };
-        self.store(i, v)
+        self.store(i, snap(key, v))
     }
 
     pub fn is_default(&self, key: &str) -> bool {
@@ -737,9 +752,10 @@ impl Options {
         fov_degrees(self.f("fov"))
     }
 
-    /// Mouse rotation factor (§ 3.9): `(v × 0.6 + 0.2)³ × 8`.
+    /// Mouse rotation factor (§ 3.9): `(v × 0.6 + 0.2)³ × 8`, the two constants being single
+    /// precision ones widened.
     pub fn mouse_factor(&self) -> f64 {
-        let f = self.f("mouseSensitivity") * 0.6 + 0.2;
+        let f = self.f("mouseSensitivity") * f64::from(0.6f32) + f64::from(0.2f32);
         f * f * f * 8.0
     }
 }

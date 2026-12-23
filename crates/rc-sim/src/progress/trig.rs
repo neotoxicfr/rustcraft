@@ -365,16 +365,13 @@ impl Server {
     }
 
     /// An entity killed the player (`entity_killed_player`).
-    pub(crate) fn trig_player_killed(&mut self, killer: Option<Who<'_>>, dmg: &Dmg<'_>) {
+    pub(crate) fn trig_player_killed(&mut self, killer: Who<'_>, dmg: &Dmg<'_>) {
         if !self.trig_active("minecraft:entity_killed_player") {
             return;
         }
         self.trigger("minecraft:entity_killed_player", &|sv, c| {
             c.get("killing_blow").is_none_or(|k| sv.p_damage_source(k, dmg, Some(sv.pos)))
-                && match c.get("entity") {
-                    None | Some(Value::Null) => true,
-                    Some(_) => killer.is_some() && sv.on_entity(c.get("entity"), killer),
-                }
+                && sv.on_entity(c.get("entity"), Some(killer))
         });
     }
 

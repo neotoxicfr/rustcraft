@@ -1,0 +1,169 @@
+{
+    DataVersion: 4786,
+    Position: [I; 0, 0],
+    Entities: [
+        {id: "acacia_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {
+            id: "allay",
+            Inventory: [{id: "swamp_explorer_map", count: 1}],
+            listener: {event: {game_event: "step"}}
+        },
+        {
+            id: "area_effect_cloud",
+            custom_particle: {
+                type: "minecraft:item",
+                item: {id: "swamp_explorer_map", count: 1},
+                block_state: {Name: "minecraft:sand", Properties: {a: "b"}}
+            }
+        },
+        {
+            id: "arrow",
+            inBlockState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            item: {id: "swamp_explorer_map", count: 1},
+            weapon: {id: "swamp_explorer_map", count: 1}
+        },
+        {id: "bamboo_chest_raft", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "birch_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "block_display", block_state: {Name: "minecraft:sand", Properties: {a: "b"}}},
+        {id: "cherry_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {
+            id: "chest_minecart",
+            DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            Items: [{id: "swamp_explorer_map", count: 1}]
+        },
+        {
+            id: "command_block_minecart",
+            DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            LastOutput: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}
+        },
+        {id: "dark_oak_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "donkey", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "enderman", carriedBlockState: {Name: "minecraft:sand", Properties: {a: "b"}}},
+        {
+            id: "falling_block",
+            BlockState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            TileEntityData: {id: "sign", components: {"minecraft:map_color": 1}}
+        },
+        {id: "firework_rocket", FireworksItem: {id: "swamp_explorer_map", count: 1}},
+        {id: "furnace_minecart", DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}}},
+        {id: "glow_item_frame", Item: {id: "swamp_explorer_map", count: 1}},
+        {
+            id: "hopper_minecart",
+            DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            Items: [{id: "swamp_explorer_map", count: 1}]
+        },
+        {id: "item", Item: {id: "swamp_explorer_map", count: 1}},
+        {id: "item_display", item: {id: "swamp_explorer_map", count: 1}},
+        {id: "item_frame", Item: {id: "swamp_explorer_map", count: 1}},
+        {id: "jungle_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "lingering_potion", Item: {id: "swamp_explorer_map", count: 1}},
+        {id: "llama", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "mangrove_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "minecart", DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}}},
+        {id: "mule", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "oak_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "ominous_item_spawner", item: {id: "swamp_explorer_map", count: 1}},
+        {id: "pale_oak_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "piglin", Inventory: [{id: "swamp_explorer_map", count: 1}]},
+        {id: "pillager", Inventory: [{id: "swamp_explorer_map", count: 1}]},
+        {
+            id: "spawner_minecart",
+            DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            SpawnData: {entity: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}},
+            SpawnPotentials: [
+                {
+                    weight: 1,
+                    data: {entity: {id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}}
+                }
+            ]
+        },
+        {
+            id: "spectral_arrow",
+            inBlockState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            item: {id: "swamp_explorer_map", count: 1},
+            weapon: {id: "swamp_explorer_map", count: 1}
+        },
+        {id: "splash_potion", Item: {id: "swamp_explorer_map", count: 1}},
+        {id: "spruce_chest_boat", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {
+            id: "text_display",
+            text: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}
+        },
+        {id: "tnt", block_state: {Name: "minecraft:sand", Properties: {a: "b"}}},
+        {id: "tnt_minecart", DisplayState: {Name: "minecraft:sand", Properties: {a: "b"}}},
+        {id: "trader_llama", Items: [{id: "swamp_explorer_map", count: 1}]},
+        {
+            id: "trident",
+            inBlockState: {Name: "minecraft:sand", Properties: {a: "b"}},
+            item: {id: "swamp_explorer_map", count: 1},
+            weapon: {id: "swamp_explorer_map", count: 1}
+        },
+        {
+            id: "villager",
+            Inventory: [{id: "swamp_explorer_map", count: 1}],
+            Offers: {
+                Recipes: [
+                    {
+                        buy: {id: "swamp_explorer_map", count: 1},
+                        buyB: {id: "swamp_explorer_map", count: 1},
+                        sell: {id: "swamp_explorer_map", count: 1},
+                        rewardExp: 1b
+                    }
+                ]
+            }
+        },
+        {
+            id: "wandering_trader",
+            Inventory: [{id: "swamp_explorer_map", count: 1}],
+            Offers: {
+                Recipes: [
+                    {
+                        buy: {id: "swamp_explorer_map", count: 1},
+                        buyB: {id: "swamp_explorer_map", count: 1},
+                        sell: {id: "swamp_explorer_map", count: 1},
+                        rewardExp: 1b
+                    }
+                ]
+            }
+        },
+        {id: "warden", listener: {event: {game_event: "step"}}},
+        {
+            id: "zombie_villager",
+            Offers: {
+                Recipes: [
+                    {
+                        buy: {id: "swamp_explorer_map", count: 1},
+                        buyB: {id: "swamp_explorer_map", count: 1},
+                        sell: {id: "swamp_explorer_map", count: 1},
+                        rewardExp: 1b
+                    }
+                ]
+            }
+        },
+        {
+            id: "minecraft:zombie",
+            CustomName: {text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}},
+            attributes: [
+                {id: "minecraft:nameplate_distance", base: 32.0d},
+                {id: "minecraft:max_health", base: 20.0d}
+            ],
+            equipment: {
+                mainhand: {id: "swamp_explorer_map", count: 1},
+                offhand: {id: "swamp_explorer_map", count: 1},
+                feet: {id: "swamp_explorer_map", count: 1},
+                legs: {id: "swamp_explorer_map", count: 1},
+                chest: {id: "swamp_explorer_map", count: 1},
+                head: {id: "swamp_explorer_map", count: 1},
+                body: {id: "swamp_explorer_map", count: 1},
+                saddle: {id: "swamp_explorer_map", count: 1},
+                tail: {id: "swamp_explorer_map", count: 1}
+            },
+            Passengers: [
+                {
+                    id: "minecraft:spider",
+                    Passengers: [{id: "zombie", attributes: [{id: "minecraft:nameplate_distance"}]}]
+                }
+            ]
+        }
+    ]
+}

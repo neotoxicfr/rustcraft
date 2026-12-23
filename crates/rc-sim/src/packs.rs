@@ -11,6 +11,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use rc_data::pack_format::{self, Compat};
+use rc_data::symlinks::SymlinkRules;
 use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
@@ -26,9 +28,7 @@ pub const FLAGS: [&str; 4] =
 /// Folder of the feature packs in the jar.
 pub(crate) const BUILTIN_DIR: &str = "data/minecraft/datapacks/";
 /// Current format (major, minor) of the data packs.
-const FORMAT: (i64, i64) = (crate::progress::DATA_PACK_FORMAT as i64, 0);
-/// "All" minor of an upper bound written without a minor.
-const ANY_MINOR: i64 = i32::MAX as i64;
+const FORMAT: pack_format::Format = (crate::progress::DATA_PACK_FORMAT, 0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -71,6 +71,9 @@ pub struct Pack {
     pub description: Value,
     /// Requested flags, in registry order.
     pub features: Vec<String>,
+    /// Its declared formats compared with the current one (shown by the creation screen; a world
+    /// loads the pack all the same).
+    pub compat: Compat,
     /// Overlay folders applicable to the current format, in declared order.
     overlays: Vec<String>,
     loc: Loc,
@@ -93,19 +96,51 @@ impl Pack {
     pub fn description_text(&self) -> rc_text::Component {
         rc_text::from_nbt(&crate::recipes::json_to_nbt(&self.description)).unwrap_or_else(|| rc_text::Component::text(""))
     }
+
+    /// Folder or archive of a pack of a data pack folder.
+    pub fn path(&self) -> Option<&Path> {
+        match &self.loc {
+            Loc::Dir(p) | Loc::Zip(p) => Some(p),
+            Loc::Vanilla | Loc::Jar(_) => None,
+        }
+    }
 }
 
-/// Built-in packs: the base pack and the jar's feature packs.
-pub(crate) fn builtin(jar: &Jar) -> Vec<Pack> {
-    let mut out = vec![Pack {
+/// The game's own packs without their files: the base pack and the feature packs, for the screens
+/// that only offer them.
+pub fn builtin_cards() -> Vec<Pack> {
+    let feature = |flag: &&str| {
+        let id = flag.strip_prefix("minecraft:").unwrap_or(flag);
+        Pack {
+            id: id.to_owned(),
+            source: Source::Feature,
+            description: serde_json::json!({ "translate": format!("dataPack.{id}.description") }),
+            features: vec![(*flag).to_owned()],
+            compat: Compat::Compatible,
+            overlays: Vec::new(),
+            loc: Loc::Jar(format!("{BUILTIN_DIR}{id}/")),
+            filter: None,
+        }
+    };
+    std::iter::once(base_pack()).chain(FLAGS.iter().filter(|f| **f != VANILLA_FLAG).map(feature)).collect()
+}
+
+fn base_pack() -> Pack {
+    Pack {
         id: VANILLA.into(),
         source: Source::BuiltIn,
         description: serde_json::json!({ "translate": "dataPack.vanilla.description" }),
         features: vec![VANILLA_FLAG.into()],
+        compat: Compat::Compatible,
         overlays: Vec::new(),
         filter: None,
         loc: Loc::Vanilla,
-    }];
+    }
+}
+
+/// Built-in packs: the base pack and the jar's feature packs.
+pub(crate) fn builtin(jar: &Jar) -> Vec<Pack> {
+    let mut out = vec![base_pack()];
     for (name, bytes) in &jar.files {
         let Some(id) = name.strip_prefix(BUILTIN_DIR).and_then(|r| r.strip_suffix("/pack.mcmeta")) else { continue };
         if id.contains('/') {
@@ -120,35 +155,43 @@ pub(crate) fn builtin(jar: &Jar) -> Vec<Pack> {
 
 /// `builtin` packs and packs from the world's `datapacks` folder (reread on every call,
 /// like the game before every list or reload), sorted by id.
-pub(crate) fn with_world(builtin: &[Pack], world: &Path) -> Vec<Pack> {
+pub(crate) fn with_world(builtin: &[Pack], world: &Path, links: &SymlinkRules) -> Vec<Pack> {
     let mut out = builtin.to_vec();
-    out.extend(folder_packs(&world.join("datapacks")));
+    out.extend(folder_packs(&world.join("datapacks"), links));
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
 }
 
 /// Packs of a data pack folder (a world's `datapacks`, or the folder of the world creation
-/// screen), with their `file/<name>` ids, in folder order.
-pub fn folder_packs(dir: &Path) -> Vec<Pack> {
+/// screen), with their `file/<name>` ids, in folder order. A linked entry is followed if `links`
+/// allows its target, under the name of the link; a pack holding one refused link is ignored
+/// whole, like in the game.
+pub fn folder_packs(dir: &Path, links: &SymlinkRules) -> Vec<Pack> {
     let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            let path = e.path();
-            let name = e.file_name().to_string_lossy().into_owned();
-            // Symbolic links refused: the game only follows those of its allowed list,
-            // empty by default.
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            let (bytes, loc) = if meta.is_dir() {
-                (std::fs::read(path.join("pack.mcmeta")).ok(), Loc::Dir(path))
-            } else if meta.is_file() && name.ends_with(".zip") {
-                (zip_entry(&path, "pack.mcmeta"), Loc::Zip(path))
-            } else {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let mut refused = Vec::new();
+        let path = match links.pack_entry(&e.path(), &mut refused) {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!("singleplayer: data pack {name} ignored ({err})");
                 continue;
-            };
-            match bytes.as_deref().and_then(parse_meta) {
-                Some(m) => out.push(m.into_pack(format!("file/{name}"), Source::World, loc)),
-                None => eprintln!("singleplayer: data pack {name} ignored (pack.mcmeta missing or invalid)"),
             }
+        };
+        if let Some(f) = refused.first() {
+            let (link, target) = (f.link.display(), f.target.display());
+            eprintln!("singleplayer: data pack {name} ignored (symbolic link refused {link} -> {target})");
+            continue;
+        }
+        let Some(path) = path else { continue };
+        let (bytes, loc) = if path.is_dir() {
+            (std::fs::read(path.join("pack.mcmeta")).ok(), Loc::Dir(path))
+        } else {
+            (zip_entry(&path, "pack.mcmeta"), Loc::Zip(path))
+        };
+        match bytes.as_deref().and_then(parse_meta) {
+            Some(m) => out.push(m.into_pack(format!("file/{name}"), Source::World, loc)),
+            None => eprintln!("singleplayer: data pack {name} ignored (pack.mcmeta missing or invalid)"),
         }
     }
     out
@@ -156,6 +199,7 @@ pub fn folder_packs(dir: &Path) -> Vec<Pack> {
 
 struct Meta {
     description: Value,
+    compat: Compat,
     features: Vec<String>,
     overlays: Vec<String>,
     filter: Option<Value>,
@@ -168,6 +212,7 @@ impl Meta {
             source,
             description: self.description,
             features: self.features,
+            compat: self.compat,
             overlays: self.overlays,
             loc,
             filter: self.filter,
@@ -179,11 +224,10 @@ impl Meta {
 /// read only keeps it); unknown flags or invalid overlays section:
 /// pack ignored.
 fn parse_meta(bytes: &[u8]) -> Option<Meta> {
-    let v: Value = serde_json::from_slice(bytes).ok()?;
-    let description = v.get("pack")?.get("description")?;
-    if description.is_null() {
-        return None;
-    }
+    let v = pack_format::meta_json(bytes)?;
+    let pack = v.get("pack")?.as_object()?;
+    let description = pack.get("description").filter(|d| !d.is_null())?;
+    let compat = pack_format::compat(pack_format::pack_range(pack, pack_format::LAST_DATA), FORMAT);
     let mut features = Vec::new();
     if let Some(f) = v.get("features") {
         for x in f.get("enabled")?.as_array()? {
@@ -195,74 +239,10 @@ fn parse_meta(bytes: &[u8]) -> Option<Meta> {
         }
     }
     let features = FLAGS.iter().filter(|f| features.iter().any(|x| x == *f)).map(|f| (*f).to_owned()).collect();
-    let mut overlays = Vec::new();
-    if let Some(o) = v.get("overlays") {
-        for e in o.get("entries")?.as_array()? {
-            let dir = e.get("directory")?.as_str()?;
-            if dir.is_empty() || !dir.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-/".contains(&c)) {
-                return None;
-            }
-            match overlay_range(e) {
-                Err(()) => return None,
-                Ok(None) => eprintln!("singleplayer: overlay {dir} without formats, ignored"),
-                Ok(Some((lo, hi))) => {
-                    if lo <= FORMAT && FORMAT <= hi {
-                        overlays.push(dir.to_owned());
-                    }
-                }
-            }
-        }
-    }
+    let overlays = pack_format::overlays(&v, pack_format::LAST_DATA, FORMAT)?;
     // Unreadable `filter` section: the game keeps the pack, without a filter (`stack`).
     let filter = v.get("filter").map(|f| serde_json::json!({ "filter": f }));
-    Some(Meta { description: description.clone(), features, overlays, filter })
-}
-
-/// Pack format (major, minor).
-type Format = (i64, i64);
-
-/// Format written `n` or `[major]` / `[major, minor]` (default minor `minor`).
-fn format_of(v: &Value, minor: i64) -> Option<(i64, i64)> {
-    let ok = |x: &Value| x.as_i64().filter(|n| (0..=ANY_MINOR).contains(n));
-    match v {
-        Value::Array(a) if (1..=2).contains(&a.len()) => Some((ok(&a[0])?, a.get(1).map_or(Some(minor), ok)?)),
-        Value::Array(_) => None,
-        x => Some((ok(x)?, minor)),
-    }
-}
-
-/// Format range of an overlay: `min_format`/`max_format` (both), otherwise `formats`
-/// (integer, `[a, b]` or `{min_inclusive, max_inclusive}`, in majors). Neither: entry
-/// ignored; inconsistent: error.
-fn overlay_range(e: &Value) -> Result<Option<(Format, Format)>, ()> {
-    let min = e.get("min_format").map(|x| format_of(x, 0).ok_or(())).transpose()?;
-    let max = e.get("max_format").map(|x| format_of(x, ANY_MINOR).ok_or(())).transpose()?;
-    let formats = match e.get("formats") {
-        None => None,
-        Some(Value::Array(a)) if a.len() == 2 => Some((a[0].as_i64().ok_or(())?, a[1].as_i64().ok_or(())?)),
-        Some(Value::Object(o)) => Some((
-            o.get("min_inclusive").and_then(Value::as_i64).ok_or(())?,
-            o.get("max_inclusive").and_then(Value::as_i64).ok_or(())?,
-        )),
-        Some(x) => {
-            let n = x.as_i64().ok_or(())?;
-            Some((n, n))
-        }
-    };
-    match (min, max) {
-        (Some(lo), Some(hi)) => {
-            if lo > hi {
-                return Err(());
-            }
-            Ok(Some((lo, hi)))
-        }
-        (Some(_), None) | (None, Some(_)) => Err(()),
-        (None, None) => match formats {
-            Some((a, b)) if a <= b => Ok(Some(((a, 0), (b, ANY_MINOR)))),
-            Some(_) => Err(()),
-            None => Ok(None),
-        },
-    }
+    Some(Meta { description: description.clone(), compat, features, overlays, filter })
 }
 
 /// Id completed with the `minecraft` namespace.
@@ -286,13 +266,17 @@ impl Selection {
     }
 }
 
-/// Choice of the packs of an existing world, like the game on opening and reloading:
-/// the `enabled` ones present in order, then each available one absent from `disabled` added
+/// Packs of a world being created, from the lists of its screen: those a load of the game keeps, every
+/// feature being allowed and none imposed.
+pub fn new_world_choice(avail: &[Pack], enabled: &[String], disabled: &[String]) -> Vec<String> {
+    kept(avail, enabled, disabled, &FLAGS.map(str::to_owned))
+}
+
+/// The `enabled` packs present in order, then each available one absent from `disabled` added
 /// automatically (automatic source and all flags allowed) or removed (missing flags);
-/// none: `vanilla`. The world's flags (`world_flags`) are both allowed and imposed:
-/// an imposed flag that no chosen pack provides makes the feature pack that carries it be added.
-pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_flags: &[String]) -> Selection {
-    let subset = |f: &[String]| f.iter().all(|x| world_flags.contains(x));
+/// none: `vanilla`.
+fn kept(avail: &[Pack], enabled: &[String], disabled: &[String], allowed: &[String]) -> Vec<String> {
+    let subset = |f: &[String]| f.iter().all(|x| allowed.contains(x));
     let mut sel: Vec<String> = Vec::new();
     for id in enabled {
         if avail.iter().any(|p| p.id == *id) {
@@ -323,6 +307,15 @@ pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_fla
     if sel.is_empty() {
         sel.push(VANILLA.into());
     }
+    sel
+}
+
+/// Choice of the packs of an existing world, like the game on opening and reloading: those
+/// [`kept`]. The world's flags (`world_flags`) are both allowed and imposed:
+/// an imposed flag that no chosen pack provides makes the feature pack that carries it be added.
+pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_flags: &[String]) -> Selection {
+    let subset = |f: &[String]| f.iter().all(|x| world_flags.contains(x));
+    let mut sel = kept(avail, enabled, disabled, world_flags);
     let feats = |sel: &[String]| -> Vec<String> {
         let mut f: Vec<String> = Vec::new();
         for id in sel {
@@ -350,9 +343,29 @@ pub fn select(avail: &[Pack], enabled: &[String], disabled: &[String], world_fla
     }
     let mut all = feats(&sel);
     all.extend(world_flags.iter().cloned());
-    let features = FLAGS.iter().filter(|f| all.iter().any(|x| x == *f)).map(|f| (*f).to_owned()).collect();
+    let features = in_registry_order(&all);
     let disabled = avail.iter().filter(|p| !sel.contains(&p.id)).map(|p| p.id.clone()).collect();
     Selection { enabled: sel, disabled, features }
+}
+
+fn in_registry_order(flags: &[String]) -> Vec<String> {
+    FLAGS.iter().filter(|f| flags.iter().any(|x| x == *f)).map(|f| (*f).to_owned()).collect()
+}
+
+/// Flags of a world created with the packs `chosen` among `avail`: vanilla's and those the packs
+/// ask for, in registry order.
+pub fn chosen_features(avail: &[Pack], chosen: &[String]) -> Vec<String> {
+    let mut all = vec![VANILLA_FLAG.to_owned()];
+    all.extend(avail.iter().filter(|p| chosen.contains(&p.id)).flat_map(|p| p.features.iter().cloned()));
+    in_registry_order(&all)
+}
+
+/// Choice of the packs in safe mode, like the game: the base pack and the feature packs that the
+/// world's flags impose, no pack of its folder. It becomes the world's own: nothing is disabled,
+/// so the next normal opening turns the packs of the folder on again.
+fn safe_selection(builtin: &[Pack], world_flags: &[String]) -> Selection {
+    let sel = select(builtin, &[VANILLA.to_owned()], &[], world_flags);
+    Selection { disabled: Vec::new(), ..sel }
 }
 
 /// Settings read in `Data` of level.dat: (Enabled, Disabled, flags). Absent or
@@ -395,14 +408,113 @@ pub fn write_config(data: &mut Nbt, sel: &Selection) {
     }
 }
 
+/// How a world's data packs are taken at its opening.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OpenRules {
+    /// Symbolic links the player allows (`None`: none).
+    pub links: Option<&'static SymlinkRules>,
+    /// Without the packs of the world's folder: opening offered after a failed one.
+    pub safe_mode: bool,
+}
+
+impl OpenRules {
+    pub(crate) fn links(&self) -> &'static SymlinkRules {
+        static NONE: std::sync::LazyLock<SymlinkRules> = std::sync::LazyLock::new(SymlinkRules::default);
+        self.links.unwrap_or(&NONE)
+    }
+}
+
 /// Full opening of a world: built-in packs, selection, stack placed on `jar`.
-pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>) -> (Vec<Pack>, Selection) {
+pub(crate) fn open(jar: &mut Jar, world: &Path, data: Option<&Nbt>, rules: OpenRules) -> (Vec<Pack>, Selection) {
     let builtin = builtin(jar);
-    let avail = with_world(&builtin, world);
-    let (enabled, disabled, flags) = config_of(data);
-    let sel = select(&avail, &enabled, &disabled, &flags);
+    let (avail, sel) = opening_choice(&builtin, world, data, rules);
     stack(jar, &avail, &sel);
     (builtin, sel)
+}
+
+/// Packs of a world and the choice its opening makes among them.
+fn opening_choice(builtin: &[Pack], world: &Path, data: Option<&Nbt>, rules: OpenRules) -> (Vec<Pack>, Selection) {
+    let (enabled, disabled, flags) = config_of(data);
+    if rules.safe_mode {
+        return (builtin.to_vec(), safe_selection(builtin, &flags));
+    }
+    let avail = with_world(builtin, world, rules.links());
+    let sel = select(&avail, &enabled, &disabled, &flags);
+    (avail, sel)
+}
+
+/// Can the game load `world` with its packs? `Err`: the log line naming what stops it.
+pub fn check_world(data: &rc_data::VersionData, world: &Path, rules: OpenRules) -> Result<(), String> {
+    let level = crate::storage::read_level(world, false).ok();
+    let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
+    check(data, &avail, &sel.enabled, false)
+}
+
+/// Can the game load a world with the packs `enabled` of `avail`, in this order (`new_world`: the
+/// world creation screen, which needs a world type and a biome besides)? The game stops the whole
+/// load on one unreadable registry, recipe, loot table or advancement file, and on a registry
+/// left empty: other packs without the base pack never load. No pack at all is not a choice the load
+/// sees: `vanilla` takes its place first ([`new_world_choice`], [`select`]). Our reading stops at the
+/// JSON and at the files that can only be an object; a value wrong inside a well-formed file is not
+/// seen.
+pub fn check(data: &rc_data::VersionData, avail: &[Pack], enabled: &[String], new_world: bool) -> Result<(), String> {
+    if world_packs(avail, enabled).next().is_none() {
+        let base = enabled.iter().any(|id| id == VANILLA);
+        return if base { Ok(()) } else { Err("no pack fills the registries".into()) };
+    }
+    let mut jar = crate::registries::client_jar(data)
+        .ok_or_else(|| "game jar not found".to_owned())
+        .and_then(|j| Jar::read(&j).map_err(|e| e.to_string()))?;
+    stack(&mut jar, avail, &explicit(avail, enabled, &[]));
+    if let Some(bad) = unloadable_file(&jar, false) {
+        return Err(format!("{bad} unreadable"));
+    }
+    let filled = |dir: &str| jar.files.keys().any(|k| registry_file(k).is_some_and(|d| d == dir));
+    let needed = NEVER_EMPTY.iter().chain(if new_world { &NEW_WORLD_NEVER_EMPTY[..] } else { &[] });
+    match needed.into_iter().find(|d| !filled(d)) {
+        Some(dir) => Err(format!("registry {dir} empty")),
+        None => Ok(()),
+    }
+}
+
+/// Packs of a data pack folder among the chosen ones.
+fn world_packs<'a>(avail: &'a [Pack], enabled: &'a [String]) -> impl Iterator<Item = &'a Pack> {
+    enabled.iter().filter_map(|id| avail.iter().find(|p| p.id == *id && p.source == Source::World))
+}
+
+/// Folder of the registry (or of the reloaded data) a stacked file belongs to: one folder, or one
+/// under `worldgen`.
+fn registry_file(key: &str) -> Option<&str> {
+    let path = key.strip_prefix("data/")?.split_once('/')?.1.strip_suffix(".json")?;
+    let end = match path.strip_prefix("worldgen/") {
+        Some(rest) => "worldgen/".len() + rest.find('/')?,
+        None => path.find('/')?,
+    };
+    Some(&path[..end])
+}
+
+/// First file placed by a pack of the world's folder that stops the load of the game: it is not
+/// JSON, or not an object where the game reads nothing else. `reload`: only the data `/reload`
+/// reads again, the registries stay those of the opening.
+pub(crate) fn unloadable_file(jar: &Jar, reload: bool) -> Option<&str> {
+    let mut placed: Vec<&str> =
+        jar.origins.iter().filter(|(_, from)| **from == StackedFrom::WorldPack).map(|(k, _)| k.as_str()).collect();
+    placed.sort_unstable();
+    placed.into_iter().find(|key| {
+        let Some(dir) = registry_file(key) else { return false };
+        let read_once = || {
+            dir == "dimension"
+                || REGISTRY_DIRS.contains(&dir)
+                || dir.strip_prefix("worldgen/").is_some_and(|d| WORLDGEN_DIRS.contains(&d))
+        };
+        if !(RELOADED_DIRS.contains(&dir) || !reload && read_once()) {
+            return false;
+        }
+        // A file the game reads and our values refuse (`is_json`) is left out by our readers.
+        jar.files.get(*key).is_some_and(|b| {
+            !pack_format::is_json(b) || OBJECT_DIRS.contains(&dir) && !b.trim_ascii_start().starts_with(b"{")
+        })
+    })
 }
 
 /// Imposed selection (`/datapack enable|disable`, `/reload`): the available `enabled` ones in
@@ -598,6 +710,13 @@ fn above_listed(rel: &str, overlays: &[String]) -> bool {
         })
 }
 
+/// Content of a pack's file as the game decodes it, so that every reader of the stack takes the files
+/// the game takes: bytes that are not UTF-8 replaced, and a JSON file without its byte order mark.
+fn decoded(name: &str, bytes: &[u8]) -> Arc<[u8]> {
+    let text = if name.ends_with(".json") { pack_format::json_text(bytes) } else { String::from_utf8_lossy(bytes) };
+    Arc::from(text.as_bytes())
+}
+
 /// Files of a folder pack, paths relative to its root (`/` everywhere). Links as in the game: the
 /// path down to a listed folder goes through them (`above_listed`: an author's namespace linked
 /// into the pack is read), but from the listed folder on only real folders are entered and only
@@ -619,7 +738,8 @@ fn dir_files(root: &Path, overlays: &[String]) -> std::vec::IntoIter<(String, Ar
                 && (r.ends_with(".json") || r.ends_with(".mcfunction"))
                 && let Ok(b) = std::fs::read(&path)
             {
-                out.push((r, b.into()));
+                let b = decoded(&r, &b);
+                out.push((r, b));
             }
         }
     }
@@ -640,7 +760,8 @@ fn zip_files(path: &Path) -> std::vec::IntoIter<(String, Arc<[u8]>)> {
         // grows the buffer with what really comes.
         let mut v = Vec::with_capacity(e.size().min(1 << 20) as usize);
         if e.read_to_end(&mut v).is_ok() {
-            out.push((name, v.into()));
+            let v = decoded(&name, &v);
+            out.push((name, v));
         }
     }
     out.into_iter()
@@ -848,6 +969,62 @@ impl Unstable {
     }
 }
 
+/// Folders of the data read again by `/reload`, whose unreadable file stops the load.
+const RELOADED_DIRS: [&str; 8] = [
+    "loot_table",
+    "predicate",
+    "context_float_provider",
+    "context_int_provider",
+    "item_modifier",
+    "slot_source",
+    "advancement",
+    "recipe",
+];
+
+/// Folders whose files can only be JSON objects.
+const OBJECT_DIRS: [&str; 6] = ["recipe", "advancement", "loot_table", "dimension", "dimension_type", "worldgen/biome"];
+
+/// Registries the game refuses to leave empty.
+const NEVER_EMPTY: [&str; 13] = [
+    "wolf_variant",
+    "wolf_sound_variant",
+    "pig_variant",
+    "pig_sound_variant",
+    "frog_variant",
+    "cat_variant",
+    "cat_sound_variant",
+    "cow_variant",
+    "cow_sound_variant",
+    "chicken_variant",
+    "chicken_sound_variant",
+    "zombie_nautilus_variant",
+    "painting_variant",
+];
+
+/// Those the world creation screen needs besides.
+const NEW_WORLD_NEVER_EMPTY: [&str; 2] = ["worldgen/world_preset", "worldgen/biome"];
+
+/// Folders of the registries under `worldgen`.
+const WORLDGEN_DIRS: [&str; 17] = [
+    "biome",
+    "block_state_provider",
+    "carver",
+    "density_function",
+    "feature",
+    "flat_level_generator_preset",
+    "material_condition",
+    "material_rule",
+    "multi_noise_biome_source_parameter_list",
+    "noise",
+    "noise_settings",
+    "placed_feature",
+    "processor_list",
+    "structure",
+    "structure_set",
+    "template_pool",
+    "world_preset",
+];
+
 /// Folders of the registries loaded from the packs with the world, outside `worldgen/…` (all counted).
 const REGISTRY_DIRS: [&str; 34] = [
     "dimension_type",
@@ -892,46 +1069,44 @@ const BUILTIN_DIMS: [&str; 3] = ["minecraft:overworld", "minecraft:the_nether", 
 /// Does the game offer a backup before opening this world, and which one? Like it does:
 /// old customized world, otherwise unstable settings — a dimension that does not have the vanilla
 /// shape (type, generator, biome source; extra dimension), or a registry entry
-/// (world generation, variants, enchantments…) coming from an enabled `datapacks` folder pack
-/// (only the game's packs are deemed stable; feature ones too).
-pub fn backup_question(world: &Path) -> Option<Unstable> {
+/// (world generation, variants, enchantments…) coming from a `datapacks` folder pack the opening
+/// chooses (only the game's packs are deemed stable; feature ones too).
+pub fn backup_question(world: &Path, rules: OpenRules) -> Option<Unstable> {
     let wgs = crate::nbtio::read_dat(&world.join("data").join("minecraft").join("world_gen_settings.dat")).ok();
     let settings = wgs.as_ref().and_then(|r| r.get("data"));
     if settings.is_some_and(|d| d.get("legacy_custom_options").is_some()) {
         return Some(Unstable::Customized);
     }
-    // Game dimensions missing from the saved settings: the dimension registry starts unstable
-    // if one of them is brought by no pack (the game's pack brings none).
-    let mut missing: Vec<&str> = Vec::new();
-    if let Some(Nbt::Compound(dims)) = settings.and_then(|d| d.get("dimensions")) {
-        if dims.iter().any(|(k, d)| !vanilla_like(k, d)) {
-            return Some(Unstable::Experimental);
-        }
-        missing = BUILTIN_DIMS.into_iter().filter(|b| !dims.iter().any(|(k, _)| k.as_str() == *b)).collect();
-    }
     let level = crate::storage::read_level(world, false).ok();
-    let (enabled, _, _) = config_of(level.as_ref().and_then(|l| l.get("Data")));
-    let avail = with_world(&[], world);
-    let packs: Vec<&Pack> =
-        enabled.iter().filter_map(|id| avail.iter().find(|p| p.id == *id && p.source == Source::World)).collect();
-    let unprovided = missing.iter().any(|dim| {
-        let rel = format!("data/minecraft/dimension/{}.json", dim.trim_start_matches("minecraft:"));
-        !packs.iter().any(|p| has_file(p, &rel))
-    });
-    (unprovided || packs.into_iter().any(registry_data)).then_some(Unstable::Experimental)
+    let (avail, sel) = opening_choice(&builtin_cards(), world, level.as_ref().and_then(|l| l.get("Data")), rules);
+    // A dimension of the settings is judged unless a chosen pack replaces it; one of the game's
+    // brought by neither makes the settings unstable.
+    let dims_unstable = match settings.and_then(|d| d.get("dimensions")) {
+        Some(Nbt::Compound(dims)) => {
+            let replaced = |k: &str| pack_dimension(&avail, &sel.enabled, k).is_some();
+            dims.iter().any(|(k, d)| !vanilla_like(k, d) && !(BUILTIN_DIMS.contains(&k.as_str()) && replaced(k)))
+                || BUILTIN_DIMS.iter().any(|b| !dims.iter().any(|(k, _)| k == b) && !replaced(b))
+        }
+        _ => false,
+    };
+    (dims_unstable || unstable_data(&avail, &sel.enabled)).then_some(Unstable::Experimental)
 }
 
-/// Does the pack contain the file `rel` (root or overlay)?
-fn has_file(p: &Pack, rel: &str) -> bool {
-    let names = || std::iter::once(rel.to_owned()).chain(p.overlays.iter().map(|o| format!("{o}/{rel}")));
-    match &p.loc {
-        Loc::Dir(dir) => names().any(|n| dir.join(n).is_file()),
-        Loc::Zip(z) => {
-            let Ok(f) = std::fs::File::open(z) else { return false };
-            let Ok(a) = zip::ZipArchive::new(f) else { return false };
-            names().any(|n| a.index_for_name(&n).is_some())
-        }
-        Loc::Vanilla | Loc::Jar(_) => false,
+/// Do the packs `enabled` of `avail` make a world's settings experimental on their own: registry
+/// data of a pack of the folder, or one of the game's dimensions given another shape?
+pub fn unstable_data(avail: &[Pack], enabled: &[String]) -> bool {
+    world_packs(avail, enabled).any(registry_data)
+        || BUILTIN_DIMS.iter().any(|k| pack_dimension(avail, enabled, k).is_some_and(|d| !vanilla_like(k, &d)))
+}
+
+/// One of the game's dimensions as the chosen packs of the folder give it (an unreadable file: an
+/// empty dimension, which the load refuses anyway).
+fn pack_dimension(avail: &[Pack], enabled: &[String], key: &str) -> Option<Nbt> {
+    let file = format!("data/minecraft/dimension/{}.json", key.strip_prefix("minecraft:")?);
+    let folder: Vec<String> = world_packs(avail, enabled).map(|p| p.id.clone()).collect();
+    match stack_file(avail, &folder, &file, |_| None)? {
+        StackFile::Bytes(b) => Some(pack_format::meta_json(&b).map_or(Nbt::Compound(Vec::new()), |v| crate::recipes::json_to_nbt(&v))),
+        StackFile::Base => None,
     }
 }
 
@@ -971,7 +1146,7 @@ fn vanilla_like(key: &str, d: &Nbt) -> bool {
 }
 
 /// Does the pack bring registry data (`data/` folder or an applicable
-/// overlay)? Only the file names are read.
+/// overlay)? Only the file names are read, through the same links as [`dir_files`].
 fn registry_data(p: &Pack) -> bool {
     let is_registry = |rel: &str| {
         let rest = rel.strip_prefix("data/").or_else(|| {
@@ -994,10 +1169,11 @@ fn registry_data(p: &Pack) -> bool {
             while let Some((d, rel)) = stack.pop() {
                 let Ok(rd) = std::fs::read_dir(&d) else { continue };
                 for e in rd.flatten() {
+                    let Ok(kind) = e.file_type() else { continue };
                     let r = format!("{rel}{}", e.file_name().to_string_lossy());
-                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    if kind.is_dir() || (kind.is_symlink() && above_listed(&r, &p.overlays) && e.path().is_dir()) {
                         stack.push((e.path(), format!("{r}/")));
-                    } else if is_registry(&r) {
+                    } else if kind.is_file() && is_registry(&r) {
                         return true;
                     }
                 }
@@ -1014,15 +1190,19 @@ fn registry_data(p: &Pack) -> bool {
 }
 
 #[cfg(test)]
+mod tests_ecarts_m31;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn pack(id: &str, source: Source, features: &[&str]) -> Pack {
+    pub(super) fn pack(id: &str, source: Source, features: &[&str]) -> Pack {
         Pack {
             id: id.into(),
             source,
             description: Value::String(String::new()),
             features: features.iter().map(|s| (*s).to_owned()).collect(),
+            compat: Compat::Compatible,
             overlays: Vec::new(),
             filter: None,
             loc: Loc::Vanilla,
@@ -1074,15 +1254,12 @@ mod tests {
     #[test]
     fn backup_question_like_the_game() {
         let root = rc_testdata::scratch(std::env::temp_dir().join(format!("rc-backupq-{}", std::process::id())));
-        let enabled = |v: &[&str]| {
-            c(vec![(
-                "DataPacks",
-                c(vec![
-                    ("Enabled", Nbt::List(v.iter().map(|x| st(x)).collect())),
-                    ("Disabled", Nbt::List(Vec::new())),
-                ]),
-            )])
+        let config = |on: &[&str], off: &[&str]| {
+            let list = |v: &[&str]| Nbt::List(v.iter().map(|x| st(x)).collect());
+            c(vec![("DataPacks", c(vec![("Enabled", list(on)), ("Disabled", list(off))]))])
         };
+        let enabled = |v: &[&str]| config(v, &[]);
+        let backup_question = |w: &Path| backup_question(w, OpenRules::default());
         let plain = root.join("vanilla");
         world(&plain, c(vec![("dimensions", c(vanilla_dims()))]), c(vec![]));
         assert_eq!(backup_question(&plain), None);
@@ -1114,8 +1291,11 @@ mod tests {
         std::fs::create_dir_all(p.join("data/x/worldgen/biome")).expect("folder");
         std::fs::write(p.join("data/x/worldgen/biome/b.json"), b"{}").expect("biome");
         assert_eq!(backup_question(&packed), Some(Unstable::Experimental));
+        world(&packed, c(vec![("dimensions", c(vanilla_dims()))]), config(&["vanilla"], &["file/p"]));
+        assert_eq!(backup_question(&packed), None, "pack disabled");
+        // Neither chosen nor disabled: the opening takes it.
         world(&packed, c(vec![("dimensions", c(vanilla_dims()))]), enabled(&["vanilla"]));
-        assert_eq!(backup_question(&packed), None, "pack not enabled");
+        assert_eq!(backup_question(&packed), Some(Unstable::Experimental), "new pack");
 
         // End missing from the settings: unstable, unless an enabled world pack brings it (the old
         // code only judged the dimensions present).
@@ -1126,10 +1306,21 @@ mod tests {
         let e = no_end.join("datapacks").join("e");
         std::fs::create_dir_all(e.join("data/minecraft/dimension")).expect("folder");
         std::fs::write(e.join("pack.mcmeta"), meta).expect("meta");
-        std::fs::write(e.join("data/minecraft/dimension/the_end.json"), b"{}").expect("dimension");
+        let end = |source: &str| {
+            let source = serde_json::json!({ "type": source });
+            let noise = serde_json::json!({ "type": "noise", "settings": "end", "biome_source": source });
+            serde_json::json!({ "type": "the_end", "generator": noise }).to_string()
+        };
+        let end_file = e.join("data/minecraft/dimension/the_end.json");
+        std::fs::write(&end_file, end("minecraft:the_end")).expect("dimension");
         assert_eq!(backup_question(&no_end), None, "End brought by a world pack");
-        world(&no_end, c(vec![("dimensions", c(dims))]), enabled(&["vanilla"]));
-        assert_eq!(backup_question(&no_end), Some(Unstable::Experimental), "pack not enabled");
+        world(&no_end, c(vec![("dimensions", c(dims))]), config(&["vanilla"], &["file/e"]));
+        assert_eq!(backup_question(&no_end), Some(Unstable::Experimental), "pack disabled");
+        // The pack's dimension replaces the saved one, and is judged in its place.
+        world(&no_end, c(vec![("dimensions", c(vanilla_dims()))]), enabled(&["vanilla", "file/e"]));
+        assert_eq!(backup_question(&no_end), None, "same End as the game's");
+        std::fs::write(&end_file, end("minecraft:fixed")).expect("dimension");
+        assert_eq!(backup_question(&no_end), Some(Unstable::Experimental), "End of another shape");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1204,8 +1395,8 @@ mod tests {
         let m = parse_meta(
             br#"{"pack":{"description":"x"},"overlays":{"entries":[
                 {"directory":"old","formats":[10,20]},
-                {"directory":"now","min_format":121,"max_format":[121,5]},
-                {"directory":"later","min_format":[122],"max_format":200}]}}"#,
+                {"directory":"now","formats":121,"min_format":121,"max_format":[121,5]},
+                {"directory":"later","formats":[122,200],"min_format":[122],"max_format":200}]}}"#,
         )
         .unwrap();
         assert_eq!(m.overlays, s(&["now"]));
@@ -1315,7 +1506,7 @@ mod tests {
 
     /// Link to a folder; on Windows without the right to make one, a junction, which counts as a
     /// link here. `false`: neither is possible.
-    fn link_dir(target: &Path, link: &Path) -> bool {
+    pub(super) fn link_dir(target: &Path, link: &Path) -> bool {
         #[cfg(windows)]
         let made = std::os::windows::fs::symlink_dir(target, link).is_ok() || {
             // The command reads `/` as an option.

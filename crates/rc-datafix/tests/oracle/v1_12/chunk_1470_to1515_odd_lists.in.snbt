@@ -1,0 +1,13 @@
+{
+    DataVersion: 1470,
+    Level: {
+        Heightmaps: {WORLD_SURFACE_WG: 1, LIQUID: 2, SOLID: {a: 1}, MOTION_BLOCKING_NO_LEAVES: 3},
+        Structures: {Starts: {a: 5, b: {id: "EndCity", Children: [I; 1, 2]}, c: {id: "Ocean_Ruin", Children: [{id: "ORP", Template: "ruin/ruin1_brick"}, {id: "ORP", Template: "minecraft:ruin/ruin4_warm"}]},
+            d: {id: "Igloo", Children: [{id: "Iglu", Template: "igloo/igloo_top"}, {id: "Other"}]}, e: {Children: [{Template: "second_floor"}]}, f: {id: "Village", Children: "x"}}},
+        TileEntities: [{id: "minecraft:chest", Items: [
+            {id: "minecraft:stick", Count: 1b, tag: {ench: [I; 1, 2], Enchantments: 5}},
+            {id: "minecraft:stick", Count: 1b, tag: {StoredEnchantments: [B; 1b], Enchantments: [{id: 1s}]}},
+            {id: "minecraft:stick", Count: 1b, tag: {ench: [{id: 4294967312L}, {id: 5}, {id: "0"}]}}
+        ]}]
+    }
+}

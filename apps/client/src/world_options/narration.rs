@@ -82,11 +82,11 @@ pub(super) fn name_rule(control: &mut Widget, gui: &Gui, name_key: &str, value: 
 }
 
 /// Before the buttons of a player: the name, then the state if there is one.
-pub(super) fn player_row(gui: &Gui, w: &World, p: &Player, is_hidden: bool) -> String {
-    let online = w.players.iter().any(|x| x.uuid == p.uuid);
-    let status = social_status(rc_client::session::is_blocked_last_known(p.uuid), is_hidden, online);
+pub(super) fn player_row(gui: &Gui, w: &World, player: u128, is_hidden: bool) -> String {
+    let online = w.players.iter().any(|x| x.uuid == player);
+    let status = social_status(rc_client::session::is_blocked_last_known(player), is_hidden, online);
     let status = status.map_or_else(String::new, |k| format!("{}, ", t(gui, k)));
-    format!("{}, {status}", p.name)
+    format!("{}, {status}", w.name_of(player))
 }
 
 /// Said when a page of players shown has none: nobody found (unless the text is being typed), or

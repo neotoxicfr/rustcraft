@@ -264,6 +264,14 @@ pub fn view_vector(pitch: f32, yaw: f32) -> [f64; 3] {
     [f64::from(ys * xc), f64::from(-xs), f64::from(yc * xc)]
 }
 
+/// Velocity a riptide trident of `strength` adds to its player along its look, in `f32`.
+pub fn riptide_push(yaw: f32, pitch: f32, strength: f32) -> [f64; 3] {
+    let (yr, xr) = (yaw * DEG, pitch * DEG);
+    let d = [-sin_t(yr) * cos_t(xr), -sin_t(xr), cos_t(yr) * cos_t(xr)];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    d.map(|c| f64::from(c * (strength / dist)))
+}
+
 /// Slide along a honey block at `c`: speed after the slide, `None` if the entity does not
 /// slide (on the ground, above the block, not fast enough downwards, or not against a side
 /// face). Common to the physics engine's entities and the integrated server's projectiles.
@@ -824,8 +832,19 @@ impl Tables {
             .is_some_and(|&b| self.special.glide_through.get(b as usize).copied().unwrap_or(false))
     }
 
-    fn suppresses_bounce(&self, s: u32) -> bool {
+    /// Landing with state `s` under the feet never bounces (carpets and the like on a bouncy block).
+    pub fn suppresses_bounce(&self, s: u32) -> bool {
         self.block.get(s as usize).is_some_and(|&b| self.no_bounce[b as usize])
+    }
+
+    /// Walking on state `s` holds back (slime block).
+    pub fn is_slime(&self, s: u32) -> bool {
+        self.inside(s) == inside::SLIME
+    }
+
+    /// State `s` is a bubble column, going up or down.
+    pub fn is_bubble_column(&self, s: u32) -> bool {
+        self.inside(s) & 0x7F == inside::BUBBLE_COLUMN
     }
 
     fn inside(&self, s: u32) -> u8 {
@@ -1809,13 +1828,7 @@ impl Player {
         if self.jump_delay > 0 {
             self.jump_delay -= 1;
         }
-        if self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] < 9.0e-6 {
-            self.vel[0] = 0.0;
-            self.vel[2] = 0.0;
-        }
-        if self.vel[1].abs() < 0.003 {
-            self.vel[1] = 0.0;
-        }
+        self.drop_tiny_velocity();
         // Inputs (§ 2.4): ×0.98, sneaking, "square" correction.
         if sx != 0.0 || fz != 0.0 {
             sx *= 0.98;
@@ -2049,6 +2062,47 @@ impl Player {
             self.vel[0] += f64::from(-sin_t(r) * 0.2);
             self.vel[2] += f64::from(cos_t(r) * 0.2);
         }
+    }
+
+    /// The speeds too small to count, forgotten at the start of the AI step: the two horizontal
+    /// axes together, the vertical one alone.
+    fn drop_tiny_velocity(&mut self) {
+        if self.vel[0] * self.vel[0] + self.vel[2] * self.vel[2] < 9.0e-6 {
+            self.vel[0] = 0.0;
+            self.vel[2] = 0.0;
+        }
+        if self.vel[1].abs() < 0.003 {
+            self.vel[1] = 0.0;
+        }
+    }
+
+    /// One tick of a player as a server that only receives its positions simulates it, keys
+    /// unknown but `shift`: currents, small speeds dropped, movement without input (friction,
+    /// gravity, collisions), effects of the blocks touched. The caller places the body first (the
+    /// client's position, look, pose and state) and keeps only its velocity and its ground flag.
+    pub fn server_tick(&mut self, shift: bool, w: &dyn World, t: &Tables) {
+        let input = Input { shift, ..Input::default() };
+        self.old_pos = self.pos;
+        self.descending = shift;
+        self.was_in_powder_snow = self.in_powder_snow;
+        self.in_powder_snow = false;
+        if self.spectator {
+            self.on_ground = false;
+        }
+        self.update_support(&self.ctx(w, t));
+        self.update_fluids(w, t);
+        self.drop_tiny_velocity();
+        self.travel(0.0, 0.0, input, w, t);
+        self.block_effects(input, w, t);
+        self.landed_on = None;
+        self.honey_slides = 0;
+    }
+
+    /// The jump a server recognizes in its player's movement (it left the ground upwards): the
+    /// velocity of a jump from where the body stands.
+    pub fn server_jump(&mut self, w: &dyn World, t: &Tables) {
+        self.update_support(&self.ctx(w, t));
+        self.jump_from_ground(w, t);
     }
 
     /// Jump boost bonus: 0.1 × (amplifier + 1).
@@ -2330,17 +2384,8 @@ impl Player {
     /// 20 ticks of spin attack and, on the ground, a 1.2 movement upwards. `shift`:
     /// Shift held (caution at the edge during this movement).
     pub fn riptide(&mut self, strength: f32, shift: bool, w: &dyn World, t: &Tables) {
-        let (yr, xr) = (self.yaw * DEG, self.pitch * DEG);
-        let mut xd = -sin_t(yr) * cos_t(xr);
-        let mut yd = -sin_t(xr);
-        let mut zd = cos_t(yr) * cos_t(xr);
-        let dist = (xd * xd + yd * yd + zd * zd).sqrt();
-        xd *= strength / dist;
-        yd *= strength / dist;
-        zd *= strength / dist;
-        self.push([f64::from(xd), f64::from(yd), f64::from(zd)]);
+        self.push(riptide_push(self.yaw, self.pitch, strength));
         self.spin_attack_ticks = 20;
-        self.spin_attack = true;
         if self.on_ground {
             let input = Input { shift, ..Default::default() };
             self.descending = shift;

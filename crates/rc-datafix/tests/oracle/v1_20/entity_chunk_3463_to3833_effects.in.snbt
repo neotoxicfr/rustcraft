@@ -1,0 +1,13 @@
+{DataVersion: 3463, Position: [I; 0, 0], Entities: [
+    {id: "minecraft:zombie", ActiveEffects: [{Id: 1, Amplifier: 1b, Duration: 200, Ambient: 0b, ShowParticles: 1b, ShowIcon: 1b, FactorCalculationData: {}, HiddenEffect: {Id: 1, Amplifier: 0b, Duration: 900, HiddenEffect: {Id: 2b}}}, {Id: 99, Duration: 5}, {Id: "speed", id: "kept"}, {Duration: 1s, HiddenEffect: 5}, 5]},
+    {id: "minecraft:zombie", ActiveEffects: 5, active_effects: ["x"]},
+    {id: "minecraft:mooshroom", Type: "brown", EffectId: 16b, EffectDuration: 100},
+    {id: "minecraft:mooshroom", EffectId: 0b, EffectDuration: 100},
+    {id: "minecraft:mooshroom", EffectId: 5b},
+    {id: "minecraft:mooshroom", EffectId: 0b, stew_effects: "x"},
+    {id: "minecraft:cow", EffectId: 16b, EffectDuration: 100},
+    {id: "minecraft:arrow", CustomPotionEffects: [{Id: 5, Duration: 3}], ActiveEffects: []},
+    {id: "minecraft:arrow", CustomPotionEffects: "x"},
+    {id: "minecraft:spectral_arrow", CustomPotionEffects: [{Id: 5}]},
+    {id: "minecraft:area_effect_cloud", Effects: [{Id: 7, Amplifier: 1b}], ActiveEffects: [{Id: 33}]},
+    {id: "minecraft:zombie", ActiveEffects: [{Id: 1}, {Id: 2}, {Id: 3}, {Id: 4}, {Id: 5}, {Id: 6}, {Id: 7}, {Id: 8}, {Id: 9}, {Id: 10}, {Id: 11}, {Id: 12}, {Id: 13}, {Id: 14}, {Id: 15}, {Id: 16}, {Id: 17}, {Id: 18}, {Id: 19}, {Id: 20}, {Id: 21}, {Id: 22}, {Id: 23}, {Id: 24}, {Id: 25}, {Id: 26}, {Id: 27}, {Id: 28}, {Id: 29}, {Id: 30}, {Id: 31}, {Id: 32}, {Id: 33}, {Id: 34}, {Id: 0}, {Id: -1}]}]}

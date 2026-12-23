@@ -1,0 +1,18 @@
+{
+    DataVersion: 4421,
+    Entities: [
+        {
+            Passengers: [
+                {
+                    equipment: {body: {count: 1, id: "minecraft:iron_chain"}},
+                    id: "minecraft:happy_ghast"
+                }
+            ],
+            id: "minecraft:pig"
+        },
+        {
+            Passengers: [{weather_state: 1, equipment: {body: "minecraft:chain"}, id: "minecraft:copper_golem"}],
+            id: "minecraft:pig"
+        }
+    ]
+}

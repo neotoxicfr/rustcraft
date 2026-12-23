@@ -1,0 +1,6 @@
+{
+    RandomSeed: 7L,
+    generatorName: "customized",
+    generatorOptions: {seaLevel: 70},
+    legacy_custom_options: 5
+}

@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::rules::*;
+use crate::mobs::recent::shrieker::Tracker;
 use crate::nbtio::{float, int, list, set};
 use crate::player::Stack;
 use crate::server::Server;
@@ -65,6 +66,8 @@ pub struct Vitals {
     pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// G5-F04: a smash on a target on the ground: block particles on the next landing.
     pub extra_fall_particles: bool,
+    /// Its warnings by sculk shriekers (`warden_spawn_tracker`), kept at a respawn.
+    pub warden_tracker: Tracker,
     /// Invulnerability window (§ 2.3 step 7) and last hit.
     pub cooldown: i32,
     pub last_hurt: f32,
@@ -232,6 +235,7 @@ impl Vitals {
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
             piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
+            warden_tracker: Tracker::load(p.get("warden_spawn_tracker")),
             in_water: false,
             cooldown: 0,
             last_hurt: 0.0,
@@ -294,6 +298,7 @@ impl Vitals {
             Some(p) => set(root, "current_explosion_impact_pos", Nbt::List(p.map(Nbt::Double).to_vec())),
             None => crate::nbtio::remove(root, "current_explosion_impact_pos"),
         }
+        set(root, "warden_spawn_tracker", self.warden_tracker.save());
         set(root, "DeathTime", Nbt::Short(self.death_time as i16));
         set(root, "SleepTimer", Nbt::Short(self.sleep_timer as i16));
         match self.sleeping {
@@ -814,6 +819,11 @@ impl Server {
             self.play_sound(info.hurt_sound, 7, self.pos, 1.0, pitch);
             self.thorns_hit_sound(ty, 7, self.pos);
         }
+        // Any full hurt, fire and hunger included, sends the player its velocity at the next
+        // tracking; drowning does not, nor a hit parried whole.
+        if full && (!blocked || dealt > 0.0) && !self.damage_tag(ty, "no_impact") {
+            self.request_player_velocity();
+        }
         // Effects on injury (infestation): any hit that landed. The silverfish appear in the world
         // handed to the hit, like the game's.
         if !blocked || dealt > 0.0 {
@@ -837,7 +847,7 @@ impl Server {
                 rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
             });
         let uuid = crate::nbtio::uuid_text(m.uuid);
-        let mut c = self.cmd.scores.decorate(&uuid, base.clone());
+        let mut c = self.team_of_mob(m).map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover =
             Some(std::sync::Arc::new(rc_text::HoverEvent::Entity { id: ty, uuid: m.uuid, name: Some(base) }));
         c.style.insertion = Some(std::sync::Arc::from(uuid));
@@ -917,16 +927,11 @@ impl Server {
     }
 
     /// Entity credited with the death without an author: the player who hurt the player at most
-    /// 100 ticks ago (none if it left this world: the game then names no mob either), otherwise the
+    /// 100 ticks ago (none if it left the game: the game then names no mob either), otherwise the
     /// last mob that hurt it at most 100 ticks ago, still alive.
     fn kill_credit(&self) -> Option<rc_text::Component> {
         if let Some(id) = self.recent_player_attacker() {
-            let killer = if id == self.player_id {
-                crate::commands::ents::E::Player
-            } else {
-                crate::commands::ents::E::OtherPlayer(id)
-            };
-            return self.player_in_this_world(id).then(|| self.ent_display(killer));
+            return self.player_in_game(id).map(|killer| self.ent_display(killer));
         }
         let (who, ts) = self.mobs.player_hurt_by?;
         if self.mobs.player_ticks - ts > 100 {
@@ -1085,7 +1090,7 @@ impl Server {
     pub(crate) fn mob_kill_credit(&self, m: &crate::mobs::mob::Mob) -> Option<rc_text::Component> {
         use crate::mobs::mob::Ent as E;
         if m.last_hurt_by_player > 0 {
-            return Some(self.player_display_name());
+            return self.credited_player(m).map(|player| self.ent_display(player));
         }
         match m.last_hurt_by_mob?.0 {
             E::Player => Some(self.player_display_name()),
@@ -1125,7 +1130,7 @@ impl Server {
                 if i == 0 {
                     continue;
                 }
-                if self.life.items.enchantment(&s, "minecraft:vanishing_curse") > 0 {
+                if self.ench_has(&s, "minecraft:prevent_equipment_drop") {
                     continue;
                 }
                 self.drop_from_player_with(s, true);
@@ -1379,7 +1384,7 @@ impl Server {
                 self.hurt("minecraft:starve", 1.0);
             }
         }
-        self.player_boots_tick(); // G5-F02e: Frost Walker, Soul Speed
+        self.player_worn_tick(); // Frost Walker, Soul Speed
         if self.game_mode != 3 {
             self.environment_damage();
         } else {
@@ -1724,6 +1729,7 @@ impl Server {
                 let pos = self.pos;
                 let src = Some(crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Player));
                 self.game_event_src("minecraft:hit_ground", pos, src, Some(st));
+                self.player_bounces(fall, support, effect_st);
             }
             self.life.vit.fall = 0.0;
         }
@@ -1847,6 +1853,8 @@ impl Server {
         v.crit = Default::default(); // new game player: criteria all rewritten
         // A kept score goes out again, like the game's copy onto the new player.
         v.sent_score = None;
+        self.mobs.player_vel = [0.0; 3];
+        self.life.attrs.motion.forget_request();
         self.mobs.wild.player_stingers = 0;
         self.mobs.wild.remove_stinger_time = 0;
         self.proj_player.arrow_count = 0;
@@ -1854,6 +1862,7 @@ impl Server {
         // The new player looks through its own eyes. Nothing to send: the respawn packet already
         // puts the client's camera back on the player.
         self.prog.cmds.camera = None;
+        self.maps_forget_player();
         self.forget_the_old_player();
     }
 
@@ -2238,6 +2247,8 @@ impl Server {
         // A spectator no longer counts among the active sleeping players of the world the player
         // stands in, even when the command runs in another one (`execute in`).
         self.in_players_world(Server::update_sleeping_list);
+        // Nor does it always load chunks (`spectators_generate_chunks`).
+        self.in_players_world(Server::generation_follows_players);
         self.send_attributes();
     }
 }

@@ -1,0 +1,58 @@
+{
+    seed: 7L,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {
+                    layers: [
+                        {block: "minecraft:bedrock", height: 1},
+                        {block: "minecraft:short_grass", height: 1},
+                        {height: 2}
+                    ],
+                    structures: {},
+                    biome: "minecraft:plains"
+                },
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:preset": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: "minecraft:overworld",
+                biome_source: {preset: "minecraft:overworld", type: "minecraft:multi_noise"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:fixed": {
+            type: "minecraft:overworld",
+            generator: {
+                settings: {default_fluid: "minecraft:water", default_block: "minecraft:short_grass"},
+                biome_source: {biome: "minecraft:desert", type: "minecraft:fixed"},
+                type: "minecraft:noise"
+            }
+        },
+        "mymod:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}},
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                settings: {default_fluid: "minecraft:lava", default_block: {Name: "minecraft:grass"}},
+                seed: 7L,
+                biome_source: {
+                    biomes: ["minecraft:nether_wastes", "minecraft:warped_forest"],
+                    scale: 2,
+                    type: "minecraft:checkerboard"
+                },
+                type: "minecraft:noise"
+            }
+        },
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                settings: "minecraft:end",
+                biome_source: {type: "minecraft:the_end"},
+                type: "minecraft:noise"
+            }
+        }
+    }
+}

@@ -38,23 +38,6 @@ enum Input {
     Motion((f32, f32)),
 }
 
-/// `event` presses the advancements key, assigned to `assigned`, in the game: a key (not its
-/// repetition) or, like any assignment, a mouse button once the mouse is captured (free, the click
-/// captures it).
-fn is_advancements_press(event: &WindowEvent, assigned: &str, captured: bool) -> bool {
-    match event {
-        WindowEvent::KeyboardInput { event: k, .. } => {
-            k.state == ElementState::Pressed
-                && !k.repeat
-                && matches!(k.physical_key, PhysicalKey::Code(code) if crate::options::key_name(code) == assigned)
-        }
-        WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-            captured && crate::keys::mouse_index(*button).is_some_and(|b| crate::options::mouse_name(b) == assigned)
-        }
-        _ => false,
-    }
-}
-
 /// State of the session's advancements and statistics.
 #[derive(Default)]
 pub(crate) struct Progression {
@@ -199,19 +182,21 @@ impl App {
     }
 
     /// Leaving the screen: "screen closed" (advancements), back to the parent (pause menu) or to the game.
-    fn close_progress_screen(&mut self) {
+    pub(crate) fn close_progress_screen(&mut self) {
         let Some(s) = self.progress.screen.take() else { return };
-        let parent = match &s {
+        let (parent, keyboard) = match &s {
             Screen::Advancements(a) => {
                 let _ = self.session.link.send_seen_advancements(None);
-                a.parent
+                (a.parent, a.panel.keyboard)
             }
-            Screen::Stats(s) => s.parent,
+            Screen::Stats(s) => (s.parent, s.panel.keyboard),
         };
         if !parent || !self.menus.is_open() {
             self.menus.close_all();
             self.mouse_to_game();
+            return;
         }
+        self.menus.returned(keyboard);
     }
 
     /// A server dialog takes the place of the screen, which comes back when it closes.
@@ -279,7 +264,7 @@ impl App {
         };
         match step[0].as_str() {
             "progadv" => self.open_advancements(false, false),
-            "progpause" => self.open_pause(false),
+            "progpause" => self.open_pause(),
             "progmouse" => put(self, n(1), n(2)),
             "progclick" | "progdrag" => {
                 put(self, n(1), n(2));
@@ -310,24 +295,11 @@ impl App {
         }
     }
 
-    /// Input: open screen (everything goes to it), or the advancements key in game.
+    /// Input: open screen (everything goes to it). The advancements key in game goes through the
+    /// assignments (`keys.rs`), after the F3 + … combinations.
     pub(crate) fn progress_window_event(&mut self, event: &WindowEvent) -> bool {
         const KEY: &str = "key_key.advancements";
         if self.progress.screen.is_none() {
-            // Advancements key (L) in game, with no other screen.
-            if is_advancements_press(event, self.options.s(KEY), self.grabbed)
-                && self.front.in_world
-                && !self.front.is_open()
-                && !self.menus.is_open()
-                && !self.screens.open
-                && !self.creative_ui.open
-                && self.chat.input.is_none()
-                && self.death.is_none()
-                && self.exact.dialog.is_none()
-            {
-                self.open_advancements(false, false);
-                return true;
-            }
             return false;
         }
         let mouse = self.gui_mouse();
@@ -368,23 +340,3 @@ impl App {
 #[cfg(test)]
 #[path = "tests_ecarts_m30/progress_app.rs"]
 mod tests_ecarts_m30;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The advancements key assigned to a mouse button opens the screen from that button, once the
-    /// mouse is captured; before, only the keyboard was looked at and the assignment did nothing.
-    #[test]
-    fn advancements_key_can_be_a_mouse_button() {
-        let click = |state, button| WindowEvent::MouseInput { device_id: winit::event::DeviceId::dummy(), state, button };
-        let pressed = |button| click(ElementState::Pressed, button);
-        let side = "key.mouse.4";
-        assert!(is_advancements_press(&pressed(MouseButton::Back), side, true));
-        assert!(is_advancements_press(&pressed(MouseButton::Middle), "key.mouse.middle", true));
-        assert!(!is_advancements_press(&pressed(MouseButton::Back), side, false), "free mouse");
-        assert!(!is_advancements_press(&pressed(MouseButton::Forward), side, true), "another button");
-        assert!(!is_advancements_press(&click(ElementState::Released, MouseButton::Back), side, true), "release");
-        assert!(!is_advancements_press(&pressed(MouseButton::Back), "key.keyboard.l", true), "assigned to a key");
-    }
-}

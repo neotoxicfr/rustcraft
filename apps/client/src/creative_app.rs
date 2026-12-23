@@ -368,7 +368,7 @@ impl App {
         }
     }
 
-    fn max_stack(&self, s: &ItemStack) -> i32 {
+    pub(crate) fn max_stack(&self, s: &ItemStack) -> i32 {
         crate::menu::Rules::max_stack(&self.creative_rules(), s)
     }
 

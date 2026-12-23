@@ -403,7 +403,7 @@ fn decode_kinetic(b: &[u8]) -> Option<Kinetic> {
 }
 
 /// Level of an enchantment (by registry name) in the stack's `enchantments` component.
-fn enchantment_level(view: &crate::stack::StackRef<'_>, names: &[String], wanted: &str) -> i32 {
+pub(crate) fn enchantment_level(view: &crate::stack::StackRef<'_>, names: &[String], wanted: &str) -> i32 {
     use rc_proto::{Reader, varint::read_varint};
     let Some(b) = view.patch("minecraft:enchantments") else { return 0 };
     let r = &mut Reader::new(b);
@@ -659,53 +659,55 @@ fn component<'s>(
     (info.is_some_and(|i| i.components.contains(&c)) && !st.removed.contains(&c)).then_some(None)
 }
 
-/// Use animation of a stack, like the game: that of the item (bow, crossbow, trident,
-/// brush, bundle), otherwise that of the `consumable` component, otherwise block (`blocks_attacks`), otherwise
-/// spear (`kinetic_weapon`), otherwise none.
-fn use_anim(view: &crate::stack::StackRef<'_>, ids: &crate::stack::ComponentIds, ench: &[String]) -> UseAnim {
+/// Use animation of a stack (number of the game's list: 0 none, 1 eat, 2 drink, 3 block, 4 bow,
+/// 5 trident, 6 crossbow, 7 spyglass, 8 horn, 9 brush, 10 bundle, 11 spear), like the game: that of
+/// the item (bow, crossbow, trident, spyglass, horn, brush, bundle), otherwise that of the
+/// `consumable` component, otherwise block (`blocks_attacks`), otherwise spear (`kinetic_weapon`),
+/// otherwise none.
+pub(crate) fn use_animation_id(view: &crate::stack::StackRef<'_>, ids: &crate::stack::ComponentIds) -> i32 {
     let (st, info) = (view.stack, view.info);
     match view.item_name() {
-        "minecraft:bow" => return UseAnim::Bow,
-        "minecraft:trident" => return UseAnim::Trident,
-        "minecraft:brush" => return UseAnim::Brush,
-        "minecraft:crossbow" => {
+        "minecraft:bow" => return 4,
+        "minecraft:trident" => return 5,
+        "minecraft:crossbow" => return 6,
+        "minecraft:spyglass" => return 7,
+        "minecraft:goat_horn" => return 8,
+        "minecraft:brush" => return 9,
+        n if n.ends_with("bundle") => return 10,
+        _ => {}
+    }
+    match component(ids, info, st, "minecraft:consumable") {
+        // Duration (float) then animation.
+        Some(Some(b)) => {
+            let r = &mut rc_proto::Reader::new(b);
+            r.take(4).ok().and_then(|_| rc_proto::varint::read_varint(r).ok()).unwrap_or(1)
+        }
+        Some(None) => info.and_then(|i| i.consumable.as_ref()).map_or(1, |c| i32::from(c.animation)),
+        None if component(ids, info, st, "minecraft:blocks_attacks").is_some() => 3,
+        None if kinetic_of(view, ids).is_some() => 11,
+        None => 0,
+    }
+}
+
+/// First-person movement of the use animation of a stack.
+fn use_anim(view: &crate::stack::StackRef<'_>, ids: &crate::stack::ComponentIds, ench: &[String]) -> UseAnim {
+    match use_animation_id(view, ids) {
+        1 | 2 => UseAnim::Eat,
+        // The shield keeps its own pose (item model "blocking").
+        3 if view.item_name() != "minecraft:shield" => UseAnim::Block,
+        4 => UseAnim::Bow,
+        5 => UseAnim::Trident,
+        6 if view.item_name() == "minecraft:crossbow" => {
             // 1.25 s minus 0.25 s per quick charge level, at least 0, in ticks.
             let level = enchantment_level(view, ench, "minecraft:quick_charge");
             let seconds = (1.25 - 0.25 * level as f32).max(0.0);
-            return UseAnim::Crossbow((seconds * 20.0).floor() as i32);
+            UseAnim::Crossbow((seconds * 20.0).floor() as i32)
         }
+        9 => UseAnim::Brush,
+        10 => UseAnim::Bundle,
+        11 => UseAnim::Spear(kinetic_of(view, ids)),
         // Spyglass and goat horn: no movement of their own in first person.
-        "minecraft:spyglass" | "minecraft:goat_horn" => return UseAnim::Plain,
-        n if n.ends_with("bundle") => return UseAnim::Bundle,
-        _ => {}
-    }
-    if let Some(c) = component(ids, info, st, "minecraft:consumable") {
-        let anim = match c {
-            // Duration (float) then animation.
-            Some(b) => {
-                let r = &mut rc_proto::Reader::new(b);
-                r.take(4).ok().and_then(|_| rc_proto::varint::read_varint(r).ok()).unwrap_or(1)
-            }
-            None => info.and_then(|i| i.consumable.as_ref()).map_or(1, |c| i32::from(c.animation)),
-        };
-        return match anim {
-            1 | 2 => UseAnim::Eat,
-            3 if view.item_name() != "minecraft:shield" => UseAnim::Block,
-            4 => UseAnim::Bow,
-            5 => UseAnim::Trident,
-            9 => UseAnim::Brush,
-            10 => UseAnim::Bundle,
-            11 => UseAnim::Spear(kinetic_of(view, ids)),
-            _ => UseAnim::Plain,
-        };
-    }
-    if component(ids, info, st, "minecraft:blocks_attacks").is_some() {
-        // The shield keeps its own pose (item model "blocking").
-        return if view.item_name() == "minecraft:shield" { UseAnim::Plain } else { UseAnim::Block };
-    }
-    match kinetic_of(view, ids) {
-        Some(k) => UseAnim::Spear(Some(k)),
-        None => UseAnim::Plain,
+        _ => UseAnim::Plain,
     }
 }
 

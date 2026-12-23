@@ -1,0 +1,26 @@
+{
+    DataVersion: 1960,
+    Level: {
+        Status: "full",
+        isLightOn: 1b,
+        Sections: [{Y: 0b, SkyLight: [B; 0, 1]}],
+        Entities: [
+            {
+                id: "minecraft:villager",
+                Gossips: [
+                    {Type: "golem", Value: 10},
+                    {Type: "trading", Value: 2},
+                    {Value: 1},
+                    {Type: "minecraft:golem"},
+                    {Type: 5},
+                    7
+                ]
+            },
+            {id: "minecraft:villager", Gossips: {Type: "golem"}},
+            {id: "minecraft:villager", Gossips: [I; 1, 2]},
+            {id: "minecraft:villager", Gossips: "golem"},
+            {id: "minecraft:villager"},
+            {id: "minecraft:zombie_villager", Gossips: [{Type: "golem"}]}
+        ]
+    }
+}

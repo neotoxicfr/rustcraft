@@ -330,6 +330,15 @@ fn normalize_id(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(':') { std::borrow::Cow::Borrowed(s) } else { std::borrow::Cow::Owned(format!("minecraft:{s}")) }
 }
 
+/// Remaining fraction (1 → 0) of the cooldown of `stack` at the local player, at the tick.
+pub fn cooldown_of(stack: &rc_proto_v777::item::ItemStack) -> f32 {
+    COOLDOWNS.with(|c| {
+        let c = c.borrow();
+        let group = c.as_ref().and_then(|f| Some((f, cooldown_group(stack, &f.names, f.use_cooldown)?)));
+        group.map_or(0.0, |(f, group)| f.cooldowns.percent(&group, 0.0))
+    })
+}
+
 /// Translucent white veil of a slot on cooldown (pearl, shield, chorus…), between the durability
 /// bar and the count.
 pub fn cooldown_veil(gui: &mut Gui, stack: &rc_proto_v777::item::ItemStack, x: f32, y: f32) {
@@ -465,6 +474,12 @@ impl Hud {
     /// Experience level (enchantment and anvil costs).
     pub fn experience_level(&self) -> i32 {
         self.xp_level
+    }
+
+    /// Something eaten on the spot by the player: food then saturation, bounded by the food.
+    pub fn eat(&mut self, food: i32, saturation: f32) {
+        self.food = (self.food + food).clamp(0, 20);
+        self.saturation = (self.saturation + saturation).clamp(0.0, self.food as f32);
     }
 
     pub fn food_level(&self) -> i32 {

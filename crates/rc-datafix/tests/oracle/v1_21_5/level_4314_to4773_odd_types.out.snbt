@@ -1,0 +1,30 @@
+{
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 1b},
+    CustomBossEvents: {
+        "a:b": {Name: 5},
+        "a:c": {Name: {hover_event: {action: "show_item", id: "minecraft:iron_chain"}, text: ""}}
+    },
+    wandering_trader_migration_data: {spawn_delay: 100, spawn_chance: 25},
+    game_rules: "none",
+    Time: 24000,
+    enabled_features: "minecraft:locator_bar",
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; 0, 70, 4], yaw: 45.0f},
+    weather_data: {raining: 1b, thundering: 0b, thunder_time: 0, clear_weather_time: 12, rain_time: 0},
+    scheduled_events: {events: []},
+    world_gen_settings: {generate_structures: 0b},
+    dragon_fight: {dragon_uuid: [I; 1, 2, 3, 4], respawn_stage: "start", respawn_time: 0, more: 1b},
+    world_clocks: {"minecraft:overworld": {total_ticks: 24000L, paused: 0b}},
+    DataVersion: 4314,
+    world_border: {
+        center_z: 3.0d,
+        damage_per_block: 0.2d,
+        size: 1000.0d,
+        warning_time: 12,
+        safe_zone: 1.0d,
+        warning_blocks: 1294967296,
+        lerp_target: 5.0d,
+        lerp_time: 12L,
+        center_x: 0.0d
+    },
+    removed_features: ["minecraft:bundle"]
+}

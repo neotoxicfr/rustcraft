@@ -112,16 +112,31 @@ impl Server {
         self.kept_index.placed(id, to, list.len() - 1);
         self.life.drop_chunks.extend([from, to]);
         self.deco_moved_to_chunk(id, to);
-        let (seen_before, seen_now) = (self.sent.contains(&from), self.sent.contains(&to));
-        if !visible || seen_before == seen_now {
-            return if seen_before && seen_now { KeptEntityMove::InView } else { KeptEntityMove::OutOfView };
+        // Player by player: those holding both chunks follow the move, the others lose it or are
+        // given it.
+        let (before, now) = (self.holders_of_chunk(from), self.holders_of_chunk(to));
+        let follow = before.and(now);
+        if visible {
+            let (lost, given) = (before.without(now), now.without(before));
+            if !lost.is_empty() {
+                self.to_audience(lost, || {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
+                });
+            }
+            if !given.is_empty()
+                && let Some(n) = self.other(id).cloned()
+            {
+                self.deco_announce_to(given, id, &n, !follow.is_empty());
+                if let Some(pos) = crate::decoration::tracked_position(&n).filter(|_| follow.is_empty()) {
+                    self.deco_announced_at(id, pos);
+                }
+            }
         }
-        if seen_before {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-        } else if let Some(n) = self.other(id).cloned() {
-            self.deco_announce_tracked(id, &n);
+        match (follow.is_empty(), visible && before.or(now) != follow) {
+            (false, _) => KeptEntityMove::InView,
+            (true, true) => KeptEntityMove::ViewChanged,
+            (true, false) => KeptEntityMove::OutOfView,
         }
-        KeptEntityMove::ViewChanged
     }
 
     /// G5-F06: designated minecart.
@@ -317,7 +332,11 @@ impl Server {
             let mut full = n.clone();
             nbtio::set(&mut full, "UUID", nbtio::uuid_nbt(c.uuid));
             nbtio::remove(&mut full, "Passengers");
+            if crate::mobs::leash::read(&full).is_none() {
+                self.boat_leash_drop(&mut c, false);
+            }
             c.load(self, &full);
+            self.reread_portal_cooldown(i, &full);
             self.cart_put(k, c);
             return;
         }
@@ -338,7 +357,11 @@ impl Server {
                     let before = m.pos();
                     // Reading back keeps the entity's UUID (a provided `UUID` is ignored).
                     let uuid = m.uuid;
+                    if crate::mobs::leash::read(n).is_none() {
+                        self.leash_drop(&mut m, true, false);
+                    }
                     self.load_mob(&mut m, n);
+                    self.reread_portal_cooldown(i, n);
                     m.uuid = uuid;
                     if let Some(bed) = m.sleeping_in() {
                         self.put_on_bed(&mut m, bed);
@@ -478,12 +501,16 @@ impl Server {
         }
     }
 
-    /// Team of an entity, like the team of its [`Server::ent_score_name`], without formatting
-    /// its UUID (found by UUID).
+    /// Team of an entity: the one of its [`Server::ent_score_name`], without formatting its UUID
+    /// (found by UUID); a tamed animal in none takes its owner's.
     pub fn ent_team(&self, e: E) -> Option<&super::scores::Team> {
         match self.player_name_of(e) {
             Some(name) => self.cmd.scores.team_of(name),
-            None => self.cmd.scores.team_of_uuid(self.ent_uuid(e)),
+            None => {
+                let own = self.cmd.scores.team_of_uuid(self.ent_uuid(e));
+                let E::Mob(i) = e else { return own };
+                own.or_else(|| self.team_of_mob(self.mobs.mob_ref_any(i)?))
+            }
         }
     }
 
@@ -521,16 +548,23 @@ impl Server {
         DISPLAY_NAMES_BUILT.with(|n| n.set(n.get() + 1));
         let score_name = self.ent_score_name(e);
         let tell = e.is_player().then(|| format!("/tell {score_name} "));
-        let mut c = self.named_display(self.ent_name(e), score_name, self.ent_type(e), self.ent_uuid(e));
+        let team = self.ent_team(e);
+        let mut c = Self::named_display(self.ent_name(e), score_name, team, (self.ent_type(e), self.ent_uuid(e)));
         if let Some(tell) = tell {
             super::text::suggest_click(&mut c, tell);
         }
         c
     }
 
-    /// Displayed name of an entity of type `id` from its plain name and its scoreboard name.
-    pub(crate) fn named_display(&self, base: Component, score_name: String, id: String, uuid: u128) -> Component {
-        let mut c = self.cmd.scores.decorate(&score_name, base.clone());
+    /// Displayed name of an entity of type `id` from its plain name, its scoreboard name and its
+    /// team.
+    pub(crate) fn named_display(
+        base: Component,
+        score_name: String,
+        team: Option<&super::scores::Team>,
+        (id, uuid): (String, u128),
+    ) -> Component {
+        let mut c = team.map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover = Some(std::sync::Arc::new(HoverEvent::Entity { id, uuid, name: Some(base) }));
         // The scoreboard name is the insertion text (player name, or the UUID's text formatted once).
         c.style.insertion = Some(std::sync::Arc::from(score_name));
@@ -623,6 +657,33 @@ impl Server {
         }
     }
 
+    /// Whoever a command teleports stops trading, wherever it lands, and so does every trader it
+    /// carries.
+    pub(crate) fn teleport_ends_trades(&mut self, e: E) {
+        let (mut next, mut trading) = (vec![self.ent_id(e)], Vec::new());
+        while let Some(id) = next.pop() {
+            let riders = if let Some(m) = self.mobs.get(id) {
+                if self.npc_trading(m) {
+                    trading.push(id);
+                }
+                &m.mount.passengers
+            } else if let Some(c) = self.cart_ref(id) {
+                &c.passengers
+            } else {
+                continue;
+            };
+            next.extend(riders.iter().map(|p| p.id()));
+        }
+        for id in trading {
+            if let Some(slot) = self.mob_index(id)
+                && let Some(mut m) = self.mobs.list.take(slot)
+            {
+                self.npc_stop_trading(&mut m);
+                self.mobs.list.put(slot, m);
+            }
+        }
+    }
+
     /// Teleportation by a command (`tp`), like the game: `~`/`^` axes and absent or
     /// relative rotation sent to the player as relative flags (its momentum is kept on those axes, its view
     /// is not realigned), then vertical speed zero and on the ground (except when gliding),
@@ -680,6 +741,7 @@ impl Server {
             }));
             self.update_tracking();
         } else {
+            self.teleport_ends_trades(e);
             self.ent_teleport(e, abs, Some([fy, fp]));
         }
     }
@@ -741,8 +803,11 @@ impl Server {
         }
         match e {
             E::Player => {
+                zero_absolute(&mut self.mobs.player_vel, rel);
                 if !self.proj_player.fall_flying {
+                    self.mobs.player_vel[1] = 0.0;
                     self.on_ground = true;
+                    self.life.attrs.motion.told_on_ground(true);
                 }
             }
             E::OtherPlayer(_) => {

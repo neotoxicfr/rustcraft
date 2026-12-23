@@ -117,7 +117,8 @@ impl Rules for ItemRules<'_> {
         rc_assets::item::StackView::max_stack_size(&view).clamp(1, 99)
     }
     fn equip_slot(&self, s: &ItemStack) -> u8 {
-        usize::try_from(s.item).ok().and_then(|i| self.infos.get(i)).map_or(0, |i| i.equip_slot)
+        let info = usize::try_from(s.item).ok().and_then(|i| self.infos.get(i));
+        crate::stack::equip_code(s, info, self.ids.equippable)
     }
     /// Fuel: the stack carries `cooking_fuel` (patch, else default not removed).
     fn is_fuel(&self, s: &ItemStack) -> bool {
@@ -772,7 +773,10 @@ impl Screens {
                 match shown {
                     Some(st) => {
                         let d = menu::slot_def(kind, i, n);
-                        refresh_held(&mut self.cache[i], st, it, models, d.x + d.y * w, crate::stack::menu_hold(inv, i));
+                        let mut hold = crate::stack::menu_hold(inv, i);
+                        // What a grid would give is not yet anyone's (inventory, crafting table, crafter).
+                        hold.fake = d.craft_result || kind == Kind::Special(crate::menu_special::Sp::Crafter) && i == 45;
+                        refresh_held(&mut self.cache[i], st, it, models, d.x + d.y * w, hold);
                     }
                     None => self.cache[i] = None,
                 }
@@ -866,6 +870,16 @@ pub(crate) fn refresh(
     refresh_held(cache, st, it, models, seed, crate::stack::Hold::NONE);
 }
 
+/// Refreshes a stack shown without belonging to anyone ([`crate::stack::Hold::fake`]).
+pub(crate) fn refresh_fake(
+    cache: &mut Option<Cached>,
+    st: &ItemStack,
+    it: &HotbarItems<'_>,
+    models: &rc_assets::item::ItemModels,
+) {
+    refresh_held(cache, st, it, models, 0, crate::stack::Hold::FAKE);
+}
+
 /// Refreshes a placed stack (menu slot, cursor): also redone when its place or the chosen
 /// item of its bundle change.
 pub(crate) fn refresh_held(
@@ -885,7 +899,9 @@ pub(crate) fn refresh_held(
     let view = crate::stack::StackRef { stack: st, info, ids: it.ids, data: it.data, hold };
     let (stack, mut layers, mut identity) = reused(cache.take(), st);
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, seed, &mut layers, &mut identity);
+        let nobody = crate::stack::NoHolder(it.env, "gui");
+        let env: &dyn rc_assets::item::EvalEnv = if hold.fake { &nobody } else { it.env };
+        models.layers(name, &model, &view, env, seed, &mut layers, &mut identity);
     }
     let key = crate::cache_key::item_layers_key(&identity);
     *cache = Some(Cached { stack, tick: it.env.tick, hold: held, layers, identity, key, bar: view.durability_bar() });

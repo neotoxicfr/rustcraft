@@ -1,0 +1,18 @@
+{
+    DataVersion: 3000,
+    Entities: [
+        {
+            Item: {
+                count: 1,
+                components: {
+                    "minecraft:entity_data": {
+                        Passengers: [{variant: "minecraft:british_shorthair", id: "minecraft:cat"}],
+                        id: "minecraft:allay"
+                    }
+                },
+                id: "minecraft:writable_book"
+            },
+            id: "minecraft:item"
+        }
+    ]
+}

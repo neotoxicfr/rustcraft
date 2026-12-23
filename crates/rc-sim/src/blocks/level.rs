@@ -1468,18 +1468,10 @@ impl Server {
             return s; // S6: Nether portal
         }
         self.rec_update_shape(state, p); // F14: creaking heart
-        // Grass, podzol, mycelium: snowy according to the block above (tag `snow`).
-        if dir == Dir::Up && self.snowy_block(state) {
-            let snowy = self.view().block(ns);
-            let snowy =
-                self.block_tags.get("minecraft:snow").is_some_and(|t| t.binary_search(&u32::from(snowy)).is_ok());
-            return self.view().set_bool(state, PropKey::Snowy, snowy);
+        if let Some(snowy) = self.snowy_shape(state, dir, ns) {
+            return snowy;
         }
         self.shape_of(state, kind, p, dir, np, ns)
     }
 
-    /// "Snowable" block (grass, podzol, mycelium).
-    pub(crate) fn snowy_block(&self, s: u32) -> bool {
-        matches!(self.state_name(s), "minecraft:grass_block" | "minecraft:podzol" | "minecraft:mycelium")
-    }
 }

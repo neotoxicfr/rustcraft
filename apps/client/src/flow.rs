@@ -14,6 +14,7 @@ use rc_text::Component;
 use rc_world::ChunkGrid;
 
 use crate::servers::ServerEntry;
+use crate::world_list::Opening;
 use crate::{App, TICK, environ, front, widgets, world_sounds};
 
 /// Command-line arguments.
@@ -82,6 +83,7 @@ impl App {
         self.poll_connect();
         self.reload_tick();
         let now = Instant::now();
+        self.debug.on_frame(now, &self.session.link.stats);
         let elapsed = now.duration_since(self.last).as_secs_f64();
         let dt = elapsed.min(0.1);
         self.last = now;
@@ -110,6 +112,9 @@ impl App {
             self.options.i("renderDistance"),
             false,
         );
+        // F3 screen: the entries that need no world.
+        let debug_text = self.debug_collect(crate::pick::Hit::Miss);
+        let debug_options = self.debug.options_open();
         let Some(r) = &mut self.renderer else { return };
         if let Some((path, at)) = &self.capture
             && self.started.elapsed().as_secs_f64() >= *at
@@ -129,7 +134,11 @@ impl App {
         // draws its own menu background over the panorama.
         let dialog_open = self.exact.dialog.is_some();
         match self.packs.screen_outside_world(self.menus.is_open()) {
-            crate::reload::ScreenOutsideWorld::Menus => self.menus.draw(&mut r.gui, &q, &self.options, mouse, time),
+            // Debug options (F3+F6): alone over the panorama, drawn below.
+            _ if debug_options => {}
+            crate::reload::ScreenOutsideWorld::Menus => {
+                self.menus.draw(&mut r.gui, &q, &self.options, mouse, time, &mut |_, _, _, _| {});
+            }
             crate::reload::ScreenOutsideWorld::Front if dialog_open => {}
             crate::reload::ScreenOutsideWorld::Front => self.front.draw(&mut r.gui, &q, &self.options, mouse, time),
             // Packs screen: drawn with the overlays (`Packs::draw`). Hidden: under the loading screen.
@@ -175,6 +184,14 @@ impl App {
         }
         // Server packs prompt and resource loading screen (`reload.rs`).
         self.packs.draw(&mut r.gui, &q, &self.options, mouse, dialog_open);
+        let scale = self.options.i("debugGuiScale");
+        if debug_text {
+            self.debug.draw(&mut r.gui, &q, (ww, wh), scale, self.options.i("maxFps"));
+        }
+        self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
+        if !dialog_open {
+            self.debug.draw_options(&mut r.gui, &q, mouse, scale, time, false);
+        }
         r.show_panorama = true;
         // Partly released (24 MB of VRAM): reloaded from the resource cache on return.
         if r.panorama.is_none()
@@ -227,6 +244,7 @@ impl App {
         self.tick_audio();
         self.menus_tick();
         self.dialog_tick();
+        self.debug_crash_tick();
         // Singleplayer preparing (before `login`): smoothed progress of the loading screen.
         self.front.loading_tick();
         let clicks = std::mem::take(&mut self.front.clicks);
@@ -311,7 +329,7 @@ impl App {
                 front::Action::SaveOptions => self.save_options(),
                 front::Action::Connect(e) => self.start_connect(e),
                 front::Action::CancelConnect => self.cancel_connect(),
-                front::Action::OpenWorld(dir, new) => self.open_world(&dir, new),
+                front::Action::OpenWorld(dir, opening) => self.open_world(&dir, opening),
                 front::Action::WorldPack(p) => self.world_pack_push(p),
                 front::Action::DropWorldPack => self.world_pack_pop(),
                 front::Action::Singleplayer => self.front.open_solo(self.data.clone()),
@@ -406,7 +424,7 @@ impl App {
             // Wait of n ticks before the next step.
             ["wait", n] => self.front.test_next = self.menutest.1 + n.trim().parse::<u32>().unwrap_or(0),
             ["pause"] => {
-                self.open_pause(false);
+                self.open_pause();
             }
             [x, y] if x != "k" && x != "t" => {
                 let m = (f(x), f(y));
@@ -726,7 +744,7 @@ impl App {
         match crate::quickplay::resolve_world(id, &crate::servers::game_dir()) {
             // Same opening steps as from the list (world pack included).
             Some(dir) => {
-                let Some(r) = &self.renderer else { return self.open_world(&dir, false) };
+                let Some(r) = &self.renderer else { return self.open_world(&dir, Opening::Normal) };
                 let actions = self.front.open_solo_world(&r.gui, self.data.clone(), dir);
                 self.front_actions(actions);
             }
@@ -737,9 +755,9 @@ impl App {
         }
     }
 
-    /// Singleplayer: world opened by the integrated server, in-memory session (`rc-sim`); `new`: world
-    /// just created (loading screen kept 500 ms longer, like the game).
-    pub(crate) fn open_world(&mut self, dir: &std::path::Path, new: bool) {
+    /// Singleplayer: world opened by the integrated server, in-memory session (`rc-sim`).
+    pub(crate) fn open_world(&mut self, dir: &std::path::Path, opening: Opening) {
+        let new = opening == Opening::New;
         if self.front.is_connecting() || self.solo.is_some() {
             // Opening refused: the pack of this world (if it was loaded) does not stay active; that
             // of an already open world is kept.
@@ -748,11 +766,11 @@ impl App {
             }
             return;
         }
-        // Fallback: the singleplayer screens already refuse a world with a disallowed link before
-        // any read; check redone here (the folder may have changed in the meantime), world pack
-        // removed. A new world is not checked.
+        // Fallback: the singleplayer screens already refuse a world with a disallowed link, or open
+        // elsewhere, before any read; check redone here (the folder may have changed in the
+        // meantime), world pack removed. A new world is not checked.
         if !new && let Some(r) = &self.renderer {
-            match crate::servers::allowed_symlinks().check_world(dir) {
+            let access = match crate::servers::allowed_symlinks().check_world(dir) {
                 Ok(refused) if !refused.is_empty() => {
                     for f in &refused {
                         eprintln!("singleplayer: symbolic link refused {} -> {}", f.link.display(), f.target.display());
@@ -761,18 +779,18 @@ impl App {
                     self.world_pack_pop();
                     return;
                 }
-                Ok(_) => {}
-                // Check failed: nothing proves the links allowed, the world is not opened; the
-                // game's access failure (notification, title screen).
-                Err(e) => {
-                    eprintln!("singleplayer: symbolic links of {}: {e}", dir.display());
-                    let id = dir.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                    let title = Component::translate("selectWorld.access_failure", vec![]);
-                    self.toasts.system(&r.gui, &title, Some(&Component::text(id)), 5000.0);
-                    self.front.open_title(&self.options, false);
-                    self.world_pack_pop();
-                    return;
-                }
+                Ok(_) => rc_sim::lock::SessionLock::take(dir).map(|lock| lock.release()).map_err(|e| e.to_string()),
+                // Check failed: nothing proves the links allowed, the world is not opened.
+                Err(e) => Err(format!("symbolic links: {e}")),
+            };
+            // The game's access failure: notification, title screen.
+            if let Err(e) = access {
+                eprintln!("singleplayer: {}: {e}", dir.display());
+                let (title, id) = crate::world_list::access_failure(dir);
+                self.toasts.system(&r.gui, &title, Some(&id), 5000.0);
+                self.front.open_title(&self.options, false);
+                self.world_pack_pop();
+                return;
             }
         }
         self.front.close_delay = std::time::Duration::from_millis(if new { 500 } else { 0 });
@@ -780,8 +798,18 @@ impl App {
         let info = self.options.client_info();
         let (uuid, _) = crate::launch::profile(&name);
         let sim_distance = self.options.i("simulationDistance");
-        let opts =
-            rc_sim::Options { world: dir.to_owned(), name: name.clone(), uuid, info: info.clone(), sim_distance };
+        let packs = rc_sim::packs::OpenRules {
+            links: Some(crate::servers::allowed_symlinks()),
+            safe_mode: opening == Opening::SafeMode,
+        };
+        let opts = rc_sim::Options {
+            world: dir.to_owned(),
+            name: name.clone(),
+            uuid,
+            info: info.clone(),
+            sim_distance,
+            packs,
+        };
         eprintln!("singleplayer: opening {}", dir.display());
         // World name (F3+L archive, quick play log: folder and level name).
         self.debug.logs.place = rc_sim::level::Level::read(dir).map(|l| l.name).unwrap_or_default();
@@ -838,10 +866,11 @@ impl App {
         self.solo_language = Some(r.gui.lang.clone());
     }
 
-    /// Singleplayer simulation distance; the pause is decided per frame (`pause.rs`).
+    /// Singleplayer simulation and entity distances; the pause is decided per frame (`pause.rs`).
     pub(crate) fn solo_pause(&self) {
         if let Some(h) = &self.solo {
             h.set_simulation_distance(self.options.i("simulationDistance")); // W9
+            h.set_entity_distance(self.options.f("entityDistanceScaling"));
         }
     }
 
@@ -871,6 +900,7 @@ impl App {
     fn leave_world(&mut self) {
         self.session.link.disconnect();
         self.narrator.clear(&self.options);
+        self.front.unseen_loading = None;
         self.profiling_cancel();
         // Singleplayer: the integrated server saves and releases the lock; "Saving world…"
         // shown over the screens outside a world until the end.
@@ -914,6 +944,7 @@ impl App {
         // F3 graph logs (ticks, ping, bandwidth) and subscription: nothing carries over
         // from one server to the next.
         self.debug.logs.reset();
+        self.debug.left_world();
         self.chat.disconnected();
         self.hud.leave_world();
         self.leave_under_dialog();

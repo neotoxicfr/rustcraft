@@ -122,6 +122,22 @@ pub(crate) fn lever_dust_position(p: [i32; 3], facing: Option<&str>, face: Optio
     std::array::from_fn(|i| f64::from(p[i]) + 0.5 + 0.1 * f64::from(back[i]) + 0.2 * f64::from(support[i]))
 }
 
+/// Wicks of a candle, by its number of candles, or the one of a candle cake (sixteenths of a block).
+pub(crate) fn wicks(data: &rc_data::VersionData, state: u32) -> &'static [[f64; 3]] {
+    const ONE: &[[f64; 3]] = &[[8.0, 8.0, 8.0]];
+    const TWO: &[[f64; 3]] = &[[6.0, 7.0, 8.0], [10.0, 8.0, 7.0]];
+    const THREE: &[[f64; 3]] = &[[8.0, 5.0, 10.0], [6.0, 7.0, 8.0], [9.0, 8.0, 7.0]];
+    const FOUR: &[[f64; 3]] = &[[7.0, 5.0, 9.0], [10.0, 7.0, 9.0], [6.0, 7.0, 6.0], [9.0, 8.0, 6.0]];
+    const CAKE: &[[f64; 3]] = &[[8.0, 16.0, 8.0]];
+    match data.state_properties(state).find(|(k, _)| *k == "candles").map(|(_, v)| v) {
+        Some("1") => ONE,
+        Some("2") => TWO,
+        Some("3") => THREE,
+        Some(_) => FOUR,
+        None => CAKE,
+    }
+}
+
 /// Red redstone dust of a lever, still, at `at`.
 pub(crate) fn spawn_lever_dust(ps: &mut Particles, at: [f64; 3], scale: f32) {
     ps.spawn(K::Dust, &Options::dust(REDSTONE, scale), at, [0.0; 3]);
@@ -854,21 +870,7 @@ impl BlockAnim {
                 if !lit() {
                     return;
                 }
-                const ONE: &[[f64; 3]] = &[[8.0, 8.0, 8.0]];
-                const TWO: &[[f64; 3]] = &[[6.0, 7.0, 8.0], [10.0, 8.0, 7.0]];
-                const THREE: &[[f64; 3]] = &[[8.0, 5.0, 10.0], [6.0, 7.0, 8.0], [9.0, 8.0, 7.0]];
-                const FOUR: &[[f64; 3]] = &[[7.0, 5.0, 9.0], [10.0, 7.0, 9.0], [6.0, 7.0, 6.0], [9.0, 8.0, 6.0]];
-                const CAKE: &[[f64; 3]] = &[[8.0, 16.0, 8.0]];
-                let offsets = if a == A::CandleCake {
-                    CAKE
-                } else {
-                    match c.int_prop(s, "candles") {
-                        2 => TWO,
-                        3 => THREE,
-                        4 => FOUR,
-                        _ => ONE,
-                    }
-                };
+                let offsets = wicks(c.data, s);
                 for off in offsets {
                     let at = [b[0] + off[0] * 0.0625, b[1] + off[1] * 0.0625, b[2] + off[2] * 0.0625];
                     let r = &mut self.anim_rng;
@@ -1571,11 +1573,7 @@ impl crate::App {
             None
         };
         let (weather, env, palette) = (&self.weather, &self.env, &self.palette);
-        let raining_at = |p: [i32; 3]| {
-            rain && view.light_pair(p[0], p[1], p[2]).1 == 15
-                && weather.heights.get(p[0], p[2], weather.climate.sea_level) <= p[1]
-                && weather.climate.at(&view, p[0], p[1], p[2]) == crate::weather::Precip::Rain
-        };
+        let raining_at = |p: [i32; 3]| rain && weather.rain_reaches(&view, p);
         let center = |p: [i32; 3]| [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let biome = |p: [i32; 3]| env.biome_at(&view, center(p));
         let foliage = |p: [i32; 3]| palette.get(env.biome_at(&view, center(p)) as usize).map_or(0x48b518, |c| c[1]);

@@ -1,0 +1,11 @@
+{
+    DataVersion: 113,
+    Inventory: [
+        {id: "stone", tag: {mine: {Passengers: [{id: "Pig"}]}, EntityTag: {id: "NoSuch", Riding: {id: "Pig"}, Passengers: [{id: "Pig"}]}}},
+        {id: "spawn_egg", tag: {EntityTag: {id: "Pig", Passengers: [{id: "Cow"}, {id: "NoSuch"}]}}}
+    ],
+    EnderItems: [{id: "spawn_egg", tag: {EntityTag: {id: "EntityHorse", Passengers: [{id: "EntityHorse", Type: 4}]}}}],
+    Passengers: [{id: "Pig"}],
+    RootVehicle: {Attach: 1, Entity: {id: "EntityHorse", Riding: {id: "Pig"}, Passengers: [{id: "Zombie", ZombieType: 6}]}},
+    ender_pearls: [{id: "ThrownEnderpearl", inTile: 1b, Riding: {id: "Pig"}}]
+}

@@ -1,0 +1,28 @@
+{
+    DataVersion: 2508,
+    Level: {
+        Entities: [
+            {id: "minecraft:zombie_pigman", Anger: 0s, Passengers: [{id: "zombie_pigman"}]},
+            {
+                id: "minecraft:item",
+                Item: {id: "minecraft:zombie_pigman_spawn_egg", Count: 1b, tag: {EntityTag: {Anger: 1s}}}
+            },
+            {
+                id: "minecraft:pig",
+                Passengers: [{id: "minecraft:zombified_piglin"}, {id: "zombie_pigman"}]
+            }
+        ],
+        TileEntities: [
+            {
+                id: "minecraft:mob_spawner",
+                SpawnData: {id: "zombie_pigman"},
+                SpawnPotentials: [{Entity: {id: "zombie_pigman"}, Weight: 1}]
+            },
+            {
+                id: "minecraft:mob_spawner",
+                SpawnData: {id: "zombie_pigman"},
+                SpawnPotentials: [{Entity: {id: "zombie_pigman"}, Weight: 1}, {Weight: 1}]
+            }
+        ]
+    }
+}

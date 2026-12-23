@@ -1,0 +1,79 @@
+{
+    seed: 7L,
+    generate_features: 1b,
+    dimensions: {
+        "minecraft:overworld": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:flat",
+                settings: {
+                    biome: "minecraft:plains",
+                    features: 0b,
+                    layers: [{block: "minecraft:bedrock", height: 1}],
+                    structures: {
+                        stronghold: {distance: 32, spread: 3, count: 128},
+                        structures: {"minecraft:village": {spacing: 34, separation: 8, salt: 10387312}},
+                        other: 1
+                    }
+                }
+            }
+        },
+        "minecraft:the_nether": {
+            type: "minecraft:the_nether",
+            generator: {
+                type: "minecraft:noise",
+                seed: 7L,
+                biome_source: {type: "minecraft:multi_noise", preset: "minecraft:nether"},
+                settings: {
+                    sea_level: 32,
+                    default_block: {Name: "minecraft:netherrack"},
+                    structures: {
+                        structures: {
+                            "minecraft:fortress": {type: "mymod:ring", spacing: 27},
+                            bastion_remnant: {spacing: 27, separation: 4},
+                            "minecraft:odd": 5
+                        }
+                    }
+                }
+            }
+        },
+        "minecraft:the_end": {
+            type: "minecraft:the_end",
+            generator: {
+                type: "minecraft:noise",
+                settings: {structures: {}},
+                biome_source: {type: "minecraft:the_end", seed: 7L}
+            }
+        },
+        "mymod:text": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:noise",
+                settings: "minecraft:overworld",
+                biome_source: {type: "minecraft:fixed", biome: "plains"}
+            }
+        },
+        "mymod:none": {type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {layers: []}}},
+        "mymod:debug": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}},
+        "mymod:number": {
+            type: "minecraft:overworld",
+            generator: {type: "minecraft:flat", settings: {structures: 5}}
+        },
+        "mymod:inner_number": {
+            type: "minecraft:overworld",
+            generator: {type: "minecraft:flat", settings: {structures: {structures: 5}}}
+        },
+        "mymod:both_strongholds": {
+            type: "minecraft:overworld",
+            generator: {
+                type: "minecraft:flat",
+                settings: {
+                    structures: {
+                        stronghold: {type: "x", count: 1},
+                        structures: {"minecraft:stronghold": {spacing: 1}, stronghold: {spacing: 2}}
+                    }
+                }
+            }
+        }
+    }
+}

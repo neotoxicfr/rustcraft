@@ -1,26 +1,31 @@
 //! What the narrator reads of the world creation screens (`docs/specs/narrator.md` § 7).
 
 use super::*;
-use crate::narrator::{Part, Reader};
-use crate::widgets::{Extra, text_of};
+use crate::narrator::{Part, Reader, kind_of};
+use crate::widgets::Extra;
 
 impl CreateWorld {
     /// Screens open above the creation, and which one is shown.
-    pub(crate) fn narrated(&self) -> (u8, &'static str) {
+    pub(crate) fn narrated(&self) -> (u8, u32) {
         let name = match self.sub.last() {
             None => "create",
             Some(Sub::Rules(_)) => "rules",
             Some(Sub::Experiments(_)) => "experiments",
-            Some(Sub::Packs(p)) if p.drop_confirm.is_some() => return (self.sub.len() as u8 + 1, "drop"),
-            Some(Sub::Packs(_)) => "packs",
+            Some(Sub::Packs(p)) => match p.narrated() {
+                Some(above) => return (self.sub.len() as u8 + 1, above),
+                None => "packs",
+            },
             Some(Sub::Flat(_)) => "flat",
             Some(Sub::Presets(_)) => "presets",
             Some(Sub::Buffet(_)) => "biome",
             Some(Sub::Confirm(..)) => "warning",
-            Some(Sub::ExpConfirm(e)) if e.details.is_some() => return (self.sub.len() as u8 + 1, "details"),
+            Some(Sub::ExpConfirm(e)) if e.details.is_some() => {
+                return (self.sub.len() as u8 + 1, kind_of(&("create", "details")));
+            },
             Some(Sub::ExpConfirm(_)) => "experimental",
+            Some(Sub::Validating(_)) => "validating",
         };
-        (self.sub.len() as u8, name)
+        (self.sub.len() as u8, kind_of(&("create", name)))
     }
 
     pub(crate) fn narrate(&mut self, gui: &Gui, out: &mut Reader<'_>) {
@@ -37,6 +42,7 @@ impl CreateWorld {
                 c.narrate(out);
             }
             Some(Sub::ExpConfirm(e)) => e.narrate(gui, out),
+            Some(Sub::Validating(v)) => v.message.narrate(gui, out),
             None => {
                 self.layout(gui);
                 out.title(&[&t(gui, "selectWorld.create")]);
@@ -123,51 +129,17 @@ impl Experiments {
 impl ExpConfirm {
     fn narrate(&mut self, gui: &Gui, out: &mut Reader<'_>) {
         self.layout(gui);
-        let Some(rows) = &self.details else {
+        if self.details.is_none() {
             out.title(&[&t(gui, "selectWorld.experimental.title"), &t(gui, "selectWorld.experimental.message")]);
             return self.panel.narrate(out, true);
-        };
+        }
         out.title(&[&t(gui, "selectWorld.experimental.details.title")]);
         self.panel.narrate_with(out, true, &|i, out| {
-            let Some(id) = self.packs.iter().filter(|id| pack_features(id).is_some()).nth(i) else { return };
-            let title = rows.get(i).map_or_else(String::new, |r| text_of(&r.0));
-            let features = pack_features(id).unwrap_or_default();
-            let message = tr(&gui.lang, "selectWorld.experimental.details.entry", &[features]);
+            let Some((title, features)) = self.rows.get(i) else { return };
+            let title = rc_text::plain_string(title, &gui.lang);
+            let message = tr(&gui.lang, "selectWorld.experimental.details.entry", std::slice::from_ref(features));
             out.tr(Part::Title, "narrator.select", &[format!("{title}. {message}")]);
         });
-    }
-}
-
-impl PackSelect {
-    /// Name of a pack.
-    fn pack_name(&self, gui: &Gui, id: &str) -> String {
-        match self.folder_pack(id) {
-            Some(p) => rc_text::plain_string(&p.title(), &gui.lang),
-            None => t(gui, &format!("dataPack.{id}.name")),
-        }
-    }
-
-    fn narrate(&mut self, gui: &Gui, out: &mut Reader<'_>) {
-        if let Some((_, c)) = &mut self.drop_confirm {
-            c.layout(gui);
-            return c.narrate(out);
-        }
-        self.layout(gui);
-        out.title(&[&t(gui, "dataPack.title")]);
-        // Each list starts with its title.
-        let list = |right: bool| {
-            let ids = if right { self.selected.clone() } else { self.available() };
-            let title = t(gui, if right { "pack.selected.title" } else { "pack.available.title" });
-            let row = |id: &String| tr(&gui.lang, "narrator.select", &[self.pack_name(gui, id)]);
-            Extra::Rows {
-                before: P_FOLDER,
-                rows: std::iter::once(title).chain(ids.iter().map(row)).collect(),
-                hovered: self.hover.filter(|h| h.0 == right).map(|h| h.1 + 1),
-                selected: None,
-                focused: false,
-            }
-        };
-        self.panel.narrate_among(out, true, &[list(false), list(true)], &|_, _| {});
     }
 }
 

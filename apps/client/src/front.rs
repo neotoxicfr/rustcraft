@@ -50,8 +50,8 @@ pub enum Action {
     SaveOptions,
     /// "Cancel" during the connection.
     CancelConnect,
-    /// Opening a world in singleplayer (folder, world just created).
-    OpenWorld(std::path::PathBuf, bool),
+    /// Opening a world in singleplayer.
+    OpenWorld(std::path::PathBuf, crate::world_list::Opening),
     /// Resource pack of the world to load before opening (`resources.zip`), or to remove.
     WorldPack(std::path::PathBuf),
     DropWorldPack,
@@ -325,7 +325,7 @@ fn loading_text_top(height: i32, map: bool) -> i32 {
 }
 
 /// Colour of a chunk map cell (opaque; black without status), like the game.
-fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
+pub(crate) fn status_color(s: Option<rc_sim::prep::Status>) -> u32 {
     use rc_sim::prep::Status;
     0xff00_0000
         | match s {
@@ -397,6 +397,10 @@ const LOADING_MAX: std::time::Duration = std::time::Duration::from_secs(30);
 /// Stack of the out-of-world screens.
 pub struct Front {
     stack: Vec<Screen>,
+    /// World loading that goes on without its screen, replaced by the demo welcome or a dialog.
+    pub(crate) unseen_loading: Option<Loading>,
+    /// It comes back if the screen that replaced it closes first.
+    loading_returns: bool,
     /// Clicks to sound.
     pub clicks: u32,
     splashes: Vec<String>,
@@ -437,6 +441,8 @@ impl Front {
     pub fn new(splashes: Vec<String>, username: String) -> Front {
         Front {
             stack: Vec::new(),
+            unseen_loading: None,
+            loading_returns: false,
             clicks: 0,
             splashes,
             username,
@@ -630,7 +636,40 @@ impl Front {
         let mut l = solo.unwrap_or_else(|| Loading::new(LoadReason::Other));
         l.joined = true;
         l.since = Instant::now();
+        self.unseen_loading = None;
         self.stack.push(Screen::Loading(l));
+    }
+
+    /// Another screen takes the place of the loading screen (welcome of the demo, dialog): the loading
+    /// goes on unseen, the server hears of its end as usual ([`Self::loading_done`]). `returns`: it
+    /// comes back if that screen closes first (dialog, not the welcome).
+    pub fn leave_loading(&mut self, returns: bool) {
+        self.loading_returns &= returns;
+        if matches!(self.stack.last(), Some(Screen::Loading(l)) if l.joined)
+            && let Some(Screen::Loading(l)) = self.stack.pop()
+        {
+            self.unseen_loading = Some(l);
+            self.loading_returns = returns;
+        }
+    }
+
+    /// The dialog that replaced the loading screen closes: back to this one if the loading still runs.
+    /// True if it is shown again.
+    pub fn back_to_loading(&mut self) -> bool {
+        if !self.loading_returns {
+            return false;
+        }
+        let Some(l) = self.unseen_loading.take() else { return false };
+        self.stack.push(Screen::Loading(l));
+        true
+    }
+
+    /// Loading in progress, on screen or not.
+    fn loading_mut(&mut self) -> Option<&mut Loading> {
+        match self.stack.last_mut() {
+            Some(Screen::Loading(l)) => Some(l),
+            _ => self.unseen_loading.as_mut(),
+        }
     }
 
     /// Loading screen tick: smoothed progress of the integrated server (0.2 per tick).
@@ -654,12 +693,13 @@ impl Front {
             return;
         }
         self.stack.clear();
+        self.unseen_loading = None;
         self.stack.push(Screen::Loading(Loading::new(reason)));
     }
 
     /// Game event 13: chunk loading started.
     pub fn chunks_started(&mut self) {
-        if let Some(Screen::Loading(l)) = self.stack.last_mut() {
+        if let Some(l) = self.loading_mut() {
             l.started = true;
         }
     }
@@ -675,8 +715,8 @@ impl Front {
     /// [`Self::loading_done`] at the instant `now` (the tests give it).
     fn loading_done_at(&mut self, ready: bool, now: Instant) -> bool {
         let delay = self.close_delay;
-        match self.stack.last_mut() {
-            Some(Screen::Loading(l)) => {
+        match self.loading_mut() {
+            Some(l) => {
                 // `RUSTCRAFT_LOADHOLD=<ms>`: loading screen kept at least this long (captures).
                 static HOLD: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
                 let hold = *HOLD.get_or_init(|| {
@@ -696,18 +736,34 @@ impl Front {
                     eprintln!("loading: finished after {open_for:?} (13 received: {})", l.started);
                 }
                 if done {
-                    self.stack.pop();
+                    if self.unseen_loading.take().is_none() {
+                        self.stack.pop();
+                    }
                     // Delay of a new world: first loading only (respawns without delay).
                     self.close_delay = std::time::Duration::ZERO;
                 }
                 done
             }
-            _ => ready,
+            None => ready,
         }
     }
 
     pub fn is_open(&self) -> bool {
         !self.stack.is_empty() || self.save.is_some()
+    }
+
+    /// The top screen gives way to one opened over it (F3+F6): the title screen and those Escape
+    /// closes, neither the questions nor the waits.
+    pub fn gives_way(&self) -> bool {
+        let gives_way = match self.stack.last() {
+            Some(Screen::Title(_)) => !self.title_waits_for_account(),
+            Some(Screen::Multiplayer(_) | Screen::Edit(_) | Screen::Direct(_) | Screen::Onboarding(_)) => true,
+            Some(Screen::Symlink(_)) => true,
+            Some(Screen::Notice(n)) => n.kind == crate::notices::NoticeKind::Multiplayer,
+            Some(Screen::Solo(s)) => s.gives_way(),
+            _ => false,
+        };
+        gives_way && self.save.is_none()
     }
 
     /// Whether the panorama shows under the top screen: always, except on a loading screen through
@@ -1105,16 +1161,11 @@ impl Front {
                         t.size = (-1, -1);
                     }
                 }
-                crate::world_list::Out::Open(_) | crate::world_list::Out::OpenNew(_) => {
-                    let (dir, new) = match o {
-                        crate::world_list::Out::OpenNew(d) => (d, true),
-                        crate::world_list::Out::Open(d) => (d, false),
-                        _ => continue,
-                    };
+                crate::world_list::Out::Open(dir, opening) => {
                     if matches!(self.stack.last(), Some(Screen::Solo(_))) {
                         self.stack.pop();
                     }
-                    out.push(Action::OpenWorld(dir, new));
+                    out.push(Action::OpenWorld(dir, opening));
                 }
                 crate::world_list::Out::Toast(b) => out.push(Action::Toast(b)),
                 crate::world_list::Out::WorldPack(p) => out.push(Action::WorldPack(p)),
@@ -1128,7 +1179,7 @@ impl Front {
     /// (copy of the experimental settings, world pack, disk space), a cancel goes back to
     /// the title screen like the game.
     pub fn open_solo_world(&mut self, gui: &Gui, data: std::sync::Arc<rc_data::VersionData>, dir: std::path::PathBuf) -> Vec<Action> {
-        let (s, outs) = crate::world_list::Solo::opening(gui, data, dir);
+        let (s, outs) = crate::world_list::Solo::opening(&gui.lang, data, dir);
         self.stack.push(Screen::Solo(Box::new(s)));
         self.solo_outs(outs)
     }
@@ -1349,7 +1400,7 @@ fn portal_frames() -> &'static [String; 32] {
 }
 
 /// Friends button of the title screen, first of the three icons under the buttons: same rule as
-/// the pause menu (active with its tooltip unless the friends list is unavailable).
+/// the pause menu (greyed without a tooltip as long as the friends list is unavailable).
 fn title_friends(m: &dyn rc_text::Metrics, t: &dyn Fn(&str) -> String, (w, h): (i32, i32), available: bool) -> Widget {
     let x = w / 2 - (3 * 20 + 2 * 4) / 2;
     crate::menus::friends_button(m, t, FRIENDS, (x, h / 4 + 48 + 72), available)
@@ -1608,9 +1659,8 @@ mod tests {
         }
     }
 
-    /// Title friends button: active with the game's tooltip like the pause one, first icon of the
-    /// row; inactive without a tooltip when the friends list is unavailable (demo, offline
-    /// developer mode).
+    /// Title friends button, first icon of the row: greyed without a tooltip while the friends list is
+    /// unavailable (always for now), active with the game's tooltip otherwise, like the pause one.
     #[test]
     fn title_friends_button_follows_availability() {
         struct Fixed;

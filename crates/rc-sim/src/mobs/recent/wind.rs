@@ -88,11 +88,11 @@ impl Server {
     }
 
     /// The wind charge's own damage on the entity it hits (before its burst).
-    pub(crate) fn wind_hurts_entity(&mut self, p: &Proj, t: Ent, living: bool) {
+    pub(crate) fn wind_hurts_entity(&mut self, p: &mut Proj, t: Ent, living: bool) {
         let owner = self.proj_owner(p);
         self.set_last_hurt_mob(owner, living.then_some(t));
         if self.proj_damage(t, "minecraft:wind_charge", 1.0, owner, (-p.vel[0], -p.vel[2])) {
-            self.post_attack_by(t, owner, "minecraft:wind_charge"); // G5-F02d, G5-F04: player or mob
+            self.post_attack_by(t, owner, "minecraft:wind_charge", Some(p)); // G5-F02d, G5-F04: player or mob
         }
     }
 
@@ -136,6 +136,8 @@ impl Server {
                 }));
             }
             self.proj_deflect_reverse(p, [1.0; 3]);
+            // A fireball or a skull leaves with half its thrust.
+            p.accel *= 0.5;
             p.last_deflected_by = Some(Ent::Mob(id));
         }
         true
@@ -274,11 +276,11 @@ impl Server {
         self.send_explosion(ex, player_kb, &peers);
         for (who, kb) in peers {
             if let Some(kb) = kb {
-                self.as_player(who, |sv| sv.add_player_vel(kb));
+                self.as_player(who, |sv| sv.player_add_velocity(kb));
             }
         }
         if let Some(kb) = player_kb {
-            self.add_player_vel(kb);
+            self.player_add_velocity(kb);
         }
     }
 
@@ -352,13 +354,6 @@ impl Server {
         let at = self.pos;
         self.life.vit.impulse_from_explosion(wind_charge, at);
         (!(self.game_mode == 1 && self.flying)).then(|| dir.map(|v| v * kp))
-    }
-
-    /// Server velocity of the installed player increased (the client applies the knockback of
-    /// the explosion packet itself).
-    pub(crate) fn add_player_vel(&mut self, kb: [f64; 3]) {
-        let v = self.mobs.player_vel;
-        self.mobs.player_vel = [v[0] + kb[0], v[1] + kb[1], v[2] + kb[2]];
     }
 
     /// The reaction to an explosion in "trigger" mode: levers, buttons, doors and trapdoors openable by

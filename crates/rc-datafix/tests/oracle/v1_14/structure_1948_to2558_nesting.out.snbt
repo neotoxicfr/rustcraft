@@ -1,0 +1,32 @@
+{
+    palettes: [
+        [{Properties: {facing: "north"}, Name: "minecraft:beehive"}],
+        [{Properties: {facing: "north"}, Name: "minecraft:beehive"}]
+    ],
+    palette: [
+        {Properties: {facing: "north"}, Name: "minecraft:beehive"},
+        {Properties: {orientation: "up_north"}, Name: "minecraft:jigsaw"}
+    ],
+    DataVersion: 1948,
+    size: [1, 1, 1],
+    entities: [
+        {
+            nbt: {id: "minecraft:zombified_piglin", HandItems: [{id: "minecraft:beehive", Count: 1b}]},
+            pos: [0.0d, 0.0d, 0.0d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {
+                final_state: "minecraft:beehive",
+                name: "minecraft:empty",
+                pool: "minecraft:empty",
+                id: "minecraft:jigsaw",
+                target: "minecraft:empty"
+            },
+            pos: [0, 0, 0],
+            state: 0
+        },
+        {state: 1}
+    ]
+}

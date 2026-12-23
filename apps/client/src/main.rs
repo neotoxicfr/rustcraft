@@ -140,6 +140,7 @@ mod tooltips_items;
 mod tooltips_more;
 mod weather;
 mod weather_render;
+mod vehicle_obstacles;
 mod video;
 mod gpu_backend;
 mod gpu_time;
@@ -195,7 +196,7 @@ mod memstats;
 mod startup;
 
 // Moved out of this file; other modules still reach them as `crate::...`.
-pub(crate) use app_entity_sets::holder_name;
+pub(crate) use app_entity_sets::team_holder;
 pub(crate) use grid_world::GridWorld;
 
 use hashbrown::{HashMap, HashSet};
@@ -399,6 +400,8 @@ struct App {
     last_death: Option<(String, [i32; 3])>,
     /// Sun angle at the last tick (hand of the clocks).
     sun_angle: f32,
+    /// Rank of the moon phase (0 to 7), for the item models that read it.
+    moon_phase: f32,
     /// Death screen open, and the server's choice (rule "immediate respawn").
     death: Option<death::DeathScreen>,
     show_death_screen: bool,
@@ -542,7 +545,13 @@ fn main() {
 #[cfg(test)]
 mod tests_ecarts_m41;
 #[cfg(test)]
+mod tests_ecarts_m29;
+#[cfg(test)]
+mod tests_ecarts_m03;
+#[cfg(test)]
 mod tests_ecarts_m42;
+#[cfg(test)]
+mod tests_ecarts_m33;
 
 #[cfg(test)]
 mod tests {

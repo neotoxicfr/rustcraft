@@ -1,0 +1,17 @@
+{
+    DataVersion: 4786,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:chest",
+            count: 1,
+            components: {
+                "minecraft:block_entity_data": {
+                    id: "minecraft:chest",
+                    x: 0,
+                    components: {"minecraft:block_entity_data": {id: "minecraft:bed"}}
+                }
+            }
+        }
+    ]
+}

@@ -121,8 +121,8 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
         players.push(cx.me);
         for (id, e) in &ents.map {
             if e.kind == "player" {
-                let eye = f64::from(e.dims(&ents.dims)[1]);
-                let (spectator, dead) = ((cx.spectator)(e.uuid), e.death_time > 0);
+                let eye = f64::from(e.size(&ents.dims).eye);
+                let (spectator, dead) = ((cx.spectator)(e.uuid), !e.alive());
                 players.push(Follow { id: *id, pos: e.pos, eye, spectator, dead });
             }
         }
@@ -211,7 +211,7 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
             continue;
         }
         if k == "shulker" {
-            if e.death_time > 0 {
+            if !e.alive() {
                 continue;
             }
             // Scaled cube pushed toward the face opposite the attachment (`Entity::shulker_box`).
@@ -221,7 +221,7 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
         // Current box (type size, baby and scale attribute included).
         let b = e.bounding_box(&ents.dims, &|_| None, false).1;
         if k == "happy_ghast" {
-            let ok = e.death_time == 0 && !e.baby() && (viewer_y.is_some_and(|y| y >= b.max[1]) || e.meta_bool(18));
+            let ok = e.alive() && !e.baby() && (viewer_y.is_some_and(|y| y >= b.max[1]) || e.meta_bool(18));
             if !ok {
                 continue;
             }
@@ -235,6 +235,15 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
 /// when dropped, so that the calls of a tick (several, while a boat or a shulker is loaded) do
 /// not allocate once the first one has.
 pub(crate) struct Colliders(Vec<rc_physics::Aabb>);
+
+impl Colliders {
+    /// The boxes of `it`, in a spare buffer.
+    pub(crate) fn of(it: impl Iterator<Item = rc_physics::Aabb>) -> Self {
+        let mut out = Colliders(SPARE_BOXES.with_borrow_mut(Vec::pop).unwrap_or_default());
+        out.0.extend(it);
+        out
+    }
+}
 
 impl std::ops::Deref for Colliders {
     type Target = [rc_physics::Aabb];

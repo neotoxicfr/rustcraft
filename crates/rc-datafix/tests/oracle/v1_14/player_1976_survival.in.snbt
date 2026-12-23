@@ -1,0 +1,44 @@
+{
+    DataVersion: 1976,
+    Dimension: -1,
+    UUIDMost: 1L,
+    UUIDLeast: 2L,
+    Pos: [1.0d, 64.0d, 1.0d],
+    Health: 20.0f,
+    Attributes: [
+        {
+            Name: "generic.maxHealth",
+            Base: 20.0d,
+            Modifiers: [{UUIDMost: 3L, UUIDLeast: 4L, Name: "a", Amount: 1.0d, Operation: 0}]
+        }
+    ],
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:diamond_sword",
+            Count: 1b,
+            tag: {
+                Damage: 5,
+                AttributeModifiers: [
+                    {
+                        AttributeName: "generic.attackDamage",
+                        Name: "a",
+                        Amount: 2.0d,
+                        Operation: 0,
+                        UUIDMost: 5L,
+                        UUIDLeast: 6L
+                    }
+                ]
+            }
+        },
+        {
+            Slot: 103b,
+            id: "minecraft:player_head",
+            Count: 1b,
+            tag: {SkullOwner: {Id: "12345678-9abc-4def-8123-456789abcdef", Name: "Player"}}
+        }
+    ],
+    EnderItems: [],
+    recipeBook: {recipes: ["minecraft:sugar"], toBeDisplayed: []},
+    ShoulderEntityLeft: {id: "minecraft:parrot", OwnerUUID: "12345678-9abc-4def-8123-456789abcdef"}
+}

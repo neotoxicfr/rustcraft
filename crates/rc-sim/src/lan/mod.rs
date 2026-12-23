@@ -37,6 +37,8 @@ mod tests_guest_worlds; // guests in their own worlds: portals, respawn, command
 #[cfg(test)]
 mod tests_basic_commands;
 #[cfg(test)]
+mod tests_ecarts_m09; // what each player is told by its own view: blocks, light, tracked entities
+#[cfg(test)]
 mod tests_guest_play; // a guest's pickups, bobber and mobs tracked around it
 #[cfg(test)]
 mod tests_creatures_see_guests; // mobs that target, sense and hurt the guests
@@ -61,15 +63,21 @@ mod tests_sounds_for_others;
 #[cfg(test)]
 mod tests_waypoints;
 #[cfg(test)]
+mod tests_ecarts_m27; // vehicles pushed and boarded by a guest
+#[cfg(test)]
 mod tests_ecarts_m28; // a guest's tamed animals
 #[cfg(test)]
 mod tests_ecarts_m40;
 #[cfg(test)]
 mod tests_ecarts_m41; // the messages of the players as the guests read and hear them
 #[cfg(test)]
+mod tests_ecarts_m12; // thorns, fire and credits between players
+#[cfg(test)]
 mod tests_ecarts_m14; // the arm swing of a player as the others see it
 #[cfg(test)]
 mod tests_ecarts_m11; // a guest saved asleep
+#[cfg(test)]
+mod tests_ecarts_m05; // a guest on a mount that takes a portal
 #[cfg(test)]
 mod tests_ecarts_m10; // rights and modes, arrivals and departures, waypoints of every world
 #[cfg(test)]
@@ -254,9 +262,32 @@ impl Audience {
         Audience { host: false, guests: 1u32.checked_shl(seat as u32).unwrap_or(0) }
     }
 
-    /// The players paired with a tracked mob.
-    pub(crate) fn observers_of(t: &crate::mobs::track::Tracker) -> Audience {
-        Audience { host: t.seen(), guests: u32::from(t.guests()) }
+    /// The players holding a tracked entity.
+    pub(crate) fn of(held: crate::mobs::track::Observers) -> Audience {
+        Audience { host: held.host(), guests: u32::from(held.guests()) }
+    }
+
+    /// Its players one by one, the host first.
+    pub(crate) fn each(self) -> impl Iterator<Item = Audience> {
+        let guests = (0..GUEST_SEATS).map(Audience::guest).filter(move |one| self.guests & one.guests != 0);
+        self.host.then_some(Audience::HOST).into_iter().chain(guests)
+    }
+
+    pub(crate) fn and(self, other: Audience) -> Audience {
+        Audience { host: self.host && other.host, guests: self.guests & other.guests }
+    }
+
+    pub(crate) fn or(self, other: Audience) -> Audience {
+        Audience { host: self.host || other.host, guests: self.guests | other.guests }
+    }
+
+    pub(crate) fn without(self, other: Audience) -> Audience {
+        Audience { host: self.host && !other.host, guests: self.guests & !other.guests }
+    }
+
+    /// Nobody: nothing is to be sent.
+    pub(crate) fn is_empty(self) -> bool {
+        !self.host && self.guests == 0
     }
 }
 
@@ -511,6 +542,11 @@ impl Server {
         let r = f();
         l.audience.set(before);
         r
+    }
+
+    /// Whether the events sent now go to players chosen by the caller ([`Server::to_audience`]).
+    pub(crate) fn audience_chosen(&self) -> bool {
+        self.lan.as_ref().is_some_and(|l| l.audience.get().is_some())
     }
 
     /// Event to the players who see the current player (paired with it at the last tracking
@@ -832,7 +868,11 @@ impl Server {
             new.push(j);
         }
         for j in new {
+            // Everything of its arrival goes out in one piece.
+            let out = j.out.clone();
+            let _ = out.send(conn::MARK);
             self.lan_join(j);
+            let _ = out.send(conn::MARK);
         }
         let n = self.lan.as_ref().map_or(0, |l| l.guests.len());
         for i in 0..n {
@@ -871,6 +911,13 @@ impl Server {
             .unwrap_or_default();
         for i in gone.into_iter().rev() {
             self.lan_leave(i);
+        }
+    }
+
+    /// Start, then end, of what one tick sends the guests ([`conn::MARK`]).
+    pub(crate) fn lan_tick_mark(&self) {
+        for g in self.lan.iter().flat_map(|l| &l.guests) {
+            let _ = g.out.send(conn::MARK);
         }
     }
 
@@ -1020,12 +1067,14 @@ impl Server {
         let _ = self.send(Event::PlayersRemoved(vec![uuid]));
         // One player less in the world it stood in: that world's sleepers list refreshed.
         self.in_world(&world, Server::update_sleeping_list);
+        self.generation_follows_players_left_in(&world);
         eprintln!("lan: {name} left the game");
     }
 
     /// The installed guest leaves the game: counted, written to its file, then its vehicle and its
     /// pearls leave with it. Returns the number that becomes 1 once the file is written.
     fn write_leaving_guest(&mut self) -> Arc<std::sync::atomic::AtomicU64> {
+        self.maps_forget_player();
         self.award_custom("leave_game", 1);
         let mut jobs = vec![crate::save::Job::Dat {
             path: self.pdata.path.clone(),
@@ -1053,12 +1102,21 @@ impl Server {
         }
     }
 
-    /// Guest seat `seat` freed: the mobs of every world forget that guest, and the guests seated
-    /// above it move down one seat in their tracking.
+    /// Guest seat `seat` freed: the entities of every world forget that guest, and the guests
+    /// seated above it move down one seat in their tracking.
     fn mobs_forget_guest_seat(&mut self, seat: usize) {
         let parked = self.dims.parked.iter_mut().flat_map(|w| w.mobs.list.iter_mut());
         for m in parked.chain(self.mobs.list.iter_mut()) {
             m.track.guest_seat_freed(seat);
+        }
+        for held in self.dims.parked.iter_mut().flat_map(|w| w.observers_by_distance()) {
+            held.guest_seat_freed(seat);
+        }
+        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
+        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
+        let crystals = self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers);
+        for held in carts.chain(projectiles).chain(crystals) {
+            held.guest_seat_freed(seat);
         }
     }
 
@@ -1096,29 +1154,9 @@ impl Server {
         // Player entities: added by their tracking (`lan_broadcast_players`); mobs by theirs
         // (`update_mob_observers`), once the guest's chunks have reached it.
         self.send_personal(Event::PlayerInfo(InfoUpdate { actions: INFO_ADD, entries }));
-        // Items (broadcast afterwards to everyone).
-        let drops: Vec<(i32, [f64; 3], Stack)> =
-            self.life.drops.iter().map(|d| (d.id, d.pos, d.stack.clone())).collect();
-        let item_kind = self.entity_kind_id("minecraft:item");
-        for (id, pos, st) in drops {
-            let add = rc_proto_v777::entity::AddEntity {
-                id,
-                uuid: 0x5332_0000_0000_0000_0000_0000_0000_0000 | id as u32 as u128,
-                kind: item_kind,
-                pos,
-                velocity: [0.0; 3],
-                pitch: 0.0,
-                yaw: 0.0,
-                head_yaw: 0.0,
-                data: 0,
-            };
-            self.send_personal(Event::Entity(EntityEvent::Add(Box::new(add))));
-            let net = self.net(Some(&st));
-            self.send_personal(Event::Entity(EntityEvent::Data {
-                id,
-                values: vec![(8, rc_proto_v777::entity::Meta::Item(net))],
-            }));
-        }
+        // Items and orbs (broadcast afterwards to everyone), as the other clients know them.
+        self.reannounce_items_to_current_client();
+        self.reannounce_orbs();
     }
 
     /// On the others' side (host included): player `i` listed and visible.
@@ -1511,9 +1549,14 @@ impl Server {
         self.proj_restore_pearls();
         self.tick_mining();
         self.demo_tick();
+        self.life.vit.warden_tracker.tick(); // F14
         self.player_world_rest();
         self.vitals_tick();
+        self.player_velocity_tick();
         self.mobs_player_tick(); // S4: hand, memory, parrots, swimming, darts
+        if self.player_stands_here() {
+            self.rec_world_tick(); // Sensors and shriekers stepped on
+        }
         self.proj_player_tick(); // S8: crossbow, reloads, stuck arrows, gliding
         self.mobs_player_touch(); // S4: mount, push, slimes, pufferfish
         self.proj_player_touch(); // S8: arrows picked up
@@ -1592,6 +1635,7 @@ impl Server {
         let replaced: SmallVec<[i32; 1 + GUEST_SEATS]> =
             list.iter().filter(|t| t.entity_data.borrow_mut().take_replaced()).map(|t| t.id).collect();
         let mut out: Vec<(Option<usize>, Event)> = Vec::new();
+        let blocks = self.shown_blocks(PLAYER_TRACKING);
         for v in &list {
             for t in list.iter().filter(|t| t.id != v.id) {
                 let was = l.pairs.contains(&(v.id, t.id));
@@ -1602,7 +1646,7 @@ impl Server {
                 if renewed {
                     out.push((v.who, Event::Entity(EntityEvent::Remove(vec![t.id]))));
                 }
-                if v.sees(t) {
+                if v.sees(t, blocks) {
                     pairs.insert((v.id, t.id));
                     if !was || renewed {
                         out.extend(self.pair_player(t).into_iter().map(|e| (v.who, e)));
@@ -2139,16 +2183,14 @@ impl<'a> Shown<'a> {
         }
     }
 
-    /// Does this player (observer) see `t`?
-    fn sees(&self, t: &Shown<'_>) -> bool {
+    /// Does this player (observer) see `t`, players being shown `blocks` blocks away?
+    fn sees(&self, t: &Shown<'_>, blocks: i32) -> bool {
         if self.removed || t.removed || self.world != t.world {
             return false;
         }
-        let range = f64::from(PLAYER_TRACKING * 16).min(f64::from(self.view) * 16.0);
-        let (dx, dz) = (t.pos[0] - self.pos[0], t.pos[2] - self.pos[2]);
-        let chunk = ((t.pos[0].floor() as i32) >> 4, (t.pos[2].floor() as i32) >> 4);
         let shown = if self.spectator { t.own_camera } else { !t.spectator };
-        dx * dx + dz * dz <= range * range && shown && self.sent.contains(&chunk)
+        let from = crate::mobs::track::ShownFrom::new(t.pos, blocks);
+        shown && from.seen_by(&crate::mobs::track::ObserverView { pos: self.pos, view: self.view, sent: self.sent })
     }
 }
 

@@ -1,4 +1,4 @@
-//! What the narrator reads of the resource packs screen (`docs/specs/narrator.md` § 7).
+//! What the narrator reads of the screen of the packs (`docs/specs/narrator.md` § 7).
 
 use super::*;
 use crate::narrator::Reader;
@@ -17,15 +17,15 @@ impl PackScreen {
         self.confirm.is_none() && self.panel.edits_directly()
     }
 
-    pub(crate) fn narrate(&mut self, gui: &Gui, mouse: Option<(f32, f32)>, out: &mut Reader<'_>) {
+    pub(crate) fn narrate(&mut self, gui: &Gui, out: &mut Reader<'_>) {
         if let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut self.confirm {
             c.layout(gui);
             return c.narrate(out);
         }
         self.layout(gui);
-        out.title(&[&tr(&gui.lang, "resourcePack.title", &[])]);
+        out.title(&[&tr(&gui.lang, self.title, &[])]);
         let focus = list_focus(&self.panel);
-        let hit = mouse.and_then(|m| self.hit(m, &gui.lang));
+        let hit = self.mouse.and_then(|m| self.hit(m, &gui.lang));
         // Each list starts with its title.
         let list = |side: Side| {
             let packs = self.visible(side, &gui.lang);

@@ -53,7 +53,7 @@ impl Status {
     /// Status of a chunk pulled by a full chunk at `d` chunks (cumulated dependencies of the full
     /// status: light at 1, decorations at 1 from it, terrain, biomes, then structure starts at
     /// 8 from the biomes).
-    fn around_full(d: i32) -> Option<Status> {
+    pub(crate) fn around_full(d: i32) -> Option<Status> {
         match d {
             0 => Some(Status::Full),
             1 => Some(Status::InitializeLight),
@@ -437,6 +437,7 @@ mod tests {
             uuid: rc_client::offline_uuid("AgentPrep"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 2,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         // The tracking would stop after 600 server ticks (the loading screen's 30 s): lifted

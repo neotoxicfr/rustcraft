@@ -196,6 +196,45 @@ fn full_text(text: Option<&Nbt>, msgs: Vec<Nbt>) -> Nbt {
     ])
 }
 
+/// The player standing at `player` (x, z) faces the front of the sign `s` (block `name`) at `p`.
+pub(crate) fn sign_front_towards(
+    v: &crate::blocks::table::View<'_>,
+    s: u32,
+    name: &str,
+    p: [i32; 3],
+    player: [f64; 2],
+) -> bool {
+    let facing = v.get(s, PropKey::Facing);
+    let hanging = name.ends_with("_wall_hanging_sign");
+    let on_wall = name.ends_with("_wall_sign");
+    let yrot = if on_wall || hanging {
+        facing_yrot(facing.unwrap_or("north"))
+    } else {
+        v.get_int(s, PropKey::Rotation) as f32 * 22.5
+    };
+    // Center of the box: wall sign stuck to the wall opposite its direction, otherwise the middle.
+    let mut c = [0.5f64, 0.5];
+    if on_wall {
+        match facing {
+            Some("north") => c[1] = 0.9375,
+            Some("south") => c[1] = 0.0625,
+            Some("west") => c[0] = 0.9375,
+            _ => c[0] = 0.0625,
+        }
+    }
+    let xd = player[0] - (f64::from(p[0]) + c[0]);
+    let zd = player[1] - (f64::from(p[2]) + c[1]);
+    let player = (zd.atan2(xd) * f64::from(180.0f32) / f64::from(std::f32::consts::PI)) as f32 - 90.0;
+    crate::mobs::mth::wrap(player - yrot).abs() <= 90.0
+}
+
+/// The text of this side of the sign (data `be`) runs a command when clicked.
+pub(crate) fn sign_runs_command(be: &Nbt, front: bool) -> bool {
+    messages(be.get(face_key(front))).iter().any(|m| {
+        m.get("click_event").and_then(|e| e.get("action")).and_then(Nbt::as_str) == Some("run_command")
+    })
+}
+
 fn face_key(front: bool) -> &'static str {
     if front { "front_text" } else { "back_text" }
 }
@@ -389,28 +428,8 @@ impl Server {
     /// Face the player is looking at: true = front.
     fn sign_facing_front(&self, p: [i32; 3]) -> bool {
         let s = self.get(p);
-        let Some(name) = self.data.block_of(s).map(|b| b.name.clone()) else { return true };
-        let prop = |k: PropKey| self.view().get(s, k);
-        let wall = name.ends_with("_wall_sign") || name.ends_with("_wall_hanging_sign");
-        let yrot = if wall {
-            facing_yrot(prop(PropKey::Facing).unwrap_or("north"))
-        } else {
-            self.view().get_int(s, PropKey::Rotation) as f32 * 22.5
-        };
-        // Center of the box: wall sign stuck to the wall opposite its direction, otherwise the middle.
-        let mut c = [0.5f64, 0.5];
-        if name.ends_with("_wall_sign") && !name.ends_with("_wall_hanging_sign") {
-            match prop(PropKey::Facing) {
-                Some("north") => c[1] = 0.9375,
-                Some("south") => c[1] = 0.0625,
-                Some("west") => c[0] = 0.9375,
-                _ => c[0] = 0.0625,
-            }
-        }
-        let xd = self.pos[0] - (f64::from(p[0]) + c[0]);
-        let zd = self.pos[2] - (f64::from(p[2]) + c[1]);
-        let player = (zd.atan2(xd) * f64::from(180.0f32) / f64::from(std::f32::consts::PI)) as f32 - 90.0;
-        crate::mobs::mth::wrap(player - yrot).abs() <= 90.0
+        let Some(name) = self.data.block_of(s).map(|b| b.name.as_str()) else { return true };
+        sign_front_towards(&self.view(), s, name, p, [self.pos[0], self.pos[2]])
     }
 
     /// Opening the editor: player allowed, block state then editor.
@@ -456,10 +475,7 @@ impl Server {
         }
         let Some(be) = self.sign_be(p) else { return false };
         let waxed = be.get("is_waxed").and_then(Nbt::as_i64).unwrap_or(0) != 0;
-        let commands = messages(be.get(face_key(self.sign_facing_front(p)))).iter().any(|m| {
-            m.get("click_event").and_then(|e| e.get("action")).and_then(Nbt::as_str) == Some("run_command")
-        });
-        !(waxed && commands)
+        !(waxed && sign_runs_command(be, self.sign_facing_front(p)))
     }
 
     /// Applicator held in slot `slot` (dye, ink, glowing ink, honeycomb) used on a sign neither

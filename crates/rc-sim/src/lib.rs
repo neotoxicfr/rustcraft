@@ -13,6 +13,7 @@ pub mod chunk;
 mod chunk_disk;
 mod stored_light; // the game's reading of a chunk's light sheets, shared by every server reader
 mod light_async; // the end-of-tick relight on its own thread, joined before the first reader of its outputs
+pub mod debug_chunks;
 pub mod debug_report;
 pub mod demo;
 pub mod gen_debug;
@@ -37,6 +38,10 @@ mod solid_entities; // the solid entities (shulkers, still happy ghasts) in the 
 #[cfg(test)]
 mod solid_entities_tests;
 pub mod placement_prediction; // the client's block placement at the click, with the server's rules
+pub mod component_test; // component conditions of the item definitions, with the server's predicates
+pub mod click_prediction; // the client's reaction to a right click on a block, with the server's states
+pub mod item_on_block_prediction; // what the held item then does to the block, for the client
+mod neighbour_shapes; // the blocks around a change of the client, reshaped by the client itself
 pub mod entity_use_prediction; // the client's reaction to a right click on an entity, with the server's tables
 #[cfg(test)]
 mod placement_prediction_tests;
@@ -55,6 +60,8 @@ pub mod world;
 // W8a: equipment attributes, client packets specific to singleplayer.
 pub mod attrs;
 pub mod contact; // G5-F02e: crossed blocks, enchanted boots
+mod footing; // steps of the vehicles, bounces heard
+mod vehicle_contacts; // what boats and minecarts bump into, the players that push them
 mod solo_packets;
 mod tech_blocks; // G6-F14: structure, jigsaw and test blocks, live templates
 #[cfg(test)]
@@ -119,6 +126,8 @@ mod tests_beacon_crafter_recipe_book;
 #[cfg(test)]
 mod tests_debug_report; // F3 values answered by the server
 #[cfg(test)]
+mod tests_ecarts_m29; // F3 views and lines of the server's chunks
+#[cfg(test)]
 mod tests_g4f09; // G4-F09: turtle helmet, 1.21 effects, hurt sound, statistics
 #[cfg(test)]
 mod tests_g4f12; // G4-F12: iron and copper golems
@@ -131,7 +140,13 @@ mod tests_ecarts_m01; // falls forgotten or taken, gliding, movement known on a 
 #[cfg(test)]
 mod tests_ecarts_m02; // clicks on a block: block then item, triggers, limits, spectators, lecterns
 #[cfg(test)]
+mod tests_ecarts_m03; // clicks on a block foreseen by the client, shapes around a change
+#[cfg(test)]
+mod tests_ecarts_m04; // hoppers on double chests and shelves, dispensers on mobs, stands and rails
+#[cfg(test)]
 mod tests_ecarts_m14; // clicks and care on the mobs: babies from an egg, leftovers, orbs, reach, vibrations
+#[cfg(test)]
+mod tests_ecarts_m17; // projectiles in blocks, everything they hit, bobber, dragon's breath, lightning
 mod thorns; // G5-F02d: player thorns
 mod tests_g5f02d;
 mod tests_g5f05; // G5-F05: orbs, ground items, displays, interaction, marker
@@ -373,11 +388,21 @@ mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of th
 #[cfg(test)]
 mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
 #[cfg(test)]
+mod tests_ecarts_m12; // combat: allies, critical hits, totems, absorption, credit of a death, pushes
+#[cfg(test)]
+mod tests_ecarts_m12_pack; // combat: the enchantments of a data pack
+#[cfg(test)]
 mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
 #[cfg(test)]
 mod tests_ecarts_m41; // what the narrator says of the messages
 #[cfg(test)]
+mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
+#[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
+#[cfg(test)]
+mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads of boats and across worlds
+#[cfg(test)]
+mod tests_ecarts_m34; // a tamed animal is in the team of its owner
 #[cfg(test)]
 mod tests_l10combat; // L10-COMBAT: blast reach and direct entity, decoration sizes, sweep, vector normalization
 #[cfg(test)]
@@ -400,6 +425,9 @@ mod per_dimension_tests; // forced chunks, world-limited selectors, `execute at`
 mod living_entity_rules_tests; // equipment reaction, conversion team, enemy test, ghast invulnerability
 #[cfg(test)]
 mod execute_across_worlds_tests; // `execute` steps find and read each entity in its own world
+pub mod world_upgrade; // files of an old world moved to today's places ("upgrade and play")
+#[cfg_attr(not(test), expect(dead_code, reason = "called once worlds of 1.17.1 and older are converted"))]
+mod upgrade_data; // blocks a converted old chunk marked for a shape update
 
 use std::path::{Path, PathBuf};
 

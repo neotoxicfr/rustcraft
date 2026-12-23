@@ -1,0 +1,29 @@
+{
+  DataVersion: 4314, LevelName: "w", version: 19133, initialized: 1b, GameType: 0,
+  enabled_features: ["minecraft:vanilla", "minecraft:locator_bar"], removed_features: ["minecraft:bundle"],
+  SpawnX: -12, SpawnY: 71, SpawnZ: 300, SpawnAngle: 90f,
+  Time: 100000L, DayTime: 54000L, Difficulty: 3b, hardcore: 0b, DifficultyLocked: 1b,
+  clearWeatherTime: 0, rainTime: 1200, thunderTime: 34000, raining: 1b, thundering: 0b,
+  WanderingTraderSpawnDelay: 12000, WanderingTraderSpawnChance: 50, WanderingTraderId: [I; 1, 2, 3, 4],
+  BorderCenterX: 100.5d, BorderCenterZ: -20.25d, BorderSize: 1000d, BorderSizeLerpTime: 60000L,
+  BorderSizeLerpTarget: 500d, BorderSafeZone: 8d, BorderDamagePerBlock: 0.5d, BorderWarningBlocks: 7d,
+  BorderWarningTime: 20d,
+  GameRules: {doFireTick: "true", keepInventory: "true", randomTickSpeed: "3", spawnRadius: "10"},
+  DragonFight: {
+    NeedsStateScanning: 0b, DragonKilled: 1b, PreviouslyKilled: 1b, IsRespawning: 0b,
+    ExitPortalLocation: [I; 0, 63, 0], Gateways: [I; 3, 1, 2]
+  },
+  ScheduledEvents: [
+    {Name: "a:tick", TriggerTime: 100020L, Callback: {Type: "minecraft:function", Name: "a:tick"}},
+    {Name: "a:tag", TriggerTime: 100040L, Callback: {Type: "minecraft:function_tag", Name: "a:tag"}, more: 1b}
+  ],
+  CustomBossEvents: {
+    "a:b": {Name: {text: "B", hover_event: {action: "show_item", id: "chain", count: 1}}, Max: 10},
+    "a:c": {Max: 5}
+  },
+  Player: {DataVersion: 4314, Inventory: [{Slot: 0b, id: "minecraft:chain", count: 1}], respawn: {angle: 1f}},
+  WorldGenSettings: {
+    seed: 1L, generate_features: 1b, bonus_chest: 0b,
+    dimensions: {"minecraft:overworld": {type: "minecraft:overworld", generator: {type: "minecraft:flat", settings: {biome: "minecraft:plains", layers: [{block: "minecraft:chain", height: 1}]}}}}
+  }
+}

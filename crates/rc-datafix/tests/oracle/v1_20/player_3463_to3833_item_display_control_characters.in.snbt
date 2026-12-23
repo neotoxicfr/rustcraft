@@ -1,0 +1,5 @@
+{DataVersion: 3463, Inventory: [
+    {id: "stick", Count: 1b, tag: {display: {LocName: "a\nb\tc\u0001\u007f\u2029"}}},
+    {id: "stick", Count: 1b, tag: {display: {Name: "\"a\nb\""}}},
+    {id: "stick", Count: 1b, tag: {display: {Name: "\"a\tb\""}}},
+    {id: "stick", Count: 1b, tag: {display: {Name: "{\n\"text\":\n\"a\"}"}}}]}

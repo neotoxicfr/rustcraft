@@ -1,0 +1,12 @@
+{
+    seed: 1L,
+    dimensions: {
+        "minecraft:overworld": {
+            generator: {
+                settings: {layers: [{block: "minecraft:short_grass", height: 1}]},
+                type: "minecraft:flat"
+            }
+        },
+        "mymod:void": {generator: {type: "mymod:void"}}
+    }
+}

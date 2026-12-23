@@ -111,7 +111,9 @@ fn draw_pushed(k: &mut Kit, moved: u32, extending: bool, source: bool) -> (Place
         render_distance: 12,
         top: 320,
         state: &|_, _, _| 0,
+        viewer: [0.5, 64.0, 3.5],
         scoping: false,
+        scoped_view: false,
         biome_tints: &biome,
         cracked: &[],
     };
@@ -120,23 +122,32 @@ fn draw_pushed(k: &mut Kit, moved: u32, extending: bool, source: bool) -> (Place
 }
 
 /// Draws with both paths; returns the eager frame after checking that the lazy one is the same
-/// and that the lazy one read the biome only for a tinted state.
-fn same_both_ways(k: &mut Kit, what: &str, tinted: bool, draw: &dyn Fn(&mut Kit) -> (Placed, u32)) -> Placed {
+/// and that the lazy one read the biome only for a tinted state. `blocks`: blocks drawn, each read
+/// once.
+fn same_both_ways(
+    k: &mut Kit,
+    what: &str,
+    tinted: bool,
+    blocks: u32,
+    draw: &dyn Fn(&mut Kit) -> (Placed, u32),
+) -> Placed {
     k.r.opt.block_tint_lazy = false;
     let (eager, eager_reads) = draw(k);
     k.r.opt.block_tint_lazy = true;
     let (lazy, lazy_reads) = draw(k);
     assert!(!eager.0.is_empty(), "{what}: nothing drawn");
-    assert_eq!(eager_reads, 1, "{what}: eager path reads the biome once");
-    assert_eq!(lazy_reads, u32::from(tinted), "{what}: lazy path reads the biome only when tinted");
+    assert_eq!(eager_reads, blocks, "{what}: eager path reads the biome once per block");
+    assert_eq!(lazy_reads, blocks * u32::from(tinted), "{what}: lazy path reads the biome only when tinted");
     assert_eq!(lazy, eager, "{what}: instances differ between the lazy and eager paths");
     eager
 }
 
-/// RGBA instance colour of a biome colour.
-fn rgba(c: u32) -> u32 {
-    let c = 0xff00_0000 | c;
-    (c >> 16 & 0xff) | (c & 0xff00) | (c & 0xff) << 16 | (c & 0xff00_0000)
+/// RGBA instance colours of a biome colour, under each shading of the directions.
+fn shaded(tint: u32) -> [u32; 6] {
+    rc_mesh::wire::SHADE_DEFAULT.map(|shade| {
+        let c = rc_mesh::blocks::vertex_color(255, shade, tint);
+        (c >> 16 & 0xff) | (c & 0xff00) | (c & 0xff) << 16 | (c & 0xff00_0000)
+    })
 }
 
 fn colours(p: &Placed) -> Vec<u32> {
@@ -167,16 +178,18 @@ fn moving_blocks_same_with_lazy_biome_tint() {
             slots_seen[i] = true;
         }
         let frames = [
-            same_both_ways(&mut k, &format!("transient {block}"), tinted, &|k| draw_transient(k, s)),
-            same_both_ways(&mut k, &format!("falling {block}"), tinted, &|k| draw_falling(k, s)),
-            same_both_ways(&mut k, &format!("pushed {block}"), tinted, &|k| draw_pushed(k, s, true, false)),
+            same_both_ways(&mut k, &format!("transient {block}"), tinted, 1, &|k| draw_transient(k, s)),
+            same_both_ways(&mut k, &format!("falling {block}"), tinted, 1, &|k| draw_falling(k, s)),
+            same_both_ways(&mut k, &format!("pushed {block}"), tinted, 1, &|k| draw_pushed(k, s, true, false)),
         ];
         for f in &frames {
             let c = colours(f);
             if tinted {
-                assert!(slots.iter().any(|&i| c.contains(&rgba(BIOME[i]))), "{block}: biome colour missing in {c:x?}");
+                let shown = |&i: &usize| shaded(BIOME[i]).iter().any(|v| c.contains(v));
+                assert!(slots.iter().any(shown), "{block}: biome colour missing in {c:x?}");
             } else {
-                assert!(BIOME.iter().all(|&b| !c.contains(&rgba(b))), "{block}: biome colour on an untinted state");
+                let absent = |&b: &u32| shaded(b).iter().all(|v| !c.contains(v));
+                assert!(BIOME.iter().all(absent), "{block}: biome colour on an untinted state");
             }
         }
     }
@@ -185,8 +198,8 @@ fn moving_blocks_same_with_lazy_biome_tint() {
     let head = state_with(&k, "piston_head", &[("facing", "east"), ("type", "sticky"), ("short", "false")]);
     let base = state_with(&k, "sticky_piston", &[("facing", "east"), ("extended", "false")]);
     assert!(k.r.piston_states.head_of(head).is_some() && k.r.piston_states.base(base).is_some(), "piston states");
-    same_both_ways(&mut k, "piston head", false, &|k| draw_pushed(k, head, true, true));
-    let retracting = same_both_ways(&mut k, "retracting base", false, &|k| draw_pushed(k, base, false, true));
+    same_both_ways(&mut k, "piston head", false, 1, &|k| draw_pushed(k, head, true, true));
+    let retracting = same_both_ways(&mut k, "retracting base", false, 2, &|k| draw_pushed(k, base, false, true));
     assert!(retracting.1.len() >= 2, "head and base both drawn");
     k.r.opt.block_tint_lazy = lazy_was;
 }

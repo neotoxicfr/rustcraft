@@ -685,6 +685,7 @@ impl Server {
         }
         let Some(target) = pos else {
             self.on_ground = on_ground;
+            self.life.attrs.motion.told_on_ground(on_ground);
             self.proj_player.horizontal_collision = horizontal_collision;
             // Rotation only: counted by the guests' speed check.
             if self.teleport.is_none() && self.lan_move_too_fast(None) {
@@ -813,6 +814,7 @@ impl Server {
         self.pos = target;
         self.last_good = target;
         self.on_ground = on_ground;
+        self.life.attrs.motion.told_on_ground(on_ground);
         self.proj_player.horizontal_collision = horizontal_collision;
     }
 
@@ -933,7 +935,9 @@ impl Server {
                 let air = self.view().is_air(state);
                 let mut progress = 1.0;
                 if !air {
-                    // Hit of the block (egg, note, ore), then progress from the previous state.
+                    // Enchantments of the main hand on the block, its own reaction to the hit (egg,
+                    // note, ore), then progress from the previous state.
+                    self.player_weapon_hits_block(pos, state);
                     self.block_attack(pos, state);
                     progress = self.mine_gain(state);
                 }
@@ -1446,8 +1450,8 @@ impl Server {
     }
 
     /// Last part of a relight, once its layers are in the server's chunks: touched columns marked
-    /// for the save, `light_update`s queued for the columns present and sent when the engine
-    /// computed (`frozen`: as they stood when the lot left for the light thread; otherwise now).
+    /// for the save, `light_update`s queued for the columns present and held by a player when the
+    /// engine computed (`frozen`: as they stood when the lot left for the light thread; otherwise now).
     pub(crate) fn relight_finish(
         &mut self,
         input: &RelightInput,
@@ -1455,7 +1459,7 @@ impl Server {
         frozen: Option<&crate::light_async::Frozen>,
     ) {
         let keeps = |s: &Self, x: i32, z: i32| match frozen {
-            None => s.sent.contains(&(x, z)),
+            None => !s.holders_of_chunk((x, z)).is_empty(),
             Some(f) => f.keeps(x, z),
         };
         let (o, n) = (input.o, input.n);
@@ -1603,11 +1607,7 @@ impl Server {
         // The emptied list is put back: its capacity serves the next tick.
         let mut light = std::mem::take(&mut self.pending_light_updates);
         for e in light.drain(..) {
-            // Like the blocks, only to a client that still tracks the column: it may have been
-            // forgotten since the light was computed.
-            if matches!(&e, Event::LightUpdate { x, z, .. } if self.sent.contains(&(*x, *z))) {
-                let _ = self.send(e);
-            }
+            self.send_light_update(e);
         }
         self.pending_light_updates = light;
         if self.changed.is_empty() {
@@ -1635,39 +1635,59 @@ impl Server {
         let ahead_of_light = self.sections_ahead_of_light();
         for list in changed.chunk_by(|a, b| section(a) == section(b)) {
             let (sx, sy, sz) = section(&list[0]);
-            if !self.sent.contains(&(sx, sz)) || sy < min_section {
+            // To the players holding the chunk, each by its own view, whoever is installed.
+            let holders = self.holders_of_chunk((sx, sz));
+            if holders.is_empty() || sy < min_section {
                 continue;
             }
-            if ahead_of_light.binary_search(&(sx, sy, sz)).is_ok() {
-                let _ = self.send(Event::BlocksAheadOfLight { section: [sx, sy, sz] });
-            }
-            if list.len() == 1 {
-                self.send_block(list[0]);
-            } else {
-                let changes = list
-                    .iter()
-                    .filter_map(|&p| {
-                        let s = self.state_at(p)?;
-                        Some((block_index((p[0] & 15) as usize, (p[1] & 15) as usize, (p[2] & 15) as usize) as u16, s))
-                    })
-                    .collect();
-                let _ = self.send(Event::SectionUpdate { section: [sx, sy, sz], changes });
-            }
-            // Every block entity kind with an update tag (the block table's `update_tag`, see
-            // blocks/block_entity_updates.rs): its tag follows the block's state, like the
-            // game's broadcast. A change only marks the block, so the tag goes once.
-            for &p in list {
-                let Some(s) = self.state_at(p) else { continue };
-                if let Some(nbt) = self.be_update_tag(p, s)
-                    && let Some(kind) = self.be_type_index(p)
-                {
-                    let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
-                }
-            }
+            let ahead_of_light = ahead_of_light.binary_search(&(sx, sy, sz)).is_ok();
+            self.to_audience(holders, || self.send_changed_section([sx, sy, sz], list, ahead_of_light));
         }
         changed.clear();
         if self.changed.is_empty() {
             self.changed = changed;
+        }
+    }
+
+    /// The blocks `list` that changed in one section, then the data of their block entities.
+    fn send_changed_section(&self, section: [i32; 3], list: &[[i32; 3]], ahead_of_light: bool) {
+        if ahead_of_light {
+            let _ = self.send(Event::BlocksAheadOfLight { section });
+        }
+        if list.len() == 1 {
+            self.send_block(list[0]);
+        } else {
+            let changes = list
+                .iter()
+                .filter_map(|&p| {
+                    let s = self.state_at(p)?;
+                    Some((block_index((p[0] & 15) as usize, (p[1] & 15) as usize, (p[2] & 15) as usize) as u16, s))
+                })
+                .collect();
+            let _ = self.send(Event::SectionUpdate { section, changes });
+        }
+        // Every block entity kind with an update tag (the block table's `update_tag`, see
+        // blocks/block_entity_updates.rs): its tag follows the block's state, like the
+        // game's broadcast. A change only marks the block, so the tag goes once.
+        for &p in list {
+            let Some(s) = self.state_at(p) else { continue };
+            if let Some(nbt) = self.be_update_tag(p, s)
+                && let Some(kind) = self.be_type_index(p)
+            {
+                let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
+            }
+        }
+    }
+
+    /// A computed `light_update` leaves for the players told the light of its column: like the
+    /// blocks, only those who still hold it, some may have forgotten it since the computation.
+    pub(crate) fn send_light_update(&self, e: Event) {
+        let Event::LightUpdate { x, z, .. } = &e else { return };
+        let told = self.told_the_light_of((*x, *z));
+        if !told.is_empty() {
+            self.to_audience(told, || {
+                let _ = self.send(e);
+            });
         }
     }
 }

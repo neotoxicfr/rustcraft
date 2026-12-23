@@ -6,7 +6,8 @@
 //! - `skin`: 32-bit resolution key drawn from the metadata (variant, colours, saddle…);
 //!   the layers are resolved once per (kind, baby, key);
 //! - `animate`: animation of the parts (true = kind handled here);
-//! - `rotations`: render rotations in place of "Y(180 − body)" (true = replaced);
+//! - `lift`, `base_rotations`, `extra_rotations`: offset under every rotation, rotations in place of
+//!   "Y(180 − body)" (true = replaced), rotations added after the common ones;
 //! - `scale`: kind-specific scale (after the flip);
 //! - `shadow`: shadow radius and intensity;
 //! - `tick`: client state per tick (`Entity::extra`, `Entity::history`).
@@ -39,12 +40,6 @@ const CUBES: [&str; 8] = ["cube0", "cube1", "cube2", "cube3", "cube4", "cube5", 
 const GOGGLES_UP: f32 = -0.7854;
 const AXOLOTLS: [&str; 5] = ["lucy", "wild", "gold", "cyan", "blue"];
 
-/// Full air supply (in water): 6000 for the axolotl, 300 for the others.
-fn in_water(e: &Entity) -> bool {
-    let max = if e.kind == "axolotl" { 6000 } else { 300 };
-    e.meta_int(1).unwrap_or(max) >= max
-}
-
 /// Stable random draw from the UUID (initial client state), in [0, 1).
 fn rand01(e: &Entity, salt: u32) -> f32 {
     let mut x = (e.uuid as u64) ^ ((e.uuid >> 64) as u64) ^ u64::from(salt).wrapping_mul(0x9E37_79B9_7F4A_7C15);
@@ -56,21 +51,6 @@ fn rand01(e: &Entity, salt: u32) -> f32 {
 
 fn lerp(t: f32, a: f32, b: f32) -> f32 {
     a + t * (b - a)
-}
-
-/// Item of slot `slot`, encoded id + 1 on 12 bits (0 = empty).
-fn item_key(e: &Entity, slot: usize) -> u32 {
-    e.equipment[slot].as_ref().and_then(|s| u32::try_from(s.item + 1).ok()).filter(|&i| i < 4096).unwrap_or(0)
-}
-
-/// Equipment textures of an item (key `item_key`) for a layer type.
-fn equip_textures(r: &EntityRenderer, key: u32, ty: &str) -> Vec<String> {
-    let Some(info) = key.checked_sub(1).and_then(|i| r.source.items.get(i as usize)) else { return Vec::new() };
-    r.equipment
-        .get(&info.equip_asset)
-        .and_then(|t| t.get(ty))
-        .map(|v| v.iter().map(|(t, _)| format!("entity/equipment/{ty}/{t}")).collect())
-        .unwrap_or_default()
 }
 
 fn layer(m: &str, t: &str, pass: Pass) -> (String, String, Pass, Wool) {
@@ -149,11 +129,11 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
             if skin & 1 != 0 { "entity/ghast/ghast_shooting" } else { "entity/ghast/ghast" },
             c,
         )],
-        // `skin` = harness (item key, 12 bits) | ropes << 12; harness also drawn on the baby.
+        // `skin` = harness (look, 12 bits) | ropes << 12; harness also drawn on the baby.
         "happy_ghast" => {
             let mut v =
                 vec![layer(&format!("minecraft:happy_ghast{bb}#main"), &format!("entity/ghast/happy_ghast{bb}"), c)];
-            for t in equip_textures(r, skin & 0xfff, "happy_ghast_body") {
+            for t in r.equip_textures(skin & 0xfff, "happy_ghast_body") {
                 v.push(layer(&format!("minecraft:happy_ghast{bb}_harness#main"), &t, c));
             }
             if skin & 0x1000 != 0 {
@@ -181,10 +161,10 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
                 }
             };
             if !baby {
-                for t in equip_textures(r, skin & 0xfff, "nautilus_body") {
+                for t in r.equip_textures(skin & 0xfff, "nautilus_body") {
                     v.push(layer("minecraft:nautilus_armor#main", &t, c));
                 }
-                for t in equip_textures(r, (skin >> 12) & 0xfff, "nautilus_saddle") {
+                for t in r.equip_textures((skin >> 12) & 0xfff, "nautilus_saddle") {
                     v.push(layer("minecraft:nautilus#saddle", &t, c));
                 }
             }
@@ -222,19 +202,22 @@ pub(super) fn skin(r: &EntityRenderer, e: &Entity) -> Option<u32> {
         }
         "ghast" => u32::from(e.meta_bool(16)),
         "happy_ghast" => {
-            let harness = item_key(e, 6);
-            let is_harness = harness > 0
-                && r.source
-                    .items
-                    .get(harness as usize - 1)
-                    .and_then(|i| r.equipment.get(&i.equip_asset))
-                    .is_some_and(|t| t.contains_key("happy_ghast_body"));
-            harness | u32::from(is_harness && e.meta_bool(18)) << 12
+            let harness = r.look_key(e, 6);
+            // The ropes follow the item, not its look.
+            let is_harness = |s: &rc_proto_v777::item::ItemStack| {
+                crate::menu_special::in_tag("harnesses", s.item).unwrap_or_else(|| {
+                    items_in(&r.source, r.item_idx())
+                        .and_then(|names| names.get(usize::try_from(s.item).ok()?))
+                        .is_some_and(|name| name.ends_with("_harness"))
+                })
+            };
+            let ropes = e.meta_bool(18) && e.equipment[6].as_ref().is_some_and(is_harness);
+            harness | u32::from(ropes) << 12
         }
         "nautilus" | "zombie_nautilus" => {
             let variant =
                 if e.kind == "zombie_nautilus" { e.meta_int(21).map_or(0, |v| v.clamp(0, 255) as u32) } else { 0 };
-            item_key(e, 6) | item_key(e, 7) << 12 | variant << 24
+            r.look_key(e, 6) | r.look_key(e, 7) << 12 | variant << 24
         }
         // 1: swallowed content (block or skull), inner layer removed.
         "sulfur_cube" => u32::from(e.equipment[6].is_some()),
@@ -253,7 +236,7 @@ pub(super) fn animate(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) -> b
             }
         }
         "tadpole" => {
-            let a = if in_water(e) { 1.0 } else { 1.5 };
+            let a = if e.in_water { 1.0 } else { 1.5 };
             p.set("tail", |t| t[4] = -a * 0.25 * table_sin(0.3 * age));
         }
         "dolphin" => {
@@ -439,12 +422,12 @@ pub(super) fn animate(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) -> b
             }
         }
         "cod" | "tropical_fish" => {
-            let a = if in_water(e) { 1.0 } else { 1.5 };
+            let a = if e.in_water { 1.0 } else { 1.5 };
             let part = if e.kind == "cod" { "tail_fin" } else { "tail" };
             p.set(part, |t| t[4] = -a * 0.45 * table_sin(0.6 * age));
         }
         "salmon" => {
-            let (a, b) = if in_water(e) { (1.0, 1.0) } else { (1.3, 1.7) };
+            let (a, b) = if e.in_water { (1.0, 1.0) } else { (1.3, 1.7) };
             p.set("body_back", |t| t[4] = -a * 0.25 * table_sin(b * 0.6 * age));
         }
         "pufferfish" => {
@@ -901,9 +884,18 @@ fn guardian(p: &mut Pose<'_>, e: &Entity, s: &AnimState, pt: f32) {
     p.set("tail2", |x| x[4] = q * 0.15);
 }
 
-/// Remaining fuse of the sulfur cube (ticks, partial tick included); 0 not primed.
-fn fuse_left(e: &Entity, pt: f32) -> f32 {
-    if e.extra[4] >= 0.0 { e.extra[4] - pt + 1.0 } else { 0.0 }
+/// Fuse the sulfur cube has received and no tick has read yet.
+fn unread_fuse(e: &Entity) -> Option<i32> {
+    // Maximum fuse: index 20 (19 = came out of a bucket, boolean).
+    let fuse = e.meta_int(20).unwrap_or(-1);
+    (e.extra[6] == 0.0 || e.extra[5].to_bits() != fuse as u32).then_some(fuse)
+}
+
+/// Remaining fuse of the sulfur cube (ticks, partial tick included), from its reception on; 0 not
+/// primed.
+pub(super) fn fuse_left(e: &Entity, pt: f32) -> f32 {
+    let left = unread_fuse(e).map_or(e.extra[4], |f| f as f32);
+    if left >= 0.0 { left - pt + 1.0 } else { 0.0 }
 }
 
 /// Own scale of the cube mobs (§ 13). Sulfur cube: squash cancelled if it contains a
@@ -1058,7 +1050,7 @@ impl EntityRenderer {
 
 /// Block state of an item (block of the same name), properties of the `block_state` component applied
 /// (string pairs; unknown property or value ignored, like the game).
-fn item_block(data: &rc_data::VersionData, item: i32, comp: Option<&[u8]>) -> Option<u32> {
+pub(super) fn item_block(data: &rc_data::VersionData, item: i32, comp: Option<&[u8]>) -> Option<u32> {
     let name = usize::try_from(item).ok().and_then(|i| data.registry("minecraft:item")?.entries.get(i))?;
     let block = data.blocks.iter().find(|b| &b.name == name)?;
     let Some(bytes) = comp else { return Some(block.default_state) };
@@ -1090,28 +1082,17 @@ fn valid(data: &rc_data::VersionData, block: &rc_data::BlockInfo, k: &str, v: &s
         .any(|p| p.name == k && p.values.iter().any(|x| x == v))
 }
 
-/// Body rotations of the fish, squids, iron golem and phantom; `body`: interpolated body yaw
-/// (degrees).
-pub(super) fn rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4) -> bool {
-    let age = e.age as f32 + pt;
+/// Bobbing of the pufferfish, before any rotation.
+pub(super) fn lift(e: &Entity, pt: f32, m: &mut Mat4) {
+    if e.kind == "pufferfish" {
+        *m *= Mat4::from_translation(Vec3::new(0.0, table_cos((e.age as f32 + pt) * 0.05) * 0.08, 0.0));
+    }
+}
+
+/// Rotations of the squids, in place of the body yaw, the death tilt and the other common ones; true
+/// if the kind has its own.
+pub(super) fn base_rotations(e: &Entity, pt: f32, m: &mut Mat4) -> bool {
     match e.kind.as_str() {
-        "cod" | "salmon" | "tropical_fish" | "pufferfish" => {
-            let water = in_water(e);
-            if e.kind == "pufferfish" {
-                *m *= Mat4::from_translation(Vec3::new(0.0, table_cos(age * 0.05) * 0.08, 0.0));
-            }
-            *m *= rotation_y_degrees(180.0 - body);
-            if e.kind == "pufferfish" {
-                return true;
-            }
-            let (a, b) = if e.kind == "salmon" && !water { (1.3, 1.7) } else { (1.0, 1.0) };
-            *m *= rotation_y_degrees(a * 4.3 * table_sin(b * 0.6 * age));
-            if !water {
-                let t = if e.kind == "cod" { Vec3::new(0.1, 0.1, -0.1) } else { Vec3::new(0.2, 0.1, 0.0) };
-                *m *= Mat4::from_translation(t) * rotation_z_degrees(90.0);
-            }
-            true
-        }
         "squid" | "glow_squid" => {
             let (up, down) = if e.baby() { (0.25, -0.6) } else { (0.5, -1.2) };
             let yb = rot_lerp(pt, e.extra[11], e.extra[10]);
@@ -1124,23 +1105,35 @@ pub(super) fn rotations(e: &Entity, pt: f32, body: f32, m: &mut Mat4) -> bool {
                 * Mat4::from_translation(Vec3::new(0.0, down, 0.0));
             true
         }
+        _ => false,
+    }
+}
+
+/// Rotations of the fish, the iron golem and the phantom, after the body yaw and the death tilt (or
+/// the bed, the upside-down turn…). `x_rot`: pitch drawn (degrees, inverted upside down); `walk`:
+/// walk drawn (position, speed).
+pub(super) fn extra_rotations(e: &Entity, pt: f32, x_rot: f32, walk: (f32, f32), m: &mut Mat4) {
+    match e.kind.as_str() {
+        "cod" | "salmon" | "tropical_fish" => {
+            let water = e.in_water;
+            let (a, b) = if e.kind == "salmon" && !water { (1.3, 1.7) } else { (1.0, 1.0) };
+            *m *= rotation_y_degrees(a * 4.3 * table_sin(b * 0.6 * (e.age as f32 + pt)));
+            if !water {
+                let t = if e.kind == "cod" { Vec3::new(0.1, 0.1, -0.1) } else { Vec3::new(0.2, 0.1, 0.0) };
+                *m *= Mat4::from_translation(t) * rotation_z_degrees(90.0);
+            }
+        }
         // Iron golem: walking sway (triangle wave, ±6.5° in z).
         "iron_golem" => {
-            *m *= rotation_y_degrees(180.0 - body);
-            let (pos, v) = e.walk_at(pt);
+            let (pos, v) = walk;
             if v >= 0.01 {
                 let w = ((pos + 6.0) % 13.0 - 6.5).abs();
                 *m *= rotation_z_degrees(6.5 * (w - 3.25) / 3.25);
             }
-            true
         }
         // Phantom: pitch of the entity (scale and offset: `scale`, `model_offset`).
-        "phantom" => {
-            let x_rot = e.pitch_o + pt * (e.pitch - e.pitch_o);
-            *m *= rotation_y_degrees(180.0 - body) * rotation_x_degrees(x_rot);
-            true
-        }
-        _ => false,
+        "phantom" => *m *= rotation_x_degrees(x_rot),
+        _ => {}
     }
 }
 
@@ -1360,7 +1353,7 @@ pub(super) fn tick(e: &mut Entity) {
         }
         "axolotl" if e.baby() => {
             let dead = e.meta_bool(19);
-            let water = in_water(e);
+            let water = e.in_water;
             let ground = e.on_ground;
             let moving = e.walk_speed > 1e-5 || e.yaw != e.yaw_o || e.pitch != e.pitch_o;
             let k = if dead {
@@ -1433,7 +1426,7 @@ fn tick_copper_golem(e: &mut Entity) {
 /// Counters 0..10 (death, water, ground, movement): current in 0-3, old in 4-7.
 fn tick_axolotl(e: &mut Entity) {
     let dead = e.meta_bool(19);
-    let water = !dead && in_water(e);
+    let water = !dead && e.in_water;
     let ground = !dead && !water && e.on_ground;
     let moving = e.walk_speed > 1e-5 || e.yaw != e.yaw_o || e.pitch != e.pitch_o;
     for (i, on) in [dead, water, ground, moving].into_iter().enumerate() {
@@ -1451,7 +1444,7 @@ fn tick_squid(e: &mut Entity) {
         e.extra[10] = e.body;
         e.extra[11] = e.body;
     }
-    let water = in_water(e);
+    let water = e.in_water;
     let v = [e.pos[0] - e.pos_o[0], e.pos[1] - e.pos_o[1], e.pos[2] - e.pos_o[2]];
     let x = &mut e.extra;
     x[1] = x[0];
@@ -1547,8 +1540,7 @@ fn tick_guardian(e: &mut Entity) {
 fn tick_cube(e: &mut Entity) {
     let magma = e.kind == "magma_cube";
     let sulfur = e.kind == "sulfur_cube";
-    // Maximum fuse: index 20 (19 = came out of a bucket, boolean).
-    let fuse = e.meta_int(20).unwrap_or(-1);
+    let fuse = unread_fuse(e).filter(|_| sulfur);
     let ground = e.on_ground;
     let x = &mut e.extra;
     x[1] = x[0];
@@ -1563,11 +1555,13 @@ fn tick_cube(e: &mut Entity) {
     x[2] *= if magma { 0.9 } else { 0.6 };
     x[3] = f32::from(u8::from(ground));
     if sulfur {
-        if x[6] == 0.0 || x[5].to_bits() != fuse as u32 {
+        if let Some(fuse) = fuse {
             x[6] = 1.0;
             x[5] = f32::from_bits(fuse as u32);
             x[4] = fuse as f32;
-        } else if x[4] > 0.0 {
+        }
+        // Counted down from the very tick that reads it.
+        if x[4] > 0.0 {
             x[4] -= 1.0;
         }
     }
@@ -1820,6 +1814,8 @@ mod tests {
         e.extra[0] = 1.0;
         e.extra[1] = 1.0;
         e.extra[4] = -1.0;
+        e.extra[5] = f32::from_bits(-1i32 as u32);
+        e.extra[6] = 1.0;
         let squished = cube_scale(e, 0.0, false);
         assert_ne!(squished.x, squished.y);
         let block = cube_scale(e, 0.0, true);

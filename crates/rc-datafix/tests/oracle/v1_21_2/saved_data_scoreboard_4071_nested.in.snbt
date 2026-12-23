@@ -1,0 +1,15 @@
+{
+    DataVersion: 4071,
+    data: {
+        Objectives: [{Name: "o", CriteriaName: "dummy", DisplayName: "\"t168\"", RenderType: "integer"}],
+        Teams: [
+            {
+                Name: "r",
+                DisplayName: "\"t169\"",
+                MemberNamePrefix: "\"t170\"",
+                MemberNameSuffix: "\"t171\""
+            }
+        ],
+        PlayerScores: [{Name: "p", Objective: "o", Score: 1, display: "\"t172\""}]
+    }
+}

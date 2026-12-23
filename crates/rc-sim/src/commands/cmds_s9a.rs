@@ -637,7 +637,7 @@ impl Server {
         let Some(mut veh) = self.mobs.list.take(vi) else { return false };
         self.mobs.mounts.riding.vehicle = Some(veh.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // W8c: `started_riding`
+        self.tell_players_aboard(veh.id, None);
         let me = self.player_passenger();
         crate::mobs::mob::add_player_passenger(&mut veh.mount.passengers, me);
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);
@@ -837,6 +837,7 @@ impl Server {
                 self.reset_camera_of(*e);
                 let _ = self.on_player(*e, Server::player_remove_vehicle); // No longer a passenger
             }
+            self.teleport_ends_trades(*e);
             self.ent_teleport(*e, [q[0].floor() + 0.5, f64::from(y), q[1].floor() + 0.5], Some(rot));
             let closest =
                 pos.iter().enumerate().filter(|(j, _)| *j != idx).map(|(_, o)| dist(q, *o)).fold(f64::MAX, f64::min);
@@ -982,23 +983,23 @@ impl Server {
         if changed == 0 {
             return Err(Fail(tr!("commands.fillbiome.no_changes")));
         }
-        // The game sends the new biomes of the changed chunks (`chunks_biomes`) to the players
-        // following them: a world event, so the guests standing here get it too. Before: a whole
-        // chunk packet to the installed player alone.
-        let followed = |p2: &(i32, i32)| {
-            (self.stands_here(&self.client_world) && self.sent.contains(p2))
-                || self.lan_others_here().any(|c| c.sent.contains(p2))
-        };
-        let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
-            .into_iter()
-            .filter(followed)
-            .filter_map(|p2| match self.chunks.get(&p2) {
-                Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
-                _ => None,
-            })
-            .collect();
-        if !biomes.is_empty() {
-            let _ = self.send(Event::ChunkBiomes(biomes));
+        // The game sends each player the new biomes (`chunks_biomes`) of the changed chunks it
+        // follows, in one packet.
+        let holders: Vec<crate::lan::Audience> = touched.iter().map(|&p2| self.holders_of_chunk(p2)).collect();
+        let nobody = crate::lan::Audience { host: false, guests: 0 };
+        for player in holders.iter().fold(nobody, |all, &h| all.or(h)).each() {
+            let biomes: Vec<(i32, i32, Vec<rc_world::Container>)> = touched
+                .iter()
+                .zip(&holders)
+                .filter(|(_, h)| h.and(player) == player)
+                .filter_map(|(p2, _)| match self.chunks.get(p2) {
+                    Some(Some(c)) => Some((p2.0, p2.1, c.sections.iter().map(|sec| sec.biomes.clone()).collect())),
+                    _ => None,
+                })
+                .collect();
+            self.to_audience(player, || {
+                let _ = self.send(Event::ChunkBiomes(biomes));
+            });
         }
         self.ok_with(s, |_| tr!("commands.fillbiome.success.count", changed, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]));
         Ok(changed)
@@ -1008,7 +1009,7 @@ impl Server {
 
     /// Available packs (`packs.rs`): built-in ones read at opening, world folder re-read.
     fn datapack_repo(&self) -> Vec<crate::packs::Pack> {
-        crate::packs::with_world(&self.cmd.builtin_packs, &self.world)
+        crate::packs::with_world(&self.cmd.builtin_packs, &self.world, self.cmd.pack_rules.links())
     }
 
     /// Chosen packs, in order (level.dat, rewritten at opening and at each reload).
@@ -1166,8 +1167,9 @@ impl Server {
     /// Data reload with the `enabled` packs (in order): stack rebuilt, selection rewritten in
     /// level.dat, then tags, functions, recipes and loot data, advancements; every player in game
     /// then gets the tags, the recipes and their recipe book again. `false`: the new stack could
-    /// not be built (game jar unreadable) and, like the game's failed reload, nothing changed
-    /// (selection, templates and data stay); the caller answers `commands.reload.failure`.
+    /// not be built (game jar unreadable, or a pack's recipe, loot table, advancement… unreadable)
+    /// and, like the game's failed reload, nothing changed (selection, templates and data stay);
+    /// the caller answers `commands.reload.failure`.
     #[must_use]
     fn reload_packs(&mut self, repo: &[crate::packs::Pack], enabled: &[String]) -> bool {
         // The world settings, the dimensions the packs declared included, stay those of the
@@ -1178,13 +1180,17 @@ impl Server {
             eprintln!("singleplayer: reload impossible, game jar unreadable");
             return false;
         };
+        let sel = crate::packs::explicit(repo, enabled, &self.features);
+        crate::packs::stack(&mut jar, repo, &sel);
+        if let Some(bad) = crate::packs::unloadable_file(&jar, true) {
+            eprintln!("singleplayer: reload refused, {bad} unreadable");
+            return false;
+        }
         // G6-F14: the template manager forgets everything, unsaved captures included.
         self.cmd.templates.clear();
-        let sel = crate::packs::explicit(repo, enabled, &self.features);
         if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
             crate::packs::write_config(d, &sel);
         }
-        crate::packs::stack(&mut jar, repo, &sel);
         self.set_known_packs(crate::packs::known_pack_ids(repo, &sel.enabled));
         // Registries frozen at opening, like the game: only the tags are rebuilt.
         self.set_registry_tags(crate::registries::tags_for(&jar, &self.data, &self.regs.synced));

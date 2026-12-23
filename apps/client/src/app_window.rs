@@ -40,6 +40,12 @@ impl ApplicationHandler for App {
             return;
         }
         self.narrator_event(&event);
+        // F3 and F3 + … keys (`debug-f3.md` § 6): over every screen, those outside a world included.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && self.debug_key_event(key)
+        {
+            return;
+        }
         if self.links_window_event(&event) || self.pack_prompt_window_event(&event) {
             return;
         }
@@ -50,6 +56,10 @@ impl ApplicationHandler for App {
             return;
         }
         if !self.menus.is_open() && self.dialog_window_event(&event) {
+            return;
+        }
+        // Debug options screen (F3+F6): in place of any other, the title screen included.
+        if !dialog && self.debug_options_window_event(&event) {
             return;
         }
         if self.front_window_event(&event) {
@@ -85,24 +95,6 @@ impl ApplicationHandler for App {
                     self.screen_resized();
                 }
             }
-            // F3 and F3 + … keys (`debug-f3.md` § 6), before the screens.
-            WindowEvent::KeyboardInput { ref event, .. } if self.debug_key_event(event) => {}
-            // Debug options screen (F3+F6): the mouse goes back to it.
-            ref e @ (WindowEvent::MouseInput { .. }
-            | WindowEvent::MouseWheel { .. }
-            | WindowEvent::CursorMoved { .. })
-                if self.debug.options_open() && !dialog =>
-            {
-                self.debug_options_mouse(e);
-            }
-            // Text validated by the IME: typing in the field of the debug options screen.
-            ref e @ WindowEvent::Ime(_) if self.debug.options_open() && !dialog => {
-                if let (Some(t), Some(s)) = (ime::commit(e), &mut self.debug.options_screen) {
-                    let mut ev = Vec::new();
-                    s.panel.typed(t, &mut ev);
-                    self.debug_options_events(ev);
-                }
-            }
             // Recipe book: clicks and typing before the container screen.
             ref e @ (WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_))
                 if self.screens.open
@@ -115,10 +107,12 @@ impl ApplicationHandler for App {
                     && self.death.is_none()
                     && self.chat.input.is_none()
                     && self.creative_event(e) => {}
-            // End screen, spectator menu (`win_screen.rs`, `spectator.rs`).
-            ref e if self.win_key(e) || self.spectator_event(e) => {}
-            // Death screen: neither game keyboard nor Esc.
-            WindowEvent::KeyboardInput { event, .. } if self.death.is_some() => self.death_key(&event),
+            // End screen (`win_screen.rs`).
+            ref e if self.win_key(e) => {}
+            // Death screen: neither game keyboard nor Esc (the demo welcome may have opened over it).
+            WindowEvent::KeyboardInput { event, .. } if self.death.is_some() && !self.menus.is_open() => {
+                self.death_key(&event);
+            }
             // Menus (pause, options): all the input goes to them.
             WindowEvent::KeyboardInput { event, .. } if self.menus.is_open() => {
                 if event.state != ElementState::Pressed {

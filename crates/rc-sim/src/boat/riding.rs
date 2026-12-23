@@ -157,7 +157,7 @@ impl Server {
         // The game tests "> −0.5 or < 0.5": always true, the vertical difference is ignored.
         let (ex, ez) = (to[0] - c.pos[0], to[2] - c.pos[2]);
         let fail = ex * ex + ez * ez > 0.0625;
-        let room = self.world_for_room(Self::room_for_object(c.id, c.pos));
+        let room = self.world_for_room(Self::room_for_vehicle(c));
         let at_target = c.bbox().offset(to[0] - c.pos[0], to[1] - c.pos[1], to[2] - c.pos[2]);
         let refused = (fail && rc_physics::is_free(&room, &old_box))
             || crate::play::move_meets_new_obstacle(&room, &old_box, &at_target, &mut Vec::new());

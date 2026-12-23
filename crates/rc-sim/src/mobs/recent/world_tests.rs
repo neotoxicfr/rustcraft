@@ -311,16 +311,16 @@ fn shrieker_summons_warden() {
     step(&mut p, 2);
     walk(&mut p, [216.5, -59.0, 210.6]);
     step(&mut p, 2);
-    let lvl = p.s.mobs.rec.warden_tracker.warning_level;
+    let lvl = p.s.life.vit.warden_tracker.warning_level;
     assert_eq!(lvl, 1, "first warning");
     // Level 3 and empty cooldown: the next shriek summons a warden.
-    p.s.mobs.rec.warden_tracker.warning_level = 3;
-    p.s.mobs.rec.warden_tracker.cooldown = 0;
+    p.s.life.vit.warden_tracker.warning_level = 3;
+    p.s.life.vit.warden_tracker.cooldown = 0;
     step(&mut p, 100);
     walk(&mut p, [216.5, -59.0, 210.7]);
     step(&mut p, 100);
     let w = p.s.mobs.list.iter().find(|m| m.kind == Kind::Warden);
-    eprintln!("level {}, warden {:?}", p.s.mobs.rec.warden_tracker.warning_level, w.map(|m| m.pos()));
+    eprintln!("level {}, warden {:?}", p.s.life.vit.warden_tracker.warning_level, w.map(|m| m.pos()));
     assert!(w.is_some(), "no warden summoned");
     cleanup(p, dir);
 }

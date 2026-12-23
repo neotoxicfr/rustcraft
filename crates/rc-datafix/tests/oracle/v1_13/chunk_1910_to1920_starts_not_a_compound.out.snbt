@@ -1,0 +1,4 @@
+{
+    Level: {Status: "empty", Structures: {References: {Buried_Treasure: [L; 1]}, Starts: 5}},
+    DataVersion: 1910
+}

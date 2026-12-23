@@ -1,0 +1,20 @@
+{
+    Status: "minecraft:full",
+    block_entities: [
+        {x: 0, id: "minecraft:bed"},
+        {
+            Items: [
+                {
+                    components: {
+                        "minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}],
+                        "minecraft:block_entity_data": {id: "bed"}
+                    },
+                    id: "minecraft:red_bed"
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 4886,
+    blending_data: {max_section: 20, min_section: -4}
+}

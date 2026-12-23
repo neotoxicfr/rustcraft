@@ -1,0 +1,14 @@
+{
+    isLightOn: 1b,
+    sections: [
+        {SkyLight: [B; 1, 2], Y: -5b},
+        {
+            Y: 0b,
+            BlockLight: [B; 0, 15],
+            SkyLight: [B; 15, 15],
+            block_states: {palette: [{Name: "minecraft:stone"}]}
+        },
+        {Y: 1b}
+    ],
+    DataVersion: 3070
+}

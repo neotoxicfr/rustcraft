@@ -1,0 +1,112 @@
+{
+    EnderItems: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {"minecraft:entity_data": {id: "minecraft:pig", Saddle: 1b}},
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:painting"
+        }
+    ],
+    equipment: {},
+    DataVersion: 4071,
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {
+                            "minecraft:entity_data": {id: "minecraft:pig", fall_distance: 1.0d, Saddle: 1b}
+                        },
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {
+                            "minecraft:entity_data": {
+                                equipment: {mainhand: {count: 1, id: "minecraft:stick"}},
+                                SaddleItem: {count: 1, id: "saddle"},
+                                id: "minecraft:camel",
+                                fall_distance: 1.0d,
+                                HandItems: ["stick"]
+                            }
+                        },
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:custom_name": {
+                    hover_event: {
+                        components: {
+                            "minecraft:entity_data": {
+                                equipment: {mainhand: {count: 1, id: "minecraft:stick"}},
+                                id: "minecraft:zombie",
+                                HandItems: ["stick"]
+                            }
+                        },
+                        action: "show_item",
+                        id: "minecraft:stone"
+                    },
+                    text: "x"
+                }
+            },
+            id: "minecraft:painting"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:entity_data": {
+                    drop_chances: {saddle: 2.0f},
+                    equipment: {saddle: {count: 1, id: "minecraft:saddle"}},
+                    id: "minecraft:pig",
+                    CustomName: {
+                        hover_event: {
+                            components: {
+                                "minecraft:entity_data": {
+                                    equipment: {mainhand: {count: 1, id: "minecraft:stick"}},
+                                    id: "minecraft:strider",
+                                    Saddle: 1b,
+                                    HandItems: [{count: 1, id: "minecraft:stick"}]
+                                }
+                            },
+                            action: "show_item",
+                            id: "minecraft:stone"
+                        },
+                        text: "x"
+                    },
+                    saddle: {count: 1, id: "minecraft:saddle"}
+                }
+            },
+            id: "minecraft:painting"
+        }
+    ]
+}

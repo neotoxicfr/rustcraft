@@ -314,7 +314,7 @@ impl App {
                 }
                 On::PackScreen => {
                     if let Some(p) = &mut self.packs.screen {
-                        p.narrate(gui, mouse, out);
+                        p.narrate(gui, out);
                     }
                 }
                 On::Front => self.front.narrate(gui, o, back, out),

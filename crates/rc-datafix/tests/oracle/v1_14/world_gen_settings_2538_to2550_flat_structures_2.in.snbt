@@ -1,0 +1,15 @@
+{
+    RandomSeed: 1L,
+    generatorName: "flat",
+    generatorOptions: {
+        structures: {
+            oceanmonument: {spacing: "40"},
+            biome_1: {distance: "2147483647"},
+            endcity: {distance: 5},
+            mansion: {distance: ""},
+            stronghold: {other: "1"},
+            village: 5,
+            Village: {distance: "20"}
+        }
+    }
+}

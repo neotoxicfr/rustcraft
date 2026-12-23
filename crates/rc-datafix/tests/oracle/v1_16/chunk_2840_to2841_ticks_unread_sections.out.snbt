@@ -1,0 +1,9 @@
+{
+    Level: {
+        yPos: 0b,
+        TileTicks: [{p: 0, x: 5, i: "minecraft:air", y: 0, z: 0, t: 0}],
+        Sections: 5,
+        fluid_ticks: [{p: 0, t: 0, x: 5, i: "minecraft:empty", y: 0, z: 0}]
+    },
+    DataVersion: 2840
+}

@@ -1,0 +1,25 @@
+{
+    DataVersion: 1343,
+    Level: {xPos: 0, zPos: 0, Entities: [
+        {id: "minecraft:falling_block", Block: "minecraft:sand", Data: 1b, Time: 5},
+        {id: "minecraft:falling_block", TileID: 12},
+        {id: "minecraft:falling_block", Tile: -116b},
+        {id: "minecraft:falling_block", Block: {}, TileID: 12, Data: 17},
+        {id: "minecraft:falling_block", Block: "minecraft:nonsense", TileID: 12},
+        {id: "minecraft:falling_block"},
+        {id: "minecraft:falling_block", Block: "minecraft:noteblock", TileEntityData: {id: "minecraft:noteblock", note: 3b}},
+        {id: "minecraft:falling_block", Block: "minecraft:skull", Data: 3b, TileEntityData: {id: "flower_pot", Item: 38}},
+        {id: "minecraft:enderman", carried: 2s, carriedData: 0s},
+        {id: "minecraft:enderman", carried: "minecraft:tnt"},
+        {id: "minecraft:enderman", carried: 0s, carriedData: 0s},
+        {id: "minecraft:enderman", carried: [], carriedData: 1s},
+        {id: "minecraft:enderman", carried: 300, carriedData: 1s},
+        {id: "minecraft:enderman", carried: 5.9d, carriedData: 2.9d, carriedBlockState: {Name: "minecraft:old"}},
+        {id: "minecraft:arrow", inData: 2b},
+        {id: "minecraft:arrow", inTile: 1b, inData: 2b},
+        {id: "minecraft:egg", inTile: "snow"}, {id: "minecraft:ender_pearl", inTile: 1b}, {id: "minecraft:fireball", inTile: 1b},
+        {id: "minecraft:small_fireball", inTile: 1b}, {id: "minecraft:snowball", inTile: "minecraft:snow", inData: 1b},
+        {id: "minecraft:wither_skull", inTile: 1b}, {id: "minecraft:xp_bottle", inTile: "minecraft:snow"},
+        {id: "minecraft:potion", inTile: 1b}
+    ]}
+}

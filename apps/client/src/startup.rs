@@ -88,7 +88,6 @@ pub(crate) fn run() {
     rc_client::session::start_discovery();
     rc_client::chat_verify::start_services_keys();
     rc_client::session::start_account_services();
-    launch::set_window_size(&args.launch);
 
     let threads = pool_threads();
     rayon::ThreadPoolBuilder::new()
@@ -122,6 +121,7 @@ pub(crate) fn run() {
     // "startedCleanly" safeguard of the game: set back to true at the first frame drawn.
     opts.begin_startup(rc_data::env_flag!("RUSTCRAFT_BACKEND"));
     let _ = opts.save(&options_path);
+    launch::set_window_size(&args.launch, &mut opts);
     gpu_backend::set_startup_preference(opts.s("preferredGraphicsBackend"));
     // Offline username: `--username`, otherwise the last one used (option `lastUsername`).
     if let Some(u) = &args.username
@@ -295,6 +295,7 @@ pub(crate) fn run() {
         spawn: None,
         last_death: None,
         sun_angle: 0.0,
+        moon_phase: 0.0,
         death: None,
         show_death_screen: true,
         win: None,
@@ -406,7 +407,7 @@ pub(crate) fn run() {
     // `RUSTCRAFT_SOLO=<saves folder>`: singleplayer world opened at startup (test scripts).
     if let Some(w) = rc_data::env_str!("RUSTCRAFT_SOLO") {
         app.front.direct = true;
-        app.open_world(&servers::game_dir().join("saves").join(w), false);
+        app.open_world(&servers::game_dir().join("saves").join(w), crate::world_list::Opening::Normal);
         boot::mark("singleplayer world opened");
     }
     present_watch::start();

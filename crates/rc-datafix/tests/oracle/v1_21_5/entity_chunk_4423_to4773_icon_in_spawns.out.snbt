@@ -1,0 +1,33 @@
+{
+    DataVersion: 4423,
+    Entities: [
+        {
+            SpawnData: {
+                entity: {
+                    style: "minecraft:default",
+                    Items: [{count: 1, id: "minecraft:iron_chain"}],
+                    id: "minecraft:donkey",
+                    color: 1,
+                    Passengers: [{Health: 4.0f, id: "minecraft:chicken"}]
+                }
+            },
+            id: "minecraft:spawner_minecart"
+        },
+        {
+            Item: {
+                count: 1,
+                components: {
+                    "minecraft:entity_data": {
+                        style: "minecraft:default",
+                        Items: [{count: 1, id: "minecraft:iron_chain"}],
+                        id: "minecraft:donkey",
+                        color: 1,
+                        Passengers: [{Health: 4.0f, id: "minecraft:chicken"}]
+                    }
+                },
+                id: "minecraft:donkey_spawn_egg"
+            },
+            id: "minecraft:item"
+        }
+    ]
+}

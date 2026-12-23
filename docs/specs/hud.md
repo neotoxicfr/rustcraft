@@ -215,6 +215,7 @@ Background `hud/locator_bar_background` (nine-slice 12×5, borders 5/1). Waypoin
 - Drawn if the player has effects and no screen that itself displays the effects is open. Only the effects with "show icon".
 - Sorting: **reversed** natural order of the instances (natural order: non-ambient before ambient, non-infinite before infinite, then increasing duration, then colour; if both durations exceed 32147 or both are ambient: ambient then colour only).
 - Placement: beneficial effects in row y = 1, harmful in y = 27 (demo: +15). The n-th of its category at `x = L − 25·n`.
+- Demo (client launched with `--demo`): remaining time out of 120,500 ticks at (L − width − 10, 5), "mm:ss" or "hh:mm:ss" at the server's tick rate (`demo.remainingTime`), then `demo.demoExpired`.
 - 24×24 background: `hud/effect_background_ambient` (ambient, e.g. beacon) or `hud/effect_background`. Icon `mob_effect/<name>` 18×18 at `(x + 3, y + 3)` with alpha `a`:
   - `a = 1` except non-ambient effect ending within ≤ 200 ticks: `d` = remaining duration, `u = 10 − d/20` (**integer** division: whole seconds);
     `a = clamp(d/10.0/5.0·0.5, 0, 0.5) + cos(d·π/5)·clamp(u/10.0·0.25, 0, 0.25)` with real divisions, clamped to [0, 1] (accelerating blinking).

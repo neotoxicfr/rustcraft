@@ -1,0 +1,28 @@
+{
+    DataVersion: 4289,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:written_book",
+            count: 1,
+            components: {
+                "minecraft:written_book_content": {
+                    title: {raw: "t"},
+                    author: "a",
+                    pages: [
+                        "{\"text\":\"p\",\"hoverEvent\":{\"action\":\"show_text\",\"value\":{\"text\":\"h\",\"bold\":\"true\"}},\"clickEvent\":{\"action\":\"change_page\",\"value\":\"2\"}}",
+                        {
+                            raw: "{\"text\":\"p\",\"hoverEvent\":{\"action\":\"show_text\",\"value\":{\"text\":\"h\",\"bold\":\"true\"}},\"clickEvent\":{\"action\":\"change_page\",\"value\":\"2\"}}"
+                        },
+                        {
+                            raw: "{\"text\":\"p\",\"hoverEvent\":{\"action\":\"show_text\",\"value\":{\"text\":\"h\",\"bold\":\"true\"}},\"clickEvent\":{\"action\":\"change_page\",\"value\":\"2\"}}",
+                            filtered: "[{\"text\":\"p\",\"hoverEvent\":{\"action\":\"show_text\",\"value\":{\"text\":\"h\",\"bold\":\"true\"}},\"clickEvent\":{\"action\":\"change_page\",\"value\":\"2\"}}]"
+                        },
+                        "[{\"text\":\"p\",\"hoverEvent\":{\"action\":\"show_text\",\"value\":{\"text\":\"h\",\"bold\":\"true\"}},\"clickEvent\":{\"action\":\"change_page\",\"value\":\"2\"}}]",
+                        {}
+                    ]
+                }
+            }
+        }
+    ]
+}

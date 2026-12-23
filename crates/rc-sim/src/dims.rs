@@ -290,12 +290,16 @@ impl PortalTickets {
     }
 
     /// Purge of the chunk source (once per ticking tick of the world, `now`: game time): one tick
-    /// less, expired ones removed.
-    pub(crate) fn purge(&mut self, now: i64) {
+    /// less, except where generation still works around the ticket's chunk (`busy`), expired ones
+    /// removed.
+    pub(crate) fn purge(&mut self, now: i64, busy: impl Fn((i32, i32)) -> bool) {
         if self.purged.replace(now) == Some(now) {
             return;
         }
         self.list.retain_mut(|t| {
+            if busy(t.chunk) {
+                return true;
+            }
             t.left -= 1;
             t.left >= 0
         });
@@ -309,6 +313,12 @@ impl PortalTickets {
             lvl = lvl.min(PORTAL_TICKET_LEVEL.saturating_add(d));
         }
         lvl
+    }
+
+    /// A ticket keeps chunk `c` loaded, one placed this very tick (not applied yet) included.
+    pub(crate) fn keeps_loaded(&self, c: (i32, i32)) -> bool {
+        let r = PORTAL_TICKET_LOADED_RADIUS;
+        self.list.iter().any(|t| (c.0 - t.chunk.0).abs() <= r && (c.1 - t.chunk.1).abs() <= r)
     }
 
     /// Chunks of the applied tickets.
@@ -444,25 +454,32 @@ impl Transition {
     }
 }
 
+impl World {
+    /// Who holds each vehicle, projectile and crystal of this parked world (the mobs' own tracking
+    /// keeps theirs).
+    pub(crate) fn observers_by_distance(&mut self) -> impl Iterator<Item = &mut crate::mobs::track::Observers> {
+        let carts = self.carts.list.iter_mut().flatten().map(|c| &mut c.track.observers);
+        let projectiles = self.proj.list.iter_mut().map(|p| &mut p.track.observers);
+        carts.chain(projectiles).chain(self.mobs.end.crystals.iter_mut().map(|c| &mut c.observers))
+    }
+}
+
 /// Tracking of a world nobody stands in any more forgotten: its entities announced again to
 /// whoever enters it, and its entities leave the list on its next tick (`walk_park_sweep`).
 fn forget_parked_world_tracking(w: &mut World) {
     for m in w.mobs.list.iter_mut() {
         m.track.forget_observers();
     }
-    // S8: projectiles and clouds; L9-TICK: fangs (`enter_world` already swapped them out).
-    for p in &mut w.proj.list {
-        p.track.seen = false;
+    // Vehicles, projectiles, crystals.
+    for held in w.observers_by_distance() {
+        *held = Default::default();
     }
+    // S8: clouds; L9-TICK: fangs (`enter_world` already swapped them out).
     for c in &mut w.proj.clouds {
         c.seen = false;
     }
     for f in &mut w.fangs {
         f.seen = false;
-    }
-    // G5-F06: minecarts.
-    for c in w.carts.list.iter_mut().flatten() {
-        c.track.seen = false;
     }
     // L10-ORDER.
     w.swept = 0;
@@ -519,7 +536,7 @@ pub(crate) struct PlayerLeftDuringTick {
 
 /// The installed player's fields that [`Server::hide_player`] changes, to put back.
 pub(crate) struct HiddenPlayer {
-    pos: [f64; 3],
+    pub(crate) pos: [f64; 3],
     loaded: bool,
     joined_tick: u64,
 }
@@ -547,6 +564,8 @@ pub(crate) struct Dims {
     pub seen_credits: bool,
     pub won_game: bool,
     pub entered_nether: Option<[f64; 3]>,
+    /// Click the dispensers of every dimension keep from one shot to the next.
+    pub dispenser_clicks: crate::blocks::dispense_behaviors::KeptClicks,
     /// Other entities (items, falling blocks, mobs) by identifier.
     pub ents: HashMap<i32, EntPortal>,
     /// End gateway delays: (dimension, position) → remaining ticks.
@@ -601,8 +620,7 @@ impl Server {
         swap(&mut self.mobs.index, &mut w.mobs.index);
         swap(&mut self.mobs.adopted, &mut w.mobs.adopted);
         swap(&mut self.mobs.rng, &mut w.mobs.rng);
-        // Mobs (F04-F06): projectiles and lightning bolts specific to the world, points of interest.
-        swap(&mut self.mobs.mounts.spits, &mut w.mobs.mounts.spits);
+        // Mobs (F04-F06): lightning bolts specific to the world, points of interest.
         swap(&mut self.mobs.mounts.bolts, &mut w.mobs.mounts.bolts);
         swap(&mut self.mobs.poi, &mut w.mobs.poi);
         swap(&mut self.mobs.end, &mut w.mobs.end); // F15: crystals, dragon fight
@@ -897,6 +915,23 @@ impl Server {
         }
     }
 
+    /// `PortalCooldown` of entity `id` rewritten by a command: absent, none is left.
+    pub(crate) fn reread_portal_cooldown(&mut self, id: i32, e: &Nbt) {
+        let cooldown = nbtio::int(e, "PortalCooldown").unwrap_or(0) as i32;
+        if cooldown != self.portal_cooldown(id) {
+            self.dims.ents.entry(id).or_default().cooldown = cooldown;
+        }
+    }
+
+    /// The portal return delay of mob `from` handed to `to`, its new form (conversion) or a cube
+    /// born of its death.
+    pub(crate) fn copy_portal_cooldown(&mut self, from: i32, to: i32) {
+        let cooldown = self.portal_cooldown(from);
+        if cooldown > 0 {
+            self.dims.ents.insert(to, EntPortal { cooldown, proc: None });
+        }
+    }
+
     /// "Portals" fields written in the player file.
     pub(crate) fn dims_player_nbt(&self, root: &mut Nbt) {
         nbtio::set(root, "PortalCooldown", Nbt::Int(self.dims.player.cooldown));
@@ -945,8 +980,10 @@ impl Server {
         if runs {
             self.gateways_tick();
             self.drops_portal_tick();
-            self.mobs_portal_tick();
-            self.carts_portal_tick(); // G5-F06
+        }
+        self.mobs_portal_tick(); // frozen too: a vehicle that carries a player still ticks
+        self.carts_portal_tick(); // G5-F06
+        if runs {
             self.crystals_portal_tick();
         }
         self.player_portal_tick();
@@ -1102,10 +1139,15 @@ impl Server {
 
     /// The server back in the current player's world, if it works elsewhere.
     fn return_to_players_world(&mut self) {
-        if self.client_world != self.dim.name {
+        let world = self.client_world.clone();
+        self.go_back_to_world(&world);
+    }
+
+    /// The server back in world `world`, if it works elsewhere, without a word to the players.
+    pub(crate) fn go_back_to_world(&mut self, world: &str) {
+        if self.dim.name != world {
             let muted = std::mem::replace(&mut self.muted, true);
-            let world = self.client_world.clone();
-            self.enter_world(&world);
+            self.enter_world(world);
             self.muted = muted;
         }
     }
@@ -1142,11 +1184,15 @@ impl Server {
         if runs {
             self.tick_block_entities();
         }
-        if runs && !portals_already_ticked {
-            self.drops_portal_tick();
-            self.mobs_portal_tick();
+        if !portals_already_ticked {
+            if runs {
+                self.drops_portal_tick();
+            }
+            self.mobs_portal_tick(); // frozen too, like the walk above
             self.carts_portal_tick();
-            self.crystals_portal_tick();
+            if runs {
+                self.crystals_portal_tick();
+            }
         }
         // Every family walked: when the world goes back to a parked tick, what no longer ticks
         // there leaves the list again (`walk_park_sweep`).
@@ -1164,7 +1210,7 @@ impl Server {
     /// Runs `f` with the installed player absent from the world the server works in: moved out
     /// of reach, not loaded, just joined (nothing of that world targets, loads around or reaches
     /// it), restored afterwards.
-    fn with_player_absent(&mut self, f: impl FnOnce(&mut Server)) {
+    pub(crate) fn with_player_absent(&mut self, f: impl FnOnce(&mut Server)) {
         let hid_the_player = self.hide_player();
         f(self);
         if hid_the_player {
@@ -1270,7 +1316,7 @@ impl Server {
                     if active {
                         // Tickets of the previous tick applied, then the chunk source's purge.
                         s.proj.pearl_tickets_apply();
-                        s.proj.pearl_tickets_purge(s.time);
+                        s.purge_tickets(s.time);
                     }
                     s.walk.swept = (s.walk.swept & !walked) | sweep;
                     s.walk_park_sweep(sweep);
@@ -1346,6 +1392,7 @@ impl Server {
             (-r..=r).flat_map(|dx| (-r..=r).map(move |dz| (chunk.0 + dx, chunk.1 + dz))).collect();
         self.in_world(name, |s| {
             s.portal_tickets.place(chunk);
+            s.generation_follows_tickets();
             s.ensure_loaded(&around);
         });
     }
@@ -1421,6 +1468,9 @@ impl Server {
         if others_stay {
             self.in_world(&from, Server::update_sleeping_list);
         }
+        if from != to {
+            self.generation_follows_players_left_in(&from);
+        }
     }
 
     /// The dragon fight's and the raids' bars of the world the server works in: the current
@@ -1435,7 +1485,7 @@ impl Server {
     /// stay in the world left (`others_stay`), its entities keep their tracking for them and only
     /// the leaving player's client drops its wither bars.
     pub(crate) fn forget_world_entities(&mut self, name: &str, others_stay: bool) {
-        // The mobs are tracked per player: the one moving (`None`: the host) is paired afresh
+        // The entities are tracked per player: the one moving (`None`: the host) is paired afresh
         // in the world it reaches and is no longer paired in the world it left; the other
         // players' pairings stay as they are.
         let seat = self.installed_seat();
@@ -1452,20 +1502,19 @@ impl Server {
                 for m in w.mobs.list.iter_mut() {
                     m.track.forget_player(seat);
                 }
+                for held in w.observers_by_distance() {
+                    held.set(seat, false);
+                }
             } else {
                 forget_parked_world_tracking(w);
             }
         }
-        for m in self.mobs.list.iter_mut() {
-            bars.extend(crate::mobs::wither::boss::bar_held_by(m, seat));
-            m.track.forget_player(seat);
-        }
+        bars.extend(self.untrack_installed_player().1);
         for bar in bars {
             let remove = rc_proto_v777::play::BossOp::Remove;
             self.send_personal(Event::Boss(rc_proto_v777::play::BossEvent { id: bar, op: remove }));
         }
         self.proj_forget_tracking();
-        self.carts_forget_tracking(); // G5-F06
     }
 
     /// Player passage to `t` (same dimension: simple teleportation).
@@ -1500,11 +1549,19 @@ impl Server {
 
     /// Player dimension change (other dimension): its client keeps all of its player's data.
     pub(crate) fn change_dimension(&mut self, t: Transition) {
+        let (from, to) = (self.dim.name.clone(), t.dim.clone());
         self.change_dimension_keeping(t, KEEP_ALL_DATA);
+        self.s9_dimension(&from, &to); // S9: `changed_dimension`, `nether_travel`
+        // Nether entry forgotten only after `nether_travel`, which reads it.
+        if to != NETHER {
+            self.dims.entered_nether = None;
+        }
+        self.finish_the_tick_of_the_world_left();
     }
 
     /// Player dimension change, its client keeping of its player what `keep` says
-    /// (`KEEP_ATTRIBUTE_MODIFIERS`, `KEEP_ALL_DATA`).
+    /// (`KEEP_ATTRIBUTE_MODIFIERS`, `KEEP_ALL_DATA`). What the passage counts for is the caller's
+    /// business, then [`Server::finish_the_tick_of_the_world_left`].
     pub(crate) fn change_dimension_keeping(&mut self, t: Transition, keep: u8) {
         let from = self.dim.name.clone();
         // Before the worlds are swapped: the mount and the cushion stay in the old one.
@@ -1547,13 +1604,7 @@ impl Server {
         // Client entities cleared by the respawn packet: items and orbs announced again.
         self.reannounce_items_to_current_client();
         self.reannounce_orbs();
-        self.s9_dimension(&from, &t.dim); // S9: `changed_dimension`, `nether_travel`
-        // Nether entry forgotten only after `nether_travel`, which reads it.
-        if t.dim != NETHER {
-            self.dims.entered_nether = None;
-        }
         eprintln!("singleplayer: {} → {} at {:.1} {:.1} {:.1}", from, self.dim.name, t.pos[0], t.pos[1], t.pos[2]);
-        self.finish_the_tick_of_the_world_left();
     }
 
     /// Border, clocks, spawn point, rain, chunk wait.

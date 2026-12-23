@@ -1,0 +1,167 @@
+{
+    Level: {
+        Status: "carved",
+        zPos: 0,
+        Sections: [],
+        UpgradeData: {Indices: {}, Sides: 0b},
+        hasLegacyStructureData: 1b,
+        xPos: 0,
+        Entities: [
+            {
+                inBlockState: {Name: "minecraft:granite"},
+                inTile: "minecraft:stone",
+                body_armor_item: {id: "minecraft:cobweb", Count: 1b},
+                saddle: {id: "minecraft:cobweb", Count: 1b},
+                ArmorItems: [{id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:arrow",
+                HandItems: [{id: "minecraft:cobweb", Count: 1b}, {}]
+            },
+            {
+                inBlockState: {Name: "minecraft:birch_planks"},
+                inTile: 5,
+                id: "minecraft:spectral_arrow"
+            },
+            {
+                DisplayOffset: 6,
+                CustomDisplayTile: 1b,
+                DisplayState: {Name: "minecraft:spruce_planks"},
+                DisplayTile: "minecraft:planks",
+                id: "minecraft:minecart"
+            },
+            {
+                DisplayState: {Properties: {lit: "false", facing: "north"}, Name: "minecraft:furnace"},
+                DisplayTile: 61,
+                id: "minecraft:furnace_minecart"
+            },
+            {id: "minecraft:tnt_minecart"},
+            {
+                DisplayState: {Name: "minecraft:granite"},
+                DisplayTile: "minecraft:stone",
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:chest_minecart"
+            },
+            {
+                DisplayState: {Name: "minecraft:air"},
+                DisplayTile: "minecraft:nonsense",
+                Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}],
+                id: "minecraft:hopper_minecart"
+            },
+            {
+                DisplayTile: "minecraft:command_block",
+                id: "minecraft:command_block_minecart",
+                CustomName: "{\"text\":\"@\"}",
+                LastOutput: "{\"text\":\"x\"}",
+                DisplayState: {
+                    Properties: {conditional: "false", facing: "down"},
+                    Name: "minecraft:command_block"
+                }
+            },
+            {
+                DisplayState: {Name: "minecraft:spawner"},
+                DisplayTile: 52,
+                SpawnData: {
+                    carried: 3,
+                    id: "minecraft:enderman",
+                    carriedBlockState: {Name: "minecraft:coarse_dirt"}
+                },
+                id: "minecraft:spawner_minecart",
+                SpawnPotentials: [
+                    {
+                        Entity: {
+                            id: "minecraft:snow_golem",
+                            HandItems: [{id: "minecraft:cobweb", Count: 1b}]
+                        },
+                        Weight: 1
+                    }
+                ]
+            },
+            {
+                Items: [{Slot: 2b, id: "minecraft:cobweb", Count: 1b}],
+                SaddleItem: {id: "minecraft:cobweb", Count: 1b},
+                id: "minecraft:donkey"
+            },
+            {
+                Items: [{Slot: 2b, id: "minecraft:cobweb", Count: 1b}],
+                SaddleItem: {id: "minecraft:cobweb", Count: 1b},
+                id: "minecraft:mule"
+            },
+            {
+                ArmorItem: {id: "minecraft:cobweb", Count: 1b},
+                SaddleItem: {id: "minecraft:cobweb", Count: 1b},
+                id: "minecraft:horse"
+            },
+            {SaddleItem: {id: "minecraft:cobweb", Count: 1b}, id: "minecraft:skeleton_horse"},
+            {
+                ArmorItem: {id: "minecraft:web", Count: 1b},
+                SaddleItem: {id: "minecraft:cobweb", Count: 1b},
+                id: "minecraft:zombie_horse"
+            },
+            {
+                DecorItem: {id: "minecraft:cobweb", Count: 1b},
+                Items: [{Slot: 2b, id: "minecraft:cobweb", Count: 1b}],
+                SaddleItem: {id: "minecraft:cobweb", Count: 1b},
+                id: "minecraft:llama"
+            },
+            {
+                carried: "minecraft:grass",
+                id: "minecraft:enderman",
+                carriedBlockState: {Properties: {snowy: "false"}, Name: "minecraft:grass_block"}
+            },
+            {
+                BlockState: {Properties: {facing: "north", type: "single"}, Name: "minecraft:chest"},
+                Block: "minecraft:chest",
+                id: "minecraft:falling_block",
+                TileEntityData: {Items: [{Slot: 0b, id: "minecraft:cobweb", Count: 1b}], id: "minecraft:chest"}
+            },
+            {FireworksItem: {id: "minecraft:cobweb", Count: 1b}, id: "minecraft:firework_rocket"},
+            {Item: {id: "minecraft:cobweb", Count: 1b}, id: "minecraft:item"},
+            {Item: {id: "minecraft:cobweb", Count: 1b}, Facing: 3b, id: "minecraft:item_frame"},
+            {
+                inTile: "minecraft:stone",
+                Potion: {id: "minecraft:cobweb", Count: 1b},
+                id: "minecraft:potion"
+            },
+            {
+                id: "minecraft:villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buyB: {id: "minecraft:cobweb", Count: 1b},
+                            buy: {id: "minecraft:pumpkin", Count: 8b},
+                            sell: {id: "minecraft:emerald", Count: 1b}
+                        }
+                    ]
+                },
+                Inventory: [{id: "minecraft:carved_pumpkin", Count: 1b}]
+            },
+            {
+                id: "minecraft:zombie_villager",
+                Offers: {
+                    Recipes: [
+                        {
+                            buy: {id: "minecraft:cobweb", Count: 1b},
+                            sell: {
+                                id: "minecraft:pumpkin",
+                                Count: 1b,
+                                tag: {Items: [{id: "minecraft:carved_pumpkin", Count: 1b}]}
+                            }
+                        }
+                    ]
+                }
+            },
+            {Particle: "mobSpell", id: "minecraft:area_effect_cloud"},
+            {
+                CustomName: "{\"text\":\"Bottom\"}",
+                Passengers: [
+                    {
+                        Passengers: [{CustomName: "{\"text\":\"Top\"}", id: "minecraft:vindicator"}],
+                        id: "minecraft:zombie",
+                        HandItems: [{id: "minecraft:cobweb", Count: 1b}, {}]
+                    }
+                ],
+                id: "minecraft:chicken"
+            }
+        ]
+    },
+    DataVersion: 1125
+}

@@ -147,11 +147,6 @@ fn nearest_for(placer: &Placer, replace_clicked: bool, face: Dir) -> [Dir; 6] {
 }
 
 impl Server {
-    /// Horizontal direction of the player.
-    pub(crate) fn look_dir(&self) -> Dir {
-        horizontal_facing(self.yaw)
-    }
-
     /// The player as the placement rules read him.
     pub(crate) fn placer(&self) -> Placer {
         Placer {

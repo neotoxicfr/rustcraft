@@ -14,7 +14,7 @@ pub(crate) mod arrows;
 pub(crate) mod bar_viewers; // players registered in a world's boss bar (dragon fight, raids)
 mod bell;
 pub(crate) mod blast_rays;
-mod body;
+pub(crate) mod body;
 pub(crate) mod bound_player; // local network: the player a mob deals with, installed for its tick
 pub(crate) use body::{PlayerPose, PoseRoom, guest_box, guest_dims};
 #[cfg(test)]
@@ -61,8 +61,10 @@ pub(crate) mod nav;
 mod pests;
 pub(crate) mod persistent_anger; // anger kept by UUID: iron golem, wolf, polar bear
 pub(crate) mod piglins; // F13: piglins and hoglins
+pub(crate) mod player_velocity; // the player's velocity on the server's side and its sending
 mod phantom;
 pub(crate) mod sealife;
+mod shearing; // what can be sheared, by hand or by a dispenser
 pub(crate) mod recent; // F14: warden, breeze, creaking, happy ghast
 pub(crate) mod spawn;
 pub(crate) mod species;
@@ -160,13 +162,15 @@ pub struct Mobs {
     pub index: index::MobIndex,
     /// World random for mobs (spawns, finalisations, sounds).
     pub rng: jrand::JRand,
+    /// Functions enchantments asked for, run once the entities are back in their lists.
+    pub(crate) enchantment_calls: Vec<crate::ench_fx::FunctionCall>,
     /// Player: last attacker (mob, timestamp), last mob hit.
     pub player_hurt_by: Option<(Ent, i32)>,
-    /// Player: last player who hurt it (entity id, timestamp), credited with its death for 100
-    /// ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
+    /// Player: last player who hurt it, itself or through its tamed wolf (entity id, timestamp),
+    /// credited with its death for 100 ticks; also its last attacker while no mob hit it since (`player_hurt_by` empty then).
     pub player_hurt_by_player: Option<(i32, i32)>,
-    /// The player of `player_hurt_by_player` died in this player's world since the hit: no longer
-    /// its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
+    /// The player of `player_hurt_by_player` died since the hit, in whatever world, or hit through
+    /// its wolf: not (or no longer) its last attacker (nobody avenges it, `execute on attacker` finds nobody), still credited
     /// with its death.
     pub player_attacker_died: bool,
     pub player_hit: Option<(Ent, i32)>,
@@ -203,7 +207,7 @@ pub struct Mobs {
     pub shoulder_loaded: bool,
     /// F03: seed (slime chunks), known speed of the player, sulfur cube archetypes.
     pub cubes: cubes::CubesWorld,
-    /// F04: mounted player, llama spits, trap lightning.
+    /// F04: mounted player, trap lightning.
     pub mounts: mounts::World,
     /// Special generators of the cats and of the zombie siege (Overworld).
     pub spawners: spawn::CustomSpawners,
@@ -263,6 +267,7 @@ impl Default for Mobs {
             list: list::MobList::default(),
             index: index::MobIndex::default(),
             rng: jrand::JRand::from_time(0x5345_4153),
+            enchantment_calls: Vec::new(),
             player_hurt_by: None,
             player_hurt_by_player: None,
             player_attacker_died: false,

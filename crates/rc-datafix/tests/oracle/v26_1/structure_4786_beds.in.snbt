@@ -1,0 +1,15 @@
+{
+    DataVersion: 4786,
+    blocks: [
+        {
+            pos: [I; 0, 0, 0],
+            state: 0,
+            nbt: {id: "minecraft:bed", components: {"minecraft:custom_name": "x"}}
+        },
+        {pos: [I; 1, 0, 0], state: 1, nbt: {id: "bed"}},
+        {pos: [I; 2, 0, 0], state: 2, nbt: {id: "minecraft:chest"}},
+        {pos: [I; 3, 0, 0], state: 3},
+        {pos: [I; 4, 0, 0], state: 4, nbt: {id: "mymod:thing"}},
+        {pos: [I; 5, 0, 0], state: 5, nbt: {x: 1}}
+    ]
+}

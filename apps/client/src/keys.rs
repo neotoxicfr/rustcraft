@@ -32,6 +32,16 @@ pub(crate) fn wheel_offsets(delta: &MouseScrollDelta) -> (f64, f64) {
     scale_wheel(x, y, discrete, k)
 }
 
+/// Event of a wheel turned by `notches` (up is positive), for the tests of the screens.
+#[cfg(test)]
+pub(crate) fn wheel_event(notches: f32) -> WindowEvent {
+    WindowEvent::MouseWheel {
+        device_id: winit::event::DeviceId::dummy(),
+        delta: MouseScrollDelta::LineDelta(0.0, notches),
+        phase: winit::event::TouchPhase::Moved,
+    }
+}
+
 fn scale_wheel(x: f64, y: f64, discrete: bool, k: f64) -> (f64, f64) {
     if discrete { (rc_physics::signum(x) * k, rc_physics::signum(y) * k) } else { (x * k, y * k) }
 }
@@ -59,19 +69,41 @@ pub const CHAT: usize = 11;
 pub const PLAYERLIST: usize = 12;
 pub const PICK: usize = 13;
 pub const COMMAND: usize = 14;
+pub const SOCIAL: usize = 16;
 pub const TOGGLE_GUI: usize = 17;
 pub const SPECTATOR_SHADER: usize = 18;
 pub const SCREENSHOT: usize = 19;
 pub const PERSPECTIVE: usize = 20;
 pub const SMOOTH_CAMERA: usize = 21;
 pub const FULLSCREEN: usize = 22;
+pub const SPECTATOR_OUTLINES: usize = 23;
+pub const SPECTATOR_HOTBAR: usize = 24;
 pub const SWAP: usize = 25;
 pub const SAVE_TOOLBAR: usize = 26;
 pub const LOAD_TOOLBAR: usize = 27;
+pub const ADVANCEMENTS: usize = 28;
 pub const QUICK_ACTIONS: usize = 29;
 pub const HOTBAR: usize = 32;
 /// Game assignments tracked here (the F3 debug keys stay in `debug_keys.rs`).
 const N: usize = 41;
+/// Screen, or menu of the spectator, that an action asks for in the game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opens {
+    Advancements,
+    Social,
+    SpectatorMenu,
+}
+
+/// What the key of action `i` opens in the game, whatever it is bound to (§ 2).
+pub(crate) fn opens(i: usize) -> Option<Opens> {
+    match i {
+        ADVANCEMENTS => Some(Opens::Advancements),
+        SOCIAL => Some(Opens::Social),
+        SPECTATOR_HOTBAR => Some(Opens::SpectatorMenu),
+        _ => None,
+    }
+}
+
 const DEBUG_OVERLAY: usize = 30;
 const DEBUG_MODIFIER: usize = 31;
 
@@ -255,6 +287,11 @@ impl Binds {
     /// The action is held down (or activated, in toggle mode).
     pub fn down(&self, i: usize) -> bool {
         self.down[i]
+    }
+
+    /// Every player is outlined: a spectator holds the key of the outlines.
+    pub(crate) fn outlines_players(&self, game_mode: i32) -> bool {
+        game_mode == 3 && self.down[SPECTATOR_OUTLINES]
     }
 
     /// Held actions, bit `i` = `options::KEYS[i]` (debug keys included: never).
@@ -457,6 +494,7 @@ impl App {
             self.binds.resume();
         } else {
             self.binds.release_all();
+            self.act.forget_presses();
         }
         self.sync_act_buttons();
     }
@@ -476,7 +514,7 @@ impl App {
         let pressed = event.state == ElementState::Pressed;
         if pressed && k == KeyCode::Escape && !event.repeat {
             // Esc with no screen: pause menu (§ 2.1), no packet sent.
-            self.open_pause(true);
+            self.escape_to_pause();
             return;
         }
         // Free debug camera (specific to Rustcraft): only with RUSTCRAFT_FREECAM=1.
@@ -563,7 +601,15 @@ impl App {
                     self.hud.selected = slot;
                 }
             }
-            _ => {}
+            _ => match opens(i) {
+                Some(Opens::Advancements) => {
+                    self.open_advancements(false, false);
+                    self.debug.modifier_down = false;
+                }
+                Some(Opens::Social) => self.social_key(),
+                Some(Opens::SpectatorMenu) => self.act.spectator_press(),
+                None => {}
+            },
         }
     }
 
@@ -632,7 +678,9 @@ impl App {
         let time = self.binds.last_turn.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
         self.binds.last_turn = Some(now);
         if let Some(degrees_per_second) = bench_turn() {
-            self.yaw += (degrees_per_second * time) as f32;
+            let turn = (degrees_per_second * time) as f32;
+            self.yaw += turn;
+            self.entities.turn_me(turn, 0.0);
         }
         let (ax, ay) = std::mem::take(&mut self.binds.turn);
         if !self.grabbed || !self.binds.focused {
@@ -653,10 +701,19 @@ impl App {
         }
         let xo = if self.options.b("invertXMouse") { -xo } else { xo };
         let yo = if self.options.b("invertYMouse") { -yo } else { yo };
-        self.yaw += (xo * 0.15) as f32;
-        self.pitch = (self.pitch + (yo * 0.15) as f32).clamp(-90.0, 90.0);
-        self.clamp_boat_view();
+        let (yaw, pitch) = (turn_step(xo), turn_step(yo));
+        self.yaw += yaw;
+        self.pitch = (self.pitch + pitch).clamp(-90.0, 90.0);
+        self.entities.turn_me(yaw, pitch);
+        let back = self.clamp_boat_view();
+        self.entities.turn_me(back, 0.0);
     }
+}
+
+/// Degrees turned for a mouse offset: brought to single precision first, then 0.15 per unit in
+/// single precision (the last bits of the angles sent are those of the game).
+pub(crate) fn turn_step(offset: f64) -> f32 {
+    offset as f32 * 0.15f32
 }
 
 #[cfg(test)]
@@ -721,15 +778,19 @@ mod tests {
             (PLAYERLIST, "key.playerlist"),
             (PICK, "key.pickItem"),
             (COMMAND, "key.command"),
+            (SOCIAL, "key.socialInteractions"),
             (TOGGLE_GUI, "key.toggleGui"),
             (SPECTATOR_SHADER, "key.toggleSpectatorShaderEffects"),
             (SCREENSHOT, "key.screenshot"),
             (PERSPECTIVE, "key.togglePerspective"),
             (SMOOTH_CAMERA, "key.smoothCamera"),
             (FULLSCREEN, "key.fullscreen"),
+            (SPECTATOR_OUTLINES, "key.spectatorOutlines"),
+            (SPECTATOR_HOTBAR, "key.spectatorHotbar"),
             (SWAP, "key.swapOffhand"),
             (SAVE_TOOLBAR, "key.saveToolbarActivator"),
             (LOAD_TOOLBAR, "key.loadToolbarActivator"),
+            (ADVANCEMENTS, "key.advancements"),
             (QUICK_ACTIONS, "key.quickActions"),
             (DEBUG_OVERLAY, "key.debug.overlay"),
             (DEBUG_MODIFIER, "key.debug.modifier"),

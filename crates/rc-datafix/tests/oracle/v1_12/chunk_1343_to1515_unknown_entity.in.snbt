@@ -1,0 +1,8 @@
+{
+    DataVersion: 1343,
+    Level: {
+        Entities: [{id: "minecraft:snowman"}, {id: "minecraft:nope"}],
+        TileEntities: [{id: "minecraft:chest", x: 1, CustomName: "Loot"}, {id: "mymod:box", x: 2, CustomName: "Loot", Items: [{id: "minecraft:web", Count: 1b}]}, {x: 3}],
+        TileTicks: [{i: "minecraft:stone", y: 3}, {y: 4}]
+    }
+}

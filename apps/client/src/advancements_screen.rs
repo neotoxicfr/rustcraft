@@ -9,7 +9,7 @@ use crate::advancements::{Advancements, Frame, Progress};
 use crate::gui::{Blend, Gui};
 use crate::hud::HotbarItems;
 use crate::kept_text::Kept;
-use crate::screens::{Cached, refresh};
+use crate::screens::{Cached, refresh_fake};
 use crate::widgets::{self, Event, Panel, Widget, chars, tr};
 
 mod narration;
@@ -280,7 +280,7 @@ pub struct AdvancementsScreen {
     tabs: Vec<Tab>,
     selected: Option<usize>,
     generation: u64,
-    panel: Panel,
+    pub(crate) panel: Panel,
     size: (i32, i32),
     /// Opened from the pause menu.
     pub parent: bool,
@@ -662,13 +662,12 @@ impl AdvancementsScreen {
         // Icon renders (tabs, nodes of the selected tab).
         if let Some(m) = gui.items.as_ref().map(|a| &a.models) {
             for t in &mut self.tabs {
-                refresh(&mut t.icon_cache, &t.icon, it, m, 0);
+                refresh_fake(&mut t.icon_cache, &t.icon, it, m);
             }
             if let Some(t) = self.selected.and_then(|i| self.tabs.get_mut(i)) {
-                // Every shown node, in the window or not: evaluating a clock or compass icon
-                // moves its needle, which must not stand still while the node is scrolled out.
+                // Every shown node, in the window or not: ready when it is scrolled in.
                 for n in t.nodes.iter_mut().filter(|n| n.shown(kept)) {
-                    refresh(&mut n.cache, &n.icon, it, m, 0);
+                    refresh_fake(&mut n.cache, &n.icon, it, m);
                 }
             }
         }

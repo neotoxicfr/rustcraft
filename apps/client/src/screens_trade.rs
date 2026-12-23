@@ -307,7 +307,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
     for (k, o) in t.offers.iter().enumerate().skip(first).take(7) {
         let y = gy + 19 + 20 * (k - first) as i32;
         let adj = adjusted_a(o, &rules);
-        crate::special::item(cx.gui, cx.it, &adj, f(gx + 10), f(y));
+        crate::special::fake_item(cx.gui, cx.it, &adj, f(gx + 10), f(y));
         if adj.count == o.cost_a.count {
             crate::special::decorations(cx.gui, cx.queue, cx.it, &adj, f(gx + 10), f(y), false);
         } else {
@@ -318,7 +318,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
             cx.gui.sprite(s, f(gx + 17), f(y + 12), 9.0, 2.0, 0xffff_ffff);
         }
         if let Some(b) = &o.cost_b {
-            crate::special::stack(cx.gui, cx.queue, cx.it, b, gx + 40, y);
+            crate::special::fake_stack(cx.gui, cx.queue, cx.it, b, gx + 40, y);
         }
         let arrow = if out_of_stock(o) {
             "container/villager/trade_arrow_out_of_stock"
@@ -327,7 +327,7 @@ pub fn draw_back(cx: &mut Ctx<'_, '_>, c: &Container) {
         };
         cx.gui.sprite(arrow, f(gx + 60), f(y + 3), 10.0, 9.0, 0xffff_ffff);
         if let Some(r) = &o.result {
-            crate::special::stack(cx.gui, cx.queue, cx.it, r, gx + 73, y);
+            crate::special::fake_stack(cx.gui, cx.queue, cx.it, r, gx + 73, y);
         }
     }
     cx.gui.next_layer();

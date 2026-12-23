@@ -1,0 +1,10 @@
+{
+    DataVersion: 1465,
+    data: {Objectives: [
+        {Name: "a", CriteriaName: "minecraft.custom:minecraft.swim_one_cm"}, {Name: "b", CriteriaName: "minecraft.custom:minecraft.dive_one_cm"},
+        {Name: "c", CriteriaName: "minecraft.killed:minecraft.snowman"}, {Name: "d", CriteriaName: "minecraft.killed_by:minecraft.bred_cow"}, {Name: "e", CriteriaName: "killed:puffer_fish"},
+        {Name: "f", CriteriaName: "minecraft.mined:minecraft.kelp_top"}, {Name: "g", CriteriaName: "minecraft.crafted:minecraft.melon_block"}, {Name: "h", CriteriaName: "minecraft.used:minecraft.melon"},
+        {Name: "i", CriteriaName: "minecraft.broken:minecraft.clownfish"}, {Name: "j", CriteriaName: "minecraft.picked_up:minecraft.portal"}, {Name: "k", CriteriaName: "minecraft.dropped:minecraft.sea_grass"},
+        {Name: "l", CriteriaName: "mymod.kind:mymod.thing.x"}, {Name: "m", CriteriaName: "Bad Name:x"}, {Name: "n", CriteriaName: "minecraft.mined:Bad"}, {Name: "o", CriteriaName: "teamkill.red"}
+    ]}
+}

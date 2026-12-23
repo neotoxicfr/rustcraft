@@ -1,0 +1,14 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {drop_chances: {head: 0.0f, mainhand: 1.0f, legs: 2.0f}, id: "minecraft:zombie"},
+        {drop_chances: {head: 1.0f}, id: "minecraft:zombie"},
+        {
+            drop_chances: {head: 2.0f, mainhand: 0.0f, feet: 1.0f, chest: 0.5f, offhand: 1.0f},
+            id: "minecraft:zombie"
+        },
+        {drop_chances: {feet: 1.0f, legs: 2.0f}, id: "minecraft:zombie"},
+        {id: "minecraft:wolf"},
+        {drop_chances: {body: 2.0f}, id: "minecraft:wolf"}
+    ]
+}

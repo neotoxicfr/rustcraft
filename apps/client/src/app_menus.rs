@@ -224,13 +224,41 @@ impl App {
     }
 
     /// Pause menu (`option-menus.md` § 2.1): mouse released, game keys released.
-    pub(crate) fn open_pause(&mut self, keyboard: bool) {
+    pub(crate) fn open_pause(&mut self) {
+        self.open_pause_screen(menus::Id::Pause);
+    }
+
+    /// Escape in the game: pause menu, or the bare pause when the debug modifier is held.
+    pub(crate) fn escape_to_pause(&mut self) {
+        let (solo, published) = (self.solo.is_some(), self.open_to_lan());
+        self.open_pause_screen(menus::pause_screen(self.debug.modifier_down, solo, published));
+    }
+
+    fn open_pause_screen(&mut self, screen: menus::Id) {
         if self.menus.is_open() {
             return;
         }
-        self.menus.open(menus::Id::Pause, keyboard);
+        self.menus.open_over_game(screen);
         self.keys.clear();
         self.grab(false);
+        // Opening a screen releases every key, the debug modifier included.
+        self.debug.modifier_down = false;
+    }
+
+    /// Key of the social interactions in the game: the screen on a server or in a world open to the
+    /// LAN, otherwise the message that says it is for multiplayer.
+    pub(crate) fn social_key(&mut self) {
+        if !menus::social_opens(self.solo.is_some(), self.open_to_lan()) {
+            let text = "multiplayer.socialInteractions.not_available";
+            self.chat.action_bar(rc_text::Component::translate(text, Vec::new()));
+            return;
+        }
+        self.refresh_social_players();
+        self.menus.world.local = self.local_uuid;
+        self.menus.open_over_game(menus::Id::Social);
+        self.keys.clear();
+        self.grab(false);
+        self.debug.modifier_down = false;
     }
 
     /// Writing of `options.txt`, then `client_information` if the information changed
@@ -350,18 +378,13 @@ impl App {
             && self.no_screen()
         {
             self.unfocused_at = None;
-            self.open_pause(false);
+            self.open_pause();
         }
         self.progress_tick();
         self.world_menus_tick();
         let deferred = self.menus.tick(&mut self.options);
         self.menu_actions(deferred);
-        let clicks = std::mem::take(&mut self.menus.clicks);
-        if let Some(a) = self.audio.get() {
-            for _ in 0..clicks {
-                a.play(widgets::CLICK_SOUND, rc_audio::Category::Ui, None, 0.25, 1.0, None);
-            }
-        }
+        audio_slot::play_clicks(&mut self.audio, &mut self.menus.clicks);
         self.menutest_tick();
     }
 
@@ -385,7 +408,7 @@ impl App {
         }
         let Some(r) = &self.renderer else { return };
         if self.menutest.0 == 0 {
-            self.open_pause(false);
+            self.open_pause();
             if let Some(id) = menus::Id::test_path(test) {
                 for s in id {
                     self.menus.open(s, false);

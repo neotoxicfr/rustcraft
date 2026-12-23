@@ -115,6 +115,8 @@ pub struct Ctx<'a> {
     pub tool: Option<Option<&'a Stack>>,
     pub block: Option<u32>,
     pub explosion: Option<f32>,
+    /// Whether the effect of an enchantment tied to a place already acts there.
+    pub enchantment_active: Option<bool>,
     /// The conditions reading `this` already answered in the world holding it
     /// ([`Server::answers_about_this`]); empty almost always.
     pub answers_about_this: &'a [AnswerAboutThis],
@@ -454,6 +456,23 @@ impl Server {
         self.life.items.default_component(s, name).map(|v| crate::recipes::json_to_nbt(&v))
     }
 
+}
+
+/// The predicates on an item, written once for the two that judge them: the server, and a client
+/// that reads the component conditions of a resource pack. Each reads its own tags (`p_set`) and
+/// default components (`p_component`).
+macro_rules! item_predicates {
+    ($($methods:tt)*) => {
+        impl Server {
+            $($methods)*
+        }
+        impl crate::component_test::ComponentTests {
+            $($methods)*
+        }
+    };
+}
+
+item_predicates! {
     /// Item predicate (`items`, `count`, exact `components`, partial `predicates`).
     pub(crate) fn p_item(&self, p: &Value, s: Option<&Stack>) -> bool {
         if !crate::resource_id::borrowed() {
@@ -733,7 +752,9 @@ impl Server {
         }
         w.get("slot").and_then(Value::as_str).is_none_or(|slot| s("slot").as_deref().unwrap_or("any") == slot)
     }
+}
 
+impl Server {
     // ---- Locations ------------------------------------------------------------------------------
 
     /// Location predicate at `(x, y, z)` in the current dimension.
@@ -860,18 +881,24 @@ impl Server {
         true
     }
 
-    fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
-        if !self.is_loaded(p) {
-            return false;
-        }
+    /// Identifier of the fluid at `p` (`minecraft:empty` without one).
+    pub(crate) fn fluid_name(&self, p: [i32; 3]) -> &'static str {
         let fl = self.fluid_at(p);
-        let name = match (fl.kind, fl.source) {
+        match (fl.kind, fl.source) {
             (1, true) => "minecraft:water",
             (1, false) => "minecraft:flowing_water",
             (2, true) => "minecraft:lava",
             (2, false) => "minecraft:flowing_lava",
             _ => "minecraft:empty",
-        };
+        }
+    }
+
+    fn p_fluid(&self, f: &Value, p: [i32; 3]) -> bool {
+        if !self.is_loaded(p) {
+            return false;
+        }
+        let fl = self.fluid_at(p);
+        let name = self.fluid_name(p);
         if let Some(set) = f.get("fluids")
             && !self.p_set("minecraft:fluid", set, name)
         {
@@ -1105,7 +1132,7 @@ impl Server {
 
     /// Known movement: last move received from the client for the player (or that of what carries
     /// it), that of its rider for a steered mount, velocity otherwise.
-    fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
+    pub(crate) fn w_velocity(&self, w: Who<'_>) -> [f64; 3] {
         match w {
             Who::E(E::Player) => self.player_known_movement(),
             Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or([0.0; 3], |c| self.other_known_movement(c)),
@@ -1249,9 +1276,11 @@ impl Server {
             }
             "minecraft:periodic_tick" => {
                 let n = v.as_i64().unwrap_or(1).max(1);
-                let tc = match self.w_mob(w) {
-                    Some(m) => i64::from(m.tick_count),
-                    None => self.tick as i64,
+                let tc = match (self.w_mob(w), w) {
+                    (Some(m), _) => i64::from(m.tick_count),
+                    (None, Who::E(E::Player)) => self.life.vit.age as i64,
+                    (None, Who::E(E::OtherPlayer(id))) => self.other_player(id).map_or(0, |c| c.vit.age as i64),
+                    (None, _) => self.tick as i64,
                 };
                 tc % n == 0
             }
@@ -1265,23 +1294,22 @@ impl Server {
                 // G5-F06: the vehicle can be a minecart.
                 self.p_entity(v, veh.map(|i| Who::E(self.vehicle_e(i))), origin)
             }
-            "minecraft:passenger" => self.w_mob(w).is_some_and(|m| {
-                m.mount.passengers.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
-            }),
+            "minecraft:passenger" => match (self.w_mob(w), w) {
+                (Some(m), _) => {
+                    m.mount.passengers.iter().any(|&p| self.p_entity(v, Some(Who::E(self.passenger_entity(p))), origin))
+                }
+                // A minecart or a boat.
+                (None, Who::E(e)) => {
+                    self.relation_passengers(e).into_iter().any(|p| self.p_entity(v, Some(Who::E(p)), origin))
+                }
+                (None, _) => false,
+            },
             "minecraft:targeted_entity" => match self.w_mob(w).and_then(|m| m.target) {
                 Some(Ent::Player) => self.p_entity(v, Some(Who::E(E::Player)), origin),
                 Some(Ent::Mob(i)) => self.p_entity(v, Some(Who::E(E::Mob(i))), origin),
                 None => false,
             },
-            "minecraft:team" => {
-                // Found by UUID: evaluated for every entity a selector walks, nothing formatted.
-                let team = match w {
-                    Who::E(e) => self.ent_team(e),
-                    Who::Mob(m) => self.cmd.scores.team_of_uuid(m.uuid),
-                    Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
-                };
-                team.is_some_and(|t| Some(t.name.as_str()) == v.as_str())
-            }
+            "minecraft:team" => self.w_team(w).is_some_and(|t| Some(t.name.as_str()) == v.as_str()),
             "minecraft:slots" => {
                 let Value::Object(slots) = v else { return true };
                 slots.iter().all(|(range, ip)| self.w_slots(w, range).iter().any(|s| self.p_item(ip, s.as_ref())))
@@ -1673,7 +1701,7 @@ impl Server {
                 self.p_int_range(&v["value"], t as i32, ctx)
             }
             "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
-            "minecraft:enchantment_active_check" => false,
+            "minecraft:enchantment_active_check" => ctx.enchantment_active.is_some_and(|a| opt_bool(v, "active") == Some(a)),
             // Chance, value and bounds are number providers: the loot engine's evaluator.
             "minecraft:random_chance" => self.with_loot(ctx, |loot, lctx, rng| {
                 let chance = loot.float(&v["chance"], lctx, rng);
@@ -1785,6 +1813,16 @@ impl Server {
         }
     }
 
+    /// Team of an entity ([`Server::ent_team`]): found by UUID, nothing formatted (asked for every
+    /// entity a selector walks).
+    fn w_team(&self, w: Who<'_>) -> Option<&crate::commands::scores::Team> {
+        match w {
+            Who::E(e) => self.ent_team(e),
+            Who::Mob(m) => self.team_of_mob(m),
+            Who::Proj(p) => self.cmd.scores.team_of_uuid(p.uuid),
+        }
+    }
+
     /// Displayed name of a mob or a projectile, held outside the lists.
     pub(super) fn w_display(&self, w: Who<'_>) -> rc_text::Component {
         let ty = self.w_type(w);
@@ -1795,7 +1833,7 @@ impl Server {
             Who::Mob(m) => m.uuid,
             Who::Proj(p) => p.uuid,
         };
-        self.named_display(name, self.w_score_name(w), ty.into_owned(), uuid)
+        Self::named_display(name, self.w_score_name(w), self.w_team(w), (ty.into_owned(), uuid))
     }
 
     /// Custom name of an entity (`None`: unnamed; the player never carries one).

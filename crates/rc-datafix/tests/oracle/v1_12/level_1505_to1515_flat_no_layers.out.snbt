@@ -1,0 +1,5 @@
+{
+    generatorOptions: {biome: "minecraft:desert", layers: [{block: "", height: 1}], structures: {stronghold: {}}},
+    generatorName: "flat",
+    DataVersion: 1505
+}

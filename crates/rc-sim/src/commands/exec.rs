@@ -697,7 +697,7 @@ impl Server {
     }
 
     /// `execute on passengers`: direct passengers, in order.
-    fn relation_passengers(&self, e: E) -> Vec<E> {
+    pub(crate) fn relation_passengers(&self, e: E) -> Vec<E> {
         // G5-F06: passengers of a minecart.
         if let E::Other(i) = e
             && let Some(c) = self.cart_ref(i)

@@ -1,0 +1,7 @@
+{
+    data: {
+        scale: 0b,
+        banners: [{color: "red", name: "t173", pos: [I; 1, 2, 3]}, {color: "blue", pos: [I; 1, 2, 3]}]
+    },
+    DataVersion: 4071
+}

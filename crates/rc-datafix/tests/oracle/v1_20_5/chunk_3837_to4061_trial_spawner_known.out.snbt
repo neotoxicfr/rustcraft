@@ -1,0 +1,121 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            normal_config: "minecraft:trial_chamber/breeze/normal",
+            x: 0,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/breeze/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/melee/husk/normal",
+            x: 1,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/melee/husk/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/melee/spider/normal",
+            x: 2,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/melee/spider/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/melee/zombie/normal",
+            x: 3,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/melee/zombie/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/ranged/poison_skeleton/normal",
+            x: 4,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/ranged/poison_skeleton/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/ranged/skeleton/normal",
+            x: 5,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/ranged/skeleton/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/ranged/stray/normal",
+            x: 6,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/ranged/stray/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/slow_ranged/poison_skeleton/normal",
+            x: 7,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/slow_ranged/poison_skeleton/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/slow_ranged/skeleton/normal",
+            x: 8,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/slow_ranged/skeleton/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/slow_ranged/stray/normal",
+            x: 9,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/slow_ranged/stray/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/baby_zombie/normal",
+            x: 10,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/baby_zombie/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/cave_spider/normal",
+            x: 11,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/cave_spider/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/silverfish/normal",
+            x: 12,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/silverfish/ominous"
+        },
+        {
+            normal_config: "minecraft:trial_chamber/small_melee/slime/normal",
+            x: 13,
+            y: 0,
+            z: 0,
+            id: "minecraft:trial_spawner",
+            ominous_config: "minecraft:trial_chamber/small_melee/slime/ominous"
+        }
+    ],
+    yPos: -4,
+    DataVersion: 3837,
+    xPos: 0
+}

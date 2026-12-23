@@ -116,7 +116,7 @@ fn edit_level(dir: &Path, f: impl FnOnce(&mut Nbt)) -> Result<(), Error> {
 
 /// "Edit World" → "Save": new `LevelName` (edge spaces removed).
 pub fn rename(dir: &Path, name: &str) -> Result<(), Error> {
-    edit_level(dir, |d| set(d, "LevelName", Nbt::String(name.trim().to_owned())))
+    edit_level(dir, |d| set(d, "LevelName", Nbt::String(rc_text::java_trim(name).to_owned())))
 }
 
 /// Data packs of a new world (`DataPacks`) and enabled features (`enabled_features`,
@@ -914,7 +914,7 @@ fn optimize_file(path: &Path, chunks: &[usize], pass: OptimizePass, p: &Optimize
                     let upgraded = match rc_datafix::upgrade(pass.kind, &mut root, &context) {
                         rc_datafix::Outcome::Upgraded(_) => Some(true),
                         rc_datafix::Outcome::Current | rc_datafix::Outcome::Newer(_) => Some(false),
-                        rc_datafix::Outcome::TooOld(_) => None,
+                        rc_datafix::Outcome::TooOld(_) | rc_datafix::Outcome::Failed(_) => None,
                     };
                     // `|` and not `||`: the cache goes from a converted chunk too.
                     let changed = upgraded.is_some_and(|u| u | (pass.erase && erase_chunk_cache(&mut root)));

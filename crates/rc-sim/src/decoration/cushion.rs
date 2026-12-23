@@ -4,7 +4,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, DYES, Use, base_fields, flag, named};
+use super::{DKind, DYES, Use, base_fields, named};
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, P};
 use crate::mobs::mob::Ent;
@@ -48,12 +48,12 @@ fn next_up(x: f64) -> f64 {
 }
 
 /// The next shrunk box.
-fn next_deflated(b: &Aabb) -> Aabb {
+pub(crate) fn next_deflated(b: &Aabb) -> Aabb {
     Aabb { min: b.min.map(next_up), max: b.max.map(next_down) }
 }
 
 /// Cells of a box (floors of the bounds, inclusive).
-fn cells(b: &Aabb) -> impl Iterator<Item = P> {
+pub(crate) fn cells(b: &Aabb) -> impl Iterator<Item = P> {
     let lo = b.min.map(|v| v.floor() as i32);
     let hi = b.max.map(|v| v.floor() as i32);
     (lo[1]..=hi[1]).flat_map(move |y| (lo[2]..=hi[2]).flat_map(move |z| (lo[0]..=hi[0]).map(move |x| [x, y, z])))
@@ -88,7 +88,26 @@ fn covered(b: &Aabb, boxes: &[Aabb]) -> bool {
     true
 }
 
-impl Server {
+/// The low slice of the cushion of box `b`.
+pub(crate) fn low_slice(b: &Aabb) -> Aabb {
+    next_deflated(&Aabb { min: b.min, max: [b.max[0], b.min[1] + SLICE, b.max[2]] })
+}
+
+/// `slice` entirely taken up by the collision `boxes`.
+pub(crate) fn buried(slice: &Aabb, boxes: &[Aabb]) -> bool {
+    let clipped: Vec<Aabb> = boxes
+        .iter()
+        .filter(|o| o.intersects(slice))
+        .map(|o| Aabb {
+            min: std::array::from_fn(|a| o.min[a].max(slice.min[a])),
+            max: std::array::from_fn(|a| o.max[a].min(slice.max[a])),
+        })
+        .collect();
+    !clipped.is_empty() && covered(slice, &clipped)
+}
+
+/// What holds a cushion, shared by the server and the client's prediction.
+pub(crate) trait CushionRules: BlockReader {
     /// A block with a non-empty outline whose envelope touches the 1/64 slice
     /// under the cushion (search down to 1/8 lower).
     fn anchor_below(&self, b: &Aabb) -> bool {
@@ -99,7 +118,7 @@ impl Server {
         let search = anchor.expand_towards([0.0, -0.125, 0.0]);
         let v = self.view();
         for p in cells(&search) {
-            let shape = self.data.shape(v.info(self.get(p)).outline);
+            let shape = self.data().shape(v.info(self.get(p)).outline);
             if shape.is_empty() {
                 continue;
             }
@@ -119,6 +138,39 @@ impl Server {
         false
     }
 
+    /// Touched point recomputed on the collision shape for blocks of the tag
+    /// `cushion_uses_collision_shape` (cauldrons, hopper, composter): (block, face, point). `from`: the eyes.
+    fn cushion_hit(&self, from: [f64; 3], clicked: P, face: Dir, at: [f64; 3]) -> (P, Dir, [f64; 3]) {
+        if !self.tag_id(crate::tag_bits::TagId::CushionUsesCollisionShape, self.view().block(self.get(clicked))) {
+            return (clicked, face, at);
+        }
+        // Unit ray (zero when the eye is on the point), 0.001 past the touched point.
+        let n = crate::mobs::mth::normalize([at[0] - from[0], at[1] - from[1], at[2] - from[2]]);
+        let to = std::array::from_fn(|i| at[i] + n[i] * 0.001);
+        let shape = self.data().shape(self.view().info(self.get(clicked)).collision);
+        let mut best: Option<(f64, Dir)> = None;
+        for s in shape {
+            let b = Aabb { min: s.min, max: s.max }.offset(
+                f64::from(clicked[0]),
+                f64::from(clicked[1]),
+                f64::from(clicked[2]),
+            );
+            if let Some(h) = clip_box(&b, from, to)
+                && best.is_none_or(|x| h.0 < x.0)
+            {
+                best = Some(h);
+            }
+        }
+        match best {
+            Some((t, d)) => (clicked, d, std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)),
+            None => (clicked, face, at),
+        }
+    }
+}
+
+impl<R: BlockReader + ?Sized> CushionRules for R {}
+
+impl Server {
     /// All cells of the box suffocating.
     fn covered_by_suffocating(&self, b: &Aabb) -> bool {
         cells(&next_deflated(b)).all(|p| self.suffocating_at(p))
@@ -126,19 +178,10 @@ impl Server {
 
     /// The low slice of the cushion entirely taken up by collisions.
     fn anchor_buried(&self, b: &Aabb) -> bool {
-        let slice =
-            next_deflated(&Aabb { min: b.min, max: [b.max[0], b.min[1] + SLICE, b.max[2]] });
+        let slice = low_slice(b);
         let mut boxes = Vec::new();
         rc_physics::collide::collect(&self.world(), &slice, &mut boxes);
-        let clipped: Vec<Aabb> = boxes
-            .iter()
-            .filter(|o| o.intersects(&slice))
-            .map(|o| Aabb {
-                min: std::array::from_fn(|a| o.min[a].max(slice.min[a])),
-                max: std::array::from_fn(|a| o.max[a].min(slice.max[a])),
-            })
-            .collect();
-        !clipped.is_empty() && covered(&slice, &clipped)
+        buried(&slice, &boxes)
     }
 
     /// The survival test at a spot.
@@ -165,40 +208,10 @@ impl Server {
         DYES.iter().position(|d| *d == c).map(|i| i as u8)
     }
 
-    /// Touched point recomputed on the collision shape for blocks of the tag
-    /// `cushion_uses_collision_shape` (cauldrons, hopper, composter): (block, face, point).
-    fn cushion_hit(&self, clicked: P, face: Dir, at: [f64; 3]) -> (P, Dir, [f64; 3]) {
-        if !self.btag_id(clicked, crate::tag_bits::TagId::CushionUsesCollisionShape) {
-            return (clicked, face, at);
-        }
-        let from = [self.pos[0], self.player_eye_y(), self.pos[2]];
-        // Unit ray (zero when the eye is on the point), 0.001 past the touched point.
-        let n = crate::mobs::mth::normalize([at[0] - from[0], at[1] - from[1], at[2] - from[2]]);
-        let to = std::array::from_fn(|i| at[i] + n[i] * 0.001);
-        let shape = self.data.shape(self.view().info(self.get(clicked)).collision);
-        let mut best: Option<(f64, Dir)> = None;
-        for s in shape {
-            let b = Aabb { min: s.min, max: s.max }.offset(
-                f64::from(clicked[0]),
-                f64::from(clicked[1]),
-                f64::from(clicked[2]),
-            );
-            if let Some(h) = clip_box(&b, from, to)
-                && best.is_none_or(|x| h.0 < x.0)
-            {
-                best = Some(h);
-            }
-        }
-        match best {
-            Some((t, d)) => (clicked, d, std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)),
-            None => (clicked, face, at),
-        }
-    }
-
     /// Placing a cushion; `None` if the item is not a cushion. `at`: absolute touched point.
     pub(crate) fn cushion_use_on(&mut self, slot: usize, st: &Stack, clicked: P, face: Dir, at: [f64; 3]) -> Option<Use> {
         let col = self.cushion_color_of(st)?;
-        let (hit_pos, hit_face, hit) = self.cushion_hit(clicked, face, at);
+        let (hit_pos, hit_face, hit) = self.cushion_hit([self.pos[0], self.player_eye_y(), self.pos[2]], clicked, face, at);
         if hit_face != Dir::Up {
             return Some(Use::Fail);
         }
@@ -249,7 +262,7 @@ impl Server {
         // Read by borrow: the usual check (nothing burns) copies nothing; the compound is copied
         // only once the cushion is to go, for its sound and its item.
         let Some(e) = self.deco_nbt(id) else { return };
-        if flag(e, "Invulnerable") {
+        if super::invulnerable(e) {
             return;
         }
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -323,10 +336,10 @@ impl Server {
         }
         let Some(e) = self.deco_nbt(id).cloned() else { return false };
         // The previous mount is left first.
-        self.player_stop_riding();
-        self.cushion_stand_up();
+        self.player_gets_off_first();
         self.deco.seat = Some(id);
         self.player_stands_up_to_ride();
+        self.prog.ride_started = true; // `started_riding`: the cushion takes nobody else
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         self.game_event_at("minecraft:entity_mount", p, Some(Ent::Player));
         let seat = cushion_seat(p);

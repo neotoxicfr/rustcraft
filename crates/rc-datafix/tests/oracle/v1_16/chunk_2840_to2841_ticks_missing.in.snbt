@@ -1,0 +1,5 @@
+{
+    DataVersion: 2840,
+    Level: {xPos: 1},
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

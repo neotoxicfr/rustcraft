@@ -275,6 +275,9 @@ impl App {
             self.packs.again = true;
             return;
         }
+        // Pack folder read again first, like the game: a pack gone since leaves the chosen ones, and
+        // the pack screen will show the others as they are now.
+        self.packs.stack.rescan();
         let (data, (server, player), lang) =
             (self.data.clone(), self.packs.stack.split_paths(), self.options.s("lang").to_owned());
         // Kept if the new translations fail, like the game.
@@ -403,6 +406,7 @@ impl App {
         self.weather.built = None;
         self.menus.resources_replaced(l.languages);
         self.clocks = vec![rc_assets::AnimationClock::default(); self.models.animations.len()];
+        crate::sprite_anim::restart_clock();
         self.assets = l.assets;
         self.palette = Arc::new(rc_mesh::blocks::biome_palette(&self.data, &self.colormaps, &self.biome_names));
         // Sounds: new engine on the new stack (running sounds stop). Built by
@@ -459,8 +463,9 @@ impl App {
                 (kept_gpu.unwrap_or_else(|| crate::gpu_backend::pick(&window)), false)
             }
         };
+        let entity_textures = self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty());
         let entity_assets =
-            self.entity_textures.take().filter(|_| !self.data.entity_models.is_empty()).map(|t| (self.data.clone(), t));
+            entity_textures.map(|t| (self.data.clone(), t, self.component_ids.received.clone()));
         // Owned here so that the events applied between the build phases may borrow the app.
         let (models, tables) = (self.models.clone(), self.tables.clone());
         let textures = std::mem::take(&mut self.textures);

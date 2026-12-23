@@ -1,0 +1,14 @@
+{
+  DataVersion: 4314, size: [2, 1, 1],
+  palette: [{Name: "minecraft:chain", Properties: {axis: "x", waterlogged: "true"}}, {Name: "chain"}, {Name: "stone"}, {}],
+  palettes: [[{Name: "minecraft:chain"}], [{Name: "minecraft:stone"}]],
+  blocks: [
+    {pos: [0, 0, 0], state: 0, nbt: {id: "minecraft:chest", Items: [{Slot: 0b, id: "minecraft:chain", count: 1}]}},
+    {pos: [1, 0, 0], state: 1, nbt: {id: "minecraft:unknown", Items: [{Slot: 0b, id: "minecraft:chain", count: 1}]}},
+    {pos: [1, 0, 0], state: 1}
+  ],
+  entities: [
+    {pos: [0.5d, 0d, 0.5d], blockPos: [0, 0, 0], nbt: {id: "minecraft:villager", equipment: {mainhand: {id: "minecraft:chain", count: 1}}}},
+    {nbt: {id: "minecraft:pig", Passengers: [{id: "minecraft:area_effect_cloud", Particle: {type: "minecraft:item", item: "minecraft:chain"}}]}}
+  ]
+}

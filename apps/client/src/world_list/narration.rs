@@ -13,12 +13,13 @@ impl Solo {
             None => kind("none"),
             Some(Scr::List(_)) => kind("list"),
             Some(Scr::Create(c)) => {
-                let (above, name) = c.narrated();
-                (rank + above, kind_of(&("create", name)))
+                let (above, kind) = c.narrated();
+                (rank + above, kind)
             }
             Some(Scr::Edit(_)) => kind("edit"),
             Some(Scr::Optimize(_)) => kind("optimize"),
             Some(Scr::Backup(_)) => kind("backup"),
+            Some(Scr::LoadFailure(_)) => kind("load failure"),
             Some(Scr::Recover(_)) => kind("recover"),
             Some(Scr::Ask(c, _) | Scr::Alert(c, _)) => (rank, kind_of(&format!("{:?}", c.title))),
             Some(Scr::Message(m)) => kind(m.key),
@@ -56,6 +57,10 @@ impl Solo {
                 b.layout(gui);
                 titled(&text_of(&b.title), &b.panel, out);
             }
+            Some(Scr::LoadFailure(f)) => {
+                f.layout(gui);
+                titled(&t(gui, "datapackFailure.title"), &f.panel, out);
+            }
             Some(Scr::Recover(r)) => {
                 r.layout(gui, o.s("lang"));
                 let message = tr(&gui.lang, "recover_world.message", std::slice::from_ref(&r.id));
@@ -66,14 +71,20 @@ impl Solo {
                 c.layout(gui);
                 c.narrate(out);
             }
+            Some(Scr::Message(m)) => m.narrate(gui, out),
+        }
+    }
+}
+
+impl Message {
+    pub(crate) fn narrate(&self, gui: &Gui, out: &mut Reader<'_>) {
+        match &self.detail {
             // A message alone says nothing of the way around the screen.
-            Some(Scr::Message(m)) => match &m.detail {
-                None => out.title(&[&t(gui, m.key)]),
-                Some(d) => {
-                    out.title(&[&t(gui, m.key), &text_of(d)]);
-                    m.panel.narrate(out, true);
-                }
-            },
+            None => out.title(&[&t(gui, self.key)]),
+            Some(d) => {
+                out.title(&[&t(gui, self.key), &text_of(d)]);
+                self.panel.narrate(out, true);
+            }
         }
     }
 }

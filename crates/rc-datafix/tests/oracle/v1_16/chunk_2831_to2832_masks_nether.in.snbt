@@ -1,0 +1,5 @@
+{
+    DataVersion: 2831,
+    Level: {CarvingMasks: {numbers: [1, 300], mixed: [1, "x"], longs: [L; 1, 257]}},
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

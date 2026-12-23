@@ -370,7 +370,7 @@ impl Effects {
     }
 
     /// Each modifier of the effects on an attribute, in their order: identifier, amount, operation.
-    pub(crate) fn for_each_modifier(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
+    pub(crate) fn visit_bonuses(&self, attr: &str, mut visit: impl FnMut(&str, f64, i32)) {
         for e in &self.list {
             let Some(d) = def(&e.id) else { continue };
             for (a, id, amount, op) in d.attrs {
@@ -392,7 +392,7 @@ impl Effects {
 }
 
 /// Absorption reserve the absorption effect of amplifier `amp` fills when it starts: 4 per level.
-fn absorption_amount(amp: i32) -> f32 {
+pub(crate) fn absorption_amount(amp: i32) -> f32 {
     4.0 * (1 + amp) as f32
 }
 
@@ -435,6 +435,27 @@ pub fn attribute_value(base: f64, mods: &[(String, f64, i32)]) -> f64 {
     v
 }
 
+/// Each modifier of a saved attribute (`{id, base, modifiers}`), in their order.
+fn visit_saved_modifiers(attribute: &Nbt, visit: &mut dyn FnMut(&str, f64, i32)) {
+    for m in list(attribute.get("modifiers")) {
+        let Some(id) = m.get("id").and_then(Nbt::as_str) else { continue };
+        let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
+        let op = match m.get("operation").and_then(Nbt::as_str) {
+            Some("add_multiplied_base") => 1,
+            Some("add_multiplied_total") => 2,
+            _ => 0,
+        };
+        visit(id, amount, op);
+    }
+}
+
+/// The modifiers of a saved attribute: identifier, amount, operation.
+pub(crate) fn saved_modifiers(attribute: &Nbt) -> Vec<(String, f64, i32)> {
+    let mut out = Vec::new();
+    visit_saved_modifiers(attribute, &mut |id, amount, op| out.push((id.to_owned(), amount, op)));
+    out
+}
+
 impl Server {
     pub(crate) fn fx(&self) -> &Effects {
         &self.life.fx
@@ -457,16 +478,7 @@ impl Server {
     pub(crate) fn for_each_stored_mod(&self, name: &str, mut visit: impl FnMut(&str, f64, i32)) {
         let registered = list(self.pdata.root.get("attributes"));
         let Some(a) = registered.iter().find(|a| a.get("id").and_then(Nbt::as_str) == Some(name)) else { return };
-        for m in list(a.get("modifiers")) {
-            let Some(id) = m.get("id").and_then(Nbt::as_str) else { continue };
-            let amount = m.get("amount").and_then(crate::mobs::mob::f64_of).unwrap_or(0.0);
-            let op = match m.get("operation").and_then(Nbt::as_str) {
-                Some("add_multiplied_base") => 1,
-                Some("add_multiplied_total") => 2,
-                _ => 0,
-            };
-            visit(id, amount, op);
-        }
+        visit_saved_modifiers(a, &mut visit);
     }
 
     /// Modifiers of a player attribute, in the order of [`Server::for_each_player_mod`].

@@ -1,0 +1,24 @@
+{
+    DataVersion: 1343,
+    Inventory: [
+        {id: "minecraft:bow", Count: 1b, Damage: 0s}, {id: "minecraft:carrot_on_a_stick", Count: 1b, Damage: 1s}, {id: "minecraft:elytra", Count: 1b, Damage: 2s},
+        {id: "minecraft:fishing_rod", Count: 1b, Damage: 3s}, {id: "minecraft:flint_and_steel", Count: 1b, Damage: 4s}, {id: "minecraft:shears", Count: 1b, Damage: 5s},
+        {id: "minecraft:shield", Count: 1b, Damage: 6s}, {id: "minecraft:chainmail_helmet", Count: 1b, Damage: 7s}, {id: "minecraft:chainmail_chestplate", Count: 1b, Damage: 8s},
+        {id: "minecraft:chainmail_leggings", Count: 1b, Damage: 9s}, {id: "minecraft:chainmail_boots", Count: 1b, Damage: 10s}, {id: "minecraft:diamond_helmet", Count: 1b, Damage: 11s},
+        {id: "minecraft:diamond_chestplate", Count: 1b, Damage: 12s}, {id: "minecraft:diamond_leggings", Count: 1b, Damage: 13s}, {id: "minecraft:diamond_boots", Count: 1b, Damage: 14s},
+        {id: "minecraft:golden_helmet", Count: 1b, Damage: 15s}, {id: "minecraft:golden_chestplate", Count: 1b, Damage: 16s}, {id: "minecraft:golden_leggings", Count: 1b, Damage: 17s},
+        {id: "minecraft:golden_boots", Count: 1b, Damage: 18s}, {id: "minecraft:iron_helmet", Count: 1b, Damage: 19s}, {id: "minecraft:iron_chestplate", Count: 1b, Damage: 20s},
+        {id: "minecraft:iron_leggings", Count: 1b, Damage: 21s}, {id: "minecraft:iron_boots", Count: 1b, Damage: 22s}, {id: "minecraft:leather_helmet", Count: 1b, Damage: 23s},
+        {id: "minecraft:leather_chestplate", Count: 1b, Damage: 24s}, {id: "minecraft:leather_leggings", Count: 1b, Damage: 25s}, {id: "minecraft:leather_boots", Count: 1b, Damage: 26s},
+        {id: "minecraft:diamond_axe", Count: 1b, Damage: 27s}, {id: "minecraft:diamond_hoe", Count: 1b, Damage: 28s}, {id: "minecraft:diamond_pickaxe", Count: 1b, Damage: 29s},
+        {id: "minecraft:diamond_shovel", Count: 1b, Damage: 30s}, {id: "minecraft:diamond_sword", Count: 1b, Damage: 31s}, {id: "minecraft:golden_axe", Count: 1b, Damage: 32s},
+        {id: "minecraft:golden_hoe", Count: 1b, Damage: 33s}, {id: "minecraft:golden_pickaxe", Count: 1b, Damage: 34s}, {id: "minecraft:golden_shovel", Count: 1b, Damage: 35s},
+        {id: "minecraft:golden_sword", Count: 1b, Damage: 36s}, {id: "minecraft:iron_axe", Count: 1b, Damage: 37s}, {id: "minecraft:iron_hoe", Count: 1b, Damage: 38s},
+        {id: "minecraft:iron_pickaxe", Count: 1b, Damage: 39s}, {id: "minecraft:iron_shovel", Count: 1b, Damage: 40s}, {id: "minecraft:iron_sword", Count: 1b, Damage: 41s},
+        {id: "minecraft:stone_axe", Count: 1b, Damage: 42s}, {id: "minecraft:stone_hoe", Count: 1b, Damage: 43s}, {id: "minecraft:stone_pickaxe", Count: 1b, Damage: 44s},
+        {id: "minecraft:stone_shovel", Count: 1b, Damage: 45s}, {id: "minecraft:stone_sword", Count: 1b, Damage: 46s}, {id: "minecraft:wooden_axe", Count: 1b, Damage: 47s},
+        {id: "minecraft:wooden_hoe", Count: 1b, Damage: 48s}, {id: "minecraft:wooden_pickaxe", Count: 1b, Damage: 49s}, {id: "minecraft:wooden_shovel", Count: 1b, Damage: 50s},
+        {id: "minecraft:wooden_sword", Count: 1b, Damage: 51s}, {id: "minecraft:bow", Count: 1b}, {id: "bow", Count: 1b, Damage: 20s, tag: {Damage: 5, Unbreakable: 1b}},
+        {id: "minecraft:bow", Count: 1b, Damage: 20s, tag: "x"}, {id: "minecraft:iron_axe", Count: 1b, Damage: -3s, tag: {}}
+    ]
+}

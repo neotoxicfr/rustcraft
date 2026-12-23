@@ -658,6 +658,7 @@ impl Server {
     pub(crate) fn after_rule_change(&mut self, key: &str) {
         match key {
             "minecraft:advance_time" => self.send_time(true),
+            "minecraft:spectators_generate_chunks" => self.generation_follows_players_everywhere(),
             "minecraft:reduced_debug_info" => {
                 // Each player receives the event on their own entity (guests included).
                 let ev = if self.rule(key, false) { 22 } else { 23 };
@@ -1003,7 +1004,7 @@ impl Server {
         if self.life.drops.len() > before
             && let Some(d) = self.life.drops.last_mut()
         {
-            d.thrower = None;
+            (d.thrower, d.thrown_by) = (None, None);
             d.pickup_delay = pickup_delay;
             if let Some(a) = age {
                 d.age = a;
@@ -1478,7 +1479,7 @@ impl Server {
 
     /// Particle and its options (`name{…}`), decoded like the game's codecs (see
     /// `decode_particle`).
-    fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
+    pub(crate) fn particle_options(&self, name: &str, o: &Nbt) -> Result<rc_proto_v777::entity::Particle, Fail> {
         // Registry identifiers through the name index (`RUSTCRAFT_OPT_NAMEINDEX`).
         let kind = self.data.particle_types().and_then(|r| r.id(name)).map_or(0, |i| i as i32);
         let block_state = |v: &Nbt| self.states.state_of(&self.data, v).map(|s| s as i32);

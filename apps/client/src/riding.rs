@@ -15,7 +15,8 @@ use rc_proto_v777::entity::Meta;
 use rc_proto_v777::item::ItemStack;
 
 use crate::App;
-use crate::entities::{Entity, Kind};
+use crate::entities::{Entity, Kind, MountView};
+use crate::entity_render::camel_pose;
 
 /// Brings an angle back into [−180, 180).
 fn wrap(a: f32) -> f32 {
@@ -35,6 +36,79 @@ fn is_boat(kind: &str) -> bool {
 
 fn is_equine(kind: &str) -> bool {
     matches!(kind, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "camel_husk")
+}
+
+/// Kinds the game counts as animals: they sit further forward in a shared seat, and sideways in a
+/// full boat.
+fn is_animal(kind: &str) -> bool {
+    matches!(
+        kind,
+        "armadillo"
+            | "axolotl"
+            | "bee"
+            | "camel"
+            | "camel_husk"
+            | "cat"
+            | "chicken"
+            | "cow"
+            | "donkey"
+            | "fox"
+            | "frog"
+            | "goat"
+            | "happy_ghast"
+            | "hoglin"
+            | "horse"
+            | "llama"
+            | "mooshroom"
+            | "mule"
+            | "nautilus"
+            | "ocelot"
+            | "panda"
+            | "parrot"
+            | "pig"
+            | "polar_bear"
+            | "rabbit"
+            | "sheep"
+            | "skeleton_horse"
+            | "sniffer"
+            | "strider"
+            | "trader_llama"
+            | "turtle"
+            | "wolf"
+            | "zombie_horse"
+            | "zombie_nautilus"
+    )
+}
+
+/// Body yaw the vehicle `v` gives a living rider of kind `kind` once seated, `None` when it leaves
+/// it alone: horses, llamas, camels and chickens their own, boats theirs (animals sit sideways in a
+/// full one, to one side or the other depending on their id).
+fn seat_body(v: &Entity, rider: i32, kind: &str) -> Option<f32> {
+    let k = v.kind.as_str();
+    if is_equine(k) || matches!(k, "llama" | "trader_llama" | "chicken") {
+        return Some(v.body);
+    }
+    if !is_boat(k) || kind == "breeze" {
+        return None;
+    }
+    let places = if k.contains("chest") { 1 } else { 2 };
+    let sideways = is_animal(kind) && v.passengers.len() == places;
+    let turn = match (sideways, rider % 2) {
+        (false, _) => 0.0,
+        (true, 0) => 90.0,
+        (true, _) => 270.0,
+    };
+    Some(v.yaw + turn)
+}
+
+/// Gives the rider `p` the body yaw of its seat. In a boat a mob is held whole: yaw on the body,
+/// head within reach.
+fn turn_rider(p: &mut Entity, body: f32, in_boat: bool) {
+    p.body = body;
+    if in_boat && p.class == Kind::Mob {
+        p.yaw = body;
+        p.clamp_head_to_body(p.head_limit());
+    }
 }
 
 /// "Passenger" attachment point of the types that declare one (height; setback for a few).
@@ -157,20 +231,9 @@ fn default_attrs(kind: &str) -> rc_physics::mounts::Attrs {
     a
 }
 
-/// Camel posture from the date of its last change (meta 20): (sitting, in
-/// transition, posture time).
-fn camel_pose(e: &Entity, game_time: i64) -> (bool, bool, i64) {
-    let t = match e.meta.get(&20) {
-        Some(Meta::Long(t)) => *t,
-        _ => 0,
-    };
-    let sitting = t < 0;
-    let time = game_time - t.abs();
-    (sitting, time < if sitting { 40 } else { 52 }, time)
-}
-
-/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver.
-fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64)) -> f64 {
+/// Camel seat height (§ 3.4): `h` current height, `s` scale, `front` driver, `pt` fraction of a tick
+/// gone since `pose`.
+pub(crate) fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool, i64), pt: f32) -> f64 {
     let (sitting, transition, time) = pose;
     let mut base = h - if baby { 0.093_75 } else { 0.375 };
     let d = s * 1.43;
@@ -183,7 +246,7 @@ fn camel_seat_height(h: f64, s: f32, baby: bool, front: bool, pose: (bool, bool,
         } else {
             (if front { 24 } else { 32 }, if front { 0.6 } else { 0.35 })
         };
-        let t = (time as f32).clamp(0.0, duration as f32);
+        let t = (time as f32 + pt).clamp(0.0, duration as f32);
         let first = t < half as f32;
         let part = if first { t / half as f32 } else { (t - half as f32) / (duration - half) as f32 };
         let flex_pt = d - flex * drop;
@@ -333,6 +396,8 @@ thread_local! {
     static PILOT_CHECK_SABOTAGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+#[cfg(test)]
+mod tests_ecarts_m32;
 #[cfg(test)]
 mod vehicle_tests;
 
@@ -545,16 +610,18 @@ impl App {
     }
 
     /// Clamping of the view of a boat passenger to ±105° of the boat (§ 1.4), also applied on
-    /// every mouse movement.
-    pub(crate) fn clamp_boat_view(&mut self) {
-        let Some(v) = self.riding.vehicle else { return };
-        let Some(e) = self.entities.map.get(&v) else { return };
+    /// every mouse movement. Returns the correction made.
+    pub(crate) fn clamp_boat_view(&mut self) -> f32 {
+        let Some(v) = self.riding.vehicle else { return 0.0 };
+        let Some(e) = self.entities.map.get(&v) else { return 0.0 };
         if !is_boat(&e.kind) {
-            return;
+            return 0.0;
         }
         let d = wrap(self.yaw - e.yaw);
-        self.yaw += d.clamp(-105.0, 105.0) - d;
+        let back = d.clamp(-105.0, 105.0) - d;
+        self.yaw += back;
         self.player.yaw = self.yaw;
+        back
     }
 
     /// Mounting or dismounting of the local player (§ 1.1, 1.5).
@@ -640,8 +707,8 @@ impl App {
             controls: self.riding.controls,
             sprinting: self.player.sprinting,
         };
-        // Solid entities, except the vehicle itself.
-        let colliders = crate::entity_motion::colliders(&self.entities, Some(root), None);
+        // Solid entities, except the vehicle itself; for a boat, everything that can be pushed.
+        let colliders = self.mount_colliders(root);
         let world = crate::GridWorld {
             grid: &self.world.grid,
             min_y: self.world.min_y,
@@ -743,7 +810,7 @@ impl App {
                 let game_time = self.env.env.clocks.game_time;
                 let pose = camel_pose(v, game_time);
                 let height = if pose.0 { 0.945 } else { 2.375 } * s;
-                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose);
+                let y = camel_seat_height(height, s as f32, v.baby(), rank == 0, pose, 0.0);
                 let mut z = 0.5f32;
                 if count > 1 {
                     if rank != 0 {
@@ -781,7 +848,7 @@ impl App {
     fn seat(&self, vid: i32, rank: usize, pid: i32) -> Option<[f64; 3]> {
         let v = self.entities.map.get(&vid)?;
         let rider = self.entities.map.get(&pid);
-        let animal = rider.is_some_and(|r| r.class == Kind::Mob && riding_offset(&r.kind) == 0.0 && r.kind != "player");
+        let animal = rider.is_some_and(|r| is_animal(&r.kind));
         let p = self.passenger_point(v, vid, rank, rider.map(|r| r.kind.as_str()), animal);
         // Rotation of −yaw around Y (tabulated sines).
         let r = -v.yaw * (std::f32::consts::PI / 180.0);
@@ -802,23 +869,31 @@ impl App {
     fn place_passengers(&mut self) {
         let mut queue = std::mem::take(&mut self.riding.seat_queue);
         self.entities.seat_roots(RidePaths::current().rider_list, &mut queue);
+        self.entities.my_seat_body = None;
         let mut done = 0;
         while done < queue.len() && done < 4096 {
             let vid = queue[done];
             done += 1;
             let Some(v) = self.entities.map.get(&vid) else { continue };
-            let (count, body, equine) = (v.passengers.len(), v.body, is_equine(&v.kind));
+            let (count, in_boat, mount) = (v.passengers.len(), is_boat(&v.kind), MountView::of(v));
             for rank in 0..count {
                 // Read again at every rank instead of copied: seating changes no passenger list.
                 let Some(&pid) = self.entities.map.get(&vid).and_then(|v| v.passengers.get(rank)) else { break };
                 let Some(seat) = self.seat(vid, rank, pid) else { continue };
+                let kind = self.entities.map.get(&pid).map_or("player", |p| p.kind.as_str());
+                let body = self.entities.map.get(&vid).and_then(|v| seat_body(v, pid, kind));
                 if pid == self.player_id {
                     self.player.pos = seat;
                     self.player.vel = [0.0; 3];
+                    self.entities.my_seat_body = body;
+                    if let Some(me) = &mut self.entities.me {
+                        me.mount = mount;
+                    }
                 } else if let Some(p) = self.entities.map.get_mut(&pid) {
                     p.pos = seat;
-                    if equine && p.class != Kind::Other {
-                        p.body = body;
+                    p.mount = mount;
+                    if let Some(body) = body.filter(|_| p.class != Kind::Other) {
+                        turn_rider(p, body, in_boat);
                     }
                     if !p.passengers.is_empty() {
                         queue.push(pid);
@@ -1078,7 +1153,7 @@ impl App {
     pub(crate) fn on_look_at(&mut self, eyes: bool, target: [f64; 3], entity: Option<(i32, bool)>) {
         let table = self.dims_table();
         let target = match entity.and_then(|(id, eyes)| self.entities.map.get(&id).map(|e| (e, eyes))) {
-            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.dims(table)[1]), e.pos[2]],
+            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.size(table).eye), e.pos[2]],
             Some((e, false)) => e.pos,
             None => target,
         };
@@ -1148,11 +1223,11 @@ mod tests {
     #[test]
     fn camel_seat() {
         // Standing outside transition: height − 0.375.
-        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100)) - 2.0).abs() < 1e-9);
+        assert!((camel_seat_height(2.375, 1.0, false, true, (false, false, 100), 0.0) - 2.0).abs() < 1e-9);
         // Sitting outside transition: + (1.43 − (1.43 − 0.2)) = + 0.2.
-        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100)) - (0.57 + 0.2)).abs() < 1e-6);
+        assert!((camel_seat_height(0.945, 1.0, false, true, (true, false, 100), 0.0) - (0.57 + 0.2)).abs() < 1e-6);
         // End of the "stands up" transition: the seat reaches the standing height from below.
-        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51));
+        let end = camel_seat_height(2.375, 1.0, false, true, (false, true, 51), 0.0);
         assert!(end > 2.0 - 0.02 && end < 2.0);
     }
 }
