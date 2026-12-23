@@ -465,7 +465,8 @@ fn a_command_run_as_another_player_answers_that_player() {
     let chat = ids(&t).system_chat;
     let read_by_guest = |g: &G| guest_packets(g).iter().filter(|p| id_of(p) == chat).count();
     let read_by_host = |t: &T| drain(t).iter().filter(|e| matches!(e, Event::Chat { .. })).count();
-    (read_by_guest(&g[0]), read_by_host(&t));
+    read_by_guest(&g[0]);
+    read_by_host(&t);
     assert!(command(&mut t, "version").0);
     let lines = read_by_host(&t);
     assert!(lines > 0 && read_by_guest(&g[0]) == 0, "setup: the host reads its own answer");
@@ -766,4 +767,100 @@ fn middle_click_on_a_named_frame_and_on_a_player() {
     }
     let (_, profile) = pick(&mut t, frame, true);
     assert!(!profile, "a frame has none");
+}
+
+// ---- players pushed by a piston -------------------------------------------------------------
+
+/// A piston facing east at x = 2 on the row of z = 3, powered, whose head sweeps the cell x = 3.
+fn powered_piston(t: &mut T) {
+    // Its chunk ticks once those around it are there.
+    let around: Vec<(i32, i32)> = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).collect();
+    t.s.load_now(&around);
+    let y = FLOOR + 1;
+    assert!(command(t, &format!("setblock 2 {y} 3 minecraft:piston[facing=east]")).0);
+    assert!(command(t, &format!("setblock 1 {y} 3 minecraft:redstone_block")).0);
+}
+
+/// In the way of that head, then against it once it is out.
+const IN_THE_WAY: [f64; 3] = [3.4, FLOOR as f64 + 1.0, 3.5];
+const PUSHED_X: f64 = 4.31;
+
+fn ticks(t: &mut T, n: usize) {
+    for _ in 0..n {
+        t.s.game_tick();
+        t.s.tick += 1;
+    }
+}
+
+/// A guest whose client says nothing is moved by the piston all the same, and presses the plate it
+/// is pushed on; the old place, now behind the head, is refused. Before: the server left it where
+/// it was and took the old place again.
+#[test]
+fn a_piston_moves_a_silent_guest() {
+    let (mut t, _g) = with_guests("m10-piston-guest", &[IN_THE_WAY]);
+    let y = FLOOR + 1;
+    assert!(command(&mut t, &format!("setblock 4 {y} 3 minecraft:stone_pressure_plate")).0);
+    powered_piston(&mut t);
+    ticks(&mut t, 4);
+    let guest = |t: &T| {
+        let c = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap();
+        (c.pos, c.last_good, c.teleport.is_some())
+    };
+    let (pos, last_good, sent_back) = guest(&t);
+    assert!((pos[0] - PUSHED_X).abs() < 1.0e-6 && pos[1..] == IN_THE_WAY[1..], "{pos:?}");
+    assert_eq!((last_good, sent_back), (pos, false), "nothing told to its client");
+    assert!(command(&mut t, &format!("execute if block 4 {y} 3 minecraft:stone_pressure_plate[powered=true]")).0);
+    t.s.as_guest(0, |s| s.on_move(Some(IN_THE_WAY), None, true, false));
+    assert_eq!(guest(&t), (pos, pos, true), "the old place");
+}
+
+/// A lid that opens moves the players it sweeps too, by an ordinary movement: a guest in its way,
+/// not one aboard a boat. Before: the server left them inside the lid.
+#[test]
+fn an_opening_lid_moves_a_guest() {
+    let (mut t, _g) = with_guests("m10-lid", &[NEAR]);
+    let [x, y, z] = NEAR;
+    let area = rc_physics::Aabb { min: [x - 1.0, y, z - 1.0], max: [x + 1.0, y + 1.0, z + 1.0] };
+    let place = |t: &T| {
+        let c = t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap();
+        assert_eq!(c.pos, c.last_good);
+        c.pos
+    };
+    t.s.shulker_shove(None, &area, [0.0, 0.0, 0.7]);
+    let pushed = place(&t);
+    assert!((pushed[2] - (z + 0.7)).abs() < 1.0e-9, "{pushed:?}");
+    assert!(command(&mut t, &format!("summon minecraft:oak_boat {x} {y} {z}")).0);
+    assert!(command(&mut t, "ride Guest0 mount @e[type=minecraft:oak_boat,limit=1]").0);
+    let aboard = place(&t);
+    t.s.shove_players(&area, [0.0, 0.0, 0.7]);
+    assert_eq!(place(&t), aboard, "its boat takes it along");
+}
+
+/// The host is pushed at most 0.51 block per tick, and its client, which replays the piston, is
+/// never sent back while it keeps up; a spectator stays where it is.
+#[test]
+fn a_piston_moves_the_host_as_its_client_does() {
+    let start = |tag: &str| {
+        let mut t = open(tag);
+        (t.s.pos, t.s.last_good, t.s.loaded, t.s.teleport) = (IN_THE_WAY, IN_THE_WAY, true, None);
+        t
+    };
+    let mut t = start("m10-piston-host");
+    powered_piston(&mut t);
+    let mut places = vec![t.s.pos[0]];
+    for _ in 0..4 {
+        ticks(&mut t, 1);
+        // What its client says after its own replay.
+        t.s.on_move(Some(t.s.pos), None, true, false);
+        assert!(t.s.teleport.is_none(), "sent back at {:?}", t.s.pos);
+        places.push(t.s.pos[0]);
+    }
+    assert!((places[4] - PUSHED_X).abs() < 1.0e-6, "{places:?}");
+    assert!(places.windows(2).all(|p| (0.0..=0.51 + 1.0e-9).contains(&(p[1] - p[0]))), "{places:?}");
+
+    let mut t = start("m10-piston-spectator");
+    t.s.game_mode = 3;
+    powered_piston(&mut t);
+    ticks(&mut t, 4);
+    assert_eq!(t.s.pos, IN_THE_WAY, "spectator");
 }
