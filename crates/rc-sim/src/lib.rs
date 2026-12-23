@@ -334,6 +334,10 @@ mod tests_ecarts_zs1; // living zone around the players on every view and simula
 #[cfg(test)]
 mod tests_ecarts_zs2; // the whole square loaded around the players, sent or not
 #[cfg(test)]
+mod compare_probe; // scenes of the reference server played here, same record (`tools/compare`)
+#[cfg(test)]
+mod compare_probe_tests; // the probe itself: repeatable, seeds, numbers, imposed values, mistakes
+#[cfg(test)]
 mod tests_entity_tick_order; // one entity walk, every kind in the order of arrival
 #[cfg(test)]
 mod bench_l10order; // L10-ORDER: server tick with 1,000 entities of five families

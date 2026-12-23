@@ -93,6 +93,12 @@ tick 30
 advancement grant @a only minecraft:story/root
 """
 )
+# A primer lit by an explosion burns for 10 ticks and a draw below 20 (`compare_probe_tests.rs` asks
+# the same of Rustcraft).
+IMPOSED = "distance 3\ntp @a 8 -60 8\nload -1 -1 1 1\nregion 0 -60 0 0 -60 0\n" + "".join(
+    f"random {value}\nsetblock 8 -60 8 minecraft:tnt\nsummon minecraft:tnt 7.5 -60 8.5 {{fuse:1}}\ntick 40\n"
+    for value in ("min", "mid", "max")
+)
 KINDS = HERE / "scenes/entities/every-kind.txt"
 MISTAKE = "settle 1\nsummon minecraft:no_such_animal\n"
 
@@ -169,6 +175,9 @@ class SceneList(InFolder):
                     with self.subTest(scene=scene.name, line=line):
                         self.assertEqual(len(rest), words[word])
                         self.assertTrue(all(re.fullmatch(r"-?\d+", n) for n in rest))
+                elif word == "random":
+                    with self.subTest(scene=scene.name, line=line):
+                        self.assertIn(rest, [["min"], ["mid"], ["max"], ["drawn"]])
 
 
 class Game(InFolder):
@@ -231,22 +240,25 @@ class Repeatable(InFolder):
     def test_doors_of_the_randomness_clock_and_mistakes(self):
         world = self.generate("flat", "minecraft:flat")
         doors, mistake = self.write("doors.txt", DOORS), self.write("mistake.txt", MISTAKE)
-        silent = self.write("silent.txt", "tick 1\n")
+        silent, value = self.write("silent.txt", "tick 1\n"), self.write("value.txt", "random low\n")
         played = {}
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), self.assertRaisesRegex(SystemExit, "failed"):
-            for name, passed, _, _ in reference.play(world, [mistake, silent, doors], self.dir / "a"):
+            for name, passed, _, _ in reference.play(world, [mistake, silent, value, doors], self.dir / "a"):
                 played[name] = passed
         # The mistake is told, with its place, and the scenes after it are played all the same.
-        self.assertEqual(played, {"mistake": False, "silent": False, "doors": True})
+        self.assertEqual(played, {"mistake": False, "silent": False, "value": False, "doors": True})
         self.assertIn("mistake.txt, line 2, summon minecraft:no_such_animal", errors.getvalue())
         self.assertIn("records nothing", errors.getvalue())
+        self.assertIn("value.txt, line 1, random low: ", errors.getvalue())
         self.assertFalse((self.dir / "a/mistake.txt").exists())
         self.assertFalse((self.dir / "a/silent.txt").exists())
         self.assertFalse((self.dir / "a/worlds").exists())
 
         player = self.write("player.txt", PLAYER)
-        self.assertEqual(self.play(world, [player, KINDS, doors], "b"), {"player": True, KINDS.stem: True, "doors": True})
+        imposed = self.write("imposed.txt", IMPOSED)
+        passed = {"player": True, KINDS.stem: True, "imposed": True, "doors": True}
+        self.assertEqual(self.play(world, [player, KINDS, imposed, doors], "b"), passed)
         self.assertEqual(self.play(world, [KINDS], "c"), {KINDS.stem: True})
         kinds = (self.dir / "b" / f"{KINDS.stem}.txt").read_bytes()
         self.assertEqual(kinds, (self.dir / "c" / f"{KINDS.stem}.txt").read_bytes())
@@ -261,6 +273,10 @@ class Repeatable(InFolder):
             "221 b 0 -60 4 minecraft:stone",
         ):
             self.assertIn(f"\n{change}\n", lived)
+
+        lit = re.findall(r"^(\d+) e minecraft:tnt ", (self.dir / "b/imposed.txt").read_text(), re.MULTILINE)
+        burnt = [sum(40 * i < int(tick) <= 40 * (i + 1) for tick in lit) for i in range(3)]
+        self.assertEqual([ticks - burnt[0] for ticks in burnt], [0, 10, 19])
 
         record = (self.dir / "a/doors.txt").read_text()
         self.assertEqual(record, (self.dir / "b/doors.txt").read_text())

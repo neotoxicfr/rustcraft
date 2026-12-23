@@ -1,0 +1,8 @@
+# Explosions and wind bursts, every draw imposed: what still differs is a rule.
+before = "../before/builds.txt"
+
+# A fuse one tick longer.
+[fault]
+scene = "tnt-imposed"
+replace = "{fuse:3}"
+by = "{fuse:4}"

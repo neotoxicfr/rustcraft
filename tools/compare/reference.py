@@ -27,6 +27,11 @@ client only accepts teleports: it stays where it was put, even in the air, and o
                               A scene without it fails, unless --keep keeps its world
     seed N                    seed of the next generator created (the following ones: N + 1, N + 2...)
     nextid N                  number of the next entity
+    random min (or mid, max)  every draw of the levels and of the player gives its lowest value, the middle
+                              or the highest, until `random drawn`: 0, N/2 or N-1 for an integer below N;
+                              0, 1/2 or just under 1; false, true or true; -2, 0 or 2 for a Gaussian. The
+                              entities keep drawing from their own generators. Two sides which do not draw
+                              in the same order then only differ by their rules
     settle N                  N ticks, not recorded
     tick N (or wait N)        N ticks, recorded
 
@@ -38,10 +43,12 @@ Two runs give the same bytes: seeds, dates, clock and orders are fixed (`tools/c
 and a tick only starts when the work of the one before is over. A scene gives the same record alone or
 among others. `serve` follows the real clock, with the game's threads: two runs of it differ.
 Game folder, version and Java: as `tools/extractor/datafix_oracle/oracle.py`. One start of the game
-at a time: it takes up to 3 GB.
+at a time, as it takes up to 3 GB: the next one waits for the file `RUSTCRAFT_JAVA_LOCK` names, or
+`target/compare/java.lock`.
 """
 
 import argparse
+import contextlib
 import hashlib
 import os
 import shutil
@@ -49,12 +56,18 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools/extractor/datafix_oracle"))
 import oracle  # noqa: E402
+
+try:
+    import msvcrt
+except ImportError:
+    import fcntl
 
 SOURCES = [ROOT / "tools/extractor/reference" / name for name in ("FixedSeeds.java", "RefServer.java")]
 TARGET = ROOT / "target/compare"
@@ -63,12 +76,51 @@ MARK = "[ref]\t"
 LIMIT = 1800
 
 
+def installed() -> tuple[str, str]:
+    """Java and the class path of the installed game."""
+    mc = oracle.game_dir()
+    return oracle.java(mc), os.pathsep.join(oracle.classpath(mc, oracle.game_version()))
+
+
+def fingerprint(java: str, classpath: str) -> str:
+    """What a record depends on besides its world and its scripts: the game, how it is started, the server."""
+    digest = hashlib.sha256("\0".join(command(java, classpath, Path("built"))).encode())
+    for source in SOURCES:
+        digest.update(source.read_text(encoding="utf-8").encode())
+    return digest.hexdigest()[:16]
+
+
+@contextlib.contextmanager
+def alone():
+    """Waits until no other reference server runs on this machine, or none which shares the lock."""
+    path = Path(os.environ.get("RUSTCRAFT_JAVA_LOCK") or TARGET / "java.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as lock:
+        waits = False
+        while not taken(lock):
+            if not waits:
+                print(f"waiting for another start of the game ({path})", flush=True)
+            waits = True
+            time.sleep(1)
+        # Closing the file, or dying, gives it back.
+        yield
+
+
+def taken(lock) -> bool:
+    try:
+        if os.name == "nt":
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
 def build(java: str, classpath: str) -> Path:
     """Folder of the compiled reference server, compiled once per version of its sources and the game."""
-    digest = hashlib.sha256("\0".join([java, classpath]).encode())
-    for source in SOURCES:
-        digest.update(source.read_bytes())
-    built = TARGET / "java" / digest.hexdigest()[:16]
+    built = TARGET / "java" / fingerprint(java, classpath)
     if built.is_dir():
         return built
     built.parent.mkdir(parents=True, exist_ok=True)
@@ -115,17 +167,15 @@ def command(java: str, classpath: str, built: Path, *args) -> list[str]:
 
 def run(log: Path, *args, scenes: str = "", limit: float = LIMIT):
     """Runs the reference server; gives each line it reports, as its words, and fails if it does."""
-    mc = oracle.game_dir()
-    java = oracle.java(mc)
-    classpath = os.pathsep.join(oracle.classpath(mc, oracle.game_version()))
-    built = build(java, classpath)
+    java, classpath = installed()
     # The game writes a folder of logs where it runs.
     work = TARGET / "run"
-    work.mkdir(exist_ok=True)
+    work.mkdir(parents=True, exist_ok=True)
     log.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryFile("w+", encoding="utf-8", dir=TARGET) as given, open(log, "w", encoding="utf-8") as kept:
+    with alone(), tempfile.TemporaryFile("w+", encoding="utf-8", dir=TARGET) as given, open(log, "w", encoding="utf-8") as kept:
         given.write(scenes)
         given.seek(0)
+        built = build(java, classpath)
         with subprocess.Popen(
             command(java, classpath, built, *args),
             cwd=work,

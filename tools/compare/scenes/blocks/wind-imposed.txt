@@ -1,0 +1,116 @@
+# Wind bursts on lit levers beside the doors they hold open, every draw imposed: the burst triggers the
+# blocks one after another, and a door triggered after its lever ends open, before it closed. Two sides
+# with the same rules write the same record. Same `--before` as `scenarios-blocks`.
+region 4000 -60 4000 4015 -59 4015
+random min
+fill 4000 -60 4000 4015 -59 4015 minecraft:air strict
+setblock 4006 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4005 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4005 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4011 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4011 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4006 -60 4011 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4011 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4005 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4005 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4005 minecraft:lever[face=floor,powered=true] strict
+summon minecraft:breeze_wind_charge 4008.5 -59 4008.5 {Motion:[0d,-1d,0d]}
+tick 5
+random mid
+fill 4000 -60 4000 4015 -59 4015 minecraft:air strict
+setblock 4006 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4005 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4005 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4011 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4011 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4006 -60 4011 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4011 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4005 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4005 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4005 minecraft:lever[face=floor,powered=true] strict
+summon minecraft:breeze_wind_charge 4008.5 -59 4008.5 {Motion:[0d,-1d,0d]}
+tick 5
+random max
+fill 4000 -60 4000 4015 -59 4015 minecraft:air strict
+setblock 4006 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4005 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4005 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4011 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4011 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4006 -60 4011 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4011 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4005 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4005 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4005 minecraft:lever[face=floor,powered=true] strict
+summon minecraft:breeze_wind_charge 4008.5 -59 4008.5 {Motion:[0d,-1d,0d]}
+tick 5
+random drawn
+fill 4000 -60 4000 4015 -59 4015 minecraft:air strict
+setblock 4006 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4008 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4008 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4008 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4008 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4008 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4008 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4005 -60 4006 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4005 -59 4006 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4005 minecraft:lever[face=floor,powered=true] strict
+setblock 4011 -60 4010 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4011 -59 4010 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4006 -60 4011 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4006 -59 4011 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4005 -60 4011 minecraft:lever[face=floor,powered=true] strict
+setblock 4010 -60 4005 minecraft:oak_door[half=lower,open=true,powered=true] strict
+setblock 4010 -59 4005 minecraft:oak_door[half=upper,open=true,powered=true] strict
+setblock 4011 -60 4005 minecraft:lever[face=floor,powered=true] strict
+summon minecraft:breeze_wind_charge 4008.5 -59 4008.5 {Motion:[0d,-1d,0d]}
+tick 5

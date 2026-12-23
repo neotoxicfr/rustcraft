@@ -13,7 +13,7 @@ use rc_proto::nbt::Nbt;
 
 use super::super::brains::InteractSwing;
 use super::super::brainy::nbt::{gpos, read_gpos};
-use super::super::jrand::JRand;
+use super::super::jrand::{JRand, NO_SEED};
 use super::super::leash::is_leashed;
 use super::super::mob::{Ent, Mob};
 use super::super::mth::{block_of, dist2};
@@ -197,7 +197,8 @@ impl Default for Brain {
             run_one: false,
             run_order: [0, 1],
             do_nothing: Run::default(),
-            shuffle: JRand::from_time(0x00C0_FFEE),
+            // Every mob here holds one, in the game only a copper golem (`new_brain`).
+            shuffle: JRand::from_time(NO_SEED | 0x00C0_FFEE),
             pending: None,
             doors: None,
             door_last: None,

@@ -16,7 +16,7 @@ use crate::projectiles::Proj;
 use crate::projectiles::cloud::Cloud;
 use crate::randsrc::Rand as _;
 use crate::resource_id::{full_id, id_eq};
-use crate::rng::Rng;
+use crate::rng::{Rng, level_draw};
 use crate::server::Server;
 
 /// Entity targeted by a predicate: designated (commands) or held outside the list (mob
@@ -234,10 +234,19 @@ impl crate::loot::LootWorld for LootView<'_> {
 
 /// Random source of the conditions read outside loot tables (criteria, `execute if predicate`), one
 /// per thread. The game draws them on the level's source, seeded from the clock too: no player or
-/// server can tell the two apart.
-struct LocalRand;
+/// server can tell the two apart. The comparison probe can: during a scene they draw on that source.
+#[derive(Default)]
+struct LocalRand {
+    #[cfg(test)]
+    level: Option<crate::compare_probe::LevelRandom>,
+}
 
 impl LocalRand {
+    #[cfg(test)]
+    fn level(&self) -> Option<crate::compare_probe::LevelRandom> {
+        self.level
+    }
+
     /// One draw at a time: a provider being drawn may read another condition.
     fn draw<T>(&self, draw: impl FnOnce(&mut Rng) -> T) -> T {
         thread_local!(static SOURCE: std::cell::RefCell<Rng> = std::cell::RefCell::new(Rng::from_time()));
@@ -247,24 +256,31 @@ impl LocalRand {
 
 impl crate::randsrc::Rand for LocalRand {
     fn next_int(&mut self) -> i32 {
+        level_draw!(self, next_int());
         self.draw(Rng::next_int)
     }
     fn next_int_bound(&mut self, bound: i32) -> i32 {
+        level_draw!(self, next_int_bound(bound));
         self.draw(|r| r.next_int_bound(bound))
     }
     fn next_long(&mut self) -> i64 {
+        level_draw!(self, next_long());
         self.draw(Rng::next_long)
     }
     fn next_float(&mut self) -> f32 {
+        level_draw!(self, next_float());
         self.draw(Rng::next_float)
     }
     fn next_double(&mut self) -> f64 {
+        level_draw!(self, next_double());
         self.draw(Rng::next_double)
     }
     fn next_bool(&mut self) -> bool {
+        level_draw!(self, next_bool());
         self.draw(Rng::next_bool)
     }
     fn next_gaussian(&mut self) -> f64 {
+        level_draw!(self, next_gaussian());
         self.draw(Rng::next_gaussian)
     }
 }
@@ -1705,7 +1721,7 @@ impl Server {
                 }
                 self.p_int_range(&v["value"], t as i32, ctx)
             }
-            "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| LocalRand.next_float() <= 1.0 / r),
+            "minecraft:survives_explosion" => ctx.explosion.is_none_or(|r| self.local_rand().next_float() <= 1.0 / r),
             "minecraft:enchantment_active_check" => ctx.enchantment_active.is_some_and(|a| opt_bool(v, "active") == Some(a)),
             // Chance, value and bounds are number providers: the loot engine's evaluator.
             "minecraft:random_chance" => self.with_loot(ctx, |loot, lctx, rng| {
@@ -1737,7 +1753,14 @@ impl Server {
         let loot = crate::loot::Loot { pack: &self.life.pack, items: &self.life.items, block_tag: &block_tag };
         let view = LootView { sv: self, ctx: ctx.clone(), all: true, entities: true };
         let lctx = crate::loot::Ctx { tool: ctx.tool, world: Some(&view), ..Default::default() };
-        f(&loot, &lctx, &mut LocalRand)
+        f(&loot, &lctx, &mut self.local_rand())
+    }
+
+    fn local_rand(&self) -> LocalRand {
+        LocalRand {
+            #[cfg(test)]
+            level: self.life.rng.level(),
+        }
     }
 
     /// `weather_check`: the rain and the thunder the world shows (their levels, which take a few

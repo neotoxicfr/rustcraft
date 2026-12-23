@@ -168,6 +168,11 @@ pub(crate) struct ServerPacks {
 }
 
 impl ServerPacks {
+    /// The server is still to be told how a reload ends.
+    pub(crate) fn awaits_reload(&self) -> bool {
+        self.waiting.is_some()
+    }
+
     /// The server packs prompt is open.
     pub(crate) fn prompt_open(&self) -> bool {
         self.prompt.is_some()
@@ -205,7 +210,7 @@ fn sha1_file(path: &Path) -> Option<String> {
     Some(hex(ctx.finish().as_ref()))
 }
 
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -1173,6 +1178,10 @@ impl App {
 
 #[cfg(test)]
 mod recovery_tests;
+#[cfg(test)]
+mod tests_ecarts_sh04;
+#[cfg(test)]
+mod tests_ecarts_sh06;
 
 #[cfg(test)]
 mod tests {

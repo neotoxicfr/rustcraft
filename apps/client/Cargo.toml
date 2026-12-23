@@ -32,6 +32,7 @@ rc-datafix.workspace = true
 rc-light = { path = "../../crates/rc-light" }
 rc-mesh.workspace = true
 rc-assets.workspace = true
+rc-pack-shaders.workspace = true
 rc-physics.workspace = true
 rc-data.workspace = true
 rc-world.workspace = true

@@ -182,8 +182,9 @@ In configuration, the vanilla server waits for a terminal response before contin
 - Everything is re-read from the new stack: block models and textures, items, entities,
   interface (sprites, fonts, language), sky, panorama, weather, particles, sounds. World
   sections are re-meshed.
-- Reload failure: player choices cleared (`resourcePacks` and `incompatibleResourcePacks`
-  too), new attempt with only the required packs, then notification `resourcePack.load_fail`.
+- Reload failure (default font, shader the game refuses: § 6.1): player choices cleared (`resourcePacks` and
+  `incompatibleResourcePacks` too), new attempt with only the required packs, then notification
+  `resourcePack.load_fail`.
 
 ### 6.1 Shaders and screen effects
 
@@ -239,7 +240,60 @@ its settings, then linked by its rules. A refused pipeline makes the whole reloa
 - A file that includes itself without end fills the memory of the game; here the program is refused (256 levels, 64 MiB
   in all). An expression of several thousand terms overflows the stack of the compiler, in the game as here.
 
-Neither the comparison nor the verdict is wired to the reload yet.
+On every load of the resources (startup, reload), a thread compares and judges while the fonts are read and the block
+models baked (`pack_shaders.rs`); without `shaders/`, `post_effect/` or a filter in any pack, there is no thread and the
+game's archive is not opened. A refusal is a failed load, like a default font that cannot be read: the player's packs go,
+the server packs being loaded are told **6**, those in use stay and are told **0** again (§ 5.3). The verdict does not
+depend on the video settings: a fault that only improved transparency would show is refused with the option off too.
+Without the compiler (or the list of the pipelines, asked to the game once per version), the packs are kept and the
+server told **0**: refusing would shut the player out of a server that requires its pack. `RUSTCRAFT_PACK_SHADERS=0`
+ignores the shaders and effects of the packs. The replaced shaders are kept with the resources in use, but nothing draws
+with them yet.
+
+**Warning** (`pack_shaders/warning.rs`; the game has none). Once the resources are applied, the server has its reply and the
+loading screen is gone, a system notification (10 s) says what the shaders of the packs change for the player. Nothing is
+sent and nothing waits for it. As it is shown once, it waits until it can be seen: not with the interface hidden, nor
+while something is drawn over the notifications (packs screen, prompt of the server, dialog, question on a link, debug
+options, end screen, terrain loading), nor during a connection or the preparation of a world, which end under the terrain
+loading screen. The most serious case, of the highest pack:
+
+1. compiler of the game not found: repeated at every load, since the player can repair it;
+2. some of the shaders are not drawn with (all of them for now);
+3. the terrain is drawn the way of the pack: fewer frames, more memory;
+4. another costly family is (interface, text, entities, items...).
+
+Nothing for what costs nothing (screen effects, light, sky), nor for shaders the game does not draw with either: left
+from another version, or an effect that cannot be read. A pack is spoken of once per case: the fingerprint of its shaders
+and effects (neither its name nor its other files) and the case are added to `shader_warnings.txt` in the cache folder,
+so that a pack left out in part is spoken of again once its terrain is drawn. The sentence is in French when the language
+of the game is a French one, in English otherwise; the packs screen shows it over the name of the pack, whose files are
+looked at and judged on another thread the first time the mouse gets there. Nothing there for a pack the game refuses:
+choosing it fails the load.
+
+**Drawing** (`Judge::translate`): an accepted pipeline is compiled a second time by the same compiler (Vulkan 1.1, optimized
+for speed: every function is merged into `main`), its SPIR-V is changed, then naga reads and checks it before wgpu
+writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot draw with this program.
+
+- Bindings, all in group 0: `2n` for the image or block of rank `n` in the pipeline, `2n + 1` for the sampler of the image,
+  then one block of our own with the height of the target.
+- A buffer of texels becomes an image 4,096 texels wide (`TEXELS_PER_ROW`): texel `i` is in column `i mod 4096`, row
+  `i / 4096`.
+- Rows: the first row of an image is its bottom in the game and its top with wgpu. `Orientation::Game` keeps the rows of the
+  game (screen effects, light map, atlases): only the position is turned over, and the front faces are clockwise for
+  wgpu. `Orientation::Screen` draws into our images, first row on top: the front faces are counterclockwise,
+  `gl_FragCoord.y`, the vertical derivatives and the reads of the images named by the caller (those an earlier pass drew)
+  are turned over, so that `texelFetch(image, ivec2(gl_FragCoord.xy), 0)` still reads the pixel being drawn.
+- Interpolation: that of the fragment program, as on Vulkan. An output of the fragment program with fewer than four components
+  is completed with `(0, 0, 1)`; a target without output needs an empty write mask.
+- Added in GLSL when a program uses them, for lack of them in naga: `inverse`, `outerProduct`, `modf`, `frexp`, `ldexp`,
+  `interpolateAtCentroid`, `interpolateAtSample` (one sample per pixel: the value at the centre).
+- Constants a pipeline could change have the value written in the program.
+- Known not to be drawn, though the game accepts them: matrices of two rows in a block, arrays of images, `textureSize` of a
+  buffer of texels, `textureQueryLod`, 64 bit numbers, `gl_PointCoord` on DX12, `textureGather` or an offset on an image that an
+  earlier pass drew.
+- The output of the compiler is kept in `pack_shaders`, next to the prepared data, by fingerprint of the texts, of their
+  includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
+  at each start.
 
 ## 7. Known differences in Rustcraft
 
