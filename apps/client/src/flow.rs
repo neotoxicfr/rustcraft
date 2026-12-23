@@ -67,6 +67,20 @@ pub(crate) fn menu_frame_order<A>(
     }
 }
 
+/// The server takes the session back to its configuration: nothing of the world left shows on the
+/// next one (player list and its texts, notifications, F3 graphs of the server), like the game.
+fn forget_server(
+    players: &mut crate::players::PlayerList,
+    tab_list: &mut crate::tablist::TabList,
+    logs: &mut crate::debug_charts::ChartLogs,
+    toasts: &mut crate::toasts::Toasts,
+) {
+    *players = Default::default();
+    *tab_list = Default::default();
+    logs.reset();
+    toasts.clear();
+}
+
 impl App {
     /// Frame outside a world: menu ticks (music, clicks), top screen over the panorama.
     pub(crate) fn menu_frame(&mut self) {
@@ -656,16 +670,23 @@ impl App {
                 self.menus.outside = false;
                 Some(ev)
             }
+            Event::Reconfiguring => {
+                self.menus.close_all();
+                self.front.open_reconfig();
+                self.grab(false);
+                forget_server(&mut self.players, &mut self.tab_list, &mut self.debug.logs, &mut self.toasts);
+                None
+            }
             Event::GameEvent { kind: 13, .. } => {
                 self.front.chunks_started();
                 Some(ev)
             }
-            Event::Respawn { ref dimension, .. } => {
+            Event::Respawn { ref spawn, .. } => {
                 // Respawn: loading screen until the player's chunk, then a new
                 // "player loaded" to the server; the position remains to be received.
                 // `self.dimension` keeps the dimension left: `apply` compares it next.
                 let died = self.hud.dead() || self.death.is_some();
-                let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, dimension);
+                let reason = crate::front::LoadReason::for_respawn(died, &self.dimension, &spawn.dimension);
                 self.front.respawn_loading(reason);
                 self.cooldowns.clear();
                 self.menus.close_all();
@@ -894,6 +915,10 @@ impl App {
         if let Ok(s) = Session::offline(self.data.clone()) {
             self.session = s;
         }
+        // Like the game, the notifications leave with a world, not with a failed connection.
+        if self.front.in_world {
+            self.toasts.clear();
+        }
         self.front.in_world = false;
         self.front.pending = None;
         self.menus.close_all();
@@ -995,6 +1020,9 @@ fn level_ready(cam_y: i32, (min_y, height): (i32, i32), spectator: bool, dead: b
     let outside = cam_y < min_y || cam_y >= min_y + height;
     outside || spectator || dead || shown.is_some_and(|v| v >= 0.3)
 }
+
+#[cfg(test)]
+mod joining_tests;
 
 #[cfg(test)]
 mod tests {

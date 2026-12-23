@@ -757,6 +757,7 @@ impl<'a> Connection<'a> {
                 link.stats.reset_server();
                 self.phase = Phase::Configuration;
                 link.names.set_phase(rc_data::Phase::Configuration);
+                out.push(Event::Reconfiguring);
             }
             SessionPacket::Tags => out.push(Event::Tags(play::read_update_tags(r)?)),
             SessionPacket::CustomPayload => link.stats.custom_payload(r)?,
@@ -1523,6 +1524,10 @@ mod network_thread_tests {
 #[cfg(test)]
 #[path = "held_chat_tests.rs"]
 mod held_chat_tests;
+
+#[cfg(test)]
+#[path = "joining_tests.rs"]
+mod joining_tests;
 
 #[cfg(test)]
 #[path = "conn_replay_tests.rs"]

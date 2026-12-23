@@ -49,7 +49,7 @@ function additions at the end of the file: several missions can write there, eas
 | Title (panorama, logo, splash, fade, music) | DONE | `front.rs` `title_widgets`, `draw_title`; Singleplayer → world screens (M7), Realms and friends inactive (intended) | — |
 | Multiplayer: list, status, LAN, add/edit, direct connection, deletion | DONE | `server_list.rs`, `front.rs` `Screen` | — |
 | Connection, disconnection, world loading | DONE | `front.rs` `Connecting`, `Disconnected`, `Loading` | — |
-| In-game reconfiguration | DONE (M3) | `notices.rs` `Reconfig` screen (button active after 30 s); world not cleared before the new `login` | — |
+| In-game reconfiguration | DONE (M3) | `notices.rs` `Reconfig` screen (button active after 30 s); player list, header and footer, notifications and server graphs cleared when it starts; world not cleared before the new `login` | — |
 | Server code of conduct | DONE (M3) | `notices.rs`: screen, refusal (disconnection), `acceptedCodeOfConduct` memory in `servers.dat` | — |
 | Multiplayer warning (1st time) | DONE (M3) | `notices.rs` `Notice::Multiplayer` | — |
 | Accessibility onboarding (1st launch) | DONE (M3) | `notices.rs` `Onboarding` (narrator inactive) | — |
