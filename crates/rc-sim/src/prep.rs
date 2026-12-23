@@ -437,6 +437,7 @@ mod tests {
             uuid: rc_client::offline_uuid("AgentPrep"),
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 2,
+            packs: Default::default(),
         };
         crate::tests::solo_slot();
         // The tracking would stop after 600 server ticks (the loading screen's 30 s): lifted

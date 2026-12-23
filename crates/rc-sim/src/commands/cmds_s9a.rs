@@ -1008,7 +1008,7 @@ impl Server {
 
     /// Available packs (`packs.rs`): built-in ones read at opening, world folder re-read.
     fn datapack_repo(&self) -> Vec<crate::packs::Pack> {
-        crate::packs::with_world(&self.cmd.builtin_packs, &self.world)
+        crate::packs::with_world(&self.cmd.builtin_packs, &self.world, self.cmd.pack_rules.links())
     }
 
     /// Chosen packs, in order (level.dat, rewritten at opening and at each reload).
@@ -1166,8 +1166,9 @@ impl Server {
     /// Data reload with the `enabled` packs (in order): stack rebuilt, selection rewritten in
     /// level.dat, then tags, functions, recipes and loot data, advancements; every player in game
     /// then gets the tags, the recipes and their recipe book again. `false`: the new stack could
-    /// not be built (game jar unreadable) and, like the game's failed reload, nothing changed
-    /// (selection, templates and data stay); the caller answers `commands.reload.failure`.
+    /// not be built (game jar unreadable, or a pack's recipe, loot table, advancement… unreadable)
+    /// and, like the game's failed reload, nothing changed (selection, templates and data stay);
+    /// the caller answers `commands.reload.failure`.
     #[must_use]
     fn reload_packs(&mut self, repo: &[crate::packs::Pack], enabled: &[String]) -> bool {
         // The world settings, the dimensions the packs declared included, stay those of the
@@ -1178,13 +1179,17 @@ impl Server {
             eprintln!("singleplayer: reload impossible, game jar unreadable");
             return false;
         };
+        let sel = crate::packs::explicit(repo, enabled, &self.features);
+        crate::packs::stack(&mut jar, repo, &sel);
+        if let Some(bad) = crate::packs::unloadable_file(&jar, true) {
+            eprintln!("singleplayer: reload refused, {bad} unreadable");
+            return false;
+        }
         // G6-F14: the template manager forgets everything, unsaved captures included.
         self.cmd.templates.clear();
-        let sel = crate::packs::explicit(repo, enabled, &self.features);
         if let Some(d) = crate::nbtio::get_mut(&mut self.level.root, "Data") {
             crate::packs::write_config(d, &sel);
         }
-        crate::packs::stack(&mut jar, repo, &sel);
         self.set_known_packs(crate::packs::known_pack_ids(repo, &sel.enabled));
         self.reload_generation_packs(&jar.generation);
         // Registries frozen at opening, like the game: only the tags are rebuilt.

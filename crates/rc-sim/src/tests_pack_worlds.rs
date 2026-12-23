@@ -68,6 +68,7 @@ impl World {
             uuid,
             info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
             sim_distance: 12,
+            packs: Default::default(),
         };
         match crate::server::Server::open(opts, uuid, self.data.clone(), peer, Arc::default()) {
             Ok(_) => panic!("world opened"),

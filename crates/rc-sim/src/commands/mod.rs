@@ -157,6 +157,7 @@ pub struct Cmds {
     pub jar_tags: exec::TagSets,
     /// Built-in packs (base and experimental functions), read from the jar at opening.
     pub builtin_packs: Vec<crate::packs::Pack>,
+    pub pack_rules: crate::packs::OpenRules,
     /// Player level (singleplayer: 4 if cheats, otherwise 0).
     pub op: u8,
     pub scores: scores::Board,
@@ -549,6 +550,7 @@ impl Cmds {
             data: d,
             jar_tags,
             builtin_packs: Vec::new(),
+            pack_rules: Default::default(),
             op,
             scores: scores::Board::read(world),
             storage: cmds_data::read_storage(world),

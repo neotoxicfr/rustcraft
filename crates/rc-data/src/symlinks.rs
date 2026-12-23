@@ -19,13 +19,14 @@ pub struct Refused {
     pub target: PathBuf,
 }
 
+#[derive(Debug)]
 enum Rule {
     Prefix(String),
     Pattern(fancy_regex::Regex),
 }
 
 /// Rules of `allowed_symlinks.txt`; empty: no link allowed.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct SymlinkRules {
     rules: Vec<Rule>,
 }

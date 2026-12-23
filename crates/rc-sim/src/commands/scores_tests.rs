@@ -23,6 +23,7 @@ fn open(tag: &str) -> Option<(Server, rc_client::Session)> {
         uuid,
         info: rc_proto_v777::play::ClientInformation { view_distance: 2, ..Default::default() },
         sim_distance: 12,
+        packs: Default::default(),
     };
     let mut s = match Server::open(opts, uuid, Arc::new(data), peer, Arc::new(AtomicBool::new(false))) {
         Ok(s) => s,
