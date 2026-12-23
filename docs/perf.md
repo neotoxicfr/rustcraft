@@ -17700,3 +17700,18 @@ A chunk takes up its marked positions and its saved ticks once its 8 neighbours 
   neighbours read, in the game's order). Marks on still water inside a body of water: the fluid tick
   ends without a write, but still reads its neighbours; a skip of the marks surrounded by the same
   source would save them, to try only if the bench shows the pass.
+## M27 (fidelity): vehicles stopped by whatever can be pushed (to be measured on the quiet bench)
+
+A cost, not a gain; nothing below has been timed yet.
+
+- Server (`Server::vehicle_obstacles`, `crates/rc-sim/src/vehicle_contacts.rs`): each movement of a
+  boat or a minecart compares the boxes of all the mobs of its world with the zone it sweeps (a
+  bounding test first), then the players, the mannequins (found by kind in the list of decorations)
+  and the vehicles; placing a boat asks once. Only a movement of zero is skipped: a minecart
+  resting off its rails still falls 0.04 against the ground each tick, and looks. To be measured
+  on the quiet bench: a hundred minecarts, rolling then resting, among a thousand mobs.
+- Client (`App::mount_colliders`, `apps/client/src/vehicle_obstacles.rs`): one pass over the loaded
+  entities per tick while the player steers a boat, and per vehicle a piston pushes; those farther
+  than four blocks and its speed are dropped on their box. Nothing on foot nor on a living mount.
+- Lead: the per-chunk lists of mobs would answer the server's question without the whole walk; only
+  worth it if the bench shows the pass.

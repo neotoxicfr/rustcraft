@@ -236,6 +236,15 @@ pub(crate) fn colliders(ents: &Entities, exclude: Option<i32>, viewer_y: Option<
 /// not allocate once the first one has.
 pub(crate) struct Colliders(Vec<rc_physics::Aabb>);
 
+impl Colliders {
+    /// The boxes of `it`, in a spare buffer.
+    pub(crate) fn of(it: impl Iterator<Item = rc_physics::Aabb>) -> Self {
+        let mut out = Colliders(SPARE_BOXES.with_borrow_mut(Vec::pop).unwrap_or_default());
+        out.0.extend(it);
+        out
+    }
+}
+
 impl std::ops::Deref for Colliders {
     type Target = [rc_physics::Aabb];
     fn deref(&self) -> &[rc_physics::Aabb] {

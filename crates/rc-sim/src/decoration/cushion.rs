@@ -4,7 +4,7 @@
 use rc_physics::Aabb;
 use rc_proto::nbt::Nbt;
 
-use super::{DKind, DYES, Use, base_fields, flag, named};
+use super::{DKind, DYES, Use, base_fields, named};
 use crate::blocks::rules::*;
 use crate::blocks::{Dir, P};
 use crate::mobs::mob::Ent;
@@ -262,7 +262,7 @@ impl Server {
         // Read by borrow: the usual check (nothing burns) copies nothing; the compound is copied
         // only once the cushion is to go, for its sound and its item.
         let Some(e) = self.deco_nbt(id) else { return };
-        if flag(e, "Invulnerable") {
+        if super::invulnerable(e) {
             return;
         }
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
@@ -336,10 +336,10 @@ impl Server {
         }
         let Some(e) = self.deco_nbt(id).cloned() else { return false };
         // The previous mount is left first.
-        self.player_stop_riding();
-        self.cushion_stand_up();
+        self.player_gets_off_first();
         self.deco.seat = Some(id);
         self.player_stands_up_to_ride();
+        self.prog.ride_started = true; // `started_riding`: the cushion takes nobody else
         let p = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         self.game_event_at("minecraft:entity_mount", p, Some(Ent::Player));
         let seat = cushion_seat(p);

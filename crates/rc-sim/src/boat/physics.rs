@@ -245,16 +245,15 @@ impl Server {
             }
             self.mobs.list.put(i, m);
         }
-        // The player is never boarded (players may not be pushed onto boats): pushed only, its
+        // The players are never boarded (players may not be pushed onto boats): pushed only, their
         // own share having no effect the server sends back.
-        let player_touched = self.game_mode != 3
-            && !self.life.vit.dead
-            && !c.passengers.contains(&self.player_passenger())
-            && self.player_aabb().intersects(&area)
-            && self.teams_allow_push(own, None);
-        if player_touched && self.pos[1] <= c.pos[1] {
-            boat_moves_aside(c, self.pos);
+        for p in self.pushable_players() {
+            let touched = p.root != c.id && p.bbox.intersects(&area) && self.teams_allow_pushing_player(own, p.name);
+            if touched && p.pos[1] <= c.pos[1] {
+                boat_moves_aside(c, p.pos);
+            }
         }
+        self.vehicle_pushes_mannequins(c, &area);
         // Other boats and minecarts touched.
         for i in 0..self.carts.list.len() {
             let Some(mut o) = self.carts.list[i].take() else { continue };

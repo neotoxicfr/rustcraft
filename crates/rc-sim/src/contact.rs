@@ -43,6 +43,8 @@ pub(crate) const WEB: u8 = 4;
 const WITHER_ROSE: u8 = 5;
 /// Big dripleaf: any entity standing on it tilts it (projectiles hit it elsewhere).
 const DRIPLEAF: u8 = 6;
+/// Open eyeblossom: poisons a bee (a mob's effect only).
+const EYEBLOSSOM: u8 = 7;
 /// Blocks the crossed-block pass (`inside_blocks`) acts with on a projectile that does not burn:
 /// fires, lava, cactus, honey, powder snow, filled cauldrons, bubble columns.
 pub(crate) const CROSSED: u8 = 9;
@@ -58,6 +60,7 @@ fn kind_of(name: &str) -> u8 {
         "cobweb" => WEB,
         "wither_rose" => WITHER_ROSE,
         "big_dripleaf" => DRIPLEAF,
+        "open_eyeblossom" => EYEBLOSSOM,
         "fire" | "soul_fire" | "lava" | "cactus" | "honey_block" | "powder_snow" | "bubble_column"
         | "water_cauldron" | "powder_snow_cauldron" | "lava_cauldron" => CROSSED,
         _ if n.ends_with("pressure_plate") => PLATE,
@@ -349,7 +352,8 @@ fn contact_pal_mobs() -> bool {
 }
 
 /// Families that act on a mob (cauldrons: in the crossed-block pass, `inside_blocks`).
-const MOB_KINDS: u32 = 1 << PLATE | 1 << TRIPWIRE | 1 << BERRY | 1 << WEB | 1 << WITHER_ROSE | 1 << DRIPLEAF;
+const MOB_KINDS: u32 =
+    1 << PLATE | 1 << TRIPWIRE | 1 << BERRY | 1 << WEB | 1 << WITHER_ROSE | 1 << DRIPLEAF | 1 << EYEBLOSSOM;
 
 /// Cells (bounds included) of the envelope of the box (half-width `half`, height `h`) moved
 /// from `from` to `to`: any walk of this path stays inside.
@@ -510,6 +514,7 @@ impl Server {
                     self.give_mob_effect(m, "minecraft:wither", 40, 0);
                 }
                 DRIPLEAF => self.dripleaf_entity_inside(p, m.on_ground, to[1]),
+                EYEBLOSSOM if m.kind == Kind::Bee => self.eyeblossom_poisons_bee(m, p),
                 _ => {}
             }
         }
@@ -518,10 +523,33 @@ impl Server {
         self.contact.entered = entered;
     }
 
+    /// A bee in the open eyeblossom at `p`: poisoned as if fed the flower, unless it already is
+    /// or the difficulty is peaceful.
+    fn eyeblossom_poisons_bee(&mut self, m: &mut Mob, p: P) {
+        if self.level.difficulty_id() != 0
+            && !m.x.effects.iter().any(|e| e.id == "minecraft:poison")
+            && crate::mobs::wild::bee::attracts_bees(self, p)
+            && let Some((effect, ticks)) = crate::mobs::wild::bee::flower_effect_for_bees("minecraft:open_eyeblossom")
+        {
+            self.give_mob_effect(m, effect, ticks, 0);
+        }
+    }
+
+    /// A falling block destroys the frogspawn it goes through, without loot: the cells its pass
+    /// ([`Server::contact_triggers`]) has just walked.
+    pub(crate) fn falling_block_crushes_frogspawn(&mut self) {
+        for k in 0..self.contact.cells.len() {
+            let p = self.contact.cells[k].0;
+            if self.view().block(self.get(p)) == self.bs.t.id.frogspawn {
+                self.destroy_block(p, false, 512);
+            }
+        }
+    }
+
     /// Blocks crossed by an armor stand or a mannequin during its tick (after its movement): plates
     /// and tripwire (its compound is already at its new place, so they count it there), berry
-    /// bushes (stuck, hurt while it moves horizontally), cobwebs (stuck). The wither rose's effect
-    /// is not given: the effects of a living decoration are not simulated.
+    /// bushes (stuck, hurt while it moves horizontally), cobwebs (stuck), big dripleaf (it tilts).
+    /// The wither rose's effect is not given: the effects of a living decoration are not simulated.
     pub(crate) fn deco_contacts(&mut self, d: &crate::inside_blocks::DecoMove) {
         let i = d.index;
         let (half, h) = (d.size[0] / 2.0, d.size[1]);
@@ -558,6 +586,7 @@ impl Server {
                     let k = if self.deco_weaving_at(i) { [0.5, 0.25, 0.5] } else { [0.25, f64::from(0.05f32), 0.25] };
                     self.deco_stick(i, k);
                 }
+                DRIPLEAF => self.dripleaf_entity_inside(p, d.on_ground, to[1]),
                 _ => {}
             }
         }

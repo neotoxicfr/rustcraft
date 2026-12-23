@@ -179,6 +179,8 @@ pub struct Cart {
     pub no_gravity: bool,
     pub silent: bool,
     pub invulnerable: bool,
+    /// Ticks left of a temporary invulnerability (`invulnerable_time`).
+    pub invulnerable_time: i32,
     // --- Container (chest, hopper). ---
     pub items: Vec<Option<Stack>>,
     pub loot: Option<String>,
@@ -322,6 +324,7 @@ impl Cart {
             no_gravity: false,
             silent: false,
             invulnerable: false,
+            invulnerable_time: 0,
             items: vec![None; kind.container_size()],
             loot: None,
             loot_seed: 0,
@@ -566,6 +569,7 @@ impl Server {
         cart.old_pos = cart.pos;
         cart.yaw_o = cart.yaw;
         cart.tick_count += 1;
+        cart.invulnerable_time -= i32::from(cart.invulnerable_time > 0);
         self.carts.ticking_index = Some(i);
         self.cart_tick(&mut cart);
         self.carts.ticking_index = None;

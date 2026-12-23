@@ -637,7 +637,7 @@ impl Server {
         let Some(mut veh) = self.mobs.list.take(vi) else { return false };
         self.mobs.mounts.riding.vehicle = Some(veh.id);
         self.player_stands_up_to_ride();
-        self.prog.ride_started = true; // W8c: `started_riding`
+        self.tell_players_aboard(veh.id, None);
         let me = self.player_passenger();
         crate::mobs::mob::add_player_passenger(&mut veh.mount.passengers, me);
         let rank = veh.mount.passengers.iter().position(|p| *p == me).unwrap_or(0);

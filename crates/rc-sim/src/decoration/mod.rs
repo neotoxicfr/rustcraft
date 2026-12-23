@@ -466,6 +466,11 @@ fn named(id: &str, e: &Nbt) -> Stack {
     s
 }
 
+/// Invulnerable for good or for the ticks it has left: every ordinary hit is refused.
+fn invulnerable(e: &Nbt) -> bool {
+    flag(e, "Invulnerable") || int(e, "invulnerable_time").is_some_and(|left| left > 0)
+}
+
 fn flag(e: &Nbt, k: &str) -> bool {
     int(e, k).is_some_and(|v| v != 0)
 }
@@ -898,6 +903,7 @@ impl Server {
         }
         let first_tick = !self.deco.live[i].ticked;
         self.deco.live[i].ticked = true;
+        self.deco_invulnerable_time_runs(i);
         if !l.kind.attached() {
             // Armor stand, mannequin: a living entity's tick (under the world, it is hurt).
             self.living_tick(i, pos, first_tick);
@@ -926,6 +932,15 @@ impl Server {
                 self.deco_drop_item(&e, None);
             }
         }
+    }
+
+    /// Its temporary invulnerability, if any, loses a tick (the field goes with the last one).
+    fn deco_invulnerable_time_runs(&mut self, i: usize) {
+        let Some(left) = self.live_nbt(i).and_then(|e| nbtio::int(e, "invulnerable_time")) else { return };
+        self.deco_edit_at(i, |n| match left - 1 {
+            left @ 1.. => nbtio::set(n, "invulnerable_time", Nbt::Int(left as i32)),
+            _ => nbtio::remove(n, "invulnerable_time"),
+        });
     }
 
     /// The frames due to show their map this tick: the clock of each frame in an entity-ticking
@@ -1645,7 +1660,7 @@ impl Server {
     /// it or comes from a creative player), or a fall on a type the fall-immune tag holds.
     pub(super) fn deco_refuses_hit(&self, k: DKind, e: &Nbt, ty: &str, by: Option<crate::mobs::mob::Ent>) -> bool {
         let creative_author = by == Some(crate::mobs::mob::Ent::Player) && self.game_mode == 1;
-        if flag(e, "Invulnerable") && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+        if invulnerable(e) && !creative_author && !self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
             return true;
         }
         self.dmg_tag(ty, "minecraft:is_fall")

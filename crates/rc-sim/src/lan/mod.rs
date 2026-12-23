@@ -62,6 +62,8 @@ mod tests_sounds_for_others;
 #[cfg(test)]
 mod tests_waypoints;
 #[cfg(test)]
+mod tests_ecarts_m27; // vehicles pushed and boarded by a guest
+#[cfg(test)]
 mod tests_ecarts_m28; // a guest's tamed animals
 #[cfg(test)]
 mod tests_ecarts_m40;

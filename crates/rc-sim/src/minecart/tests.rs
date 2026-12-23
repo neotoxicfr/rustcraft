@@ -140,7 +140,7 @@ fn powered_rail_start_and_push() {
 }
 
 /// Mounting by right click (seat at + 0.1875 − 0.6), dismounting while sneaking onto a free cell beside,
-/// 60-tick delay before mounting again.
+/// no delay before mounting again (the player's own dismount clears it).
 #[test]
 fn player_mount_and_dismount() {
     let Some(mut s) = open("cart-ride") else { return };
@@ -161,10 +161,7 @@ fn player_mount_and_dismount() {
     step(&mut s, 1);
     assert_eq!(s.pcart.vehicle, None, "dismounted while sneaking");
     assert!(s.cart_ref(id).unwrap().passengers.is_empty());
-    // 60 at the dismount (minecart's tick, in the entity walk), then one tick off in the
-    // player's own tick after the world, like the game (L10-ORDER: before, the player's
-    // countdown ran before the minecarts and this read 60).
-    assert_eq!(s.mobs.mounts.riding.boarding_cooldown, 59);
+    assert_eq!(s.mobs.mounts.riding.boarding_cooldown, 0);
     // Dismount cell: beside the minecart (not on it), stone floor.
     let c = s.cart_ref(id).unwrap();
     let d = ((s.pos[0] - c.pos[0]).powi(2) + (s.pos[2] - c.pos[2]).powi(2)).sqrt();

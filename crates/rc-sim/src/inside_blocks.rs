@@ -514,6 +514,7 @@ pub(crate) struct DecoMove {
     pub size: [f64; 2],
     /// Falling from above 2.5 blocks (the powder snow rule).
     pub falling: bool,
+    pub on_ground: bool,
 }
 
 impl DecoMove {

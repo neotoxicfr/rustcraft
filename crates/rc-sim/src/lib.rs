@@ -60,6 +60,8 @@ pub mod world;
 // W8a: equipment attributes, client packets specific to singleplayer.
 pub mod attrs;
 pub mod contact; // G5-F02e: crossed blocks, enchanted boots
+mod footing; // steps of the vehicles, bounces heard
+mod vehicle_contacts; // what boats and minecarts bump into, the players that push them
 mod solo_packets;
 mod tech_blocks; // G6-F14: structure, jigsaw and test blocks, live templates
 #[cfg(test)]
@@ -387,6 +389,8 @@ mod tests_ecarts_m11; // hardcore death, waking of a sleeper, equip sounds of th
 mod tests_ecarts_m13; // items used by creatures: start and end, food and drink, spears
 #[cfg(test)]
 mod tests_ecarts_m08; // chunks becoming active: marked fluids, saved ticks, forced chunks; clone, schedule
+#[cfg(test)]
+mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisions
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
