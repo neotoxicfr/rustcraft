@@ -17,8 +17,9 @@ use rc_proto_v777::entity::Meta;
 
 use super::{DKind, flag, set_dbl};
 use crate::commands::ents::E;
+use crate::ench_fx::Side;
 use crate::minecart::Cart;
-use crate::mobs::mob::Ent;
+use crate::mobs::mob::{Ent, SLOT_NAMES};
 use crate::mobs::recent::vibration::Src;
 use crate::nbtio;
 use crate::player::Stack;
@@ -85,6 +86,14 @@ fn resistance(e: &Nbt) -> Option<i32> {
         .map(|x| nbtio::int(x, "amplifier").map_or(0, |a| a as i32 & 0xFF))
 }
 
+/// Slot index of the head piece (`SLOT_NAMES`).
+const HEAD_SLOT: usize = 5;
+
+/// The piece worn in slot `k` (`SLOT_NAMES`) of a living decoration's compound.
+fn gear_stack(e: &Nbt, k: usize) -> Option<Stack> {
+    e.get("equipment").and_then(|q| q.get(SLOT_NAMES[k])).and_then(Stack::from_nbt)
+}
+
 impl Server {
     /// Whether living decoration `id` is still alive: in the world with health left (a mannequin
     /// plays its death before it goes; an area effect on living things passes over it).
@@ -103,18 +112,15 @@ impl Server {
         })
     }
 
-    /// The rule of any living entity: not on a ladder, nor in a chunk whose entities are frozen.
-    fn mannequin_pushable(&self, pos: [f64; 3]) -> bool {
-        self.entities_tick_in(super::chunk_of(pos)) && !self.climbs_at(crate::mobs::mth::block_of(pos))
-    }
-
     /// The mannequins touching `zone` that can be pushed, the immovable ones included (the armor
     /// stands never are).
     pub(crate) fn pushable_mannequins(&self, zone: Aabb) -> impl Iterator<Item = MannequinBody> + '_ {
         let live = self.deco.live.iter().enumerate();
         live.filter(|(_, l)| l.kind == DKind::Mannequin && !l.removed)
             .filter_map(|(i, _)| self.mannequin_body(i))
-            .filter(move |m| m.bbox.intersects(&zone) && self.mannequin_pushable(m.pos))
+            .filter(move |m| {
+                m.bbox.intersects(&zone) && self.live_nbt(m.index).is_some_and(|e| self.mannequin_pushable(e))
+            })
     }
 
     /// Vehicle `c` pushes the mannequins its push box `area` touches, by the general rule between
@@ -131,33 +137,6 @@ impl Server {
             let Some((xa, za)) = Self::entity_push_amount(c.pos, m.pos) else { continue };
             self.deco_push_at(m.index, [xa, 0.0, za]);
             crate::boat::physics::boat_moves_aside(c, m.pos);
-        }
-    }
-
-    /// Mannequin `i` pushes the vehicles it touches at the end of its movement, each by its own
-    /// rule: a minecart moves aside and gives it back a quarter, a boat not under its feet shares
-    /// the push.
-    pub(super) fn mannequin_pushes_vehicles(&mut self, i: usize) {
-        if self.carts.list.is_empty() {
-            return;
-        }
-        let Some(me) = self.mannequin_body(i) else { return };
-        for k in 0..self.carts.list.len() {
-            let touched = self.carts.list[k].as_ref().is_some_and(|c| {
-                !c.removed && c.bbox().intersects(&me.bbox) && self.teams_allow_push(Some(me.uuid), Some(c.uuid))
-            });
-            let Some(c) = self.carts.list[k].as_mut().filter(|_| touched) else { continue };
-            let share = if !c.kind.is_boat() {
-                Self::cart_pushed_by(c, me.pos)
-            } else if me.pos[1] <= c.pos[1] {
-                crate::boat::physics::boat_moves_aside(c, me.pos);
-                Self::entity_push_amount(c.pos, me.pos).filter(|_| self.mannequin_pushable(me.pos))
-            } else {
-                None
-            };
-            if let Some((xa, za)) = share {
-                self.deco_push_at(i, [xa, 0.0, za]);
-            }
         }
     }
 
@@ -178,6 +157,10 @@ impl Server {
             return false;
         }
         let mut damage = amount.max(0.0);
+        // A worn head piece softens what falls on it (anvil, stalactite), like for any living entity.
+        if self.dmg_tag(ty, "minecraft:damages_helmet") && gear_stack(&e, HEAD_SLOT).is_some() {
+            damage *= 0.75;
+        }
         if !damage.is_finite() {
             damage = f32::MAX;
         }
@@ -210,8 +193,10 @@ impl Server {
                 self.deco_knockback(id, 0.4, xd, zd);
             }
         }
-        let dead = self.deco_nbt(id).is_some_and(|n| float(n, "Health", 20.0) <= 0.0);
-        if dead {
+        let deadly = self.deco_nbt(id).is_some_and(|n| float(n, "Health", 20.0) <= 0.0);
+        if deadly && self.mannequin_death_protection(id, ty) {
+            // Saved by what it held: neither its death nor the sound of a hurt.
+        } else if deadly {
             if full {
                 self.deco_sound(&e, "minecraft:entity.generic.death", 6, 1.0, self.living_pitch());
             }
@@ -236,35 +221,45 @@ impl Server {
         true
     }
 
-    /// Player hit on mannequin `id`, the game's player attack on a living entity: the attack's
-    /// charge (sharpness only: it is neither undead, nor arthropod, nor aquatic), the sprint
-    /// knockback, the mace's bonus, the critical hit, the hurt; once it lands, the extra knockback,
-    /// the sweep, the hit sounds and animations, the mace's smash, the weapon's after-hit effects
-    /// and wear, the damage statistic and particles, the exhaustion. Otherwise the no-damage sound.
-    pub(super) fn mannequin_attacked(&mut self, id: i32) {
+    /// Player hit on the living decoration `id` (an armor stand, `stand`, or a mannequin), the
+    /// game's player attack on a living entity: the attack's charge, the sprint knockback, the mace's bonus, the critical
+    /// hit, the hurt; once it lands, the extra knockback, the sweep, the hit sounds and animations,
+    /// the mace's smash, the after-hit effects of its gear and of the weapon, the weapon's wear, the
+    /// statistics and damage particles, the exhaustion. Otherwise the no-damage sound. A stand where
+    /// the player may not build is not even aimed at; its health never moves under a player's hit.
+    pub(super) fn living_decoration_attacked(&mut self, id: i32, stand: bool) {
         let Some(e) = self.deco_nbt(id).cloned() else { return };
         let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let Some(mut swing) = self.player_swing_start(|sv, w| sv.sharpness_bonus(w)) else { return };
+        if stand && !self.may_interact(crate::mobs::mth::block_of(pos)) {
+            return;
+        }
+        let Some(mut swing) = self.player_swing_start(Side::Other(E::Other(id), pos)) else { return };
         if swing.smash {
             let victim = Who::E(E::Other(id));
             let ctx = self.damage_ctx(&swing.ty, victim, pos, Some(Who::E(E::Player)), true);
             swing.base += self.mace_bonus(swing.weapon.as_ref(), swing.fall, true, &ctx, &mut crate::mobs::jrand::JRand::new(0));
         }
         self.player_swing_aim(&mut swing);
-        let old_health = health(&e);
-        if !self.mannequin_hurt(id, &swing.ty, swing.total(), Some(Ent::Player), Some(self.pos)) {
+        let landed = if stand {
+            self.stand_hurt(id, &e, &swing.ty, Some(Ent::Player))
+        } else {
+            self.mannequin_hurt(id, &swing.ty, swing.total(), Some(Ent::Player), Some(self.pos))
+        };
+        if !landed {
             self.world_sound("minecraft:entity.player.attack.nodamage", 7, self.pos, 1.0, 1.0);
             return;
         }
-        let knockback = self.player_swing_knockback(&swing);
+        let knockback = self.player_swing_knockback(&swing, Side::Other(E::Other(id), pos));
         if knockback > 0.0 {
             use crate::mobs::mth::{DEG, cos, sin};
             let (s, c) = (sin(self.yaw * DEG), cos(self.yaw * DEG));
             self.deco_knockback(id, f64::from(knockback), f64::from(s), f64::from(-c));
-            self.life.vit.sprinting = false;
+            self.player_gave_knockback();
         }
-        let bbox = self.deco_nbt(id).and_then(|n| self.deco_box(n)).unwrap_or(Aabb { min: pos, max: pos });
+        let bbox = self.deco_box(&e).unwrap_or(Aabb { min: pos, max: pos });
         self.player_swing_feedback(&swing, id, &bbox);
+        // The player's last victim is no longer the mob it hit before: its wolves leave that one.
+        self.set_last_hurt_mob(Some(Ent::Player), None);
         if swing.smash {
             let st = crate::mace::Struck {
                 ent: Ent::Mob(id),
@@ -277,8 +272,103 @@ impl Server {
             self.player_smash(&st);
         }
         self.player_weapon_post_attack(E::Other(id), pos, &swing.ty, swing.weapon.as_ref());
-        let dealt = old_health - self.deco_nbt(id).map_or(0.0, health);
+        let dealt = if stand { 0.0 } else { health(&e) - self.deco_nbt(id).map_or(0.0, health) };
         self.player_swing_end(&swing, dealt, pos, bbox.max[1] - bbox.min[1]);
+    }
+
+    /// The equipment of armor stand or mannequin `id`, by slot index (`SLOT_NAMES`); `None` for
+    /// anything else.
+    pub(crate) fn living_decoration_gear(&self, id: i32) -> Option<Vec<(usize, Stack)>> {
+        let l = self.deco.live.iter().find(|l| l.id == id && !l.removed)?;
+        if !matches!(l.kind, DKind::Stand | DKind::Mannequin) {
+            return None;
+        }
+        let e = self.deco_nbt(id)?;
+        Some((0..SLOT_NAMES.len()).filter_map(|k| Some((k, gear_stack(e, k)?))).collect())
+    }
+
+    /// Wear of `n` points of the piece in slot `k` of armor stand or mannequin `id` (Unbreaking,
+    /// break event of the slot), its new state sent to the clients.
+    pub(crate) fn living_decoration_hurt_slot(&mut self, id: i32, k: usize, n: i32) {
+        let Some(s) = self.deco_nbt(id).and_then(|e| gear_stack(e, k)) else { return };
+        let Some((worn, broken)) = self.wear_stack(&s, n) else { return };
+        if broken {
+            let event = crate::mobs::gear::BREAK_EVENTS[k];
+            let _ = self.send(Event::Entity(EntityEvent::Event { id, event }));
+        }
+        self.living_decoration_set_gear(id, k, worn.as_ref());
+    }
+
+    /// Writes slot `k` of armor stand or mannequin `id`, without the reaction to an equipment
+    /// change (a piece worn or used up), and sends it to the clients.
+    fn living_decoration_set_gear(&mut self, id: i32, k: usize, new: Option<&Stack>) {
+        let saved = new.map(|w| w.to_nbt(None));
+        self.deco_edit(id, |e| {
+            let mut gear = e.get("equipment").cloned().unwrap_or(Nbt::Compound(Vec::new()));
+            match saved {
+                Some(v) => nbtio::set(&mut gear, SLOT_NAMES[k], v),
+                None => nbtio::remove(&mut gear, SLOT_NAMES[k]),
+            }
+            if matches!(&gear, Nbt::Compound(f) if f.is_empty()) {
+                nbtio::remove(e, "equipment");
+            } else {
+                nbtio::set(e, "equipment", gear);
+            }
+        });
+        let slots = vec![(k as u8, self.net(new))];
+        let _ = self.send(Event::Entity(EntityEvent::Equipment { id, slots }));
+    }
+
+    /// Protection against death of mannequin `id`, like any living entity's: unless the damage
+    /// bypasses invulnerability, the first hand (main then off) holding a protective item (a totem)
+    /// loses one; health 1, the item's effects, event 35. True if it is saved.
+    fn mannequin_death_protection(&mut self, id: i32, ty: &str) -> bool {
+        if self.dmg_tag(ty, "minecraft:bypasses_invulnerability") {
+            return false;
+        }
+        for k in [0, 1] {
+            let Some(mut s) = self.deco_nbt(id).and_then(|e| gear_stack(e, k)) else { continue };
+            let Some(protection) = self.comp_json(&s, "minecraft:death_protection") else { continue };
+            s.count -= 1;
+            self.living_decoration_set_gear(id, k, Some(&s).filter(|s| s.count > 0));
+            self.deco_edit(id, |n| nbtio::set(n, "Health", Nbt::Float(1.0)));
+            self.deco_data(id, vec![(9, Meta::Float(1.0))]);
+            self.mannequin_consume_effects(id, protection["death_effects"].as_array().map_or(&[][..], Vec::as_slice));
+            let _ = self.send(Event::Entity(EntityEvent::Event { id, event: 35 }));
+            return true;
+        }
+        false
+    }
+
+    /// Consumption effects applied to mannequin `id`: those that give or remove effects (it has no
+    /// teleport of its own here; none of the game's protective items carries one).
+    fn mannequin_consume_effects(&mut self, id: i32, list: &[serde_json::Value]) {
+        for effect in list {
+            match effect["type"].as_str().unwrap_or("").trim_start_matches("minecraft:") {
+                "clear_all_effects" => {
+                    self.take_effect(E::Other(id), None);
+                }
+                "remove_effects" => {
+                    let one = effect["effects"].as_str();
+                    let several = effect["effects"].as_array().into_iter().flatten().filter_map(|x| x.as_str());
+                    for gone in one.into_iter().chain(several) {
+                        self.take_effect(E::Other(id), Some(gone));
+                    }
+                }
+                "apply_effects" => {
+                    let chance = effect["probability"].as_f64().unwrap_or(1.0) as f32;
+                    if crate::mobs::jrand::JRand::new(crate::vitals::sound_seed()).next_float() >= chance {
+                        continue;
+                    }
+                    for given in effect["effects"].as_array().into_iter().flatten() {
+                        if let Some(given) = crate::effects::Inst::from_json(given) {
+                            self.give_effect(E::Other(id), given);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Lightning on mannequin `id`, the default reaction of a living entity in the game: one more
@@ -353,10 +443,7 @@ impl Server {
     fn mannequin_actually_hurt(&mut self, i: usize, e: &Nbt, ty: &str, mut dmg: f32, by: Option<Ent>) {
         let id = self.deco.live[i].id;
         let pos = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
-        let gear: Vec<Option<Stack>> = crate::mobs::mob::SLOT_NAMES
-            .iter()
-            .map(|k| e.get("equipment").and_then(|q| q.get(k)).and_then(Stack::from_nbt))
-            .collect();
+        let gear: Vec<Option<Stack>> = (0..SLOT_NAMES.len()).map(|k| gear_stack(e, k)).collect();
         let mut own = crate::mobs::jrand::JRand::new(0);
         if !self.dmg_tag(ty, "minecraft:bypasses_armor") {
             let armor = (self.nbt_attribute(e, TYPE, "minecraft:armor").unwrap_or(0.0) as f32).floor();

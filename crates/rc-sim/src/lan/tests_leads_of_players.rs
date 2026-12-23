@@ -112,12 +112,7 @@ fn a_mount_steered_by_a_guest_pulls_with_the_guests_movement() {
     h.mount.passengers = vec![Passenger::Player(guest_id)];
     let horse_uuid = h.uuid;
     let mut sheep = t.s.new_mob(Kind::Sheep, feet([7, FLOOR + 1, 0]), 0.0);
-    sheep.leash = Some(Box::new(Leash {
-        holder: Some(Holder::Mob(horse)),
-        anchor: Anchor::Uuid(horse_uuid),
-        angular: 0.0,
-        home: None,
-    }));
+    sheep.leash = Some(Leash::new(Some(Holder::Mob(horse)), Anchor::Uuid(horse_uuid)));
     t.s.proj_player.known_move = [0.0; 3];
     let pull_x = |t: &mut T, guest_moves: f64| {
         guest_mut(t).proj_player.known_move = [guest_moves, 0.0, 0.0];

@@ -580,12 +580,15 @@ pub fn interact(s: &mut Server, m: &mut Mob, slot: usize, item: &str) -> Option<
     None
 }
 
-/// Death: inventory and held item dropped.
+/// Death: inventory and held item dropped (not one cursed with vanishing: an enchantment that
+/// prevents equipment drops).
 pub fn drop_inventory(s: &mut Server, m: &mut Mob) {
     if let Some(inv) = m.bm.inventory.take() {
         super::armadillo::spawn_at_location(s, m, inv);
     }
-    if let Some(h) = m.equipment[0].clone() {
+    if let Some(h) = m.equipment[0].clone()
+        && !s.ench_has(&h, "minecraft:prevent_equipment_drop")
+    {
         super::armadillo::spawn_at_location(s, m, h);
         s.mob_set_item_slot(m, 0, None);
     }

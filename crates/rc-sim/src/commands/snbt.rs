@@ -457,7 +457,7 @@ const JAVA_UNASSIGNED: [(u32, u32); 45] = [
 /// point without a proper name. Java 25 table (Unicode 16): named controls, additions of Unicode 17
 /// unknown.
 fn char_by_name(name: &str) -> Option<char> {
-    let n = name.trim_matches(|c: char| c <= ' ').to_ascii_uppercase();
+    let n = rc_text::java_trim(name).to_ascii_uppercase();
     if let Some(&(cp, _)) = JAVA_CONTROLS.iter().find(|c| c.1 == n) {
         return char::from_u32(cp);
     }

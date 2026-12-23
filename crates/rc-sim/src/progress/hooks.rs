@@ -182,8 +182,8 @@ impl Server {
     /// The current player killed another player (`victim`: their score name): statistic,
     /// criteria `totalKillCount`, `playerKillCount`, `teamkill.<colour>` (victim's team),
     /// `killedByTeam.<colour>` (of the victim, killer's team), `player_killed_entity` (`ty`: type
-    /// of the killing hit).
-    pub(crate) fn s9_player_killed_player(&mut self, victim: &str, ty: &str) {
+    /// of the killing hit; `by`: its author, `striker` when it is a mob).
+    fn s9_player_killed_player(&mut self, victim: &str, ty: &str, by: Option<Ent>, striker: Option<&Mob>) {
         self.award_custom("player_kills", 1);
         self.score_criteria_add("totalKillCount", 1);
         self.score_criteria_add("playerKillCount", 1);
@@ -195,43 +195,48 @@ impl Server {
                 self.criteria_update(&format!("killedByTeam.{c}"), victim, |v| v.wrapping_add(1));
             }
         }
-        self.with_killing_blow(ty, Some(Ent::Player), self.pos, |s, dmg| s.trig_killed(None, dmg));
+        self.with_killing_blow(ty, by, striker, self.pos, |s, dmg| s.trig_killed(None, dmg));
     }
 
     /// Runs `award` with the damage that killed, as the kill criteria read it: its type, its author
     /// `by` and its direct entity (the projectile or the exploding entity of the blow, the author for
     /// a hit of its own), the victim at `pos`. An arrow, a trident or a fireball without an owner is
-    /// its own author.
+    /// its own author. `striker`: the mob `by`, when it may be out of the list (its own tick).
     fn with_killing_blow(
         &mut self,
         ty: &str,
         by: Option<Ent>,
+        striker: Option<&Mob>,
         pos: [f64; 3],
         award: impl FnOnce(&mut Server, &Dmg<'_>),
     ) {
         let hit = self.proj.direct_hit.take();
-        let author = by.map(|e| self.s8_who(e));
-        let direct = self.direct_entity_of(ty, by, hit.as_deref()).or(author);
+        let author = striker.map(Who::Mob).or_else(|| by.map(|e| self.s8_who(e)));
+        let own_hit = crate::loot::direct_of(ty) == Some(None);
+        let direct = if own_hit { author } else { self.direct_entity_of(ty, by, hit.as_deref()).or(author) };
         let itself = matches!(ty, "minecraft:arrow" | "minecraft:trident" | "minecraft:unattributed_fireball");
         let source = author.or_else(|| direct.filter(|_| itself));
         award(self, &Dmg { ty: ty.to_owned(), source, direct, pos: Some(pos) });
         self.proj.direct_hit = hit;
     }
 
-    /// Death of a mob: credit to the player (the reaction to a kill).
+    /// Death of a mob: credit to the player who hurt it recently, itself or through its tamed wolf,
+    /// in whatever world that player stands now.
     pub(crate) fn s9_mob_died(&mut self, m: &Mob, ty: &str, by: Option<Ent>) {
-        if m.last_hurt_by_player <= 0 {
-            return;
-        }
+        let Some(seat) = self.credited_player(m).and_then(|e| self.seat_of_player(e)) else { return };
         // Display name taken from `m`: a mob that dies during its tick is out of the list, not
         // findable by its UUID.
-        self.s9_living_killed(m.kind.info().name, m.uuid, Who::Mob(m), m.pos(), &|s| s.mob_display(m), ty, by);
+        self.as_player(seat, |sv| {
+            sv.in_players_world(|sv| {
+                sv.s9_living_killed(m.kind.info().name, m.uuid, Who::Mob(m), m.pos(), &|s| s.mob_display(m), ty, by);
+            });
+        });
     }
 
-    /// Kill of a non-player living entity credited to the player: statistics `killed` (its type
-    /// `kind`) and `mob_kills`, criteria `totalKillCount`, `teamkill.<colour>` (victim's team),
-    /// `killedByTeam.<colour>` scored by the victim (`uuid`, displayed as `shown`), then
-    /// `player_killed_entity`.
+    /// Kill of a non-player living entity credited to the player: statistics `mob_kills` and, when
+    /// the player dealt the killing hit itself, `killed` (its type `kind`), criteria
+    /// `totalKillCount`, `teamkill.<colour>` (victim's team), `killedByTeam.<colour>` scored by the
+    /// victim (`uuid`, displayed as `shown`), then `player_killed_entity`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn s9_living_killed(
         &mut self,
@@ -243,7 +248,9 @@ impl Server {
         ty: &str,
         by: Option<Ent>,
     ) {
-        self.award_stat("minecraft:killed", kind, 1);
+        if by == Some(Ent::Player) {
+            self.award_stat("minecraft:killed", kind, 1);
+        }
         self.award_custom("mob_kills", 1);
         self.score_criteria_add("totalKillCount", 1);
         if !self.cmd.scores.objectives.is_empty() {
@@ -260,13 +267,13 @@ impl Server {
                 self.criteria_update_shown(&format!("killedByTeam.{c}"), &name, Some(&shown), |v| v.wrapping_add(1));
             }
         }
-        self.with_killing_blow(ty, by, pos, |s, dmg| s.trig_killed(Some(victim), dmg));
+        self.with_killing_blow(ty, by, None, pos, |s, dmg| s.trig_killed(Some(victim), dmg));
     }
 
     /// A sculk catalyst took as charges the experience of `m`, which the player hurt last:
     /// `kill_mob_near_sculk_catalyst` with the killing blow.
     pub(crate) fn award_kill_near_catalyst(&mut self, m: &Mob, ty: &str, by: Option<Ent>) {
-        self.with_killing_blow(ty, by, m.pos(), |s, dmg| s.trig_killed_near_catalyst(Some(Who::Mob(m)), dmg));
+        self.with_killing_blow(ty, by, None, m.pos(), |s, dmg| s.trig_killed_near_catalyst(Some(Who::Mob(m)), dmg));
     }
 
     /// Damage received by the player: statistics in tenths (`taken`: the health lost), then
@@ -291,43 +298,48 @@ impl Server {
     }
 
     /// Death of the player: statistics, scores, `entity_killed_player`. Like the game, the player
-    /// who hurt it in the last 100 ticks is credited before any mob (no mob either when that player
-    /// is no longer in this world), and gets the kill unless it is the victim itself.
+    /// who hurt it in the last 100 ticks, itself or through its tamed wolf, is credited before any
+    /// mob (no mob either when that player is no longer in the game), and gets the kill unless it is
+    /// the victim itself. A death credited to nobody triggers nothing.
     pub(crate) fn s9_player_died(&mut self, ty: &str) {
         let player_killer = self.recent_player_attacker();
         let killer = if player_killer.is_some() { None } else { self.mob_killer() };
         if let Some(k) = &killer {
             self.award_stat("minecraft:killed_by", k.kind.info().name, 1);
         }
-        if let Some(id) = player_killer.filter(|&id| self.player_in_this_world(id)) {
+        let player_killer = player_killer.and_then(|id| self.player_in_game(id));
+        // The author of the killing hit itself: a mob, or a player (then the credited one).
+        let striker = self.prog.attacker.clone();
+        let by_player = striker.is_none() && self.prog.attacker_player.is_some();
+        if let Some(e) = player_killer {
             self.award_stat("minecraft:killed_by", "minecraft:player", 1);
-            if id != self.player_id {
+            if e != E::Player {
                 let victim = self.name.clone();
-                let _ = self.on_player_by_id(id, |sv| sv.s9_player_killed_player(&victim, ty));
+                let by = striker.as_ref().map(|m| Ent::Mob(m.id)).or_else(|| by_player.then_some(Ent::Player));
+                let id = self.ent_id(e);
+                let _ = self.on_player_by_id(id, |sv| sv.s9_player_killed_player(&victim, ty, by, striker.as_deref()));
             }
         }
         self.award_custom("deaths", 1);
         self.reset_stat("minecraft:custom", "minecraft:time_since_death");
         self.reset_stat("minecraft:custom", "minecraft:time_since_rest");
         self.score_criteria_add("deathCount", 1);
-        let src = killer.as_deref().map(Who::Mob);
-        let dmg = Dmg { ty: ty.to_owned(), source: src, direct: src, pos: killer.as_ref().map(|m| m.pos()) };
-        self.trig_player_killed(src, &dmg);
+        let player_killer = player_killer.filter(|&e| e != E::Player).map(Who::E);
+        let Some(who) = killer.as_deref().map(Who::Mob).or(player_killer) else { return };
+        let src = striker.as_deref().map(Who::Mob).or_else(|| player_killer.filter(|_| by_player));
+        let dmg = Dmg { ty: ty.to_owned(), source: src, direct: src, pos: striker.as_ref().map(|m| m.pos()) };
+        self.trig_player_killed(who, &dmg);
     }
 
-    /// The mob credited with the player's death: the one of the killing hit, otherwise the last
-    /// one that hurt it at most 100 ticks ago.
+    /// The mob credited with the player's death: the last one that hurt it at most 100 ticks ago
+    /// (that of the killing hit, taken out of the list for its tick, is the damage source).
     fn mob_killer(&self) -> Option<Box<Mob>> {
-        self.prog.attacker.clone().or_else(|| {
-            let (e, t) = self.mobs.player_hurt_by?;
-            if self.mobs.player_ticks - t > 100 {
-                return None;
-            }
-            match e {
-                Ent::Mob(i) => self.mobs.mob_ref_any(i).map(|m| Box::new(m.clone())),
-                Ent::Player => None,
-            }
-        })
+        let (Ent::Mob(i), t) = self.mobs.player_hurt_by? else { return None };
+        if self.mobs.player_ticks - t > 100 {
+            return None;
+        }
+        let striker = self.prog.attacker.clone().filter(|m| m.id == i);
+        striker.or_else(|| self.mobs.mob_ref_any(i).map(|m| Box::new(m.clone())))
     }
 
     /// Dimension change.
