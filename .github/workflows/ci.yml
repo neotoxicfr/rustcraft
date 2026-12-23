@@ -111,6 +111,8 @@ jobs:
         run: cargo test --locked --release --workspace --no-fail-fast
       - name: Reference converter of the datafix tests
         run: python -I tools/extractor/datafix_oracle/test_oracle.py
+      - name: Reference server of the comparisons
+        run: python -I tools/compare/test_reference.py
       # One invalid line makes the game refuse a whole function, and one refused chat command
       # leaves a scene measuring an empty view: the bench's `perf` pack functions and every
       # scene's chat commands are compiled with our command parser
