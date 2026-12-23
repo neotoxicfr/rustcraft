@@ -88,13 +88,13 @@ fn crumbling_layers(kind: Kind) -> u8 {
 }
 
 /// Point `p` of a part through its drawn matrix (a hidden part's is zero), as the shader places it.
-fn part_point(m: &super::PartMat, p: Vec3) -> Vec3 {
+pub(super) fn part_point(m: &super::PartMat, p: Vec3) -> Vec3 {
     let c = |i: usize| Vec3::new(m.m[i][0], m.m[i][1], m.m[i][2]);
     c(0) * p.x + c(1) * p.y + c(2) * p.z + c(3)
 }
 
 /// Normal `n` of a part through its normal matrix.
-fn part_normal(m: &super::PartMat, n: Vec3) -> Vec3 {
+pub(super) fn part_normal(m: &super::PartMat, n: Vec3) -> Vec3 {
     let c = |i: usize| Vec3::new(m.n[i][0], m.n[i][1], m.n[i][2]);
     c(0) * n.x + c(1) * n.y + c(2) * n.z
 }

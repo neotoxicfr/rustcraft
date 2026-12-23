@@ -7,10 +7,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use rayon::prelude::*;
+use rc_assets::Assets;
 use rc_data::shader_table::{BlendEquation, BlendFactor, BlendOp, Compare, Component, Format, Pipeline, ShaderTable};
-use rc_pack_shaders::{Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated};
+use rc_pack_shaders::{AtlasSettings, Content, Orientation, Replaced, Slot, SlotKind, Sources, Stage, Translated};
 
 use super::PackShaderSources;
+use super::atlas::{self, Atlases};
 use super::draws::Draws;
 use super::post_chain::{Compiler, guarded};
 use super::uniforms::FrameValues;
@@ -59,7 +61,7 @@ impl Family {
 }
 
 /// Families that the frame draws from [`PackShaders`]. Whoever adds one adds its programs to those of `warning.rs`.
-pub(crate) const DRAWN: &[Family] = &[];
+pub(crate) const DRAWN: &[Family] = &[Family::Entities];
 
 /// Family of a pipeline of the game; `None`: whole-screen passes, which belong to no family.
 pub(super) fn family(pipeline: &Pipeline) -> Option<Family> {
@@ -127,6 +129,8 @@ pub(crate) struct PackShaders {
     /// All those made. What a frame draws: [`PackShaders::family`].
     pub families: BTreeMap<Family, FamilyPipelines>,
     pub draws: Draws,
+    /// Atlases that these families read, if one does.
+    pub atlases: Option<Atlases>,
     /// Those that improved transparency draws in stages. The frame does not do it their way: they are wholly ours while
     /// the option is on.
     staged: BTreeSet<Family>,
@@ -134,6 +138,7 @@ pub(crate) struct PackShaders {
     pub of_staged: BTreeSet<String>,
     /// Of the frame.
     improved_transparency: bool,
+    values: FrameValues,
 }
 
 /// Pipelines of a family, by the last part of their name.
@@ -196,15 +201,64 @@ impl PackShaders {
         let blocks = families.values().flat_map(BTreeMap::values).flat_map(|pipeline| pipeline.blocks());
         let draws = Draws::new(device, blocks);
         let of_staged = of_packs(&shaders.replaced, of_staged);
-        let packs = PackShaders { families, draws, staged, of_staged, improved_transparency: false };
+        let packs = PackShaders {
+            families,
+            draws,
+            atlases: None,
+            staged,
+            of_staged,
+            improved_transparency: false,
+            values: FrameValues::default(),
+        };
         let packs = (!packs.families.is_empty()).then_some(packs);
         (packs, of_packs(&shaders.replaced, fallen))
     }
 
+    /// Makes the atlases that the families read. The families that need one that cannot be made are left to ours: gives
+    /// their programs, among those that `packs` replace.
+    pub fn load_atlases(
+        &mut self,
+        gpu: (&wgpu::Device, &wgpu::Queue),
+        packs: &Replaced,
+        assets: &Assets,
+        settings: AtlasSettings,
+    ) -> BTreeSet<String> {
+        let names: BTreeSet<&str> = self.families.keys().flat_map(|family| atlas::read_by(*family)).copied().collect();
+        if names.is_empty() {
+            return BTreeSet::new();
+        }
+        let t = Instant::now();
+        let names: Vec<_> = names.into_iter().collect();
+        match Atlases::new(gpu, &packs.sources, &names, assets, settings) {
+            Ok(atlases) => {
+                let ms = t.elapsed().as_secs_f64() * 1e3;
+                eprintln!("shaders of packs: {} atlases in {ms:.0} ms", names.len());
+                self.atlases = Some(atlases);
+                BTreeSet::new()
+            }
+            Err(why) => {
+                let without: Vec<Family> =
+                    self.families.keys().copied().filter(|family| !atlas::read_by(*family).is_empty()).collect();
+                eprintln!("shaders of packs: {without:?} drawn our way: {why}");
+                self.families.retain(|family, _| !without.contains(family));
+                let table = table().map(|table| table.pipelines).unwrap_or_default();
+                let theirs = table.iter().filter(|p| family(p).is_some_and(|family| without.contains(&family)));
+                of_packs(packs, theirs.flat_map(programs))
+            }
+        }
+    }
+
     /// Starts a frame: nothing is recorded yet.
     pub fn begin(&mut self, values: &FrameValues, improved_transparency: bool) {
-        self.improved_transparency = improved_transparency;
+        (self.improved_transparency, self.values) = (improved_transparency, *values);
         self.draws.begin(values);
+    }
+
+    /// See [`Atlases::tick`]; with the values of the last frame.
+    pub fn tick(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if let Some(atlases) = &mut self.atlases {
+            atlases.tick(device, queue, &self.values);
+        }
     }
 
     /// Something of the world is drawn with them, whose programs do with the fog what they want.
@@ -214,8 +268,12 @@ impl PackShaders {
 
     /// `None`: drawn our way in this frame, and not to be recorded.
     pub fn family(&self, family: Family) -> Option<&FamilyPipelines> {
-        let ours = self.improved_transparency && self.staged.contains(&family);
-        self.families.get(&family).filter(|_| !ours)
+        self.families.get(&family).filter(|_| self.will_draw(family, self.improved_transparency))
+    }
+
+    /// `family` is drawn with them in a frame with or without improved transparency: known before [`PackShaders::begin`].
+    pub fn will_draw(&self, family: Family, improved_transparency: bool) -> bool {
+        self.families.contains_key(&family) && !(improved_transparency && self.staged.contains(&family))
     }
 }
 

@@ -31,7 +31,17 @@ pub(crate) enum Case {
 
 /// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs, wherever the game draws with
 /// them: `screenquad` is not, the light and the composition of improved transparency being ours.
-const DRAWN: &[&str] = &[EFFECTS, "blit_depth", "blit_screen", "integrate_depth"];
+const DRAWN: &[&str] = &[
+    EFFECTS,
+    "blit_depth",
+    "blit_screen",
+    "entity",
+    "glint",
+    "integrate_depth",
+    "rendertype_entity_shadow",
+    "rendertype_outline",
+    "rendertype_water_mask",
+];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";
 const EFFECTS_OF_THE_GAME: [&str; 5] =

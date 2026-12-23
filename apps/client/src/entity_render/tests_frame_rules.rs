@@ -240,6 +240,20 @@ fn the_entity_list_keeps_its_storage_between_frames() {
 /// 64 × 64 image (BGRA) of the world pass of the last prepared frame, over white, seen by the
 /// kit's eye turned towards its entity. `lightmap`: its 64 × 64 texels (RGBA), black if shorter.
 pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
+    pass_drawn_by(k, lightmap, wgpu::TextureFormat::Bgra8UnormSrgb, |k, _| {
+        let r = &k.r;
+        move |_: &wgpu::BindGroup, pass: &mut wgpu::RenderPass<'_>| r.draw(pass)
+    })
+}
+
+/// The same with what `prepare`, once everything is sent to the card, gives to draw; it gets the lightmap, and the
+/// drawing the bindings of the camera. In the format of the silhouettes, no depth, like their pass.
+pub(super) fn pass_drawn_by<'a, D: FnOnce(&wgpu::BindGroup, &mut wgpu::RenderPass<'_>)>(
+    k: &'a mut Kit,
+    lightmap: &[u8],
+    format: wgpu::TextureFormat,
+    prepare: impl FnOnce(&'a mut Kit, &wgpu::Texture) -> D,
+) -> Vec<u8> {
     use wgpu::util::DeviceExt;
     const SIZE: wgpu::Extent3d = wgpu::Extent3d { width: 64, height: 64, depth_or_array_layers: 1 };
     let (device, queue) = k.gpu.clone();
@@ -257,7 +271,7 @@ pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
         })
     };
     let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    let color = target(wgpu::TextureFormat::Bgra8UnormSrgb, attachment | wgpu::TextureUsages::COPY_SRC);
+    let color = target(format, attachment | wgpu::TextureUsages::COPY_SRC);
     let depth = target(wgpu::TextureFormat::Depth32Float, attachment);
     // Camera uniform: projection (right angle, near plane at 0.05 and depth 1, far away at 0)
     // of what the eye sees towards -Z, no fog (everything else at 0).
@@ -297,6 +311,8 @@ pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
         layout: &crate::render::camera_layout(&device, false),
         entries: &entries,
     });
+    let draw = prepare(k, &black);
+    let silhouettes = format == crate::entity_outline::TARGET_FORMAT;
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let color_view = color.create_view(&Default::default());
@@ -308,7 +324,7 @@ pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
                 resolve_target: None,
                 ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
             })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+            depth_stencil_attachment: (!silhouettes).then_some(wgpu::RenderPassDepthStencilAttachment {
                 view: &depth_view,
                 depth_ops: Some(wgpu::Operations {
                     load: wgpu::LoadOp::Clear(crate::render::DEPTH_CLEAR),
@@ -319,7 +335,7 @@ pub(super) fn world_pass(k: &mut Kit, lightmap: &[u8]) -> Vec<u8> {
             ..Default::default()
         });
         pass.set_bind_group(0, &camera_bind, &[]);
-        k.r.draw(&mut pass);
+        draw(&camera_bind, &mut pass);
     }
     let copy = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

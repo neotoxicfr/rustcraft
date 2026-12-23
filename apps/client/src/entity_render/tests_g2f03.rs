@@ -365,6 +365,11 @@ impl Kit {
     /// Prepares the single entity `e` seen from 5 blocks: placed instances (first vertex, count,
     /// rectangle), their count and that of the silhouette-only ones.
     pub(super) fn draw(&mut self, e: &Entity) -> (Vec<Drawn>, usize, usize) {
+        self.draw_lit(e, (15, 15))
+    }
+
+    /// [`Self::draw`] under this light (block, sky) everywhere.
+    pub(super) fn draw_lit(&mut self, e: &Entity, light: (u8, u8)) -> (Vec<Drawn>, usize, usize) {
         let state = |_: i32, _: i32, _: i32| 0u32;
         let bright = |_: i32, _: i32, _: i32| 15i32;
         let tints = |_: i32, _: i32, _: i32| [0xff_ffff; 4];
@@ -374,7 +379,7 @@ impl Kit {
             0.0,
             [0, 0],
             [0.5, 65.0, 5.5],
-            &|_, _, _| (15, 15),
+            &|_, _, _| light,
             &crate::render::FrameVisibility::everything(),
             Some(&self.items),
             &world,
