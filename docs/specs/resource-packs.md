@@ -472,6 +472,9 @@ nothing of it exists. `pipelines::DRAWN` lists the families drawn this way.
   tests them among themselves on an empty depth. An effect that reads the depth finds that value.
 - The size of a point (`gl_PointSize`, points of the debug displays) is one pixel on DX12, which has none.
 - The chart of the light levels (F3+4) shows ours, even when a pack draws them.
+- The background of the End behind a screen (loading, end poem) and the chart of the profiler (F3+1) are ours, even when a pack
+  replaces `rendertype_end_portal` or `position_color`: only the portals and the debug displays of the world are drawn with
+  them. The notification says so (partly ignored, § 6.1).
 - With "show invisible blocks" of structure blocks, the cubes stay ours beyond 32768 of them, whatever the packs.
 - An effect of a pack that asks to blend between the texels of a depth reads the nearest one on the rare cards that cannot
   blend floats of 32 bits.

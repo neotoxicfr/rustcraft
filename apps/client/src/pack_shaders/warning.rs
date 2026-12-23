@@ -30,7 +30,7 @@ pub(crate) enum Case {
 }
 
 /// Programs (names in `shaders/core/`) and [`EFFECTS`] that are drawn the way of the packs, wherever the game draws with
-/// them: `screenquad` is not, the composition of improved transparency being ours.
+/// them: `screenquad` is not, the composition of improved transparency being ours, nor are [`PARTLY_DRAWN`].
 const DRAWN: &[&str] = &[
     EFFECTS,
     "blit_depth",
@@ -39,11 +39,9 @@ const DRAWN: &[&str] = &[
     "debug_point",
     "integrate_depth",
     "lightmap",
-    "position_color",
     "position_tex",
     "rendertype_beacon_beam",
     "rendertype_crumbling",
-    "rendertype_end_portal",
     "rendertype_leash",
     "rendertype_lightning",
     "rendertype_lines",
@@ -51,6 +49,10 @@ const DRAWN: &[&str] = &[
     "stars",
     "world_border",
 ];
+/// Programs drawn the way of the packs in the world, but not in the interface: the chart of the profiler (F3+1) and the
+/// background of the End stay ours.
+#[cfg(test)]
+pub(super) const PARTLY_DRAWN: &[&str] = &["position_color", "rendertype_end_portal"];
 /// Stands for the screen effects in [`DRAWN`].
 const EFFECTS: &str = "post_effect";
 const EFFECTS_OF_THE_GAME: [&str; 5] =
