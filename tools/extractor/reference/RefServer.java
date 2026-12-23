@@ -451,6 +451,8 @@ public class RefServer extends MinecraftServer {
         final ServerGamePacketListenerImpl client;
         final EmbeddedChannel channel;
         int tick;
+        /** The last `random`, 3 when none is imposed. */
+        int imposed = 3;
 
         /** Level and box recorded. */
         ServerLevel level;
@@ -510,6 +512,7 @@ public class RefServer extends MinecraftServer {
                 case "random" -> {
                     int value = List.of("min", "mid", "max", "drawn").indexOf(line.substring(word.length()).trim());
                     if (value < 0) throw new IllegalArgumentException("min, mid, max or drawn expected");
+                    imposed = value;
                     for (ServerLevel l : server.getAllLevels()) impose(LEVEL_RANDOM, l, value);
                     impose(PLAYER_RANDOM, client.player, value);
                 }
@@ -555,6 +558,8 @@ public class RefServer extends MinecraftServer {
 
         private void step() throws IllegalAccessException {
             Imposed.draws = 0;
+            // A player come back to life has a new generator.
+            impose(PLAYER_RANDOM, client.player, imposed);
             answerAsClient();
             server.step();
             channel.releaseOutbound();

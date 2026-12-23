@@ -59,11 +59,18 @@ After `load`, both sides hold the same seeds: one generator per level, one count
 created next (each entity takes one). Two sides which draw the same things in the same order therefore
 write the same record. When a record differs, `random min`, `mid` and `max` tell why: they give every draw
 of the levels the same value on both sides, so what still differs is a rule, and what no longer does was
-only the order of the draws. `scenes/blocks/tnt-imposed.txt` does it for explosions.
+only the order of the draws. `scenes/blocks/tnt-imposed.txt` and `wind-imposed.txt` do it for explosions and
+wind bursts; `level-draws.txt` shows that a condition read by a command, the seed of `/playsound` and what a
+command breaks in another dimension draw from the same generator on both sides.
 
-A difference proves nothing where our side draws from another place: `@e[sort=random]`, and the player's
-own draws (its level's here). A villager and a copper golem do not take as many seeds of the counter as in
-the game: put `seed N` before what is created after them.
+A difference proves nothing where our side draws from another place:
+
+- `@e[sort=random]`;
+- the player's own draws (its level's here);
+- the angles tried for the long jump of a goat or a frog, shuffled apart on both sides, with other values.
+
+A villager and a copper golem do not take as many seeds of the counter as in the game: put `seed N` before
+what is created after them.
 
 Each scene has its own copy of the world and its own server, so its record does not depend on the
 scenes played before it in the same start of Java. `distance` and the size of the area loaded count,
