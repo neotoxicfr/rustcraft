@@ -252,6 +252,7 @@ fn increase_anger_at(s: &mut Server, m: &mut Mob, b: &mut Brain, e: Option<Ent>,
     if m.no_ai || !can_target(s, m, e) {
         return;
     }
+    suspect_installed_player(s, m);
     set_dig_cooldown(b);
     let maybe_switch = m.target != Some(Ent::Player);
     let a = &mut m.rec.anger;
@@ -277,6 +278,48 @@ fn increase_anger_at(s: &mut Server, m: &mut Mob, b: &mut Brain, e: Option<Ent>,
     }
     if play {
         listening_sound(s, m);
+    }
+}
+
+/// "The player" among the suspects is the installed one: the anger at another player of an open
+/// world waits by UUID, that at the installed one comes back from there.
+fn suspect_installed_player(s: &Server, m: &mut Mob) {
+    if s.lan.is_none() {
+        return;
+    }
+    let a = &mut m.rec.anger;
+    let suspect = a.suspects.iter().position(|x| x.0 == Ent::Player);
+    if suspect.is_some_and(|i| a.suspects[i].1 == s.uuid) {
+        return;
+    }
+    if let Some((_, uuid, anger)) = suspect.map(|i| a.suspects.remove(i)) {
+        a.by_uuid.push((uuid, anger));
+    }
+    if let Some(i) = a.by_uuid.iter().position(|x| x.0 == s.uuid) {
+        let (uuid, anger) = a.by_uuid.remove(i);
+        a.suspects.push((Ent::Player, uuid, anger));
+    }
+    a.sort();
+}
+
+/// On an open world, a warden chasing no player deals with the one it is the angriest at, of
+/// those standing in its world: that player is installed (its tick puts the walk's back).
+pub(super) fn turn_to_angriest_player(s: &mut Server, m: &mut Mob) {
+    if s.lan.is_none() {
+        return;
+    }
+    suspect_installed_player(s, m);
+    let memory = |b: &Brain| [b.mem.attack.get(), b.mem.x.roar_target.get()].contains(&Some(Ent::Player));
+    if m.rec.anger.by_uuid.is_empty() || m.target == Some(Ent::Player) || m.bm.brain.as_deref().is_some_and(memory) {
+        return;
+    }
+    let anger_at = |uuid: u128| m.rec.anger.by_uuid.iter().find(|x| x.0 == uuid).map_or(0, |x| x.1);
+    let players = s.players_standing_here();
+    let Some(angriest) = players.iter().max_by_key(|p| anger_at(p.uuid)) else { return };
+    if anger_at(angriest.uuid) > m.rec.anger.anger_of(Ent::Player) {
+        m.bind_to_player(angriest.id);
+        s.install_player_for_mob(m, angriest.seat);
+        suspect_installed_player(s, m);
     }
 }
 
@@ -337,6 +380,7 @@ pub fn apply_darkness_around(s: &mut Server, pos: [f64; 3], _source: Option<Ent>
 /// listener moved with the mob (eyes).
 pub fn pre_tick(s: &mut Server, m: &mut Mob) {
     s.listener_move(Who::Mob(m.id), [m.pos()[0], m.eye_y(), m.pos()[2]]);
+    turn_to_angriest_player(s, m);
     s.vib_tick_mob(m);
     if (m.persistent || m.mount.vehicle.is_some())
         && let Some(b) = m.bm.brain.as_mut()

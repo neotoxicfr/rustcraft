@@ -163,6 +163,26 @@ impl Server {
         here.find(|(_, c)| c.player_id == id).map(|(seat, _)| seat)
     }
 
+    /// Seat of the player of profile `uuid` in the world the server works in (the installed one
+    /// included), spectators and the dead not yet removed included.
+    pub(crate) fn seat_of_profile_here(&self, uuid: u128) -> Option<Option<usize>> {
+        if uuid == self.uuid {
+            return (self.player_stands_here() && !self.life.vit.removed_after_death()).then(|| self.installed_seat());
+        }
+        let mut here = self.kept_players().filter(|(_, c)| !c.vit.removed_after_death() && self.stands_here(&c.client_world));
+        here.find(|(_, c)| c.uuid == uuid).map(|(seat, _)| seat)
+    }
+
+    /// Runs `f` with the player of seat `seat`, who stands in the world the server works in,
+    /// installed, then puts back the player found.
+    pub(crate) fn with_player_here<R>(&mut self, seat: Option<usize>, f: impl FnOnce(&mut Server) -> R) -> R {
+        let before = self.installed_seat();
+        self.switch_installed_player(seat);
+        let r = f(self);
+        self.switch_installed_player(before);
+        r
+    }
+
     /// Installs, for mob `m`, the player of seat `seat`: the lines of sight the mob already traced
     /// to "the player" this tick were to the previous one.
     pub(crate) fn install_player_for_mob(&mut self, m: &mut Mob, seat: Option<usize>) {

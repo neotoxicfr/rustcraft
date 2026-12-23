@@ -9,6 +9,7 @@ use rc_client::{EntityEvent, Event};
 use rc_proto::varint::read_varint;
 
 use crate::blocks::probe::Probe;
+use crate::mobs::recent::shrieker::Tracker;
 use crate::other_dimension_send_tests::{new_world, run};
 
 /// Where the guest far from the host stands (chunk (25, 25)), its chunks out of the host's view.
@@ -485,4 +486,115 @@ fn a_map_follows_who_has_it_on_them() {
     bob.slots[1] = bob.slots[36].take();
     p.s.as_guest(0, |s| s.maps_tick());
     assert_eq!(players_on_map(&p, map), ["Ann"], "Bob's map is in its crafting grid");
+}
+
+/// The warnings of the sculk shriekers are in the player's file, read back from it, and kept by
+/// the new entity of a respawn. Fails on the code before: the file never told them.
+#[test]
+fn the_warning_level_is_in_the_players_file() {
+    let (mut p, _dir) = open("m09-warning-file");
+    let warned = Tracker { ticks_since_warning: 7, warning_level: 3, cooldown: 50 };
+    p.s.life.vit.warden_tracker = warned;
+    let file = p.s.player_nbt();
+    let entry = file.get("warden_spawn_tracker").expect("entry of the player's file");
+    assert_eq!(crate::nbtio::int(entry, "warning_level"), Some(3));
+    assert_eq!(crate::vitals::Vitals::read(&file).warden_tracker, warned);
+    let _ = run(&mut p, "kill @a");
+    assert!(p.s.life.vit.dead, "setup: dead");
+    p.s.perform_respawn();
+    assert!(!p.s.life.vit.dead, "setup: back in the game");
+    assert_eq!(p.s.life.vit.warden_tracker, warned, "kept at the respawn");
+}
+
+/// Warning levels of the first guest and of the host.
+fn warning_levels(p: &mut Probe) -> (i32, i32) {
+    (guest_ctx(p, 0).vit.warden_tracker.warning_level, p.s.life.vit.warden_tracker.warning_level)
+}
+
+/// A world with a guest at `guest`, standing on the ground, the host 60 blocks away.
+fn open_with_sculk(tag: &str, guest: [f64; 3]) -> (Probe, std::path::PathBuf, Guest) {
+    let (mut p, dir) = open(tag);
+    let _ = run(&mut p, "difficulty hard");
+    p.s.load_now(&around((3, 0), 2));
+    p.s.pos = [60.5, -60.0, 0.5];
+    let g = add_guest(&mut p, "Guest", guest);
+    guest_ctx(&mut p, 0).on_ground = true;
+    (p, dir, g)
+}
+
+/// A guest standing on a shrieker makes it shriek and is warned, not the host far from there; with
+/// the host near, both are warned together, from the highest level of the two, and one of them
+/// waiting is enough for the shrieker to stay silent. Fails on the code before: a guest's steps
+/// did nothing.
+#[test]
+fn a_guest_on_a_shrieker_is_warned_for_itself() {
+    let at = [2, -60, 0];
+    let (mut p, _dir, _g) = open_with_sculk("m09-shrieker-step", [2.5, -59.5, 0.5]);
+    let _ = run(&mut p, "setblock 2 -60 0 minecraft:sculk_shrieker[can_summon=true]");
+    step(&mut p, 1);
+    assert_eq!(p.s.prop(at, rc_data::PropKey::Shrieking), Some("true"), "the guest's step");
+    assert_eq!(warning_levels(&mut p), (1, 0), "the host is 60 blocks away");
+    let quiet = |p: &mut Probe| {
+        let _ = run(p, "setblock 2 -60 0 minecraft:air");
+        let _ = run(p, "setblock 2 -60 0 minecraft:sculk_shrieker[can_summon=true]");
+    };
+    quiet(&mut p);
+    p.s.pos = [7.5, -60.0, 0.5];
+    guest_ctx(&mut p, 0).vit.warden_tracker.cooldown = 0;
+    p.s.life.vit.warden_tracker.cooldown = 100;
+    step(&mut p, 1);
+    assert_eq!(warning_levels(&mut p), (1, 0), "the host is waiting");
+    p.s.life.vit.warden_tracker.cooldown = 0;
+    step(&mut p, 1);
+    assert_eq!(warning_levels(&mut p), (2, 2), "warned together");
+}
+
+/// A guest on a sculk sensor: the shrieker that hears the sensor warns the guest, whoever is
+/// installed when the vibration arrives. Fails on the code before: a guest's steps set no sensor
+/// off.
+#[test]
+fn a_shrieker_that_hears_a_guest_warns_the_guest() {
+    let (mut p, _dir, _g) = open_with_sculk("m09-shrieker-heard", [2.5, -59.5, 0.5]);
+    let _ = run(&mut p, "setblock 5 -60 0 minecraft:sculk_shrieker[can_summon=true]");
+    let _ = run(&mut p, "setblock 2 -60 0 minecraft:sculk_sensor");
+    step(&mut p, 12);
+    assert_eq!(warning_levels(&mut p), (1, 0));
+}
+
+/// A warden is angry at whoever it heard: a guest, then the host, each with its own anger, and it
+/// deals with the one it is the angriest at. Fails on the code before: the host was blamed for
+/// the guest's noise.
+#[test]
+fn a_warden_blames_the_player_it_heard() {
+    use crate::mobs::mob::Ent;
+    use crate::mobs::recent::vibration::Src;
+    let (mut p, _dir, _g) = open_with_sculk("m09-warden", [4.5, -60.0, 0.5]);
+    let _ = run(&mut p, "summon minecraft:warden 0.5 -60 0.5");
+    step(&mut p, 1); // it listens from its first tick
+    let (guest, host) = (guest_ctx(&mut p, 0).uuid, p.s.uuid);
+    let guest_id = guest_ctx(&mut p, 0).player_id;
+    let anger = |p: &Probe| {
+        let m = p.s.mobs.of_kind(crate::mobs::species::Kind::Warden).next().expect("warden");
+        let a = &m.rec.anger;
+        let known = a.suspects.iter().map(|x| (x.1, x.2)).chain(a.by_uuid.iter().copied());
+        let at = |who: u128| known.clone().find(|x| x.0 == who).map_or(0, |x| x.1 / 10);
+        ((at(guest), at(host)), m.bound_player())
+    };
+    let noise = |s: &mut crate::server::Server| {
+        s.game_event_src("minecraft:block_destroy", [3.5, -60.0, 0.5], Some(Src::Living(Ent::Player)), None);
+    };
+    p.s.as_guest(0, noise);
+    step(&mut p, 8);
+    assert_eq!(anger(&p), ((3, 0), Some(guest_id)), "angry at the guest");
+    // The guest out of its reach (neither touched nor sniffed); the host next, heard twice once
+    // the warden listens again.
+    guest_ctx(&mut p, 0).pos = [24.5, -60.0, 0.5];
+    for _ in 0..2 {
+        step(&mut p, 50);
+        noise(&mut p.s);
+    }
+    step(&mut p, 8);
+    let ((at_guest, at_host), bound) = anger(&p);
+    assert!(at_guest >= 2 && at_host >= 6, "an anger each: {at_guest} {at_host}");
+    assert_eq!(bound, Some(p.s.player_id), "the host is the one it is the angriest at");
 }

@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::rules::*;
+use crate::mobs::recent::shrieker::Tracker;
 use crate::nbtio::{float, int, list, set};
 use crate::player::Stack;
 use crate::server::Server;
@@ -63,6 +64,8 @@ pub struct Vitals {
     pub impulse_grace: i32,
     /// G5-F04: a smash on a target on the ground: block particles on the next landing.
     pub extra_fall_particles: bool,
+    /// Its warnings by sculk shriekers (`warden_spawn_tracker`), kept at a respawn.
+    pub warden_tracker: Tracker,
     /// Invulnerability window (§ 2.3 step 7) and last hit.
     pub cooldown: i32,
     pub last_hurt: f32,
@@ -229,6 +232,7 @@ impl Vitals {
             },
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
+            warden_tracker: Tracker::load(p.get("warden_spawn_tracker")),
             in_water: false,
             cooldown: 0,
             last_hurt: 0.0,
@@ -291,6 +295,7 @@ impl Vitals {
             Some(p) => set(root, "current_explosion_impact_pos", Nbt::List(p.map(Nbt::Double).to_vec())),
             None => crate::nbtio::remove(root, "current_explosion_impact_pos"),
         }
+        set(root, "warden_spawn_tracker", self.warden_tracker.save());
         set(root, "DeathTime", Nbt::Short(self.death_time as i16));
         set(root, "SleepTimer", Nbt::Short(self.sleep_timer as i16));
         match self.sleeping {
