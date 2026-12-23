@@ -275,6 +275,42 @@ writes it for Vulkan or DX12. An `Err` is not a mistake of the pack: we cannot d
   includes and of the constants: 64 MiB, then the oldest files go. A damaged file is made again. naga checks the module
   at each start.
 
+### 6.2 Atlases of two dimensions
+
+The game puts its images side by side on twelve atlases; we keep them in layers and sheets. A shader of a pack reads the
+size of the atlas and computes with the texture coordinates, so the atlas it is given has to be that of the game
+(`rc_pack_shaders::Atlas`, then `pack_shaders/atlas.rs` on the card). It is made for a family of shaders that reads
+it, never otherwise.
+
+- **Images**: every one that the sources of `atlases/<atlas>.json` name, the packs from the lowest to the highest, the last source
+  winning; the missing texture (16 × 16) on each atlas. Left out, and so shown as the missing texture: unreadable PNG; image
+  that is not a multiple of its frame; palettes missing or of different sizes; `.mcmeta` with one refused value in
+  `animation` or `texture` (`gui` too for that atlas), even `null` in place of the section. Numbers are truncated,
+  never refused for their decimals.
+- **Levels**: only for the blocks, from the option "Mipmap Levels" (0 to 4), lowered to what the image divisible by 2 the fewest
+  times allows (width and height of a frame).
+- **Margin**: `1 << levels`, times 1, 2 or 4 when the filtering is anisotropic (2x, 4x, 8x), on the four sides of the
+  images of every atlas. Room taken: image and margins, rounded up to a multiple of `1 << levels`.
+- **Order**: highest first, then widest, then by path and namespace.
+- **Place**: the first free zone with enough room, in the order they were made. A zone is cut in three by its first image:
+  the image, what is left below, what is left to the right; the corner common to both goes to the right one when
+  `max(height, width left)` is at least `max(width, height left)`, otherwise to the one below. Without room, the atlas grows to
+  the next power of two: along the side that has to grow if there is only one, otherwise the width as long as it is not larger
+  than the height.
+- **Failures of the whole load**: an image without room in the largest atlas (16,384 on a side, or less if the card
+  does not go so far); a strip whose animation comes down to a single step; a source that makes a name with a forbidden
+  character.
+- **Drawing**: the pipelines `animate_sprite_blit` and `animate_sprite_interpolate`, which a pack can change, draw every
+  image and its margin on each level (nearest texel, edges repeated). Block `SpriteAnimationInfo`: projection of the
+  level, place of the image, margin divided by its width and by its height, level. Six vertices; the share of the next
+  image, in thousandths, is in their numbers above the third bit. Still images are drawn once; animated ones when their
+  image changes, blended ones at each tick.
+- Reduced images: the empty pixels are filled first (`docs/specs/models.md`), except for the images whose path
+  starts with `item/`.
+
+Proof: `tools/extractor/atlas_oracle` has the installed game do the same work; its fingerprints of the places, blocks and pixels
+of the twelve atlases, under every setting, are those of our tests, along with 3,000 random placements.
+
 ## 7. Known differences in Rustcraft
 
 - No merging between packs (languages, `sounds.json`, fonts, atlases): the first file found
