@@ -1078,7 +1078,7 @@ impl App {
     pub(crate) fn on_look_at(&mut self, eyes: bool, target: [f64; 3], entity: Option<(i32, bool)>) {
         let table = self.dims_table();
         let target = match entity.and_then(|(id, eyes)| self.entities.map.get(&id).map(|e| (e, eyes))) {
-            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.dims(table)[1]), e.pos[2]],
+            Some((e, true)) => [e.pos[0], e.pos[1] + f64::from(e.size(table).eye), e.pos[2]],
             Some((e, false)) => e.pos,
             None => target,
         };

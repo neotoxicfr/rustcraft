@@ -1509,7 +1509,7 @@ impl Entities {
     }
 
     /// `rider` rides `vehicle`, directly or through other passengers (excluding `gone` entities).
-    fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
+    pub(crate) fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
         let mut todo = vec![vehicle];
         // Bounded: a chain of mounts does not loop, but the data comes from the network.
         for _ in 0..64 {

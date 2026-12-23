@@ -388,7 +388,7 @@ impl App {
             let entity = |uuid: u128| {
                 let e = self.entities.map.values().find(|e| e.uuid == uuid)?;
                 let feet = e.render_pos(pt);
-                Some((feet, [feet[0], feet[1] + f64::from(e.dims(dims)[1]), feet[2]]))
+                Some((feet, [feet[0], feet[1] + f64::from(e.size(dims).eye), feet[2]]))
             };
             self.hud.more.locate(&hud_more::LocateIn {
                 cam: shot.pos,
@@ -1040,7 +1040,9 @@ impl App {
             pt,
             self.hud.hidden,
             target,
+            (self.exact.camera, self.camera.view.detached()),
             (&self.scores, &self.local_name, self.env.game_mode == 3),
+            &in_view,
             &self.component_ids,
             &mut self.below_line_keys,
         );

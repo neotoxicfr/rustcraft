@@ -121,7 +121,7 @@ pub(crate) fn tick(ents: &mut Entities, w: &dyn rc_physics::World, t: &rc_physic
         players.push(cx.me);
         for (id, e) in &ents.map {
             if e.kind == "player" {
-                let eye = f64::from(e.dims(&ents.dims)[1]);
+                let eye = f64::from(e.size(&ents.dims).eye);
                 let (spectator, dead) = ((cx.spectator)(e.uuid), e.death_time > 0);
                 players.push(Follow { id: *id, pos: e.pos, eye, spectator, dead });
             }

@@ -908,11 +908,7 @@ impl EntityRenderer {
                 let progress = ds.progress(e.age, pt);
                 ds.last.set(progress);
                 let m = self.display_matrix(e, pt, t, rs.billboard, &rs.pose(progress));
-                // Forced brightness: block and sky levels frozen from meta 16.
-                let lw = match rs.brightness {
-                    v if v != -1 => pack(((v >> 4) & 15) as u8, ((v >> 20) & 15) as u8),
-                    _ => normal,
-                };
+                let lw = ds.forced_light().map_or(normal, |(b, s)| pack(b, s));
                 match &rs.sub {
                     DisplaySub::Block(state) => *state != 0 && self.push_block(*state, m, lw, NEUTRAL),
                     DisplaySub::Item(stack, ctx) => {
@@ -929,10 +925,7 @@ impl EntityRenderer {
                 let DisplaySub::Text(text) = &rs.sub else { return Some(false) };
                 let progress = ds.progress(e.age, pt);
                 ds.last.set(progress);
-                let lw = match rs.brightness {
-                    v if v != -1 => pack(((v >> 4) & 15) as u8, ((v >> 20) & 15) as u8),
-                    _ => normal,
-                };
+                let lw = ds.forced_light().map_or(normal, |(b, s)| pack(b, s));
                 // Text frame: half-turn in Y then −0.025 block per font pixel.
                 let m = self.display_matrix(e, pt, t, rs.billboard, &rs.pose(progress))
                     * Mat4::from_rotation_y(PI)
@@ -2051,6 +2044,12 @@ impl DisplayState {
         }
         let since = (i64::from(age) - self.start) as f32 + pt;
         (since / self.duration as f32).clamp(0.0, 1.0)
+    }
+
+    /// Forced brightness: block and sky levels of the frozen render state (meta 16), if any.
+    pub(crate) fn forced_light(&self) -> Option<(u8, u8)> {
+        let packed = self.render.as_ref()?.brightness;
+        (packed != -1).then_some(((packed >> 4 & 15) as u8, (packed >> 20 & 15) as u8))
     }
 }
 

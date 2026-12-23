@@ -3,7 +3,7 @@
 //! attached rockets (thrust while gliding), neighbors that push it (`docs/specs/movement.md`).
 
 use rc_data::VersionData;
-use rc_physics::{Aabb, Nearby, Pusher};
+use rc_physics::{Nearby, Pusher};
 use rc_proto_v777::entity::Meta;
 use rc_proto_v777::item::ItemStack;
 
@@ -98,8 +98,6 @@ fn team_allows(own: i32, own_team: Option<&str>, their: i32, their_team: Option<
 struct PushKind {
     /// Remote player (skipped in spectator mode).
     player: bool,
-    /// Player or mannequin: standing width 0.6 whatever the table says.
-    avatar: bool,
     /// Pushes as a boat.
     boat: bool,
     /// Never pushes: bat, armor stand, parrot, vex (passes through).
@@ -109,21 +107,21 @@ struct PushKind {
 impl PushKind {
     fn from_facts(e: &crate::entities::Entity) -> PushKind {
         let f = &e.facts;
-        PushKind { player: f.player, avatar: f.avatar, boat: f.boat_or_raft, quiet: f.never_pushes }
+        PushKind { player: f.player, boat: f.boat_or_raft, quiet: f.never_pushes }
     }
 
     /// By the type name (old path, test reference).
     fn by_name(k: &str) -> PushKind {
         PushKind {
             player: k == "player",
-            avatar: k == "player" || k == "mannequin",
             boat: k.ends_with("boat") || k.ends_with("raft"),
             quiet: matches!(k, "bat" | "armor_stand" | "parrot" | "vex"),
         }
     }
 }
 
-/// Entities within 4 blocks of the local player at `me` (boxes, alive, way of pushing).
+/// Entities within 4 blocks of the local player at `me`, times their scale (boxes, alive, way of
+/// pushing).
 /// `spectator`: remote player in spectator (it does not push).
 pub(crate) fn nearby(
     ents: &Entities,
@@ -151,27 +149,17 @@ fn nearby_with(
     let mine = teams.then(|| scores.team_named(local_name)).flatten();
     let their_rule = mine.map_or(0, |(_, t)| t.params.collision);
     for e in ents.map.values() {
-        if (0..3).any(|a| (e.pos[a] - me[a]).abs() > 4.0) {
+        let reach = 4.0 * f64::from(e.attribute_scale()).max(1.0);
+        if (0..3).any(|a| (e.pos[a] - me[a]).abs() > reach) {
             continue;
         }
-        let PushKind { player, avatar, boat, quiet } =
+        let PushKind { player, boat, quiet } =
             if by_facts { PushKind::from_facts(e) } else { PushKind::by_name(&e.kind) };
         if player && spectator(e.uuid) {
             continue;
         }
         let living = e.class != Kind::Other;
-        let d =
-            usize::try_from(e.kind_id).ok().and_then(|i| ents.dims.get(i)).copied().unwrap_or([0.6, 1.8, 1.62, 1.8]);
-        let h = f64::from(e.dims(&ents.dims)[0]);
-        let width = if avatar {
-            if e.pose() == 2 { 0.2 } else { 0.6 }
-        } else if living && e.pose() == 2 {
-            0.2
-        } else {
-            f64::from(d[0]) * f64::from(e.size_factor().unwrap_or_else(|| if e.baby() { 0.5 } else { 1.0 }))
-        };
-        let r = width / 2.0;
-        let bb = Aabb { min: [e.pos[0] - r, e.pos[1], e.pos[2] - r], max: [e.pos[0] + r, e.pos[1] + h, e.pos[2] + r] };
+        let bb = e.cached_box(&ents.dims, &|_| None, &|_| false);
         let mut pusher = if boat {
             Pusher::Boat
         } else if living && !quiet {
@@ -180,7 +168,7 @@ fn nearby_with(
             Pusher::None
         };
         if pusher != Pusher::None && teams {
-            let holder = crate::holder_name(e, players, true);
+            let holder = crate::team_holder(e, ents, players, scores);
             let own = holder.as_deref().and_then(|h| scores.team_named(h));
             let own_rule = own.map_or(0, |(_, t)| t.params.collision);
             if !team_allows(own_rule, own.map(|o| o.0), their_rule, mine.map(|m| m.0)) {
@@ -268,7 +256,7 @@ mod kind_tests {
                 AddEntity { id: i as i32, uuid: 0, kind: i as i32, pos: [0.0; 3], velocity: [0.0; 3], pitch: 0.0, yaw: 0.0, head_yaw: 0.0, data: 0 };
             ents.apply(EntityEvent::Add(Box::new(add)));
         }
-        let key = |p: PushKind| (p.player, p.avatar, p.boat, p.quiet);
+        let key = |p: PushKind| (p.player, p.boat, p.quiet);
         let differ: Vec<&str> = ents
             .map
             .values()

@@ -1097,18 +1097,19 @@ fn shown_by_renderer(
     e: &Entity,
     er: Option<&crate::entity_render::EntityRenderer>,
     bb: &Aabb,
-    rel: &Rel,
     in_view: &FrameVisibility,
 ) -> bool {
     if er.is_some_and(|er| !er.within_view_distance(e, s.pt, s.eye)) {
         return false;
     }
-    box_drawn_with_entity(e, bb, rel, in_view)
+    box_drawn_with_entity(e, bb, s.eye, in_view)
 }
 
 /// The game's entity test on the box inflated by 0.5, the one the entity renderer asks
-/// (`FrameVisibility::entity_shown`): the box shows exactly when its entity is drawn.
-fn box_drawn_with_entity(e: &Entity, bb: &Aabb, rel: &Rel, in_view: &FrameVisibility) -> bool {
+/// (`FrameVisibility::entity_shown`): the box shows exactly when its entity is drawn. `eye`: camera
+/// position, whose integer part is the origin of the frame.
+pub(crate) fn box_drawn_with_entity(e: &Entity, bb: &Aabb, eye: [f64; 3], in_view: &FrameVisibility) -> bool {
+    let rel = Rel { origin: [eye[0].floor() as i32, eye[2].floor() as i32] };
     let (lo, hi) = rel.b(&Aabb { min: bb.min.map(|v| v - 0.5), max: bb.max.map(|v| v + 0.5) });
     let always = crate::entity_render::drawn_outside_the_field(e);
     in_view.entity_shown(always, lo, hi, e.pos.map(|v| v.floor() as i32))
@@ -1137,7 +1138,7 @@ fn hitbox(
     let (min, max) = rel.b(&bb);
     // Like the entity renderer: display distance, then the game's entity test (field of view,
     // section of the entity's block compiled and appeared).
-    if !shown_by_renderer(s, e, er, &bb, rel, in_view) {
+    if !shown_by_renderer(s, e, er, &bb, in_view) {
         return;
     }
     lines.cuboid(Layer::Depth, min, max, 0xFFFF_FFFF, 2.5);
@@ -1938,7 +1939,7 @@ pub(crate) mod tests {
             let (lo, hi) = rel.b(&Aabb { min: bb.min.map(|v| v - 0.5), max: bb.max.map(|v| v + 0.5) });
             let block = pos.map(|v| v.floor() as i32);
             let entity_drawn = in_view.entity_shown(crate::entity_render::drawn_outside_the_field(&e), lo, hi, block);
-            let box_drawn = box_drawn_with_entity(&e, &bb, &rel, &in_view);
+            let box_drawn = box_drawn_with_entity(&e, &bb, [8.5, 70.0, 8.5], &in_view);
             assert_eq!(box_drawn, entity_drawn, "{kind} at {pos:?}");
             box_drawn
         };

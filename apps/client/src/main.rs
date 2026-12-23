@@ -193,7 +193,7 @@ mod memstats;
 mod startup;
 
 // Moved out of this file; other modules still reach them as `crate::...`.
-pub(crate) use app_entity_sets::holder_name;
+pub(crate) use app_entity_sets::team_holder;
 pub(crate) use grid_world::GridWorld;
 
 use hashbrown::{HashMap, HashSet};
