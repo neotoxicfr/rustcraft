@@ -93,8 +93,9 @@ the order down, up, north, south, west, east.
     end of the two fogs, rounded up like the reach), every section is drawn, under every switch.
     Measured from the eye: the energy swirl (twice the entity's box around its feet) and the
     cracks (their vertices, at most 32 blocks away); taken as infinitely far: the wall, the debug
-    faces, lightning and the dragon's rays. A crack under the crosshair or a wither fought at
-    close range in the Nether does not stop the cull.
+    faces, lightning, the dragon's rays and whatever the shaders of a pack draw in the world
+    (`resource-packs.md` § 6.3). A crack under the crosshair or a wither fought at close range in
+    the Nether does not stop the cull.
 - Improved transparency: a fog-coloured translucent fragment that a hidden section used to cover
   (it belongs to a farther section that is not hidden whole) enters the depth bounds and the
   wavelet transmittance of its pixel, which then weighs the nearer translucent fragments by a

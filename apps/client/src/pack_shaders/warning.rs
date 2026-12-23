@@ -38,6 +38,12 @@ const ALWAYS_OURS: [&str; 2] = ["minecraft:blur", "minecraft:entity_outline"];
 const EFFECTS_OF_THE_GAME: [&str; 5] =
     ["minecraft:blur", "minecraft:creeper", "minecraft:entity_outline", "minecraft:invert", "minecraft:spider"];
 
+/// `name`, of `shaders/core/`, is drawn the way of the packs.
+#[cfg(test)]
+pub(super) fn is_drawn(name: &str) -> bool {
+    DRAWN.contains(&name)
+}
+
 /// What to say of a pack that replaces the program `name`, or [`EFFECTS`].
 fn case_of(name: &str, drawn: &[&str]) -> Option<Case> {
     let cost = match name {
@@ -214,7 +220,7 @@ pub(crate) fn text(case: Case, owner: &Owner, lang: &str) -> (&'static str, Stri
 }
 
 impl Packs {
-    /// Shaders of the resources in use, once per load: when the server has the reply it waits for and a notification
+    /// Shaders of the resources in use, once per load and when improved transparency leaves more of them out: when the server has the reply it waits for and a notification
     /// would be seen. `in_world`: past the connection screen; `covered`: something else than the packs hides the
     /// notifications. The loading screen, the packs screen and the prompt of the server are drawn over them; the packs of
     /// a server or of a world loaded on the way into it wait for its terrain, whose screen covers them too.
@@ -225,7 +231,11 @@ impl Packs {
             return None;
         }
         self.shaders_untold = false;
-        self.shaders.clone()
+        let mut shaders = self.shaders.clone()?;
+        if !self.left_out_by_transparency.is_empty() {
+            Arc::make_mut(&mut shaders).left_out.extend(self.left_out_by_transparency.iter().cloned());
+        }
+        Some(shaders)
     }
 }
 
@@ -240,6 +250,7 @@ impl App {
             || self.debug.options_open()
             || self.front.covers_notifications();
         let Some(r) = &self.renderer else { return };
+        self.packs.leave_out_by_transparency(r.left_out_by_transparency());
         let Some(shaders) = self.packs.shaders_to_tell(self.front.in_world, covered) else { return };
         let told = rc_data::cache_root().join("shader_warnings.txt");
         let Some((case, path)) = to_tell(&shaders, &told, DRAWN) else { return };

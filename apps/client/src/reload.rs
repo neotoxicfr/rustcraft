@@ -4,6 +4,7 @@
 //! The GPU context (surface, adapter, device) is kept from one renderer to the next
 //! (`RUSTCRAFT_OPT_KEEP_GPU_ON_RELOAD`, on by default; `=0`: driver reopened as before).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -130,6 +131,8 @@ pub(crate) struct Packs {
     pub shaders: Option<Arc<PackShaderSources>>,
     /// The player was not told of them since they were loaded (`pack_shaders/warning.rs`).
     pub shaders_untold: bool,
+    /// Those that improved transparency leaves to ours, while it is on.
+    pub left_out_by_transparency: BTreeSet<String>,
 }
 
 /// Failure of the packs that the player is told of.
@@ -192,6 +195,23 @@ impl Packs {
         self.shaders_untold = self.shaders.is_some();
         if let Some(s) = &self.shaders {
             eprintln!("{s}");
+        }
+    }
+
+    /// Adds the programs that the card does not draw with to those the player will be told of.
+    pub fn leave_out(&mut self, programs: BTreeSet<String>) {
+        if let Some(shaders) = self.shaders.as_mut().filter(|_| !programs.is_empty()) {
+            Arc::make_mut(shaders).left_out.extend(programs);
+        }
+    }
+
+    /// Programs of the packs that improved transparency leaves to ours, on every frame. The player can turn it on at any
+    /// time: what nothing was said of is then to be told.
+    pub fn leave_out_by_transparency(&mut self, programs: Option<&BTreeSet<String>>) {
+        let (now, before) = (programs.unwrap_or(const { &BTreeSet::new() }), &self.left_out_by_transparency);
+        if now != before {
+            self.shaders_untold |= self.shaders.is_some() && !now.is_subset(before);
+            self.left_out_by_transparency = now.clone();
         }
     }
 
@@ -592,6 +612,8 @@ impl App {
         }
         r.enable_overlays(self.assets.clone(), self.models.clone(), self.data.clone());
         r.load_block_fx(&self.assets);
+        let left_out = r.load_pack_shaders(self.packs.shaders.as_deref());
+        self.packs.leave_out(left_out);
         let shaders = self.packs.shaders.clone();
         r.pack_effects = shaders.and_then(|s| PackEffects::new(s, self.assets.clone()));
         crate::memstats::step("renderer creation");
