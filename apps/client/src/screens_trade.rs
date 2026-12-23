@@ -11,6 +11,10 @@ use crate::menu::{Kind, Menu, Rules};
 use crate::menu_special::Sp;
 use crate::special::{Ctx, TITLE_COLOR, inside};
 
+mod narration;
+
+pub(crate) use narration::told_buttons;
+
 /// Experience thresholds of the merchant levels.
 const XP_LEVELS: [i32; 5] = [0, 10, 70, 150, 250];
 

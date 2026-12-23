@@ -77,6 +77,8 @@ struct List {
     offset: usize,
     current: usize,
     tab_cycles: bool,
+    /// Entry the narrator said last.
+    told: Option<usize>,
     last_mouse: (f32, f32),
     /// Rectangle (x, y, width, height) at the last draw.
     rect: (f32, f32, f32, f32),
@@ -124,6 +126,8 @@ pub struct CommandUi {
     pub field: Option<FieldAnchor>,
     /// Player list state the names of `data.players` were taken from.
     players_revision: Option<crate::players::Revision>,
+    /// Suggestion chosen since the narrator last looked, to say at once.
+    pub(crate) chosen: Option<Component>,
 }
 
 /// Screen field that carries the input (field text = input without the leading "/"): list and
@@ -610,12 +614,12 @@ impl CommandUi {
         self.usage_at = start;
         self.list = None;
         if self.allow && self.auto_suggest {
-            self.show(chat);
+            self.show(chat, false);
         }
     }
 
-    /// Opens the list if suggestions are ready.
-    fn show(&mut self, chat: &mut Chat) {
+    /// Opens the list if suggestions are ready. `asked`: by the player, who hears the first one.
+    fn show(&mut self, chat: &mut Chat, asked: bool) {
         let Some(s) = &self.ready else { return };
         if s.is_empty() {
             return;
@@ -638,6 +642,7 @@ impl CommandUi {
             offset: 0,
             current: 0,
             tab_cycles: false,
+            told: (!asked).then_some(0),
             last_mouse: (f32::NAN, f32::NAN),
             rect: (0.0, 0.0, 0.0, 0.0),
         });
@@ -652,6 +657,40 @@ impl CommandUi {
         let applied = l.items[l.current].apply(&l.original);
         let value: String = chat.input.as_ref().map(|i| i.text.iter().collect()).unwrap_or_default();
         chat.ghost = applied.strip_prefix(value.as_str()).map(str::to_owned);
+        if l.told != Some(l.current) {
+            self.chosen = self.told_suggestion();
+        }
+    }
+
+    /// Tooltip of the suggestion chosen in the open list.
+    fn chosen_tip(&self) -> Option<Component> {
+        let l = self.list.as_ref()?;
+        match l.items[l.current].tooltip.as_ref()? {
+            Tooltip::Key(k) => Some(Component::translate(k.clone(), Vec::new())),
+            Tooltip::Server(i) => self.tips.get(*i).cloned().flatten(),
+        }
+    }
+
+    /// What the narrator says of the suggestion chosen in the open list.
+    pub(crate) fn told_suggestion(&mut self) -> Option<Component> {
+        let tip = self.chosen_tip();
+        let l = self.list.as_mut()?;
+        l.told = Some(l.current);
+        let text = l.items[l.current].text.clone();
+        let mut args = vec![(l.current + 1).to_string(), l.items.len().to_string(), text];
+        let mut args: Vec<Arg> = args.drain(..).map(Arg::Text).collect();
+        let key = if tip.is_some() { "narration.suggestion.tooltip" } else { "narration.suggestion" };
+        args.extend(tip.map(Arg::Component));
+        Some(Component::translate(key, args))
+    }
+
+    /// How to use the list of a command block (that of the chat is not read).
+    pub(crate) fn list_usage(&self) -> &'static str {
+        if self.list.as_ref().is_some_and(|l| l.tab_cycles) {
+            "narration.suggestion.usage.cycle.hidable"
+        } else {
+            "narration.suggestion.usage.fill.hidable"
+        }
     }
 
     fn cycle(&mut self, chat: &mut Chat, d: i64) {
@@ -723,7 +762,7 @@ impl CommandUi {
             }
         } else if let Key::Tab { .. } = key {
             // No "hideable" mode in the chat: Tab opens the list.
-            self.show(chat);
+            self.show(chat, true);
             return Outcome::None;
         }
         match key {
@@ -937,17 +976,11 @@ impl CommandUi {
             let Some(l) = &self.list else { return };
             if hovered
                 && let Some(m) = mouse
-                && let Some(tip) = &l.items[l.current].tooltip
+                && let Some(c) = self.chosen_tip()
             {
-                let c = match tip {
-                    Tooltip::Key(k) => Some(Component::translate(k.clone(), Vec::new())),
-                    Tooltip::Server(i) => self.tips.get(*i).cloned().flatten(),
-                };
-                if let Some(c) = c {
-                    gui.next_layer();
-                    let chars = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
-                    crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
-                }
+                gui.next_layer();
+                let chars = rc_text::styled_chars(&rc_text::flatten(&c, &gui.lang));
+                crate::widgets::draw_tooltip(gui, q, &[chars], (m.0 as i32, m.1 as i32, 0, 0), Some(m));
             }
             crate::widgets::button_cursor(mouse.is_some_and(|m| l.contains(m)), true);
             return;

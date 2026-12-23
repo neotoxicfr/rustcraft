@@ -739,6 +739,6 @@ happens; slot −1 when the button comes up on the background).
    `inventories.md` § 6.7).
 7. **Trim demonstrations** (`smithing_trim`): random draw; the exact order cannot be
    reproduced, no gameplay consequence.
-8. **Narration** (screen reader) of the buttons and tabs: out of scope.
+8. **Narration** (screen reader) of the buttons and tabs: `narrator.md` § 6 and § 7.
 9. `update_recipes` (property sets, stonecutter recipes): out of this spec; needed for
    "smeltable / fuel" (`inventories.md` § 6.2), not for the book.

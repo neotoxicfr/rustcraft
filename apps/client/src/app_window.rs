@@ -39,6 +39,7 @@ impl ApplicationHandler for App {
         if self.reload_blocks_input(&event) {
             return;
         }
+        self.narrator_event(&event);
         // F3 and F3 + … keys (`debug-f3.md` § 6): over every screen, those outside a world included.
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && self.debug_key_event(key)

@@ -21,6 +21,8 @@ use crate::server_list::Column;
 use crate::widgets::{self, Event, Kind, Panel, TextField, Widget, chars, tr};
 use crate::world_list::{In as Input, feed};
 
+mod narration;
+
 const SEARCH: u32 = 1;
 const OPEN_FOLDER: u32 = 2;
 const DONE: u32 = 3;
@@ -89,6 +91,8 @@ pub(crate) struct PackScreen {
     title: &'static str,
     pub panel: Panel,
     size: (i32, i32),
+    /// Mouse when the packs were last drawn (narrator).
+    mouse: Option<(f32, f32)>,
     scroll: [f32; 2],
     /// Scroll bar held by the mouse: its list, last ordinate of the mouse.
     held_bar: Option<(Side, f32)>,
@@ -296,6 +300,7 @@ impl PackScreen {
             title,
             panel: Panel::default(),
             size: (-1, -1),
+            mouse: None,
             scroll: [0.0; 2],
             held_bar: None,
             rows: [None, None],
@@ -824,6 +829,7 @@ impl PackScreen {
         if let Some(Confirm::Incompatible(_, c) | Confirm::Drop(_, c) | Confirm::Notice(c)) = &mut self.confirm {
             return c.draw(gui, q, o, mouse, 0.0);
         }
+        self.mouse = mouse;
         gui.next_layer();
         widgets::menu_background(gui, o.i("menuBackgroundBlurriness"), self.inworld);
         gui.next_layer();

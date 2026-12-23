@@ -9,7 +9,7 @@ Floating-point parameter `p`, integer `n = floor(p + 0.5)`.
 
 | Type | Effect |
 |---|---|
-| 0 | System message `block.minecraft.spawn.not_valid` in the chat. |
+| 0 | System message `block.minecraft.spawn.not_valid` in the chat, unless the chat is hidden. |
 | 1, 2, 7, 8 | Rain and thunderstorm (`rc-env`). |
 | 3 | Local game mode = `n`. |
 | 4 | End screen (§ 1); when it closes, `client_command` 0 (respawn). |

@@ -18,10 +18,12 @@ use crate::server::Server;
 pub struct EncState {
     /// Last window opened (`container_close`).
     pub window: i32,
+    /// Number of the next message of a player: a client leaves on a gap.
+    pub next_message: i32,
 }
 
 /// Packet: identifier then body.
-fn pk(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+pub(super) fn pk(id: i32, f: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
     let mut w = Vec::with_capacity(32);
     write_varint(&mut w, id);
     f(&mut w);
@@ -661,6 +663,7 @@ impl Server {
                 text(w, c);
                 true.encode(w);
             })),
+            Event::SilentActionBar(c) => out.push(pk(ids.action_bar, |w| text(w, c))),
             Event::Commands(_) => {
                 if let Some(body) = crate::lan::commands_body(self, self.cmd.op) {
                     out.push(pk(ids.commands, |w| w.extend_from_slice(&body)));

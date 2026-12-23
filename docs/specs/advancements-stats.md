@@ -364,7 +364,11 @@ over `(0, 0, 234, 113)`, then the hovered node's tooltip.
 - On the first `award_stats`: tabs replaced by the 3 lists, first one selected. Items /
   Mobs tabs active only if their list is non-empty, otherwise inactive with tooltip
   `gui.stats.none_found`. Later `award_stats` rebuild nothing (the General list reads
-  the values live, the other two are frozen).
+  the values live, the other two are frozen). The new bar takes the focus of the screen, but none of its tabs
+  has it (`narrator.md` § 6): the General tab is shown without a sound, and the next Tab or arrow goes to it.
+- Focus: tabs, then the rows of General and Mobs (the row chosen, otherwise the first one, or the last one from
+  below), then "Done". Up and Down go through the rows; past the ends the row is no longer chosen and the focus
+  goes to the tabs or to "Done". Outline of the row chosen: § 1.9.
 - Lists: content area `y = 24`, `h = H − 24 − 33`, **row width 280**, standard scrolling and
   selection (§ 1.9). List background not drawn (all three); separators not drawn
   for General and Mobs, drawn for Items.

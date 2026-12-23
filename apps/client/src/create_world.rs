@@ -21,9 +21,12 @@ use crate::options::Options;
 use crate::pack_screen::{self, PackScreen};
 use crate::pack_stack::{FolderWatch, PackEntry, PackStack, VANILLA};
 use crate::server_list::Column;
-use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
+use crate::widgets::{self, Entry, Event, Kind, List, Panel, TabFocus, TextField, Widget, chars, tr};
 use crate::world_list::{In, Job, Message, Msg, Out, background, colored, feed, italic, saves_dir, t};
 use crate::world_options::{RulesEditor, RulesOut};
+
+mod narration;
+use narration::name_switch;
 
 // ---------- Shared data ----------
 
@@ -308,6 +311,11 @@ fn alt_down() -> bool {
     ALT_DOWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Text key of a world type.
+fn type_key(id: &str) -> String {
+    format!("generator.{}", id.replacen(':', ".", 1))
+}
+
 /// Generator of a re-created overworld.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RecreatedGenerator {
@@ -475,12 +483,14 @@ fn parse_flat(text: &str, base: &Nbt, biomes: &[String]) -> Option<Nbt> {
 }
 
 /// Displayed name of a layer block: the name of its [`layer_item`] (a block's item is named after
-/// the block, so the block key comes first; the buckets only have an item key).
+/// the block, so the block key comes first; the buckets only have an item key). Nether wart and resin
+/// have both keys and their item its own, translated otherwise in some languages.
 fn block_name(lang: &rc_text::Lang, id: &str) -> String {
     let item = layer_item(id);
     let short = item.strip_prefix("minecraft:").unwrap_or(&item);
     let block_key = format!("block.minecraft.{short}");
-    let key = if lang.map.contains_key(&block_key) { block_key } else { format!("item.minecraft.{short}") };
+    let own_name = matches!(short, "nether_wart" | "resin_clump");
+    let key = if !own_name && lang.map.contains_key(&block_key) { block_key } else { format!("item.minecraft.{short}") };
     crate::widgets::tr(lang, &key, &[])
 }
 
@@ -518,6 +528,11 @@ impl ItemIcons {
             env: crate::stack::HudEnv::empty(),
             inventory: Default::default(),
         }
+    }
+
+    /// There is an item of this name (without namespace).
+    fn has(&self, name: &str) -> bool {
+        self.by_name.contains_key(&format!("minecraft:{name}"))
     }
 
     /// Icon of the item `name` at (x, y), nothing for an unknown item or air (an empty stack).
@@ -587,6 +602,8 @@ enum MainKey {
 const TAB_H: i32 = 24;
 const FOOT_H: i32 = 33;
 
+const TABS: [&str; 3] = ["createWorld.tab.game.title", "createWorld.tab.world.title", "createWorld.tab.more.title"];
+
 const NAME: u32 = 1;
 const MODE: u32 = 2;
 const DIFFICULTY: u32 = 3;
@@ -640,6 +657,9 @@ pub struct CreateWorld {
     target: String,
     /// Origin of the tab grid layers (for the labels).
     origin: (i32, i32),
+    /// Tab under the mouse at the last draw.
+    tab_hover: Option<usize>,
+    tabs: TabFocus,
 }
 
 /// Sub-screens of the creation.
@@ -721,6 +741,8 @@ impl CreateWorld {
             notices: Vec::new(),
             target: String::new(),
             origin: (0, 0),
+            tab_hover: None,
+            tabs: TabFocus::default(),
         }
     }
 
@@ -1039,7 +1061,7 @@ impl CreateWorld {
 
     fn preset_key(&self) -> String {
         match &self.world_type {
-            Some(id) => format!("generator.{}", id.replacen(':', ".", 1)),
+            Some(id) => type_key(id),
             None => "generator.custom".into(),
         }
     }
@@ -1062,7 +1084,7 @@ impl CreateWorld {
         self.size = size;
         let (w, h) = size;
         let area = h - FOOT_H - TAB_H;
-        let mut v = Vec::new();
+        let mut v = vec![TabFocus::component(w)];
         match self.tab {
             0 => {
                 let (x0, y0) = ((w - 210) / 2, TAB_H + (area - 117).max(0) / 6);
@@ -1169,6 +1191,7 @@ impl CreateWorld {
                 v.push(Widget::button(DATA_PACKS, x0, y0 + 56, 210, &t(gui, "selectWorld.dataPacks")));
             }
         }
+        self.name_components(gui, &mut v);
         v.push(Widget::button(CREATE, w / 2 - 154, h - 26, 150, &t(gui, "selectWorld.create")));
         v.push(Widget::button(CANCEL, w / 2 + 4, h - 26, 150, &t(gui, "gui.cancel")));
         let keyboard = self.panel.keyboard;
@@ -1188,7 +1211,7 @@ impl CreateWorld {
         let mut line = chars(a);
         line.extend(italic(chars(&self.target)));
         line.extend(chars(b));
-        wd.tooltip = rc_text::wrap(gui, &line, 170.0);
+        wd.set_tooltip_chars(gui, &line);
     }
 
     fn relayout(&mut self) {
@@ -1206,12 +1229,12 @@ impl CreateWorld {
     }
 
     /// Tab change (click, Ctrl+Tab, Ctrl+digit): the click sound comes from the change
-    /// itself, never from the tab button (re-clicking the current tab is silent).
+    /// itself, never from the tab button (re-clicking the current tab is silent). A component of both
+    /// tabs ("Create", "Cancel") keeps the focus.
     fn select_tab(&mut self, i: usize) {
         if i != self.tab {
             self.panel.clicks += 1;
             self.tab = i;
-            self.panel.focus = None;
             self.relayout();
         }
     }
@@ -1395,19 +1418,29 @@ impl CreateWorld {
             In::Press(m, 0, _) => {
                 if let Some(k) = self.tab_at(w, *m) {
                     self.select_tab(k);
+                    self.tabs.clicked(&mut self.panel, k);
                     return Vec::new();
                 }
             }
             In::Key(KeyCode::Tab, mods) if mods.control_key() => {
                 let n = if mods.shift_key() { (self.tab + 2) % 3 } else { (self.tab + 1) % 3 };
                 self.select_tab(n);
+                self.tabs.chosen(&mut self.panel, KeyCode::Tab, n);
                 return Vec::new();
             }
             // Ctrl + digit: 1 → first tab, 0 → tenth, capped at the last.
             In::Key(k, mods) if mods.control_key() && digit(*k).is_some() => {
                 let d = digit(*k).unwrap_or(1);
-                self.select_tab(((d + 9) % 10).min(2));
+                let n = ((d + 9) % 10).min(2);
+                self.select_tab(n);
+                self.tabs.chosen(&mut self.panel, *k, n);
                 return Vec::new();
+            }
+            In::Key(k, _) => {
+                if let Some(n) = self.tabs.key(&mut self.panel, *k, self.tab, [true; 3]) {
+                    self.select_tab(n);
+                    return Vec::new();
+                }
             }
             _ => {}
         }
@@ -1432,7 +1465,7 @@ impl CreateWorld {
                     if let Some(wd) = &mut wd {
                         self.name_tooltip(gui, wd);
                         if let Some(n) = self.panel.get_mut(NAME) {
-                            n.tooltip = wd.tooltip.clone();
+                            (n.tooltip, n.tip) = (wd.tooltip.clone(), wd.tip.clone());
                         }
                     }
                 }
@@ -1488,7 +1521,7 @@ impl CreateWorld {
     /// Enter, like the game; a focused button does (it returns its event).
     fn feed_main(&mut self, i: &In<'_>) -> (Vec<Event>, MainKey) {
         let enter = matches!(i, In::Key(KeyCode::Enter | KeyCode::NumpadEnter, _));
-        let (ev, escape) = feed(&mut self.panel, i);
+        let (ev, escape) = self.tabs.navigate(&mut self.panel, self.tab, |p| feed(p, i));
         let key = if escape {
             MainKey::Escape
         } else if enter && ev.is_empty() {
@@ -1652,13 +1685,14 @@ impl CreateWorld {
         let (x0, tw) = tab_bar(w);
         gui.sprite_tiled("bg/header_separator", 0.0, f(TAB_H - 2), f(x0), f(TAB_H), 32.0, 2.0, 0.0, 0.0);
         gui.sprite_tiled("bg/header_separator", f(x0 + 3 * tw), f(TAB_H - 2), f(w), f(TAB_H), 32.0, 2.0, 0.0, 0.0);
-        let keys = ["createWorld.tab.game.title", "createWorld.tab.world.title", "createWorld.tab.more.title"];
         let hovered = mouse.and_then(|m| self.tab_at(w, m));
-        for (i, key) in keys.iter().enumerate() {
+        self.tab_hover = hovered;
+        let focused = self.tabs.get(&self.panel);
+        for (i, key) in TABS.iter().enumerate() {
             let x = x0 + tw * i as i32;
             let selected = i == self.tab;
             let hl = hovered == Some(i);
-            let s = match (selected, hl) {
+            let s = match (selected, hl || focused == Some(i)) {
                 (true, true) => "widget/tab_selected_highlighted",
                 (true, false) => "widget/tab_selected",
                 (false, true) => "widget/tab_highlighted",
@@ -1848,7 +1882,7 @@ impl Experiments {
         let gy = self.top + 9 * self.info.len() as i32 + 15 + 4;
         let mut v = Vec::new();
         for (k, on) in self.on.iter().enumerate() {
-            v.push(Widget::new(
+            let mut switch = Widget::new(
                 E_SWITCH + k as u32,
                 Kind::Cycle,
                 x0 + 299 - 44,
@@ -1856,7 +1890,10 @@ impl Experiments {
                 44,
                 20,
                 chars(&on_off(gui, *on)),
-            ));
+            );
+            let [name, info] = ["name", "description"].map(|x| t(gui, &format!("dataPack.{}.{x}", FEATURE_PACKS[k])));
+            name_switch(gui, &mut switch, &name, &info, !*on);
+            v.push(switch);
         }
         v.push(Widget::button(E_DONE, w / 2 - 154, h - 26, 150, &t(gui, "gui.done")));
         v.push(Widget::button(E_CANCEL, w / 2 + 4, h - 26, 150, &t(gui, "gui.cancel")));
@@ -2137,11 +2174,13 @@ struct FlatEdit {
     size: (i32, i32),
     flat: Nbt,
     icons: Option<ItemIcons>,
+    /// The mouse is on the titles of the columns (narrator).
+    on_titles: bool,
 }
 
 impl FlatEdit {
     fn new(flat: Nbt) -> FlatEdit {
-        FlatEdit { panel: Panel::default(), size: (-1, -1), flat, icons: None }
+        FlatEdit { panel: Panel::default(), size: (-1, -1), flat, icons: None, on_titles: false }
     }
 
     fn set(&mut self, flat: Nbt) {
@@ -2222,6 +2261,7 @@ impl FlatEdit {
 
     fn draw(&mut self, gui: &mut Gui, q: &wgpu::Queue, o: &Options, mouse: Option<(f32, f32)>, time: f64) {
         self.layout(gui);
+        self.on_titles = mouse.zip(self.panel.list.as_ref()).is_some_and(|(m, l)| l.over_titles(m, 13));
         background(gui, o);
         let w = gui.width as i32;
         widgets::centered(gui, q, &chars(&t(gui, "createWorld.customize.flat.title")), w / 2, 12, 0xffff_ffff);
@@ -2289,6 +2329,11 @@ const PR_CANCEL: u32 = 3;
 /// `FlatPresets::size` once a preset of the list is picked, until the next layout.
 const PRESET_PICKED: (i32, i32) = (-2, -2);
 
+fn preset_name(gui: &Gui, p: &rc_sim::storage::FlatPreset) -> String {
+    let k = format!("flat_world_preset.{}", p.id.replace(':', "."));
+    t(gui, &k)
+}
+
 /// Flat presets list. Walking it with the arrows only outlines a preset: a click, Enter or Space
 /// takes its settings.
 struct FlatPresets {
@@ -2324,7 +2369,8 @@ impl FlatPresets {
         let picked = self.size == PRESET_PICKED;
         self.size = size;
         let (w, h) = size;
-        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(self.export_field(picked))), 50, 40, w - 100, 20, Vec::new());
+        let export = Widget::new(PR_EXPORT, Kind::Field(Box::new(self.export_field(picked))), 50, 40, w - 100, 20, Vec::new())
+            .named(t(gui, "createWorld.customize.presets.share"));
         let mut sel =
             Widget::button(PR_SELECT, w / 2 - 155, h - 28, 150, &t(gui, "createWorld.customize.presets.select"));
         let old = self.panel.list.take();
@@ -2420,13 +2466,7 @@ impl FlatPresets {
         widgets::centered(gui, q, &chars(&t(gui, "createWorld.customize.presets.title")), w / 2, 8, 0xffff_ffff);
         gui.text(q, &chars(&t(gui, "createWorld.customize.presets.share")), 51.0, 30.0, 0xffa0_a0a0, true, 0);
         gui.text(q, &chars(&t(gui, "createWorld.customize.presets.list")), 51.0, 68.0, 0xffa0_a0a0, true, 0);
-        let names: Vec<String> = presets
-            .iter()
-            .map(|p| {
-                let k = format!("flat_world_preset.{}", p.id.replace(':', "."));
-                t(gui, &k)
-            })
-            .collect();
+        let names: Vec<String> = presets.iter().map(|p| preset_name(gui, p)).collect();
         let selected = self.panel.list.as_ref().and_then(|l| l.selected);
         let focused = self.panel.focus.is_none();
         let icons = list_icons(&mut self.icons);
@@ -2552,6 +2592,7 @@ impl Buffet {
         self.size = size;
         self.refill(gui, biomes);
         let (w, h) = size;
+        // The game gives no name to this field.
         let mut field = TextField::new(chars(&format!("§7§o{}", t(gui, "createWorld.customize.buffet.search"))));
         field.replace(self.filter.chars().collect(), usize::MAX);
         // Header of 40: title (9) + 3 + search (15) centred, rounded to nearest (y 7, 19).
@@ -2663,6 +2704,8 @@ impl Buffet {
 
 #[cfg(test)]
 mod ecarts_m31_tests;
+#[cfg(test)]
+mod ecarts_m41_tests;
 #[cfg(test)]
 mod pack_world_types_tests;
 #[cfg(test)]
@@ -2924,6 +2967,12 @@ mod tests {
             ("block.minecraft.water", "Water"),
             ("item.minecraft.water_bucket", "Water Bucket"),
             ("item.minecraft.lava_bucket", "Lava Bucket"),
+            ("block.minecraft.nether_wart", "Warts (block)"),
+            ("item.minecraft.nether_wart", "Wart (item)"),
+            ("block.minecraft.resin_clump", "Resin (block)"),
+            ("item.minecraft.resin_clump", "Resin (item)"),
+            ("block.minecraft.cauldron", "Cauldron"),
+            ("item.minecraft.cauldron", "Old Cauldron"),
         ] {
             lang.map.insert(k.into(), v.into());
         }
@@ -2932,6 +2981,9 @@ mod tests {
             "Water Bucket".to_owned()
         ));
         assert_eq!(block_name(&lang, "lava"), "Lava Bucket");
+        assert_eq!(block_name(&lang, "minecraft:nether_wart"), "Wart (item)");
+        assert_eq!(block_name(&lang, "resin_clump"), "Resin (item)");
+        assert_eq!(block_name(&lang, "cauldron"), "Cauldron", "item named after its block");
         assert_eq!((layer_item("stone"), block_name(&lang, "minecraft:stone")), ("minecraft:stone".to_owned(), "Stone".to_owned()));
     }
 

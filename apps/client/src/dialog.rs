@@ -22,6 +22,10 @@ use crate::links::ItemTips;
 use crate::pause::Top;
 use crate::widgets::{Cursor, Event, Kind, List, Panel, TextField, Widget, request_cursor};
 
+mod narration;
+
+pub(crate) use narration::NameOf;
+
 fn get<'a>(n: &'a Nbt, key: &str) -> Option<&'a Nbt> {
     match n {
         Nbt::Compound(v) => v.iter().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -1048,6 +1052,8 @@ impl Wait {
 struct Waiting {
     count: Wait,
     panel: Panel,
+    /// The button has just been made active: the narrator reads the screen again.
+    ended: bool,
 }
 
 impl Waiting {
@@ -1057,12 +1063,13 @@ impl Waiting {
         (button.visible, button.active) = (false, false);
         let mut panel = Panel::new(vec![button]);
         panel.keyboard = keyboard;
-        Waiting { count: Wait::default(), panel }
+        Waiting { count: Wait::default(), panel, ended: false }
     }
 
     fn tick(&mut self) {
         self.count.tick();
         let button = &mut self.panel.widgets[0];
+        self.ended |= self.count.active && !button.active;
         (button.visible, button.active) = (self.count.visible, self.count.active);
     }
 }
@@ -1386,7 +1393,7 @@ impl Screen {
         let make_button = |gui: &Gui, id: u32, b: &Button| {
             let mut w = Widget::new(id, Kind::Button, 0, 0, b.width, 20, chars(gui, &b.label));
             if let Some(t) = &b.tooltip {
-                w.tooltip = rc_text::wrap(gui, &chars(gui, t), 170.0);
+                w.set_tooltip_chars(gui, &chars(gui, t));
             }
             w
         };

@@ -52,6 +52,8 @@ pub struct WinScreen {
     sources: [Option<String>; 3],
     player: String,
     lines: Vec<Line>,
+    /// Texts before they are cut in lines, for the narrator: the empty ones count.
+    told: Vec<String>,
     /// Font identity the widths of the centered lines were measured with.
     measured_fonts: Option<usize>,
     /// "minceraft" logo (one chance in 10000).
@@ -81,6 +83,7 @@ impl WinScreen {
             ],
             player: player.to_owned(),
             lines: Vec::new(),
+            told: Vec::new(),
             measured_fonts: None,
             minceraft: rng.next_float() < 1.0e-4,
             scroll: 0.0,
@@ -129,8 +132,9 @@ impl WinScreen {
         };
         let empty = || Line::new(Vec::new(), false);
         let mut lines = Vec::new();
+        let mut told = Vec::new();
         let mut rng = rc_audio::JavaRandom::new(POEM_SEED);
-        let mut poem = |text: &str, lines: &mut Vec<Line>| {
+        let mut poem = |text: &str, lines: &mut Vec<Line>, told: &mut Vec<String>| {
             for raw in text.lines() {
                 let mut line = raw.replace("PLAYERNAME", &self.player);
                 while let Some(p) = line.find(OBFUSCATE_TOKEN) {
@@ -138,6 +142,7 @@ impl WinScreen {
                     line = format!("{}§f§k{}{}", &line[..p], &"XXXXXXXX"[..n], &line[p + OBFUSCATE_TOKEN.len()..]);
                 }
                 let chars = plain(&line);
+                told.extend([line, String::new()]);
                 // Empty line: no text line, only the line spacing that follows.
                 if !chars.is_empty() {
                     for l in rc_text::wrap(gui, &chars, 256.0) {
@@ -148,11 +153,13 @@ impl WinScreen {
             }
             for _ in 0..8 {
                 lines.push(empty());
+                told.push(String::new());
             }
         };
         if let Some(t) = &self.sources[0] {
-            poem(t, &mut lines);
+            poem(t, &mut lines, &mut told);
         }
+        let poem_lines = lines.len();
         if let Some(json) = self.sources[1].as_ref().and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok()) {
             let str_of = |v: &serde_json::Value, k: &str| v.get(k).and_then(|s| s.as_str()).unwrap_or("").to_owned();
             let arr = |v: &serde_json::Value, k: &str| v.get(k).and_then(|a| a.as_array()).cloned().unwrap_or_default();
@@ -181,13 +188,22 @@ impl WinScreen {
                 }
             }
         }
+        let credits = lines[poem_lines..].iter().map(|l| crate::widgets::text_of(&l.chars));
+        told.extend(credits.filter(|l| l != SECTION_HEADING));
         if let Some(t) = &self.sources[2] {
-            poem(t, &mut lines);
+            poem(t, &mut lines, &mut told);
         }
         if lines.is_empty() {
             lines.push(empty());
         }
         self.lines = lines;
+        self.told = told;
+    }
+
+    /// Everything written, for the narrator.
+    pub(crate) fn narration(&mut self, gui: &Gui) -> String {
+        self.build(gui);
+        self.told.join(". ")
     }
 
     /// End portal background (poem only; otherwise menu background, not handled here).
