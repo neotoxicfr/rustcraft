@@ -13,8 +13,17 @@ pub(crate) mod warning;
 /// Shaders and effects that the packs of the loaded stack replace, none of them refused.
 pub(crate) struct PackShaderSources {
     pub replaced: Replaced,
-    /// False: the compiler of the game is missing. The packs are kept, but these shaders cannot be used.
-    pub judged: bool,
+    /// Why the game's verdict is not known: the packs are kept, but these shaders cannot be used.
+    pub unjudged: Option<Unjudged>,
+}
+
+/// Why nothing says whether the game accepts the shaders of the packs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unjudged {
+    /// The compiler of the installed game is missing or damaged.
+    NoCompiler,
+    /// The list of its pipelines cannot be read.
+    NoPipelines,
 }
 
 impl std::fmt::Display for PackShaderSources {
@@ -23,7 +32,7 @@ impl std::fmt::Display for PackShaderSources {
         let packs: Vec<_> = by_pack.iter().map(|p| p.path.file_name().unwrap_or_default().to_string_lossy()).collect();
         write!(f, "shaders of packs: {} programs and {} screen effects", programs.len(), chains.len())?;
         write!(f, " replaced by {}, not drawn yet", packs.join(", "))?;
-        f.write_str(if self.judged { "" } else { " (not judged)" })
+        f.write_str(if self.unjudged.is_none() { "" } else { " (not judged)" })
     }
 }
 
@@ -33,10 +42,10 @@ fn enabled() -> bool {
 }
 
 /// Runs `bake` while another thread compares the shaders of the packs with the game's, then has `judge` compile what
-/// changes (`None`: it cannot). `None` if either fails; without shaders in the packs, `bake` alone.
+/// changes. `None` if either fails; without shaders in the packs, `bake` alone.
 pub(crate) fn judged_beside<T>(
     assets: &Assets,
-    judge: impl FnOnce(&Replaced) -> Option<Verdict> + Send,
+    judge: impl FnOnce(&Replaced) -> Result<Verdict, Unjudged> + Send,
     bake: impl FnOnce() -> Option<T>,
 ) -> Option<(Option<Arc<PackShaderSources>>, T)> {
     if !enabled() || !rc_pack_shaders::may_replace(assets) {
@@ -57,7 +66,7 @@ pub(crate) fn judged_beside<T>(
 /// `Err`: why the load fails.
 fn accepted(
     assets: &Assets,
-    judge: impl FnOnce(&Replaced) -> Option<Verdict>,
+    judge: impl FnOnce(&Replaced) -> Result<Verdict, Unjudged>,
 ) -> Result<Option<Arc<PackShaderSources>>, String> {
     let t = Instant::now();
     let Some(replaced) = rc_pack_shaders::scan(assets) else { return Ok(None) };
@@ -67,7 +76,7 @@ fn accepted(
     }
     let verdict = judge(&replaced);
     eprintln!("shaders of packs: compared and judged in {:.0} ms", t.elapsed().as_secs_f64() * 1e3);
-    if let Some(Verdict { refused, optional_refused }) = &verdict {
+    if let Ok(Verdict { refused, optional_refused }) = &verdict {
         if !refused.is_empty() {
             return Err(listed(refused));
         }
@@ -75,7 +84,7 @@ fn accepted(
             eprintln!("shaders of packs: the game does without {}", listed(optional_refused));
         }
     }
-    Ok(Some(Arc::new(PackShaderSources { replaced, judged: verdict.is_some() })))
+    Ok(Some(Arc::new(PackShaderSources { replaced, unjudged: verdict.err() })))
 }
 
 /// Names of the pipelines, then each reason once: those that use the same program mostly share it.
@@ -85,12 +94,15 @@ fn listed(refused: &[(String, String)]) -> String {
     format!("{}\n{}", names.join(", "), reasons.into_iter().collect::<Vec<_>>().join("\n"))
 }
 
-/// Verdict of the installed game; `None`, with a line in the log: its compiler or its pipelines cannot be read. The
+/// Verdict of the installed game; `Err`, with a line in the log: its compiler or its pipelines cannot be read. The
 /// packs are kept then: refusing would have a server that requires its pack turn the player away.
-pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replaced) -> Option<Verdict> {
-    let judge = Judge::open(install)?;
-    let table = rc_data::shader_table(&install.version).map_err(|e| eprintln!("shaders of packs: {e}")).ok()?;
-    Some(judge.check(&table, replaced))
+pub(crate) fn verdict_of_the_game(install: &rc_data::Install, replaced: &Replaced) -> Result<Verdict, Unjudged> {
+    let judge = Judge::open(install).ok_or(Unjudged::NoCompiler)?;
+    let table = rc_data::shader_table(&install.version).map_err(|e| {
+        eprintln!("shaders of packs: {e}");
+        Unjudged::NoPipelines
+    })?;
+    Ok(judge.check(&table, replaced))
 }
 
 #[cfg(test)]

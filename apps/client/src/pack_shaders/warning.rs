@@ -6,10 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use rc_assets::Assets;
-use rc_pack_shaders::{Judge, PackShaders, Replaced};
+use rc_pack_shaders::PackShaders;
 use rc_text::{Component, Metrics};
 
-use super::PackShaderSources;
+use super::{PackShaderSources, Unjudged};
 use crate::App;
 use crate::front::VERSION_NAME;
 use crate::gui::Gui;
@@ -75,39 +75,45 @@ fn case_of(name: &str, drawn: &[&str]) -> Option<Case> {
     if drawn.contains(&name) { cost } else { Some(Case::PartlyIgnored) }
 }
 
-/// What to say of `pack`, one of those of `replaced`; `None`: nothing.
-fn case(replaced: &Replaced, pack: &PackShaders, judged: bool, drawn: &[&str]) -> Option<Case> {
+/// What to say of `pack`, one of those of `shaders`; `None`: nothing.
+fn case(shaders: &PackShaderSources, pack: &PackShaders, drawn: &[&str]) -> Option<Case> {
+    let PackShaderSources { replaced, unjudged } = shaders;
     let programs = pack.programs.iter().filter_map(|p| p.id.strip_prefix("minecraft:core/"));
     // One that cannot be read does not exist for the game: it only matters in place of the game's.
     let exists = |id: &String| replaced.sources.chains.contains_key(id) || EFFECTS_OF_THE_GAME.contains(&id.as_str());
     let effects = pack.chains.iter().any(exists).then_some(EFFECTS);
-    let drawn = if judged { drawn } else { &[] };
+    let drawn = if unjudged.is_none() { drawn } else { &[] };
     let worst = programs.chain(effects).filter_map(|name| case_of(name, drawn)).max()?;
-    Some(if judged { worst } else { Case::NoCompiler })
+    Some(if *unjudged == Some(Unjudged::NoCompiler) { Case::NoCompiler } else { worst })
 }
 
-/// What to say of the pack at `path`, alone over the game. Reads the game's shaders: not for the thread that draws.
+/// What to say of the pack at `path`, alone over the game; nothing if the game refuses it: it would not be drawn our way,
+/// it would not load. Compiles what it replaces: not for the thread that draws.
 pub(crate) fn case_of_pack(path: &Path) -> Option<Case> {
     if !super::enabled() {
         return None;
     }
     let install = rc_data::locate(VERSION_NAME).ok()?;
-    let replaced = rc_pack_shaders::scan(&Assets::lazy(&install.client_jar, &[path.to_owned()], None))?;
-    case(&replaced, replaced.by_pack.first()?, Judge::open(&install).is_some(), DRAWN)
+    let assets = Assets::lazy(&install.client_jar, &[path.to_owned()], None);
+    let shaders = super::accepted(&assets, |replaced| super::verdict_of_the_game(&install, replaced)).ok()??;
+    case(&shaders, shaders.replaced.by_pack.first()?, DRAWN)
 }
 
 /// Pack to name, and what to say of it, for the packs the file `told` does not list yet: the most serious case, of the
-/// highest pack. All are then listed, by what their shaders contain. Without a compiler, said at every load instead.
+/// highest pack. All are then listed, by what their shaders contain and by case: a pack left out in part, whose terrain
+/// a later version draws, is spoken of again. Without a compiler, said at every load instead.
 fn to_tell<'a>(shaders: &'a PackShaderSources, told: &Path, drawn: &[&str]) -> Option<(Case, &'a Path)> {
-    let PackShaderSources { replaced, judged } = shaders;
-    let old = if *judged { std::fs::read_to_string(told).unwrap_or_default() } else { String::new() };
-    let new: Vec<(&PackShaders, String)> = replaced.by_pack.iter().map(|p| (p, hex(&p.digest))).collect();
-    let new = || new.iter().filter(|(_, digest)| !old.lines().any(|line| line == digest));
-    let found = new()
-        .filter_map(|(p, _)| Some((case(replaced, p, *judged, drawn)?, p.path.as_path())))
-        .reduce(|top, p| if p.0 > top.0 { p } else { top })?;
-    if *judged {
-        let lines: String = new().map(|(_, digest)| format!("{digest}\n")).collect();
+    let once = shaders.unjudged != Some(Unjudged::NoCompiler);
+    let old = if once { std::fs::read_to_string(told).unwrap_or_default() } else { String::new() };
+    let line = |p: &'a PackShaders| {
+        let case = case(shaders, p, drawn)?;
+        Some((case, p.path.as_path(), format!("{} {case:?}", hex(&p.digest))))
+    };
+    let mut new: Vec<(Case, &Path, String)> = shaders.replaced.by_pack.iter().filter_map(line).collect();
+    new.retain(|(.., line)| !old.lines().any(|l| l == line));
+    let found = new.iter().map(|&(case, path, _)| (case, path)).reduce(|top, p| if p.0 > top.0 { p } else { top })?;
+    if once {
+        let lines: String = new.iter().map(|(.., line)| format!("{line}\n")).collect();
         let file = std::fs::OpenOptions::new().create(true).append(true).open(told);
         if let Err(e) = file.and_then(|mut f| f.write_all(lines.as_bytes())) {
             eprintln!("{}: {e}", told.display());
@@ -203,10 +209,14 @@ pub(crate) fn text(case: Case, owner: &Owner, lang: &str) -> (&'static str, Stri
 }
 
 impl Packs {
-    /// Shaders of the resources in use, once per load: when the loading screen is gone and the server has the reply it
-    /// waits for.
-    pub(crate) fn shaders_to_tell(&mut self) -> Option<Arc<PackShaderSources>> {
-        if !self.shaders_untold || self.reload.is_some() || self.server.awaits_reload() {
+    /// Shaders of the resources in use, once per load: when the server has the reply it waits for and a notification
+    /// would be seen. `in_world`: past the connection screen; `covered`: something else than the packs hides the
+    /// notifications. The loading screen, the packs screen and the prompt of the server are drawn over them; the packs of
+    /// a server or of a world loaded on the way into it wait for its terrain, whose screen covers them too.
+    pub(crate) fn shaders_to_tell(&mut self, in_world: bool, covered: bool) -> Option<Arc<PackShaderSources>> {
+        let shut = self.reload.is_some() || self.screen.is_some() || self.server.prompt_open();
+        let on_the_way = !in_world && !self.stack.server.is_empty();
+        if !self.shaders_untold || covered || shut || on_the_way || self.server.awaits_reload() {
             return None;
         }
         self.shaders_untold = false;
@@ -217,12 +227,15 @@ impl Packs {
 impl App {
     /// On every frame, after the replies to the server: notification on the shaders of the packs just loaded.
     pub(crate) fn shader_warning_tick(&mut self) {
-        // Said once: not while the notifications are hidden (HUD, terrain loading screen, end screen).
-        if self.hud.hidden || self.win.is_some() || self.front.in_world && self.front.is_open() {
-            return;
-        }
+        // Said once: not while the notifications are hidden, or under what is drawn after them.
+        let covered = self.hud.hidden
+            || self.win.is_some()
+            || self.exact.dialog.is_some()
+            || self.chat.confirm.is_some()
+            || self.debug.options_open()
+            || self.front.covers_notifications();
         let Some(r) = &self.renderer else { return };
-        let Some(shaders) = self.packs.shaders_to_tell() else { return };
+        let Some(shaders) = self.packs.shaders_to_tell(self.front.in_world, covered) else { return };
         let told = rc_data::cache_root().join("shader_warnings.txt");
         let Some((case, path)) = to_tell(&shaders, &told, DRAWN) else { return };
         let owner = Owner::of(path, &self.packs.stack, &r.gui);

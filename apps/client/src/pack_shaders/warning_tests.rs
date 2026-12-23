@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rc_pack_shaders::{Chain, Program, Sources, Stage};
+use rc_pack_shaders::{Chain, Program, Replaced, Sources, Stage};
 use rc_testdata::{VERSION, need};
 
 use super::*;
@@ -21,7 +21,7 @@ fn pack(path: &str, programs: &[&str], chains: &[&str]) -> PackShaders {
 }
 
 /// `by_pack` top first, over a game with one effect of a pack that can be read, `mine:good`.
-fn shaders(by_pack: Vec<PackShaders>, judged: bool) -> PackShaderSources {
+fn shaders(by_pack: Vec<PackShaders>, unjudged: Option<Unjudged>) -> PackShaderSources {
     let mut sources = Sources::default();
     sources.chains.insert("mine:good".into(), Chain { targets: Default::default(), passes: Vec::new() });
     let replaced = Replaced {
@@ -32,36 +32,39 @@ fn shaders(by_pack: Vec<PackShaders>, judged: bool) -> PackShaderSources {
         digest: [0; 20],
         by_pack,
     };
-    PackShaderSources { replaced, judged }
+    PackShaderSources { replaced, unjudged }
 }
 
 /// The families a pack replaces, with those Rustcraft draws the way of the packs, give what to say.
 #[test]
 fn each_family_has_its_case() {
     const EVERYTHING: &[&str] = &["terrain", "text", "lightmap", "sky", "screenquad", EFFECTS];
-    let of = |programs: &[&str], chains: &[&str], judged: bool, drawn: &[&str]| {
-        let s = shaders(vec![pack("p", programs, chains)], judged);
-        case(&s.replaced, &s.replaced.by_pack[0], judged, drawn)
+    let of = |programs: &[&str], chains: &[&str], unjudged: Option<Unjudged>, drawn: &[&str]| {
+        let s = shaders(vec![pack("p", programs, chains)], unjudged);
+        case(&s, &s.replaced.by_pack[0], drawn)
     };
     let (terrain, text) = ("minecraft:core/terrain", "minecraft:core/text");
-    assert_eq!(of(&[terrain, text], &[], true, EVERYTHING), Some(Case::Terrain));
-    assert_eq!(of(&[text], &[], true, EVERYTHING), Some(Case::Slower));
+    assert_eq!(of(&[terrain, text], &[], None, EVERYTHING), Some(Case::Terrain));
+    assert_eq!(of(&[text], &[], None, EVERYTHING), Some(Case::Slower));
     // No noticeable cost: nothing to say.
     let free = ["minecraft:core/lightmap", "minecraft:core/sky", "minecraft:core/screenquad", "minecraft:post/invert"];
-    assert_eq!(of(&free, &["minecraft:invert", "mine:good"], true, EVERYTHING), None);
+    assert_eq!(of(&free, &["minecraft:invert", "mine:good"], None, EVERYTHING), None);
     // Not all of it is drawn.
-    assert_eq!(of(&[terrain, text], &[], true, &["terrain"]), Some(Case::PartlyIgnored));
+    assert_eq!(of(&[terrain, text], &[], None, &["terrain"]), Some(Case::PartlyIgnored));
     for (programs, chains) in
         [(&[terrain][..], &[][..]), (&free[..2], &[]), (&[], &["mine:good"]), (&[], &["minecraft:blur"])]
     {
-        assert_eq!(of(programs, chains, true, DRAWN), Some(Case::PartlyIgnored), "{programs:?} {chains:?}");
-        assert_eq!(of(programs, chains, false, EVERYTHING), Some(Case::NoCompiler), "{programs:?} {chains:?}");
+        assert_eq!(of(programs, chains, None, DRAWN), Some(Case::PartlyIgnored), "{programs:?} {chains:?}");
+        // The compiler is there, so the player is not told to look for it.
+        for (why, case) in [(Unjudged::NoCompiler, Case::NoCompiler), (Unjudged::NoPipelines, Case::PartlyIgnored)] {
+            assert_eq!(of(programs, chains, Some(why), EVERYTHING), Some(case), "{programs:?} {chains:?}");
+        }
     }
     // The game does not show these either: left from another version, own to the pack, or unreadable.
     let unused =
         ["minecraft:core/rendertype_solid", "minecraft:core/position", "minecraft:post/mine", "mine:core/terrain"];
-    for judged in [true, false] {
-        assert_eq!(of(&unused, &["mine:unreadable"], judged, DRAWN), None);
+    for unjudged in [None, Some(Unjudged::NoCompiler), Some(Unjudged::NoPipelines)] {
+        assert_eq!(of(&unused, &["mine:unreadable"], unjudged, DRAWN), None);
     }
 }
 
@@ -92,7 +95,7 @@ fn the_programs_are_those_of_the_game() {
 #[test]
 fn a_pack_is_looked_at_alone() {
     let Some(install) = need(rc_data::locate(VERSION).ok(), "26.3 installation") else { return };
-    if need(Judge::open(&install), "compiler of the installed game").is_none() {
+    if need(rc_pack_shaders::Judge::open(&install), "compiler of the installed game").is_none() {
         return;
     }
     assert_eq!(case_of_pack(&witness_pack(&install, "warning")), Some(Case::PartlyIgnored));
@@ -101,6 +104,10 @@ fn a_pack_is_looked_at_alone() {
     let old = g.pack("old", &[("assets/minecraft/shaders/core/rendertype_solid.fsh", "void main() {}\n")]);
     assert_eq!(case_of_pack(&old), None, "the game does not draw with it either");
     assert_eq!(case_of_pack(Path::new("no such pack.zip")), None);
+    // The game refuses these: choosing them fails the load, our drawing does not take their place.
+    assert_eq!(case_of_pack(&g.pack("faulty", crate::pack_shaders::tests::REFUSED_SHADER)), None);
+    let twice = [("assets/minecraft/shaders/include-fog.glsl", "float fog() { return 1.0; }\n")];
+    assert_eq!(case_of_pack(&g.pack("twice", &[&twice[..], GOOD_SHADER].concat())), None);
 }
 
 fn told(game: &SmallGame) -> PathBuf {
@@ -147,17 +154,35 @@ fn the_most_serious_case_is_told() {
     let packs = || vec![pack("text", &["minecraft:core/text"], &[]), pack("ground", &["minecraft:core/terrain"], &[])];
     let drawn = &["terrain", "text"][..];
     for _ in 0..2 {
-        assert_eq!(to_tell(&shaders(packs(), false), &told, drawn), Some((Case::NoCompiler, Path::new("text"))));
+        assert_eq!(to_tell(&shaders(packs(), Some(Unjudged::NoCompiler)), &told, drawn), Some((Case::NoCompiler, Path::new("text"))));
     }
     assert!(!told.exists());
-    let s = shaders(packs(), true);
+    let s = shaders(packs(), None);
     assert_eq!(to_tell(&s, &told, drawn), Some((Case::Terrain, Path::new("ground"))));
-    assert_eq!(std::fs::read_to_string(&told).expect("list"), format!("{}\n{}\n", "04".repeat(20), "06".repeat(20)));
+    let lines = format!("{} Slower\n{} Terrain\n", "04".repeat(20), "06".repeat(20));
+    assert_eq!(std::fs::read_to_string(&told).expect("list"), lines);
     assert_eq!(to_tell(&s, &told, drawn), None);
     // Nothing to say of it: not marked either.
-    let free = shaders(vec![pack("sky-only", &["minecraft:core/sky"], &[])], true);
+    let free = shaders(vec![pack("sky-only", &["minecraft:core/sky"], &[])], None);
     assert_eq!(to_tell(&free, &told, &["sky"]), None);
     assert_eq!(std::fs::read_to_string(&told).expect("list").lines().count(), 2);
+}
+
+/// A pack left out in part (here because the game's pipelines cannot be read) is spoken of again once its terrain is
+/// drawn, then no more.
+#[test]
+fn a_pack_whose_case_changes_is_spoken_of_again() {
+    let g = SmallGame::new("warning-case");
+    let told = told(&g);
+    let say = |unjudged, drawn: &[&str]| {
+        let s = shaders(vec![pack("ground", &["minecraft:core/terrain"], &[])], unjudged);
+        to_tell(&s, &told, drawn).map(|(case, _)| case)
+    };
+    assert_eq!(say(Some(Unjudged::NoPipelines), &["terrain"]), Some(Case::PartlyIgnored));
+    assert_eq!(say(None, DRAWN), None);
+    for once in [Some(Case::Terrain), None] {
+        assert_eq!(say(None, &["terrain"]), once);
+    }
 }
 
 const CASES: [Case; 4] = [Case::Slower, Case::Terrain, Case::PartlyIgnored, Case::NoCompiler];
