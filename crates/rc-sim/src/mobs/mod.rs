@@ -457,6 +457,7 @@ impl Server {
         m.load(&e);
         persistent_anger::load_ticks_left(&mut m, &e, self.time);
         self.enderman_load_carried(&mut m, &e);
+        gear::bag_settle(&self.life.items, &mut m);
         // UUID already present (vehicle returned with the player): duplicate ignored.
         if m.uuid != 0 && self.mobs.index_of_uuid(m.uuid).is_some() {
             return None;

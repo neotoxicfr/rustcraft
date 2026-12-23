@@ -15,6 +15,7 @@ pub mod pack_format;
 mod prepare;
 pub mod prop_index;
 pub mod rules;
+pub mod shader_table;
 pub mod symlinks;
 
 pub use bin::{FORMAT, decode, decode_with, encode};
@@ -26,6 +27,7 @@ pub use prepare::data_jsons_with;
 pub use prepare::{BuildInfo, build_info};
 pub use prepare::{env_arg, read_ease};
 pub use prepare::{Install, cache_root, commands_path, load_cached, load_or_prepare, locate, prepare};
+pub use shader_table::{ShaderTable, shader_table};
 
 use std::path::{Path, PathBuf};
 

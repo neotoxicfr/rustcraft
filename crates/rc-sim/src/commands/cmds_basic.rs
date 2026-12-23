@@ -12,7 +12,7 @@ use super::src::{Fail, Src};
 use super::text::{self, GRAY, jf, lit};
 use super::{Parsed, R, Seg, args};
 use crate::lan::player_message::PlayerMessage;
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 use crate::tr;
 
@@ -893,19 +893,7 @@ impl Server {
             let mut st = proto.clone();
             st.count = size;
             let creative = self.game_mode == 1;
-            // Remainder not stored (the game drops what found no room, even after a
-            // partial store); in creative everything is absorbed.
-            let like = |sv: &Self| -> i32 {
-                sv.slots.iter().flatten().filter(|t| t.id == st.id && t.components == st.components).map(|t| t.count).sum()
-            };
-            let before = like(self);
-            let _ = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st.clone(), creative);
-            let left = if creative { 0 } else { size - (like(self) - before) };
-            let rest = (left > 0).then(|| {
-                let mut r = st.clone();
-                r.count = left;
-                r
-            });
+            let rest = crate::menus::inventory_add(&mut self.slots, &self.life.items, self.held as usize, st, creative);
             // Item and sound in the player's own world, even under `execute in`.
             match rest {
                 None => self.in_players_world(|sv| {
@@ -959,10 +947,10 @@ impl Server {
     /// `clear` on the installed player: the items removed (or counted when `counting`).
     fn clear_installed_player(&mut self, pred: Option<&super::itempred::ItemPred>, max: i32, counting: bool) -> i32 {
         // Game order: inventory in its internal order (hotbar, storage, armor from the feet
-        // to the head, offhand), then crafting grid, then the item on the cursor.
+        // to the head, offhand, body, saddle), then crafting grid, then the item on the cursor.
         // The remainder to remove is `maxCount − already removed` (−1 − n stays unlimited).
         let mut n = 0;
-        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45]).chain(1..5);
+        let order = (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]).chain(1..5);
         for i in order {
             let Some(st) = self.slots[i].clone() else { continue };
             let r = self.clear_stack(&st, pred, max - n, counting);

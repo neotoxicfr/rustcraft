@@ -49,9 +49,10 @@ pub(crate) fn font_ids(assets: &rc_assets::Assets) -> Vec<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dropped {
     Nothing,
-    /// Player choices removed (server packs kept).
-    Player,
-    /// All packs removed.
+    /// Loaded with the server packs already in use alone: the player's choices and the server
+    /// packs being loaded are removed.
+    ToInUse,
+    /// All packs removed, those in use too: the session cannot go on.
     All,
 }
 
@@ -62,18 +63,20 @@ pub(crate) struct LanguageToLoad<'a> {
     pub in_use: Option<&'a Arc<rc_text::Lang>>,
 }
 
-/// Like the game: if loading fails (default font), the player's packs are removed
-/// and loading restarts with the server's, then without any pack. `progress` follows the steps
-/// of the stack being tried (loading screen bar).
+/// Like the game: if loading fails (default font), the player's packs are removed and loading
+/// restarts once with the server packs already `in_use`, not the ones that were being loaded; then,
+/// the session being lost, without any pack. `progress` follows the steps of the stack being tried
+/// (loading screen bar).
 pub(crate) fn load_recovering(
     data: &Arc<rc_data::VersionData>,
     server: &[PathBuf],
     player: &[PathBuf],
+    in_use: &[PathBuf],
     lang: &LanguageToLoad<'_>,
     progress: &LoadProgress,
     on_assets: &mut dyn FnMut(&Arc<rc_assets::Assets>),
 ) -> (Loaded, Dropped) {
-    recover(server, player, |packs| load(data, packs, lang, progress, &mut *on_assets))
+    recover(server, player, in_use, |packs| load(data, packs, lang, progress, &mut *on_assets))
 }
 
 /// Steps of a resource load (the startup milestones of [`load`]).
@@ -103,20 +106,24 @@ impl LoadProgress {
 }
 
 /// Stacks tried by [`load_recovering`]; `load` returns `None` on failure (never without a pack).
-fn recover<T>(server: &[PathBuf], player: &[PathBuf], mut load: impl FnMut(&[PathBuf]) -> Option<T>) -> (T, Dropped) {
+fn recover<T>(
+    server: &[PathBuf],
+    player: &[PathBuf],
+    in_use: &[PathBuf],
+    mut load: impl FnMut(&[PathBuf]) -> Option<T>,
+) -> (T, Dropped) {
     let all: Vec<PathBuf> = server.iter().chain(player).cloned().collect();
     if let Some(l) = load(&all) {
         return (l, Dropped::Nothing);
     }
-    if !player.is_empty()
-        && !server.is_empty()
-        && let Some(l) = load(server)
+    // The very same stack would only fail again.
+    if in_use != all
+        && let Some(l) = load(in_use)
     {
-        return (l, Dropped::Player);
+        return (l, Dropped::ToInUse);
     }
-    let dropped = if server.is_empty() { Dropped::Player } else { Dropped::All };
     match load(&[]) {
-        Some(l) => (l, dropped),
+        Some(l) => (l, Dropped::All),
         None => unreachable!("without a pack, the fonts load with fallback"),
     }
 }
@@ -816,17 +823,31 @@ mod tests {
         assert_eq!(p.fraction(), 0.0);
     }
 
+    /// One second attempt, with the server packs in use alone: the player's choices and the server
+    /// packs being loaded go together, whichever is broken. Only when it fails too is every pack
+    /// removed. The old code tried the packs being loaded a second time, and removed the server
+    /// pack already in use along with the broken one.
     #[test]
-    fn a_failing_stack_drops_player_packs_then_server_packs() {
+    fn a_failing_stack_goes_back_to_the_server_packs_in_use() {
         let p = |s: &str| PathBuf::from(s);
-        // Failure as soon as a "broken" pack is in the stack.
-        let fake = |broken: &'static str| move |packs: &[PathBuf]| (!packs.iter().any(|x| x == broken)).then_some(packs.len());
-        assert_eq!(recover(&[p("srv")], &[p("player")], fake("none")), (2, Dropped::Nothing));
-        // Player pack broken: server packs kept.
-        assert_eq!(recover(&[p("srv")], &[p("player")], fake("player")), (1, Dropped::Player));
-        // Server pack broken: no pack any more.
-        assert_eq!(recover(&[p("srv")], &[p("player")], fake("srv")), (0, Dropped::All));
-        assert_eq!(recover(&[], &[p("player")], fake("player")), (0, Dropped::Player));
+        // Stacks tried; failure as soon as a "broken" pack is in the stack.
+        let run = |server: &[PathBuf], in_use: &[PathBuf], broken: &str| {
+            let mut tried = Vec::new();
+            let (n, dropped) = recover(server, &[p("player")], in_use, |packs| {
+                tried.push(packs.iter().map(|x| x.display().to_string()).collect::<Vec<_>>().join("+"));
+                (!packs.iter().any(|x| x == broken)).then_some(packs.len())
+            });
+            (n, dropped, tried.join(" "))
+        };
+        let result = |n: usize, dropped, tried: &str| (n, dropped, tried.to_owned());
+        let (both, in_use) = ([p("new"), p("used")], [p("used")]);
+        assert_eq!(run(&both, &in_use, "none"), result(3, Dropped::Nothing, "new+used+player"));
+        assert_eq!(run(&both, &in_use, "new"), result(1, Dropped::ToInUse, "new+used+player used"));
+        assert_eq!(run(&both, &in_use, "player"), result(1, Dropped::ToInUse, "new+used+player used"));
+        assert_eq!(run(&both, &in_use, "used"), result(0, Dropped::All, "new+used+player used "));
+        // First packs of a server, and no server pack at all: nothing in use.
+        assert_eq!(run(&[p("new")], &[], "new"), result(0, Dropped::ToInUse, "new+player "));
+        assert_eq!(run(&[], &[], "player"), result(0, Dropped::ToInUse, "player "));
     }
 
     /// `RUSTCRAFT_OPT_RESPAR` 0 and 1: same retained stack, same `Dropped`, same models, and the
@@ -840,10 +861,11 @@ mod tests {
             (&[p("srv")], &[p("player")], "srv"),
             (&[], &[p("player")], "player"),
         ];
+        // The server pack is in use.
         for (server, player, broken) in cases {
             let run = |par: bool| {
                 let mut retained = Vec::new();
-                let got = recover(server, player, |packs| {
+                let got = recover(server, player, server, |packs| {
                     fonts_then_blocks(
                         par,
                         || (!packs.iter().any(|x| x == broken)).then_some(packs.len()),
@@ -956,7 +978,7 @@ mod tests {
         let calls = |early: bool| {
             let log = std::cell::RefCell::new(Vec::new());
             let mut hook = |packs: &[PathBuf]| log.borrow_mut().push(format!("hook({})", name(packs)));
-            let (n, dropped) = recover(&[p("srv")], &[p("player")], |packs| {
+            let (n, dropped) = recover(&[p("srv")], &[p("player")], &[p("srv")], |packs| {
                 fonts_with_hook(early, packs, &mut hook, || {
                     let ok = !packs.iter().any(|x| x == "srv");
                     log.borrow_mut().push(format!("{}({})", if ok { "fonts" } else { "failure" }, name(packs)));

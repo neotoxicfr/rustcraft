@@ -337,7 +337,7 @@ pub fn fly_move_control(m: &mut Mob) {
         let speed = if m.on_ground {
             (m.move_ctl.speed_mod * m.movement_speed()) as f32
         } else {
-            (m.move_ctl.speed_mod * f64::from(0.1f32)) as f32
+            (m.move_ctl.speed_mod * crate::attrs::flying_speed(m)) as f32
         };
         m.speed = speed;
         m.zza = speed;

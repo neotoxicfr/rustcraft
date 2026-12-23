@@ -484,6 +484,9 @@ impl Server {
         if let Some(id) = m.cart {
             return self.cart_menu_valid(id); // G5-F06: minecart with chest or hopper
         }
+        if let Kind::Mount { entity, size } = m.kind {
+            return self.mount_menu_valid(entity, size);
+        }
         let Some(p) = m.block else { return true };
         let ok_block = match m.kind {
             Kind::Crafting => self.block_name(p).as_deref() == Some("minecraft:crafting_table"),
@@ -936,7 +939,7 @@ impl Server {
     /// Burn time and multiplier of the fuel (`cooking_fuel` component).
     fn fuel_values(&mut self, fuel: Option<&Stack>, kind: u8) -> (i32, f32) {
         let Some(fuel) = fuel else { return (0, 1.0) };
-        let Some(c) = self.life.items.default_component(fuel, "minecraft:cooking_fuel") else { return (0, 1.0) };
+        let Some(c) = self.life.items.stack_component(fuel, "minecraft:cooking_fuel") else { return (0, 1.0) };
         let block = match kind {
             0 => "minecraft:furnace",
             1 => "minecraft:blast_furnace",
@@ -958,9 +961,12 @@ impl Server {
         (burn, speed)
     }
 
-    /// Experience of the cooked recipes given back to the player who takes the result.
+    /// Recipes cooked since the last result taken, credited to the player who takes one: their
+    /// experience, their unlocking, then `recipe_crafted` for each, with what the furnace holds.
     pub(crate) fn furnace_xp(&mut self) {
-        let Some(p) = self.life.menu.as_ref().and_then(|m| m.block) else { return };
+        let Some(menu) = self.life.menu.as_ref() else { return };
+        let Some(p) = menu.block else { return };
+        let held: Vec<Stack> = menu.own.iter().take(3).flatten().cloned().collect();
         let Some(f) = self.life.furnaces.get_mut(&p) else { return };
         let used = std::mem::take(&mut f.used);
         f.dirty = true;
@@ -980,6 +986,9 @@ impl Server {
             }
         }
         self.award_recipes(&ids);
+        for id in &ids {
+            self.trig_recipe_crafted("minecraft:recipe_crafted", id, &held);
+        }
         if total > 0 {
             self.spawn_orbs(self.pos, total);
         }

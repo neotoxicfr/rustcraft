@@ -708,13 +708,7 @@ impl Server {
         let players = self.seats_of_players_touching(cell);
         players.into_iter().any(|seat| {
             self.as_player(seat, |s| {
-                // Menu 0 slots of the player's equipment.
-                let target = match slot {
-                    0 => 36 + s.held as usize,
-                    1 => 45,
-                    2..=5 => 10 - slot,
-                    _ => return false,
-                };
+                let target = crate::player::equipment_slot(s.held, slot);
                 if s.slots[target].is_some() {
                     return false;
                 }

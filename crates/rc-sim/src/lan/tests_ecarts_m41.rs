@@ -165,6 +165,7 @@ fn a_real_guest_reads_and_hears_its_own_message() {
         cookies: Default::default(),
         uuid: None,
         token: None,
+        lan: true,
     };
     rc_client::status::skip_blocked_servers();
     let guest = rc_client::connect(config, data).expect("connection");

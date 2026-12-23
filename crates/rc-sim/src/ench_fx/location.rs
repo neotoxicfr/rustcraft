@@ -10,7 +10,7 @@
 
 use serde_json::Value;
 
-use super::{Hit, Role, Side, player_slot, slot_matches};
+use super::{Hit, Role, Side, slot_matches};
 use crate::attrs::EquipMod;
 use crate::commands::args;
 use crate::mobs::mob::{Mob, SLOT_NAMES, intern};
@@ -74,10 +74,7 @@ impl Server {
     /// Start of the player's tick: `tick` effects, then those tied to where it stands.
     pub(crate) fn player_worn_tick(&mut self) {
         let mut state = std::mem::take(&mut self.life.attrs.worn);
-        let items: [Option<Stack>; 8] = std::array::from_fn(|k| {
-            let item = player_slot(self.held, k).and_then(|i| self.slots[i].as_ref());
-            item.filter(|s| self.acts_worn(s)).cloned()
-        });
+        let items: [Option<Stack>; 8] = std::array::from_fn(|k| self.equip_stack(k).filter(|s| self.acts_worn(s)).cloned());
         let (grounded, spectator) = (self.on_ground, self.game_mode == 3);
         let mut wearer = Hit { ty: "", victim: Side::Player, attacker: None, proj: None, direct: false };
         if items.iter().any(Option::is_some) || state.worn.is_some() {

@@ -694,6 +694,12 @@ impl Proj {
         }
     }
 
+    /// Data `i` as the clients know it or will, and whether it is still to be sent.
+    #[cfg(test)]
+    pub(crate) fn shown(&self, i: u8) -> Option<(Meta, bool)> {
+        self.meta.iter().find(|s| s.0 == i).map(|s| (s.1.clone(), s.2))
+    }
+
     fn take_dirty(&mut self) -> Vec<(u8, Meta)> {
         let mut out = Vec::new();
         for s in &mut self.meta {
@@ -1331,7 +1337,6 @@ impl Server {
         for c in &mut self.proj.clouds {
             c.seen = false;
         }
-        self.drop_own_hook();
     }
 
     /// One tick of a projectile according to its kind.

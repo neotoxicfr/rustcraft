@@ -183,12 +183,7 @@ impl Server {
             p.spectral_duration = int(e, "Duration").unwrap_or(200) as i32;
             p.dealt_damage = flag(e, "DealtDamage");
             if kind == PKind::Arrow {
-                let c = if crate::items::component(&p.item, "minecraft:potion_contents").is_some() {
-                    super::hits::potion_color(&p.item)
-                } else {
-                    -1
-                };
-                p.set_meta(11, Meta::Int(c));
+                p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
             }
             if kind == PKind::Trident {
                 let ctx = super::ench::Ctx { this: Some("minecraft:trident"), ..Default::default() };

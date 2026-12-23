@@ -69,8 +69,8 @@ fn the_session_leaves_the_dimension_to_the_game() {
     assert!(!body.contains("self.dimension ="), "dimension written before the game compares it");
 }
 
-/// Death next to the jukebox: the world is kept and the song with it, until its column comes back.
-/// The client has emptied its grid since, and no column was forgotten before.
+/// Death next to the jukebox: the world is kept and the song with it, until its column comes back,
+/// over the old one if the client still has it, or alone if the view centre left it out.
 #[test]
 fn a_column_sent_again_after_a_respawn_stops_its_song() {
     let (mut audio, mut fx, song) = playing("jukebox-death");

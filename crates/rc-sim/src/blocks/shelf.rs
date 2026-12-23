@@ -288,9 +288,8 @@ impl Server {
             let back = if creative && removed.is_none() { held.clone() } else { removed.clone() };
             self.slots[slot] = back.clone();
             let quiet = back.as_ref().is_some_and(|b| {
-                self.life.items.default_component(b, "minecraft:use_effects").is_some_and(|u| {
-                    u["interact_vibrations"].as_bool() == Some(false)
-                })
+                self.comp_json(b, "minecraft:use_effects")
+                    .is_some_and(|u| u["interact_vibrations"].as_bool() == Some(false))
             });
             let event = (!quiet).then_some("minecraft:item_interact_finish");
             self.shelf_changed(p, event);

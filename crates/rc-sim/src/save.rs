@@ -196,7 +196,7 @@ impl Server {
         }
         set(&mut root, "Inventory", Nbt::List(inv));
         let mut eq = root.get("equipment").cloned().unwrap_or(Nbt::Compound(Vec::new()));
-        for (k, i) in [("head", 5), ("chest", 6), ("legs", 7), ("feet", 8), ("offhand", 45)] {
+        for (k, i) in crate::player::EQUIPMENT {
             match &self.slots[i] {
                 Some(s) => set(&mut eq, k, s.to_nbt(None)),
                 None => nbtio::remove(&mut eq, k),

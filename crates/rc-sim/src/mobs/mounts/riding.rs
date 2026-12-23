@@ -930,21 +930,8 @@ impl Server {
                 continue;
             }
             let Some(id) = index(&name) else { continue };
-            let modifiers = crate::nbtio::list(e.get("modifiers"))
-                .iter()
-                .filter_map(|md| {
-                    Some(Modifier {
-                        id: md.get("id")?.as_str()?.to_owned(),
-                        amount: md.get("amount").and_then(super::super::mob::f64_of).unwrap_or(0.0),
-                        operation: match md.get("operation").and_then(rc_proto::nbt::Nbt::as_str) {
-                            Some("add_multiplied_base") => 1,
-                            Some("add_multiplied_total") => 2,
-                            _ => 0,
-                        },
-                    })
-                })
-                .collect();
-            let Some(base) = e.get("base").and_then(super::super::mob::f64_of) else { continue };
+            let Some((base, mods)) = crate::attrs::kept_entry(m, &name) else { continue };
+            let modifiers = mods.into_iter().map(|(id, amount, operation)| Modifier { id, amount, operation }).collect();
             out.push(Attribute { id, base, modifiers });
         }
         if !out.is_empty() {

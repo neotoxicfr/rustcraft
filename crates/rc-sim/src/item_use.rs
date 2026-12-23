@@ -124,10 +124,7 @@ impl Server {
     /// Effective component of a stack, in the reports' format: the stack's, otherwise the item's
     /// (unless it is removed from the stack).
     pub(crate) fn comp_json(&self, s: &Stack, name: &str) -> Option<Value> {
-        if let Some(n) = crate::items::component(s, name) {
-            return Some(crate::commands::cmds_s9b::nbt_to_json(n));
-        }
-        self.life.items.default_component(s, name)
+        self.life.items.stack_component(s, name)
     }
 
     /// The stack's `consumable` component: its patch when it carries one, none when the patch
@@ -808,15 +805,8 @@ impl Server {
 
     /// Equipment worn by right click.
     fn swap_equipment(&mut self, hand_slot: usize, s: &Stack, eq: &Value) -> bool {
-        let target = match eq["slot"].as_str().unwrap_or("") {
-            "head" => 5,
-            "chest" => 6,
-            "legs" => 7,
-            "feet" => 8,
-            "offhand" => 45,
-            "mainhand" => 36 + self.held as usize,
-            _ => return false,
-        };
+        let target = eq["slot"].as_str().and_then(|name| crate::player::equipment_slot_named(self.held, name));
+        let Some(target) = target else { return false };
         if let Some(allowed) = eq.get("allowed_entities")
             && !self.entity_set_has(allowed, "minecraft:player")
         {
@@ -882,6 +872,8 @@ impl Server {
             7 => "legs",
             8 => "feet",
             45 => "offhand",
+            crate::player::BODY_SLOT => "body",
+            crate::player::SADDLE_SLOT => "saddle",
             _ => "mainhand",
         };
         let eq = new.and_then(|n| self.comp_json(n, "minecraft:equippable"));

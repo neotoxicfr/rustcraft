@@ -93,6 +93,7 @@ impl Bench<'_> {
                 Event::ChatSignature(_) => "signature".into(),
                 Event::ChatSender(_) => "sender".into(),
                 Event::HeldSlot(slot) => format!("slot {slot}"),
+                Event::Reconfiguring => "configuration".into(),
                 _ => "other".into(),
             })
             .collect()
@@ -219,7 +220,7 @@ fn leaving_the_world_shows_the_held_lines_first() {
         b.signed("last", [3; 256]);
         assert!(b.shown().is_empty());
         b.packet(b.link.ids.start_configuration, |_| {});
-        assert_eq!(b.shown(), ["chat last", "signature", "sender"]);
+        assert_eq!(b.shown(), ["chat last", "signature", "sender", "configuration"]);
         assert_eq!(b.sent(), [b.link.ids.chat_ack, b.link.ids.configuration_acknowledged]);
     });
 }

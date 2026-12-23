@@ -618,7 +618,7 @@ impl Multiplayer {
             return Some(Out::Join(self.rows[i].entry.clone()));
         }
         let (motd, addr) = self.lan_worlds.get(i.checked_sub(n + 1)?)?;
-        Some(Out::Join(ServerEntry::new(motd.clone(), addr.clone())))
+        Some(Out::Join(ServerEntry { lan: true, ..ServerEntry::new(motd.clone(), addr.clone()) }))
     }
 
     /// Swaps row `i` with its neighbor (`dir` = ±1) and saves; the selection follows.

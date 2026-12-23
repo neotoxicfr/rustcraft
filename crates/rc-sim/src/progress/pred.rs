@@ -5,8 +5,8 @@
 use rc_proto::nbt::Nbt;
 use serde_json::Value;
 
-use crate::commands::cmds_data::{equipment_index, slot_ids};
-use crate::commands::cmds_s9b::{Slot, player_slot};
+use crate::commands::cmds_data::slot_ids;
+use crate::commands::cmds_s9b::{mob_slot, mob_slot_get};
 use crate::commands::ents::E;
 use crate::effects::Inst;
 use crate::mobs::mob::{Ent, Mob};
@@ -220,12 +220,7 @@ impl crate::loot::LootWorld for LootView<'_> {
     }
 
     fn slots(&self, target: &str, range: &str) -> Option<Vec<Option<Stack>>> {
-        let e = match self.ctx.target_of(target)? {
-            Who::E(e) => e,
-            Who::Mob(m) => E::Mob(m.id),
-            Who::Proj(_) => return Some(Vec::new()),
-        };
-        Some(self.sv.entity_slot_range(e, range).into_iter().map(|s| self.sv.slot_get(s)).collect())
+        Some(self.sv.w_slots(self.ctx.target_of(target)?, range))
     }
 }
 
@@ -1007,16 +1002,7 @@ impl Server {
     /// Equipment: head, chest, legs, feet, body, hand, offhand.
     fn w_equipment(&self, w: Who<'_>, slot: &str) -> Option<Stack> {
         let of_player = |slots: &[Option<Stack>], held: i32| {
-            let i = match slot {
-                "head" => 5,
-                "chest" => 6,
-                "legs" => 7,
-                "feet" => 8,
-                "mainhand" => 36 + held as usize,
-                "offhand" => 45,
-                _ => return None,
-            };
-            slots.get(i).cloned().flatten()
+            slots.get(crate::player::equipment_slot_named(held, slot)?).cloned().flatten()
         };
         match w {
             Who::E(E::Player) => of_player(&self.slots, self.held),
@@ -1376,25 +1362,15 @@ impl Server {
         }
     }
 
-    /// The slots of a named range (`container.*`, `hotbar.*`, `armor.*`, `weapon.*`…) that the
-    /// entity has, empty or not.
+    /// Stacks in the slots of `w` a slot name designates (the slots `w` does not have left out).
     fn w_slots(&self, w: Who<'_>, range: &str) -> Vec<Option<Stack>> {
-        let of_mob = |m: &Mob| {
-            slot_ids(range).into_iter().filter_map(equipment_index).map(|k| m.equipment[k].clone()).collect()
-        };
+        let ids = slot_ids(range).into_iter();
         match w {
-            // Not installed: the same slots, read from its kept state.
-            Who::E(E::OtherPlayer(id)) => self.other_player(id).map_or_else(Vec::new, |c| {
-                let held_by = |slot| match slot {
-                    Slot::Player(i) | Slot::PlayerEquipment(i) => c.slots.get(i).cloned().flatten(),
-                    Slot::Ender(i) => c.vit.ender.get(i).cloned().flatten(),
-                    _ => None,
-                };
-                slot_ids(range).into_iter().filter_map(|i| player_slot(i, c.held)).map(held_by).collect()
-            }),
-            Who::E(e) => self.entity_slot_range(e, range).into_iter().map(|s| self.slot_get(s)).collect(),
-            Who::Mob(m) => of_mob(m),
-            Who::Proj(_) => Vec::new(),
+            // A projectile and a mob are read on themselves: they are out of their list while they
+            // are resolved.
+            Who::Proj(p) => ids.filter(|&id| id == 0).filter_map(|_| p.slot_item().cloned().map(Some)).collect(),
+            Who::Mob(m) => ids.filter_map(|id| mob_slot(m, id)).map(|s| mob_slot_get(m, s)).collect(),
+            Who::E(e) => self.entity_slots(e, ids).into_iter().map(|s| self.slot_get_of(Some(e), s)).collect(),
         }
     }
 
@@ -1928,7 +1904,7 @@ pub fn p_distance(v: &Value, a: [f64; 3], b: [f64; 3]) -> bool {
 }
 
 /// Inventory menu slot index for an inventory index (0–8 hotbar, 9–35 main inventory,
-/// 36–39 feet→head, 40 offhand).
+/// 36–39 feet→head, 40 offhand, 41 body, 42 saddle: the last two are after the menu's slots).
 pub fn inv_to_menu(i: usize) -> usize {
     match i {
         0..=8 => 36 + i,
@@ -1938,6 +1914,8 @@ pub fn inv_to_menu(i: usize) -> usize {
         38 => 6,
         39 => 5,
         40 => 45,
+        41 => crate::player::BODY_SLOT,
+        42 => crate::player::SADDLE_SLOT,
         _ => usize::MAX,
     }
 }

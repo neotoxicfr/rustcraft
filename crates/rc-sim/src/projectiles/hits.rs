@@ -25,6 +25,11 @@ pub fn potion_color(s: &Stack) -> i32 {
     potion_color_or(s, -13083194)
 }
 
+/// Colour an arrow shows for the stack it is picked up as: its potion's, -1 without one.
+pub(crate) fn arrow_color(s: &Stack) -> i32 {
+    if crate::items::component(s, "minecraft:potion_contents").is_some() { potion_color(s) } else { -1 }
+}
+
 pub fn potion_color_or(s: &Stack, default: i32) -> i32 {
     if let Some(c) = crate::items::component(s, "minecraft:potion_contents")
         && let Some(v) = c.get("custom_color").and_then(rc_proto::nbt::Nbt::as_i64)
@@ -54,6 +59,14 @@ fn is_water(s: &Stack) -> bool {
     crate::potions::potion_of(s).as_deref() == Some("minecraft:water")
 }
 
+impl super::Proj {
+    /// Its slot 0, for the kinds that have one ([`Server::proj_item`]).
+    pub(crate) fn slot_item(&self) -> Option<&Stack> {
+        let held = self.kind.arrow_like() || matches!(self.kind, PKind::SmallFireball | PKind::LargeFireball);
+        held.then_some(&self.item)
+    }
+}
+
 /// Push of an arrow's punch: horizontal velocity normalized like the game
 /// (zero vector below 1e-5 in single precision), scaled by `scale`, 0.1 upward;
 /// `None` if nothing is pushed.
@@ -75,6 +88,39 @@ struct Splash<'a> {
 }
 
 impl Server {
+    /// The stack in slot 0 of projectile `id`, for the kinds that have one: what an arrow or a
+    /// trident is picked up as, what a small or large fireball looks like.
+    pub(crate) fn proj_item(&self, id: i32) -> Option<&Stack> {
+        self.proj.list.iter().find(|p| p.id == id && !p.removed)?.slot_item()
+    }
+
+    /// Writes that slot: nothing puts the default item of the kind back, a fireball takes one item
+    /// of the stack. An arrow follows its potion's colour; a trident keeps its loyalty and its
+    /// glint until it is read again, like the game. False without such a projectile.
+    pub(crate) fn proj_set_item(&mut self, id: i32, v: Option<Stack>) -> bool {
+        if self.proj_item(id).is_none() {
+            return false;
+        }
+        let Some(at) = self.proj.list.iter().position(|p| p.id == id) else { return false };
+        let kind = self.proj.list[at].kind;
+        let mut item =
+            v.unwrap_or_else(|| Stack { id: kind.default_item().into(), count: 1, components: None });
+        let shown = match kind {
+            PKind::Arrow => Some((11, Meta::Int(arrow_color(&item)))),
+            PKind::SmallFireball | PKind::LargeFireball => {
+                item.count = 1;
+                Some((8, Meta::Item(self.net(Some(&item)))))
+            }
+            _ => None,
+        };
+        let p = &mut self.proj.list[at];
+        p.item = item;
+        if let Some((i, value)) = shown {
+            p.set_meta(i, value);
+        }
+        true
+    }
+
     /// Damage dealt to the player by the mob `id` (in the list or frozen copy) through a projectile
     /// or a potion. The mob stays in its slot for the hit (the player's death walks the mobs: they
     /// forgive it, the kill credit looks the shooter up); a copy of it is the damage source, made

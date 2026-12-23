@@ -1750,22 +1750,6 @@ impl crate::App {
             w.pause_dialog = id;
             w.pause_extra = label;
         }
-        // Reconfiguration: the server sends the session back to configuration.
-        if self.front.in_world
-            && !self.front.is_reconfiguring()
-            && self.session.link.names.phase() == rc_data::Phase::Configuration
-        {
-            self.narrator.clear(&self.options);
-            self.chat.told.clear(); // received before: cut with the rest
-            self.menus.close_all();
-            if crate::dialog::leaves_with_the_world(self.exact.dialog.as_ref()) {
-                self.leave_screen();
-            } else {
-                self.leave_under_dialog();
-            }
-            self.front.open_reconfig();
-            self.grab(false);
-        }
         // Demonstration: `RUSTCRAFT_COCTEST=<text>` simulates a received code of conduct (once).
         if !self.menus.world.coc_test
             && let Some(text) = rc_data::env_str!("RUSTCRAFT_COCTEST")

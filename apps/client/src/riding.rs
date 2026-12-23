@@ -577,9 +577,11 @@ impl App {
             authority && root.and_then(|r| self.entities.map.get(&r)).is_some_and(|e| e.kind.starts_with("camel"));
         let sprint = if camel { (self.player.sprinting || input.sprint) && input.forward } else { false };
         if sprint != self.player.sprinting {
-            self.player.sprinting = sprint;
+            self.player.sprint(sprint);
+        }
+        if let Some(on) = self.player.sprint_news() {
             use rc_client::link::action;
-            let _ = self.session.link.send_player_command(if sprint {
+            let _ = self.session.link.send_player_command(if on {
                 action::START_SPRINTING
             } else {
                 action::STOP_SPRINTING
@@ -631,7 +633,9 @@ impl App {
         }
         self.stop_ride_sounds();
         if self.player.sprinting {
-            self.player.sprinting = false;
+            self.player.sprint(false);
+        }
+        if self.player.sprint_news().is_some() {
             let _ = self.session.link.send_player_command(rc_client::link::action::STOP_SPRINTING);
         }
         let Some(v) = new else { return };

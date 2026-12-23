@@ -740,17 +740,16 @@ impl WeatherState {
         WeatherState { images: Some(images), ..Default::default() }
     }
 
-    /// Entering a world; `sea_level`: `None` keeps the previous one (respawn).
+    /// Entering a world, whose generator's sea level the server tells.
     pub fn join(
         &mut self,
         d: &rc_data::VersionData,
         biomes: &[String],
-        sea_level: Option<i32>,
+        sea_level: i32,
         min_y: i32,
         height: i32,
     ) {
-        let sea = sea_level.unwrap_or(self.climate.sea_level);
-        self.climate = BiomeClimate::new(d, biomes, sea);
+        self.climate = BiomeClimate::new(d, biomes, sea_level);
         self.heights.reset(min_y, height);
         // The columns of the previous world are not those of this one, even from the same block.
         self.built = None;
@@ -843,8 +842,19 @@ mod tests {
         let data = rc_testdata::version_data().expect("version data missing (extraction)");
         let mut w = WeatherState::default();
         w.built = Some(([0, 70, 0], 5, w.rev));
-        w.join(&data, &[], None, -64, 384);
+        w.join(&data, &[], 63, -64, 384);
         assert_eq!(w.built, None);
+    }
+
+    /// Each world tells its own sea level: that of the Nether is not kept on the way back.
+    #[test]
+    fn each_world_brings_its_sea_level() {
+        let Some(data) = rc_testdata::version_data() else { return };
+        let mut w = WeatherState::default();
+        for sea_level in [63, 32, -63] {
+            w.join(&data, &[], sea_level, -64, 384);
+            assert_eq!(w.climate.sea_level, sea_level);
+        }
     }
 
     #[test]

@@ -1559,9 +1559,7 @@ impl crate::App {
             player: None,
             scope: None,
         };
-        let weather_ok = self.env.has_sky && !self.dimension.ends_with("the_end");
-        let rain = weather_ok && self.env.env.weather.rain > 0.2;
-        let thundering = weather_ok && self.env.env.weather.thunder() > 0.9;
+        let (rain, thundering) = (self.env.env.raining(), self.env.env.thundering());
         let night = self.env.env.eval_global(rc_env::Attr::FireflyBushSounds)[0] > 0.5;
         let darken = (15.0 - self.env.env.eval_global(rc_env::Attr::SkyLightLevel)[0]) as i32;
         let has_sky = self.env.has_sky;
@@ -1591,7 +1589,7 @@ impl crate::App {
             brightness: &brightness,
             biome: &biome,
             foliage: &foliage,
-            evaporates: self.dimension.ends_with("the_nether"),
+            evaporates: self.env.water_evaporates(),
         };
         self.block_anim.tick(&ctx, &mut self.particles);
         let sounds = self.block_anim.take_sounds();

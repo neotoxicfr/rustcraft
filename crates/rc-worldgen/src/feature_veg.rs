@@ -164,7 +164,7 @@ fn veg_ground(cx: &mut Ctx, v: &VegPatch, rng: &mut DecoRng, mut p: [i32; 3], de
         let s = v.ground.get(cx.r, rng, p);
         let cur = cx.r.get_p(p);
         if b.block(s) != b.block(cur) {
-            if !b.in_tag(cur, v.replaceable) {
+            if !v.replaceable.contains(b.block(cur)) {
                 return i != 0;
             }
             cx.r.set_p(p, s, 2);
@@ -256,7 +256,7 @@ pub fn root_system(cx: &mut Ctx, v: &RootSystem, rng: &mut DecoRng, o: [i32; 3])
                         let dx = rng.next_int_bounded(v.root_radius) - rng.next_int_bounded(v.root_radius);
                         let dz = rng.next_int_bounded(v.root_radius) - rng.next_int_bounded(v.root_radius);
                         let q = [o[0] + dx, yy, o[2] + dz];
-                        if b.in_tag(cx.r.get_p(q), v.root_replaceable) {
+                        if v.root_replaceable.contains(b.block(cx.r.get_p(q))) {
                             let s = v.root_provider.get(cx.r, rng, q);
                             cx.r.set_p(q, s, 2);
                         }
