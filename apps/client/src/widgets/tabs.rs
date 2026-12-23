@@ -61,13 +61,7 @@ impl TabFocus {
     }
 
     /// Key used inside the bar, before the panel gets it: tab that gets the focus, to be shown.
-    pub(crate) fn key(
-        &mut self,
-        panel: &mut Panel,
-        k: KeyCode,
-        shown: usize,
-        active: [bool; COUNT],
-    ) -> Option<usize> {
+    pub(crate) fn key(&mut self, panel: &mut Panel, k: KeyCode, shown: usize, active: [bool; COUNT]) -> Option<usize> {
         if !keyboard_input(k) || !holds(panel) {
             return None;
         }
