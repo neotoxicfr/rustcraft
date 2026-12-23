@@ -235,6 +235,8 @@ pub struct ModelFace {
     pub corners: [Vec3; 4],
     pub normal: Vec3,
     pub stage: u8,
+    /// Light of the model, block then sky (16 a level, 8 bits each).
+    pub light: u32,
     /// The model's layer blends: late pass (the improved-transparency texture with it on).
     pub translucent: bool,
 }
@@ -260,6 +262,8 @@ fn nearest_direction(n: Vec3) -> usize {
 struct CrackVertices {
     opaque: Vec<Vertex>,
     translucent: Vec<Vertex>,
+    /// Light of the block entities' faces, which end `opaque` and `translucent`: only the shaders of packs read it.
+    model_lights: [Vec<u32>; 2],
     /// Faces of the model of the block being added.
     model_faces: Vec<u32>,
 }
@@ -301,6 +305,7 @@ impl CrackVertices {
     /// block, along the face direction nearest to its normal, like the block faces.
     fn add_model_face(&mut self, face: &ModelFace, origin: [i32; 2], rotation_table: bool) {
         let out = if face.translucent { &mut self.translucent } else { &mut self.opaque };
+        self.model_lights[usize::from(face.translucent)].push(face.light);
         let p = face.pos;
         let corner = Vec3::new((p[0] - origin[0]) as f32, p[1] as f32, (p[2] - origin[1]) as f32);
         let dir = nearest_direction(face.normal);
@@ -389,6 +394,7 @@ impl CrackGeometry {
         }
         self.vertices.opaque.clear();
         self.vertices.translucent.clear();
+        self.vertices.model_lights.iter_mut().for_each(Vec::clear);
         for &block in cracked.blocks {
             self.vertices.add_block(models, data, block, origin, self.options.rotation_table);
         }
@@ -447,6 +453,14 @@ impl Cracks {
     /// Vertices of the frame, two triangles a face: those of the opaque blocks, or (`late`) of the translucent ones.
     pub(crate) fn vertices(&self, late: bool) -> &[Vertex] {
         if late { &self.geometry.vertices.translucent } else { &self.geometry.vertices.opaque }
+    }
+
+    /// Light of each face of [`Self::vertices`]: whole for the block models, their own for the block entities' models.
+    pub(crate) fn lights(&self, late: bool) -> impl Iterator<Item = u32> {
+        const WHOLE: u32 = 240 | 240 << 8;
+        let of_models = &self.geometry.vertices.model_lights[usize::from(late)];
+        let blocks = self.vertices(late).len() / 6 - of_models.len();
+        std::iter::repeat_n(WHOLE, blocks).chain(of_models.iter().copied())
     }
 
     /// Improved-transparency pipelines (once): back faces culled.
@@ -976,6 +990,7 @@ pub(crate) mod tests {
                 corners: q.pos.map(|p| corner + Vec3::from(p)),
                 normal: normals[q.dir as usize] + tilt,
                 stage: 7,
+                light: 0,
                 translucent: false,
             })
             .collect();

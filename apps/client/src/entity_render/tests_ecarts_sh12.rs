@@ -66,3 +66,44 @@ fn the_lightning_of_a_pack_that_changes_nothing_is_ours() {
         assert!(unlike <= 8, "{name}: {unlike} channels unlike");
     }
 }
+
+/// The cube of a portal carried by an entity gives its corners in the order of the game, as the block does: a program can
+/// count them.
+#[test]
+fn a_carried_portal_has_the_corners_of_the_game() {
+    let Some(mut k) = kit() else { return };
+    let gateway = k.r.source.blocks.iter().find(|b| b.name == "minecraft:end_gateway").expect("gateway").default_state;
+    k.draw(&Kit::entity("tnt", 7, |e| {
+        e.meta.insert(9, rc_proto_v777::entity::Meta::BlockState(Some(gateway as i32)));
+    }));
+    let corners: Vec<Vec3> = k.r.objects.portals.iter().map(|v| v.pos.into()).collect();
+    assert_eq!(corners.len(), 36);
+    // Down, up, north, south, west, east: x, y and z of each corner.
+    let faces = [
+        "001 000 100 101",
+        "010 011 111 110",
+        "110 100 000 010",
+        "011 001 101 111",
+        "010 000 001 011",
+        "111 101 100 110",
+    ];
+    // The cube is turned: its axes, from corners of its first two faces.
+    let (origin, x, y, z) = (corners[1], corners[2] - corners[1], corners[6] - corners[1], corners[0] - corners[1]);
+    for (face, (expected, found)) in faces.iter().zip(corners.chunks(6)).enumerate() {
+        let expected: Vec<Vec3> = expected
+            .split(' ')
+            .map(|corner| {
+                let along = |axis: usize| f32::from(corner.as_bytes()[axis] - b'0');
+                origin + x * along(0) + y * along(1) + z * along(2)
+            })
+            .collect();
+        for (at, i) in [0, 1, 2, 0, 2, 3].into_iter().enumerate() {
+            assert!(
+                found[at].abs_diff_eq(expected[i], 1e-4),
+                "face {face}, vertex {at}: {} {}",
+                found[at],
+                expected[i]
+            );
+        }
+    }
+}

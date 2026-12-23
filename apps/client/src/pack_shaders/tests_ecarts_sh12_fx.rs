@@ -12,12 +12,12 @@ use super::draws::Layer as Place;
 use super::fx::{View, line};
 use super::pipelines::{DRAWN, Family, PackShaders};
 use super::tests::{installed, over, witness_pack};
-use super::tests_ecarts_sh09::accepted_pack;
+use super::tests_ecarts_sh09::{accepted_pack, pack};
 use super::tests_ecarts_sh12::loaded;
 use super::tests_ecarts_sh13::cards;
 use super::uniforms::{Block, FrameValues};
 use crate::block_fx::{BeamVertex, BlockFx, FxFrame, PortalVertex};
-use crate::crack::{Cracked, CrackedBlock, Cracks};
+use crate::crack::{Cracked, CrackedBlock, Cracks, ModelFace};
 use crate::debug_render::{DebugLines, Layer, box_edges};
 use crate::glyph_pool::tests::{SIZE, Target, test_projection};
 use crate::leash::{LeashRenderer, ROPE_VERTICES, Rope, geometry, strip};
@@ -511,6 +511,73 @@ fn a_pack_draws_the_points() {
         let side = SIZE as usize;
         let square = expected.1.flat_map(|y: usize| expected.0.clone().map(move |x| y * side + x));
         assert_eq!(lit, square.collect::<Vec<_>>(), "{backend:?}");
+    }
+}
+
+/// The cracks of a block entity's model carry its light, those of the other blocks the whole one.
+#[test]
+fn the_cracks_of_a_model_have_its_light() {
+    let Some(install) = installed() else { return };
+    let vertex = "#version 330
+#extension GL_ARB_separate_shader_objects : require
+#include <minecraft:projection.glsl>
+layout(location = 0) in vec3 Position;
+layout(location = 3) in ivec2 UV2;
+layout(location = 0) out vec2 light;
+void main() {
+    gl_Position = ProjMat * vec4(Position, 1.0);
+    light = vec2(UV2) / 240.0;
+}
+";
+    let fragment = "#version 330
+#extension GL_ARB_separate_shader_objects : require
+layout(location = 0) in vec2 light;
+layout(location = 0) out vec4 shown;
+void main() { shown = vec4(light, 0.0, 1.0); }
+";
+    let programs = [("rendertype_crumbling.vsh", vertex), ("rendertype_crumbling.fsh", fragment)];
+    let folder = pack("crack-light", &programs);
+    let shaders = accepted_pack(&install, &folder);
+    for (backend, device, queue) in cards() {
+        let mut packs = loaded((&device, &queue), &shaders, &folder, &[Family::Cracks]).expect("cracks");
+        let target = Target::new(&device, &queue, test_projection(), Vec3::ZERO);
+        let mut scene = Scene::new((&device, &queue), &target, &over(&install, &folder));
+        scene.clear();
+        // The cracks double what is behind them, times their colour.
+        scene.debug.filled_cuboid([-6.0, -6.0, -9.0], [6.0, 6.0, -8.0], 0xff40_4040);
+        let face = |x: f32, light: u32, translucent: bool| ModelFace {
+            pos: [0; 3],
+            corners: [[x, -0.5], [x + 1.0, -0.5], [x + 1.0, 0.5], [x, 0.5]].map(|[x, y]| Vec3::new(x, y, -5.0)),
+            normal: Vec3::Z,
+            stage: 4,
+            light,
+            translucent,
+        };
+        let model_faces = [face(-1.5, 240 | 48 << 8, false), face(0.5, 48 | 144 << 8, false), face(-0.5, 144, true)];
+        let blocks = [CrackedBlock { pos: [0, 1, -6], state: 0, stage: 4 }];
+        let cracked = Cracked { blocks: &blocks, model_faces: &model_faces };
+        scene.cracks.set_blocks(&crate::crack::tests::test_models(), &VersionData::default(), cracked, [0; 2]);
+        let mut up = Uploader::new(&device, true);
+        scene.upload(&device, &queue, &mut up);
+        packs.begin(&FrameValues { size: (SIZE, SIZE), ..Default::default() }, false);
+        scene.record(&mut packs, &target);
+        packs.draws.upload(&queue, &mut up);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = target.pass(&mut encoder, true);
+            scene.debug.draw(&mut pass, Layer::Depth);
+            packs.draws.replay(Family::Cracks, Place::Solid, &mut pass);
+            packs.draws.replay(Family::Cracks, Place::Translucent, &mut pass);
+        }
+        let image = target.read(&device, &queue, &mut up, encoder);
+        // In the middle of the block, then of each face.
+        for ([x, y], expected) in
+            [([146, 74], [128, 128, 0]), ([92, 128], [128, 26, 0]), ([164, 128], [26, 77, 0]), ([128, 128], [77, 0, 0])]
+        {
+            let found = &image[(y * SIZE as usize + x) * 4..][..3];
+            let alike = found.iter().zip(expected).all(|(a, b): (&u8, u8)| a.abs_diff(b) <= 2);
+            assert!(alike, "{backend:?}, {x} {y}: {found:?}, not {expected:?}");
+        }
     }
 }
 

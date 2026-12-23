@@ -289,15 +289,16 @@ impl PackShaders {
         for (layer, late) in [(Layer::Solid, false), (Layer::Translucent, true)] {
             for (stage, file) in CRACKS.iter().enumerate() {
                 let Some(texture) = pencils.images.file(file, "Sampler0") else { return };
-                let vertex = |v: crate::crack::Vertex| Vertex {
+                let vertex = |v: crate::crack::Vertex, light: u32| Vertex {
                     position: (Vec3::from(v.pos) - view.eye).to_array(),
                     color: [255; 4],
                     uv: v.uv,
-                    light: FULL_LIGHT,
+                    light: [(light & 0xff) as i16, (light >> 8) as i16],
                     ..Default::default()
                 };
-                let faces = quads(cracks.vertices(late)).filter(|face| face[0].stage as usize == stage);
-                let faces = far_to_near(faces.map(|face| face.map(vertex)).collect());
+                let faces = quads(cracks.vertices(late)).zip(cracks.lights(late));
+                let faces = faces.filter(|(face, _)| face[0].stage as usize == stage);
+                let faces = far_to_near(faces.map(|(face, light)| face.map(|v| vertex(v, light))).collect());
                 pencils.draw((Family::Cracks, layer), "crumbling", &[texture], Vertices::World(&faces));
             }
         }

@@ -29,7 +29,7 @@ fn crack_faces(k: &mut Kit, state: u32, mined: bool) -> Vec<ModelFace> {
         cam: [0.5, 65.0, 3.5],
         game_time: 0,
         min_y: -64,
-        light: &|_, _, _| (15, 15),
+        light: &|_, _, _| (7, 12),
         visible: &crate::render::FrameVisibility::everything(),
         items: None,
         render_distance: 12,
@@ -65,6 +65,7 @@ fn block_entity_models_take_the_cracks() {
     assert_eq!(faces.len(), model_faces(&k, &["minecraft:chest#main"]), "every face of the closed chest");
     for f in &faces {
         assert_eq!((f.pos, f.stage, f.translucent), ([0, 64, 0], 6, false));
+        assert_eq!(f.light, (7 * 16) | ((12 * 16) << 8), "light of the model");
         // A closed chest stays inside its block (frame of the cracks: camera origin (0, 0)).
         for c in f.corners {
             let inside = (-1e-3..=1.001).contains(&c.x) && (63.999..=65.001).contains(&c.y) && (-1e-3..=1.001).contains(&c.z);

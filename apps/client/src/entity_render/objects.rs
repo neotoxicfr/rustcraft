@@ -1484,17 +1484,8 @@ impl EntityRenderer {
     /// 16 gateway): camera-relative vertices, taken over into the frame's portals.
     fn push_portal_cube(&mut self, m: Mat4, layers: u32) {
         use crate::block_fx::PortalVertex;
-        let v =
-            |x: f32, y: f32, z: f32| PortalVertex { pos: m.transform_point3(Vec3::new(x, y, z)).to_array(), layers };
-        let faces = [
-            [v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), v(1.0, 0.0, 1.0), v(0.0, 0.0, 1.0)],
-            [v(0.0, 1.0, 0.0), v(0.0, 1.0, 1.0), v(1.0, 1.0, 1.0), v(1.0, 1.0, 0.0)],
-            [v(0.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(1.0, 1.0, 0.0), v(1.0, 0.0, 0.0)],
-            [v(0.0, 0.0, 1.0), v(1.0, 0.0, 1.0), v(1.0, 1.0, 1.0), v(0.0, 1.0, 1.0)],
-            [v(0.0, 0.0, 0.0), v(0.0, 0.0, 1.0), v(0.0, 1.0, 1.0), v(0.0, 1.0, 0.0)],
-            [v(1.0, 0.0, 0.0), v(1.0, 1.0, 0.0), v(1.0, 1.0, 1.0), v(1.0, 0.0, 1.0)],
-        ];
-        for q in faces {
+        for corners in super::blocks::portal_corners(0.0, 1.0) {
+            let q = corners.map(|corner| PortalVertex { pos: m.transform_point3(corner).to_array(), layers });
             self.objects.portals.extend([0, 1, 2, 0, 2, 3].map(|k| q[k]));
         }
     }
