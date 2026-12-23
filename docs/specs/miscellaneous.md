@@ -128,8 +128,8 @@ Two ribbons as triangle strips (each pair of vertices = one step):
    darkened when `k` is odd.
 
 The two ribbons cross in an X (section: diamond 0.05 wide and 0.05 high) and their dark
-bands are offset by one step; the colours are interpolated between two steps (gradient,
-no flat fills). Render: no texture, colour × light table (lightmap), fog, depth test and
+bands are offset by one step. Each triangle has one colour and one light, those of its first vertex in the strip (last
+vertex under the game's OpenGL backend, a step further): bands with sharp edges, no gradient. Render: no texture, colour × light table (lightmap), fog, depth test and
 write, **no back-face culling**, opaque.
 
 ### 1.8 Lead knot
@@ -363,10 +363,8 @@ hard-wired as long as no resource pack touches them; those a pack replaces or ad
 
 ## 7. Uncertain points
 
-- Lead rope: the two ribbons are emitted one after the other in the same triangle strip, and
-  all the ropes of a frame share the same buffer; the junction triangles between ribbon A
-  and ribbon B (and between two ropes) are either degenerate or cut by the driver. For us:
-  one strip per ribbon (or indexed triangles), no junction.
+- Lead rope: the two ribbons are emitted one after the other in the same triangle strip: two triangles join them at the
+  end, across the rope. One draw per rope: nothing joins two of them.
 - Vertical rope (`dx = dz = 0`): the half-thickness is undefined (division by zero) in the
   game; provide a guard (zero-thickness ribbon or arbitrary orientation).
 - Pitch of the player's grab point: inverted, half-speed interpolation
