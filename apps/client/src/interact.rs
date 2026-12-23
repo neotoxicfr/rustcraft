@@ -1621,10 +1621,6 @@ impl crate::App {
             return r;
         }
         let view = ItemView::new(&stack, &self.data, &self.act.ids);
-        if view.blocks_attacks() || view.kinetic() {
-            self.start_using(hand, stack.item, 72000);
-            return UseRes::Success { swing: false };
-        }
         let ammo = || {
             self.world_sounds.instabuild
                 || self.inventory.menu.iter().flatten().any(|s| {
@@ -1686,11 +1682,16 @@ impl crate::App {
             | "minecraft:experience_bottle"
             | "minecraft:wind_charge"
             | "minecraft:fishing_rod" => UseRes::Success { swing: true },
-            _ if self.data.items.get(stack.item as usize).is_some_and(|i| (2..=5).contains(&i.equip_slot)) => {
-                // Swappable equipment (armor): the server does the swap.
-                UseRes::Success { swing: true }
+            _ => {
+                if let Some(worn) = self.wear_held(&stack, &name) {
+                    return worn;
+                }
+                if view.blocks_attacks() || view.kinetic() {
+                    self.start_using(hand, stack.item, 72000);
+                    return UseRes::Success { swing: false };
+                }
+                UseRes::Pass
             }
-            _ => UseRes::Pass,
         }
     }
 
@@ -2043,17 +2044,25 @@ impl crate::App {
         }
     }
 
-    /// Use duration of a stack started by the server (entity flags).
-    fn use_duration(&self, stack: &ItemStack) -> i32 {
-        let view = ItemView::new(stack, &self.data, &self.act.ids);
-        if let Some(c) = view.consumable() {
-            return (c.seconds * 20.0) as i32;
-        }
+    /// Use duration of a stack started by the server (entity flags), in anyone's hand.
+    pub(crate) fn use_duration(&self, stack: &ItemStack) -> i32 {
+        // Without end: until released.
+        const HELD: i32 = 72000;
         match self.item_name(stack.item) {
+            "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident" => HELD,
             "minecraft:spyglass" => 1200,
             "minecraft:brush" => BRUSH_TICKS,
             "minecraft:goat_horn" => self.instrument_of(stack).map_or(0, |i| (i.seconds * 20.0).floor() as i32),
-            _ => 72000,
+            "minecraft:ender_eye" => 0,
+            name if name.ends_with("bundle") => 200,
+            _ => {
+                let view = ItemView::new(stack, &self.data, &self.act.ids);
+                match view.consumable() {
+                    Some(c) => (c.seconds * 20.0) as i32,
+                    None if view.blocks_attacks() || view.kinetic() => HELD,
+                    None => 0,
+                }
+            }
         }
     }
 

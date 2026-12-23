@@ -19,6 +19,9 @@ mod crumbs;
 mod effect_particles;
 
 pub use crumbs::CountedUse;
+pub(crate) use crumbs::use_of_hand;
+#[cfg(test)]
+pub(crate) use crumbs::{learn_use, use_tick};
 pub(crate) use crumbs::{crumb, emits_crumbs};
 pub(crate) use effect_particles::{EFFECT_PARTICLE_LIST, effect_particle_list};
 

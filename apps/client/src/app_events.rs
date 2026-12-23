@@ -205,6 +205,8 @@ impl App {
                 }
                 self.cmd.registry(&name, &entries);
                 self.creative_rec.registry(&name, &entries);
+                self.component_ids.received.registry(&name, &entries);
+                self.block_entities.received.registry(&name, &entries);
                 tooltips_items::set_registry(&name, &entries);
                 item_regs::set_registry(&name, &entries);
                 if name == "minecraft:enchantment" {
@@ -346,7 +348,14 @@ impl App {
                     return;
                 }
                 let added = if let rc_client::EntityEvent::Add(a) = &e { Some(a.id) } else { None };
+                let living_flags = match &e {
+                    rc_client::EntityEvent::Data { id, values } if values.iter().any(|v| v.0 == 8) => Some(*id),
+                    _ => None,
+                };
                 self.entities.apply(e);
+                if let Some(id) = living_flags {
+                    self.living_flags_received(id);
+                }
                 if !self.entities.pending_sounds.is_empty() {
                     let sounds = std::mem::take(&mut self.entities.pending_sounds);
                     self.play_fx_sounds(&sounds);
@@ -572,6 +581,7 @@ impl App {
                 }
                 self.cmd.tags(&tags);
                 self.creative_rec.tags(&tags);
+                self.component_ids.received.tags(&self.data, &tags);
                 menu_special::set_tags(&tags);
                 tooltips::set_tags(&tags);
                 tooltips_items::set_block_tags(&tags);

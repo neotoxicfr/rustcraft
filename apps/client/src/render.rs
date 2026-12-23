@@ -371,7 +371,8 @@ pub struct RendererAssets<'a> {
     pub textures: &'a [Vec<rc_assets::texture::Image>],
     pub sky: &'a crate::sky::SkyAssets,
     pub gui: crate::gui::GuiAssets,
-    pub entities: Option<(Arc<rc_data::VersionData>, crate::entity_render::EntityTextures)>,
+    /// Version data, textures, and what the app receives from the server for the item definitions.
+    pub entities: Option<(Arc<rc_data::VersionData>, crate::entity_render::EntityTextures, crate::stack::Received)>,
     pub tables: &'a rc_mesh::blocks::Tables,
 }
 
@@ -836,8 +837,8 @@ impl Renderer {
         let particles =
             crate::particles::ParticleRenderer::new(&device, &camera_layout, config.format, particle_layers);
         crate::boot::mark("renderer: particles");
-        let entities = entity_assets.map(|(data, tex)| {
-            crate::entity_render::EntityRenderer::new(&device, &camera_layout, config.format, data, tex)
+        let entities = entity_assets.map(|(data, tex, received)| {
+            crate::entity_render::EntityRenderer::new(&device, &camera_layout, config.format, data, tex, received)
         });
         crate::boot::mark("renderer: entities");
         between_phases();

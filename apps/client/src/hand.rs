@@ -403,7 +403,7 @@ fn decode_kinetic(b: &[u8]) -> Option<Kinetic> {
 }
 
 /// Level of an enchantment (by registry name) in the stack's `enchantments` component.
-fn enchantment_level(view: &crate::stack::StackRef<'_>, names: &[String], wanted: &str) -> i32 {
+pub(crate) fn enchantment_level(view: &crate::stack::StackRef<'_>, names: &[String], wanted: &str) -> i32 {
     use rc_proto::{Reader, varint::read_varint};
     let Some(b) = view.patch("minecraft:enchantments") else { return 0 };
     let r = &mut Reader::new(b);

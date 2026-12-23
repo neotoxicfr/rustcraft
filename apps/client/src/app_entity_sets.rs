@@ -537,6 +537,25 @@ pub(crate) fn fill_glow_colors(
     }
 }
 
+/// Entities carrying an item and in a coloured team: identity → colour of the team, written into
+/// `out`.
+pub(crate) fn fill_team_colors(
+    out: &mut hashbrown::HashMap<u128, u32>,
+    ents: &entities::Entities,
+    players: &players::PlayerList,
+    scores: &scoreboard::Scoreboard,
+) {
+    out.clear();
+    if scores.members.is_empty() {
+        return;
+    }
+    for e in ents.map.values().filter(|e| e.equipment.iter().any(Option::is_some)) {
+        if let Some(rgb) = holder_name(e, players, true).and_then(|h| scores.team_rgb(&h)) {
+            out.insert(e.uuid, rgb);
+        }
+    }
+}
+
 /// Invisible entities that the local player sees as a ghost: all of them in spectator, otherwise those of
 /// their team if it sees its invisible allies (option 0x02); written into `out`.
 pub(crate) fn fill_ghost_set(

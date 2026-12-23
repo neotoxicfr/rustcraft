@@ -68,6 +68,7 @@ mod objects;
 mod transparency;
 // Orders of the frame (entities far to near, instances by geometry) and stacks on the ground.
 mod draw_order;
+mod looks;
 mod ground_items;
 // The one chain of part matrices shared by every layer drawn from a baked model.
 mod part_chain;
@@ -85,6 +86,8 @@ mod tests_mannequin_skin;
 mod tests_state_textures;
 #[cfg(test)]
 mod tests_block_entity_cracks;
+#[cfg(test)]
+mod tests_ecarts_m33;
 pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick};
 pub(crate) use objects::{DisplaySub, ObjectsFrame, TextDraw};
 use transparency::EntityOit;
@@ -466,6 +469,11 @@ fn tick_pose(e: &mut Entity) {
     } else {
         1
     };
+    // Use lost (other item in the hand): its ticks do not count. A mob keeps the pose of the use, the
+    // arm of a player leaves it (`player_arm_poses`).
+    if e.counted_use.is_some_and(|u| u.lost()) {
+        a.use_ticks = 0;
+    }
     a.using = using;
     a.vel_o = a.vel;
     a.vel = vel;
@@ -886,6 +894,14 @@ impl EntityTextures {
                 metas.extend(texture_metas(assets, dir));
             }
         }
+        // Chests of the packs' item models, in any namespace (`item_special.rs`).
+        for texture in rc_assets::item::chest_textures(assets).iter().filter(|t| t.contains(':')) {
+            let name = crate::item_special::chest_image(texture);
+            let (namespace, path) = rc_assets::source::split_id(&name);
+            let file = format!("assets/{namespace}/textures/{path}.png");
+            sources.insert(name, Source::Asset(file));
+        }
+        sources.insert(crate::item_special::MISSING.to_owned(), Source::Image(Image::missing(16)));
         // A texture is placed whole, however tall, unless its `.mcmeta` declares an animation:
         // then its first frame (read here at startup, so the sheet never reads one later).
         for (name, meta) in &metas {
@@ -2661,7 +2677,7 @@ pub struct EntityRenderer {
     /// Layers resolved per (kind, baby, skin): avoids strings every frame.
     resolved: HashMap<(i32, bool, u32), usize>,
     /// Resolved armor layers: (base model, slot, item, baby) → index.
-    armor_index: HashMap<(u32, u8, i32, bool), usize>,
+    armor_index: HashMap<(u32, u8, u32, bool), usize>,
     /// Downloaded skins: player UUID → layers in the arena.
     custom_skins: HashMap<u128, usize>,
     /// Retouched mannequin layers, per (texture rectangle, slim model).
@@ -2712,6 +2728,9 @@ pub struct EntityRenderer {
     /// Glowing entities of the frame: identity (UUID) → RGB colour of the outline; set by
     /// the caller before `prepare`.
     pub glow: HashMap<u128, u32>,
+    /// Entities carrying an item, in a coloured team: identity → RGB colour of the team (`team`
+    /// tint of the item models); empty while no loaded model has this tint, set with `glow`.
+    pub team_rgb: HashMap<u128, u32>,
     /// Copied instances of the glowing entities (source, first vertex, count, instance) and their
     /// batches (source, vertices, first instance, count) in the instance buffer.
     glow_list: Vec<(u8, u32, u32, Instance)>,
@@ -2848,6 +2867,7 @@ pub struct EntityRenderer {
     ids: crate::stack::ComponentIds,
     source: Arc<VersionData>,
     equipment: Equipment,
+    looks: looks::Looks,
     wings: WornWings,
     villager_hats: HashMap<String, u8>,
     /// Default states of the poppy (iron golem) and the carved pumpkin (snow golem).
@@ -3156,6 +3176,7 @@ impl EntityRenderer {
         format: wgpu::TextureFormat,
         data: Arc<VersionData>,
         tex: EntityTextures,
+        received: crate::stack::Received,
     ) -> Self {
         use wgpu::util::DeviceExt;
         keyframes::install(&data);
@@ -3454,6 +3475,7 @@ impl EntityRenderer {
         });
         EntityRenderer {
             glow: HashMap::new(),
+            team_rgb: HashMap::new(),
             glow_list: Vec::new(),
             glow_batches: Vec::new(),
             outline,
@@ -3466,6 +3488,7 @@ impl EntityRenderer {
             layers,
             layer_index,
             atlas,
+            looks: looks::Looks::new(&tex.equipment, &data.items),
             equipment: tex.equipment,
             wings: tex.wings,
             villager_hats: tex.villager_hats,
@@ -3616,7 +3639,7 @@ impl EntityRenderer {
             item_dirty: true,
             cam_rot: Mat4::IDENTITY,
             cam_yaw: 0.0,
-            ids: crate::stack::ComponentIds::new(&data),
+            ids: crate::stack::ComponentIds::sharing(&data, received),
             source: data.clone(),
             drawn: 0,
             oit: false,
@@ -4014,11 +4037,10 @@ impl EntityRenderer {
                     // tint, cracks; then dyed collar, absent when invisible.
                     "wolf" => {
                         let armor = state >> 7 & 0xfff;
-                        if armor != 0 && !baby {
-                            if let Some(info) = self.source.items.get(armor as usize - 1)
-                                && let Some(defs) =
-                                    self.equipment.get(&info.equip_asset).and_then(|t| t.get("wolf_body"))
-                            {
+                        if let Some(look) = self.looks.name(armor)
+                            && !baby
+                        {
+                            if let Some(defs) = self.equipment.get(look).and_then(|t| t.get("wolf_body")) {
                                 for (t, dye) in defs {
                                     let wool = dye.map_or(Wool::None, Wool::BodyDye);
                                     v.push((
@@ -4210,12 +4232,12 @@ impl EntityRenderer {
             .find(|t| self.atlas.contains(t))
     }
 
-    /// Equipment textures (`entity/equipment/<type>/<texture>`) of item `key` (id
-    /// + 1, 0 = nothing) for a layer type.
+    /// Equipment textures (`entity/equipment/<type>/<texture>`) of the look `key`
+    /// ([`looks::Looks`]) for a layer type.
     fn equip_textures(&self, key: u32, ty: &str) -> Vec<String> {
-        let Some(info) = key.checked_sub(1).and_then(|i| self.source.items.get(i as usize)) else { return Vec::new() };
-        self.equipment
-            .get(&info.equip_asset)
+        self.looks
+            .name(key)
+            .and_then(|look| self.equipment.get(look))
             .and_then(|t| t.get(ty))
             .map(|l| l.iter().map(|(t, _)| format!("entity/equipment/{ty}/{t}")).collect())
             .unwrap_or_default()
@@ -4598,19 +4620,19 @@ impl EntityRenderer {
     }
 
     /// State that changes the layers: wolf (tamed, angry, collar colour + 1), cat
-    /// (collar + 1 if tamed), pig and strider (saddle: item + 1; frozen strider), charged
+    /// (collar + 1 if tamed), pig and strider (saddle: its look; frozen strider), charged
     /// creeper, iron golem cracks, snow golem pumpkin, villager (type,
     /// profession, level).
     fn state_bits(&self, e: &Entity) -> u32 {
         let collar = |i: u8| (e.meta_int(i).unwrap_or(14).clamp(0, 15) + 1) as u32;
-        let saddle = || e.equipment[7].as_ref().and_then(|s| u32::try_from(s.item + 1).ok()).filter(|&i| i < 4096);
+        let saddle = || self.look_key(e, 7);
         match e.kind.as_str() {
             "wolf" => {
                 let tame = e.meta_byte(18) & 4 != 0;
                 let base = if tame { 1 | collar(21) << 2 } else { u32::from(animals::angry(e, 22)) << 1 };
-                // Wolf armor (body): item + 1 and cracks depending on wear (0.95 / 0.69 / 0.32).
+                // Wolf armor (body): its look and cracks depending on wear (0.95 / 0.69 / 0.32).
                 let armor = e.equipment[6].as_ref().map_or(0, |s| {
-                    let key = u32::try_from(s.item + 1).ok().filter(|&i| i < 4096).unwrap_or(0);
+                    let key = self.look_key(e, 6);
                     let info = usize::try_from(s.item).ok().and_then(|i| self.source.items.get(i));
                     let view = crate::stack::StackRef {
                         stack: s,
@@ -4637,8 +4659,8 @@ impl EntityRenderer {
                 base | armor << 7
             }
             "cat" if e.meta_byte(18) & 4 != 0 => collar(23),
-            "pig" => saddle().unwrap_or(0),
-            "strider" => saddle().unwrap_or(0) | u32::from(e.meta_bool(19)) << 12,
+            "pig" => saddle(),
+            "strider" => saddle() | u32::from(e.meta_bool(19)) << 12,
             "creeper" => u32::from(e.meta_bool(17)),
             "iron_golem" => {
                 let health = match e.meta.get(&9) {
@@ -4812,7 +4834,8 @@ impl EntityRenderer {
     }
 
     /// Arm poses of a player (right, left) from the held items and the current use
-    /// (living flags, index 8); the arm posed first follows the official game.
+    /// (living flags, index 8); the arm posed first follows the official game. The use of another
+    /// player poses its arm only while it is known and has ticks left.
     fn player_arm_poses(&self, e: &Entity, swinging: bool) -> ([u8; 2], bool) {
         use rc_assets::item::StackView as _;
         let right_handed = e.meta_int(15).is_none_or(|v| v != 0);
@@ -4835,7 +4858,10 @@ impl EntityRenderer {
             if !swinging && name == "crossbow" && view.charge_type() != "none" {
                 return arm::HOLD;
             }
-            if using && using_hand == hand {
+            let ticks_left = || {
+                e.id == self.objects.local || crate::entity_fx::use_of_hand(e, hand).is_some_and(|(_, left)| left > 0)
+            };
+            if using && using_hand == hand && ticks_left() {
                 match name {
                     "shield" => return arm::BLOCK,
                     "bow" => return arm::BOW,
@@ -5357,10 +5383,10 @@ impl EntityRenderer {
     /// placed in the atlas on first use.
     fn trim_rect(&mut self, stack: &rc_proto_v777::item::ItemStack, slot: usize) -> Option<[f32; 4]> {
         let b = stack.component(self.ids.id(crate::stack::DataComponent::Trim)?)?;
-        let info = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i))?;
+        let look = self.looks.name(self.worn(stack)?.1)?;
         let ty = if slot == 3 { "humanoid_leggings" } else { "humanoid" };
         let atlas = &self.atlas;
-        let (name, img) = crate::item_regs::worn_texture(b, &info.equip_asset, ty, |n| atlas.contains(n))?;
+        let (name, img) = crate::item_regs::worn_texture(b, look, ty, |n| atlas.contains(n))?;
         if let Some(img) = img {
             self.atlas.insert(&name, img);
         }
@@ -5404,11 +5430,7 @@ impl EntityRenderer {
         }
         let Some(rect) = self.avatar_extras(e).0 else { return };
         let Some(&layer) = self.layer_index.get("minecraft:player#cape") else { return };
-        let chest = e.equipment[4]
-            .as_ref()
-            .and_then(|s| usize::try_from(s.item).ok())
-            .and_then(|i| self.source.items.get(i))
-            .and_then(|info| self.equipment.get(&info.equip_asset));
+        let chest = self.chest_look(e).and_then(|look| self.equipment.get(look));
         if chest.is_some_and(|t| t.contains_key("wings")) {
             return;
         }
@@ -5502,30 +5524,44 @@ impl EntityRenderer {
         }
     }
 
-    /// Layers of an armor piece (base model, network slot, item, baby), resolved
+    /// Slot (code of `ItemInfo::equip_slot`) and look ([`looks::Looks`]) of a worn stack; `None` if it
+    /// has no look. The component of the stack itself decides, then the one of its item.
+    fn worn(&self, stack: &rc_proto_v777::item::ItemStack) -> Option<(u8, u32)> {
+        self.looks.of(stack, self.ids.equippable)
+    }
+
+    /// Look of the item in network slot `slot` of `e` (0: none).
+    fn look_key(&self, e: &Entity, slot: usize) -> u32 {
+        e.equipment[slot].as_ref().and_then(|s| self.worn(s)).map_or(0, |w| w.1)
+    }
+
+    /// Look of what `e` wears on its chest, for its wings and its cape: none, like for the armor, when
+    /// the component of the stack names another slot.
+    fn chest_look(&self, e: &Entity) -> Option<&str> {
+        let (slot, look) = self.worn(e.equipment[4].as_ref()?)?;
+        self.looks.name(look).filter(|_| slot == 4)
+    }
+
+    /// Layers of an armor piece (base model, network slot, look, baby), resolved
     /// once: index in `armor_arena`.
-    fn armor_layers(&mut self, base: usize, slot: usize, item: i32, baby: bool) -> usize {
-        let key = (base as u32, slot as u8, item, baby);
+    fn armor_layers(&mut self, base: usize, slot: usize, look: u32, baby: bool) -> usize {
+        let key = (base as u32, slot as u8, look, baby);
         if let Some(&i) = self.armor_index.get(&key) {
             return i;
         }
-        // (network slot, equipment slot + 1, layer, layer type).
-        const SLOTS: [(usize, u8, &str, &str); 4] = [
-            (4, 4, "chestplate", "humanoid"),
-            (3, 3, "leggings", "humanoid_leggings"),
-            (2, 2, "boots", "humanoid"),
-            (5, 5, "helmet", "humanoid"),
+        // (network slot, layer, layer type).
+        const SLOTS: [(usize, &str, &str); 4] = [
+            (4, "chestplate", "humanoid"),
+            (3, "leggings", "humanoid_leggings"),
+            (2, "boots", "humanoid"),
+            (5, "helmet", "humanoid"),
         ];
         let mut out = Vec::new();
-        let found = SLOTS.iter().find(|s| s.0 == slot).and_then(|&(_, equip, suffix, ty)| {
-            let info = usize::try_from(item).ok().and_then(|i| self.source.items.get(i))?;
-            if info.equip_slot != equip || info.equip_asset.is_empty() {
-                return None;
-            }
+        let found = SLOTS.iter().find(|s| s.0 == slot).and_then(|&(_, suffix, ty)| {
             let prefix = self.layers[base].name.strip_suffix("#main")?;
             let ty = worn_layer_type(ty, baby);
             let layer = *self.layer_index.get(&format!("{prefix}#{suffix}"))?;
-            let defs = self.equipment.get(&info.equip_asset)?.get(ty)?.clone();
+            let defs = self.equipment.get(self.looks.name(look)?)?.get(ty)?.clone();
             Some((layer, ty, defs))
         });
         if let Some((layer, ty, defs)) = found {
@@ -5556,7 +5592,9 @@ impl EntityRenderer {
     fn push_armor(&mut self, e: &Entity, base: usize, m: Mat4, baby: bool, light: u32) {
         for slot in [4, 3, 2, 5] {
             let Some(stack) = &e.equipment[slot] else { continue };
-            let idx = self.armor_layers(base, slot, stack.item, baby);
+            // The codes of the armor slots are their network slots: worn elsewhere, nothing is drawn.
+            let Some((_, look)) = self.worn(stack).filter(|w| usize::from(w.0) == slot) else { continue };
+            let idx = self.armor_layers(base, slot, look, baby);
             let n = self.armor_arena[idx].len();
             if n == 0 {
                 continue;
@@ -5659,10 +5697,8 @@ impl EntityRenderer {
             self.push_worn_skull(kind, key, mtx, light, walk, false);
             return;
         }
-        // Head armor (drawn by the armor layer): nothing here.
-        let armor = info.is_some_and(|i| {
-            i.equip_slot == 5 && self.equipment.get(&i.equip_asset).is_some_and(|t| t.contains_key("humanoid"))
-        });
+        // Head armor (drawn by the armor layer, whatever its look has for the head): nothing here.
+        let armor = self.worn(stack).is_some_and(|w| w.0 == 5);
         let Some(models) = models else { return };
         let Some(model) = view.model() else { return };
         if armor {
@@ -5781,8 +5817,9 @@ impl EntityRenderer {
     ) {
         let source = self.source.clone();
         let info = usize::try_from(stack.item).ok().and_then(|i| source.items.get(i));
-        let view =
-            crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
+        // Main hand of a mob (crossed arms, mouth, paws).
+        let hold = crate::stack::Hold::worn(0, false, false, crate::entity_fx::use_of_hand(e, 0));
+        let view = crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold };
         let Some(model) = view.model() else { return };
         let name = usize::try_from(stack.item)
             .ok()
@@ -6175,8 +6212,8 @@ impl EntityRenderer {
             return;
         }
         let Some(stack) = &e.equipment[4] else { return };
-        let Some(info) = usize::try_from(stack.item).ok().and_then(|i| self.source.items.get(i)) else { return };
-        let Some(worn) = self.wings.get(&info.equip_asset).cloned() else { return };
+        let look = self.chest_look(e);
+        let Some(worn) = look.and_then(|look| self.wings.get(look)).cloned() else { return };
         let model = if baby { "minecraft:elytra_baby#main" } else { "minecraft:elytra#main" };
         let Some(&layer) = self.layer_index.get(model) else { return };
         let own = if worn.iter().any(|l| l.player) {
@@ -6239,9 +6276,11 @@ impl EntityRenderer {
             ctx,
             id: e.id,
             pos: e.pos,
-            yaw: e.body,
+            // The local player shows its needles by where it looks, any other one by its body.
+            yaw: if local { self.world.body_yaw } else { e.body },
             living: Some(e.kind.as_str()),
             right_handed: right_handed(e),
+            team: self.team_rgb.get(&e.uuid).copied(),
             local,
             camera: self.camera.map_or(local, |c| c == e.id),
         }
@@ -6282,7 +6321,8 @@ impl EntityRenderer {
                 let main_rod = e.equipment[0].as_ref().is_some_and(|s| Some(s.item) == rod);
                 (slot == 0) == main_rod
             };
-            let hold = crate::stack::Hold::worn(slot, e.id == self.objects.local, cast);
+            let hold =
+                crate::stack::Hold::worn(slot, e.id == self.objects.local, cast, crate::entity_fx::use_of_hand(e, slot));
             let view = crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold };
             let Some(model) = view.model() else { continue };
             let name = usize::try_from(stack.item)
@@ -8176,6 +8216,12 @@ fn ground_item_yaw(age: u32, bob_offs: f32) -> f32 {
 
 /// Evaluation without a world (frames, while waiting for their carrier): given context, carrier present.
 struct HeldEnv(&'static str);
+
+/// Matrix of an item layer in display context `ctx` (index into `DISPLAY_CONTEXTS`).
+fn layer_placement(models: &rc_assets::item::ItemModels, l: &rc_assets::item::Layer, ctx: usize) -> Mat4 {
+    let b = models.baked(l.model).unwrap_or(&models.missing);
+    Mat4::from_cols_array_2d(&b.displays[ctx]).transpose() * Mat4::from_cols_array_2d(&l.local).transpose()
+}
 
 impl rc_assets::item::EvalEnv for HeldEnv {
     fn display_context(&self) -> &str {

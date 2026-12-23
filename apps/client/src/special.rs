@@ -264,8 +264,24 @@ thread_local! {
         const { Cell::new((Vec::new(), Vec::new())) };
 }
 
-/// Item of a stack at `(x, y)` (item atlas render).
+/// Item of a stack of the local player at `(x, y)` (item atlas render).
 pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, it.env);
+}
+
+/// [`item`] shown without belonging to anyone (offer, list of a flat world).
+pub fn fake_item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, &crate::stack::NoHolder(it.env, "gui"));
+}
+
+fn item_of(
+    gui: &mut Gui,
+    it: &HotbarItems<'_>,
+    st: &ItemStack,
+    x: f32,
+    y: f32,
+    env: &dyn rc_assets::item::EvalEnv,
+) {
     let Some(models) = gui.items.as_ref().map(|a| &a.models) else { return };
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let name = usize::try_from(st.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
@@ -274,7 +290,7 @@ pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32)
     layers.clear();
     key.clear();
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
+        models.layers(name, &model, &view, env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
     }
     if !layers.is_empty() {
         gui.stratum(Blend::Premultiplied);
@@ -319,9 +335,9 @@ pub fn decorations(
     }
 }
 
-/// Item and decorations.
-pub fn stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
-    item(gui, it, st, x as f32, y as f32);
+/// [`fake_item`] and decorations.
+pub fn fake_stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
+    fake_item(gui, it, st, x as f32, y as f32);
     decorations(gui, queue, it, st, x as f32, y as f32, false);
 }
 
@@ -1133,7 +1149,7 @@ mod tests {
                     enchantments: &[],
                 };
                 titles(&mut cx, c, Some((title_x, 6)), Some((8, 72)));
-                stack(cx.gui, &e.queue, &it, &st, 120, 80);
+                fake_stack(cx.gui, &e.queue, &it, &st, 120, 80);
             };
             for repeat in 0..2 {
                 draw(&mut guis[1]);

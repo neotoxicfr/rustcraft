@@ -1051,7 +1051,8 @@ impl EntityRenderer {
     /// Item model of a stack: context transformation (`None`: centring only), then
     /// local transformations of the layers. `owner`: non-living entity carrying the stack
     /// (item display, projectile, rocket); its needles read the world, its position and its
-    /// rotation, seed = its id. Without a carrier (blocks): no world, seed 0.
+    /// rotation, seed = its id. Without a carrier (campfire, vault, block to brush, totem): the
+    /// needles rest at zero.
     pub(crate) fn push_stack(
         &mut self,
         models: &rc_assets::item::ItemModels,
@@ -1065,8 +1066,8 @@ impl EntityRenderer {
     }
 
     /// [`Self::push_stack`] with a non-living carrier given by (id, position, visual rotation
-    /// in degrees): frame, whose position and rotation are recomputed.
-    fn push_stack_owned(
+    /// in degrees): frame, whose position and rotation are recomputed, shelf.
+    pub(super) fn push_stack_owned(
         &mut self,
         models: &rc_assets::item::ItemModels,
         stack: &ItemStack,
@@ -1094,7 +1095,8 @@ impl EntityRenderer {
                 models.layers(name, &model, &view, &env, env.seed(), &mut layers, &mut key);
             }
             None => {
-                models.layers(name, &model, &view, &HeldEnv(ctx_name), 0, &mut layers, &mut key);
+                let env = crate::stack::NoHolder(&self.world, ctx_name);
+                models.layers(name, &model, &view, &env, 0, &mut layers, &mut key);
             }
         }
         let drawn = !layers.is_empty();
@@ -1336,7 +1338,7 @@ impl EntityRenderer {
         }
         // Moving block (falling, pushed, transient), with world colours: the game only
         // places its state model, never the special model.
-        let special = matches!(tint, BlockTint::Entity) && self.push_block_special(state, m, light);
+        let special = matches!(tint, BlockTint::Entity) && self.push_block_special(state, m, light, overlay);
         special || mesh.is_some()
     }
 
@@ -1380,16 +1382,32 @@ impl EntityRenderer {
     /// block-entity data: closed chest (type and orientation of the state, Christmas), closed
     /// Shulker box, still bell, banner without pattern or waving, head at rest, closed book
     /// of the enchanting table, pot without sherd, statue, conduit shell, End portal
-    /// cube. False if the block has none.
-    fn push_block_special(&mut self, state: u32, m: Mat4, light: u32) -> bool {
+    /// cube. `overlay` (flash of a TNT about to blow, red of a hurt carrier) covers it, except the
+    /// heads and the End cubes. False if the block has none.
+    fn push_block_special(&mut self, state: u32, m: Mat4, light: u32, overlay: u32) -> bool {
         use crate::block_entities::Kind;
         let Some(be) = self.special_of(state) else { return false };
+        let before: [usize; super::PASSES] = std::array::from_fn(|i| self.instances[i].len());
+        let drawn = self.push_block_entity_alone(&be, m, light);
+        if !matches!(be.kind, Kind::Skull | Kind::EndPortal | Kind::EndGateway) {
+            for (list, from) in self.instances.iter_mut().zip(before) {
+                for (.., instance) in &mut list[from..] {
+                    instance.overlay = overlay;
+                }
+            }
+        }
+        drawn
+    }
+
+    /// The special model itself, without overlay.
+    fn push_block_entity_alone(&mut self, be: &crate::block_entities::BlockEntity, m: Mat4, light: u32) -> bool {
+        use crate::block_entities::Kind;
         match be.kind {
-            Kind::Chest | Kind::TrappedChest | Kind::EnderChest => self.push_chest_special(&be, m, light),
-            Kind::ShulkerBox => self.push_shulker(&be, m, light, 0.0),
-            Kind::Bell => self.push_bell(&be, m, light, 0.0),
-            Kind::CopperGolemStatue => self.push_statue(&be, m, light),
-            Kind::Conduit => self.push_conduit(&be, m, light, 0.0),
+            Kind::Chest | Kind::TrappedChest | Kind::EnderChest => self.push_chest_special(be, m, light),
+            Kind::ShulkerBox => self.push_shulker(be, m, light, 0.0),
+            Kind::Bell => self.push_bell(be, m, light, 0.0),
+            Kind::CopperGolemStatue => self.push_statue(be, m, light),
+            Kind::Conduit => self.push_conduit(be, m, light, 0.0),
             Kind::EnchantingTable => {
                 // Closed book: (0.5, 0.8125, 0.5), half-turn in Z then quarter turn in X.
                 let book = m
@@ -1435,9 +1453,9 @@ impl EntityRenderer {
                     cracked: &[],
                 };
                 match be.kind {
-                    Kind::Banner => self.push_banner([0; 3], &be, m, light, &f),
-                    Kind::Skull => self.push_skull(&be, m, light, &f),
-                    _ => self.push_pot(&be, m, light, &f),
+                    Kind::Banner => self.push_banner([0; 3], be, m, light, &f),
+                    Kind::Skull => self.push_skull(be, m, light, &f),
+                    _ => self.push_pot(be, m, light, &f),
                 }
             }
             _ => false,

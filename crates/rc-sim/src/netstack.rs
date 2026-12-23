@@ -110,7 +110,7 @@ impl NetCodec {
     }
 
     /// Network value of a component (disk form), `None` if not translated.
-    fn encode(&self, items: &Items, name: &str, v: &Nbt, depth: u32) -> Option<Vec<u8>> {
+    pub(crate) fn encode(&self, items: &Items, name: &str, v: &Nbt, depth: u32) -> Option<Vec<u8>> {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
         let mut w = Vec::new();
         match short {

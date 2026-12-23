@@ -417,7 +417,7 @@ impl ItemIcons {
             env: &self.env,
             pt: 0.0,
         };
-        crate::special::item(gui, &it, &stack, x as f32, y as f32);
+        crate::special::fake_item(gui, &it, &stack, x as f32, y as f32);
     }
 }
 

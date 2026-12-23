@@ -175,41 +175,43 @@ impl EntityRenderer {
             return (None, reads_surroundings);
         }
         // Box of the model after `ground` display and local transformations.
-        let grounds: Vec<Mat4> = layers
-            .iter()
-            .map(|l| {
-                let b = models.baked(l.model).unwrap_or(&models.missing);
-                Mat4::from_cols_array_2d(&b.displays[1]).transpose() * Mat4::from_cols_array_2d(&l.local).transpose()
-            })
-            .collect();
+        let grounds: Vec<Mat4> = layers.iter().map(|l| super::layer_placement(models, l, 1)).collect();
+        let Some((lo, hi)) = self.layers_box(models, &layers, &grounds) else { return (None, reads_surroundings) };
+        let damage = rc_assets::item::StackView::damage(&view);
+        let copies = copy_offsets(stack, damage, hi.z - lo.z);
+        (Some(GroundLayout { layers, grounds, rise: -lo.y + 0.0625, copies }), reads_surroundings)
+    }
+
+    /// Box (lowest and highest corners) of the geometry of `layers` under their matrices `placed`;
+    /// `None`: no geometry.
+    pub(super) fn layers_box(
+        &self,
+        models: &rc_assets::item::ItemModels,
+        layers: &[rc_assets::item::Layer],
+        placed: &[Mat4],
+    ) -> Option<(Vec3, Vec3)> {
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for (l, m) in layers.iter().zip(&grounds) {
+        let mut include = |m: &Mat4, corners: [[f32; 3]; 4]| {
+            for p in corners {
+                let v = m.transform_point3(Vec3::from(p));
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        };
+        for (l, m) in layers.iter().zip(placed) {
             for q in models.baked(l.model).unwrap_or(&models.missing).quads() {
-                for p in q.pos {
-                    let v = m.transform_point3(Vec3::from(p));
-                    lo = lo.min(v);
-                    hi = hi.max(v);
-                }
+                include(m, q.pos);
             }
             // Special model: its geometry (the base model is empty) gives the box.
             if l.special != 0 {
                 let mut sq = Vec::new();
                 self.special.quads(l.special, &l.tints, &mut sq);
                 for q in &sq {
-                    for p in q.pos {
-                        let v = m.transform_point3(Vec3::from(p));
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
+                    include(m, q.pos);
                 }
             }
         }
-        if lo.x > hi.x {
-            return (None, reads_surroundings);
-        }
-        let damage = rc_assets::item::StackView::damage(&view);
-        let copies = copy_offsets(stack, damage, hi.z - lo.z);
-        (Some(GroundLayout { layers, grounds, rise: -lo.y + 0.0625, copies }), reads_surroundings)
+        (lo.x <= hi.x).then_some((lo, hi))
     }
 
     /// Drops the kept layouts (proofs that change the switches of a renderer).

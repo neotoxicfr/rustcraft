@@ -330,6 +330,15 @@ fn normalize_id(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(':') { std::borrow::Cow::Borrowed(s) } else { std::borrow::Cow::Owned(format!("minecraft:{s}")) }
 }
 
+/// Remaining fraction (1 → 0) of the cooldown of `stack` at the local player, at the tick.
+pub fn cooldown_of(stack: &rc_proto_v777::item::ItemStack) -> f32 {
+    COOLDOWNS.with(|c| {
+        let c = c.borrow();
+        let group = c.as_ref().and_then(|f| Some((f, cooldown_group(stack, &f.names, f.use_cooldown)?)));
+        group.map_or(0.0, |(f, group)| f.cooldowns.percent(&group, 0.0))
+    })
+}
+
 /// Translucent white veil of a slot on cooldown (pearl, shield, chorus…), between the durability
 /// bar and the count.
 pub fn cooldown_veil(gui: &mut Gui, stack: &rc_proto_v777::item::ItemStack, x: f32, y: f32) {
