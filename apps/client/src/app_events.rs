@@ -351,7 +351,14 @@ impl App {
                     return;
                 }
                 let added = if let rc_client::EntityEvent::Add(a) = &e { Some(a.id) } else { None };
+                let living_flags = match &e {
+                    rc_client::EntityEvent::Data { id, values } if values.iter().any(|v| v.0 == 8) => Some(*id),
+                    _ => None,
+                };
                 self.entities.apply(e);
+                if let Some(id) = living_flags {
+                    self.living_flags_received(id);
+                }
                 if !self.entities.pending_sounds.is_empty() {
                     let sounds = std::mem::take(&mut self.entities.pending_sounds);
                     self.play_fx_sounds(&sounds);

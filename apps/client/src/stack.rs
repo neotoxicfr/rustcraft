@@ -238,12 +238,19 @@ pub struct Hold {
     pub cast: bool,
     /// Slot of the open menu (chosen item of a bundle).
     pub menu_slot: Option<u16>,
+    /// Use in progress of another holder than the local player: ticks elapsed, ticks left.
+    pub used: Option<(i32, i32)>,
+    /// Stack shown without belonging to anyone (recipe, advancement, offer, crafting result): its
+    /// model is evaluated without a holder.
+    pub fake: bool,
 }
 
 impl Hold {
-    pub const NONE: Hold = Hold { main: false, off: false, carried: false, cast: false, menu_slot: None };
+    pub const NONE: Hold =
+        Hold { main: false, off: false, carried: false, cast: false, menu_slot: None, used: None, fake: false };
     pub const MAIN: Hold = Hold { main: true, ..Hold::NONE };
     pub const CARRIED: Hold = Hold { carried: true, ..Hold::NONE };
+    pub const FAKE: Hold = Hold { fake: true, ..Hold::NONE };
 
     /// Stack of a hand of the local player (`main`: main), fishing line included.
     pub fn local_hand(main: bool) -> Hold {
@@ -251,10 +258,12 @@ impl Hold {
     }
 
     /// Stack held by an entity seen in the world (`slot` 0: main hand). Only the local player
-    /// has a chosen slot and a use in progress published: the other holders keep only
-    /// the fishing line, otherwise the local player's use would show on their items.
-    pub fn worn(slot: usize, local: bool, cast: bool) -> Hold {
-        Hold { main: local && slot == 0, off: local && slot == 1, cast, ..Hold::NONE }
+    /// has a chosen slot and a use in progress published: the other holders keep
+    /// the fishing line and the use counted for them (`used`), otherwise the local player's use would
+    /// show on their items.
+    pub fn worn(slot: usize, local: bool, cast: bool, used: Option<(i32, i32)>) -> Hold {
+        let used = used.filter(|_| !local);
+        Hold { main: local && slot == 0, off: local && slot == 1, cast, used, ..Hold::NONE }
     }
 }
 
@@ -611,9 +620,13 @@ pub fn using_state() -> Option<(i32, i32, i32, usize)> {
 }
 
 impl rc_assets::item::StackView for StackRef<'_> {
-    /// Stack of the local player's hand in use (same hand, same item).
+    /// Stack of the hand in use: that of the local player (same hand, same item), or the one counted
+    /// for another holder.
     fn using(&self) -> Option<(i32, i32)> {
         use std::sync::atomic::Ordering::Relaxed;
+        if self.hold.used.is_some() {
+            return self.hold.used;
+        }
         let hand = USING[3].load(Relaxed);
         let held = if hand == 0 { self.hold.main } else { self.hold.off };
         if !held || USING[0].load(Relaxed) != self.stack.item {
@@ -628,6 +641,22 @@ impl rc_assets::item::StackView for StackRef<'_> {
 
     fn carried(&self) -> bool {
         self.hold.carried
+    }
+
+    fn cooldown(&self) -> f32 {
+        crate::hud::cooldown_of(self.stack)
+    }
+
+    fn idle_use(&self) -> i32 {
+        if self.item_name() == "minecraft:crossbow" { 72000 } else { 0 }
+    }
+
+    fn bundle_fullness(&self) -> f32 {
+        let ctx = crate::bundle::Ctx { ids: self.ids, data: self.data };
+        ctx.contents(self.stack).map_or(0.0, |items| {
+            let full = ctx.total(&items);
+            full.0 as f32 / full.1 as f32
+        })
     }
 
     /// Item chosen with the wheel of the bundle of the hovered slot (`bundle.rs`).
@@ -877,13 +906,18 @@ pub struct HudEnv {
     /// the cadence, stops in pause and under freeze.
     pub game_time: i64,
     pub sun_angle: f32,
+    /// Rank of the moon phase (0 to 7).
+    pub moon_phase: f32,
     pub pos: [f64; 3],
+    /// Visual rotation of the local player: where it looks.
     pub body_yaw: f32,
     pub spawn: Option<(String, [i32; 3])>,
     /// Last death location of the local player (spawn info).
     pub last_death: Option<(String, [i32; 3])>,
     /// Bindings held down (bit `i` = `options::KEYS[i]`).
     pub keys: u64,
+    /// Shift held on the keyboard, whatever the bindings.
+    pub shift: bool,
     /// The camera follows an entity other than the local player.
     pub camera_elsewhere: bool,
     /// The world advances at this tick (not frozen, or step by step in progress): damped swing of the
@@ -901,12 +935,13 @@ impl crate::App {
             tick: (self.started.elapsed().as_secs_f64() * 20.0) as i64,
             game_time: self.env.env.clocks.game_time,
             sun_angle: self.sun_angle,
+            moon_phase: self.moon_phase,
             pos: self.player.pos,
-            // Body rotation not yet tracked: the head's.
             body_yaw: self.yaw,
             spawn: self.spawn.clone(),
             last_death: self.last_death.clone(),
             keys: self.binds.down_mask(),
+            shift: self.mods.shift_key(),
             camera_elsewhere: self.exact.camera.is_some(),
             ticking: self.exact.rate.runs,
             team: self.scores.team_rgb(&self.local_name),
@@ -935,11 +970,13 @@ impl HudEnv {
             tick: 0,
             game_time: 0,
             sun_angle: 0.0,
+            moon_phase: 0.0,
             pos: [0.0; 3],
             body_yaw: 0.0,
             spawn: None,
             last_death: None,
             keys: 0,
+            shift: false,
             camera_elsewhere: false,
             ticking: true,
             team: None,
@@ -960,6 +997,10 @@ impl rc_assets::item::EvalEnv for HudEnv {
 
     fn sun_angle(&self) -> f32 {
         self.sun_angle
+    }
+
+    fn moon_phase(&self) -> f32 {
+        self.moon_phase
     }
 
     fn holder_pos(&self) -> [f64; 3] {
@@ -1004,6 +1045,10 @@ impl rc_assets::item::EvalEnv for HudEnv {
         crate::options::KEYS.iter().position(|k| k.0 == keybind).is_some_and(|i| i < 64 && self.keys >> i & 1 == 1)
     }
 
+    fn shift_down(&self) -> bool {
+        self.shift
+    }
+
     fn view_entity(&self) -> bool {
         !self.camera_elsewhere
     }
@@ -1032,6 +1077,9 @@ impl rc_assets::item::EvalEnv for InContext<'_> {
     }
     fn sun_angle(&self) -> f32 {
         self.0.sun_angle()
+    }
+    fn moon_phase(&self) -> f32 {
+        self.0.moon_phase()
     }
     fn holder_pos(&self) -> [f64; 3] {
         self.0.holder_pos()
@@ -1068,6 +1116,43 @@ impl rc_assets::item::EvalEnv for InContext<'_> {
     }
 }
 
+/// World of the frame, display context, and nobody to hold the item: the needles rest at zero and
+/// what reads the holder (hand, view, entity type, team) is false.
+pub struct NoHolder<'a>(pub &'a HudEnv, pub &'static str);
+
+impl rc_assets::item::EvalEnv for NoHolder<'_> {
+    fn has_holder(&self) -> bool {
+        false
+    }
+    fn view_entity(&self) -> bool {
+        false
+    }
+    fn display_context(&self) -> &str {
+        self.1
+    }
+    fn dimension(&self) -> Option<String> {
+        self.0.dimension()
+    }
+    fn tick(&self) -> i64 {
+        self.0.tick()
+    }
+    fn random(&self) -> f32 {
+        self.0.random()
+    }
+    fn now_ms(&self) -> Option<i64> {
+        self.0.now_ms()
+    }
+    fn utc_offset_secs(&self, ms: i64) -> i64 {
+        self.0.utc_offset_secs(ms)
+    }
+    fn key_down(&self, keybind: &str) -> bool {
+        self.0.key_down(keybind)
+    }
+    fn shift_down(&self) -> bool {
+        self.0.shift_down()
+    }
+}
+
 /// Item worn outside the interface (third-person hand, head, ground, frame, mouth of a
 /// mob): world of the frame (`world`, the HUD's) and carrying entity. Any entity carries: the
 /// needles (compass, clock) read its position and visual rotation; the properties with a
@@ -1085,6 +1170,8 @@ pub struct OwnerEnv<'a> {
     /// Kind of the living holder, without namespace (`zombie`), `None` for a non-living one.
     pub living: Option<&'a str>,
     pub right_handed: bool,
+    /// RGB colour of the holder's team (that of the local player comes from `world`).
+    pub team: Option<u32>,
     /// Holder = local player.
     pub local: bool,
     /// Holder = entity followed by the camera (otherwise, the local player).
@@ -1094,7 +1181,8 @@ pub struct OwnerEnv<'a> {
 impl<'a> OwnerEnv<'a> {
     /// Non-living holder `id` (item on the ground, frame, projectile) at `pos`, visual rotation `yaw`.
     pub fn new(world: &'a HudEnv, ctx: &'static str, id: i32, pos: [f64; 3], yaw: f32) -> Self {
-        OwnerEnv { world, ctx, id, pos, yaw, living: None, right_handed: true, local: false, camera: false }
+        let (living, right_handed, team, local, camera) = (None, true, None, false, false);
+        OwnerEnv { world, ctx, id, pos, yaw, living, right_handed, team, local, camera }
     }
 
     /// Seed of the evaluation: id of the holder, plus the rank of the context for a living entity
@@ -1127,6 +1215,9 @@ impl rc_assets::item::EvalEnv for OwnerEnv<'_> {
     fn living_holder(&self) -> bool {
         self.living.is_some()
     }
+    fn local_player(&self) -> bool {
+        self.local
+    }
     fn holder_type(&self) -> Option<String> {
         self.living.map(|k| format!("minecraft:{k}"))
     }
@@ -1141,6 +1232,9 @@ impl rc_assets::item::EvalEnv for OwnerEnv<'_> {
     }
     fn sun_angle(&self) -> f32 {
         self.world.sun_angle()
+    }
+    fn moon_phase(&self) -> f32 {
+        self.world.moon_phase()
     }
     fn holder_pos(&self) -> [f64; 3] {
         self.pos
@@ -1175,9 +1269,8 @@ impl rc_assets::item::EvalEnv for OwnerEnv<'_> {
     fn local_ticking(&self) -> bool {
         self.local && self.world.ticking
     }
-    /// Team known only for the local player (like the HUD).
     fn team_color(&self) -> Option<u32> {
-        if self.local { self.world.team } else { None }
+        if self.local { self.world.team } else { self.team }
     }
 }
 
@@ -1337,17 +1430,19 @@ mod tests {
         let data = rc_data::VersionData::default();
         let view = |hold| super::StackRef { stack: &stack, info: None, ids: &ids, data: &data, hold };
         super::set_using(Some((7, 5, 15, 0)));
-        let other = view(super::Hold::worn(0, false, false));
+        let other = view(super::Hold::worn(0, false, false, None));
         assert_eq!(other.using(), None);
         assert!(!other.selected());
-        assert!(view(super::Hold::worn(0, false, true)).fishing_cast());
-        let me = view(super::Hold::worn(0, true, false));
+        assert!(view(super::Hold::worn(0, false, true, None)).fishing_cast());
+        // Its own use, counted from the living flags it sent.
+        assert_eq!(view(super::Hold::worn(0, false, false, Some((20, 71980)))).using(), Some((20, 71980)));
+        let me = view(super::Hold::worn(0, true, false, Some((20, 71980))));
         assert_eq!(me.using(), Some((5, 15)));
         assert!(me.selected());
         // Use in the off hand: another holder's shield does not rise.
         super::set_using(Some((7, 5, 15, 1)));
-        assert_eq!(view(super::Hold::worn(1, false, false)).using(), None);
-        assert_eq!(view(super::Hold::worn(1, true, false)).using(), Some((5, 15)));
+        assert_eq!(view(super::Hold::worn(1, false, false, None)).using(), None);
+        assert_eq!(view(super::Hold::worn(1, true, false, None)).using(), Some((5, 15)));
         super::set_using(None);
     }
 

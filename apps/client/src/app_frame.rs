@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, name_tags, refresh_player_sets};
+use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets};
 use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
@@ -47,17 +47,20 @@ fn assign_env(dst: &mut stack::HudEnv, src: &stack::HudEnv) {
         tick,
         game_time,
         sun_angle,
+        moon_phase,
         pos,
         body_yaw,
         spawn,
         last_death,
         keys,
+        shift,
         camera_elsewhere,
         ticking,
         team,
     } = dst;
     assign_text(dimension, &src.dimension);
     (*tick, *game_time, *sun_angle, *pos, *body_yaw) = (src.tick, src.game_time, src.sun_angle, src.pos, src.body_yaw);
+    (*moon_phase, *shift) = (src.moon_phase, src.shift);
     assign_place(spawn, &src.spawn);
     assign_place(last_death, &src.last_death);
     (*keys, *camera_elsewhere, *ticking, *team) = (src.keys, src.camera_elsewhere, src.ticking, src.team);
@@ -339,11 +342,13 @@ impl App {
                 tick,
                 game_time,
                 sun_angle,
+                moon_phase,
                 pos,
                 body_yaw,
                 spawn,
                 last_death,
                 keys,
+                shift,
                 camera_elsewhere,
                 ticking,
                 team,
@@ -352,12 +357,14 @@ impl App {
             *tick = (self.started.elapsed().as_secs_f64() * 20.0) as i64;
             *game_time = self.env.env.clocks.game_time;
             *sun_angle = self.sun_angle;
+            *moon_phase = self.moon_phase;
             *pos = self.player.pos;
-            // Body rotation not yet tracked: that of the head.
+            // The needles of the local player follow where it looks, not its body.
             *body_yaw = self.yaw;
             assign_place(spawn, &self.spawn);
             assign_place(last_death, &self.last_death);
             *keys = self.binds.down_mask();
+            *shift = self.mods.shift_key();
             *camera_elsewhere = self.exact.camera.is_some();
             *ticking = self.exact.rate.runs;
             *team = self.scores.team_rgb(&self.local_name);
@@ -764,6 +771,11 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
+            if items.is_some_and(rc_assets::item::ItemModels::uses_team_tint) {
+                fill_team_colors(&mut er.team_rgb, &self.entities, &self.players, &self.scores);
+            } else {
+                er.team_rgb.clear();
+            }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
             er.camera = self.exact.camera;
@@ -1211,11 +1223,13 @@ mod env_tests {
             tick: 5,
             game_time: 7,
             sun_angle: 0.25,
+            moon_phase: 3.0,
             pos: [1.0, 2.0, 3.0],
             body_yaw: 90.0,
             spawn: Some(("minecraft:overworld".to_owned(), [4, 5, 6])),
             last_death: Some(("minecraft:the_end".to_owned(), [7, 8, 9])),
             keys: 3,
+            shift: true,
             camera_elsewhere: true,
             ticking: false,
             team: Some(0x00_ff_00),
@@ -1236,6 +1250,7 @@ mod env_tests {
         assert_eq!((dst.dimension.as_ptr(), dst.spawn.as_ref().map(|s| s.0.as_ptr())), (dimension_at, spawn_at));
         assert_eq!(dst.last_death, src.last_death);
         assert_eq!((dst.tick, dst.keys, dst.team, dst.ticking), (src.tick, src.keys, src.team, src.ticking));
+        assert_eq!((dst.moon_phase, dst.shift), (src.moon_phase, src.shift));
         assert_eq!((dst.pos, dst.body_yaw, dst.camera_elsewhere), (src.pos, src.body_yaw, src.camera_elsewhere));
         // A place going away, then coming back.
         let mut gone = lived_in();

@@ -466,6 +466,10 @@ fn tick_pose(e: &mut Entity) {
     } else {
         1
     };
+    // Use lost (other item in the hand): the pose stays, its ticks do not count.
+    if e.counted_use.is_some_and(|u| u.lost()) {
+        a.use_ticks = 0;
+    }
     a.using = using;
     a.vel_o = a.vel;
     a.vel = vel;
@@ -2708,6 +2712,9 @@ pub struct EntityRenderer {
     /// Glowing entities of the frame: identity (UUID) → RGB colour of the outline; set by
     /// the caller before `prepare`.
     pub glow: HashMap<u128, u32>,
+    /// Entities carrying an item, in a coloured team: identity → RGB colour of the team (`team`
+    /// tint of the item models); empty while no loaded model has this tint, set with `glow`.
+    pub team_rgb: HashMap<u128, u32>,
     /// Copied instances of the glowing entities (source, first vertex, count, instance) and their
     /// batches (source, vertices, first instance, count) in the instance buffer.
     glow_list: Vec<(u8, u32, u32, Instance)>,
@@ -3445,6 +3452,7 @@ impl EntityRenderer {
         });
         EntityRenderer {
             glow: HashMap::new(),
+            team_rgb: HashMap::new(),
             glow_list: Vec::new(),
             glow_batches: Vec::new(),
             outline,
@@ -5763,8 +5771,9 @@ impl EntityRenderer {
     ) {
         let source = self.source.clone();
         let info = usize::try_from(stack.item).ok().and_then(|i| source.items.get(i));
-        let view =
-            crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold: crate::stack::Hold::NONE };
+        // Main hand of a mob (crossed arms, mouth, paws).
+        let hold = crate::stack::Hold::worn(0, false, false, crate::entity_fx::use_of_hand(e, 0));
+        let view = crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold };
         let Some(model) = view.model() else { return };
         let name = usize::try_from(stack.item)
             .ok()
@@ -6221,9 +6230,11 @@ impl EntityRenderer {
             ctx,
             id: e.id,
             pos: e.pos,
-            yaw: e.body,
+            // The local player shows its needles by where it looks, any other one by its body.
+            yaw: if local { self.world.body_yaw } else { e.body },
             living: Some(e.kind.as_str()),
             right_handed: right_handed(e),
+            team: self.team_rgb.get(&e.uuid).copied(),
             local,
             camera: self.camera.map_or(local, |c| c == e.id),
         }
@@ -6264,7 +6275,8 @@ impl EntityRenderer {
                 let main_rod = e.equipment[0].as_ref().is_some_and(|s| Some(s.item) == rod);
                 (slot == 0) == main_rod
             };
-            let hold = crate::stack::Hold::worn(slot, e.id == self.objects.local, cast);
+            let hold =
+                crate::stack::Hold::worn(slot, e.id == self.objects.local, cast, crate::entity_fx::use_of_hand(e, slot));
             let view = crate::stack::StackRef { stack, info, ids: &self.ids, data: &source, hold };
             let Some(model) = view.model() else { continue };
             let name = usize::try_from(stack.item)

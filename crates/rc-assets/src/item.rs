@@ -437,6 +437,18 @@ pub trait StackView {
     fn carried(&self) -> bool {
         false
     }
+    /// Fraction left (1 → 0) of the cooldown of this stack at the local player.
+    fn cooldown(&self) -> f32 {
+        0.0
+    }
+    /// Ticks of use a stack at rest counts for a crossbow pull: its whole use duration.
+    fn idle_use(&self) -> i32 {
+        0
+    }
+    /// Weight of a bundle's contents (1: full).
+    fn bundle_fullness(&self) -> f32 {
+        0.0
+    }
     /// Item chosen from a bundle: `f(item, item model, stack)` called if there is one (true then).
     fn bundle_selected(&self, _f: &mut dyn FnMut(&str, &str, &dyn StackView)) -> bool {
         false
@@ -454,6 +466,10 @@ pub trait EvalEnv {
     /// one.
     fn living_holder(&self) -> bool {
         self.has_holder()
+    }
+    /// The holder is the local player: the only one whose cooldowns are known.
+    fn local_player(&self) -> bool {
+        self.living_holder()
     }
     /// Identifier of the type of the living holder (`minecraft:zombie`…).
     fn holder_type(&self) -> Option<String> {
@@ -705,6 +721,8 @@ pub struct ItemModels {
     /// `textures/misc/enchanted_glint_item.png` (enchantment glint).
     pub glint: Option<Image>,
     generation: u64,
+    /// A definition has a `team` tint (kept after the first question).
+    team_tint: OnceLock<bool>,
 }
 
 const MISSING_SPRITE: &str = "rustcraft:missing";
@@ -1481,7 +1499,23 @@ impl ItemModels {
             missing,
             glint: texture::load(assets, "minecraft:misc/enchanted_glint_item"),
             generation: next_generation(),
+            team_tint: OnceLock::new(),
         }
+    }
+
+    /// A definition has a `team` tint: the teams of the holders are needed.
+    pub fn uses_team_tint(&self) -> bool {
+        fn tinted(n: &Node) -> bool {
+            match n {
+                Node::Model { tints, .. } => tints.iter().any(|t| matches!(t, Tint::Team(_))),
+                Node::Composite(list) => list.iter().any(tinted),
+                Node::Condition { on_true, on_false, .. } => tinted(on_true) || tinted(on_false),
+                Node::Select { cases, fallback, .. } => tinted(fallback) || cases.iter().any(|(_, n)| tinted(n)),
+                Node::Range { entries, fallback, .. } => tinted(fallback) || entries.iter().any(|(_, n)| tinted(n)),
+                Node::Empty | Node::Special { .. } | Node::BundleSelected | Node::Missing { .. } => false,
+            }
+        }
+        *self.team_tint.get_or_init(|| self.defs.values().any(|(n, _)| tinted(n)))
     }
 
     /// Generation of these models: different for each load or cache re-read.
@@ -1809,6 +1843,10 @@ impl EvalEnv for WatchEnv<'_> {
         self.read.set(true);
         self.e.living_holder()
     }
+    fn local_player(&self) -> bool {
+        self.read.set(true);
+        self.e.local_player()
+    }
     fn holder_type(&self) -> Option<String> {
         self.read.set(true);
         self.e.holder_type()
@@ -1975,6 +2013,16 @@ impl StackView for WatchStack<'_> {
         self.read.set(true);
         self.s.carried()
     }
+    fn cooldown(&self) -> f32 {
+        self.read.set(true);
+        self.s.cooldown()
+    }
+    fn idle_use(&self) -> i32 {
+        self.s.idle_use()
+    }
+    fn bundle_fullness(&self) -> f32 {
+        self.s.bundle_fullness()
+    }
     // The selected item is client state (scroll wheel): it raises the flag, and the selected stack is
     // watched in turn.
     fn bundle_selected(&self, f: &mut dyn FnMut(&str, &str, &dyn StackView)) -> bool {
@@ -2055,7 +2103,7 @@ fn cond(p: &CondProp, s: &dyn StackView, env: &dyn EvalEnv) -> bool {
             }
         }
         CondProp::Selected => env.living_holder() && s.selected(),
-        CondProp::ExtendedView => env.shift_down(),
+        CondProp::ExtendedView => env.display_context() == "gui" && env.shift_down(),
         CondProp::ViewEntity => env.living_holder() && env.view_entity(),
         CondProp::CustomModelData(i) => s.custom_model_data_flag(*i).unwrap_or(false),
         CondProp::UsingItem => s.using().is_some(),
@@ -2147,14 +2195,22 @@ fn number(p: &NumProp, s: &dyn StackView, env: &dyn EvalEnv, seed: i32, wobble: 
         }
         NumProp::UseCycle(period) => s.using().map_or(0.0, |(_, left)| (left as f32) % period),
         // Crossbow charging: ticks of use over the charge time (Quick Charge included), 0
-        // if loaded.
+        // if loaded or in nobody's hands. The game subtracts the ticks left of the holder's use, zero
+        // at rest: a crossbow no one draws reads fully pulled, past the last threshold.
         NumProp::CrossbowPull => {
-            if s.charge_type() != "none" {
+            if !env.living_holder() || s.charge_type() != "none" {
                 return 0.0;
             }
-            s.using().map_or(0.0, |(used, _)| used as f32 / s.crossbow_charge() as f32)
+            s.using().map_or_else(|| s.idle_use(), |(used, _)| used) as f32 / s.crossbow_charge() as f32
         }
-        NumProp::BundleFullness | NumProp::Cooldown => 0.0,
+        NumProp::BundleFullness => s.bundle_fullness(),
+        NumProp::Cooldown => {
+            if env.local_player() {
+                s.cooldown()
+            } else {
+                0.0
+            }
+        }
     }
 }
 
@@ -2581,6 +2637,7 @@ mod codec {
                 missing: Codec::dec(r)?,
                 glint: Codec::dec(r)?,
                 generation: next_generation(),
+                team_tint: OnceLock::new(),
             })
         }
     }

@@ -2018,17 +2018,25 @@ impl crate::App {
         }
     }
 
-    /// Use duration of a stack started by the server (entity flags).
-    fn use_duration(&self, stack: &ItemStack) -> i32 {
-        let view = ItemView::new(stack, &self.data, &self.act.ids);
-        if let Some(c) = view.consumable() {
-            return (c.seconds * 20.0) as i32;
-        }
+    /// Use duration of a stack started by the server (entity flags), in anyone's hand.
+    pub(crate) fn use_duration(&self, stack: &ItemStack) -> i32 {
+        // Without end: until released.
+        const HELD: i32 = 72000;
         match self.item_name(stack.item) {
+            "minecraft:bow" | "minecraft:crossbow" | "minecraft:trident" => HELD,
             "minecraft:spyglass" => 1200,
             "minecraft:brush" => BRUSH_TICKS,
             "minecraft:goat_horn" => self.instrument_of(stack).map_or(0, |i| (i.seconds * 20.0).floor() as i32),
-            _ => 72000,
+            "minecraft:ender_eye" => 0,
+            name if name.ends_with("bundle") => 200,
+            _ => {
+                let view = ItemView::new(stack, &self.data, &self.act.ids);
+                match view.consumable() {
+                    Some(c) => (c.seconds * 20.0) as i32,
+                    None if view.blocks_attacks() || view.kinetic() => HELD,
+                    None => 0,
+                }
+            }
         }
     }
 
