@@ -80,6 +80,11 @@ fn defaults_of(name: &str) -> Arc<Value> {
 /// Equality of two NBT ignoring the field order of the compounds.
 pub fn nbt_eq(a: &Nbt, b: &Nbt) -> bool {
     match (a, b) {
+        // Too many keys to look through at each one: a hostile stack may carry any number.
+        (Nbt::Compound(x), Nbt::Compound(y)) if x.len() > 32 => {
+            let by_key: std::collections::HashMap<&str, &Nbt> = y.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            x.len() == y.len() && x.iter().all(|(k, v)| by_key.get(k.as_str()).is_some_and(|w| nbt_eq(v, w)))
+        }
         (Nbt::Compound(x), Nbt::Compound(y)) => {
             x.len() == y.len() && x.iter().all(|(k, v)| y.iter().any(|(k2, v2)| k == k2 && nbt_eq(v, v2)))
         }
