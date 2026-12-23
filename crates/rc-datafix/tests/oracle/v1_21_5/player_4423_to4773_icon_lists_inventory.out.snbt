@@ -1,0 +1,9 @@
+{
+    RootVehicle: {Entity: {id: "mod:thing"}},
+    recipeBook: {isGuiOpen: 1b},
+    color: 1,
+    EnderItems: ["minecraft:chain"],
+    equipment: {head: {count: 1, id: "minecraft:iron_chain"}},
+    style: "minecraft:default",
+    Inventory: [{count: 1, Slot: 0b, id: "minecraft:chain"}]
+}

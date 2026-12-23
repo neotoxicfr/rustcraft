@@ -10319,7 +10319,7 @@ Switches (default = new, `=0` = old path, read once):
 - `RUSTCRAFT_OPT_KIND_FLAGS`: pick rule and pick radius from the facts of the type, worked out once
   at spawn (`entities/kind_facts.rs`), instead of the name comparisons.
 - `RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`: the box is kept in the entity with what it was computed from
-  (position bits, write stamp of the entity data, scale bits, dimension table); every frame after
+  (position bits, write stamp of the entity data, scale bits, dimension table, framed map); every frame after
   the first of a tick reads it back. Not kept for paintings (size from the variant registry),
   shulkers (opening) and polar bears (standing animation).
 - `RUSTCRAFT_OPT_KIND_ID_FILTERS`: the per-tick walks (projectile families, Loyalty throwers and
@@ -17700,3 +17700,18 @@ A chunk takes up its marked positions and its saved ticks once its 8 neighbours 
   neighbours read, in the game's order). Marks on still water inside a body of water: the fluid tick
   ends without a write, but still reads its neighbours; a skip of the marks surrounded by the same
   source would save them, to try only if the bench shows the pass.
+## M27 (fidelity): vehicles stopped by whatever can be pushed (to be measured on the quiet bench)
+
+A cost, not a gain; nothing below has been timed yet.
+
+- Server (`Server::vehicle_obstacles`, `crates/rc-sim/src/vehicle_contacts.rs`): each movement of a
+  boat or a minecart compares the boxes of all the mobs of its world with the zone it sweeps (a
+  bounding test first), then the players, the mannequins (found by kind in the list of decorations)
+  and the vehicles; placing a boat asks once. Only a movement of zero is skipped: a minecart
+  resting off its rails still falls 0.04 against the ground each tick, and looks. To be measured
+  on the quiet bench: a hundred minecarts, rolling then resting, among a thousand mobs.
+- Client (`App::mount_colliders`, `apps/client/src/vehicle_obstacles.rs`): one pass over the loaded
+  entities per tick while the player steers a boat, and per vehicle a piston pushes; those farther
+  than four blocks and its speed are dropped on their box. Nothing on foot nor on a living mount.
+- Lead: the per-chunk lists of mobs would answer the server's question without the whole walk; only
+  worth it if the bench shows the pass.

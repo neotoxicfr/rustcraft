@@ -646,6 +646,20 @@ impl Server {
         (h.min_y..h.min_y + h.sections as i32 * 16).contains(&y)
     }
 
+    /// A movement packet no client of the game sends (a place or a rotation that is not a number,
+    /// a guest's second position in the same client tick): its player is sent back; true then.
+    pub(crate) fn kicked_for_movement(&mut self, pos: Option<[f64; 3]>, rot: Option<(f32, f32)>) -> bool {
+        let guest = self.lan.as_mut().and_then(|l| l.active.and_then(|i| l.guests.get_mut(i)));
+        let twice =
+            pos.is_some() && guest.is_some_and(|g| std::mem::replace(&mut g.net.position_this_client_tick, true));
+        let not_a_number = pos.is_some_and(|p| p.iter().any(|v| v.is_nan()))
+            || rot.is_some_and(|(yaw, pitch)| !yaw.is_finite() || !pitch.is_finite());
+        if twice || not_a_number {
+            self.kick_current("multiplayer.disconnect.invalid_player_movement");
+        }
+        twice || not_a_number
+    }
+
     /// `move_player_*` (§ 4.2). The flags (on the ground, bumping horizontally into an obstacle)
     /// are kept with an accepted movement, as the client reports them.
     pub(crate) fn on_move(
@@ -729,7 +743,8 @@ impl Server {
         let reached = [start[0] + m[0], start[1] + m[1], start[2] + m[2]];
         // Vertical difference always ignored (§ 4.2.8).
         let (ex, ez) = (target[0] - reached[0], target[2] - reached[2]);
-        let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1;
+        // Thrown by a wind charge or an enchanted weapon, the client is believed for a while.
+        let fail = ex * ex + ez * ez > 0.0625 && self.game_mode != 1 && self.life.vit.impulse_grace == 0;
         // The game tests the old box with the player already moved by the replay.
         let room = self.world_for_room(player.standing_at(reached));
         let was_colliding = !collide::is_free(&room, &old_box);
@@ -1340,51 +1355,11 @@ impl Server {
     /// `spectator_action`: as a spectator, the camera moves to the targeted entity if it is within
     /// the border, within entity reach + 3 and selectable.
     pub(crate) fn on_spectator_action(&mut self, target: Option<i32>) {
-        use crate::commands::ents::E;
         if !self.player_ready() || self.game_mode != 3 {
             return;
         }
-        let Some(e) = target.and_then(|id| self.e_of_net(id)) else { return };
-        if !self.click_in_reach(self.ent_id(e)) {
-            return;
-        }
-        let ty = self.ent_type(e);
-        let short = ty.trim_start_matches("minecraft:");
-        let pickable = match e {
-            // The player themselves (spectator); another player is never found by network
-            // identifier here (`e_of_net` reads the world's lists).
-            E::Player | E::OtherPlayer(_) => false,
-            E::Mob(_) => short != "ender_dragon",
-            E::Item(_) | E::Orb(_) => false,
-            // Armor stand: alive, selectable except as a marker.
-            E::Other(_) if short == "armor_stand" => {
-                self.ent_nbt(e).get("Marker").and_then(rc_proto::nbt::Nbt::as_i64).unwrap_or(0) == 0
-            }
-            // Attached to a block, crystal, interaction, falling block, TNT, shulker bullet,
-            // vehicles, and projectiles of the `redirectable_projectile` tag (fireball, wind
-            // charges); the other projectiles and arrows are not.
-            E::Other(_) => {
-                matches!(
-                    short,
-                    "item_frame"
-                        | "glow_item_frame"
-                        | "painting"
-                        | "leash_knot"
-                        | "end_crystal"
-                        | "falling_block"
-                        | "tnt"
-                        | "shulker_bullet"
-                        | "interaction"
-                        | "fireball"
-                        | "wind_charge"
-                        | "breeze_wind_charge"
-                        | "minecart"
-                ) || short.ends_with("_boat")
-                    || short.ends_with("_raft")
-                    || short.ends_with("_minecart")
-            }
-        };
-        if pickable {
+        let Some(id) = target.filter(|&id| self.click_in_reach(id)) else { return };
+        if let Some(e) = self.aimed_camera_target(id) {
             self.set_camera(Some(e));
         }
     }
@@ -1471,8 +1446,8 @@ impl Server {
     }
 
     /// Last part of a relight, once its layers are in the server's chunks: touched columns marked
-    /// for the save, `light_update`s queued for the columns present and sent when the engine
-    /// computed (`frozen`: as they stood when the lot left for the light thread; otherwise now).
+    /// for the save, `light_update`s queued for the columns present and held by a player when the
+    /// engine computed (`frozen`: as they stood when the lot left for the light thread; otherwise now).
     pub(crate) fn relight_finish(
         &mut self,
         input: &RelightInput,
@@ -1480,7 +1455,7 @@ impl Server {
         frozen: Option<&crate::light_async::Frozen>,
     ) {
         let keeps = |s: &Self, x: i32, z: i32| match frozen {
-            None => s.sent.contains(&(x, z)),
+            None => !s.holders_of_chunk((x, z)).is_empty(),
             Some(f) => f.keeps(x, z),
         };
         let (o, n) = (input.o, input.n);
@@ -1628,11 +1603,7 @@ impl Server {
         // The emptied list is put back: its capacity serves the next tick.
         let mut light = std::mem::take(&mut self.pending_light_updates);
         for e in light.drain(..) {
-            // Like the blocks, only to a client that still tracks the column: it may have been
-            // forgotten since the light was computed.
-            if matches!(&e, Event::LightUpdate { x, z, .. } if self.sent.contains(&(*x, *z))) {
-                let _ = self.send(e);
-            }
+            self.send_light_update(e);
         }
         self.pending_light_updates = light;
         if self.changed.is_empty() {
@@ -1660,39 +1631,59 @@ impl Server {
         let ahead_of_light = self.sections_ahead_of_light();
         for list in changed.chunk_by(|a, b| section(a) == section(b)) {
             let (sx, sy, sz) = section(&list[0]);
-            if !self.sent.contains(&(sx, sz)) || sy < min_section {
+            // To the players holding the chunk, each by its own view, whoever is installed.
+            let holders = self.holders_of_chunk((sx, sz));
+            if holders.is_empty() || sy < min_section {
                 continue;
             }
-            if ahead_of_light.binary_search(&(sx, sy, sz)).is_ok() {
-                let _ = self.send(Event::BlocksAheadOfLight { section: [sx, sy, sz] });
-            }
-            if list.len() == 1 {
-                self.send_block(list[0]);
-            } else {
-                let changes = list
-                    .iter()
-                    .filter_map(|&p| {
-                        let s = self.state_at(p)?;
-                        Some((block_index((p[0] & 15) as usize, (p[1] & 15) as usize, (p[2] & 15) as usize) as u16, s))
-                    })
-                    .collect();
-                let _ = self.send(Event::SectionUpdate { section: [sx, sy, sz], changes });
-            }
-            // Every block entity kind with an update tag (the block table's `update_tag`, see
-            // blocks/block_entity_updates.rs): its tag follows the block's state, like the
-            // game's broadcast. A change only marks the block, so the tag goes once.
-            for &p in list {
-                let Some(s) = self.state_at(p) else { continue };
-                if let Some(nbt) = self.be_update_tag(p, s)
-                    && let Some(kind) = self.be_type_index(p)
-                {
-                    let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
-                }
-            }
+            let ahead_of_light = ahead_of_light.binary_search(&(sx, sy, sz)).is_ok();
+            self.to_audience(holders, || self.send_changed_section([sx, sy, sz], list, ahead_of_light));
         }
         changed.clear();
         if self.changed.is_empty() {
             self.changed = changed;
+        }
+    }
+
+    /// The blocks `list` that changed in one section, then the data of their block entities.
+    fn send_changed_section(&self, section: [i32; 3], list: &[[i32; 3]], ahead_of_light: bool) {
+        if ahead_of_light {
+            let _ = self.send(Event::BlocksAheadOfLight { section });
+        }
+        if list.len() == 1 {
+            self.send_block(list[0]);
+        } else {
+            let changes = list
+                .iter()
+                .filter_map(|&p| {
+                    let s = self.state_at(p)?;
+                    Some((block_index((p[0] & 15) as usize, (p[1] & 15) as usize, (p[2] & 15) as usize) as u16, s))
+                })
+                .collect();
+            let _ = self.send(Event::SectionUpdate { section, changes });
+        }
+        // Every block entity kind with an update tag (the block table's `update_tag`, see
+        // blocks/block_entity_updates.rs): its tag follows the block's state, like the
+        // game's broadcast. A change only marks the block, so the tag goes once.
+        for &p in list {
+            let Some(s) = self.state_at(p) else { continue };
+            if let Some(nbt) = self.be_update_tag(p, s)
+                && let Some(kind) = self.be_type_index(p)
+            {
+                let _ = self.send(Event::BlockEntityData { pos: p, kind, nbt: Some(nbt) });
+            }
+        }
+    }
+
+    /// A computed `light_update` leaves for the players told the light of its column: like the
+    /// blocks, only those who still hold it, some may have forgotten it since the computation.
+    pub(crate) fn send_light_update(&self, e: Event) {
+        let Event::LightUpdate { x, z, .. } = &e else { return };
+        let told = self.told_the_light_of((*x, *z));
+        if !told.is_empty() {
+            self.to_audience(told, || {
+                let _ = self.send(e);
+            });
         }
     }
 }

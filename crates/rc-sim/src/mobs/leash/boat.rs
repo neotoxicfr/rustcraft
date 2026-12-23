@@ -29,7 +29,7 @@ impl Server {
 
     /// `set_entity_link` to the players who track the boat.
     fn boat_send_link(&self, c: &Cart) {
-        if c.track.seen {
+        if c.track.observers.any() {
             self.send_link_of(c.id, c.leash.as_deref());
         }
     }

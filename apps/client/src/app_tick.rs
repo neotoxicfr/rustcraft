@@ -358,7 +358,7 @@ impl App {
             let _ = self.session.link.send_player_command_data(rc_client::link::action::START_RIDING_JUMP, power);
             self.riding.jump = Some(power);
         }
-        self.sun_angle = self.env.sun_angle();
+        (self.sun_angle, self.moon_phase) = (self.env.sun_angle(), self.env.moon_phase());
         let link = self.session.link.clone();
         if !self.positioned {
             self.tick_pistons();

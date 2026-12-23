@@ -179,7 +179,7 @@ impl Server {
         crate::items::component(egg, "minecraft:entity_data")
             .and_then(|d| d.get("id"))
             .and_then(rc_proto::nbt::Nbt::as_str)
-            .map(str::to_owned)
+            .map(|id| crate::resource_id::full_id(id).into_owned())
             .or_else(|| {
                 self.life
                     .items

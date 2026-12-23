@@ -1,0 +1,26 @@
+{
+    DataVersion: 1343,
+    palette: [
+        {Name: "minecraft:stone", Properties: {variant: "granite"}},
+        {Name: "minecraft:wooden_door", Properties: {facing: "east", half: "lower", hinge: "left", open: "false", powered: "false"}},
+        {Name: "minecraft:wooden_door", Properties: {facing: "east", half: "lower", hinge: "left", open: "false"}},
+        {Name: "minecraft:wooden_door", Properties: {facing: "north", half: "upper", hinge: "right", open: "true", powered: "true"}},
+        {Name: "minecraft:stone"},
+        {Name: "stone", Properties: {variant: "granite"}},
+        {Name: "minecraft:stone", Properties: {variant: "granite"}, mymod: 1b},
+        {Name: "minecraft:skull", Properties: {facing: "up", nodrop: "false"}},
+        {Name: "minecraft:skull", Properties: {facing: "north", nodrop: "true"}},
+        {Name: "minecraft:flower_pot", Properties: {contents: "rose", legacy_data: "0"}},
+        {Name: "minecraft:flower_pot", Properties: {contents: "cactus", legacy_data: "15"}},
+        {Name: "minecraft:bed", Properties: {facing: "south", occupied: "false", part: "foot"}},
+        {Name: "minecraft:standing_banner", Properties: {rotation: "3"}},
+        {Name: "minecraft:noteblock"}, {Name: "minecraft:noteblock", Properties: {}}, {Name: "minecraft:air"}, {Name: "minecraft:tnt", Properties: {explode: "true"}},
+        {Name: "minecraft:double_plant", Properties: {facing: "north", half: "upper", variant: "sunflower"}},
+        {Name: "minecraft:leaves", Properties: {check_decay: "true", decayable: "true", variant: "oak"}},
+        {Name: "minecraft:leaves", Properties: {check_decay: "true", decayable: 1b, variant: "oak"}},
+        {Name: "minecraft:log", Properties: {axis: "none", variant: "oak"}},
+        {Name: "minecraft:purple_shulker_box", Properties: {facing: "up"}}, {Name: "minecraft:portal", Properties: {axis: "x"}}, {Name: "minecraft:mob_spawner"}, {Name: "minecraft:melon_block"},
+        {Name: "minecraft:flowing_water", Properties: {level: "3"}},
+        {Name: "minecraft:grass_block", Properties: {snowy: "true"}}, {Name: "mymod:thing"}, {}
+    ]
+}

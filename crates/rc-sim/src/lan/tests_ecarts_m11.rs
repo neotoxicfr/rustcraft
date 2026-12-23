@@ -110,8 +110,7 @@ fn a_blow_on_a_sleeping_guest_carries_on_beside_the_bed() {
 /// "Guest" enters the world `p`, read from its own files.
 fn guest_enters(p: &mut Probe) -> (Receiver<Vec<u8>>, Sender<Vec<u8>>) {
     if p.s.lan.is_none() {
-        let req = super::Publish { open: true, port: 0, guest_commands: false, force_mode: None };
-        p.s.lan_publish(&req).expect("opening");
+        p.s.lan_publish(0).expect("opening");
     }
     let (out, from) = crossbeam_channel::unbounded();
     let (to, inp) = crossbeam_channel::unbounded();

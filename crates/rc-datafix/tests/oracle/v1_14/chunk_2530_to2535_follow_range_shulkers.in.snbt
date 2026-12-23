@@ -1,0 +1,30 @@
+{
+    DataVersion: 2530,
+    Level: {
+        Entities: [
+            {
+                id: "minecraft:villager",
+                Attributes: [
+                    {Name: "generic.follow_range", Base: 16.0d},
+                    {Name: "minecraft:generic.follow_range", Base: 16.0d},
+                    {Name: "generic.followRange", Base: 16.0d},
+                    {Name: "generic.follow_range", Base: 16},
+                    {Name: "generic.follow_range", Base: 17.0d},
+                    {Name: "generic.follow_range"},
+                    5
+                ]
+            },
+            {id: "minecraft:villager", Attributes: 5},
+            {id: "minecraft:villager"},
+            {id: "minecraft:zombie", Attributes: [{Name: "generic.follow_range", Base: 16.0d}]},
+            {id: "minecraft:shulker", Rotation: [180.0f, 0.0f]},
+            {id: "minecraft:shulker", Rotation: [0.0f, 12.3f]},
+            {id: "minecraft:shulker", Rotation: []},
+            {id: "minecraft:shulker", Rotation: ["x", 1, "y"]},
+            {id: "minecraft:shulker", Rotation: 5},
+            {id: "minecraft:shulker", Rotation: [I; 1, 2]},
+            {id: "minecraft:shulker"},
+            {id: "minecraft:pig", Rotation: [180.0f, 0.0f]}
+        ]
+    }
+}

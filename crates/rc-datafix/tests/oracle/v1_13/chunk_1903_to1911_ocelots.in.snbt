@@ -1,0 +1,30 @@
+{
+    DataVersion: 1903,
+    Level: {
+        Status: "base",
+        Entities: [
+            {
+                id: "ocelot",
+                CatType: 2b,
+                OwnerUUID: "0f5e0000-0000-0000-0000-000000000001",
+                Sitting: 1b,
+                CustomName: "{\"text\":\"Tom\"}"
+            },
+            {id: "minecraft:ocelot", CatType: 0, OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"},
+            {id: "minecraft:ocelot", CatType: 0, Trusting: 1b},
+            {id: "minecraft:ocelot"},
+            {id: "minecraft:ocelot", OwnerUUID: "0f5e0000-0000-0000-0000-000000000001"},
+            {id: "minecraft:ocelot", CatType: 1.9d, OwnerUUID: 5, Owner: "x"},
+            {id: "minecraft:ocelot", CatType: 3L},
+            {id: "minecraft:ocelot", CatType: 4},
+            {id: "minecraft:ocelot", CatType: -1},
+            {id: "minecraft:ocelot", CatType: "2"},
+            {id: "minecraft:ocelot", CatType: 4294967298L},
+            {id: "minecraft:wolf", CatType: 2, Passengers: [{id: "minecraft:ocelot", CatType: 1}]},
+            {
+                id: "minecraft:item",
+                Item: {id: "minecraft:ocelot_spawn_egg", Count: 1b, tag: {EntityTag: {CatType: 3}}}
+            }
+        ]
+    }
+}

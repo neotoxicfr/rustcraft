@@ -1,0 +1,28 @@
+{
+    Status: "minecraft:full",
+    zPos: 0,
+    block_entities: [
+        {
+            x: 0,
+            y: 0,
+            components: {
+                "minecraft:food": {nutrition: 1},
+                "minecraft:consumable": {
+                    consume_seconds: 2.0f,
+                    on_consume_effects: [
+                        {
+                            type: "minecraft:apply_effects",
+                            effects: [{id: "minecraft:speed"}],
+                            probability: 1.0f
+                        }
+                    ]
+                }
+            },
+            z: 0,
+            id: "minecraft:chest"
+        }
+    ],
+    yPos: -4,
+    DataVersion: 3945,
+    xPos: 0
+}

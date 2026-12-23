@@ -1,0 +1,16 @@
+{
+    DataVersion: 2840,
+    Level: {
+        yPos: 9b,
+        Sections: [
+            {Y: 3b, biomes: {}},
+            {Y: -4b, biomes: {}, block_states: {palette: [{Name: "minecraft:lava"}]}},
+            {Y: -4b, biomes: {}, block_states: {palette: [{Name: "minecraft:water"}]}},
+            {Y: -5b},
+            {Y: -6b, biomes: 5}
+        ],
+        ToBeTicked: [[5s], [6s]],
+        LiquidsToBeTicked: [[5s], [6s]]
+    },
+    __context: {dimension: "minecraft:the_nether", generator: "minecraft:noise"}
+}

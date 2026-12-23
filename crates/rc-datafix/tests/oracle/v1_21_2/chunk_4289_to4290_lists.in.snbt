@@ -1,0 +1,8 @@
+{
+    DataVersion: 4289,
+    block_entities: [
+        {id: "minecraft:sign", front_text: {messages: ["\"a\"", 5]}},
+        {id: "minecraft:sign", front_text: {messages: ["\"a\"", {text: "b"}]}},
+        {id: "minecraft:sign", front_text: {messages: ["\"a\""]}}
+    ]
+}

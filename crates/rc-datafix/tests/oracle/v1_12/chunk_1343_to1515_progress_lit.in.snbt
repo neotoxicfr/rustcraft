@@ -1,0 +1,8 @@
+{
+    DataVersion: 1343,
+    Level: {
+        xPos: -1, zPos: 0, TerrainPopulated: 1b, LightPopulated: 1b, V: 1b, InhabitedTime: 5L, HeightMap: [I; 1, 2],
+        Biomes: [B; 1, -126, -1, 0, 127],
+        TileTicks: [{i: "minecraft:unlit_redstone_torch", x: -1, y: 5, z: 3, t: 2, p: 0}, {i: 1, x: -16, y: 70, z: 15, t: 0, p: 1}, {i: 55, x: -2, y: 255, z: 0, t: 0, p: 0}, {i: "mymod:pipe", x: 5.9d, y: "7"}]
+    }
+}

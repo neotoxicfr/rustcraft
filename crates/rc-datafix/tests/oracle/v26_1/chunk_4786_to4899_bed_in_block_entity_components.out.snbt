@@ -1,0 +1,12 @@
+{
+    Status: "minecraft:full",
+    block_entities: [
+        {
+            components: {"minecraft:block_entity_data": {id: "minecraft:bed"}},
+            x: 0,
+            id: "minecraft:chest"
+        },
+        {id: "minecraft:bed"}
+    ],
+    DataVersion: 4786
+}

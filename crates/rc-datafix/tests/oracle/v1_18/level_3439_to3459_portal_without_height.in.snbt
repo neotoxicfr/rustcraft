@@ -1,0 +1,6 @@
+{
+    DataVersion: 3439,
+    enabled_features: "minecraft:update_1_20",
+    removed_features: [],
+    DimensionData: {1: {DragonFight: {ExitPortalLocation: {X: 0, Z: 0}}}}
+}

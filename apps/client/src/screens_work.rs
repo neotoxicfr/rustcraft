@@ -818,7 +818,8 @@ fn draw_smithing(cx: &mut Ctx<'_, '_>, c: &Container) {
     // Mannequin: equipment from the result (§ 3.6).
     let mut equipment = Vec::new();
     if let Some(r) = c.slots.get(3).and_then(Option::as_ref) {
-        let e = usize::try_from(r.item).ok().and_then(|i| cx.it.infos.get(i)).map_or(0, |i| i.equip_slot);
+        let info = usize::try_from(r.item).ok().and_then(|i| cx.it.infos.get(i));
+        let e = crate::stack::equip_code(r, info, cx.it.ids.equippable);
         let slot = match e {
             2..=5 => usize::from(e),
             _ => 1,

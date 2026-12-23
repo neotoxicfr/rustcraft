@@ -1,0 +1,61 @@
+{
+    data: {
+        bonus_chest: 0b,
+        seed: 1L,
+        generate_features: 1b,
+        dimensions: {
+            "minecraft:overworld": {
+                type: "minecraft:overworld",
+                generator: {
+                    settings: {
+                        layers: [{block: "minecraft:short_grass", height: 1}],
+                        biome: "minecraft:plains"
+                    },
+                    type: "minecraft:flat"
+                }
+            },
+            "a:multi_noise": {
+                type: "a",
+                generator: {
+                    settings: "overworld",
+                    biome_source: {preset: "minecraft:nether", type: "minecraft:multi_noise"},
+                    type: "minecraft:noise"
+                }
+            },
+            "a:checkerboard": {
+                type: "a",
+                generator: {
+                    settings: {default_fluid: "minecraft:short_grass", default_block: "minecraft:short_grass"},
+                    biome_source: {biomes: ["minecraft:plains"], type: "minecraft:checkerboard"},
+                    type: "minecraft:noise"
+                }
+            },
+            "a:multi_noise_list": {
+                type: "a",
+                generator: {
+                    settings: "overworld",
+                    biome_source: {biomes: [{biome: "plains", parameters: {}}], type: "minecraft:multi_noise"},
+                    type: "minecraft:noise"
+                }
+            },
+            "a:debug": {type: "a", generator: {type: "minecraft:debug"}},
+            "a:the_end": {
+                type: "a",
+                generator: {
+                    settings: "overworld",
+                    biome_source: {type: "minecraft:the_end"},
+                    type: "minecraft:noise"
+                }
+            },
+            "a:fixed": {
+                type: "a",
+                generator: {
+                    settings: "overworld",
+                    biome_source: {biome: "minecraft:plains", type: "minecraft:fixed"},
+                    type: "minecraft:noise"
+                }
+            }
+        }
+    },
+    DataVersion: 3459
+}

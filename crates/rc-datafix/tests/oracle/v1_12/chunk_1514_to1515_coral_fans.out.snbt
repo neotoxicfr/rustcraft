@@ -1,0 +1,21 @@
+{
+    Level: {
+        zPos: 0,
+        TileTicks: [{x: 1, i: "minecraft:horn_coral_wall_fan", y: 2, z: 3}],
+        xPos: 0,
+        Sections: [
+            {
+                Palette: [
+                    {Properties: {waterlogged: "true"}, Name: "minecraft:tube_coral_wall_fan"},
+                    {Name: "minecraft:fire_coral_wall_fan"},
+                    {Name: "minecraft:bubble_coral_wall_fan"},
+                    {Name: "minecraft:brain_coral_wall_fan"},
+                    {Name: "minecraft:horn_coral_wall_fan"},
+                    {Name: "minecraft:dead_tube_coral_fan"}
+                ],
+                Y: 0b
+            }
+        ]
+    },
+    DataVersion: 1514
+}

@@ -7,6 +7,7 @@ use rc_proto::nbt::Nbt;
 use rc_proto_v777::play::{SoundPacket, SoundRef};
 
 use crate::blocks::rules::*;
+use crate::mobs::recent::shrieker::Tracker;
 use crate::nbtio::{float, int, list, set};
 use crate::player::Stack;
 use crate::server::Server;
@@ -61,8 +62,12 @@ pub struct Vitals {
     /// grace ticks before a landing can forget it.
     pub impulse_impact: Option<[f64; 3]>,
     pub impulse_grace: i32,
+    /// Cap of the piston pushes of the tick.
+    pub piston_deltas: rc_physics::piston::PistonDeltas,
     /// G5-F04: a smash on a target on the ground: block particles on the next landing.
     pub extra_fall_particles: bool,
+    /// Its warnings by sculk shriekers (`warden_spawn_tracker`), kept at a respawn.
+    pub warden_tracker: Tracker,
     /// Invulnerability window (§ 2.3 step 7) and last hit.
     pub cooldown: i32,
     pub last_hurt: f32,
@@ -228,7 +233,9 @@ impl Vitals {
                 _ => None,
             },
             impulse_grace: int(p, "current_impulse_context_reset_grace_time").unwrap_or(0) as i32,
+            piston_deltas: Default::default(),
             extra_fall_particles: int(p, "spawn_extra_particles_on_fall").is_some_and(|v| v != 0),
+            warden_tracker: Tracker::load(p.get("warden_spawn_tracker")),
             in_water: false,
             cooldown: 0,
             last_hurt: 0.0,
@@ -291,6 +298,7 @@ impl Vitals {
             Some(p) => set(root, "current_explosion_impact_pos", Nbt::List(p.map(Nbt::Double).to_vec())),
             None => crate::nbtio::remove(root, "current_explosion_impact_pos"),
         }
+        set(root, "warden_spawn_tracker", self.warden_tracker.save());
         set(root, "DeathTime", Nbt::Short(self.death_time as i16));
         set(root, "SleepTimer", Nbt::Short(self.sleep_timer as i16));
         match self.sleeping {
@@ -834,7 +842,7 @@ impl Server {
                 rc_text::Component::translate(format!("entity.{}", ty.replace(':', ".")), Vec::new())
             });
         let uuid = crate::nbtio::uuid_text(m.uuid);
-        let mut c = self.cmd.scores.decorate(&uuid, base.clone());
+        let mut c = self.team_of_mob(m).map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover =
             Some(std::sync::Arc::new(rc_text::HoverEvent::Entity { id: ty, uuid: m.uuid, name: Some(base) }));
         c.style.insertion = Some(std::sync::Arc::from(uuid));
@@ -1721,6 +1729,7 @@ impl Server {
                 let pos = self.pos;
                 let src = Some(crate::mobs::recent::vibration::Src::Living(crate::mobs::mob::Ent::Player));
                 self.game_event_src("minecraft:hit_ground", pos, src, Some(st));
+                self.player_bounces(fall, support, effect_st);
             }
             self.life.vit.fall = 0.0;
         }
@@ -1825,6 +1834,7 @@ impl Server {
     /// not on fire, no stinger or arrow stuck), no fall, attack or impulse in progress, and every value
     /// kept (health, experience, score) goes out again.
     pub(crate) fn start_new_player_entity(&mut self) {
+        self.entity_born_tick = self.tick;
         let v = &mut self.life.vit;
         v.air = 300;
         v.sent_air = None;
@@ -1850,6 +1860,7 @@ impl Server {
         // The new player looks through its own eyes. Nothing to send: the respawn packet already
         // puts the client's camera back on the player.
         self.prog.cmds.camera = None;
+        self.maps_forget_player();
         self.forget_the_old_player();
     }
 

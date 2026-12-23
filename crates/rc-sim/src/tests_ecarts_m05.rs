@@ -67,9 +67,8 @@ fn spawn(p: &mut Probe, kind: Kind, pos: [f64; 3]) -> i32 {
 fn boat(p: &mut Probe, pos: [f64; 3]) -> i32 {
     let oak = crate::boat::BoatType::from_name("minecraft:oak_boat").expect("a boat type");
     let id = 900_940;
-    let mut c = Cart::new(CKind::Boat(oak), id, pos);
-    c.track.seen = true;
-    p.s.cart_add(c);
+    p.s.cart_add(Cart::new(CKind::Boat(oak), id, pos));
+    p.s.cart_mut(id).expect("boat").track.observers.set(None, true);
     id
 }
 

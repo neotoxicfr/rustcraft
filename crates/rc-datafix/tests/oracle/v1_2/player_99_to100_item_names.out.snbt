@@ -1,0 +1,66 @@
+{
+    Inventory: [
+        {id: "minecraft:furnace", tag: {BlockEntityTag: {id: "Furnace"}, EntityTag: {}}},
+        {id: "minecraft:lit_furnace", tag: {BlockEntityTag: {id: "Furnace"}, EntityTag: {}}},
+        {id: "minecraft:chest", tag: {BlockEntityTag: {id: "Chest"}, EntityTag: {}}},
+        {id: "minecraft:trapped_chest", tag: {BlockEntityTag: {id: "Chest"}, EntityTag: {}}},
+        {id: "minecraft:ender_chest", tag: {BlockEntityTag: {id: "EnderChest"}, EntityTag: {}}},
+        {id: "minecraft:jukebox", tag: {BlockEntityTag: {id: "RecordPlayer"}, EntityTag: {}}},
+        {id: "minecraft:dispenser", tag: {BlockEntityTag: {id: "Trap"}, EntityTag: {}}},
+        {id: "minecraft:dropper", tag: {BlockEntityTag: {id: "Dropper"}, EntityTag: {}}},
+        {id: "minecraft:sign", tag: {BlockEntityTag: {id: "Sign"}, EntityTag: {}}},
+        {id: "minecraft:standing_sign", tag: {BlockEntityTag: {id: "Sign"}, EntityTag: {}}},
+        {id: "minecraft:wall_sign", tag: {BlockEntityTag: {id: "Sign"}, EntityTag: {}}},
+        {id: "minecraft:mob_spawner", tag: {BlockEntityTag: {id: "MobSpawner"}, EntityTag: {}}},
+        {id: "minecraft:noteblock", tag: {BlockEntityTag: {id: "Music"}, EntityTag: {}}},
+        {id: "minecraft:brewing_stand", tag: {BlockEntityTag: {id: "Cauldron"}, EntityTag: {}}},
+        {
+            id: "minecraft:enhanting_table",
+            tag: {BlockEntityTag: {id: "EnchantTable"}, EntityTag: {}}
+        },
+        {id: "minecraft:command_block", tag: {BlockEntityTag: {id: "CommandBlock"}, EntityTag: {}}},
+        {
+            id: "minecraft:repeating_command_block",
+            tag: {BlockEntityTag: {id: "CommandBlock"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:chain_command_block",
+            tag: {BlockEntityTag: {id: "CommandBlock"}, EntityTag: {}}
+        },
+        {id: "minecraft:beacon", tag: {BlockEntityTag: {id: "Beacon"}, EntityTag: {}}},
+        {id: "minecraft:skull", tag: {BlockEntityTag: {id: "Skull"}, EntityTag: {}}},
+        {
+            id: "minecraft:daylight_detector",
+            tag: {BlockEntityTag: {id: "DLDetector"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:daylight_detector_inverted",
+            tag: {BlockEntityTag: {id: "DLDetector"}, EntityTag: {}}
+        },
+        {id: "minecraft:hopper", tag: {BlockEntityTag: {id: "Hopper"}, EntityTag: {}}},
+        {id: "minecraft:banner", tag: {BlockEntityTag: {id: "Banner"}, EntityTag: {}}},
+        {id: "minecraft:wall_banner", tag: {BlockEntityTag: {id: "Banner"}, EntityTag: {}}},
+        {id: "minecraft:standing_banner", tag: {BlockEntityTag: {id: "Banner"}, EntityTag: {}}},
+        {id: "minecraft:shield", tag: {BlockEntityTag: {id: "Banner"}, EntityTag: {}}},
+        {id: "minecraft:flower_pot", tag: {BlockEntityTag: {id: "FlowerPot"}, EntityTag: {}}},
+        {id: "minecraft:piston_head", tag: {BlockEntityTag: {id: "Piston"}, EntityTag: {}}},
+        {
+            id: "minecraft:unpowered_comparator",
+            tag: {BlockEntityTag: {id: "Comparator"}, EntityTag: {}}
+        },
+        {
+            id: "minecraft:powered_comparator",
+            tag: {BlockEntityTag: {id: "Comparator"}, EntityTag: {}}
+        },
+        {id: "minecraft:structure_block", tag: {BlockEntityTag: {id: "Structure"}, EntityTag: {}}},
+        {id: "minecraft:end_portal", tag: {BlockEntityTag: {id: "Airportal"}, EntityTag: {}}},
+        {id: "minecraft:end_gateway", tag: {BlockEntityTag: {id: "EndGateway"}, EntityTag: {}}},
+        {id: "minecraft:armor_stand", tag: {BlockEntityTag: {}, EntityTag: {id: "ArmorStand"}}},
+        {id: "minecraft:painting", tag: {BlockEntityTag: {}, EntityTag: {id: "Painting"}}},
+        {id: "minecraft:enchanting_table", tag: {BlockEntityTag: {}, EntityTag: {}}},
+        {id: "minecraft:spawn_egg", tag: {BlockEntityTag: {}, EntityTag: {}}},
+        {id: "minecraft:command_block_minecart", tag: {BlockEntityTag: {}, EntityTag: {}}},
+        {id: "minecraft:stone", tag: {BlockEntityTag: {}, EntityTag: {}}}
+    ],
+    DataVersion: 99
+}

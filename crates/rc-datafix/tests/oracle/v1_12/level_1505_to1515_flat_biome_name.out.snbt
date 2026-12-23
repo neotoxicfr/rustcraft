@@ -1,0 +1,13 @@
+{
+    generatorOptions: {
+        biome: "minecraft:plains",
+        layers: [
+            {block: "minecraft:stone", height: 1},
+            {block: "", height: 1},
+            {block: "Mod Block", height: 1}
+        ],
+        structures: {village: {}}
+    },
+    generatorName: "flat",
+    DataVersion: 1505
+}

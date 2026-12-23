@@ -1,0 +1,49 @@
+{
+    DataVersion: 2831,
+    Level: {
+        Status: "biomes",
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:basalt"},
+                    {Name: "minecraft:bedrock"},
+                    {Name: "minecraft:blackstone"},
+                    {Name: "minecraft:calcite"},
+                    {Name: "minecraft:cave_air"},
+                    {Name: "minecraft:coarse_dirt"},
+                    {Name: "minecraft:crimson_nylium"},
+                    {Name: "minecraft:dirt"},
+                    {Name: "minecraft:end_stone"},
+                    {Name: "minecraft:grass_block"},
+                    {Name: "minecraft:gravel"},
+                    {Name: "minecraft:ice"},
+                    {Name: "minecraft:lava"},
+                    {Name: "minecraft:mycelium"},
+                    {Name: "minecraft:nether_wart_block"},
+                    {Name: "minecraft:netherrack"},
+                    {Name: "minecraft:orange_terracotta"},
+                    {Name: "minecraft:packed_ice"},
+                    {Name: "minecraft:podzol"},
+                    {Name: "minecraft:powder_snow"},
+                    {Name: "minecraft:red_sand"},
+                    {Name: "minecraft:red_sandstone"},
+                    {Name: "minecraft:sand"},
+                    {Name: "minecraft:sandstone"},
+                    {Name: "minecraft:snow_block"},
+                    {Name: "minecraft:soul_sand"},
+                    {Name: "minecraft:soul_soil"},
+                    {Name: "minecraft:stone"},
+                    {Name: "minecraft:terracotta"},
+                    {Name: "minecraft:warped_nylium"},
+                    {Name: "minecraft:warped_wart_block"},
+                    {Name: "minecraft:water"},
+                    {Name: "minecraft:white_terracotta"}
+                ],
+                BlockStates: [L;]
+            }
+        ]
+    },
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

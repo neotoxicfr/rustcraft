@@ -1,0 +1,7 @@
+{
+    "minecraft:recipes/decorations/snow": {done: true},
+    "recipes/redstone/noteblock": {done: true},
+    "minecraft:recipes/redstone/note_block": {done: true},
+    "minecraft:recipes/building_blocks/snow_block": {done: true},
+    "minecraft:recipes/building_blocks/nether_bricks": {done: true}
+}

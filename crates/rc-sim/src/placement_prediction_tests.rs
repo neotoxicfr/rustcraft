@@ -44,6 +44,9 @@ impl ClientWorld for ServerWorldSeenByClient<'_> {
     fn creaking_active(&self) -> bool {
         crate::mobs::recent::creaking_active(self.0)
     }
+    fn frame_signal(&self, p: [i32; 3], face: u8) -> Option<i32> {
+        self.0.frame_signal_at(p, Dir::from_index(usize::from(face)))
+    }
 }
 
 /// Flat world (grass top at y = -61), fixed seed, no structures; the player far from the cases.

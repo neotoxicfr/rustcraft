@@ -1,0 +1,4 @@
+{
+    data: {scale: 0b, banners: [{color: "red", name: {text: "n"}, pos: [I; 1, 2, 3]}]},
+    DataVersion: 3833
+}

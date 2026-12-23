@@ -1,0 +1,12 @@
+{
+    DataVersion: 99,
+    entities: [
+        {nbt: {id: "Villager"}},
+        {nbt: {id: "NoSuchMob"}},
+        {nbt: 5},
+        {pos: [0.0d]},
+        {nbt: {id: "Villager", Riding: {id: "Pig"}}}
+    ],
+    blocks: [{nbt: {id: "Chest", Items: [{id: 54s}]}}, 5],
+    palette: [{Name: "minecraft:stone"}]
+}

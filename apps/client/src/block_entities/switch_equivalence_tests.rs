@@ -128,7 +128,7 @@ impl Scene {
 
     /// Vaults, the six trial spawner states (ominous or not), campfires, potent sulfur.
     fn place_state_readers(&mut self, d: &VersionData) {
-        let item = Some(Stack { item: 1, count: 1 });
+        let item = Some(shown_item());
         for (pos, facing, ominous, with_item) in [
             (self.vault, "north", false, true),
             ([11, 64, 12], "east", true, true),
@@ -137,7 +137,7 @@ impl Scene {
             let ominous_value = if ominous { "true" } else { "false" };
             self.set(pos, state(d, "minecraft:vault", &[("facing", facing), ("ominous", ominous_value)]));
             let e = self.entity(pos);
-            e.data = Data::Vault(if with_item { item } else { None });
+            e.data = Data::Vault(item.clone().filter(|_| with_item));
             e.anim.vault_players = vec![PLAYER_ID];
             e.anim.vault_range = 4.5;
         }
@@ -155,7 +155,7 @@ impl Scene {
             let (lit, signal, facing) = (i % 2 == 0, (i / 2) % 2 == 0, FACINGS[i % 4]);
             let pos = [30 + 2 * i as i32, 64, 20];
             self.set(pos, campfire_state(d, name, lit, signal, facing));
-            self.entity(pos).data = Data::Items(vec![item, None, item, item], false);
+            self.entity(pos).data = Data::Items(vec![item.clone(), None, item.clone(), item.clone()], false);
             self.campfires.push((pos, name, signal, facing));
         }
         let water = state(d, "minecraft:water", &[("level", "0")]);
@@ -557,7 +557,7 @@ fn particles_of(d: &Arc<VersionData>, pos: [i32; 3], s: u32, data: Data, ticks: 
 #[test]
 fn vault_keyhole_follows_facing() {
     let d = version();
-    let item = Data::Vault(Some(Stack { item: 1, count: 1 }));
+    let item = Data::Vault(Some(shown_item()));
     for (facing, keyhole) in [
         ("north", [10.5, 65.75, 12.0]),
         ("south", [10.5, 65.75, 13.0]),
@@ -577,7 +577,7 @@ fn vault_keyhole_follows_facing() {
 #[test]
 fn campfire_food_smoke_follows_facing() {
     let d = version();
-    let food = Data::Items(vec![Some(Stack { item: 1, count: 1 }), None, None, None], false);
+    let food = Data::Items(vec![Some(shown_item()), None, None, None], false);
     for (facing, corner) in [
         ("south", [0.1875, 0.1875]),
         ("west", [0.8125, 0.1875]),

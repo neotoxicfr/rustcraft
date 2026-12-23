@@ -1,0 +1,25 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3837,
+    Entities: [
+        {
+            inBlockState: {Name: "minecraft:stone"},
+            weapon: {count: 1, id: "minecraft:bow"},
+            item: {count: 1, id: "minecraft:arrow"},
+            id: "minecraft:arrow",
+            Passengers: [{weapon: {count: 1, id: "minecraft:crossbow"}, id: "minecraft:spectral_arrow"}]
+        },
+        {
+            inBlockState: 5,
+            weapon: 5,
+            item: {count: 1, id: "minecraft:spectral_arrow"},
+            id: "minecraft:spectral_arrow"
+        },
+        {weapon: {id: "minecraft:bow", Count: 1b, tag: {Damage: 1}}, item: 5, id: "minecraft:arrow"},
+        {
+            weapon: {count: 1, id: "bow"},
+            item: {count: 1, id: "minecraft:trident"},
+            id: "minecraft:trident"
+        }
+    ]
+}

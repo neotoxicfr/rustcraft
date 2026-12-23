@@ -167,7 +167,7 @@ fn pick_radius_by_name(e: &Entity, players: &PlayerList) -> Option<f64> {
 }
 
 /// A remote player shown in spectator mode by the player list is never aimed at.
-fn not_spectator(e: &Entity, players: &PlayerList) -> bool {
+pub(crate) fn not_spectator(e: &Entity, players: &PlayerList) -> bool {
     players.map.get(&e.uuid).is_none_or(|p| p.game_mode != 3)
 }
 

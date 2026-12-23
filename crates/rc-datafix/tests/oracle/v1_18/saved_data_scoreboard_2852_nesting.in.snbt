@@ -1,0 +1,35 @@
+{
+    DataVersion: 2852,
+    data: {
+        Objectives: [
+            {
+                Name: "a",
+                CriteriaName: "minecraft.mined:minecraft.grass",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "b",
+                CriteriaName: "minecraft.used:minecraft.pottery_shard_archer",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {
+                Name: "c",
+                CriteriaName: "minecraft.killed:minecraft.goat",
+                DisplayName: "{\"text\":\"x\"}"
+            },
+            {Name: "e", CriteriaName: "minecraft.custom:minecraft.jump"},
+            {Name: "d", CriteriaName: "dummy", DisplayName: 5}
+        ],
+        Teams: [
+            {
+                Name: "t",
+                DisplayName: "{\"text\":\"x\"}",
+                MemberNamePrefix: "{\"text\":\"x\"}",
+                MemberNameSuffix: "{\"text\":\"x\"}",
+                Players: ["p"]
+            }
+        ],
+        PlayerScores: [{Name: "p", Objective: "a", Score: 1, display: "{\"text\":\"x\"}"}],
+        DisplaySlots: {slot_0: "a", slot_1: "b"}
+    }
+}

@@ -1,0 +1,17 @@
+{
+    DataVersion: 1343,
+    Inventory: [
+        {id: "minecraft:stick", Count: 1b, tag: {ench: [
+            {id: 0s, lvl: 1s}, {id: 1s, lvl: 1s}, {id: 2s, lvl: 1s}, {id: 3s, lvl: 1s}, {id: 4s, lvl: 1s}, {id: 5s, lvl: 1s}, {id: 6s, lvl: 1s}, {id: 7s, lvl: 1s},
+            {id: 8s, lvl: 1s}, {id: 9s, lvl: 1s}, {id: 10s, lvl: 1s}, {id: 16s, lvl: 1s}, {id: 17s, lvl: 1s}, {id: 18s, lvl: 1s}, {id: 19s, lvl: 1s}, {id: 20s, lvl: 1s},
+            {id: 21s, lvl: 1s}, {id: 22s, lvl: 1s}, {id: 32s, lvl: 1s}, {id: 33s, lvl: 1s}, {id: 34s, lvl: 1s}, {id: 35s, lvl: 1s}, {id: 48s, lvl: 1s}, {id: 49s, lvl: 1s},
+            {id: 50s, lvl: 1s}, {id: 51s, lvl: 1s}, {id: 61s, lvl: 1s}, {id: 62s, lvl: 1s}, {id: 65s, lvl: 1s}, {id: 66s, lvl: 1s}, {id: 67s, lvl: 1s}, {id: 68s, lvl: 1s},
+            {id: 70s, lvl: 1s}, {id: 71s, lvl: 1s}, {id: 99s, lvl: 1s}, {id: -1s, lvl: 1s}, {lvl: 2s}, {id: "minecraft:sharpness", lvl: 3}, {id: 16.9d, lvl: 1b}, {}
+        ]}},
+        {id: "minecraft:enchanted_book", Count: 1b, tag: {StoredEnchantments: [{id: 70s, lvl: 1s}, 5]}},
+        {id: "minecraft:stick", Count: 1b, tag: {ench: []}},
+        {id: "minecraft:stick", Count: 1b, tag: {ench: "x", StoredEnchantments: {}}},
+        {id: "minecraft:stick", Count: 1b, tag: {ench: [{id: 16s, lvl: 1s}], Enchantments: [{id: "minecraft:old"}], StoredEnchantments: [{id: 17s, lvl: 2s}]}},
+        {id: "minecraft:stick", Count: 1b, tag: {ench: [1, 2], Enchantments: [{id: 1s}]}}
+    ]
+}

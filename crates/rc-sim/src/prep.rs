@@ -53,7 +53,7 @@ impl Status {
     /// Status of a chunk pulled by a full chunk at `d` chunks (cumulated dependencies of the full
     /// status: light at 1, decorations at 1 from it, terrain, biomes, then structure starts at
     /// 8 from the biomes).
-    fn around_full(d: i32) -> Option<Status> {
+    pub(crate) fn around_full(d: i32) -> Option<Status> {
         match d {
             0 => Some(Status::Full),
             1 => Some(Status::InitializeLight),

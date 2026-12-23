@@ -261,8 +261,18 @@ impl Server {
         // Orientation: the player's, reversed, rounded to the eighth of a turn.
         let wrapped = wrap_degrees(self.yaw - 180.0);
         let yaw = ((wrapped + 22.5) / 45.0).floor() * 45.0;
+        let at = self.stand_spawn([c[0], y, c[2]], yaw, st);
+        self.world_sound("minecraft:entity.armor_stand.place", 4, at, 0.75, 0.8);
+        self.game_event_at("minecraft:entity_place", at, Some(Ent::Player));
+        self.consume_held(slot);
+        Some(Use::Success)
+    }
+
+    /// An armor stand put in the world at `at`, facing `yaw`, then set by its item `st` (name,
+    /// entity data). Returns where it stands: the entity data may move it.
+    pub(crate) fn stand_spawn(&mut self, at: [f64; 3], yaw: f32, st: &Stack) -> [f64; 3] {
         let u = self.deco_uuid();
-        let mut f = base_fields(DKind::Stand, [c[0], y, c[2]], yaw, 0.0, u);
+        let mut f = base_fields(DKind::Stand, at, yaw, 0.0, u);
         f.extend(living_fields());
         f.extend([
             ("Invisible".into(), Nbt::Byte(0)),
@@ -276,10 +286,7 @@ impl Server {
         self.apply_stack_config(&mut e, st);
         let at = nbtio::f64s::<3>(e.get("Pos")).unwrap_or_default();
         self.deco_spawn(e);
-        self.world_sound("minecraft:entity.armor_stand.place", 4, at, 0.75, 0.8);
-        self.game_event_at("minecraft:entity_place", at, Some(Ent::Player));
-        self.consume_held(slot);
-        Some(Use::Success)
+        at
     }
 
     /// Blocks and solid entities: a free-room test made for no entity (the border does not count).

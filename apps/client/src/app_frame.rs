@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, name_tags, refresh_player_sets};
+use crate::app_entity_sets::{fill_ghost_set, fill_glow_colors, fill_team_colors, name_tags, refresh_player_sets};
 use crate::grid_world::{draws_local_player, hides_followed};
 use crate::{
     App, FIRST_DRAWN, alloc_trace, camera, capseq, debug_render, debug_switcher, entity_render, environ, first_frame,
@@ -47,17 +47,20 @@ fn assign_env(dst: &mut stack::HudEnv, src: &stack::HudEnv) {
         tick,
         game_time,
         sun_angle,
+        moon_phase,
         pos,
         body_yaw,
         spawn,
         last_death,
         keys,
+        shift,
         camera_elsewhere,
         ticking,
         team,
     } = dst;
     assign_text(dimension, &src.dimension);
     (*tick, *game_time, *sun_angle, *pos, *body_yaw) = (src.tick, src.game_time, src.sun_angle, src.pos, src.body_yaw);
+    (*moon_phase, *shift) = (src.moon_phase, src.shift);
     assign_place(spawn, &src.spawn);
     assign_place(last_death, &src.last_death);
     (*keys, *camera_elsewhere, *ticking, *team) = (src.keys, src.camera_elsewhere, src.ticking, src.team);
@@ -229,6 +232,9 @@ impl App {
         self.reload_tick();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
         let followed_shake = self.followed_shake(self.partial() as f32);
+        // Outline of the glowing text (signs).
+        let viewer = self.camera_entity().map_or(self.player.pos, |e| e.pos);
+        let scoped_view = self.scoping_first_person();
         // Top screen (deferred subtitles or not, `pause.rs`).
         let (top, partial) = (self.pause_top(), self.partial() as f32);
         // Hands of the local player for the frame's item models (cast rod, selected slot).
@@ -339,11 +345,13 @@ impl App {
                 tick,
                 game_time,
                 sun_angle,
+                moon_phase,
                 pos,
                 body_yaw,
                 spawn,
                 last_death,
                 keys,
+                shift,
                 camera_elsewhere,
                 ticking,
                 team,
@@ -352,12 +360,14 @@ impl App {
             *tick = (self.started.elapsed().as_secs_f64() * 20.0) as i64;
             *game_time = self.env.env.clocks.game_time;
             *sun_angle = self.sun_angle;
+            *moon_phase = self.moon_phase;
             *pos = self.player.pos;
-            // Body rotation not yet tracked: that of the head.
+            // The needles of the local player follow where it looks, not its body.
             *body_yaw = self.yaw;
             assign_place(spawn, &self.spawn);
             assign_place(last_death, &self.last_death);
             *keys = self.binds.down_mask();
+            *shift = self.mods.shift_key();
             *camera_elsewhere = self.exact.camera.is_some();
             *ticking = self.exact.rate.runs;
             *team = self.scores.team_rgb(&self.local_name);
@@ -381,7 +391,7 @@ impl App {
             let entity = |uuid: u128| {
                 let e = self.entities.map.values().find(|e| e.uuid == uuid)?;
                 let feet = e.render_pos(pt);
-                Some((feet, [feet[0], feet[1] + f64::from(e.dims(dims)[1]), feet[2]]))
+                Some((feet, [feet[0], feet[1] + f64::from(e.size(dims).eye), feet[2]]))
             };
             self.hud.more.locate(&hud_more::LocateIn {
                 cam: shot.pos,
@@ -643,7 +653,7 @@ impl App {
             let (scale, time) = (self.options.i("debugGuiScale"), self.started.elapsed().as_secs_f64());
             self.debug.menu_blur = self.options.i("menuBackgroundBlurriness");
             if !dialog_open {
-                self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time);
+                self.debug.draw_options(&mut r.gui, &q, screen_mouse, scale, time, true);
             }
             // IME composition of the focused field: over the interface, under the tooltips (`ime.rs`).
             ime::finish_frame(&mut r.gui, &q);
@@ -785,8 +795,18 @@ impl App {
             });
             let local_spectator = self.env.game_mode == 3;
             fill_glow_colors(&mut er.glow, &self.entities, &self.players, &self.scores);
+            if items.is_some_and(rc_assets::item::ItemModels::uses_team_tint) {
+                fill_team_colors(&mut er.team_rgb, &self.entities, &self.players, &self.scores);
+            } else {
+                er.team_rgb.clear();
+            }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
+            er.terrain_look = entity_render::TerrainLook {
+                shade: self.shade,
+                smooth: self.video.mesh.ao,
+                cutout_leaves: self.video.mesh.cutout_leaves,
+            };
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],
@@ -849,7 +869,9 @@ impl App {
                     render_distance: self.options.i("renderDistance").min(self.env.server_view.max(2)),
                     top: self.world.min_y + self.world.height,
                     state: &|x, y, z| view.state(x, y, z),
+                    viewer,
                     scoping: self.hud.more.scoping,
+                    scoped_view,
                     biome_tints: &biome_tints,
                     cracked: &self.act.cracked_block_entities,
                 },
@@ -864,6 +886,7 @@ impl App {
             }
             let ctx = leash::Ctx {
                 pt,
+                game_time: self.env.env.clocks.game_time,
                 table: &er.dims,
                 local: self.player_id,
                 local_left: self.options.s("mainHand") == "left",
@@ -963,6 +986,7 @@ impl App {
         let camera_origin = [shot.pos[0].floor() as i32, shot.pos[2].floor() as i32];
         let cracked = crate::crack::Cracked { blocks: &self.act.cracked_blocks, model_faces: &self.cracked_model_faces };
         r.cracks.set_blocks(&self.models, &self.data, cracked, camera_origin);
+        let (view_opt, view_srv) = (self.options.i("renderDistance"), self.env.server_view);
         // F3 traces (boxes, chunk borders, 3D crosshair): nothing if no entry is active.
         let scene = debug_render::Scene {
             debug: &self.debug,
@@ -978,6 +1002,8 @@ impl App {
             grid: &self.world.grid,
             min_y: self.world.min_y,
             height: self.world.height,
+            view_distance: if view_srv > 0 { view_opt.min(view_srv) } else { view_opt },
+            server_chunks: self.solo.as_ref().map(|solo| (&*solo.debug_chunks, self.dimension.as_str())),
             phys: &self.phys,
             border: &self.weather.border,
             data: &self.data,
@@ -1015,12 +1041,15 @@ impl App {
             &self.entities,
             &self.players,
             &self.world,
+            &self.misc.leashes,
             shot.pos,
             (shot.yaw, shot.pitch),
             pt,
             self.hud.hidden,
             target,
+            (self.exact.camera, self.camera.view.detached()),
             (&self.scores, &self.local_name, self.env.game_mode == 3),
+            &in_view,
             &self.component_ids,
             &mut self.below_line_keys,
         );
@@ -1074,12 +1103,11 @@ impl App {
         if since < 1.0 {
             return;
         }
+        let open_to_lan = self.open_to_lan();
         let Some(r) = &mut self.renderer else { return };
         let fps = f64::from(self.fps_frames) / since;
         let stats = perf_log::SecondStats::read(r, fps, self.world.grid.len(), self.in_flight, self.block_entities.len());
-        if in_world {
-            self.debug.set_gpu(stats.gpu_ms);
-        }
+        self.debug.set_gpu(stats.gpu_ms);
         eprintln!("[{:>6.1} s] {}", self.started.elapsed().as_secs_f64(), stats.line());
         alloc_trace::per_second(since, self.fps_frames);
         let mo = |b: u64| b as f64 / 1_048_576.0;
@@ -1108,7 +1136,7 @@ impl App {
         // Title like the official one ("<name> <version>", plus " - <mode>" in a world), name
         // Rustcraft (decided on 12/10/2026); the readings stay in the log above.
         let title = if in_world {
-            let mode = front::title_mode_key(self.solo.is_some(), self.menus.world.published.is_some());
+            let mode = front::title_mode_key(self.solo.is_some(), open_to_lan);
             let mode = r.gui.lang.map.get(mode).map_or(mode, String::as_str);
             format!("Rustcraft {} - {mode}", front::VERSION_NAME)
         } else {
@@ -1232,11 +1260,13 @@ mod env_tests {
             tick: 5,
             game_time: 7,
             sun_angle: 0.25,
+            moon_phase: 3.0,
             pos: [1.0, 2.0, 3.0],
             body_yaw: 90.0,
             spawn: Some(("minecraft:overworld".to_owned(), [4, 5, 6])),
             last_death: Some(("minecraft:the_end".to_owned(), [7, 8, 9])),
             keys: 3,
+            shift: true,
             camera_elsewhere: true,
             ticking: false,
             team: Some(0x00_ff_00),
@@ -1257,6 +1287,7 @@ mod env_tests {
         assert_eq!((dst.dimension.as_ptr(), dst.spawn.as_ref().map(|s| s.0.as_ptr())), (dimension_at, spawn_at));
         assert_eq!(dst.last_death, src.last_death);
         assert_eq!((dst.tick, dst.keys, dst.team, dst.ticking), (src.tick, src.keys, src.team, src.ticking));
+        assert_eq!((dst.moon_phase, dst.shift), (src.moon_phase, src.shift));
         assert_eq!((dst.pos, dst.body_yaw, dst.camera_elsewhere), (src.pos, src.body_yaw, src.camera_elsewhere));
         // A place going away, then coming back.
         let mut gone = lived_in();

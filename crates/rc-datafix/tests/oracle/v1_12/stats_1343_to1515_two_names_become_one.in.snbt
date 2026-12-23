@@ -1,0 +1,6 @@
+{
+    DataVersion: 1343,
+    "stat.mineBlock.minecraft.lit_furnace": 1, "stat.mineBlock.minecraft.furnace": 2,
+    "stat.mineBlock.minecraft.redstone_lamp": 3, "stat.mineBlock.minecraft.lit_redstone_lamp": 4,
+    "stat.useItem.minecraft.sign": 5, "stat.mineBlock.minecraft.standing_sign": 6, "stat.mineBlock.minecraft.wall_sign": 7
+}

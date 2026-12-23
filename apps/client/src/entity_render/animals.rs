@@ -45,7 +45,6 @@ fn equine(k: &str) -> bool {
     matches!(k, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse")
 }
 
-const SADDLE: u32 = 1 << 12;
 const HORSE_COLORS: [&str; 7] = ["white", "creamy", "chestnut", "brown", "black", "gray", "darkbrown"];
 const HORSE_MARKINGS: [&str; 5] = ["", "white", "whitefield", "whitedots", "blackdots"];
 const LLAMAS: [&str; 4] = ["creamy", "white", "brown", "gray"];
@@ -66,14 +65,14 @@ fn equipment_textures(r: &EntityRenderer, asset: &str, ty: &str) -> Vec<String> 
         .unwrap_or_default()
 }
 
-/// Equipment asset of the `body` item encoded in the key.
+/// Look of the `body` item encoded in the key.
 fn body_asset(r: &EntityRenderer, skin: u32) -> Option<&str> {
-    let id = (skin & 0xfff) as usize;
-    if id == 0 {
-        return None;
-    }
-    let info = r.source.items.get(id)?;
-    (!info.equip_asset.is_empty()).then_some(info.equip_asset.as_str())
+    r.looks.name(skin & 0xfff)
+}
+
+/// Look of the saddle encoded in the key ([`saddle_bits`]).
+fn saddle_asset(r: &EntityRenderer, skin: u32) -> Option<&str> {
+    r.looks.name(skin >> 12 & 0xf | skin >> 20 & 0xff0)
 }
 
 pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Option<Vec<(String, String, Pass, Wool)>> {
@@ -84,7 +83,6 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
     let mut v: Vec<(String, String, Pass, Wool)> = Vec::new();
     let mut push = |m: String, t: String, pass: Pass| v.push((m, t, pass, Wool::None));
     let var = (skin >> 16) & 0xff;
-    let saddled = skin & SADDLE != 0 && !baby;
     match k {
         "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" => {
             let tex = match k {
@@ -115,13 +113,8 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
                     }
                 }
             }
-            if saddled {
-                let ty = format!("{k}_saddle");
-                let mut tex = equipment_textures(r, "minecraft:saddle", &ty);
-                if tex.is_empty() {
-                    tex.push(format!("entity/equipment/{ty}/saddle"));
-                }
-                for t in tex {
+            if !baby && let Some(asset) = saddle_asset(r, skin) {
+                for t in equipment_textures(r, asset, &format!("{k}_saddle")) {
                     push(format!("minecraft:{k}#saddle"), t, Pass::Cutout);
                 }
             }
@@ -134,13 +127,10 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
                 (false, false) => ("minecraft:camel#main", "entity/camel/camel"),
             };
             push(m.into(), t.into(), Pass::Cutout);
-            if skin & SADDLE != 0 && (husk || !baby) {
-                let ty = format!("{k}_saddle");
-                let mut tex = equipment_textures(r, "minecraft:saddle", &ty);
-                if tex.is_empty() {
-                    tex.push(format!("entity/equipment/{ty}/saddle"));
-                }
-                for t in tex {
+            if (husk || !baby)
+                && let Some(asset) = saddle_asset(r, skin)
+            {
+                for t in equipment_textures(r, asset, &format!("{k}_saddle")) {
                     push(format!("minecraft:{k}#saddle"), t, Pass::Cutout);
                 }
             }
@@ -204,18 +194,15 @@ pub(super) fn layers(r: &EntityRenderer, k: &str, baby: bool, skin: u32) -> Opti
     Some(v)
 }
 
-/// Item of the `body` slot if it is equipped on the body with an asset (0 otherwise).
+/// Look of the item in the `body` slot, in bits 0 to 11 of the key.
 fn body_item(r: &EntityRenderer, e: &Entity) -> u32 {
-    let Some(stack) = &e.equipment[6] else { return 0 };
-    let Ok(id) = usize::try_from(stack.item) else { return 0 };
-    match r.source.items.get(id) {
-        Some(info) if info.equip_slot == 7 && !info.equip_asset.is_empty() && id < 0x1000 => id as u32,
-        _ => 0,
-    }
+    r.look_key(e, 6)
 }
 
-fn saddle_bit(e: &Entity) -> u32 {
-    if e.equipment[7].is_some() { SADDLE } else { 0 }
+/// Look of the saddle, in bits 12 to 15 and 24 to 31 of the key.
+fn saddle_bits(r: &EntityRenderer, e: &Entity) -> u32 {
+    let look = r.look_key(e, 7);
+    (look & 0xf) << 12 | (look >> 4) << 24
 }
 
 /// Rabbit texture: 7 when the whole displayed text of its custom name is "Toast" (text kept on
@@ -243,10 +230,10 @@ pub(super) fn skin(r: &EntityRenderer, e: &Entity) -> Option<u32> {
             let color = (v & 0xff).rem_euclid(7) as u32;
             let marking = ((v >> 8) & 0xff) as u32;
             let marking = if marking < 5 { marking } else { 0 };
-            body_item(r, e) | saddle_bit(e) | (color | marking << 3) << 16
+            body_item(r, e) | saddle_bits(r, e) | (color | marking << 3) << 16
         }
-        "donkey" | "mule" | "camel" | "camel_husk" => saddle_bit(e),
-        "skeleton_horse" | "zombie_horse" => body_item(r, e) | saddle_bit(e),
+        "donkey" | "mule" | "camel" | "camel_husk" => saddle_bits(r, e),
+        "skeleton_horse" | "zombie_horse" => body_item(r, e) | saddle_bits(r, e),
         "llama" | "trader_llama" => body_item(r, e) | (int(21).clamp(0, 3) as u32) << 16,
         "mooshroom" => u32::from(int(18) == 1) << 16,
         "rabbit" => rabbit_skin(e) << 16,

@@ -1,0 +1,7 @@
+{
+    palettes: [[{Name: "minecraft:web"}], 5],
+    palette: [{Name: "minecraft:cobweb"}, 5, "minecraft:web"],
+    DataVersion: 1343,
+    entities: [{nbt: {id: "minecraft:snowman"}}, 5],
+    blocks: [{nbt: {CustomName: "{\"text\":\"C\"}", id: "minecraft:chest"}}, {nbt: 5}, {}]
+}

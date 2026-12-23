@@ -1,0 +1,36 @@
+{
+    DataVersion: 1910,
+    Level: {
+        Status: "postprocessed",
+        Entities: [
+            {
+                id: "minecraft:illager_beast",
+                Health: 20.0f,
+                Passengers: [
+                    {
+                        id: "minecraft:pillager",
+                        Inventory: [{id: "minecraft:illager_beast_spawn_egg", Count: 1b}],
+                        Passengers: [{id: "illager_beast"}]
+                    }
+                ]
+            },
+            {
+                id: "minecraft:item",
+                Item: {
+                    id: "illager_beast_spawn_egg",
+                    Count: 1b,
+                    tag: {EntityTag: {id: "minecraft:illager_beast", Health: 5.0f}}
+                }
+            },
+            {
+                id: "minecraft:item",
+                Item: {
+                    id: "minecraft:illager_beast_spawn_egg",
+                    Count: 1b,
+                    tag: {EntityTag: {Health: 5.0f}}
+                }
+            }
+        ],
+        TileEntities: [{id: "minecraft:mob_spawner", SpawnData: {id: "minecraft:illager_beast"}}]
+    }
+}

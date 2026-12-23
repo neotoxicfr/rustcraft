@@ -1,0 +1,3 @@
+{DataVersion: 1343, palette: [], blocks: [
+    {nbt: {id: "minecraft:noteblock", note: 1b}, state: 0}, {nbt: {id: "flower_pot", Item: "minecraft:sapling"}, state: 1, nbt2: 1}, {nbt: {id: "minecraft:chest", Items: [{id: "minecraft:flower_pot", Count: 1b, tag: {BlockEntityTag: {Item: 6}, x: 1b}}]}}, {nbt: {id: "Music"}}, {state: 3}
+  ], entities: [{nbt: {id: "minecraft:falling_block", Block: "minecraft:sand", TileEntityData: {id: "minecraft:flower_pot"}}}]}

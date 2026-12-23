@@ -36,6 +36,7 @@ mod pipelines;
 mod regions;
 mod surface;
 mod terrain_draw;
+mod texture_dump;
 mod translucent_sort;
 mod unmeshed_columns;
 pub(crate) mod upload;
@@ -370,7 +371,8 @@ pub struct RendererAssets<'a> {
     pub textures: &'a [Vec<rc_assets::texture::Image>],
     pub sky: &'a crate::sky::SkyAssets,
     pub gui: crate::gui::GuiAssets,
-    pub entities: Option<(Arc<rc_data::VersionData>, crate::entity_render::EntityTextures)>,
+    /// Version data, textures, and what the app receives from the server for the item definitions.
+    pub entities: Option<(Arc<rc_data::VersionData>, crate::entity_render::EntityTextures, crate::stack::Received)>,
     pub tables: &'a rc_mesh::blocks::Tables,
 }
 
@@ -442,6 +444,8 @@ pub struct Renderer {
     pub leash: crate::leash::LeashRenderer,
     post_fx: crate::post_fx::PostFx,
     pub post_effects: Vec<crate::post_fx::Effect>,
+    /// Effects applied to the last frame drawn (F3, `post_effects` entry).
+    pub applied_effects: Vec<crate::post_fx::Effect>,
     pub post_blur: i32,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
@@ -833,8 +837,8 @@ impl Renderer {
         let particles =
             crate::particles::ParticleRenderer::new(&device, &camera_layout, config.format, particle_layers);
         crate::boot::mark("renderer: particles");
-        let entities = entity_assets.map(|(data, tex)| {
-            crate::entity_render::EntityRenderer::new(&device, &camera_layout, config.format, data, tex)
+        let entities = entity_assets.map(|(data, tex, received)| {
+            crate::entity_render::EntityRenderer::new(&device, &camera_layout, config.format, data, tex, received)
         });
         crate::boot::mark("renderer: entities");
         between_phases();
@@ -956,6 +960,7 @@ impl Renderer {
             leash,
             post_fx,
             post_effects: Vec::new(),
+            applied_effects: Vec::new(),
             post_blur: 5,
             particles,
             up,

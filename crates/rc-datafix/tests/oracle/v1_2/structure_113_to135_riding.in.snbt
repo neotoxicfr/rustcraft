@@ -1,0 +1,5 @@
+{
+    DataVersion: 113,
+    entities: [{nbt: {id: "Zombie", Riding: {id: "Boat"}}}, {nbt: {id: "Zombie", Riding: {id: "NoSuch"}}}],
+    blocks: [{nbt: {id: "MobSpawner", SpawnData: {id: "Zombie", Riding: {id: "Boat"}}}}]
+}

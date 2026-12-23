@@ -1,0 +1,23 @@
+{
+    palettes: [
+        [{properties: {creaking_heart_state: "awake"}, id: "minecraft:creaking_heart"}],
+        [{properties: {creaking_heart_state: "awake"}, id: "minecraft:creaking_heart"}]
+    ],
+    palette: [{properties: {creaking_heart_state: "awake"}, id: "minecraft:creaking_heart"}],
+    DataVersion: 4071,
+    size: [I; 1, 1, 1],
+    entities: [
+        {
+            blockPos: [I; 0, 0, 0],
+            nbt: {id: "minecraft:salmon", type: "medium"},
+            pos: [0.0d, 0.0d, 0.0d]
+        }
+    ],
+    blocks: [
+        {
+            nbt: {lit_total_time: 164s, id: "minecraft:furnace", lit_time_remaining: 164s},
+            pos: [I; 0, 0, 0],
+            state: 0
+        }
+    ]
+}

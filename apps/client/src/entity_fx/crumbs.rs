@@ -1,6 +1,7 @@
-//! Crumbs of the item a living entity eats: the server sends the use and nothing else, each client
-//! counts it and draws the crumbs in front of the mouth (without the sound, which comes from the
-//! server). The local player has its own count (`interact.rs`), with the same rules.
+//! Item a living entity uses: the server sends the use and nothing else, each client counts it. The
+//! count shows on the item held (bow drawn, shield raised) and makes the crumbs of a meal in front
+//! of the mouth (without the sound, which comes from the server). The local player has its own
+//! count (`interact.rs`), with the same rules.
 
 use rc_proto_v777::item::ItemStack;
 
@@ -13,10 +14,26 @@ use crate::particles::{ItemLook, Kind as PKind, Options as POptions};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CountedUse {
     /// `None`: use lost (other item in the hand, or hand empty when the use was learnt) until the
-    /// entity stops and starts again.
+    /// living flags come again.
     item: Option<i32>,
+    /// Ticks the item takes.
+    duration: i32,
     /// Ticks left; goes below zero while the server does not end the use.
     remaining: i32,
+}
+
+impl CountedUse {
+    /// The entity says it uses an item, but this client does not know which.
+    pub(crate) fn lost(&self) -> bool {
+        self.item.is_none()
+    }
+}
+
+/// Use of the stack in hand `slot` of another living entity: ticks elapsed, ticks left.
+pub(crate) fn use_of_hand(e: &Entity, slot: usize) -> Option<(i32, i32)> {
+    let used = e.counted_use.filter(|_| using(e) && slot == used_hand(e))?;
+    let held = e.equipment[slot].as_ref()?;
+    (used.item == Some(held.item)).then_some((used.duration - used.remaining, used.remaining))
 }
 
 /// Whether a use tick sends crumbs out: past the first 21.875 % of the use, every 4 ticks.
@@ -37,23 +54,31 @@ fn using(e: &Entity) -> bool {
     e.class != Class::Other && e.meta_byte(8) & 1 != 0
 }
 
-/// One use tick of `e`: the stack to crumble when this tick sends crumbs out. `eaten` gives the
-/// duration of a consumable and whether it has crumbs.
-fn use_tick(e: &mut Entity, eaten: impl Fn(&ItemStack) -> Option<(i32, bool)>) -> Option<&ItemStack> {
+/// Hand of the use the living flags of `e` tell.
+fn used_hand(e: &Entity) -> usize {
+    usize::from(e.meta_byte(8) & 2 != 0)
+}
+
+/// The living flags of `e` have just come: a use begins with what its hand holds, unless one is
+/// already counted, or ends. An entity met already using an item holds nothing yet: its use is not
+/// known until its flags come again. `duration` of the held stack.
+pub(crate) fn learn_use(e: &mut Entity, duration: i32) {
     if !using(e) {
         e.counted_use = None;
+    } else if e.counted_use.is_none_or(|u| u.lost()) {
+        let item = e.equipment[used_hand(e)].as_ref().map(|s| s.item);
+        e.counted_use = Some(CountedUse { item, duration, remaining: duration });
+    }
+}
+
+/// One use tick of `e`: the stack to crumble when this tick sends crumbs out. `eaten` gives the
+/// duration of a consumable and whether it has crumbs.
+pub(crate) fn use_tick(e: &mut Entity, eaten: impl Fn(&ItemStack) -> Option<(i32, bool)>) -> Option<&ItemStack> {
+    if !using(e) {
         return None;
     }
-    // An entity seen for the first time already eating: its use arrives before what it holds.
-    let seen_before = e.age > 1;
-    let held = e.equipment[usize::from(e.meta_byte(8) & 2 != 0)].as_ref();
-    let used = e.counted_use.get_or_insert_with(|| {
-        let start = held.filter(|_| seen_before);
-        CountedUse {
-            item: start.map(|s| s.item),
-            remaining: start.and_then(&eaten).map_or(0, |(duration, _)| duration),
-        }
-    });
+    let held = e.equipment[used_hand(e)].as_ref();
+    let used = e.counted_use.as_mut()?;
     let Some(stack) = held.filter(|s| Some(s.item) == used.item) else {
         used.item = None;
         return None;
@@ -65,14 +90,23 @@ fn use_tick(e: &mut Entity, eaten: impl Fn(&ItemStack) -> Option<(i32, bool)>) -
 }
 
 impl crate::App {
-    /// Crumbs of the other entities eating, for one client tick (`runs`: the world is not frozen;
-    /// players and what carries them tick all the same).
+    /// The living flags of entity `id` have just come ([`learn_use`]).
+    pub(crate) fn living_flags_received(&mut self, id: i32) {
+        let Some(e) = self.entities.map.get(&id).filter(|e| e.class != Class::Other) else { return };
+        let duration = e.equipment[used_hand(e)].as_ref().map_or(0, |s| self.use_duration(s));
+        if let Some(e) = self.entities.map.get_mut(&id) {
+            learn_use(e, duration);
+        }
+    }
+
+    /// Use tick of the other entities, with the crumbs of those eating, for one client tick (`runs`:
+    /// the world is not frozen; players and what carries them tick all the same).
     pub(crate) fn tick_crumbs(&mut self, runs: bool) {
         let ents = &self.entities;
         let eaters: Vec<i32> = ents
             .map
             .iter()
-            .filter(|(_, e)| using(e) || e.counted_use.is_some())
+            .filter(|(_, e)| using(e))
             .filter(|(_, e)| runs || crate::ticking::carries_player(ents, e, 0))
             .map(|(&id, _)| id)
             .collect();
@@ -153,25 +187,39 @@ mod tests {
             (0..ticks).filter(|_| use_tick(e, bread).is_some()).collect()
         };
         let none: [usize; 0] = [];
-        e.age = 1;
-        e.meta.insert(8, Meta::Byte(1));
+        // The living flags come (32 ticks for the bread).
+        let flags = |e: &mut Entity, flags: i8| {
+            e.meta.insert(8, Meta::Byte(flags));
+            learn_use(e, 32);
+        };
+        // Met already eating: its use comes before what it holds.
+        e.equipment[0] = None;
+        flags(e, 1);
+        e.equipment[0] = Some(stack(5));
+        assert_eq!(use_of_hand(e, 0), None);
         assert_eq!(run(e, 40), none, "met already eating");
-        e.meta.insert(8, Meta::Byte(0));
+        // The flags again (the other bits changed): learnt then.
+        flags(e, 5);
+        assert_eq!(use_of_hand(e, 0), Some((0, 32)));
+        flags(e, 0);
+        assert_eq!((run(e, 1), use_of_hand(e, 0)), (vec![], None));
+        flags(e, 1);
         assert_eq!(run(e, 1), none);
-        e.age = 50;
-        e.meta.insert(8, Meta::Byte(1));
-        assert_eq!(run(e, 31), [8, 12, 16, 20, 24, 28]);
+        assert_eq!((use_of_hand(e, 0), use_of_hand(e, 1)), (Some((1, 31)), None));
+        // The flags again during the use change nothing.
+        flags(e, 5);
+        assert_eq!(run(e, 30), [7, 11, 15, 19, 23, 27]);
         // Another item, then the bread again without a new start: nothing more.
         e.equipment[0] = Some(stack(6));
-        assert_eq!(run(e, 1), none);
+        assert_eq!((run(e, 1), use_of_hand(e, 0)), (vec![], None));
         e.equipment[0] = Some(stack(5));
-        assert_eq!(run(e, 40), none);
+        assert_eq!((run(e, 40), use_of_hand(e, 0)), (vec![], None));
         // From the off hand.
-        e.meta.insert(8, Meta::Byte(0));
-        assert_eq!(run(e, 1), none);
+        flags(e, 0);
         e.equipment[1] = Some(stack(5));
         e.equipment[0] = None;
-        e.meta.insert(8, Meta::Byte(3));
+        flags(e, 3);
         assert_eq!(run(e, 13), [8, 12]);
+        assert_eq!((use_of_hand(e, 0), use_of_hand(e, 1)), (None, Some((13, 19))));
     }
 }

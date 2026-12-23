@@ -1,0 +1,5 @@
+{
+    DataVersion: 2831,
+    Level: {Heightmaps: "x", UpgradeData: "x", Biomes: "x"},
+    __context: {dimension: "minecraft:overworld", generator: "minecraft:noise"}
+}

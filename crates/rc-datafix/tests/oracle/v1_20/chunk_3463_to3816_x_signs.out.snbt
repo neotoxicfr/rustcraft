@@ -1,0 +1,59 @@
+{
+    zPos: 0,
+    block_entities: [
+        {
+            back_text: {filtered_messages: [1], messages: [I; 1, 2]},
+            x: 0,
+            id: "minecraft:sign",
+            front_text: {messages: [I; 1, 2]}
+        },
+        {
+            back_text: {filtered_messages: ["a"], messages: ["a", "b"]},
+            x: 1,
+            id: "minecraft:sign",
+            front_text: {filtered_messages: ["a", "{\"text\":\"\"}"], messages: ["a"]}
+        },
+        {x: 2, back_text: {}, components: 5, id: "minecraft:sign", front_text: ["x"]},
+        {back_text: {filtered_messages: [], messages: "x"}, Color: 1, x: 3, id: "minecraft:sign"},
+        {
+            _filtered_correct: 0.0d,
+            x: 4,
+            id: "minecraft:hanging_sign",
+            front_text: {messages: ["{\"text\":\"\"}"]}
+        },
+        {x: 5, id: "minecraft:hanging_sign", front_text: {messages: ["a", 5]}},
+        {
+            CustomName: 5,
+            secondary_effect: "minecraft:speed",
+            x: 6,
+            id: "minecraft:beacon",
+            primary_effect: "x"
+        },
+        {
+            x: 7,
+            Items: [
+                {
+                    id: "minecraft:oak_sign",
+                    tag: {BlockEntityTag: {id: "minecraft:sign", front_text: {messages: ["a"]}}}
+                },
+                {
+                    id: "minecraft:beacon",
+                    tag: {BlockEntityTag: {id: "minecraft:beacon", primary_effect: "minecraft:speed"}}
+                },
+                {
+                    id: "minecraft:bee_nest",
+                    tag: {
+                        BlockEntityTag: {
+                            flower_pos: [I; 1, 2, 3],
+                            id: "minecraft:beehive",
+                            Bees: [{EntityData: {id: "minecraft:bee", leash: [I; 1, 2, 3]}}]
+                        }
+                    }
+                }
+            ],
+            id: "minecraft:chest"
+        }
+    ],
+    DataVersion: 3463,
+    xPos: 0
+}

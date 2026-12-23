@@ -1,0 +1,21 @@
+{
+    Inventory: [
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {
+                EntityTag: {
+                    id: "minecraft:zombie",
+                    HandItems: [
+                        {
+                            id: "minecraft:mob_spawner",
+                            tag: {
+                                BlockEntityTag: {SpawnData: {id: "minecraft:cow"}, id: "minecraft:mob_spawner"}
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

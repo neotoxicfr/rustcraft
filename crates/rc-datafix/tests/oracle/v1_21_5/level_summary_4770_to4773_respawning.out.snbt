@@ -1,0 +1,5 @@
+{
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 1b},
+    DragonFight: {IsRespawning: 1b, Dragon: [I; 1, 2, 3, 4]},
+    DataVersion: 4770
+}

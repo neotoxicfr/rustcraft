@@ -1,0 +1,141 @@
+{
+    Position: [I; 0, 0],
+    DataVersion: 3463,
+    Entities: [
+        {
+            Particle: {type: "minecraft:entity_effect"},
+            Radius: 3.0f,
+            potion_contents: {potion: "minecraft:empty", custom_color: 255},
+            id: "minecraft:area_effect_cloud"
+        },
+        {potion_contents: {custom_effects: []}, id: "minecraft:area_effect_cloud"},
+        {Particle: 5, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {type: "minecraft:dust", color: [1.0f, 0.5f, 0.0f], scale: 2.0f},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {
+                        "minecraft:enchantments": {levels: {"minecraft:sharpness": 5}},
+                        "minecraft:damage": 3
+                    },
+                    id: "minecraft:diamond_sword"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:item",
+                item: {
+                    count: 1,
+                    components: {"minecraft:container": [{item: {count: 1, id: "minecraft:stone"}, slot: 0}]},
+                    id: "minecraft:shulker_box"
+                }
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:item"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:block",
+                block_state: {Properties: {axis: "x"}, Name: "minecraft:oak_log"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:oak_log"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:block_marker",
+                block_state: {Properties: {"a b": "c", d: "e"}, Name: "minecraft:oak_log"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:falling_dust", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:dust_pillar", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "minecraft:stone"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:block",
+                block_state: {Properties: {a: "", b: "x"}, Name: "minecraft:stone"}
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {type: "minecraft:block", block_state: {Name: "Bad Name"}},
+            id: "minecraft:area_effect_cloud"
+        },
+        {
+            Particle: {
+                type: "minecraft:vibration",
+                destination: {pos: [I; -1, 64, 3], type: "minecraft:block"},
+                arrival_in_ticks: 20
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:vibration"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {
+                type: "minecraft:vibration",
+                destination: {pos: [I; 16777216, 64, 0], type: "minecraft:block"},
+                arrival_in_ticks: 20
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:dust"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:dust"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {type: "minecraft:dust", color: [1.0f, 0.0f, 0.0f], scale: 1.0f},
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:dust"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:dust"}, id: "minecraft:area_effect_cloud"},
+        {
+            Particle: {
+                to_color: [0.0f, 0.0f, 1.0f],
+                scale: 1.5f,
+                type: "minecraft:dust_color_transition",
+                from_color: [1.0f, 0.0f, 0.0f]
+            },
+            id: "minecraft:area_effect_cloud"
+        },
+        {Particle: {type: "minecraft:dust_color_transition"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:sculk_charge", roll: 0.5f}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:sculk_charge", roll: 1.0f}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:shriek", delay: 12}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:shriek"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:flame"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "othermod:thing"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "Bad"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:"}, id: "minecraft:area_effect_cloud"},
+        {Particle: {type: "minecraft:"}, id: "minecraft:area_effect_cloud"}
+    ]
+}

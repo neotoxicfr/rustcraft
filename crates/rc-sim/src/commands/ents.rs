@@ -112,16 +112,31 @@ impl Server {
         self.kept_index.placed(id, to, list.len() - 1);
         self.life.drop_chunks.extend([from, to]);
         self.deco_moved_to_chunk(id, to);
-        let (seen_before, seen_now) = (self.sent.contains(&from), self.sent.contains(&to));
-        if !visible || seen_before == seen_now {
-            return if seen_before && seen_now { KeptEntityMove::InView } else { KeptEntityMove::OutOfView };
+        // Player by player: those holding both chunks follow the move, the others lose it or are
+        // given it.
+        let (before, now) = (self.holders_of_chunk(from), self.holders_of_chunk(to));
+        let follow = before.and(now);
+        if visible {
+            let (lost, given) = (before.without(now), now.without(before));
+            if !lost.is_empty() {
+                self.to_audience(lost, || {
+                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
+                });
+            }
+            if !given.is_empty()
+                && let Some(n) = self.other(id).cloned()
+            {
+                self.deco_announce_to(given, id, &n, !follow.is_empty());
+                if let Some(pos) = crate::decoration::tracked_position(&n).filter(|_| follow.is_empty()) {
+                    self.deco_announced_at(id, pos);
+                }
+            }
         }
-        if seen_before {
-            let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-        } else if let Some(n) = self.other(id).cloned() {
-            self.deco_announce_tracked(id, &n);
+        match (follow.is_empty(), visible && before.or(now) != follow) {
+            (false, _) => KeptEntityMove::InView,
+            (true, true) => KeptEntityMove::ViewChanged,
+            (true, false) => KeptEntityMove::OutOfView,
         }
-        KeptEntityMove::ViewChanged
     }
 
     /// G5-F06: designated minecart.
@@ -478,12 +493,16 @@ impl Server {
         }
     }
 
-    /// Team of an entity, like the team of its [`Server::ent_score_name`], without formatting
-    /// its UUID (found by UUID).
+    /// Team of an entity: the one of its [`Server::ent_score_name`], without formatting its UUID
+    /// (found by UUID); a tamed animal in none takes its owner's.
     pub fn ent_team(&self, e: E) -> Option<&super::scores::Team> {
         match self.player_name_of(e) {
             Some(name) => self.cmd.scores.team_of(name),
-            None => self.cmd.scores.team_of_uuid(self.ent_uuid(e)),
+            None => {
+                let own = self.cmd.scores.team_of_uuid(self.ent_uuid(e));
+                let E::Mob(i) = e else { return own };
+                own.or_else(|| self.team_of_mob(self.mobs.mob_ref_any(i)?))
+            }
         }
     }
 
@@ -521,16 +540,23 @@ impl Server {
         DISPLAY_NAMES_BUILT.with(|n| n.set(n.get() + 1));
         let score_name = self.ent_score_name(e);
         let tell = e.is_player().then(|| format!("/tell {score_name} "));
-        let mut c = self.named_display(self.ent_name(e), score_name, self.ent_type(e), self.ent_uuid(e));
+        let team = self.ent_team(e);
+        let mut c = Self::named_display(self.ent_name(e), score_name, team, (self.ent_type(e), self.ent_uuid(e)));
         if let Some(tell) = tell {
             super::text::suggest_click(&mut c, tell);
         }
         c
     }
 
-    /// Displayed name of an entity of type `id` from its plain name and its scoreboard name.
-    pub(crate) fn named_display(&self, base: Component, score_name: String, id: String, uuid: u128) -> Component {
-        let mut c = self.cmd.scores.decorate(&score_name, base.clone());
+    /// Displayed name of an entity of type `id` from its plain name, its scoreboard name and its
+    /// team.
+    pub(crate) fn named_display(
+        base: Component,
+        score_name: String,
+        team: Option<&super::scores::Team>,
+        (id, uuid): (String, u128),
+    ) -> Component {
+        let mut c = team.map_or_else(|| base.clone(), |t| t.decorate(base.clone()));
         c.style.hover = Some(std::sync::Arc::new(HoverEvent::Entity { id, uuid, name: Some(base) }));
         // The scoreboard name is the insertion text (player name, or the UUID's text formatted once).
         c.style.insertion = Some(std::sync::Arc::from(score_name));

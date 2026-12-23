@@ -1,0 +1,8 @@
+{
+    "minecraft:adventure/adventuring_time": {criteria: {"minecraft:nether_wastes": "a"}},
+    "minecraft:nether/all_effects": {criteria: {zombie_pigman: "a"}},
+    "minecraft:adventure/kill_a_mob": {criteria: {"minecraft:zombified_piglin": "a"}, done: true},
+    "minecraft:recipes/misc/sugar_from_sugar_cane": {criteria: {zombie_pigman: "a"}},
+    "minecraft:adventure/kill_all_mobs": {criteria: {"minecraft:zombified_piglin": "a"}},
+    "minecraft:husbandry/bred_all_animals": {criteria: {"minecraft:zombified_piglin": "a", "minecraft:pig": "b"}}
+}

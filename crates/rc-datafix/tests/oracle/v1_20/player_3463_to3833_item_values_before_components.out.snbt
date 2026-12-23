@@ -1,0 +1,84 @@
+{
+    Inventory: [
+        {
+            count: 1,
+            components: {
+                "minecraft:suspicious_stew_effects": [
+                    {duration: 7, id: "minecraft:saturation"},
+                    {},
+                    {Extra: 1b, id: "minecraft:speed"},
+                    5
+                ]
+            },
+            id: "minecraft:suspicious_stew"
+        },
+        {count: 1, id: "minecraft:suspicious_stew"},
+        {
+            count: 1,
+            components: {"minecraft:custom_data": {CustomPotionEffects: [{Id: 1}], Effects: [{EffectId: 23}]}},
+            id: "minecraft:stone"
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:potion_contents": {
+                    custom_effects: [
+                        {
+                            duration: 5,
+                            id: "minecraft:speed",
+                            hidden_effect: {id: "minecraft:slowness"}
+                        }
+                    ]
+                }
+            },
+            id: "minecraft:potion"
+        },
+        {count: 1, id: "minecraft:splash_potion"},
+        {
+            count: 1,
+            components: {"minecraft:enchantments": {levels: {"minecraft:sweeping_edge": 3, sharpness: 5}}},
+            id: "minecraft:diamond_sword"
+        },
+        {
+            count: 1,
+            components: {"minecraft:stored_enchantments": {levels: {"minecraft:sweeping_edge": 2}}},
+            id: "minecraft:enchanted_book"
+        },
+        {
+            id: "minecraft:stick",
+            tag: {
+                StoredEnchantments: 5,
+                AttributeModifiers: [{AttributeName: "minecraft:generic.jump_strength"}, {AttributeName: 5}, 5],
+                Enchantments: [{lvl: 2s, id: "minecraft:sweeping_edge"}, {id: 5}, 5]
+            }
+        },
+        {
+            count: 1,
+            components: {
+                "minecraft:attribute_modifiers": {
+                    modifiers: [
+                        {
+                            name: "horse.jump_strength",
+                            amount: 1.0d,
+                            type: "minecraft:generic.jump_strength",
+                            operation: "add_value",
+                            uuid: [I; 1, 2, 3, 4]
+                        }
+                    ]
+                }
+            },
+            id: "minecraft:stick"
+        },
+        {
+            id: "minecraft:compass",
+            tag: {
+                LodestoneDimension: "minecraft:overworld",
+                LodestonePos: [I; 1, 2, 3],
+                LodestoneTracked: 1b
+            }
+        },
+        {id: "minecraft:compass", tag: {LodestonePos: {X: 1}}},
+        {id: "minecraft:stick", tag: {LodestonePos: {X: 1, Y: 2, Z: 3}}}
+    ],
+    DataVersion: 3463
+}

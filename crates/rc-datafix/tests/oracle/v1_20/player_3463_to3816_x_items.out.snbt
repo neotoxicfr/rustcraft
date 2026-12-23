@@ -1,0 +1,54 @@
+{
+    Inventory: [
+        {id: "minecraft:suspicious_stew", tag: {effects: [1b]}},
+        {id: "minecraft:suspicious_stew", tag: {effects: "x"}},
+        {id: "minecraft:suspicious_stew", tag: {effects: "x"}},
+        {
+            id: "minecraft:tipped_arrow",
+            tag: {custom_potion_effects: [{id: "minecraft:darkness"}], Effects: [{EffectId: 1}]}
+        },
+        {id: "minecraft:lingering_potion", tag: {custom_potion_effects: [3]}},
+        {
+            id: "minecraft:stick",
+            tag: {StoredEnchantments: [], AttributeModifiers: [3L], Enchantments: [3]}
+        },
+        {
+            id: "minecraft:stick",
+            tag: {
+                StoredEnchantments: [{id: "minecraft:sweeping_edge"}, {id: "Sweeping"}, {id: "minecraft:sweeping_edge"}],
+                AttributeModifiers: "x",
+                Enchantments: {id: "sweeping"}
+            }
+        },
+        {id: "minecraft:stick", tag: 5},
+        {
+            id: 5,
+            tag: {
+                LodestonePos: {X: 1, Y: 2, Z: 3},
+                CustomPotionEffects: [{Id: 1}],
+                Enchantments: [{id: "minecraft:sweeping_edge"}]
+            }
+        },
+        {tag: {Enchantments: [{id: "minecraft:sweeping_edge"}]}},
+        {id: "minecraft:compass", tag: {LodestonePos: "x"}},
+        {id: "minecraft:compass", tag: {LodestonePos: [B; 1]}},
+        {LodestonePos: {X: 1, Y: 2, Z: 3}, id: "minecraft:compass"},
+        {
+            id: "minecraft:crossbow",
+            tag: {
+                ChargedProjectiles: [
+                    {
+                        id: "minecraft:tipped_arrow",
+                        tag: {custom_potion_effects: [{id: "minecraft:speed"}]}
+                    }
+                ],
+                Items: [{id: "minecraft:turtle_scute"}]
+            }
+        },
+        {
+            id: "minecraft:command_block",
+            tag: {BlockEntityTag: {Command: "x", id: "minecraft:command_block"}}
+        }
+    ],
+    DataVersion: 3463
+}

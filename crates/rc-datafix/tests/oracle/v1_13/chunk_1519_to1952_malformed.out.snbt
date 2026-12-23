@@ -1,0 +1,39 @@
+{
+    Level: {
+        Structures: {References: 5, Starts: "x"},
+        TileTicks: [{i: "minecraft:sign"}, {x: 1}],
+        TileEntities: [
+            5,
+            {Items: [{id: "minecraft:rose_red", Count: 1b}], id: 7},
+            {
+                LootTable: "minecraft:chests/village/village_weaponsmith",
+                CustomName: 5,
+                Items: [{id: "minecraft:rose_red", Count: 1b}, 5],
+                id: "minecraft:chest",
+                LootTableSeed: 5L
+            },
+            {
+                Items: [
+                    {id: "minecraft:red_dye", Count: 1b},
+                    {},
+                    {
+                        id: "minecraft:oak_sign",
+                        tag: {CanPlaceOn: ["minecraft:oak_sign"], Items: "x"}
+                    }
+                ],
+                id: "minecraft:chest"
+            },
+            {
+                SpawnData: {
+                    Item: "minecraft:rose_red",
+                    id: "minecraft:item",
+                    Passengers: [{}],
+                    HandItems: [{id: "minecraft:red_dye", Count: 1b}]
+                },
+                id: "minecraft:mob_spawner"
+            }
+        ],
+        Entities: [{Profession: 3, id: "minecraft:villager"}, {id: "minecraft:fox"}]
+    },
+    DataVersion: 1519
+}

@@ -1,0 +1,8 @@
+{
+    Inventory: [
+        {id: "minecraft:stone", tag: {display: {Lore: []}}},
+        {id: "minecraft:stone", tag: {display: {Lore: [B; 1]}}},
+        {tag: {display: {Lore: ["{\"text\":\"x\"}"]}}}
+    ],
+    DataVersion: 1802
+}

@@ -394,17 +394,19 @@ fn run_pen(tag: &str) -> PenRun {
 /// 0x14ec_48f4_3c78_4924, without both the values before come back (… 0xbad6_f2e4_5d94_8398).
 /// Then a birth leaves a single orb, like in the game: fewer orbs take fewer entity numbers, so
 /// the mobs born afterwards carry others. With the former scattered orbs put back, the values
-/// 0x090c_4df2_beda_6906 … 0xd994_5a48_d96f_fbf9 return (checked). The old and the new search
-/// paths give the values below alike.
+/// 0x090c_4df2_beda_6906 … 0xd994_5a48_d96f_fbf9 return (checked). Then ECART-M17: a llama's
+/// spit flies on the common projectile engine and draws its aim from that engine's random source;
+/// with the spit's former seed alone put back 0x225b_68bd_6eef_88c6 … 0x3895_df3f_ee70_a0fa come
+/// back (checked). The old and the new search paths give the values below alike.
 const PEN_CHECKPOINTS: [u64; 8] = [
-    0x225b_68bd_6eef_88c6,
-    0x4944_a0fb_1a7b_32ee,
-    0x3326_9426_8b83_ef4f,
-    0xa2b6_bc9d_0f63_fd22,
-    0xfa3a_28c8_614a_faa9,
-    0x5580_9a28_4fc7_170e,
-    0xd830_89fc_4a51_8873,
-    0x3895_df3f_ee70_a0fa,
+    0x8d5e_51b3_db81_abf8,
+    0x1e35_f2d8_f777_40fb,
+    0x1713_3157_ed6a_daa9,
+    0x7ff4_1ccb_de46_d147,
+    0x894c_22d0_521d_3375,
+    0xac06_08f8_cfde_c7eb,
+    0xda05_81a6_1ec6_2b91,
+    0x0b38_5016_de53_7180,
 ];
 
 fn check_pen(run: &PenRun, what: &str) {

@@ -1,0 +1,39 @@
+{
+  DataVersion: 4314, Inventory: [
+    {id: "minecraft:beehive", count: 1, components: {"minecraft:bees": [{entity_data: {id: "minecraft:bee", equipment: {body: {id: "minecraft:chain", count: 1}}}, ticks_in_hive: 1}]}},
+    {id: "minecraft:furnace", count: 1, components: {"minecraft:block_entity_data": {
+      id: "furnace", RecipesUsed: {"minecraft:quartz_slab_from_stonecutting": 1},
+      components: {"minecraft:consumable": {animation: "spear"}, "minecraft:custom_name": {text: "", hover_event: {action: "show_item", id: "chain"}}}
+    }}},
+    {id: "minecraft:bundle", count: 1, components: {"minecraft:bundle_contents": [{id: "minecraft:chain", count: 1}]}},
+    {id: "minecraft:stone", count: 1, components: {
+      "minecraft:can_break": [{blocks: "minecraft:chain"}, {blocks: ["chain", "minecraft:stone"]}, {blocks: "#minecraft:chain"}, {}],
+      "minecraft:can_place_on": {blocks: ["minecraft:chain"], state: {axis: "x"}}
+    }},
+    {id: "minecraft:crossbow", count: 1, components: {"minecraft:charged_projectiles": ["minecraft:chain"]}},
+    {id: "minecraft:shulker_box", count: 1, components: {"minecraft:container": [{slot: 0, item: {
+      id: "minecraft:shulker_box", count: 1, components: {"minecraft:container": [{slot: 5, item: {id: "chain", count: 1}}]}
+    }}, {slot: 1}]}},
+    {id: "minecraft:villager_spawn_egg", count: 1, components: {"minecraft:entity_data": {id: "villager", Passengers: [{id: "minecraft:villager"}]}}},
+    {id: "minecraft:decorated_pot", count: 1, components: {"minecraft:pot_decorations": ["chain", "minecraft:brick"]}},
+    {id: "minecraft:stone", count: 1, components: {
+      "minecraft:custom_name": {text: "", hover_event: {action: "show_item", id: "chain"}},
+      "minecraft:item_name": [{text: "", hover_event: {action: "show_item", id: "chain"}}],
+      "minecraft:lore": ["l", {text: "", extra: [{text: "", hover_event: {action: "show_item", id: "chain"}}]}]
+    }},
+    {id: "minecraft:written_book", count: 1, components: {"minecraft:written_book_content": {
+      title: {raw: "t"}, author: "a", pages: [
+        {raw: {text: "", hover_event: {action: "show_item", id: "chain"}}, filtered: {text: "", hover_event: {action: "show_item", id: "chain"}}},
+        "plain",
+        {text: "taken for the first form", hover_event: {action: "show_item", id: "chain"}},
+        [{text: "", hover_event: {action: "show_item", id: "chain"}}]
+      ]
+    }}},
+    {id: "minecraft:stone", count: 1, components: {
+      "minecraft:use_remainder": {id: "minecraft:chain", count: 1},
+      "minecraft:equippable": {slot: "body", allowed_entities: ["pig", "minecraft:cow"]},
+      "minecraft:sulfur_cube_content": {id: "minecraft:chain", count: 1}
+    }},
+    {id: "minecraft:stone", count: 1, components: {"minecraft:equippable": {allowed_entities: "pig"}, "minecraft:food": {using_converts_to: {id: "minecraft:chain"}}, container: [{item: {id: "minecraft:chain"}}]}}
+  ]
+}

@@ -28,6 +28,8 @@ pub(crate) const END_SPAWN: P = [100, 50, 0];
 /// Return delay of entities other than the player.
 pub(crate) const ENTITY_COOLDOWN: i32 = 300;
 pub(crate) const PLAYER_COOLDOWN: i32 = 10;
+/// Return delay of a projectile.
+pub(crate) const PROJECTILE_COOLDOWN: i32 = 2;
 /// Return delay of a vehicle (minecart, boat).
 const CART_COOLDOWN: i32 = 10;
 
@@ -1580,9 +1582,7 @@ impl Server {
             let Some(t) = self.entity_destination(process, pos, w, h, false, false) else { continue };
             i -= 1;
             let mut c = self.mobs.end.crystals.remove(i);
-            if std::mem::take(&mut c.seen) {
-                let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-            }
+            self.tell_gone(&[(id, std::mem::take(&mut c.observers))]);
             c.pos = t.pos;
             (c.vel, c.yaw, _) = transition_motion(&t, c.vel, c.yaw, 0.0);
             c.track = Default::default();
@@ -1641,9 +1641,7 @@ impl Server {
             let riders = c.passengers.clone();
             self.riders_pass(id, &riders, at, &t, leaves, &mut aboard);
             if leaves {
-                if std::mem::take(&mut c.track.seen) {
-                    let _ = self.send(Event::Entity(EntityEvent::Remove(vec![id])));
-                }
+                self.tell_gone(&[(id, std::mem::take(&mut c.track.observers))]);
                 self.boat_leash_leave_world(&mut c);
             }
             (c.vel, c.yaw, c.pitch) = transition_motion(&t, c.vel, c.yaw, c.pitch);
@@ -1829,7 +1827,7 @@ impl Server {
         self.teleport_player(t);
         self.pcart.vehicle = cart;
         self.mobs.mounts.riding.vehicle = mount;
-        self.mobs.mounts.riding.last_good = vehicle_at;
+        self.mobs.mounts.riding.start_from(vehicle_at);
     }
 
     /// End of the passage of a vehicle within one world (gateway), back in its list: its players

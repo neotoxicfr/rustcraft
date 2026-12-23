@@ -1,0 +1,2 @@
+{Level: {Sections: [{biomes: {palette: ["deep_warm_ocean", "minecraft:deep_warm_ocean"]}}], sections: [{biomes: {palette: ["deep_warm_ocean"]}}], Structures: {Starts: {}, starts: 1b},
+  TileEntities: [], block_entities: "x"}, TileEntities: "x", Level2: 1}

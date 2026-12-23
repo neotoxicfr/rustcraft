@@ -1,0 +1,27 @@
+{
+    Level: {
+        Entities: [
+            {OwnerUUID: [I; 0, 1, 1, 2], OwnerUUIDLeast: 2L, OwnerUUIDMost: 1L, id: "minecraft:egg"},
+            {OwnerUUID: "kept", id: "minecraft:egg"},
+            {id: "minecraft:egg"},
+            {OwnerUUID: [I; -1, -1, 0, 1], id: "minecraft:arrow"},
+            {id: "minecraft:trident"},
+            {OwnerUUID: [I; 0, 1, 0, 2], id: "minecraft:llama_spit"},
+            {id: "minecraft:llama_spit"},
+            {
+                Item: {id: "minecraft:potion", Count: 1b},
+                OwnerUUID: [I; 0, 1, 0, 2],
+                Potion: {id: "minecraft:potion", Count: 1b},
+                id: "minecraft:potion"
+            },
+            {Item: {id: "minecraft:stone", Count: 1b}, Potion: 5, id: "minecraft:potion"},
+            {Item: 5, id: "minecraft:potion"},
+            {
+                Item: {id: "minecraft:stone", Count: 1b},
+                Potion: {id: "minecraft:stone", Count: 1b},
+                id: "minecraft:snowball"
+            }
+        ]
+    },
+    DataVersion: 2510
+}

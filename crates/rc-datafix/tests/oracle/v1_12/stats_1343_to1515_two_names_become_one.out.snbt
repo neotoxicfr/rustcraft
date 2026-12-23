@@ -1,0 +1,11 @@
+{
+    stats: {
+        "minecraft:mined": {
+            "minecraft:furnace": 2,
+            "minecraft:redstone_lamp": 4,
+            "minecraft:sign": 6,
+            "minecraft:wall_sign": 7
+        },
+        "minecraft:used": {"minecraft:sign": 5}
+    }
+}

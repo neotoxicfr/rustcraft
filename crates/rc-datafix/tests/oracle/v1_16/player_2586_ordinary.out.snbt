@@ -1,0 +1,23 @@
+{
+    EnderItems: [],
+    equipment: {},
+    DataVersion: 2586,
+    Dimension: "minecraft:overworld",
+    Inventory: [
+        {count: 5, Slot: 0b, id: "minecraft:dirt_path"},
+        {
+            count: 1,
+            Slot: 1b,
+            components: {"minecraft:enchantments": {"minecraft:sharpness": 5}, "minecraft:damage": 3},
+            id: "minecraft:diamond_sword"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:block_entity_data": {SpawnData: {entity: {id: "minecraft:pig"}}, id: "minecraft:mob_spawner"}
+            },
+            id: "minecraft:spawner"
+        }
+    ]
+}

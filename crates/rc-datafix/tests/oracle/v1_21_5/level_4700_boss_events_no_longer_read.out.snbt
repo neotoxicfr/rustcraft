@@ -1,0 +1,22 @@
+{
+    CustomBossEvents: {
+        "a:b": {
+            Max: 10,
+            Name: {
+                hover_event: {
+                    components: {"minecraft:block_entity_data": {id: "minecraft:bed"}},
+                    action: "show_item",
+                    id: "minecraft:stone"
+                },
+                text: "B"
+            }
+        }
+    },
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: []},
+    LevelName: "w",
+    world_clocks: {"minecraft:overworld": {total_ticks: 0L, paused: 0b}},
+    DataVersion: 4700
+}

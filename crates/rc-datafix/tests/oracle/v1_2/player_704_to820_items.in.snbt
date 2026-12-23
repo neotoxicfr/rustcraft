@@ -1,0 +1,34 @@
+{
+    DataVersion: 704,
+    Inventory: [
+        {
+            Slot: 0b,
+            id: "minecraft:banner",
+            Count: 1b,
+            Damage: 0s,
+            tag: {BlockEntityTag: {Base: 12, Patterns: []}}
+        },
+        {Slot: 1b, id: "minecraft:banner", Count: 1b, Damage: 4s},
+        {Slot: 2b, id: "minecraft:banner", tag: {BlockEntityTag: {Base: 17}}},
+        {Slot: 3b, id: "minecraft:banner", Damage: 4, tag: {BlockEntityTag: {Base: -1b}}},
+        {Slot: 4b, id: "minecraft:banner", Damage: 4s, tag: {BlockEntityTag: {Base: "5"}}},
+        {Slot: 5b, id: "minecraft:banner", Damage: 4s, tag: {BlockEntityTag: 5}},
+        {
+            Slot: 6b,
+            id: "minecraft:banner",
+            Damage: 4s,
+            tag: {BlockEntityTag: {Base: 3}, display: {Lore: ["(+NBT"]}}
+        },
+        {Slot: 7b, id: "minecraft:shield", Damage: 4s, tag: {BlockEntityTag: {Base: 3}}},
+        {Slot: 8b, id: "minecraft:potion", Count: 1b, Damage: 8193s},
+        {Slot: 9b, id: "minecraft:tipped_arrow", Count: 5b, tag: {Potion: "minecraft:poison"}},
+        {Slot: 10b, id: "minecraft:tipped_arrow", tag: {Potion: 5}},
+        {Slot: 11b, id: "minecraft:splash_potion", tag: "x"},
+        {Slot: 12b, id: "lingering_potion", tag: {x: 1}},
+        {Slot: 13b, id: "minecraft:shulker_box", Count: 1b},
+        {Slot: 14b, id: "minecraft:shulker_box", tag: {}},
+        {Slot: 15b, id: "minecraft:shulker_box", tag: {BlockEntityTag: 5}},
+        {Slot: 16b, id: "totem", Count: 1b},
+        {Slot: 17b, id: "minecraft:totem_of_undying"}
+    ]
+}

@@ -138,7 +138,7 @@ impl Server {
         }
         // G5-F10: Eye of Ender thrown towards the located structure.
         if id == "ender_eye" {
-            return self.ender_eye_use(hand);
+            return self.on_cooldown(&s) || self.ender_eye_use(hand);
         }
         let handled = matches!(
             id.as_str(),

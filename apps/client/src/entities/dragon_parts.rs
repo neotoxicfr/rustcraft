@@ -64,6 +64,14 @@ impl Entities {
         self.part_owner(id).map(|(dragon, index)| (dragon, feet(dragon)[index]))
     }
 
+    /// Box of the dragon part `id`, as the last tick placed it.
+    pub(crate) fn aimed_part_box(&self, id: i32) -> Option<rc_physics::Aabb> {
+        let (dragon, index) = self.part_owner(id)?;
+        let ([x, y, z], (width, height)) = (feet(dragon)[index], SIZES[index]);
+        let half = f64::from(width) / 2.0;
+        Some(rc_physics::Aabb { min: [x - half, y, z - half], max: [x + half, y + f64::from(height), z + half] })
+    }
+
     /// UUID the command suggestions show for the aimed id. A part has one of its own, that no
     /// server knows (the game draws it at random): here worked out from the dragon's.
     pub(crate) fn aimed_uuid(&self, id: i32) -> Option<u128> {

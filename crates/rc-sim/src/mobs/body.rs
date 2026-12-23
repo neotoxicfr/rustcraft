@@ -580,7 +580,7 @@ impl Server {
 
     /// Feet in the block `p` climb: tag `climbable`, or an open trapdoor over a ladder of the same
     /// orientation.
-    fn climbs_at(&self, p: [i32; 3]) -> bool {
+    pub(crate) fn climbs_at(&self, p: [i32; 3]) -> bool {
         self.phys.climbed(self.st(p), || self.st([p[0], p[1] - 1, p[2]]))
     }
 
@@ -1538,6 +1538,17 @@ impl Server {
         self.cmd.scores.collision_rule_by_uuid(uuid).map_or((None, 0), |(t, r)| (Some(t), r))
     }
 
+    /// `team_rule` of mob `m`: a tamed animal in no team has its owner's.
+    fn mob_team_rule(&self, m: &Mob) -> (Option<u32>, u8) {
+        let own = self.team_rule(Some(m.uuid));
+        if own.0.is_some() {
+            return own;
+        }
+        let Some(team) = self.team_of_owner(m) else { return own };
+        let rank = self.cmd.scores.teams.iter().position(|t| t.name == team.name);
+        (rank.map(|r| r as u32), crate::commands::scores::collision_code(&team.collision))
+    }
+
     /// `team_rule` of the player named `name`.
     fn player_team_rule(&self, name: &str) -> (Option<u32>, u8) {
         if !push_uses_team_index() {
@@ -1557,12 +1568,20 @@ impl Server {
     /// Team filter of the push as seen from `who` (`team_rule`): `None` when no team has a rule
     /// other than "always" (the filter then lets everything through, nothing is looked up).
     pub(super) fn push_team(&self, who: Option<u128>) -> PushTeamFilter {
-        let active = if push_uses_team_index() {
+        self.collision_rules_apply().then(|| self.team_rule(who))
+    }
+
+    /// [`Server::push_team`] of mob `m`.
+    pub(super) fn push_team_of_mob(&self, m: &Mob) -> PushTeamFilter {
+        self.collision_rules_apply().then(|| self.mob_team_rule(m))
+    }
+
+    fn collision_rules_apply(&self) -> bool {
+        if push_uses_team_index() {
             self.cmd.scores.collision_rules_active()
         } else {
             self.cmd.scores.teams.iter().any(|t| t.collision != "always")
-        };
-        active.then(|| self.team_rule(who))
+        }
     }
 
     /// The team collision rules let entity `pusher` push `pushed` (UUIDs; `None`: the player).
@@ -1570,11 +1589,28 @@ impl Server {
         self.push_team_allows(self.push_team(pusher), pushed)
     }
 
+    /// [`Server::teams_allow_push`] of the player named `name`, installed or not.
+    pub(crate) fn teams_allow_pushing_player(&self, pusher: Option<u128>, name: &str) -> bool {
+        self.push_team_allows_player(self.push_team(pusher), name)
+    }
+
     /// Can `who` be pushed by the filter entity `own` (`push_team`)?
     fn push_team_allows(&self, own: PushTeamFilter, who: Option<u128>) -> bool {
         let Some((own_team, own_rule)) = own else { return true };
         let (their_team, their_rule) = self.team_rule(who);
         team_allows(own_rule, own_team, their_rule, their_team)
+    }
+
+    /// `push_team_allows` for mob `m`.
+    fn push_team_allows_mob(&self, own: PushTeamFilter, m: &Mob) -> bool {
+        let Some((own_team, own_rule)) = own else { return true };
+        let (their_team, their_rule) = self.mob_team_rule(m);
+        team_allows(own_rule, own_team, their_rule, their_team)
+    }
+
+    /// The team collision rules let the vehicle of UUID `pusher` push mob `m`.
+    pub(crate) fn teams_allow_push_of_mob(&self, pusher: u128, m: &Mob) -> bool {
+        self.push_team_allows_mob(self.push_team(Some(pusher)), m)
     }
 
     /// `push_team_allows` for the player named `name`.
@@ -1633,7 +1669,7 @@ impl Server {
     {
         let bb = m.bbox();
         // Team collision rules (only if some team has a rule other than "always").
-        let team = self.push_team(Some(m.uuid));
+        let team = self.push_team_of_mob(m);
         // Pushed entities that ride something: pushed, but the cramming only counts the others.
         let mut riders = self.collect_pushed_mobs(m, &bb, team, push_scan(), contacts);
         #[cfg(test)]
@@ -1729,7 +1765,7 @@ impl Server {
         other.bbox().intersects(bb)
             && self.mob_pushable(other)
             && !self.same_root(m, other)
-            && self.push_team_allows(team, Some(other.uuid))
+            && self.push_team_allows_mob(team, other)
     }
 
     /// Tests: the mobs just collected in `contacts` are those of each scan run alone.
@@ -1950,7 +1986,7 @@ impl Server {
                 && o.may_touch(&pb)
                 && o.bbox().intersects(&pb)
                 && !self.player_same_root(o)
-                && self.push_team_allows(team, Some(o.uuid))
+                && self.push_team_allows_mob(team, o)
             {
                 touched.push(i);
             }

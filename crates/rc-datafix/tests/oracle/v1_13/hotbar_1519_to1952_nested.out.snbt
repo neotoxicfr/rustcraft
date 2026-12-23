@@ -1,0 +1,33 @@
+{
+    0: [
+        {id: "minecraft:red_dye", Count: 1b},
+        {
+            Slot: 26b,
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                ChargedProjectiles: [{id: "minecraft:red_dye", Count: 1b}],
+                pages: ["{\"text\":\"p\"}"],
+                BlockEntityTag: {
+                    LootTable: "minecraft:chests/village/village_weaponsmith",
+                    CustomName: "{\"text\":\"in\"}",
+                    Items: [{id: "minecraft:red_dye", Count: 1b}],
+                    id: "minecraft:chest",
+                    LootTableSeed: 5L
+                },
+                filtered_pages: {0: "{\"text\":\"f\"}"},
+                display: {Lore: ["{\"text\":\"one\"}", "{\"text\":\"two\"}"], Name: "{\"text\":\"n\"}"},
+                EntityTag: {
+                    VillagerData: {profession: "minecraft:cleric", level: 1, type: "minecraft:plains"},
+                    id: "minecraft:villager",
+                    Inventory: [{id: "minecraft:red_dye", Count: 1b}]
+                },
+                Items: [{id: "minecraft:oak_sign", Count: 2b}],
+                CanPlaceOn: ["minecraft:oak_wall_sign"],
+                CanDestroy: ["minecraft:oak_sign", "minecraft:smooth_stone_slab"]
+            }
+        }
+    ],
+    8: [{}, {id: "minecraft:oak_sign", Count: 2b}],
+    DataVersion: 1519
+}

@@ -286,6 +286,7 @@ pub(crate) fn run() {
         spawn: None,
         last_death: None,
         sun_angle: 0.0,
+        moon_phase: 0.0,
         death: None,
         show_death_screen: true,
         win: None,

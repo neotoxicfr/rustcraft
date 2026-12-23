@@ -1,0 +1,17 @@
+{
+    Level: {
+        TileEntities: [
+            {SpawnData: {id: "minecraft:pig"}, id: "mymod:x"},
+            {SpawnData: {entity: {id: "minecraft:pig"}}, id: "minecraft:mob_spawner"},
+            5
+        ],
+        Entities: [
+            {
+                DisplayState: {Name: "x"},
+                SpawnData: {entity: {id: "minecraft:pig"}},
+                id: "minecraft:spawner_minecart"
+            }
+        ]
+    },
+    DataVersion: 2830
+}

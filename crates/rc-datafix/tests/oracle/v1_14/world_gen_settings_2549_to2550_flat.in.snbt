@@ -1,0 +1,1 @@
+{generatorName: "flat", generatorOptions: {layers: [I; 1, 2], biome: "", structures: {stronghold: [], endcity: {distance: "7", separation: "3", spacing: "4"}, oceanmonument: {distance: "9"}, "minecraft:village": {distance: "20"}, village: {distance: "09"}}}}
