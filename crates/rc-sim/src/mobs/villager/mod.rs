@@ -375,9 +375,11 @@ impl Server {
         })
     }
 
-    /// Nutritional value for a villager (default component `villager_food`, unless the stack's
-    /// patch removes it).
+    /// Nutritional value for a villager (`villager_food` component of the stack).
     pub(crate) fn villager_food(&self, s: &Stack) -> Option<i32> {
+        if let Some(own) = crate::items::component(s, "minecraft:villager_food") {
+            return Some(food_value(&crate::commands::cmds_s9b::nbt_to_json(own)));
+        }
         if !switches::food_cache() {
             let v = self.life.items.default_component(s, "minecraft:villager_food")?;
             return Some(food_value(&v));
@@ -1698,11 +1700,8 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     }
     let mut n = Npc { inv: vec![None; 8], ..Npc::default() };
     n.offers = e.get("Offers").map(super::trades::offers_from_nbt);
-    for it in nbtio::list(e.get("Inventory")) {
-        if let Some(s) = Stack::from_nbt(it) {
-            let _ = n.inv.iter_mut().find(|x| x.is_none()).map(|x| *x = Some(s));
-        }
-    }
+    // Every entry: `bag_settle` gathers the stacks, then keeps the slots of the bag.
+    n.inv.splice(0..0, nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).map(Some));
     if m.kind == Kind::Villager {
         n.food = nbtio::int(e, "FoodLevel").unwrap_or(0) as i32;
         n.gossips = Gossips::from_nbt(e.get("Gossips"));

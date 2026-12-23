@@ -21,7 +21,7 @@ const G: f64 = -60.0;
 
 /// The player in the middle of a flat world whose data pack holds the enchantments `test:<name>`,
 /// with these effects, in any slot, and these other files.
-fn world(tag: &str, enchantments: &[(&str, Value)], files: &[(&str, &str)]) -> Probe {
+pub(crate) fn world(tag: &str, enchantments: &[(&str, Value)], files: &[(&str, &str)]) -> Probe {
     let (p, dir) = new_world(tag);
     drop(p);
     let pack = dir.join("datapacks").join("test");
@@ -53,7 +53,7 @@ fn world(tag: &str, enchantments: &[(&str, Value)], files: &[(&str, &str)]) -> P
     p
 }
 
-fn enchanted(id: &str, enchantment: &str, level: i32) -> Stack {
+pub(crate) fn enchanted(id: &str, enchantment: &str, level: i32) -> Stack {
     let mut s = Stack { id: id.into(), count: 1, components: None };
     let levels = std::iter::once((enchantment.to_owned(), Nbt::Int(level))).collect();
     crate::items::set_component(&mut s, "minecraft:enchantments", Nbt::Compound(levels));

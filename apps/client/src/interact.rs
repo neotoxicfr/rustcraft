@@ -1176,6 +1176,10 @@ impl crate::App {
         if self.act.script.is_some() {
             eprintln!("attack: entity {id}, strength {:.2}", self.attack_strength(0.5));
         }
+        let strength = self.attack_strength(0.5);
+        if let Some((e, _)) = self.entities.aimed(id) {
+            slowed_by_own_hit(&mut self.player, strength, &e.kind);
+        }
         self.reset_attack();
         if self.env.game_mode == 1 {
             self.act.delay = 5;
@@ -2263,6 +2267,44 @@ impl crate::bone_meal_use::World for ClientWorld<'_> {
     }
     fn in_height(&self, y: i32) -> bool {
         (self.0.world.min_y..self.0.world.min_y + self.0.world.height).contains(&y)
+    }
+}
+
+/// A sprinting hit at more than 90 % of its strength pushes the target further: the attacker loses
+/// 40 % of its horizontal speed and its sprint at once when the game's client itself counts the
+/// target (of type `kind`) as hurt. For the other entities only the server tells.
+fn slowed_by_own_hit(player: &mut rc_physics::Player, strength: f32, kind: &str) {
+    let hurt_here = matches!(kind, "player" | "end_crystal" | "shulker_bullet")
+        || ["boat", "raft", "minecart"].iter().any(|end| kind.ends_with(end));
+    if player.sprinting && strength > 0.9 && hurt_here {
+        player.vel[0] *= 0.6;
+        player.vel[2] *= 0.6;
+        player.sprint(false);
+    }
+}
+
+#[cfg(test)]
+mod own_hit_tests {
+    use super::slowed_by_own_hit;
+
+    /// A sprinting hit on another player slows the attacker without waiting for the server.
+    /// Before: it kept its speed and its sprint until the server's answer.
+    #[test]
+    fn a_sprinting_hit_slows_the_attacker_at_once() {
+        let after = |sprint: bool, strength: f32, kind: &str| {
+            let mut p = rc_physics::Player::new([0.0; 3], 0.0, 0.0);
+            p.vel = [0.5, -0.1, 1.0];
+            p.sprint(sprint);
+            slowed_by_own_hit(&mut p, strength, kind);
+            (p.vel, p.sprinting)
+        };
+        let (slowed, kept) = ([0.5 * 0.6, -0.1, 0.6], [0.5, -0.1, 1.0]);
+        for kind in ["player", "oak_boat", "bamboo_raft", "tnt_minecart", "end_crystal", "shulker_bullet"] {
+            assert_eq!(after(true, 1.0, kind), (slowed, false), "{kind}");
+        }
+        assert_eq!(after(true, 1.0, "zombie"), (kept, true), "the server tells");
+        assert_eq!(after(true, 0.9, "player"), (kept, true), "a weak hit");
+        assert_eq!(after(false, 1.0, "player"), (kept, false), "no sprint");
     }
 }
 

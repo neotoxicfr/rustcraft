@@ -271,6 +271,15 @@ impl Items {
         (!v.is_null()).then_some(v)
     }
 
+    /// Component of the stack: its patch's when it sets one, none when the patch removes it,
+    /// otherwise its item's default.
+    pub fn stack_component(&self, s: &Stack, name: &str) -> Option<Value> {
+        match component(s, name) {
+            Some(own) => Some(crate::commands::cmds_s9b::nbt_to_json(own)),
+            None => self.default_component(s, name),
+        }
+    }
+
     /// Dye colour of the stack (`minecraft:dye` component, of the stack or by default).
     pub fn dye(&self, s: &Stack) -> Option<String> {
         component(s, "minecraft:dye")

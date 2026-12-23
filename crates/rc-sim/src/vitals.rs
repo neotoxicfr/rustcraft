@@ -1122,7 +1122,7 @@ impl Server {
         self.forget_dead_attacker();
         if self.game_mode != 3 && !self.rule("minecraft:keep_inventory", false) {
             // Vanishing curse: deleted; the rest scattered.
-            for i in 0..crate::player::MENU_SLOTS {
+            for i in 0..self.slots.len() {
                 if i < 5 && i != 0 {
                     // 2×2 grid: returned by closing the inventory.
                 }
@@ -1389,6 +1389,7 @@ impl Server {
             self.environment_damage();
         } else {
             self.inside_forget_player(); // spectator: no crossed block
+            self.player_freezing(false); // it thaws all the same
             // The fire counter runs down and the shared flags go out in the environment pass,
             // skipped here: a spectator does both itself. Its flags are "invisible", plus "on
             // fire" for the one tick its capped counter can still hold (never drawn: no flames on
@@ -1497,13 +1498,15 @@ impl Server {
     /// Can freeze: neither a spectator nor wearing an armor piece in `#freeze_immune_wearables`.
     pub(crate) fn player_can_freeze(&self) -> bool {
         self.game_mode != 3
-            && !self.slots[5..=8].iter().flatten().any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
+            && !(2..=6)
+                .filter_map(|k| self.equip_stack(k))
+                .any(|s| self.item_tag(&s.id, "minecraft:freeze_immune_wearables"))
     }
 
     /// Player freezing (like the mobs), after the crossed-block pass, which adds 1 per tick in
-    /// powder snow (up to 140): −2 outside snow or if it cannot freeze;
-    /// 1 freeze damage every 40 ticks once frozen; counter sent to the client (data 7: frost
-    /// overlay).
+    /// powder snow (up to 140): −2 outside snow or if it cannot freeze; slowdown in proportion
+    /// above a block; 1 freeze damage every 40 ticks once frozen; counter sent to the client
+    /// (data 7: frost overlay).
     fn player_freezing(&mut self, in_snow: bool) {
         const REQUIRED: i32 = crate::inside_blocks::FREEZE_REQUIRED;
         let can_freeze = self.player_can_freeze();
@@ -1511,6 +1514,12 @@ impl Server {
         if !in_snow || !can_freeze {
             v.ticks_frozen = (v.ticks_frozen - 2).max(0);
         }
+        // Slowed down in proportion while the block 0.2 under the feet is not air.
+        let frozen = v.ticks_frozen;
+        let slowed = frozen > 0 && !self.phys.is_air(self.st(self.player_on_pos().1));
+        let taken = -0.05 * (frozen.min(REQUIRED) as f32 / REQUIRED as f32);
+        self.life.attrs.set_frost(if slowed { f64::from(taken) } else { 0.0 });
+        let v = &mut self.life.vit;
         if v.age.is_multiple_of(40) && v.ticks_frozen >= REQUIRED && can_freeze {
             self.hurt("minecraft:freeze", 1.0);
         }
@@ -1760,7 +1769,6 @@ impl Server {
         let v = &mut self.life.vit;
         v.dead = false;
         v.death_time = 0;
-        v.health = 20.0;
         v.food = 20;
         v.saturation = 5.0;
         v.exhaustion = 0.0;
@@ -1772,6 +1780,8 @@ impl Server {
         self.reset_effects_for_respawn();
         // W8a: new player, equipment to rediscover; the client restarts from fresh attributes.
         self.life.attrs = crate::attrs::EquipAttrs::default();
+        self.drop_saved_modifiers();
+        self.life.vit.health = self.max_health();
         self.life.combat = crate::vitals::Combat::default();
         // The new player remembers no attacker (nobody is credited with a later death), nor any
         // victim.
@@ -1840,6 +1850,7 @@ impl Server {
         v.sent_frozen = None;
         v.fire = -20;
         v.fall = 0.0;
+        v.sprinting = false;
         v.impulse_reset();
         v.cooldown = 0;
         v.last_damage = None;

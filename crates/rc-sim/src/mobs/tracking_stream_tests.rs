@@ -500,7 +500,8 @@ fn mob_struct_sizes() -> Vec<(&'static str, usize, usize)> {
         ("Mob", size_of::<Mob>(), 6656),
         ("one synced value (Synced)", size_of::<super::mob::Synced>(), 208),
         ("a synced value's content (Meta)", size_of::<Meta>(), 96),
-        ("Attrs", size_of::<super::mob::Attrs>(), 1640),
+        // +8: the boxed equipment modifiers of the attributes kept without being simulated.
+        ("Attrs", size_of::<super::mob::Attrs>(), 1648),
         ("Attr", size_of::<Attr>(), 80),
         ("Tracker", size_of::<super::track::Tracker>(), 192),
         ("Nav", size_of::<super::nav::Nav>(), 224),

@@ -803,10 +803,7 @@ impl Server {
         let mut gear: [Option<&Stack>; 8] = [None; 8];
         let (discrete, invisible) = match target {
             Ent::Player => {
-                let sel = 36 + self.held as usize;
-                for (k, idx) in [(0, sel), (1, 45), (2, 8), (3, 7), (4, 6), (5, 5)] {
-                    gear[k] = self.slots.get(idx).and_then(Option::as_ref);
-                }
+                gear = std::array::from_fn(|k| self.equip_stack(k));
                 (self.sneaking, self.life.fx.has("minecraft:invisibility"))
             }
             Ent::Mob(id) => {
@@ -826,13 +823,12 @@ impl Server {
             let cover = (worn as f32 / 4.0).max(0.1);
             v *= 0.7 * f64::from(cover);
         }
-        const SLOT_NAMES: [&str; 8] = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"];
         let viewer_ty = viewer.kind.info().name;
         for (k, g) in gear.iter().enumerate() {
             let Some(st) = g else { continue };
             let Some(mv) = self.comp_json(st, "minecraft:mob_visibility") else { continue };
             let Some(eq) = self.comp_json(st, "minecraft:equippable") else { continue };
-            if eq["slot"].as_str() != Some(SLOT_NAMES[k]) {
+            if eq["slot"].as_str() != Some(super::mob::SLOT_NAMES[k]) {
                 continue;
             }
             let types = mv.get("targeting_entity_types");

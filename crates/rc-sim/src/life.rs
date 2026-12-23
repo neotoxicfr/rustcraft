@@ -265,7 +265,7 @@ impl Env for MenuEnv<'_> {
         self.pending.grid = g.iter().flatten().cloned().collect(); // S9
     }
     fn is_fuel(&self, s: &Stack) -> bool {
-        self.items.default_component(s, "minecraft:cooking_fuel").is_some()
+        self.items.stack_component(s, "minecraft:cooking_fuel").is_some()
     }
     fn can_smelt(&self, s: &Stack, kind: u8) -> bool {
         let k = match kind {
@@ -458,7 +458,10 @@ impl Server {
             let data = read_varint(r).unwrap_or(0);
             match action {
                 Ok(0) => self.wake_up(),
-                Ok(1) => self.life.vit.sprinting = true,
+                Ok(1) => {
+                    self.life.vit.sprinting = true;
+                    self.life.attrs.sprint_started();
+                }
                 Ok(2) => self.life.vit.sprinting = false,
                 Ok(6) => self.start_fall_flying(),    // S8: elytra
                 Ok(a) => self.mount_command(a, data), // F04: mount jump, inventory
@@ -817,6 +820,7 @@ impl Server {
         use crate::nbtio::set;
         self.life.vit.write(root);
         self.life.fx.write(root); // S7
+        self.write_effect_modifiers(root);
         let strings = |s: &BTreeSet<String>| Nbt::List(s.iter().map(|x| Nbt::String(x.clone())).collect());
         let mut book = root.get("recipeBook").cloned().unwrap_or(Nbt::Compound(Vec::new()));
         set(&mut book, "recipes", strings(&self.life.known));

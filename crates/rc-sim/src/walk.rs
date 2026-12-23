@@ -642,6 +642,7 @@ impl Server {
         if runs {
             self.sim_post();
             self.drops_post();
+            self.forget_taken_modifiers();
         }
         if with_player {
             self.life_player_tick();

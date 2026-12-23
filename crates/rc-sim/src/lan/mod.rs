@@ -1619,7 +1619,7 @@ impl Server {
     /// every tick positions, the tick's changed data in one packet, and equipment, to the observers
     /// already paired. A player entity replaced by a respawn is removed from its observers and
     /// paired again as the new entity; as an observer, it is told every player it saw again.
-    fn lan_broadcast_players(&mut self) {
+    pub(crate) fn lan_broadcast_players(&mut self) {
         // The working buffers of the last pass, emptied, taken out while the players are borrowed:
         // a pass where nothing changes allocates nothing.
         let Some((mut pairs, mut seen)) =
@@ -2142,7 +2142,7 @@ struct Shown<'a> {
     entity_data: &'a RefCell<entity_data::PlayerEntityData>,
     /// Its synced attributes as its own client holds them: what pairing tells.
     attributes: &'a crate::attrs::EquipAttrs,
-    equip: [Option<&'a Stack>; 6],
+    equip: [Option<&'a Stack>; 8],
     /// Chunks received by this player.
     sent: &'a HashSet<(i32, i32)>,
     /// The world its client shows: players of different worlds never see each other.
@@ -2150,13 +2150,13 @@ struct Shown<'a> {
 }
 
 /// Worn equipment as the others see it, in the game's slot order: main hand, off hand, feet,
-/// legs, chest, head.
-fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 6] {
-    [36 + held as usize, 45, 8, 7, 6, 5].map(|i| slots.get(i).and_then(Option::as_ref))
+/// legs, chest, head, body, saddle.
+fn worn_equipment(slots: &[Option<Stack>], held: i32) -> [Option<&Stack>; 8] {
+    std::array::from_fn(|k| slots.get(crate::player::equipment_slot(held, k)).and_then(Option::as_ref))
 }
 
 /// Is the equipment last broadcast the one worn now?
-fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 6]) -> bool {
+fn same_equipment(kept: &[Option<Stack>], worn: &[Option<&Stack>; 8]) -> bool {
     kept.len() == worn.len() && kept.iter().zip(worn).all(|(k, w)| k.as_ref() == *w)
 }
 

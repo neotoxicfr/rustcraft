@@ -308,7 +308,7 @@ fn illagers_saved_and_reloaded() {
         m.ill.patrol_leader = true;
         m.ill.patrolling = true;
         m.ill.inventory =
-            vec![crate::player::Stack { id: "minecraft:white_banner".into(), count: 2, components: None }];
+            vec![Some(crate::player::Stack { id: "minecraft:white_banner".into(), count: 2, components: None })];
     }
     if let Some(i) = p.s.mob_index(vid)
         && let Some(m) = p.s.mobs.list.get_mut(i)

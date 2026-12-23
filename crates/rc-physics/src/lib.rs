@@ -1329,6 +1329,8 @@ pub struct Player {
     pub spectator: bool,
     pub fly_speed: f32,
     pub sprinting: bool,
+    /// Sprint state the server was last told by this client ([`Player::sprint_news`]).
+    sprint_told: bool,
     /// Sneaking in the sense of inputs (slowdown, caution at the edge).
     pub crouching: bool,
     /// Swimming (state), distinct from the posture.
@@ -1416,6 +1418,7 @@ impl Player {
             spectator: false,
             fly_speed: 0.05,
             sprinting: false,
+            sprint_told: false,
             crouching: false,
             swimming: false,
             pose: Pose::Standing,
@@ -1510,17 +1513,39 @@ impl Player {
         fall_damage(dist, mult, safe, self.attr("minecraft:fall_damage_multiplier")).max(0.0)
     }
 
-    fn set_sprinting(&mut self, on: bool, sig: &mut Signals) {
-        if self.sprinting == on {
-            return;
+    /// The player's client dropped its entity for a new one: the attributes keep their base and
+    /// lose their modifiers (`keep` bit 0: kept too), the sprint, the gliding, the postures and
+    /// the powder snow start afresh (bit 1: kept).
+    pub fn respawn(&mut self, keep: u8) {
+        if keep & 1 == 0 {
+            for a in self.attrs.values_mut() {
+                a.modifiers.clear();
+            }
         }
+        if keep & 2 == 0 {
+            self.sprinting = false;
+            self.sprint_told = false;
+            self.reset_entity_state();
+        }
+    }
+
+    /// Sprint state the server has to be told: the one that differs from the last it was told by
+    /// this client. A sprint the server ended (a sprinting hit) and the key started again before
+    /// then is no news, like in the game: the server still counts the player as not sprinting.
+    pub fn sprint_news(&mut self) -> Option<bool> {
+        let news = self.sprinting != self.sprint_told;
+        self.sprint_told = self.sprinting;
+        news.then_some(self.sprinting)
+    }
+
+    /// Starts or ends the sprint, its speed modifier with it.
+    pub fn sprint(&mut self, on: bool) {
         self.sprinting = on;
         let a = self.attrs.entry("minecraft:movement_speed".into()).or_default();
         a.modifiers.retain(|m| m.0 != SPRINT_MODIFIER);
         if on {
             a.modifiers.push((SPRINT_MODIFIER.into(), f64::from(0.3f32), 2));
         }
-        sig.sprinting = Some(on);
     }
 
     fn scale(&self) -> f64 {
@@ -1759,13 +1784,13 @@ impl Player {
         {
             if !prev_forward {
                 if self.sprint_tap > 0 {
-                    self.set_sprinting(true, &mut sig);
+                    self.sprint(true);
                 } else {
                     self.sprint_tap = self.sprint_window;
                 }
             }
             if input.sprint {
-                self.set_sprinting(true, &mut sig);
+                self.sprint(true);
             }
         }
         if self.sprinting {
@@ -1777,9 +1802,10 @@ impl Player {
                     || (self.horizontal_collision && !self.minor_collision)
             };
             if stop {
-                self.set_sprinting(false, &mut sig);
+                self.sprint(false);
             }
         }
+        sig.sprinting = self.sprint_news();
         // Double tap on jump: flight (§ 5.1). Spectator: flight imposed, reported to the server.
         let mut toggled = false;
         if self.may_fly && self.spectator {
@@ -2358,7 +2384,7 @@ impl Player {
 
     /// New player after respawn without keeping entity data: gliding,
     /// spin attack, powder snow and posture restart from their initial value.
-    pub fn reset_entity_state(&mut self) {
+    fn reset_entity_state(&mut self) {
         self.fall_flying = false;
         self.spin_attack = false;
         self.spin_attack_ticks = 0;

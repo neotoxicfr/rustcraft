@@ -1098,16 +1098,8 @@ impl Server {
         use super::mob::SLOT_NAMES;
         let (who, gear): (Option<&str>, Vec<(&str, Option<&Stack>)>) = match by {
             Ent::Player => {
-                let sl = |i: usize| self.slots[i].as_ref();
-                let g = vec![
-                    ("mainhand", sl(36 + self.held as usize)),
-                    ("offhand", sl(45)),
-                    ("feet", sl(8)),
-                    ("legs", sl(7)),
-                    ("chest", sl(6)),
-                    ("head", sl(5)),
-                ];
-                (Some("minecraft:player"), g)
+                let gear = self.player_gear().into_iter().map(|(k, s)| (SLOT_NAMES[k], s)).collect();
+                (Some("minecraft:player"), gear)
             }
             Ent::Mob(id) => match self.mobs.mob_ref_any(id) {
                 Some(a) => (

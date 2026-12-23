@@ -8,24 +8,9 @@ use std::cell::RefCell;
 
 use super::super::mob::{Mob, MoveOp};
 use super::super::mth::{DEG, atan2, cos, sin};
-use crate::attrs::{sanitize, saved_entry};
+use crate::attrs::flying_speed;
 use crate::inside_blocks::{Seen, each_cell_stepped};
 use crate::server::Server;
-
-/// Base flight speed (`flying_speed`) of the species.
-const FLYING_SPEED: f64 = 0.06;
-
-/// Flight speed: the `flying_speed` the ghast's data carries (base through its modifiers, within
-/// the bounds of the attribute), otherwise the base of the species.
-fn flying_speed(m: &Mob) -> f64 {
-    const NAME: &str = "minecraft:flying_speed";
-    // The entry is kept as it was read: the namespace may be left out, a missing base counts as 0.
-    let kept = &m.attrs.extra;
-    match saved_entry(kept, NAME).or_else(|| saved_entry(kept, "flying_speed")) {
-        Some((base, mods)) => sanitize(NAME, crate::effects::attribute_value(base.unwrap_or(0.0), &mods)),
-        None => FLYING_SPEED,
-    }
-}
 
 /// Without a target, yaw follows the velocity; target within 64 blocks:
 /// yaw toward it (body aligned); target farther away: yaw kept.

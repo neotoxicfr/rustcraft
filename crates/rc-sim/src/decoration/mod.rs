@@ -334,6 +334,8 @@ pub(crate) struct Decos {
     pub(crate) frame_maps_due: Vec<crate::maps::FramedMap>,
     /// The server tick `frame_maps_due` was drawn up for (a world not ticked since keeps an old one).
     pub(crate) frame_maps_due_tick: Option<u64>,
+    /// Modifiers `/attribute` took from the equipment of armor stands and mannequins.
+    pub(crate) taken_mods: Vec<crate::attrs::TakenMod>,
 }
 
 // ---------- Directions and boxes ----------
@@ -1596,7 +1598,12 @@ impl Server {
             }
             nbtio::set(n, "attributes", Nbt::List(list));
         });
-        // A synchronised attribute goes to the client (scale, armor…).
+        self.tell_deco_attribute(id, name);
+    }
+
+    /// Sends the clients attribute `name` of living decoration `id` as it stands (scale, armor…);
+    /// nothing for one that is not synchronised or that its type does not have.
+    pub(crate) fn tell_deco_attribute(&self, id: i32, name: &str) {
         if let Some(e) = self.deco_nbt(id)
             && let Some(ty) = e.get("id").and_then(Nbt::as_str)
             && client_visible(e)
@@ -1604,6 +1611,19 @@ impl Server {
             let attributes = self.nbt_synced_attributes(e, ty, Some(name));
             if !attributes.is_empty() {
                 let _ = self.send(Event::Attributes { entity: id, attributes });
+            }
+        }
+    }
+
+    /// Living decoration `id`, read again (`/data`) from what `old` was: the clients are told the
+    /// attributes that changed.
+    pub(crate) fn tell_deco_attributes_changed(&self, id: i32, old: &Nbt) {
+        let Some(e) = self.deco_nbt(id) else { return };
+        let Some(ty) = e.get("id").and_then(Nbt::as_str) else { return };
+        for d in crate::attrs::ATTRS.iter().filter(|d| d.synced) {
+            let now = self.nbt_synced_attributes(e, ty, Some(d.name));
+            if now != self.nbt_synced_attributes(old, ty, Some(d.name)) {
+                self.tell_deco_attribute(id, d.name);
             }
         }
     }

@@ -439,6 +439,9 @@ impl Server {
                 // Left the view (removed) or entered it (announced with its data): nothing more.
                 if matches!(moved, KeptEntityMove::SameChunk | KeptEntityMove::InView) {
                     self.send_entity_meta_after(i, &new, old.as_ref());
+                    if let Some(old) = old.as_ref().filter(|o| crate::decoration::tracked_position(o).is_some()) {
+                        self.tell_deco_attributes_changed(i, old);
+                    }
                 }
                 self.drop_interpolation_start(i);
             }

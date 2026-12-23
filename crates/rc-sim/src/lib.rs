@@ -398,6 +398,8 @@ mod tests_ecarts_m27; // vehicles: boarding, blocks stepped on, bounces, collisi
 #[cfg(test)]
 mod tests_ecarts_m35; // dragon parts named by the client's packets
 #[cfg(test)]
+mod tests_ecarts_m20; // commands on items and attributes, credited recipes, components of the stack
+#[cfg(test)]
 mod tests_ecarts_m05; // portals taken with everything a vehicle carries, leads of boats and across worlds
 #[cfg(test)]
 mod tests_ecarts_m21; // clone, place, locate poi, structure and test blocks, border precision

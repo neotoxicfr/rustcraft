@@ -10,7 +10,7 @@ use super::{PKind, Pickup, Proj};
 use crate::items::{component, remove_component, set_component};
 use crate::mobs::brains::InteractSwing;
 use crate::mobs::mob::Ent;
-use crate::player::Stack;
+use crate::player::{BODY_SLOT, SADDLE_SLOT, Stack};
 use crate::server::Server;
 
 /// Degrees → radians factor in single float: `π / 180`.
@@ -285,8 +285,8 @@ impl Server {
                 return Some((Some(slot), s.clone()));
             }
         }
-        // Inventory: hotbar (0-8) then main storage (9-35), then off hand.
-        for slot in (36..45).chain(9..36).chain([45]) {
+        // The whole inventory: hotbar, bag, then feet, legs, chest, head, off hand, body and saddle.
+        for slot in (36..45).chain(9..36).chain([8, 7, 6, 5, 45, BODY_SLOT, SADDLE_SLOT]) {
             if let Some(s) = &self.slots[slot]
                 && is_arrow(s)
             {
@@ -425,12 +425,7 @@ impl Server {
             }
         }
         if kind == PKind::Arrow {
-            let color = if component(&p.item, "minecraft:potion_contents").is_some() {
-                super::hits::potion_color(&p.item)
-            } else {
-                -1
-            };
-            p.set_meta(11, Meta::Int(color));
+            p.set_meta(11, Meta::Int(super::hits::arrow_color(&p.item)));
         }
         p
     }
@@ -928,7 +923,7 @@ impl Server {
         self.glider_slot()
     }
 
-    /// Slot carrying a usable glider (not about to break).
+    /// Slot carrying a usable glider: an item that goes there, not about to break.
     fn glider_slot(&self) -> Option<usize> {
         // Presence only, nothing built: read at every tick of a flight.
         let glider = |s: &Stack| {
@@ -936,7 +931,11 @@ impl Server {
                 || component(s, "!minecraft:glider").is_none()
                     && !self.life.items.defaults(&s.id)["minecraft:glider"].is_null()
         };
-        (5..9).find(|&i| self.slots[i].as_ref().is_some_and(|s| glider(s) && !self.next_damage_breaks(s)))
+        let worn = crate::attrs::SLOTS.iter().enumerate().find(|&(k, slot)| {
+            self.equip_stack(k)
+                .is_some_and(|s| glider(s) && self.stack_equips_to(s, slot) && !self.next_damage_breaks(s))
+        });
+        worn.map(|(k, _)| crate::player::equipment_slot(self.held, k))
     }
 
     /// Gliding: fall bounded, vibration at the 10th tick of the flight and every 10 ticks, glider

@@ -127,8 +127,9 @@ impl Server {
             self.trig_recipe_crafted("minecraft:recipe_crafted", &id, grid);
         }
         for ev in station {
-            if let crate::stations::Ev::Smithed(Some(r)) = ev {
-                self.trig_recipe_crafted("minecraft:recipe_crafted", r, grid);
+            use crate::stations::Ev::{Smithed, StoneCut};
+            if let Smithed(Some(r), inputs) | StoneCut(Some(r), inputs) = ev {
+                self.trig_recipe_crafted("minecraft:recipe_crafted", r, inputs);
             }
         }
     }
@@ -165,7 +166,7 @@ impl Server {
             self.award_custom("damage_dealt", (dealt * 10.0).round() as i32);
         }
         if let Some(w) = weapon
-            && self.life.items.default_component(w, "minecraft:weapon").is_some()
+            && self.life.items.stack_component(w, "minecraft:weapon").is_some()
         {
             self.award_stat("minecraft:used", &w.id, 1);
         }

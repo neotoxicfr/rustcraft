@@ -36,10 +36,10 @@ pub enum Ev {
     AnvilUsed,
     /// Grindstone: experience given back at the block's centre, event 1042.
     Grindstone(i32),
-    /// Smithing: event 1044, recipe used.
-    Smithed(Option<String>),
-    /// Stonecutter: take sound (once per tick).
-    StoneCut(Option<String>),
+    /// Smithing: event 1044, recipe used, inputs as they were before it.
+    Smithed(Option<String>, Vec<Stack>),
+    /// Stonecutter: take sound (once per tick), recipe used, input as it was before it.
+    StoneCut(Option<String>, Vec<Stack>),
     /// Loom: take sound (once per tick).
     LoomTake,
     /// S8: cartography table, take sound (once per tick).
@@ -612,6 +612,7 @@ pub fn on_take(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], _take
             slots_changed(m, env, inv);
         }
         Some(St::Smithing) => {
+            let inputs = m.own.iter().take(3).flatten().cloned().collect();
             for k in 0..3 {
                 if let Some(s) = &mut m.own[k] {
                     s.count -= 1;
@@ -620,12 +621,13 @@ pub fn on_take(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], _take
                     }
                 }
             }
-            env.station_event(Ev::Smithed(m.st.recipe.clone()));
+            env.station_event(Ev::Smithed(m.st.recipe.clone(), inputs));
             slots_changed(m, env, inv);
         }
         Some(St::Stonecutter) => {
             let recipe = m.st.recipe.clone();
             let had = m.own[0].is_some();
+            let input = m.own[0].iter().cloned().collect();
             if let Some(s) = &mut m.own[0] {
                 s.count -= 1;
                 if s.count <= 0 {
@@ -636,7 +638,7 @@ pub fn on_take(m: &mut Menu, env: &mut dyn Env, inv: &mut [Option<Stack>], _take
             if had {
                 stonecutter_result(m, env);
             }
-            env.station_event(Ev::StoneCut(recipe));
+            env.station_event(Ev::StoneCut(recipe, input));
         }
         Some(St::Loom) => {
             for k in [0, 1] {
@@ -868,9 +870,9 @@ fn set_damage(items: &Items, s: &mut Stack, d: i32) {
     crate::lootfn::set_damage(s, d.clamp(0, max.max(0)));
 }
 
-/// Valid repair material (`repairable` of the item).
+/// Valid repair material (`repairable` component of the stack).
 pub(crate) fn valid_repair(items: &Items, input: &Stack, add: &Stack) -> bool {
-    let Some(r) = items.default_component(input, "minecraft:repairable") else { return false };
+    let Some(r) = items.stack_component(input, "minecraft:repairable") else { return false };
     match &r["items"] {
         Value::String(t) => match t.strip_prefix('#') {
             Some(tag) => items.has_tag(tag, &add.id),

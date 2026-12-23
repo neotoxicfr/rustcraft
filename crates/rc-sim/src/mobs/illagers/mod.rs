@@ -216,9 +216,9 @@ pub struct Ill {
     pub raid: Option<i32>,
     pub celebrating: bool,
     pub ticks_outside_raid: i32,
-    /// Pillager: crossbow loading, 5-slot inventory (white banners in a raid).
+    /// Pillager: crossbow loading, 5-slot inventory (white banners in a raid; `gear::bag_mut`).
     pub charging: bool,
-    pub inventory: Vec<Stack>,
+    pub inventory: Vec<Option<Stack>>,
     /// Spell casters: remaining casting ticks, displayed spell, targeted sheep.
     pub spell_ticks: i32,
     pub spell: Spell,
@@ -314,7 +314,8 @@ pub fn load(m: &mut Mob, e: &Nbt) {
     }
     match m.kind {
         Kind::Pillager => {
-            m.ill.inventory = nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).collect();
+            // Every entry: `bag_settle` gathers the stacks, then keeps the slots of the bag.
+            m.ill.inventory = nbtio::list(e.get("Inventory")).iter().filter_map(Stack::from_nbt).map(Some).collect();
             m.can_pickup = true;
         }
         Kind::Vindicator => {
@@ -355,7 +356,7 @@ pub fn save(m: &Mob, e: &mut Nbt) {
     }
     match m.kind {
         Kind::Pillager => {
-            let items: Vec<Nbt> = m.ill.inventory.iter().map(|s| s.to_nbt(None)).collect();
+            let items: Vec<Nbt> = m.ill.inventory.iter().flatten().map(|s| s.to_nbt(None)).collect();
             if items.is_empty() {
                 nbtio::remove(e, "Inventory");
             } else {
