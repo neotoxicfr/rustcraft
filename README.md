@@ -34,7 +34,7 @@ numbers below come from that list.
 | Performance work | **133 of 236** missions of the current optimisation pass done, each one measured |
 | Tests | about **4,500** automated tests, many of them compared bit for bit with the official game |
 | Conversion of older worlds | started: data saved by 26.2 is converted to 26.3 as it is read; a chunk saved by an older version is never overwritten and its area stays empty |
-| Narrator | done: screens, chat, announcements |
+| Narrator | done: screens, chat, announcements; voice of Linux not tried yet |
 | Shader packs | planned, not started |
 | Render distance beyond 32 chunks, distant terrain | planned as extra options, off by default; not started |
 | macOS | planned last |

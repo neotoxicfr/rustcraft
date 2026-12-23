@@ -19,7 +19,7 @@ use crate::gui::Gui;
 use crate::options::Options;
 use crate::pack_stack::FolderWatch;
 use crate::server_list::Column;
-use crate::widgets::{self, Entry, Event, Kind, List, Panel, TextField, Widget, chars, tr};
+use crate::widgets::{self, Entry, Event, Kind, List, Panel, TabFocus, TextField, Widget, chars, tr};
 use crate::world_list::{In, Job, Msg, background, colored, feed, italic, saves_dir, t};
 use crate::world_options::{RulesEditor, RulesOut};
 
@@ -520,6 +520,7 @@ pub struct CreateWorld {
     origin: (i32, i32),
     /// Tab under the mouse at the last draw.
     tab_hover: Option<usize>,
+    tabs: TabFocus,
 }
 
 /// Sub-screens of the creation.
@@ -567,6 +568,7 @@ impl CreateWorld {
             target: String::new(),
             origin: (0, 0),
             tab_hover: None,
+            tabs: TabFocus::default(),
         }
     }
 
@@ -759,7 +761,7 @@ impl CreateWorld {
         self.size = size;
         let (w, h) = size;
         let area = h - FOOT_H - TAB_H;
-        let mut v = Vec::new();
+        let mut v = vec![TabFocus::component(w)];
         match self.tab {
             0 => {
                 let (x0, y0) = ((w - 210) / 2, TAB_H + (area - 117).max(0) / 6);
@@ -903,12 +905,12 @@ impl CreateWorld {
     }
 
     /// Tab change (click, Ctrl+Tab, Ctrl+digit): the click sound comes from the change
-    /// itself, never from the tab button (re-clicking the current tab is silent).
+    /// itself, never from the tab button (re-clicking the current tab is silent). A component of both
+    /// tabs ("Create", "Cancel") keeps the focus.
     fn select_tab(&mut self, i: usize) {
         if i != self.tab {
             self.panel.clicks += 1;
             self.tab = i;
-            self.panel.focus = None;
             self.relayout();
         }
     }
@@ -990,19 +992,29 @@ impl CreateWorld {
             In::Press(m, 0, _) => {
                 if let Some(k) = self.tab_at(w, *m) {
                     self.select_tab(k);
+                    self.tabs.clicked(&mut self.panel, k);
                     return Vec::new();
                 }
             }
             In::Key(KeyCode::Tab, mods) if mods.control_key() => {
                 let n = if mods.shift_key() { (self.tab + 2) % 3 } else { (self.tab + 1) % 3 };
                 self.select_tab(n);
+                self.tabs.chosen(&mut self.panel, KeyCode::Tab, n);
                 return Vec::new();
             }
             // Ctrl + digit: 1 → first tab, 0 → tenth, capped at the last.
             In::Key(k, mods) if mods.control_key() && digit(*k).is_some() => {
                 let d = digit(*k).unwrap_or(1);
-                self.select_tab(((d + 9) % 10).min(2));
+                let n = ((d + 9) % 10).min(2);
+                self.select_tab(n);
+                self.tabs.chosen(&mut self.panel, *k, n);
                 return Vec::new();
+            }
+            In::Key(k, _) => {
+                if let Some(n) = self.tabs.key(&mut self.panel, *k, self.tab, [true; 3]) {
+                    self.select_tab(n);
+                    return Vec::new();
+                }
             }
             _ => {}
         }
@@ -1090,7 +1102,7 @@ impl CreateWorld {
     /// Enter, like the game; a focused button does (it returns its event).
     fn feed_main(&mut self, i: &In<'_>) -> (Vec<Event>, MainKey) {
         let enter = matches!(i, In::Key(KeyCode::Enter | KeyCode::NumpadEnter, _));
-        let (ev, escape) = feed(&mut self.panel, i);
+        let (ev, escape) = self.tabs.navigate(&mut self.panel, self.tab, |p| feed(p, i));
         let key = if escape {
             MainKey::Escape
         } else if enter && ev.is_empty() {
@@ -1236,11 +1248,12 @@ impl CreateWorld {
         gui.sprite_tiled("bg/header_separator", f(x0 + 3 * tw), f(TAB_H - 2), f(w), f(TAB_H), 32.0, 2.0, 0.0, 0.0);
         let hovered = mouse.and_then(|m| self.tab_at(w, m));
         self.tab_hover = hovered;
+        let focused = self.tabs.get(&self.panel);
         for (i, key) in TABS.iter().enumerate() {
             let x = x0 + tw * i as i32;
             let selected = i == self.tab;
             let hl = hovered == Some(i);
-            let s = match (selected, hl) {
+            let s = match (selected, hl || focused == Some(i)) {
                 (true, true) => "widget/tab_selected_highlighted",
                 (true, false) => "widget/tab_selected",
                 (false, true) => "widget/tab_highlighted",

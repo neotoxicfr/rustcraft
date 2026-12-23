@@ -44,6 +44,7 @@ impl CreateWorld {
                     names: TABS.map(|k| t(gui, k)).to_vec(),
                     shown: self.tab,
                     hovered: self.tab_hover,
+                    focused: self.tabs.get(&self.panel).is_some(),
                     hint: String::new(),
                 };
                 self.panel.narrate_among(out, true, &[tabs], &|_, _| {});

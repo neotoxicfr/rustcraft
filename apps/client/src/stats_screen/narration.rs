@@ -24,7 +24,8 @@ impl StatsScreen {
             _ => String::new(),
         };
         let names = ["stat.generalButton", "stat.itemsButton", "stat.mobsButton"].map(t).to_vec();
-        let tabs = [Extra::Tabs { names, shown: self.tab, hovered, hint }];
+        let focused = self.tabs.get(&self.panel).is_some();
+        let tabs = [Extra::Tabs { names, shown: self.tab, hovered, focused, hint }];
         if self.loaded && self.tab == 1 && !self.items.is_empty() {
             return self.items_panel(gui, name_of, mouse).narrate_among(out, true, &tabs, &|_, _| {});
         }

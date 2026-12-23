@@ -344,6 +344,14 @@ impl Narrator {
         self.plan(now, AFTER_INPUT, Trigger::Keyboard, true);
     }
 
+    /// Mouse button on the current screen: both its press and its release end the keyboard.
+    pub(crate) fn mouse_button(&mut self, pressed: bool, now: Instant) {
+        self.note_input(false);
+        if pressed {
+            self.mouse_used(now);
+        }
+    }
+
     /// Mouse button pressed or wheel turned on the current screen.
     pub(crate) fn mouse_used(&mut self, now: Instant) {
         self.plan(now, AFTER_INPUT, Trigger::Mouse, true);

@@ -98,10 +98,18 @@ and `narrator.screen.usage`; opened with the keyboard, its first component.
 | Slider | `gui.narrate.slider` | `narration.slider.usage.*` |
 | Checkbox | `gui.narrate.button` | `narration.checkbox.usage.*.check` or `.uncheck` |
 | Text field | `gui.narrate.editBox` (label, content) | none |
-| Tab | `gui.narrate.tab`, position `narrator.position.tab`, hint = text of the tab | `narration.tab_navigation.usage` if the bar is focused |
+| Tab | `gui.narrate.tab`, position `narrator.position.tab`, hint = text of the tab | `narration.tab_navigation.usage` if a tab has the focus |
 | Difficulty lock | button, then `narrator.button.difficulty_lock.*` | that of a button |
 | Item | `narration.item` | none |
 | Fixed text, image, loading dots | nothing | nothing |
+
+The bar of tabs (world creation, statistics) is the first element; the tab under the mouse is read, otherwise
+the one shown. A tab gets the focus from Tab and the arrows (and at the opening of the statistics with the
+keyboard). The bar can also have the focus of the screen while none of its tabs has it: it then counts as not
+focused, and nothing of it is read unless it is under the mouse. This happens:
+
+- when the statistics arrive, the bar being made again: whatever had the focus loses it;
+- at the first click on a tab. A second one, on this tab or another, leaves it the focus.
 
 Lists of settings: with the keyboard the focused row, with the mouse the one under it, otherwise the focused
 one; `narrator.position.list` counts every row, headings included, then `narrator.position.object_list`
@@ -171,5 +179,8 @@ The integrated server gives the text along with its lines (`Event::ChatNarration
   says it, over the first one if need be.
 - No voice at the start, on Linux: a line in the console and the program goes on, without the box of § 10.
 - Screens made of a single message: in the game the message is also a component that takes the focus, so it can
-  be read again as such; here it is only the title.
+  be read again as such; here it is only the title. The same goes for the title of the first launch, which takes
+  the focus before the button of the narrator.
+- Statistics, Items list: its sort buttons and its items are read under the mouse only, the keyboard does not
+  reach them.
 - The date of a world is said without its time zone.

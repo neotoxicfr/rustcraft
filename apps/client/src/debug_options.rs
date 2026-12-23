@@ -126,7 +126,9 @@ impl OptionsScreen {
             }
             list.rows.push((2 + top, 20));
             let allowed = !reduced || e.reduced;
-            let name = if allowed { chars(e.id) } else { chars(&format!("§o{}", e.id)) };
+            // Its code of style is read with it.
+            let id = if allowed { e.id.to_owned() } else { format!("§o{}", e.id) };
+            let name = chars(&id);
             let mut nl = Widget::new(
                 0,
                 Kind::Label { color: if allowed { 0xffff_ffff } else { 0xff80_8080 }, centered: false },
@@ -158,7 +160,7 @@ impl OptionsScreen {
                 b.active = !current;
                 b.in_list = true;
                 b.say(|s| {
-                    let now = tr(lang, &format!("debug.entry.currently.{}", status.name()), &[e.id.to_owned()]);
+                    let now = tr(lang, &format!("debug.entry.currently.{}", status.name()), std::slice::from_ref(&id));
                     s.title = Some(tr(lang, "options.generic_value", &[now, label.clone()]));
                     s.usage = Some(["focused", "hovered"].map(|by| {
                         tr(lang, &format!("narration.cycle_button.usage.{by}"), std::slice::from_ref(&label))

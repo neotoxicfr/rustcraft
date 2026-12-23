@@ -212,7 +212,8 @@ Drawing a nine-slice of reference `Rw × Rh`, borders `(bl, bt, br, bb)`, into `
   (white, or 0xFFA0A0A0 if inactive) of width `min(text width, w − 4)`, centered, at
   `y + h − 2`. Scrolling label in `[x + 1, x + w − 1]`, top = `y` (selected) or `y + 3`.
 - No click sound of its own. Ctrl + digit 1–9/0: the matching tab; Ctrl + Tab (Shift:
-  backward): next active tab.
+  backward): next active tab. The focus moves to it only if a tab has it.
+- The bar is one stop of Tab, on the tab shown; Left and Right then show the neighbouring active tab.
 
 ### 1.11 Focus and keyboard navigation
 

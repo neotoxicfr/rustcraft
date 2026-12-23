@@ -9,16 +9,18 @@ use std::time::{Duration, Instant};
 use rc_text::{Component, Lang};
 use winit::keyboard::{KeyCode, ModifiersState};
 
+use crate::create_world::CreateWorld;
 use crate::gui::{Gui, tests_opt};
 use crate::menus::{Id, Menus};
 use crate::narrator::{Due, Key, Narrator, Part, Priority, Reader, Source, Status, Trigger};
 use crate::options::{Options, Val};
-use crate::widgets::{Extra, Kind, Panel, TextField, Widget, chars, tr};
+use crate::widgets::{Extra, Kind, Panel, TabFocus, TextField, Widget, chars, tr};
+use crate::world_list::In;
 
 const NONE: ModifiersState = ModifiersState::empty();
-const OPENED: Due = Due::Whole { back: false };
+pub(crate) const OPENED: Due = Due::Whole { back: false };
 const BACK: Due = Due::Whole { back: true };
-const KEYBOARD: Due = Due::Changed(Trigger::Keyboard);
+pub(crate) const KEYBOARD: Due = Due::Changed(Trigger::Keyboard);
 const MOUSE: Due = Due::Changed(Trigger::Mouse);
 
 fn ms(n: u64) -> Duration {
@@ -36,17 +38,17 @@ fn key(kind: u32) -> Key {
 }
 
 /// A narrator in front of one screen, that notes what it would say.
-struct Ears(Narrator, Options);
+pub(crate) struct Ears(Narrator, Options);
 
 impl Ears {
-    fn new() -> Ears {
+    pub(crate) fn new() -> Ears {
         let mut n = Narrator::noted(true);
         n.due(Some(key(1)), Instant::now());
         Ears(n, options(1))
     }
 
     /// What a reading says, nothing being an empty text.
-    fn hear(&mut self, lang: &Lang, due: Due, describe: impl FnOnce(&mut Reader<'_>)) -> String {
+    pub(crate) fn hear(&mut self, lang: &Lang, due: Due, describe: impl FnOnce(&mut Reader<'_>)) -> String {
         self.0.read(&self.1, lang, due, describe);
         match &self.0.heard()[..] {
             [] => String::new(),
@@ -76,6 +78,7 @@ fn words() -> Lang {
         ("narrator.screen.usage", "around"),
         ("narration.component_list.usage", "next"),
         ("narration.selection.usage", "arrows"),
+        ("narration.tab_navigation.usage", "ctrl"),
         ("narration.button.usage.focused", "enter"),
         ("narration.button.usage.hovered", "click"),
         ("narration.cycle_button.usage.focused", "enter->%s"),
@@ -230,6 +233,13 @@ fn a_screen_that_opens_is_not_cut_at_once() {
     assert_eq!(n.due(a, t + ms(60_000)), None);
     n.key_used(t + ms(60_000));
     assert_eq!(n.due(a, t + ms(60_201)), Some(KEYBOARD));
+    // The release of a mouse button is enough to end the keyboard, and plans nothing.
+    n.note_input(true);
+    n.mouse_button(false, t + ms(61_000));
+    let t = t0 + ms(100_000);
+    assert_eq!(n.due(b, t), Some(OPENED));
+    n.mouse_moved(t + ms(1000));
+    assert_eq!(n.due(b, t + ms(2001)), Some(MOUSE));
 }
 
 #[test]
@@ -342,19 +352,60 @@ fn the_rank_is_said_among_the_components_that_can_be_used() {
     p.hover_at(Some((5.0, 35.0)));
     assert_eq!(ears.panel(&lang, MOUSE, &p), "button(1). element 1/2. click", "no way around with the mouse");
     // The tabs are the first element: the one under the mouse, else the one shown.
-    let tabs = |hovered| Extra::Tabs { names: vec!["A".into(), "B".into()], shown: 0, hovered, hint: "Hint".into() };
+    let tabs = |hovered, focused| {
+        let names = vec!["A".into(), "B".into()];
+        Extra::Tabs { names, shown: 0, hovered, focused, hint: "Hint".into() }
+    };
     p = Panel::new(vec![button(1)]);
-    let heard = Ears::new().hear(&lang, OPENED, |out| p.narrate_among(out, true, &[tabs(Some(1))], &|_, _| {}));
-    assert_eq!(heard, "tab(B). element 1/2. tab 2/2. Hint");
+    let heard = |tabs| Ears::new().hear(&lang, OPENED, |out| p.narrate_among(out, true, &[tabs], &|_, _| {}));
+    assert_eq!(heard(tabs(Some(1), false)), "tab(B). element 1/2. tab 2/2. Hint");
+    // With the focus: how to go from one to the other.
+    assert_eq!(heard(tabs(None, true)), "tab(A). element 1/2. tab 1/2. Hint. next. ctrl");
+}
+
+/// The focus of the bar of tabs, the keys going through the panel.
+#[test]
+fn the_tabs_take_the_focus() {
+    const ALL: [bool; 3] = [true; 3];
+    let mut p = Panel::new(vec![TabFocus::component(427), Widget::button(1, 100, 60, 200, "one")]);
+    p.screen = (427, 240);
+    let mut tabs = TabFocus::default();
+    let press = |tabs: &mut TabFocus, p: &mut Panel, k, shown| {
+        let to = tabs.key(p, k, shown, [true, false, true]);
+        if to.is_none() {
+            tabs.navigate(p, shown, |p| p.key(k, NONE, &mut Vec::new()));
+        }
+        (to, tabs.get(p))
+    };
+    // First stop of Tab, on the tab shown; the arrows jump over an inactive tab and end at the last.
+    assert_eq!(press(&mut tabs, &mut p, KeyCode::Tab, 0), (None, Some(0)));
+    assert_eq!(press(&mut tabs, &mut p, KeyCode::ArrowRight, 0), (Some(2), Some(2)));
+    assert_eq!(press(&mut tabs, &mut p, KeyCode::ArrowRight, 2), (None, Some(2)));
+    assert_eq!(press(&mut tabs, &mut p, KeyCode::ArrowDown, 2), (None, None));
+    assert_eq!(p.focus, Some(1));
+    assert_eq!(press(&mut tabs, &mut p, KeyCode::ArrowUp, 2), (None, Some(2)));
+    assert_eq!(press(&mut tabs, &mut p, KeyCode::Tab, 2), (None, None));
+    // Ctrl moves the focus only if a tab has it.
+    tabs.chosen(&mut p, KeyCode::Tab, 1);
+    assert_eq!((tabs.get(&p), p.focus), (None, Some(1)));
+    // The first click takes the focus from the button, the second one gives it to the tab.
+    tabs.clicked(&mut p, 1);
+    assert_eq!((tabs.get(&p), p.focus), (None, Some(0)));
+    assert_eq!(tabs.key(&mut p, KeyCode::ArrowRight, 1, ALL), Some(1), "from no tab, the one shown");
+    tabs.hold(&mut p);
+    tabs.clicked(&mut p, 2);
+    assert_eq!(tabs.get(&p), Some(2));
+    tabs.chosen(&mut p, KeyCode::Digit2, 1);
+    assert_eq!(tabs.get(&p), Some(1));
 }
 
 /// The real interface with the texts of the game, 320 x 240 units.
-struct Stage {
-    gui: Gui,
+pub(crate) struct Stage {
+    pub(crate) gui: Gui,
 }
 
 impl Stage {
-    fn new() -> Option<Stage> {
+    pub(crate) fn new() -> Option<Stage> {
         let env = tests_opt::env()?;
         let mut gui = tests_opt::gui(&env, tests_opt::ALL);
         gui.begin(1280, 960);
@@ -362,11 +413,11 @@ impl Stage {
         Some(Stage { gui })
     }
 
-    fn t(&self, key: &str) -> String {
+    pub(crate) fn t(&self, key: &str) -> String {
         tr(&self.gui.lang, key, &[])
     }
 
-    fn with(&self, key: &str, args: &[&str]) -> String {
+    pub(crate) fn with(&self, key: &str, args: &[&str]) -> String {
         tr(&self.gui.lang, key, &args.iter().map(|&a| a.to_owned()).collect::<Vec<_>>())
     }
 
@@ -564,7 +615,7 @@ fn a_world_says_its_name_its_date_and_its_details() {
 fn the_creation_of_a_world_starts_with_its_tabs() {
     let Some(s) = Stage::new() else { return };
     let data = std::sync::Arc::new(rc_testdata::version_data().expect("version data missing (extraction)"));
-    let mut create = crate::create_world::CreateWorld::fresh(data);
+    let mut create = CreateWorld::fresh(data);
     let mut ears = Ears::new();
     let first = ears.hear(&s.gui.lang, OPENED, |out| create.narrate(&s.gui, out));
     let name = s.with("gui.narrate.editBox", &[&s.t("selectWorld.enterName"), &s.t("selectWorld.newWorld")]);
@@ -572,6 +623,29 @@ fn the_creation_of_a_world_starts_with_its_tabs() {
     // Second element, the tab bar being the first.
     let ranks: Vec<String> = (4..12).map(|n| s.rank(2, n)).collect();
     assert!(ranks.iter().any(|r| first.contains(r)), "{first}");
+
+    let mut hear = |create: &mut CreateWorld, i: In<'_>| {
+        create.input(&s.gui, &i);
+        ears.hear(&s.gui.lang, KEYBOARD, |out| create.narrate(&s.gui, out))
+    };
+    let tab = |key: &str, i: &str| {
+        let name = s.with("gui.narrate.tab", &[&s.t(&format!("createWorld.tab.{key}.title"))]);
+        (name, s.with("narrator.position.tab", &[i, "3"]))
+    };
+    let usage = s.t("narration.tab_navigation.usage");
+    // Before the name: the bar, on the tab shown.
+    let heard = hear(&mut create, In::Key(KeyCode::Tab, ModifiersState::SHIFT));
+    let (name, rank) = tab("game", "1");
+    assert!(heard.starts_with(&name) && heard.contains(&rank) && heard.ends_with(&usage), "{heard}");
+    let heard = hear(&mut create, In::Key(KeyCode::ArrowRight, NONE));
+    let (name, rank) = tab("world", "2");
+    assert!(heard.starts_with(&name) && heard.contains(&rank), "{heard}");
+    // Ctrl + Tab leaves "Cancel" its focus.
+    hear(&mut create, In::Key(KeyCode::Tab, ModifiersState::SHIFT));
+    let heard = hear(&mut create, In::Key(KeyCode::Tab, ModifiersState::CONTROL));
+    assert!(!heard.contains(&usage), "{heard}");
+    let heard = Ears::new().hear(&s.gui.lang, KEYBOARD, |out| create.narrate(&s.gui, out));
+    assert!(heard.contains(&s.button(&s.t("gui.cancel"))), "{heard}");
 }
 
 #[test]
@@ -798,6 +872,22 @@ fn the_search_of_the_debug_options_reads_the_list_again() {
     debug.options_screen.as_mut().expect("open").panel.typed("fps", &mut events);
     assert!(debug.options_filtered());
     assert!(!debug.options_filtered(), "asked once");
+    // With reduced information, the name of a forbidden option is said with its code of style.
+    for (reduced, name) in [(false, "chunk_render_stats"), (true, "chunk_render_stats"), (false, "biome"), (true, "\u{a7}obiome")] {
+        debug.joined(8, reduced);
+        debug.options_screen = Some(crate::debug_options::OptionsScreen::default());
+        let mut ears = Ears::new();
+        ears.hear(&s.gui.lang, OPENED, |out| debug.narrate_options(&s.gui, 0, out));
+        let heard: Vec<String> = (0..12)
+            .map(|_| {
+                let panel = &mut debug.options_screen.as_mut().expect("open").panel;
+                panel.key(KeyCode::Tab, NONE, &mut Vec::new());
+                ears.hear(&s.gui.lang, KEYBOARD, |out| debug.narrate_options(&s.gui, 0, out))
+            })
+            .collect();
+        let now = ["never", "inOverlay", "alwaysOn"].map(|v| s.with(&format!("debug.entry.currently.{v}"), &[name]));
+        assert!(heard.iter().any(|h| now.iter().any(|n| h.contains(n))), "{now:?}\n{heard:#?}");
+    }
 }
 
 /// What the chat gives to say since the last time.

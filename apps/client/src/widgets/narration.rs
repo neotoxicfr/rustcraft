@@ -18,6 +18,8 @@ pub(crate) enum Extra {
         names: Vec<String>,
         shown: usize,
         hovered: Option<usize>,
+        /// A tab has the focus, the bar alone is not enough.
+        focused: bool,
         /// Text read with the tab (often empty, but still there).
         hint: String,
     },
@@ -30,7 +32,9 @@ pub(crate) enum Extra {
 impl Extra {
     fn priority(&self) -> Priority {
         match self {
-            Extra::Rows { focused: true, .. } | Extra::Text { focused: true, .. } => Priority::Focused,
+            Extra::Tabs { focused: true, .. }
+            | Extra::Rows { focused: true, .. }
+            | Extra::Text { focused: true, .. } => Priority::Focused,
             Extra::Tabs { hovered: Some(_), .. }
             | Extra::Rows { hovered: Some(_), .. }
             | Extra::Text { hovered: true, .. } => Priority::Hovered,
@@ -41,12 +45,15 @@ impl Extra {
     fn narrate(&self, out: &mut Reader<'_>) {
         match self {
             // The tab under the mouse, otherwise the one shown.
-            Extra::Tabs { names, shown, hovered, hint } => {
+            Extra::Tabs { names, shown, hovered, focused, hint } => {
                 let k = hovered.unwrap_or(*shown);
                 let Some(name) = names.get(k) else { return };
                 position(&mut out.nest(), "narrator.position.tab", k, names.len());
                 out.tr(Part::Title, "gui.narrate.tab", std::slice::from_ref(name));
                 out.add(Part::Hint, hint.clone());
+                if *focused {
+                    out.tr(Part::Usage, "narration.tab_navigation.usage", &[]);
+                }
             }
             Extra::Text { text, .. } => out.add(Part::Title, text.clone()),
             Extra::Rows { rows, hovered, selected, focused, .. } => {

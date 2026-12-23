@@ -13,7 +13,9 @@ use winit::keyboard::{KeyCode, ModifiersState};
 use crate::gui::Gui;
 
 mod narration;
+mod tabs;
 pub(crate) use narration::{Extra, Say, text_of};
+pub(crate) use tabs::{TABS, TabFocus};
 
 /// Interface click sound ("ui" category, volume 0.25, unpositioned).
 pub const CLICK_SOUND: &str = "minecraft:ui.button.click";
@@ -928,6 +930,14 @@ impl List {
     /// Screen ordinate of a content ordinate.
     fn screen_y(&self, y: i32) -> i32 {
         self.y - self.scroll.floor() as i32 + y
+    }
+
+    /// Chooses an entry with the keyboard and brings it into view.
+    pub(crate) fn select(&mut self, i: usize) {
+        let Some(e) = self.entries.get(i) else { return };
+        let (top, bottom) = (2 + e.top, 2 + e.top + e.h);
+        self.selected = Some(i);
+        self.reveal(top, bottom);
     }
 
     /// Brings `[top, bottom]` (content) into the visible area, margin 2.
