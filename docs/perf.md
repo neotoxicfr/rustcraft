@@ -17525,6 +17525,10 @@ The list is now shared with the server (`generation_requests.rs`), like the game
   forced chunk would wait behind every new chunk of a player who keeps moving. The dragon fight's take
   the arena out of the view asked for at the arrival. The views' go by square rings from the nearest to
   a player, the first request of a view too: the read used to hand the chunks back region by region.
+  The square kept loaded around each player (`RUSTCRAFT_OPT_LOADED_SQUARE`) counts as its view here.
+  `=0` is not quite the old path: a portal's or a pearl's ticket, which used to count down whatever was
+  being generated, waits there for every request within 11 chunks, those of the views included. Compare
+  in scenes without a recent portal or pearl ticket, or against the executable of before.
 - `RUSTCRAFT_OPT_GENERATION_AWAITED_FIRST` (`=0`: behind the earlier requests): what the server's tick
   waits for (portal search, respawn, `/place`) passes ahead, in batches of its own.
 - `RUSTCRAFT_OPT_GENERATION_ABANDONED_AT_CLOSE` (`=0`: the whole list made first): the closing waits for

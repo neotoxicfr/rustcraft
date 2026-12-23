@@ -90,6 +90,11 @@ fn stand_in(s: &mut Server, c: Pos) {
     s.send_chunks();
 }
 
+/// Chunk `p` is sent to a player in chunk `center`, or kept loaded around it.
+fn wanted_from(s: &Server, center: Pos, view: i32, p: Pos) -> bool {
+    in_sent_view(center, view, p) || s.in_loaded_square(center, p)
+}
+
 fn end(s: Server, dir: &std::path::Path, release: Release) {
     drop(release);
     drop(s);
@@ -218,9 +223,9 @@ fn chunks_out_of_view_are_given_up_then_asked_again_without_a_second_read() {
     // Two chunks east: part of the view stays.
     s.pos = middle_of((FAR.0 + 2, FAR.1));
     s.update_tracking();
-    let seen = |p: &Pos| in_sent_view((FAR.0 + 2, FAR.1), s.view, *p);
+    let wanted = |p: &Pos| wanted_from(&s, (FAR.0 + 2, FAR.1), s.view, *p);
     let kept: HashSet<Pos> = others(generator(&s)).into_iter().collect();
-    assert_eq!(kept, view.iter().copied().filter(seen).collect(), "exactly the chunks out of view are given up");
+    assert_eq!(kept, view.iter().copied().filter(wanted).collect(), "exactly the chunks out of view are given up");
     assert!(!kept.is_empty() && kept.len() < view.len());
     assert_eq!(generator(&s).pending, kept);
     for p in view.difference(&kept) {
@@ -239,6 +244,24 @@ fn chunks_out_of_view_are_given_up_then_asked_again_without_a_second_read() {
     read.sort_unstable();
     read.dedup();
     assert_eq!(read.len(), reads, "a chunk's files were read twice: its entities would be doubled");
+    end(s, &dir, release);
+}
+
+/// The square kept loaded around a player goes beyond what its client is sent: its corners stay
+/// asked for when the players move, those of a guest included, and what lies beyond is given up.
+#[test]
+fn the_square_kept_loaded_around_a_player_stays_asked_for() {
+    let (mut s, dir, release) = held_world("square");
+    s.view = 6;
+    s.pos = middle_of(FAR);
+    let away = (0, -400);
+    let _connection = add_guest(&mut s, "Guest", middle_of(away));
+    let r = s.loaded_radius();
+    let squares: HashSet<Pos> = [square(FAR, r), square(away, r)].concat().into_iter().collect();
+    assert!(squares.iter().any(|&p| !in_sent_view(FAR, s.view, p) && p.0 > 100), "no corner beyond the view");
+    s.ensure_loaded(&[square(FAR, r + 1), square(away, r + 1)].concat());
+    s.generation_follows_players();
+    assert_eq!(others(generator(&s)).into_iter().collect::<HashSet<Pos>>(), squares);
     end(s, &dir, release);
 }
 
@@ -448,15 +471,30 @@ fn the_dragon_fight_takes_its_arena_out_of_the_waiting_view() {
 }
 
 /// The rule that lets spectators generate, changed by the host while a guest spectates another
-/// world: what waited there for that guest alone is given up at once.
+/// world: what waited there for that guest alone is given up at once and its next sendings ask for
+/// nothing, but still give it what is there, behind more missing chunks than a batch holds. The rule
+/// back, its view is asked for again.
 #[test]
 fn a_changed_spectator_rule_reaches_every_world() {
     let (mut s, dir, release) = held_world("rule-worlds");
     s.game_mode = 0;
     stand_in(&mut s, FAR);
     let hosts = others(generator(&s)).len();
-    let release_nether = s.in_world(NETHER, hold_generator);
+    let loaded = (3, -400);
+    let release_nether = s.in_world(NETHER, |s| {
+        s.load_now(&[loaded]);
+        hold_generator(s)
+    });
     let _connection = add_guest(&mut s, "Guest", middle_of((0, -400)));
+    let guest_sends = |s: &mut Server| {
+        s.lan.as_mut().expect("LAN open").guests[0].chunks.acked(9.0);
+        s.as_guest(0, |s| {
+            s.update_tracking();
+            s.send_chunks();
+            s.load_zone();
+            (s.sent.iter().copied().collect::<Vec<Pos>>(), s.queue.len())
+        })
+    };
     let guest = s.lan.as_mut().expect("LAN open").guests[0].ctx.as_mut().expect("guest");
     guest.client_world = NETHER.into();
     guest.game_mode = 3;
@@ -466,6 +504,16 @@ fn a_changed_spectator_rule_reaches_every_world() {
     assert_eq!(nether(&mut s), 9, "the guest's view is held");
     command(&mut s, "gamerule minecraft:spectators_generate_chunks false");
     assert_eq!(nether(&mut s), 0, "still made for a spectator who generates nothing");
+    for _ in 0..3 {
+        let (sent, waiting) = guest_sends(&mut s);
+        assert_eq!(nether(&mut s), 0, "asked for again by the sending to the spectator");
+        assert_eq!(sent, [loaded], "the chunk already there does not reach the spectator");
+        assert!(waiting > 9, "{waiting} chunks left to wait: fewer than a batch");
+    }
+    command(&mut s, "gamerule minecraft:spectators_generate_chunks true");
+    guest_sends(&mut s);
+    let asked = s.in_world(NETHER, |s| others(generator(s)));
+    assert!(square((0, -400), 1).iter().all(|p| asked.contains(p)), "not asked for again: {asked:?}");
     assert_eq!(others(generator(&s)).len(), hosts, "the host is no spectator");
     drop(release_nether);
     end(s, &dir, release);
@@ -504,19 +552,20 @@ fn what_nothing_holds_any_more_is_given_up_at_once() {
     s.on_view_request(3);
     let kept = others(generator(&s));
     assert!(!kept.is_empty() && kept.len() < wide, "shorter view: {} of {wide}", kept.len());
-    assert!(kept.iter().all(|&p| in_sent_view(FAR, 3, p)), "shorter view: {kept:?}");
+    assert!(kept.iter().all(|&p| wanted_from(&s, FAR, 3, p)), "shorter view: {kept:?}");
+    let in_view = kept.iter().filter(|&&p| in_sent_view(FAR, 3, p)).count();
     command(&mut s, "gamerule minecraft:spectators_generate_chunks false");
     assert_eq!(others(generator(&s)).len(), kept.len(), "not a spectator");
     s.set_game_mode(3);
     assert!(others(generator(&s)).is_empty(), "spectator");
     command(&mut s, "gamerule minecraft:spectators_generate_chunks true");
     s.send_chunks();
-    assert_eq!(others(generator(&s)).len(), kept.len(), "spectator who generates: the view asked again");
+    assert_eq!(others(generator(&s)).len(), in_view, "spectator who generates: the view asked again");
     command(&mut s, "gamerule minecraft:spectators_generate_chunks false");
     assert!(others(generator(&s)).is_empty(), "rule changed under a spectator");
     s.set_game_mode(0);
     s.send_chunks();
-    assert_eq!(others(generator(&s)).len(), kept.len(), "back from spectator: the view asked again");
+    assert_eq!(others(generator(&s)).len(), in_view, "back from spectator: the view asked again");
     s.life.vit.dead = true;
     s.life.vit.death_time = 20;
     s.player_leaves_the_world();

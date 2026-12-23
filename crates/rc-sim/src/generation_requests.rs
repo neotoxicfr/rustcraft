@@ -302,9 +302,10 @@ impl Server {
     }
 
     /// A player of this world changed chunk, view distance, game mode or world, or left, or a forced
-    /// chunk or the dragon fight ended: the requests not started that nobody sees any more and no ticket holds are given up,
-    /// those a ticket holds come first, the others are taken by distance to the players. A chunk
-    /// already started is finished.
+    /// chunk or the dragon fight ended: the requests not started that no player sees nor keeps
+    /// loaded any more (`zone_loading.rs`) and no ticket holds are given up, those a ticket holds
+    /// come first, the others are taken by distance to the players. A chunk already started is
+    /// finished.
     pub(crate) fn generation_follows_players(&mut self) {
         let Some(g) = self.generator.as_ref().filter(|g| g.paths.follow_players) else { return };
         let views = self.loading_views();
@@ -312,7 +313,9 @@ impl Server {
             if self.held_by_a_ticket(p) {
                 return Some(Rank::Ticket);
             }
-            views.iter().any(|&(center, view)| in_sent_view(center, view, p)).then_some(Rank::View)
+            let wanted =
+                |&(center, view): &(Pos, i32)| in_sent_view(center, view, p) || self.in_loaded_square(center, p);
+            views.iter().any(wanted).then_some(Rank::View)
         });
         if given_up.is_empty() {
             return;
