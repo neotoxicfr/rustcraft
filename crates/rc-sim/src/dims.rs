@@ -83,6 +83,8 @@ pub(crate) struct World {
     pub relight_sky: Vec<P>,
     /// Portal tickets of the dimension (the chunks around a portal arrival, 300 ticks).
     pub(crate) portal_tickets: PortalTickets,
+    /// Locator bar waypoints of the dimension.
+    pub(crate) waypoints: Box<crate::waypoints::Waypoints>,
     /// S8: projectiles and clouds of the dimension.
     pub proj: Box<crate::projectiles::Projs>,
     /// G5-F06: minecarts of the dimension.
@@ -628,6 +630,7 @@ impl Server {
         swap(&mut self.cmd.forced, &mut w.forced);
         swap(&mut self.cmd.forced_dirty, &mut w.forced_dirty);
         swap(&mut self.portal_tickets, &mut w.portal_tickets);
+        swap(&mut self.waypoints, &mut w.waypoints);
         swap(&mut self.life.weather.sleep, &mut w.sleep);
     }
 
@@ -746,6 +749,7 @@ impl Server {
             relight: Vec::new(),
             relight_sky: Vec::new(),
             portal_tickets,
+            waypoints: Box::default(),
             dim,
             proj: Box::default(),
             carts: Box::default(),
@@ -1398,6 +1402,9 @@ impl Server {
     pub(crate) fn move_current_player_to_world(&mut self, to: &str) {
         let from = self.dim.name.clone();
         let others_stay = from != to && self.others_stand_in(&from);
+        if from != to {
+            self.waypoints_player_leaves();
+        }
         if others_stay {
             self.world_bars_removed_for_current_player();
             let muted = std::mem::replace(&mut self.muted, true);

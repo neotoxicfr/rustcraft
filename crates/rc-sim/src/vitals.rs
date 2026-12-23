@@ -1825,6 +1825,7 @@ impl Server {
     /// not on fire, no stinger or arrow stuck), no fall, attack or impulse in progress, and every value
     /// kept (health, experience, score) goes out again.
     pub(crate) fn start_new_player_entity(&mut self) {
+        self.entity_born_tick = self.tick;
         let v = &mut self.life.vit;
         v.air = 300;
         v.sent_air = None;

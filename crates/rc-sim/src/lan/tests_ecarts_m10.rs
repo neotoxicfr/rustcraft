@@ -159,3 +159,208 @@ fn the_client_reads_the_state_of_its_server() {
     apply(&mut t, WorldOptions { lan: Some(Lan::Closed), ..Default::default() });
     assert_eq!(t.s.read_host_state().port, None);
 }
+
+// ---- waypoints ------------------------------------------------------------------------------
+
+/// The host at the spawn and one guest per place of `at`, ready to play, the first tick of their
+/// entities done, their waypoints told.
+fn with_guests(tag: &str, at: &[[f64; 3]]) -> (T, Vec<G>) {
+    let mut t = open(tag);
+    publish(&mut t, true);
+    let guests: Vec<G> = (0..at.len()).map(|k| join(&mut t, &format!("Guest{k}"), 2)).collect();
+    for (k, pos) in at.iter().enumerate() {
+        let c = t.s.lan.as_mut().unwrap().guests[k].ctx.as_mut().unwrap();
+        (c.loaded, c.teleport, c.pos, c.last_good) = (true, None, *pos, *pos);
+    }
+    t.s.tick += 1;
+    t.s.waypoints_tick();
+    forget_waypoints(&t, &guests);
+    (t, guests)
+}
+
+fn forget_waypoints(t: &T, guests: &[G]) {
+    host_waypoints(t);
+    guests.iter().for_each(|g| drop(guest_waypoints(t, &g.from)));
+}
+
+fn uuid_of_guest(t: &T, seat: usize) -> u128 {
+    t.s.lan.as_ref().unwrap().guests[seat].uuid
+}
+
+/// Player `name` sent to the Nether by a command of the host.
+fn to_nether(t: &mut T, name: &str, at: [i32; 3]) {
+    let [x, y, z] = at;
+    let (moved, _) = command(t, &format!("execute in minecraft:the_nether run tp {name} {x}.5 {y} {z}.5"));
+    assert!(moved, "{name} not moved");
+}
+
+const GONE: (WaypointOp, WaypointPos) = (WaypointOp::Untrack, WaypointPos::Empty);
+
+const NEAR: [f64; 3] = [0.5, FLOOR as f64 + 1.0, 3.5];
+
+/// A change of world ends the waypoints on both sides, told once to each: the client keeps its
+/// waypoints from one world to the next. Before: nothing was sent, a dead point stayed on the bar
+/// of both.
+#[test]
+fn a_player_changing_world_leaves_no_waypoint_behind() {
+    let (mut t, g) = with_guests("m10-left-world", &[NEAR]);
+    let (host, guest) = (t.s.uuid, uuid_of_guest(&t, 0));
+    let host_name = t.s.name.clone();
+    to_nether(&mut t, &host_name, [0, 80, 0]);
+    assert_eq!(t.s.dim.name, NETHER);
+    t.s.waypoints_tick();
+    assert_eq!(about(&guest_waypoints(&t, &g[0].from), host), [GONE], "the guest who stays");
+    assert_eq!(about(&host_waypoints(&t), guest), [GONE], "the host who leaves");
+    to_nether(&mut t, "Guest0", [4, 80, 0]);
+    t.s.waypoints_tick();
+    let shown = |x: i32| [(WaypointOp::Track, WaypointPos::Block([x, 80, 0]))];
+    assert_eq!(about(&guest_waypoints(&t, &g[0].from), host), shown(0), "together again");
+    assert_eq!(about(&host_waypoints(&t), guest), shown(4));
+}
+
+/// Two guests in a world the host is not in see each other; the host sees neither, whatever the
+/// passes. Before: only the host's world had waypoints.
+#[test]
+fn guests_see_each_other_in_a_world_without_the_host() {
+    let (mut t, g) = with_guests("m10-other-world", &[NEAR, [2.5, NEAR[1], 3.5]]);
+    let players = [t.s.uuid, uuid_of_guest(&t, 0), uuid_of_guest(&t, 1)];
+    to_nether(&mut t, "Guest0", [0, 80, 0]);
+    to_nether(&mut t, "Guest1", [4, 80, 0]);
+    forget_waypoints(&t, &g);
+    t.s.waypoints_tick();
+    let shown = |x: i32| vec![(WaypointOp::Track, WaypointPos::Block([x, 80, 0]))];
+    let (a, b) = (guest_waypoints(&t, &g[0].from), guest_waypoints(&t, &g[1].from));
+    assert_eq!([about(&a, players[0]), about(&a, players[2])], [vec![], shown(4)]);
+    assert_eq!([about(&b, players[0]), about(&b, players[1])], [vec![], shown(0)]);
+    assert!(host_waypoints(&t).is_empty(), "the host alone in its world");
+    t.s.waypoints_tick();
+    assert!(guest_waypoints(&t, &g[0].from).is_empty(), "nothing moved");
+}
+
+/// `/waypoint list` in another world names the players standing there too; modified from the
+/// overworld, a player of the Nether is tracked (and listed) in the overworld, at its place in
+/// the Nether, and its connections in the Nether keep the icon they were made with.
+#[test]
+fn waypoint_commands_act_on_the_world_they_run_in() {
+    let (mut t, g) = with_guests("m10-waypoint-command", &[NEAR, [2.5, NEAR[1], 3.5]]);
+    to_nether(&mut t, "Guest0", [0, 80, 0]);
+    to_nether(&mut t, "Guest1", [4, 80, 0]);
+    t.s.waypoints_tick();
+    let in_nether = "execute in minecraft:the_nether run waypoint list";
+    assert_eq!(command(&mut t, in_nether), (true, 2), "both guests");
+    assert_eq!(command(&mut t, "waypoint list"), (true, 1), "the host");
+    forget_waypoints(&t, &g);
+
+    assert!(command(&mut t, "waypoint modify Guest0 color red").0);
+    let guest = uuid_of_guest(&t, 0);
+    let told = host_waypoints(&t);
+    assert_eq!(about(&told, guest), [(WaypointOp::Track, WaypointPos::Block([0, 80, 0]))]);
+    assert_eq!(told[0].color, Some(0xFF_5555));
+    assert_eq!(command(&mut t, "waypoint list"), (true, 2), "tracked in the overworld too");
+    t.s.waypoints_tick();
+    assert!(guest_waypoints(&t, &g[1].from).is_empty(), "its waypoint in the Nether untouched");
+
+    // Its own moves are told in its world only; the host's next packet brings the new place.
+    t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap().pos[0] = 1.5;
+    t.s.waypoints_tick();
+    assert!(about(&host_waypoints(&t), guest).is_empty(), "moved in another world");
+    assert_eq!(about(&guest_waypoints(&t, &g[1].from), guest), [(WaypointOp::Update, WaypointPos::Block([1, 80, 0]))]);
+    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.waypoints_tick();
+    assert_eq!(about(&host_waypoints(&t), guest), [(WaypointOp::Update, WaypointPos::Block([1, 80, 0]))]);
+
+    // Back in the overworld for real: made again there, ended in the Nether.
+    let back = format!("execute in minecraft:overworld run tp Guest0 0.5 {} 3.5", FLOOR + 1);
+    assert!(command(&mut t, &back).0);
+    t.s.waypoints_tick();
+    let place = WaypointPos::Block([0, FLOOR + 1, 3]);
+    assert_eq!(about(&host_waypoints(&t), guest), [(WaypointOp::Track, place)]);
+    assert_eq!(about(&guest_waypoints(&t, &g[1].from), guest), [GONE]);
+    assert_eq!(command(&mut t, "waypoint list"), (true, 2), "listed once");
+}
+
+/// The team of a player of another world: joined, its waypoint is made again where it stands
+/// only; modified, it is made in every world, the ones the player is not in included (a point
+/// from the Nether on the host's bar), without being tracked there.
+#[test]
+fn a_team_change_reaches_the_other_worlds() {
+    let (mut t, g) = with_guests("m10-team", &[NEAR, [2.5, NEAR[1], 3.5]]);
+    to_nether(&mut t, "Guest0", [0, 80, 0]);
+    to_nether(&mut t, "Guest1", [4, 80, 0]);
+    t.s.waypoints_tick();
+    forget_waypoints(&t, &g);
+    let guest = uuid_of_guest(&t, 0);
+    let shown = [(WaypointOp::Track, WaypointPos::Block([0, 80, 0]))];
+    assert!(command(&mut t, "team add reds").0);
+    assert!(command(&mut t, "team join reds Guest0").0);
+    t.s.waypoints_tick();
+    assert_eq!(about(&guest_waypoints(&t, &g[1].from), guest), shown);
+    assert!(host_waypoints(&t).is_empty(), "joining stays in its world");
+
+    assert!(command(&mut t, "team modify reds color red").0);
+    t.s.waypoints_tick();
+    let (host, other) = (host_waypoints(&t), guest_waypoints(&t, &g[1].from));
+    assert_eq!([about(&host, guest), about(&other, guest)], [shown, shown]);
+    assert_eq!([host[0].color, other[0].color], [Some(0xFF_5555); 2]);
+    assert_eq!(command(&mut t, "waypoint list"), (true, 1), "not tracked in the overworld");
+    // The host leaves: that waypoint ends with the others.
+    let host_name = t.s.name.clone();
+    to_nether(&mut t, &host_name, [8, 80, 0]);
+    assert_eq!(about(&host_waypoints(&t), guest), [GONE]);
+}
+
+/// A player that has just entered shows once its entity has ticked, whether or not its client has
+/// finished loading; one that changes world shows at once (same entity). Before: only once its
+/// client had loaded (or after 3 seconds).
+#[test]
+fn an_arriving_player_shows_after_its_first_tick() {
+    let mut t = open("m10-first-tick");
+    publish(&mut t, false);
+    let _g = join(&mut t, "Guest0", 2);
+    let guest = uuid_of_guest(&t, 0);
+    let pass = |t: &mut T| {
+        t.s.waypoints.note_movement_packet(t.s.player_id);
+        t.s.waypoints_tick();
+        about(&host_waypoints(t), guest).len()
+    };
+    assert_eq!(pass(&mut t), 0, "before its first tick");
+    t.s.tick += 1;
+    let loading = |t: &T| !t.s.lan.as_ref().unwrap().guests[0].ctx.as_ref().unwrap().loaded;
+    assert!(loading(&t));
+    assert_eq!(pass(&mut t), 1, "its client still loading");
+    let host_name = t.s.name.clone();
+    to_nether(&mut t, &host_name, [0, 80, 0]);
+    to_nether(&mut t, "Guest0", [4, 80, 0]);
+    host_waypoints(&t);
+    t.s.waypoints_tick();
+    assert!(loading(&t));
+    assert_eq!(about(&host_waypoints(&t), guest).len(), 1, "same tick, same entity");
+}
+
+/// A dead player leaves the bar of the others, and theirs leaves its own, when its body is removed
+/// (20 ticks); both come back with the respawn. Before: the point of the dead stayed until it
+/// respawned.
+#[test]
+fn a_dead_player_leaves_the_locator_bar() {
+    let (mut t, g) = with_guests("m10-dead", &[NEAR]);
+    let (host, guest) = (t.s.uuid, uuid_of_guest(&t, 0));
+    let death = |t: &mut T, ticks: i32| {
+        let vit = &mut t.s.lan.as_mut().unwrap().guests[0].ctx.as_mut().unwrap().vit;
+        (vit.dead, vit.health, vit.death_time) = (true, 0.0, ticks);
+        t.s.waypoints_tick();
+    };
+    death(&mut t, 19);
+    assert!(host_waypoints(&t).is_empty(), "the body still lies there");
+    death(&mut t, 20);
+    assert_eq!(about(&host_waypoints(&t), guest), [GONE]);
+    assert_eq!(about(&guest_waypoints(&t, &g[0].from), host), [GONE], "its own bar");
+    t.s.as_guest(0, |s| s.perform_respawn());
+    t.s.waypoints_tick();
+    let place = |t: &T| WaypointPos::Block(crate::mobs::mth::block_of(t.s.pos));
+    assert_eq!(about(&guest_waypoints(&t, &g[0].from), host), [(WaypointOp::Track, place(&t))], "at once for the respawned");
+    assert!(about(&host_waypoints(&t), guest).is_empty(), "new entity, not ticked yet");
+    t.s.tick += 1;
+    t.s.waypoints.note_movement_packet(t.s.player_id);
+    t.s.waypoints_tick();
+    assert_eq!(about(&host_waypoints(&t), guest).len(), 1);
+}

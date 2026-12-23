@@ -274,6 +274,9 @@ pub struct Server {
     pub(crate) slots: Vec<Option<Stack>>,
     pub(crate) loaded: bool,
     pub(crate) joined_tick: u64,
+    /// Tick the player entity was made in (arrival in the game, respawn): it goes from one world
+    /// to another without a new one.
+    pub(crate) entity_born_tick: u64,
     /// Mining ticks lived by this player (the game's own counter): advances on every mining
     /// tick, restarts from zero only with a new player (connection, respawn).
     pub(crate) mine_ticks: i64,
@@ -298,8 +301,8 @@ pub struct Server {
     pub(crate) stage_log: crate::tick_stages::TickStageLog,
     /// Read thread of the send queue (`RUSTCRAFT_OPT_ASYNC_LOAD`), created on first use.
     pub(crate) loader: Option<crate::loader::Loader>,
-    /// Locator bar waypoints of the world's players (`waypoints.rs`): never swapped.
-    pub(crate) waypoints: crate::waypoints::Waypoints,
+    /// Locator bar waypoints of the active world (`waypoints.rs`), swapped with it.
+    pub(crate) waypoints: Box<crate::waypoints::Waypoints>,
     // Time.
     pub(crate) time: i64,
     /// World clocks (`world_clocks.rs`): name and total ticks, in registry order.
@@ -648,6 +651,7 @@ impl Server {
             slots: pdata.slots.clone(),
             loaded: false,
             joined_tick: 0,
+            entity_born_tick: 0,
             mine_ticks: 0,
             demo_world: crate::demo::launch_demo(),
             demo: crate::demo::Demo::default(),
@@ -894,6 +898,7 @@ impl Server {
         self.progress_join(); // S9: advancements (first packet), statistics to resend
         self.load_root_vehicle(); // F04: remounts the saved vehicle
         self.joined_tick = self.tick;
+        self.entity_born_tick = self.tick;
     }
 
     /// Player attributes changed since the last send (W8a, `attrs.rs`): file bases,
@@ -1648,7 +1653,7 @@ impl Server {
                 self.lan_tick(); // S9: guests
             }
             // Every move of the tick done (host, guests, entities): locator bar waypoints.
-            self.waypoints_sync();
+            self.waypoints_tick();
             self.stage_log.lap(TickStage::LanGuests);
             self.tick += 1;
         }
