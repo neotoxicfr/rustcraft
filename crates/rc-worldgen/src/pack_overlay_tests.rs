@@ -175,8 +175,9 @@ fn noise_amplitudes_out_of_bounds_are_refused() {
     for amplitude in ["0", "-1", "1.1e6", "0.000009"] {
         assert!(!read(&format!(r#""base_amplitude": {amplitude}"#)), "{amplitude} accepted");
     }
-    // `normalize` read from a world's file, where a boolean is a byte.
-    for (normalize, valid) in [("true", true), ("0", true), ("1", true), (r#""legacy""#, true), ("2", false)] {
+    // `normalize` in a pack's file: a number is no boolean there (a world's file has its bytes turned
+    // back into booleans before, `file_json`).
+    for (normalize, valid) in [("true", true), ("0", false), ("1", false), (r#""legacy""#, true), ("2", false)] {
         assert_eq!(read(&format!(r#""normalize": {normalize}"#)), valid, "{normalize}");
     }
     for (modifiers, valid) in [("[0]", true), ("[1000000]", true), ("[-0.1]", false), ("[1000001]", false)] {
