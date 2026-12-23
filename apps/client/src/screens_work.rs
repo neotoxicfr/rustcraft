@@ -632,8 +632,9 @@ fn affine_scale(s: f32) -> [f32; 6] {
     [s, 0.0, 0.0, s, 0.0, 0.0]
 }
 
-/// Last content sent in the slot `dyn/map/0`: map, generation, content stamp.
-static MAP_SLOT: std::sync::Mutex<Option<(i32, u32, u64)>> = std::sync::Mutex::new(None);
+/// Last content sent in the slot `dyn/map/0`: interface that holds it (a reload of the resources makes another one, its slot
+/// empty), map, generation, content stamp.
+static MAP_SLOT: std::sync::Mutex<Option<(usize, i32, u32, u64)>> = std::sync::Mutex::new(None);
 
 /// Sprite of each map decoration (`maps::DECORATIONS`).
 static DECORATION_SPRITES: std::sync::LazyLock<Vec<String>> =
@@ -644,7 +645,8 @@ static DECORATION_SPRITES: std::sync::LazyLock<Vec<String>> =
 fn draw_map_preview(cx: &mut Ctx<'_, '_>, id: i32, x: i32, y: i32, s: f32) {
     let store = crate::maps::store();
     let Some(d) = store.get(id) else { return };
-    let key = (id, store.generation, d.content_stamp(rc_data::opt_switch!("RUSTCRAFT_OPT_MAP_VERSION")));
+    let stamp = d.content_stamp(rc_data::opt_switch!("RUSTCRAFT_OPT_MAP_VERSION"));
+    let key = (cx.gui.font_generation(), id, store.generation, stamp);
     let mut last = MAP_SLOT.lock().unwrap_or_else(|p| p.into_inner());
     if *last != Some(key) {
         let pal = crate::maps::palette();
