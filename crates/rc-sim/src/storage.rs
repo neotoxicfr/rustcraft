@@ -75,19 +75,43 @@ pub fn read_level(dir: &Path, old: bool) -> Result<Nbt, Error> {
     nbtio::read_dat(&dir.join(if old { "level.dat_old" } else { "level.dat" }))
 }
 
-/// Root of `level.dat` as the world list reads it, like the game: the player (`Data.Player`) and
-/// the old generation settings (`Data.WorldGenSettings`) are skipped without being decoded, so
-/// damage in them no longer turns the world into an unreadable one (26.3 writes neither; older
-/// worlds do).
+/// `Data` of `level.dat` as the world list reads it ([`level_summary`]), like the game: the player
+/// (`Data.Player`) and the old generation settings (`Data.WorldGenSettings`) are skipped without
+/// being decoded, so damage in them no longer turns the world into an unreadable one (26.3 writes
+/// neither; older worlds do).
 pub fn read_level_summary(dir: &Path) -> Result<Nbt, Error> {
-    let path = dir.join("level.dat");
-    let raw = std::fs::read(&path).map_err(|e| Error::io(&path, e))?;
-    let bytes = nbtio::decompress_auto(&raw).map_err(|e| Error::io(&path, e))?;
-    match nbt::read_named_skipping(&mut Reader::new(&bytes), "Data", &["Player", "WorldGenSettings"]) {
+    let summary = |bytes: &[u8]| match nbt::read_named_skipping(
+        &mut Reader::new(bytes),
+        "Data",
+        &["Player", "WorldGenSettings"],
+    ) {
         Ok(Some((_, root @ Nbt::Compound(_)))) => Ok(root),
-        Ok(_) => Err(Error::Format(format!("{} : NBT root is not a compound", path.display()))),
-        Err(e) => Err(Error::Format(format!("{} : NBT : {e}", path.display()))),
+        Ok(_) => Err(Error::Format("NBT root is not a compound".into())),
+        Err(e) => Err(Error::Format(format!("NBT : {e}"))),
+    };
+    level_summary(nbtio::read_dat_with(&dir.join("level.dat"), summary)?)
+}
+
+/// `Data` of a `level.dat`, its settings (features, difficulty) brought to this version from any
+/// other: what the list, the opening and the recovery of a world know about it, never written. Like
+/// in the game, a world whose `version` field is neither of the two formats it knows, or whose
+/// settings do not convert, is unreadable. The version the file was written with stays in it.
+pub fn level_summary(root: Nbt) -> Result<Nbt, Error> {
+    let data = nbtio::take(root, "Data").filter(|d| matches!(d, Nbt::Compound(_)));
+    let mut data = data.ok_or_else(|| Error::Format("level.dat without Data".into()))?;
+    if !crate::level::is_before_anvil(&data) && nbtio::int(&data, "version") != Some(crate::level::STORAGE.into()) {
+        return Err(Error::Format("level.dat of an unknown format".into()));
     }
+    let kind = rc_datafix::FileKind::LevelSummary;
+    let written = data.get("DataVersion").cloned();
+    if let rc_datafix::Outcome::Failed(failure) = nbtio::upgrade(kind, &mut data, &Default::default()) {
+        return Err(Error::Format(failure.to_string()));
+    }
+    match written {
+        Some(version) => set(&mut data, "DataVersion", version),
+        None => nbtio::remove(&mut data, "DataVersion"),
+    }
+    Ok(data)
 }
 
 /// Threads for the folder work spread over the cores (optimisation, backup copy, deletion):
@@ -1576,6 +1600,8 @@ mod tests {
         let player = Nbt::Compound(vec![("CustomName".into(), Nbt::String("MARK".into()))]);
         let data = Nbt::Compound(vec![
             ("Player".into(), player),
+            ("DataVersion".into(), Nbt::Int(4900)),
+            ("version".into(), Nbt::Int(19133)),
             ("LevelName".into(), Nbt::String("Old".into())),
             ("WorldGenSettings".into(), Nbt::Compound(vec![("seed".into(), Nbt::Long(3))])),
         ]);
@@ -1585,9 +1611,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("level.dat"), nbtio::gzip(&raw)).unwrap();
         assert!(read_level(&dir, false).is_err());
-        let root = read_level_summary(&dir).unwrap();
-        let want = Nbt::Compound(vec![("LevelName".into(), Nbt::String("Old".into()))]);
-        assert_eq!(root.get("Data"), Some(&want));
+        let data = read_level_summary(&dir).unwrap();
+        assert_eq!(data.get("LevelName"), Some(&Nbt::String("Old".into())));
+        assert!(data.get("Player").is_none() && data.get("WorldGenSettings").is_none());
         std::fs::write(dir.join("level.dat"), nbtio::gzip(&raw[..at])).unwrap();
         assert!(read_level_summary(&dir).is_err(), "truncated");
     }
@@ -1617,6 +1643,7 @@ mod tests {
             ("recipeBook".into(), Nbt::Compound(vec![("recipes".into(), recipes)])),
         ]);
         let data = Nbt::Compound(vec![
+            ("version".into(), Nbt::Int(19133)),
             ("LevelName".into(), Nbt::String("Old".into())),
             ("LastPlayed".into(), Nbt::Long(5)),
             ("Player".into(), player),

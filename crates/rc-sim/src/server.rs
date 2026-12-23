@@ -172,6 +172,20 @@ impl Handle {
     }
 }
 
+/// The player `level.dat` names as the owner of the world, once the files of an old world are where
+/// they are now looked for: the player's file moves too. The screens have already seen to that, asking
+/// first; whoever opens a world without them (a dedicated server) has it done without a question.
+pub(crate) fn ready_to_open(world: &std::path::Path) -> (Option<u128>, Result<(), Error>) {
+    let owner = |level: Result<Level, Error>| level.ok().and_then(|l| l.singleplayer_uuid);
+    match Level::read(world) {
+        Ok(old) if rc_datafix::requires_file_fixing(old.data_version) => {
+            let upgraded = crate::world_upgrade::unattended(world);
+            (owner(if upgraded.is_ok() { Level::read(world) } else { Ok(old) }), upgraded)
+        }
+        level => (owner(level), Ok(())),
+    }
+}
+
 /// Opens the world on a dedicated thread and returns the client's session.
 pub fn start(opts: Options, data: Arc<VersionData>) -> Result<(rc_client::Session, Handle), rc_client::Error> {
     start_in_language(opts, data, None)
@@ -186,7 +200,7 @@ pub fn start_in_language(
 ) -> Result<(rc_client::Session, Handle), rc_client::Error> {
     let language_request: LanguageRequest = Arc::default();
     let lr = language_request.clone();
-    let level_uuid = Level::read(&opts.world).ok().and_then(|l| l.singleplayer_uuid);
+    let (level_uuid, upgraded) = ready_to_open(&opts.world);
     let uuid = level_uuid.unwrap_or(opts.uuid);
     let (session, peer) = rc_client::memory::session(data.clone(), uuid)?;
     let paused = Arc::new(AtomicBool::new(false));
@@ -217,7 +231,11 @@ pub fn start_in_language(
         // Before the world opens: its load functions already speak the client's language.
         crate::commands::cmds_ents::set_client_language(language);
         let _ = peer.send(Event::LoginFinished);
-        match Server::open(opts, uuid, data, peer, p) {
+        let opened = match upgraded {
+            Ok(()) => Server::open(opts, uuid, data, peer, p),
+            Err(e) => Err((peer, e)),
+        };
+        match opened {
             Ok(mut s) => {
                 s.saving = sv;
                 s.language_req = lr;
@@ -560,8 +578,9 @@ impl Server {
             Err(e) => return fail(peer, e),
         };
         // A world of an older version opens converted (`Level::read`), one of a newer version
-        // as it is (after the backup offered by the world list), like the game. Only a world
-        // whose files must be moved first, or older than the conversion covers, is refused.
+        // as it is (after the backup offered by the world list), like the game. A world whose
+        // files are still to be moved (`ready_to_open`), or older than the conversion covers, is
+        // refused.
         let version = level.data_version;
         if rc_datafix::requires_file_fixing(version) || version < rc_datafix::OLDEST_CONVERTIBLE {
             let e = Error::Refused(format!("world with data version {version}: open it first with the official game 26.3"));

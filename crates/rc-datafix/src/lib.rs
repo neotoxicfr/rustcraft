@@ -232,9 +232,10 @@ fn unchanged_until_convertible(kind: FileKind, root: &Nbt, from: i32, context: &
 }
 
 /// Brings `root` from version `from` to version `to` only, as the game's file moves do
-/// ([`Outcome::Current`] and [`Outcome::Newer`] are then relative to `to`).
+/// ([`Outcome::Current`] and [`Outcome::Newer`] are then relative to `to`). A level summary converts
+/// from any version: it is shown, never written.
 pub fn upgrade_to(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &Context<'_>) -> Outcome {
-    if from < to && from < OLDEST_CONVERTIBLE {
+    if from < to && from < OLDEST_CONVERTIBLE && kind != FileKind::LevelSummary {
         return Outcome::TooOld(from);
     }
     convert(kind, root, from, to, context)
@@ -249,8 +250,9 @@ fn convert(kind: FileKind, root: &mut Nbt, from: i32, to: i32, context: &Context
     if from > to {
         return Outcome::Newer(from);
     }
-    // The client's two files hold neither blocks nor items.
-    let needs_tables = from <= tables::NEEDED_UNTIL && !matches!(kind, FileKind::Options | FileKind::DebugProfile);
+    // The client's two files and the settings of a world hold neither blocks nor items.
+    let no_items = matches!(kind, FileKind::Options | FileKind::DebugProfile | FileKind::LevelSummary);
+    let needs_tables = from <= tables::NEEDED_UNTIL && !no_items;
     if needs_tables && tables::tables().is_none() {
         return Outcome::TooOld(from);
     }

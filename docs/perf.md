@@ -5303,10 +5303,7 @@ stays behind its switch (`=0`: old path).
 - Fidelity fixes found on the way: worlds with only `level.dat_old` listed (unreadable, dated
   by that file); folder names compared in UTF-16 units; backup entries dated with the local time
   of the copy (were 1980-01-01).
-- Differences with the game noted, not fixed here: a `level.dat` without `version` 19133/19132
-  is unreadable for the game (shown normally here); a missing `LastPlayed` is 0 for the game
-  (date of 1970 shown), -1 here (no date); `Version` present without `Name` gives the current
-  version name in the game, "unknown" here; a failed access when opening Edit makes the game
+- Differences with the game noted, not fixed here: a failed access when opening Edit makes the game
   re-read the list (toast only here); the game's backup walks the folder in its listing order
   (entry order differs here, same content).
 ## C4-M37: invisible blocks of a structure block's save area, one GPU instance per cell (03/11, loaded machine)
