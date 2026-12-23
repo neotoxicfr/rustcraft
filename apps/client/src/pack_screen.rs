@@ -633,12 +633,10 @@ impl PackScreen {
             return;
         }
         let t = |k: &str| tr(&gui.lang, k, &[]);
-        let mut c = Column::new(
+        let mut c = Column::question(
             Component::translate("pack.incompatible.confirm.title", vec![]),
             Component::translate(format!("pack.incompatible.confirm.{}", s.entry.compat.key()), vec![]),
             vec![(YES, t("gui.yes"), 150), (NO, t("gui.no"), 150)],
-            20,
-            0,
         );
         c.layout(gui);
         self.confirm = Some(Confirm::Incompatible(id.to_owned(), c));
@@ -1194,12 +1192,10 @@ fn dropped_files(confirm: &mut Option<Confirm>, dropping: &mut bool, path: &std:
 fn drop_confirm(gui: &Gui, files: Vec<PathBuf>) -> Confirm {
     let t = |k: &str| tr(&gui.lang, k, &[]);
     let names = files.iter().filter_map(|f| f.file_name()).map(|n| n.to_string_lossy()).collect::<Vec<_>>().join(", ");
-    let mut c = Column::new(
+    let mut c = Column::question(
         Component::translate("pack.dropConfirm", vec![]),
         Component::text(names),
         vec![(YES, t("gui.yes"), 150), (NO, t("gui.no"), 150)],
-        20,
-        0,
     );
     c.layout(gui);
     Confirm::Drop(files, c)

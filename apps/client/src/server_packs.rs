@@ -963,7 +963,7 @@ impl App {
         let lang = self.renderer.as_ref().map(|r| &r.gui.lang);
         let t = |k: &str| lang.map_or_else(|| k.to_owned(), |l| widgets::tr(l, k, &[]));
         let (yes, no) = if required { (t("gui.proceed"), t("menu.disconnect")) } else { (t("gui.yes"), t("gui.no")) };
-        let column = Column::new(title, message, vec![(YES, yes, 150), (NO, no, 150)], 20, 0);
+        let column = Column::question(title, message, vec![(YES, yes, 150), (NO, no, 150)]);
         sp.prompt = Some(PromptScreen { requests, required, column, opened: Instant::now() });
         self.grab(false);
     }
