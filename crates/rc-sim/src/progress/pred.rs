@@ -168,6 +168,10 @@ impl crate::loot::LootWorld for LootView<'_> {
         self.entities
     }
 
+    fn item_test(&self, p: &Value, s: Option<&Stack>) -> Option<bool> {
+        Some(self.sv.p_item(p, s))
+    }
+
     fn attacker_level(&self, ench: &str) -> i32 {
         self.ctx.attacker.map_or(0, |w| self.sv.w_enchantment_level(w, &full_id(ench)))
     }
@@ -273,6 +277,16 @@ pub(crate) fn num(v: &Value) -> Option<f64> {
     v.as_f64().or_else(|| v.as_bool().map(|b| f64::from(u8::from(b))))
 }
 
+/// Whole number, a real cut to an int.
+pub(crate) fn whole(v: &Value) -> Option<i64> {
+    v.as_i64().or_else(|| num(v).map(|n| n as i64))
+}
+
+/// Flag of a pack file or of a command: any number but zero is set (0.5 and 256 too).
+pub(crate) fn flag(v: &Value) -> Option<bool> {
+    num(v).map(|n| n != 0.0)
+}
+
 /// Integer bounds: a lone number or `{min, max}` (absent: everything), reals cut to ints.
 pub fn ints(v: Option<&Value>, x: i64) -> bool {
     match v {
@@ -321,10 +335,9 @@ pub fn in_set(v: &Value, id: &str, tag: &dyn Fn(&str, &str) -> bool) -> bool {
     }
 }
 
-/// Flag `k`; a number written in a command counts by its low byte, like the game's.
+/// Flag `k`, read by [`flag`].
 fn opt_bool(v: &Value, k: &str) -> Option<bool> {
-    let v = v.get(k)?;
-    v.as_bool().or_else(|| v.as_f64().map(|n| n as i64 as i8 != 0))
+    flag(v.get(k)?)
 }
 
 /// Components an entity can carry besides those of its species (named `species/part`).
@@ -848,9 +861,9 @@ impl Server {
             return false;
         }
         if let Some(n) = b.get("nbt") {
-            let Some(be) = self.be_get(p) else { return false };
+            let Some(be) = self.block_data_view(p) else { return false };
             let Some(want) = nbt_of_json(n) else { return false };
-            if !crate::commands::select::nbt_matches(&want, be) {
+            if !crate::commands::select::nbt_matches(&want, &be) {
                 return false;
             }
         }
@@ -1274,7 +1287,7 @@ impl Server {
                     .all(|s| v.get(*s).is_none_or(|ip| self.p_item(ip, self.w_equipment(w, s).as_ref())))
             }
             "minecraft:periodic_tick" => {
-                let n = v.as_i64().unwrap_or(1).max(1);
+                let n = whole(v).unwrap_or(1).max(1);
                 let tc = match self.w_mob(w) {
                     Some(m) => i64::from(m.tick_count),
                     None => self.tick as i64,
@@ -1461,7 +1474,7 @@ impl Server {
         }
         if let Some(Value::Object(recipes)) = v.get("recipes") {
             for (id, want) in recipes {
-                if known.contains(full_id(id).as_ref()) != want.as_bool().unwrap_or(true) {
+                if known.contains(full_id(id).as_ref()) != flag(want).unwrap_or(true) {
                     return false;
                 }
             }
@@ -1552,7 +1565,7 @@ impl Server {
         if let Some(Value::Array(tags)) = p.get("tags") {
             for t in tags {
                 let id = t["id"].as_str().unwrap_or("");
-                let expected = t["expected"].as_bool().unwrap_or(true);
+                let expected = flag(&t["expected"]).unwrap_or(true);
                 let has = match id.strip_prefix('#') {
                     Some(tag) => self.p_tag("minecraft:damage_type", tag, &d.ty),
                     None => id_eq(id, &d.ty),
@@ -1650,7 +1663,7 @@ impl Server {
             "minecraft:location_check" => {
                 let Some(o) = ctx.origin else { return false };
                 // W8c: offsets at the condition's first level (`offsetX/Y/Z`).
-                let off = |k: &str| v[k].as_i64().unwrap_or(0) as f64;
+                let off = |k: &str| whole(&v[k]).unwrap_or(0) as f64;
                 match v.get("predicate") {
                     Some(p) => {
                         self.p_entity_location(p, [o[0] + off("offsetX"), o[1] + off("offsetY"), o[2] + off("offsetZ")])
@@ -1690,7 +1703,7 @@ impl Server {
             "minecraft:time_check" => {
                 let clock = v["clock"].as_str().unwrap_or("minecraft:overworld");
                 let mut t = self.clocks.iter().find(|c| id_eq(clock, &c.0)).map_or(self.time, |c| c.1);
-                if let Some(p) = v["period"].as_i64()
+                if let Some(p) = whole(&v["period"])
                     && p != 0
                 {
                     t %= p;
