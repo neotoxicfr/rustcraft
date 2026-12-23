@@ -2192,8 +2192,9 @@ impl App {
         self.menus.bring_back();
         if self.chat.is_open() {
             // The chat is back as at its opening: text kept, cursor at the end, no suggestions until
-            // the next keystroke.
+            // the next keystroke, the focus on its field.
             self.chat.shown_again();
+            self.bed.leave_focused = false;
             self.commands_refresh();
             self.cmd.open(&mut self.chat);
             self.commands_send();
