@@ -1030,7 +1030,7 @@ impl Server {
     }
 
     fn mob_waypoint_body(&self, m: &crate::mobs::mob::Mob, transmit_range: f64) -> Body {
-        let team = team_color(self.cmd.scores.team_of_uuid(m.uuid));
+        let team = team_color(self.team_of_mob(m));
         Body {
             id: m.id,
             uuid: m.uuid,

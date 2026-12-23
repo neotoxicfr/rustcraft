@@ -193,11 +193,11 @@ fn sound(s: &mut Server, m: &mut Mob, name: &str, volume: f32) {
 /// inside the world border.
 pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
     // Same scoreboard team; the teams found by UUID (nothing formatted), `None`: the player.
-    let allied = |target_uuid: Option<u128>| {
+    let allied = |target: Option<&Mob>| {
         let scores = &s.cmd.scores;
         !scores.teams.is_empty()
-            && scores.team_of_uuid(m.uuid).is_some_and(|own| match target_uuid {
-                Some(uuid) => scores.uuid_in_team(uuid, &own.name),
+            && scores.team_of_uuid(m.uuid).is_some_and(|own| match target {
+                Some(o) => s.team_of_mob(o).is_some_and(|t| t.name == own.name),
                 None => scores.team_of(&s.name).is_some_and(|t| t.name == own.name),
             })
     };
@@ -213,7 +213,7 @@ pub fn can_target(s: &Server, m: &Mob, e: Ent) -> bool {
             o.alive()
                 && o.kind != Kind::Warden
                 && !o.is_invulnerable()
-                && !allied(Some(o.uuid))
+                && !allied(Some(o))
                 && s.box_in_border(&o.bbox())
         }),
     }

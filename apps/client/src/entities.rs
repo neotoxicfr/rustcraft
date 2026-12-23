@@ -285,6 +285,7 @@ struct BoxKey {
     meta: u64,
     scale: u32,
     table: (usize, usize),
+    framed_map: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -337,6 +338,8 @@ pub struct Entity {
     pub base: [f64; 3],
     pub pos: [f64; 3],
     pub pos_o: [f64; 3],
+    /// Cell where it appeared: a falling block keeps the model it had there.
+    pub spawn_cell: [i32; 3],
     pub yaw: f32,
     pub yaw_o: f32,
     pub pitch: f32,
@@ -745,17 +748,18 @@ impl Entity {
         (p, rc_physics::Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + f64::from(s.h), p[2] + r] })
     }
 
-    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale and
-    /// dimension table stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
+    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale, dimension
+    /// table and the answer of `framed_map` stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
     /// nothing moves, so every frame after the first one of a tick reads the box back.
-    /// `framed_map` is only asked for item frames, and only when the box is computed.
+    /// `framed_map` is only asked for item frames.
     pub fn cached_box(
         &self,
         table: &[[f32; 4]],
         painting: &dyn Fn(i32) -> Option<(u8, u8)>,
         framed_map: &dyn Fn(&Entity) -> bool,
     ) -> rc_physics::Aabb {
-        let compute = || self.bounding_box(table, painting, self.facts.item_frame && framed_map(self)).1;
+        let framed_map = self.facts.item_frame && framed_map(self);
+        let compute = || self.bounding_box(table, painting, framed_map).1;
         if !self.facts.box_cacheable {
             return compute();
         }
@@ -764,6 +768,7 @@ impl Entity {
             meta: self.meta.stamp(),
             scale: box_key_scale(self.scale),
             table: (table.as_ptr() as usize, table.len()),
+            framed_map,
         };
         if let Some(c) = self.box_cache.get()
             && c.key == key
@@ -1399,6 +1404,14 @@ impl Entities {
         e.head_o = e.head - wrap_degrees(e.head - head_before);
     }
 
+    /// The mouse turned the local player's look by these angles (degrees): the previous angles turn
+    /// with the current ones, so that a frame drawn before the next tick shows the look as it is now.
+    pub fn turn_me(&mut self, yaw: f32, pitch: f32) {
+        let Some(e) = &mut self.me else { return };
+        (e.yaw, e.yaw_o) = (e.yaw + yaw, e.yaw_o + yaw);
+        (e.pitch, e.pitch_o) = ((e.pitch + pitch).clamp(-90.0, 90.0), (e.pitch_o + pitch).clamp(-90.0, 90.0));
+    }
+
     /// Entity by id, local player included.
     fn get_mut(&mut self, id: i32) -> Option<&mut Entity> {
         if id == self.local && self.me.is_some() { self.me.as_mut() } else { self.map.get_mut(&id) }
@@ -1530,7 +1543,7 @@ impl Entities {
     }
 
     /// `rider` rides `vehicle`, directly or through other passengers (excluding `gone` entities).
-    fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
+    pub(crate) fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
         let mut todo = vec![vehicle];
         // Bounded: a chain of mounts does not loop, but the data comes from the network.
         for _ in 0..64 {
@@ -1616,6 +1629,7 @@ impl Entities {
                         base: a.pos,
                         pos: a.pos,
                         pos_o: a.pos,
+                        spawn_cell: a.pos.map(|c| c.floor() as i32),
                         yaw,
                         yaw_o: yaw,
                         pitch,

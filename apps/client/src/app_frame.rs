@@ -232,6 +232,9 @@ impl App {
         self.reload_tick();
         let (m5_hide_hand, assets) = (self.m5_hide_hand(), self.assets.clone());
         let followed_shake = self.followed_shake(self.partial() as f32);
+        // Outline of the glowing text (signs).
+        let viewer = self.camera_entity().map_or(self.player.pos, |e| e.pos);
+        let scoped_view = self.scoping_first_person();
         // Top screen (deferred subtitles or not, `pause.rs`).
         let (top, partial) = (self.pause_top(), self.partial() as f32);
         // Hands of the local player for the frame's item models (cast rod, selected slot).
@@ -388,7 +391,7 @@ impl App {
             let entity = |uuid: u128| {
                 let e = self.entities.map.values().find(|e| e.uuid == uuid)?;
                 let feet = e.render_pos(pt);
-                Some((feet, [feet[0], feet[1] + f64::from(e.dims(dims)[1]), feet[2]]))
+                Some((feet, [feet[0], feet[1] + f64::from(e.size(dims).eye), feet[2]]))
             };
             self.hud.more.locate(&hud_more::LocateIn {
                 cam: shot.pos,
@@ -799,6 +802,11 @@ impl App {
             }
             fill_ghost_set(&mut er.ghosts, &self.entities, &self.players, (&self.scores, local_spectator));
             assign_env(&mut er.world, &env);
+            er.terrain_look = entity_render::TerrainLook {
+                shade: self.shade,
+                smooth: self.video.mesh.ao,
+                cutout_leaves: self.video.mesh.cutout_leaves,
+            };
             er.camera = self.exact.camera;
             refresh_player_sets(
                 [&mut er.spectators, &mut er.upside_down, &mut er.extra_ears],
@@ -861,7 +869,9 @@ impl App {
                     render_distance: self.options.i("renderDistance").min(self.env.server_view.max(2)),
                     top: self.world.min_y + self.world.height,
                     state: &|x, y, z| view.state(x, y, z),
+                    viewer,
                     scoping: self.hud.more.scoping,
+                    scoped_view,
                     biome_tints: &biome_tints,
                     cracked: &self.act.cracked_block_entities,
                 },
@@ -876,6 +886,7 @@ impl App {
             }
             let ctx = leash::Ctx {
                 pt,
+                game_time: self.env.env.clocks.game_time,
                 table: &er.dims,
                 local: self.player_id,
                 local_left: self.options.s("mainHand") == "left",
@@ -1030,12 +1041,15 @@ impl App {
             &self.entities,
             &self.players,
             &self.world,
+            &self.misc.leashes,
             shot.pos,
             (shot.yaw, shot.pitch),
             pt,
             self.hud.hidden,
             target,
+            (self.exact.camera, self.camera.view.detached()),
             (&self.scores, &self.local_name, self.env.game_mode == 3),
+            &in_view,
             &self.component_ids,
             &mut self.below_line_keys,
         );

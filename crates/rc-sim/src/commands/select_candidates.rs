@@ -401,6 +401,7 @@ impl Server {
             let team = match c.record {
                 Record::Player => self.cmd.scores.team_of(&self.name),
                 Record::OtherPlayer(p) => self.cmd.scores.team_of(&p.name),
+                Record::Mob(m) => self.team_of_mob(m),
                 r => self.cmd.scores.team_of_uuid(self.record_uuid(r)),
             }
             .map(|t| t.name.as_str());

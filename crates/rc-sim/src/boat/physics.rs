@@ -232,7 +232,7 @@ impl Server {
             .list
             .iter()
             .filter(|m| m.alive() && m.touches(&area) && !c.passengers.contains(&Passenger::Mob(m.id)))
-            .filter(|m| self.mob_pushable(m) && self.teams_allow_push(own, Some(m.uuid)))
+            .filter(|m| self.mob_pushable(m) && self.teams_allow_push_of_mob(c.uuid, m))
             .map(|m| m.id)
             .collect();
         for id in ids {

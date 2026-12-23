@@ -45,6 +45,9 @@ mod tests_c3m11;
 mod tests_g2f05;
 #[cfg(test)]
 mod tests_moving_block_tints;
+// Moving blocks drawn like the terrain, vault items (mission M34).
+#[cfg(test)]
+mod tests_ecarts_m34;
 // Primed TNT and ground items in bulk: fast paths and their benches.
 #[cfg(test)]
 mod tests_mass_entities;
@@ -88,8 +91,8 @@ mod tests_state_textures;
 mod tests_block_entity_cracks;
 #[cfg(test)]
 mod tests_ecarts_m33;
-pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick};
-pub(crate) use objects::{DisplaySub, ObjectsFrame, TextDraw};
+pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick, widened_cull_box};
+pub(crate) use objects::{DisplaySub, ObjectsFrame, TerrainLook, TextDraw};
 use transparency::EntityOit;
 
 /// Client tick specific to the families (free state `Entity::extra`).
@@ -2705,6 +2708,8 @@ pub struct EntityRenderer {
     pub shadows: bool,
     /// Scale of display distances (`clamp(distance / 8, 1, 2.5) × entityDistanceScaling`).
     pub view_scale: f64,
+    /// Shading and options moving blocks take from the terrain; set before `prepare`.
+    pub(crate) terrain_look: TerrainLook,
     /// Dimensions per entity type (width, height, eyes, label).
     pub dims: Vec<[f32; 4]>,
     /// Work buffers reused from one entity to the next.
@@ -3131,6 +3136,8 @@ const LIGHT_GLINT_SPECIAL: u32 = 8 << 18;
 const LIGHT_FIRST_PERSON: u32 = 16 << 18;
 /// Interface context (`gui`): special glint scale 0.5.
 const LIGHT_GUI: u32 = 32 << 18;
+/// Face of a moving block: the instance's rectangle holds the light of its four corners.
+const LIGHT_CORNERS: u32 = 1 << 24;
 
 /// Scale flag of the special glint for a display context (index of
 /// `DISPLAY_CONTEXTS`): interface 0.5, first person 0.75, elsewhere 1 (no flag).
@@ -3514,6 +3521,7 @@ impl EntityRenderer {
             has_shadow,
             shadows: true,
             view_scale: 1.0,
+            terrain_look: TerrainLook::default(),
             dims: data.entity_dims.clone(),
             variant_defs: tex.variants,
             variants: HashMap::new(),
@@ -6740,7 +6748,7 @@ impl EntityRenderer {
         let owner = (e.id, e.pos, ground_item_yaw(e.age, bob_offs));
         let pre = Mat4::from_translation(Vec3::from(rel));
         let post = Mat4::from_rotation_y(age / 20.0 + bob_offs);
-        self.push_item_cluster(models, stack, owner, pre, Some(bob), post, packed)
+        self.push_item_cluster(models, stack, Some(owner), pre, Some(bob), post, packed)
     }
 
     pub fn upload(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, _up: &mut crate::render::upload::Uploader) {
@@ -7159,15 +7167,77 @@ fn pulse_alpha(e: &Entity, id: u8, pt: f32) -> f32 {
     }
 }
 
-/// Block light a mob is drawn with, `world` being the one at the block of its eyes: 15 while it burns
-/// and for the kinds that light themselves. Its leash rope uses the same value at that end.
+/// Block light an entity is drawn with, `world` being the one at the block of its eyes: 15 while it
+/// burns and for the kinds that light themselves. Its leash rope and its name use the same value.
 pub(crate) fn block_light(e: &Entity, world: u8) -> u8 {
     match e.kind.as_str() {
         _ if e.flags() & 1 != 0 => 15,
         "vex" | "magma_cube" | "wither" | "blaze" | "allay" => 15,
+        "fireball" | "small_fireball" | "dragon_fireball" | "eye_of_ender" | "wither_skull" | "shulker_bullet" => 15,
         "glow_squid" => glow_squid_light(e, world),
+        "glow_item_frame" => world.max(5),
+        "experience_orb" => (world + 7).min(15),
         _ => world,
     }
+}
+
+/// Raw light (block, sky) entity `e`, whose eyes are at `eye`, is drawn with when its feet are at
+/// `at`: the one at the block of its eyes. A marker armor stand has no box and is often sunk in the
+/// ground: it takes the brightest block of the box it would have otherwise, at its tick position
+/// (scale attribute left out).
+pub(crate) fn light_probe(
+    e: &Entity,
+    eye: f32,
+    at: [f64; 3],
+    light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+) -> (u8, u8) {
+    let is_stand = e.facts.size_rules.distance == DistanceRule::ArmorStand;
+    if is_stand && e.meta_byte(15) & 0x10 != 0 {
+        return brightest_in_box(e.pos, if e.meta_byte(15) & 1 != 0 { [0.25, 0.9875] } else { [0.5, 1.975] }, light);
+    }
+    light(at[0].floor() as i32, (at[1] + f64::from(eye)).floor() as i32, at[2].floor() as i32)
+}
+
+/// Light of the first of the brightest blocks (the greater of its two levels) touched by the box of
+/// size `[width, height]` standing at `feet`; x first, then y, then z, up to the first full level.
+fn brightest_in_box(
+    feet: [f64; 3],
+    [width, height]: [f32; 2],
+    light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+) -> (u8, u8) {
+    let r = f64::from(width / 2.0);
+    let side = |c: f64| (c - r).floor() as i32..=(c + r).floor() as i32;
+    let up = feet[1].floor() as i32..=(feet[1] + f64::from(height)).floor() as i32;
+    let mut best: Option<(u8, u8)> = None;
+    for z in side(feet[2]) {
+        for y in up.clone() {
+            for x in side(feet[0]) {
+                let l = light(x, y, z);
+                if l.0.max(l.1) == 15 {
+                    return l;
+                }
+                if best.is_none_or(|b| l.0.max(l.1) > b.0.max(b.1)) {
+                    best = Some(l);
+                }
+            }
+        }
+    }
+    best.unwrap_or_default()
+}
+
+/// Light (block, sky) of everything drawn with entity `e`, its name included: [`light_probe`], then
+/// what the entity lights by itself, or the level its display forces.
+pub(crate) fn entity_light(
+    e: &Entity,
+    eye: f32,
+    at: [f64; 3],
+    light: &dyn Fn(i32, i32, i32) -> (u8, u8),
+) -> (u8, u8) {
+    if let Some(forced) = e.display.as_deref().and_then(DisplayState::forced_light) {
+        return forced;
+    }
+    let (b, s) = light_probe(e, eye, at, light);
+    (block_light(e, b), s)
 }
 
 /// Glow squid: 15 falling back to 0 over the last 10 ticks of darkness (index 17), never under the
@@ -7586,14 +7656,6 @@ impl EntityRenderer {
         self.cur_kind = None;
     }
 
-    /// Height, eyes and label without scale (`Entity::dims`), kept for the current entity.
-    pub(super) fn dims_of(&self, e: &Entity) -> [f32; 3] {
-        match self.cur_size {
-            Some((b, _)) if self.is_current(e) => [b.h, b.eye, b.tag],
-            _ => e.dims(&self.dims),
-        }
-    }
-
     /// Full size (`Entity::size`), kept for the current entity.
     pub(super) fn size_of(&self, e: &Entity) -> Size {
         match self.cur_size {
@@ -7602,8 +7664,8 @@ impl EntityRenderer {
         }
     }
 
-    /// Raw light probe (block, sky) at the eyes' block of `e` placed at `world` (eye height
-    /// without scale), done once for the entity currently in `prepare` and this point.
+    /// Raw light (block, sky) of `e` placed at `world` ([`light_probe`]), read once for the entity
+    /// currently in `prepare` and this point.
     pub(super) fn eye_light(&self, e: &Entity, world: [f64; 3], light: &dyn Fn(i32, i32, i32) -> (u8, u8)) -> (u8, u8) {
         let keep = self.opt.light_once && self.is_current(e);
         let key = world.map(f64::to_bits);
@@ -7613,8 +7675,7 @@ impl EntityRenderer {
         {
             return v;
         }
-        let eye_y = world[1] + f64::from(self.dims_of(e)[1]);
-        let v = light(world[0].floor() as i32, eye_y.floor() as i32, world[2].floor() as i32);
+        let v = light_probe(e, self.size_of(e).eye, world, light);
         if keep {
             self.cur_light.set(Some((key, v)));
         }

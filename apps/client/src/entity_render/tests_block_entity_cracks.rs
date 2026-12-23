@@ -35,7 +35,9 @@ fn crack_faces(k: &mut Kit, state: u32, mined: bool) -> Vec<ModelFace> {
         render_distance: 12,
         top: 320,
         state: &|_, _, _| 0,
+        viewer: [0.5, 64.0, 3.5],
         scoping: false,
+        scoped_view: false,
         biome_tints: &biome,
         cracked: if mined { &cracked[..] } else { &[] },
     };
