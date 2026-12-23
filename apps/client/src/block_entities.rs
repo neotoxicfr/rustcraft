@@ -8,6 +8,7 @@ use hashbrown::HashMap;
 
 use rc_data::VersionData;
 use rc_proto::nbt::Nbt;
+use rc_proto_v777::item::ItemStack;
 
 use crate::geyser::GeyserLaunch;
 
@@ -399,13 +400,6 @@ impl Props {
     }
 }
 
-/// Item stack read from an NBT: id (`item` registry), count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stack {
-    pub item: i32,
-    pub count: i32,
-}
-
 /// Face of a sign.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SignFace {
@@ -462,16 +456,16 @@ pub enum Data {
     /// Back, left, right, front faces: item (registry id) or nothing.
     Pot([Option<i32>; 4]),
     /// Slots (campfire 4, shelf 3); bottom alignment (shelf).
-    Items(Vec<Option<Stack>>, bool),
+    Items(Vec<Option<Box<ItemStack>>>, bool),
     /// Brushable block: item and side hit.
-    Brushable(Option<Stack>, Option<u8>),
+    Brushable(Option<Box<ItemStack>>, Option<u8>),
     /// Spawner: id of the display entity, player range, delay, minimum delay (restored by
     /// block event 1).
     Spawner(Option<String>, i32, i32, i32),
     /// Trial spawner: entity, next spawn (game time).
     Trial(Option<String>, i64),
     /// Vault: displayed item.
-    Vault(Option<Stack>),
+    Vault(Option<Box<ItemStack>>),
     /// Gateway: age.
     Gateway(i64),
     /// Moving piston: moved state, direction, progress, extending, source.
@@ -590,8 +584,6 @@ struct Tables {
     /// Beacon base block, conduit effect block (tags received).
     beacon_base: Vec<bool>,
     conduit_frame: Vec<bool>,
-    /// Item id per name.
-    items: HashMap<String, i32>,
     /// Noxious gas outlet above potent sulfur.
     gas: crate::particles::GasTables,
     /// Note block (block events: note particle).
@@ -677,6 +669,8 @@ pub struct BlockEntities {
     pub chunks: HashMap<(i32, i32), HashMap<[i32; 3], BlockEntity>>,
     tables: Tables,
     data: std::sync::Arc<VersionData>,
+    /// Names of the received registries: the components of the items shown refer to them.
+    pub received: crate::creative::Received,
     /// List version (additions, removals, state changes).
     pub version: u64,
     /// Player heads whose skin must be requested: (identity, `textures` property).
@@ -718,7 +712,7 @@ fn as_bool(n: Option<&Nbt>) -> bool {
     n.and_then(Nbt::as_i64).is_some_and(|v| v != 0)
 }
 
-fn uuid_of(n: &Nbt) -> Option<u128> {
+pub(crate) fn uuid_of(n: &Nbt) -> Option<u128> {
     match n {
         Nbt::IntArray(a) if a.len() == 4 => Some(a.iter().fold(0u128, |acc, &w| (acc << 32) | u128::from(w as u32))),
         Nbt::String(s) => u128::from_str_radix(&s.replace('-', ""), 16).ok(),
@@ -770,10 +764,6 @@ impl BlockEntities {
             })
             .collect();
         let bedrock = data.blocks.iter().position(|b| b.name == "minecraft:bedrock").unwrap_or(0) as u16;
-        let items = data
-            .registry("minecraft:item")
-            .map(|r| r.entries.iter().enumerate().map(|(i, n)| (n.clone(), i as i32)).collect())
-            .unwrap_or_default();
         BlockEntities {
             chunks: HashMap::new(),
             tables: Tables {
@@ -783,12 +773,12 @@ impl BlockEntities {
                 bedrock,
                 beacon_base: Vec::new(),
                 conduit_frame: Vec::new(),
-                items,
                 gas: crate::particles::GasTables::new(&data),
                 note_block: data.blocks.iter().position(|b| b.name == "minecraft:note_block").map(|i| i as u16),
                 water_fluid: data.fluids.iter().map(|f| f.contains("water")).collect(),
             },
             data,
+            received: Default::default(),
             version: 0,
             heads: Vec::new(),
             tests: Default::default(),
@@ -1198,14 +1188,20 @@ impl BlockEntities {
         tunable.then_some((crate::particles::Kind::Note, at, [f64::from(note) / 24.0, 0.0, 0.0]))
     }
 
-    fn stack(&self, n: &Nbt) -> Option<Stack> {
-        let (id, count) = match n {
-            Nbt::String(s) => (s.as_str(), 1),
-            _ => (get(n, "id")?.as_str()?, get(n, "count").and_then(Nbt::as_i64).unwrap_or(1) as i32),
+    fn stack(&self, n: &Nbt) -> Option<Box<ItemStack>> {
+        let (id, count, components) = match n {
+            Nbt::String(s) => (s.as_str(), 1, None),
+            _ => (
+                get(n, "id")?.as_str()?,
+                get(n, "count").and_then(Nbt::as_i64).unwrap_or(1) as i32,
+                get(n, "components"),
+            ),
         };
-        let id = if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") };
-        let item = *self.tables.items.get(&id)?;
-        (count > 0 && id != "minecraft:air").then_some(Stack { item, count })
+        if matches!(id, "air" | "minecraft:air") {
+            return None;
+        }
+        let names = crate::hotbars::Names::of(&self.data, &self.received, crate::item_ids::indexed_name_lookups());
+        crate::hotbars::shown_stack(id, count, components, &names).map(Box::new)
     }
 
     /// NBT → kept data (§ 1.3), field by field, default values if absent.
@@ -2087,6 +2083,12 @@ fn campfire_particles(e: &mut BlockEntity, props: &Props, pos: [i32; 3], out: &m
     }
 }
 
+/// A plain item shown on a block.
+#[cfg(test)]
+fn shown_item() -> Box<ItemStack> {
+    Box::new(ItemStack { item: 1, count: 1, added: Vec::new(), removed: Vec::new() })
+}
+
 #[cfg(test)]
 mod switch_equivalence_tests;
 
@@ -2497,7 +2499,7 @@ mod tests {
             all
         };
         let vault = state(&d, "minecraft:vault", &[("ominous", "false")]);
-        let item = Data::Vault(Some(Stack { item: 1, count: 1 }));
+        let item = Data::Vault(Some(shown_item()));
         let got = run(&mut bes, vault, "vault", item);
         assert!((120..=280).contains(&got.len()), "{}", got.len());
         for &(n, p, v, h) in &got {

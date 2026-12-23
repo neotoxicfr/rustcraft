@@ -85,6 +85,8 @@ mod tests_mannequin_skin;
 mod tests_state_textures;
 #[cfg(test)]
 mod tests_block_entity_cracks;
+#[cfg(test)]
+mod tests_ecarts_m33;
 pub(crate) use objects::{DisplayState, display_cull_box, display_data, display_tick};
 pub(crate) use objects::{DisplaySub, ObjectsFrame, TextDraw};
 use transparency::EntityOit;
@@ -8170,6 +8172,12 @@ fn ground_item_yaw(age: u32, bob_offs: f32) -> f32 {
 
 /// Evaluation without a world (frames, while waiting for their carrier): given context, carrier present.
 struct HeldEnv(&'static str);
+
+/// Matrix of an item layer in display context `ctx` (index into `DISPLAY_CONTEXTS`).
+fn layer_placement(models: &rc_assets::item::ItemModels, l: &rc_assets::item::Layer, ctx: usize) -> Mat4 {
+    let b = models.baked(l.model).unwrap_or(&models.missing);
+    Mat4::from_cols_array_2d(&b.displays[ctx]).transpose() * Mat4::from_cols_array_2d(&l.local).transpose()
+}
 
 impl rc_assets::item::EvalEnv for HeldEnv {
     fn display_context(&self) -> &str {

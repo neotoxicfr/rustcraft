@@ -205,6 +205,7 @@ impl App {
                 }
                 self.cmd.registry(&name, &entries);
                 self.creative_rec.registry(&name, &entries);
+                self.block_entities.received.registry(&name, &entries);
                 tooltips_items::set_registry(&name, &entries);
                 item_regs::set_registry(&name, &entries);
                 if name == "minecraft:enchantment" {
