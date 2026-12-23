@@ -91,7 +91,7 @@ fn equal(a: f64, b: f64) -> bool {
 }
 
 /// Cells whose blocks act on `c`, each with the part of the way that crosses it: those of its box `b`
-/// where it stands (x, y, z order), or those crossed on `path`, each once.
+/// where it stands (x, y, z order), or those crossed on `path`, again for each segment that does.
 fn crossed_cells(c: &Cart, b: &rc_physics::Aabb, path: &[Move]) -> PerCell<crate::contact::Seen> {
     let mut cells = PerCell::new();
     if path.is_empty() {
@@ -106,15 +106,10 @@ fn crossed_cells(c: &Cart, b: &rc_physics::Aabb, path: &[Move]) -> PerCell<crate
     }
     let mut seen = Vec::new();
     path.iter().for_each(|m| m.cells(c.width() / 2.0, c.height(), &mut seen));
-    for s in seen {
-        if !cells.iter().any(|o| o.0 == s.0) {
-            cells.push(s);
-        }
-    }
-    cells
+    PerCell::from_vec(seen)
 }
 
-/// The move of `c` between `from` and `to` reaches the bubble column cell `p`.
+/// The segment of `c` between `from` and `to` reaches the bubble column cell `p`.
 fn column_reached(c: &Cart, from: [f64; 3], to: [f64; 3], p: [i32; 3]) -> bool {
     let travel = std::array::from_fn(|i| to[i] - from[i]);
     let there = super::bbox_of(c.kind, to).deflate(1.0e-5);
@@ -768,12 +763,23 @@ impl Server {
         let mut lava = 0;
         let mut quench: PerCell<([i32; 3], bool)> = PerCell::new();
         self.carts.ticking = Some((c.pos, c.kind));
+        let mut entered: PerCell<[i32; 3]> = PerCell::new();
         for (p, from, to) in cells {
-            match self.bname(p) {
+            let name = self.bname(p);
+            // On a way, a cell acts for the first segment that touches it. A tripwire is only touched
+            // by its shape: each segment is tried (once pulled, it no longer answers).
+            if !path.is_empty() && name != "minecraft:tripwire" {
+                if entered.contains(&p) {
+                    continue;
+                }
+                entered.push(p);
+            }
+            match name {
                 n if n.ends_with("pressure_plate") => self.plate_entity_inside(p, crate::mobs::recent::vibration::Src::Other),
                 "minecraft:tripwire" => {
                     let (width, height) = c.kind.size();
-                    self.tripwire_entity_inside(p, false, from, to, width / 2.0, height, false);
+                    let straight = (0..3).filter(|&i| from[i] != to[i]).count() > 1;
+                    self.tripwire_entity_inside(p, false, from, to, width / 2.0, height, straight);
                 }
                 "minecraft:big_dripleaf" => self.dripleaf_entity_inside(p, c.on_ground, c.pos[1]),
                 "minecraft:bubble_column" if c.kind.is_boat() => self.boat_in_bubble_column(c, p),
@@ -800,7 +806,7 @@ impl Server {
                     self.cart_hurt(c, "minecraft:cactus", 1.0, None);
                 }
                 "minecraft:honey_block" => self.cart_slides_down_honey(c, p),
-                // Only touched on the way of a short move: no push, like the game.
+                // Crossed by a short segment that ends out of it: no push, like the game.
                 "minecraft:bubble_column" if !path.is_empty() && !column_reached(c, from, to, p) => {}
                 "minecraft:bubble_column" => {
                     let drag_down = self.view().get_bool(self.st(p), rc_data::PropKey::Drag);

@@ -306,9 +306,13 @@ impl Move {
         Move { from, to, wanted: None }
     }
 
-    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement.
+    /// Cells crossed by a box (half-width `half`, height `h`) that makes this movement, each with the
+    /// segment that crosses it, once per segment (a straight line is one).
     pub(crate) fn cells(&self, half: f64, h: f64, out: &mut Vec<crate::contact::Seen>) {
-        crate::contact::path_cells(self.from, self.to, half, h, self.wanted.is_none(), out);
+        match self.wanted {
+            Some(wanted) => crate::contact::segment_cells(self.from, self.to, wanted, half, h, out),
+            None => crate::contact::path_cells(self.from, self.to, half, h, true, out),
+        }
     }
 }
 

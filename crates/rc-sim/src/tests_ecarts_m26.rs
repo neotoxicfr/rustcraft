@@ -514,6 +514,36 @@ fn improved_cart_leaves_a_bubble_column_without_a_push() {
     finish(p, dir);
 }
 
+/// Without ground the height comes first: the cart that leaves the column sideways while it rises or
+/// falls is still in it at the end of the vertical part, so the first of the two passes pushes it, once;
+/// the second goes straight to where it is, out of the column. One that stays in is pushed twice. The
+/// same cart in plain water tells the pushes from the rest.
+#[test]
+fn improved_cart_leaves_a_bubble_column_in_mid_air_with_one_push() {
+    let (mut p, dir) = world("bubbles-air", true);
+    let mut speed = |block: &str, x: f64, vy: f64| {
+        cmd(&mut p, &format!("setblock 2 -50 0 {block}"));
+        let id = vehicle(&mut p, &format!("minecart {x:?} -49.6 0.5 {{Motion:[0.2d,{vy}d,0d]}}"));
+        p.s.minecarts_tick();
+        assert_eq!(p.s.bname([2, -50, 0]), block.split('[').next().unwrap(), "block there");
+        let c = cart(&p, id);
+        assert!(!c.on_ground && c.pos[1] != -49.6, "in mid-air: {:?}", c.pos);
+        let out = (c.vel[1], c.pos[0] - 0.49 >= 3.0);
+        p.s.carts.list.clear();
+        out
+    };
+    for vy in [0.2, -0.2] {
+        for (x, leaves, pushes) in [(3.4, true, 1.0), (3.0, false, 2.0), (3.6, true, 0.0)] {
+            let (water, _) = speed("minecraft:water", x, vy);
+            let (column, left) = speed("minecraft:bubble_column[drag=false]", x, vy);
+            assert_eq!(left, leaves, "from {x}");
+            // The top cell of a column adds 0.1 at each push.
+            assert!((column - water - 0.1 * pushes).abs() < 1.0e-9, "from {x}, {vy}: {water} then {column}");
+        }
+    }
+    finish(p, dir);
+}
+
 /// The player aboard sets it going with its keys, a little more every tick (0.001), and an unlit
 /// powered rail does not stop it while it does; without the keys the rail holds it.
 #[test]
