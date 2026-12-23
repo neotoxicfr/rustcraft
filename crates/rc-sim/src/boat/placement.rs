@@ -72,7 +72,7 @@ impl Server {
             crate::nbtio::set(&mut c.nbt, "data", d);
         }
         let Some(Nbt::Compound(fields)) = crate::items::component(stack, "minecraft:entity_data") else { return };
-        let of_this_type = fields.iter().any(|(k, v)| k == "id" && v.as_str() == Some(c.kind.name()));
+        let of_this_type = fields.iter().any(|(k, v)| k == "id" && v.as_str().is_some_and(|id| crate::resource_id::id_eq(id, c.kind.name())));
         if !of_this_type || (c.kind == CKind::Command && !operator) {
             return;
         }
