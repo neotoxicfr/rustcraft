@@ -95,9 +95,9 @@ fn files_unchanged_up_to_the_chain_are_converted() {
     for from in [OLDEST_CONVERTIBLE, OLDEST_CONVERTIBLE - 1, 4786] {
         assert_eq!(upgraded(stats(from, "used", "ocean_explorer_map")), (Outcome::Upgraded(from), current()));
     }
-    // Renamed in 1.20.3.
-    let grass = stats(3000, "mined", "grass");
-    assert_eq!(upgraded(grass.clone()), (Outcome::TooOld(3000), grass));
+    // Renamed in 1.17.
+    let path = stats(2586, "mined", "grass_path");
+    assert_eq!(upgraded(path.clone()), (Outcome::TooOld(2586), path));
     assert_eq!(upgraded(current()), (Outcome::Current, current()));
 }
 

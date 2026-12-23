@@ -122,7 +122,10 @@ class Notation(unittest.TestCase):
             self.assertEqual(read("level_-1_no_version.in.snbt", "{}"), ("level", "-1", {}))
             table = read("advancements_1500_a.in.snbt", "{DataVersion: 1500, x: 1}")
             self.assertEqual(table, ("advancements", "1500", {"x": nbt.Num("i", 1)}))
+            files = '{level.dat: {Data: {DataVersion: 2860}}}'
+            self.assertEqual(read("world_2860_a.in.snbt", files), ("world", "2860", nbt.from_text(files)))
             for name, text in (
+                ("world_2861_a.in.snbt", files),
                 ("player_a.in.snbt", "{}"),
                 ("player_100_a.in.snbt", "{DataVersion: 99}"),
                 ("player_100_a.in.snbt", "{"),
@@ -149,6 +152,14 @@ class Worlds(unittest.TestCase):
         worlds.write_region(path, chunks)
         self.assertEqual(path.stat().st_size % worlds.SECTOR, 0)
         self.assertEqual(dict(worlds.read_region(path)), chunks)
+
+    def test_whole_worlds(self):
+        files = nbt.from_text(
+            '{"level.dat": {Data: {a: 1b}}, "region/r.0.0.mca": {"0 31": {b: "x"}}, "stats/a.json": "{}\\n"}'
+        )
+        worlds.write_world(self.dir / "w", files)
+        (self.dir / "w" / "session.lock").write_text("lock")
+        self.assertEqual(worlds.read_world(self.dir / "w"), files)
 
     def test_every_compression_and_a_chunk_in_its_own_file(self):
         path, value = self.dir / "r.-1.2.mca", {"a": nbt.Num("i", 1)}
@@ -242,6 +253,21 @@ class Converter(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue(hotbar.is_file())
         self.assertTrue(chunk.is_file())
+
+    def test_a_whole_world(self):
+        name = "world_4771_moved"
+        (self.dir / f"{name}.in.snbt").write_text(
+            '{"level.dat": {Data: {DataVersion: 4771, version: 19133, LevelName: "a", LastPlayed: 5L}}, '
+            '"poi/r.0.0.mca": {"0 0": {DataVersion: 4771, Sections: {}}}, "stats/a.json": "{}"}',
+            encoding="utf-8",
+        )
+        done = self.run_oracle("cases", self.dir)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        files = nbt.from_text((self.dir / f"{name}.out.snbt").read_text(encoding="utf-8"))
+        self.assertEqual(files["players/stats/a.json"], "{}")
+        self.assertEqual(files["level.dat"]["Data"]["LastPlayed"], nbt.Num("l", 0))
+        chunk = files["dimensions/minecraft/overworld/poi/r.0.0.mca"]["0 0"]
+        self.assertGreater(chunk["DataVersion"].value, 4899)
 
     def test_cases(self):
         written = {

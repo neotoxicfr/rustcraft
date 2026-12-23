@@ -533,11 +533,12 @@ converted like any other.
   rule before the conversion existed):
   - 5023 ⇒ opened as it is;
   - 4899 to 5022 (e.g. 5000) ⇒ opened, its data converted as it is read;
-  - below 4899 ⇒ files moved first (`datafix.md`), or, older than the conversion covers, refuse to
-    open and suggest going through the official 26.3 game first;
+  - from `OLDEST_CONVERTIBLE` (2852, `datafix.md`) to 4898 ⇒ upgraded first, its files moved, then
+    opened;
+  - older ⇒ refuse to open and suggest going through the official 26.3 game first;
   - newer ⇒ opened as it is, like the game, after the backup the world list offers.
 - Chunk with `DataVersion` < 5023, whatever the world's own version: converted as it is read from
-  4899 on; an older one is treated as not loadable (empty), never rewritten.
+  `OLDEST_CONVERTIBLE` on; an older one is treated as not loadable (empty), never rewritten.
 - World data pack other than `vanilla` that adds registries (biomes, dimensions…): taken at the
   opening, terrain included (`integrated-server.md`, "Data packs and terrain"). The dimensions a
   pack declares are not written back to `world_gen_settings.dat`, unlike the game: a world whose
