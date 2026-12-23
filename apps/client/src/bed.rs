@@ -478,7 +478,7 @@ impl crate::App {
             .map(|k| crate::options::key_label(&r.gui.lang, options.s(&format!("key_key.{k}"))));
         self.leave_screen();
         self.bed.in_bed_chat = false;
-        self.front.leave_loading();
+        self.front.leave_loading(false);
         self.menus.close_all();
         self.menus.open(crate::menus::Id::Confirm(crate::menus::Confirm::DemoIntro), false);
         self.keys.clear();

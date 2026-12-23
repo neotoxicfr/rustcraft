@@ -398,6 +398,8 @@ pub struct Front {
     stack: Vec<Screen>,
     /// World loading that goes on without its screen, replaced by the demo welcome or a dialog.
     pub(crate) unseen_loading: Option<Loading>,
+    /// It comes back if the screen that replaced it closes first.
+    loading_returns: bool,
     /// Clicks to sound.
     pub clicks: u32,
     splashes: Vec<String>,
@@ -439,6 +441,7 @@ impl Front {
         Front {
             stack: Vec::new(),
             unseen_loading: None,
+            loading_returns: false,
             clicks: 0,
             splashes,
             username,
@@ -637,18 +640,24 @@ impl Front {
     }
 
     /// Another screen takes the place of the loading screen (welcome of the demo, dialog): the loading
-    /// goes on unseen, the server hears of its end as usual ([`Self::loading_done`]).
-    pub fn leave_loading(&mut self) {
+    /// goes on unseen, the server hears of its end as usual ([`Self::loading_done`]). `returns`: it
+    /// comes back if that screen closes first (dialog, not the welcome).
+    pub fn leave_loading(&mut self, returns: bool) {
+        self.loading_returns &= returns;
         if matches!(self.stack.last(), Some(Screen::Loading(l)) if l.joined)
             && let Some(Screen::Loading(l)) = self.stack.pop()
         {
             self.unseen_loading = Some(l);
+            self.loading_returns = returns;
         }
     }
 
     /// The dialog that replaced the loading screen closes: back to this one if the loading still runs.
     /// True if it is shown again.
     pub fn back_to_loading(&mut self) -> bool {
+        if !self.loading_returns {
+            return false;
+        }
         let Some(l) = self.unseen_loading.take() else { return false };
         self.stack.push(Screen::Loading(l));
         true

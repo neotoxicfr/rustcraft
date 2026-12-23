@@ -1,9 +1,9 @@
 //! Keys, options and menus: pause without its menu, keys that acted on nothing, option values on the
-//! grid of the game, screens of the options, window at launch, demo mode. Each test fails on the code
-//! before it.
+//! grid of the game, screens of the options, window at launch, demo mode. Each test fails without the
+//! correction it is about.
 
 use super::*;
-use crate::keys::{self, Input};
+use crate::keys::{self, Input, Opens};
 
 const NO_MOD: ModifiersState = ModifiersState::empty();
 const MIDDLE: u8 = 2;
@@ -73,22 +73,87 @@ fn leaving_the_last_screen_resumes_the_game() {
 
 // ---------- Keys ----------
 
-/// The middle button picks a block and uses the menu of the spectator; both follow their own option.
+/// What a press of `inp` opens in the game: input, assignments, effect of each action.
+fn opened(binds: &keys::Binds, inp: Input) -> Vec<Opens> {
+    binds.matching(inp).filter_map(keys::opens).collect()
+}
+
+/// The keys of the advancements, of the social interactions and of the menu of the spectator open them,
+/// by default and once bound to another key or to a mouse button.
 #[test]
-fn middle_button_serves_two_actions() {
+fn keys_open_what_they_are_bound_to() {
     let mut o = Options::default();
     let mut binds = keys::Binds::default();
     binds.sync(&o);
-    let on = |b: &keys::Binds, button| b.matching(Input::Mouse(button)).collect::<Vec<_>>();
-    assert_eq!(on(&binds, MIDDLE), [keys::PICK, keys::SPECTATOR_HOTBAR]);
-    o.set("key_key.spectatorHotbar", Val::S("key.keyboard.m".into()));
+    let key = Input::Key;
+    assert_eq!(opened(&binds, key(KeyCode::KeyL)), [Opens::Advancements]);
+    assert_eq!(opened(&binds, key(KeyCode::KeyP)), [Opens::Social]);
+    assert_eq!(opened(&binds, Input::Mouse(MIDDLE)), [Opens::SpectatorMenu]);
+    assert!(binds.matching(Input::Mouse(MIDDLE)).any(|i| i == keys::PICK), "and still picks a block");
     o.set("key_key.advancements", Val::S("key.mouse.4".into()));
+    o.set("key_key.socialInteractions", Val::S("key.mouse.5".into()));
+    o.set("key_key.spectatorHotbar", Val::S("key.keyboard.m".into()));
     binds.sync(&o);
-    assert_eq!(on(&binds, MIDDLE), [keys::PICK]);
-    let m = Input::Key(KeyCode::KeyM);
-    assert_eq!(binds.matching(m).collect::<Vec<_>>(), [keys::SPECTATOR_HOTBAR]);
-    let side = binds.matching(Input::Mouse(3)).collect::<Vec<_>>();
-    assert_eq!(side, [keys::ADVANCEMENTS], "advancements on a mouse button");
+    assert_eq!(opened(&binds, Input::Mouse(3)), [Opens::Advancements], "side button");
+    assert_eq!(opened(&binds, Input::Mouse(4)), [Opens::Social]);
+    assert_eq!(opened(&binds, key(KeyCode::KeyM)), [Opens::SpectatorMenu]);
+    for left in [key(KeyCode::KeyL), key(KeyCode::KeyP), Input::Mouse(MIDDLE)] {
+        assert_eq!(opened(&binds, left), [], "{left:?} no longer bound to it");
+    }
+}
+
+/// F3 + L records the performance and stops there: the advancements, on the same key, do not open. A
+/// combination that cannot act, or bound elsewhere, leaves the key to the game.
+#[test]
+fn debug_combination_keeps_the_key_from_the_game() {
+    use crate::debug_keys::combination;
+    let mut o = Options::default();
+    let mut binds = keys::Binds::default();
+    binds.sync(&o);
+    let (l, b) = ("key.keyboard.l", "key.keyboard.b");
+    assert_eq!(opened(&binds, Input::Key(KeyCode::KeyL)), [Opens::Advancements], "the same key");
+    assert!(combination(&o, l, false, false), "whatever the state of the game");
+    assert!(combination(&o, b, true, false) && !combination(&o, b, false, false), "hit boxes need a player");
+    let n = o.s("key_key.debug.switchGameMode").to_owned();
+    assert!(combination(&o, &n, true, true) && !combination(&o, &n, true, false), "{n}: selector");
+    o.set("key_key.debug.profiling", Val::S("key.keyboard.j".into()));
+    assert!(!combination(&o, l, true, true), "bound elsewhere");
+}
+
+/// Order of a key event: the F3 combinations, then the open screens, then the actions of the game,
+/// which alone open the advancements by their key.
+#[test]
+fn debug_keys_come_before_the_screens_and_the_game() {
+    let at = |call: &str| {
+        let source = include_str!("app_window.rs");
+        assert_eq!(source.matches(call).count(), 1, "{call}");
+        source.find(call)
+    };
+    let debug = at("self.debug_key_event(");
+    assert!(debug < at("self.progress_window_event("));
+    assert!(at("self.progress_window_event(") < at("self.game_keyboard("));
+    let progress = include_str!("progress_app.rs");
+    let input = progress.split("fn progress_window_event").nth(1).expect("input of the screen");
+    assert!(!input.contains("open_advancements"), "opened by the assignments only");
+}
+
+/// The key of the social interactions opens them on a server and in a world open to the LAN; alone in
+/// singleplayer, only the message.
+#[test]
+fn social_key_opens_only_in_multiplayer() {
+    assert!(social_opens(false, false), "server");
+    assert!(social_opens(true, true), "open to the LAN");
+    assert!(!social_opens(true, false));
+}
+
+/// The outlines ask for both the spectator mode and the key held.
+#[test]
+fn outlines_need_the_spectator_and_the_key() {
+    let mut binds = keys::Binds::default();
+    assert!(!binds.outlines_players(3), "key up");
+    binds.force(keys::SPECTATOR_OUTLINES, true);
+    assert!(binds.outlines_players(3));
+    assert!(!binds.outlines_players(0) && !binds.outlines_players(1), "not a spectator");
 }
 
 /// Presses of the spectator's menu key wait for the spectator mode, one by one, and a screen drops
@@ -610,7 +675,7 @@ fn demo_welcome_replaces_the_loading_screen() {
     let mut f = crate::front::Front::new(Vec::new(), "x".into());
     f.close_delay = hour;
     f.enter_world();
-    f.leave_loading();
+    f.leave_loading(false);
     assert!(!f.is_open(), "the welcome is seen and gets the input");
     // Welcome closed, game running again.
     assert!(!f.loading_done(true), "chunks not announced yet");
@@ -622,8 +687,25 @@ fn demo_welcome_replaces_the_loading_screen() {
     assert!(!f.is_open());
     // Over: what follows is the state of the terrain alone, as without a loading.
     assert!(!f.loading_done(false) && f.loading_done(true));
-    f.leave_loading();
+    f.leave_loading(false);
     assert!(!f.back_to_loading(), "nothing to go back to");
+}
+
+/// The welcome does not give the loading screen back, a dialog opened then closed after it neither.
+#[test]
+fn demo_welcome_drops_the_loading_screen_for_good() {
+    let mut f = crate::front::Front::new(Vec::new(), "x".into());
+    f.enter_world();
+    f.leave_loading(false);
+    f.leave_loading(true);
+    assert!(!f.back_to_loading() && !f.is_open(), "dialog after the welcome");
+    // Welcome in place of a dialog that had replaced the loading screen.
+    f.enter_world();
+    f.leave_loading(true);
+    f.leave_loading(false);
+    assert!(!f.back_to_loading() && !f.is_open());
+    f.chunks_started();
+    assert!(f.loading_done(true), "the loading still ends");
 }
 
 /// A dialog also replaces the loading screen, which comes back if it closes before the end.
@@ -631,7 +713,7 @@ fn demo_welcome_replaces_the_loading_screen() {
 fn dialog_gives_the_loading_screen_back() {
     let mut f = crate::front::Front::new(Vec::new(), "x".into());
     f.enter_world();
-    f.leave_loading();
+    f.leave_loading(true);
     assert!(!f.is_open());
     assert!(f.back_to_loading() && f.is_open());
     f.chunks_started();
@@ -639,7 +721,7 @@ fn dialog_gives_the_loading_screen_back() {
     // The next loading never mixes with one left unseen.
     f.enter_world();
     f.chunks_started();
-    f.leave_loading();
+    f.leave_loading(true);
     f.respawn_loading(crate::front::LoadReason::Other);
     assert!(f.is_open() && !f.loading_done(true), "chunks of the new world not announced");
 }

@@ -2138,7 +2138,7 @@ impl App {
         self.exact.dialog = Some(next);
         self.exact.dialog_ticks = 0;
         // Over the loading screen, a dialog that pauses would keep it from ever closing.
-        self.front.leave_loading();
+        self.front.leave_loading(true);
         self.keys.clear();
         self.grab(false);
     }
