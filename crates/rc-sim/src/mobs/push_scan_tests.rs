@@ -453,9 +453,11 @@ fn crowded_pen_after(ticks: i32) -> (String, usize) {
 /// creatures' targeting and anger rules of the game (the fox is wolf prey, allies spared, the wolf
 /// angered by its target…); with those fixes sabotaged "eb4e57bb…0c54", 723 comes back (checked).
 /// Replaced on purpose by the vehicle collisions: a minecart stops against the creatures it went
-/// through; with that rule alone taken out "fb256a09…6ced", 738 comes back (checked).
+/// through; with that rule alone taken out "fb256a09…6ced", 738 comes back (checked). Replaced on
+/// purpose by ECART-M16: a cube that takes another size (the slimes split here) turns to its head;
+/// without that turn "7f291ac0…15c1", 735 comes back (checked).
 /// Recorded on Windows, and compared there only.
-const CROWDED_PEN: (&str, usize) = ("7f291ac08cd20bb4eff7fc1c50b2e8c5092f4e9e7266b9f983833fb5449715c1", 735);
+const CROWDED_PEN: (&str, usize) = ("64b9a6215797e92793247c3550f2e3281941a77e5e0cd37e9d35521ab0be458d", 722);
 
 /// 1,000 mobs, 200 ticks with the cramming rule at 3: same mobs, minecarts and player as the
 /// stored fingerprint, in a fresh thread (the per-thread test seed restarts there).

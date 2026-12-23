@@ -271,6 +271,10 @@ impl Mob {
     /// Capped size, HP, speed, damage, armor, experience.
     pub fn set_size(&mut self, size: i32, update_health: bool) {
         let actual = size.clamp(1, 127);
+        if actual != self.cube.size {
+            // Another size turns it as a whole towards where it looks.
+            (self.yaw, self.body_yaw) = (self.head_yaw, self.head_yaw);
+        }
         self.cube.size = actual;
         let health = if self.kind == Kind::SulfurCube { 4 * actual } else { actual * actual };
         self.attrs.max_health.base = f64::from(health);
