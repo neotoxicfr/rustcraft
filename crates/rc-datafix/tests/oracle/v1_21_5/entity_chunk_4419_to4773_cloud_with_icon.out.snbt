@@ -1,0 +1,11 @@
+{
+    DataVersion: 4419,
+    Entities: [
+        {
+            color: 1,
+            custom_particle: {type: "minecraft:item", item: {count: 1, id: "minecraft:iron_chain"}},
+            style: "minecraft:default",
+            id: "minecraft:area_effect_cloud"
+        }
+    ]
+}

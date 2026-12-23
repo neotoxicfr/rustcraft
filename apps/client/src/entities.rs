@@ -287,6 +287,7 @@ struct BoxKey {
     meta: u64,
     scale: u32,
     table: (usize, usize),
+    framed_map: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -381,6 +382,8 @@ pub struct Entity {
     pub base: [f64; 3],
     pub pos: [f64; 3],
     pub pos_o: [f64; 3],
+    /// Cell where it appeared: a falling block keeps the model it had there.
+    pub spawn_cell: [i32; 3],
     pub yaw: f32,
     pub yaw_o: f32,
     pub pitch: f32,
@@ -395,6 +398,8 @@ pub struct Entity {
     pub on_ground: bool,
     pub meta: MetaMap,
     pub equipment: [Option<ItemStack>; 8],
+    /// Item being used, for its crumbs.
+    pub counted_use: Option<crate::entity_fx::CountedUse>,
     stepper: Stepper,
     linear: Option<([f64; 3], f32, f32, u32)>,
     head_target: Option<(f32, u32)>,
@@ -443,6 +448,8 @@ pub struct Entity {
     pub dead: bool,
     /// Swing: (hand, kind, duration, ticks) and animation (old, current).
     pub swing: Option<(i32, i32, i32, i32)>,
+    /// Furnace minecart: ticks of the fuels this player put in it, never counted down here.
+    pub furnace_fuel: i32,
     pub swing_anim: (f32, f32),
     /// Body rotation controller of mobs: stable head, counter, and "first passenger is a mob"
     /// (refreshed before each tick: the body then keeps its rotation while standing still).
@@ -525,6 +532,12 @@ impl Entity {
         }
     }
 
+    /// Size of a slime, a magma cube or a sulfur cube, as received: after the two data of the types
+    /// that have an age.
+    pub(crate) fn cube_size(&self) -> i32 {
+        self.meta_int(18).unwrap_or(1)
+    }
+
     pub fn meta_int(&self, i: u8) -> Option<i32> {
         match self.meta.get(&i) {
             Some(Meta::Int(v) | Meta::Variant(v, _) | Meta::Pose(v)) => Some(*v),
@@ -558,7 +571,7 @@ impl Entity {
     /// `size_factor` from the rules stored at spawn.
     pub(crate) fn size_factor_by_rules(&self) -> Option<f32> {
         match self.facts.size_rules.class {
-            SizeClass::Cube => Some(self.meta_int(18).unwrap_or(1).clamp(1, 127) as f32),
+            SizeClass::Cube => Some(self.cube_size().clamp(1, 127) as f32),
             SizeClass::Phantom => Some(1.0 + 0.15 * self.meta_int(16).unwrap_or(0).clamp(0, 64) as f32),
             _ => None,
         }
@@ -791,17 +804,18 @@ impl Entity {
         (p, rc_physics::Aabb { min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + f64::from(s.h), p[2] + r] })
     }
 
-    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale and
-    /// dimension table stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
+    /// `bounding_box(..).1`, kept from the previous call while its position, data, scale, dimension
+    /// table and the answer of `framed_map` stay the same (`RUSTCRAFT_OPT_CACHED_ENTITY_BOXES`): between two ticks
     /// nothing moves, so every frame after the first one of a tick reads the box back.
-    /// `framed_map` is only asked for item frames, and only when the box is computed.
+    /// `framed_map` is only asked for item frames.
     pub fn cached_box(
         &self,
         table: &[[f32; 4]],
         painting: &dyn Fn(i32) -> Option<(u8, u8)>,
         framed_map: &dyn Fn(&Entity) -> bool,
     ) -> rc_physics::Aabb {
-        let compute = || self.bounding_box(table, painting, self.facts.item_frame && framed_map(self)).1;
+        let framed_map = self.facts.item_frame && framed_map(self);
+        let compute = || self.bounding_box(table, painting, framed_map).1;
         if !self.facts.box_cacheable {
             return compute();
         }
@@ -810,6 +824,7 @@ impl Entity {
             meta: self.meta.stamp(),
             scale: box_key_scale(self.scale),
             table: (table.as_ptr() as usize, table.len()),
+            framed_map,
         };
         if let Some(c) = self.box_cache.get()
             && c.key == key
@@ -1175,6 +1190,7 @@ impl Entity {
         if self.facts.body_rule == BodyRule::FollowsYaw {
             self.body = self.yaw;
         }
+        self.tick_swing();
         self.pos_o = self.pos;
         self.yaw_o = self.yaw;
         self.pitch_o = self.pitch;
@@ -1204,7 +1220,7 @@ impl Entity {
                     let diff = (wrap_degrees(self.yaw) - dir).abs();
                     target = if diff > 95.0 && diff < 265.0 { dir - 180.0 } else { dir };
                 }
-                if self.swing.is_some() {
+                if self.swing_anim.1 > 0.0 {
                     target = self.yaw;
                 }
                 self.body += wrap_degrees(target - self.body) * 0.3;
@@ -1309,17 +1325,6 @@ impl Entity {
         if self.death_time > 0 && self.dying() {
             self.death_time += 1;
         }
-        // Arm swing.
-        self.swing_anim.0 = self.swing_anim.1;
-        if let Some((hand, kind, duration, ticks)) = self.swing {
-            self.swing_anim.1 = if duration > 0 { (ticks as f32 / duration as f32).min(1.0) } else { 1.0 };
-            self.swing = (ticks < duration).then_some((hand, kind, duration, ticks + 1));
-            if self.swing.is_none() {
-                self.swing_anim.1 = 0.0;
-            }
-        } else {
-            self.swing_anim.1 = 0.0;
-        }
         if self.graze > 0 {
             self.graze -= 1;
         }
@@ -1378,6 +1383,37 @@ impl Entity {
         let (dist, factor) = crate::entity_render::walk_target(self, (dx * dx + dz * dz).sqrt() as f32);
         self.walk_speed = self.walk_speed_o + (dist - self.walk_speed_o) * factor;
         self.walk_pos += self.walk_speed;
+    }
+
+    /// Swings the arm of `hand` over `duration` ticks, unless a swing is in its first half. One
+    /// started again before its first tick does not wait; another hand, kind or duration starts
+    /// from the arm at rest, the same swing goes on from where the arm is.
+    pub fn start_swing(&mut self, hand: i32, kind: i32, duration: i32) {
+        if self.swing.is_some_and(|(.., duration, ticks)| ticks > 0 && ticks <= duration / 2) {
+            return;
+        }
+        if self.swing.is_none_or(|(h, k, d, _)| (h, k, d) != (hand, kind, duration)) {
+            self.swing_anim = (0.0, 0.0);
+        }
+        self.swing = Some((hand, kind, duration, 0));
+    }
+
+    /// Tick of the arm swing: the arm stays one tick at the end of its course.
+    fn tick_swing(&mut self) {
+        self.swing_anim.0 = self.swing_anim.1;
+        let Some((hand, kind, duration, ticks)) = self.swing else {
+            self.swing_anim.1 = 0.0;
+            return;
+        };
+        if ticks > duration {
+            self.swing = None;
+            self.swing_anim.1 = 0.0;
+            return;
+        }
+        if duration > 0 {
+            self.swing_anim.1 = (ticks as f32 / duration as f32).min(1.0);
+        }
+        self.swing = Some((hand, kind, duration, ticks + 1));
     }
 
     /// Hit animation at render time.
@@ -1512,6 +1548,14 @@ impl Entities {
         }
     }
 
+    /// The mouse turned the local player's look by these angles (degrees): the previous angles turn
+    /// with the current ones, so that a frame drawn before the next tick shows the look as it is now.
+    pub fn turn_me(&mut self, yaw: f32, pitch: f32) {
+        let Some(e) = &mut self.me else { return };
+        (e.yaw, e.yaw_o) = (e.yaw + yaw, e.yaw_o + yaw);
+        (e.pitch, e.pitch_o) = ((e.pitch + pitch).clamp(-90.0, 90.0), (e.pitch_o + pitch).clamp(-90.0, 90.0));
+    }
+
     /// Entity by id, local player included.
     fn get_mut(&mut self, id: i32) -> Option<&mut Entity> {
         if id == self.local && self.me.is_some() { self.me.as_mut() } else { self.map.get_mut(&id) }
@@ -1643,7 +1687,7 @@ impl Entities {
     }
 
     /// `rider` rides `vehicle`, directly or through other passengers (excluding `gone` entities).
-    fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
+    pub(crate) fn carries(&self, vehicle: i32, rider: i32, gone: &[i32]) -> bool {
         let mut todo = vec![vehicle];
         // Bounded: a chain of mounts does not loop, but the data comes from the network.
         for _ in 0..64 {
@@ -1729,6 +1773,7 @@ impl Entities {
                         base: a.pos,
                         pos: a.pos,
                         pos_o: a.pos,
+                        spawn_cell: a.pos.map(|c| c.floor() as i32),
                         yaw,
                         yaw_o: yaw,
                         pitch,
@@ -1742,6 +1787,7 @@ impl Entities {
                         on_ground: false,
                         meta: MetaMap::default(),
                         equipment: Default::default(),
+                        counted_use: None,
                         stepper: Stepper::default(),
                         linear: None,
                         head_target: None,
@@ -1770,6 +1816,7 @@ impl Entities {
                         death_time: 0,
                         dead: false,
                         swing: None,
+                        furnace_fuel: 0,
                         swing_anim: (0.0, 0.0),
                         stable_head: a.head_yaw,
                         head_still: 0,
@@ -1986,11 +2033,8 @@ impl Entities {
                 }
             }
             EntityEvent::Swing { id, hand, kind, duration } => {
-                if let Some(e) = self.get_mut(id) {
-                    let busy = e.swing.is_some_and(|s| s.3 > 0 && s.3 <= s.2 / 2);
-                    if !busy {
-                        e.swing = Some((hand, kind, duration, 0));
-                    }
+                if let Some(e) = self.get_mut(id).filter(|e| e.class != Kind::Other) {
+                    e.start_swing(hand, kind, duration);
                 }
             }
             // Shake (`hurt_animation`): the direction changes only here. On a server, it always follows

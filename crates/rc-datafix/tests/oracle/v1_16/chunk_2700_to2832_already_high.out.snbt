@@ -1,0 +1,140 @@
+{
+    Level: {
+        Status: "noise",
+        CarvingMasks: {},
+        Sections: [
+            {
+                Y: -4b,
+                biomes: {palette: ["minecraft:forest"]},
+                block_states: {palette: [{Name: "minecraft:bedrock"}]}
+            },
+            {
+                Y: 0b,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:stone"}]}
+            },
+            {
+                Y: -3,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -2,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: -1,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 1,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 2,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 3,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 4,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 5,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 6,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 7,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 8,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 9,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 10,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 11,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 12,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 13,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 14,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 15,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 16,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 17,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 18,
+                biomes: {palette: ["minecraft:desert"]},
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            },
+            {
+                Y: 19,
+                biomes: {
+                    data: [L; -1953184666628070172, -1953184666628070172],
+                    palette: [
+                        "minecraft:ocean",
+                        "minecraft:plains",
+                        "minecraft:desert",
+                        "minecraft:mountains"
+                    ]
+                },
+                block_states: {palette: [{Name: "minecraft:air"}]}
+            }
+        ],
+        Heightmaps: {WORLD_SURFACE: [L; 41030]},
+        UpgradeData: {Indices: {0: [I; 1]}},
+        ToBeTicked: [[17s]]
+    },
+    DataVersion: 2700
+}

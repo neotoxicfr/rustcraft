@@ -1,0 +1,29 @@
+{
+    Level: {
+        Entities: [
+            {
+                SaddleItem: {
+                    id: "minecraft:chest",
+                    tag: {
+                        EntityTag: {
+                            Items: [
+                                {
+                                    id: "minecraft:chest",
+                                    tag: {BlockEntityTag: {id: "minecraft:chest"}}
+                                }
+                            ],
+                            id: "minecraft:donkey"
+                        }
+                    }
+                },
+                id: "minecraft:zombie_horse"
+            },
+            {
+                ArmorItem: {id: "minecraft:spawn_egg", tag: {EntityTag: {id: "minecraft:horse"}}},
+                id: "minecraft:horse",
+                HandItems: [{id: "minecraft:spawn_egg", tag: {EntityTag: {id: "Horse"}}}, {}]
+            }
+        ]
+    },
+    DataVersion: 702
+}

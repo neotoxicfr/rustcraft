@@ -1,0 +1,9 @@
+{
+    Inventory: [
+        {
+            Damage: 0s,
+            id: "minecraft:spawn_egg",
+            tag: {EntityTag: {SpawnData: {id: "minecraft:cow"}, id: "minecraft:spawner_minecart"}}
+        }
+    ]
+}

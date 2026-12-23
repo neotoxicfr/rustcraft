@@ -1,0 +1,53 @@
+{
+    DataVersion: 4071,
+    Entities: [
+        {
+            attributes: [{id: "minecraft:follow_range", base: 16.0d}, {id: "minecraft:max_health", base: 48.0d}],
+            id: "minecraft:villager"
+        },
+        {
+            attributes: [{id: "minecraft:follow_range", base: 16.0d}, {id: "minecraft:max_health", base: 48.0d}],
+            id: "minecraft:bee"
+        },
+        {
+            attributes: [{id: "minecraft:follow_range", base: 16.0d}, {id: "minecraft:max_health", base: 48.0d}],
+            id: "minecraft:allay"
+        },
+        {
+            attributes: [{id: "minecraft:follow_range", base: 16.0d}, {id: "minecraft:max_health", base: 40.0d}],
+            id: "minecraft:llama"
+        },
+        {
+            attributes: [{id: "minecraft:follow_range", base: 12.0d}, {id: "minecraft:max_health", base: 16.0d}],
+            id: "minecraft:piglin_brute"
+        },
+        {
+            attributes: [{id: "minecraft:follow_range", base: 24.0d}, {id: "minecraft:max_health", base: 16.0d}],
+            id: "minecraft:warden"
+        },
+        {
+            attributes: [{id: "minecraft:follow_range", base: 40.0d}, {id: "minecraft:max_health", base: 40.0d}],
+            id: "minecraft:trader_llama"
+        },
+        {
+            attributes: [
+                {
+                    modifiers: [{amount: 1.0d, id: "a:b", operation: "add_value"}],
+                    id: "follow_range",
+                    base: 16.0d
+                },
+                {id: "minecraft:follow_range", base: 0.0d},
+                {id: "minecraft:follow_range", base: 0.0d},
+                {id: "minecraft:follow_range", base: 12.5d},
+                {base: 48.0d},
+                {id: "Bad Id", base: 48},
+                5
+            ],
+            id: "minecraft:villager"
+        },
+        {attributes: [], id: "minecraft:warden"},
+        {attributes: [], id: "minecraft:bee"},
+        {attributes: [1, 2], id: "minecraft:allay"},
+        {id: "minecraft:llama"}
+    ]
+}

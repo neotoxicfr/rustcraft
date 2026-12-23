@@ -1,0 +1,32 @@
+{
+    CustomBossEvents: {"minecraft:b": {Value: 1, Max: 2, Name: {text: "boss"}, Players: []}},
+    difficulty_settings: {difficulty: "normal", locked: 0b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 24000, spawn_chance: 25},
+    game_rules: {"minecraft:advance_time": 1b, "minecraft:keep_inventory": 0b},
+    version: 19133,
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; 0, 0, 0], yaw: 0.0f},
+    weather_data: {raining: 0b, thundering: 0b, thunder_time: 0, clear_weather_time: 0, rain_time: 0},
+    scheduled_events: {events: []},
+    world_gen_settings: {
+        generatorOptions: "",
+        RandomSeed: 42L,
+        generatorName: "default",
+        generatorVersion: 1,
+        MapFeatures: 1b
+    },
+    dragon_fight: {},
+    LevelName: "w",
+    world_clocks: {"minecraft:overworld": {total_ticks: 0L, paused: 0b}},
+    DataVersion: 1519,
+    world_border: {
+        center_z: 0.0d,
+        damage_per_block: 0.2d,
+        size: 59999968.0d,
+        warning_time: 15,
+        safe_zone: 5.0d,
+        warning_blocks: 5,
+        lerp_target: 0.0d,
+        lerp_time: 0L,
+        center_x: 0.0d
+    }
+}

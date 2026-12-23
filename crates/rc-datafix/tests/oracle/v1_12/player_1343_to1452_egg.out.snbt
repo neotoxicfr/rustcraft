@@ -1,0 +1,29 @@
+{
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                Items: [
+                    {
+                        id: "minecraft:stone",
+                        Count: 1b,
+                        tag: {
+                            BlockEntityTag: {
+                                Items: [
+                                    {
+                                        id: "minecraft:creeper_spawn_egg",
+                                        Count: 1b,
+                                        tag: {EntityTag: {id: "minecraft:creeper"}}
+                                    }
+                                ],
+                                id: "minecraft:trapped_chest"
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ],
+    DataVersion: 1343
+}

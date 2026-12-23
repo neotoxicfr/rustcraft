@@ -1,0 +1,41 @@
+{
+    Level: {
+        Entities: [
+            {
+                Item: {
+                    id: "minecraft:splash_potion",
+                    Count: 1b,
+                    tag: {
+                        Potion: "minecraft:healing",
+                        AttributeModifiers: [{UUID: [I; 0, 1, 0, 2], AttributeName: "minecraft:generic.max_health"}]
+                    }
+                },
+                Owner: [I; 0, 1, 0, 2],
+                Potion: {
+                    id: "splash_potion",
+                    Count: 1b,
+                    tag: {
+                        Potion: "minecraft:healing",
+                        AttributeModifiers: [{UUIDMost: 1L, UUIDLeast: 2L, AttributeName: "generic.maxHealth"}]
+                    }
+                },
+                id: "minecraft:potion"
+            },
+            {
+                Item: {id: "minecraft:soul_torch", Count: 1b},
+                Potion: {id: "soul_fire_torch", Count: 1b},
+                id: "minecraft:potion"
+            },
+            {Item: {id: "soul_fire_torch", Count: 2b}, id: "minecraft:potion"},
+            {Potion: 5, id: "minecraft:potion"},
+            {Item: 6, Potion: 5, id: "minecraft:potion"},
+            {id: "minecraft:potion"},
+            {
+                Item: {id: "soul_fire_torch", Count: 1b},
+                Potion: {id: "soul_fire_torch", Count: 1b},
+                id: "minecraft:snowball"
+            }
+        ]
+    },
+    DataVersion: 2510
+}

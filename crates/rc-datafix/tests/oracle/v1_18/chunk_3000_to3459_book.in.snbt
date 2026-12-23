@@ -1,0 +1,1 @@
+{DataVersion: 3000, block_entities: [{id: "minecraft:chest", Items: [{id: "minecraft:writable_book", tag: {EntityTag: {id: "minecraft:allay", HandItems: [{id: "minecraft:oak_sign", tag: {BlockEntityTag: {FilteredText1: "f"}}}], Passengers: [{id: "minecraft:cat", variant: "minecraft:british"}]}}}]}]}

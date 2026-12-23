@@ -1,0 +1,28 @@
+{
+    DataVersion: 4071,
+    FallDistance: 0.1d,
+    Inventory: [
+        {Slot: 0b, id: "minecraft:stone", count: 1},
+        {Slot: 100b, id: "minecraft:iron_boots", count: 1},
+        {Slot: 101, id: "minecraft:iron_leggings", count: 1},
+        {Slot: 102.9d, id: "minecraft:iron_chestplate", count: 1},
+        {Slot: 103b, id: "minecraft:iron_helmet", count: 1},
+        {Slot: -106b, id: "minecraft:shield", count: 1},
+        {Slot: 100b, id: "minecraft:golden_boots", count: 1},
+        {Slot: 99b, id: "minecraft:dirt", count: 1},
+        {Slot: "100", id: "minecraft:dirt", count: 1},
+        {id: "minecraft:dirt", count: 2}
+    ],
+    SpawnX: 10,
+    SpawnY: 64,
+    SpawnZ: -3,
+    SpawnAngle: 90.0f,
+    SpawnDimension: "minecraft:overworld",
+    SpawnForced: 1b,
+    enteredNetherPosition: {x: 1.5d, y: 70, z: "x"},
+    SleepingX: 1,
+    SleepingY: 2,
+    SleepingZ: 3,
+    ArmorItems: [{id: "minecraft:stone", count: 1}],
+    HandItems: []
+}

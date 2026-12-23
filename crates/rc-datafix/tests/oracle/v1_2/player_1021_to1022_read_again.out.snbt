@@ -1,0 +1,15 @@
+{
+    ShoulderEntityLeft: {Variant: 1, id: "minecraft:parrot"},
+    recipeBook: {
+        recipes: ["minecraft:stick", "minecraft:torch", "Bad Name", "minecraft:"],
+        toBeDisplayed: ["stick", 5]
+    },
+    RootVehicle: {Entity: {id: "minecraft:boat"}, Attach: [L; 1, 2]},
+    ender_pearls: [{id: "minecraft:ender_pearl"}],
+    DataVersion: 1021,
+    Inventory: [
+        {id: "minecraft:chest", tag: {BlockEntityTag: {Items: [], id: "minecraft:chest"}}},
+        {id: "minecraft:boat", tag: {EntityTag: {id: "minecraft:oak_boat"}}}
+    ],
+    ShoulderEntityRight: {id: "NoSuch"}
+}

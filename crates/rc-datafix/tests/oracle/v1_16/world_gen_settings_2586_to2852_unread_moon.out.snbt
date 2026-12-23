@@ -1,0 +1,9 @@
+{
+    bonus_chest: 0b,
+    seed: 5L,
+    generate_features: 1b,
+    dimensions: {
+        "my:void": {type: "minecraft:overworld", generator: {type: "minecraft:debug"}},
+        "my:moon": {generator: {type: "flat"}, type: "minecraft:overworld"}
+    }
+}

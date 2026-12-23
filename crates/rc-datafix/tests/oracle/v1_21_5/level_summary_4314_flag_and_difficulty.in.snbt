@@ -1,0 +1,5 @@
+{
+  DataVersion: 4314, LevelName: "w", SpawnX: 1, Time: 5L, BorderSize: 10d, GameRules: {pvp: "true"},
+  enabled_features: ["minecraft:locator_bar", 5, "locator_bar", "minecraft:vanilla", "minecraft:locator_bar"],
+  removed_features: "none", Difficulty: 1b, DifficultyLocked: 0b, hardcore: 1b
+}

@@ -1,0 +1,60 @@
+{
+    Player: {
+        Inventory: [
+            {
+                id: "minecraft:writable_book",
+                Count: 1b,
+                tag: {
+                    filtered_pages: {0: "x"},
+                    EntityTag: {
+                        Passengers: [{variant: "minecraft:british", id: "minecraft:cat"}],
+                        ArmorItems: [
+                            {
+                                id: "minecraft:potion",
+                                Count: 1b,
+                                tag: {
+                                    CustomPotionEffects: [
+                                        {
+                                            Duration: 10,
+                                            FactorCalculationData: {effect_changed_timestamp: 40},
+                                            Id: 33b
+                                        }
+                                    ]
+                                }
+                            },
+                            {id: "minecraft:pottery_shard_archer", Count: 1b}
+                        ],
+                        id: "minecraft:allay",
+                        ActiveEffects: [
+                            {
+                                Duration: 10,
+                                FactorCalculationData: {effect_changed_timestamp: 40},
+                                Id: 33b
+                            }
+                        ],
+                        HandItems: [
+                            {
+                                id: "minecraft:oak_sign",
+                                Count: 1b,
+                                tag: {
+                                    BlockEntityTag: {
+                                        id: "minecraft:sign",
+                                        Text1: "{\"text\":\"a\"}",
+                                        FilteredText1: "{\"text\":\"f\"}"
+                                    }
+                                }
+                            },
+                            {
+                                id: "minecraft:pig_spawn_egg",
+                                Count: 1b,
+                                tag: {EntityTag: {id: "minecraft:cow"}}
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    },
+    DragonFight: {},
+    DataVersion: 3000
+}

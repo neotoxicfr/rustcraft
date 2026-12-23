@@ -1,0 +1,6 @@
+{DataVersion: 4531, Entities: [
+  {id: "minecraft:copper_golem", weather_state: 0}, {id: "minecraft:copper_golem", weather_state: 1}, {id: "minecraft:copper_golem", weather_state: 2b},
+  {id: "minecraft:copper_golem", weather_state: 3}, {id: "minecraft:copper_golem", weather_state: 4}, {id: "minecraft:copper_golem", weather_state: -1},
+  {id: "minecraft:copper_golem", weather_state: 1.9d}, {id: "minecraft:copper_golem"}, {id: "minecraft:copper_golem", weather_state: "oxidized"},
+  {id: "minecraft:iron_golem", weather_state: 2}
+]}

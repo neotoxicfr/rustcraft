@@ -1,0 +1,9 @@
+{
+    ShoulderEntityLeft: {},
+    RootVehicle: {Entity: {Items: [{id: "minecraft:rose_red", Count: 1b}]}},
+    recipeBook: {recipes: [5], toBeDisplayed: ["minecraft:sign"]},
+    EnderItems: {a: 1},
+    DataVersion: 1519,
+    Inventory: [{id: "minecraft:rose_red", Count: 1b}, "minecraft:rose_red"],
+    ShoulderEntityRight: 5
+}

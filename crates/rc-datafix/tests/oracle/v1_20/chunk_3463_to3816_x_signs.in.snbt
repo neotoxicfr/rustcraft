@@ -1,0 +1,11 @@
+{DataVersion: 3463, xPos: 0, zPos: 0, block_entities: [
+
+ {id: "minecraft:sign", x: 0, front_text: {messages: [I; 1, 2], filtered_messages: [I; 1, 2]}, back_text: {messages: [I; 1, 2], filtered_messages: [I; 1]}},
+ {id: "minecraft:sign", x: 1, front_text: {messages: ['a'], filtered_messages: ['{"text":""}', '{"text":""}']}, back_text: {messages: ['a', 'b'], filtered_messages: ['{"text":""}']}},
+ {id: "minecraft:sign", x: 2, front_text: ['x'], back_text: {filtered_messages: []}, components: 5, Text2: 5, Text3: 'x', FilteredText1: 'x', FilteredText3: 'x', FilteredText4: 1},
+ {id: "minecraft:sign", x: 3, back_text: {messages: "x", filtered_messages: []}, _filtered_correct: 0.5f, Color: 1},
+ {id: "minecraft:hanging_sign", x: 4, _filtered_correct: 0.0d, GlowingText: 1b, front_text: {messages: ['{"text":""}'], filtered_messages: ['{"text":""}']}},
+ {id: "minecraft:hanging_sign", x: 5, front_text: {messages: ['a', 5], filtered_messages: ['{"text":""}', '{"text":""}']}},
+ {id: "minecraft:beacon", x: 6, Primary: 0, Secondary: 1b, primary_effect: "x", CustomName: 5},
+ {id: "minecraft:chest", x: 7, Items: [{id: "oak_sign", tag: {BlockEntityTag: {Color: "red", front_text: {messages: ['a'], filtered_messages: ['{"text":""}']}}}}, {id: "beacon", tag: {BlockEntityTag: {Primary: 1}}}, {id: "bee_nest", tag: {BlockEntityTag: {FlowerPos: {X: 1, Y: 2, Z: 3}, Bees: [{EntityData: {id: "bee", Leash: {X: 1, Y: 2, Z: 3}}}]}}}]}
+]}

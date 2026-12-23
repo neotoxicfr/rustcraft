@@ -11,7 +11,7 @@ use rc_data::VersionData;
 
 use super::level::{Fluid, fluid_of_state};
 use super::table::{Table, View};
-use super::P;
+use super::{Dir, P};
 use crate::server::Server;
 use crate::tag_bits::TagId;
 
@@ -24,6 +24,8 @@ pub(crate) use super::potent_sulfur::SulfurRules;
 pub(crate) use super::redstone::SignalRules;
 pub(crate) use super::shape::ShapeRules;
 pub(crate) use super::speleothem::SpeleothemRules;
+pub(crate) use super::transform_rules::TransformRules;
+pub(crate) use crate::click_prediction::UsedStateRules;
 
 /// What the block rules read of a world: block states, the block table, tags, light, the world's
 /// height and border, and the few block entity facts the signal reads need.
@@ -53,10 +55,16 @@ pub(crate) trait BlockReader {
     fn be_int(&self, p: P, key: &str) -> i32;
     /// Weak signal of a jukebox at `p`: 15 during playback.
     fn jukebox_signal(&self, p: P) -> i32;
+    /// Signal of the only frame turned towards `d` that touches the cell `p`, `None` without one or
+    /// with several.
+    fn frame_signal(&self, p: P, d: Dir) -> Option<i32>;
     /// Signal of the test block `s` at `p`: 15 for a powered start block.
     fn test_block_signal(&self, s: u32, p: P) -> i32;
     /// Number of openers of the chest half at `p` (the trapped chest's signal), 0 without one.
     fn chest_openers(&self, p: P) -> i32;
+    /// Opening of the shulker box at `p` when it is not closed (0 from its opening event to its
+    /// first step, 1 open); `None` closed, or anything else there.
+    fn lid_progress(&self, p: P) -> Option<f32>;
     /// Creakings are active (night range of the day timeline): a rooted creaking heart is awake.
     fn creaking_active(&self) -> bool;
 
@@ -64,6 +72,11 @@ pub(crate) trait BlockReader {
     #[inline]
     fn view(&self) -> View<'_> {
         View { table: self.table(), data: self.data() }
+    }
+
+    /// State of the plain air block.
+    fn air_state(&self) -> u32 {
+        self.view().default_state(self.table().id.air)
     }
 
     #[inline]
@@ -74,6 +87,24 @@ pub(crate) trait BlockReader {
     #[inline]
     fn fluid_at(&self, p: P) -> Fluid {
         self.fluid_of(self.get(p))
+    }
+
+    /// Whether the lid of a shulker box at `p` leaves it a support on its face `d`: open, the box
+    /// only supports on the face opposite its lid. True for every other block.
+    fn lid_bears(&self, p: P, d: Dir) -> bool {
+        self.lid_progress(p).is_none() || self.view().facing(self.get(p)).opposite() == d
+    }
+
+    /// Whether the lid of a shulker box at `p` leaves its collision shape a full face `d`: raised,
+    /// it lengthens the four sides. True for every other block.
+    fn lid_keeps_face(&self, p: P, d: Dir) -> bool {
+        self.lid_progress(p).is_none_or(|o| o == 0.0) || self.view().facing(self.get(p)).axis() == d.axis()
+    }
+
+    /// Redstone goes through the block at `p`. A shulker box whose lid is raised is no longer a
+    /// full block, and stops it.
+    fn conducts(&self, p: P) -> bool {
+        self.view().conductor(self.get(p)) && self.lid_progress(p).is_none_or(|o| o == 0.0)
     }
 
     fn in_build_height(&self, y: i32) -> bool {
@@ -140,12 +171,20 @@ impl BlockReader for Server {
         self.bs.wire_signal
     }
 
+    fn lid_progress(&self, p: P) -> Option<f32> {
+        self.bs.shulkers.get(&p).filter(|e| e.1 != 0).map(|e| e.2)
+    }
+
     fn be_int(&self, p: P, key: &str) -> i32 {
         Server::be_int(self, p, key)
     }
 
     fn jukebox_signal(&self, p: P) -> i32 {
         Server::jukebox_signal(self, p)
+    }
+
+    fn frame_signal(&self, p: P, d: Dir) -> Option<i32> {
+        self.frame_signal_at(p, d)
     }
 
     fn test_block_signal(&self, s: u32, p: P) -> i32 {

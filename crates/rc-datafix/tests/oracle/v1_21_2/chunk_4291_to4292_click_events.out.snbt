@@ -1,0 +1,50 @@
+{
+    block_entities: [
+        {
+            CustomName: {
+                extra: [
+                    {text: "a", click_event: {action: "run_command", command: "/say a"}},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a", click_event: {action: "run_command", command: " é"}},
+                    {text: "a", click_event: {action: "run_command", command: ""}},
+                    {text: "a", click_event: {action: "run_command", command: 5}},
+                    {text: "a", click_event: {action: "run_command"}},
+                    {text: "a", click_event: {action: "suggest_command", command: "/say a"}},
+                    {text: "a"},
+                    {text: "a", click_event: {action: "change_page", page: 1}},
+                    {text: "a", click_event: {action: "change_page", page: 7}},
+                    {text: "a", click_event: {action: "change_page", page: 7}},
+                    {text: "a", click_event: {action: "change_page", page: 1}},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a", click_event: {action: "change_page", page: 2147483647}},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a", click_event: {action: "change_page", page: 3}},
+                    {text: "a", click_event: {action: "change_page", page: 1}},
+                    {text: "a", click_event: {action: "change_page", page: 2}},
+                    {text: "a", click_event: {action: "change_page", page: 705032704}},
+                    {text: "a"},
+                    {text: "a"},
+                    {text: "a", click_event: {x: 1, action: "change_page", page: 2}},
+                    {text: "a"},
+                    {text: "a", click_event: {action: "open_file", path: "/a"}},
+                    {text: "a", click_event: {action: "open_file"}},
+                    {text: "a", click_event: {action: "copy_to_clipboard", value: "z"}},
+                    {text: "a", click_event: {action: "minecraft:run_command", value: "a"}},
+                    {text: "a", click_event: {action: "RUN_COMMAND", value: "a"}},
+                    {text: "a", click_event: {value: "a"}},
+                    {text: "a", click_event: {action: 5, value: "a"}},
+                    {text: "a", click_event: "x"}
+                ],
+                text: "root"
+            },
+            id: "minecraft:banner"
+        }
+    ],
+    DataVersion: 4291
+}

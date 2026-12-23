@@ -1,0 +1,45 @@
+{
+    DataVersion: 3088,
+    EnderItems: [
+        {
+            id: "minecraft:shulker_box",
+            Count: 1b,
+            Slot: 0b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {
+                            id: "minecraft:shulker_box",
+                            Count: 1b,
+                            Slot: 0b,
+                            tag: {
+                                BlockEntityTag: {
+                                    Items: [
+                                        {
+                                            id: "minecraft:goat_horn",
+                                            Count: 1b,
+                                            Slot: 0b,
+                                            tag: {SoundVariant: 2}
+                                        },
+                                        {
+                                            id: "minecraft:written_book",
+                                            Count: 1b,
+                                            Slot: 1b,
+                                            tag: {filtered_title: "f", pages: []}
+                                        },
+                                        {
+                                            id: "minecraft:goat_spawn_egg",
+                                            Count: 1b,
+                                            Slot: 2b,
+                                            tag: {EntityTag: {}}
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

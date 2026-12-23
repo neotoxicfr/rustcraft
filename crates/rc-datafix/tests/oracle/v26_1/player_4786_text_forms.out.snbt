@@ -1,0 +1,98 @@
+{
+    EnderItems: [
+        {
+            components: {
+                "minecraft:lore": [
+                    "plain",
+                    [
+                        "a",
+                        {
+                            hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                            text: "t"
+                        }
+                    ],
+                    {
+                        separator: {
+                            hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                            text: "t"
+                        },
+                        extra: [
+                            {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            },
+                            "b"
+                        ],
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            action: "show_text",
+                            value: {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            }
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            name: {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            },
+                            action: "show_entity",
+                            id: "minecraft:zombie",
+                            uuid: [I; 1, 2, 3, 4]
+                        },
+                        text: "a"
+                    },
+                    {
+                        hover_event: {
+                            components: {
+                                "minecraft:attribute_modifiers": [{type: "minecraft:name_tag_distance"}]
+                            },
+                            action: "show_item",
+                            id: "minecraft:stick"
+                        },
+                        text: "a"
+                    },
+                    {
+                        text: "a",
+                        hover_event: {
+                            components: {
+                                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}],
+                                "minecraft:map_color": 1
+                            },
+                            action: "minecraft:show_item",
+                            id: "stick"
+                        }
+                    },
+                    {
+                        hover_event: {
+                            components: {
+                                "minecraft:attribute_modifiers": [{type: "minecraft:nameplate_distance"}],
+                                "minecraft:map_color": 1
+                            },
+                            action: "show_other",
+                            id: "stick"
+                        },
+                        extra: [
+                            {
+                                hover_event: {action: "show_item", id: "minecraft:swamp_hut_map"},
+                                text: "t"
+                            }
+                        ],
+                        text: "a"
+                    },
+                    {
+                        with: [{text: "t", hover_event: {action: "show_item", id: "swamp_explorer_map"}}],
+                        translate: "a"
+                    }
+                ]
+            },
+            id: "minecraft:stone"
+        }
+    ],
+    DataVersion: 4786
+}

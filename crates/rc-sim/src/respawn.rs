@@ -11,6 +11,7 @@ use rc_physics::{Aabb, collide};
 use crate::blocks::use_block::ItemOn;
 use crate::blocks::{Dir, Kind, P, flag};
 use crate::dims::{OVERWORLD, Transition};
+use crate::mobs::brains::InteractSwing;
 use crate::player::OFF_HAND_SLOT;
 use crate::server::Server;
 
@@ -432,12 +433,15 @@ impl Server {
         }
         let at = [f64::from(p[0]) + 0.5, f64::from(p[1]) + 0.5, f64::from(p[2]) + 0.5];
         let dim = self.dim.name.clone();
+        self.mobs.interaction_swing = InteractSwing::ServerOnly;
         if !self.anchor_works(&dim) {
             self.anchor_explode(p);
             return true;
         }
         let same = self.life.vit.respawn.as_ref().is_some_and(|r| r.0 == dim && r.1 == p);
-        if !same {
+        if same {
+            self.mobs.interaction_swing = InteractSwing::None;
+        } else {
             self.life.vit.respawn = Some((dim, p, 0.0, 0.0, false));
             let _ = self.send(Event::Chat {
                 component: Box::new(rc_text::Component::translate("block.minecraft.set_spawn", Vec::new())),

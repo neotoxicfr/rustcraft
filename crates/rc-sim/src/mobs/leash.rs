@@ -211,7 +211,7 @@ fn panicking(m: &Mob) -> bool {
         || m.sea.brain.as_ref().is_some_and(|b| b.panicking)
         || m.mount.brain.as_ref().is_some_and(|b| b.panicking)
         || m.golem.brain.panicking
-        || m.goals.running(|g| matches!(g, Goal::Panic { .. }))
+        || m.goals.running(Goal::is_panic)
 }
 
 // ---------- Saving ----------
@@ -721,6 +721,7 @@ impl Server {
                 if any {
                     self.game_event_block("minecraft:entity_action", m.block_pos(), Some(Ent::Player), None);
                     self.mob_sound(m, TIED, 1.0, 1.0);
+                    self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
                     return Some(false);
                 }
             }
@@ -757,6 +758,7 @@ impl Server {
             self.mob_sound(m, TIED, 1.0, 1.0);
             self.consume_held(slot);
             self.send_slot(slot);
+            self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return Some(true);
         }
         None
@@ -850,6 +852,7 @@ impl Server {
                 self.knot_sound(&e, TIED);
             }
             self.game_event_block("minecraft:block_attach", p, Some(Ent::Player), None);
+            self.mobs.interaction_swing = super::brains::InteractSwing::ServerOnly;
             return true;
         }
         if existing.is_none() {

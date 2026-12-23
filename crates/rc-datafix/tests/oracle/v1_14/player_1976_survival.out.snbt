@@ -1,0 +1,50 @@
+{
+    ShoulderEntityLeft: {Owner: [I; 305419896, -1698935313, -2128394905, -1985229329], id: "minecraft:parrot"},
+    recipeBook: {recipes: ["minecraft:sugar_from_sugar_cane"], toBeDisplayed: []},
+    Pos: [1.0d, 64.0d, 1.0d],
+    Health: 20.0f,
+    EnderItems: [],
+    equipment: {
+        head: {
+            count: 1,
+            components: {
+                "minecraft:profile": {name: "Player", id: [I; 305419896, -1698935313, -2128394905, -1985229329]}
+            },
+            id: "minecraft:player_head"
+        }
+    },
+    attributes: [
+        {
+            modifiers: [
+                {
+                    amount: 1.0d,
+                    id: "minecraft:00000000-0000-0003-0000-000000000004",
+                    operation: "add_value"
+                }
+            ],
+            id: "minecraft:max_health",
+            base: 20.0d
+        }
+    ],
+    DataVersion: 1976,
+    Dimension: "minecraft:the_nether",
+    UUID: [I; 0, 1, 0, 2],
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:attribute_modifiers": [
+                    {
+                        amount: 2.0d,
+                        id: "minecraft:00000000-0000-0005-0000-000000000006",
+                        type: "minecraft:attack_damage",
+                        operation: "add_value"
+                    }
+                ],
+                "minecraft:damage": 5
+            },
+            id: "minecraft:diamond_sword"
+        }
+    ]
+}

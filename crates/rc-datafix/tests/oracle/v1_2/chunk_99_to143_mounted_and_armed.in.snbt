@@ -1,0 +1,16 @@
+{
+    DataVersion: 99,
+    Level: {
+        Entities: [
+            {
+                id: "Skeleton",
+                Equipment: [{id: 261s, Count: 1b, Damage: 0s}, {}, {}, {}, {id: 298s, Count: 1b, Damage: 3s}],
+                Riding: {
+                    id: "Zombie",
+                    Equipment: [{id: 267s, Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+                    Riding: {id: "Chicken", Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}]}
+                }
+            }
+        ]
+    }
+}

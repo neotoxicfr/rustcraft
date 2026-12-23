@@ -1,0 +1,8 @@
+{
+    DataVersion: 1799,
+    stats: {
+        "minecraft:used": {"minecraft:rose_red": 1, "minecraft:sign": "x"},
+        "minecraft:crafted": {"minecraft:red_dye": 1},
+        "minecraft:mined": 5
+    }
+}

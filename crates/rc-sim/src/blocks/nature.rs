@@ -314,20 +314,7 @@ impl Server {
 
     /// State of the fire placed at `p`.
     pub(crate) fn fire_state_for(&self, p: P) -> u32 {
-        let v = self.view();
-        let b = self.get(below(p));
-        if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(b)) {
-            return v.default_state(self.bs.t.id.soul_fire);
-        }
-        let mut s = v.default_state(self.bs.t.id.fire);
-        if !self.can_burn(b) && !v.sturdy(b, Dir::Up) {
-            for d in Dir::ALL {
-                if d != Dir::Down {
-                    s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
-                }
-            }
-        }
-        s
+        self.fire_state_at(p)
     }
 
     pub(crate) fn fire_on_place(&mut self, s: u32, p: P, old: u32) {
@@ -396,7 +383,9 @@ impl Server {
         }
         if !infinite {
             if !self.fire_valid_location(p) {
-                if !self.view().sturdy(self.get(below(p)), Dir::Up) || age > 3 {
+                let held =
+                    self.view().sturdy(self.get(below(p)), Dir::Up) && self.lid_bears(below(p), Dir::Up);
+                if !held || age > 3 {
                     self.remove_block(p, false);
                 }
                 return;
@@ -574,6 +563,17 @@ impl Server {
                     at[1] += dy;
                     self.ent_teleport(e, at, None);
                 }
+            }
+        }
+        // The other players standing here, absent from that list.
+        let others: Vec<E> = self
+            .lan_others_here()
+            .filter(|c| !c.vit.dead && c.game_mode != 3)
+            .map(|c| E::OtherPlayer(c.player_id))
+            .collect();
+        for e in others {
+            if let Some(dy) = push_up_dy(&self.e_bbox(e), p, lo, hi) {
+                let _ = self.on_player(e, |sv| sv.teleport_up(dy));
             }
         }
     }
@@ -811,10 +811,10 @@ impl Server {
         b == self.bs.t.id.open_eyeblossom || b == self.bs.t.id.closed_eyeblossom
     }
 
-    /// Environment attribute "eyeblossom open": the overworld day timeline opens them from
-    /// 12,600 to 23,400; elsewhere no opinion (`None`: the flower keeps its state).
-    fn eyeblossom_should_open(&self) -> Option<bool> {
-        (self.dim.name == "minecraft:overworld").then(|| (12_600..23_401).contains(&self.day_time()))
+    /// Environment attribute "eyeblossom open": the day timeline opens them from 12,600 to
+    /// 23,400; where it does not apply, no opinion (`None`: the flower keeps its state).
+    pub(crate) fn eyeblossom_should_open(&self) -> Option<bool> {
+        self.day_cycle().follows_day.then(|| (12_600..23_401).contains(&self.day_time()))
     }
 
     /// Trail particle of an eyeblossom turned `open` (or closed): from the block's centre towards
@@ -1224,6 +1224,24 @@ pub(crate) trait NatureRules: BlockReader {
             return 0;
         }
         self.table().fire.get(self.view().block(s) as usize).map_or(0, |f| f.1)
+    }
+
+    /// State of the fire placed at `p`, joined to what burns around it.
+    fn fire_state_at(&self, p: P) -> u32 {
+        let v = self.view();
+        let b = self.get(below(p));
+        if self.tag_id(crate::tag_bits::TagId::SoulFireBaseBlocks, v.block(b)) {
+            return v.default_state(self.table().id.soul_fire);
+        }
+        let mut s = v.default_state(self.table().id.fire);
+        if !self.can_burn(b) && !(v.sturdy(b, Dir::Up) && self.lid_bears(below(p), Dir::Up)) {
+            for d in Dir::ALL {
+                if d != Dir::Down {
+                    s = v.set_bool(s, d.key(), self.can_burn(self.get(rel(p, d))));
+                }
+            }
+        }
+        s
     }
 
     fn can_burn(&self, s: u32) -> bool {

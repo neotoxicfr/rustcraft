@@ -1,0 +1,75 @@
+{
+    data: {
+        PlayerScores: [{Objective: "a", Locked: 0b, Score: 3, display: "x", Name: "Someone"}],
+        Objectives: [
+            {
+                DisplayName: "{\"text\":\"Dug \\\"x\\\"\"}",
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.grass_block",
+                Name: "a"
+            },
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.shulker_box",
+                Name: "b"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.mined:mymod.ore", Name: "c"},
+            {RenderType: "integer", CriteriaName: "minecraft.used:minecraft.bow", Name: "d"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.crafted:minecraft.nether_portal",
+                Name: "e"
+            },
+            {RenderType: "integer", CriteriaName: "dummy", Name: "f"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed:minecraft.vindicator",
+                Name: "g"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.killed:VillagerGolem", Name: "h"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.killed_by:minecraft.zombie_pigman",
+                Name: "i"
+            },
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.custom:minecraft.walk_on_water_one_cm",
+                Name: "j"
+            },
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.custom:minecraft.walk_under_water_one_cm",
+                Name: "k"
+            },
+            {RenderType: "integer", CriteriaName: "minecraft.custom:minecraft.deaths", Name: "l"},
+            {RenderType: "integer", CriteriaName: "minecraft.custom:minecraft.jump", Name: "m"},
+            {RenderType: "integer", CriteriaName: "dummy", Name: "n"},
+            {RenderType: "integer", CriteriaName: "dummy", Name: "o"},
+            {RenderType: "hearts", CriteriaName: "health", Name: "p"},
+            {RenderType: "integer", CriteriaName: "dummy", Name: "q"},
+            {RenderType: "integer", CriteriaName: "dummy", Name: "r"},
+            {RenderType: "integer", CriteriaName: "dummy", Name: "s"},
+            {RenderType: "integer", Name: "t"},
+            {
+                RenderType: "integer",
+                CriteriaName: "minecraft.mined:minecraft.nether_portal",
+                Name: "u"
+            },
+            {RenderType: "integer"},
+            {RenderType: "integer", CriteriaName: "dummy", Name: "v"},
+            {RenderType: "integer", CriteriaName: "minecraft.mined:minecraft.stone", Name: "w"}
+        ],
+        Teams: [
+            {
+                DisplayName: "{\"text\":\"Team\"}",
+                MemberNameSuffix: "",
+                MemberNamePrefix: "§c",
+                Name: "t",
+                Players: ["Someone"]
+            }
+        ],
+        DisplaySlots: {slot_0: "a"}
+    },
+    DataVersion: 1343
+}

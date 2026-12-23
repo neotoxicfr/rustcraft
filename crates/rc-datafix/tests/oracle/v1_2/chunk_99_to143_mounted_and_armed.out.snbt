@@ -1,0 +1,48 @@
+{
+    Level: {
+        Entities: [
+            {
+                id: "Chicken",
+                Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}],
+                Passengers: [
+                    {
+                        Riding: {Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}], id: "Chicken"},
+                        id: "Zombie",
+                        Equipment: [{id: 267s, Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+                        Passengers: [
+                            {
+                                Riding: {
+                                    Riding: {
+                                        Equipment: [{id: "minecraft:stone", Count: 1b, Damage: 0s}],
+                                        id: "Chicken"
+                                    },
+                                    Equipment: [{id: 267s, Count: 1b, Damage: 0s}, {}, {}, {}, {}],
+                                    id: "Zombie"
+                                },
+                                id: "Skeleton",
+                                Equipment: [
+                                    {id: 261s, Count: 1b, Damage: 0s},
+                                    {},
+                                    {},
+                                    {},
+                                    {id: 298s, Count: 1b, Damage: 3s}
+                                ],
+                                HandItems: [{Damage: 0s, id: "minecraft:bow", Count: 1b}, {}],
+                                ArmorItems: [
+                                    {},
+                                    {},
+                                    {},
+                                    {Damage: 3s, id: "minecraft:leather_helmet", Count: 1b}
+                                ]
+                            }
+                        ],
+                        HandItems: [{Damage: 0s, id: "minecraft:iron_sword", Count: 1b}, {}],
+                        ArmorItems: [{}, {}, {}, {}]
+                    }
+                ],
+                HandItems: [{Damage: 0s, id: "minecraft:stone", Count: 1b}, {}]
+            }
+        ]
+    },
+    DataVersion: 99
+}

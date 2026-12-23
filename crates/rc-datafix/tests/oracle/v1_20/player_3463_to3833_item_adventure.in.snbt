@@ -1,0 +1,5 @@
+{DataVersion: 3463, Inventory: [
+    {id: "stick", Count: 1b, tag: {CanDestroy: ["stone", " minecraft:dirt ", "#logs", "stone[]", "stone[a=b,c,=d,e=,f=g=h]", "stone{a:1}[b=c]", "stone[a=b", "stone{a:1", "stone}{", "", "[a=b]", "Bad Name[a=b]"]}},
+    {id: "stick", Count: 1b, tag: {CanPlaceOn: ["minecraft:grass"], CanDestroy: [], HideFlags: 24}},
+    {id: "stick", Count: 1b, tag: {CanPlaceOn: ["stone", 5, {a: 1}], CanDestroy: 5}},
+    {id: "stick", Count: 1b, tag: {CanPlaceOn: ["stone[a={b:1}]"]}}]}

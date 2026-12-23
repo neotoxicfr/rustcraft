@@ -242,7 +242,9 @@ The move fails (stops) if nothing moved or if the quantity is unchanged.
 ### 2.4 Mode 2 "swap" (keys 1-9, F)
 
 Hovering a slot with an empty carried item; button = 0..8 (hotbar key: player inventory
-slot 0..8) or 40 (offhand, F key). Also triggered by a mouse button assigned to these keys.
+slot 0..8) or 40 (offhand, F key). A mouse button assigned to these keys does the same, if it
+neither clicks (left, right) nor clones (pick block, in creative): each hotbar key it is assigned to
+sends its own click, and the offhand key alone when it is assigned to that one too.
 S = inventory stack, C = the slot's stack:
 - S and C empty: nothing.
 - S empty: if the slot can be taken, C goes into the inventory, the slot becomes empty.
@@ -251,7 +253,10 @@ S = inventory stack, C = the slot's stack:
 - Both non-empty, slot can be taken and accepts S: if `|S| > max_slot`, the slot receives
   `max_slot` of S and C is stored elsewhere in the inventory (or dropped); otherwise simple swap.
 
-### 2.5 Mode 3 "clone" (middle click, button 2; "pick block" key on hover, button 0)
+### 2.5 Mode 3 "clone" ("pick block" mouse button: 2 for the middle one; its key on hover: button 0)
+
+The mouse button is whichever "pick block" is assigned to. Side buttons are numbered from 4 in the
+packets.
 
 Only if the player has infinite materials (creative), carried item empty, slot ≥ 0 non-empty:
 carried item = copy of the stack with quantity = its max size. Outside creative: the packet goes out
@@ -317,10 +322,11 @@ slot (one packet each).
 |---|---|---|
 | left/right press, carried empty | on a slot | 0 (or 1 if shift), 0/1, slot |
 | left/right press, carried empty | outside the screen | 4, 0/1, −999 |
-| middle press, creative, carried empty | on a slot | 3, 2, slot |
+| "pick block" button press, creative, carried empty | on a slot | 3, its number, slot |
 | left/right release, carried non-empty, no drag | where the button comes up: slot / outside the screen / image background | 0 (1 if shift, except outside), 0/1, slot / −999 / −1 |
-| middle release, carried non-empty | — | 3, 2, slot |
-| keys 1-9 / F (or assigned mouse button) | hover, carried empty | 2, 0..8 / 40, slot |
+| "pick block" button release, carried non-empty | — | 3, its number, slot |
+| other button release, carried non-empty | — | 0 (1 if shift), its number, slot: the menu ignores it |
+| keys 1-9 / F (or assigned mouse button, § 2.4) | hover, carried empty | 2, 0..8 / 40, slot |
 | Q / Ctrl+Q | hover on a non-empty slot | 4, 0 / 1, slot |
 | "pick block" key | hover on a non-empty slot | 3, 0, slot |
 | left double-click (slot that accepts pickup all: neither crafting result, stonecutter, smithing, cartography; never at the merchant) | release | 6, 0, slot |

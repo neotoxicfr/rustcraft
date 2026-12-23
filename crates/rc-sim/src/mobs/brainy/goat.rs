@@ -118,13 +118,14 @@ pub fn age_boundary(m: &mut Mob) {
     m.attrs.attack.base = if m.is_baby() { 1.0 } else { 2.0 };
 }
 
-/// Baby goat: memories, screaming inherited from a randomly chosen parent
-/// or 2%.
+/// Baby goat: memories, screaming inherited from a randomly chosen parent (`m` itself for a
+/// partner that is not in the list) or 2%.
 pub fn offspring(s: &mut Server, m: &mut Mob, partner: i32) -> Mob {
     let mut baby = s.new_mob(Kind::Goat, m.pos(), 0.0);
     init_memories(s, &mut baby);
     let pick_me = s.mobs.rng.next_bool();
-    let parent_screams = if pick_me { m.bm.screaming } else { s.mob_ref(partner).is_some_and(|p| p.bm.screaming) };
+    let other = s.mob_ref(partner).map_or(m.bm.screaming, |p| p.bm.screaming);
+    let parent_screams = if pick_me { m.bm.screaming } else { other };
     baby.bm.screaming = parent_screams || s.mobs.rng.next_double() < 0.02;
     baby.age = -24000;
     age_boundary(&mut baby);

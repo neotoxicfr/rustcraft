@@ -1,0 +1,18 @@
+{
+    DataVersion: 101,
+    Inventory: [
+        {Slot: 0b, id: "minecraft:potion", Count: 1b, Damage: 16421s, tag: {}},
+        {Slot: 1b, id: "minecraft:potion", Count: 1b, Damage: 8193s},
+        {Slot: 2b, id: 373s, Count: 1b, Damage: 16384s, tag: {Potion: "minecraft:healing"}},
+        {Slot: 3b, id: "minecraft:potion", Damage: 5s, tag: "x"},
+        {Slot: 4b, id: "minecraft:potion", Damage: 5s, tag: {Potion: 5}},
+        {Slot: 5b, id: "minecraft:potion", Damage: 0, tag: {}},
+        {Slot: 6b, id: "minecraft:potion", tag: {}},
+        {Slot: 7b, id: "minecraft:potion", Damage: -1s, tag: {}},
+        {Slot: 8b, id: "minecraft:potion", Damage: 65541, tag: {}},
+        {Slot: 9b, id: "minecraft:potion", Damage: 5.7f, tag: {}},
+        {Slot: 10b, id: "minecraft:potion", Damage: "5", tag: {}},
+        {Slot: 11b, id: "minecraft:splash_potion", Damage: 5s, tag: {}},
+        {Slot: 12b, id: "potion", Damage: 8197s, tag: {CustomPotionEffects: []}}
+    ]
+}

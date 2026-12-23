@@ -1,0 +1,7 @@
+{
+    DataVersion: 4423,
+    Entities: [
+        {locator_bar_icon: 5, id: "minecraft:villager"},
+        {Item: {id: "minecraft:chain"}, id: "minecraft:item"}
+    ]
+}

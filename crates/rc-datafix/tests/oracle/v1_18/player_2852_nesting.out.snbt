@@ -1,0 +1,125 @@
+{
+    ShoulderEntityLeft: {
+        equipment: {mainhand: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+        id: "minecraft:parrot",
+        HandItems: [{id: "minecraft:pottery_shard_archer", Count: 1b}]
+    },
+    RootVehicle: {
+        Entity: {
+            drop_chances: {saddle: 2.0f},
+            equipment: {saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+            id: "minecraft:horse",
+            Passengers: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+            saddle: {count: 1, id: "minecraft:archer_pottery_sherd"}
+        },
+        Attach: [I; 1, 2, 3, 4]
+    },
+    recipeBook: {
+        recipes: ["minecraft:stick", "minecraft:pottery_shard_archer"],
+        toBeDisplayed: ["minecraft:stick"]
+    },
+    ender_pearls: [{HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}],
+    EnderItems: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+    equipment: {},
+    DataVersion: 2852,
+    SelectedItem: {id: "minecraft:pottery_shard_archer", Count: 1b},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:container": [
+                    {
+                        item: {
+                            count: 1,
+                            components: {
+                                "minecraft:container": [{item: {count: 1, id: "minecraft:archer_pottery_sherd"}, slot: 0}]
+                            },
+                            id: "minecraft:shulker_box"
+                        },
+                        slot: 0
+                    }
+                ],
+                "minecraft:custom_name": {text: "x"},
+                "minecraft:lore": [{text: "x"}]
+            },
+            id: "minecraft:shulker_box"
+        },
+        {
+            count: 1,
+            Slot: 1b,
+            components: {
+                "minecraft:entity_data": {
+                    equipment: {mainhand: {count: 1, id: "minecraft:archer_pottery_sherd"}},
+                    HasLeftHorn: 1b,
+                    id: "minecraft:goat",
+                    HasRightHorn: 1b,
+                    HandItems: [{count: 1, id: "minecraft:archer_pottery_sherd"}]
+                }
+            },
+            id: "minecraft:goat_spawn_egg"
+        },
+        {
+            count: 1,
+            Slot: 2b,
+            components: {
+                "minecraft:entity_data": {Passengers: [{id: "minecraft:goat"}], id: "minecraft:oak_boat"}
+            },
+            id: "minecraft:oak_boat"
+        },
+        {
+            count: 1,
+            Slot: 3b,
+            components: {
+                "minecraft:can_place_on": [{blocks: "minecraft:short_grass"}],
+                "minecraft:can_break": [{blocks: "minecraft:short_grass"}, {blocks: "minecraft:stone"}]
+            },
+            id: "minecraft:diamond_pickaxe"
+        },
+        {
+            count: 1,
+            Slot: 4b,
+            components: {"minecraft:bundle_contents": [{count: 1, id: "minecraft:archer_pottery_sherd"}]},
+            id: "minecraft:bundle"
+        },
+        {
+            count: 1,
+            Slot: 5b,
+            components: {"minecraft:charged_projectiles": [{count: 1, id: "minecraft:archer_pottery_sherd"}]},
+            id: "minecraft:crossbow"
+        },
+        {
+            count: 1,
+            Slot: 6b,
+            components: {
+                "minecraft:written_book_content": {title: {raw: "t"}, author: "a", pages: [{raw: {text: "x"}}]}
+            },
+            id: "minecraft:written_book"
+        },
+        {
+            count: 1,
+            Slot: 7b,
+            components: {
+                "minecraft:block_entity_data": {
+                    SpawnData: {
+                        entity: {
+                            Items: [{count: 1, id: "minecraft:archer_pottery_sherd"}],
+                            id: "minecraft:chest_minecart"
+                        }
+                    },
+                    id: "minecraft:mob_spawner"
+                }
+            },
+            id: "minecraft:spawner"
+        },
+        {
+            count: 1,
+            Slot: 8b,
+            components: {
+                "minecraft:container": [{item: {count: 1, id: "minecraft:archer_pottery_sherd"}, slot: 0}]
+            },
+            id: "minecraft:trapped_chest"
+        }
+    ],
+    ShoulderEntityRight: {HasLeftHorn: 1b, HasRightHorn: 1b, id: "minecraft:goat"}
+}

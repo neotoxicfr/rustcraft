@@ -783,6 +783,7 @@ impl Renderer {
         // applied, they would compile its sections in the new one. The next walk starts from
         // nothing and is made in place, like the very first.
         self.applied_walk_launch = self.walk_launches + 1;
+        self.visible_set_age = Default::default();
         self.reached.clear();
         (self.reached_grid, self.reached_columns, self.reached_key) = (None, None, None);
         self.reached_gen += 1;

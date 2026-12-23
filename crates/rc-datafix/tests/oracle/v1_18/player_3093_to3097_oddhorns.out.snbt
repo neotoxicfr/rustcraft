@@ -1,0 +1,10 @@
+{
+    Inventory: [
+        {id: "minecraft:goat_horn", tag: {instrument: "minecraft:seek_goat_horn"}},
+        {id: "minecraft:goat_horn", tag: {instrument: "minecraft:ponder_goat_horn"}},
+        {id: "minecraft:goat_horn", tag: 5},
+        {id: "minecraft:goat_horn", tag: {instrument: "minecraft:ponder_goat_horn"}},
+        {id: "minecraft:goat_horn", tag: {instrument: "minecraft:feel_goat_horn"}}
+    ],
+    DataVersion: 3093
+}

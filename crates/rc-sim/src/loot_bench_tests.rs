@@ -103,7 +103,8 @@ fn fingerprint_and_bench(timed: bool) -> u64 {
         Nbt::Compound(vec![("minecraft:fortune".into(), Nbt::Int(3))]),
     )]);
     let pick = Stack { id: "minecraft:diamond_pickaxe".into(), count: 1, components: Some(fortune) };
-    let ctx = Ctx { tool: Some(Some(&pick)), luck: 1.0, killed_by_player: true, looting: 2, ..Default::default() };
+    let world = super::block_context_tests::LootingTwo;
+    let ctx = Ctx { tool: Some(Some(&pick)), luck: 1.0, killed_by_player: true, world: Some(&world), ..Default::default() };
     let ids: Vec<String> = s.life.pack.all("loot_table").into_iter().map(|(k, _)| k).collect();
     assert!(ids.len() > 1000, "base pack tables missing: {}", ids.len());
     let mut lines = String::new();

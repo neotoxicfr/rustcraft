@@ -125,8 +125,21 @@ pub(crate) const SEED: i64 = 0x0B7_1C0DE;
 /// d44a5ddd…1d28, 880; the three taken out give 243859cf…a7a1, 890 back (measured).
 /// Then ECART-ZS-1: what lives around the player is bounded by its view too (these runs open with
 /// a view of 2 for a simulation distance of 4), so fewer chunks tick, spawn and are written again:
-/// the value below; with the former radii put back d44a5ddd…1d28, 880 comes back (measured).
-const EXPECTED_NEW: (&str, usize) = ("107d8a9709e4ec46ade39b1d458add735911a09663c6bc2cf438c071ee34ef88", 708);
+/// 107d8a97…ef88, 708; with the former radii put back d44a5ddd…1d28, 880 comes back (measured).
+/// Then the enderman saves its anger, its end and whom it is at, and the end saved for a mob that
+/// was never angry is 0 but for the wolf and the bee: ec04ebcb…f8b7, 708; with those two alone taken
+/// out 107d8a97…ef88, 708 comes back (measured). The other fixes of the same work (goals, camel,
+/// careful steps, day cycle) leave this world's files unchanged.
+/// Then ECART-M11: the player file always carries `SleepTimer`, like the game's, the only cause of the
+/// change (without that key ec04ebcb…f8b7, 708 comes back, measured).
+/// Then ECART-M08, two causes: the water and lava the generation marked flow once the neighbours of
+/// their chunk are there (alone 47cdf42c…915f, 712), and the delay of a saved
+/// tick runs from that moment too (alone d03ca652…dc9f, 708);
+/// both taken out ec04ebcb…f8b7, 708 comes back (measured). Those figures are without the
+/// `SleepTimer` of ECART-M11 (eed28b32…3373, 712 for ECART-M08 whole); with it, the value below.
+/// Then ECART-M09: the player file carries `warden_spawn_tracker`, like the game's, the only cause of
+/// the change (without that key 8fc67c5c…fb44, 712 comes back, measured).
+const EXPECTED_NEW: (&str, usize) = ("c9025978989339c3f90634c57ddaa8ee0064c4db72521ea3ad3487fc544e6aa4", 712);
 /// Known bench model worlds: (fingerprint of the input files, expected fingerprint, files).
 ///
 /// The model world is the one `tools/bench/scenes.py prepare` builds with a temporary official
@@ -138,7 +151,8 @@ const EXPECTED_NEW: (&str, usize) = ("107d8a9709e4ec46ade39b1d458add735911a09663
 /// since, so an old copy would have failed anyway.
 ///
 /// Out of date since ECART-ZS-1 at the latest: this run opens with a view of 2 for a simulation
-/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). To be
+/// distance of 4 too, and the living zone is now bounded by the view (`EXPECTED_NEW`). ECART-M08
+/// (marked fluids, delay of the saved ticks) very likely changes it as well. To be
 /// measured again where the model world exists; it was not at hand then.
 const EXPECTED_MODEL: &[(&str, &str, usize)] = &[(
     "d49ce0cb6150573c6c6be36ed4acf7b4e63e5b9b0f30a114dd24aa870148ad24",
@@ -319,7 +333,18 @@ fn run_new() -> Option<Vec<(String, String)>> {
 /// L17-LAN-CREATURES merge; for the regions, measured at the head of the wave).
 /// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`), the only cause of the
 /// change (with the former radii put back: fe3f94df…027e, 381 again, measured).
-const EXPECTED_MECH: (&str, usize) = ("dc8003eb1684d1038bcfe919fbd3ab1c0992232af4b1f0dc64405f9dde235729", 373);
+/// The anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`) changed the
+/// former value to 19a2a15f…d5a2, 381; within the bounded zone they leave the value below as it was
+/// (measured).
+/// Then ECART-M11: the `SleepTimer` key of the player file (see `EXPECTED_NEW`), the only cause of the
+/// change (without it dc8003eb…5729, 373 comes back, measured).
+/// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
+/// 328a48e0…89c0 and bc8fdfcf…a955; both taken out dc8003eb…5729 comes back, 373 files each
+/// (measured, without the `SleepTimer` of ECART-M11: e5b4546e…6c02 for ECART-M08 whole; with it, the
+/// value below).
+/// Then ECART-M09: the `warden_spawn_tracker` key of the player file (see `EXPECTED_NEW`), the only
+/// cause of the change (without it bbf937cd…9a53, 373 comes back, measured).
+const EXPECTED_MECH: (&str, usize) = ("ef079458d6b225a402868be85e220560eda97050a5eae8258289d23a965808ee", 373);
 
 /// Keeps a scene's player alive: killed (by the crowd, the lava), it would leave the world 20 ticks
 /// later and nothing would be simulated around it any more, the rest of the scene frozen. The
@@ -520,10 +545,16 @@ fn run_mech() -> Option<Vec<(String, String)>> {
 /// `EXPECTED_NEW`: d7f7123b…0792, 1290 has the three. Taken out one at a time: the corridors
 /// 6aee8153…3959, 1290; the darkness rule b0c6174a…cb44, 1283; the radius f5e3d9ef…7bc8, 1290. The
 /// three taken out give 27678a26…845c, 1283 back (measured).
-/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`): the value below, the
-/// same under the six variants; with the former radii put back d7f7123b…0792, 1290 comes back
+/// Then ECART-ZS-1: the living zone bounded by the view (see `EXPECTED_NEW`): 20bc1c48…8e51, 1237,
+/// the same under the six variants; with the former radii put back d7f7123b…0792, 1290 comes back
 /// (measured).
-const EXPECTED_REGIONS: (&str, usize) = ("20bc1c4885bfeb931f05840a25bce0f957492b8e2ab0ed018a7488623f1b8e51", 1237);
+/// Then the anger saved by the enderman and its end 0 when never angry (see `EXPECTED_NEW`): the
+/// value below, the same under the six variants; with those two alone taken out 20bc1c48…8e51, 1237
+/// comes back (measured).
+/// Then ECART-M08, the marked fluids and the delay of the saved ticks (see `EXPECTED_NEW`): alone
+/// f9f4e4c8…8b20, 1238 and ed0d075a…1b40, 1237; both taken out 030c72a3…45d4, 1237 comes back
+/// (measured).
+const EXPECTED_REGIONS: (&str, usize) = ("d290c89ee595a62e1ba2f3e92ee525765eccd8d9244b4b3263631f056e8687bf", 1238);
 
 /// Content of all the regions of a world (chunks, entities, points of interest, all
 /// dimensions): SHA-256 of the decompressed NBT per chunk. Sector locations and
@@ -827,7 +858,7 @@ fn input_digest(root: &Path) -> String {
 fn run_model(model: &Path) -> Option<Vec<(String, String)>> {
     let data = Arc::new(need(rc_testdata::version_data(), "26.3 data cache")?);
     need(crate::registries::client_jar(&data), "26.3 client jar")?;
-    let dir = crate::tests::fresh_copy(model, "opt");
+    let dir = crate::tests::plain_copy(model, "opt");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
     let mut out = Vec::new();
@@ -936,7 +967,7 @@ fn bench_crowd() {
         return;
     }
     for n in [100usize, 400, 1600] {
-        let dir = crate::tests::fresh_copy(&model, &format!("optcrowd{n}"));
+        let dir = crate::tests::plain_copy(&model, &format!("optcrowd{n}"));
         let mut s = crate::portal_tests::open_world(&dir, data.clone());
         setup(&mut s);
         crate::nbtio::set(&mut s.rules, "minecraft:spawn_mobs", rc_proto::nbt::Nbt::Byte(0));
@@ -1025,7 +1056,7 @@ fn bench_ticks() {
     if need(crate::registries::client_jar(&data), "26.3 client jar").is_none() {
         return;
     }
-    let dir = crate::tests::fresh_copy(&model, "optbench");
+    let dir = crate::tests::plain_copy(&model, "optbench");
     let mut s = crate::portal_tests::open_world(&dir, data);
     setup(&mut s);
     s.sim_dist = 6;
@@ -1270,7 +1301,7 @@ mod loading {
         SABOTAGE.with(|c| c.set(sabotage));
         ADOPTED.with(|a| a.borrow_mut().clear());
         let tag = TEST_SPLIT.with(std::cell::Cell::get) == Some(false);
-        let dir = crate::tests::fresh_copy(
+        let dir = crate::tests::plain_copy(
             model,
             &format!("i02-{}{}{}-{sabotage}{}", opt.0 as u8, opt.1 as u8, tag as u8, race as u8),
         );
@@ -1436,7 +1467,7 @@ mod loading {
     fn quit_case(model: &Path, data: &Arc<rc_data::VersionData>, sabotage: u8) {
         TEST_OPT.with(|c| c.set(Some((false, true))));
         SABOTAGE.with(|c| c.set(sabotage));
-        let dir = crate::tests::fresh_copy(model, &format!("i02-quit{sabotage}"));
+        let dir = crate::tests::plain_copy(model, &format!("i02-quit{sabotage}"));
         let (mut s, _session) = open(&dir, data.clone());
         s.view = 8;
         place(&mut s, SITES[0]);
@@ -1480,7 +1511,7 @@ mod loading {
             TEST_NEAR.with(|c| c.set(Some(near)));
             TEST_SPLIT.with(|c| c.set(Some(split)));
             TEST_OPT.with(|c| c.set(Some(opt)));
-            let dir = crate::tests::fresh_copy(
+            let dir = crate::tests::plain_copy(
                 &model,
                 &format!("i02-bench-{}{}{}{}", opt.0 as u8, opt.1 as u8, split as u8, near as u8),
             );

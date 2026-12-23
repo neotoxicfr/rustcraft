@@ -1,0 +1,62 @@
+{
+    entities: [
+        {nbt: {Potion: {id: "stone"}, id: "minecraft:splash_potion"}},
+        {nbt: {inTile: {}, Potion: {}, id: "minecraft:splash_potion"}},
+        {
+            nbt: {
+                Potion: {
+                    id: "minecraft:spawn_egg",
+                    Count: 1b,
+                    tag: {EntityTag: {inTile: 1b, id: "ThrownPotion"}},
+                    Damage: 0s
+                },
+                id: "minecraft:splash_potion"
+            }
+        },
+        {
+            nbt: {
+                equipment: {
+                    mainhand: {
+                        count: 1,
+                        components: {
+                            "minecraft:entity_data": {Potion: {id: "stone", Count: 1b}, id: "minecraft:splash_potion"}
+                        },
+                        id: "minecraft:pig_spawn_egg"
+                    }
+                },
+                id: "minecraft:zombie",
+                Passengers: [{Potion: {id: "stone"}, id: "minecraft:splash_potion"}],
+                HandItems: [
+                    {
+                        id: "minecraft:spawn_egg",
+                        Count: 1b,
+                        tag: {EntityTag: {Potion: {id: "stone", Count: 1b}, id: "ThrownPotion"}},
+                        Damage: 0s
+                    },
+                    {}
+                ]
+            }
+        }
+    ],
+    blocks: [
+        {
+            nbt: {
+                Items: [
+                    {
+                        count: 1,
+                        components: {
+                            "minecraft:entity_data": {
+                                Item: {Damage: 1s, count: 1, id: "minecraft:stone"},
+                                Potion: {id: "stone", Count: 1b, Damage: 1s},
+                                id: "minecraft:splash_potion"
+                            }
+                        },
+                        id: "minecraft:pig_spawn_egg"
+                    }
+                ],
+                id: "minecraft:chest"
+            }
+        }
+    ],
+    DataVersion: 704
+}

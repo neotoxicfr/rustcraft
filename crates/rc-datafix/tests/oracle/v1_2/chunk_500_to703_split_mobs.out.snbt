@@ -1,0 +1,50 @@
+{
+    Level: {
+        Entities: [
+            {Profession: 2, VillagerProfession: 3, id: "ZombieVillager"},
+            {VillagerProfession: 0, id: "Zombie"},
+            {Profession: 4, VillagerProfession: 5b, id: "ZombieVillager"},
+            {id: "Husk"},
+            {id: "Zombie"},
+            {VillagerProfession: 3, id: "Zombie", IsVillager: 0b},
+            {
+                Profession: 3,
+                VillagerProfession: 3,
+                id: "ZombieVillager",
+                Offers: {Recipes: [{buy: {id: "minecraft:stone"}, sell: {id: "minecraft:dirt"}}]}
+            },
+            {Profession: 0, id: "ZombieVillager"},
+            {id: "Husk"},
+            {id: "Zombie", Offers: {Recipes: [{buy: {id: "stone"}}]}},
+            {id: "Zombie"},
+            {id: "Zombie"},
+            {ZombieType: 1, id: "Creeper", IsVillager: 1b},
+            {Elder: 1b, id: "ElderGuardian"},
+            {Elder: 0b, id: "Guardian"},
+            {SkeletonType: 1b, id: "WitherSkeleton"},
+            {SkeletonType: 2, id: "Stray"},
+            {SkeletonType: 7, id: "Skeleton"},
+            {
+                ArmorItem: {id: "minecraft:totem", Count: 1b},
+                ChestedHorse: 1b,
+                Items: [{Slot: 2b, id: "minecraft:banner", Count: 1b}],
+                id: "Donkey"
+            },
+            {Items: [{id: "minecraft:stone"}], SaddleItem: {id: "minecraft:saddle"}, id: "Mule"},
+            {
+                Items: [{id: "minecraft:stone"}],
+                SaddleItem: {id: "minecraft:saddle"},
+                id: "ZombieHorse"
+            },
+            {id: "SkeletonHorse"},
+            {
+                Variant: 3,
+                ArmorItem: {id: "minecraft:iron_horse_armor"},
+                Items: [{id: "minecraft:stone"}],
+                id: "Horse"
+            },
+            {Passengers: [{id: "Donkey"}], id: "Horse"}
+        ]
+    },
+    DataVersion: 500
+}

@@ -795,6 +795,9 @@ normalized), 20 ticks of spin attack (pose 0.6 × 0.6), and on the ground a move
 1.1999999F upward. Each tick: countdown; an entity in the swept zone stops the attack
 (living: v × −0.2), otherwise a horizontal collision.
 
+The client pushes its own player on release (held for 10 ticks, in water or rain, not riding, the
+trident not about to break); the pose waits for the server's entity flags.
+
 ---
 
 ## Uncertain points / to complete
@@ -804,4 +807,3 @@ normalized), 20 ticks of spin attack (pose 0.6 × 0.6), and on the ground a move
   default value to be noted in the data.
 - "Camera" height of a fluid for the eyes test.
 - Push: minecarts not handled; width of the neighbors without their scale attribute.
-- Riptide: the client-side trigger (enchantment strength, rain) is not wired up.

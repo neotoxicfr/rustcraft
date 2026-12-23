@@ -1,0 +1,13 @@
+{
+    data: {
+        zCenter: -64,
+        unlimitedTracking: 0b,
+        trackingPosition: 1b,
+        width: 128s,
+        scale: 1b,
+        dimension: "minecraft:overworld",
+        xCenter: 64,
+        colors: [B; 1, 2, 3],
+        height: 128s
+    }
+}

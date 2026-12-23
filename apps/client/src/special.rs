@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 
 use rc_proto_v777::item::ItemStack;
 use rc_text::StyledChar;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::KeyCode;
 
 use crate::entities::{Entities, Entity};
@@ -240,7 +240,7 @@ impl Special {
     ) {
         match &mut self.overlay {
             Some(Overlay::Book(b)) => b.draw(gui, queue, it, mouse, time),
-            Some(Overlay::Sign(s)) => s.draw(gui, queue, time),
+            Some(Overlay::Sign(s)) => s.draw(gui, queue, mouse),
             Some(Overlay::Op(o)) => o.draw(gui, queue, mouse, time),
             None => {}
         }
@@ -267,8 +267,24 @@ thread_local! {
         const { Cell::new((Vec::new(), Vec::new())) };
 }
 
-/// Item of a stack at `(x, y)` (item atlas render).
+/// Item of a stack of the local player at `(x, y)` (item atlas render).
 pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, it.env);
+}
+
+/// [`item`] shown without belonging to anyone (offer, list of a flat world).
+pub fn fake_item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32) {
+    item_of(gui, it, st, x, y, &crate::stack::NoHolder(it.env, "gui"));
+}
+
+fn item_of(
+    gui: &mut Gui,
+    it: &HotbarItems<'_>,
+    st: &ItemStack,
+    x: f32,
+    y: f32,
+    env: &dyn rc_assets::item::EvalEnv,
+) {
     let Some(models) = gui.items.as_ref().map(|a| &a.models) else { return };
     let info = usize::try_from(st.item).ok().and_then(|i| it.infos.get(i));
     let name = usize::try_from(st.item).ok().and_then(|i| it.names.get(i)).map_or("", String::as_str);
@@ -277,7 +293,7 @@ pub fn item(gui: &mut Gui, it: &HotbarItems<'_>, st: &ItemStack, x: f32, y: f32)
     layers.clear();
     key.clear();
     if let Some(model) = view.model() {
-        models.layers(name, &model, &view, it.env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
+        models.layers(name, &model, &view, env, (x as i32) ^ ((y as i32) << 10), &mut layers, &mut key);
     }
     if !layers.is_empty() {
         gui.stratum(Blend::Premultiplied);
@@ -322,9 +338,9 @@ pub fn decorations(
     }
 }
 
-/// Item and decorations.
-pub fn stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
-    item(gui, it, st, x as f32, y as f32);
+/// [`fake_item`] and decorations.
+pub fn fake_stack(gui: &mut Gui, queue: &wgpu::Queue, it: &HotbarItems<'_>, st: &ItemStack, x: i32, y: i32) {
+    fake_item(gui, it, st, x as f32, y as f32);
     decorations(gui, queue, it, st, x as f32, y as f32, false);
 }
 
@@ -524,7 +540,7 @@ impl crate::App {
     /// Closing a screen outside a container (Esc, Done, forced closing).
     pub(crate) fn close_overlay(&mut self) {
         match self.special.overlay.take() {
-            Some(Overlay::Sign(s)) => self.sign_close(*s),
+            Some(Overlay::Sign(s)) => self.sign_close(&s),
             Some(Overlay::Book(b)) if b.is_lectern() => {
                 self.special.overlay = Some(Overlay::Book(b));
                 self.close_screen();
@@ -533,11 +549,12 @@ impl crate::App {
             Some(_) => {}
             None => return,
         }
-        self.grab(true);
+        self.mouse_to_game();
     }
 
     /// Opens a screen outside a container.
     pub(crate) fn open_overlay(&mut self, o: Overlay) {
+        self.leave_screen();
         self.special.overlay = Some(o);
         self.keys.clear();
         self.grab(false);
@@ -637,14 +654,18 @@ impl crate::App {
             WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::ModifiersChanged(_) => false,
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some((position.x, position.y));
+                if let Some(m) = self.gui_mouse() {
+                    self.overlay_drag(Some(m));
+                }
                 true
             }
+            // The rest of the application sees the release too.
+            WindowEvent::MouseInput { state: ElementState::Released, .. } => {
+                self.overlay_drag(None);
+                false
+            }
             WindowEvent::MouseInput { state: ElementState::Pressed, button, .. } => {
-                let b = match button {
-                    MouseButton::Left => 0,
-                    MouseButton::Right => 1,
-                    _ => return true,
-                };
+                let Some(b) = crate::keys::mouse_index(*button) else { return true };
                 if let Some(m) = self.gui_mouse() {
                     self.overlay_press(m, b);
                 }
@@ -682,6 +703,22 @@ impl crate::App {
         }
     }
 
+    /// Mouse moved to `m` or button let go (`None`): selections that follow the mouse.
+    fn overlay_drag(&mut self, m: Option<(f32, f32)>) {
+        let mods = self.mods;
+        let actions = match (&mut self.special.overlay, &self.renderer, m) {
+            (Some(Overlay::Book(b)), Some(r), Some(m)) => return b.motion(&r.gui, m, mods.shift_key()),
+            (Some(Overlay::Book(b)), _, None) => return b.release(),
+            (Some(Overlay::Op(op)), Some(r), Some(m)) => {
+                op.drag_info(&r.gui, m);
+                op.motion(m, mods)
+            }
+            (Some(Overlay::Op(op)), _, None) => op.release(mods),
+            _ => return,
+        };
+        self.op_action(actions);
+    }
+
     fn overlay_press(&mut self, m: (f32, f32), b: u8) {
         let Some(o) = self.special.overlay.take() else { return };
         let Some(gui) = self.renderer.as_ref().map(|r| &r.gui) else {
@@ -698,6 +735,7 @@ impl crate::App {
                 let done = sg.press(gui, m, b);
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if done {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                     self.close_overlay();
                 }
             }
@@ -720,12 +758,16 @@ impl crate::App {
             }
             Overlay::Sign(mut sg) => {
                 let gui = self.renderer.as_ref().map(|r| &r.gui);
+                let pressed = sg.key_presses_done(k);
                 let done = sg.key(gui, k, mods, text);
                 let edited = sg.take_edit();
                 let (pos, front, lines) = (sg.pos, sg.front, sg.lines());
                 self.special.overlay = Some(Overlay::Sign(sg));
                 if edited {
                     self.sign_live(pos, front, &lines);
+                }
+                if pressed {
+                    self.play_ui(crate::widgets::CLICK_SOUND, 1.0);
                 }
                 if done {
                     self.close_overlay();
@@ -747,7 +789,7 @@ impl crate::App {
             && matches!(self.inventory.container.as_ref().map(|c| c.kind), Some(Kind::Special(Sp::Lectern)));
         if !lectern && matches!(&self.special.overlay, Some(Overlay::Book(b)) if b.is_lectern()) {
             self.special.overlay = None;
-            self.grab(true);
+            self.mouse_to_game();
         }
         if let Some(c) = &self.inventory.container
             && let Kind::Special(s) = c.kind
@@ -758,7 +800,10 @@ impl crate::App {
                 _ => self.work_tick(s),
             }
         }
-        if let Some(Overlay::Sign(_)) = &self.special.overlay {
+        // Under a dialog the editor is not the screen shown: checked again when it is back.
+        if let Some(Overlay::Sign(_)) = &self.special.overlay
+            && self.exact.dialog.is_none()
+        {
             self.sign_tick();
         }
         if let Some(Overlay::Op(_)) = &self.special.overlay {
@@ -899,6 +944,7 @@ impl crate::App {
         }
         let Some(r) = &self.renderer else { return };
         let creative = self.env.game_mode == 1;
+        let b = crate::screens::ScreenButton { index: b, picks: b == 2, swaps: &[] };
         let mut clicks = self.screens.press(&r.gui, &self.inventory, b, m, shift, creative);
         clicks.extend(self.screens.release(&r.gui, &self.inventory, b, m, shift));
         self.screen_clicks(clicks);
@@ -1106,7 +1152,7 @@ mod tests {
                     enchantments: &[],
                 };
                 titles(&mut cx, c, Some((title_x, 6)), Some((8, 72)));
-                stack(cx.gui, &e.queue, &it, &st, 120, 80);
+                fake_stack(cx.gui, &e.queue, &it, &st, 120, 80);
             };
             for repeat in 0..2 {
                 draw(&mut guis[1]);

@@ -106,13 +106,7 @@ pub fn nearest_wanted(s: &Server, m: &Mob, b: &Brain) -> Option<i32> {
 impl Server {
     /// Off-hand gesture.
     fn pig_swing_offhand(&self, m: &mut Mob) {
-        m.swing_time = 6;
-        let _ = self.send(rc_client::Event::Entity(rc_client::EntityEvent::Swing {
-            id: m.id,
-            hand: 1,
-            kind: 1,
-            duration: 6,
-        }));
+        self.mob_swing_arm(m, 1, [1, 6]);
     }
 
     /// Gesture, then each stack thrown toward the target + 1 in height; an

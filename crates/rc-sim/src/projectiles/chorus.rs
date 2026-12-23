@@ -113,8 +113,7 @@ impl Server {
                 if self.chorus_block_tag(s, "minecraft:consumable_does_not_teleport_to") {
                     return false;
                 }
-                let hgt = if self.sneaking { 1.5 } else { 1.8 };
-                let b = rc_physics::Aabb { min: [xx - 0.3, y, zz - 0.3], max: [xx + 0.3, y + hgt, zz + 0.3] };
+                let b = self.player_pose().bbox_at([xx, y, zz], self.life.attrs.scale());
                 // Like any random teleport, a test made for no entity (no border).
                 let room = crate::solid_entities::RoomFor::NoEntity;
                 if !self.room_free(room, &b) || self.chorus_box_liquid(&b) {
@@ -123,8 +122,9 @@ impl Server {
                 if self.chorus_box_tag(&b, "minecraft:consumable_does_not_teleport_to") {
                     return false;
                 }
-                self.send_relative_teleport([xx, y, zz], 0.0, 0.0, crate::dims::rel::ROTATION);
-                self.mobs.player_vel = [0.0; 3];
+                // Its view and its momentum are kept (unlike a pearl).
+                let kept = crate::dims::rel::DELTA | crate::dims::rel::ROTATION;
+                self.send_relative_teleport([xx, y, zz], 0.0, 0.0, kept);
                 let _ = self.send(Event::Entity(EntityEvent::Event { id: self.player_id, event: 46 }));
                 return true;
             }

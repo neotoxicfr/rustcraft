@@ -30,6 +30,26 @@ fn worn_slot_of_code(code: u8) -> Option<usize> {
     })
 }
 
+/// Slot code a click in the air puts `stack` in, by its `equippable` component (id `component`),
+/// otherwise by its item; `None` if the click does not put it on.
+fn click_slot(
+    stack: &ItemStack,
+    info: Option<&rc_data::ItemInfo>,
+    name: &str,
+    component: Option<u16>,
+) -> Option<u8> {
+    if let Some(b) = component.and_then(|i| stack.component(i)) {
+        return crate::stack::equippable_rules(b).filter(|rules| rules.swappable).map(|rules| rules.slot_code);
+    }
+    // The version data does not say which items a click does not put on: these go on the head or in
+    // the off hand from the inventory only.
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let from_inventory =
+        matches!(name, "carved_pumpkin" | "shield") || name.ends_with("_head") || name.ends_with("_skull");
+    let removed = component.is_some_and(|i| stack.removed.contains(&i));
+    info.map(|i| i.equip_slot).filter(|&slot| slot != 0 && !removed && !from_inventory)
+}
+
 /// A client entity as the prediction reads it.
 struct ClientSeen<'a> {
     entity: &'a Entity,
@@ -127,11 +147,16 @@ impl crate::App {
     fn seen_entity<'a>(&'a self, id: i32, e: &'a Entity) -> ClientSeen<'a> {
         let worn = std::array::from_fn(|s| e.equipment[s].as_ref().map(|st| self.item_name(st.item)));
         let worn_comes_off_with_shears = std::array::from_fn(|s| {
-            let info = e.equipment[s]
-                .as_ref()
-                .and_then(|st| usize::try_from(st.item).ok())
-                .and_then(|i| self.data.items.get(i));
-            info.is_some_and(|i| i.equip_can_be_sheared)
+            let Some(stack) = &e.equipment[s] else { return false };
+            let component = self.component_ids.equippable;
+            match component.and_then(|i| stack.component(i)) {
+                Some(b) => crate::stack::equippable_rules(b).is_some_and(|rules| rules.can_be_sheared),
+                None if component.is_some_and(|i| stack.removed.contains(&i)) => false,
+                None => usize::try_from(stack.item)
+                    .ok()
+                    .and_then(|i| self.data.items.get(i))
+                    .is_some_and(|i| i.equip_can_be_sheared),
+            }
         });
         let attributes = self.data.registry("minecraft:attribute").map_or(&[][..], |r| r.entries.as_slice());
         let health = match e.meta.get(&9) {
@@ -205,11 +230,7 @@ impl crate::App {
         let component = self.component_ids.equippable;
         if let Some(b) = component.and_then(|i| stack.component(i)) {
             let rules = crate::stack::equippable_rules(b)?;
-            let allows_clicked = match &rules.allowed {
-                crate::stack::AllowedEntities::Any => true,
-                crate::stack::AllowedEntities::Tag(tag) => self.entity_in_tag(clicked, tag),
-                crate::stack::AllowedEntities::Types(types) => types.contains(&clicked.kind_id),
-            };
+            let allows_clicked = self.component_allows(&rules, clicked.kind_id);
             let slot = worn_slot_of_code(rules.slot_code)?;
             return Some(HeldEquippable { slot, on_interact: rules.on_interact, allows_clicked });
         }
@@ -218,22 +239,78 @@ impl crate::App {
         }
         let info = info?;
         let slot = worn_slot_of_code(info.equip_slot)?;
-        let allows_clicked = info.equip_allowed.is_empty()
-            || info.equip_allowed.iter().any(|allowed| match allowed.strip_prefix('#') {
-                Some(tag) => self.entity_in_tag(clicked, tag),
-                None => allowed.strip_prefix("minecraft:").unwrap_or(allowed) == clicked.kind,
-            });
+        let allows_clicked = self.item_allows(info, clicked.kind_id, &clicked.kind);
         Some(HeldEquippable { slot, on_interact: info.equip_on_interact, allows_clicked })
     }
 
-    /// The entity's type is in the received entity type tag `tag` (with or without namespace).
-    fn entity_in_tag(&self, e: &Entity, tag: &str) -> bool {
+    /// The component lets an entity of type `kind_id` wear its stack.
+    fn component_allows(&self, rules: &crate::stack::EquippableRules, kind_id: i32) -> bool {
+        match &rules.allowed {
+            crate::stack::AllowedEntities::Any => true,
+            crate::stack::AllowedEntities::Tag(tag) => self.entity_in_tag(kind_id, tag),
+            crate::stack::AllowedEntities::Types(types) => types.contains(&kind_id),
+        }
+    }
+
+    /// The item lets an entity of type `kind_id`, named `kind`, wear it.
+    fn item_allows(&self, info: &rc_data::ItemInfo, kind_id: i32, kind: &str) -> bool {
+        info.equip_allowed.is_empty()
+            || info.equip_allowed.iter().any(|allowed| match allowed.strip_prefix('#') {
+                Some(tag) => self.entity_in_tag(kind_id, tag),
+                None => allowed.strip_prefix("minecraft:").unwrap_or(allowed) == kind,
+            })
+    }
+
+    /// Right click in the air with something to wear: swapped at once with what the slot holds, unless
+    /// it is the same or may not be taken off.
+    /// `None`: the click does not put this stack on, which keeps its other uses.
+    pub(super) fn wear_held(&mut self, hand: usize, stack: &ItemStack, name: &str) -> Option<UseRes> {
+        let info = usize::try_from(stack.item).ok().and_then(|i| self.data.items.get(i));
+        let player = self.data.registry("minecraft:entity_type").map_or(&[][..], |r| r.entries.as_slice());
+        let player = player.iter().position(|kind| kind == "minecraft:player").map_or(-1, |i| i as i32);
+        let component = self.component_ids.equippable;
+        let slot = click_slot(stack, info, name, component)?;
+        let allowed = match component.and_then(|i| stack.component(i)).and_then(crate::stack::equippable_rules) {
+            Some(rules) => self.component_allows(&rules, player),
+            None => info.is_some_and(|info| self.item_allows(info, player, "player")),
+        };
+        if !allowed {
+            return Some(UseRes::Pass);
+        }
+        let worn_slot = match slot {
+            1 => Some(self.held_menu_slot(0)),
+            6 => Some(self.held_menu_slot(1)),
+            // Armor slots of the inventory menu: 5 head to 8 feet.
+            2..=5 => Some(10 - usize::from(slot)),
+            _ => None,
+        };
+        let worn = worn_slot.and_then(|slot| self.inventory.menu.get(slot)?.as_ref());
+        let refused = worn.is_some_and(|worn| {
+            let same = worn.item == stack.item && worn.added == stack.added && worn.removed == stack.removed;
+            let hold = crate::stack::Hold::NONE;
+            let view =
+                crate::stack::StackRef { stack: worn, info: None, ids: &self.component_ids, data: &self.data, hold };
+            let enchantments = &self.screens.hasher.enchantments;
+            let bound = crate::hand::enchantment_level(&view, enchantments, "minecraft:binding_curse") > 0;
+            same || bound && self.env.game_mode != 1
+        });
+        if refused {
+            return Some(UseRes::Fail);
+        }
+        if let Some(worn_slot) = worn_slot {
+            self.put_on(hand, worn_slot);
+        }
+        Some(UseRes::Success { swing: true })
+    }
+
+    /// The entity type `kind_id` is in the received entity type tag `tag` (with or without namespace).
+    fn entity_in_tag(&self, kind_id: i32, tag: &str) -> bool {
         let short = tag.strip_prefix("minecraft:").unwrap_or(tag);
         let Some((_, list)) = self.debug.tags.iter().find(|(registry, _)| registry == "minecraft:entity_type") else {
             return false;
         };
         list.iter()
-            .any(|(name, ids)| name.strip_prefix("minecraft:").unwrap_or(name) == short && ids.contains(&e.kind_id))
+            .any(|(name, ids)| name.strip_prefix("minecraft:").unwrap_or(name) == short && ids.contains(&kind_id))
     }
 
     /// The item named `item` is in the received item tag `tag`.
@@ -296,33 +373,38 @@ impl crate::App {
     /// Held stack exchanged for a filled one (the game's filled-result rule): with infinite
     /// materials and `creative_keeps`, the hand stays and the result is added once; otherwise
     /// one unit used, then the result in the emptied hand or in the inventory.
-    fn fill_held(&mut self, hand: usize, result: &str, creative_keeps: bool) {
-        let indexed = crate::item_ids::indexed_name_lookups();
-        let Some(item) = crate::item_ids::item_id(&self.data, &self.item_names, result, indexed) else { return };
-        let filled = ItemStack { item, count: 1, added: Vec::new(), removed: Vec::new() };
+    pub(super) fn fill_held(&mut self, hand: usize, result: &str, creative_keeps: bool) {
+        if let Some(filled) = self.plain_stack(result) {
+            self.fill_held_with(hand, filled, creative_keeps);
+        }
+    }
+
+    /// [`Self::fill_held`] with a stack of one that may carry components.
+    pub(super) fn fill_held_with(&mut self, hand: usize, filled: ItemStack, creative_keeps: bool) {
         let infinite = self.world_sounds.instabuild;
         if creative_keeps && infinite {
-            if !self.inventory.menu.iter().flatten().any(|s| s.item == item) {
+            let same = |s: &ItemStack| s.item == filled.item && s.added == filled.added && s.removed == filled.removed;
+            if !self.inventory.menu[5..].iter().flatten().any(same) {
                 self.add_to_inventory(filled);
             }
             return;
         }
         self.use_one_held(hand);
-        let slot = self.held_menu_slot(hand);
+        self.put_in_hand_or_inventory(self.held_menu_slot(hand), filled);
+    }
+
+    /// `made` in the emptied hand (its menu slot), else in the inventory.
+    pub(super) fn put_in_hand_or_inventory(&mut self, slot: usize, made: ItemStack) {
         match self.inventory.menu.get_mut(slot) {
-            Some(held @ None) => *held = Some(filled),
-            _ => self.add_to_inventory(filled),
+            Some(held @ None) => *held = Some(made),
+            _ => self.add_to_inventory(made),
         }
     }
 
-    /// An unstackable stack into the first empty inventory slot (hot bar first), like the
-    /// game's inventory; nothing when it is full (the server drops it).
-    fn add_to_inventory(&mut self, stack: ItemStack) {
-        let order = (36..45).chain(9..36);
-        let free = order.into_iter().find(|&s| self.inventory.menu.get(s).is_some_and(Option::is_none));
-        if let Some(s) = free {
-            self.inventory.menu[s] = Some(stack);
-        }
+    /// `stack` into the player's inventory ([`crate::inventory::PlayerInventory::add`]).
+    pub(super) fn add_to_inventory(&mut self, stack: ItemStack) {
+        let max = self.max_stack(&stack);
+        self.inventory.add(stack, self.hud.selected, max);
     }
 }
 
@@ -358,6 +440,27 @@ mod tests {
             age_lock_cooldown: 0,
             fed_a_stew_flower: entity.stew_flower_fed,
         }
+    }
+
+    /// What a click in the air puts on: armor and elytra, not the pumpkin or the heads; a stick the
+    /// server made wearable, unless it says that a click does not; no longer a chestplate whose
+    /// component was removed.
+    #[test]
+    fn a_click_puts_on_what_the_stack_says() {
+        const ID: u16 = 30;
+        let info = |slot| rc_data::ItemInfo { equip_slot: slot, ..Default::default() };
+        let plain = ItemStack { item: 1, count: 1, added: vec![], removed: vec![] };
+        let slot = |s: &ItemStack, slot, name| click_slot(s, Some(&info(slot)), name, Some(ID));
+        assert_eq!(slot(&plain, 4, "minecraft:elytra"), Some(4));
+        assert_eq!(slot(&plain, 5, "minecraft:carved_pumpkin"), None);
+        assert_eq!(slot(&plain, 5, "minecraft:zombie_head"), None);
+        assert_eq!(slot(&plain, 0, "minecraft:stick"), None);
+        // Slot 3 (chest), registry sound 1, no look, no overlay, everyone, five flags.
+        let own = |swappable| ItemStack { added: vec![(ID, [3, 1, 0, 0, 0, 1, swappable, 1, 0, 0].into())], ..plain.clone() };
+        assert_eq!(slot(&own(1), 0, "minecraft:stick"), Some(4));
+        assert_eq!(slot(&own(0), 4, "minecraft:elytra"), None);
+        let removed = ItemStack { removed: vec![ID], ..plain.clone() };
+        assert_eq!(slot(&removed, 4, "minecraft:elytra"), None);
     }
 
     fn pig_food(item: &str, tag: &str) -> bool {

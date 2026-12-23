@@ -1,0 +1,79 @@
+{
+    CustomBossEvents: {
+        "a:b": {
+            Max: 10,
+            Name: {hover_event: {count: 1, action: "show_item", id: "minecraft:iron_chain"}, text: "B"}
+        },
+        "a:c": {Max: 5}
+    },
+    difficulty_settings: {difficulty: "hard", locked: 1b, hardcore: 0b},
+    wandering_trader_migration_data: {spawn_delay: 12000, spawn_chance: 50},
+    Player: {
+        respawn: {angle: 1.0f},
+        DataVersion: 4314,
+        Inventory: [{count: 1, Slot: 0b, id: "minecraft:chain"}]
+    },
+    game_rules: {
+        "minecraft:random_tick_speed": 3,
+        "minecraft:keep_inventory": 1b,
+        "minecraft:respawn_radius": 10
+    },
+    Time: 100000L,
+    GameType: 0,
+    version: 19133,
+    enabled_features: ["minecraft:vanilla"],
+    spawn: {pitch: 0.0f, dimension: "minecraft:overworld", pos: [I; -12, 71, 300], yaw: 90.0f},
+    weather_data: {raining: 1b, thundering: 0b, thunder_time: 34000, clear_weather_time: 0, rain_time: 1200},
+    scheduled_events: {
+        events: [
+            {
+                callback: {type: "minecraft:function", id: "a:tick"},
+                trigger_time: 100020L,
+                id: "a:tick"
+            },
+            {
+                callback: {type: "minecraft:function_tag", id: "a:tag"},
+                trigger_time: 100040L,
+                id: "a:tag",
+                more: 1b
+            }
+        ]
+    },
+    world_gen_settings: {
+        generate_structures: 1b,
+        bonus_chest: 0b,
+        seed: 1L,
+        dimensions: {
+            "minecraft:overworld": {
+                generator: {
+                    settings: {biome: "minecraft:plains", layers: [{block: "minecraft:chain", height: 1}]},
+                    type: "minecraft:flat"
+                },
+                type: "minecraft:overworld"
+            }
+        }
+    },
+    dragon_fight: {
+        gateways: [I; 3, 1, 2],
+        dragon_killed: 1b,
+        needs_state_scanning: 0b,
+        previously_killed: 1b,
+        exit_portal_location: [I; 0, 63, 0]
+    },
+    LevelName: "w",
+    initialized: 1b,
+    world_clocks: {"minecraft:overworld": {total_ticks: 54000L, paused: 0b}},
+    DataVersion: 4314,
+    world_border: {
+        center_z: -20.25d,
+        damage_per_block: 0.5d,
+        size: 1000.0d,
+        warning_time: 20,
+        safe_zone: 8.0d,
+        warning_blocks: 7,
+        lerp_target: 500.0d,
+        lerp_time: 60000L,
+        center_x: 100.5d
+    },
+    removed_features: ["minecraft:bundle", "minecraft:locator_bar"]
+}

@@ -1,0 +1,22 @@
+{
+    Level: {
+        Entities: [
+            {id: "Zombie"},
+            {ArmorDropChances: [0, 0, 0, "0"], id: "Zombie"},
+            {id: "Zombie"},
+            {
+                Facing: 3b,
+                ItemRotation: -56b,
+                TileY: 1,
+                id: "ItemFrame",
+                TileX: -2147483648,
+                Dir: 1b,
+                TileZ: 0
+            },
+            {Facing: 0b, ItemRotation: "x", TileY: 0, id: "ItemFrame", TileX: 0, TileZ: 2},
+            {Facing: -3b, id: "Painting", Direction: "x"},
+            {Facing: 2b, ItemRotation: 3b, TileY: 0, id: "Painting", TileX: 0, TileZ: -1},
+            {Facing: 7L, id: "Painting", Direction: 1b}
+        ]
+    }
+}

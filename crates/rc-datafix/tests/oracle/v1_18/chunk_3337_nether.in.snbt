@@ -1,0 +1,24 @@
+{
+    DataVersion: 3337,
+    __context: {dimension: "minecraft:the_nether"},
+    xPos: 0,
+    zPos: 0,
+    yPos: 0,
+    Status: "liquid_carvers",
+    structures: {
+        starts: {
+            "minecraft:fortress": {id: "minecraft:fortress", ChunkX: 0, ChunkZ: 0, references: 0, Children: []}
+        },
+        References: {"minecraft:fortress": [L; 0]}
+    },
+    entities: [],
+    block_entities: [],
+    sections: [
+        {
+            Y: 0b,
+            biomes: {palette: ["minecraft:nether_wastes"]},
+            block_states: {palette: [{Name: "minecraft:netherrack"}]},
+            BlockLight: [B; 1]
+        }
+    ]
+}

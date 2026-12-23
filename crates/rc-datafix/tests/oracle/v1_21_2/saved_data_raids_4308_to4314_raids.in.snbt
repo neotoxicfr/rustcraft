@@ -1,0 +1,29 @@
+{
+    DataVersion: 4308,
+    data: {
+        Raids: [
+            {
+                Id: 3,
+                Started: 1b,
+                Active: 1b,
+                TicksActive: 7L,
+                CX: 10,
+                CY: 64.9d,
+                CZ: -5,
+                BadOmenLevel: 1,
+                GroupsSpawned: 2,
+                PreRaidTicks: 3,
+                PostRaidTicks: 4,
+                TotalHealth: 20.0f,
+                NumGroups: 5,
+                Status: "ongoing",
+                HeroesOfTheVillage: [[I; 1, 2, 3, 4]]
+            },
+            {Id: 4, CX: 10, CZ: -5, id: 9},
+            {},
+            5
+        ],
+        NextAvailableID: 4,
+        Tick: 100
+    }
+}

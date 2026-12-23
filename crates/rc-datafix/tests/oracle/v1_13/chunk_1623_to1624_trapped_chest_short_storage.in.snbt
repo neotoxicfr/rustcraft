@@ -1,0 +1,14 @@
+{
+    DataVersion: 1623,
+    Level: {
+        xPos: 0,
+        zPos: 0,
+        Sections: [
+            {
+                Y: 0b,
+                Palette: [{Name: "minecraft:air"}, {Name: "minecraft:trapped_chest"}],
+                BlockStates: [L; 1, 0, 0]
+            }
+        ]
+    }
+}

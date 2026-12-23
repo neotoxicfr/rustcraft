@@ -1,0 +1,21 @@
+{
+    DataVersion: 1343,
+    entities: [
+        {nbt: {id: "minecraft:arrow", inBlockState: {Name: "minecraft:kelp_top"}}},
+        {nbt: {id: "minecraft:arrow", inTile: {}, inData: 3b, inBlockState: {Name: "minecraft:kelp_top"}}},
+        {nbt: {id: "minecraft:arrow", inTile: 1L, inData: "x", inBlockState: {Name: "minecraft:kelp_top"}}},
+        {nbt: {id: "minecraft:minecart", DisplayState: {Name: "minecraft:kelp_top"}, DisplayData: 3}},
+        {nbt: {id: "minecraft:enderman", carriedBlockState: 5}},
+        {nbt: {id: "minecraft:enderman", carried: "log", carriedData: -1}},
+        {nbt: {id: "minecraft:falling_block", TileID: 12.7d, Tile: 1b, Data: 33}},
+        {nbt: {id: "minecraft:falling_block", Tile: 300, Data: -15}},
+        {nbt: {id: "minecraft:falling_block", Tile: 300.5f, Data: 1.9d}},
+        {nbt: {id: "minecraft:falling_block", Block: 268435457}},
+        {nbt: {id: "minecraft:falling_block", Block: -1, TileID: 12}},
+        {nbt: {id: "minecraft:falling_block", TileID: "x", Tile: "y", BlockState: {Name: "minecraft:kelp"}}},
+        {nbt: {id: "minecraft:falling_block", Block: "", BlockState: 5}},
+        {nbt: {id: "minecraft:potion", inTile: [1], inBlockState: {Name: "minecraft:kelp"}, Potion: {id: "minecraft:potion", Count: 1b}}}
+    ],
+    blocks: [{nbt: {id: "minecraft:piston", blockId: 17.9d, blockData: -1L, blockState: {Name: "minecraft:kelp"}}}],
+    palette: [{Name: "minecraft:kelp"}, {Name: "minecraft:kelp_top"}]
+}

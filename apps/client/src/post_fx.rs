@@ -51,6 +51,16 @@ impl Effect {
         })
     }
 
+    /// Full id of the effect.
+    pub fn id(self) -> &'static str {
+        match self {
+            Effect::Invert => "minecraft:invert",
+            Effect::Creeper => "minecraft:creeper",
+            Effect::Spider => "minecraft:spider",
+            Effect::Blur => "minecraft:blur",
+        }
+    }
+
     /// Effect of a watched entity (§ 6.1).
     pub fn for_camera(kind: &str) -> Option<Effect> {
         match kind {

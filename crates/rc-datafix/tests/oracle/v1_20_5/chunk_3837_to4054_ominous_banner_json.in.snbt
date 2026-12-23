@@ -1,0 +1,9 @@
+{
+DataVersion: 3837, xPos: 0, yPos: -4, zPos: 0, Status: "minecraft:full",
+block_entities: [
+  {id: "minecraft:banner", x: 0, y: 0, z: 0, components: {"minecraft:item_name": "{\"translate\":\"x\",\"translate\":\"block.minecraft.ominous_banner\"}"}},
+  {id: "minecraft:banner", x: 1, y: 0, z: 0, components: {"minecraft:item_name": "{\"translate\":\"block.minecraft.ominous_banner\",\"translate\":\"x\"}"}},
+  {id: "minecraft:banner", x: 2, y: 0, z: 0, components: {"minecraft:item_name": "{\"translate\":[\"block.minecraft.ominous_banner\"]}"}},
+  {id: "minecraft:banner", x: 3, y: 0, z: 0, components: {"minecraft:item_name": "  {'translate':'block.minecraft.ominous_banner'}  "}}
+]
+}

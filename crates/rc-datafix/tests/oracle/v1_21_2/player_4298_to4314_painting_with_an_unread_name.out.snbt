@@ -1,0 +1,15 @@
+{
+    equipment: {},
+    Inventory: [
+        {
+            count: 1,
+            Slot: 0b,
+            components: {
+                "minecraft:entity_data": {CustomName: 5, id: "minecraft:painting"},
+                "minecraft:painting/variant": "x"
+            },
+            id: "minecraft:painting"
+        }
+    ],
+    DataVersion: 4298
+}

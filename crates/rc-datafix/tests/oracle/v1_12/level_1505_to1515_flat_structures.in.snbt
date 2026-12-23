@@ -1,0 +1,4 @@
+{
+    DataVersion: 1505, generatorName: "Flat",
+    generatorOptions: "3*minecraft:stone;2;village(size=2 distance=9),Decoration,(),stronghold(a b=c=d  =e f=),lake(,mineshaft(),village(size=3),temple(n=1,x=2);x;y"
+}

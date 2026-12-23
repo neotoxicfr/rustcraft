@@ -15,6 +15,7 @@ use rc_proto_v777::container::FingerprintedStack;
 use crate::datapack::DataPack;
 use crate::items::Items;
 use crate::menus::{Env, Menu, Out};
+use crate::mobs::brains::InteractSwing;
 use crate::netstack::NetCodec;
 use crate::player::Stack;
 use crate::recipes::Recipes;
@@ -26,10 +27,19 @@ pub(crate) fn s2log() -> bool {
     rc_data::env_flag!("RUSTCRAFT_S2LOG")
 }
 
+/// An item a menu lets fall in front of the player.
+pub struct MenuDrop {
+    stack: Stack,
+    /// Thrown on purpose: counted in the statistics.
+    thrown: bool,
+    /// The player's client throws it too, and swings its own arm.
+    predicted: bool,
+}
+
 /// Effects of a click to be applied by the server afterwards.
 #[derive(Default)]
 pub struct Pending {
-    pub dropped: Vec<(Stack, bool)>,
+    pub dropped: Vec<MenuDrop>,
     pub crafted: Vec<usize>,
     pub smelted: bool,
     /// S7: station effects.
@@ -203,7 +213,10 @@ impl Env for MenuEnv<'_> {
         self.selected
     }
     fn drop_item(&mut self, s: Stack, thrown: bool) {
-        self.pending.dropped.push((s, thrown));
+        self.pending.dropped.push(MenuDrop { stack: s, thrown, predicted: thrown });
+    }
+    fn drop_rest(&mut self, s: Stack) {
+        self.pending.dropped.push(MenuDrop { stack: s, thrown: false, predicted: true });
     }
     fn craft(&mut self, grid: &[Option<Stack>], w: usize) -> Option<Stack> {
         let maps = self.maps;
@@ -402,6 +415,10 @@ impl Server {
             if self.slots.get(slot).is_some_and(Option::is_some) && self.demo_refuses() {
                 return true;
             }
+            // Most uses in the air last (eating, drawing a bow…) or fail: no swing unless one of
+            // those that worked at once says so.
+            let in_hand = self.slots[slot].clone();
+            self.mobs.interaction_swing = InteractSwing::None;
             if !self.proj_use_item(hand)
                 && !self.book_use_item(hand)
                 && !self.w8c_use_item(hand)
@@ -409,6 +426,7 @@ impl Server {
             {
                 self.on_use_item(hand);
             }
+            self.swing_after_use(hand, in_hand.as_ref());
             true
         } else if id == ids.recipe_book_seen_recipe {
             // W8c: recipe seen, removed from the "new" ones.
@@ -550,7 +568,12 @@ impl Server {
                 m.broadcast(env, inv);
             }
         });
-        if let Some(before) = worn_before {
+        if let Some(mut before) = worn_before {
+            // The swap key over another slot writes the off hand straight into the inventory: only
+            // the slot under the cursor reacts.
+            if mode == crate::menus::mode::SWAP && button == 40 && slot != 45 {
+                before[4] = self.slots[45].clone();
+            }
             self.equip_changed(&before);
         }
         self.after_menu_action();
@@ -571,13 +594,13 @@ impl Server {
     /// container contents copied back, packets sent.
     pub(crate) fn after_menu_action(&mut self) {
         let p = std::mem::take(&mut self.life.pending);
-        for (s, _) in p.dropped.iter().filter(|d| d.1) {
-            self.s9_dropped(s); // S9: dropped from a menu
+        for d in p.dropped.iter().filter(|d| d.thrown) {
+            self.s9_dropped(&d.stack); // S9: dropped from a menu
         }
         self.s9_menu_made(&p.made, &p.grid, &p.crafted, &p.station); // S9
         self.s9_brewed(&p.brewed); // S9
-        for (s, thrown) in p.dropped {
-            self.drop_from_player(s, thrown);
+        for d in p.dropped {
+            self.drop_from_player(d.stack, d.predicted);
         }
         let ids: Vec<String> =
             p.crafted.iter().filter_map(|&i| self.life.recipes.list.get(i).map(|r| r.id.clone())).collect();

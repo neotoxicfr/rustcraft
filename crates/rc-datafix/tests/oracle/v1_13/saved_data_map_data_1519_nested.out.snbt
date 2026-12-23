@@ -1,0 +1,20 @@
+{
+    data: {
+        zCenter: 64,
+        unlimitedTracking: 0b,
+        trackingPosition: 1b,
+        frames: [],
+        scale: 0b,
+        dimension: "minecraft:overworld",
+        banners: [
+            {
+                color: "white",
+                name: {color: "gold", translate: "block.minecraft.illager_banner"},
+                pos: [I; 1, 64, 2]
+            }
+        ],
+        xCenter: 64,
+        colors: [B; 1, 2]
+    },
+    DataVersion: 1519
+}

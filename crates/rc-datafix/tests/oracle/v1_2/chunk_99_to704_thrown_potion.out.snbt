@@ -1,0 +1,17 @@
+{
+    Level: {
+        Entities: [
+            {
+                inTile: 1,
+                Potion: {
+                    id: "minecraft:splash_potion",
+                    Count: 1b,
+                    tag: {Potion: "minecraft:strong_healing"},
+                    Damage: 0s
+                },
+                id: "ThrownPotion"
+            }
+        ]
+    },
+    DataVersion: 99
+}

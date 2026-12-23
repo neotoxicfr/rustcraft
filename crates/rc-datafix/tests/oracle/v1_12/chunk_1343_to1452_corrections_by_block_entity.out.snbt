@@ -1,0 +1,403 @@
+{
+    Level: {
+        zPos: -1,
+        xPos: 1,
+        Sections: [
+            {
+                BlockStates: [L; 72340172838076673, 72340172838076673, 4557147201846524216, 5046359541957148992, 92684737286113863, 72340172838095361, 6003950658608057676, 6510331868457882964, 7016713078340672603, 5483507846141531477, 72340172838076673, 72340172838076673, 7494384944406618978, 72340638496680553, 7523105326441719912, 72340664367540328, 72340591403605531, 72340172838076673, 9042237917807277942, 3640178995363872638, -8247063390493046906, 3932930632317964174, 3761795420928747141, 72340172838076724, -7451601847492045311, 72340172838090497, 72340172838095617, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673, 72340172838076673],
+                Y: 0b,
+                Palette: [
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {
+                        Properties: {part: "foot", facing: "south", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "west", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "north", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "east", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "west", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "north", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "east", occupied: "false"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "true"},
+                        Name: "minecraft:red_bed"
+                    },
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Name: "minecraft:air"},
+                    {Properties: {rotation: "0"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "1"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "2"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "3"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "4"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "5"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "6"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "7"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "8"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "9"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "10"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "11"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "12"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "13"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "14"}, Name: "minecraft:white_banner"},
+                    {Properties: {rotation: "15"}, Name: "minecraft:white_banner"},
+                    {Properties: {facing: "north"}, Name: "minecraft:white_wall_banner"},
+                    {Properties: {facing: "south"}, Name: "minecraft:white_wall_banner"},
+                    {Properties: {facing: "west"}, Name: "minecraft:white_wall_banner"},
+                    {Properties: {facing: "east"}, Name: "minecraft:white_wall_banner"},
+                    {Name: "minecraft:note_block"},
+                    {
+                        Properties: {part: "foot", facing: "south", occupied: "false"},
+                        Name: "minecraft:white_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "west", occupied: "false"},
+                        Name: "minecraft:orange_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "north", occupied: "false"},
+                        Name: "minecraft:magenta_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "east", occupied: "false"},
+                        Name: "minecraft:light_blue_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "south", occupied: "false"},
+                        Name: "minecraft:yellow_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "west", occupied: "false"},
+                        Name: "minecraft:lime_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "north", occupied: "false"},
+                        Name: "minecraft:pink_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "east", occupied: "false"},
+                        Name: "minecraft:gray_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "false"},
+                        Name: "minecraft:light_gray_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "west", occupied: "false"},
+                        Name: "minecraft:cyan_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "north", occupied: "false"},
+                        Name: "minecraft:purple_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "east", occupied: "false"},
+                        Name: "minecraft:blue_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "false"},
+                        Name: "minecraft:brown_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "west", occupied: "false"},
+                        Name: "minecraft:green_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "east", occupied: "false"},
+                        Name: "minecraft:black_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "true"},
+                        Name: "minecraft:white_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "true"},
+                        Name: "minecraft:light_blue_bed"
+                    },
+                    {
+                        Properties: {part: "head", facing: "south", occupied: "true"},
+                        Name: "minecraft:lime_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "west", occupied: "false"},
+                        Name: "minecraft:blue_bed"
+                    },
+                    {
+                        Properties: {part: "foot", facing: "north", occupied: "false"},
+                        Name: "minecraft:lime_bed"
+                    },
+                    {Name: "minecraft:potted_poppy"},
+                    {Name: "minecraft:potted_blue_orchid"},
+                    {Name: "minecraft:potted_allium"},
+                    {Name: "minecraft:potted_azure_bluet"},
+                    {Name: "minecraft:potted_red_tulip"},
+                    {Name: "minecraft:potted_orange_tulip"},
+                    {Name: "minecraft:potted_white_tulip"},
+                    {Name: "minecraft:potted_pink_tulip"},
+                    {Name: "minecraft:potted_oxeye_daisy"},
+                    {Name: "minecraft:flower_pot"},
+                    {Name: "minecraft:potted_dandelion"},
+                    {Name: "minecraft:potted_oak_sapling"},
+                    {Name: "minecraft:potted_spruce_sapling"},
+                    {Name: "minecraft:potted_birch_sapling"},
+                    {Name: "minecraft:potted_jungle_sapling"},
+                    {Name: "minecraft:potted_acacia_sapling"},
+                    {Name: "minecraft:potted_dark_oak_sapling"},
+                    {Name: "minecraft:potted_red_mushroom"},
+                    {Name: "minecraft:potted_brown_mushroom"},
+                    {Name: "minecraft:potted_dead_bush"},
+                    {Name: "minecraft:potted_cactus"},
+                    {Name: "minecraft:potted_fern"},
+                    {Properties: {rotation: "0"}, Name: "minecraft:skeleton_skull"},
+                    {Properties: {rotation: "3"}, Name: "minecraft:wither_skeleton_skull"},
+                    {Properties: {rotation: "6"}, Name: "minecraft:zombie_head"},
+                    {Properties: {rotation: "9"}, Name: "minecraft:player_head"},
+                    {Properties: {rotation: "12"}, Name: "minecraft:creeper_head"},
+                    {Properties: {rotation: "15"}, Name: "minecraft:dragon_head"},
+                    {Properties: {facing: "north"}, Name: "minecraft:skeleton_wall_skull"},
+                    {Properties: {facing: "south"}, Name: "minecraft:wither_skeleton_wall_skull"},
+                    {Properties: {facing: "west"}, Name: "minecraft:zombie_wall_head"},
+                    {Properties: {facing: "east"}, Name: "minecraft:player_wall_head"},
+                    {Properties: {facing: "north"}, Name: "minecraft:creeper_wall_head"},
+                    {Properties: {facing: "south"}, Name: "minecraft:dragon_wall_head"},
+                    {Properties: {rotation: "15"}, Name: "minecraft:skeleton_skull"},
+                    {Properties: {rotation: "12"}, Name: "minecraft:wither_skeleton_skull"},
+                    {Properties: {rotation: "2"}, Name: "minecraft:wither_skeleton_skull"},
+                    {Properties: {rotation: "1"}, Name: "minecraft:player_head"},
+                    {Properties: {rotation: "2"}, Name: "minecraft:creeper_head"},
+                    {Properties: {facing: "east"}, Name: "minecraft:creeper_wall_head"},
+                    {Properties: {facing: "south"}, Name: "minecraft:skeleton_wall_skull"},
+                    {Properties: {rotation: "0"}, Name: "minecraft:zombie_head"},
+                    {Properties: {rotation: "0"}, Name: "minecraft:black_banner"},
+                    {Properties: {rotation: "1"}, Name: "minecraft:red_banner"},
+                    {Properties: {rotation: "2"}, Name: "minecraft:green_banner"},
+                    {Properties: {rotation: "3"}, Name: "minecraft:brown_banner"},
+                    {Properties: {rotation: "4"}, Name: "minecraft:blue_banner"},
+                    {Properties: {rotation: "5"}, Name: "minecraft:purple_banner"},
+                    {Properties: {rotation: "6"}, Name: "minecraft:cyan_banner"},
+                    {Properties: {rotation: "7"}, Name: "minecraft:light_gray_banner"},
+                    {Properties: {rotation: "8"}, Name: "minecraft:gray_banner"},
+                    {Properties: {rotation: "9"}, Name: "minecraft:pink_banner"},
+                    {Properties: {rotation: "10"}, Name: "minecraft:lime_banner"},
+                    {Properties: {rotation: "11"}, Name: "minecraft:yellow_banner"},
+                    {Properties: {rotation: "12"}, Name: "minecraft:light_blue_banner"},
+                    {Properties: {rotation: "13"}, Name: "minecraft:magenta_banner"},
+                    {Properties: {rotation: "14"}, Name: "minecraft:orange_banner"},
+                    {Properties: {rotation: "3"}, Name: "minecraft:black_banner"},
+                    {Properties: {facing: "north"}, Name: "minecraft:black_wall_banner"},
+                    {Properties: {facing: "south"}, Name: "minecraft:red_wall_banner"},
+                    {Properties: {facing: "west"}, Name: "minecraft:green_wall_banner"},
+                    {Properties: {facing: "east"}, Name: "minecraft:brown_wall_banner"},
+                    {Properties: {facing: "north"}, Name: "minecraft:blue_wall_banner"},
+                    {Properties: {facing: "south"}, Name: "minecraft:purple_wall_banner"},
+                    {Properties: {facing: "west"}, Name: "minecraft:cyan_wall_banner"},
+                    {Properties: {facing: "east"}, Name: "minecraft:light_gray_wall_banner"},
+                    {Properties: {facing: "north"}, Name: "minecraft:gray_wall_banner"},
+                    {Properties: {facing: "south"}, Name: "minecraft:pink_wall_banner"},
+                    {Properties: {facing: "west"}, Name: "minecraft:lime_wall_banner"},
+                    {Properties: {facing: "east"}, Name: "minecraft:yellow_wall_banner"},
+                    {Properties: {facing: "north"}, Name: "minecraft:light_blue_wall_banner"},
+                    {Properties: {facing: "south"}, Name: "minecraft:magenta_wall_banner"},
+                    {Properties: {facing: "west"}, Name: "minecraft:orange_wall_banner"},
+                    {Properties: {facing: "south"}, Name: "minecraft:black_wall_banner"},
+                    {Properties: {note: "5", powered: "true"}, Name: "minecraft:note_block"},
+                    {Properties: {note: "0", powered: "false"}, Name: "minecraft:note_block"},
+                    {Properties: {note: "24", powered: "false"}, Name: "minecraft:note_block"},
+                    {Properties: {note: "0", powered: "true"}, Name: "minecraft:note_block"}
+                ]
+            }
+        ],
+        TileEntities: [
+            {color: 0, x: 16, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 1, x: 17, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 2, x: 18, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 5, x: 17, y: 0, z: -3, id: "minecraft:bed"},
+            {color: 3, x: 19, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 4, x: 20, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 5, x: 21, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 6, x: 22, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 7, x: 23, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 8, x: 24, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 9, x: 25, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 10, x: 26, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 11, x: 27, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 12, x: 28, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 13, x: 29, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 14, x: 30, y: 0, z: -15, id: "minecraft:bed"},
+            {color: 15, x: 31, y: 0, z: -15, id: "minecraft:bed"},
+            {x: 16, y: 0, z: -14, id: "minecraft:bed"},
+            {color: 16, x: 17, y: 0, z: -14, id: "minecraft:bed"},
+            {color: -1, x: 18, y: 0, z: -14, id: "minecraft:bed"},
+            {color: "5", x: 20, y: 0, z: -14, id: "minecraft:bed"},
+            {color: 3.7d, x: 21, y: 0, z: -14, id: "minecraft:bed"},
+            {color: 5, x: 22, y: 0, z: -14, id: "minecraft:chest"},
+            {color: 11, x: 9, y: 0, z: 162, id: "minecraft:bed"},
+            {
+                Rot: 0b,
+                SkullOwner: "Someone",
+                x: 16,
+                y: 0,
+                z: -10,
+                id: "minecraft:skull",
+                SkullType: 0b
+            },
+            {Rot: 5b, x: 23, y: 0, z: -10, id: "minecraft:skull", SkullType: 0b},
+            {
+                Rot: 3b,
+                SkullOwner: "Someone",
+                x: 17,
+                y: 0,
+                z: -10,
+                id: "minecraft:skull",
+                SkullType: 1b
+            },
+            {Rot: 5b, x: 24, y: 0, z: -10, id: "minecraft:skull", SkullType: 1b},
+            {
+                Rot: 6b,
+                SkullOwner: "Someone",
+                x: 18,
+                y: 0,
+                z: -10,
+                id: "minecraft:skull",
+                SkullType: 2b
+            },
+            {Rot: 5b, x: 25, y: 0, z: -10, id: "minecraft:skull", SkullType: 2b},
+            {
+                Rot: 9b,
+                SkullOwner: "Someone",
+                x: 19,
+                y: 0,
+                z: -10,
+                id: "minecraft:skull",
+                SkullType: 3b
+            },
+            {Rot: 5b, x: 26, y: 0, z: -10, id: "minecraft:skull", SkullType: 3b},
+            {
+                Rot: 12b,
+                SkullOwner: "Someone",
+                x: 20,
+                y: 0,
+                z: -10,
+                id: "minecraft:skull",
+                SkullType: 4b
+            },
+            {Rot: 5b, x: 27, y: 0, z: -10, id: "minecraft:skull", SkullType: 4b},
+            {
+                Rot: 15b,
+                SkullOwner: "Someone",
+                x: 21,
+                y: 0,
+                z: -10,
+                id: "minecraft:skull",
+                SkullType: 5b
+            },
+            {Rot: 5b, x: 28, y: 0, z: -10, id: "minecraft:skull", SkullType: 5b},
+            {Rot: 0, x: 16, y: 0, z: -9, id: "minecraft:skull", SkullType: 6},
+            {Rot: 0, x: 17, y: 0, z: -9, id: "minecraft:skull", SkullType: -1},
+            {Rot: 16, x: 18, y: 0, z: -9, id: "minecraft:skull", SkullType: 0},
+            {Rot: 15, x: 19, y: 0, z: -9, id: "minecraft:skull", SkullType: 0},
+            {Rot: 2, x: 20, y: 0, z: -9, id: "minecraft:skull", SkullType: 11},
+            {Rot: 2, x: 21, y: 0, z: -9, id: "minecraft:skull", SkullType: 1},
+            {Rot: 5, x: 22, y: 0, z: -9, id: "minecraft:skull", SkullType: 51},
+            {Rot: 6, x: 23, y: 0, z: -9, id: "minecraft:skull", SkullType: 51},
+            {Rot: 3, x: 24, y: 0, z: -9, id: "minecraft:skull", SkullType: 12},
+            {Rot: 0, x: 25, y: 0, z: -9, id: "minecraft:skull", SkullType: 11},
+            {Rot: 1, x: 26, y: 0, z: -9, id: "minecraft:skull", SkullType: 3},
+            {Rot: 2, x: 27, y: 0, z: -9, id: "minecraft:skull", SkullType: 4},
+            {Rot: 2, x: 28, y: 0, z: -9, id: "minecraft:skull", SkullType: 4},
+            {x: 18, y: 0, z: -8, id: "minecraft:skull"},
+            {x: 19, y: 0, z: -8, id: "minecraft:chest", SkullType: 2},
+            {x: 20, y: 0, z: -8, id: "minecraft:skull", SkullType: "3"},
+            {x: 16, y: 0, z: -7, id: "minecraft:banner", Base: 15},
+            {x: 16, y: 0, z: -6, id: "minecraft:banner", Base: 15},
+            {x: 17, y: 0, z: -7, id: "minecraft:banner", Base: 14},
+            {x: 17, y: 0, z: -6, id: "minecraft:banner", Base: 14},
+            {x: 18, y: 0, z: -7, id: "minecraft:banner", Base: 13},
+            {x: 18, y: 0, z: -6, id: "minecraft:banner", Base: 13},
+            {x: 19, y: 0, z: -7, id: "minecraft:banner", Base: 12},
+            {x: 19, y: 0, z: -6, id: "minecraft:banner", Base: 12},
+            {x: 20, y: 0, z: -7, id: "minecraft:banner", Base: 11},
+            {x: 20, y: 0, z: -6, id: "minecraft:banner", Base: 11},
+            {x: 21, y: 0, z: -7, id: "minecraft:banner", Base: 10},
+            {x: 21, y: 0, z: -6, id: "minecraft:banner", Base: 10},
+            {x: 22, y: 0, z: -7, id: "minecraft:banner", Base: 9},
+            {x: 22, y: 0, z: -6, id: "minecraft:banner", Base: 9},
+            {x: 23, y: 0, z: -7, id: "minecraft:banner", Base: 8},
+            {x: 23, y: 0, z: -6, id: "minecraft:banner", Base: 8},
+            {x: 24, y: 0, z: -7, id: "minecraft:banner", Base: 7},
+            {x: 24, y: 0, z: -6, id: "minecraft:banner", Base: 7},
+            {x: 25, y: 0, z: -7, id: "minecraft:banner", Base: 6},
+            {x: 25, y: 0, z: -6, id: "minecraft:banner", Base: 6},
+            {x: 26, y: 0, z: -7, id: "minecraft:banner", Base: 5},
+            {x: 26, y: 0, z: -6, id: "minecraft:banner", Base: 5},
+            {x: 27, y: 0, z: -7, id: "minecraft:banner", Base: 4},
+            {x: 27, y: 0, z: -6, id: "minecraft:banner", Base: 4},
+            {x: 28, y: 0, z: -7, id: "minecraft:banner", Base: 3},
+            {x: 28, y: 0, z: -6, id: "minecraft:banner", Base: 3},
+            {x: 29, y: 0, z: -7, id: "minecraft:banner", Base: 2},
+            {x: 29, y: 0, z: -6, id: "minecraft:banner", Base: 2},
+            {x: 30, y: 0, z: -7, id: "minecraft:banner", Base: 1},
+            {x: 30, y: 0, z: -6, id: "minecraft:banner", Base: 1},
+            {x: 31, y: 0, z: -7, id: "minecraft:banner", Base: 0},
+            {x: 31, y: 0, z: -6, id: "minecraft:banner", Base: 0},
+            {x: 16, y: 0, z: -5, id: "minecraft:banner"},
+            {x: 21, y: 0, z: -5, id: "minecraft:banner"},
+            {x: 17, y: 0, z: -5, id: "minecraft:banner", Base: -1},
+            {x: 22, y: 0, z: -5, id: "minecraft:banner", Base: -1},
+            {x: 18, y: 0, z: -5, id: "minecraft:banner", Base: 16},
+            {x: 23, y: 0, z: -5, id: "minecraft:banner", Base: 16},
+            {x: 20, y: 200, z: -3, id: "minecraft:furnace"}
+        ],
+        UpgradeData: {
+            Indices: {
+                0: [I; 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 41, 193, 194, 195, 196, 197, 198, 199, 201, 209]
+            },
+            Sides: 68b
+        }
+    },
+    DataVersion: 1343
+}

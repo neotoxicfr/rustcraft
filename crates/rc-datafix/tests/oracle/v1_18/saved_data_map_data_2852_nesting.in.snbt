@@ -1,0 +1,12 @@
+{
+    DataVersion: 2852,
+    data: {
+        dimension: "minecraft:overworld",
+        scale: 0b,
+        banners: [
+            {Name: "{\"text\":\"x\"}", Color: "red", Pos: {X: 1, Y: 2, Z: 3}},
+            {Color: "blue", Pos: {X: 4, Y: 5, Z: 6}}
+        ],
+        frames: [{Pos: {X: 1, Y: 2, Z: 3}, Rotation: 0, EntityId: 5}]
+    }
+}

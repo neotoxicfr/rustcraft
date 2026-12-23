@@ -1,0 +1,1 @@
+{DataVersion: 3000, Entities: [{id: "minecraft:item", Item: {id: "minecraft:writable_book", Count: 1b, tag: {EntityTag: {id: "minecraft:allay", Passengers: [{id: "minecraft:cat", variant: "minecraft:british"}]}}}}]}

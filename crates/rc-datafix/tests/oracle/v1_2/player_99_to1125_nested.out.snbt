@@ -1,0 +1,68 @@
+{
+    EnderItems: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                ChargedProjectiles: [{id: "minecraft:cooked_fish", Count: 1b}],
+                pages: ["a"],
+                filtered_pages: {0: "a"},
+                display: {Lore: ["a"], Name: "x"},
+                EntityTag: {
+                    id: "minecraft:zombie",
+                    Equipment: [{id: 350s, Count: 1b}],
+                    Passengers: [{Item: {id: "minecraft:cooked_fish", Count: 1b}, id: "minecraft:item"}],
+                    HandItems: [{id: "minecraft:cooked_fish", Count: 1b}, {}]
+                },
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                CanPlaceOn: ["minecraft:dirt"],
+                CanDestroy: ["minecraft:stone", 1]
+            }
+        }
+    ],
+    Inventory: [
+        {
+            id: "minecraft:stone",
+            Count: 1b,
+            tag: {
+                ChargedProjectiles: [{id: "minecraft:cooked_fish", Count: 1b}],
+                pages: ["a"],
+                filtered_pages: {0: "a"},
+                display: {Lore: ["a"], Name: "x"},
+                EntityTag: {
+                    id: "minecraft:zombie",
+                    Equipment: [{id: 350s, Count: 1b}],
+                    Passengers: [{Item: {id: "minecraft:cooked_fish", Count: 1b}, id: "minecraft:item"}],
+                    HandItems: [{id: "minecraft:cooked_fish", Count: 1b}, {}]
+                },
+                Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                CanPlaceOn: ["minecraft:dirt"],
+                CanDestroy: ["minecraft:stone", 1]
+            }
+        },
+        {
+            id: "minecraft:chest",
+            Count: 1b,
+            tag: {
+                BlockEntityTag: {
+                    Items: [
+                        {id: "minecraft:cooked_fish", Count: 1b},
+                        {
+                            id: "minecraft:dispenser",
+                            Count: 1b,
+                            tag: {
+                                BlockEntityTag: {
+                                    Items: [{id: "minecraft:cooked_fish", Count: 1b}],
+                                    id: "minecraft:dispenser"
+                                }
+                            }
+                        }
+                    ],
+                    id: "minecraft:chest"
+                }
+            }
+        },
+        {id: "minecraft:cooked_fish", Count: 1b}
+    ],
+    DataVersion: 99
+}

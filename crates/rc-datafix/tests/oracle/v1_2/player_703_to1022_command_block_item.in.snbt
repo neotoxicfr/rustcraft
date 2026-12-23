@@ -1,0 +1,7 @@
+{
+    DataVersion: 703,
+    Inventory: [
+        {id: "command_block", Count: 1b, tag: {BlockEntityTag: {id: "Control", Command: "say a"}}},
+        {id: "minecraft:chest", tag: {BlockEntityTag: {Items: [{id: "totem"}]}}}
+    ]
+}

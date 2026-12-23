@@ -1,0 +1,14 @@
+{
+    DataVersion: 1519,
+    version: 19133,
+    LevelName: "w",
+    RandomSeed: 42L,
+    generatorName: "default",
+    generatorVersion: 1,
+    generatorOptions: "",
+    MapFeatures: 1b,
+    Difficulty: 2b,
+    hardcore: 0b,
+    GameRules: {doDaylightCycle: "true", keepInventory: "false"},
+    CustomBossEvents: {"minecraft:b": {Name: "{\"text\":\"boss\"}", Value: 1, Max: 2, Players: []}}
+}
