@@ -886,7 +886,34 @@ fn fps_line(fps: u32, limit: i32, present: &str, hz: &str) -> String {
 }
 
 /// F3 entries fed by the integrated server (`rc_sim::debug_report`).
-const SERVER_ENTRIES: [&str; 5] = ["entity_spawn_counts", "heightmap", "local_difficulty", "player_position", "tps"];
+const SERVER_ENTRIES: [&str; 6] =
+    ["chunk_source_stats", "entity_spawn_counts", "heightmap", "local_difficulty", "player_position", "tps"];
+
+/// "Chunks[C]" line: cells of the chunk square of a server seeing `view` chunks, chunks `loaded`,
+/// then the entities at `positions`, the local player among them ("E:"): how many, sections holding
+/// some, chunks where they are active, that is every chunk loaded.
+pub(crate) fn client_chunks_line(view: i32, loaded: usize, positions: impl Iterator<Item = [f64; 3]>) -> String {
+    let side = 2 * (view.max(2) + 3) + 1;
+    let (mut entities, mut sections) = (0, HashSet::new());
+    for p in positions {
+        entities += 1;
+        sections.insert(p.map(|v| (v.floor() as i32) >> 4));
+    }
+    format!("Chunks[C] W: {}, {loaded} E: {entities},{},{loaded}", side * side, sections.len())
+}
+
+/// "Chunks[S]" line: chunks held by the integrated server, then its entities ("E:"): known ids,
+/// visible ones, sections holding some, chunks whose entities are loaded, chunks with a visibility,
+/// loads received, chunks to unload.
+pub(crate) fn server_chunks_line([chunks, entities @ ..]: [usize; 8]) -> String {
+    format!("Chunks[S] W: {chunks} E: {}", entities.map(|n| n.to_string()).join(","))
+}
+
+/// "Post" line: screen effects of the last frame drawn, in their order; none without an effect.
+pub(crate) fn post_line(effects: &[crate::post_fx::Effect]) -> Option<String> {
+    let ids: Vec<&str> = effects.iter().map(|e| e.id()).collect();
+    (!ids.is_empty()).then(|| format!("Post: {}", ids.join(", ")))
+}
 
 /// "SH" line: server maps S, O, M, ML; "??" while the server chunk is not loaded (multiplayer:
 /// always).
@@ -1001,7 +1028,7 @@ impl crate::App {
         // Values of the integrated server, asked only while one of their entries is shown.
         let server = match &self.solo {
             Some(solo) if SERVER_ENTRIES.iter().any(|id| self.debug.is_on(id)) => {
-                solo.debug_report(&self.dimension, block, false)
+                solo.debug_report(&self.dimension, block, self.debug.is_on("chunk_source_stats"))
             }
             _ => None,
         };
@@ -1111,22 +1138,11 @@ impl crate::App {
                     ));
                 }
                 "chunk_source_stats" => {
-                    let range = self.env.server_view.max(2) + 3;
-                    let cap = (2 * range + 1) * (2 * range + 1);
-                    let mut sections = HashSet::new();
-                    let mut chunks = HashSet::new();
-                    for e in self.entities.map.values() {
-                        let p = e.pos.map(|v| (v.floor() as i32) >> 4);
-                        sections.insert((p[0], p[1], p[2]));
-                        chunks.insert((p[0], p[2]));
+                    let all = self.entities.map.values().map(|e| e.pos).chain([self.player.pos]);
+                    c.line(client_chunks_line(self.env.server_view, self.world.grid.len(), all));
+                    if let Some(counts) = server.and_then(|r| r.sources) {
+                        c.line(server_chunks_line(counts));
                     }
-                    c.line(format!(
-                        "Chunks[C] W: {cap}, {} E: {},{},{}",
-                        self.world.grid.len(),
-                        self.entities.map.len() + 1,
-                        sections.len(),
-                        chunks.len()
-                    ));
                 }
                 "particle_render_stats" => c.line(format!("P: {}", self.particles.len())),
                 "player_position" => {
@@ -1251,7 +1267,11 @@ impl crate::App {
                         c.group("chunk_generation").extend(solo.gen_debug(block));
                     }
                 }
-                // Post effects: nothing.
+                "post_effects" => {
+                    if let Some(line) = post_line(&r.applied_effects) {
+                        c.line(line);
+                    }
+                }
                 _ => {}
             }
         }

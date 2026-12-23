@@ -443,6 +443,8 @@ pub struct Renderer {
     pub leash: crate::leash::LeashRenderer,
     post_fx: crate::post_fx::PostFx,
     pub post_effects: Vec<crate::post_fx::Effect>,
+    /// Effects applied to the last frame drawn (F3, `post_effects` entry).
+    pub applied_effects: Vec<crate::post_fx::Effect>,
     pub post_blur: i32,
     /// Writes of the render buffers (shared staging, `upload.rs`).
     up: Uploader,
@@ -957,6 +959,7 @@ impl Renderer {
             leash,
             post_fx,
             post_effects: Vec::new(),
+            applied_effects: Vec::new(),
             post_blur: 5,
             particles,
             up,
